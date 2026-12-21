@@ -1,4 +1,5 @@
 import CoreGraphics
+import Darwin
 import Foundation
 
 /// Deterministic, thread-safe state machine coordinating Skydive-style non-hijacking shared
@@ -69,12 +70,24 @@ public final class SharedPointerState: @unchecked Sendable {
         let button: MouseButton
     }
 
+    /// Short post-restore grace window (50 ms) during which delayed main-runloop `.mouseMoved`
+    /// events queued by WindowServer before `CGWarpMouseCursorPosition` completed stay in
+    /// delta-only accumulation mode instead of overwriting `userPointerLocation` with agent coords.
+    public static let defaultPostRestoreGraceSeconds: TimeInterval = 0.05
+
+    /// Monotonic nanosecond clock matching `CGEvent.timestamp` (`CLOCK_UPTIME_RAW`).
+    public static func currentEventTimestampNs() -> UInt64 {
+        clock_gettime_nsec_np(CLOCK_UPTIME_RAW)
+    }
+
     private let lock = NSLock()
     private var trackedUserLocation: CGPoint?
     private var activeTokens: [UUID: String] = [:]
     private var heldButtonTokens: [HeldButtonKey: UUID] = [:]
     private var hardwareCursorHidden: Bool = false
     private var pendingClearOnIdle: Bool = false
+    private var lastRestoreCompletedUptime: TimeInterval = -1
+    private var lastRestoreEventTimestampNs: UInt64 = 0
 
     public init() {}
 
@@ -151,20 +164,49 @@ public final class SharedPointerState: @unchecked Sendable {
         }
     }
 
+    /// Records completion of the hardware cursor restore warp so any already-queued
+    /// WindowServer `.mouseMoved` events from before the warp (or within the short settle
+    /// grace window) accumulate by HID delta only and never snap `userPointerLocation` to
+    /// the agent's coordinates.
+    public func markRestoreCompleted(
+        nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        nowEventTimestampNs: UInt64 = SharedPointerState.currentEventTimestampNs()
+    ) {
+        lock.withLock {
+            lastRestoreCompletedUptime = nowUptime
+            lastRestoreEventTimestampNs = nowEventTimestampNs
+        }
+    }
+
     /// Records a physical (non-synthetic) `.mouseMoved` event.
     ///
-    /// - When no synthetic pointer burst is active, records `event.location` clamped to `displayBounds`.
-    /// - When a synthetic pointer burst IS active, accumulates the raw HID `(deltaX, deltaY)` onto
-    ///   `userPointerLocation` (ignoring the agent-warped `event.location`) and flags
-    ///   `mirrorShouldUpdate = true` so the User Cursor Mirror tracks the user's hand smoothly.
+    /// - When idle and past the post-restore settle window, records `event.location` clamped to `displayBounds`.
+    /// - While a synthetic pointer burst IS active — OR for an in-flight event timestamped before
+    ///   restore completed / arriving within `postRestoreGraceSeconds` — accumulates raw HID
+    ///   `(deltaX, deltaY)` onto `userPointerLocation` (ignoring the agent-warped `event.location`).
+    ///   Sets `mirrorShouldUpdate = true` only while a synthetic burst is actively hiding the cursor.
     public func recordPhysicalMouseMoved(
         location: CGPoint,
         deltaX: Double,
         deltaY: Double,
-        displayBounds: [CGRect] = []
+        displayBounds: [CGRect] = [],
+        eventTimestampNs: UInt64? = nil,
+        nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+        postRestoreGraceSeconds: TimeInterval = SharedPointerState.defaultPostRestoreGraceSeconds
     ) -> PhysicalMoveResult? {
         lock.withLock {
-            if activeTokens.isEmpty {
+            let isInjecting = !activeTokens.isEmpty
+            let isPreRestoreEvent: Bool = {
+                guard let ts = eventTimestampNs, ts > 0, lastRestoreEventTimestampNs > 0 else {
+                    return false
+                }
+                return ts <= lastRestoreEventTimestampNs
+            }()
+            let inPostRestoreGrace = (lastRestoreCompletedUptime >= 0)
+                && ((nowUptime - lastRestoreCompletedUptime) < postRestoreGraceSeconds)
+            let useDeltaOnly = isInjecting || isPreRestoreEvent || inPostRestoreGrace
+
+            if !useDeltaOnly {
                 guard location.x.isFinite, location.y.isFinite else { return nil }
                 let clamped = Self.clamp(location, to: displayBounds)
                 trackedUserLocation = clamped
@@ -183,7 +225,7 @@ public final class SharedPointerState: @unchecked Sendable {
             }
             let clamped = Self.clamp(rawNext, to: displayBounds)
             trackedUserLocation = clamped
-            return PhysicalMoveResult(location: clamped, mirrorShouldUpdate: true)
+            return PhysicalMoveResult(location: clamped, mirrorShouldUpdate: isInjecting)
         }
     }
 
@@ -226,8 +268,9 @@ public final class SharedPointerState: @unchecked Sendable {
     }
 
     /// Associates an active injection token with a held mouse button (`performMouseDown`) so the
-    /// injection stays parked until `performMouseUp` or lease teardown. Releases any superseded
-    /// held token for the same `(leaseId, button)` cleanly.
+    /// injection stays parked until `performMouseUp` or lease teardown. Ignores already-ended or
+    /// revoked tokens so a concurrent interrupt can never insert a dead UUID, and releases any
+    /// superseded held token for the same `(leaseId, button)` cleanly.
     @discardableResult
     public func storeHeldButtonToken(
         _ tokenId: UUID,
@@ -235,6 +278,14 @@ public final class SharedPointerState: @unchecked Sendable {
         button: MouseButton
     ) -> EndResult {
         lock.withLock {
+            guard activeTokens[tokenId] == leaseId else {
+                return EndResult(
+                    wasReleased: false,
+                    restorePosition: nil,
+                    shouldShowHardwareCursor: false,
+                    activeDepth: activeTokens.count
+                )
+            }
             let key = HeldButtonKey(leaseId: leaseId, button: button)
             let previous = heldButtonTokens.updateValue(tokenId, forKey: key)
             if let previous, previous != tokenId {
@@ -318,6 +369,8 @@ public final class SharedPointerState: @unchecked Sendable {
         let shouldShow = hardwareCursorHidden
         hardwareCursorHidden = false
         let restore = trackedUserLocation
+        lastRestoreCompletedUptime = ProcessInfo.processInfo.systemUptime
+        lastRestoreEventTimestampNs = Self.currentEventTimestampNs()
         if pendingClearOnIdle {
             trackedUserLocation = nil
             pendingClearOnIdle = false

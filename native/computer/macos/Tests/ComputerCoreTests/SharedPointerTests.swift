@@ -737,4 +737,418 @@ struct SharedPointerAndLiveFixesTests {
         let spoofedRows = makeMenu(popupPlane: spoofedPopup).rows(maxDepth: 8)
         #expect(spoofedRows.compactMap(\.node.name) == ["Edit"])
     }
+
+    // MARK: - Wave 1 Remediation Regressions (B1/D1/D2, B2/D3, M1, M2)
+
+    private final class SlowMockSharedPointerDriver: SharedPointerDriver, @unchecked Sendable {
+        private let lock = NSLock()
+        private var hideCount = 0
+        private var showCount = 0
+        private var maxBalance = 0
+        private var minBalance = 0
+
+        func currentCursorLocation() -> CGPoint? { CGPoint(x: 320, y: 240) }
+        func activeDisplayBounds() -> [CGRect] { [CGRect(x: 0, y: 0, width: 1440, height: 900)] }
+
+        func hideHardwareCursorAndShowMirror(at point: CGPoint) {
+            sched_yield()
+            lock.withLock {
+                hideCount += 1
+                let bal = hideCount - showCount
+                maxBalance = max(maxBalance, bal)
+            }
+        }
+
+        func updateUserCursorMirror(to point: CGPoint) {}
+
+        func restoreHardwareCursor(to point: CGPoint?, showHardwareCursor: Bool) {
+            sched_yield()
+            lock.withLock {
+                if showHardwareCursor {
+                    showCount += 1
+                    let bal = hideCount - showCount
+                    minBalance = min(minBalance, bal)
+                }
+            }
+        }
+
+        func shutdown() {}
+
+        func stats() -> (hides: Int, shows: Int, maxBal: Int, minBal: Int) {
+            lock.withLock { (hideCount, showCount, maxBalance, minBalance) }
+        }
+    }
+
+    @MainActor
+    private final class SpyUserCursorMirror: UserCursorMirrorManaging {
+        final class Telemetry: @unchecked Sendable {
+            let lock = NSLock()
+            var shownPoints: [CGPoint] = []
+            var movedPoints: [CGPoint] = []
+            var hideCount: Int = 0
+            var closeCount: Int = 0
+            var closedOnMain: Bool = false
+            var deinitOnMain: Bool = false
+            var isVisible: Bool = false
+            let deinitSignal = DispatchSemaphore(value: 0)
+        }
+
+        let telemetry: Telemetry
+
+        init(telemetry: Telemetry) {
+            self.telemetry = telemetry
+        }
+
+        func show(at point: CGPoint) {
+            telemetry.lock.withLock {
+                telemetry.shownPoints.append(point)
+                telemetry.isVisible = true
+            }
+        }
+
+        func move(to point: CGPoint) {
+            telemetry.lock.withLock {
+                telemetry.movedPoints.append(point)
+            }
+        }
+
+        func hide() {
+            telemetry.lock.withLock {
+                telemetry.hideCount += 1
+                telemetry.isVisible = false
+            }
+        }
+
+        func close() {
+            let onMain = Thread.isMainThread
+            telemetry.lock.withLock {
+                telemetry.closeCount += 1
+                telemetry.closedOnMain = onMain
+                telemetry.isVisible = false
+            }
+        }
+
+        deinit {
+            let onMain = Thread.isMainThread
+            telemetry.lock.withLock {
+                telemetry.deinitOnMain = onMain
+            }
+            telemetry.deinitSignal.signal()
+        }
+    }
+
+    @Test("B1: Concurrent beginInjection + endInjection + releaseAll across threads never strands CGDisplayHideCursor balance")
+    func b1ConcurrentBeginEndReleaseBalance() {
+        let monitor = PhysicalInputMonitor()
+        monitor.armForTesting(initialPointerLocation: CGPoint(x: 320, y: 240), displayBounds: [CGRect(x: 0, y: 0, width: 1440, height: 900)])
+        let driver = SlowMockSharedPointerDriver()
+        let coordinator = SharedPointerCoordinator(physicalMonitor: monitor, driver: driver)
+
+        DispatchQueue.concurrentPerform(iterations: 80) { idx in
+            let leaseId = (idx % 3 == 0) ? "lease_a" : "lease_b"
+            if idx % 5 == 0 {
+                coordinator.releaseAll(forLease: leaseId)
+            } else if idx % 7 == 0 {
+                coordinator.releaseAll(forLease: nil)
+            } else {
+                let token = coordinator.beginInjection(forLease: leaseId)
+                sched_yield()
+                coordinator.endInjection(token)
+            }
+        }
+        coordinator.releaseAll(forLease: nil)
+
+        let st = driver.stats()
+        #expect(st.hides > 0)
+        #expect(st.hides == st.shows, "Expected exact hide/show balance; got hides=\(st.hides) shows=\(st.shows)")
+        #expect(st.minBal >= 0, "Show count must never exceed hide count (minBal=\(st.minBal))")
+        #expect(st.maxBal <= 1, "Hardware cursor must never be hidden more than once concurrently (maxBal=\(st.maxBal))")
+        #expect(coordinator.activeDepth == 0)
+        #expect(monitor.pointerState.isHardwareCursorHidden == false)
+    }
+
+    @Test("D1 + D2: SystemSharedPointerDriver reads freshest live mirror point on show and guards delayed hide() with generation counter")
+    @MainActor
+    func d1d2SystemDriverLivePointAndGenerationGuard() {
+        let telemetry = SpyUserCursorMirror.Telemetry()
+        let countLock = NSLock()
+        nonisolated(unsafe) var hides = 0
+        nonisolated(unsafe) var shows = 0
+        nonisolated(unsafe) var pendingMain: [@MainActor @Sendable () -> Void] = []
+
+        let driver = SystemSharedPointerDriver(
+            hideCursorFn: { countLock.withLock { hides += 1 } },
+            showCursorFn: { countLock.withLock { shows += 1 } },
+            warpCursorFn: { _ in },
+            currentPointerFn: { CGPoint(x: 100, y: 100) },
+            mirrorFactory: { SpyUserCursorMirror(telemetry: telemetry) },
+            mainDispatcher: { work in
+                countLock.withLock { pendingMain.append(work) }
+            }
+        )
+
+        func drainMain() {
+            while true {
+                let batch = countLock.withLock { () -> [@MainActor @Sendable () -> Void] in
+                    let items = pendingMain
+                    pendingMain.removeAll()
+                    return items
+                }
+                if batch.isEmpty { break }
+                for item in batch {
+                    item()
+                }
+            }
+        }
+
+        // D2: Update mirror point BEFORE queued show() executes on main -> show() must receive freshest point (160, 240)!
+        driver.hideHardwareCursorAndShowMirror(at: CGPoint(x: 100, y: 100))
+        driver.updateUserCursorMirror(to: CGPoint(x: 160, y: 240))
+        drainMain()
+        #expect(telemetry.lock.withLock { telemetry.shownPoints } == [CGPoint(x: 160, y: 240)])
+        #expect(telemetry.lock.withLock { telemetry.isVisible } == true)
+
+        // D1: Back-to-back restore + immediate next burst BEFORE main drains -> stale hide() MUST be skipped!
+        driver.restoreHardwareCursor(to: CGPoint(x: 160, y: 240), showHardwareCursor: true)
+        driver.hideHardwareCursorAndShowMirror(at: CGPoint(x: 165, y: 245))
+        drainMain()
+        #expect(telemetry.lock.withLock { telemetry.hideCount } == 0, "Stale hide from burst 1 must not hide burst 2's mirror")
+        #expect(telemetry.lock.withLock { telemetry.isVisible } == true)
+        #expect(telemetry.lock.withLock { telemetry.shownPoints.last } == CGPoint(x: 165, y: 245))
+
+        // Restoring burst 2 cleanly hides the mirror and balances hide/show counts.
+        driver.restoreHardwareCursor(to: CGPoint(x: 165, y: 245), showHardwareCursor: true)
+        drainMain()
+        #expect(telemetry.lock.withLock { telemetry.hideCount } == 1)
+        #expect(telemetry.lock.withLock { telemetry.isVisible } == false)
+        #expect(countLock.withLock { (hides, shows) } == (2, 2))
+
+        driver.shutdown()
+        drainMain()
+        #expect(telemetry.lock.withLock { telemetry.closeCount } == 1)
+    }
+
+    private static func waitSemaphoreOffMain(_ sem: DispatchSemaphore, timeoutSeconds: Double) async -> Bool {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                cont.resume(returning: sem.wait(timeout: .now() + timeoutSeconds) == .success)
+            }
+        }
+    }
+
+    private static func runOffMain(_ body: @escaping @Sendable () -> Void) async -> Bool {
+        await withCheckedContinuation { cont in
+            DispatchQueue.global(qos: .userInitiated).async {
+                let offMain = !Thread.isMainThread
+                body()
+                cont.resume(returning: offMain)
+            }
+        }
+    }
+
+    @Test("B2 + D3: Off-main driver deinit and explicit coordinator.shutdown() close and deallocate mirror strictly on main thread and restore hide balance")
+    func b2d3OffMainTeardownAndShutdownOnMainThread() async throws {
+        // Case 1: Off-main `deinit` while hardware cursor is still hidden.
+        do {
+            let telemetry = SpyUserCursorMirror.Telemetry()
+            let countLock = NSLock()
+            nonisolated(unsafe) var hides = 0
+            nonisolated(unsafe) var shows = 0
+
+            let createdMain = DispatchSemaphore(value: 0)
+            var driverRef: SystemSharedPointerDriver? = SystemSharedPointerDriver(
+                hideCursorFn: { countLock.withLock { hides += 1 } },
+                showCursorFn: { countLock.withLock { shows += 1 } },
+                warpCursorFn: { _ in },
+                currentPointerFn: { CGPoint(x: 120, y: 120) },
+                mirrorFactory: {
+                    let spy = SpyUserCursorMirror(telemetry: telemetry)
+                    createdMain.signal()
+                    return spy
+                }
+            )
+            driverRef?.hideHardwareCursorAndShowMirror(at: CGPoint(x: 120, y: 120))
+            // Wait for main queue to allocate and show the mirror controller.
+            let createdWait = await Self.waitSemaphoreOffMain(createdMain, timeoutSeconds: 2.0)
+            #expect(createdWait == true)
+
+            // Drop the last reference to `driverRef` on a guaranteed background thread!
+            let bgBox = UncheckedSendableBox(driverRef)
+            driverRef = nil
+            let droppedOffMain = await Self.runOffMain {
+                bgBox.clear()
+            }
+            #expect(droppedOffMain == true)
+
+            let deinitDone = await Self.waitSemaphoreOffMain(telemetry.deinitSignal, timeoutSeconds: 2.0)
+            #expect(deinitDone == true, "Mirror controller must be closed and deallocated on main thread after off-main driver deinit")
+            #expect(countLock.withLock { (hides, shows) } == (1, 1))
+            #expect(telemetry.lock.withLock { (telemetry.closeCount, telemetry.closedOnMain, telemetry.deinitOnMain) } == (1, true, true))
+        }
+
+        // Case 2: Explicit `SharedPointerCoordinator.shutdown()` invoked from a background thread (mirrors AppDelegate teardown).
+        do {
+            let telemetry = SpyUserCursorMirror.Telemetry()
+            let countLock = NSLock()
+            nonisolated(unsafe) var hides = 0
+            nonisolated(unsafe) var shows = 0
+            let createdMain = DispatchSemaphore(value: 0)
+
+            let driver = SystemSharedPointerDriver(
+                hideCursorFn: { countLock.withLock { hides += 1 } },
+                showCursorFn: { countLock.withLock { shows += 1 } },
+                warpCursorFn: { _ in },
+                currentPointerFn: { CGPoint(x: 200, y: 200) },
+                mirrorFactory: {
+                    let spy = SpyUserCursorMirror(telemetry: telemetry)
+                    createdMain.signal()
+                    return spy
+                }
+            )
+            let monitor = PhysicalInputMonitor()
+            monitor.armForTesting(initialPointerLocation: CGPoint(x: 200, y: 200), displayBounds: [CGRect(x: 0, y: 0, width: 1440, height: 900)])
+            let coordinator = SharedPointerCoordinator(physicalMonitor: monitor, driver: driver)
+            _ = coordinator.beginInjection(forLease: "lease_shutdown")
+
+            let createdWait = await Self.waitSemaphoreOffMain(createdMain, timeoutSeconds: 2.0)
+            #expect(createdWait == true)
+
+            let shutdownOffMain = await Self.runOffMain {
+                coordinator.shutdown()
+            }
+            #expect(shutdownOffMain == true)
+
+            let deinitDone = await Self.waitSemaphoreOffMain(telemetry.deinitSignal, timeoutSeconds: 2.0)
+            #expect(deinitDone == true)
+            #expect(coordinator.activeDepth == 0)
+            #expect(countLock.withLock { (hides, shows) } == (1, 1))
+            #expect(telemetry.lock.withLock { (telemetry.closeCount, telemetry.closedOnMain, telemetry.deinitOnMain) } == (1, true, true))
+        }
+    }
+
+    private final class UncheckedSendableBox<T>: @unchecked Sendable {
+        private let lock = NSLock()
+        private var value: T?
+        init(_ value: T?) { self.value = value }
+        func clear() { lock.withLock { value = nil } }
+    }
+
+    @Test("M1: Stale post-endInjection .mouseMoved carrying agent-warped coordinates stays in delta-only mode and never snaps user pointer")
+    func m1StalePostRestoreMouseMovedStaysDeltaOnly() {
+        let displays = [CGRect(x: 0, y: 0, width: 1440, height: 900)]
+        let state = SharedPointerState()
+        _ = state.recordPhysicalMouseMoved(
+            location: CGPoint(x: 180, y: 220),
+            deltaX: 0,
+            deltaY: 0,
+            displayBounds: displays,
+            eventTimestampNs: 90_000_000_000,
+            nowUptime: 90.0
+        )
+
+        let burst = state.beginInjection(leaseId: "lease_m1", currentCursorLocation: { nil }, displayBounds: displays)
+        let end = state.endInjection(tokenId: burst.tokenId)
+        #expect(end.restorePosition == CGPoint(x: 180, y: 220))
+        state.markRestoreCompleted(nowUptime: 100.0, nowEventTimestampNs: 100_000_000_000)
+
+        // 1. Pre-restore event timestamp arriving late on CFRunLoopGetMain (even after grace window) MUST use delta-only!
+        let stalePreRestore = state.recordPhysicalMouseMoved(
+            location: CGPoint(x: 1100, y: 750), // Agent-warped OS coordinate!
+            deltaX: 8,
+            deltaY: -5,
+            displayBounds: displays,
+            eventTimestampNs: 99_999_000_000,
+            nowUptime: 101.0
+        )
+        #expect(stalePreRestore == SharedPointerState.PhysicalMoveResult(location: CGPoint(x: 188, y: 215), mirrorShouldUpdate: false))
+        #expect(state.userPointerLocation == CGPoint(x: 188, y: 215))
+
+        // 2. Event inside the 50 ms post-warp grace window MUST ALSO use delta-only!
+        let inGrace = state.recordPhysicalMouseMoved(
+            location: CGPoint(x: 1105, y: 748), // Still carrying warped coordinate!
+            deltaX: 4,
+            deltaY: 3,
+            displayBounds: displays,
+            eventTimestampNs: 100_010_000_000,
+            nowUptime: 100.02
+        )
+        #expect(inGrace == SharedPointerState.PhysicalMoveResult(location: CGPoint(x: 192, y: 218), mirrorShouldUpdate: false))
+        #expect(state.userPointerLocation == CGPoint(x: 192, y: 218))
+
+        // 3. Once past the grace window with a post-restore timestamp, absolute tracking resumes cleanly.
+        let postGrace = state.recordPhysicalMouseMoved(
+            location: CGPoint(x: 210, y: 240),
+            deltaX: 18,
+            deltaY: 22,
+            displayBounds: displays,
+            eventTimestampNs: 100_100_000_000,
+            nowUptime: 100.10
+        )
+        #expect(postGrace == SharedPointerState.PhysicalMoveResult(location: CGPoint(x: 210, y: 240), mirrorShouldUpdate: false))
+        #expect(state.userPointerLocation == CGPoint(x: 210, y: 240))
+    }
+
+    @Test("M2: storeHeldButtonToken ignores already-ended token and performMouseDown interrupt balances hide/show via direct endInjection")
+    func m2HeldButtonTokenRaceAndDirectReleaseBalance() throws {
+        let displays = [CGRect(x: 0, y: 0, width: 1440, height: 900)]
+        let monitor = PhysicalInputMonitor()
+        monitor.armForTesting(initialPointerLocation: CGPoint(x: 150, y: 150), displayBounds: displays)
+        let driver = MockSharedPointerDriver(initialPointer: CGPoint(x: 150, y: 150), displays: displays)
+        let coordinator = SharedPointerCoordinator(physicalMonitor: monitor, driver: driver)
+
+        // 1. Direct state-machine test: token ends concurrently BEFORE storeHeldButtonToken runs.
+        let t1 = coordinator.beginInjection(forLease: "lease_m2")
+        #expect(coordinator.activeDepth == 1)
+        coordinator.endInjection(t1)
+        #expect(coordinator.activeDepth == 0)
+        // Storing the dead token must be a strict no-op (never re-inserts dead UUID or imbalances hide/show).
+        coordinator.storeHeldButtonToken(t1, forLease: "lease_m2", button: .left)
+        coordinator.releaseHeldButtonToken(forLease: "lease_m2", button: .left)
+        #expect(coordinator.activeDepth == 0)
+        var snap = driver.snapshot()
+        #expect(snap.hides == 1 && snap.shows == 1)
+
+        // 2. End-to-end InputEngine.performMouseDown race: background thread calls `interruptByUser`
+        //    the instant `post(down)` emits `.leftMouseDown` (contending right at the window between
+        //    `postGlobalInput` releasing `LeaseManager.lock` and `storeHeldButtonToken`) — `onRelease`
+        //    calls `coordinator.endInjection(injectionToken)` directly so hide/show ALWAYS balances!
+        let policy = PolicyEngine()
+        let target = Target(appId: "com.example.Canvas")
+        let focusEpoch = FocusEpochTracker()
+        for iter in 0..<25 {
+            let leaseMgr = LeaseManager()
+            let lease = try leaseMgr.acquire(
+                sessionId: "s_m2_\(iter)", turnId: nil, workerId: nil,
+                mode: .input, target: target, ttlSeconds: 30, cursorScope: .desktop
+            )
+            let interruptDone = DispatchSemaphore(value: 0)
+            let input = InputEngine(
+                policy: policy,
+                leaseManager: leaseMgr,
+                axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch),
+                captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false }),
+                physicalMonitor: monitor,
+                sharedPointer: coordinator,
+                focusEpoch: focusEpoch,
+                destinationDiagnoser: { _, _ in .valid(anchor: nil, windowBounds: Rect(x: 0, y: 0, width: 1440, height: 900)) },
+                eventPoster: { ev in
+                    if ev.type == .leftMouseDown {
+                        // Spawn off-lock interrupt racing directly with the post(down) -> storeHeldButtonToken window.
+                        DispatchQueue.global(qos: .userInteractive).async {
+                            _ = leaseMgr.interruptByUser(reason: "physical_click")
+                            interruptDone.signal()
+                        }
+                    }
+                }
+            )
+            let dest = InputEngine.InputDestination(lease: lease, target: target, allowDisplayWideDispatch: true)
+            try input.performMouseDown(input: dest, at: CGPoint(x: 400, y: 400), button: .left, modifiers: [])
+            #expect(interruptDone.wait(timeout: .now() + 2.0) == .success)
+            snap = driver.snapshot()
+            #expect(coordinator.activeDepth == 0)
+            #expect(snap.hides == snap.shows, "Iteration \(iter): hide/show must balance (hides=\(snap.hides), shows=\(snap.shows))")
+        }
+        snap = driver.snapshot()
+        #expect(snap.hides == 26 && snap.shows == 26)
+    }
 }

@@ -1457,4 +1457,176 @@ struct SkydiveParityTests {
         #expect(outcome.matched == false)
         #expect(outcome.framesScanned == 2)
     }
+
+    @Test("M3: Combined return_diff=True + return_screenshot=True aliases unchanged dedup frame to receipt's new_observation_id so resolveDesktopPoint never 409s")
+    func m3ReturnDiffAndReturnScreenshotAliasing() async throws {
+        let policy = PolicyEngine()
+        let leaseMgr = LeaseManager()
+        let focusEpoch = FocusEpochTracker()
+        let capture = ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false })
+        let ax = AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch)
+        let monitor = PhysicalInputMonitor()
+        let input = InputEngine(
+            policy: policy,
+            leaseManager: leaseMgr,
+            axEngine: ax,
+            captureEngine: capture,
+            physicalMonitor: monitor,
+            sharedPointer: SharedPointerCoordinator(physicalMonitor: monitor, driver: NoOpSharedPointerDriver()),
+            focusEpoch: focusEpoch
+        )
+        let target = Target(appId: "com.example.Editor")
+        let lease = try leaseMgr.acquire(
+            sessionId: "s_m3", turnId: nil, workerId: nil,
+            mode: .input, target: target, ttlSeconds: 30, cursorScope: .desktop
+        )
+        let ctx = AuthenticatedRequestContext(
+            requestId: "req_m3",
+            invocationSource: .agentTool,
+            sessionId: lease.sessionId,
+            turnId: nil,
+            workerId: nil,
+            leaseId: lease.leaseId,
+            hasValidControlKey: false,
+            cursorScope: .desktop
+        )
+        let geom = FrameGeometry(
+            native: try FrameSize(width: 2880, height: 1800),
+            modelVisible: try FrameSize(width: 1440, height: 900),
+            captureBounds: Rect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        let scopeKey = InputEngine.inlineScreenshotScope(lease: lease, target: target, displayId: nil).scopeKey
+        let action = ComputerAction.click(observationId: "obs_init", frameId: "f_init", x: 100, y: 100, button: .left, modifiers: [])
+
+        // Step 1: Fresh capture with return_diff=True (postObservation = "obs_diff_1") + return_screenshot=True.
+        let finish1 = try await leaseMgr.finishAction(
+            context: ctx,
+            action: action,
+            started: Date(),
+            resolvedPoint: nil,
+            targetRef: nil,
+            settle: .none,
+            feedback: { nil },
+            settleAction: { true },
+            postObservation: {
+                ObservationResult(
+                    observationId: "obs_diff_1",
+                    target: target,
+                    capturedAt: 1.0,
+                    mode: .ax,
+                    tree: nil,
+                    frame: nil
+                )
+            },
+            postScreenshot: { preferredObsId in
+                #expect(preferredObsId == "obs_diff_1")
+                let obsId = preferredObsId ?? "obs_fallback_1"
+                capture.cacheFrame(RecordedFrameMetadata(
+                    observationId: obsId,
+                    frameId: "f_m3_1",
+                    target: nil,
+                    geometry: geom,
+                    captureBounds: Rect(x: 0, y: 0, width: 1440, height: 900),
+                    capturedAt: 1.0
+                ))
+                let raw = InlineScreenshot(
+                    observationId: obsId,
+                    frameId: "f_m3_1",
+                    mimeType: "image/jpeg",
+                    imageBase64: "AAA=",
+                    width: 1440,
+                    height: 900,
+                    geometry: geom,
+                    sha256: "sha_identical_m3"
+                )
+                return input.resolveInlineScreenshot(
+                    lease: lease,
+                    scopeKey: scopeKey,
+                    captured: raw,
+                    preferredObservationId: preferredObsId
+                )
+            }
+        )
+        let receipt1 = finish1.receipt
+        #expect(receipt1.newObservationId == "obs_diff_1")
+        #expect(receipt1.frameId == "f_m3_1")
+        #expect(receipt1.screenshot != nil)
+        #expect(receipt1.screenshotUnchanged == false)
+        let pt1 = try input.resolveDesktopPoint(
+            observationId: try #require(receipt1.newObservationId),
+            frameId: try #require(receipt1.frameId),
+            x: 240,
+            y: 180,
+            expectedTarget: target,
+            lease: lease
+        )
+        #expect(abs(pt1.desktopPoint.x - 240.0) <= 1.0 && abs(pt1.desktopPoint.y - 180.0) <= 1.0)
+
+        // Step 2: Unchanged dedup hit while AX diff mints a fresh "obs_diff_2" -> must alias ("obs_diff_2", "f_m3_1")!
+        let finish2 = try await leaseMgr.finishAction(
+            context: ctx,
+            action: action,
+            started: Date(),
+            resolvedPoint: nil,
+            targetRef: nil,
+            settle: .none,
+            feedback: { nil },
+            settleAction: { false },
+            postObservation: {
+                ObservationResult(
+                    observationId: "obs_diff_2",
+                    target: target,
+                    capturedAt: 2.0,
+                    mode: .ax,
+                    tree: nil,
+                    frame: nil
+                )
+            },
+            postScreenshot: { preferredObsId in
+                #expect(preferredObsId == "obs_diff_2")
+                let obsId = preferredObsId ?? "obs_fallback_2"
+                capture.cacheFrame(RecordedFrameMetadata(
+                    observationId: obsId,
+                    frameId: "f_m3_2",
+                    target: nil,
+                    geometry: geom,
+                    captureBounds: Rect(x: 0, y: 0, width: 1440, height: 900),
+                    capturedAt: 2.0
+                ))
+                let raw = InlineScreenshot(
+                    observationId: obsId,
+                    frameId: "f_m3_2",
+                    mimeType: "image/jpeg",
+                    imageBase64: "AAA=",
+                    width: 1440,
+                    height: 900,
+                    geometry: geom,
+                    sha256: "sha_identical_m3"
+                )
+                return input.resolveInlineScreenshot(
+                    lease: lease,
+                    scopeKey: scopeKey,
+                    captured: raw,
+                    preferredObservationId: preferredObsId
+                )
+            }
+        )
+        let receipt2 = finish2.receipt
+        #expect(receipt2.newObservationId == "obs_diff_2")
+        #expect(receipt2.frameId == "f_m3_1")
+        #expect(receipt2.screenshot == nil)
+        #expect(receipt2.screenshotUnchanged == true)
+        // Pointer resolution using receipt2's (new_observation_id, frame_id) MUST succeed (no 409 stale_observation)!
+        let pt2 = try input.resolveDesktopPoint(
+            observationId: try #require(receipt2.newObservationId),
+            frameId: try #require(receipt2.frameId),
+            x: 320,
+            y: 260,
+            expectedTarget: target,
+            lease: lease
+        )
+        #expect(abs(pt2.desktopPoint.x - 320.0) <= 1.0 && abs(pt2.desktopPoint.y - 260.0) <= 1.0)
+        // Original ("obs_diff_1", "f_m3_1") must remain cached too.
+        #expect(capture.lookupFrame(observationId: "obs_diff_1", frameId: "f_m3_1") != nil)
+    }
 }

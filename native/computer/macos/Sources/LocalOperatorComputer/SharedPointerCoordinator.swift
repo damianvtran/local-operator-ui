@@ -28,6 +28,23 @@ public final class NoOpSharedPointerDriver: SharedPointerDriver {
     public func shutdown() {}
 }
 
+/// `@unchecked Sendable` wrapper holding a `@MainActor` mirror controller so `shutdown()` /
+/// `deinit` can atomically extract and strongly hand the controller off to the main queue without
+/// capturing `[weak self]` or dropping `NSPanel`/`NSView` references on a background thread.
+private final class MirrorControllerBox: @unchecked Sendable {
+    let controller: any UserCursorMirrorManaging
+
+    @MainActor
+    init(_ controller: any UserCursorMirrorManaging) {
+        self.controller = controller
+    }
+
+    @MainActor
+    func closeOnMain() {
+        controller.close()
+    }
+}
+
 /// Production macOS shared-control cursor driver.
 ///
 /// Uses CoreGraphics background cursor permission (`SetsCursorInBackground` via safe optional
@@ -57,110 +74,203 @@ public final class SystemSharedPointerDriver: SharedPointerDriver, @unchecked Se
     private let lock = NSLock()
     private var nativeHideBalance: Int = 0
     private var mirrorGeneration: UInt64 = 0
-    @MainActor private var mirrorController: UserCursorMirrorController?
+    private var latestMirrorPoint: CGPoint?
+    private var isShutdown: Bool = false
+    private var mirrorBox: MirrorControllerBox?
 
-    public init() {}
+    private let enableBackgroundCursorFn: @Sendable () -> Void
+    private let hideCursorFn: @Sendable () -> Void
+    private let showCursorFn: @Sendable () -> Void
+    private let warpCursorFn: @Sendable (CGPoint) -> Void
+    private let associateCursorFn: @Sendable () -> Void
+    private let currentPointerFn: @Sendable () -> CGPoint?
+    private let displayBoundsFn: @Sendable () -> [CGRect]
+    private let mirrorFactory: @MainActor @Sendable () -> any UserCursorMirrorManaging
+    private let mainDispatcher: @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void
+
+    public init() {
+        self.enableBackgroundCursorFn = { _ = Self.backgroundCursorControlEnabled }
+        self.hideCursorFn = { CGDisplayHideCursor(CGMainDisplayID()) }
+        self.showCursorFn = { CGDisplayShowCursor(CGMainDisplayID()) }
+        self.warpCursorFn = { CGWarpMouseCursorPosition($0) }
+        self.associateCursorFn = { CGAssociateMouseAndMouseCursorPosition(boolean_t(1)) }
+        self.currentPointerFn = { CGEvent(source: nil)?.location }
+        self.displayBoundsFn = { AccessibilityEngine.activeDisplayBounds() }
+        self.mirrorFactory = { UserCursorMirrorController() }
+        self.mainDispatcher = { work in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { work() }
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { work() }
+                }
+            }
+        }
+    }
+
+    package init(
+        enableBackgroundCursorFn: @escaping @Sendable () -> Void = {},
+        hideCursorFn: @escaping @Sendable () -> Void,
+        showCursorFn: @escaping @Sendable () -> Void,
+        warpCursorFn: @escaping @Sendable (CGPoint) -> Void,
+        associateCursorFn: @escaping @Sendable () -> Void = {},
+        currentPointerFn: @escaping @Sendable () -> CGPoint?,
+        displayBoundsFn: @escaping @Sendable () -> [CGRect] = { [] },
+        mirrorFactory: @escaping @MainActor @Sendable () -> any UserCursorMirrorManaging,
+        mainDispatcher: @escaping @Sendable (@escaping @MainActor @Sendable () -> Void) -> Void = { work in
+            if Thread.isMainThread {
+                MainActor.assumeIsolated { work() }
+            } else {
+                DispatchQueue.main.async {
+                    MainActor.assumeIsolated { work() }
+                }
+            }
+        }
+    ) {
+        self.enableBackgroundCursorFn = enableBackgroundCursorFn
+        self.hideCursorFn = hideCursorFn
+        self.showCursorFn = showCursorFn
+        self.warpCursorFn = warpCursorFn
+        self.associateCursorFn = associateCursorFn
+        self.currentPointerFn = currentPointerFn
+        self.displayBoundsFn = displayBoundsFn
+        self.mirrorFactory = mirrorFactory
+        self.mainDispatcher = mainDispatcher
+    }
 
     deinit {
         shutdown()
     }
 
     public func currentCursorLocation() -> CGPoint? {
-        CGEvent(source: nil)?.location
+        currentPointerFn()
     }
 
     public func activeDisplayBounds() -> [CGRect] {
-        AccessibilityEngine.activeDisplayBounds()
+        displayBoundsFn()
     }
 
     public func hideHardwareCursorAndShowMirror(at point: CGPoint) {
-        _ = Self.backgroundCursorControlEnabled
-        let gen: UInt64 = lock.withLock {
+        enableBackgroundCursorFn()
+        let gen: UInt64? = lock.withLock {
+            guard !isShutdown else { return nil }
             mirrorGeneration &+= 1
             nativeHideBalance += 1
+            latestMirrorPoint = point
             return mirrorGeneration
         }
-        CGDisplayHideCursor(CGMainDisplayID())
-        runOnMain { [weak self] in
-            guard let self, self.isCurrentGeneration(gen) else { return }
-            self.ensureMirrorOnMain().show(at: point)
+        guard let gen else { return }
+        hideCursorFn()
+        mainDispatcher { [weak self] in
+            // Read the freshest live mirror point under lock (D2) so physical hand motion
+            // arriving before main executes `show()` never renders a stale initial frame.
+            guard let self, let livePoint = self.currentMirrorPoint(forGeneration: gen) else { return }
+            self.ensureMirrorOnMain()?.show(at: livePoint)
         }
     }
 
     public func updateUserCursorMirror(to point: CGPoint) {
         let gen: UInt64? = lock.withLock {
-            guard nativeHideBalance > 0 else { return nil }
+            guard !isShutdown, nativeHideBalance > 0 else { return nil }
+            latestMirrorPoint = point
             return mirrorGeneration
         }
         guard let gen else { return }
-        runOnMain { [weak self] in
-            guard let self, self.isCurrentGeneration(gen) else { return }
-            self.mirrorController?.move(to: point)
+        mainDispatcher { [weak self] in
+            guard let self, let livePoint = self.currentMirrorPoint(forGeneration: gen) else { return }
+            self.mirrorControllerOnMain()?.move(to: livePoint)
         }
     }
 
     public func restoreHardwareCursor(to point: CGPoint?, showHardwareCursor: Bool) {
         if let point, point.x.isFinite, point.y.isFinite {
-            CGWarpMouseCursorPosition(point)
-            CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+            warpCursorFn(point)
+            associateCursorFn()
         }
-        let shouldShow: Bool = lock.withLock {
+        let (gen, shouldShow): (UInt64, Bool) = lock.withLock {
             mirrorGeneration &+= 1
-            if showHardwareCursor && nativeHideBalance > 0 {
+            latestMirrorPoint = nil
+            let show = showHardwareCursor && nativeHideBalance > 0
+            if show {
                 nativeHideBalance -= 1
-                return true
             }
-            return false
+            return (mirrorGeneration, show)
         }
         if shouldShow {
-            CGDisplayShowCursor(CGMainDisplayID())
+            showCursorFn()
         }
-        runOnMain { [weak self] in
-            self?.mirrorController?.hide()
+        // Guard `hide()` by `isCurrentGeneration(gen)` (D1) so a delayed hide from a prior burst
+        // can never blink or hide a newer burst's mirror panel.
+        mainDispatcher { [weak self] in
+            guard let self, self.isCurrentGeneration(gen) else { return }
+            self.mirrorControllerOnMain()?.hide()
         }
     }
 
     public func shutdown() {
-        let remainingHides: Int = lock.withLock {
+        let (remainingHides, extractedBox): (Int, MirrorControllerBox?) = lock.withLock {
+            isShutdown = true
             mirrorGeneration &+= 1
+            latestMirrorPoint = nil
             let n = nativeHideBalance
             nativeHideBalance = 0
-            return n
+            let box = mirrorBox
+            mirrorBox = nil
+            return (n, box)
         }
         if remainingHides > 0 {
-            CGAssociateMouseAndMouseCursorPosition(boolean_t(1))
+            associateCursorFn()
             for _ in 0..<remainingHides {
-                CGDisplayShowCursor(CGMainDisplayID())
+                showCursorFn()
             }
         }
-        runOnMain { [weak self] in
-            self?.mirrorController?.close()
-            self?.mirrorController = nil
+        if let extractedBox {
+            // Capture `extractedBox` STRONGLY (never `[weak self]`) so `close()` and final
+            // `NSPanel`/`NSView` deallocation ALWAYS execute on the main thread, even when
+            // invoked from an off-main `deinit` (B2 + D3).
+            mainDispatcher {
+                extractedBox.closeOnMain()
+            }
         }
     }
 
     private func isCurrentGeneration(_ expected: UInt64) -> Bool {
-        lock.withLock { mirrorGeneration == expected }
+        lock.withLock { !isShutdown && mirrorGeneration == expected }
+    }
+
+    private func currentMirrorPoint(forGeneration expected: UInt64) -> CGPoint? {
+        lock.withLock {
+            guard !isShutdown, mirrorGeneration == expected else { return nil }
+            return latestMirrorPoint
+        }
     }
 
     @MainActor
-    private func ensureMirrorOnMain() -> UserCursorMirrorController {
-        if let existing = mirrorController {
-            return existing
-        }
-        let created = UserCursorMirrorController()
-        mirrorController = created
-        return created
+    private func mirrorControllerOnMain() -> (any UserCursorMirrorManaging)? {
+        lock.withLock { mirrorBox?.controller }
     }
 
-    private func runOnMain(_ work: @escaping @MainActor @Sendable () -> Void) {
-        if Thread.isMainThread {
-            MainActor.assumeIsolated { work() }
-        } else {
-            DispatchQueue.main.async {
-                MainActor.assumeIsolated { work() }
-            }
+    @MainActor
+    private func ensureMirrorOnMain() -> (any UserCursorMirrorManaging)? {
+        if let existing = lock.withLock({ mirrorBox?.controller }) {
+            return existing
         }
+        let stillOpen = lock.withLock { !isShutdown }
+        guard stillOpen else { return nil }
+        let created = mirrorFactory()
+        let box = MirrorControllerBox(created)
+        let stored: Bool = lock.withLock {
+            guard !isShutdown else { return false }
+            if mirrorBox == nil {
+                mirrorBox = box
+            }
+            return true
+        }
+        if !stored {
+            created.close()
+            return nil
+        }
+        return lock.withLock { mirrorBox?.controller }
     }
 }
 
@@ -169,7 +279,13 @@ public final class SystemSharedPointerDriver: SharedPointerDriver, @unchecked Se
 /// Wraps every pointer-synthesizing operation (`hover`, `click`, `scroll`, `drag`, `mouse_down`,
 /// `mouse_up`, `pressMenu`) so the operator's physical mouse cursor is NEVER hijacked or snapped
 /// to the agent's target coordinates and continues tracking the operator's physical hand live.
+///
+/// Lock discipline (B1): every `SharedPointerState` transition and paired `SharedPointerDriver`
+/// hide/restore call executes atomically under `coordinatorLock` (never held across `body()` or
+/// `await`), preserving acyclic lock order:
+/// `LeaseManager.lock -> SharedPointerCoordinator.coordinatorLock -> SharedPointerState.lock / driver.lock`.
 public final class SharedPointerCoordinator: @unchecked Sendable {
+    private let coordinatorLock = NSLock()
     private let physicalMonitor: PhysicalInputMonitor
     private let driver: any SharedPointerDriver
 
@@ -185,8 +301,7 @@ public final class SharedPointerCoordinator: @unchecked Sendable {
     }
 
     deinit {
-        releaseAll(forLease: nil)
-        driver.shutdown()
+        shutdown()
     }
 
     public var isInjectionActive: Bool {
@@ -198,20 +313,24 @@ public final class SharedPointerCoordinator: @unchecked Sendable {
     }
 
     public func beginInjection(forLease leaseId: String) -> UUID {
-        let res = physicalMonitor.beginSyntheticPointerBurst(
-            leaseId: leaseId,
-            currentCursorLocation: { driver.currentCursorLocation() },
-            displayBounds: driver.activeDisplayBounds()
-        )
-        if res.shouldHideHardwareCursor, let saved = res.savedUserPosition {
-            driver.hideHardwareCursorAndShowMirror(at: saved)
+        coordinatorLock.withLock {
+            let res = physicalMonitor.beginSyntheticPointerBurst(
+                leaseId: leaseId,
+                currentCursorLocation: { driver.currentCursorLocation() },
+                displayBounds: driver.activeDisplayBounds()
+            )
+            if res.shouldHideHardwareCursor, let saved = res.savedUserPosition {
+                driver.hideHardwareCursorAndShowMirror(at: saved)
+            }
+            return res.tokenId
         }
-        return res.tokenId
     }
 
     public func endInjection(_ tokenId: UUID) {
-        let res = physicalMonitor.endSyntheticPointerBurst(tokenId: tokenId)
-        applyEndResult(res)
+        coordinatorLock.withLock {
+            let res = physicalMonitor.endSyntheticPointerBurst(tokenId: tokenId)
+            applyEndResultLocked(res)
+        }
     }
 
     @discardableResult
@@ -229,24 +348,44 @@ public final class SharedPointerCoordinator: @unchecked Sendable {
     }
 
     public func storeHeldButtonToken(_ tokenId: UUID, forLease leaseId: String, button: MouseButton) {
-        let res = physicalMonitor.pointerState.storeHeldButtonToken(tokenId, forLease: leaseId, button: button)
-        applyEndResult(res)
+        coordinatorLock.withLock {
+            let res = physicalMonitor.pointerState.storeHeldButtonToken(tokenId, forLease: leaseId, button: button)
+            applyEndResultLocked(res)
+        }
     }
 
     public func releaseHeldButtonToken(forLease leaseId: String, button: MouseButton) {
-        let res = physicalMonitor.pointerState.releaseHeldButtonToken(forLease: leaseId, button: button)
-        applyEndResult(res)
+        coordinatorLock.withLock {
+            let res = physicalMonitor.pointerState.releaseHeldButtonToken(forLease: leaseId, button: button)
+            applyEndResultLocked(res)
+        }
     }
 
     public func releaseAll(forLease leaseId: String? = nil) {
-        let res = physicalMonitor.pointerState.releaseAllTokens(forLease: leaseId)
-        applyEndResult(res)
+        coordinatorLock.withLock {
+            let res = physicalMonitor.pointerState.releaseAllTokens(forLease: leaseId)
+            applyEndResultLocked(res)
+        }
     }
 
-    private func applyEndResult(_ res: SharedPointerState.EndResult) {
+    /// Releases all outstanding injection tokens, restores the hardware cursor, and closes
+    /// any mirror panel cleanly on the main thread (invoked from `AppDelegate.shutdownCleanly()`).
+    public func shutdown() {
+        coordinatorLock.withLock {
+            let res = physicalMonitor.pointerState.releaseAllTokens(forLease: nil)
+            applyEndResultLocked(res)
+            driver.shutdown()
+        }
+    }
+
+    private func applyEndResultLocked(_ res: SharedPointerState.EndResult) {
         guard res.wasReleased else { return }
         if res.restorePosition != nil || res.shouldShowHardwareCursor {
             driver.restoreHardwareCursor(to: res.restorePosition, showHardwareCursor: res.shouldShowHardwareCursor)
+            // Refresh the post-warp grace timestamp AFTER `CGWarpMouseCursorPosition` completes
+            // so in-flight main-runloop `.mouseMoved` events from before the warp stay in
+            // delta-only accumulation mode (M1).
+            physicalMonitor.pointerState.markRestoreCompleted()
         }
     }
 }

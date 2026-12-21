@@ -442,7 +442,12 @@ public final class InputEngine: @unchecked Sendable {
                 )
                 : nil
             postShot = returnScreenshot
-                ? await captureInlineScreenshot(lease: lease, target: resolvedTarget, usedDisplayFrame: lastUsedDisplayFrame)
+                ? await captureInlineScreenshot(
+                    lease: lease,
+                    target: resolvedTarget,
+                    usedDisplayFrame: lastUsedDisplayFrame,
+                    preferredObservationId: postObs?.observationId
+                )
                 : nil
         } else {
             postObs = nil
@@ -1029,8 +1034,15 @@ public final class InputEngine: @unchecked Sendable {
                     ? await buildPostDiffObservation(target: target, baseObservationId: action.observationId, includeMenus: includeMenus)
                     : nil
             },
-            postScreenshot: {
-                returnScreenshot ? await captureInlineScreenshot(lease: lease, target: target, usedDisplayFrame: usedDisplayFrame) : nil
+            postScreenshot: { preferredObsId in
+                returnScreenshot
+                    ? await captureInlineScreenshot(
+                        lease: lease,
+                        target: target,
+                        usedDisplayFrame: usedDisplayFrame,
+                        preferredObservationId: preferredObsId
+                    )
+                    : nil
             }
         )
         return (finishRes.receipt, finishRes.presentedAt, usedDisplayFrame)
@@ -1062,10 +1074,12 @@ public final class InputEngine: @unchecked Sendable {
     private func captureInlineScreenshot(
         lease: LeaseInfo,
         target: Target,
-        usedDisplayFrame: Bool
+        usedDisplayFrame: Bool,
+        preferredObservationId: String? = nil
     ) async -> InlineScreenshot? {
         guard lease.mode != .background, canContinue(lease) else { return nil }
-        let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
+        let obsId = preferredObservationId
+            ?? "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
         let resolvedDisplayId: String? = (lease.cursorScope == .app)
             ? nil
             : resolveInlineDisplayId(lease: lease, target: target)
@@ -1097,14 +1111,58 @@ public final class InputEngine: @unchecked Sendable {
             windowTitle: captured.windowTitle,
             sha256: captured.frame.sha256
         )
+        return resolveInlineScreenshot(
+            lease: lease,
+            scopeKey: scopeSpec.scopeKey,
+            captured: rawShot,
+            preferredObservationId: preferredObservationId
+        )
+    }
+
+    /// Deduplicates an inline screenshot and, when `preferredObservationId` comes from a combined
+    /// `return_diff=True` + `return_screenshot=True` call, aliases the cached frame under
+    /// `(preferredObservationId, frameId)` so pointer actions referencing the receipt's
+    /// `new_observation_id` / `observation_id` never fail with `409 stale_observation` (M3).
+    package func resolveInlineScreenshot(
+        lease: LeaseInfo,
+        scopeKey: String,
+        captured rawShot: InlineScreenshot,
+        preferredObservationId: String? = nil
+    ) -> InlineScreenshot {
         let resolved = screenshotDeduplicator.resolve(
             leaseId: lease.leaseId,
-            scopeKey: scopeSpec.scopeKey,
+            scopeKey: scopeKey,
             captured: rawShot,
             isFrameStillCached: { prevObs, prevFrame in
                 self.captureEngine.lookupFrame(observationId: prevObs, frameId: prevFrame) != nil
             }
         )
+        if resolved.unchanged,
+           let preferredObsId = preferredObservationId,
+           resolved.screenshot.observationId != preferredObsId
+        {
+            if captureEngine.aliasCachedFrame(
+                fromObservationId: resolved.screenshot.observationId,
+                frameId: resolved.screenshot.frameId,
+                toObservationId: preferredObsId
+            ) {
+                return InlineScreenshot(
+                    observationId: preferredObsId,
+                    frameId: resolved.screenshot.frameId,
+                    mimeType: resolved.screenshot.mimeType,
+                    imageBase64: nil,
+                    width: resolved.screenshot.width,
+                    height: resolved.screenshot.height,
+                    geometry: resolved.screenshot.geometry,
+                    windowTitle: resolved.screenshot.windowTitle,
+                    sha256: resolved.screenshot.sha256,
+                    unchanged: true
+                )
+            }
+            // Prior cached frame was evicted concurrently; fall back to the freshly captured frame
+            // already cached under `(rawShot.observationId, rawShot.frameId)`.
+            return rawShot
+        }
         return resolved.screenshot
     }
 
@@ -1316,8 +1374,9 @@ public final class InputEngine: @unchecked Sendable {
             emergencyUp.flags = modFlags
             let coordinator = sharedPointer
             let leaseId = input.lease.leaseId
-            // Register paired mouseUp on LeaseManager so lease release/expiry/interrupt never leaves
-            // a button stuck down or the shared-pointer injection token unbalanced.
+            // Register paired mouseUp on LeaseManager capturing `injectionToken` directly (M2)
+            // so a concurrent interrupt between `post(down)` and `storeHeldButtonToken` still
+            // releases the exact token and balances hide/show cleanly.
             _ = try post(
                 down,
                 input: input,
@@ -1325,7 +1384,7 @@ public final class InputEngine: @unchecked Sendable {
                 keyIdentity: "mouse:\(button.rawValue)",
                 release: emergencyUp,
                 onRelease: {
-                    coordinator.releaseHeldButtonToken(forLease: leaseId, button: button)
+                    coordinator.endInjection(injectionToken)
                 },
                 allowEpochCache: true
             )

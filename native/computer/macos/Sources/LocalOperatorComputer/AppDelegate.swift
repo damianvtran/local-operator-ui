@@ -77,6 +77,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let captureEngine: ScreenCaptureEngine
     private let recordingEngine: ScreenRecordingEngine
     private let physicalMonitor: PhysicalInputMonitor
+    private let sharedPointer: SharedPointerCoordinator
     private let leaseClients: LeaseClients
     private var cursorOverlay: AgentCursorOverlay { leaseClients.unleased.overlay }
     private let inputEngine: InputEngine
@@ -214,6 +215,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             physicalMonitor: physicalMonitor,
             driver: isHeadless ? NoOpSharedPointerDriver() : SystemSharedPointerDriver()
         )
+        self.sharedPointer = sharedPointer
         self.inputEngine = InputEngine(
             policy: policyEngine,
             leaseManager: leaseManager,
@@ -403,6 +405,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let updated = CompanionAppDelegate.queryDisplaysViaCoreGraphics()
         delegate.focusEpoch.invalidate()
         delegate.captureEngine.invalidateFilterCache()
+        delegate.physicalMonitor.invalidateDisplayBoundsCache()
         delegate.statusCacheLock.withLock {
             delegate.cachedDisplays = updated
         }
@@ -1072,6 +1075,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // drag or slow launch must not repopulate the panel during shutdown.
         leaseManager.interruptByUser(reason: "Computer service shutting down.")
         inputEngine.releaseAllHeldInputs(leaseId: nil)
+        sharedPointer.shutdown()
         leaseClients.hidePassiveCues()
         directEventQueue.shutdown()
         voiceToggleRouter.abandonPending()

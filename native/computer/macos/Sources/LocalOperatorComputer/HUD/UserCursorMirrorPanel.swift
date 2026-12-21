@@ -82,9 +82,20 @@ private final class UserCursorMirrorView: NSView {
     }
 }
 
+/// MainActor-only contract for managing the user cursor mirror panel (injectable in unit tests
+/// to verify generation-guarded `show`/`move`/`hide` and main-thread `close`/deallocation without
+/// touching live AppKit panels).
+@MainActor
+package protocol UserCursorMirrorManaging: AnyObject {
+    func show(at cgPoint: CGPoint)
+    func move(to cgPoint: CGPoint)
+    func hide()
+    func close()
+}
+
 /// MainActor-only controller lazily allocating and moving `UserCursorMirrorPanel`.
 @MainActor
-final class UserCursorMirrorController {
+final class UserCursorMirrorController: UserCursorMirrorManaging {
     private var panel: UserCursorMirrorPanel?
     private var view: UserCursorMirrorView?
 

@@ -35,6 +35,9 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
     private var globalMonitorTokens: [Any] = []
     private var onInterrupt: InterruptHandler?
     private var onUserPointerUpdated: UserPointerUpdateHandler?
+    private var cachedDisplayBounds: [CGRect] = []
+    private var displayBoundsCachedAt: TimeInterval = -1
+    private static let displayBoundsCacheTTLSeconds: TimeInterval = 1.0
 
     public init(pointerState: SharedPointerState = SharedPointerState()) {
         self.pointerState = pointerState
@@ -75,7 +78,7 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
         if active {
             pointerState.seedUserPointerLocation(
                 CGEvent(source: nil)?.location,
-                displayBounds: AccessibilityEngine.activeDisplayBounds()
+                displayBounds: resolveCachedDisplayBounds()
             )
         } else {
             pointerState.clearUserPointerLocationWhenIdle()
@@ -99,8 +102,37 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
         pointerState.beginInjection(
             leaseId: leaseId,
             currentCursorLocation: currentCursorLocation,
-            displayBounds: displayBounds ?? AccessibilityEngine.activeDisplayBounds()
+            displayBounds: displayBounds ?? resolveCachedDisplayBounds()
         )
+    }
+
+    /// Invalidates cached active display bounds (invoked on `CGDisplayReconfigurationCallBack`).
+    public func invalidateDisplayBoundsCache() {
+        lock.withLock {
+            cachedDisplayBounds.removeAll(keepingCapacity: true)
+            displayBoundsCachedAt = -1
+        }
+    }
+
+    private func resolveCachedDisplayBounds(now: TimeInterval = ProcessInfo.processInfo.systemUptime) -> [CGRect] {
+        let cached: [CGRect]? = lock.withLock {
+            guard displayBoundsCachedAt >= 0,
+                  (now - displayBoundsCachedAt) < Self.displayBoundsCacheTTLSeconds,
+                  !cachedDisplayBounds.isEmpty
+            else {
+                return nil
+            }
+            return cachedDisplayBounds
+        }
+        if let cached {
+            return cached
+        }
+        let fresh = AccessibilityEngine.activeDisplayBounds()
+        lock.withLock {
+            cachedDisplayBounds = fresh
+            displayBoundsCachedAt = now
+        }
+        return fresh
     }
 
     /// Leaves a synthetic pointer burst and returns the exact position (`saved + user deltas`)
@@ -231,13 +263,34 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
     }
 
     private func handleCGEvent(type: CGEventType, event: CGEvent) {
+        // Short-circuit our own synthetic events before reading geometry or display bounds.
+        let userData = event.getIntegerValueField(.eventSourceUserData)
+        if userData == Self.syntheticEventTag {
+            return
+        }
+        let bounds: [CGRect]
+        let deltaX: Double
+        let deltaY: Double
+        let location: CGPoint
+        if type == .mouseMoved {
+            bounds = resolveCachedDisplayBounds()
+            location = event.location
+            deltaX = event.getDoubleValueField(.mouseEventDeltaX)
+            deltaY = event.getDoubleValueField(.mouseEventDeltaY)
+        } else {
+            bounds = []
+            location = .zero
+            deltaX = 0
+            deltaY = 0
+        }
         processCGEvent(
             type: type,
-            location: event.location,
-            deltaX: event.getDoubleValueField(.mouseEventDeltaX),
-            deltaY: event.getDoubleValueField(.mouseEventDeltaY),
-            userData: event.getIntegerValueField(.eventSourceUserData),
-            displayBounds: AccessibilityEngine.activeDisplayBounds()
+            location: location,
+            deltaX: deltaX,
+            deltaY: deltaY,
+            userData: userData,
+            displayBounds: bounds,
+            eventTimestampNs: event.timestamp
         )
     }
 
@@ -248,7 +301,9 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
         deltaX: Double,
         deltaY: Double,
         userData: Int64,
-        displayBounds: [CGRect] = []
+        displayBounds: [CGRect] = [],
+        eventTimestampNs: UInt64? = nil,
+        nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
     ) {
         // Ignore our own synthetic events.
         if userData == Self.syntheticEventTag {
@@ -268,7 +323,9 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
                 location: location,
                 deltaX: deltaX,
                 deltaY: deltaY,
-                displayBounds: displayBounds
+                displayBounds: displayBounds,
+                eventTimestampNs: eventTimestampNs,
+                nowUptime: nowUptime
             ), moved.mirrorShouldUpdate {
                 pointerHandler?(moved.location)
             }
