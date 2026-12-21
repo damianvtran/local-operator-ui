@@ -1594,6 +1594,9 @@ export class ComputerSessionStreamManager {
 						// worker progress visible instead of hiding it behind the barge-in fence
 						// while the user speaks a non-stopping steering instruction.
 						if (this.activeWorkerId !== null && !isTerminal) {
+							// Clear any older pre-worker held frame so `releaseBargeInFence()`
+							// can never replay stale progress over this newer live frame.
+							turn.heldHudDisplay = null;
 							turn.onHudDisplay?.(hudEvent);
 						} else {
 							// D7: Hold HUD emission while interrupting speech is evaluated; if speech

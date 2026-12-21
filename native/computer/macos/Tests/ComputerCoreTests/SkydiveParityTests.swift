@@ -14,8 +14,37 @@ struct SkydiveParityTests {
         let policy = PolicyEngine()
 
         for bundleId in ["com.apple.systempreferences", "com.apple.SystemSettings"] {
+            // Bundle-level preflight allows acquiring a lease or launching System Settings before
+            // a window exists, while actual observation/input/display-capture checks require a
+            // verified non-sensitive pane title (failing closed on nil/empty).
+            #expect(
+                policy.evaluateAppAccess(bundleId: bundleId) == .allow,
+                "Expected bundle-level app access allow for \(bundleId)"
+            )
+            for unreadableTitle in [nil, "", "   "] as [String?] {
+                #expect(
+                    policy.isSensitiveSystemSettingsPane(bundleId: bundleId, windowTitle: unreadableTitle) == true,
+                    "Expected nil/empty pane title to fail closed for \(bundleId)"
+                )
+                #expect(
+                    policy.evaluateObservation(bundleId: bundleId, windowTitle: unreadableTitle) != .allow,
+                    "Expected observation fail-closed deny for \(bundleId) title '\(unreadableTitle ?? "nil")'"
+                )
+                #expect(
+                    policy.evaluateInput(bundleId: bundleId, windowTitle: unreadableTitle) != .allow,
+                    "Expected input fail-closed deny for \(bundleId) title '\(unreadableTitle ?? "nil")'"
+                )
+                #expect(
+                    policy.evaluateVisualObservation(bundleId: bundleId, windowTitle: unreadableTitle) != .allow,
+                    "Expected visual observation fail-closed deny for \(bundleId) title '\(unreadableTitle ?? "nil")'"
+                )
+                #expect(
+                    policy.shouldExcludeFromDisplayCapture(bundleId: bundleId, windowTitle: unreadableTitle) == true,
+                    "Expected display capture fail-closed exclusion for \(bundleId) title '\(unreadableTitle ?? "nil")'"
+                )
+            }
+
             for safePane in [
-                nil,
                 "System Settings",
                 "Desktop & Dock",
                 "Appearance",
@@ -32,18 +61,18 @@ struct SkydiveParityTests {
                 "General",
                 "Date & Time",
                 "Language & Region",
-            ] as [String?] {
+            ] {
                 #expect(
                     policy.evaluateObservation(bundleId: bundleId, windowTitle: safePane) == .allow,
-                    "Expected observation allow for \(bundleId) pane '\(safePane ?? "nil")'"
+                    "Expected observation allow for \(bundleId) pane '\(safePane)'"
                 )
                 #expect(
                     policy.evaluateInput(bundleId: bundleId, windowTitle: safePane) == .allow,
-                    "Expected input allow for \(bundleId) pane '\(safePane ?? "nil")'"
+                    "Expected input allow for \(bundleId) pane '\(safePane)'"
                 )
                 #expect(
                     policy.shouldExcludeFromDisplayCapture(bundleId: bundleId, windowTitle: safePane) == false,
-                    "Expected display capture allow for \(bundleId) pane '\(safePane ?? "nil")'"
+                    "Expected display capture allow for \(bundleId) pane '\(safePane)'"
                 )
             }
 
@@ -82,8 +111,9 @@ struct SkydiveParityTests {
             }
         }
 
-        // System Settings stays user-blockable via blocked_apps.
+        // System Settings stays user-blockable via blocked_apps (including bundle-level preflight).
         let userBlocked = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.apple.systempreferences"]))
+        #expect(userBlocked.evaluateAppAccess(bundleId: "com.apple.systempreferences") != .allow)
         #expect(userBlocked.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Displays") != .allow)
         #expect(userBlocked.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Displays") != .allow)
         #expect(userBlocked.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == true)
@@ -866,5 +896,539 @@ struct SkydiveParityTests {
         #expect(r4.unchanged == false)
         #expect(r4.screenshot.imageBase64 == "BBBB")
         #expect(r4.screenshot.observationId == "obs_3")
+    }
+
+    // MARK: - 6. Wave 1 Remediation Regression Tests
+
+    @Test("R-BLOCKER-1: System Settings live AX title enrichment allows ordinary panes, denies sensitive or unreadable panes, and bypasses filter cache")
+    func systemSettingsAXTitleEnrichmentAndFilterCacheBypass() {
+        let policy = PolicyEngine()
+        let screen = CGRect(x: 0, y: 0, width: 1440, height: 900)
+        let settingsWinNoCGName = CursorWindow(
+            pid: 600,
+            id: "601",
+            bounds: CGRect(x: 100, y: 100, width: 715, height: 620),
+            layer: 0,
+            isAXWindow: true,
+            title: nil, // Simulates kCGWindowName == nil when Screen Recording is not granted
+            alpha: 1.0,
+            ownerName: "System Settings",
+            ownerBundleId: "com.apple.systempreferences"
+        )
+        let pt = CGPoint(x: 300, y: 300)
+
+        // 1. Unreadable AX title (nil) MUST fail closed.
+        let axUnreadable = AccessibilityEngine(
+            policy: policy,
+            diffEngine: AXDiffEngine(),
+            axWindowTitleResolver: { _, _ in nil }
+        )
+        let unreadableStack = axUnreadable.enrichSystemSettingsWindowTitles(in: [settingsWinNoCGName])
+        if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(
+            point: pt, windows: unreadableStack, displayBounds: [screen], onDisplay: screen.contains, policy: policy
+        ) {
+            // pass
+        } else {
+            Issue.record("Expected policyDenied when System Settings window title is unreadable (nil)")
+        }
+
+        // 2. Live AX titles for ordinary panes allow input.
+        for safeTitle in ["Desktop & Dock", "Displays"] {
+            let axSafe = AccessibilityEngine(
+                policy: policy,
+                diffEngine: AXDiffEngine(),
+                axWindowTitleResolver: { _, _ in safeTitle }
+            )
+            let safeStack = axSafe.enrichSystemSettingsWindowTitles(in: [settingsWinNoCGName])
+            #expect(safeStack.first?.title == safeTitle)
+            if case let .anchored(anchor) = CursorAnchor.diagnoseDisplayPoint(
+                point: pt, windows: safeStack, displayBounds: [screen], onDisplay: screen.contains, policy: policy
+            ) {
+                #expect(anchor.window.title == safeTitle)
+            } else {
+                Issue.record("Expected anchored allow for live AX System Settings pane '\(safeTitle)'")
+            }
+        }
+
+        // 3. Live AX titles for sensitive panes ALWAYS deny even when kCGWindowName was nil or stale!
+        let staleCGNameWin = CursorWindow(
+            pid: 600,
+            id: "601",
+            bounds: settingsWinNoCGName.bounds,
+            layer: 0,
+            isAXWindow: true,
+            title: "Displays", // Stale kCGWindowName after pane switch
+            alpha: 1.0,
+            ownerName: "System Settings",
+            ownerBundleId: "com.apple.systempreferences"
+        )
+        for sensitiveTitle in ["Privacy & Security", "Passwords", "Touch ID & Password"] {
+            let axSensitive = AccessibilityEngine(
+                policy: policy,
+                diffEngine: AXDiffEngine(),
+                axWindowTitleResolver: { _, _ in sensitiveTitle }
+            )
+            for win in [settingsWinNoCGName, staleCGNameWin] {
+                let stack = axSensitive.enrichSystemSettingsWindowTitles(in: [win])
+                #expect(stack.first?.title == sensitiveTitle)
+                if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(
+                    point: pt, windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy
+                ) {
+                    // pass
+                } else {
+                    Issue.record("Expected policyDenied for live AX System Settings pane '\(sensitiveTitle)'")
+                }
+            }
+        }
+
+        // 4. ScreenCaptureEngine bypasses 500 ms cachedFilter whenever System Settings is targeted OR on screen.
+        let engineNoSettings = ScreenCaptureEngine(
+            policy: policy,
+            secureInputProvider: { false },
+            systemSettingsOnScreenProbe: { false }
+        )
+        #expect(engineNoSettings.shouldBypassFilterCache(target: Target(appId: "com.apple.Safari")) == false)
+        #expect(engineNoSettings.shouldBypassFilterCache(target: nil) == false)
+        #expect(engineNoSettings.shouldBypassFilterCache(target: Target(appId: "com.apple.systempreferences")) == true)
+        #expect(engineNoSettings.shouldBypassFilterCache(target: Target(appId: "com.apple.SystemSettings")) == true)
+
+        let engineWithSettingsOnScreen = ScreenCaptureEngine(
+            policy: policy,
+            secureInputProvider: { false },
+            systemSettingsOnScreenProbe: { true }
+        )
+        #expect(engineWithSettingsOnScreen.shouldBypassFilterCache(target: Target(appId: "com.apple.Safari")) == true)
+        #expect(engineWithSettingsOnScreen.shouldBypassFilterCache(target: nil) == true)
+    }
+
+    @Test("R-BLOCKER-2: Pinned-window isolation rejects same-PID sibling AX windows and unannotated overlays for both keyboard and pointer input")
+    func pinnedWindowIsolationRejectsSamePIDSiblingAndUnannotatedOverlays() {
+        let policy = PolicyEngine()
+        let bounds = CGRect(x: 100, y: 100, width: 900, height: 600)
+        let clickPt = CGPoint(x: 350, y: 300)
+
+        let pinnedWin = CursorWindow(
+            pid: 500, id: "10", bounds: bounds, layer: 0, isAXWindow: true,
+            title: "Doc A", alpha: 1.0, ownerName: "Editor", ownerBundleId: "com.example.Editor"
+        )
+        let siblingAXWin = CursorWindow(
+            pid: 500, id: "11", bounds: bounds, layer: 0, isAXWindow: true,
+            title: "Doc B", alpha: 1.0, ownerName: "Editor", ownerBundleId: "com.example.Editor"
+        )
+        let unannotatedLayer0Win = CursorWindow(
+            pid: 500, id: "12", bounds: bounds, layer: 0, isAXWindow: nil,
+            title: "Doc C", alpha: 1.0, ownerName: "Editor", ownerBundleId: "com.example.Editor"
+        )
+        let sheetOverlay = CursorWindow(
+            pid: 500, id: "13", bounds: CGRect(x: 250, y: 200, width: 400, height: 220), layer: 0, isAXWindow: false,
+            title: "Sheet", alpha: 1.0, ownerName: "Editor", ownerBundleId: "com.example.Editor"
+        )
+        let modalPanel = CursorWindow(
+            pid: 500, id: "14", bounds: CGRect(x: 250, y: 200, width: 400, height: 220), layer: 8, isAXWindow: true,
+            title: "Export", alpha: 1.0, ownerName: "Editor", ownerBundleId: "com.example.Editor"
+        )
+        let filePicker = CursorWindow(
+            pid: 999, id: "300", bounds: CGRect(x: 200, y: 150, width: 600, height: 420), layer: 8, isAXWindow: false,
+            title: "Save", alpha: 1.0, ownerName: "Open and Save Panel Service",
+            ownerBundleId: "com.apple.appkit.xpc.openAndSavePanelService"
+        )
+
+        // 1. Keyboard (`type`/`key`) pinned-window overlay checks:
+        //    - Same-PID sibling AX window above pinned -> REJECTED.
+        #expect(CursorAnchor.activePinnedWindowKeyboardOverlay(pid: 500, pinnedWindowID: "10", windows: [siblingAXWin, pinnedWin]) == nil)
+        //    - Unannotated layer-0 window (`isAXWindow == nil`) -> FAILS CLOSED (REJECTED).
+        #expect(CursorAnchor.activePinnedWindowKeyboardOverlay(pid: 500, pinnedWindowID: "10", windows: [unannotatedLayer0Win, pinnedWin]) == nil)
+        //    - Modal panel / file picker BELOW pinned window -> REJECTED.
+        #expect(CursorAnchor.activePinnedWindowKeyboardOverlay(pid: 500, pinnedWindowID: "10", windows: [pinnedWin, modalPanel]) == nil)
+        #expect(CursorAnchor.activePinnedWindowKeyboardOverlay(pid: 500, pinnedWindowID: "10", windows: [pinnedWin, filePicker]) == nil)
+        //    - Missing pinned window -> REJECTED.
+        #expect(CursorAnchor.activePinnedWindowKeyboardOverlay(pid: 500, pinnedWindowID: "10", windows: [modalPanel, siblingAXWin]) == nil)
+        //    - Confirmed non-AX sheet, modal panel (layer > 0), and sandboxed file picker ABOVE pinned -> ALLOWED.
+        #expect(CursorAnchor.activePinnedWindowKeyboardOverlay(pid: 500, pinnedWindowID: "10", windows: [sheetOverlay, pinnedWin]) == sheetOverlay)
+        #expect(CursorAnchor.activePinnedWindowKeyboardOverlay(pid: 500, pinnedWindowID: "10", windows: [modalPanel, pinnedWin]) == modalPanel)
+        #expect(CursorAnchor.activePinnedWindowKeyboardOverlay(pid: 500, pinnedWindowID: "10", windows: [filePicker, pinnedWin]) == filePicker)
+
+        // 2. Pointer (`CursorAnchor.diagnose`) pinned-window isolation:
+        //    - Same-PID layer-0 sibling AX window occluding pinned window "10" -> REJECTED!
+        for occluder in [siblingAXWin, unannotatedLayer0Win] {
+            let res = CursorAnchor.diagnose(
+                pid: 500,
+                frontmostPID: 500,
+                windowID: "10",
+                windowBounds: nil,
+                point: clickPt,
+                windows: [occluder, pinnedWin],
+                scope: .desktop,
+                allowInteractiveOverlays: true,
+                policy: policy,
+                targetBundleId: "com.example.Editor",
+                onDisplay: { _ in true }
+            )
+            if case .failed = res {
+                // pass
+            } else {
+                Issue.record("Expected pinned-window diagnosis failure for same-PID layer-0 occluder \(occluder.id)")
+            }
+        }
+        //    - Confirmed non-AX sheet and layer-8 modal panel remain allowed over pinned window "10".
+        for allowedOverlay in [sheetOverlay, modalPanel] {
+            let res = CursorAnchor.diagnose(
+                pid: 500,
+                frontmostPID: 500,
+                windowID: "10",
+                windowBounds: nil,
+                point: clickPt,
+                windows: [allowedOverlay, pinnedWin],
+                scope: .desktop,
+                allowInteractiveOverlays: true,
+                policy: policy,
+                targetBundleId: "com.example.Editor",
+                onDisplay: { _ in true }
+            )
+            #expect(res == .anchored(CursorAnchor(point: clickPt, window: allowedOverlay)))
+        }
+    }
+
+    @Test("R-MAJOR-1: Drag schedule avoids Int overflow, fast/display drags reject denied endpoints before mouseDown, and long drag sleeps abort on lease interrupt")
+    func dragOverflowSafetyInterruptibleSleepAndEndpointPolicyGate() async throws {
+        // 1. Overflow-safe schedule for huge `duration_ms` (never traps SIGILL).
+        let hugeMax = InputEngine.computeDragSchedule(durationMs: Int.max, waypointCount: 0)
+        #expect(hugeMax.steps == 1_000)
+        #expect(hugeMax.stepNs == UInt64.max)
+
+        let tenTrillion = InputEngine.computeDragSchedule(durationMs: 10_000_000_000_000, waypointCount: 0)
+        #expect(tenTrillion.steps == 1_000)
+        #expect(tenTrillion.stepNs == 10_000_000_000_000_000)
+
+        let zeroInstant = InputEngine.computeDragSchedule(durationMs: 0, waypointCount: 2)
+        #expect(zeroInstant.steps == 3 && zeroInstant.stepNs == 0)
+
+        let policy = PolicyEngine()
+        let target = Target(appId: "com.lemon.lvoverseas")
+        let leaseMgr = LeaseManager()
+        let focusEpoch = FocusEpochTracker()
+        let lease = try leaseMgr.acquire(sessionId: "s_drag", turnId: nil, workerId: nil, mode: .input, target: target, ttlSeconds: 30, cursorScope: .desktop)
+        let allowedBounds = Rect(x: 0, y: 0, width: 1000, height: 1000)
+
+        // Pre-populate FocusEpochTracker covering the entire 1000x1000 area to prove display-wide
+        // drag NEVER skips destination policy diagnosis via epoch cache!
+        focusEpoch.recordValidated(
+            leaseId: lease.leaseId,
+            target: target,
+            observedEpoch: focusEpoch.currentEpoch,
+            windowBounds: allowedBounds
+        )
+
+        let postedLock = NSLock()
+        nonisolated(unsafe) var postedCount = 0
+        nonisolated(unsafe) var diagnosedPoints: [CGPoint] = []
+        let deniedEnd = CGPoint(x: 600, y: 500)
+
+        let input = InputEngine(
+            policy: policy,
+            leaseManager: leaseMgr,
+            axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch),
+            captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false }),
+            physicalMonitor: PhysicalInputMonitor(),
+            focusEpoch: focusEpoch,
+            destinationDiagnoser: { _, pt in
+                if let pt {
+                    postedLock.withLock { diagnosedPoints.append(pt) }
+                    if pt.x >= 550 {
+                        return .policyDenied(code: "policy_denied", message: "Denied window at drag endpoint")
+                    }
+                }
+                return .valid(anchor: nil, windowBounds: allowedBounds)
+            },
+            eventPoster: { _ in
+                postedLock.withLock { postedCount += 1 }
+            }
+        )
+
+        let dest = InputEngine.InputDestination(lease: lease, target: target, allowDisplayWideDispatch: true)
+
+        // 2. Instant 0ms display-wide drag into a denied endpoint MUST fail with 403 BEFORE posting any events!
+        do {
+            _ = try await input.performDrag(
+                input: dest,
+                label: "Dragging",
+                from: CGPoint(x: 100, y: 100),
+                waypoints: [CGPoint(x: 300, y: 300)],
+                to: deniedEnd,
+                button: .left,
+                durationMs: 0,
+                modifiers: []
+            )
+            Issue.record("Expected 403 policy_denied for instant drag into denied endpoint")
+        } catch let err as ComputerAPIError {
+            #expect(err.httpStatus == 403)
+            #expect(err.code == "policy_denied")
+        }
+        #expect(postedLock.withLock { postedCount } == 0)
+        #expect(postedLock.withLock { diagnosedPoints.contains(deniedEnd) })
+
+        // 3. Long per-step drag sleep (durationMs = 500_000 -> 500 ms per step across 1,000 steps)
+        //    MUST abort promptly (<= 350 ms) when the lease is interrupted by the user!
+        let startTime = ProcessInfo.processInfo.systemUptime
+        let dragTask = Task {
+            try await input.performDrag(
+                input: dest,
+                label: "Dragging",
+                from: CGPoint(x: 100, y: 100),
+                waypoints: [],
+                to: CGPoint(x: 400, y: 400),
+                button: .left,
+                durationMs: 500_000,
+                modifiers: []
+            )
+        }
+        try await Task.sleep(nanoseconds: 40_000_000)
+        _ = leaseMgr.interruptByUser(reason: "human_mouse_move")
+        do {
+            _ = try await dragTask.value
+            Issue.record("Expected LeaseError.userInterrupted during long drag sleep")
+        } catch let leaseErr as LeaseError {
+            if case .userInterrupted = leaseErr {
+                // pass
+            } else {
+                Issue.record("Unexpected LeaseError: \(leaseErr)")
+            }
+        }
+        let elapsedSec = ProcessInfo.processInfo.systemUptime - startTime
+        #expect(elapsedSec < 0.45, "Long drag step sleep should abort well before 500ms step duration (got \(elapsedSec)s)")
+        #expect(leaseMgr.heldKeyIdentities(leaseId: lease.leaseId).isEmpty)
+    }
+
+    @Test("R-MAJOR-2: performMouseUp keeps held-button emergency release if post(up) fails and performMouseDown rolls back modifiers on error")
+    func mouseDownModifierRollbackAndMouseUpPreservesEmergencyReleaseOnFailure() throws {
+        let policy = PolicyEngine()
+        let target = Target(appId: "com.example.Canvas")
+        let leaseMgr = LeaseManager()
+        let focusEpoch = FocusEpochTracker()
+        let lease = try leaseMgr.acquire(sessionId: "s_mouse", turnId: nil, workerId: nil, mode: .input, target: target, ttlSeconds: 30, cursorScope: .desktop)
+        let allowedBounds = Rect(x: 0, y: 0, width: 1000, height: 1000)
+
+        let stateLock = NSLock()
+        nonisolated(unsafe) var failDestinationOnCall = -1
+        nonisolated(unsafe) var diagnoseCallCount = 0
+        nonisolated(unsafe) var postedTypes: [CGEventType] = []
+
+        let input = InputEngine(
+            policy: policy,
+            leaseManager: leaseMgr,
+            axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch),
+            captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false }),
+            physicalMonitor: PhysicalInputMonitor(),
+            focusEpoch: focusEpoch,
+            destinationDiagnoser: { _, _ in
+                let call = stateLock.withLock { () -> Int in
+                    diagnoseCallCount += 1
+                    return diagnoseCallCount
+                }
+                let shouldFail = stateLock.withLock { failDestinationOnCall > 0 && call >= failDestinationOnCall }
+                if shouldFail {
+                    return .policyDenied(code: "policy_denied", message: "Simulated post destination denial")
+                }
+                return .valid(anchor: nil, windowBounds: allowedBounds)
+            },
+            eventPoster: { ev in
+                stateLock.withLock { postedTypes.append(ev.type) }
+            }
+        )
+        let dest = InputEngine.InputDestination(lease: lease, target: target, allowDisplayWideDispatch: true)
+
+        // 1. mouse_down registers both modifier and paired emergency mouseUp.
+        try input.performMouseDown(input: dest, at: CGPoint(x: 200, y: 200), button: .left, modifiers: ["shift"])
+        #expect(leaseMgr.heldKeyIdentities(leaseId: lease.leaseId) == ["shift", "mouse:left"])
+
+        // 2. If `post(up)` fails (destination denied right on the mouseUp post!), emergency release MUST remain registered!
+        //    In performMouseUp: call +1 = initial validateDestination, +2 = moveEv post, +3 = up post.
+        let baseCalls = stateLock.withLock { diagnoseCallCount }
+        stateLock.withLock { failDestinationOnCall = baseCalls + 3 }
+        #expect(throws: ComputerAPIError.self) {
+            try input.performMouseUp(input: dest, at: CGPoint(x: 220, y: 220), button: .left, modifiers: ["shift"])
+        }
+        #expect(leaseMgr.heldKeyIdentities(leaseId: lease.leaseId).contains("mouse:left"))
+
+        // 3. When `performMouseUp` succeeds, both `"mouse:left"` and `"shift"` clear cleanly.
+        stateLock.withLock { failDestinationOnCall = -1 }
+        try input.performMouseUp(input: dest, at: CGPoint(x: 220, y: 220), button: .left, modifiers: ["shift"])
+        #expect(leaseMgr.heldKeyIdentities(leaseId: lease.leaseId).isEmpty)
+
+        // 4. If `performMouseDown` fails on `moveEv`/`down` AFTER pushing `"shift"`, `"shift"` rolls back immediately!
+        let base2 = stateLock.withLock { diagnoseCallCount }
+        // Call +1 = initial validateDestination, +2 = shift keyDown post (succeeds!), +3 = moveEv post (fails!).
+        stateLock.withLock { failDestinationOnCall = base2 + 3 }
+        #expect(throws: ComputerAPIError.self) {
+            try input.performMouseDown(input: dest, at: CGPoint(x: 200, y: 200), button: .left, modifiers: ["shift"])
+        }
+        #expect(leaseMgr.heldKeyIdentities(leaseId: lease.leaseId).isEmpty)
+    }
+
+    @Test("R-MAJOR-3: Desktop inline screenshots cache with target=nil, preserve display-wide clickability, and deduplicate across click -> type")
+    func desktopInlineScreenshotTargetNilAndDedupConsistency() throws {
+        let policy = PolicyEngine()
+        let capcut = Target(appId: "com.lemon.lvoverseas", windowId: "42")
+        let otherApp = Target(appId: "com.apple.Finder")
+        let desktopLease = LeaseInfo(
+            leaseId: "l_desk", mode: .input, sessionId: "s1", turnId: nil, workerId: nil,
+            target: capcut, acquiredAt: 0, expiresAt: 100, cursorScope: .desktop
+        )
+        let appLease = LeaseInfo(
+            leaseId: "l_app", mode: .input, sessionId: "s1", turnId: nil, workerId: nil,
+            target: capcut, acquiredAt: 0, expiresAt: 100, cursorScope: .app
+        )
+
+        // 1. Desktop inline scope always captures full display with target=nil and stable display scopeKey.
+        let deskMain = InputEngine.inlineScreenshotScope(lease: desktopLease, target: capcut, displayId: nil)
+        #expect(deskMain.windowScoped == false)
+        #expect(deskMain.captureTarget == nil)
+        #expect(deskMain.scopeKey == "display:main")
+
+        let deskExt = InputEngine.inlineScreenshotScope(lease: desktopLease, target: capcut, displayId: "2")
+        #expect(deskExt.windowScoped == false)
+        #expect(deskExt.captureTarget == nil)
+        #expect(deskExt.scopeKey == "display:2")
+
+        let appScope = InputEngine.inlineScreenshotScope(lease: appLease, target: capcut, displayId: nil)
+        #expect(appScope.windowScoped == true)
+        #expect(appScope.captureTarget == capcut)
+        #expect(appScope.scopeKey == "com.lemon.lvoverseas::42")
+
+        // 2. ScreenCaptureEngine cached frame target is ALWAYS nil for windowScoped == false.
+        #expect(ScreenCaptureEngine.cachedFrameTarget(requestedTarget: capcut, windowScoped: false) == nil)
+        #expect(ScreenCaptureEngine.cachedFrameTarget(requestedTarget: capcut, windowScoped: true) == capcut)
+
+        // 3. Cached desktop inline frame stays clickable anywhere on the display (even for another target app).
+        let capture = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
+        let geom = FrameGeometry(
+            native: try FrameSize(width: 2880, height: 1800),
+            modelVisible: try FrameSize(width: 1280, height: 800),
+            captureBounds: Rect(x: 0, y: 0, width: 1440, height: 900)
+        )
+        capture.cacheFrame(RecordedFrameMetadata(
+            observationId: "obs_inline_1",
+            frameId: "f_inline_1",
+            target: ScreenCaptureEngine.cachedFrameTarget(requestedTarget: deskMain.captureTarget, windowScoped: deskMain.windowScoped),
+            geometry: geom,
+            captureBounds: Rect(x: 0, y: 0, width: 1440, height: 900),
+            capturedAt: 1.0
+        ))
+        let input = InputEngine(
+            policy: policy,
+            leaseManager: LeaseManager(),
+            axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine()),
+            captureEngine: capture,
+            physicalMonitor: PhysicalInputMonitor()
+        )
+        let resolved = try input.resolveDesktopPoint(
+            observationId: "obs_inline_1",
+            frameId: "f_inline_1",
+            x: 640,
+            y: 400,
+            expectedTarget: otherApp,
+            lease: desktopLease
+        )
+        #expect(resolved.isDisplayFrame == true)
+
+        // 4. executeBatch preserves lastUsedDisplayFrame across non-pointer actions (click -> type -> key -> wait).
+        var usedDisp = InputEngine.nextUsedDisplayFrame(
+            current: false,
+            action: .click(observationId: "obs_inline_1", frameId: "f_inline_1", x: 10, y: 10, button: .left, modifiers: []),
+            stepUsedDisplayFrame: true
+        )
+        #expect(usedDisp == true)
+        for nonPointer in [
+            ComputerAction.type(observationId: "obs_inline_1", text: "hello"),
+            .key(observationId: "obs_inline_1", keys: ["enter"], phase: .press),
+            .pasteText(observationId: "obs_inline_1", text: "paste", keys: ["meta", "v"], clipboardPolicy: "restore"),
+            .wait(observationId: "obs_inline_1", durationMs: 10),
+        ] {
+            usedDisp = InputEngine.nextUsedDisplayFrame(current: usedDisp, action: nonPointer, stepUsedDisplayFrame: false)
+            #expect(usedDisp == true, "Non-pointer batch action must not clobber lastUsedDisplayFrame")
+        }
+
+        // 5. SHA-256 dedup stays consistent across alternating click -> type steps on `.desktop` lease.
+        let dedup = InlineScreenshotDeduplicator()
+        let clickShot = InlineScreenshot(
+            observationId: "obs_inline_1", frameId: "f_inline_1", mimeType: "image/jpeg",
+            imageBase64: "DATA", width: 1280, height: 800, geometry: geom,
+            windowTitle: nil, sha256: "same_hash"
+        )
+        let typeShot = InlineScreenshot(
+            observationId: "obs_inline_2", frameId: "f_inline_2", mimeType: "image/jpeg",
+            imageBase64: "DATA", width: 1280, height: 800, geometry: geom,
+            windowTitle: nil, sha256: "same_hash"
+        )
+        let afterClick = dedup.resolve(
+            leaseId: desktopLease.leaseId,
+            scopeKey: deskMain.scopeKey,
+            captured: clickShot,
+            isFrameStillCached: { o, f in capture.lookupFrame(observationId: o, frameId: f) != nil }
+        )
+        #expect(afterClick.unchanged == false)
+        let afterType = dedup.resolve(
+            leaseId: desktopLease.leaseId,
+            scopeKey: InputEngine.inlineScreenshotScope(lease: desktopLease, target: capcut, displayId: nil).scopeKey,
+            captured: typeShot,
+            isFrameStillCached: { o, f in capture.lookupFrame(observationId: o, frameId: f) != nil }
+        )
+        #expect(afterType.unchanged == true)
+        #expect(afterType.screenshot.imageBase64 == nil)
+        #expect(afterType.screenshot.frameId == "f_inline_1")
+    }
+
+    @Test("D2/D4/D5/R-MINOR-5: Scroll badge clears micro-pill in normal & mirrorY, triple-click ring 3 renders under Reduce Motion, QA renderer includes right/triple click, and visual wait honors >60s timeouts")
+    @MainActor
+    func cursorGeometryQATilesAndUnclampedVisualWait() async throws {
+        // D2: Scroll chevron capsule bottom (including 0.5 * stroke width) under +/-0.8 scale clears micro-pill by >= 6pt.
+        let rect = AgentCursorView.scrollChevronBadgeRect
+        let halfStroke = AgentCursorView.scrollChevronBadgeStrokeWidth * 0.5
+        let scaledMaxY = (rect.maxY + halfStroke) * 0.8
+        let normalPill = CursorBadgeLayout.rect(at: CGPoint(x: 200, y: 200), in: CGRect(x: 0, y: 0, width: 1440, height: 900), width: 100)
+        let mirroredPill = CursorBadgeLayout.rect(at: CGPoint(x: 200, y: 892), in: CGRect(x: 0, y: 0, width: 1440, height: 900), width: 100)
+        #expect(normalPill.minY - scaledMaxY >= 6.0, "Normal scroll badge gap should be >= 6pt (got \(normalPill.minY - scaledMaxY))")
+        // When mirrorY == true, capsule top is `-scaledMaxY` and pill bottom is `mirroredPill.maxY` (-22).
+        let mirroredGap = (-scaledMaxY) - mirroredPill.maxY
+        #expect(mirroredGap >= 6.0, "Mirrored scroll badge gap should be >= 6pt (got \(mirroredGap))")
+
+        // D4: Reduce Motion static click progress (0.36) comfortably clears both ring 2 (0.14) and ring 3 (0.26).
+        let reducedFrame = CursorMotion(
+            from: .zero, to: CGPoint(x: 100, y: 100), mode: .doubleClick, at: 0, reducedMotion: true
+        ).frame(at: 0)
+        #expect(reducedFrame.progress == 0.36)
+        #expect(AgentCursorView.rippleSecondRingThreshold == 0.14)
+        #expect(AgentCursorView.rippleThirdRingThreshold == 0.26)
+        #expect(reducedFrame.progress > AgentCursorView.rippleThirdRingThreshold)
+
+        // D5: QA cursor snapshot renderer outputs right-click and triple-click tiles without creating visible windows.
+        let tmpDir = FileManager.default.temporaryDirectory.appendingPathComponent("qa-cursor-remediation-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+        let artifacts = try QASnapshotRenderer.renderCursorSnapshots(to: tmpDir)
+        let names = Set(artifacts.map(\.filename))
+        #expect(names.contains("cursor-right-click-ripple.png"))
+        #expect(names.contains("cursor-triple-click-ripple.png"))
+        #expect(names.contains("cursor-states-sheet.png"))
+
+        // R-MINOR-5: Single-shot visual wait honors caller timeoutMs > 60_000 and stops cleanly on shouldContinue() == false.
+        let engine = ScreenCaptureEngine(policy: PolicyEngine(), secureInputProvider: { false })
+        let black = try Self.makeSolidCGImage(gray: 20)
+        let stopLock = NSLock()
+        nonisolated(unsafe) var polls = 0
+        let outcome = try await engine.waitForVisualTrigger(
+            kind: .visualChange,
+            target: Target(appId: "com.lemon.lvoverseas"),
+            region: nil,
+            threshold: 0.5,
+            timeoutMs: 120_000,
+            pollIntervalMs: 10,
+            singleShotSampler: {
+                stopLock.withLock { polls += 1 }
+                return black
+            },
+            shouldContinue: { stopLock.withLock { polls < 2 } }
+        )
+        #expect(outcome.matched == false)
+        #expect(outcome.framesScanned == 2)
     }
 }

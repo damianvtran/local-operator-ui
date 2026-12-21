@@ -540,6 +540,32 @@ public struct CursorAnchor: Equatable, Sendable {
         return .anchored(CursorAnchor(point: point, window: topHit))
     }
 
+    /// Selects an eligible active keyboard-input overlay (sandboxed Open/Save file picker or
+    /// same-PID sheet/popover/modal panel) when focus moved away from a pinned `pinnedWindowID`.
+    ///
+    /// Strict pinned-window isolation invariants:
+    /// 1. `pinnedWindowID` (for `pid`) must exist in `windows`, and the overlay MUST be z-ordered
+    ///    strictly ABOVE `pinnedWindowID` (lower index in front-to-back `windows`).
+    /// 2. Same-PID overlays require `win.layer > 0 || win.isAXWindow == false` — failing closed
+    ///    when `isAXWindow == nil` or `true` on layer 0 so sibling AX document windows NEVER bypass
+    ///    window pinning.
+    /// 3. Sandboxed Open/Save file pickers (`win.isSandboxedFilePanel`) are allowed when in a
+    ///    standard/modal layer and z-ordered above `pinnedWindowID`.
+    public static func activePinnedWindowKeyboardOverlay(
+        pid: Int32,
+        pinnedWindowID: String,
+        windows: [CursorWindow]
+    ) -> CursorWindow? {
+        guard let pinnedIndex = windows.firstIndex(where: { $0.pid == pid && $0.id == pinnedWindowID }) else {
+            return nil
+        }
+        return windows[..<pinnedIndex].first { win in
+            guard win.isStandardOrModalLayer else { return false }
+            if win.isSandboxedFilePanel { return true }
+            return win.pid == pid && win.id != pinnedWindowID && (win.layer > 0 || win.isAXWindow == false)
+        }
+    }
+
     public static func diagnose(
         pid: Int32, frontmostPID: Int32?, windowID: String?, windowBounds: CGRect?,
         point: CGPoint?, windows: [CursorWindow], scope: CursorScope = .desktop,
@@ -650,7 +676,14 @@ public struct CursorAnchor: Equatable, Sendable {
                 }
 
                 // 2. Same-PID sheets, popovers, and modal panels (`layer 0...8`).
-                if topHit.pid == pid && topHit.isStandardOrModalLayer && (scope == .app || isTargetFrontmost) {
+                //    When pinned to `windowID` and `topHit` is a different window, require either an
+                //    elevated modal/panel layer (`layer > 0`) OR a confirmed non-AX overlay
+                //    (`isAXWindow == false`) so same-PID layer-0 sibling AX document windows (and
+                //    unannotated `isAXWindow == nil` windows) NEVER bypass `windowID` pinning.
+                let allowedPinnedSamePIDOverlay = (windowID == nil)
+                    || (topHit.id == windowID)
+                    || (topHit.layer > 0 || topHit.isAXWindow == false)
+                if topHit.pid == pid && topHit.isStandardOrModalLayer && allowedPinnedSamePIDOverlay && (scope == .app || isTargetFrontmost) {
                     let bid = topHit.ownerBundleId ?? targetBundleId
                     guard policy == nil || policyAllows(bid, topHit.title) else {
                         return .failed(CursorAnchorFailure(

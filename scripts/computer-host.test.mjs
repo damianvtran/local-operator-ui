@@ -18199,3 +18199,128 @@ test("Skydive-parity: speech-onset desktop prewarm (debounced 1.5s, 404-tolerant
 		cleanup();
 	}
 });
+
+test("D1 & R-MINOR-4: ComputerTurnDispatcher keeps live active-worker HUD progress visible during barge-in without TTS or stale heldHudDisplay replay, and prefers Core admission request_id for Stage B steer_id", async (t) => {
+	const r = await admissionRig(t);
+	const { stream, dispatcher, feed, bound } = r;
+	const { deps } = dispatcher;
+	const displayed = [];
+	const spoken = [];
+	const steerRequests = [];
+
+	deps.displayHud = async (_bindingId, _messageId, text, _requestId, state) => {
+		displayed.push({ text, state });
+		return { displayed: true };
+	};
+	deps.requestServerVoiceSpeak = async (_relay, _sessionId, messageId) => {
+		spoken.push(messageId);
+	};
+	deps.getFetch = () => async (url, init) => {
+		const urlStr = String(url);
+		if (
+			urlStr.includes("/v1/desktop/computer/workers/") &&
+			urlStr.endsWith("/steer")
+		) {
+			steerRequests.push(JSON.parse(init.body));
+			return Response.json({ ok: true });
+		}
+		return Response.json({ request_id: "req_initial" });
+	};
+
+	// Launch a live direct turn so ComputerTurnDispatcher is actively observing SSE.
+	dispatcher.dispatchDirectSubmit("b", "req_initial", "ack_1", "Edit video");
+	await drainAdmission();
+
+	// 1. Fence barge-in BEFORE worker starts and emit an older pre-worker HUD frame (populates heldHudDisplay).
+	dispatcher.markBargeInPending("b");
+	await feed({
+		type: "computer_hud_display",
+		text: "Old pre-worker step",
+		state: "working",
+		speak: true,
+		message_id: "msg_old",
+		generation: 1,
+		hud_seq: 1,
+		source: "system2",
+	});
+	await drainAdmission();
+	assert.equal(
+		displayed.length,
+		0,
+		"pre-worker HUD frame must stay held behind barge-in fence",
+	);
+
+	// 2. Worker starts while user is speaking a non-stopping steer.
+	await feed({ type: "computer_worker_started", worker_id: "cw_live_steer" });
+	assert.equal(stream.activeWorkerId, "cw_live_steer");
+
+	// 3. Non-terminal active-worker HUD frame MUST pass through ComputerTurnDispatcher immediately,
+	//    MUST NOT trigger TTS while barge-in is pending, and MUST clear stale heldHudDisplay.
+	await feed({
+		type: "computer_hud_display",
+		text: "Trimming clip in CapCut",
+		state: "acting",
+		speak: true,
+		message_id: "msg_acting",
+		generation: 1,
+		hud_seq: 2,
+		source: "system2",
+	});
+	await drainAdmission();
+	assert.deepEqual(displayed, [
+		{ text: "Trimming clip in CapCut", state: "streaming" },
+	]);
+	assert.deepEqual(
+		spoken,
+		[],
+		"TTS must remain suppressed while barge-in speech is pending",
+	);
+
+	// 4. Releasing barge-in (e.g., bystander / non-stopping) MUST NOT replay the older pre-worker held frame!
+	dispatcher.releaseBargeInPending("b");
+	await drainAdmission();
+	assert.deepEqual(
+		displayed,
+		[{ text: "Trimming clip in CapCut", state: "streaming" }],
+		"stale pre-worker heldHudDisplay must not overwrite newer live worker progress on releaseBargeInFence",
+	);
+
+	// 5. Re-fence barge-in and verify terminal HUD frame stays held until release, then replays!
+	dispatcher.markBargeInPending("b");
+	await feed({
+		type: "computer_hud_display",
+		text: "Finished clip",
+		state: "done",
+		speak: false,
+		generation: 1,
+		hud_seq: 3,
+		source: "system2",
+	});
+	await drainAdmission();
+	assert.equal(
+		displayed.length,
+		1,
+		"terminal HUD frame must remain held during barge-in even with active worker",
+	);
+	dispatcher.releaseBargeInPending("b");
+	await drainAdmission();
+	assert.deepEqual(displayed, [
+		{ text: "Trimming clip in CapCut", state: "streaming" },
+		{ text: "Finished clip", state: undefined },
+	]);
+
+	// 6. R-MINOR-4: Stage B live transcript admitted prefers Core's admission.request_id for backup steer_id.
+	dispatcher.dispatchLiveTranscriptAdmitted("b", bound, {
+		type: "transcript.admitted",
+		segment_seq: 1,
+		text: "Keep the intro music",
+		path: "live",
+		admission: { request_id: "core_admitted_req_42" },
+	});
+	await drainAdmission();
+	assert.equal(steerRequests.length, 1);
+	assert.equal(steerRequests[0].steer_id, "core_admitted_req_42");
+	assert.equal(steerRequests[0].instruction, "Keep the intro music");
+
+	dispatcher.abortAll();
+});

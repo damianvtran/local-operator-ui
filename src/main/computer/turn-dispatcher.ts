@@ -717,9 +717,15 @@ export class ComputerTurnDispatcher {
 				onHudDisplay: (ev) => {
 					// Cancel generic `"Thinking…"` timer immediately on the VERY FIRST HUD event!
 					this.clearThinkingTimer(bindingId);
+					// While a ComputerUseWorker is actively running, let live non-terminal HUD
+					// progress flow through during non-stopping steering speech; keep terminal
+					// frames and non-worker turns held behind the barge-in fence.
+					const suppressForBargeIn =
+						this.bargeInPendingBindings.has(bindingId) &&
+						(ev.isTerminal || this.deps.streamManager.activeWorkerId === null);
 					if (
 						!this.isDirectTaskActive(bindingId, task) ||
-						this.bargeInPendingBindings.has(bindingId) ||
+						suppressForBargeIn ||
 						this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
 					) {
 						return;
@@ -738,9 +744,13 @@ export class ComputerTurnDispatcher {
 							const ok = await beforeFinalDisplay();
 							if (!ok || isStopped()) return;
 						}
+						const suppressQueuedForBargeIn =
+							this.bargeInPendingBindings.has(bindingId) &&
+							(ev.isTerminal ||
+								this.deps.streamManager.activeWorkerId === null);
 						if (
 							!this.isDirectTaskActive(bindingId, task) ||
-							this.bargeInPendingBindings.has(bindingId) ||
+							suppressQueuedForBargeIn ||
 							this.deps.leaseManager.getBindingSessionId(bindingId) !==
 								sessionId
 						) {
@@ -768,8 +778,15 @@ export class ComputerTurnDispatcher {
 							terminalHudDisplayed = true;
 						}
 						// Speech is an effect of an accepted display, not of receiving SSE.
-						// Stay behind working/ack even for a buffered frame with a durable ID.
-						if (displayed && !isStopped() && ev.speak && ev.mode !== "clear") {
+						// Stay behind working/ack even for a buffered frame with a durable ID,
+						// and never speak over active barge-in speech even when visual progress stays live.
+						if (
+							displayed &&
+							!isStopped() &&
+							!this.bargeInPendingBindings.has(bindingId) &&
+							ev.speak &&
+							ev.mode !== "clear"
+						) {
 							if (ev.messageId) {
 								tryRequestServerVoiceSpeak(ev.messageId);
 							} else {
@@ -1473,12 +1490,22 @@ export class ComputerTurnDispatcher {
 		this.deps.onMarkLiveCueConsumed();
 
 		// Backup worker steer in parallel if a ComputerUseWorker is currently active.
+		// Prefer Core's admitted `request_id` as `steer_id` so Core deduplicates cleanly.
 		if (activeWorkerId && trimmedUserText) {
+			const admissionObj =
+				event.admission && typeof event.admission === "object"
+					? (event.admission as Record<string, unknown>)
+					: null;
+			const admissionRequestId =
+				typeof admissionObj?.request_id === "string" &&
+				admissionObj.request_id.trim()
+					? admissionObj.request_id.trim()
+					: null;
 			this.fireBackupWorkerSteer(
 				bound.relay,
 				activeWorkerId,
 				trimmedUserText,
-				requestId,
+				admissionRequestId ?? requestId,
 			);
 		}
 

@@ -475,10 +475,15 @@ public final class LeaseManager: @unchecked Sendable {
     }
 
     /// The closures must only post prepared events, never query AX or reenter this manager.
+    /// When `discardKeyIdentity` is non-nil, the matching held-input emergency release is removed
+    /// atomically AFTER `post()` succeeds while still holding `lock` — so a failed or refused
+    /// `postGlobalInput` NEVER drops a stuck button's emergency release, and a successful release
+    /// cannot race an interrupt to double-fire.
     @discardableResult
     public func postGlobalInput(
         lease: LeaseInfo,
         keyIdentity: String? = nil,
+        discardKeyIdentity: String? = nil,
         post: () -> Void,
         release: (() -> Void)? = nil
     ) throws -> UUID? {
@@ -489,6 +494,12 @@ public final class LeaseManager: @unchecked Sendable {
               active.sessionId == lease.sessionId, active.workerId == lease.workerId, clock() < active.expiresAt
         else { throw LeaseError.leaseInvalidOrExpired(leaseId: lease.leaseId) }
         post()
+        if let discardKeyIdentity {
+            let canonical = discardKeyIdentity.lowercased()
+            if let index = held.lastIndex(where: { $0.leaseID == active.leaseId && $0.keyIdentity == canonical }) {
+                held.remove(at: index)
+            }
+        }
         guard let release else { return nil }
         let id = UUID()
         held.append((id, active.leaseId, keyIdentity?.lowercased(), release))

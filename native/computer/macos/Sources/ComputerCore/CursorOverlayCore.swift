@@ -281,6 +281,8 @@ package struct CursorMotion {
         switch mode {
         case .click, .doubleClick:
             let phase = landed / (reduced ? 0.24 : (mode == .click ? 0.34 : 0.46))
+            // Keep Reduce Motion static progress (0.36) comfortably past both concentric
+            // ripple ring thresholds (0.14 and 0.26) so double- and triple-click stay distinct.
             let progress = reduced && phase < 1 ? 0.36 : min(1, phase)
             return Frame(point: target, mode: mode, progress: progress, animating: phase < 1)
         case .thinking, .typing:

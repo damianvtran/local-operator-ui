@@ -94,6 +94,18 @@ public final class AgentCursorView: NSView {
         didSet { needsDisplay = true }
     }
 
+    /// Unscaled glyph-space rect of the vertical scroll chevron capsule beside the pointer arrow
+    /// (rendered inside the `±0.8x` arrow transform so its bottom stays at ~15.70 pt, leaving
+    /// a ~6.30 pt vertical gap clear of the micro-pill at `y = 22..44 pt` in both normal and
+    /// `mirrorY == true` orientations).
+    nonisolated package static let scrollChevronBadgeRect = CGRect(x: 18.0, y: -2.0, width: 16.0, height: 21.0)
+    nonisolated package static let scrollChevronBadgeStrokeWidth: CGFloat = 1.25
+    /// Concentric click-ripple phase thresholds (ring 2 & ring 3). Chosen below Reduce Motion's
+    /// static progress (`0.36`) so all three rings render clearly on `triple_click` even with
+    /// Reduce Motion enabled.
+    nonisolated package static let rippleSecondRingThreshold: CGFloat = 0.14
+    nonisolated package static let rippleThirdRingThreshold: CGFloat = 0.26
+
     private static let charcoalFill = NSColor(srgbRed: 0x14 / 255.0, green: 0x15 / 255.0, blue: 0x18 / 255.0, alpha: 1.0)
     private static let charcoalTopSheen = NSColor(srgbRed: 0x22 / 255.0, green: 0x26 / 255.0, blue: 0x30 / 255.0, alpha: 1.0)
     private static let slateContrastRing = NSColor(srgbRed: 15.0 / 255.0, green: 23.0 / 255.0, blue: 42.0 / 255.0, alpha: 1.0)
@@ -210,9 +222,10 @@ public final class AgentCursorView: NSView {
             if mode == .hover { drawHoverHalo(in: ctx) }
             drawAngledArrow(in: ctx, scale: 1)
             if mode == .scroll {
-                // Always render the directional scroll chevron badge beside the cursor
-                // even when a text micro-pill label is also shown.
-                drawScrollChevronBadge(in: ctx, origin: CGPoint(x: 18, y: 1))
+                // Always render the compact directional scroll chevron badge beside the cursor
+                // even when a text micro-pill label is also shown (clear of the pill in both
+                // normal and `mirrorY` orientations).
+                drawScrollChevronBadge(in: ctx, origin: Self.scrollChevronBadgeRect.origin)
             } else if labelText == nil && mode == .thinking {
                 drawThinkingRing(in: ctx, center: CGPoint(x: 24, y: 23), phase: animationProgress)
             }
@@ -351,12 +364,12 @@ public final class AgentCursorView: NSView {
 
         drawSingleRing(phase: p, minDiameter: 12.0, maxDiameter: 42.0, strokeWidth: 2.2)
 
-        if ringCount >= 2 && p >= 0.18 {
-            let secondPhase = max(0.0, min(1.0, (p - 0.18) / 0.82))
+        if ringCount >= 2 && p >= Self.rippleSecondRingThreshold {
+            let secondPhase = max(0.0, min(1.0, (p - Self.rippleSecondRingThreshold) / (1.0 - Self.rippleSecondRingThreshold)))
             drawSingleRing(phase: secondPhase, minDiameter: 10.0, maxDiameter: 30.0, strokeWidth: 1.8)
         }
-        if ringCount >= 3 && p >= 0.34 {
-            let thirdPhase = max(0.0, min(1.0, (p - 0.34) / 0.66))
+        if ringCount >= 3 && p >= Self.rippleThirdRingThreshold {
+            let thirdPhase = max(0.0, min(1.0, (p - Self.rippleThirdRingThreshold) / (1.0 - Self.rippleThirdRingThreshold)))
             drawSingleRing(phase: thirdPhase, minDiameter: 8.0, maxDiameter: 22.0, strokeWidth: 1.5)
         }
     }
@@ -553,13 +566,20 @@ public final class AgentCursorView: NSView {
     }
 
     /// Compact dark capsule badge beside the arrow displaying crisp vertical `↑↓` scroll chevrons.
+    /// Sized to `16 × 21` at `(18, -2)` so under the `±0.8x` arrow transform its outer stroke ends
+    /// at `15.70 pt`, keeping a clean `6.30 pt` vertical gap from the micro-pill (`22..44 pt`).
     private func drawScrollChevronBadge(in ctx: CGContext, origin: CGPoint) {
         ctx.saveGState()
-        let rect = CGRect(x: origin.x, y: origin.y, width: 18.0, height: 26.0)
-        let pill = CGPath(roundedRect: rect, cornerWidth: 9.0, cornerHeight: 9.0, transform: nil)
+        let rect = CGRect(
+            x: origin.x,
+            y: origin.y,
+            width: Self.scrollChevronBadgeRect.width,
+            height: Self.scrollChevronBadgeRect.height
+        )
+        let pill = CGPath(roundedRect: rect, cornerWidth: 8.0, cornerHeight: 8.0, transform: nil)
 
         ctx.saveGState()
-        ctx.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 4.0, color: NSColor.black.withAlphaComponent(0.34).cgColor)
+        ctx.setShadow(offset: CGSize(width: 0, height: -1.5), blur: 3.5, color: NSColor.black.withAlphaComponent(0.34).cgColor)
         ctx.addPath(pill)
         ctx.setFillColor(Self.charcoalFill.withAlphaComponent(0.90).cgColor)
         ctx.fillPath()
@@ -567,30 +587,30 @@ public final class AgentCursorView: NSView {
 
         ctx.addPath(pill)
         ctx.setStrokeColor(Self.whiteBorder.withAlphaComponent(0.85).cgColor)
-        ctx.setLineWidth(1.25)
+        ctx.setLineWidth(Self.scrollChevronBadgeStrokeWidth)
         ctx.strokePath()
 
         let midX = rect.midX
         // Up chevron (`↑`)
         ctx.setStrokeColor(Self.accent.cgColor)
-        ctx.setLineWidth(1.7)
+        ctx.setLineWidth(1.55)
         ctx.setLineCap(.round)
         ctx.setLineJoin(.round)
 
-        ctx.move(to: CGPoint(x: midX - 3.6, y: rect.minY + 9.2))
-        ctx.addLine(to: CGPoint(x: midX, y: rect.minY + 5.6))
-        ctx.addLine(to: CGPoint(x: midX + 3.6, y: rect.minY + 9.2))
+        ctx.move(to: CGPoint(x: midX - 3.0, y: rect.minY + 7.6))
+        ctx.addLine(to: CGPoint(x: midX, y: rect.minY + 4.6))
+        ctx.addLine(to: CGPoint(x: midX + 3.0, y: rect.minY + 7.6))
         ctx.strokePath()
 
         // Center divider dot
         ctx.setFillColor(Self.whiteBorder.withAlphaComponent(0.45).cgColor)
-        ctx.fillEllipse(in: CGRect(x: midX - 1.0, y: rect.midY - 1.0, width: 2.0, height: 2.0))
+        ctx.fillEllipse(in: CGRect(x: midX - 0.9, y: rect.midY - 0.9, width: 1.8, height: 1.8))
 
         // Down chevron (`↓`)
         ctx.setStrokeColor(Self.accent.cgColor)
-        ctx.move(to: CGPoint(x: midX - 3.6, y: rect.maxY - 9.2))
-        ctx.addLine(to: CGPoint(x: midX, y: rect.maxY - 5.6))
-        ctx.addLine(to: CGPoint(x: midX + 3.6, y: rect.maxY - 9.2))
+        ctx.move(to: CGPoint(x: midX - 3.0, y: rect.maxY - 7.6))
+        ctx.addLine(to: CGPoint(x: midX, y: rect.maxY - 4.6))
+        ctx.addLine(to: CGPoint(x: midX + 3.0, y: rect.maxY - 7.6))
         ctx.strokePath()
 
         ctx.restoreGState()
@@ -672,7 +692,7 @@ public final class AgentCursorView: NSView {
             }
             x += 14
         default:
-            ctx.setFillColor(Self.accent.cgColor)
+            ctx.setFillColor((secondaryClick ? Self.secondaryAccent : Self.accent).cgColor)
             ctx.fillEllipse(in: CGRect(x: x, y: y - 2.5, width: 5, height: 5))
             x += 10
         }
@@ -761,6 +781,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
     @MainActor private var playback: Playback?
     @MainActor private var lastPainted: (point: CGPoint, time: TimeInterval, window: CursorWindow?)?
+    @MainActor private var lastDesktopOrderedGeneration: UInt64 = 0
 
     public init(
         isHeadless: Bool = false,
@@ -1327,19 +1348,27 @@ public final class AgentCursorOverlay: @unchecked Sendable {
             rawValue: max(Int(CGWindowLevelForKey(.popUpMenuWindow)) + 10, NSWindow.Level.screenSaver.rawValue)
         )
         let level = playback.mount.window.map { NSWindow.Level(rawValue: $0.layer) } ?? desktopOverlayLevel
-        if panel.collectionBehavior != behavior { panel.collectionBehavior = behavior }
-        if panel.level != level { panel.level = level }
+        let behaviorChanged = panel.collectionBehavior != behavior
+        let levelChanged = panel.level != level
+        let wasVisible = panel.isVisible
+        if behaviorChanged { panel.collectionBehavior = behavior }
+        if levelChanged { panel.level = level }
         if panel.frame.origin != origin { panel.setFrameOrigin(origin) }
         view.compensateForRounding(requested: origin, actual: panel.frame.origin)
         panel.alphaValue = opacity
         if let relativeTo {
             // A focus flip can strand the panel *below* the window even if
             // its frame never moved. Reattach without raising that window.
-            if !panel.isVisible || !ordered { panel.order(.above, relativeTo: Int(relativeTo)) }
+            lastDesktopOrderedGeneration = 0
+            if !wasVisible || !ordered { panel.order(.above, relativeTo: Int(relativeTo)) }
         } else {
-            // Keep the top-level desktop cursor reliably ordered above fullscreen apps,
-            // context menus, sheets, and Dock on every visible frame.
-            panel.orderFrontRegardless()
+            // Order the top-level desktop cursor front when newly shown or on mount/level/
+            // presentation transitions, avoiding redundant 60 Hz WindowServer z-order IPCs
+            // across animated frames.
+            if !wasVisible || levelChanged || behaviorChanged || lastDesktopOrderedGeneration != playback.generation {
+                panel.orderFrontRegardless()
+                lastDesktopOrderedGeneration = playback.generation
+            }
         }
         if frame.point != nil {
             let drawn = CGPoint(x: panel.frame.minX + view.canvasHotspot.x,
@@ -1374,6 +1403,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     @MainActor
     private func hidePanelImmediatelyOnMain(keepPoint: Bool = false) {
         playback = nil
+        lastDesktopOrderedGeneration = 0
         if !keepPoint { lastPainted = nil }
         ttlTimer?.invalidate()
         ttlTimer = nil

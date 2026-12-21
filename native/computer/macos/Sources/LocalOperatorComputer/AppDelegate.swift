@@ -194,8 +194,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         self.diffEngine = AXDiffEngine()
         self.leaseManager = LeaseManager()
         self.focusEpoch = FocusEpochTracker()
-        self.axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine, focusEpoch: focusEpoch)
-        self.captureEngine = ScreenCaptureEngine(policy: policyEngine, focusEpoch: focusEpoch)
+        let axEngine = AccessibilityEngine(policy: policyEngine, diffEngine: diffEngine, focusEpoch: focusEpoch)
+        self.axEngine = axEngine
+        self.captureEngine = ScreenCaptureEngine(
+            policy: policyEngine,
+            focusEpoch: focusEpoch,
+            windowTitleResolver: { [weak axEngine] pid, windowId in
+                axEngine?.liveAXWindowTitle(pid: pid, windowId: windowId)
+            }
+        )
         self.recordingEngine = ScreenRecordingEngine(policy: policyEngine)
         self.physicalMonitor = PhysicalInputMonitor()
         self.cursorOverlay = AgentCursorOverlay(isHeadless: options.isHeadless)
@@ -1553,6 +1560,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let checkLease: @Sendable () throws -> Void = { [leaseManager] in
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
             }
+            defer {
+                focusEpoch.invalidate()
+                captureEngine.invalidateFilterCache()
+            }
             return try await axEngine.manageWindow(
                 target: target,
                 operation: params.operation,
@@ -2146,9 +2157,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     message: "lease acquire requires 'mode' and 'target'."
                 )
             }
-            let decision = mode.controlsInput
-                ? policyEngine.evaluateInput(bundleId: target.appId, windowTitle: nil)
-                : policyEngine.evaluateObservation(bundleId: target.appId, windowTitle: nil)
+            // Bundle-level gate on lease acquire allows acquiring a lease to launch/navigate
+            // System Settings while still refusing hard-denied, credential, and user-blocked apps;
+            // every actual observation/input/window-management/background-lease check enforces the
+            // live per-pane title boundary fail-closed.
+            let decision = policyEngine.evaluateAppAccess(bundleId: target.appId)
             if case let .deny(code, message) = decision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
@@ -2359,10 +2372,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     message: "No active capture stream to resume on this lease."
                 )
             }
-            // Re-verify visual policy (including Secure Input) before resuming stream frames.
+            // Re-verify visual policy (including live window title & Secure Input) before resuming stream frames.
+            let liveTitle = axEngine.findWindowMetadata(target: active.target)?.title
             let decision = policyEngine.evaluateVisualObservation(
                 bundleId: active.target.appId,
-                windowTitle: nil,
+                windowTitle: liveTitle,
                 secureInputActive: IsSecureEventInputEnabled()
             )
             if case let .deny(code, message) = decision {

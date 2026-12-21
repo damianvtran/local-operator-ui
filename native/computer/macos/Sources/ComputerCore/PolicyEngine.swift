@@ -340,7 +340,7 @@ public final class PolicyEngine: @unchecked Sendable {
         if isSensitiveSystemSettingsPane(bundleId: normalized, windowTitle: windowTitle) {
             return .deny(
                 code: "policy_denied",
-                message: "Observation of sensitive System Settings security, privacy, or credential panes is prohibited."
+                message: "Observation of sensitive or unverified System Settings security, privacy, or credential panes is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -462,6 +462,39 @@ public final class PolicyEngine: @unchecked Sendable {
         return false
     }
 
+    /// Evaluates bundle-level eligibility before a specific window exists or has been enumerated
+    /// (e.g., `/lease acquire`, `apps(launch)` when not yet running, or preflight checks
+    /// immediately followed by per-window title verification).
+    ///
+    /// Enforces malformed bundle ID validation, hard-denied bundles, credential/password managers,
+    /// user blocklist, fail-closed policy state, and Secure Input; defers only per-pane System
+    /// Settings title enforcement to window-level `evaluateObservation` / `evaluateInput`.
+    public func evaluateAppAccess(
+        bundleId: String,
+        secureInputActive: Bool = false
+    ) -> PolicyDecision {
+        if let invalid = validateBundleId(bundleId) {
+            return invalid
+        }
+        let normalized = normalizeBundleId(bundleId)
+        if isHardDenied(bundleId: normalized) {
+            return .deny(
+                code: "policy_denied",
+                message: "Access to protected security surface '\(bundleId)' is prohibited."
+            )
+        }
+        if secureInputActive {
+            return .deny(
+                code: "secure_input_active",
+                message: "Action refused because macOS Secure Event Input is active (password or secure field focused)."
+            )
+        }
+        if let denial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
+            return denial
+        }
+        return .allow
+    }
+
     /// Evaluates whether synthetic input or AX actions may be sent to a target.
     public func evaluateInput(
         bundleId: String,
@@ -486,7 +519,7 @@ public final class PolicyEngine: @unchecked Sendable {
         if isSensitiveSystemSettingsPane(bundleId: normalized, windowTitle: windowTitle) {
             return .deny(
                 code: "policy_denied",
-                message: "Automated input to sensitive System Settings security, privacy, or credential panes is prohibited."
+                message: "Automated input to sensitive or unverified System Settings security, privacy, or credential panes is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -548,13 +581,15 @@ public final class PolicyEngine: @unchecked Sendable {
         return false
     }
 
-    /// Returns true when `bundleId` is System Settings AND `windowTitle` matches a sensitive
-    /// security, TCC, credential, encryption, or account-lock pane.
+    /// Returns true when `bundleId` is System Settings AND either `windowTitle` is missing/empty
+    /// (fail closed: active pane could not be verified when `kCGWindowName` is unavailable and live
+    /// AX title could not be read) OR `windowTitle` matches a sensitive security, TCC, credential,
+    /// encryption, or account-lock pane.
     public func isSensitiveSystemSettingsPane(bundleId: String, windowTitle: String?) -> Bool {
         let normalized = normalizeBundleId(bundleId)
         guard isSystemSettings(bundleId: normalized) else { return false }
         guard let title = windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
-            return false
+            return true
         }
         let lower = title.lowercased()
         return Self.sensitiveSystemSettingsPaneKeywords.contains { lower.contains($0) }
@@ -643,8 +678,9 @@ public final class PolicyEngine: @unchecked Sendable {
         id.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
-    private func isSystemSettings(bundleId: String) -> Bool {
-        let lower = bundleId.lowercased()
+    /// Returns true when `bundleId` identifies macOS System Settings / System Preferences.
+    public func isSystemSettings(bundleId: String) -> Bool {
+        let lower = normalizeBundleId(bundleId).lowercased()
         return Self.systemSettingsBundleIDs.contains { $0.lowercased() == lower }
     }
 

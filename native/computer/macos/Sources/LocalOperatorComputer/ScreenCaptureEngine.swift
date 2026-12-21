@@ -50,6 +50,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     private let policy: PolicyEngine
     private let focusEpoch: FocusEpochTracker
     private let secureInputProvider: @Sendable () -> Bool
+    private let windowTitleResolver: (@Sendable (pid_t, String?) -> String?)?
+    private let systemSettingsOnScreenProbe: @Sendable () -> Bool
     private let lock = NSLock()
 
     /// Active Tier 2 stream (MUST be `nil` whenever no active stream/input+capture_stream lease exists).
@@ -108,13 +110,56 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     public init(
         policy: PolicyEngine,
         focusEpoch: FocusEpochTracker = FocusEpochTracker(),
-        secureInputProvider: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() }
+        secureInputProvider: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
+        windowTitleResolver: (@Sendable (pid_t, String?) -> String?)? = nil,
+        systemSettingsOnScreenProbe: (@Sendable () -> Bool)? = nil
     ) {
         self.policy = policy
         self.focusEpoch = focusEpoch
         self.secureInputProvider = secureInputProvider
+        self.windowTitleResolver = windowTitleResolver
+        self.systemSettingsOnScreenProbe = systemSettingsOnScreenProbe ?? Self.defaultIsSystemSettingsOnScreen
         self.ringBuffer = HFRFrameRingBuffer()
         super.init()
+    }
+
+    private static func defaultIsSystemSettingsOnScreen() -> Bool {
+        let settingsPIDs = Set(
+            PolicyEngine.systemSettingsBundleIDs.flatMap { bid in
+                NSRunningApplication.runningApplications(withBundleIdentifier: bid)
+                    .filter { !$0.isTerminated }
+                    .map(\.processIdentifier)
+            }
+        )
+        guard !settingsPIDs.isEmpty else { return false }
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] else {
+            return true
+        }
+        return list.contains { dict in
+            guard let pid = (dict[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  settingsPIDs.contains(pid),
+                  let layer = (dict[kCGWindowLayer as String] as? NSNumber)?.intValue,
+                  layer >= 0 && layer <= 8
+            else { return false }
+            let alpha = (dict[kCGWindowAlpha as String] as? NSNumber)?.doubleValue ?? 1.0
+            return alpha > 0
+        }
+    }
+
+    /// Returns true when the 500 ms `SCContentFilter` cache MUST be bypassed because System Settings
+    /// is targeted or currently visible on screen (preventing stale filters from leaking sensitive
+    /// Security/Privacy/Touch ID/Passwords panes after an in-window pane switch).
+    package func shouldBypassFilterCache(target: Target?) -> Bool {
+        if let target, policy.isSystemSettings(bundleId: target.appId) {
+            return true
+        }
+        return systemSettingsOnScreenProbe()
+    }
+
+    /// Ensures cached frame metadata matches actual capture scope: full-display captures
+    /// (`windowScoped == false`) always cache with `target: nil`.
+    package static func cachedFrameTarget(requestedTarget: Target?, windowScoped: Bool) -> Target? {
+        windowScoped ? requestedTarget : nil
     }
 
     deinit {
@@ -280,12 +325,12 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 message: "Window-scoped visual capture requires 'target'."
             )
         }
-        // P0 Stop-Ship: Refuse visual capture immediately if Secure Input or policy denies it.
+        // P0 Stop-Ship: Refuse visual capture immediately if Secure Input or bundle-level policy denies it.
+        // Per-pane System Settings title verification runs immediately after window matching below.
         let preflightDecision: PolicyDecision
         if let target {
-            preflightDecision = policy.evaluateVisualObservation(
+            preflightDecision = policy.evaluateAppAccess(
                 bundleId: target.appId,
-                windowTitle: nil,
                 secureInputActive: secureInputProvider()
             )
         } else {
@@ -430,7 +475,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let meta = RecordedFrameMetadata(
             observationId: observationId,
             frameId: frameId,
-            target: target,
+            target: Self.cachedFrameTarget(requestedTarget: target, windowScoped: windowScoped),
             geometry: geometry,
             captureBounds: geo.effectiveBounds,
             capturedAt: Date().timeIntervalSince1970
@@ -463,10 +508,10 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         target: Target,
         config streamConfig: CaptureStreamConfig = CaptureStreamConfig()
     ) async throws {
-        // P0 Stop-Ship: Enforce visual policy + Secure Input before starting capture.
-        let decision = policy.evaluateVisualObservation(
+        // P0 Stop-Ship: Enforce bundle-level policy + Secure Input before starting capture.
+        // Per-pane System Settings verification runs immediately after window matching below.
+        let decision = policy.evaluateAppAccess(
             bundleId: target.appId,
-            windowTitle: nil,
             secureInputActive: secureInputProvider()
         )
         if case let .deny(code, message) = decision {
@@ -667,9 +712,10 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         }
 
         // Single-shot fallback polling when no Tier 2 HFR stream is active.
-        let clampedTimeoutMs = max(1, min(60_000, timeoutMs))
+        // Honor caller timeout bounded by `shouldContinue()` / lease cancellation (no artificial 60 s cap).
+        let effectiveTimeoutMs = max(1, timeoutMs)
         let clampedPollMs = max(10, min(1_000, pollIntervalMs))
-        let deadline = Date(timeIntervalSinceNow: Double(clampedTimeoutMs) / 1000.0)
+        let deadline = Date(timeIntervalSinceNow: Double(effectiveTimeoutMs) / 1000.0)
         let resolvedThreshold = threshold ?? (kind == .motionStop ? 0.008 : 0.02)
 
         func captureOneImage(sampleIndex: UInt64) async throws -> CGImage {
@@ -982,7 +1028,10 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     ) async throws -> CachedContentFilter {
         let currentEpoch = focusEpoch.currentEpoch
         let now = ProcessInfo.processInfo.systemUptime
-        if let hit = lock.withLock({ () -> CachedContentFilter? in
+        let bypassCache = shouldBypassFilterCache(target: target)
+        if bypassCache {
+            invalidateFilterCache()
+        } else if let hit = lock.withLock({ () -> CachedContentFilter? in
             guard let c = cachedFilter,
                   c.appId == target?.appId,
                   c.windowId == target?.windowId,
@@ -1001,7 +1050,21 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let logicalBounds: Rect
         let backingScale: Double
         let resolvedTitle: String?
-        var shouldCacheFilter = true
+        let hasSystemSettingsOnScreen = shareable.windows.contains { win in
+            win.owningApplication.map { policy.isSystemSettings(bundleId: $0.bundleIdentifier) } == true
+        }
+        var shouldCacheFilter = !bypassCache && !hasSystemSettingsOnScreen
+
+        func resolvedWindowTitle(for win: SCWindow) -> String? {
+            if let owner = win.owningApplication, policy.isSystemSettings(bundleId: owner.bundleIdentifier),
+               let resolver = windowTitleResolver,
+               let axTitle = AccessibilityEngine.nonEmptyTitle(resolver(owner.processID, String(win.windowID)))
+                   ?? AccessibilityEngine.nonEmptyTitle(resolver(owner.processID, nil))
+            {
+                return axTitle
+            }
+            return AccessibilityEngine.nonEmptyTitle(win.title)
+        }
 
         let targetWindow = target.flatMap { findSCWindow(in: shareable, target: $0) }
         if let target {
@@ -1037,7 +1100,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 height: Double(frame.size.height)
             )
             backingScale = backingScaleForRect(frame)
-            resolvedTitle = matchedWindow.title
+            resolvedTitle = resolvedWindowTitle(for: matchedWindow)
         } else {
             let display: SCDisplay
             if let displayId, !displayId.isEmpty {
@@ -1063,13 +1126,18 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 throw ComputerAPIError(httpStatus: 500, code: "no_display", message: "No active display available for screenshot.")
             }
 
-            // Exclude host companion windows, hard-denied/credential/System Settings apps,
-            // and user-blocked apps at the compositor level. If any otherwise-allowed app
-            // currently has a sensitive consent/password window open on screen, exclude both
-            // blocked-app windows and those sensitive windows explicitly and bypass filter caching.
+            // Exclude host companion windows, hard-denied/credential apps, and user-blocked apps
+            // at the compositor level. System Settings is evaluated per-window with its live title
+            // (so ordinary panes remain visible while sensitive OR unreadable panes are excluded
+            // fail-closed, and filter caching is always bypassed while System Settings is on screen).
             let blockedApps = shareable.applications.filter { app in
-                CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier)
-                    || policy.shouldExcludeFromDisplayCapture(bundleId: app.bundleIdentifier)
+                if CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier) {
+                    return true
+                }
+                if policy.isSystemSettings(bundleId: app.bundleIdentifier) {
+                    return policy.isBlocked(bundleId: app.bundleIdentifier)
+                }
+                return policy.shouldExcludeFromDisplayCapture(bundleId: app.bundleIdentifier)
             }
             let blockedAppPIDs = Set(blockedApps.map(\.processID))
             let hasSensitiveTitledWindow = shareable.windows.contains { win in
@@ -1078,7 +1146,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 }
                 return policy.shouldExcludeFromDisplayCapture(
                     bundleId: owner.bundleIdentifier,
-                    windowTitle: win.title
+                    windowTitle: resolvedWindowTitle(for: win)
                 )
             }
             if hasSensitiveTitledWindow {
@@ -1089,7 +1157,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                     }
                     return policy.shouldExcludeFromDisplayCapture(
                         bundleId: owner.bundleIdentifier,
-                        windowTitle: win.title
+                        windowTitle: resolvedWindowTitle(for: win)
                     )
                 }
                 filter = SCContentFilter(
@@ -1112,7 +1180,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 height: Double(display.frame.size.height)
             )
             backingScale = backingScaleForRect(display.frame)
-            resolvedTitle = targetWindow?.title
+            resolvedTitle = targetWindow.flatMap(resolvedWindowTitle(for:))
         }
 
         let entry = CachedContentFilter(
