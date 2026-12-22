@@ -24,6 +24,20 @@ struct CursorDispatchTests {
         for route in ["/apps", "/status", "/lease", "/permissions/guide", "/cursor/state"] {
             #expect(decode(header("Public intent"), path: route) == nil)
         }
+        // `/lease` accepts intent strictly for `operation == "acquire"` + `mode == "input"`.
+        #expect(CursorIntentHeader.decode(
+            header("Opening Steam"),
+            path: "/lease",
+            params: .object(["operation": .string("acquire"), "mode": .string("input")])
+        ) == "Opening Steam")
+        for disallowed: [String: JSONValue] in [
+            ["operation": .string("acquire"), "mode": .string("background")],
+            ["operation": .string("acquire"), "mode": .string("stream")],
+            ["operation": .string("renew")],
+            ["operation": .string("release")],
+        ] {
+            #expect(CursorIntentHeader.decode(header("Opening Steam"), path: "/lease", params: .object(disallowed)) == nil)
+        }
     }
 
     @Test("Visible geometry must match the target PID, exact window, z-order and display")

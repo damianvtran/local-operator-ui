@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import Testing
 @testable import ComputerCore
 @testable import LocalOperatorComputer
@@ -411,6 +412,136 @@ struct AppActivationTests {
         #expect(decStatus == 400)
         #expect(decCode == "invalid_params")
     }
+
+    @Test("System Settings existing untitled window (meta != nil, title == nil/empty) and AX window with nil title fail closed with policy_denied")
+    func systemSettingsUntitledExistingWindowFailsClosed() throws {
+        let settingsActivation = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(),
+            checkLease: {}
+        )
+
+        // 1. Existing untitled window (`meta != nil`, so `allowPendingWindow == false`) MUST fail closed
+        //    with `policy_denied` for both `nil` and empty `""` titles (never bypassing pane guard).
+        for untitled in [nil, "", "   "] as [String?] {
+            do {
+                try settingsActivation.authorize(title: untitled, allowPendingWindow: false, secureInput: false)
+                Issue.record("Expected System Settings existing untitled window (\(String(describing: untitled))) to fail closed")
+            } catch let err as ComputerAPIError {
+                #expect(err.code == "policy_denied")
+                #expect(err.httpStatus == 403)
+            }
+        }
+
+        // 2. Existing AXUIElement window mutation (`try activation.authorize(title: winTitle)`, default
+        //    `allowPendingWindow == false`) with `winTitle == nil` MUST fail closed with `policy_denied`.
+        do {
+            try settingsActivation.authorize(title: nil, secureInput: false)
+            Issue.record("Expected existing AX window with nil title to fail closed for System Settings")
+        } catch let err as ComputerAPIError {
+            #expect(err.code == "policy_denied")
+            #expect(err.httpStatus == 403)
+        }
+
+        // 3. Genuine windowless state (`meta == nil`, so `allowPendingWindow == true` and `title == nil`)
+        //    permits bundle-level access, while non-empty sensitive pane titles still fail closed even when
+        //    `allowPendingWindow == true`.
+        try settingsActivation.authorize(title: nil, allowPendingWindow: true, secureInput: false)
+        do {
+            try settingsActivation.authorize(title: "Privacy & Security", allowPendingWindow: true, secureInput: false)
+            Issue.record("Expected sensitive System Settings pane title to fail closed even with allowPendingWindow=true")
+        } catch let err as ComputerAPIError {
+            #expect(err.code == "policy_denied")
+            #expect(err.httpStatus == 403)
+        }
+    }
+
+    @Test("HTTPServer delivers X-Lop-Cursor-Intent on POST /lease ONLY for acquire + input and strips it otherwise")
+    func httpServerDeliversCursorIntentOnlyOnLeaseAcquireInput() async throws {
+        let recorder = LeaseIntentRecorderHandler()
+        let server = ComputerHTTPServer(
+            instanceId: "inst-lease-intent",
+            sessionKey: "k-lease-intent",
+            controlKey: "c-lease-intent",
+            handler: recorder
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let urlSession = URLSession(configuration: .ephemeral)
+        defer { urlSession.invalidateAndCancel() }
+
+        let encodedIntent = Data("Opening Steam".utf8).base64EncodedString()
+
+        func postLease(paramsJSON: String) async throws -> String? {
+            recorder.reset()
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/lease")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("k-lease-intent", forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue("inst-lease-intent", forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            req.setValue(encodedIntent, forHTTPHeaderField: "X-Lop-Cursor-Intent")
+            req.httpBody = Data("""
+            {"proto":1,"request_id":"req-intent-1","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":"lease-1","params":\(paramsJSON)}
+            """.utf8)
+            let (_, resp) = try await urlSession.data(for: req)
+            #expect((resp as! HTTPURLResponse).statusCode == 200)
+            return recorder.lastCursorIntent
+        }
+
+        // 1. acquire + input -> intent delivered cleanly.
+        let inputIntent = try await postLease(
+            paramsJSON: #"{"operation":"acquire","mode":"input","target":{"app_id":"com.valvesoftware.steam"}}"#
+        )
+        #expect(inputIntent == "Opening Steam")
+
+        // 2. acquire + background -> stripped (nil).
+        let bgIntent = try await postLease(
+            paramsJSON: #"{"operation":"acquire","mode":"background","target":{"app_id":"com.valvesoftware.steam","window_id":"42"}}"#
+        )
+        #expect(bgIntent == nil)
+
+        // 3. acquire + stream -> stripped (nil).
+        let streamIntent = try await postLease(
+            paramsJSON: #"{"operation":"acquire","mode":"stream","target":{"app_id":"com.valvesoftware.steam"}}"#
+        )
+        #expect(streamIntent == nil)
+
+        // 4. renew -> stripped (nil).
+        let renewIntent = try await postLease(paramsJSON: #"{"operation":"renew","ttl_s":30}"#)
+        #expect(renewIntent == nil)
+
+        // 5. release -> stripped (nil).
+        let releaseIntent = try await postLease(paramsJSON: #"{"operation":"release"}"#)
+        #expect(releaseIntent == nil)
+    }
+}
+
+private final class LeaseIntentRecorderHandler: ComputerHostHandler, @unchecked Sendable {
+    private let captured = OSAllocatedUnfairLock<String?>(initialState: nil)
+    var lastCursorIntent: String? { captured.withLock { $0 } }
+    func reset() { captured.withLock { $0 = nil } }
+
+    func isReady() async -> Bool { true }
+    func handleStatus(context: AuthenticatedRequestContext, params: StatusParams) async throws -> StatusResult { fatalError("unused") }
+    func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult { fatalError("unused") }
+    func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult { fatalError("unused") }
+    func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt { fatalError("unused") }
+    func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult { fatalError("unused") }
+    func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult {
+        captured.withLock { $0 = context.cursorIntent }
+        return LeaseResult(leaseId: context.leaseId ?? "lease-rec", lease: nil)
+    }
+    func handlePermissionsGuide(context: AuthenticatedRequestContext, params: PermissionsGuideParams) async throws -> PermissionsGuideResult { fatalError("unused") }
+    func handleHUDShow(context: AuthenticatedRequestContext, params: HUDShowParams) async throws -> HUDVisibilityResult { fatalError("unused") }
+    func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult { fatalError("unused") }
+    func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult { fatalError("unused") }
+    func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult { fatalError("unused") }
+    func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult { fatalError("unused") }
+    func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult { fatalError("unused") }
+    func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult { fatalError("unused") }
+    func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult { fatalError("unused") }
+    func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult { fatalError("unused") }
 }
 
 private final class MockActivationErrorHandler: ComputerHostHandler, @unchecked Sendable {

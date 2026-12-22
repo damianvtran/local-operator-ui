@@ -401,8 +401,11 @@ final class AudioQueueVoiceHandle: VoiceAudioEngineHandle, @unchecked Sendable {
 
     func observeInputChanges(_ notify: @escaping @Sendable () -> Void) {
         lock.withLock {
-            guard queue != nil, defaultInputListener == nil else { return }
-            let listener: AudioObjectPropertyListenerBlock = { _, _ in notify() }
+            guard queue != nil, defaultInputListener == nil, let context = callbackContext else { return }
+            let listener: AudioObjectPropertyListenerBlock = { _, _ in
+                guard !context.isStopped else { return }
+                notify()
+            }
             var address = Self.defaultInputAddress
             if AudioObjectAddPropertyListenerBlock(
                 AudioObjectID(kAudioObjectSystemObject),

@@ -106,6 +106,10 @@ enum CursorIntentHeader {
         case "/apps":
             guard case .object(let fields) = params,
                   fields["operation"] == .string("launch") || fields["operation"] == .string("focus") else { return nil }
+        case "/lease":
+            guard case .object(let fields) = params,
+                  fields["operation"] == .string("acquire"),
+                  fields["mode"] == .string("input") else { return nil }
         default: return nil
         }
         guard let header, header.utf8.count <= ((320 + 2) / 3) * 4,

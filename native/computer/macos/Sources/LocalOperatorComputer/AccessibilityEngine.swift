@@ -706,26 +706,31 @@ public final class AccessibilityEngine: @unchecked Sendable {
     private func activateRunningAppDirectly(
         _ app: NSRunningApplication,
         activation: Activation,
-        source: Activation.Foreground,
-        targetTitle: String?,
-        allowPendingTargetWindow: Bool,
-        focusedSecure: Bool
+        source: Activation.Foreground
     ) async throws {
         let pid = app.processIdentifier
         let targetForeground = Activation.Foreground(pid: pid, bundleId: activation.target.appId)
+        // Re-sample live window metadata and Secure Input / focused secure field immediately
+        // before MainActor activation rather than reusing stale pre-openApplication snapshots.
+        let initialMeta = findWindowMetadata(
+            pid: pid,
+            windowId: activation.target.windowId,
+            bundleId: activation.target.appId
+        )
+        let secureField = isFocusedElementSecureField()
         let activated = try await MainActor.run {
             try activation.verify(app)
             try authorizeActivation(
                 activation,
                 from: source,
-                title: targetTitle,
-                allowPendingTargetWindow: allowPendingTargetWindow,
+                title: initialMeta?.title,
+                allowPendingTargetWindow: initialMeta == nil,
                 allowTargetForeground: targetForeground,
-                focusedSecure: focusedSecure
+                focusedSecure: secureField
             )
             if app.isHidden {
                 app.unhide()
-                try activation.authorize(title: targetTitle, allowPendingWindow: allowPendingTargetWindow)
+                try activation.authorize(title: initialMeta?.title, allowPendingWindow: initialMeta == nil)
             }
             // Activate all windows of the running app (followed by AX kAXFrontmostAttribute +
             // unminimize/raise below when needed), matching focusApp cleanly on macOS 14+.
@@ -739,12 +744,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
                 if !activated || !isFrontmost || self.windowPresence(target: activation.target) == .offSpace {
                     try activation.verify(app)
-                    let liveTitle = self.findWindowMetadata(
+                    let liveMeta = self.findWindowMetadata(
                         pid: pid,
                         windowId: activation.target.windowId,
                         bundleId: activation.target.appId
-                    )?.title
-                    try activation.authorize(title: liveTitle, allowPendingWindow: liveTitle == nil)
+                    )
+                    // Only allow pending-window bypass when NO window exists (`liveMeta == nil`);
+                    // an existing window with an empty/unreadable title MUST fail closed.
+                    try activation.authorize(title: liveMeta?.title, allowPendingWindow: liveMeta == nil)
                     _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
                 }
                 // If the running app has no on-screen windows yet, unminimize and raise its
@@ -765,15 +772,17 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     }
                     if let window = candidate {
                         let winTitle = self.copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)
+                        // Mutating an already-existing AXUIElement window MUST fail closed on
+                        // nil/empty titles (`allowPendingWindow: false`), matching finishActivation.
                         if self.copyBoolAttribute(window, attribute: kAXMinimizedAttribute as CFString) == true {
                             try activation.verify(app)
-                            try activation.authorize(title: winTitle, allowPendingWindow: winTitle == nil)
+                            try activation.authorize(title: winTitle)
                             _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
                         }
                         try activation.verify(app)
-                        try activation.authorize(title: winTitle, allowPendingWindow: winTitle == nil)
+                        try activation.authorize(title: winTitle)
                         _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
-                        try activation.authorize(title: winTitle, allowPendingWindow: winTitle == nil)
+                        try activation.authorize(title: winTitle)
                         _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
                     }
                 }
@@ -846,10 +855,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             try await activateRunningAppDirectly(
                 existing,
                 activation: activation,
-                source: source,
-                targetTitle: existingMeta?.title,
-                allowPendingTargetWindow: existingMeta == nil,
-                focusedSecure: secureField
+                source: source
             )
             return try await finishActivation(activation, app: existing, scope: scope, onActivated: onActivated)
         }
@@ -872,6 +878,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let opened: NSRunningApplication
         do {
             opened = try await workspace.openApplication(at: installedURL, configuration: config)
+        } catch is CancellationError {
+            throw CancellationError()
         } catch let apiError as ComputerAPIError {
             throw apiError
         } catch {
@@ -975,12 +983,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
                         }
                         guard let replacement else { throw Activation.stale }
                         try activation.verify(replacement)
-                        let handoffTitle = self.findWindowMetadata(
+                        let handoffMeta = self.findWindowMetadata(
                             pid: replacement.processIdentifier,
                             windowId: nil,
                             bundleId: target.appId
-                        )?.title
-                        try activation.authorize(title: handoffTitle, allowPendingWindow: handoffTitle == nil)
+                        )
+                        // Only allow pending-window bypass when NO window exists (`handoffMeta == nil`);
+                        // an existing window with an empty/unreadable title MUST fail closed.
+                        try activation.authorize(title: handoffMeta?.title, allowPendingWindow: handoffMeta == nil)
                         resolved = replacement
                     case .waitForReplacement:
                         try activation.authorize(allowPendingWindow: true)

@@ -2299,17 +2299,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 )
                 let fallbackPoint: CGPoint?
                 if initialAnchor == nil && lease.cursorScope == .desktop {
-                    // If the target app is already running and visible on screen (even before it
-                    // becomes frontmost), seed the desktop thinking cursor at its window center;
-                    // otherwise fall back to the last cursor position or active display center.
+                    // Fallback order when the target isn't frontmost yet:
+                    // 1. Visible target window center (if running & unoccluded in background)
+                    // 2. Beside the visible Pill HUD
+                    // 3. Active display center
                     if let visibleTargetPoint = axEngine.cursorAnchor(
                         target: target,
                         scope: .app,
                         allowInteractiveOverlays: true
                     )?.point {
                         fallbackPoint = visibleTargetPoint
-                    } else if let lastKnown = cursorOverlay.snapshot.cgPoint {
-                        fallbackPoint = lastKnown
                     } else if !options.isHeadless {
                         fallbackPoint = await MainActor.run {
                             let screens = NSScreen.screens
