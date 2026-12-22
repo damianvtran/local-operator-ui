@@ -10883,6 +10883,14 @@ export type QwenVoiceBridge = {
 	 */
 	setVolume: (percent: number) => Promise<void>;
 	/**
+	 * "Keep reading while I talk": when on, the person's own speech does not cut
+	 * a reply that is playing (the page keeps playing and still captures the
+	 * take). Main holds it for a recreated page but does not persist it: the
+	 * renderer owns the saved value and pushes it. Optional: absent on a build
+	 * that predates it, where speech keeps cutting the reply.
+	 */
+	setKeepReading?: (on: boolean) => Promise<void>;
+	/**
 	 * Stop the audio now playing without tearing the rig down: a speech press in
 	 * the holder's conversation is a barge-in. Optional: absent on a build that
 	 * predates it, where the press simply does not cut the voice.

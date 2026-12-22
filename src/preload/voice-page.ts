@@ -22,6 +22,8 @@ const bridge: VoicePageBridge = {
 		ipcRenderer.on(C.volume, (_event, percent) =>
 			handler(typeof percent === "number" ? percent : 100),
 		),
+	onKeepReading: (handler) =>
+		ipcRenderer.on(C.keepReading, (_event, on) => handler(on === true)),
 };
 
 contextBridge.exposeInMainWorld("voicePage", bridge);

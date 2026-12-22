@@ -2210,11 +2210,14 @@ let byokPageInstance: ByokVoicePage | null = null;
  * again on every recreate (`ByokVoicePage` re-applies it on load).
  */
 let byokVolumePercent = 100;
+/** "Keep reading while I talk", held here the same way until a page exists. */
+let byokKeepReading = false;
 const byokPage = (): ByokVoicePage => {
 	if (byokPageInstance === null) {
 		byokPageInstance = createByokPage();
 		if (byokVolumePercent !== 100)
 			byokPageInstance.setVolume(byokVolumePercent);
+		if (byokKeepReading) byokPageInstance.setKeepReading(byokKeepReading);
 	}
 	return byokPageInstance;
 };
@@ -2253,6 +2256,10 @@ const byokPagePort: ByokPagePort = voicePageAllowed(
 				byokVolumePercent = percent;
 				byokPageInstance?.setVolume(percent);
 			},
+			setKeepReading: (on) => {
+				byokKeepReading = on;
+				byokPageInstance?.setKeepReading(on);
+			},
 			prepareMicrophone: (options) => byokPage().prepareMicrophone(options),
 		}
 	: {
@@ -2263,6 +2270,7 @@ const byokPagePort: ByokPagePort = voicePageAllowed(
 			stop: () => {},
 			setMuted: () => {},
 			setVolume: () => {},
+			setKeepReading: () => {},
 			prepareMicrophone: async (_options) => "unknown",
 		};
 const byokVoice: ByokVoice = new ByokVoice({
@@ -5002,6 +5010,7 @@ app
 			resume: () => qwenVoice.resume(),
 			setMuted: (muted) => qwenVoice.setMuted(muted),
 			setVolume: (percent) => byokPagePort.setVolume(percent),
+			setKeepReading: (on) => byokVoice.setKeepReading(on),
 			cancelPlayback: () => qwenVoice.cancelPlayback(),
 		});
 

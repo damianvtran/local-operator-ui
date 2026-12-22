@@ -15540,6 +15540,8 @@ export type MessageParams = {
 	"ui.settings.shortcuts.speech.secondary": undefined;
 	"ui.settings.shortcuts.speech.start_recording_needs_key": undefined;
 	"ui.settings.shortcuts.speech.start_recording_press": undefined;
+	"ui.settings.speech.keep_reading.description": undefined;
+	"ui.settings.speech.keep_reading.label": undefined;
 	"ui.settings.speech.speech_section.availability": undefined;
 	"ui.settings.speech.speech_section.available": undefined;
 	"ui.settings.speech.speech_section.copy_backend_older_sentence": undefined;

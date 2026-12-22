@@ -466,6 +466,8 @@ const api = {
 				ipcRenderer.invoke("voice.qwen.mute", muted === true),
 			setVolume: (percent: number): Promise<void> =>
 				ipcRenderer.invoke("voice.qwen.volume", percent),
+			setKeepReading: (on: boolean): Promise<void> =>
+				ipcRenderer.invoke("voice.qwen.keep-reading", on === true),
 			cancelPlayback: (): Promise<void> =>
 				ipcRenderer.invoke("voice.qwen.cancel-playback"),
 			onStatus: (listener: (status: QwenVoiceStatus) => void) => {

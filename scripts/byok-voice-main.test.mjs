@@ -84,6 +84,7 @@ function byokRig({
 	provider = READY_STATUS,
 	media = null,
 	timers = [],
+	logs = [],
 } = {}) {
 	let cleared = false;
 	const calls = [];
@@ -107,6 +108,7 @@ function byokRig({
 		play: (message) => calls.push({ play: message }),
 		stop: () => calls.push("stop"),
 		setMuted: (muted) => calls.push({ muted }),
+		setKeepReading: (on) => calls.push({ keepReading: on }),
 		prepareMicrophone: async (options = {}) => {
 			order.push("mic");
 			page.preflight = options;
@@ -127,6 +129,7 @@ function byokRig({
 			reports.push(state);
 			gaps.push(gap);
 		},
+		log: (message) => logs.push(message),
 		newId: () => `00000000-0000-4000-8000-${String(++ids).padStart(12, "0")}`,
 		now: () => Date.parse("2026-11-18T10:00:00.000Z"),
 		setTimer: (fn, ms) => {
@@ -1102,6 +1105,90 @@ test("BARGE-IN: speech_start mid-reply stops the page, fetches nothing more and 
 	);
 });
 
+test("KEEP READING: speech_start mid-reply stops nothing - the next segment is still fetched, the hearing event still goes up, no cancel", async () => {
+	const r = byokRig();
+	r.on();
+	await settle();
+	r.byok.setKeepReading(true);
+	assert.ok(
+		r.calls.some((c) => c?.keepReading === true),
+		"the page is told too",
+	);
+	r.byok.speak(ENTRY(3));
+	await settle();
+	const { replyId } = r.played()[0].id;
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 0 });
+	await settle();
+	r.byok.onVad("speech_start");
+	assert.equal(r.calls.includes("stop"), false, "the page is not stopped");
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 1 });
+	await settle();
+	assert.equal(r.speechCalls().length, 3, "the reply keeps being fetched");
+	r.byok.onVad("speech_end");
+	r.byok.onProgress({ kind: "drained", replyId });
+	assert.deepEqual(
+		r.events().map((e) => e.type),
+		[
+			"realtime.playback.started",
+			"realtime.provider.speech_started",
+			"realtime.provider.speech_stopped",
+			"realtime.playback.ended",
+		],
+	);
+});
+
+test("KEEP READING: turning it off restores barge-in on the next speech_start", async () => {
+	const r = byokRig();
+	r.on();
+	await settle();
+	r.byok.setKeepReading(true);
+	r.byok.setKeepReading(false);
+	r.byok.speak(ENTRY(3));
+	await settle();
+	const { replyId } = r.played()[0].id;
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 0 });
+	r.byok.onVad("speech_start");
+	assert.equal(r.calls.at(-1), "stop");
+});
+
+test("KEEP READING: a take still follows the person's speech while the reply plays", async () => {
+	const r = byokRig();
+	r.on();
+	await settle();
+	r.byok.setKeepReading(true);
+	r.byok.speak(ENTRY(2));
+	await settle();
+	r.byok.onVad("speech_start");
+	r.byok.onTake(wav());
+	await settle();
+	assert.equal(
+		r.mediaCalls.filter((c) => c.request.op === "voice.utterance").length,
+		1,
+	);
+});
+
+test("TRACE: playback start, end, cut and failure each leave one main-log line naming the reply", async () => {
+	const logs = [];
+	const r = byokRig({ logs });
+	r.on();
+	await settle();
+	r.byok.speak(ENTRY(2));
+	await settle();
+	const { replyId } = r.played()[0].id;
+	r.byok.onProgress({ kind: "segment_start", replyId, index: 0 });
+	r.byok.onVad("speech_start");
+	const text = logs.filter((l) => l.startsWith("byok-voice: playback"));
+	assert.equal(text.length >= 2, true, JSON.stringify(logs));
+	assert.match(text[0], /playback started/);
+	assert.match(text[1], /playback cut: speech_start/);
+	r.byok.speak(ENTRY(1));
+	await settle();
+	const second = r.played().at(-1).id.replyId;
+	r.byok.onProgress({ kind: "segment_start", replyId: second, index: 0 });
+	r.byok.onProgress({ kind: "drained", replyId: second });
+	assert.ok(logs.some((l) => /playback ended/.test(l)));
+});
+
 test("BARGE-IN: a speech_start with no reply does not stop the page", async () => {
 	const r = byokRig();
 	r.on();
@@ -1985,6 +2072,40 @@ test("PAGE: a volume set before the page exists, or a mute with a level, is appl
 		{ channel: m.VOICE_PAGE_CHANNELS.mute, payload: true },
 		{ channel: m.VOICE_PAGE_CHANNELS.volume, payload: 35 },
 	]);
+});
+
+test("PAGE: keep-reading goes down its own channel, and is re-applied on load and on a recreate only when on", () => {
+	const c = pageRig();
+	const ch = m.VOICE_PAGE_CHANNELS;
+	c.page.setKeepReading(true);
+	assert.equal(c.views.length, 0, "no page is made for a switch");
+	c.page.open();
+	for (const l of c.views[0].webContents.listeners["did-finish-load"]) l({});
+	assert.deepEqual(c.views[0].webContents.sent, [
+		{ channel: ch.keepReading, payload: true },
+	]);
+	c.page.setKeepReading(false);
+	assert.deepEqual(c.views[0].webContents.sent.at(-1), {
+		channel: ch.keepReading,
+		payload: false,
+	});
+	c.page.close();
+	c.page.open();
+	for (const l of c.views[1].webContents.listeners["did-finish-load"]) l({});
+	assert.deepEqual(c.views[1].webContents.sent, [], "off is the page default");
+});
+
+test("MAIN: a keep-reading push never builds the voice page; the switch waits for it", () => {
+	const src = readFileSync("src/main/index.ts", "utf8");
+	assert.match(
+		src,
+		/setKeepReading: \(on\) => \{\s*byokKeepReading = on;\s*byokPageInstance\?\.setKeepReading\(on\);/,
+	);
+	assert.equal(src.includes("byokPage().setKeepReading"), false);
+	assert.match(
+		src,
+		/if \(byokKeepReading\)\s*byokPageInstance\.setKeepReading\(byokKeepReading\)/,
+	);
 });
 
 test("PAGE: unmuted stays silent on load (nothing to re-apply)", () => {

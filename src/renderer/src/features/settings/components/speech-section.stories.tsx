@@ -45,6 +45,7 @@ import { t } from "@shared/i18n";
 import type { Meta, StoryObj } from "@storybook/react";
 import { type FC, useLayoutEffect } from "react";
 import fixtureJson from "../../../../../../scripts/fixtures/backend-settings-registry.json";
+import { useVoiceOutputStore } from "../../voice/voice-output-store";
 import { UNAVAILABLE_SENTENCE_KEY } from "./speech-section";
 import { SpeechSection } from "./speech-section";
 
@@ -436,5 +437,17 @@ function SectionWithVoiceBridge({ state }: { state: StoryState }) {
 
 export const WithVoiceVolume: Story = {
 	args: { state: "radient-pass" },
-	render: (args) => <SectionWithVoiceBridge state={args.state} />,
+	render: (args) => {
+		useVoiceOutputStore.setState({ keepReading: false });
+		return <SectionWithVoiceBridge state={args.state} />;
+	},
+};
+
+/** The same group with "Keep reading while I talk" switched on (default is off). */
+export const WithKeepReadingOn: Story = {
+	args: { state: "radient-pass" },
+	render: (args) => {
+		useVoiceOutputStore.setState({ keepReading: true });
+		return <SectionWithVoiceBridge state={args.state} />;
+	},
 };

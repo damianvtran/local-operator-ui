@@ -90,5 +90,7 @@
 	"ui.settings.speech.voice_lock.multi_device_hint": "Add samples from another microphone or mobile device (up to {max} total) so Voice Lock recognizes you across devices.",
 	"ui.settings.speech.voice_volume.label": "Voice volume",
 	"ui.settings.speech.voice_volume.description": "How loud the assistant’s voice is in hands-free voice. Remembered on this computer. Silencing the voice still works on top of it.",
-	"ui.settings.speech.voice_volume.valuetext": "{percent} percent"
+	"ui.settings.speech.voice_volume.valuetext": "{percent} percent",
+	"ui.settings.speech.keep_reading.label": "Keep reading while I talk",
+	"ui.settings.speech.keep_reading.description": "When on, the reply keeps playing while you speak or type, and queued replies are still read, so you hear both and nothing is cut off. When off, talking stops the reading. Remembered on this computer. On speakers the microphone can pick up the reply, so headphones work best."
 }

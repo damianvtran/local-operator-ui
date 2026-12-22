@@ -1,0 +1,58 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "anthropic/claude-sonnet-5-5",
+  "instance": "ed63987438ed-fr",
+  "session": "ed63987438ed",
+  "date": "2026-12-21",
+  "provider_fallback": null,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "ea1dd41ae2",
+  "locale": "fr",
+  "namespace": "ui.settings.speech",
+  "status": "passed",
+  "scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text; hands-free voice).",
+  "reviewed_keys": [
+    "ui.settings.speech.keep_reading.label",
+    "ui.settings.speech.keep_reading.description"
+  ],
+  "translator": {
+    "agent": "i18n-translator",
+    "model": "anthropic/claude-sonnet-5-5",
+    "provenance": "Manager-provided; produced this session by i18n-translator."
+  },
+  "independence": "Different agent and session from translator; auditor did not translate. Reviewed bytes on disk; no translation edits, no MT service.",
+  "source_path": "src/i18n/catalogues/en/ui.settings.speech.json",
+  "target_path": "src/i18n/catalogues/fr/ui.settings.speech.json",
+  "context_path": "src/i18n/catalogues/en/ui.settings.speech.context.json",
+  "sha256": {
+    "en": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+    "fr": "d4572c697eea91a0af5b53554b651305ea3523576ee9420327547180a3e5ed1d"
+  },
+  "context_sha256": "0e4b14123b49a74edb6f2100f5edbb9be10860882b3240e103b8f9a62a0b5848",
+  "reference_repo": "damianvtran/local-operator",
+  "reference_head": "5a30911a3a269bc12db2b2d9374afd0f18c30675",
+  "reference_sha256": {
+    "i18n/glossary.md": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+    "i18n/style-guides/fr.md": "5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7"
+  },
+  "review": "Meaning overlap (reply keeps playing while speaking/typing; queued replies read; off = talking stops reading; remembered on this computer; speakers feed mic, headphones best) preserved. Address/register per style guide; mic/computer/assistant terms match voice_volume and neighbours; no ICU/placeholder tokens; both keys present with same key set as en.",
+  "checks": [
+    "key set identical to en (96 keys)",
+    "no placeholders/ICU in either key",
+    "length: label vs 25 en, description vs 274 en measured",
+    "register matches style guide (fr vous, es tú, zh 你, ru вы, vi bạn, ur/hi آپ/आप)",
+    "ur: Urdu punctuation ۔ ، only, no manual bidi marks; hi: danda ।"
+  ],
+  "findings": [
+    {
+      "severity": "MINOR",
+      "key": "ui.settings.speech.keep_reading.description",
+      "issue": "Two plain U+0020 spaces before ':' and ';' ('lue : vous', 'réponse ; un casque'). fr style guide requires U+202F before : ; ! ? in prose and the neighbouring voice_lock.step_prompt/profile_summary use U+202F. Replace U+0020 with U+202F at both spots. No meaning impact; the repo fr catalogues mix both spacings (1060 plain vs 1703 narrow/nbsp), so not escalated; not applied."
+    },
+    {
+      "severity": "NIT",
+      "key": "ui.settings.speech.keep_reading.label",
+      "issue": "41 chars vs 25 en (+64%; guide expects +15-25%). Meaning exact; keep unless the row visibly wraps."
+    }
+  ]
+}

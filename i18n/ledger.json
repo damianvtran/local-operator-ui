@@ -19106,8 +19106,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
-			"target_sha256": "5c3541e91b9215c4f02777b94d95dc1402dc8220b9c7c895775179b48d42610a",
+			"source_sha256": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+			"target_sha256": "2054788106aea56d41b109e395236373a6a542e3d35fdea67cfd6932fb48cfaf",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -19117,19 +19117,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-21",
-					"result": "clean",
-					"instance": "328d55ef2292-es",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-22",
+					"result": "clean-with-findings",
+					"instance": "ed63987438ed-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/328d55ef2292-es.json",
-					"receipt_sha256": "2f126ed8eba91dc68adb8685508265194f8acf0db5bc02eee2ebab45f8797c97",
-					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
+					"receipt": "i18n/receipts/ed63987438ed-es.json",
+					"receipt_sha256": "a51221a1f1dc0eea9be19b4e9f9d00b84c2e5aa2060b128bfe4b4526c36f07fb",
+					"scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text)."
 				}
 			],
 			"status": "audited",
@@ -19296,6 +19296,29 @@
 							"receipt": "i18n/receipts/vl20261218-es.json",
 							"receipt_sha256": "261f872deb98458cfd56a271cec6491b24ac0eb88278cfd00aada316ff78d6a2",
 							"scope": "7 Voice Lock best-effort & short-clip notice keys"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+					"target_sha256": "5c3541e91b9215c4f02777b94d95dc1402dc8220b9c7c895775179b48d42610a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-21",
+							"result": "clean",
+							"instance": "328d55ef2292-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/328d55ef2292-es.json",
+							"receipt_sha256": "2f126ed8eba91dc68adb8685508265194f8acf0db5bc02eee2ebab45f8797c97",
+							"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 						}
 					],
 					"status": "audited"
@@ -42583,8 +42606,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
-			"target_sha256": "427283ab19321ed668942e8f63e0859517ce154fac0d7379c5e887bef4e6cb0a",
+			"source_sha256": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+			"target_sha256": "d4572c697eea91a0af5b53554b651305ea3523576ee9420327547180a3e5ed1d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -42594,19 +42617,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-21",
-					"result": "clean",
-					"instance": "328d55ef2292-fr",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-22",
+					"result": "clean-with-findings",
+					"instance": "ed63987438ed-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 1,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/328d55ef2292-fr.json",
-					"receipt_sha256": "deb5b1d16ddbad275ec5fbf349322bf3977e14ab92bd5ab3b2927b82e2ba0fcd",
-					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
+					"receipt": "i18n/receipts/ed63987438ed-fr.json",
+					"receipt_sha256": "4e54b0c901cf7ca63474fdae4dc9da7870f6c44048200d34efc14a406af86587",
+					"scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text)."
 				}
 			],
 			"status": "audited",
@@ -42797,6 +42820,29 @@
 							"receipt": "i18n/receipts/vl20261218-fr.json",
 							"receipt_sha256": "a9f3c4ee98aa52f563a010f7869df7ef1a5d4ee5fc951dfb3f8bd290dc5f7ea4",
 							"scope": "7 Voice Lock best-effort & short-clip notice keys"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+					"target_sha256": "427283ab19321ed668942e8f63e0859517ce154fac0d7379c5e887bef4e6cb0a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-21",
+							"result": "clean",
+							"instance": "328d55ef2292-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/328d55ef2292-fr.json",
+							"receipt_sha256": "deb5b1d16ddbad275ec5fbf349322bf3977e14ab92bd5ab3b2927b82e2ba0fcd",
+							"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 						}
 					],
 					"status": "audited"
@@ -65878,8 +65924,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
-			"target_sha256": "806f42418e8c9be914fa6ec03b376e5cd28db05e62a9cbd49a93edc96d60219d",
+			"source_sha256": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+			"target_sha256": "01ac916d1663b3248702e0b3aba461f89c7270afbc7f656e21501d5c2140f989",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -65889,19 +65935,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-21",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-22",
 					"result": "clean",
-					"instance": "328d55ef2292-hi",
+					"instance": "ed63987438ed-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/328d55ef2292-hi.json",
-					"receipt_sha256": "477dcc6b574aae194282831bc193cc84bab97562c9867f815aef20477e1ab890",
-					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
+					"receipt": "i18n/receipts/ed63987438ed-hi.json",
+					"receipt_sha256": "3088cc515192dab4b0d62843e9b73af5a6219e03c3b3788fe823a8a86b77d9c4",
+					"scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text)."
 				}
 			],
 			"status": "audited",
@@ -66069,6 +66115,29 @@
 							"receipt": "i18n/receipts/vl20261218-hi.json",
 							"receipt_sha256": "041d9f197adcd155bd0b9ba6b75f19506b87974ce648fe2e159a46940a2d66f6",
 							"scope": "7 Voice Lock best-effort & short-clip notice keys"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+					"target_sha256": "806f42418e8c9be914fa6ec03b376e5cd28db05e62a9cbd49a93edc96d60219d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-21",
+							"result": "clean",
+							"instance": "328d55ef2292-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/328d55ef2292-hi.json",
+							"receipt_sha256": "477dcc6b574aae194282831bc193cc84bab97562c9867f815aef20477e1ab890",
+							"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 						}
 					],
 					"status": "audited"
@@ -88789,8 +88858,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
-			"target_sha256": "6df062facf8dde24384ab155e5605e9e2dcf709980ca0593b1b8ad16e07f08dd",
+			"source_sha256": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+			"target_sha256": "0e37e10b5a88e9b9e2b6c2ffd883f9dc59052368c3a6b6af4ed4756e097b3c33",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -88800,19 +88869,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-21",
-					"result": "clean",
-					"instance": "328d55ef2292-ru",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-22",
+					"result": "clean-with-findings",
+					"instance": "ed63987438ed-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 1,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/328d55ef2292-ru.json",
-					"receipt_sha256": "382cef694f033474c535cebe019bac129d411ac015543a5319240c5d7e51a978",
-					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
+					"receipt": "i18n/receipts/ed63987438ed-ru.json",
+					"receipt_sha256": "652a15d735adf66531db6116eef3ef210bc5abad3cd488f00102df788092bfc0",
+					"scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text)."
 				}
 			],
 			"status": "audited",
@@ -88980,6 +89049,29 @@
 							"receipt": "i18n/receipts/vl20261218-ru.json",
 							"receipt_sha256": "17f89adf9bbbb266bbe9c305e624606875e41f33e9b95a5348d4d0d675f05327",
 							"scope": "7 Voice Lock best-effort & short-clip notice keys"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+					"target_sha256": "6df062facf8dde24384ab155e5605e9e2dcf709980ca0593b1b8ad16e07f08dd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-21",
+							"result": "clean",
+							"instance": "328d55ef2292-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/328d55ef2292-ru.json",
+							"receipt_sha256": "382cef694f033474c535cebe019bac129d411ac015543a5319240c5d7e51a978",
+							"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 						}
 					],
 					"status": "audited"
@@ -111958,8 +112050,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
-			"target_sha256": "f06dd69d09e24647114459c8b793e64ef1f9fd25a7539394734c0572df24883d",
+			"source_sha256": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+			"target_sha256": "3a3f85191ef0748c0ce6741b4c9c7ebbd54dd11d0cfcb741359da297d2c851e4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -111969,19 +112061,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-21",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-22",
 					"result": "clean",
-					"instance": "328d55ef2292-ur",
+					"instance": "ed63987438ed-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/328d55ef2292-ur.json",
-					"receipt_sha256": "021179ddbf15b328ad453a1a5f8f8ecd58d6cdd07d37b5515dc2eff9e9b7536e",
-					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
+					"receipt": "i18n/receipts/ed63987438ed-ur.json",
+					"receipt_sha256": "92cd81188c1f0add20ce9f7ecb471421fc0446f02fa52f13871a699d398d1b4a",
+					"scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text)."
 				}
 			],
 			"status": "audited",
@@ -112149,6 +112241,29 @@
 							"receipt": "i18n/receipts/vl20261218-ur.json",
 							"receipt_sha256": "6480e4851111b0d6649166e4d27fef0e17b2a2ca4802bc59955e896d291dfc12",
 							"scope": "7 Voice Lock best-effort & short-clip notice keys"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+					"target_sha256": "f06dd69d09e24647114459c8b793e64ef1f9fd25a7539394734c0572df24883d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-21",
+							"result": "clean",
+							"instance": "328d55ef2292-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/328d55ef2292-ur.json",
+							"receipt_sha256": "021179ddbf15b328ad453a1a5f8f8ecd58d6cdd07d37b5515dc2eff9e9b7536e",
+							"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 						}
 					],
 					"status": "audited"
@@ -135472,8 +135587,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
-			"target_sha256": "66627b7defa261b756d4e657a7f724cd112318d629ab0d8fecb4c40e748c2f33",
+			"source_sha256": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+			"target_sha256": "6b535cf637e436ba6aa300ca15fff411ab2c9ff46be6c7a56e3709216b930025",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -135483,19 +135598,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-21",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-22",
 					"result": "clean",
-					"instance": "328d55ef2292-vi",
+					"instance": "ed63987438ed-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/328d55ef2292-vi.json",
-					"receipt_sha256": "faf17fbeb6b9132119b0768cf555dc10ceaa785902c19f00ea2479f9fec18b57",
-					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
+					"receipt": "i18n/receipts/ed63987438ed-vi.json",
+					"receipt_sha256": "ccdd60be9c44eb0d68af3ef5842ca5e2c3605af4f0406252653d99599866e73e",
+					"scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text)."
 				}
 			],
 			"status": "audited",
@@ -135663,6 +135778,29 @@
 							"receipt": "i18n/receipts/vl20261218-vi.json",
 							"receipt_sha256": "af931108091292042c6ee7eb3f3662e7b8ae874616cd4cd262f00cc11d1bcf09",
 							"scope": "7 Voice Lock best-effort & short-clip notice keys"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+					"target_sha256": "66627b7defa261b756d4e657a7f724cd112318d629ab0d8fecb4c40e748c2f33",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-21",
+							"result": "clean",
+							"instance": "328d55ef2292-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/328d55ef2292-vi.json",
+							"receipt_sha256": "faf17fbeb6b9132119b0768cf555dc10ceaa785902c19f00ea2479f9fec18b57",
+							"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 						}
 					],
 					"status": "audited"
@@ -159539,8 +159677,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.settings.speech",
-			"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
-			"target_sha256": "466e40695d0c7e56ef8e2b42fafb1546f9e1581cf12114e7a64aa2c9b779e11d",
+			"source_sha256": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+			"target_sha256": "75a6b9c1177dbe672a2b94e6ce24bc4e820615f7addc9ad0cdd15dfff3061967",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openai/gpt-6.3-astra",
@@ -159550,19 +159688,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-21",
+					"model": "anthropic/claude-sonnet-5-5",
+					"date": "2026-12-22",
 					"result": "clean",
-					"instance": "328d55ef2292-zh-CN",
+					"instance": "ed63987438ed-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/328d55ef2292-zh-CN.json",
-					"receipt_sha256": "af40694bab4d65b6ee51f3283bcbdaf70e5edd043671f9b394e4b54b86f36787",
-					"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
+					"receipt": "i18n/receipts/ed63987438ed-zh-CN.json",
+					"receipt_sha256": "f3c0ca4c041bd62e7e7aa942ea23cf2b3bb739cc5f52c0a5a66aac048064274b",
+					"scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text)."
 				}
 			],
 			"status": "audited",
@@ -159730,6 +159868,29 @@
 							"receipt": "i18n/receipts/vl20261218-zh-CN.json",
 							"receipt_sha256": "930dc884ed45b5944c0203cf05c15a703cb91360941d5a59d98f61450a6cf584",
 							"scope": "7 Voice Lock best-effort & short-clip notice keys"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "0795235d6f43daa18b05db2834a11feb732904c868a8390ff89849a769696cae",
+					"target_sha256": "466e40695d0c7e56ef8e2b42fafb1546f9e1581cf12114e7a64aa2c9b779e11d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-21",
+							"result": "clean",
+							"instance": "328d55ef2292-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/328d55ef2292-zh-CN.json",
+							"receipt_sha256": "af40694bab4d65b6ee51f3283bcbdaf70e5edd043671f9b394e4b54b86f36787",
+							"scope": "One-key delta: ui.settings.speech.voice_lock.fail_mode_passthrough (recommended radio option; short-clip warning exception and unfiltered draft insertion)."
 						}
 					],
 					"status": "audited"

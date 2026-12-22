@@ -82,15 +82,17 @@ const toolOnly = (id) =>
 	});
 
 /** Fold inputs from `state`, returning the end state and every speak request. */
-function run(inputs, from = initialVoiceTurns()) {
+function run(inputs, from = initialVoiceTurns(), options = undefined) {
 	let state = from;
 	const spoken = [];
+	const clears = [];
 	for (const input of inputs) {
-		const step = stepVoiceTurns(state, input);
+		const step = stepVoiceTurns(state, input, options);
 		state = step.state;
 		spoken.push(...step.speak);
+		if (step.clear) clears.push(step.clear);
 	}
-	return { state, spoken };
+	return { state, spoken, clears };
 }
 
 test("a turn this window sent words to speaks its LAST text message, once", () => {
@@ -104,6 +106,105 @@ test("a turn this window sent words to speaks its LAST text message, once", () =
 		end,
 	]);
 	assert.deepEqual(spoken, [{ kind: "message", messageId: "m3" }]);
+});
+
+/*
+ * KEEP READING WHILE I TALK (issue 2638). Default OFF is today's rule: a new take
+ * closes the window (`run:false`) and drops the waiting queue (`clear:"take"`),
+ * and a typed message drops it too (`clear:"typed"`). With the switch ON, neither
+ * drops anything, and a reply that lands in the gap between a take being sent and
+ * its row binding is still queued - the 16:56:52 case, where the answer landed
+ * 14 ms after the person's next utterance armed.
+ */
+const spokenSummary = (id) =>
+	said(
+		id,
+		"Here is the answer.\n\nSpoken: It is dynamic, from the trial amount.",
+	);
+const typedRow = event({
+	type: "message_start",
+	message: { id: "typed-1", role: "user", content: "Typed." },
+});
+
+test("KEEP READING off: a new take drops the queue and closes the window (today)", () => {
+	const r = run([arm("a"), spoke("a"), start, arm("b")]);
+	assert.deepEqual(r.clears, ["take"]);
+	assert.equal(r.state.run, false);
+});
+
+test("KEEP READING on: a new take drops nothing and leaves the window open", () => {
+	const r = run([arm("a"), spoke("a"), start, arm("b")], initialVoiceTurns(), {
+		keepReading: true,
+	});
+	assert.deepEqual(r.clears, []);
+	assert.equal(r.state.run, true);
+});
+
+test("KEEP READING off: a reply that lands after the next take armed is not read (the 16:56:52 case)", () => {
+	const r = run([
+		arm("a"),
+		spoke("a"),
+		start,
+		arm("b"),
+		spokenSummary("m1"),
+		said("m2", "Checking."),
+		spoke("b"),
+		said("m3"),
+		end,
+	]);
+	assert.deepEqual(r.spoken, [{ kind: "message", messageId: "m3" }]);
+});
+
+test("KEEP READING on: that same reply is still read, in order, then the new answer", () => {
+	const r = run(
+		[
+			arm("a"),
+			spoke("a"),
+			start,
+			arm("b"),
+			spokenSummary("m1"),
+			said("m2", "Checking."),
+			spoke("b"),
+			said("m3"),
+			end,
+		],
+		initialVoiceTurns(),
+		{ keepReading: true },
+	);
+	assert.deepEqual(r.spoken, [
+		{ kind: "message", messageId: "m1" },
+		{ kind: "message", messageId: "m3" },
+	]);
+});
+
+test("KEEP READING on: a summary that is the last thing before the take's row binds is not lost", () => {
+	const inputs = [
+		arm("a"),
+		spoke("a"),
+		start,
+		arm("b"),
+		spokenSummary("m1"),
+		spoke("b"),
+		said("m3"),
+		end,
+	];
+	const on = run(inputs, initialVoiceTurns(), { keepReading: true });
+	assert.deepEqual(on.spoken, [
+		{ kind: "message", messageId: "m1" },
+		{ kind: "message", messageId: "m3" },
+	]);
+	const off = run(inputs);
+	assert.deepEqual(off.spoken, [{ kind: "message", messageId: "m3" }]);
+});
+
+test("KEEP READING: a typed message closes the window either way, but only the default drops the queue", () => {
+	const base = [arm("a"), spoke("a"), start, typedRow];
+	const off = run(base);
+	assert.deepEqual(off.clears, ["typed"]);
+	assert.equal(off.state.run, false);
+	const on = run(base, initialVoiceTurns(), { keepReading: true });
+	assert.deepEqual(on.clears, []);
+	assert.equal(on.state.run, false, "typed turns are still not read aloud");
 });
 
 test("a tool-call-only final message does not displace the last text one", () => {
@@ -2896,6 +2997,59 @@ test("QA round 4: a playback tail after a move raises no phase, no tick and no c
 	assert.match(source, /notePlayback\(effects\.playback, holder, now\)/);
 });
 
+test("KEEP READING: hearing yields only by default; with it on, speech neither cuts the read-aloud nor repaints Speaking", async () => {
+	const { useVoiceStore, voiceEventEffects } = await controller();
+	const now = Date.now();
+	const store = useVoiceStore.getState();
+	store.setActive({ session_id: "s1", enabled_at: 1 });
+	store.setLastSpoken({
+		sessionId: "s1",
+		text: "Hi.",
+		truncated: false,
+		at: now,
+	});
+	store.notePlayback("started", "s1", now);
+	store.setActivity("speaking");
+	const heard = (keepReading) =>
+		voiceEventEffects(
+			useVoiceStore.getState(),
+			"realtime.provider.speech_started",
+			undefined,
+			now + 500,
+			keepReading,
+		);
+	const off = heard(false);
+	assert.equal(off.activity, "hearing");
+	assert.equal(off.yields, true, "today: the person talking stops everything");
+	const on = heard(true);
+	assert.equal(on.yields, false, "the queue and the playing reply are kept");
+	assert.equal(on.activity, undefined, "the strip keeps saying Speaking");
+	const stopped = voiceEventEffects(
+		useVoiceStore.getState(),
+		"realtime.provider.speech_stopped",
+		undefined,
+		now + 900,
+		true,
+	);
+	assert.equal(
+		stopped.activity,
+		undefined,
+		"and the end of speech does not idle it",
+	);
+	/* Idle (nothing playing): hearing still shows, but yields nothing to cut. */
+	store.setActivity(null);
+	const idle = heard(true);
+	assert.equal(idle.activity, "hearing");
+	assert.equal(idle.yields, false);
+	/* The handler applies the plan rather than deciding inline. */
+	const source = readFileSync(
+		"src/renderer/src/features/voice/qwen-voice-controller.tsx",
+		"utf8",
+	);
+	assert.match(source, /if \(effects\.yields\)/);
+	assert.equal(source.includes('effects.activity === "hearing"'), false);
+});
+
 test("QA round 4: a reply this window is speaking still shows Speaking and plays the cue", async () => {
 	const { useVoiceStore, voiceEventEffects } = await controller();
 	const now = Date.now();
@@ -2981,7 +3135,7 @@ test("QA round 4: no slot, an aged speak, or a response frame admits nothing", a
 			true,
 			now,
 		),
-		{ activity: undefined, playback: null, tone: false },
+		{ activity: undefined, yields: false, playback: null, tone: false },
 	);
 	/* Speech events come from our own microphone and stay ungated. */
 	assert.equal(

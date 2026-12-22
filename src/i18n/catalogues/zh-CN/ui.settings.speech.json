@@ -90,5 +90,7 @@
 	"ui.settings.speech.voice_lock.multi_device_hint": "添加来自其他麦克风或移动设备的样本（总计最多{max}个），让Voice Lock跨设备识别你。",
 	"ui.settings.speech.voice_volume.label": "语音音量",
 	"ui.settings.speech.voice_volume.description": "助手在免提语音中的说话音量。会保存在这台电脑上。让语音静音的功能仍然优先生效。",
-	"ui.settings.speech.voice_volume.valuetext": "百分之{percent}"
+	"ui.settings.speech.voice_volume.valuetext": "百分之{percent}",
+	"ui.settings.speech.keep_reading.label": "我说话时继续朗读",
+	"ui.settings.speech.keep_reading.description": "开启后，你说话或打字时回复会继续播放，排队等待的回复也会照常朗读，两边都能听到，不会被打断。关闭后，一开口说话就会停止朗读。会保存在这台电脑上。使用扬声器时，麦克风可能会收录到回复的声音，因此建议使用耳机。"
 }

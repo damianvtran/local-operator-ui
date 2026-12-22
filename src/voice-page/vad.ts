@@ -43,11 +43,17 @@ export type VadControllerDeps = {
 	isPlaying(): boolean;
 	/** Stop playback and drop the schedule (barge-in). */
 	stopPlayback(): void;
+	/**
+	 * Whether the person asked to keep hearing the reply while they talk ("Keep
+	 * reading while I talk"). Read at each speech start, so the switch applies
+	 * to the next sentence without a restart. Absent means off.
+	 */
+	keepReading?(): boolean;
 };
 
 /**
  * Turns detector events into the page's upward messages, plus barge-in: a
- * `speech_start` while a reply plays stops it. A `speech_end` becomes one WAV
+ * `speech_start` while a reply plays stops it (unless keep-reading is on). A `speech_end` becomes one WAV
  * take. After `close()` nothing is sent, so a late event from a torn-down
  * detector cannot leak audio.
  *
@@ -75,7 +81,10 @@ export class VadController {
 			vad = await this.deps.createVad({
 				onSpeechStart: () => {
 					if (this.closed) return;
-					if (this.deps.isPlaying()) this.deps.stopPlayback();
+					// Keep-reading: the reply plays on under the person's voice; the
+					// microphone still captures, and the event below still goes up.
+					if (!this.deps.keepReading?.() && this.deps.isPlaying())
+						this.deps.stopPlayback();
 					this.announced = true;
 					this.deps.sendVad("speech_start");
 				},

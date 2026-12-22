@@ -234,7 +234,7 @@ test("SCHEDULER: a fetch error stops, clears and reports once", async () => {
 
 /* ------------------------------- VAD wrapper ------------------------------ */
 
-function vadRig({ playing = false } = {}) {
+function vadRig({ playing = false, keepReading } = {}) {
 	const out = { vad: [], takes: [], stops: 0, destroyed: 0, started: 0 };
 	let cb = null;
 	const state = { playing };
@@ -257,6 +257,7 @@ function vadRig({ playing = false } = {}) {
 		stopPlayback: () => {
 			out.stops += 1;
 		},
+		...(keepReading === undefined ? {} : { keepReading: () => keepReading() }),
 	});
 	return { ctl, out, state, fire: () => cb };
 }
@@ -278,6 +279,27 @@ test("VAD: speech start while playing is barge-in - playback stops, then the eve
 	r.fire().onSpeechStart();
 	assert.equal(r.out.stops, 1);
 	assert.deepEqual(r.out.vad, ["ready", "speech_start"]);
+});
+
+test("VAD: with keep-reading on, speech start while playing does NOT stop playback, and the event still goes up", async () => {
+	const r = vadRig({ playing: true, keepReading: () => true });
+	await r.ctl.start();
+	r.fire().onSpeechStart();
+	assert.equal(r.out.stops, 0, "the reply plays on under the person's voice");
+	assert.deepEqual(r.out.vad, ["ready", "speech_start"]);
+	r.fire().onSpeechEnd(new Float32Array([0.1, 0.2]));
+	assert.equal(r.out.takes.length, 1, "the microphone still captures the take");
+});
+
+test("VAD: the keep-reading switch is read at each speech start, so turning it off restores barge-in", async () => {
+	let on = true;
+	const r = vadRig({ playing: true, keepReading: () => on });
+	await r.ctl.start();
+	r.fire().onSpeechStart();
+	assert.equal(r.out.stops, 0);
+	on = false;
+	r.fire().onSpeechStart();
+	assert.equal(r.out.stops, 1);
 });
 
 test("VAD: speech start while idle sends the event and stops nothing", async () => {
@@ -560,10 +582,10 @@ test("CSP: the page's policy is the plan's, and the html carries exactly it", ()
 	assert.equal(meta?.[1], m.VOICE_PAGE_CSP);
 });
 
-test("CHANNELS: seven distinct, namespaced channels", () => {
+test("CHANNELS: eight distinct, namespaced channels", () => {
 	const values = Object.values(m.VOICE_PAGE_CHANNELS);
-	assert.equal(values.length, 7);
-	assert.equal(new Set(values).size, 7);
+	assert.equal(values.length, 8);
+	assert.equal(new Set(values).size, 8);
 	for (const v of values) assert.match(v, /^voice-page:/);
 });
 
@@ -736,6 +758,19 @@ test("VOLUME: preload, bridge and page entry carry it by the channel constant, a
 	assert.ok(entry.includes("bridge.onVolume"));
 	// One gain, two inputs: mute is 0, otherwise the level (not a hard-coded 1).
 	assert.ok(entry.includes("muted ? 0 : level"));
+});
+
+test("KEEP READING: preload, bridge and page entry carry it by its own channel constant", () => {
+	assert.equal(m.VOICE_PAGE_CHANNELS.keepReading, "voice-page:keep-reading");
+	const preload = readFileSync("src/preload/voice-page.ts", "utf8");
+	assert.ok(preload.includes("onKeepReading"));
+	assert.ok(preload.includes("C.keepReading"));
+	assert.ok(
+		readFileSync("src/voice-page/bridge.ts", "utf8").includes("onKeepReading"),
+	);
+	const entry = readFileSync("src/voice-page/main.ts", "utf8");
+	assert.ok(entry.includes("bridge.onKeepReading"));
+	assert.ok(entry.includes("keepReading: () => keepReading"));
 });
 
 /* ------------------------- REPLY INBOX (page glue) ------------------------ */

@@ -90,5 +90,7 @@
 	"ui.settings.speech.voice_lock.multi_device_hint": "Ajoutez des échantillons depuis un autre microphone ou un appareil mobile (jusqu’à {max} au total) pour que Voice Lock vous reconnaisse sur tous vos appareils.",
 	"ui.settings.speech.voice_volume.label": "Volume de la voix",
 	"ui.settings.speech.voice_volume.description": "Le volume de la voix de l’assistant en mode vocal mains libres. Mémorisé sur cet ordinateur. Couper le son de la voix fonctionne toujours par-dessus.",
-	"ui.settings.speech.voice_volume.valuetext": "{percent} pour cent"
+	"ui.settings.speech.voice_volume.valuetext": "{percent} pour cent",
+	"ui.settings.speech.keep_reading.label": "Continuer la lecture pendant que je parle",
+	"ui.settings.speech.keep_reading.description": "Si l’option est activée, la réponse continue d’être lue pendant que vous parlez ou écrivez, et les réponses en attente sont toujours lues : vous entendez les deux et rien n’est coupé. Si elle est désactivée, parler interrompt la lecture. Mémorisé sur cet ordinateur. Avec des haut-parleurs, le micro peut capter la réponse ; un casque est donc préférable."
 }

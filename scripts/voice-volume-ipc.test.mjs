@@ -59,6 +59,7 @@ const { registerQwenVoiceIPC } = await import(path.href);
 const URL_OK = "http://localhost:5173/";
 function rig() {
 	const applied = [];
+	const keep = [];
 	const frame = { url: URL_OK };
 	const webContents = { mainFrame: frame };
 	const window = { isDestroyed: () => false, webContents };
@@ -75,10 +76,15 @@ function rig() {
 		resume: () => ({}),
 		setMuted: () => ({}),
 		setVolume: (percent) => applied.push(percent),
+		setKeepReading: (on) => keep.push(on),
 	});
 	const send = (value, event = { sender: webContents, senderFrame: frame }) =>
 		globalThis.__ipcHandlers.get("voice.qwen.volume")(event, value);
-	return { applied, send, webContents };
+	const sendKeep = (
+		value,
+		event = { sender: webContents, senderFrame: frame },
+	) => globalThis.__ipcHandlers.get("voice.qwen.keep-reading")(event, value);
+	return { applied, keep, send, sendKeep, webContents };
 }
 
 test("VOLUME IPC: a number is rounded and clamped to a whole percent before it reaches the page", async () => {
@@ -110,4 +116,24 @@ test("VOLUME IPC: a sender that is not the main window's own frame is refused an
 		/cannot use desktop controls/,
 	);
 	assert.deepEqual(r.applied, []);
+});
+
+test("KEEP-READING IPC: only a real boolean true switches it on; anything else is off", async () => {
+	const r = rig();
+	for (const v of [true, false, "true", 1, null, undefined, {}])
+		await r.sendKeep(v);
+	assert.deepEqual(r.keep, [true, false, false, false, false, false, false]);
+});
+
+test("KEEP-READING IPC: a sender that is not the main window's own frame is refused", async () => {
+	const r = rig();
+	await assert.rejects(
+		async () =>
+			r.sendKeep(true, {
+				sender: {},
+				senderFrame: { url: "https://evil.example/" },
+			}),
+		/cannot use desktop controls/,
+	);
+	assert.deepEqual(r.keep, []);
 });
