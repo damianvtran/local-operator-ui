@@ -3048,6 +3048,17 @@ test("KEEP READING: hearing yields only by default; with it on, speech neither c
 	);
 	assert.match(source, /if \(effects\.yields\)/);
 	assert.equal(source.includes('effects.activity === "hearing"'), false);
+	// ...and the switch reaches all three decisions: the turn fold, the event
+	// plan, and main (a deleted line would otherwise leave every test green).
+	assert.match(
+		source,
+		/stepVoiceTurns\(before, input, \{\s*keepReading: keepReadingOn\(\),/,
+	);
+	assert.match(source, /event\.accepted,\s*now,\s*keepReadingOn\(\),/);
+	assert.match(
+		source,
+		/bridge\(\)\?\.setKeepReading\?\.\(keepReading\)[\s\S]*?\[keepReading\]/,
+	);
 });
 
 test("QA round 4: a reply this window is speaking still shows Speaking and plays the cue", async () => {

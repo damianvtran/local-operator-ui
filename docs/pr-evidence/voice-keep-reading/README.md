@@ -12,7 +12,8 @@ Branch `feat/voice-keep-reading`, based on `origin/main` ea1dd41ae2.
 | `after-settings-keep-reading-on-dark.png` | `WithKeepReadingOn`, dark | Same in the dark theme. |
 
 Not shown: the sound itself (Storybook has no voice page). The behaviour is pinned
-by tests, below, and not by a frame.
+by tests, below, and not by a frame. Default OFF changes no behaviour; the only
+OFF-side difference is the new playback lines in the backend log.
 
 ## Red / green (behaviour)
 
