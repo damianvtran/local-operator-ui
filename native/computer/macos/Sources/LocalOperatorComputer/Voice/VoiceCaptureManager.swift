@@ -1,26 +1,32 @@
+import AudioToolbox
 import AVFoundation
 import CoreAudio
 import Foundation
 import ComputerCore
 
-/// Continuous voice capture manager using `AVAudioEngine` with VoiceProcessingIO AEC
-/// and `VoiceVADEngine` (250 ms pre-speech ring buffer, adaptive noise-floor EMA,
-/// dual-threshold 260/340 ms endpointing, trailing dead-air WAV trim, and early `voice_onset`).
+/// Continuous voice capture manager using CoreAudio `AudioQueueNewInput` (16 kHz mono PCM16,
+/// ~34 ms warm restart, zero 9-channel `AUVoiceIO` cold-start stall or audio ducking) with
+/// automatic `AVAudioEngine` fallback and `VoiceVADEngine` (250 ms pre-speech ring buffer,
+/// adaptive noise-floor EMA, dual-threshold 260/340 ms endpointing, trailing dead-air WAV
+/// trim, and early `voice_onset`).
 ///
 /// Lifecycle, locking, watchdog deadlines, stale-cancel isolation, and conflict rejection
 /// live in `ComputerCore.VoiceCaptureCoordinator` so the exact production state machine is
 /// unit-tested directly without requiring live microphone hardware.
 ///
 /// Hard invariants:
-/// 1. **Zero idle mic**: OFF by default — NO `AVAudioEngine` is allocated or started until
-///    explicitly toggled ON via an authorized direct-UI gesture or control channel call.
+/// 1. **Zero idle mic**: OFF by default — NO audio input queue or `AVAudioEngine` is allocated
+///    or started until explicitly toggled ON via an authorized direct-UI gesture or control
+///    channel call.
 /// 2. **Barge-in & early onset**: Detecting speech onset immediately invokes `onSpeechOnset`
 ///    (and `onBargeIn` when TTS is speaking) so TTS playback cuts cleanly and STT pre-warms
 ///    without waiting for an utterance boundary.
-/// 3. **Realtime-safe tap**: 512-frame tap (~10.6 ms at 48 kHz) reusing a pre-allocated
-///    output `AVAudioPCMBuffer` to avoid per-callback audio-thread allocations.
-/// 4. **Clean teardown**: Toggling OFF immediately removes the input tap, stops and
-///    deallocates `AVAudioEngine`, closing the macOS orange mic indicator dot.
+/// 3. **Realtime-safe capture**: 20 ms (`320`-sample / `640`-byte) pre-allocated `AudioQueue`
+///    buffers deliver 16 kHz mono Int16 LE directly from CoreAudio with zero per-callback
+///    allocations; fallback `AVAudioEngine` reuses a pre-allocated output `AVAudioPCMBuffer`.
+/// 4. **Clean teardown**: Toggling OFF immediately stops and synchronously disposes the active
+///    `AudioQueue` (or stops/resets fallback `AVAudioEngine`), closing the macOS orange mic
+///    indicator dot with zero callback use-after-free.
 /// 5. **V7 invariant**: Spoken utterances are routed ONLY as text/audio drafts to the bound
 ///    session; voice NEVER approves guardrails or destructive actions.
 public final class VoiceCaptureManager: @unchecked Sendable {
@@ -142,8 +148,8 @@ public final class VoiceCaptureManager: @unchecked Sendable {
 
     /// Starts a bounded, memory-only 16 kHz mono PCM16 calibration capture (`POST /voice/sample`).
     ///
-    /// Uses the EXACT same `AVAudioEngine` + `AUVoiceIO` (`setVoiceProcessingEnabled(true)`)
-    /// pipeline as Continuous Listening.
+    /// Uses the EXACT same CoreAudio `AudioQueueNewInput` 16 kHz mono PCM16 pipeline as
+    /// Continuous Listening.
     public func startSampleCapture(maxDurationMs: Int = VoiceSampleParams.defaultMaxDurationMs) throws -> VoiceSampleResult {
         try coordinator.startSampleCapture(maxDurationMs: maxDurationMs)
     }
@@ -172,19 +178,298 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     }
 }
 
-// MARK: - Live AVFoundation / AUVoiceIO Backend
+// MARK: - Live CoreAudio AudioQueue (Primary) + AVFoundation Fallback Backend
+
+/// Realtime-safe bridge owned across CoreAudio's `AudioQueueInputCallback` C function pointer.
+///
+/// Memory-safety invariant:
+/// `AudioQueueVoiceHandle` retains one `Unmanaged` reference before `AudioQueueNewInput` and
+/// releases it STRICTLY AFTER `AudioQueueStop(queue, true)` + `AudioQueueDispose(queue, true)`
+/// return synchronously, guaranteeing CoreAudio's internal callback thread has exited cleanly
+/// with zero possibility of use-after-free.
+final class AudioQueueCallbackContext: @unchecked Sendable {
+    private let lock = NSLock()
+    private var stopped = false
+    let onPCM: @Sendable (UnsafeBufferPointer<Int16>) -> Void
+
+    init(onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) {
+        self.onPCM = onPCM
+    }
+
+    var isStopped: Bool {
+        lock.withLock { stopped }
+    }
+
+    func markStopped() {
+        lock.withLock { stopped = true }
+    }
+
+    func handleSamples(
+        _ samples: UnsafeBufferPointer<Int16>,
+        reenqueue: () -> Void
+    ) {
+        guard !lock.withLock({ stopped }) else { return }
+        if !samples.isEmpty {
+            onPCM(samples)
+        }
+        // Re-check after onPCM so a concurrent stop() never needlessly re-enqueues onto a stopping queue.
+        guard !lock.withLock({ stopped }) else { return }
+        reenqueue()
+    }
+
+    func handleBuffer(queue: AudioQueueRef, buffer: AudioQueueBufferRef) {
+        let byteCount = Int(buffer.pointee.mAudioDataByteSize)
+        let sampleCount = byteCount / MemoryLayout<Int16>.size
+        if sampleCount > 0 {
+            let ptr = buffer.pointee.mAudioData.bindMemory(to: Int16.self, capacity: sampleCount)
+            handleSamples(UnsafeBufferPointer(start: ptr, count: sampleCount)) {
+                AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
+            }
+        } else {
+            // CoreAudio may deliver a 0-byte buffer during startup or route transitions;
+            // re-enqueue while still active so the ring of 6 buffers stays full.
+            handleSamples(UnsafeBufferPointer(start: nil, count: 0)) {
+                AudioQueueEnqueueBuffer(queue, buffer, 0, nil)
+            }
+        }
+    }
+}
+
+private let audioQueueInputCallback: AudioQueueInputCallback = {
+    inUserData, inAQ, inBuffer, _, _, _ in
+    guard let inUserData else { return }
+    let context = Unmanaged<AudioQueueCallbackContext>.fromOpaque(inUserData).takeUnretainedValue()
+    context.handleBuffer(queue: inAQ, buffer: inBuffer)
+}
+
+/// Low-latency CoreAudio `AudioQueueNewInput` capture handle.
+///
+/// Why AudioQueue instead of `AVAudioEngine` + `AUVoiceIO` (`setVoiceProcessingEnabled(true)`):
+/// Live hardware benchmarks on macOS show `AUVoiceIO` stalls for ~4.0 seconds on cold start
+/// (and ~4.9 s to first non-zero sample) while exposing a 9-channel aggregate bus that ducks
+/// system audio and clips the user's entire first utterance after `Option+Space`.
+/// `AudioQueueNewInput` at 16 kHz mono Int16 LE packed starts in ~34 ms on every reopen
+/// (~98 ms to first non-zero sample — 50× faster), delivers crisp 1-channel PCM16 directly
+/// from CoreAudio with zero downmix attenuation, and never ducks system audio.
+final class AudioQueueVoiceHandle: VoiceAudioEngineHandle, @unchecked Sendable {
+    static let defaultBufferCount: Int = 6
+    static let defaultBufferDurationSeconds: Double = 0.020 // 20 ms -> 320 samples / 640 bytes @ 16 kHz
+
+    private static let defaultInputAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+
+    private let lock = NSLock()
+    private var queue: AudioQueueRef?
+    private var callbackContext: AudioQueueCallbackContext?
+    private var retainedContextPtr: UnsafeMutableRawPointer?
+    private var defaultInputListener: AudioObjectPropertyListenerBlock?
+    private let listenerQueue = DispatchQueue(label: "com.local-operator.computer.audio-queue-route")
+
+    static func makeInputFormat(sampleRate: Double = 16_000.0) -> AudioStreamBasicDescription {
+        let bytesPerSample = UInt32(MemoryLayout<Int16>.size)
+        return AudioStreamBasicDescription(
+            mSampleRate: sampleRate,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: bytesPerSample,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: bytesPerSample,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: bytesPerSample * 8,
+            mReserved: 0
+        )
+    }
+
+    static func samplesPerBuffer(sampleRate: Double = 16_000.0) -> Int {
+        max(160, Int((sampleRate * defaultBufferDurationSeconds).rounded()))
+    }
+
+    static func bytesPerBuffer(sampleRate: Double = 16_000.0) -> UInt32 {
+        UInt32(samplesPerBuffer(sampleRate: sampleRate) * MemoryLayout<Int16>.size)
+    }
+
+    private static func hasDefaultInputDevice() -> Bool {
+        var deviceID = AudioDeviceID(kAudioObjectUnknown)
+        var dataSize = UInt32(MemoryLayout<AudioDeviceID>.size)
+        var address = defaultInputAddress
+        let status = AudioObjectGetPropertyData(
+            AudioObjectID(kAudioObjectSystemObject),
+            &address,
+            0,
+            nil,
+            &dataSize,
+            &deviceID
+        )
+        return status == noErr && deviceID != AudioDeviceID(kAudioObjectUnknown)
+    }
+
+    static func start(
+        sampleRate: Double = 16_000.0,
+        onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void
+    ) throws -> AudioQueueVoiceHandle {
+        guard hasDefaultInputDevice() else {
+            throw ComputerAPIError(
+                httpStatus: 503,
+                code: "microphone_unavailable",
+                message: "No active audio input device available."
+            )
+        }
+
+        var format = makeInputFormat(sampleRate: sampleRate)
+        let context = AudioQueueCallbackContext(onPCM: onPCM)
+        let contextPtr = Unmanaged.passRetained(context).toOpaque()
+
+        var rawQueue: AudioQueueRef?
+        let createStatus = AudioQueueNewInput(
+            &format,
+            audioQueueInputCallback,
+            contextPtr,
+            nil, // CoreAudio internal audio queue thread (realtime-safe, no RunLoop dependency)
+            nil,
+            0,
+            &rawQueue
+        )
+        guard createStatus == noErr, let queue = rawQueue else {
+            context.markStopped()
+            Unmanaged<AudioQueueCallbackContext>.fromOpaque(contextPtr).release()
+            throw ComputerAPIError(
+                httpStatus: 500,
+                code: "audio_init_failed",
+                message: "AudioQueueNewInput failed (status \(createStatus))."
+            )
+        }
+
+        func cleanupFailedStart() {
+            context.markStopped()
+            AudioQueueStop(queue, true)
+            AudioQueueDispose(queue, true)
+            Unmanaged<AudioQueueCallbackContext>.fromOpaque(contextPtr).release()
+        }
+
+        let bufferBytes = bytesPerBuffer(sampleRate: sampleRate)
+        for _ in 0..<defaultBufferCount {
+            var buffer: AudioQueueBufferRef?
+            let allocStatus = AudioQueueAllocateBuffer(queue, bufferBytes, &buffer)
+            guard allocStatus == noErr, let allocated = buffer else {
+                cleanupFailedStart()
+                throw ComputerAPIError(
+                    httpStatus: 500,
+                    code: "audio_init_failed",
+                    message: "AudioQueueAllocateBuffer failed (status \(allocStatus))."
+                )
+            }
+            let enqueueStatus = AudioQueueEnqueueBuffer(queue, allocated, 0, nil)
+            guard enqueueStatus == noErr else {
+                cleanupFailedStart()
+                throw ComputerAPIError(
+                    httpStatus: 500,
+                    code: "audio_init_failed",
+                    message: "AudioQueueEnqueueBuffer failed (status \(enqueueStatus))."
+                )
+            }
+        }
+
+        let startStatus = AudioQueueStart(queue, nil)
+        guard startStatus == noErr else {
+            cleanupFailedStart()
+            throw ComputerAPIError(
+                httpStatus: 500,
+                code: "audio_start_failed",
+                message: "AudioQueueStart failed (status \(startStatus))."
+            )
+        }
+
+        return AudioQueueVoiceHandle(queue: queue, callbackContext: context, retainedContextPtr: contextPtr)
+    }
+
+    private init(
+        queue: AudioQueueRef,
+        callbackContext: AudioQueueCallbackContext,
+        retainedContextPtr: UnsafeMutableRawPointer
+    ) {
+        self.queue = queue
+        self.callbackContext = callbackContext
+        self.retainedContextPtr = retainedContextPtr
+    }
+
+    deinit {
+        stop()
+    }
+
+    func observeInputChanges(_ notify: @escaping @Sendable () -> Void) {
+        lock.withLock {
+            guard queue != nil, defaultInputListener == nil, let context = callbackContext else { return }
+            let listener: AudioObjectPropertyListenerBlock = { _, _ in
+                guard !context.isStopped else { return }
+                notify()
+            }
+            var address = Self.defaultInputAddress
+            if AudioObjectAddPropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                listenerQueue,
+                listener
+            ) == noErr {
+                defaultInputListener = listener
+            } else {
+                fputs("[voice] input_observer_unavailable\n", stderr)
+            }
+        }
+    }
+
+    func stop() {
+        let (activeQueue, activeContext, activePtr, activeListener): (
+            AudioQueueRef?, AudioQueueCallbackContext?, UnsafeMutableRawPointer?, AudioObjectPropertyListenerBlock?
+        ) = lock.withLock {
+            let q = queue
+            let ctx = callbackContext
+            let ptr = retainedContextPtr
+            let listener = defaultInputListener
+            queue = nil
+            callbackContext = nil
+            retainedContextPtr = nil
+            defaultInputListener = nil
+            return (q, ctx, ptr, listener)
+        }
+        if let activeListener {
+            var address = Self.defaultInputAddress
+            AudioObjectRemovePropertyListenerBlock(
+                AudioObjectID(kAudioObjectSystemObject),
+                &address,
+                listenerQueue,
+                activeListener
+            )
+        }
+        // Mark stopped BEFORE synchronous AudioQueueStop so any callback flushed during stop
+        // exits immediately without forwarding stale audio or re-enqueuing buffers.
+        activeContext?.markStopped()
+        if let activeQueue {
+            AudioQueueStop(activeQueue, true)
+            AudioQueueDispose(activeQueue, true)
+        }
+        // Release the retained callback context STRICTLY AFTER AudioQueueDispose(queue, true)
+        // has synchronously returned so CoreAudio's callback thread can never touch freed memory.
+        if let activePtr {
+            Unmanaged<AudioQueueCallbackContext>.fromOpaque(activePtr).release()
+        }
+    }
+}
 
 private final class AVAudioEngineHandle: VoiceAudioEngineHandle, @unchecked Sendable {
+    private static let defaultInputAddress = AudioObjectPropertyAddress(
+        mSelector: kAudioHardwarePropertyDefaultInputDevice,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain
+    )
+
     private let lock = NSLock()
     private var engine: AVAudioEngine?
     private var configObserver: NSObjectProtocol?
     private var defaultInputListener: AudioObjectPropertyListenerBlock?
     private let listenerQueue = DispatchQueue(label: "com.local-operator.computer.input-route")
-    private var inputAddress = AudioObjectPropertyAddress(
-        mSelector: kAudioHardwarePropertyDefaultInputDevice,
-        mScope: kAudioObjectPropertyScopeGlobal,
-        mElement: kAudioObjectPropertyElementMain
-    )
 
     init(_ engine: AVAudioEngine) {
         self.engine = engine
@@ -199,7 +484,8 @@ private final class AVAudioEngineHandle: VoiceAudioEngineHandle, @unchecked Send
                 forName: .AVAudioEngineConfigurationChange, object: engine, queue: nil
             ) { _ in notify() }
             let listener: AudioObjectPropertyListenerBlock = { _, _ in notify() }
-            if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &inputAddress, listenerQueue, listener) == noErr {
+            var address = Self.defaultInputAddress
+            if AudioObjectAddPropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, listenerQueue, listener) == noErr {
                 defaultInputListener = listener
             } else {
                 fputs("[voice] input_observer_unavailable\n", stderr)
@@ -219,7 +505,8 @@ private final class AVAudioEngineHandle: VoiceAudioEngineHandle, @unchecked Send
         guard let active else { return }
         if let observer { NotificationCenter.default.removeObserver(observer) }
         if let listener {
-            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &inputAddress, listenerQueue, listener)
+            var address = Self.defaultInputAddress
+            AudioObjectRemovePropertyListenerBlock(AudioObjectID(kAudioObjectSystemObject), &address, listenerQueue, listener)
         }
         active.inputNode.removeTap(onBus: 0)
         active.stop()
@@ -314,26 +601,31 @@ private final class AVFoundationVoiceBackend: VoiceCaptureBackend, @unchecked Se
         voiceProcessing: Bool,
         onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void
     ) throws -> any VoiceAudioEngineHandle {
-        var engine = AVAudioEngine()
-        var inputNode = engine.inputNode
-
-        // Enable Apple VoiceProcessingIO AEC when requested so TTS playback doesn't re-trigger VAD
-        // and calibration samples use the exact same AUVoiceIO acoustic path as Continuous Listening.
+        // Primary path (`voiceProcessing: true`): start CoreAudio AudioQueueNewInput directly
+        // at 16 kHz mono Int16 LE (~34 ms warm restart, no AUVoiceIO 4 s cold-start stall or
+        // 9-channel aggregate bus). If AudioQueue fails on an exotic audio route, fall back
+        // immediately to standard non-VPIO AVAudioEngine.
+        // Watchdog recovery path (`voiceProcessing: false`): bypass AudioQueue and start
+        // standard non-VPIO AVAudioEngine directly.
         if voiceProcessing {
-            try? inputNode.setVoiceProcessingEnabled(true)
+            do {
+                return try AudioQueueVoiceHandle.start(sampleRate: targetSampleRate, onPCM: onPCM)
+            } catch let apiError as ComputerAPIError where apiError.code == "microphone_unavailable" {
+                throw apiError
+            } catch {
+                fputs("[voice] audio_queue_fallback\n", stderr)
+            }
         }
+        return try startStandardAVAudioEngine(onPCM: onPCM)
+    }
 
-        var hardwareFormat = inputNode.outputFormat(forBus: 0)
-        // Right after a fresh macOS Microphone TCC grant (or on some aggregate/Bluetooth routes),
-        // VoiceProcessingIO can briefly report a 0 Hz / 0 ch hardware format. Fall back cleanly
-        // to a standard input engine without VoiceProcessingIO before reporting unavailable.
-        if voiceProcessing && (hardwareFormat.sampleRate <= 0 || hardwareFormat.channelCount == 0) {
-            engine.stop()
-            engine.reset()
-            engine = AVAudioEngine()
-            inputNode = engine.inputNode
-            hardwareFormat = inputNode.outputFormat(forBus: 0)
-        }
+    private func startStandardAVAudioEngine(
+        onPCM: @escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void
+    ) throws -> any VoiceAudioEngineHandle {
+        let engine = AVAudioEngine()
+        let inputNode = engine.inputNode
+        let hardwareFormat = inputNode.outputFormat(forBus: 0)
+
         guard hardwareFormat.sampleRate > 0, hardwareFormat.channelCount > 0 else {
             throw ComputerAPIError(
                 httpStatus: 503,

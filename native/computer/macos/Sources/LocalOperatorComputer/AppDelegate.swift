@@ -138,6 +138,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// mid-boot lease revocation deterministically without requiring live AppKit startup.
     package var beforeDirectLeaseCursorApplyForTesting: (@Sendable () async -> Void)?
 
+    package func leaseCursorSnapshotForTesting(leaseId: String) -> AgentCursorOverlay.StateSnapshot? {
+        leaseClients.client(for: leaseId)?.overlay.snapshot
+    }
+
     // Lock-protected hot snapshot for sub-millisecond off-MainActor `/status`.
     private let statusCacheLock = NSLock()
     private var cachedDisplays: [Display]?
@@ -2281,10 +2285,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
                 throw error
             }
-            if !options.isHeadless && mode == .input {
-                // Show the visible agent cursor immediately on lease acquisition (Skydive parity)
-                // instead of waiting until after the first click finishes.
-                await ensureAppKitBooted()
+            if mode == .input {
+                // Show the visible agent cursor immediately at t=0 on lease acquisition (both
+                // `.desktop` and `.app` scopes) instead of waiting until after the first click
+                // finishes or staying invisible during initial LLM thinking.
+                if !options.isHeadless {
+                    await ensureAppKitBooted()
+                }
                 let initialAnchor = axEngine.cursorAnchor(
                     target: target,
                     scope: lease.cursorScope,
@@ -2292,23 +2299,38 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 )
                 let fallbackPoint: CGPoint?
                 if initialAnchor == nil && lease.cursorScope == .desktop {
-                    fallbackPoint = await MainActor.run {
-                        let screens = NSScreen.screens
-                        let primaryHeight = screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
-                        if let pillFrame = pillController.flatMap({ $0.isVisible ? $0.currentFrame : nil }),
-                           let screen = screens.first(where: { $0.frame.intersects(pillFrame) }) ?? NSScreen.main ?? screens.first
-                        {
-                            return CGPoint(
-                                x: min(screen.frame.maxX - 24, pillFrame.maxX + PillWindowController.topMargin),
-                                y: primaryHeight - pillFrame.midY
-                            )
+                    // Fallback order when the target isn't frontmost yet:
+                    // 1. Visible target window center (if running & unoccluded in background)
+                    // 2. Beside the visible Pill HUD
+                    // 3. Active display center
+                    if let visibleTargetPoint = axEngine.cursorAnchor(
+                        target: target,
+                        scope: .app,
+                        allowInteractiveOverlays: true
+                    )?.point {
+                        fallbackPoint = visibleTargetPoint
+                    } else if !options.isHeadless {
+                        fallbackPoint = await MainActor.run {
+                            let screens = NSScreen.screens
+                            let primaryHeight = screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
+                            if let pillFrame = pillController.flatMap({ $0.isVisible ? $0.currentFrame : nil }),
+                               let screen = screens.first(where: { $0.frame.intersects(pillFrame) }) ?? NSScreen.main ?? screens.first
+                            {
+                                return CGPoint(
+                                    x: min(screen.frame.maxX - 24, pillFrame.maxX + PillWindowController.topMargin),
+                                    y: primaryHeight - pillFrame.midY
+                                )
+                            }
+                            let screen = NSScreen.main ?? screens.first
+                            if let frame = screen?.visibleFrame {
+                                return CGPoint(x: frame.midX, y: primaryHeight - frame.midY)
+                            }
+                            let mainBounds = CGDisplayBounds(CGMainDisplayID())
+                            return CGPoint(x: mainBounds.midX, y: mainBounds.midY)
                         }
-                        let screen = NSScreen.main ?? screens.first
-                        if let frame = screen?.visibleFrame {
-                            return CGPoint(x: frame.midX, y: primaryHeight - frame.midY)
-                        }
+                    } else {
                         let mainBounds = CGDisplayBounds(CGMainDisplayID())
-                        return CGPoint(x: mainBounds.midX, y: mainBounds.midY)
+                        fallbackPoint = CGPoint(x: mainBounds.midX, y: mainBounds.midY)
                     }
                 } else {
                     fallbackPoint = nil
@@ -2325,7 +2347,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                         _ = leaseOverlay.showLeaseState(
                             mode: .thinking,
                             at: startPoint,
-                            label: L10n.t("cursor.thinking"),
+                            label: context.cursorIntent ?? L10n.t("cursor.thinking"),
                             ttlMs: thinkingTTL,
                             scope: lease.cursorScope,
                             target: target,

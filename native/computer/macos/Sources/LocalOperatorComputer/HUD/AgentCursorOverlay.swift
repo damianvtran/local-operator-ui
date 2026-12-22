@@ -737,10 +737,11 @@ public final class AgentCursorView: NSView {
 ///   release tail. The timer only ever paints; it owns no lease, action or input callback.
 public final class AgentCursorOverlay: @unchecked Sendable {
     public static let defaultTTLMs: Int = 4_000
-    /// Extended thinking TTL while an active lease is running so the visible agent cursor
-    /// never vanishes mid-thought between model planning rounds (bounded by lease expiry and
-    /// immediately cleared on lease release or physical user interruption).
-    public static let activeLeaseThinkingTTLMs: Int = 15_000
+    /// Generous thinking TTL while an active lease is running (30 s, continuously refreshed
+    /// by Core's lease heartbeat) so the visible agent cursor never vanishes during periods of
+    /// LLM inactivity while actively controlling an app. Still bounded by lease expiry and
+    /// immediately cleared on lease release or physical user interruption.
+    public static let activeLeaseThinkingTTLMs: Int = 30_000
     @available(*, deprecated, message: "All anchored distances now glide")
     public static let snapDistanceThresholdPt: CGFloat = 1_200.0
 

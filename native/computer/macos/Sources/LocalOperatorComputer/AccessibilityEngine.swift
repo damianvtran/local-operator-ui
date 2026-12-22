@@ -486,14 +486,28 @@ public final class AccessibilityEngine: @unchecked Sendable {
         /// Resolving an installation or hopping to AppKit may outlive the foreground
         /// we examined. Never activate over a different process, even a sibling with
         /// the same bundle ID. Check the source surface as well as the destination.
+        /// When falling back directly after an `openApplication` attempt on an already-running
+        /// `allowTargetForeground`, also accept the case where that exact target PID is already
+        /// frontmost while still enforcing full policy, Secure Input, and lease checks.
         func authorizeDispatch(from source: Foreground, current: Foreground?, sourceTitle: String?,
                                targetTitle: String?, allowPendingTargetWindow: Bool = false,
+                               allowTargetForeground: Foreground? = nil,
                                focusedSecure: Bool, secureInput: Bool) throws {
-            guard current == source else { throw Self.stale }
-            if case let .deny(code, message) = policy.evaluateInput(
-                bundleId: source.bundleId, windowTitle: sourceTitle,
-                isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure
-            ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
+            let matchesSource = (current == source)
+            let matchesTarget = (allowTargetForeground != nil && current == allowTargetForeground)
+            guard matchesSource || matchesTarget else { throw Self.stale }
+            if matchesSource {
+                if case let .deny(code, message) = policy.evaluateInput(
+                    bundleId: source.bundleId, windowTitle: sourceTitle,
+                    isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure
+                ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
+            } else if focusedSecure {
+                throw ComputerAPIError(
+                    httpStatus: 403,
+                    code: "secure_input_active",
+                    message: "Focused input element is a secure password field."
+                )
+            }
             try authorize(title: targetTitle, allowPendingWindow: allowPendingTargetWindow, secureInput: secureInput)
         }
 
@@ -536,16 +550,112 @@ public final class AccessibilityEngine: @unchecked Sendable {
             config.allowsRunningApplicationSubstitution = false
             return config
         }
+
+        /// Resolves a launchable `.app` bundle URL whose exact `CFBundleIdentifier` matches `targetAppId`.
+        ///
+        /// Self-updating and multi-stage apps (e.g. Steam running from
+        /// `~/Library/Application Support/Steam/Steam.AppBundle/Steam`) expose a running
+        /// `NSRunningApplication.bundleURL` without a `.app` extension that LaunchServices rejects.
+        /// Prefer `existingBundleURL` ONLY when it is a `.app` bundle with exact matching bundle ID;
+        /// otherwise fall back to LaunchServices' installed `.app` URL (`installedBundleURL`).
+        static func resolveLaunchBundleURL(
+            targetAppId: String,
+            existingBundleURL: URL?,
+            installedBundleURL: URL?,
+            bundleIdentifierOf: (URL) -> String? = { Bundle(url: $0)?.bundleIdentifier }
+        ) -> URL? {
+            func isValidAppBundle(_ url: URL) -> Bool {
+                url.isFileURL
+                    && url.pathExtension.lowercased() == "app"
+                    && bundleIdentifierOf(url) == targetAppId
+            }
+            if let existing = existingBundleURL, isValidAppBundle(existing) {
+                return existing
+            }
+            if let installed = installedBundleURL, isValidAppBundle(installed) {
+                return installed
+            }
+            return nil
+        }
+
+        struct ProcessCandidate: Equatable, Sendable {
+            let pid: pid_t
+            let bundleId: String?
+            let isTerminated: Bool
+
+            init(pid: pid_t, bundleId: String?, isTerminated: Bool) {
+                self.pid = pid
+                self.bundleId = bundleId
+                self.isTerminated = isTerminated
+            }
+
+            init(app: NSRunningApplication) {
+                self.pid = app.processIdentifier
+                self.bundleId = app.bundleIdentifier
+                self.isTerminated = app.isTerminated
+            }
+        }
+
+        enum HandoffDecision: Equatable, Sendable {
+            case keepCurrent
+            case handoff(pid: pid_t)
+            case waitForReplacement
+            case stale
+        }
+
+        /// Evaluates whether a cold-launched bootstrapper process (e.g. `/Applications/Steam.app`)
+        /// handed off execution to another running process sharing the EXACT same `target.appId`.
+        /// Never matches a different bundle ID, never triggers on pinned windows, and never
+        /// triggers when `allowSameBundleHandoff == false`.
+        func evaluateHandoff(
+            current: ProcessCandidate,
+            frontmost: ProcessCandidate?,
+            runningMatch: ProcessCandidate?,
+            allowSameBundleHandoff: Bool
+        ) -> HandoffDecision {
+            guard allowSameBundleHandoff && target.windowId == nil else {
+                return (!current.isTerminated && current.pid > 0 && current.bundleId == target.appId)
+                    ? .keepCurrent
+                    : .stale
+            }
+            if let front = frontmost,
+               !front.isTerminated,
+               front.pid > 0,
+               front.bundleId == target.appId,
+               front.pid != current.pid
+            {
+                return .handoff(pid: front.pid)
+            }
+            if !current.isTerminated && current.pid > 0 && current.bundleId == target.appId {
+                return .keepCurrent
+            }
+            if let match = runningMatch,
+               !match.isTerminated,
+               match.pid > 0,
+               match.bundleId == target.appId
+            {
+                return .handoff(pid: match.pid)
+            }
+            if current.isTerminated && current.bundleId == target.appId {
+                return .waitForReplacement
+            }
+            return .stale
+        }
     }
+
+    static let defaultActivationSettleTimeout: Duration = .milliseconds(400)
+    static let coldLaunchSettleTimeout: Duration = .milliseconds(1_500)
 
     private func authorizeActivation(_ activation: Activation, from source: Activation.Foreground,
                                      title: String?, allowPendingTargetWindow: Bool = false,
+                                     allowTargetForeground: Activation.Foreground? = nil,
                                      focusedSecure: Bool) throws {
         // WindowServer metadata must belong to this PID, not another instance.
         let sourceTitle = findWindowMetadata(pid: source.pid, windowId: nil, bundleId: source.bundleId)?.title
         try activation.authorizeDispatch(from: source, current: .current, sourceTitle: sourceTitle,
                                          targetTitle: title,
                                          allowPendingTargetWindow: allowPendingTargetWindow,
+                                         allowTargetForeground: allowTargetForeground,
                                          focusedSecure: focusedSecure,
                                          secureInput: IsSecureEventInputEnabled())
     }
@@ -593,6 +703,93 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return try await finishActivation(activation, app: app, scope: scope, onActivated: onActivated)
     }
 
+    private func activateRunningAppDirectly(
+        _ app: NSRunningApplication,
+        activation: Activation,
+        source: Activation.Foreground
+    ) async throws {
+        let pid = app.processIdentifier
+        let targetForeground = Activation.Foreground(pid: pid, bundleId: activation.target.appId)
+        // Re-sample live window metadata and Secure Input / focused secure field immediately
+        // before MainActor activation rather than reusing stale pre-openApplication snapshots.
+        let initialMeta = findWindowMetadata(
+            pid: pid,
+            windowId: activation.target.windowId,
+            bundleId: activation.target.appId
+        )
+        let secureField = isFocusedElementSecureField()
+        let activated = try await MainActor.run {
+            try activation.verify(app)
+            try authorizeActivation(
+                activation,
+                from: source,
+                title: initialMeta?.title,
+                allowPendingTargetWindow: initialMeta == nil,
+                allowTargetForeground: targetForeground,
+                focusedSecure: secureField
+            )
+            if app.isHidden {
+                app.unhide()
+                try activation.authorize(title: initialMeta?.title, allowPendingWindow: initialMeta == nil)
+            }
+            // Activate all windows of the running app (followed by AX kAXFrontmostAttribute +
+            // unminimize/raise below when needed), matching focusApp cleanly on macOS 14+.
+            return app.activate(options: [.activateAllWindows])
+        }
+
+        if AXIsProcessTrusted() {
+            try await Self.runOnAXQueue { [self] in
+                let isFrontmost = NSWorkspace.shared.frontmostApplication?.processIdentifier == pid
+                let axApp = AXUIElementCreateApplication(pid)
+                AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+                if !activated || !isFrontmost || self.windowPresence(target: activation.target) == .offSpace {
+                    try activation.verify(app)
+                    let liveMeta = self.findWindowMetadata(
+                        pid: pid,
+                        windowId: activation.target.windowId,
+                        bundleId: activation.target.appId
+                    )
+                    // Only allow pending-window bypass when NO window exists (`liveMeta == nil`);
+                    // an existing window with an empty/unreadable title MUST fail closed.
+                    try activation.authorize(title: liveMeta?.title, allowPendingWindow: liveMeta == nil)
+                    _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
+                }
+                // If the running app has no on-screen windows yet, unminimize and raise its
+                // main/first AX window (with policy + lease re-checks before every AX mutation).
+                if Self.windowIDs(forPID: pid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty {
+                    var winObj: CFTypeRef?
+                    let candidate: AXUIElement?
+                    if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &winObj) == .success,
+                       let el = winObj, CFGetTypeID(el) == AXUIElementGetTypeID()
+                    {
+                        candidate = (el as! AXUIElement)
+                    } else if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &winObj) == .success,
+                              let wins = winObj as? [AXUIElement]
+                    {
+                        candidate = wins.first
+                    } else {
+                        candidate = nil
+                    }
+                    if let window = candidate {
+                        let winTitle = self.copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)
+                        // Mutating an already-existing AXUIElement window MUST fail closed on
+                        // nil/empty titles (`allowPendingWindow: false`), matching finishActivation.
+                        if self.copyBoolAttribute(window, attribute: kAXMinimizedAttribute as CFString) == true {
+                            try activation.verify(app)
+                            try activation.authorize(title: winTitle)
+                            _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
+                        }
+                        try activation.verify(app)
+                        try activation.authorize(title: winTitle)
+                        _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
+                        try activation.authorize(title: winTitle)
+                        _ = AXUIElementSetAttributeValue(window, kAXMainAttribute as CFString, kCFBooleanTrue)
+                    }
+                }
+            }
+        }
+    }
+
     public func launchApp(
         target: Target, scope: CursorScope = .app,
         onStarting: @Sendable () async -> (@Sendable () -> Void)? = { nil },
@@ -607,26 +804,99 @@ public final class AccessibilityEngine: @unchecked Sendable {
         defer { finishIntent?() }
         let existing = findRunningApp(bundleId: target.appId)
         let workspace = NSWorkspace.shared
-        let url = existing == nil ? workspace.urlForApplication(withBundleIdentifier: target.appId) : existing?.bundleURL
-        guard let url else {
+
+        if let existing {
+            try activation.verify(existing)
+            let secureField = isFocusedElementSecureField()
+            let existingMeta = findWindowMetadata(
+                pid: existing.processIdentifier,
+                windowId: target.windowId,
+                bundleId: target.appId
+            )
+            try authorizeActivation(
+                activation,
+                from: source,
+                title: existingMeta?.title,
+                allowPendingTargetWindow: existingMeta == nil,
+                focusedSecure: secureField
+            )
+            let launchURL = Activation.resolveLaunchBundleURL(
+                targetAppId: target.appId,
+                existingBundleURL: existing.bundleURL,
+                installedBundleURL: workspace.urlForApplication(withBundleIdentifier: target.appId)
+            )
+            // A running standard `.app` bundle (same bundle path) can use openApplication so
+            // windowless document apps (e.g. TextEdit/Pages) reopen cleanly. For self-updating /
+            // inner-bundle apps (e.g. Steam running from Steam.AppBundle/Steam) whose bundleURL
+            // differs from the outer `.app`, or whenever openApplication throws on a running app,
+            // fall back directly to activating `existing` instead of spawning a redundant
+            // bootstrapper or surfacing a LaunchServices NSError.
+            var openedRunning: NSRunningApplication?
+            let sameBundlePath = launchURL != nil
+                && existing.bundleURL?.standardizedFileURL == launchURL?.standardizedFileURL
+            if let launchURL, sameBundlePath,
+               let config = try? activation.launchConfiguration(at: launchURL)
+            {
+                if let opened = try? await workspace.openApplication(at: launchURL, configuration: config),
+                   !opened.isTerminated,
+                   opened.bundleIdentifier == target.appId
+                {
+                    if opened == existing {
+                        openedRunning = opened
+                    } else if existing.isTerminated {
+                        try activation.verify(opened)
+                        openedRunning = opened
+                    }
+                }
+            }
+            if let opened = openedRunning {
+                return try await finishActivation(activation, app: opened, scope: scope, onActivated: onActivated)
+            }
+            try await activateRunningAppDirectly(
+                existing,
+                activation: activation,
+                source: source
+            )
+            return try await finishActivation(activation, app: existing, scope: scope, onActivated: onActivated)
+        }
+
+        // Cold launch: resolve the installed `.app` bundle, verify exact bundle ID, and wrap any
+        // LaunchServices NSError in a typed 500 `action_failed` error (never raw NSError).
+        guard let installedURL = workspace.urlForApplication(withBundleIdentifier: target.appId) else {
             throw ComputerAPIError(httpStatus: 404, code: "app_not_found",
                                    message: "No installed macOS application found for bundle ID '\(target.appId)'.")
         }
-        // A running document app may have no windows. A single normal open lets the app
-        // handle reopen itself; activate() alone won't, and synthesizing New is not authorized.
-        let config = try activation.launchConfiguration(at: url)
-        if let existing { try activation.verify(existing) }
+        let config = try activation.launchConfiguration(at: installedURL)
         let secureField = isFocusedElementSecureField()
-        let existingMeta = existing.flatMap {
-            findWindowMetadata(pid: $0.processIdentifier, windowId: target.windowId, bundleId: target.appId)
+        try authorizeActivation(
+            activation,
+            from: source,
+            title: nil,
+            allowPendingTargetWindow: true,
+            focusedSecure: secureField
+        )
+        let opened: NSRunningApplication
+        do {
+            opened = try await workspace.openApplication(at: installedURL, configuration: config)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let apiError as ComputerAPIError {
+            throw apiError
+        } catch {
+            throw ComputerAPIError(
+                httpStatus: 500,
+                code: "action_failed",
+                message: "Failed to launch '\(target.appId)': \(error.localizedDescription)"
+            )
         }
-        try authorizeActivation(activation, from: source,
-                                 title: existingMeta?.title,
-                                 allowPendingTargetWindow: existingMeta == nil,
-                                 focusedSecure: secureField)
-        let opened = try await workspace.openApplication(at: url, configuration: config)
-        guard existing == nil || existing == opened else { throw Activation.stale }
-        return try await finishActivation(activation, app: opened, scope: scope, onActivated: onActivated)
+        return try await finishActivation(
+            activation,
+            app: opened,
+            scope: scope,
+            timeout: Self.coldLaunchSettleTimeout,
+            allowSameBundleHandoff: true,
+            onActivated: onActivated
+        )
     }
 
     enum ActivationFrame: Equatable {
@@ -634,13 +904,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
         case foreground(CursorAnchor?)
     }
 
-    /// Share focus's existing 16 × 25 ms settle budget with launch. A visible app exits on
-    /// its first exposed frame; a genuinely windowless foreground app gets a nil receipt.
-    /// Bound by elapsed time so a slow AX provider can't cost 16 messaging timeouts.
-    static func settleActivation(sample: () async throws -> ActivationFrame) async throws -> ActivationFrame {
+    /// Share focus's 400 ms settle budget (and 1.5 s budget for cold launches). A visible app
+    /// exits immediately on its first exposed frame; a genuinely windowless foreground app gets
+    /// a nil receipt. Bound by elapsed time so a slow AX provider can't cost 16 messaging timeouts.
+    static func settleActivation(
+        timeout: Duration = defaultActivationSettleTimeout,
+        sample: () async throws -> ActivationFrame
+    ) async throws -> ActivationFrame {
         let clock = ContinuousClock()
         let interval = Duration.milliseconds(25)
-        let deadline = clock.now + interval * 16
+        let deadline = clock.now + timeout
         while true {
             try Task.checkCancellation()
             let frame = try await sample()
@@ -651,27 +924,33 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     private func finishActivation(
-        _ activation: Activation, app: NSRunningApplication, scope: CursorScope,
+        _ activation: Activation,
+        app: NSRunningApplication,
+        scope: CursorScope,
+        timeout: Duration = defaultActivationSettleTimeout,
+        allowSameBundleHandoff: Bool = false,
         onActivated: @Sendable (CursorAnchor?) async -> Void
     ) async throws -> AppsResult {
         let target = activation.target
-        let pid = app.processIdentifier
         let axTrusted = AXIsProcessTrusted()
         var needsRaise = axTrusted && target.windowId != nil
-        let frame = try await Self.settleActivation { [self] in
+        var activeApp = app
+        let frame = try await Self.settleActivation(timeout: timeout) { [self] in
             try activation.checkLease()
+            let currentApp = activeApp
+            let currentPid = currentApp.processIdentifier
             if needsRaise, let windowId = target.windowId {
                 // A Space switch can delay AXWindow discovery. Raise once, only when the
                 // pinned handle becomes available; never send a second activation on a timer.
                 needsRaise = try await Self.runOnAXQueue { [self] in
-                    guard let window = self.findAXWindow(pid: pid, windowId: windowId) else { return true }
+                    guard let window = self.findAXWindow(pid: currentPid, windowId: windowId) else { return true }
                     let title = self.copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)
                     if self.copyBoolAttribute(window, attribute: kAXMinimizedAttribute as CFString) == true {
-                        try activation.verify(app)
+                        try activation.verify(currentApp)
                         try activation.authorize(title: title)
                         _ = AXUIElementSetAttributeValue(window, kAXMinimizedAttribute as CFString, kCFBooleanFalse)
                     }
-                    try activation.verify(app)
+                    try activation.verify(currentApp)
                     try activation.authorize(title: title)
                     _ = AXUIElementPerformAction(window, kAXRaiseAction as CFString)
                     try activation.authorize(title: title)
@@ -679,22 +958,67 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     return false
                 }
             }
-            return try await Self.runOnAXQueue { [self] in
-                try activation.verify(app)
-                guard NSWorkspace.shared.frontmostApplication == app else { return .pending }
+            let (stepFrame, nextApp) = try await Self.runOnAXQueue { [self] () throws -> (ActivationFrame, NSRunningApplication) in
+                var resolved = currentApp
+                if allowSameBundleHandoff && target.windowId == nil {
+                    let frontApp = NSWorkspace.shared.frontmostApplication
+                    let runningMatch = currentApp.isTerminated ? self.findRunningApp(bundleId: target.appId) : nil
+                    let decision = activation.evaluateHandoff(
+                        current: Activation.ProcessCandidate(app: currentApp),
+                        frontmost: frontApp.map(Activation.ProcessCandidate.init(app:)),
+                        runningMatch: runningMatch.map(Activation.ProcessCandidate.init(app:)),
+                        allowSameBundleHandoff: true
+                    )
+                    switch decision {
+                    case .keepCurrent:
+                        break
+                    case let .handoff(handoffPid):
+                        let replacement: NSRunningApplication?
+                        if let frontApp, frontApp.processIdentifier == handoffPid {
+                            replacement = frontApp
+                        } else if let runningMatch, runningMatch.processIdentifier == handoffPid {
+                            replacement = runningMatch
+                        } else {
+                            replacement = NSRunningApplication(processIdentifier: handoffPid)
+                        }
+                        guard let replacement else { throw Activation.stale }
+                        try activation.verify(replacement)
+                        let handoffMeta = self.findWindowMetadata(
+                            pid: replacement.processIdentifier,
+                            windowId: nil,
+                            bundleId: target.appId
+                        )
+                        // Only allow pending-window bypass when NO window exists (`handoffMeta == nil`);
+                        // an existing window with an empty/unreadable title MUST fail closed.
+                        try activation.authorize(title: handoffMeta?.title, allowPendingWindow: handoffMeta == nil)
+                        resolved = replacement
+                    case .waitForReplacement:
+                        try activation.authorize(allowPendingWindow: true)
+                        return (.pending, currentApp)
+                    case .stale:
+                        throw Activation.stale
+                    }
+                }
+                let pid = resolved.processIdentifier
+                try activation.verify(resolved)
+                guard NSWorkspace.shared.frontmostApplication == resolved else { return (.pending, resolved) }
                 if target.windowId != nil {
                     guard self.windowPresence(target: target) == .onScreen,
-                          !axTrusted || self.isFocusedInputWindow(target: target) else { return .pending }
+                          !axTrusted || self.isFocusedInputWindow(target: target) else { return (.pending, resolved) }
                 } else if Self.windowIDs(forPID: pid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty {
                     // Avoid AX IPC against an app that hasn't published its first window yet.
-                    return .foreground(nil)
+                    return (.foreground(nil), resolved)
                 }
                 let anchor = self.cursorAnchor(target: target, scope: scope)
                 guard anchor == nil || anchor?.window.pid == pid else { throw Activation.stale }
-                return .foreground(anchor)
+                return (.foreground(anchor), resolved)
             }
+            activeApp = nextApp
+            return stepFrame
         }
-        guard case let .foreground(anchor) = frame, NSWorkspace.shared.frontmostApplication == app else {
+        let finalApp = activeApp
+        let finalPid = finalApp.processIdentifier
+        guard case let .foreground(anchor) = frame, NSWorkspace.shared.frontmostApplication == finalApp else {
             if let id = target.windowId, windowPresence(target: target) == .offSpace {
                 throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
                     appId: target.appId, windowId: id, reason: "window_off_space"
@@ -702,16 +1026,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
             }
             throw Activation.stale
         }
-        let finalTitle = Self.nonEmptyTitle(findWindowMetadata(pid: pid, windowId: target.windowId, bundleId: target.appId)?.title)
+        let finalTitle = Self.nonEmptyTitle(findWindowMetadata(pid: finalPid, windowId: target.windowId, bundleId: target.appId)?.title)
             ?? Self.nonEmptyTitle(anchor?.window.title)
         let noOnScreenWindows = (anchor == nil)
-            && Self.windowIDs(forPID: pid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty
+            && Self.windowIDs(forPID: finalPid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty
         try activation.authorize(title: finalTitle, allowPendingWindow: noOnScreenWindows)
         await onActivated(anchor)
-        let result = await Self.runOnAXQueue { [self] in self.listApps(onlyPID: pid) }
+        let result = await Self.runOnAXQueue { [self] in self.listApps(onlyPID: finalPid) }
         try activation.checkLease()
-        guard NSWorkspace.shared.frontmostApplication == app else { throw Activation.stale }
-        return try activation.receipt(result, pid: pid)
+        guard NSWorkspace.shared.frontmostApplication == finalApp else { throw Activation.stale }
+        return try activation.receipt(result, pid: finalPid)
     }
 
     /// Performs AX window management operations (`move`, `resize`, `minimize`, `zoom`, `close`)

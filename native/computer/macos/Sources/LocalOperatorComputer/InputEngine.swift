@@ -2136,6 +2136,10 @@ public final class InputEngine: @unchecked Sendable {
         }
     }
 
+    /// Grace window after dispatching Cmd+V before restoring the user's prior clipboard,
+    /// giving heavy apps under CPU load plenty of time to read the pasteboard asynchronously.
+    package static let pasteboardRestoreGraceMs: Int = 200
+
     private func performPasteText(input: InputDestination, text: String, keys: [String]) async throws {
         // Snapshot the user's current clipboard, write text, dispatch Cmd+V, wait briefly
         // for the target app to read the pasteboard, then restore the user's original
@@ -2150,8 +2154,7 @@ public final class InputEngine: @unchecked Sendable {
         }
         do {
             try await performKey(input: input, keys: keys, phase: .press)
-            // Allow 80 ms for the target app to pull the pasted string asynchronously.
-            try? await Task.sleep(nanoseconds: 80_000_000)
+            try? await Task.sleep(nanoseconds: UInt64(Self.pasteboardRestoreGraceMs) * 1_000_000)
             await MainActor.run {
                 _ = snapshot.restore(to: NSPasteboard.general, expectedChangeCount: writtenChangeCount)
             }
