@@ -1252,7 +1252,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
     // MARK: - Window & Display Resolution
 
-    private static func executableName(for app: SCRunningApplication) -> String? {
+    static func executableName(for app: SCRunningApplication) -> String? {
         if let running = NSRunningApplication(processIdentifier: app.processID),
            let execName = AccessibilityEngine.executableName(for: running)
         {
@@ -1261,7 +1261,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         return app.applicationName.isEmpty ? nil : app.applicationName
     }
 
-    private static func effectiveBundleId(for app: SCRunningApplication) -> String? {
+    static func effectiveBundleId(for app: SCRunningApplication) -> String? {
         if !app.bundleIdentifier.isEmpty {
             return app.bundleIdentifier
         }

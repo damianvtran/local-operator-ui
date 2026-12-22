@@ -2174,6 +2174,8 @@ const QUIET_VOICE_REFUSALS = new Set([
 ]);
 
 export const VOICE_LOCK_FAIL_CLOSED_CODES: ReadonlySet<string> = new Set([
+	"live_unavailable",
+	"voice_lock_not_configured",
 	"voice_profile_not_found",
 	"voice_profile_recalibration_required",
 	"personal_auth_required",
@@ -2664,7 +2666,7 @@ export class ComputerHostManager {
 						this.voiceOwner = null;
 					}
 					this.voiceLockLiveMode = "idle";
-					this.voiceLockLiveCue = null;
+					this.clearVoiceLockLiveCue();
 				}
 			},
 			retryDelaysMs: options.sessionRetryDelaysMs,
@@ -4910,7 +4912,7 @@ export class ComputerHostManager {
 				};
 			}
 			this.voiceLockLiveMode = "idle";
-			this.voiceLockLiveCue = null;
+			this.clearVoiceLockLiveCue();
 			try {
 				const res = await this.postDirectControl<{
 					enabled?: boolean;
@@ -5040,7 +5042,7 @@ export class ComputerHostManager {
 			}).catch(() => {});
 		} else {
 			this.voiceLockLiveMode = "idle";
-			this.voiceLockLiveCue = null;
+			this.clearVoiceLockLiveCue();
 			await this.postDirectControl("/voice/toggle", {
 				enabled: false,
 				binding_id: bindingId,
@@ -5370,7 +5372,7 @@ export class ComputerHostManager {
 		} catch (error) {
 			await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
 			this.voiceLockLiveMode = "idle";
-			this.voiceLockLiveCue = null;
+			this.clearVoiceLockLiveCue();
 			throw error;
 		}
 		this.voiceMuted = false;
@@ -5380,7 +5382,7 @@ export class ComputerHostManager {
 		await this.stopVoiceLiveBridge({ flush: false });
 		if (signal.aborted) return off;
 		this.voiceLockLiveMode = "idle";
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 
 		let capabilities = this.lastStatus.capabilities;
 		if (capabilities.length === 0 && this.ownedInstanceId) {
@@ -5391,8 +5393,7 @@ export class ComputerHostManager {
 		const failedStartup = async () => {
 			if (!signal.aborted && this.voiceOwner === owner) {
 				this.voiceLockLiveMode = "idle";
-				this.voiceLockLiveCue = null;
-				this.lastRelayedLiveCue = null;
+				this.clearVoiceLockLiveCue();
 				// No speaker verdict occurred. End only this generation's pending press.
 				await this.postVoiceCue(bindingId, "ended", { code: "startup_failed" });
 			}
@@ -5423,7 +5424,7 @@ export class ComputerHostManager {
 				this.relayLiveCue(bindingId, "reconnecting");
 			} else if (this.voiceLockLiveMode === "reconnecting") {
 				this.voiceLockLiveMode = "idle";
-				this.voiceLockLiveCue = null;
+				this.clearVoiceLockLiveCue();
 			}
 		};
 
@@ -5518,7 +5519,7 @@ export class ComputerHostManager {
 			if (signal.aborted) {
 				if (this.voiceOwner === owner) {
 					this.voiceLockLiveMode = "idle";
-					this.voiceLockLiveCue = null;
+					this.clearVoiceLockLiveCue();
 				}
 				return off;
 			}
@@ -5766,6 +5767,12 @@ export class ComputerHostManager {
 		const queued = this.liveCueChain.then(send, send);
 		this.liveCueChain = queued.catch(() => {});
 		return queued;
+	}
+
+	/** Clears both local and deduplicated live-cue state so future cues never stall. */
+	private clearVoiceLockLiveCue(): void {
+		this.voiceLockLiveCue = null;
+		this.lastRelayedLiveCue = null;
 	}
 
 	/** Relays a mic-state cue, skipping a repeat of the one the HUD already shows. */
@@ -6317,7 +6324,7 @@ export class ComputerHostManager {
 		if (!startRes.ok) {
 			if (this.voiceLockLiveBridge === bridge) {
 				this.voiceLockLiveBridge = null;
-				this.voiceLockLiveCue = null;
+				this.clearVoiceLockLiveCue();
 			}
 			if ("companionError" in startRes) {
 				if (this.voiceLockLiveBridge === null) {
@@ -6352,7 +6359,7 @@ export class ComputerHostManager {
 		if (closedAfterStart) {
 			if (this.voiceLockLiveBridge === bridge) {
 				this.voiceLockLiveBridge = null;
-				this.voiceLockLiveCue = null;
+				this.clearVoiceLockLiveCue();
 			}
 			if (closedAfterStart.fallbackToStageA) {
 				return await this.fallbackToStageAOrClose(
@@ -6397,7 +6404,10 @@ export class ComputerHostManager {
 		event: VoiceLockLiveTranscriptRefusedEvent,
 	): void {
 		this.relayLiveCue(bindingId, "listening");
-		if (QUIET_VOICE_REFUSALS.has(event.code)) {
+		if (
+			QUIET_VOICE_REFUSALS.has(event.code) ||
+			VOICE_LOCK_FAIL_CLOSED_CODES.has(event.code)
+		) {
 			this.turnDispatcher.releaseBargeInPending(bindingId);
 			return;
 		}
@@ -6497,7 +6507,7 @@ export class ComputerHostManager {
 			return;
 		}
 		this.voiceLockLiveBridge = null;
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 
 		if (outcome.normal) {
 			this.voiceLockLiveMode = "idle";
@@ -6566,10 +6576,10 @@ export class ComputerHostManager {
 	}): Promise<void> {
 		const bridge = this.voiceLockLiveBridge;
 		if (!bridge) {
-			this.voiceLockLiveCue = null;
+			this.clearVoiceLockLiveCue();
 			return;
 		}
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 		// Keep `this.voiceLockLiveBridge === bridge` while `bridge.stop()` awaits the
 		// `session.flush` drain window so final flushed `transcript.admitted` and
 		// `transcript.refused` frames are delivered instead of silently dropped.
@@ -6584,7 +6594,7 @@ export class ComputerHostManager {
 		} finally {
 			if (this.voiceLockLiveBridge === bridge) {
 				this.voiceLockLiveBridge = null;
-				this.voiceLockLiveCue = null;
+				this.clearVoiceLockLiveCue();
 			}
 			if (
 				this.voiceLockLiveMode === "live" &&
@@ -6616,7 +6626,7 @@ export class ComputerHostManager {
 		owner?.controller.abort();
 		this.voiceOwner = null;
 		this.voiceLockLiveMode = "idle";
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 	}
 
 	async showHud(bindingId: string): Promise<{ visible: boolean }> {
@@ -7476,7 +7486,7 @@ export class ComputerHostManager {
 					this.pendingVoiceClaim = null;
 					this.voiceMuted = false;
 					this.voiceLockLiveMode = "idle";
-					this.voiceLockLiveCue = null;
+					this.clearVoiceLockLiveCue();
 					if (owner?.id.binding_id === bindingId) {
 						owner.trace?.end(reason === "hud_hidden" ? "hide" : "stop");
 						owner.controller.abort();
@@ -7966,7 +7976,7 @@ export class ComputerHostManager {
 		this.stopDirectEventPoller();
 		this.voiceLockLiveBridge?.stopNow();
 		this.voiceLockLiveBridge = null;
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 		this.cleanupPendingControlToken();
 		void this.releaseResidentSession();
 		this.sessionStream.detach();

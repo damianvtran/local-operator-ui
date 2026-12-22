@@ -3201,28 +3201,24 @@ public enum VoiceLockHUDCopy {
         code == "approval_pending" ? "voice_lock.refused.approval_pending" : "voice_lock.refused.generic"
     }
 
-    /// Voice Lock fails open silently: never show a HUD error card for Voice Lock or
-    /// startup failure codes. Only genuine non-Voice-Lock operational notices (such as
-    /// `microphone_unavailable`) may surface on the HUD.
+    /// Non-Voice-Lock operational end codes that may still surface a brief HUD notice.
+    /// Every Voice Lock, billing/quota, startup, or unknown code is suppressed silently
+    /// so Voice Lock failure never shows a HUD error card.
+    private static let visibleEndedOperationalCodes: Set<String> = [
+        "microphone_unavailable",
+        "superseded",
+        "voice_not_enabled",
+    ]
+
+    /// Voice Lock fails open silently: never show a HUD error card for Voice Lock,
+    /// startup, billing/quota, or unknown end codes. Only explicit non-Voice-Lock
+    /// operational notices (`microphone_unavailable`, `superseded`, `voice_not_enabled`)
+    /// may surface on the HUD.
     public static func shouldSuppressEndedNotice(forCode code: String?) -> Bool {
         guard let raw = code?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
             return true
         }
-        switch raw {
-        case "live_unavailable",
-             "voice_lock_not_configured",
-             "voice_profile_not_found",
-             "voice_profile_recalibration_required",
-             "personal_auth_required",
-             "consent_required",
-             "consent_version_stale",
-             "isolation_unavailable",
-             "isolation_unacknowledged",
-             "startup_failed":
-            return true
-        default:
-            return raw.hasPrefix("speaker_isolation_unsupported_")
-        }
+        return !visibleEndedOperationalCodes.contains(raw)
     }
 }
 

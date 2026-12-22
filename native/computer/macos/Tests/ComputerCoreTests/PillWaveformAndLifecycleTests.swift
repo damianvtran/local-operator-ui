@@ -1125,14 +1125,22 @@ struct PillWaveformAndLifecycleTests {
             "isolation_unacknowledged",
             "speaker_isolation_unsupported_provider",
             "speaker_isolation_unsupported_model",
+            "stream_limit_reached",
+            "insufficient_credits",
             "startup_failed",
+            "unknown_future_voice_lock_code",
         ] as [String?] {
             #expect(
                 VoiceLockHUDCopy.shouldSuppressEndedNotice(forCode: suppressed) == true,
                 "Expected Voice Lock code '\(suppressed ?? "nil")' to be silently suppressed"
             )
         }
-        #expect(VoiceLockHUDCopy.shouldSuppressEndedNotice(forCode: "microphone_unavailable") == false)
+        for visibleOperational in ["microphone_unavailable", "superseded", "voice_not_enabled"] {
+            #expect(
+                VoiceLockHUDCopy.shouldSuppressEndedNotice(forCode: visibleOperational) == false,
+                "Expected non-Voice-Lock operational code '\(visibleOperational)' to remain visible"
+            )
+        }
 
         NSApplication.shared.setActivationPolicy(.prohibited)
         let tmpDir = FileManager.default.temporaryDirectory
@@ -1301,6 +1309,84 @@ struct PillWaveformAndLifecycleTests {
             }
             #expect(backend.handles.isEmpty && !coordinator.listeningRequested)
         }
+    }
+
+    @Test("Stage A fallback via handleVoiceToggle and handleVoiceStream clears stale reconnecting/verifying live cue")
+    @MainActor
+    func stageAFallbackClearsStaleLiveCue() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: try #require(id.requestId), accepted: true, voiceCapture: id)
+        )
+
+        // Start live stream, then set .reconnecting cue so the waveform hides behind status copy.
+        _ = try await app.handleVoiceStream(
+            context: context,
+            params: VoiceStreamParams(bindingId: id.bindingId, streamMode: true, voiceCapture: id)
+        )
+        #expect(row.showsWaveform == true && row.currentLiveCueForTesting == nil)
+
+        let reconnecting = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .reconnecting, voiceCapture: id)
+        )
+        #expect(reconnecting.applied && row.currentLiveCueForTesting == .reconnecting && !row.showsWaveform)
+
+        // Silent live -> Stage A fallback re-enables listening via handleVoiceToggle(streamMode: false)
+        // and MUST clear the stale .reconnecting cue immediately so the live waveform returns!
+        let captureJSON = String(decoding: try JSONEncoder().encode(id), as: UTF8.self)
+        let fallbackWire = #"{"enabled":true,"binding_id":"\#(id.bindingId)","voice_capture":\#(captureJSON),"stream_mode":false,"discard_live_prefix":true}"#
+        let fallbackParams = try JSONDecoder().decode(VoiceToggleParams.self, from: Data(fallbackWire.utf8))
+        let toggleRes = try await app.handleVoiceToggle(context: context, params: fallbackParams)
+        #expect(toggleRes.enabled == true)
+        #expect(row.currentLiveCueForTesting == nil && row.showsWaveform == true)
+
+        // Also verify handleVoiceStream and handleVoiceToggle(enabled: false) clear stale .verifying cues cleanly.
+        pill.onEscape?()
+        _ = app.prepareDirectSummon()
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let nextEvents = try await app.handleDirectEvents(context: context, params: DirectEventsParams(afterSeq: events.latestSeq, hostVoiceRouting: true))
+        let nextId = try #require(nextEvents.events.last(where: { $0.kind == .voiceToggle })?.voiceCapture)
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: try #require(nextId.requestId), accepted: true, voiceCapture: nextId)
+        )
+        _ = try await app.handleVoiceStream(
+            context: context,
+            params: VoiceStreamParams(bindingId: nextId.bindingId, streamMode: true, voiceCapture: nextId)
+        )
+        let verifying = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: nextId.bindingId, cue: .verifying, voiceCapture: nextId)
+        )
+        #expect(verifying.applied && row.currentLiveCueForTesting == .verifying && !row.showsWaveform)
+        let disableToggle = try await app.handleVoiceToggle(
+            context: context,
+            params: VoiceToggleParams(enabled: false, bindingId: nextId.bindingId, voiceCapture: nextId)
+        )
+        #expect(disableToggle.enabled == false && row.currentLiveCueForTesting == nil)
     }
 }
 

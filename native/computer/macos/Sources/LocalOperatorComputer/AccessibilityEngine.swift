@@ -550,6 +550,46 @@ public final class AccessibilityEngine: @unchecked Sendable {
             try authorize(title: targetTitle, allowPendingWindow: allowPendingTargetWindow, secureInput: secureInput)
         }
 
+        /// Authorizes a LaunchServices reopen retry against the live foreground process.
+        /// Fails closed with `stale_observation` whenever foreground identity is unavailable
+        /// (for example, when a denied unbundled security prompt like `SecurityAgent` or
+        /// `coreautha` takes focus) and always enforces source-surface policy, Secure Input,
+        /// and focused secure-field checks.
+        func authorizeRetryDispatch(
+            current: Foreground?,
+            sourceTitle: String?,
+            targetTitle: String?,
+            focusedSecure: Bool,
+            secureInput: Bool = IsSecureEventInputEnabled()
+        ) throws {
+            guard let current else {
+                throw Self.stale
+            }
+            try authorizeDispatch(
+                from: current,
+                current: current,
+                sourceTitle: sourceTitle,
+                targetTitle: targetTitle,
+                allowPendingTargetWindow: true,
+                focusedSecure: focusedSecure,
+                secureInput: secureInput
+            )
+        }
+
+        /// Returns `true` ONLY when an error from a speculative inner-bundle `openApplication`
+        /// reopen attempt may safely fall back to an already-verified `directResult`.
+        /// Never swallows `CancellationError`, security/policy denials (`403`), Secure Input,
+        /// or lease-revocation errors.
+        static func shouldFallbackToDirectResultAfterReopenError(_ error: Error) -> Bool {
+            if error is CancellationError {
+                return false
+            }
+            guard let apiError = error as? ComputerAPIError else {
+                return false
+            }
+            return apiError.code == "stale_observation" && apiError.httpStatus == 409
+        }
+
         static var stale: ComputerAPIError {
             ComputerAPIError(httpStatus: 409, code: "stale_observation",
                              message: "Could not verify the requested foreground application or window.")
@@ -1031,28 +1071,41 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 // delivers kAEReopenApplication and reopens closed windows cleanly.
                 if let launchURL, let config = try? activation.launchConfiguration(at: launchURL) {
                     let retrySecureField = isFocusedElementSecureField()
-                    if let retryForeground = Activation.Foreground.current {
-                        try authorizeActivation(
-                            activation,
-                            from: retryForeground,
-                            title: nil,
-                            allowPendingTargetWindow: true,
-                            focusedSecure: retrySecureField
-                        )
-                    } else {
-                        try activation.authorize(allowPendingWindow: true)
+                    guard let retryForeground = Activation.Foreground.current else {
+                        throw Activation.stale
                     }
-                    if let reopened = try? await workspace.openApplication(at: launchURL, configuration: config),
-                       let reopenedResult = try? await finishActivation(
-                           activation,
-                           app: reopened,
-                           scope: scope,
-                           timeout: Self.coldLaunchSettleTimeout,
-                           allowSameBundleHandoff: true,
-                           onActivated: onActivated
-                       )
-                    {
-                        return reopenedResult
+                    try authorizeActivation(
+                        activation,
+                        from: retryForeground,
+                        title: nil,
+                        allowPendingTargetWindow: true,
+                        focusedSecure: retrySecureField
+                    )
+                    let reopened: NSRunningApplication?
+                    do {
+                        reopened = try await workspace.openApplication(at: launchURL, configuration: config)
+                    } catch is CancellationError {
+                        throw CancellationError()
+                    } catch let apiError as ComputerAPIError {
+                        throw apiError
+                    } catch {
+                        reopened = nil
+                    }
+                    if let reopened {
+                        do {
+                            return try await finishActivation(
+                                activation,
+                                app: reopened,
+                                scope: scope,
+                                timeout: Self.coldLaunchSettleTimeout,
+                                allowSameBundleHandoff: true,
+                                onActivated: onActivated
+                            )
+                        } catch {
+                            if !Activation.shouldFallbackToDirectResultAfterReopenError(error) {
+                                throw error
+                            }
+                        }
                     }
                 }
                 return directResult
@@ -1064,17 +1117,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     throw error
                 }
                 let retrySecureField = isFocusedElementSecureField()
-                if let retryForeground = Activation.Foreground.current {
-                    try authorizeActivation(
-                        activation,
-                        from: retryForeground,
-                        title: nil,
-                        allowPendingTargetWindow: true,
-                        focusedSecure: retrySecureField
-                    )
-                } else {
-                    try activation.authorize(allowPendingWindow: true)
+                guard let retryForeground = Activation.Foreground.current else {
+                    throw Activation.stale
                 }
+                try authorizeActivation(
+                    activation,
+                    from: retryForeground,
+                    title: nil,
+                    allowPendingTargetWindow: true,
+                    focusedSecure: retrySecureField
+                )
                 let reopened: NSRunningApplication
                 do {
                     reopened = try await workspace.openApplication(at: launchURL, configuration: config)
@@ -1289,7 +1341,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     )
                     resolved = frontApp
                 }
-                let resolvedBundleId = Self.effectiveBundleId(for: resolved) ?? target.appId
+                guard let resolvedBundleId = Self.effectiveBundleId(for: resolved) else {
+                    throw Activation.stale
+                }
                 let resolvedIsHelper = Activation.isChildHelper(
                     candidateBundleId: resolvedBundleId,
                     targetAppId: target.appId
@@ -1322,7 +1376,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
         let finalApp = activeApp
         let finalPid = finalApp.processIdentifier
-        let finalBundleId = Self.effectiveBundleId(for: finalApp) ?? target.appId
+        guard let finalBundleId = Self.effectiveBundleId(for: finalApp) else {
+            throw Activation.stale
+        }
         let finalIsHelper = Activation.isChildHelper(candidateBundleId: finalBundleId, targetAppId: target.appId)
         guard case let .foreground(anchor) = frame, NSWorkspace.shared.frontmostApplication == finalApp else {
             if let id = target.windowId, windowPresence(target: target) == .offSpace {

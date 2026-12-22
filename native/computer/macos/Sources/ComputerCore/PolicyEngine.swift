@@ -578,6 +578,14 @@ public final class PolicyEngine: @unchecked Sendable {
                 return true
             }
         }
+        // Fail closed on synthetic `unbundled.<exec>` targets matching protected macOS
+        // security, TCC, credential-manager, or companion binaries (or empty suffix).
+        if lower.hasPrefix("unbundled.") {
+            let suffix = String(lower.dropFirst("unbundled.".count))
+            if suffix.isEmpty || WindowPIDResolver.isDeniedUnbundledExecutable(suffix) {
+                return true
+            }
+        }
         return false
     }
 
@@ -615,9 +623,9 @@ public final class PolicyEngine: @unchecked Sendable {
         if isSystemConsentProcess(lowerBundleId: lowerBundle) {
             return Self.sensitiveSheetKeywords.contains { lowerTitle.contains($0) }
         }
-        // Unbundled / unknown system sheets (no reverse-DNS bundle identifier) still catch
-        // explicit macOS consent prompt titles.
-        if !lowerBundle.contains(".") {
+        // Unbundled / unknown system sheets (no reverse-DNS bundle identifier, or our
+        // synthetic `unbundled.<exec>` namespace) still catch explicit macOS consent prompt titles.
+        if !lowerBundle.contains(".") || lowerBundle.hasPrefix("unbundled.") {
             return Self.explicitUnbundledConsentPhrases.contains { lowerTitle.contains($0) }
         }
         return false

@@ -21,21 +21,31 @@ public enum WindowPIDResolver {
 
     /// Exact (lowercased or compact alphanumeric) executable names that MUST fail closed
     /// when a process has no macOS bundle identifier. Covers OS authentication prompts,
-    /// credential/password managers, and our own companion binaries.
+    /// TCC/credential/password managers, and our own companion binaries — aligned with
+    /// `PolicyEngine.hardDeniedBundleIDs` and `PolicyEngine.defaultDeniedSensitivePrefixes`.
     private static let deniedUnbundledExactNames: Set<String> = [
         "securityagent",
         "coreautha",
+        "coreauthui",
         "usernotificationcenter",
         "loginwindow",
         "localoperatorcomputer",
         "localoperatorhotkeyhelper",
         "keychain",
+        "passwords",
+        "tccd",
+        "ctkahp",
         "1password",
+        "onepassword",
         "bitwarden",
         "keepassxc",
         "keepass",
         "lastpass",
         "dashlane",
+        "authy",
+        "yubico",
+        "nordpass",
+        "protonpass",
         "authd",
         "securityd",
         "secd",
@@ -49,21 +59,35 @@ public enum WindowPIDResolver {
 
     /// Lowercased compact-alphanumeric executable prefixes that MUST fail closed when a
     /// process has no macOS bundle identifier (e.g. `Keychain Access`, `1Password 7`,
-    /// `Bitwarden Helper`).
+    /// `CoreAuthUI`, `LocalAuthenticationUIAgent`, `Proton Pass`, `Yubico Authenticator`).
     private static let deniedUnbundledPrefixes: [String] = [
         "securityagent",
         "coreautha",
+        "coreauthui",
         "usernotificationcenter",
         "loginwindow",
         "localoperatorcomputer",
         "localoperatorhotkeyhelper",
         "keychain",
+        "passwords",
+        "tccd",
+        "ctkahp",
         "1password",
+        "onepassword",
         "bitwarden",
         "keepassxc",
         "keepass",
         "lastpass",
         "dashlane",
+        "authy",
+        "yubico",
+        "nordpass",
+        "protonpass",
+        "localauthentication",
+        "authorizationhost",
+        "universalaccessauthwarn",
+        "screensaverengine",
+        "lockscreen",
     ]
 
     /// Returns `true` when an unbundled process's executable name matches the fail-closed

@@ -9171,6 +9171,68 @@ test("Stage B round 2 (D4/D6/D8 + MINOR-A/B + NIT): endings are coded and jargon
 				);
 			}
 
+			// --- D1 + D3: Voice Lock transcript.refused codes stay silent, and Stage A fallback clears lastRelayedLiveCue ---
+			const d3Conn = await h.startLive("r2-d3-silent");
+			h.reset();
+			for (const code of [
+				"voice_profile_not_found",
+				"live_unavailable",
+				"isolation_unavailable",
+			]) {
+				d3Conn.sendJson({
+					type: "transcript.refused",
+					code,
+					text: "Voice Lock unavailable",
+				});
+			}
+			d3Conn.sendJson({ type: "status", state: "verifying" });
+			await waitUntil(
+				() => h.cueCalls.some((c) => c.cue === "verifying"),
+				WAIT_MS,
+				"verifying cue relayed before fallback",
+			);
+			await h.manager.liveCueChain;
+			assert.equal(
+				h.cueCalls.some((c) => c.cue === "refused"),
+				false,
+				"Voice Lock transcript.refused codes must never emit refused cue",
+			);
+			assert.equal(
+				h.hudDisplayCalls.length,
+				0,
+				"Voice Lock transcript.refused codes must never pop HUD display",
+			);
+			assert.equal(
+				h.notices.length,
+				0,
+				"Voice Lock transcript.refused codes must never emit notice",
+			);
+			d3Conn.sendJson({
+				type: "session.closed",
+				reason: "live_unavailable",
+				close_code: 4503,
+				fallback: "stage_a",
+			});
+			d3Conn.closeWithCode(4503, "live_unavailable");
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					h.voiceToggleCalls.some(
+						(c) => c.enabled === true && c.stream_mode === false,
+					),
+				WAIT_MS,
+				"Stage A fallback clears live cue dedupe state",
+			);
+			assert.equal(h.manager.getVoiceLockLiveState().cue, null);
+			const nextLiveConn = await h.startLive("r2-d1-after-fallback");
+			h.reset();
+			nextLiveConn.sendJson({ type: "status", state: "verifying" });
+			await waitUntil(
+				() => h.cueCalls.some((c) => c.cue === "verifying"),
+				WAIT_MS,
+				"verifying cue is not suppressed by stale dedupe after prior fallback",
+			);
+
 			// --- D6a: Esc mid-utterance (direct_cancel esc_stop_voice) discards: no session.flush ---
 			const escConn = await h.startLive("r2-esc");
 			h.reset();

@@ -315,6 +315,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// Transitions the main thread from pure `CFRunLoopRun()` into `NSApplication.shared.run()`
     /// if AppKit has not been initialized yet. Zero cost once AppKit is running.
     private func ensureAppKitBooted() async {
+        if options.isHeadless { return }
         let alreadyRunning = stateLock.withLock { appKitStarted }
         if alreadyRunning { return }
 
@@ -1257,6 +1258,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return
         }
         pillController?.resignEmptyInputFocusForVoice()
+        pillController?.setLiveCue(source: .directUI, nil)
         pillController?.updateState(source: .directUI, micState: .starting, taskState: task)
         if case let .requested(id) = decision {
             let pressed = ContinuousClock.now
@@ -2744,11 +2746,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
 
             let pill = self.ensurePillController()
-            if pill.presentationMode == .hidden {
+            if !options.isHeadless && pill.presentationMode == .hidden {
                 pill.show(source: context.invocationSource, focusField: false)
             }
             pill.resignEmptyInputFocusForVoice()
             cardController?.clearVoiceNotice()
+            pill.setLiveCue(source: context.invocationSource, nil)
             pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
             return VoiceToggleResult(enabled: true, sessionId: context.sessionId)
         } else {
@@ -2763,6 +2766,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
 
             if visible {
+                self.pillController?.setLiveCue(source: context.invocationSource, nil)
                 self.pillController?.updateState(source: context.invocationSource, micState: nextMic, taskState: task)
             }
             return VoiceToggleResult(enabled: false, sessionId: context.sessionId)
@@ -2793,11 +2797,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return directTaskState
         }
         let pill = self.ensurePillController()
-        if pill.presentationMode == .hidden {
+        if !options.isHeadless && pill.presentationMode == .hidden {
             pill.show(source: context.invocationSource, focusField: false)
         }
         pill.resignEmptyInputFocusForVoice()
         cardController?.clearVoiceNotice()
+        pill.setLiveCue(source: context.invocationSource, nil)
         pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
         return stream
     }

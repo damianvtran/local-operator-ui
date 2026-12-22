@@ -299,18 +299,34 @@ struct WindowPIDResolverTests {
             "SecurityAgent",
             "securityagent",
             "coreautha",
+            "CoreAuthUI",
+            "coreauthui",
             "UserNotificationCenter",
             "loginwindow",
             "LocalOperatorComputer",
             "LocalOperatorHotkeyHelper",
             "Keychain Access",
             "keychain",
+            "Passwords",
+            "passwords",
+            "tccd",
+            "ctkahp",
             "1Password",
             "1Password 7",
+            "OnePassword",
             "Bitwarden",
             "KeePassXC",
             "LastPass",
             "Dashlane",
+            "Authy Desktop",
+            "Yubico Authenticator",
+            "NordPass",
+            "Proton Pass",
+            "LocalAuthenticationUIAgent",
+            "AuthorizationHost",
+            "UniversalAccessAuthWarn",
+            "ScreenSaverEngine",
+            "LockScreen",
             "authd",
             "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
         ] {
@@ -343,5 +359,82 @@ struct WindowPIDResolverTests {
         let listed = WindowPIDResolver.filterListedApps(candidates, visibleWindowPIDs: visibleWindowPIDs)
 
         #expect(listed.map(\.pid) == [1101, 1102, 1108])
+    }
+
+    @Test("PolicyEngine blocks consent sheets on unbundled.* and hard-denies protected unbundled.* targets")
+    func policyEngineEnforcesUnbundledConsentAndHardDeny() {
+        let policy = PolicyEngine()
+
+        // Synthetic `unbundled.*` targets must NEVER bypass explicit OS consent-sheet detection.
+        #expect(
+            policy.isSensitiveConsentWindow(
+                bundleId: "unbundled.wineloader",
+                windowTitle: "Helper would like to control this computer using accessibility features."
+            ) == true
+        )
+        #expect(
+            policy.isSensitiveConsentWindow(
+                bundleId: "unbundled.helper",
+                windowTitle: "Enter your password to allow this."
+            ) == true
+        )
+        #expect(
+            policy.shouldExcludeFromDisplayCapture(
+                bundleId: "unbundled.wineloader",
+                windowTitle: "App would like to record this computer's screen"
+            ) == true
+        )
+        if case let .deny(code, _) = policy.evaluateObservation(
+            bundleId: "unbundled.wineloader",
+            windowTitle: "App would like to access files in your Desktop folder"
+        ) {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected consent sheet on unbundled.* to be denied")
+        }
+
+        // Benign unbundled Wine/game window remains allowed.
+        #expect(
+            policy.isSensitiveConsentWindow(bundleId: "unbundled.wineloader", windowTitle: "Diablo II") == false
+        )
+        #expect(policy.evaluateAppAccess(bundleId: "unbundled.wineloader") == .allow)
+        #expect(policy.evaluateObservation(bundleId: "unbundled.wineloader", windowTitle: "Diablo II") == .allow)
+        #expect(policy.evaluateInput(bundleId: "unbundled.wineloader", windowTitle: "Diablo II") == .allow)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "unbundled.wineloader", windowTitle: "Diablo II") == false)
+
+        // Direct RPC calls targeting protected `unbundled.*` security/credential surfaces MUST fail closed.
+        for deniedTarget in [
+            "unbundled.",
+            "unbundled.securityagent",
+            "unbundled.passwords",
+            "unbundled.coreauthui",
+            "unbundled.tccd",
+            "unbundled.ctkahp",
+            "unbundled.onepassword",
+            "unbundled.authy",
+            "unbundled.yubico",
+            "unbundled.nordpass",
+            "unbundled.protonpass",
+            "unbundled.localauthenticationui",
+            "unbundled.authorizationhost",
+            "unbundled.universalaccessauthwarn",
+            "unbundled.screensaverengine",
+            "unbundled.lockscreen",
+        ] {
+            #expect(policy.isHardDenied(bundleId: deniedTarget) == true, "Expected hard-deny for '\(deniedTarget)'")
+            #expect(policy.isBlocked(bundleId: deniedTarget) == true)
+            #expect(policy.shouldExcludeFromDisplayCapture(bundleId: deniedTarget) == true)
+            for decision in [
+                policy.evaluateAppAccess(bundleId: deniedTarget),
+                policy.evaluateObservation(bundleId: deniedTarget, windowTitle: "Window"),
+                policy.evaluateInput(bundleId: deniedTarget, windowTitle: "Window"),
+            ] {
+                if case let .deny(code, _) = decision {
+                    #expect(code == "policy_denied", "Expected policy_denied for '\(deniedTarget)', got '\(code)'")
+                } else {
+                    Issue.record("Expected policy_denied for direct target '\(deniedTarget)'")
+                }
+            }
+        }
     }
 }

@@ -1046,7 +1046,19 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
                     message: "No on-screen window found for app '\(targetDesc)' (window_id: \(params.windowId ?? "frontmost"))."
                 )
             }
-            let ownerBundleId = win.owningApplication?.bundleIdentifier ?? params.appId ?? ""
+            if let owner = win.owningApplication,
+               owner.bundleIdentifier.isEmpty,
+               WindowPIDResolver.isDeniedUnbundledExecutable(ScreenCaptureEngine.executableName(for: owner))
+            {
+                throw ComputerAPIError(
+                    httpStatus: 403,
+                    code: "policy_denied",
+                    message: "Observation of protected unbundled security surface is prohibited."
+                )
+            }
+            let ownerBundleId = win.owningApplication.flatMap(ScreenCaptureEngine.effectiveBundleId(for:))
+                ?? params.appId
+                ?? ""
             let winDecision = policy.evaluateObservation(bundleId: ownerBundleId, windowTitle: win.title)
             if case let .deny(code, message) = winDecision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -1105,13 +1117,20 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
             // Exclude companion's own host windows, hard-denied/credential/System Settings apps,
             // and all user-blocked apps at the compositor level.
             let excludedApps = shareable.applications.filter { app in
-                if CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier) {
+                let effectiveId = ScreenCaptureEngine.effectiveBundleId(for: app)
+                let policyBundleId = effectiveId ?? app.bundleIdentifier
+                if CursorFeedback.isHostApplication(pid: app.processID, bundleID: policyBundleId) {
                     return true
                 }
-                if policy.isBlocked(bundleId: app.bundleIdentifier) {
+                if app.bundleIdentifier.isEmpty,
+                   WindowPIDResolver.isDeniedUnbundledExecutable(ScreenCaptureEngine.executableName(for: app))
+                {
                     return true
                 }
-                if case .deny = policy.evaluateObservation(bundleId: app.bundleIdentifier, windowTitle: nil) {
+                if policy.isBlocked(bundleId: policyBundleId) {
+                    return true
+                }
+                if case .deny = policy.evaluateObservation(bundleId: policyBundleId, windowTitle: nil) {
                     return true
                 }
                 return false
@@ -1147,11 +1166,12 @@ public final class ScreenRecordingEngine: NSObject, @unchecked Sendable, SCStrea
     ) -> SCWindow? {
         guard appId != nil || windowId != nil else { return nil }
         let candidates = content.windows.filter { win in
-            guard let app = win.owningApplication else { return false }
-            guard !CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier) else {
+            guard let app = win.owningApplication,
+                  let effectiveId = ScreenCaptureEngine.effectiveBundleId(for: app) else { return false }
+            guard !CursorFeedback.isHostApplication(pid: app.processID, bundleID: effectiveId) else {
                 return false
             }
-            if let appId, app.bundleIdentifier != appId {
+            if let appId, effectiveId != appId {
                 return false
             }
             return win.windowLayer == 0

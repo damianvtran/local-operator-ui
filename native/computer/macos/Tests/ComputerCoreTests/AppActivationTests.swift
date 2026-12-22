@@ -659,6 +659,105 @@ struct AppActivationTests {
         #expect(Act.isSentinelWindowBounds(CGRect(x: 100, y: 100, width: 1280, height: 800)) == false)
         #expect(Act.isSentinelWindowBounds(CGRect(x: 10, y: 10, width: 120, height: 40)) == false)
     }
+
+    @Test("Inner-bundle reopen retry fails closed on nil foreground and never swallows policy, lease, or cancellation errors")
+    func innerBundleReopenRetryFailClosedAndErrorPropagation() throws {
+        typealias Act = AccessibilityEngine.Activation
+        let steamTarget = Target(appId: "com.valvesoftware.steam")
+        let activation = Act(target: steamTarget, policy: PolicyEngine(), checkLease: {})
+
+        // Nil foreground (e.g. denied unbundled SecurityAgent/coreautha took focus) MUST fail closed with 409 stale_observation.
+        #expect {
+            try activation.authorizeRetryDispatch(
+                current: nil,
+                sourceTitle: nil,
+                targetTitle: nil,
+                focusedSecure: false,
+                secureInput: false
+            )
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 409 && (err as? ComputerAPIError)?.code == "stale_observation"
+        }
+
+        let benignForeground = Act.Foreground(pid: 55, bundleId: "com.apple.Finder")
+        // Focused secure field MUST fail closed with 403 secure_input_active.
+        #expect {
+            try activation.authorizeRetryDispatch(
+                current: benignForeground,
+                sourceTitle: "Desktop",
+                targetTitle: nil,
+                focusedSecure: true,
+                secureInput: false
+            )
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "secure_input_active"
+        }
+
+        // Global Secure Input MUST fail closed with 403 secure_input_active.
+        #expect {
+            try activation.authorizeRetryDispatch(
+                current: benignForeground,
+                sourceTitle: "Desktop",
+                targetTitle: nil,
+                focusedSecure: false,
+                secureInput: true
+            )
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "secure_input_active"
+        }
+
+        // Hard-denied security prompt foreground MUST fail closed with 403 policy_denied.
+        #expect {
+            try activation.authorizeRetryDispatch(
+                current: Act.Foreground(pid: 99, bundleId: "com.apple.SecurityAgent"),
+                sourceTitle: "Authenticate",
+                targetTitle: nil,
+                focusedSecure: false,
+                secureInput: false
+            )
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "policy_denied"
+        }
+
+        // Ordinary foreground with no secure input authorizes cleanly.
+        try activation.authorizeRetryDispatch(
+            current: benignForeground,
+            sourceTitle: "Desktop",
+            targetTitle: nil,
+            focusedSecure: false,
+            secureInput: false
+        )
+
+        // Error fallback classifier: ONLY benign 409 stale_observation may fall back to directResult;
+        // CancellationError, 403 policy/secure-input denials, lease revocations, and unexpected errors MUST rethrow.
+        #expect(Act.shouldFallbackToDirectResultAfterReopenError(Act.stale) == true)
+        #expect(Act.shouldFallbackToDirectResultAfterReopenError(CancellationError()) == false)
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                ComputerAPIError(httpStatus: 403, code: "policy_denied", message: "blocked")
+            ) == false
+        )
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "secure")
+            ) == false
+        )
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                ComputerAPIError(httpStatus: 409, code: "lease_revoked", message: "revoked")
+            ) == false
+        )
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                ComputerAPIError(httpStatus: 500, code: "action_failed", message: "failed")
+            ) == false
+        )
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                NSError(domain: NSCocoaErrorDomain, code: -1)
+            ) == false
+        )
+    }
 }
 
 private final class LeaseIntentRecorderHandler: ComputerHostHandler, @unchecked Sendable {
