@@ -107,9 +107,12 @@ struct CursorDispatchTests {
             sessionId: "s1", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: false)
         let ticket = CursorReadTicket(context: context, epoch: 1, generation: gate.generation, started: 10)
         let since = try #require(ticket.passiveSince)
-        // +50 ms capture, +1.05 s deferred handoff and +2.7 s static Reduce Motion playback.
-        for now in [10.05, 11.05, 12.70] {
-            for event in [CGEventType.mouseMoved, .leftMouseDown, .scrollWheel, .keyDown, .leftMouseDragged] {
+        // +50 ms capture, +1.5 s deferred handoff and +2.7 s static Reduce Motion playback.
+        for now in [10.05, 11.50, 12.70] {
+            // Passive physical mouse movement must NOT cancel a reading cue under the non-hijacking dual cursor.
+            let passiveMoveIdle = CursorVisualTail.idleDuration { $0 == .mouseMoved ? now - 10.02 : 100 }
+            #expect(!CursorVisualTail.interrupted(since: since, at: now, idle: passiveMoveIdle))
+            for event in [CGEventType.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown, .leftMouseDragged] {
                 let idle = CursorVisualTail.idleDuration { $0 == event ? now - 10.02 : 100 }
                 #expect(CursorVisualTail.interrupted(since: since, at: now, idle: idle))
             }

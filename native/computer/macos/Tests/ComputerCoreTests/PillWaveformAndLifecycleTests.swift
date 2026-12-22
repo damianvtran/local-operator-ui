@@ -1,8 +1,10 @@
 import AppKit
+import AudioToolbox
 import ComputerCore
 @testable import LocalOperatorComputer
 import CoreGraphics
 import Foundation
+import os
 import Testing
 
 @Suite("Pill Waveform, VoiceProcessingIO Fallback & DiscoveryStore Supersession")
@@ -910,6 +912,111 @@ struct PillWaveformAndLifecycleTests {
         #expect(backend.startVoiceProcessingFlags == [true], "Healthy non-zero audio must not trigger fallback")
         #expect(backend.handles.count == 1 && backend.handles[0].stopped == false)
         coordinator.disable()
+    }
+
+    @Test("AudioQueueVoiceHandle configures exact 16 kHz mono packed Int16 LE format with 320-sample / 640-byte buffers")
+    func audioQueueFormatAndCallbackTeardownSafety() {
+        let format = AudioQueueVoiceHandle.makeInputFormat(sampleRate: 16_000.0)
+        #expect(format.mSampleRate == 16_000.0)
+        #expect(format.mFormatID == kAudioFormatLinearPCM)
+        #expect(format.mFormatFlags == (kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked))
+        #expect(format.mChannelsPerFrame == 1)
+        #expect(format.mBitsPerChannel == 16)
+        #expect(format.mBytesPerFrame == 2)
+        #expect(format.mBytesPerPacket == 2)
+        #expect(format.mFramesPerPacket == 1)
+        #expect(AudioQueueVoiceHandle.samplesPerBuffer(sampleRate: 16_000.0) == 320)
+        #expect(AudioQueueVoiceHandle.bytesPerBuffer(sampleRate: 16_000.0) == 640)
+        #expect(AudioQueueVoiceHandle.defaultBufferCount == 6)
+
+        // Callback context forwards PCM and re-enqueues while active, then drops cleanly once marked stopped.
+        let forwardedCount = TestAtomicCounter()
+        let reenqueueCount = TestAtomicCounter()
+        let context = AudioQueueCallbackContext { buf in
+            for _ in buf { forwardedCount.increment() }
+        }
+        let samples: [Int16] = [100, -100, 250, -250]
+        samples.withUnsafeBufferPointer { buf in
+            context.handleSamples(buf) { reenqueueCount.increment() }
+        }
+        #expect(forwardedCount.value == 4)
+        #expect(reenqueueCount.value == 1)
+
+        // After markStopped(), neither onPCM nor reenqueue executes (prevents UAF / stale flush audio).
+        context.markStopped()
+        #expect(context.isStopped)
+        samples.withUnsafeBufferPointer { buf in
+            context.handleSamples(buf) { reenqueueCount.increment() }
+        }
+        #expect(forwardedCount.value == 4)
+        #expect(reenqueueCount.value == 1)
+
+        // Marking stopped mid-callback also prevents re-enqueuing onto the stopping queue.
+        let midStopReenqueue = TestAtomicCounter()
+        let contextBox = OSAllocatedUnfairLock<AudioQueueCallbackContext?>(initialState: nil)
+        let midStopContext = AudioQueueCallbackContext { _ in
+            contextBox.withLock { $0 }?.markStopped()
+        }
+        contextBox.withLock { $0 = midStopContext }
+        samples.withUnsafeBufferPointer { buf in
+            midStopContext.handleSamples(buf) { midStopReenqueue.increment() }
+        }
+        #expect(midStopContext.isStopped)
+        #expect(midStopReenqueue.value == 0)
+    }
+
+    @Test("Fast preroll capture retains opening speech and replays zero-clipped first utterance on stream adoption")
+    func fastPrerollPreservesOpeningSpeechWithoutClipping() async throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let queue = DispatchQueue(label: "com.local-operator.computer.test-preroll")
+        let capture = VoiceCaptureID(bindingId: "b-preroll", requestId: "req-1", generation: "g-1")
+
+        // 1. Begin preroll immediately on Option+Space (preparing: true).
+        let startTask = try coordinator.beginInput(bindingId: "b-preroll", capture: capture, queue: queue)
+        try await startTask.value
+
+        // 2. Simulate one brief initial zero buffer followed immediately by 400 ms of real opening speech
+        //    BEFORE POST /voice/stream adopts preroll.
+        let initialZeroBuffer = [Int16](repeating: 0, count: 320)
+        let openingSpeech: [Int16] = (0..<6_400).map { i in
+            Int16(sin(2.0 * .pi * 280.0 * Double(i) / 16_000.0) * 0.18 * 32767.0)
+        }
+        backend.pushPCM(initialZeroBuffer)
+        backend.pushPCM(openingSpeech)
+        #expect(coordinator.latestInputRMS > 0.10, "Preroll must meter live RMS before stream adoption")
+
+        // 3. Adopt preroll via POST /voice/stream and continue with another 200 ms of speech.
+        let stream = try coordinator.openVoiceStream(bindingId: "b-preroll", streamMode: true, capture: capture)
+        let collector = Task { () -> [Data] in
+            var received: [Data] = []
+            for await frame in stream { received.append(frame) }
+            return received
+        }
+        let trailingSpeech: [Int16] = (0..<3_200).map { i in
+            Int16(sin(2.0 * .pi * 300.0 * Double(i) / 16_000.0) * 0.18 * 32767.0)
+        }
+        backend.pushPCM(trailingSpeech)
+
+        // Advance past 1.2s watchdog: real samples arrived during preroll + live, so NO fallback!
+        clock.advance(byMs: 1_500)
+        #expect(backend.startVoiceProcessingFlags == [true], "Initial brief zero buffer followed by speech must NOT trigger fallback")
+
+        coordinator.disable()
+        let rawFrames = await collector.value
+        let pcmFrames = try rawFrames
+            .flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }
+            .filter { $0.type == .pcm16 }
+        let totalSamples = pcmFrames.reduce(0) { $0 + max(0, ($1.payload.count - 8) / 2) }
+        // First PCM chunk starts at sampleOffset == 0 (8-byte LE uint64 prefix) and preserves ALL samples:
+        // 320 initial zeros + 6,400 opening speech + 3,200 trailing speech = 9,920 samples (620 ms), zero clipped!
+        let firstPayload = try #require(pcmFrames.first?.payload)
+        let firstOffset = firstPayload.prefix(8).withUnsafeBytes { raw -> UInt64 in
+            UInt64(littleEndian: raw.loadUnaligned(as: UInt64.self))
+        }
+        #expect(firstOffset == 0)
+        #expect(totalSamples == initialZeroBuffer.count + openingSpeech.count + trailingSpeech.count)
     }
 
     // MARK: - 4. DiscoveryStore Supersession Protection
