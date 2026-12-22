@@ -2,7 +2,6 @@ import AppKit
 import CoreGraphics
 import Foundation
 import QuartzCore
-import os
 import ComputerCore
 
 /// Borderless, click-through, non-activating `NSPanel` hosting the visible agent cursor overlay.
@@ -13,10 +12,13 @@ import ComputerCore
 /// - `sharingType = .none`: NEVER contaminates Tier 1 / Tier 2 vision screenshots (`SCScreenshotManager` / `SCStream`).
 /// - Only an explicit desktop presentation floats. App feedback stays at its target's level.
 public final class AgentCursorPanel: NSPanel {
-    // AX lookups off main must ignore exactly our panel, not every window
-    // belonging to the same process or sharing its (now ordinary) level.
-    private nonisolated static let cursorID = OSAllocatedUnfairLock<CGWindowID?>(initialState: nil)
-    nonisolated static var overlayWindowID: CGWindowID? { cursorID.withLock { $0 } }
+    // Only the MainActor paint path reads these. Weak entries cannot survive
+    // destruction of a panel and accidentally hide a reused window number.
+    private static let panels = NSHashTable<AgentCursorPanel>.weakObjects()
+    static var visibleIDs: Set<String> {
+        Set(panels.allObjects.compactMap { $0.isVisible ? String($0.windowNumber) : nil })
+            .union(UserCursorMirrorPanel.visibleIDs)
+    }
 
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
@@ -38,8 +40,7 @@ public final class AgentCursorPanel: NSPanel {
         backgroundColor = .clear
         hasShadow = false
         ignoresMouseEvents = true
-        let number = CGWindowID(exactly: windowNumber)
-        Self.cursorID.withLock { $0 = number }
+        Self.panels.add(self)
         level = .normal
         isMovable = false
         animationBehavior = .none // Never add an implicit window fade to an immediate yield.
@@ -755,18 +756,22 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     private let stateGate = CursorOverlayStateGate()
     private let mainDispatcher: CursorOverlayStateGate.Dispatcher
     private let presentationSinkForTesting: (@Sendable (CursorMode, CGPoint?) -> Void)?
+    private let menuVisibilityChecker: @Sendable (CursorAnchor) -> Bool
+    private let onDeinitForTesting: (@Sendable (Bool) -> Void)?
 
     // MainActor-only AppKit resources (lazily allocated ONLY when first visible & non-headless).
     @MainActor private var panel: AgentCursorPanel?
     @MainActor private var cursorView: AgentCursorView?
     @MainActor private var ttlTimer: Timer?
-    @MainActor private var animTimer: Timer?
+    // The main run loop retains the animation through its last visible frame,
+    // even after its lease is removed. The overlay must not own a timer cycle.
+    @MainActor private weak var animTimer: Timer?
     private enum Purpose: Sendable {
         case explicit
         case action(CursorClickTarget?)
         case read(passiveSince: TimeInterval?)
     }
-    private struct Playback {
+    package struct Playback {
         var generation: UInt64
         var mount: CursorMount
         var motion: CursorMotion
@@ -793,6 +798,28 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         self.isHeadless = isHeadless
         self.mainDispatcher = mainDispatcher
         self.presentationSinkForTesting = presentationSinkForTesting
+        self.menuVisibilityChecker = { AccessibilityEngine.isCursorAnchorVisible($0) }
+        self.onDeinitForTesting = nil
+    }
+
+    package init(
+        isHeadless: Bool = false,
+        mainDispatcher: @escaping CursorOverlayStateGate.Dispatcher = { block in
+            DispatchQueue.main.async(execute: block)
+        },
+        presentationSinkForTesting: (@Sendable (CursorMode, CGPoint?) -> Void)? = nil,
+        menuVisibilityChecker: @escaping @Sendable (CursorAnchor) -> Bool = { AccessibilityEngine.isCursorAnchorVisible($0) },
+        onDeinitForTesting: (@Sendable (Bool) -> Void)? = nil
+    ) {
+        self.isHeadless = isHeadless
+        self.mainDispatcher = mainDispatcher
+        self.presentationSinkForTesting = presentationSinkForTesting
+        self.menuVisibilityChecker = menuVisibilityChecker
+        self.onDeinitForTesting = onDeinitForTesting
+    }
+
+    deinit {
+        onDeinitForTesting?(Thread.isMainThread)
     }
 
     public var stateGeneration: UInt64 {
@@ -892,10 +919,13 @@ public final class AgentCursorOverlay: @unchecked Sendable {
 
     /// Apply explicit desktop state on main, hopping asynchronously from background callers.
     @discardableResult
-    public func apply(params: CursorStateParams) -> StateSnapshot {
+    public func apply(
+        params: CursorStateParams,
+        leaseGuard: (@Sendable () -> Bool)? = nil
+    ) -> StateSnapshot {
         let resolvedPoint = resolvePoint(x: params.x, y: params.y, displayId: params.displayId)
         let ttlMs = params.ttlMs ?? Self.defaultTTLMs
-        return present(mode: params.mode, cgPoint: resolvedPoint, label: params.label, ttlMs: ttlMs)
+        return present(mode: params.mode, cgPoint: resolvedPoint, label: params.label, ttlMs: ttlMs, leaseGuard: leaseGuard)
     }
 
     /// Shows or refreshes a lease-authenticated agent cursor state (e.g. `.thinking` heartbeat
@@ -997,7 +1027,16 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     /// *already on screen* may finish. Never authorize a queued presentation anew.
     public func finishNormally() {
         let now = ProcessInfo.processInfo.systemUptime
-        guard let finish = stateGate.finishNormally(), !isHeadless else { return }
+        guard !isHeadless else {
+            _ = stateGate.finishNormally()
+            return
+        }
+        guard let finish = stateGate.finishNormally() else {
+            // Even when already logically hidden, ensure any previously allocated AppKit
+            // panel/view is torn down and deallocated strictly on the main thread.
+            disposeOnMain()
+            return
+        }
         onMain(generation: finish.generation) { overlay in
             // Count from the same painted frame as the read slot. Using the
             // earlier enqueue time can cut it off a tick early in Reduce Motion.
@@ -1015,9 +1054,32 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         onMain(generation: generation) { $0.hidePanelImmediatelyOnMain() }
     }
 
+    /// Retains `self` across a main-queue hop so any lazily created AppKit `NSPanel` /
+    /// `NSView` / `Timer` state is closed and finally deallocated on the main thread,
+    /// even when a lease is revoked or released off-main while logically hidden.
+    func disposeOnMain() {
+        guard !isHeadless else { return }
+        let cleanup: @MainActor @Sendable () -> Void = {
+            guard !self.stateGate.snapshot.visible, self.playback?.tail == nil else { return }
+            self.hidePanelImmediatelyOnMain()
+            self.panel?.close()
+            self.panel = nil
+            self.cursorView = nil
+        }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { cleanup() }
+        } else {
+            mainDispatcher {
+                MainActor.assumeIsolated { cleanup() }
+            }
+        }
+    }
+
     private func onMain(generation: UInt64, _ work: @escaping @MainActor @Sendable (AgentCursorOverlay) -> Void) {
-        let apply: @MainActor @Sendable () -> Void = { [weak self] in
-            guard let self, self.stateGate.isCurrentGeneration(generation) else { return }
+        // A released client's registry entry has already gone away. Keep its
+        // panel alive until main performs the generation-checked teardown.
+        let apply: @MainActor @Sendable () -> Void = {
+            guard self.stateGate.isCurrentGeneration(generation) else { return }
             work(self)
         }
         if Thread.isMainThread {
@@ -1223,8 +1285,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
             let interval = resting ? CursorVisualTail.fadeDuration : 1.0 / 60
             guard animTimer?.timeInterval != interval else { return }
             animTimer?.invalidate()
-            let timer = Timer(timeInterval: interval, repeats: true) { [weak self] timer in
-                guard let self else { timer.invalidate(); return }
+            let timer = Timer(timeInterval: interval, repeats: true) { _ in
                 MainActor.assumeIsolated {
                     self.updateAnimationOnMain(now: ProcessInfo.processInfo.systemUptime)
                 }
@@ -1272,9 +1333,11 @@ public final class AgentCursorOverlay: @unchecked Sendable {
             screens.firstIndex { $0 === main }
         }
         var frame = playback.motion.frame(at: now)
-        // Top-level desktop cursors (`.desktop` / `.desktopPoint`) MUST remain reliably visible
-        // above all windows, menus, sheets, fullscreen apps, and Dock until lease end or user
-        // interruption — never drop or hide desktop-scoped cursors on transient occlusion.
+        // For menu-anchored desktop receipts ONLY, if the popup menu surface closes mid-ripple,
+        // drop the stale point and fall back cleanly to the unanchored status chip rather than
+        // painting a ghost click ripple over underlying content. Non-menu desktop cursors stay
+        // unconditionally visible until lease end or user interruption (PR #2631 invariant).
+        _ = dropLostMenuSurfaceIfNeededOnMain(playback: &playback, frame: &frame, now: now)
         var anchor = frame.point ?? Self.unanchoredReceiptPoint(
             lastPoint: lastPainted?.point,
             targetWindowBounds: playback.mount.window?.bounds,
@@ -1305,7 +1368,8 @@ public final class AgentCursorOverlay: @unchecked Sendable {
                   let stack = AccessibilityEngine.cursorWindows(aboveAndIncluding: id, includeOverlay: true),
                   let plane = CursorExposure(anchor: binding, windows: stack, screen: screen,
                                              visibleScreen: visibleScreen,
-                                             ignoringPanel: AgentCursorPanel.overlayWindowID,
+                                             ignoringPanel: panel.flatMap { CGWindowID(exactly: $0.windowNumber) },
+                                             cursorPanels: AgentCursorPanel.visibleIDs,
                                              displayBounds: AccessibilityEngine.activeDisplayBounds()) else {
                 // Only end playback if the lease already finished (tail active). During an
                 // active lease, transiently pause visibility while occluded so a 1-frame menu
@@ -1412,5 +1476,71 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         panel?.orderOut(nil)
         panel?.alphaValue = 1.0
         cursorView?.configure(mode: .hidden, label: nil, animationProgress: 0.0)
+    }
+
+    @MainActor
+    @discardableResult
+    package func dropLostMenuSurfaceIfNeededOnMain(
+        playback: inout Playback,
+        frame: inout CursorMotion.Frame,
+        now: TimeInterval
+    ) -> Bool {
+        guard playback.mount.hasMenuSurface,
+              playback.mount.lostDesktopPoint(at: frame, click: playback.click, isVisible: menuVisibilityChecker)
+        else {
+            return false
+        }
+        let fallbackLabel = playback.click?.status ?? playback.label ?? L10n.t("cursor.click")
+        _ = stateGate.dropAnchor(ifCurrent: playback.generation, status: fallbackLabel)
+        playback.mount = .desktop
+        playback.click = nil
+        playback.label = fallbackLabel
+        playback.motion = CursorMotion(
+            from: nil,
+            to: nil,
+            mode: .thinking,
+            at: now,
+            reducedMotion: playback.reducedMotion
+        )
+        self.playback = playback
+        frame = playback.motion.frame(at: now)
+        return true
+    }
+
+    @MainActor
+    package func evaluateMenuDropForTesting(now: TimeInterval) -> Bool {
+        guard var current = playback else { return false }
+        var frame = current.motion.frame(at: now)
+        return dropLostMenuSurfaceIfNeededOnMain(playback: &current, frame: &frame, now: now)
+    }
+
+    @MainActor
+    package func seedPlaybackForTesting(
+        mount: CursorMount,
+        mode: CursorMode,
+        point: CGPoint?,
+        label: String,
+        click: CursorClickTarget? = nil,
+        at now: TimeInterval = 1.0
+    ) {
+        let snap = showActionForTesting(mode: mode, at: point, label: label, mount: mount)
+        let motion = CursorMotion(from: point, to: point, mode: mode, at: now, reducedMotion: false)
+        playback = Playback(
+            generation: snap.generation,
+            mount: mount,
+            motion: motion,
+            label: label,
+            reducedMotion: false,
+            click: click
+        )
+    }
+
+    private func showActionForTesting(mode: CursorMode, at point: CGPoint?, label: String, mount: CursorMount) -> (generation: UInt64, visible: Bool) {
+        guard let t = stateGate.beginPresentation(
+            mode: mode, cgPoint: point, label: label, unanchored: point == nil
+        ) else {
+            return (stateGate.generation, stateGate.snapshot.visible)
+        }
+        return (t.generation, t.snapshot.visible)
     }
 }

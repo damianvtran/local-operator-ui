@@ -227,12 +227,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
             // CGDisplayBounds is already in top-left Quartz global display space!
             // Keep mainHeight referenced to document the single-point normalization invariant.
             _ = mainHeight
-            let rect = Rect(
-                x: Double(cgBounds.origin.x),
+            guard let rect = Rect(
+                finiteX: Double(cgBounds.origin.x),
                 y: Double(cgBounds.origin.y),
                 width: Double(cgBounds.size.width),
                 height: Double(cgBounds.size.height)
-            )
+            ) else {
+                return nil
+            }
             return Display(
                 displayId: String(displayID),
                 bounds: rect,
@@ -313,7 +315,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect) {
                     if cgRect.width < 1 || cgRect.height < 1 { continue }
                     bounds = Rect(
-                        x: Double(cgRect.origin.x),
+                        finiteX: Double(cgRect.origin.x),
                         y: Double(cgRect.origin.y),
                         width: Double(cgRect.size.width),
                         height: Double(cgRect.size.height)
@@ -871,9 +873,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         mode: ObserveMode,
         baseObservationId: String?,
         maxDepth: Int?,
-        lineBudget: Int?
+        lineBudget: Int?,
+        includeMenus: Bool = false
     ) async throws -> (tree: AXTree, windowTitle: String?, windowBounds: Rect?) {
-        let capture = try await captureAXAsync(target: target, maxDepth: maxDepth)
+        let capture = try await captureAXAsync(target: target, maxDepth: maxDepth, includeMenus: includeMenus)
         let (tree, _) = diffEngine.buildTree(
             target: target, observationId: observationId, rawNodes: capture.nodes,
             requestedDiff: mode == .axDiff, baseObservationId: mode == .axDiff ? baseObservationId : nil,
@@ -908,7 +911,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let truncated: Bool
     }
 
-    private func captureAXAsync(target: Target, maxDepth: Int?) async throws -> Capture {
+    private func captureAXAsync(target: Target, maxDepth: Int?, includeMenus: Bool) async throws -> Capture {
         let initial = try await Self.runOnAXQueue { [self] () throws -> InitialAXPass in
             try self.prepareAndRunInitialAXPass(target: target, maxDepth: maxDepth, probe: false)
         }
@@ -945,6 +948,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                         pathPrefix: "0",
                         depth: 0,
                         maxDepth: depthLimit,
+                        isApplicationRoot: CFEqual(rootElement, axApp),
                         rawNodes: &retryNodes,
                         identityToElement: &retryControls,
                         truncated: &retryTruncated
@@ -968,26 +972,32 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let resolvedBounds = await Self.runOnAXQueue { [self] () -> Rect? in
             self.copyBounds(rootBox.value) ?? fallbackBounds
         }
-        return Capture(
+        let capture = Capture(
             nodes: rawNodes,
             controls: identityToElement,
             truncated: truncated,
             title: initial.resolvedTitle,
             bounds: resolvedBounds
         )
+        guard includeMenus else { return capture }
+        let depthLimit = initial.depthLimit
+        return await Self.runOnAXQueue { [self] in
+            self.addingMenus(to: capture, target: target, root: rootBox.value, depth: depthLimit)
+        }
     }
 
     // Polling is a private read: synchronous single-pass with zero sleeps, no public observation,
     // new ref, cache replacement, observer registration or AX-enablement write.
-    private func captureAXProbe(target: Target, maxDepth: Int?) throws -> Capture {
+    private func captureAXProbe(target: Target, maxDepth: Int?, includeMenus: Bool) throws -> Capture {
         let pass = try prepareAndRunInitialAXPass(target: target, maxDepth: maxDepth, probe: true)
-        return Capture(
+        let capture = Capture(
             nodes: pass.nodes,
             controls: pass.controls,
             truncated: pass.truncated,
             title: pass.resolvedTitle,
             bounds: nil
         )
+        return includeMenus ? addingMenus(to: capture, target: target, root: pass.rootElement, depth: pass.depthLimit) : capture
     }
 
     private func prepareAndRunInitialAXPass(target: Target, maxDepth: Int?, probe: Bool) throws -> InitialAXPass {
@@ -1059,6 +1069,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             pathPrefix: "0",
             depth: 0,
             maxDepth: depthLimit,
+            isApplicationRoot: CFEqual(rootElement, axApp),
             rawNodes: &rawNodes,
             identityToElement: &identityToElement,
             truncated: &truncated
@@ -1103,6 +1114,151 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return policy.isSecureAXField(role: role, subrole: subrole)
     }
 
+    // MARK: - Desktop Application Menus
+
+    /// An application's `AXMenuBar` is separate from its focused window. Never
+    /// fall back to the first/main window for this window-external surface.
+    private func applicationMenu(target: Target, expectedWindow: AXUIElement? = nil) -> ApplicationMenu? {
+        guard AXIsProcessTrusted(), let app = findRunningApp(bundleId: target.appId, windowId: target.windowId),
+              app.activationPolicy == .regular, !app.isHidden, app.bundleIdentifier == target.appId,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return nil }
+        let pid = app.processIdentifier
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+        func handle(_ key: String) -> AXUIElement? {
+            var value: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(axApp, key as CFString, &value) == .success,
+                  let value, CFGetTypeID(value) == AXUIElementGetTypeID() else { return nil }
+            return (value as! AXUIElement)
+        }
+        guard let window = handle(kAXFocusedWindowAttribute), let winID = Self.cgWindowID(for: window),
+              expectedWindow.map({ Self.axWindowsEqual($0, window) }) ?? true,
+              copyStringAttribute(window, attribute: kAXRoleAttribute as CFString) == kAXWindowRole,
+              copyBoolAttribute(window, attribute: kAXModalAttribute as CFString) != true,
+              copyElementArrayAttribute(window, attribute: "AXSheets" as CFString).isEmpty,
+              !copyElementArrayAttribute(window, attribute: kAXChildrenAttribute as CFString).contains(where: {
+                  copyStringAttribute($0, attribute: kAXRoleAttribute as CFString) == kAXSheetRole
+              }),
+              let bar = handle(kAXMenuBarAttribute), let rawWindows = Self.cursorWindows() else { return nil }
+        let windows = enrichSystemSettingsWindowTitles(in: rawWindows)
+        let system = AXUIElementCreateSystemWide()
+        AXUIElementSetMessagingTimeout(system, Self.messagingTimeoutSeconds)
+        return ApplicationMenu(
+            target: target,
+            policy: policy,
+            pid: pid,
+            frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+            focusedWindow: String(winID),
+            title: copyStringAttribute(window, attribute: kAXTitleAttribute as CFString),
+            secure: IsSecureEventInputEnabled() || isFocusedElementSecure(target: target),
+            windows: windows,
+            displays: Self.activeDisplayBounds(),
+            bar: bar,
+            read: Self.readMenuItem,
+            hitTest: { point in
+                var hit: AXUIElement?
+                var owner: pid_t = 0
+                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
+                      let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else { return nil }
+                return hit
+            },
+            parentOf: { hit in
+                var hitOwner: pid_t = 0
+                guard AXUIElementGetPid(hit, &hitOwner) == .success, hitOwner == pid else { return nil }
+                var parentRef: CFTypeRef?
+                guard AXUIElementCopyAttributeValue(hit, kAXParentAttribute as CFString, &parentRef) == .success,
+                      let parentRef, CFGetTypeID(parentRef) == AXUIElementGetTypeID() else { return nil }
+                let parentEl = parentRef as! AXUIElement
+                var parentOwner: pid_t = 0
+                guard AXUIElementGetPid(parentEl, &parentOwner) == .success, parentOwner == pid else { return nil }
+                return parentEl
+            }
+        )
+    }
+
+    /// Resolves children for menu elements: on macOS 15/26 AppKit, an open `AXMenu` can report
+    /// an empty non-nil `AXVisibleChildren` array `[]` while `AXChildren` contains all menu items.
+    package static func resolvedMenuChildren<T>(role: String, visible: [T]?, children: [T]) -> [T] {
+        role == kAXMenuRole ? ((visible?.isEmpty == false ? visible : nil) ?? children) : children
+    }
+
+    private static let menuAttributes = [
+        kAXRoleAttribute, kAXSubroleAttribute, kAXIdentifierAttribute,
+        kAXTitleAttribute, kAXEnabledAttribute, kAXHiddenAttribute,
+        kAXSelectedAttribute, kAXPositionAttribute,
+        kAXSizeAttribute, kAXChildrenAttribute, kAXVisibleChildrenAttribute,
+    ]
+
+    private static func readMenuItem(_ element: AXUIElement) -> ApplicationMenu.Item? {
+        var pid: pid_t = 0
+        var result: CFArray?
+        guard AXUIElementGetPid(element, &pid) == .success,
+              AXUIElementCopyMultipleAttributeValues(element, menuAttributes as CFArray, [], &result) == .success,
+              let values = result as? [Any], values.count == menuAttributes.count,
+              let role = values[0] as? String else { return nil }
+        var point = CGPoint.zero
+        var size = CGSize.zero
+        var bounds: Rect?
+        if CFGetTypeID(values[7] as CFTypeRef) == AXValueGetTypeID(),
+           CFGetTypeID(values[8] as CFTypeRef) == AXValueGetTypeID(),
+           AXValueGetValue(values[7] as! AXValue, .cgPoint, &point),
+           AXValueGetValue(values[8] as! AXValue, .cgSize, &size)
+        {
+            bounds = Rect(
+                finiteX: Double(point.x),
+                y: Double(point.y),
+                width: Double(size.width),
+                height: Double(size.height)
+            )
+        }
+        let children = values[9] as? [AXUIElement] ?? []
+        let visible = values[10] as? [AXUIElement]
+        return ApplicationMenu.Item(
+            pid: pid,
+            role: role,
+            subrole: values[1] as? String,
+            identifier: values[2] as? String,
+            title: values[3] as? String,
+            enabled: values[4] as? Bool == true,
+            hidden: values[5] as? Bool == true,
+            selected: values[6] as? Bool,
+            bounds: bounds,
+            children: Self.resolvedMenuChildren(role: role, visible: visible, children: children)
+        )
+    }
+
+    private func addingMenus(to capture: Capture, target: Target, root: AXUIElement, depth: Int) -> Capture {
+        guard let menu = applicationMenu(target: target, expectedWindow: root) else { return capture }
+        let rows = menu.rows(maxDepth: depth)
+        guard !rows.isEmpty, isFocusedInputWindow(target: target), !IsSecureEventInputEnabled() else { return capture }
+        var nodes = capture.nodes
+        var controls = capture.controls
+        // Keep the document root first, but don't bury the menu behind an
+        // entire browser document when the caller requests a small line budget.
+        nodes.insert(contentsOf: rows.map(\.node), at: min(nodes.count, 1))
+        for row in rows { controls[row.node.identityKey] = row.control }
+        return Capture(
+            nodes: Array(nodes.prefix(Self.maxNodeTraversalCap)),
+            controls: controls,
+            truncated: capture.truncated || nodes.count > Self.maxNodeTraversalCap,
+            title: capture.title,
+            bounds: capture.bounds
+        )
+    }
+
+    /// Resolve from the live foreground menu bar again rather than a retained menu frame.
+    /// Pointer motion can switch or dismiss an open menu before clicking.
+    func menuAnchor(target: Target, observationId: String, ref: String) throws -> CursorAnchor {
+        guard let control = diffEngine.menuControl(target: target, observationId: observationId, ref: ref),
+              let menu = applicationMenu(target: target), let anchor = menu.resolve(control),
+              diffEngine.menuControl(target: target, observationId: observationId, ref: ref) == control,
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == anchor.window.pid,
+              !IsSecureEventInputEnabled() else {
+            throw ComputerAPIError(httpStatus: 409, code: "stale_ref", message: "Observe the visible menu again.", retryable: true)
+        }
+        return anchor
+    }
+
     // MARK: - AX Actions
 
     @discardableResult
@@ -1144,7 +1300,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 retryable: true
             )
         }
-        guard let control = diffEngine.control(target: target, ref: ref) else { throw staleRef() }
+        guard let control = diffEngine.control(target: target, ref: ref), control.menu == nil else { throw staleRef() }
         let element = control.element
 
         // Refuse setting or pressing secure password fields.
@@ -1268,7 +1424,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         target: Target,
         until: WaitCondition,
         match: String?,
-        baselineSignature: String?
+        baselineSignature: String?,
+        includeMenus: Bool = false
     ) -> Bool {
         switch until {
         case .windowTitle:
@@ -1280,10 +1437,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         case .elementPresent:
             guard let match else { return false }
-            return probe(target: target, match: match)?.found == true
+            return probe(target: target, match: match, includeMenus: includeMenus)?.found == true
 
         case .axChange:
-            guard let baselineSignature, let current = currentTreeSignature(for: target) else { return false }
+            guard let baselineSignature, let current = currentTreeSignature(for: target, includeMenus: includeMenus) else { return false }
             return current != baselineSignature
 
         case .visualChange, .motionStop:
@@ -1314,15 +1471,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return axMutationSeq > afterSeq
     }
 
-    private func probe(target: Target, match: String? = nil) -> (signature: String?, found: Bool)? {
+    private func probe(target: Target, match: String? = nil, includeMenus: Bool = false) -> (signature: String?, found: Bool)? {
         try? diffEngine.probe(target: target, match: match) { depth in
-            let capture = try captureAXProbe(target: target, maxDepth: depth)
+            let capture = try captureAXProbe(target: target, maxDepth: depth, includeMenus: includeMenus)
             return (capture.nodes, capture.controls)
         }
     }
 
-    public func currentTreeSignature(for target: Target) -> String? {
-        probe(target: target)?.signature
+    public func currentTreeSignature(for target: Target, includeMenus: Bool = false) -> String? {
+        probe(target: target, includeMenus: includeMenus)?.signature
     }
 
     public func frontmostAppId() -> String? {
@@ -1434,7 +1591,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return nil
         }
         var cgRect = CGRect.zero
-        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &cgRect) else {
+        guard AXValueGetValue(boundsRef as! AXValue, .cgRect, &cgRect),
+              !cgRect.isNull, !cgRect.isInfinite,
+              cgRect.origin.x.isFinite, cgRect.origin.y.isFinite,
+              cgRect.size.width.isFinite, cgRect.size.height.isFinite,
+              cgRect.size.width >= 0, cgRect.size.height >= 0
+        else {
             return nil
         }
         return cgRect
@@ -1604,7 +1766,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if id == number && (row[kCGWindowIsOnscreen as String] as? NSNumber)?.boolValue != true { return nil }
             var rect = CGRect.zero
             guard CGRectMakeWithDictionaryRepresentation(raw, &rect) else { return nil }
-            if rect.isEmpty { continue }
+            guard CursorCaretGeometry.isValidElementRect(rect) else { continue }
             let ownerName = row[kCGWindowOwnerName as String] as? String
             let title = row[kCGWindowName as String] as? String
             let cachedBundleID: String
@@ -1641,6 +1803,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
     static func isCursorAnchorVisible(_ anchor: CursorAnchor, visibleDisplayBounds: [CGRect] = []) -> Bool {
         let window = anchor.window
         guard let id = CGWindowID(window.id), let windows = cursorWindows(aboveAndIncluding: id) else { return false }
+        if anchor.menuSurface != nil {
+            return ApplicationMenu.visible(
+                anchor,
+                frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
+                windows: windows
+            )
+        }
         let visualPassThrough: ((CGPoint) -> pid_t?)? = visibleDisplayBounds.isEmpty
             ? nil
             : { point in
@@ -1765,7 +1934,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 var cgRect = CGRect.zero
                 if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect) {
                     rect = Rect(
-                        x: Double(cgRect.origin.x),
+                        finiteX: Double(cgRect.origin.x),
                         y: Double(cgRect.origin.y),
                         width: Double(cgRect.size.width),
                         height: Double(cgRect.size.height)
@@ -1779,6 +1948,18 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     // MARK: - Private AX Helpers
 
+    /// Only skip the macOS system `AXMenuBar` directly attached to an `AXApplication` root
+    /// fallback (`isApplicationRoot && depth == 1`), which retains closed OS menu trees and
+    /// is handled by `ApplicationMenu`. Never prune WAI-ARIA `role="menubar"` toolbars nested
+    /// inside `AXWindow` or `AXWebArea` subtrees (e.g., Google Docs).
+    package static func shouldSkipSystemMenuBarNode(
+        role: String,
+        depth: Int,
+        isApplicationRoot: Bool
+    ) -> Bool {
+        isApplicationRoot && depth == 1 && (role == kAXMenuBarRole || role == kAXMenuBarItemRole)
+    }
+
     private func traverse(
         element: AXUIElement,
         parentIdentity: String?,
@@ -1786,6 +1967,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         pathPrefix: String,
         depth: Int,
         maxDepth: Int,
+        isApplicationRoot: Bool,
         rawNodes: inout [RawAXNode],
         identityToElement: inout [String: AXControl],
         truncated: inout Bool
@@ -1833,12 +2015,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if CFGetTypeID(arr[7] as CFTypeRef) == AXValueGetTypeID() {
                 let axVal = arr[7] as! AXValue
                 var pt = CGPoint.zero
-                if AXValueGetValue(axVal, .cgPoint, &pt) { pos = pt }
+                if AXValueGetValue(axVal, .cgPoint, &pt), pt.x.isFinite, pt.y.isFinite { pos = pt }
             }
             if CFGetTypeID(arr[8] as CFTypeRef) == AXValueGetTypeID() {
                 let axVal = arr[8] as! AXValue
                 var sz = CGSize.zero
-                if AXValueGetValue(axVal, .cgSize, &sz) { size = sz }
+                if AXValueGetValue(axVal, .cgSize, &sz), sz.width.isFinite, sz.height.isFinite, sz.width >= 0, sz.height >= 0 { size = sz }
             }
             if let childArray = arr[9] as? [AXUIElement] {
                 children = childArray
@@ -1875,12 +2057,18 @@ public final class AccessibilityEngine: @unchecked Sendable {
             batchChildrenResolved = true
         }
 
+        // App fallback can contain the entire retained OS menu hierarchy at depth 1.
+        // Only the scoped, hit-tested ApplicationMenu pass publishes system menus,
+        // while WAI-ARIA menubars inside AXWindow/AXWebArea subtrees stay intact.
+        if Self.shouldSkipSystemMenuBarNode(role: role, depth: depth, isApplicationRoot: isApplicationRoot) {
+            return
+        }
         let actions = copyActionNames(element)
         let name = Self.nonEmpty(title) ?? Self.nonEmpty(desc)
         let bounds: Rect?
-        if let pos, let size, size.width >= 0, size.height >= 0 {
+        if let pos, let size {
             bounds = Rect(
-                x: Double(pos.x),
+                finiteX: Double(pos.x),
                 y: Double(pos.y),
                 width: Double(size.width),
                 height: Double(size.height)
@@ -1939,6 +2127,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 pathPrefix: "\(pathPrefix).\(childIdx)",
                 depth: depth + 1,
                 maxDepth: maxDepth,
+                isApplicationRoot: isApplicationRoot,
                 rawNodes: &rawNodes,
                 identityToElement: &identityToElement,
                 truncated: &truncated
@@ -2217,7 +2406,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         ) {
         case let .anchored(anchor):
             let b = anchor.window.bounds
-            let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+            let bounds = Rect(finiteX: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
             return .valid(anchor: anchor, windowBounds: bounds)
         case .desktopSurface:
             return .valid(anchor: nil, windowBounds: nil)
@@ -2266,7 +2455,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 switch diag {
                 case let .anchored(anchor) where anchor.window.isInteractiveOSChrome:
                     let b = anchor.window.bounds
-                    let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                    let bounds = Rect(finiteX: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
                     return .valid(anchor: anchor, windowBounds: bounds)
                 case let .failed(failure) where failure.reason == "policy_denied":
                     return .policyDenied(
@@ -2376,7 +2565,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             ) {
             case let .anchored(anchor):
                 let b = anchor.window.bounds
-                let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                let bounds = Rect(finiteX: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
                 return .valid(anchor: anchor, windowBounds: bounds)
             case let .failed(failure):
                 if failure.reason == "policy_denied" {
@@ -2421,7 +2610,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     return .policyDenied(code: code, message: message)
                 }
                 let b = overlay.bounds
-                let bounds = Rect(x: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
+                let bounds = Rect(finiteX: Double(b.origin.x), y: Double(b.origin.y), width: Double(b.size.width), height: Double(b.size.height))
                 return .valid(anchor: nil, windowBounds: bounds)
             }
             var details: [String: JSONValue] = [
@@ -2829,7 +3018,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
               let obj, CFGetTypeID(obj) == AXValueGetTypeID()
         else { return nil }
         var pt = CGPoint.zero
-        guard AXValueGetValue(obj as! AXValue, .cgPoint, &pt) else { return nil }
+        guard AXValueGetValue(obj as! AXValue, .cgPoint, &pt), pt.x.isFinite, pt.y.isFinite else { return nil }
         return pt
     }
 
@@ -2839,7 +3028,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
               let obj, CFGetTypeID(obj) == AXValueGetTypeID()
         else { return nil }
         var sz = CGSize.zero
-        guard AXValueGetValue(obj as! AXValue, .cgSize, &sz) else { return nil }
+        guard AXValueGetValue(obj as! AXValue, .cgSize, &sz),
+              sz.width.isFinite, sz.height.isFinite, sz.width >= 0, sz.height >= 0
+        else { return nil }
         return sz
     }
 
@@ -2865,7 +3056,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         guard AXValueGetValue(posRef as! AXValue, .cgPoint, &pt),
               AXValueGetValue(sizeRef as! AXValue, .cgSize, &sz)
         else { return nil }
-        return Rect(x: Double(pt.x), y: Double(pt.y), width: Double(sz.width), height: Double(sz.height))
+        return Rect(finiteX: Double(pt.x), y: Double(pt.y), width: Double(sz.width), height: Double(sz.height))
     }
 
     private func copyActionNames(_ element: AXUIElement) -> [String] {

@@ -442,10 +442,14 @@ public enum DisplayPointResolution: Equatable, Sendable {
 public struct CursorAnchor: Equatable, Sendable {
     public let point: CGPoint
     public let window: CursorWindow
+    /// Desktop menu receipt only. Keeps the real document window pinned without
+    /// broadening window-layer rules for ordinary coordinates.
+    package let menuSurface: CursorWindow?
 
-    public init(point: CGPoint, window: CursorWindow) {
+    public init(point: CGPoint, window: CursorWindow, menuSurface: CursorWindow? = nil) {
         self.point = point
         self.window = window
+        self.menuSurface = menuSurface
     }
 
     /// Evaluates whether a targetless display-screenshot click at `point` may proceed in `.desktop`

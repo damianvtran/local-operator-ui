@@ -1215,6 +1215,32 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         lock.unlock()
     }
 
+    /// Registers an additional `(targetObservationId, frameId)` alias pointing to an already-cached
+    /// frame's geometry/target metadata so combined `return_diff=True` + `return_screenshot=True`
+    /// unchanged-dedup responses remain directly clickable via their emitted `new_observation_id`.
+    @discardableResult
+    public func aliasCachedFrame(
+        fromObservationId sourceObservationId: String,
+        frameId: String,
+        toObservationId targetObservationId: String
+    ) -> Bool {
+        if sourceObservationId == targetObservationId {
+            return lookupFrame(observationId: sourceObservationId, frameId: frameId) != nil
+        }
+        guard let existing = lookupFrame(observationId: sourceObservationId, frameId: frameId) else {
+            return false
+        }
+        cacheFrame(RecordedFrameMetadata(
+            observationId: targetObservationId,
+            frameId: existing.frameId,
+            target: existing.target,
+            geometry: existing.geometry,
+            captureBounds: existing.captureBounds,
+            capturedAt: existing.capturedAt
+        ))
+        return true
+    }
+
     // MARK: - Window & Display Resolution
 
     private func findSCWindow(in content: SCShareableContent, target: Target) -> SCWindow? {
