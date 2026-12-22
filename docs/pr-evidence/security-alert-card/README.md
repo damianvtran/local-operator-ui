@@ -15,10 +15,13 @@ Until that ships, alerts without the block render exactly as they do today (see
 
 ## How the frames were taken
 
-- Repository rig: `scripts/capture-evidence.mjs` (same code path, with the
-  story list and output directory scoped to the `Team Bridge / Security alert
-  cards` story file in `.storybook`), plain `localOperatorDark` and
-  `localOperatorLight` themes, pinned `America/New_York` frame timezone.
+- Repository rig: `scripts/capture-evidence.mjs`, run from a scratch copy scoped
+  to the `Team Bridge / Security alert cards` story file in `.storybook` (the
+  story list and output directory are the only scoping changes). The committed
+  `scripts/capture-evidence.mjs` is unchanged by this branch and has no entry
+  for these stories; the scoped copy also added the two shutter assertions
+  below. Plain `localOperatorDark` and `localOperatorLight` themes, pinned
+  `America/New_York` frame timezone.
 - Storybook 8.6.12 (`Team Bridge/Security alert cards`,
   `src/renderer/src/features/team-bridge/team-bridge-alert-security.stories.tsx`),
   no backend: the stories never make a network request (verified: the
@@ -26,10 +29,12 @@ Until that ships, alerts without the block render exactly as they do today (see
   with its `--allow-backend` opt-in for that reason.
 - Fixtures are invented: `acme/*` repositories, `example.com` hosts and
   `CVE-2026-90xxx` / `GHSA-0000-0000-0000` ids. No real alert channel is copied.
-- Each frame waits on the rig's shutter assertion: no descendant leaves the
-  card box at that width, and no `<a>`/`<button>` inside the card is shorter
-  than 24 px. `vector-cve-rollup-focus` is captured after real Tab presses stop
-  on `Show raw metadata`, so the focus outline is the global outline.
+- In that scoped copy, each frame held the shutter until (a) no descendant left
+  the card box at that width and (b) no `<a>`/`<button>` inside the card was
+  shorter than 24 px. Those two assertions live in the scoped copy, not in the
+  committed repository script. `vector-cve-rollup-focus` is captured after real
+  Tab presses stop on `Show raw metadata`, so the focus outline is the global
+  outline.
 
 ## Frames
 

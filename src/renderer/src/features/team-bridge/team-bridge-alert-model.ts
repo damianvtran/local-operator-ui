@@ -401,17 +401,19 @@ const claimed = (count: number | undefined): number | null => count || null;
 
 /**
  * Same gate as every other card link. The block carries no hub-verified host, so
- * the host shown is the URL's own: what the reader sees is where the click goes.
+ * the authority shown is the URL's own: what the reader sees is where the click
+ * goes, including a non-default port (`hostname` drops it).
  */
 function securityLink(url: string | undefined): TeamBridgeAlertLink | null {
 	if (!url) return null;
-	let host: string;
+	let parsed: URL;
 	try {
-		host = new URL(url).hostname;
+		parsed = new URL(url);
 	} catch {
 		return null;
 	}
-	return safeAlertLink({ host, url });
+	const link = safeAlertLink({ host: parsed.hostname, url });
+	return link ? { ...link, host: parsed.host.toLowerCase() } : null;
 }
 
 function securityTarget(
@@ -482,7 +484,42 @@ function securityTarget(
 
 /** Pretty JSON is at most a few times the hub's 4 KiB canonical cap. */
 const RAW_METADATA_MAX_CHARS = 32_768;
+/**
+ * Checked BEFORE stringifying: an out-of-contract `raw` can be nested deeply
+ * enough to overflow the stack in `JSON.stringify`, or wide enough to allocate
+ * far past the character cap, so the throw must cost only `raw`, never the render.
+ */
+const RAW_METADATA_MAX_DEPTH = 64;
+const RAW_METADATA_MAX_NODES = 4_096;
 const RAW_INVISIBLE_RE = /(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+function rawWithinBounds(raw: unknown): boolean {
+	const stack: { value: unknown; depth: number }[] = [{ value: raw, depth: 0 }];
+	let nodes = 0;
+	while (stack.length > 0) {
+		const next = stack.pop();
+		if (!next) break;
+		nodes += 1;
+		if (nodes > RAW_METADATA_MAX_NODES) return false;
+		if (next.depth > RAW_METADATA_MAX_DEPTH) return false;
+		const { value } = next;
+		if (typeof value === "string") {
+			if (value.length > RAW_METADATA_MAX_CHARS) return false;
+			continue;
+		}
+		if (value === null || typeof value !== "object") continue;
+		if (Array.isArray(value)) {
+			for (const item of value)
+				stack.push({ value: item, depth: next.depth + 1 });
+			continue;
+		}
+		for (const [key, item] of Object.entries(value)) {
+			if (key.length > RAW_METADATA_MAX_CHARS) return false;
+			stack.push({ value: item, depth: next.depth + 1 });
+		}
+	}
+	return true;
+}
 
 /**
  * The scanner's own metadata as inert text. Invisible and direction-changing
@@ -491,8 +528,14 @@ const RAW_INVISIBLE_RE = /(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
  */
 function securityRaw(raw: unknown): string | null {
 	if (raw === undefined || raw === null) return null;
+	if (!rawWithinBounds(raw)) return null;
 	if (typeof raw === "object" && Object.keys(raw).length === 0) return null;
-	const text = JSON.stringify(raw, null, 2);
+	let text: string | undefined;
+	try {
+		text = JSON.stringify(raw, null, 2);
+	} catch {
+		return null;
+	}
 	if (!text || text.length > RAW_METADATA_MAX_CHARS) return null;
 	return text.replace(RAW_INVISIBLE_RE, (char) =>
 		Array.from(
@@ -547,16 +590,43 @@ function securityView(
 }
 
 /**
- * A root body cut to its header and title lines. The hub mirrors every string of
- * the security block into the body so the screener reads what a person reads; the
- * card already draws them, so its prose comes from `alert_meta` alone.
+ * The hub appends the block's text copy to the root body (`withSecurity` in
+ * `agent-server` `integrationhooks/render.go`), one `Security: ` line per line
+ * of block text, so the screener reads what a person reads. It also escapes a
+ * sender's own `Security:` colon (`breakSecurityPrefix`), so only a trailing
+ * run of such lines is the mirror. The card draws the structured block, so it
+ * drops that run and keeps every prose line before it — the body can carry more
+ * of the summary than the 500-rune `alert_meta.summary` copy.
  */
-const bodyWithoutMirror = (body: string | null): string | null =>
-	body === null ? null : body.split("\n", 2).join("\n");
+const SECURITY_MIRROR_PREFIX = "Security: ";
+
+function stripSecurityMirror(body: string | null): string | null {
+	if (body === null) return null;
+	const lines = body.split("\n");
+	let end = lines.length;
+	while (end > 0) {
+		const line = lines[end - 1];
+		if (line.startsWith(SECURITY_MIRROR_PREFIX)) {
+			end -= 1;
+			continue;
+		}
+		/* A blank line between the prose and the mirror belongs to the mirror. */
+		if (end < lines.length && line.trim() === "") {
+			end -= 1;
+			continue;
+		}
+		break;
+	}
+	return end === lines.length ? body : lines.slice(0, end).join("\n");
+}
 
 /**
  * The authoritative alert summary is only on an integration-origin ROOT with
- * `alert_meta`. A reply never supplies this view, even in an alert thread.
+ * `alert_meta`. A reply never supplies this view, even in an alert thread: the
+ * hub sends replies with no `alert_meta` (`hookWriter.appendWake` passes nil),
+ * so a security block attached to a re-notification or resolution has no
+ * structured block to draw and reaches the reader as the hub's own readable
+ * `Security: ` mirror lines in the reply body.
  */
 export function teamBridgeAlertCard(
 	message: Pick<
@@ -605,7 +675,7 @@ export function teamBridgeAlertCard(
 	const parsed = bodyWithheld
 		? null
 		: parseAlertRoot(
-				security ? bodyWithoutMirror(message.body) : message.body,
+				security ? stripSecurityMirror(message.body) : message.body,
 				meta,
 			);
 	const visuals = resolveAlertVisuals(meta, parsed, bodyWithheld);

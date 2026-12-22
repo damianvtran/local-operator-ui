@@ -115,6 +115,14 @@ const rollup = () => ({
 	raw: { pipeline: "nightly", outcome: { stage: "intake" } },
 });
 
+/* The hub appends the block's text copy to the body, one `Security: ` line per
+   line of block text (`agent-server` integrationhooks/render.go withSecurity). */
+const MIRROR = [
+	"Security: Findings as reported by the source: vulnerability · 2 actionable · 28 findings",
+	"Security: By severity: critical 1 · high 9 · medium 14 · low 4",
+	"Security: Group acme/payments (repo) · critical severity · MIRRORED",
+].join("\n");
+
 const wire = (security, meta = {}, message = {}) => ({
 	id: "bcmsg_1",
 	conversation_id: "bcv_1",
@@ -126,7 +134,7 @@ const wire = (security, meta = {}, message = {}) => ({
 	},
 	origin: "integration",
 	created_at: "2026-12-22T14:02:00Z",
-	body: "[SEV2] FIRING · Vector\nCVE rollup\nTwo need work.\nMIRRORED acme/payments CVE-2026-90001",
+	body: `[SEV2] FIRING · Vector\nCVE rollup\nTwo need work.\n${MIRROR}`,
 	alert_meta: {
 		incident_key: "k1",
 		source: "generic",
@@ -143,9 +151,9 @@ const wire = (security, meta = {}, message = {}) => ({
 const parse = (...args) => m.teamBridgeMessageSchema.parse(wire(...args));
 const card = (...args) => m.teamBridgeAlertCard(parse(...args));
 const security = (...args) => card(...args).security;
-const html = (view) =>
+const html = (view, locale = "en") =>
 	m.renderToStaticMarkup(
-		m.createElement(m.TeamBridgeAlertCard, { card: view, locale: "en" }),
+		m.createElement(m.TeamBridgeAlertCard, { card: view, locale }),
 	);
 
 test("a rollup keeps the source's totals and puts actionable, then worst, first", () => {
@@ -374,6 +382,9 @@ test("only https URLs without credentials become links, and the host is visible"
 		"not a url": null,
 		[`https://long.example.com/${"a".repeat(600)}`]: null,
 		"https://ok.example.com/a?b=1": "ok.example.com",
+		/* The printed authority keeps a non-default port the href reaches. */
+		"https://ok.example.com:8443/a?b=1": "ok.example.com:8443",
+		"https://ok.example.com:443/a": "ok.example.com",
 		/* A lookalike prints as punycode, not as the name it imitates. */
 		"https://\u0430pple.example.com/": "xn--pple-43d.example.com",
 	};
@@ -432,19 +443,110 @@ test("oversize raw metadata costs raw only; scalars and arrays are accepted", ()
 	assert.equal(security({ ...rollup(), raw: null }).raw, null);
 });
 
-test("the mirrored body is not drawn when the block is, and prose stays on the card", () => {
+test("the mirrored tail is not drawn when the block is, and body prose stays on the card", () => {
 	const view = card(rollup());
 	const markup = html(view);
 	assert.equal(view.headline, "CVE rollup");
 	assert.equal(view.conciseSummary, "Two need work.");
 	assert.equal(view.hasHiddenBody, false);
 	assert.doesNotMatch(markup, /MIRRORED/);
-	/* No `alert_meta.summary`: silence, never the mirror. */
+	/* No `alert_meta.summary`: the body's own prose still shows, never the mirror. */
 	const bare = card(rollup(), { summary: undefined });
-	assert.equal(bare.conciseSummary, "");
+	assert.equal(bare.conciseSummary, "Two need work.");
+	assert.match(html(bare), /Two need work\./);
 	assert.doesNotMatch(html(bare), /MIRRORED/);
 	/* No `alert_meta.title`: the body's own title line still names it. */
 	assert.equal(card(rollup(), { title: undefined }).headline, "CVE rollup");
+});
+
+test("a hub-shaped clipped summary keeps the body's longer summary when the block is present (M1)", () => {
+	const fullSummary =
+		"Production screening worker backlog grew past 4,200 pending jobs across eu-west-1 and us-east-1 after the upstream vendor rate limit tightened; retry workers are draining slowly and require manual concurrency scaling in backend-services. "
+			.repeat(6)
+			.trim();
+	assert.ok(fullSummary.length > 500 && fullSummary.length <= 2000);
+	const clipped = `${fullSummary.slice(0, 500)}…`;
+	const body = `[SEV2] FIRING · Vector\nCVE rollup\n${fullSummary}\n${MIRROR}`;
+	const withBlock = card(rollup(), { summary: clipped }, { body });
+	assert.equal(withBlock.hasHiddenBody, true);
+	assert.equal(withBlock.conciseSummary, clipped);
+	assert.equal(withBlock.fullSummary, fullSummary);
+	assert.equal(withBlock.fullSummary.endsWith("backend-services."), true);
+	assert.doesNotMatch(withBlock.fullSummary, /Security: /);
+	const withoutBlock = card(undefined, { summary: clipped }, { body });
+	assert.ok(withoutBlock.fullSummary.startsWith(fullSummary));
+	assert.match(withoutBlock.fullSummary, /MIRRORED/);
+});
+
+test("every claimed count renders its digits in all eight locales", () => {
+	const locales = ["en", "fr", "es", "zh-CN", "ru", "vi", "ur", "hi"];
+	const counts = [28, 19, 2, 26, 7];
+	try {
+		for (const locale of locales) {
+			m.setLocale(locale);
+			const markup = html(card(rollup()), locale);
+			const text = markup.replace(/<[^>]*>/g, " ");
+			for (const count of counts) {
+				assert.match(
+					text,
+					new RegExp(`(?<!\\d)${count}(?!\\d)`),
+					`${locale}: count ${count}`,
+				);
+			}
+			/* The informational fold's own count (ur/hi lost its `#` in round 1). */
+			const fold = markup.match(
+				/data-security-fold="informational-targets"[^>]*>([\s\S]*?)<\/button>/,
+			);
+			assert.ok(fold, `${locale}: informational fold rendered`);
+			assert.match(
+				fold[1].replace(/<[^>]*>/g, " "),
+				/\d/,
+				`${locale}: informational fold count`,
+			);
+		}
+	} finally {
+		m.setLocale("en");
+	}
+});
+
+test("an out-of-contract raw costs raw only, never the render", () => {
+	const block = rollup();
+	let deep = { leaf: true };
+	for (let i = 0; i < 2_000; i += 1) deep = { next: deep };
+	block.raw = deep;
+	const nested = security(block);
+	assert.equal(nested.raw, null);
+	assert.equal(nested.targets.length, 2);
+	assert.doesNotThrow(() => html(card(block)));
+	block.raw = { list: Array.from({ length: 10_000 }, (_, i) => i) };
+	assert.equal(security(block).raw, null);
+	block.raw = { blob: "x".repeat(40_000) };
+	assert.equal(security(block).raw, null);
+});
+
+test("a reply is never a card: a block sent with a reply stays readable mirror prose", () => {
+	const reply = parse(
+		undefined,
+		{},
+		{
+			id: "bcmsg_2",
+			seq: 2,
+			thread_root_id: "bcmsg_1",
+			alert_meta: undefined,
+			body: `Re-notified (fired 2 times): CVE rollup\n${MIRROR}`,
+		},
+	);
+	assert.equal(m.teamBridgeAlertCard(reply), null);
+	const row = m.renderToStaticMarkup(
+		m.createElement(m.TeamBridgeMessageList, {
+			messages: [parse(rollup()), reply],
+			labelFor: (sender) => sender.display_label,
+			arrivalsEnabled: false,
+			locale: "en",
+		}),
+	);
+	assert.match(row, /Re-notified \(fired 2 times\)/);
+	assert.match(row, /Security: Findings as reported by the source/);
 });
 
 test("a withheld message shows nothing from the block", () => {
