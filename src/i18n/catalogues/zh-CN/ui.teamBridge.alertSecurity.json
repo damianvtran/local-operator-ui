@@ -1,8 +1,8 @@
 {
-	"ui.teamBridge.alertSecurity.count_findings": "{count, plural, other {发现项}}",
-	"ui.teamBridge.alertSecurity.count_targets": "{kind, select, repo {{count, plural, other {受影响仓库}}} service {{count, plural, other {受影响服务}}} project {{count, plural, other {受影响项目}}} host {{count, plural, other {受影响主机}}} image {{count, plural, other {受影响镜像}}} package {{count, plural, other {受影响软件包}}} other {{count, plural, other {受影响目标}}}}",
-	"ui.teamBridge.alertSecurity.count_actionable": "{count, plural, other {项需处理}}",
-	"ui.teamBridge.alertSecurity.count_informational": "{count, plural, other {项仅供参考}}",
+	"ui.teamBridge.alertSecurity.count_findings": "{count, plural, other {#个发现项}}",
+	"ui.teamBridge.alertSecurity.count_targets": "{kind, select, repo {{count, plural, other {#个受影响仓库}}} service {{count, plural, other {#个受影响服务}}} project {{count, plural, other {#个受影响项目}}} host {{count, plural, other {#个受影响主机}}} image {{count, plural, other {#个受影响镜像}}} package {{count, plural, other {#个受影响软件包}}} other {{count, plural, other {#个受影响目标}}}}",
+	"ui.teamBridge.alertSecurity.count_actionable": "{count, plural, other {#项需处理}}",
+	"ui.teamBridge.alertSecurity.count_informational": "{count, plural, other {#项仅供参考}}",
 	"ui.teamBridge.alertSecurity.count_unlisted": "{count, plural, other {另有#项未列出}}",
 	"ui.teamBridge.alertSecurity.severity": "{severity, select, critical {严重} high {高危} medium {中危} low {低危} info {信息} other {严重级别未知}}",
 	"ui.teamBridge.alertSecurity.severity_breakdown": "按严重级别划分的发现项",
@@ -19,5 +19,5 @@
 	"ui.teamBridge.alertSecurity.raw_show": "显示原始元数据",
 	"ui.teamBridge.alertSecurity.raw_hide": "隐藏原始元数据",
 	"ui.teamBridge.alertSecurity.raw_label": "原始告警元数据",
-	"ui.teamBridge.alertSecurity.resolved_note": "此告警解决前报告的发现"
+	"ui.teamBridge.alertSecurity.resolved_note": "此告警恢复前报告的发现"
 }
