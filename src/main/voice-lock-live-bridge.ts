@@ -8,11 +8,13 @@
  * and `audio.silence_gap` JSON frames verbatim with zero ML weights and zero
  * external npm dependencies.
  *
- * CRITICAL FAIL-CLOSED INVARIANT:
- * Only an explicit session.closed instruction paired with the matching WS
- * close can authorize fresh, per-utterance Stage A capture: live disabled
- * (4501), or a daemon-classified transient transport outage (4503). A bare
- * code, another service error, or a lost transport never grants permission.
+ * FAIL-OPEN INVARIANT:
+ * Voice Lock is a best-effort background-noise / speaker-filtering aid, never a
+ * security gate. Any live-service or Voice Lock failure silently falls back to
+ * Stage A continuous listening without stopping the microphone or showing error
+ * notices. Only explicit normal stops, companion microphone hardware failures
+ * (`input_failed`), `superseded`, or `voice_not_enabled` / `voice_capture_stale`
+ * end capture without falling back to Stage A.
  */
 
 export const VOICE_STREAM_FRAME_PCM16 = 0x01;
@@ -29,12 +31,16 @@ export const VOICE_STREAM_MAX_PAYLOAD_BYTES =
 export const VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE = 1000;
 /** Live disabled: unlike a transport outage, this also suspends host routing. */
 export const VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE = 4501;
-const LIVE_TRANSPORT_UNAVAILABLE = "live_transport_unavailable";
-// Older daemons may omit a reason on 4501, but a contrary reason is never consent.
-const LIVE_DISABLED_REASONS = new Set([
-	null,
-	"live_transcription_disabled",
-	"live_disabled_locally",
+/**
+ * Genuine non-Voice-Lock session endings that must tear down cleanly rather than
+ * switching to Stage A listening (hardware failure, handoff to another window,
+ * or voice explicitly turned off for this conversation).
+ */
+const NON_VOICE_LOCK_END_REASONS = new Set([
+	"input_failed",
+	"superseded",
+	"voice_not_enabled",
+	"voice_capture_stale",
 ]);
 
 const DEFAULT_WS_OPEN_TIMEOUT_MS = 5_000;
@@ -893,10 +899,10 @@ export class VoiceLockLiveBridge {
 			return;
 		}
 
-		// Fail closed on unexpected /voice/stream read/decode errors or abrupt companion TCP
-		// drops: cancel any remaining body, stop keepalive pings, close the daemon WS so the
-		// hub releases the live-stream slot/billing reservation immediately, and emit 1006 so
-		// ComputerHostManager disables the companion mic and surfaces a fail-closed notice.
+		// On unexpected /voice/stream read/decode errors or abrupt companion TCP drops:
+		// cancel any remaining body, stop keepalive pings, and close the daemon WS so the
+		// hub releases the live-stream slot/billing reservation immediately; ComputerHostManager
+		// will fail open to Stage A (or tear down silently if the companion is gone).
 		if (
 			!cleanEof &&
 			!signal.aborted &&
@@ -1271,20 +1277,17 @@ export class VoiceLockLiveBridge {
 		const effectiveReason = this.lastSessionClosed?.reason ?? reason;
 		const normal =
 			this.stopping || effectiveCode === VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE;
-		// A bare close, a contradictory frame or a transport loss is not consent to
-		// switch capture modes. Require both the WS code and the daemon's instruction.
-		const closed = this.lastSessionClosed;
-		const fallbackToStageA =
-			!this.stopping &&
-			this.closeInitiator === null &&
-			closed?.closeCode === rawCloseCode &&
-			closed.fallback === "stage_a" &&
-			((isStageAFallbackCloseCode(rawCloseCode) &&
-				LIVE_DISABLED_REASONS.has(closed.reason) &&
-				LIVE_DISABLED_REASONS.has(reason)) ||
-				(rawCloseCode === 4503 &&
-					closed.reason === LIVE_TRANSPORT_UNAVAILABLE &&
-					(reason === null || reason === LIVE_TRANSPORT_UNAVAILABLE)));
+		// Voice Lock fails open silently: every live-service or Voice Lock error
+		// switches cleanly to Stage A continuous listening. Only normal stops,
+		// companion mic hardware failures, superseded sessions, or voice-disabled
+		// sessions tear down capture without falling back.
+		const normalizedReason = effectiveReason?.trim() ?? "";
+		const isNonVoiceLockEnd =
+			normal ||
+			(this.closeInitiator === "companion" &&
+				normalizedReason === "input_failed") ||
+			NON_VOICE_LOCK_END_REASONS.has(normalizedReason);
+		const fallbackToStageA = !isNonVoiceLockEnd;
 
 		const outcome: VoiceLockLiveClosedOutcome = {
 			closeCode: effectiveCode,

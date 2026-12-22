@@ -124,7 +124,6 @@ import {
 	type VoiceLockLiveStatusCue,
 	type VoiceLockLiveTranscriptRefusedEvent,
 	type VoiceLockLiveWebSocketFactory,
-	mapLiveCloseToFailClosedNotice,
 } from "./voice-lock-live-bridge";
 
 export {
@@ -2175,6 +2174,8 @@ const QUIET_VOICE_REFUSALS = new Set([
 ]);
 
 export const VOICE_LOCK_FAIL_CLOSED_CODES: ReadonlySet<string> = new Set([
+	"live_unavailable",
+	"voice_lock_not_configured",
 	"voice_profile_not_found",
 	"voice_profile_recalibration_required",
 	"personal_auth_required",
@@ -2222,32 +2223,6 @@ function isUtteranceAdmitted(admission: unknown): boolean {
 		(typeof admission.response === "string" &&
 			admission.response.trim().length > 0)
 	);
-}
-
-/**
- * Concise single-line HUD/notice status for Voice Lock fail-closed errors
- * (never leaks raw JSON envelopes onto the pill HUD; renderer localizes by `code`).
- */
-function formatVoiceLockFailClosedStatus(code: string): string {
-	switch (code) {
-		case "voice_profile_not_found":
-		case "voice_profile_recalibration_required":
-			return "Voice Lock requires calibration in Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-		case "personal_auth_required":
-			return "Voice Lock requires a personal Radient sign-in."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-		case "consent_required":
-		case "consent_version_stale":
-			return "Voice Lock needs updated consent in Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-		case "isolation_unavailable":
-			return "Voice Lock is temporarily unavailable."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-		case "isolation_unacknowledged":
-			return "Voice Lock could not verify speaker filtering."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-		case "speaker_isolation_unsupported_provider":
-		case "speaker_isolation_unsupported_model":
-			return "Voice Lock is not supported by the active speech provider."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-		default:
-			return "Voice Lock blocked dictation — check Settings › Speech."; // i18n: ignore main-process HUD fallback, renderer localizes by notice.code
-	}
 }
 
 export interface ComputerVoiceDispatchMetrics {
@@ -2423,8 +2398,10 @@ interface VoiceOwner {
 	slotEpoch?: number;
 	/** A failed input can race the Stage A retry's non-abortable enable. */
 	slotRetry?: Promise<number | null>;
-	/** Pinned when this press downgraded from live Voice Lock to Stage A fallback. */
+	/** Whether to force voiceprint verification on Stage A (always false under fail-open). */
 	requireVoiceprint?: boolean;
+	/** Set when this press fell open from live Voice Lock to Stage A continuous listening. */
+	stageAFallback?: boolean;
 	id: ComputerVoiceCaptureId;
 	controller: AbortController;
 }
@@ -2467,9 +2444,6 @@ export class ComputerHostManager {
 	};
 	private readonly onStatusChange?: (status: ComputerCompanionStatus) => void;
 	private readonly onShortcutChange?: (state: ComputerShortcutState) => void;
-	private readonly onVoiceLockNotice?: (
-		notice: ComputerVoiceLockNotice,
-	) => void;
 	private readonly execRunner: ExecRunner;
 	private readonly hasCustomExecRunner: boolean;
 	private readonly spawnImpl?: typeof spawn;
@@ -2596,7 +2570,6 @@ export class ComputerHostManager {
 		};
 		this.onStatusChange = options.onStatusChange;
 		this.onShortcutChange = options.onShortcutChange;
-		this.onVoiceLockNotice = options.onVoiceLockNotice;
 		this.execRunner = options.execRunner ?? defaultExecRunner;
 		this.hasCustomExecRunner = options.execRunner !== undefined;
 		this.spawnImpl = options.spawnImpl;
@@ -2693,7 +2666,7 @@ export class ComputerHostManager {
 						this.voiceOwner = null;
 					}
 					this.voiceLockLiveMode = "idle";
-					this.voiceLockLiveCue = null;
+					this.clearVoiceLockLiveCue();
 				}
 			},
 			retryDelaysMs: options.sessionRetryDelaysMs,
@@ -4939,7 +4912,7 @@ export class ComputerHostManager {
 				};
 			}
 			this.voiceLockLiveMode = "idle";
-			this.voiceLockLiveCue = null;
+			this.clearVoiceLockLiveCue();
 			try {
 				const res = await this.postDirectControl<{
 					enabled?: boolean;
@@ -5069,7 +5042,7 @@ export class ComputerHostManager {
 			}).catch(() => {});
 		} else {
 			this.voiceLockLiveMode = "idle";
-			this.voiceLockLiveCue = null;
+			this.clearVoiceLockLiveCue();
 			await this.postDirectControl("/voice/toggle", {
 				enabled: false,
 				binding_id: bindingId,
@@ -5399,7 +5372,7 @@ export class ComputerHostManager {
 		} catch (error) {
 			await this.stopVoiceLiveBridge({ flush: false }).catch(() => {});
 			this.voiceLockLiveMode = "idle";
-			this.voiceLockLiveCue = null;
+			this.clearVoiceLockLiveCue();
 			throw error;
 		}
 		this.voiceMuted = false;
@@ -5409,7 +5382,7 @@ export class ComputerHostManager {
 		await this.stopVoiceLiveBridge({ flush: false });
 		if (signal.aborted) return off;
 		this.voiceLockLiveMode = "idle";
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 
 		let capabilities = this.lastStatus.capabilities;
 		if (capabilities.length === 0 && this.ownedInstanceId) {
@@ -5420,8 +5393,7 @@ export class ComputerHostManager {
 		const failedStartup = async () => {
 			if (!signal.aborted && this.voiceOwner === owner) {
 				this.voiceLockLiveMode = "idle";
-				this.voiceLockLiveCue = null;
-				this.lastRelayedLiveCue = null;
+				this.clearVoiceLockLiveCue();
 				// No speaker verdict occurred. End only this generation's pending press.
 				await this.postVoiceCue(bindingId, "ended", { code: "startup_failed" });
 			}
@@ -5452,7 +5424,7 @@ export class ComputerHostManager {
 				this.relayLiveCue(bindingId, "reconnecting");
 			} else if (this.voiceLockLiveMode === "reconnecting") {
 				this.voiceLockLiveMode = "idle";
-				this.voiceLockLiveCue = null;
+				this.clearVoiceLockLiveCue();
 			}
 		};
 
@@ -5487,11 +5459,9 @@ export class ComputerHostManager {
 				return off;
 			if (info) {
 				this.voiceLiveProbeAtMs = Date.now();
-				if (info.liveSupported === null) return await failedStartup();
-				this.applyVoiceLiveSupported(info.liveSupported);
-				// A claimed live press losing support is not a local resume.
-				if (routed && !stageAResume && !info.liveSupported)
-					return await failedStartup();
+				if (info.liveSupported !== null) {
+					this.applyVoiceLiveSupported(info.liveSupported);
+				}
 			}
 			this.assertCaptureOwnership();
 			const slotRes = await this.enableVoiceSlot({
@@ -5528,12 +5498,28 @@ export class ComputerHostManager {
 					started,
 				});
 			}
-			return await this.enableStageAVoiceToggle(owner, stageAResume, slotEpoch);
+			const isRoutedFallback = Boolean(routed && !stageAResume);
+			if (isRoutedFallback) {
+				this.voiceLockLiveMode = "stage_a_fallback";
+				owner.requireVoiceprint = false;
+				owner.stageAFallback = true;
+			}
+			const canDiscardPrefix =
+				isRoutedFallback &&
+				this.lastStatus.capabilities.includes(
+					VOICE_DISCARD_LIVE_PREFIX_CAPABILITY,
+				);
+			return await this.enableStageAVoiceToggle(
+				owner,
+				stageAResume || isRoutedFallback,
+				slotEpoch,
+				canDiscardPrefix,
+			);
 		} catch (error) {
 			if (signal.aborted) {
 				if (this.voiceOwner === owner) {
 					this.voiceLockLiveMode = "idle";
-					this.voiceLockLiveCue = null;
+					this.clearVoiceLockLiveCue();
 				}
 				return off;
 			}
@@ -5783,6 +5769,12 @@ export class ComputerHostManager {
 		return queued;
 	}
 
+	/** Clears both local and deduplicated live-cue state so future cues never stall. */
+	private clearVoiceLockLiveCue(): void {
+		this.voiceLockLiveCue = null;
+		this.lastRelayedLiveCue = null;
+	}
+
 	/** Relays a mic-state cue, skipping a repeat of the one the HUD already shows. */
 	private relayLiveCue(
 		bindingId: string,
@@ -5868,9 +5860,11 @@ export class ComputerHostManager {
 		let enabled = false;
 		try {
 			enabled = (await this.enableVoice(owner, stageAResume)).enabled;
-		} catch {
+		} catch (error) {
 			if (owner.controller.signal.aborted) return;
-			this.log.warn("[computer] routed voice press failed");
+			this.log.warn(
+				`[computer] routed voice press failed: ${safeErrorReason(error)}`,
+			);
 			await this.closeCompanionMicAfterRemoteEnd(owner);
 		} finally {
 			if (!enabled) {
@@ -6297,14 +6291,7 @@ export class ComputerHostManager {
 					outcome.reason === "input_failed"
 				)
 					trace.end("input_failed");
-				else
-					trace.end(
-						outcome.normal
-							? "closed"
-							: outcome.fallbackToStageA
-								? "fallback"
-								: "failed_closed",
-					);
+				else trace.end(outcome.fallbackToStageA ? "fallback" : "closed");
 				if (startupActive) {
 					startupSettledOutcome = outcome;
 					return;
@@ -6337,7 +6324,7 @@ export class ComputerHostManager {
 		if (!startRes.ok) {
 			if (this.voiceLockLiveBridge === bridge) {
 				this.voiceLockLiveBridge = null;
-				this.voiceLockLiveCue = null;
+				this.clearVoiceLockLiveCue();
 			}
 			if ("companionError" in startRes) {
 				if (this.voiceLockLiveBridge === null) {
@@ -6361,9 +6348,9 @@ export class ComputerHostManager {
 				return { enabled: false, sessionId: null };
 			}
 			if (outcome.fallbackToStageA) {
-				return await this.switchToStageA(owner, outcome, slotEpoch);
+				return await this.fallbackToStageAOrClose(owner, outcome, slotEpoch);
 			}
-			await this.applyLiveBridgeFailClosed(owner, outcome, slotEpoch, true);
+			await this.handleNonVoiceLockLiveEnd(owner, outcome, slotEpoch);
 			return { enabled: false, sessionId: null };
 		}
 
@@ -6372,17 +6359,20 @@ export class ComputerHostManager {
 		if (closedAfterStart) {
 			if (this.voiceLockLiveBridge === bridge) {
 				this.voiceLockLiveBridge = null;
-				this.voiceLockLiveCue = null;
+				this.clearVoiceLockLiveCue();
 			}
 			if (closedAfterStart.fallbackToStageA) {
-				return await this.switchToStageA(owner, closedAfterStart, slotEpoch);
-			}
-			if (!closedAfterStart.normal) {
-				await this.applyLiveBridgeFailClosed(
+				return await this.fallbackToStageAOrClose(
 					owner,
 					closedAfterStart,
 					slotEpoch,
-					true,
+				);
+			}
+			if (!closedAfterStart.normal) {
+				await this.handleNonVoiceLockLiveEnd(
+					owner,
+					closedAfterStart,
+					slotEpoch,
 				);
 			} else if (closedAfterStart.initiator === "remote") {
 				if (this.voiceLockLiveBridge === null) {
@@ -6414,7 +6404,10 @@ export class ComputerHostManager {
 		event: VoiceLockLiveTranscriptRefusedEvent,
 	): void {
 		this.relayLiveCue(bindingId, "listening");
-		if (QUIET_VOICE_REFUSALS.has(event.code)) {
+		if (
+			QUIET_VOICE_REFUSALS.has(event.code) ||
+			VOICE_LOCK_FAIL_CLOSED_CODES.has(event.code)
+		) {
 			this.turnDispatcher.releaseBargeInPending(bindingId);
 			return;
 		}
@@ -6453,8 +6446,10 @@ export class ComputerHostManager {
 		})();
 	}
 
-	/** The bridge already verified the paired close. Start a fresh capture on the
-	 * same press; never replay PCM, and never latch routing off for an outage. */
+	/**
+	 * Silently fail open to Stage A continuous listening on any Voice Lock / live-service
+	 * failure without stopping the microphone, showing toasts, or forcing voiceprint/draft review.
+	 */
 	private async switchToStageA(
 		owner: VoiceOwner,
 		outcome: VoiceLockLiveClosedOutcome,
@@ -6463,19 +6458,11 @@ export class ComputerHostManager {
 		const canDiscardPrefix = this.lastStatus.capabilities.includes(
 			VOICE_DISCARD_LIVE_PREFIX_CAPABILITY,
 		);
-		const requiresPrefixDiscard =
-			outcome.closeCode === 4503 ||
-			owner.id.request_id != null ||
-			this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY);
 		this.turnDispatcher.releaseBargeInPending(owner.id.binding_id);
 		try {
-			if (!canDiscardPrefix && requiresPrefixDiscard) {
-				this.voiceLockLiveMode = "idle";
-				await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
-				return { enabled: false, sessionId: null };
-			}
 			this.voiceLockLiveMode = "stage_a_fallback";
-			owner.requireVoiceprint = true;
+			owner.requireVoiceprint = false;
+			owner.stageAFallback = true;
 			return await this.enableStageAVoiceToggle(
 				owner,
 				true,
@@ -6485,6 +6472,24 @@ export class ComputerHostManager {
 		} finally {
 			if (outcome.closeCode === VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE)
 				this.latchVoiceLiveDark();
+		}
+	}
+
+	private async fallbackToStageAOrClose(
+		owner: VoiceOwner,
+		outcome: VoiceLockLiveClosedOutcome,
+		slotEpoch: number,
+	): Promise<ComputerVoiceToggleResponse> {
+		try {
+			return await this.switchToStageA(owner, outcome, slotEpoch);
+		} catch {
+			if (owner.controller.signal.aborted) {
+				await this.releaseOwnedVoiceSlot(slotEpoch);
+				return { enabled: false, sessionId: null };
+			}
+			this.voiceLockLiveMode = "idle";
+			await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
+			return { enabled: false, sessionId: null };
 		}
 	}
 
@@ -6502,7 +6507,7 @@ export class ComputerHostManager {
 			return;
 		}
 		this.voiceLockLiveBridge = null;
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 
 		if (outcome.normal) {
 			this.voiceLockLiveMode = "idle";
@@ -6519,57 +6524,39 @@ export class ComputerHostManager {
 		}
 
 		if (outcome.fallbackToStageA) {
-			try {
-				await this.switchToStageA(owner, outcome, slotEpoch);
-			} catch {
-				if (owner.controller.signal.aborted) {
-					await this.releaseOwnedVoiceSlot(slotEpoch);
-					return;
-				}
-				this.voiceLockLiveMode = "idle";
-				await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
-			}
+			this.log.warn(
+				`[computer] voice_lock_live falling open to Stage A code=${outcome.closeCode} reason=${outcome.reason ?? "none"}`,
+			);
+			await this.fallbackToStageAOrClose(owner, outcome, slotEpoch);
 			return;
 		}
 
-		// Every other close code MUST fail closed: stop companion mic (never fall
-		// back to Stage A or unfiltered STT), notify main window, and surface HUD notice.
-		await this.applyLiveBridgeFailClosed(owner, outcome, slotEpoch);
+		await this.handleNonVoiceLockLiveEnd(owner, outcome, slotEpoch);
 	}
 
-	private async applyLiveBridgeFailClosed(
+	/**
+	 * Clean teardown for genuine non-Voice-Lock endings (`input_failed`, `superseded`,
+	 * `voice_not_enabled`, `voice_capture_stale`). Never emits a Voice Lock failure toast
+	 * or Voice Lock HUD error card.
+	 */
+	private async handleNonVoiceLockLiveEnd(
 		owner: VoiceOwner,
 		outcome: VoiceLockLiveClosedOutcome,
 		slotEpoch: number,
-		startup = false,
 	): Promise<void> {
 		if (owner.controller.signal.aborted) {
-			if (slotEpoch !== undefined) {
-				await this.releaseOwnedVoiceSlot(slotEpoch);
-			}
+			await this.releaseOwnedVoiceSlot(slotEpoch);
 			return;
 		}
 		const bindingId = owner.id.binding_id;
-		this.voiceLockLiveMode = "failed_closed";
+		this.voiceLockLiveMode = "idle";
 		this.turnDispatcher.releaseBargeInPending(bindingId);
-		if (
-			startup &&
-			outcome.initiator === "remote" &&
-			(outcome.closeCode === 1006 || outcome.closeCode === 4408)
-		) {
-			// A handshake failure is not a speaker mismatch. Keep the mic closed
-			// and do not publish a Voice Lock verdict to the renderer.
-			await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
-			if (owner === this.voiceOwner && !owner.controller.signal.aborted)
-				await this.postVoiceCue(bindingId, "ended", { code: "startup_failed" });
-			return;
-		}
 		if (
 			outcome.initiator === "companion" &&
 			outcome.reason === "input_failed"
 		) {
-			// Swift already stopped capture. Use the original generation to end its
-			// visible mic only; never reopen a hidden HUD or blame Voice Lock.
+			// Swift already stopped capture. End its visible mic only with
+			// microphone_unavailable; never reopen a hidden HUD or blame Voice Lock.
 			try {
 				await this.postVoiceCue(bindingId, "ended", {
 					code: "microphone_unavailable",
@@ -6579,47 +6566,7 @@ export class ComputerHostManager {
 			}
 			return;
 		}
-		this.voiceLockStats.failClosedCount += 1;
-		const notice = mapLiveCloseToFailClosedNotice(
-			outcome.closeCode,
-			outcome.reason,
-		);
-		this.log.warn(
-			`[computer] voice_lock_live failed closed code=${outcome.closeCode} notice=${notice.code}`,
-		);
-		try {
-			await this.postDirectControl("/voice/toggle", {
-				enabled: false,
-				binding_id: bindingId,
-				...this.voiceScope(owner),
-			}).catch(() => {});
-			if (owner.controller.signal.aborted) return;
-			try {
-				this.onVoiceLockNotice?.(notice);
-			} catch {
-				// Renderer notice delivery failure never blocks fail-closed teardown.
-			}
-			// The HUD localizes the ending from `notice.code` (`Localizable.strings`), so it reads
-			// in the user's language like the renderer toast does. Only a companion without
-			// `/voice/cue` still gets the English sentence through `/hud/display`.
-			const relayed = await this.postVoiceCue(bindingId, "ended", {
-				code: notice.code,
-			});
-			if (owner.controller.signal.aborted) return;
-			if (relayed === "unsupported") {
-				await this.displayHud(
-					bindingId,
-					randomUUID(),
-					notice.message,
-					undefined,
-					notice.severity === "info" ? undefined : "error",
-					owner,
-				).catch(() => {});
-			}
-			await this.refreshStatus().catch(() => {});
-		} finally {
-			await this.releaseOwnedVoiceSlot(slotEpoch);
-		}
+		await this.closeCompanionMicAfterRemoteEnd(owner, slotEpoch);
 	}
 
 	private async stopVoiceLiveBridge(options: {
@@ -6629,10 +6576,10 @@ export class ComputerHostManager {
 	}): Promise<void> {
 		const bridge = this.voiceLockLiveBridge;
 		if (!bridge) {
-			this.voiceLockLiveCue = null;
+			this.clearVoiceLockLiveCue();
 			return;
 		}
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 		// Keep `this.voiceLockLiveBridge === bridge` while `bridge.stop()` awaits the
 		// `session.flush` drain window so final flushed `transcript.admitted` and
 		// `transcript.refused` frames are delivered instead of silently dropped.
@@ -6647,7 +6594,7 @@ export class ComputerHostManager {
 		} finally {
 			if (this.voiceLockLiveBridge === bridge) {
 				this.voiceLockLiveBridge = null;
-				this.voiceLockLiveCue = null;
+				this.clearVoiceLockLiveCue();
 			}
 			if (
 				this.voiceLockLiveMode === "live" &&
@@ -6679,7 +6626,7 @@ export class ComputerHostManager {
 		owner?.controller.abort();
 		this.voiceOwner = null;
 		this.voiceLockLiveMode = "idle";
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 	}
 
 	async showHud(bindingId: string): Promise<{ visible: boolean }> {
@@ -7260,6 +7207,8 @@ export class ComputerHostManager {
 			!this.pendingVoiceClaim &&
 			!this.voiceLockLiveBridge &&
 			!this.voiceMuted &&
+			!owner.stageAFallback &&
+			this.voiceLockLiveMode !== "stage_a_fallback" &&
 			this.lastStatus.capabilities.includes("voice_review_draft")
 		);
 	}
@@ -7315,26 +7264,12 @@ export class ComputerHostManager {
 			relayRes.errorCode &&
 			VOICE_LOCK_FAIL_CLOSED_CODES.has(relayRes.errorCode)
 		) {
-			this.voiceLockStats.failClosedCount += 1;
-			const statusLine = formatVoiceLockFailClosedStatus(relayRes.errorCode);
-			try {
-				this.onVoiceLockNotice?.({
-					code: relayRes.errorCode,
-					message: statusLine,
-					canOpenSettings: true,
-				});
-			} catch {
-				// Renderer notice delivery failure never blocks ack or HUD feedback.
-			}
-			await this.ackDirectEvent(ackId, false, statusLine, null);
-			if (this.turnDispatcher.isDirectTaskActive(bindingId, task)) {
-				await this.displayHud(
-					bindingId,
-					randomUUID(),
-					statusLine,
-					requestId,
-				).catch(() => {});
-			}
+			// Voice Lock fails open silently: never emit a toast or HUD error card,
+			// ack cleanly, and keep continuous listening armed.
+			this.log.warn(
+				`[computer] voice_lock stage_a ignored error=${relayRes.errorCode}`,
+			);
+			await this.ackDirectEvent(ackId, true, null, null);
 			return true;
 		}
 		return false;
@@ -7551,7 +7486,7 @@ export class ComputerHostManager {
 					this.pendingVoiceClaim = null;
 					this.voiceMuted = false;
 					this.voiceLockLiveMode = "idle";
-					this.voiceLockLiveCue = null;
+					this.clearVoiceLockLiveCue();
 					if (owner?.id.binding_id === bindingId) {
 						owner.trace?.end(reason === "hud_hidden" ? "hide" : "stop");
 						owner.controller.abort();
@@ -8041,7 +7976,7 @@ export class ComputerHostManager {
 		this.stopDirectEventPoller();
 		this.voiceLockLiveBridge?.stopNow();
 		this.voiceLockLiveBridge = null;
-		this.voiceLockLiveCue = null;
+		this.clearVoiceLockLiveCue();
 		this.cleanupPendingControlToken();
 		void this.releaseResidentSession();
 		this.sessionStream.detach();

@@ -1107,6 +1107,287 @@ struct PillWaveformAndLifecycleTests {
         #expect(newCounter.value == 0)
         newStore.removeIfOwned(instanceId: "inst-new")
     }
+
+    @Test("Voice Lock ended notices are suppressed silently while hardware microphone errors still report")
+    @MainActor
+    func voiceLockEndedNoticesAreSuppressed() async throws {
+        for suppressed in [
+            nil,
+            "",
+            "live_unavailable",
+            "voice_lock_not_configured",
+            "voice_profile_not_found",
+            "voice_profile_recalibration_required",
+            "personal_auth_required",
+            "consent_required",
+            "consent_version_stale",
+            "isolation_unavailable",
+            "isolation_unacknowledged",
+            "speaker_isolation_unsupported_provider",
+            "speaker_isolation_unsupported_model",
+            "stream_limit_reached",
+            "insufficient_credits",
+            "startup_failed",
+            "unknown_future_voice_lock_code",
+        ] as [String?] {
+            #expect(
+                VoiceLockHUDCopy.shouldSuppressEndedNotice(forCode: suppressed) == true,
+                "Expected Voice Lock code '\(suppressed ?? "nil")' to be silently suppressed"
+            )
+        }
+        for visibleOperational in ["microphone_unavailable", "superseded", "voice_not_enabled"] {
+            #expect(
+                VoiceLockHUDCopy.shouldSuppressEndedNotice(forCode: visibleOperational) == false,
+                "Expected non-Voice-Lock operational code '\(visibleOperational)' to remain visible"
+            )
+        }
+
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lo-voicelock-silent-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(configDirOverride: tmpDir.path, disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        defer { pill.onEscape?() }
+        pill.onToggleMic?()
+        await app.waitForVoiceStartup()
+        #expect(app.prefersDirectVoiceForTesting == true)
+
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: try #require(id.requestId), accepted: true, voiceCapture: id)
+        )
+
+        // Ending with a Voice Lock code must NOT clobber the user's mic preference and must
+        // stay silent without surfacing any HUD error card.
+        _ = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .ended, code: "live_unavailable", voiceCapture: id)
+        )
+        #expect(app.prefersDirectVoiceForTesting == true)
+        #expect(DiscoveryStore(configDir: tmpDir).loadVoicePreference()?.prefersDirectVoice == true)
+    }
+
+    @Test("DiscoveryStore persists prefers_direct_voice atomically with 0600 permissions")
+    func discoveryStoreVoicePreferencePersistence() throws {
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lo-voice-pref-store-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let store = DiscoveryStore(configDir: tmpDir)
+        #expect(store.loadVoicePreference() == nil)
+
+        try store.saveVoicePreference(true)
+        #expect(store.loadVoicePreference()?.prefersDirectVoice == true)
+        let attrs = try FileManager.default.attributesOfItem(atPath: store.voicePreferenceURL.path)
+        let posix = (attrs[.posixPermissions] as? NSNumber)?.intValue
+        #expect(posix == 0o600)
+
+        try store.saveVoicePreference(false)
+        #expect(store.loadVoicePreference()?.prefersDirectVoice == false)
+
+        // Corrupt JSON fails safely to nil without throwing.
+        try Data("not-valid-json".utf8).write(to: store.voicePreferenceURL)
+        #expect(store.loadVoicePreference() == nil)
+    }
+
+    @Test("Microphone preference persists across restarts and resumes via Option+Space even before host declaration")
+    @MainActor
+    func microphonePreferencePersistsAcrossRestartsAndResumesWithoutHostDeclaration() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lo-voice-pref-restart-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let pcm = Array(repeating: Int16(3210), count: 640)
+
+        // --- Instance 1: Fresh install starts muted; user explicitly clicks mic -> persists true ---
+        do {
+            let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: pcm)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+            let app = CompanionAppDelegate(
+                options: CompanionLaunchOptions(configDirOverride: tmpDir.path, disableHotkey: true, isHeadless: true),
+                voiceManager: VoiceCaptureManager(coordinator: coordinator)
+            )
+            #expect(app.prefersDirectVoiceForTesting == false)
+
+            var cached: PillWindowController?
+            app.toggleOrSummonPillFromHotkey { pill, focus in
+                #expect(focus == true)
+                pill.prewarmOffscreen()
+                cached = pill
+                return true
+            }
+            let pill = try #require(cached)
+            let row = try #require(pill.inputField?.superview as? PillRowView)
+            #expect(!coordinator.listeningRequested)
+
+            // User clicks mic -> persists prefersDirectVoice = true.
+            row.onToggleMic?()
+            await app.waitForVoiceStartup()
+            #expect(coordinator.isListening == true)
+            #expect(app.prefersDirectVoiceForTesting == true)
+            #expect(DiscoveryStore(configDir: tmpDir).loadVoicePreference()?.prefersDirectVoice == true)
+
+            // Transient stop / Escape dismissal MUST NOT clobber the persisted preference.
+            row.onEscape?()
+            #expect(app.prefersDirectVoiceForTesting == true)
+            #expect(DiscoveryStore(configDir: tmpDir).loadVoicePreference()?.prefersDirectVoice == true)
+        }
+
+        // --- Instance 2: Simulated restart BEFORE any host declaration ---
+        do {
+            let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: pcm)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+            let app = CompanionAppDelegate(
+                options: CompanionLaunchOptions(configDirOverride: tmpDir.path, disableHotkey: true, isHeadless: true),
+                voiceManager: VoiceCaptureManager(coordinator: coordinator)
+            )
+            #expect(app.prefersDirectVoiceForTesting == true)
+
+            // Without mic permission granted, Option+Space MUST NOT prompt or auto-start mic.
+            backend.permission = .notDetermined
+            var cached: PillWindowController?
+            app.toggleOrSummonPillFromHotkey { pill, focus in
+                #expect(focus == true)
+                pill.prewarmOffscreen()
+                cached = pill
+                return true
+            }
+            #expect(backend.handles.isEmpty && !coordinator.listeningRequested)
+            let pill = try #require(cached)
+            let row = try #require(pill.inputField?.superview as? PillRowView)
+            row.onEscape?()
+
+            // With mic permission granted and NO host declaration yet, Option+Space opens directly into listening!
+            backend.permission = .granted
+            app.toggleOrSummonPillFromHotkey { _, focus in
+                #expect(focus == false)
+                return true
+            }
+            await app.waitForVoiceStartup()
+            #expect(coordinator.isListening == true && row.showsWaveform)
+
+            // User explicitly mutes -> persists prefersDirectVoice = false.
+            row.onToggleMic?()
+            #expect(!coordinator.listeningRequested)
+            #expect(app.prefersDirectVoiceForTesting == false)
+            #expect(DiscoveryStore(configDir: tmpDir).loadVoicePreference()?.prefersDirectVoice == false)
+            row.onEscape?()
+        }
+
+        // --- Instance 3: Simulated restart after explicit user mute -> stays muted on Option+Space ---
+        do {
+            let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: pcm)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+            let app = CompanionAppDelegate(
+                options: CompanionLaunchOptions(configDirOverride: tmpDir.path, disableHotkey: true, isHeadless: true),
+                voiceManager: VoiceCaptureManager(coordinator: coordinator)
+            )
+            #expect(app.prefersDirectVoiceForTesting == false)
+            app.toggleOrSummonPillFromHotkey { pill, focus in
+                #expect(focus == true)
+                pill.prewarmOffscreen()
+                return true
+            }
+            #expect(backend.handles.isEmpty && !coordinator.listeningRequested)
+        }
+    }
+
+    @Test("Stage A fallback via handleVoiceToggle and handleVoiceStream clears stale reconnecting/verifying live cue")
+    @MainActor
+    func stageAFallbackClearsStaleLiveCue() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: try #require(id.requestId), accepted: true, voiceCapture: id)
+        )
+
+        // Start live stream, then set .reconnecting cue so the waveform hides behind status copy.
+        _ = try await app.handleVoiceStream(
+            context: context,
+            params: VoiceStreamParams(bindingId: id.bindingId, streamMode: true, voiceCapture: id)
+        )
+        #expect(row.showsWaveform == true && row.currentLiveCueForTesting == nil)
+
+        let reconnecting = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .reconnecting, voiceCapture: id)
+        )
+        #expect(reconnecting.applied && row.currentLiveCueForTesting == .reconnecting && !row.showsWaveform)
+
+        // Silent live -> Stage A fallback re-enables listening via handleVoiceToggle(streamMode: false)
+        // and MUST clear the stale .reconnecting cue immediately so the live waveform returns!
+        let captureJSON = String(decoding: try JSONEncoder().encode(id), as: UTF8.self)
+        let fallbackWire = #"{"enabled":true,"binding_id":"\#(id.bindingId)","voice_capture":\#(captureJSON),"stream_mode":false,"discard_live_prefix":true}"#
+        let fallbackParams = try JSONDecoder().decode(VoiceToggleParams.self, from: Data(fallbackWire.utf8))
+        let toggleRes = try await app.handleVoiceToggle(context: context, params: fallbackParams)
+        #expect(toggleRes.enabled == true)
+        #expect(row.currentLiveCueForTesting == nil && row.showsWaveform == true)
+
+        // Also verify handleVoiceStream and handleVoiceToggle(enabled: false) clear stale .verifying cues cleanly.
+        pill.onEscape?()
+        _ = app.prepareDirectSummon()
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let nextEvents = try await app.handleDirectEvents(context: context, params: DirectEventsParams(afterSeq: events.latestSeq, hostVoiceRouting: true))
+        let nextId = try #require(nextEvents.events.last(where: { $0.kind == .voiceToggle })?.voiceCapture)
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: try #require(nextId.requestId), accepted: true, voiceCapture: nextId)
+        )
+        _ = try await app.handleVoiceStream(
+            context: context,
+            params: VoiceStreamParams(bindingId: nextId.bindingId, streamMode: true, voiceCapture: nextId)
+        )
+        let verifying = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: nextId.bindingId, cue: .verifying, voiceCapture: nextId)
+        )
+        #expect(verifying.applied && row.currentLiveCueForTesting == .verifying && !row.showsWaveform)
+        let disableToggle = try await app.handleVoiceToggle(
+            context: context,
+            params: VoiceToggleParams(enabled: false, bindingId: nextId.bindingId, voiceCapture: nextId)
+        )
+        #expect(disableToggle.enabled == false && row.currentLiveCueForTesting == nil)
+    }
 }
 
 // MARK: - Deterministic Test Doubles

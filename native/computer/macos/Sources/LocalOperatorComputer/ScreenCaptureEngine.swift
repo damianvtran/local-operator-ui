@@ -1131,21 +1131,29 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             // (so ordinary panes remain visible while sensitive OR unreadable panes are excluded
             // fail-closed, and filter caching is always bypassed while System Settings is on screen).
             let blockedApps = shareable.applications.filter { app in
-                if CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier) {
+                let effectiveId = Self.effectiveBundleId(for: app)
+                let policyBundleId = effectiveId ?? app.bundleIdentifier
+                if CursorFeedback.isHostApplication(pid: app.processID, bundleID: policyBundleId) {
                     return true
                 }
-                if policy.isSystemSettings(bundleId: app.bundleIdentifier) {
-                    return policy.isBlocked(bundleId: app.bundleIdentifier)
+                if app.bundleIdentifier.isEmpty,
+                   WindowPIDResolver.isDeniedUnbundledExecutable(Self.executableName(for: app))
+                {
+                    return true
                 }
-                return policy.shouldExcludeFromDisplayCapture(bundleId: app.bundleIdentifier)
+                if policy.isSystemSettings(bundleId: policyBundleId) {
+                    return policy.isBlocked(bundleId: policyBundleId)
+                }
+                return policy.shouldExcludeFromDisplayCapture(bundleId: policyBundleId)
             }
             let blockedAppPIDs = Set(blockedApps.map(\.processID))
             let hasSensitiveTitledWindow = shareable.windows.contains { win in
                 guard let owner = win.owningApplication, !blockedAppPIDs.contains(owner.processID) else {
                     return false
                 }
+                let ownerBundleId = Self.effectiveBundleId(for: owner) ?? owner.bundleIdentifier
                 return policy.shouldExcludeFromDisplayCapture(
-                    bundleId: owner.bundleIdentifier,
+                    bundleId: ownerBundleId,
                     windowTitle: resolvedWindowTitle(for: win)
                 )
             }
@@ -1155,8 +1163,9 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                     if blockedAppPIDs.contains(owner.processID) {
                         return true
                     }
+                    let ownerBundleId = Self.effectiveBundleId(for: owner) ?? owner.bundleIdentifier
                     return policy.shouldExcludeFromDisplayCapture(
-                        bundleId: owner.bundleIdentifier,
+                        bundleId: ownerBundleId,
                         windowTitle: resolvedWindowTitle(for: win)
                     )
                 }
@@ -1243,11 +1252,31 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
     // MARK: - Window & Display Resolution
 
+    static func executableName(for app: SCRunningApplication) -> String? {
+        if let running = NSRunningApplication(processIdentifier: app.processID),
+           let execName = AccessibilityEngine.executableName(for: running)
+        {
+            return execName
+        }
+        return app.applicationName.isEmpty ? nil : app.applicationName
+    }
+
+    static func effectiveBundleId(for app: SCRunningApplication) -> String? {
+        if !app.bundleIdentifier.isEmpty {
+            return app.bundleIdentifier
+        }
+        return WindowPIDResolver.effectiveBundleId(
+            bundleId: nil,
+            executableName: executableName(for: app)
+        )
+    }
+
     private func findSCWindow(in content: SCShareableContent, target: Target) -> SCWindow? {
         let appWindows = content.windows.filter { win in
-            guard let app = win.owningApplication else { return false }
-            return app.bundleIdentifier == target.appId
-                && !CursorFeedback.isHostApplication(pid: app.processID, bundleID: app.bundleIdentifier)
+            guard let app = win.owningApplication,
+                  let effectiveId = Self.effectiveBundleId(for: app) else { return false }
+            return effectiveId == target.appId
+                && !CursorFeedback.isHostApplication(pid: app.processID, bundleID: effectiveId)
                 && win.windowLayer == 0
                 && win.frame.width >= 10
                 && win.frame.height >= 10
@@ -1264,7 +1293,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         var bundleByPID: [pid_t: String] = [:]
         var hasMatchingApp = (appId == nil || appId?.isEmpty == true)
         for app in runningApps where !app.isTerminated {
-            if let bid = app.bundleIdentifier, !bid.isEmpty {
+            if let bid = AccessibilityEngine.effectiveBundleId(for: app), !bid.isEmpty {
                 bundleByPID[app.processIdentifier] = bid
                 if let appId, !appId.isEmpty, bid == appId {
                     hasMatchingApp = true

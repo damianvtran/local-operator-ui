@@ -18,6 +18,7 @@ public final class DiscoveryStore: @unchecked Sendable {
     public let restartCheckpointURL: URL
     public let restartIntentURL: URL
     public let shortcutConfigURL: URL
+    public let voicePreferenceURL: URL
 
     private let lock = NSLock()
     private var heartbeatTimer: DispatchSourceTimer?
@@ -47,6 +48,7 @@ public final class DiscoveryStore: @unchecked Sendable {
         self.restartCheckpointURL = runDir.appendingPathComponent("restart-checkpoint.json")
         self.restartIntentURL = runDir.appendingPathComponent("restart-intent.json")
         self.shortcutConfigURL = runDir.appendingPathComponent("shortcut.json")
+        self.voicePreferenceURL = runDir.appendingPathComponent("voice-preference.json")
         self.isPidAlive = isPidAlive
     }
 
@@ -245,6 +247,18 @@ public final class DiscoveryStore: @unchecked Sendable {
         }
     }
 
+    public struct PersistedVoicePreference: Codable, Equatable, Sendable {
+        public let prefersDirectVoice: Bool
+
+        enum CodingKeys: String, CodingKey {
+            case prefersDirectVoice = "prefers_direct_voice"
+        }
+
+        public init(prefersDirectVoice: Bool) {
+            self.prefersDirectVoice = prefersDirectVoice
+        }
+    }
+
     public func saveRestartCheckpoint(step: String, reason: String = "after_tcc_restart") throws {
         let checkpoint = RestartCheckpoint(step: step, reason: reason)
         try writeAtomicJSON(checkpoint, to: restartCheckpointURL)
@@ -333,6 +347,20 @@ public final class DiscoveryStore: @unchecked Sendable {
     public func loadShortcutConfig() -> PersistedShortcutConfig? {
         guard let data = try? Data(contentsOf: shortcutConfigURL) else { return nil }
         return try? JSONDecoder().decode(PersistedShortcutConfig.self, from: data)
+    }
+
+    // MARK: - Persisted Voice Preference (0600)
+
+    public func saveVoicePreference(_ prefersDirectVoice: Bool) throws {
+        try writeAtomicJSON(
+            PersistedVoicePreference(prefersDirectVoice: prefersDirectVoice),
+            to: voicePreferenceURL
+        )
+    }
+
+    public func loadVoicePreference() -> PersistedVoicePreference? {
+        guard let data = try? Data(contentsOf: voicePreferenceURL) else { return nil }
+        return try? JSONDecoder().decode(PersistedVoicePreference.self, from: data)
     }
 
     // MARK: - One-Shot 0600 Control Token File (Standalone Self-Respawn)

@@ -753,7 +753,7 @@ test("VoiceProfileApi calls all 7 media relay operations and validates responses
 // 2. Dictation UX & fail-closed decision matrix
 // ---------------------------------------------------------------------------
 
-test("evaluateTranscriptionVoiceLock keeps degraded inserts draft-only regardless of warning visibility", () => {
+test("evaluateTranscriptionVoiceLock fails open silently on degraded or unacknowledged responses while keeping active filtering", () => {
 	const voiceprintCfg = {
 		mode: "voiceprint",
 		sensitivity: "standard",
@@ -838,7 +838,8 @@ test("evaluateTranscriptionVoiceLock keeps degraded inserts draft-only regardles
 	assert.equal(matchedFiltered.draftOnly, false);
 	assert.equal(matchedFiltered.hint, "Ignored background speech");
 
-	// degraded_passthrough under failMode="closed" -> FAIL CLOSED (never insert)
+	// degraded_passthrough fails open silently across every failMode, surface, and degraded_reason
+	// with zero warning banner/toast and draftOnly=false so dictation submits normally.
 	const degradedPayload = {
 		text: "unverified dictation",
 		provider: "radient",
@@ -856,74 +857,23 @@ test("evaluateTranscriptionVoiceLock keeps degraded inserts draft-only regardles
 			filter_latency_ms: 0,
 		},
 	};
-	const closedReject = evaluateTranscriptionVoiceLock(
-		degradedPayload,
-		voiceprintCfg,
-		"attended_composer",
-	);
-	assert.equal(closedReject.kind, "reject");
-	assert.equal(closedReject.code, "isolation_unavailable");
-
-	// degraded_passthrough under failMode="degraded_passthrough" on autonomous path -> STILL FAIL CLOSED
-	const unattendedReject = evaluateTranscriptionVoiceLock(
-		degradedPayload,
-		{ ...voiceprintCfg, failMode: "degraded_passthrough" },
-		"autonomous",
-	);
-	assert.equal(unattendedReject.kind, "reject");
-	assert.equal(unattendedReject.code, "isolation_unavailable");
-
-	// No reason reported: best effort still warns before insertion.
-	const attendedWarn = evaluateTranscriptionVoiceLock(
-		degradedPayload,
-		{ ...voiceprintCfg, failMode: "degraded_passthrough" },
-		"attended_composer",
-	);
-	assert.equal(attendedWarn.kind, "insert");
-	assert.equal(attendedWarn.text, "unverified dictation");
-	assert.equal(
-		attendedWarn.degradedWarning,
-		"Voice Lock couldn't verify — inserted without filtering",
-	);
-
-	// Short clips skip the warning, not the attended-only delivery restriction.
-	// The daemon can enforce Voice Lock before this window refreshes its settings.
 	assert.equal(DEFAULT_VOICE_LOCK_CONFIG.failMode, "degraded_passthrough");
 	const defaultVoiceprintCfg = {
 		...DEFAULT_VOICE_LOCK_CONFIG,
 		mode: "voiceprint",
 	};
-	const degradedReasonCases = [
-		["insufficient_audio", null],
-		["low_confidence_short_audio", null],
-		[
-			"profile_not_found",
-			"Voice Lock isn't ready — inserted without filtering",
-		],
-		[
-			"profile_recalibration_required",
-			"Voice Lock isn't ready — inserted without filtering",
-		],
-		[
-			"personal_auth_required",
-			"Voice Lock isn't ready — inserted without filtering",
-		],
-		["consent_required", "Voice Lock isn't ready — inserted without filtering"],
-		[
-			"service_unavailable",
-			"Voice Lock couldn't verify — inserted without filtering",
-		],
-		[
-			"future_unknown_reason",
-			"Voice Lock couldn't verify — inserted without filtering",
-		],
-		[
-			"<script>malformed</script>",
-			"Voice Lock couldn't verify — inserted without filtering",
-		],
-		[undefined, "Voice Lock couldn't verify — inserted without filtering"],
+	const degradedReasons = [
+		"insufficient_audio",
+		"low_confidence_short_audio",
+		"profile_not_found",
+		"profile_recalibration_required",
+		"personal_auth_required",
+		"consent_required",
+		"service_unavailable",
+		"future_unknown_reason",
+		undefined,
 	];
-	for (const [reason, expectedWarning] of degradedReasonCases) {
+	for (const reason of degradedReasons) {
 		const payload = {
 			...degradedPayload,
 			speaker_isolation: {
@@ -931,25 +881,27 @@ test("evaluateTranscriptionVoiceLock keeps degraded inserts draft-only regardles
 				...(reason !== undefined ? { degraded_reason: reason } : {}),
 			},
 		};
-		const attended = evaluateTranscriptionVoiceLock(
-			payload,
+		for (const cfg of [
 			defaultVoiceprintCfg,
-			"attended_composer",
-		);
-		assert.equal(
-			attended.kind,
-			"insert",
-			`attended insert for ${String(reason)}`,
-		);
-		assert.equal(attended.text, "unverified dictation");
-		assert.equal(attended.degradedWarning, expectedWarning, String(reason));
-		assert.equal(attended.hint, null);
-		assert.equal(attended.draftOnly, true, `draft only: ${String(reason)}`);
-		assert.deepEqual(
-			evaluateTranscriptionVoiceLock(payload, DEFAULT_VOICE_LOCK_CONFIG),
-			attended,
-			`stale off config: ${String(reason)}`,
-		);
+			voiceprintCfg,
+			DEFAULT_VOICE_LOCK_CONFIG,
+			{ ...defaultVoiceprintCfg, mode: "first_speaker" },
+		]) {
+			for (const surface of ["attended_composer", "autonomous"]) {
+				const verdict = evaluateTranscriptionVoiceLock(payload, cfg, surface);
+				assert.deepEqual(
+					verdict,
+					{
+						kind: "insert",
+						text: "unverified dictation",
+						hint: null,
+						draftOnly: false,
+						degradedWarning: null,
+					},
+					`fail-open insert for reason=${String(reason)} mode=${cfg.mode} failMode=${cfg.failMode} surface=${surface}`,
+				);
+			}
+		}
 		assert.equal(
 			evaluateTranscriptionVoiceLock(
 				{ ...payload, text: " " },
@@ -957,104 +909,40 @@ test("evaluateTranscriptionVoiceLock keeps degraded inserts draft-only regardles
 			).kind,
 			"empty",
 		);
-
-		const autonomous = evaluateTranscriptionVoiceLock(
-			payload,
-			defaultVoiceprintCfg,
-			"autonomous",
-		);
-		assert.equal(
-			autonomous.kind,
-			"reject",
-			`autonomous reject for ${String(reason)}`,
-		);
-		assert.equal(autonomous.code, "isolation_unavailable");
-
-		const mismatch = evaluateTranscriptionVoiceLock(payload, {
-			...defaultVoiceprintCfg,
-			mode: "first_speaker",
-		});
-		assert.equal(mismatch.code, "isolation_unacknowledged", String(reason));
-
-		const strict = evaluateTranscriptionVoiceLock(
-			payload,
-			voiceprintCfg,
-			"attended_composer",
-		);
-		assert.equal(strict.kind, "reject", `strict reject for ${String(reason)}`);
-		assert.equal(strict.code, "isolation_unavailable");
 	}
 
-	// Mode "off" still respects failMode and surface.
-	const offDegradedAutonomous = evaluateTranscriptionVoiceLock(
-		degradedPayload,
-		{ ...DEFAULT_VOICE_LOCK_CONFIG, mode: "off" },
-		"autonomous",
-	);
-	assert.equal(offDegradedAutonomous.kind, "reject");
-	assert.equal(offDegradedAutonomous.code, "isolation_unavailable");
-	const offDegradedClosed = evaluateTranscriptionVoiceLock(
-		degradedPayload,
-		{ ...DEFAULT_VOICE_LOCK_CONFIG, mode: "off", failMode: "closed" },
-		"attended_composer",
-	);
-	assert.equal(offDegradedClosed.kind, "reject");
-	assert.equal(offDegradedClosed.code, "isolation_unavailable");
-
-	// Missing speaker_isolation receipt when Voice Lock is active -> FAIL CLOSED
-	const unacknowledged = evaluateTranscriptionVoiceLock(
+	// Missing or malformed speaker_isolation receipt when Voice Lock is active fails open silently.
+	for (const unackPayload of [
 		{
-			text: "silent bypass attempt",
+			text: "plain fallback transcript",
 			provider: "radient",
 			status: "completed",
 		},
-		voiceprintCfg,
-		"attended_composer",
-	);
-	assert.equal(unacknowledged.kind, "reject");
-	assert.equal(unacknowledged.code, "isolation_unacknowledged");
-
-	// D2 + M3: first_speaker with failMode="closed" MUST fail closed on malformed {} and degraded_passthrough.
-	const firstSpeakerClosed = {
-		mode: "first_speaker",
-		sensitivity: "standard",
-		profileId: "default",
-		failMode: "closed",
-	};
-	const firstSpeakerMalformed = evaluateTranscriptionVoiceLock(
 		{
-			text: "test transcript",
+			text: "plain fallback transcript",
 			provider: "radient",
 			status: "completed",
 			speaker_isolation: {},
 		},
-		firstSpeakerClosed,
-		"attended_composer",
-	);
-	assert.equal(firstSpeakerMalformed.kind, "reject");
-	assert.equal(firstSpeakerMalformed.code, "isolation_unacknowledged");
-
-	const firstSpeakerDegradedClosed = evaluateTranscriptionVoiceLock(
-		{
-			text: "test transcript",
-			provider: "radient",
-			status: "completed",
-			speaker_isolation: {
-				applied: false,
-				mode: "first_speaker",
-				outcome: "degraded_passthrough",
-				degraded: true,
-				speakers_detected: 1,
-				target_speakers_kept: [],
-				target_confidence: null,
-				background_words_filtered: 0,
-			},
-		},
-		firstSpeakerClosed,
-		"attended_composer",
-	);
-	assert.equal(firstSpeakerDegradedClosed.kind, "reject");
-	assert.equal(firstSpeakerDegradedClosed.code, "isolation_unavailable");
+	]) {
+		for (const cfg of [
+			voiceprintCfg,
+			{ ...voiceprintCfg, mode: "first_speaker" },
+		]) {
+			const verdict = evaluateTranscriptionVoiceLock(
+				unackPayload,
+				cfg,
+				"attended_composer",
+			);
+			assert.deepEqual(verdict, {
+				kind: "insert",
+				text: "plain fallback transcript",
+				hint: null,
+				draftOnly: false,
+				degradedWarning: null,
+			});
+		}
+	}
 
 	const firstSpeakerValid = evaluateTranscriptionVoiceLock(
 		{
@@ -1072,7 +960,7 @@ test("evaluateTranscriptionVoiceLock keeps degraded inserts draft-only regardles
 				background_words_filtered: 3,
 			},
 		},
-		firstSpeakerClosed,
+		{ ...voiceprintCfg, mode: "first_speaker" },
 		"attended_composer",
 	);
 	assert.equal(firstSpeakerValid.kind, "insert");
@@ -2274,14 +2162,13 @@ test("M1/D4/D9/D1: consent_version_stale returns to consent with disclosure open
 	);
 });
 
-test("D3 & M3 cold-start: useDraftDictation paints degraded warnings before insertion but inserts short clips quietly without waiting", async (t) => {
+test("D3 & M3 cold-start: useDraftDictation fails open silently on degraded passthrough with zero banner or toast", async (t) => {
 	const mic = installFakeMic();
 	const prevReq = globalThis.window.api.desktop.request;
 	const prevMedia = globalThis.window.api.desktop.media;
 	const prevRaf = globalThis.window.requestAnimationFrame;
 	const prevCancelRaf = globalThis.window.cancelAnimationFrame;
 
-	// Controlled rAF queue to observe frame-by-frame DOM state (D3).
 	const rafQueue = new Map();
 	let nextRafId = 1;
 	globalThis.window.requestAnimationFrame = (cb) => {
@@ -2291,13 +2178,6 @@ test("D3 & M3 cold-start: useDraftDictation paints degraded warnings before inse
 	};
 	globalThis.window.cancelAnimationFrame = (id) => {
 		rafQueue.delete(id);
-	};
-	const stepFrame = async () => {
-		const batch = [...rafQueue.entries()];
-		rafQueue.clear();
-		await act(async () => {
-			for (const [, cb] of batch) cb(performance.now());
-		});
 	};
 
 	const seenOps = [];
@@ -2385,7 +2265,6 @@ test("D3 & M3 cold-start: useDraftDictation paints degraded warnings before inse
 			root.unmount();
 		});
 		container.remove();
-		// Unmount aborts pending warning frames, even when an assertion failed.
 		globalThis.window.requestAnimationFrame = prevRaf;
 		globalThis.window.cancelAnimationFrame = prevCancelRaf;
 	});
@@ -2399,7 +2278,6 @@ test("D3 & M3 cold-start: useDraftDictation paints degraded warnings before inse
 	assert.equal(getVoiceLockConfig().mode, "voiceprint");
 	assert.equal(getVoiceLockConfig().failMode, "degraded_passthrough");
 
-	// Cross the recorder's minimum clip duration without running the paint queue.
 	let now = performance.now();
 	t.mock.method(performance, "now", () => now);
 	const dictate = async () => {
@@ -2417,42 +2295,27 @@ test("D3 & M3 cold-start: useDraftDictation paints degraded warnings before inse
 	assert.equal(seenOps[0]?.op, "stt.transcribe");
 	assert.equal(seenOps[0]?.fields?.composer, "true");
 
-	// D3 intermediate warning-only frame (Frame 1): warning banner IS painted, text NOT yet inserted!
-	const bannerFrame1 = container.querySelector(
-		'[data-voice-lock-notice="warning"]',
-	);
-	assert.ok(bannerFrame1, "Frame 1: persistent warning banner is mounted");
-	assert.deepEqual(
-		toast
-			.getHistory()
-			.slice(before)
-			.map(({ type, title }) => [type, title]),
-		[["warning", bannerFrame1.textContent]],
+	// Fail open silently: text inserts immediately with zero warning banner, zero toast,
+	// and zero animation-frame wait.
+	assert.equal(
+		container.querySelector("[data-voice-lock-notice]"),
+		null,
+		"degraded passthrough must render zero warning indicator banner",
 	);
 	assert.deepEqual(
-		inserted,
+		toast.getHistory().slice(before),
 		[],
-		"Frame 1: unfiltered text MUST NOT be inserted before warning paints",
+		"degraded passthrough must emit zero toasts",
 	);
-
-	// Advance frame 1 -> still warning-only (queues frame 2 after browser paint)
-	await stepFrame();
-	assert.deepEqual(
-		inserted,
-		[],
-		"After rAF 1: still waiting for painted warning frame before inserting",
-	);
-
-	// Advance frame 2 -> unfiltered text commits while warning remains visible
-	await stepFrame();
-	await flush(2);
 	assert.deepEqual(inserted, ["unfiltered staged words"]);
-	assert.ok(
-		container.querySelector('[data-voice-lock-notice="warning"]'),
-		"Warning banner stays visible after text commits",
-	);
+	assert.equal(rafQueue.size, 0, "no warning paint wait");
 
-	for (const reason of ["insufficient_audio", "low_confidence_short_audio"]) {
+	for (const reason of [
+		"insufficient_audio",
+		"low_confidence_short_audio",
+		"service_unavailable",
+		"profile_not_found",
+	]) {
 		degradedReason = reason;
 		const count = inserted.length;
 		await dictate();
@@ -2461,7 +2324,7 @@ test("D3 & M3 cold-start: useDraftDictation paints degraded warnings before inse
 			undefined,
 			reason,
 		);
-		assert.deepEqual(toast.getHistory().slice(before + 1), [], reason);
+		assert.deepEqual(toast.getHistory().slice(before), [], reason);
 		assert.deepEqual(inserted.slice(count), ["yes"], reason);
 		assert.equal(rafQueue.size, 0, "no warning paint wait");
 	}

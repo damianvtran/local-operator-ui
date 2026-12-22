@@ -3200,6 +3200,26 @@ public enum VoiceLockHUDCopy {
     public static func refusedKey(forCode code: String?) -> String {
         code == "approval_pending" ? "voice_lock.refused.approval_pending" : "voice_lock.refused.generic"
     }
+
+    /// Non-Voice-Lock operational end codes that may still surface a brief HUD notice.
+    /// Every Voice Lock, billing/quota, startup, or unknown code is suppressed silently
+    /// so Voice Lock failure never shows a HUD error card.
+    private static let visibleEndedOperationalCodes: Set<String> = [
+        "microphone_unavailable",
+        "superseded",
+        "voice_not_enabled",
+    ]
+
+    /// Voice Lock fails open silently: never show a HUD error card for Voice Lock,
+    /// startup, billing/quota, or unknown end codes. Only explicit non-Voice-Lock
+    /// operational notices (`microphone_unavailable`, `superseded`, `voice_not_enabled`)
+    /// may surface on the HUD.
+    public static func shouldSuppressEndedNotice(forCode code: String?) -> Bool {
+        guard let raw = code?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return true
+        }
+        return !visibleEndedOperationalCodes.contains(raw)
+    }
 }
 
 public struct VoiceToggleResult: Codable, Equatable, Sendable {
