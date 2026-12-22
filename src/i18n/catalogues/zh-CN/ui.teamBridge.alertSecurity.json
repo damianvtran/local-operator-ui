@@ -1,0 +1,23 @@
+{
+	"ui.teamBridge.alertSecurity.count_findings": "{count, plural, other {发现项}}",
+	"ui.teamBridge.alertSecurity.count_targets": "{kind, select, repo {{count, plural, other {受影响仓库}}} service {{count, plural, other {受影响服务}}} project {{count, plural, other {受影响项目}}} host {{count, plural, other {受影响主机}}} image {{count, plural, other {受影响镜像}}} package {{count, plural, other {受影响软件包}}} other {{count, plural, other {受影响目标}}}}",
+	"ui.teamBridge.alertSecurity.count_actionable": "{count, plural, other {项需处理}}",
+	"ui.teamBridge.alertSecurity.count_informational": "{count, plural, other {项仅供参考}}",
+	"ui.teamBridge.alertSecurity.count_unlisted": "{count, plural, other {另有#项未列出}}",
+	"ui.teamBridge.alertSecurity.severity": "{severity, select, critical {严重} high {高危} medium {中危} low {低危} info {信息} other {严重级别未知}}",
+	"ui.teamBridge.alertSecurity.severity_breakdown": "按严重级别划分的发现项",
+	"ui.teamBridge.alertSecurity.targets_heading": "{kind, select, repo {受影响的仓库} service {受影响的服务} project {受影响的项目} host {受影响的主机} image {受影响的镜像} package {受影响的软件包} other {受影响的目标}}",
+	"ui.teamBridge.alertSecurity.target_unnamed": "未命名目标",
+	"ui.teamBridge.alertSecurity.target_actionable": "需处理",
+	"ui.teamBridge.alertSecurity.show_more_targets": "{kind, select, repo {{count, plural, other {再显示#个仓库}}} service {{count, plural, other {再显示#个服务}}} project {{count, plural, other {再显示#个项目}}} host {{count, plural, other {再显示#个主机}}} image {{count, plural, other {再显示#个镜像}}} package {{count, plural, other {再显示#个软件包}}} other {{count, plural, other {再显示#个目标}}}}",
+	"ui.teamBridge.alertSecurity.show_informational_targets": "{kind, select, repo {{count, plural, other {显示#个信息类仓库}}} service {{count, plural, other {显示#个信息类服务}}} project {{count, plural, other {显示#个信息类项目}}} host {{count, plural, other {显示#个信息类主机}}} image {{count, plural, other {显示#个信息类镜像}}} package {{count, plural, other {显示#个信息类软件包}}} other {{count, plural, other {显示#个信息类目标}}}}",
+	"ui.teamBridge.alertSecurity.hide_informational": "隐藏信息类项目",
+	"ui.teamBridge.alertSecurity.show_more_findings": "{count, plural, other {再显示#个发现项}}",
+	"ui.teamBridge.alertSecurity.show_informational_findings": "{count, plural, other {显示#个信息类发现项}}",
+	"ui.teamBridge.alertSecurity.show_fewer": "收起",
+	"ui.teamBridge.alertSecurity.labelled_target": "{label}，{target}",
+	"ui.teamBridge.alertSecurity.raw_show": "显示原始元数据",
+	"ui.teamBridge.alertSecurity.raw_hide": "隐藏原始元数据",
+	"ui.teamBridge.alertSecurity.raw_label": "原始告警元数据",
+	"ui.teamBridge.alertSecurity.resolved_note": "此告警解决前报告的发现"
+}

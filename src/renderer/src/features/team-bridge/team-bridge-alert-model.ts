@@ -15,10 +15,15 @@
  * click goes to.
  */
 
-import type {
-	TeamBridgeAlertMeta,
-	TeamBridgeMessage,
-	TeamBridgeVisual,
+import {
+	TEAM_BRIDGE_SECURITY_SEVERITIES,
+	type TeamBridgeAlertMeta,
+	type TeamBridgeMessage,
+	type TeamBridgeSecurityBlock,
+	type TeamBridgeSecurityGroup,
+	type TeamBridgeSecurityKind,
+	type TeamBridgeSecuritySeverity,
+	type TeamBridgeVisual,
 } from "../../../../shared/team-bridge-contract";
 import {
 	type AlertContext,
@@ -78,6 +83,44 @@ export type TeamBridgeAlertLink = {
 	url: string;
 };
 
+export type TeamBridgeAlertFindingView = {
+	/** The advisory/rule/issue id, else the title: what the reader looks up. */
+	id: string;
+	title: string | null;
+	severity: TeamBridgeSecuritySeverity | null;
+	link: TeamBridgeAlertLink | null;
+};
+
+export type TeamBridgeAlertTargetView = {
+	/** Null when the source sent no usable name; the row still renders. */
+	name: string | null;
+	link: TeamBridgeAlertLink | null;
+	severity: TeamBridgeSecuritySeverity | null;
+	actionable: boolean | null;
+	findingCount: number | null;
+	reason: string | null;
+	findings: TeamBridgeAlertFindingView[];
+	/** Marked not actionable by the source: folded, never dropped. */
+	informationalFindings: TeamBridgeAlertFindingView[];
+};
+
+/** `alert_meta.security` as the card draws it. Null fields are not drawn. */
+export type TeamBridgeAlertSecurityView = {
+	counts: {
+		findings: number | null;
+		targets: number | null;
+		actionable: number | null;
+		informational: number | null;
+		unlisted: number | null;
+	};
+	severities: { severity: TeamBridgeSecuritySeverity; count: number }[];
+	/** What the listed targets are, or `other` when they differ. */
+	kind: TeamBridgeSecurityKind;
+	targets: TeamBridgeAlertTargetView[];
+	informationalTargets: TeamBridgeAlertTargetView[];
+	raw: string | null;
+};
+
 export type TeamBridgeAlertCardView = {
 	severity: TeamBridgeAlertSeverity;
 	status: TeamBridgeAlertStatus | "unknown";
@@ -122,6 +165,8 @@ export type TeamBridgeAlertCardView = {
 	 * so parser parity tests continue reading the untouched summary string.
 	 */
 	suppressRedundantSummary: boolean;
+	/** Scanner findings; null without a readable block or on a withheld body. */
+	security: TeamBridgeAlertSecurityView | null;
 	fingerprint: string | null;
 	claim: TeamBridgeAlertClaimView;
 };
@@ -341,6 +386,174 @@ function resolveAlertVisuals(
 	});
 }
 
+/* ---- Security findings (`alert_meta.security`) -------------------------- */
+
+/** Critical first; unrated last, since an unknown is not evidence of urgency. */
+const severityRank = (severity: TeamBridgeSecuritySeverity | null): number =>
+	TEAM_BRIDGE_SECURITY_SEVERITIES.indexOf(severity ?? "unknown");
+
+/** Actionable, then unstated, then informational. */
+const actionableRank = (actionable: boolean | null): number =>
+	actionable === null ? 1 : actionable ? 0 : 2;
+
+/** A claimed total worth printing: absent and zero both draw nothing. */
+const claimed = (count: number | undefined): number | null => count || null;
+
+/**
+ * Same gate as every other card link. The block carries no hub-verified host, so
+ * the host shown is the URL's own: what the reader sees is where the click goes.
+ */
+function securityLink(url: string | undefined): TeamBridgeAlertLink | null {
+	if (!url) return null;
+	let host: string;
+	try {
+		host = new URL(url).hostname;
+	} catch {
+		return null;
+	}
+	return safeAlertLink({ host, url });
+}
+
+function securityTarget(
+	group: TeamBridgeSecurityGroup,
+	blockActionable: boolean | undefined,
+): TeamBridgeAlertTargetView | null {
+	/* "Not actionable" covers everything under it that does not say otherwise.
+	   "Actionable" does not: it only promises that something in there is. A
+	   finding marked actionable outranks a contradicting group, so contradictory
+	   metadata can never fold work out of sight. */
+	const actionable = group.findings?.some((finding) => finding.actionable)
+		? true
+		: (group.actionable ?? (blockActionable === false ? false : null));
+	const findings: TeamBridgeAlertFindingView[] = [];
+	const informationalFindings: TeamBridgeAlertFindingView[] = [];
+	const ranked = (group.findings ?? []).map((finding) => ({
+		finding,
+		actionable: finding.actionable ?? (actionable === false ? false : null),
+	}));
+	ranked.sort(
+		(a, b) =>
+			actionableRank(a.actionable) - actionableRank(b.actionable) ||
+			severityRank(a.finding.severity ?? null) -
+				severityRank(b.finding.severity ?? null),
+	);
+	for (const { finding, actionable: findingActionable } of ranked) {
+		const id = sanitizeAlertInline(finding.id);
+		const title = sanitizeAlertInline(finding.title);
+		if (!id && !title) continue;
+		(findingActionable === false && actionable !== false
+			? informationalFindings
+			: findings
+		).push({
+			id: id || title,
+			title: id && title ? title : null,
+			severity: finding.severity ?? null,
+			link: securityLink(finding.url),
+		});
+	}
+	const name = sanitizeAlertInline(group.name) || null;
+	const reason = sanitizeAlertInline(group.reason) || null;
+	const findingCount = claimed(group.finding_count);
+	/* The row reads as "highest severity", so a listed finding may raise it: a
+	   target must never look milder than a finding printed beneath it. */
+	const severity =
+		[group.severity, ...ranked.map((row) => row.finding.severity)]
+			.filter((value) => value !== undefined)
+			.sort((a, b) => severityRank(a) - severityRank(b))[0] ?? null;
+	if (
+		!name &&
+		!reason &&
+		!severity &&
+		findingCount === null &&
+		findings.length + informationalFindings.length === 0
+	)
+		return null;
+	return {
+		name,
+		link: securityLink(group.url),
+		severity,
+		actionable,
+		findingCount,
+		reason,
+		findings,
+		informationalFindings,
+	};
+}
+
+/** Pretty JSON is at most a few times the hub's 4 KiB canonical cap. */
+const RAW_METADATA_MAX_CHARS = 32_768;
+const RAW_INVISIBLE_RE = /(?!\n)[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
+/**
+ * The scanner's own metadata as inert text. Invisible and direction-changing
+ * characters print as their JSON escapes instead of being stripped: this is the
+ * view a reader opens to see exactly what was sent.
+ */
+function securityRaw(raw: unknown): string | null {
+	if (raw === undefined || raw === null) return null;
+	if (typeof raw === "object" && Object.keys(raw).length === 0) return null;
+	const text = JSON.stringify(raw, null, 2);
+	if (!text || text.length > RAW_METADATA_MAX_CHARS) return null;
+	return text.replace(RAW_INVISIBLE_RE, (char) =>
+		Array.from(
+			{ length: char.length },
+			(_, i) => `\\u${char.charCodeAt(i).toString(16).padStart(4, "0")}`,
+		).join(""),
+	);
+}
+
+function securityView(
+	block: TeamBridgeSecurityBlock | undefined,
+): TeamBridgeAlertSecurityView | null {
+	if (!block) return null;
+	const { counts, severity_counts: severityCounts } = block;
+	const targets = (block.groups ?? [])
+		.map((group) => securityTarget(group, block.actionable))
+		.filter((target) => target !== null)
+		.sort(
+			(a, b) =>
+				actionableRank(a.actionable) - actionableRank(b.actionable) ||
+				severityRank(a.severity) - severityRank(b.severity) ||
+				(b.findingCount ?? 0) - (a.findingCount ?? 0),
+		);
+	const kinds = new Set((block.groups ?? []).map((group) => group.kind));
+	const view: TeamBridgeAlertSecurityView = {
+		counts: {
+			findings: claimed(counts?.findings),
+			targets: claimed(counts?.targets),
+			actionable: claimed(counts?.actionable),
+			informational: claimed(counts?.informational),
+			unlisted: claimed(counts?.unlisted),
+		},
+		severities: TEAM_BRIDGE_SECURITY_SEVERITIES.flatMap((severity) => {
+			const count = claimed(severityCounts?.[severity]);
+			return count === null ? [] : [{ severity, count }];
+		}),
+		kind: (kinds.size === 1 && [...kinds][0]) || "other",
+		targets: targets.filter((target) => target.actionable !== false),
+		informationalTargets: targets.filter(
+			(target) => target.actionable === false,
+		),
+		raw: securityRaw(block.raw),
+	};
+	/* A block whose every leaf was unreadable must not cost the reader the body
+	   it would have replaced. */
+	const empty =
+		targets.length === 0 &&
+		view.severities.length === 0 &&
+		view.raw === null &&
+		Object.values(view.counts).every((count) => count === null);
+	return empty ? null : view;
+}
+
+/**
+ * A root body cut to its header and title lines. The hub mirrors every string of
+ * the security block into the body so the screener reads what a person reads; the
+ * card already draws them, so its prose comes from `alert_meta` alone.
+ */
+const bodyWithoutMirror = (body: string | null): string | null =>
+	body === null ? null : body.split("\n", 2).join("\n");
+
 /**
  * The authoritative alert summary is only on an integration-origin ROOT with
  * `alert_meta`. A reply never supplies this view, even in an alert thread.
@@ -388,7 +601,13 @@ export function teamBridgeAlertCard(
 		safeLinks.push(verified);
 	}
 
-	const parsed = bodyWithheld ? null : parseAlertRoot(message.body, meta);
+	const security = bodyWithheld ? null : securityView(meta.security);
+	const parsed = bodyWithheld
+		? null
+		: parseAlertRoot(
+				security ? bodyWithoutMirror(message.body) : message.body,
+				meta,
+			);
 	const visuals = resolveAlertVisuals(meta, parsed, bodyWithheld);
 	const suppressRedundantSummary = Boolean(
 		!bodyWithheld &&
@@ -422,6 +641,7 @@ export function teamBridgeAlertCard(
 		links: bodyWithheld ? [] : sortAlertLinks(safeLinks),
 		visuals,
 		suppressRedundantSummary,
+		security,
 		fingerprint: key ? key : null,
 		claim: claimView(meta),
 	};

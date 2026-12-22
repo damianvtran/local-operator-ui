@@ -1,0 +1,23 @@
+{
+	"ui.teamBridge.alertSecurity.count_findings": "{count, plural, one {نکتہ} other {نکات}}",
+	"ui.teamBridge.alertSecurity.count_targets": "{kind, select, repo {{count, plural, one {متاثرہ ریپوزٹری} other {متاثرہ ریپوزٹریاں}}} service {{count, plural, one {متاثرہ سروس} other {متاثرہ سروسز}}} project {{count, plural, one {متاثرہ پروجیکٹ} other {متاثرہ پروجیکٹس}}} host {{count, plural, one {متاثرہ ہوسٹ} other {متاثرہ ہوسٹس}}} image {{count, plural, one {متاثرہ امیج} other {متاثرہ امیجز}}} package {{count, plural, one {متاثرہ پیکیج} other {متاثرہ پیکیجز}}} other {{count, plural, one {متاثرہ ہدف} other {متاثرہ اہداف}}}}",
+	"ui.teamBridge.alertSecurity.count_actionable": "{count, plural, one {قابلِ عمل} other {قابلِ عمل}}",
+	"ui.teamBridge.alertSecurity.count_informational": "{count, plural, one {معلوماتی} other {معلوماتی}}",
+	"ui.teamBridge.alertSecurity.count_unlisted": "{count, plural, one {مزید درج نہیں} other {مزید درج نہیں}}",
+	"ui.teamBridge.alertSecurity.severity": "{severity, select, critical {شدید} high {زیادہ} medium {درمیانہ} low {کم} info {معلوماتی} other {شدت نامعلوم}}",
+	"ui.teamBridge.alertSecurity.severity_breakdown": "شدت کے لحاظ سے نکات",
+	"ui.teamBridge.alertSecurity.targets_heading": "{kind, select, repo {متاثرہ ریپوزٹریاں} service {متاثرہ سروسز} project {متاثرہ پروجیکٹس} host {متاثرہ ہوسٹس} image {متاثرہ امیجز} package {متاثرہ پیکیجز} other {متاثرہ اہداف}}",
+	"ui.teamBridge.alertSecurity.target_unnamed": "بے نام ہدف",
+	"ui.teamBridge.alertSecurity.target_actionable": "قابلِ عمل",
+	"ui.teamBridge.alertSecurity.show_more_targets": "{kind, select, repo {{count, plural, one {مزید # ریپوزٹری دکھائیں} other {مزید # ریپوزٹریاں دکھائیں}}} service {{count, plural, one {مزید # سروس دکھائیں} other {مزید # سروسز دکھائیں}}} project {{count, plural, one {مزید # پروجیکٹ دکھائیں} other {مزید # پروجیکٹس دکھائیں}}} host {{count, plural, one {مزید # ہوسٹ دکھائیں} other {مزید # ہوسٹس دکھائیں}}} image {{count, plural, one {مزید # امیج دکھائیں} other {مزید # امیجز دکھائیں}}} package {{count, plural, one {مزید # پیکیج دکھائیں} other {مزید # پیکیجز دکھائیں}}} other {{count, plural, one {مزید # ہدف دکھائیں} other {مزید # اہداف دکھائیں}}}}",
+	"ui.teamBridge.alertSecurity.show_informational_targets": "{kind, select, repo {{count, plural, one {معلوماتی ریپوزٹری دکھائیں} other {معلوماتی ریپوزٹریاں دکھائیں}}} service {{count, plural, one {معلوماتی سروس دکھائیں} other {معلوماتی سروسز دکھائیں}}} project {{count, plural, one {معلوماتی پروجیکٹ دکھائیں} other {معلوماتی پروجیکٹس دکھائیں}}} host {{count, plural, one {معلوماتی ہوسٹ دکھائیں} other {معلوماتی ہوسٹس دکھائیں}}} image {{count, plural, one {معلوماتی امیج دکھائیں} other {معلوماتی امیجز دکھائیں}}} package {{count, plural, one {معلوماتی پیکیج دکھائیں} other {معلوماتی پیکیجز دکھائیں}}} other {{count, plural, one {معلوماتی ہدف دکھائیں} other {معلوماتی اہداف دکھائیں}}}}",
+	"ui.teamBridge.alertSecurity.hide_informational": "معلوماتی آئٹمز چھپائیں",
+	"ui.teamBridge.alertSecurity.show_more_findings": "{count, plural, one {مزید # نکتہ دکھائیں} other {مزید # نکات دکھائیں}}",
+	"ui.teamBridge.alertSecurity.show_informational_findings": "{count, plural, one {معلوماتی # نکتہ دکھائیں} other {معلوماتی # نکات دکھائیں}}",
+	"ui.teamBridge.alertSecurity.show_fewer": "کم دکھائیں",
+	"ui.teamBridge.alertSecurity.labelled_target": "{label}، {target}",
+	"ui.teamBridge.alertSecurity.raw_show": "خام میٹا ڈیٹا دکھائیں",
+	"ui.teamBridge.alertSecurity.raw_hide": "خام میٹا ڈیٹا چھپائیں",
+	"ui.teamBridge.alertSecurity.raw_label": "الرٹ کا خام میٹا ڈیٹا",
+	"ui.teamBridge.alertSecurity.resolved_note": "یہ الرٹ حل ہونے سے پہلے رپورٹ کیا گیا"
+}

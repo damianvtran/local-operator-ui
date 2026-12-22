@@ -1,0 +1,177 @@
+{
+	"ui.teamBridge.alertSecurity.count_findings": {
+		"role": "count in a summary line and on a row of a security alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of findings"
+		},
+		"note": "A finding is one item a scanner reported: a vulnerability, a code-quality issue or an error. Generic across tools (CVE scanner, SonarQube, Sentry)."
+	},
+	"ui.teamBridge.alertSecurity.count_targets": {
+		"role": "count in the summary line of a security alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of affected targets",
+			"kind": "what is affected: `repo` (code repository), `service`, `project`, `host` (machine), `image` (container image), `package` (software package), otherwise a generic target; selects the arm. Never shown."
+		},
+		"note": "How many repositories, services and so on have at least one finding. Follows '28 findings' in a line separated by middle dots."
+	},
+	"ui.teamBridge.alertSecurity.count_actionable": {
+		"role": "count in the summary line of a security alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of actionable findings"
+		},
+		"note": "How many findings someone can act on now. Agrees with 'findings', which came earlier in the same line; the noun is not repeated."
+	},
+	"ui.teamBridge.alertSecurity.count_informational": {
+		"role": "count in the summary line of a security alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of informational findings"
+		},
+		"note": "How many findings are for information only and need no action now. Agrees with 'findings'; the noun is not repeated."
+	},
+	"ui.teamBridge.alertSecurity.count_unlisted": {
+		"role": "count in the summary line of a security alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number left out"
+		},
+		"note": "The alert reported more than it had room to list. This many are left out of the list below; they still exist."
+	},
+	"ui.teamBridge.alertSecurity.severity": {
+		"role": "badge and row label on a security alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"severity": "`critical`, `high`, `medium`, `low`, `info`, or anything else when the tool gave none; selects the arm. Never shown."
+		},
+		"note": "Severity of a finding, on the scale scanners use. In the breakdown a number follows it in the same badge ('High 9'), so use the form that reads as a label. `Info` is the lowest severity, not a help link."
+	},
+	"ui.teamBridge.alertSecurity.severity_breakdown": {
+		"role": "screen-reader name of a list of counts",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Names the row of badges 'Critical 1, High 9, Medium 14'."
+	},
+	"ui.teamBridge.alertSecurity.targets_heading": {
+		"role": "heading over a list on a security alert card",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"kind": "what is affected: `repo` (code repository), `service`, `project`, `host` (machine), `image` (container image), `package` (software package), otherwise a generic target; selects the arm. Never shown."
+		},
+		"note": "The list below names each affected item with its findings."
+	},
+	"ui.teamBridge.alertSecurity.target_unnamed": {
+		"role": "fallback name of a list row",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Shown when the tool did not say which repository or service is affected."
+	},
+	"ui.teamBridge.alertSecurity.target_actionable": {
+		"role": "status on a list row",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Someone can act on this repository or service now, for example by upgrading a package. An adjective, not a button."
+	},
+	"ui.teamBridge.alertSecurity.show_more_targets": {
+		"role": "button that expands a list",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of hidden items",
+			"kind": "what is affected: `repo` (code repository), `service`, `project`, `host` (machine), `image` (container image), `package` (software package), otherwise a generic target; selects the arm. Never shown."
+		},
+		"note": "The most urgent items are already shown; this reveals the rest below the button."
+	},
+	"ui.teamBridge.alertSecurity.show_informational_targets": {
+		"role": "button that expands a list",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of hidden items",
+			"kind": "what is affected: `repo` (code repository), `service`, `project`, `host` (machine), `image` (container image), `package` (software package), otherwise a generic target; selects the arm. Never shown."
+		},
+		"note": "Reveals the items that need no action, which are hidden by default."
+	},
+	"ui.teamBridge.alertSecurity.hide_informational": {
+		"role": "button that collapses a list",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Closes the list that 'Show 17 informational repositories' or 'Show 2 informational findings' opened."
+	},
+	"ui.teamBridge.alertSecurity.show_more_findings": {
+		"role": "button that expands a list",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of hidden findings"
+		},
+		"note": "Three findings of a repository are already shown; this reveals its others."
+	},
+	"ui.teamBridge.alertSecurity.show_informational_findings": {
+		"role": "button that expands a list",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"count": "number of hidden findings"
+		},
+		"note": "Reveals findings of one repository that need no action."
+	},
+	"ui.teamBridge.alertSecurity.show_fewer": {
+		"role": "button that collapses a list",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Closes a list that 'Show 4 more findings' or 'Show 9 more repositories' opened."
+	},
+	"ui.teamBridge.alertSecurity.labelled_target": {
+		"role": "screen-reader name of a button",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {
+			"label": "the button's visible text, already translated",
+			"target": "repository or service name; never translated"
+		},
+		"note": "Joins a button's own text and the repository it belongs to: 'Show 4 more findings, payments-api'. Keep {label} first and unchanged; adapt only the separator."
+	},
+	"ui.teamBridge.alertSecurity.raw_show": {
+		"role": "button that expands a section",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Reveals the unformatted data the scanner sent (JSON)."
+	},
+	"ui.teamBridge.alertSecurity.raw_hide": {
+		"role": "button that collapses a section",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "Closes the section 'Show raw metadata' opened."
+	},
+	"ui.teamBridge.alertSecurity.raw_label": {
+		"role": "screen-reader name of a scrollable text area",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "The unformatted data the scanner sent (JSON)."
+	},
+	"ui.teamBridge.alertSecurity.resolved_note": {
+		"role": "caption over the findings of a resolved alert",
+		"tone": "plain",
+		"length": "Short; one line.",
+		"placeholders": {},
+		"note": "The alert is over; the numbers below describe how things were while it was active, not now."
+	}
+}
