@@ -164533,6 +164533,223 @@
 				}
 			],
 			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.teamBridge.alertSecurity",
+			"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+			"target_sha256": "cbaaeb5a40e8d90752df6de9b8c65904f3cb7984cc0e846cb305ff744d4a8d1f",
+			"translator": {
+				"agent": "coder-2e537e054d83",
+				"model": "anthropic/claude-opus-5-6 (session 2e537e054d83 primary; session later fell back to openai/gpt-6.3-astra, then openrouter/deepseek/deepseek-v4.1-flash-1214 on provider quota)",
+				"date": "2026-12-22"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "radient/auto",
+					"date": "2026-12-22",
+					"result": "clean",
+					"instance": "ad2bcfcf8428-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ad2bcfcf8428-fr.json",
+					"receipt_sha256": "9dca8b9998353a866c741f3f305c317cff14e4cc38c8389736650f03b3c5351a",
+					"scope": "Round 2 independent audit of ui.teamBridge.alertSecurity at 3adf86049f: 44 replaced strings since 2b2c093a9a and all 21 keys re-parsed and rendered in this locale",
+					"note": "Round 1 at 2b2c093a9a was changes_requested (7 MAJOR missing # in count messages, 5 MINOR, 3 NIT); all fixed in 3adf86049f and re-audited clean. Independent of translator coder-2e537e054d83."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.teamBridge.alertSecurity",
+			"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+			"target_sha256": "cffce599b9fd4dd24ac66a5d03fda1d28df0b4242c4edaf1355373327b4a7fe0",
+			"translator": {
+				"agent": "coder-2e537e054d83",
+				"model": "anthropic/claude-opus-5-6 (session 2e537e054d83 primary; session later fell back to openai/gpt-6.3-astra, then openrouter/deepseek/deepseek-v4.1-flash-1214 on provider quota)",
+				"date": "2026-12-22"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "radient/auto",
+					"date": "2026-12-22",
+					"result": "clean",
+					"instance": "ad2bcfcf8428-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ad2bcfcf8428-es.json",
+					"receipt_sha256": "4816f37fc8055c72734acfb8e09c68ee1f79c785fce93f0bc166f368bcfe62f0",
+					"scope": "Round 2 independent audit of ui.teamBridge.alertSecurity at 3adf86049f: 44 replaced strings since 2b2c093a9a and all 21 keys re-parsed and rendered in this locale",
+					"note": "Round 1 at 2b2c093a9a was changes_requested (7 MAJOR missing # in count messages, 5 MINOR, 3 NIT); all fixed in 3adf86049f and re-audited clean. Independent of translator coder-2e537e054d83."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.teamBridge.alertSecurity",
+			"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+			"target_sha256": "154c2ef00b359f0bc6b9295797411834644fdf3c7f9bf28e3ed3f7d2cb5ce238",
+			"translator": {
+				"agent": "coder-2e537e054d83",
+				"model": "anthropic/claude-opus-5-6 (session 2e537e054d83 primary; session later fell back to openai/gpt-6.3-astra, then openrouter/deepseek/deepseek-v4.1-flash-1214 on provider quota)",
+				"date": "2026-12-22"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "radient/auto",
+					"date": "2026-12-22",
+					"result": "clean",
+					"instance": "ad2bcfcf8428-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ad2bcfcf8428-zh-CN.json",
+					"receipt_sha256": "588ddd26b2ccce9374de21da54751392dbd386e53fa5d6e64b70e489a76ccc7c",
+					"scope": "Round 2 independent audit of ui.teamBridge.alertSecurity at 3adf86049f: 44 replaced strings since 2b2c093a9a and all 21 keys re-parsed and rendered in this locale",
+					"note": "Round 1 at 2b2c093a9a was changes_requested (7 MAJOR missing # in count messages, 5 MINOR, 3 NIT); all fixed in 3adf86049f and re-audited clean. Independent of translator coder-2e537e054d83."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.teamBridge.alertSecurity",
+			"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+			"target_sha256": "c4ea766735a80fba92c3d8ee394e255bf87e46a894432020e00a6635eb399f9b",
+			"translator": {
+				"agent": "coder-2e537e054d83",
+				"model": "anthropic/claude-opus-5-6 (session 2e537e054d83 primary; session later fell back to openai/gpt-6.3-astra, then openrouter/deepseek/deepseek-v4.1-flash-1214 on provider quota)",
+				"date": "2026-12-22"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "radient/auto",
+					"date": "2026-12-22",
+					"result": "clean",
+					"instance": "ad2bcfcf8428-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ad2bcfcf8428-ru.json",
+					"receipt_sha256": "648bf1413c2400164ad80944ea0e1e956e4227091ca3b34ceab518532f8c1dc3",
+					"scope": "Round 2 independent audit of ui.teamBridge.alertSecurity at 3adf86049f: 44 replaced strings since 2b2c093a9a and all 21 keys re-parsed and rendered in this locale",
+					"note": "Round 1 at 2b2c093a9a was changes_requested (7 MAJOR missing # in count messages, 5 MINOR, 3 NIT); all fixed in 3adf86049f and re-audited clean. Independent of translator coder-2e537e054d83."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.teamBridge.alertSecurity",
+			"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+			"target_sha256": "686a4f0f781908a123083d5c39fd79707a54c1b87c7c8b9c19fc8af3577a4d92",
+			"translator": {
+				"agent": "coder-2e537e054d83",
+				"model": "anthropic/claude-opus-5-6 (session 2e537e054d83 primary; session later fell back to openai/gpt-6.3-astra, then openrouter/deepseek/deepseek-v4.1-flash-1214 on provider quota)",
+				"date": "2026-12-22"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "radient/auto",
+					"date": "2026-12-22",
+					"result": "clean",
+					"instance": "ad2bcfcf8428-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ad2bcfcf8428-vi.json",
+					"receipt_sha256": "784ef4ca51660e6110b3762102c43ab480fcbba443ef582ed4ca1f4d262894b4",
+					"scope": "Round 2 independent audit of ui.teamBridge.alertSecurity at 3adf86049f: 44 replaced strings since 2b2c093a9a and all 21 keys re-parsed and rendered in this locale",
+					"note": "Round 1 at 2b2c093a9a was changes_requested (7 MAJOR missing # in count messages, 5 MINOR, 3 NIT); all fixed in 3adf86049f and re-audited clean. Independent of translator coder-2e537e054d83."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.teamBridge.alertSecurity",
+			"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+			"target_sha256": "1864c57f551dc4164ea20eb1421ee891ea281c618208fdbd8402191807b65643",
+			"translator": {
+				"agent": "coder-2e537e054d83",
+				"model": "anthropic/claude-opus-5-6 (session 2e537e054d83 primary; session later fell back to openai/gpt-6.3-astra, then openrouter/deepseek/deepseek-v4.1-flash-1214 on provider quota)",
+				"date": "2026-12-22"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "radient/auto",
+					"date": "2026-12-22",
+					"result": "clean",
+					"instance": "ad2bcfcf8428-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ad2bcfcf8428-ur.json",
+					"receipt_sha256": "c66d02af0b131940ec1969e4930aa90612c3d36970b4aa4b3ec9f45af07afd73",
+					"scope": "Round 2 independent audit of ui.teamBridge.alertSecurity at 3adf86049f: 44 replaced strings since 2b2c093a9a and all 21 keys re-parsed and rendered in this locale",
+					"note": "Round 1 at 2b2c093a9a was changes_requested (7 MAJOR missing # in count messages, 5 MINOR, 3 NIT); all fixed in 3adf86049f and re-audited clean. Independent of translator coder-2e537e054d83."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.teamBridge.alertSecurity",
+			"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+			"target_sha256": "035da3aae1a1dcffb081763268dac08e51a2c04fb973c0b5c17116075f44ce11",
+			"translator": {
+				"agent": "coder-2e537e054d83",
+				"model": "anthropic/claude-opus-5-6 (session 2e537e054d83 primary; session later fell back to openai/gpt-6.3-astra, then openrouter/deepseek/deepseek-v4.1-flash-1214 on provider quota)",
+				"date": "2026-12-22"
+			},
+			"auditors": [
+				{
+					"agent": "copy-reviewer",
+					"model": "radient/auto",
+					"date": "2026-12-22",
+					"result": "clean",
+					"instance": "ad2bcfcf8428-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/ad2bcfcf8428-hi.json",
+					"receipt_sha256": "99385ce7ef7ef204eb8c59ec906be480411d530b24634853b6f30d36d84af78d",
+					"scope": "Round 2 independent audit of ui.teamBridge.alertSecurity at 3adf86049f: 44 replaced strings since 2b2c093a9a and all 21 keys re-parsed and rendered in this locale",
+					"note": "Round 1 at 2b2c093a9a was changes_requested (7 MAJOR missing # in count messages, 5 MINOR, 3 NIT); all fixed in 3adf86049f and re-audited clean. Independent of translator coder-2e537e054d83."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }
