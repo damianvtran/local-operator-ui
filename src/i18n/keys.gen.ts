@@ -213,6 +213,7 @@ import enUiSharedUnifiedDiff from "./catalogues/en/ui.shared.unified_diff.json";
 import enUiShell from "./catalogues/en/ui.shell.json";
 import enUiShellMenubar from "./catalogues/en/ui.shell.menubar.json";
 import enUiShellRail from "./catalogues/en/ui.shell.rail.json";
+import enUiTeamBridgeAlertSecurity from "./catalogues/en/ui.teamBridge.alertSecurity.json";
 import enUiTeamBridgeAlerts from "./catalogues/en/ui.teamBridge.alerts.json";
 import enUiTeamBridgeApprovals from "./catalogues/en/ui.teamBridge.approvals.json";
 import enUiTeamBridgeArchive from "./catalogues/en/ui.teamBridge.archive.json";
@@ -424,6 +425,7 @@ import esUiSharedUnifiedDiff from "./catalogues/es/ui.shared.unified_diff.json";
 import esUiShell from "./catalogues/es/ui.shell.json";
 import esUiShellMenubar from "./catalogues/es/ui.shell.menubar.json";
 import esUiShellRail from "./catalogues/es/ui.shell.rail.json";
+import esUiTeamBridgeAlertSecurity from "./catalogues/es/ui.teamBridge.alertSecurity.json";
 import esUiTeamBridgeAlerts from "./catalogues/es/ui.teamBridge.alerts.json";
 import esUiTeamBridgeApprovals from "./catalogues/es/ui.teamBridge.approvals.json";
 import esUiTeamBridgeArchive from "./catalogues/es/ui.teamBridge.archive.json";
@@ -635,6 +637,7 @@ import frUiSharedUnifiedDiff from "./catalogues/fr/ui.shared.unified_diff.json";
 import frUiShell from "./catalogues/fr/ui.shell.json";
 import frUiShellMenubar from "./catalogues/fr/ui.shell.menubar.json";
 import frUiShellRail from "./catalogues/fr/ui.shell.rail.json";
+import frUiTeamBridgeAlertSecurity from "./catalogues/fr/ui.teamBridge.alertSecurity.json";
 import frUiTeamBridgeAlerts from "./catalogues/fr/ui.teamBridge.alerts.json";
 import frUiTeamBridgeApprovals from "./catalogues/fr/ui.teamBridge.approvals.json";
 import frUiTeamBridgeArchive from "./catalogues/fr/ui.teamBridge.archive.json";
@@ -846,6 +849,7 @@ import hiUiSharedUnifiedDiff from "./catalogues/hi/ui.shared.unified_diff.json";
 import hiUiShell from "./catalogues/hi/ui.shell.json";
 import hiUiShellMenubar from "./catalogues/hi/ui.shell.menubar.json";
 import hiUiShellRail from "./catalogues/hi/ui.shell.rail.json";
+import hiUiTeamBridgeAlertSecurity from "./catalogues/hi/ui.teamBridge.alertSecurity.json";
 import hiUiTeamBridgeAlerts from "./catalogues/hi/ui.teamBridge.alerts.json";
 import hiUiTeamBridgeApprovals from "./catalogues/hi/ui.teamBridge.approvals.json";
 import hiUiTeamBridgeArchive from "./catalogues/hi/ui.teamBridge.archive.json";
@@ -1057,6 +1061,7 @@ import ruUiSharedUnifiedDiff from "./catalogues/ru/ui.shared.unified_diff.json";
 import ruUiShell from "./catalogues/ru/ui.shell.json";
 import ruUiShellMenubar from "./catalogues/ru/ui.shell.menubar.json";
 import ruUiShellRail from "./catalogues/ru/ui.shell.rail.json";
+import ruUiTeamBridgeAlertSecurity from "./catalogues/ru/ui.teamBridge.alertSecurity.json";
 import ruUiTeamBridgeAlerts from "./catalogues/ru/ui.teamBridge.alerts.json";
 import ruUiTeamBridgeApprovals from "./catalogues/ru/ui.teamBridge.approvals.json";
 import ruUiTeamBridgeArchive from "./catalogues/ru/ui.teamBridge.archive.json";
@@ -1268,6 +1273,7 @@ import urUiSharedUnifiedDiff from "./catalogues/ur/ui.shared.unified_diff.json";
 import urUiShell from "./catalogues/ur/ui.shell.json";
 import urUiShellMenubar from "./catalogues/ur/ui.shell.menubar.json";
 import urUiShellRail from "./catalogues/ur/ui.shell.rail.json";
+import urUiTeamBridgeAlertSecurity from "./catalogues/ur/ui.teamBridge.alertSecurity.json";
 import urUiTeamBridgeAlerts from "./catalogues/ur/ui.teamBridge.alerts.json";
 import urUiTeamBridgeApprovals from "./catalogues/ur/ui.teamBridge.approvals.json";
 import urUiTeamBridgeArchive from "./catalogues/ur/ui.teamBridge.archive.json";
@@ -1479,6 +1485,7 @@ import viUiSharedUnifiedDiff from "./catalogues/vi/ui.shared.unified_diff.json";
 import viUiShell from "./catalogues/vi/ui.shell.json";
 import viUiShellMenubar from "./catalogues/vi/ui.shell.menubar.json";
 import viUiShellRail from "./catalogues/vi/ui.shell.rail.json";
+import viUiTeamBridgeAlertSecurity from "./catalogues/vi/ui.teamBridge.alertSecurity.json";
 import viUiTeamBridgeAlerts from "./catalogues/vi/ui.teamBridge.alerts.json";
 import viUiTeamBridgeApprovals from "./catalogues/vi/ui.teamBridge.approvals.json";
 import viUiTeamBridgeArchive from "./catalogues/vi/ui.teamBridge.archive.json";
@@ -1690,6 +1697,7 @@ import zhCNUiSharedUnifiedDiff from "./catalogues/zh-CN/ui.shared.unified_diff.j
 import zhCNUiShell from "./catalogues/zh-CN/ui.shell.json";
 import zhCNUiShellMenubar from "./catalogues/zh-CN/ui.shell.menubar.json";
 import zhCNUiShellRail from "./catalogues/zh-CN/ui.shell.rail.json";
+import zhCNUiTeamBridgeAlertSecurity from "./catalogues/zh-CN/ui.teamBridge.alertSecurity.json";
 import zhCNUiTeamBridgeAlerts from "./catalogues/zh-CN/ui.teamBridge.alerts.json";
 import zhCNUiTeamBridgeApprovals from "./catalogues/zh-CN/ui.teamBridge.approvals.json";
 import zhCNUiTeamBridgeArchive from "./catalogues/zh-CN/ui.teamBridge.archive.json";
@@ -1904,6 +1912,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiShell,
 	...enUiShellMenubar,
 	...enUiShellRail,
+	...enUiTeamBridgeAlertSecurity,
 	...enUiTeamBridgeAlerts,
 	...enUiTeamBridgeApprovals,
 	...enUiTeamBridgeArchive,
@@ -2123,6 +2132,7 @@ export const bundledCatalogues: Readonly<
 		...esUiShell,
 		...esUiShellMenubar,
 		...esUiShellRail,
+		...esUiTeamBridgeAlertSecurity,
 		...esUiTeamBridgeAlerts,
 		...esUiTeamBridgeApprovals,
 		...esUiTeamBridgeArchive,
@@ -2336,6 +2346,7 @@ export const bundledCatalogues: Readonly<
 		...frUiShell,
 		...frUiShellMenubar,
 		...frUiShellRail,
+		...frUiTeamBridgeAlertSecurity,
 		...frUiTeamBridgeAlerts,
 		...frUiTeamBridgeApprovals,
 		...frUiTeamBridgeArchive,
@@ -2549,6 +2560,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiShell,
 		...hiUiShellMenubar,
 		...hiUiShellRail,
+		...hiUiTeamBridgeAlertSecurity,
 		...hiUiTeamBridgeAlerts,
 		...hiUiTeamBridgeApprovals,
 		...hiUiTeamBridgeArchive,
@@ -2762,6 +2774,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiShell,
 		...ruUiShellMenubar,
 		...ruUiShellRail,
+		...ruUiTeamBridgeAlertSecurity,
 		...ruUiTeamBridgeAlerts,
 		...ruUiTeamBridgeApprovals,
 		...ruUiTeamBridgeArchive,
@@ -2975,6 +2988,7 @@ export const bundledCatalogues: Readonly<
 		...urUiShell,
 		...urUiShellMenubar,
 		...urUiShellRail,
+		...urUiTeamBridgeAlertSecurity,
 		...urUiTeamBridgeAlerts,
 		...urUiTeamBridgeApprovals,
 		...urUiTeamBridgeArchive,
@@ -3188,6 +3202,7 @@ export const bundledCatalogues: Readonly<
 		...viUiShell,
 		...viUiShellMenubar,
 		...viUiShellRail,
+		...viUiTeamBridgeAlertSecurity,
 		...viUiTeamBridgeAlerts,
 		...viUiTeamBridgeApprovals,
 		...viUiTeamBridgeArchive,
@@ -3401,6 +3416,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiShell,
 		...zhCNUiShellMenubar,
 		...zhCNUiShellRail,
+		...zhCNUiTeamBridgeAlertSecurity,
 		...zhCNUiTeamBridgeAlerts,
 		...zhCNUiTeamBridgeApprovals,
 		...zhCNUiTeamBridgeArchive,
@@ -15850,6 +15866,36 @@ export type MessageParams = {
 		count: number;
 		countText: string;
 	};
+	"ui.teamBridge.alertSecurity.count_actionable": { count: number };
+	"ui.teamBridge.alertSecurity.count_findings": { count: number };
+	"ui.teamBridge.alertSecurity.count_informational": { count: number };
+	"ui.teamBridge.alertSecurity.count_targets": { kind: string; count: number };
+	"ui.teamBridge.alertSecurity.count_unlisted": { count: number };
+	"ui.teamBridge.alertSecurity.hide_informational": undefined;
+	"ui.teamBridge.alertSecurity.labelled_target": {
+		label: string;
+		target: string;
+	};
+	"ui.teamBridge.alertSecurity.raw_hide": undefined;
+	"ui.teamBridge.alertSecurity.raw_label": undefined;
+	"ui.teamBridge.alertSecurity.raw_show": undefined;
+	"ui.teamBridge.alertSecurity.resolved_note": undefined;
+	"ui.teamBridge.alertSecurity.severity": { severity: string };
+	"ui.teamBridge.alertSecurity.severity_breakdown": undefined;
+	"ui.teamBridge.alertSecurity.show_fewer": undefined;
+	"ui.teamBridge.alertSecurity.show_informational_findings": { count: number };
+	"ui.teamBridge.alertSecurity.show_informational_targets": {
+		kind: string;
+		count: number;
+	};
+	"ui.teamBridge.alertSecurity.show_more_findings": { count: number };
+	"ui.teamBridge.alertSecurity.show_more_targets": {
+		kind: string;
+		count: number;
+	};
+	"ui.teamBridge.alertSecurity.target_actionable": undefined;
+	"ui.teamBridge.alertSecurity.target_unnamed": undefined;
+	"ui.teamBridge.alertSecurity.targets_heading": { kind: string };
 	"ui.teamBridge.alerts.apps.menu": undefined;
 	"ui.teamBridge.alerts.batch_count": { count: number };
 	"ui.teamBridge.alerts.claim.holder_for_owner": {

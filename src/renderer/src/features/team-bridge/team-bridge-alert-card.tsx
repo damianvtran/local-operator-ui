@@ -23,6 +23,7 @@ import {
 	type AlertTextRun,
 	parseAlertTextRuns,
 } from "./team-bridge-alert-parser";
+import { TeamBridgeAlertSecurity } from "./team-bridge-alert-security";
 import { TeamBridgeVisualList } from "./team-bridge-visual";
 
 /**
@@ -121,6 +122,7 @@ export const TeamBridgeAlertProse: FC<{
  *   Zone 1  Triage status bar: SEV, status, optional Test, count, `ms-auto` clock
  *   Zone 2  Impact identity strip: service, monochrome env tag, location/resource
  *   Zone 3  Clean headline, optional quiet rule subtitle, concise symptom preview
+ *   Zone 3s Scanner findings from `alert_meta.security`, only when the hub sent them
  *   Zone 4  Progressive disclosure toggle + `ms-auto` short fingerprint + inline well
  *   Zone 5  Fixed-height claim strip (`min-h-9`, 0px reflow across claim changes)
  *   Zone 6  Priority-ordered verified HTTPS links + Alert responder button
@@ -517,6 +519,15 @@ export const TeamBridgeAlertCard: FC<TeamBridgeAlertCardProps> = ({
 							body
 						)}
 					</div>
+				)}
+
+				{/* Zone 3s: Scanner findings (counts, severities, targets, raw metadata) */}
+				{root?.security && (
+					<TeamBridgeAlertSecurity
+						security={root.security}
+						resolved={status === "resolved"}
+						locale={locale}
+					/>
 				)}
 
 				{/* Zone 3.5: Structured / Extracted Visuals (max 2 inline on bg-surface) */}

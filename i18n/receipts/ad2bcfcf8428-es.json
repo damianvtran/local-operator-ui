@@ -1,0 +1,41 @@
+{
+	"auditor": "copy-reviewer",
+	"model": "radient/auto",
+	"instance": "ad2bcfcf8428-es",
+	"team": "minervadev (copy-reviewer, independent i18n audit)",
+	"independent_from_translator": true,
+	"translator": {
+		"agent": "coder-2e537e054d83",
+		"session": "2e537e054d83",
+		"model": "anthropic/claude-opus-5-6 (session 2e537e054d83 primary; session later fell back to openai/gpt-6.3-astra, then openrouter/deepseek/deepseek-v4.1-flash-1214 on provider quota)"
+	},
+	"locale": "es",
+	"namespace": "ui.teamBridge.alertSecurity",
+	"status": "passed",
+	"result": "clean",
+	"date": "2026-12-22",
+	"round": 2,
+	"branch": "feat/security-alert-card-c1a5",
+	"audited_from_head": "3adf86049fb2f963b5bd0be4f84079cfc43b2a54",
+	"prior_head": "2b2c093a9a02365c8421fb54f27486b2fd39e75a",
+	"scope": "Round 2 independent audit of ui.teamBridge.alertSecurity at 3adf86049f: the 44 replaced strings since 2b2c093a9a plus all 21 keys of the namespace re-parsed and rendered in this locale",
+	"sha256": {
+		"en": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+		"es": "cffce599b9fd4dd24ac66a5d03fda1d28df0b4242c4edaf1355373327b4a7fe0"
+	},
+	"context_sha256": "60b986cab105bb97f56a9dde1d4967c8c99357a6759851ab97dcbb5e798bd842",
+	"checks": {
+		"keys_match_en": true,
+		"icu_arms_cldr_valid": true,
+		"digits_render_at_counts_1_4_7_19_28": true,
+		"placeholders_preserved": true,
+		"bidi_controls": 0,
+		"nfc": true,
+		"rendered_with_intl_messageformat": true
+	},
+	"prior_round": {
+		"verdict": "changes_requested",
+		"disposition": "C1 MAJOR fixed: # added to all arms of count_findings, count_targets, count_actionable, count_informational, count_unlisted"
+	},
+	"findings": []
+}

@@ -387,6 +387,14 @@ const IDENTICAL_OK = new Map([
 		"language-neutral format string: only placeholders and ',', no words",
 	],
 	[
+		"ui.teamBridge.alertSecurity.labelled_target",
+		// "{label}, {target}": the disclosure button's accessible name joins its own
+		// translated label and an untranslated repository or service name with the list
+		// comma. zh-CN and ur own their comma and differ; the rest are identical by
+		// design, the same shape as ui.teamBridge.members.ineligible_label.
+		"language-neutral format string: only placeholders and ',', no words",
+	],
+	[
 		"ui.teamBridge.delivery.summary.separator",
 		// " · " joins the one-line delivery summary's segments ("Delivered to 3 ·
 		// 2 screening"). Each segment is its own translated message; the separator
