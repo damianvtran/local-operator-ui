@@ -249,4 +249,99 @@ struct WindowPIDResolverTests {
             ) == false
         )
     }
+
+    @Test("effectiveBundleId maps unbundled GUI binaries deterministically and fails closed on security binaries")
+    func effectiveBundleIdMappingAndSecurityDenylist() {
+        // Bundled apps pass through unchanged.
+        #expect(
+            WindowPIDResolver.effectiveBundleId(
+                bundleId: "com.valvesoftware.steam",
+                executableName: "steam_osx"
+            ) == "com.valvesoftware.steam"
+        )
+        #expect(
+            WindowPIDResolver.effectiveBundleId(
+                bundleId: "com.apple.Safari",
+                executableName: nil
+            ) == "com.apple.Safari"
+        )
+
+        // Wine / CrossOver / raw GUI binaries resolve to deterministic `unbundled.<sanitized>`.
+        #expect(
+            WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "wineloader")
+                == "unbundled.wineloader"
+        )
+        #expect(
+            WindowPIDResolver.effectiveBundleId(bundleId: "", executableName: "wine64-preloader")
+                == "unbundled.wine64-preloader"
+        )
+        #expect(
+            WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "/opt/wine/bin/wine-preloader")
+                == "unbundled.wine-preloader"
+        )
+        #expect(
+            WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "My Game (x64)! v1..2")
+                == "unbundled.my-game-x64-v1.2"
+        )
+
+        // Length cap at 64 sanitized characters.
+        let longName = String(repeating: "a", count: 100)
+        let capped = WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: longName)
+        #expect(capped == "unbundled." + String(repeating: "a", count: 64))
+
+        // Empty / punctuation-only executable names fail closed.
+        #expect(WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: nil) == nil)
+        #expect(WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "   ") == nil)
+        #expect(WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "!!!---...") == nil)
+
+        // Security, credential, and companion binaries MUST fail closed.
+        for denied in [
+            "SecurityAgent",
+            "securityagent",
+            "coreautha",
+            "UserNotificationCenter",
+            "loginwindow",
+            "LocalOperatorComputer",
+            "LocalOperatorHotkeyHelper",
+            "Keychain Access",
+            "keychain",
+            "1Password",
+            "1Password 7",
+            "Bitwarden",
+            "KeePassXC",
+            "LastPass",
+            "Dashlane",
+            "authd",
+            "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
+        ] {
+            #expect(
+                WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: denied) == nil,
+                "Expected fail-closed nil for denied executable '\(denied)'"
+            )
+            #expect(WindowPIDResolver.isDeniedUnbundledExecutable(denied) == true)
+        }
+    }
+
+    @Test("Visible-window unbundled Wine processes are listed while windowless daemons and security binaries stay excluded")
+    func unbundledProcessListingPolicy() {
+        let candidates: [WindowPIDResolver.ListedAppCandidate] = [
+            // Visible-window unbundled Wine game process -> MUST be listed.
+            .init(pid: 1101, bundleId: nil, executableName: "wineloader", isRegularActivationPolicy: false),
+            .init(pid: 1102, bundleId: "", executableName: "wine64-preloader", isRegularActivationPolicy: false),
+            // Windowless unbundled background daemon -> MUST stay excluded.
+            .init(pid: 1103, bundleId: nil, executableName: "wineloader", isRegularActivationPolicy: false),
+            .init(pid: 1104, bundleId: nil, executableName: "background_daemon", isRegularActivationPolicy: false),
+            // Protected security/companion unbundled binaries -> MUST stay excluded even with visible windows.
+            .init(pid: 1105, bundleId: nil, executableName: "SecurityAgent", isRegularActivationPolicy: true),
+            .init(pid: 1106, bundleId: nil, executableName: "coreautha", isRegularActivationPolicy: true),
+            .init(pid: 1107, bundleId: nil, executableName: "LocalOperatorComputer", isRegularActivationPolicy: false),
+            // Unbundled regular GUI app -> listed.
+            .init(pid: 1108, bundleId: nil, executableName: "sdl_game", isRegularActivationPolicy: true),
+        ]
+
+        let visibleWindowPIDs: Set<pid_t> = [1101, 1102, 1105, 1106, 1107]
+        let listed = WindowPIDResolver.filterListedApps(candidates, visibleWindowPIDs: visibleWindowPIDs)
+
+        #expect(listed.map(\.pid) == [1101, 1102, 1108])
+    }
 }

@@ -515,6 +515,150 @@ struct AppActivationTests {
         let releaseIntent = try await postLease(paramsJSON: #"{"operation":"release"}"#)
         #expect(releaseIntent == nil)
     }
+
+    @Test("Same-vendor child helpers (Steam) and CrossOver/Wine handoffs match strictly while rejecting spoofs")
+    func childHelperAndCrossOverHandoffMatching() {
+        typealias Act = AccessibilityEngine.Activation
+
+        // Exact + same-vendor dot-separated child helper matching (Steam).
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam", targetAppId: "com.valvesoftware.steam"))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam.helper", targetAppId: "com.valvesoftware.steam"))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam.helper.renderer", targetAppId: "com.valvesoftware.steam"))
+        #expect(Act.isChildHelper(candidateBundleId: "com.valvesoftware.steam.helper", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.isChildHelper(candidateBundleId: "com.valvesoftware.steam", targetAppId: "com.valvesoftware.steam"))
+
+        // Reject sibling prefixes without a dot, case mismatches, malformed dots, and unrelated apps.
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam2", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.STEAM.helper", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam.", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam..helper", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam.helper.", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.apple.Safari", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wineloader", targetAppId: "com.valvesoftware.steam"))
+
+        // CrossOver bottle stub -> CrossOver / Wine / unbundled.wine* handoff.
+        let bottleStub = "com.codeweavers.CrossOverHelper.Steam.a1b2c3d4"
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wineloader", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wine64-preloader", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wine-preloader", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "org.winehq.wine", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "com.codeweavers.CrossOver", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wineloader", targetAppId: "com.codeweavers.CrossOver"))
+        #expect(Act.isChildHelper(candidateBundleId: "unbundled.wineloader", targetAppId: bottleStub))
+
+        // CrossOver stub MUST reject unrelated apps and non-Wine unbundled processes.
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.apple.Safari", targetAppId: bottleStub))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.othergame", targetAppId: bottleStub))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.apple.keychainaccess", targetAppId: bottleStub))
+    }
+
+    @Test("Child-helper and CrossOver receipts verify unpinned helpers and fail closed on policy denials or pinned targets")
+    func childHelperReceiptAndPolicyFailClosed() throws {
+        let steamTarget = Target(appId: "com.valvesoftware.steam")
+        let helperWindow = WindowInfo(
+            windowId: "510",
+            title: "Steam",
+            bounds: Rect(x: 100, y: 100, width: 1280, height: 800),
+            focused: true,
+            minimized: false
+        )
+        let helperApp = AppInfo(
+            appId: "com.valvesoftware.steam.helper",
+            name: "Steam Helper",
+            pid: 12338,
+            frontmost: true,
+            windows: [helperWindow]
+        )
+        let helperSnapshot = AppsResult(apps: [helperApp], focusedWindowId: "510")
+
+        // Unpinned launch accepts verified same-vendor helper and returns its live window receipt.
+        let allowed = AccessibilityEngine.Activation(target: steamTarget, policy: PolicyEngine(), checkLease: {})
+        let receipt = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+        #expect(receipt == AppsResult(apps: [helperApp], focusedWindowId: "510"))
+
+        // Without allowChildHelper, helper bundle mismatch fails with 409 stale_observation.
+        #expect {
+            _ = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: false, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 409
+        }
+
+        // Pinned window target NEVER accepts a child helper even if allowChildHelper is true.
+        let pinned = AccessibilityEngine.Activation(
+            target: Target(appId: "com.valvesoftware.steam", windowId: "510"),
+            policy: PolicyEngine(),
+            checkLease: {}
+        )
+        #expect {
+            _ = try pinned.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 409
+        }
+
+        // User-blocked helper bundle MUST fail closed with 403 policy_denied.
+        let blockedHelperPolicy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.valvesoftware.steam.helper"]))
+        let blockedActivation = AccessibilityEngine.Activation(target: steamTarget, policy: blockedHelperPolicy, checkLease: {})
+        #expect {
+            _ = try blockedActivation.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403
+        }
+
+        // Secure Input active MUST fail closed with 403 even on an allowed child helper.
+        #expect {
+            _ = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: true)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403
+        }
+
+        // Hard-denied child helper prefix (e.g. parent com.apple -> child com.apple.keychainaccess) fails closed with 403.
+        let keychainApp = AppInfo(
+            appId: "com.apple.keychainaccess",
+            name: "Keychain Access",
+            pid: 9991,
+            frontmost: true,
+            windows: [WindowInfo(windowId: "700", title: "Keychain Access", bounds: Rect(x: 0, y: 0, width: 640, height: 480), focused: true, minimized: false)]
+        )
+        let keychainSnapshot = AppsResult(apps: [keychainApp], focusedWindowId: "700")
+        let appleParent = AccessibilityEngine.Activation(target: Target(appId: "com.apple"), policy: PolicyEngine(), checkLease: {})
+        #expect {
+            _ = try appleParent.receipt(keychainSnapshot, pid: 9991, allowChildHelper: true, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403
+        }
+
+        // CrossOver bottle stub -> unbundled.wineloader receipt succeeds when allowed and fails closed when blocked.
+        let crossOverTarget = Target(appId: "com.codeweavers.CrossOverHelper.Steam.abc123")
+        let wineApp = AppInfo(
+            appId: "unbundled.wineloader",
+            name: "Median XL",
+            pid: 22440,
+            frontmost: true,
+            windows: [WindowInfo(windowId: "812", title: "Diablo II", bounds: Rect(x: 50, y: 50, width: 1024, height: 768), focused: true, minimized: false)]
+        )
+        let wineSnapshot = AppsResult(apps: [wineApp], focusedWindowId: "812")
+        let crossOverAllowed = AccessibilityEngine.Activation(target: crossOverTarget, policy: PolicyEngine(), checkLease: {})
+        #expect(try crossOverAllowed.receipt(wineSnapshot, pid: 22440, allowChildHelper: true, secureInput: false) == wineSnapshot)
+
+        let blockedWinePolicy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["unbundled.wineloader"]))
+        let crossOverBlocked = AccessibilityEngine.Activation(target: crossOverTarget, policy: blockedWinePolicy, checkLease: {})
+        #expect {
+            _ = try crossOverBlocked.receipt(wineSnapshot, pid: 22440, allowChildHelper: true, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403
+        }
+    }
+
+    @Test("Sentinel window bounds filter excludes Steam-style 1x1 off-screen sentinels while preserving real windows")
+    func sentinelWindowBoundsFiltering() {
+        typealias Act = AccessibilityEngine.Activation
+        #expect(Act.isSentinelWindowBounds(CGRect(x: -15000, y: 16116, width: 1, height: 1)) == true)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: 0, y: 0, width: 2, height: 2)) == true)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: 0, y: 0, width: 0, height: 400)) == true)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: CGFloat.nan, y: 0, width: 800, height: 600)) == true)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: 100, y: 100, width: 1280, height: 800)) == false)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: 10, y: 10, width: 120, height: 40)) == false)
+    }
 }
 
 private final class LeaseIntentRecorderHandler: ComputerHostHandler, @unchecked Sendable {

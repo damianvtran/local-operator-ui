@@ -3200,6 +3200,30 @@ public enum VoiceLockHUDCopy {
     public static func refusedKey(forCode code: String?) -> String {
         code == "approval_pending" ? "voice_lock.refused.approval_pending" : "voice_lock.refused.generic"
     }
+
+    /// Voice Lock fails open silently: never show a HUD error card for Voice Lock or
+    /// startup failure codes. Only genuine non-Voice-Lock operational notices (such as
+    /// `microphone_unavailable`) may surface on the HUD.
+    public static func shouldSuppressEndedNotice(forCode code: String?) -> Bool {
+        guard let raw = code?.trimmingCharacters(in: .whitespacesAndNewlines), !raw.isEmpty else {
+            return true
+        }
+        switch raw {
+        case "live_unavailable",
+             "voice_lock_not_configured",
+             "voice_profile_not_found",
+             "voice_profile_recalibration_required",
+             "personal_auth_required",
+             "consent_required",
+             "consent_version_stale",
+             "isolation_unavailable",
+             "isolation_unacknowledged",
+             "startup_failed":
+            return true
+        default:
+            return raw.hasPrefix("speaker_isolation_unsupported_")
+        }
+    }
 }
 
 public struct VoiceToggleResult: Codable, Equatable, Sendable {

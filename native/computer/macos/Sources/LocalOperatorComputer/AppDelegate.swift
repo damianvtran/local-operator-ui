@@ -118,8 +118,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var currentMicState: MicCaptureState = .off
     private var currentLiveCue: PillLiveCue?
     // Only the operator's direct Computer controls select a mode. A routed enable,
-    // live cue, permission grant, HUD show or a hotkey dismissal is not a selection.
+    // live cue, permission grant, HUD show, transient error, or dismissal is not a selection.
     private var prefersDirectVoice = false
+    private let persistsVoicePreference: Bool
+    package var prefersDirectVoiceForTesting: Bool { stateLock.withLock { prefersDirectVoice } }
     private var voiceMuted = false
     private var hasWarmVoiceSession = false
     /// Monotonic generation bumped on every barge-in, new turn, or dismiss so stale late
@@ -197,6 +199,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         let configURL = DiscoveryStore.defaultConfigDir(overridePath: options.configDirOverride)
         self.discoveryStore = DiscoveryStore(configDir: configURL)
+        let persistsVoicePref = !options.isHeadless
+            || options.configDirOverride != nil
+            || !(env["LOCAL_OPERATOR_CONFIG_DIR"] ?? "").isEmpty
+        self.persistsVoicePreference = persistsVoicePref
+        self.prefersDirectVoice = persistsVoicePref
+            ? (self.discoveryStore.loadVoicePreference()?.prefersDirectVoice ?? false)
+            : false
         self.policyEngine = PolicyEngine.load(fromConfigDir: configURL)
         self.diffEngine = AXDiffEngine()
         self.leaseManager = LeaseManager()
@@ -416,7 +425,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     private func installStatusCacheObservers() {
-        let initialFrontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let initialFrontmost = NSWorkspace.shared.frontmostApplication.flatMap(AccessibilityEngine.effectiveBundleId(for:))
         let initialDisplays = Self.queryDisplaysViaCoreGraphics()
         statusCacheLock.withLock {
             cachedFrontmostAppId = initialFrontmost
@@ -433,7 +442,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             queue: nil
         ) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let bundleId = app?.bundleIdentifier
+            let bundleId = app.flatMap(AccessibilityEngine.effectiveBundleId(for:))
             self?.focusEpoch.invalidate()
             self?.captureEngine.invalidateFilterCache()
             self?.statusCacheLock.withLock {
@@ -1120,15 +1129,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             stopDirectHUD(userInitiated: true)
             return
         }
-        // No passive re-arm, no legacy fallback and no permission prompt. Check
-        // permission again after ordering the panel and before opening the tap.
-        let resume = stateLock.withLock { prefersDirectVoice } && voiceToggleRouter.hasHostDeclaration
+        // Resume direct voice whenever the user prefers voice and macOS microphone
+        // permission is already granted (never prompting on hotkey). Works immediately
+        // after restarts and updates even before host voice routing is declared.
+        let resume = stateLock.withLock { prefersDirectVoice }
             && voiceManager.microphonePermissionState() == .granted
         guard present(prepareDirectSummon(), !resume) else {
             stopDirectHUD(userInitiated: false)
             return
         }
         if resume { toggleDirectVoiceFromUI(automatic: true) }
+    }
+
+    private func persistVoicePreferenceIfEnabled(_ prefers: Bool) {
+        guard persistsVoicePreference else { return }
+        try? discoveryStore.saveVoicePreference(prefers)
     }
 
     /// Mint the new binding before presentation. Separate the state transition from
@@ -1143,15 +1158,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     @MainActor
-    private func selectTypingMode() {
-        stateLock.withLock { prefersDirectVoice = false }
+    private func selectTypingMode(recordPreference: Bool = true) {
+        if recordPreference {
+            stateLock.withLock { prefersDirectVoice = false }
+            persistVoicePreferenceIfEnabled(false)
+        }
         if stateLock.withLock({ currentMicState == .starting }) || voiceManager.listeningRequested {
-            toggleDirectVoiceFromUI(typing: true)
+            toggleDirectVoiceFromUI(typing: true, recordPreference: recordPreference)
         }
     }
 
     @MainActor
-    private func toggleDirectVoiceFromUI(automatic: Bool = false, typing: Bool = false) {
+    private func toggleDirectVoiceFromUI(automatic: Bool = false, typing: Bool = false, recordPreference: Bool = true) {
         guard stateLock.withLock({ hudVisible }) else { return }
         // This includes an unclaimed/claimed enable and the gap between watchdog engines.
         // A second press withdraws the first, rather than requesting another microphone.
@@ -1159,9 +1177,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if starting || voiceManager.listeningRequested {
             guard !automatic else { return }
             let midSpeech = stateLock.withLock {
-                prefersDirectVoice = false
+                if recordPreference { prefersDirectVoice = false }
                 return !typing && (currentMicState == .speechDetected || currentLiveCue == .verifying)
             }
+            if recordPreference { persistVoicePreferenceIfEnabled(false) }
             let capture = voiceToggleRouter.abandonPending(flush: midSpeech)
             fputs("[voice] input_muted\n", stderr)
             if voiceManager.listeningRequested { voiceManager.disable(discardStream: !midSpeech) }
@@ -1210,11 +1229,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             hudVisible = true
             hasWarmVoiceSession = true
             let muted = voiceMuted
-            if !automatic { prefersDirectVoice = true }
+            if !automatic && recordPreference { prefersDirectVoice = true }
             voiceMuted = false
             currentLiveCue = nil
             return (b, muted || automatic)
         }
+        if !automatic && recordPreference { persistVoicePreferenceIfEnabled(true) }
         cardController?.clearVoiceNotice()
         let task = stateLock.withLock {
             currentMicState = .starting
@@ -1267,7 +1287,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let result = await start.result
             guard let self, !Task.isCancelled,
                   self.stateLock.withLock({ self.hudVisible && !self.voiceMuted && self.activeDirectBindingId == binding }),
-                  self.voiceToggleRouter.owns(capture, bindingId: binding, allowPending: true) else { return }
+                  (capture == nil
+                      ? self.voiceToggleRouter.hasNoActiveOrPendingCapture
+                      : self.voiceToggleRouter.owns(capture, bindingId: binding, allowPending: true)) else { return }
             if case .failure = result {
                 self.reportFailedInput(binding: binding)
                 return
@@ -1326,11 +1348,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         guard let pill = pillController else { return }
         // Clear the cached row even when the panel isn't currently ordered front.
         pill.updateState(source: .directUI, micState: .off, taskState: task)
-        if pill.isVisible, let frame = pill.currentFrame, !task.isWorking {
-            let key = inputFailed ? "voice_lock.ended.microphone_unavailable" : "voice_lock.ended.startup_failed"
+        // Only surface a HUD error card for genuine microphone hardware failures;
+        // Voice Lock / startup failures fail silently without popping an error card.
+        if inputFailed, pill.isVisible, let frame = pill.currentFrame, !task.isWorking {
             ensureCardController().display(
-                source: .directUI, pillFrame: frame, text: L10n.t(key),
-                step: nil, speaking: false, persist: inputFailed, voiceNotice: true
+                source: .directUI, pillFrame: frame, text: L10n.t("voice_lock.ended.microphone_unavailable"),
+                step: nil, speaking: false, persist: true, voiceNotice: true
             )
         }
     }
@@ -1361,7 +1384,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             bargeInBlockedRequestId = nil
             bargeInPending = false
             hudGeneration &+= 1
-            prefersDirectVoice = false
             voiceMuted = false
             currentMicState = .off
             currentLiveCue = nil
@@ -1438,7 +1460,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let stop = request != nil || capture != nil || listening || voiceMuted || hasWarmVoiceSession
                 || directTaskState != .idle || bargeInPending || bindingSubmittedWork
             let draft = pendingSubmitDraft
-            if keepEditing { prefersDirectVoice = false }
             hudVisible = keepEditing
             hudGeneration &+= 1
             // Even an unscoped late Hide or card for the stopped turn must not clear
@@ -2947,11 +2968,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 currentLiveCue = nil
                 return directTaskState
             }
-            let text = L10n.t(VoiceLockHUDCopy.endedKey(forCode: startup ? "startup_failed" : params.code))
-            let persist = VoiceLockHUDCopy.endedCardPersists(forCode: params.code)
+            let effectiveCode = startup ? "startup_failed" : params.code
+            let suppressNotice = VoiceLockHUDCopy.shouldSuppressEndedNotice(forCode: effectiveCode)
             guard let pill = self.pillController, pill.isVisible else { return VoiceCueResult(applied: false) }
             pill.updateState(source: .directUI, micState: .off, taskState: task)
-            if let frame = pill.currentFrame, !task.isWorking {
+            if !suppressNotice, let frame = pill.currentFrame, !task.isWorking {
+                let text = L10n.t(VoiceLockHUDCopy.endedKey(forCode: effectiveCode))
+                let persist = VoiceLockHUDCopy.endedCardPersists(forCode: effectiveCode)
                 self.ensureCardController().display(
                     source: .directUI,
                     pillFrame: frame,
@@ -3231,7 +3254,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 pill?.setLiveCue(source: .directUI, nil)
             }
             if let draft = params.reviewDraft {
-                selectTypingMode()
+                selectTypingMode(recordPreference: false)
                 pill?.restoreDraft(draft, focusField: false)
             } else {
                 pill?.updateState(source: .directUI, micState: mic, taskState: task)

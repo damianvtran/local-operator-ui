@@ -50,6 +50,9 @@ public final class HostVoiceToggleRouter: @unchecked Sendable {
 
     public var isHostRouted: Bool { lock.withLock { hostRouted == true } }
     public var hasHostDeclaration: Bool { lock.withLock { hostRouted != nil } }
+    public var hasNoActiveOrPendingCapture: Bool {
+        lock.withLock { active == nil && pending == nil && ended == nil }
+    }
 
     /// Pin the route at the press, not at a later poll. This is a hint to recheck
     /// support, never authority to downgrade a failed Voice Lock probe.

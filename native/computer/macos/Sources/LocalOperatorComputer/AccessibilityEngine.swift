@@ -267,8 +267,25 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     // MARK: - App Enumeration, Focus, Launch
 
+    static func executableName(for app: NSRunningApplication) -> String? {
+        if let last = app.executableURL?.lastPathComponent, !last.isEmpty {
+            return last
+        }
+        if let localized = app.localizedName, !localized.isEmpty {
+            return localized
+        }
+        return nil
+    }
+
+    static func effectiveBundleId(for app: NSRunningApplication) -> String? {
+        WindowPIDResolver.effectiveBundleId(
+            bundleId: app.bundleIdentifier,
+            executableName: executableName(for: app)
+        )
+    }
+
     public func frontmostAppBundleID() -> String? {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        NSWorkspace.shared.frontmostApplication.flatMap(Self.effectiveBundleId(for:))
     }
 
     /// Lists running GUI applications and their visible on-screen windows using `NSWorkspace`
@@ -336,12 +353,18 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 let pid = app.processIdentifier
                 guard onlyPID == nil || pid == onlyPID else { return nil }
                 let rawWindows = rawWindowsByPID[pid] ?? []
+                let execName = Self.executableName(for: app)
+                let hasVisibleStandardWindow = rawWindows.contains { $0.layer >= 0 && $0.layer <= 3 }
                 guard WindowPIDResolver.shouldListApp(
                     bundleId: app.bundleIdentifier,
+                    executableName: execName,
                     isRegularActivationPolicy: app.activationPolicy == .regular,
-                    hasVisibleWindows: !rawWindows.isEmpty,
+                    hasVisibleWindows: hasVisibleStandardWindow,
                     isTerminated: app.isTerminated
-                ), let bundleId = app.bundleIdentifier else {
+                ), let bundleId = WindowPIDResolver.effectiveBundleId(
+                    bundleId: app.bundleIdentifier,
+                    executableName: execName
+                ) else {
                     return nil
                 }
 
@@ -453,17 +476,31 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let checkLease: @Sendable () throws -> Void
 
         func authorize(
+            bundleId: String? = nil,
             title: String? = nil,
             allowPendingWindow: Bool = false,
             secureInput: Bool = IsSecureEventInputEnabled()
         ) throws {
             try Task.checkCancellation()
+            let effectiveBundleId = bundleId ?? target.appId
+            if effectiveBundleId != target.appId {
+                // Always enforce policy on the requested parent target as well as the child helper.
+                if case let .deny(code, message) = policy.evaluateAppAccess(
+                    bundleId: target.appId,
+                    secureInputActive: secureInput
+                ) {
+                    throw ComputerAPIError(httpStatus: 403, code: code, message: message)
+                }
+            }
+            let effectiveTarget = effectiveBundleId == target.appId
+                ? target
+                : Target(appId: effectiveBundleId, windowId: nil)
             let decision: PolicyDecision
             if allowPendingWindow && AccessibilityEngine.nonEmptyTitle(title) == nil {
-                decision = policy.evaluateAppAccess(bundleId: target.appId, secureInputActive: secureInput)
+                decision = policy.evaluateAppAccess(bundleId: effectiveBundleId, secureInputActive: secureInput)
             } else {
                 decision = policy.evaluateInput(
-                    target: target, windowTitle: title, isSecureEventInputEnabled: secureInput
+                    target: effectiveTarget, windowTitle: title, isSecureEventInputEnabled: secureInput
                 )
             }
             if case let .deny(code, message) = decision {
@@ -478,7 +515,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
             static var current: Self? {
                 guard let app = NSWorkspace.shared.frontmostApplication, !app.isTerminated,
-                      app.processIdentifier > 0, let id = app.bundleIdentifier, !id.isEmpty else { return nil }
+                      app.processIdentifier > 0,
+                      let id = AccessibilityEngine.effectiveBundleId(for: app),
+                      !id.isEmpty else { return nil }
                 return Self(pid: app.processIdentifier, bundleId: id)
             }
         }
@@ -516,8 +555,84 @@ public final class AccessibilityEngine: @unchecked Sendable {
                              message: "Could not verify the requested foreground application or window.")
         }
 
-        func verify(_ app: NSRunningApplication) throws {
-            guard !app.isTerminated, app.processIdentifier > 0, app.bundleIdentifier == target.appId else {
+        /// Returns true when `targetAppId` is CrossOver or a CrossOver bottle stub
+        /// (`com.codeweavers.CrossOverHelper.<bottle>.<hash>`).
+        static func isCrossOverTarget(_ targetAppId: String) -> Bool {
+            targetAppId == "com.codeweavers.CrossOver"
+                || targetAppId.hasPrefix("com.codeweavers.CrossOverHelper.")
+        }
+
+        /// Returns true when `candidateBundleId` belongs to a CrossOver or Wine process
+        /// (including unbundled `wineloader` / `wine64-preloader` / `wine-preloader`).
+        static func isCrossOverOrWineCandidate(_ candidateBundleId: String) -> Bool {
+            candidateBundleId.hasPrefix("com.codeweavers.")
+                || candidateBundleId.hasPrefix("org.winehq.")
+                || candidateBundleId.hasPrefix("unbundled.wine")
+        }
+
+        /// Returns true when `candidateBundleId` is an exact match for `targetAppId`,
+        /// a same-vendor dot-separated child helper (e.g. `com.valvesoftware.steam.helper`
+        /// for `com.valvesoftware.steam`), or a CrossOver/Wine process foregrounded from
+        /// a CrossOver bottle stub. Rejects case mismatches, sibling prefixes without
+        /// a dot separator (e.g. `com.valvesoftware.steam2`), and empty/malformed suffixes.
+        static func matchesTargetOrChildHelper(
+            candidateBundleId: String?,
+            targetAppId: String
+        ) -> Bool {
+            guard let candidate = candidateBundleId, !candidate.isEmpty, !targetAppId.isEmpty else {
+                return false
+            }
+            if candidate == targetAppId {
+                return true
+            }
+            if candidate.hasPrefix(targetAppId + ".") {
+                let suffix = candidate.dropFirst(targetAppId.count + 1)
+                return !suffix.isEmpty && !suffix.hasPrefix(".") && !suffix.hasSuffix(".")
+            }
+            if isCrossOverTarget(targetAppId) && isCrossOverOrWineCandidate(candidate) {
+                return true
+            }
+            return false
+        }
+
+        /// Returns true ONLY when `candidateBundleId` is a strict dot-separated child helper
+        /// of `targetAppId` (distinct from `targetAppId` itself).
+        static func isChildHelper(
+            candidateBundleId: String?,
+            targetAppId: String
+        ) -> Bool {
+            guard let candidate = candidateBundleId, candidate != targetAppId else {
+                return false
+            }
+            return matchesTargetOrChildHelper(candidateBundleId: candidate, targetAppId: targetAppId)
+        }
+
+        /// Returns true for tiny sentinel / off-screen helper windows (e.g. Steam's 1x1
+        /// sentinel window at (-15000, 16116)) that must not count as visible user UI windows.
+        static func isSentinelWindowBounds(_ rect: CGRect) -> Bool {
+            !rect.origin.x.isFinite
+                || !rect.origin.y.isFinite
+                || !rect.size.width.isFinite
+                || !rect.size.height.isFinite
+                || rect.size.width <= 2
+                || rect.size.height <= 2
+        }
+
+        func verify(_ app: NSRunningApplication, allowChildHelper: Bool = false) throws {
+            guard !app.isTerminated, app.processIdentifier > 0 else {
+                throw Self.stale
+            }
+            let appEffectiveId = AccessibilityEngine.effectiveBundleId(for: app)
+            let matches: Bool
+            if allowChildHelper && target.windowId == nil {
+                matches = Self.matchesTargetOrChildHelper(
+                    candidateBundleId: appEffectiveId,
+                    targetAppId: target.appId
+                )
+            } else {
+                matches = appEffectiveId == target.appId
+            }
+            guard matches else {
                 throw Self.stale
             }
             if let id = target.windowId, AccessibilityEngine.windowOwnerPIDMap()[id] != app.processIdentifier {
@@ -528,9 +643,38 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         /// Both launch and focus acknowledge just the observed owner. A sibling instance or
         /// a merely visible window of the same process is not proof of the requested focus.
-        func receipt(_ snapshot: AppsResult, pid: pid_t) throws -> AppsResult {
-            guard let app = snapshot.apps.first(where: { $0.pid == pid }), app.appId == target.appId, app.frontmost else {
+        /// When `allowChildHelper` is enabled (unpinned activation only), accepts a verified
+        /// same-vendor child helper ONLY after enforcing full policy checks against the helper's
+        /// bundle ID and live window title.
+        func receipt(
+            _ snapshot: AppsResult,
+            pid: pid_t,
+            allowChildHelper: Bool = false,
+            secureInput: Bool = IsSecureEventInputEnabled()
+        ) throws -> AppsResult {
+            guard let app = snapshot.apps.first(where: { $0.pid == pid }), app.frontmost else {
                 throw Self.stale
+            }
+            let matchesBundle: Bool
+            if allowChildHelper && target.windowId == nil {
+                matchesBundle = Self.matchesTargetOrChildHelper(
+                    candidateBundleId: app.appId,
+                    targetAppId: target.appId
+                )
+            } else {
+                matchesBundle = app.appId == target.appId
+            }
+            guard matchesBundle else {
+                throw Self.stale
+            }
+            if app.appId != target.appId {
+                let focusedTitle = app.windows.first(where: \.focused)?.title ?? app.windows.first?.title
+                try authorize(
+                    bundleId: app.appId,
+                    title: focusedTitle,
+                    allowPendingWindow: app.windows.isEmpty,
+                    secureInput: secureInput
+                )
             }
             let focusedID = app.windows.first(where: \.focused)?.windowId
             guard target.windowId == nil || focusedID == target.windowId else { throw Self.stale }
@@ -591,7 +735,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
             init(app: NSRunningApplication) {
                 self.pid = app.processIdentifier
-                self.bundleId = app.bundleIdentifier
+                self.bundleId = AccessibilityEngine.effectiveBundleId(for: app)
                 self.isTerminated = app.isTerminated
             }
         }
@@ -754,9 +898,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     try activation.authorize(title: liveMeta?.title, allowPendingWindow: liveMeta == nil)
                     _ = AXUIElementSetAttributeValue(axApp, kAXFrontmostAttribute as CFString, kCFBooleanTrue)
                 }
-                // If the running app has no on-screen windows yet, unminimize and raise its
+                // If the running app has no real on-screen windows yet (ignoring tiny 1x1
+                // sentinel windows like Steam's off-screen helper), unminimize and raise its
                 // main/first AX window (with policy + lease re-checks before every AX mutation).
-                if Self.windowIDs(forPID: pid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty {
+                if Self.windowIDs(
+                    forPID: pid,
+                    options: [.optionOnScreenOnly, .excludeDesktopElements],
+                    ignoreSentinelWindows: true
+                ).isEmpty {
                     var winObj: CFTypeRef?
                     let candidate: AXUIElement?
                     if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &winObj) == .success,
@@ -839,7 +988,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             {
                 if let opened = try? await workspace.openApplication(at: launchURL, configuration: config),
                    !opened.isTerminated,
-                   opened.bundleIdentifier == target.appId
+                   Self.effectiveBundleId(for: opened) == target.appId
                 {
                     if opened == existing {
                         openedRunning = opened
@@ -850,14 +999,105 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 }
             }
             if let opened = openedRunning {
-                return try await finishActivation(activation, app: opened, scope: scope, onActivated: onActivated)
+                return try await finishActivation(
+                    activation,
+                    app: opened,
+                    scope: scope,
+                    allowSameBundleHandoff: Activation.isCrossOverTarget(target.appId),
+                    onActivated: onActivated
+                )
             }
             try await activateRunningAppDirectly(
                 existing,
                 activation: activation,
                 source: source
             )
-            return try await finishActivation(activation, app: existing, scope: scope, onActivated: onActivated)
+            do {
+                let directResult = try await finishActivation(
+                    activation,
+                    app: existing,
+                    scope: scope,
+                    allowSameBundleHandoff: Activation.isCrossOverTarget(target.appId),
+                    onActivated: onActivated
+                )
+                let hasVisibleWindow = directResult.apps.contains { listedApp in
+                    listedApp.windows.contains { !Activation.isSentinelWindowBounds($0.bounds.cgRect) }
+                }
+                if hasVisibleWindow || sameBundlePath {
+                    return directResult
+                }
+                // Inner-bundle running app (e.g. Steam.AppBundle/Steam vs /Applications/Steam.app)
+                // came forward without any visible window: try openApplication so LaunchServices
+                // delivers kAEReopenApplication and reopens closed windows cleanly.
+                if let launchURL, let config = try? activation.launchConfiguration(at: launchURL) {
+                    let retrySecureField = isFocusedElementSecureField()
+                    if let retryForeground = Activation.Foreground.current {
+                        try authorizeActivation(
+                            activation,
+                            from: retryForeground,
+                            title: nil,
+                            allowPendingTargetWindow: true,
+                            focusedSecure: retrySecureField
+                        )
+                    } else {
+                        try activation.authorize(allowPendingWindow: true)
+                    }
+                    if let reopened = try? await workspace.openApplication(at: launchURL, configuration: config),
+                       let reopenedResult = try? await finishActivation(
+                           activation,
+                           app: reopened,
+                           scope: scope,
+                           timeout: Self.coldLaunchSettleTimeout,
+                           allowSameBundleHandoff: true,
+                           onActivated: onActivated
+                       )
+                    {
+                        return reopenedResult
+                    }
+                }
+                return directResult
+            } catch let error as ComputerAPIError where error.code == "stale_observation" && !sameBundlePath {
+                // Direct activation did not bring the inner-bundle app or its child helper to
+                // the foreground: fall back to LaunchServices openApplication(at:) with
+                // same-bundle handoff so kAEReopenApplication reopens closed windows cleanly.
+                guard let launchURL, let config = try? activation.launchConfiguration(at: launchURL) else {
+                    throw error
+                }
+                let retrySecureField = isFocusedElementSecureField()
+                if let retryForeground = Activation.Foreground.current {
+                    try authorizeActivation(
+                        activation,
+                        from: retryForeground,
+                        title: nil,
+                        allowPendingTargetWindow: true,
+                        focusedSecure: retrySecureField
+                    )
+                } else {
+                    try activation.authorize(allowPendingWindow: true)
+                }
+                let reopened: NSRunningApplication
+                do {
+                    reopened = try await workspace.openApplication(at: launchURL, configuration: config)
+                } catch is CancellationError {
+                    throw CancellationError()
+                } catch let apiError as ComputerAPIError {
+                    throw apiError
+                } catch {
+                    throw ComputerAPIError(
+                        httpStatus: 500,
+                        code: "action_failed",
+                        message: "Failed to reopen '\(target.appId)': \(error.localizedDescription)"
+                    )
+                }
+                return try await finishActivation(
+                    activation,
+                    app: reopened,
+                    scope: scope,
+                    timeout: Self.coldLaunchSettleTimeout,
+                    allowSameBundleHandoff: true,
+                    onActivated: onActivated
+                )
+            }
         }
 
         // Cold launch: resolve the installed `.app` bundle, verify exact bundle ID, and wrap any
@@ -933,8 +1173,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
     ) async throws -> AppsResult {
         let target = activation.target
         let axTrusted = AXIsProcessTrusted()
+        let initialTargetApp = app
         var needsRaise = axTrusted && target.windowId != nil
         var activeApp = app
+        let allowExitedCrossOverStubHandoff = allowSameBundleHandoff && Activation.isCrossOverTarget(target.appId)
+        let isParentTargetRunning: @Sendable () -> Bool = { [self] in
+            (!initialTargetApp.isTerminated && Self.effectiveBundleId(for: initialTargetApp) == target.appId)
+                || self.findRunningApp(bundleId: target.appId) != nil
+        }
         let frame = try await Self.settleActivation(timeout: timeout) { [self] in
             try activation.checkLease()
             let currentApp = activeApp
@@ -960,7 +1206,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             }
             let (stepFrame, nextApp) = try await Self.runOnAXQueue { [self] () throws -> (ActivationFrame, NSRunningApplication) in
                 var resolved = currentApp
-                if allowSameBundleHandoff && target.windowId == nil {
+                let currentBundleId = Self.effectiveBundleId(for: currentApp)
+                if allowSameBundleHandoff && target.windowId == nil && currentBundleId == target.appId {
                     let frontApp = NSWorkspace.shared.frontmostApplication
                     let runningMatch = currentApp.isTerminated ? self.findRunningApp(bundleId: target.appId) : nil
                     let decision = activation.evaluateHandoff(
@@ -993,23 +1240,80 @@ public final class AccessibilityEngine: @unchecked Sendable {
                         try activation.authorize(title: handoffMeta?.title, allowPendingWindow: handoffMeta == nil)
                         resolved = replacement
                     case .waitForReplacement:
-                        try activation.authorize(allowPendingWindow: true)
-                        return (.pending, currentApp)
+                        // CrossOver bottle stubs legitimately exit once Wine/CrossOver takes
+                        // the foreground; let the policy-checked helper block below adopt it.
+                        let hasForegroundWineHelper: Bool
+                        if allowExitedCrossOverStubHandoff,
+                           let frontApp,
+                           !frontApp.isTerminated,
+                           frontApp.processIdentifier > 0,
+                           let frontId = Self.effectiveBundleId(for: frontApp),
+                           Activation.isChildHelper(candidateBundleId: frontId, targetAppId: target.appId)
+                        {
+                            hasForegroundWineHelper = true
+                        } else {
+                            hasForegroundWineHelper = false
+                        }
+                        if !hasForegroundWineHelper {
+                            try activation.authorize(allowPendingWindow: true)
+                            return (.pending, currentApp)
+                        }
                     case .stale:
                         throw Activation.stale
                     }
                 }
+                // Helper-process / CrossOver-Wine UI support (unpinned only, e.g. Steam's UI
+                // owned by `com.valvesoftware.steam.helper` while `com.valvesoftware.steam` is
+                // running, or a CrossOver bottle launching `unbundled.wineloader`): accept a
+                // frontmost helper ONLY after enforcing policy on its effective bundle ID and
+                // live window title.
+                if target.windowId == nil,
+                   let frontApp = NSWorkspace.shared.frontmostApplication,
+                   !frontApp.isTerminated,
+                   frontApp.processIdentifier > 0,
+                   frontApp.processIdentifier != resolved.processIdentifier,
+                   let frontBundleId = Self.effectiveBundleId(for: frontApp),
+                   Activation.isChildHelper(candidateBundleId: frontBundleId, targetAppId: target.appId),
+                   (isParentTargetRunning() || allowExitedCrossOverStubHandoff)
+                {
+                    try activation.verify(frontApp, allowChildHelper: true)
+                    let helperMeta = self.findWindowMetadata(
+                        pid: frontApp.processIdentifier,
+                        windowId: nil,
+                        bundleId: frontBundleId
+                    )
+                    try activation.authorize(
+                        bundleId: frontBundleId,
+                        title: helperMeta?.title,
+                        allowPendingWindow: helperMeta == nil
+                    )
+                    resolved = frontApp
+                }
+                let resolvedBundleId = Self.effectiveBundleId(for: resolved) ?? target.appId
+                let resolvedIsHelper = Activation.isChildHelper(
+                    candidateBundleId: resolvedBundleId,
+                    targetAppId: target.appId
+                )
+                if resolvedIsHelper && !(isParentTargetRunning() || allowExitedCrossOverStubHandoff) {
+                    throw Activation.stale
+                }
                 let pid = resolved.processIdentifier
-                try activation.verify(resolved)
+                try activation.verify(resolved, allowChildHelper: resolvedIsHelper)
                 guard NSWorkspace.shared.frontmostApplication == resolved else { return (.pending, resolved) }
                 if target.windowId != nil {
                     guard self.windowPresence(target: target) == .onScreen,
                           !axTrusted || self.isFocusedInputWindow(target: target) else { return (.pending, resolved) }
-                } else if Self.windowIDs(forPID: pid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty {
-                    // Avoid AX IPC against an app that hasn't published its first window yet.
+                } else if Self.windowIDs(
+                    forPID: pid,
+                    options: [.optionOnScreenOnly, .excludeDesktopElements],
+                    ignoreSentinelWindows: true
+                ).isEmpty {
+                    // Avoid AX IPC against an app that hasn't published a real visible window yet
+                    // (or only owns an off-screen 1x1 sentinel window).
                     return (.foreground(nil), resolved)
                 }
-                let anchor = self.cursorAnchor(target: target, scope: scope)
+                let effectiveTarget = Target(appId: resolvedBundleId, windowId: target.windowId)
+                let anchor = self.cursorAnchor(target: effectiveTarget, scope: scope)
                 guard anchor == nil || anchor?.window.pid == pid else { throw Activation.stale }
                 return (.foreground(anchor), resolved)
             }
@@ -1018,6 +1322,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
         let finalApp = activeApp
         let finalPid = finalApp.processIdentifier
+        let finalBundleId = Self.effectiveBundleId(for: finalApp) ?? target.appId
+        let finalIsHelper = Activation.isChildHelper(candidateBundleId: finalBundleId, targetAppId: target.appId)
         guard case let .foreground(anchor) = frame, NSWorkspace.shared.frontmostApplication == finalApp else {
             if let id = target.windowId, windowPresence(target: target) == .offSpace {
                 throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
@@ -1026,16 +1332,27 @@ public final class AccessibilityEngine: @unchecked Sendable {
             }
             throw Activation.stale
         }
-        let finalTitle = Self.nonEmptyTitle(findWindowMetadata(pid: finalPid, windowId: target.windowId, bundleId: target.appId)?.title)
+        if finalIsHelper && !(isParentTargetRunning() || allowExitedCrossOverStubHandoff) {
+            throw Activation.stale
+        }
+        let finalTitle = Self.nonEmptyTitle(findWindowMetadata(pid: finalPid, windowId: target.windowId, bundleId: finalBundleId)?.title)
             ?? Self.nonEmptyTitle(anchor?.window.title)
         let noOnScreenWindows = (anchor == nil)
-            && Self.windowIDs(forPID: finalPid, options: [.optionOnScreenOnly, .excludeDesktopElements]).isEmpty
-        try activation.authorize(title: finalTitle, allowPendingWindow: noOnScreenWindows)
+            && Self.windowIDs(
+                forPID: finalPid,
+                options: [.optionOnScreenOnly, .excludeDesktopElements],
+                ignoreSentinelWindows: target.windowId == nil
+            ).isEmpty
+        try activation.authorize(
+            bundleId: finalBundleId,
+            title: finalTitle,
+            allowPendingWindow: noOnScreenWindows
+        )
         await onActivated(anchor)
         let result = await Self.runOnAXQueue { [self] in self.listApps(onlyPID: finalPid) }
         try activation.checkLease()
         guard NSWorkspace.shared.frontmostApplication == finalApp else { throw Activation.stale }
-        return try activation.receipt(result, pid: finalPid)
+        return try activation.receipt(result, pid: finalPid, allowChildHelper: finalIsHelper)
     }
 
     /// Performs AX window management operations (`move`, `resize`, `minimize`, `zoom`, `close`)
@@ -1444,7 +1761,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// fall back to the first/main window for this window-external surface.
     private func applicationMenu(target: Target, expectedWindow: AXUIElement? = nil) -> ApplicationMenu? {
         guard AXIsProcessTrusted(), let app = findRunningApp(bundleId: target.appId, windowId: target.windowId),
-              app.activationPolicy == .regular, !app.isHidden, app.bundleIdentifier == target.appId,
+              app.activationPolicy == .regular, !app.isHidden, Self.effectiveBundleId(for: app) == target.appId,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return nil }
         let pid = app.processIdentifier
         let axApp = AXUIElementCreateApplication(pid)
@@ -1807,7 +2124,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     public func frontmostAppId() -> String? {
-        NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        NSWorkspace.shared.frontmostApplication.flatMap(Self.effectiveBundleId(for:))
     }
 
     public func isFocusedElementSecure(target: Target? = nil) -> Bool {
@@ -2067,7 +2384,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         bundleIDByPID.reserveCapacity(runningApps.count)
         for app in runningApps {
             let appPID = app.processIdentifier
-            if let bid = app.bundleIdentifier, !bid.isEmpty {
+            if let bid = Self.effectiveBundleId(for: app), !bid.isEmpty {
                 bundleIDByPID[appPID] = bid
             } else if bundleIDByPID[appPID] == nil {
                 bundleIDByPID[appPID] = ""
@@ -2097,7 +2414,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if let existing = bundleIDByPID[pid] {
                 cachedBundleID = existing
             } else {
-                let resolved = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+                let resolved = NSRunningApplication(processIdentifier: pid).flatMap(Self.effectiveBundleId(for:)) ?? ""
                 bundleIDByPID[pid] = resolved
                 cachedBundleID = resolved
             }
@@ -2625,14 +2942,16 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     private func hasRunningApp(bundleId: String) -> Bool {
-        NSWorkspace.shared.runningApplications.contains { !$0.isTerminated && $0.bundleIdentifier == bundleId }
+        NSWorkspace.shared.runningApplications.contains {
+            !$0.isTerminated && Self.effectiveBundleId(for: $0) == bundleId
+        }
     }
 
     private func findRunningApp(bundleId: String, windowId: String? = nil) -> NSRunningApplication? {
         let running = NSWorkspace.shared.runningApplications
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let candidates: [(pid: pid_t, bundleId: String, isActive: Bool)] = running.compactMap { app in
-            guard !app.isTerminated, let bid = app.bundleIdentifier, !bid.isEmpty else { return nil }
+            guard !app.isTerminated, let bid = Self.effectiveBundleId(for: app), !bid.isEmpty else { return nil }
             return (
                 pid: app.processIdentifier,
                 bundleId: bid,
@@ -2655,7 +2974,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         ) else {
             return nil
         }
-        return running.first { !$0.isTerminated && $0.processIdentifier == pid && $0.bundleIdentifier == bundleId }
+        return running.first {
+            !$0.isTerminated && $0.processIdentifier == pid && Self.effectiveBundleId(for: $0) == bundleId
+        }
     }
 
     /// Maps Layer 0..3 `CGWindowID` strings to their owning PID across all Spaces and states.
@@ -3280,7 +3601,11 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
     }
 
-    private static func windowIDs(forPID pid: pid_t, options: CGWindowListOption) -> Set<String> {
+    private static func windowIDs(
+        forPID pid: pid_t,
+        options: CGWindowListOption,
+        ignoreSentinelWindows: Bool = false
+    ) -> Set<String> {
         guard let list = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else {
             return []
         }
@@ -3297,6 +3622,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 if CGRectMakeWithDictionaryRepresentation(boundsDict, &cgRect),
                    cgRect.width >= 1, cgRect.height >= 1
                 {
+                    if ignoreSentinelWindows && Activation.isSentinelWindowBounds(cgRect) {
+                        continue
+                    }
                     ids.insert(String(winNum.uint32Value))
                 }
             }
@@ -3312,7 +3640,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     private func findBundleId(pid: pid_t) -> String? {
-        NSRunningApplication(processIdentifier: pid)?.bundleIdentifier
+        NSRunningApplication(processIdentifier: pid).flatMap(Self.effectiveBundleId(for:))
     }
 
     private func copyRawAttribute(_ element: AXUIElement, attribute: CFString) -> Any? {
