@@ -5824,6 +5824,9 @@ export type MessageParams = {
 	"ui.chat.bridgeReceipt.unavailable_reason.offline": undefined;
 	"ui.chat.bridgeReceipt.unavailable_reason.other_account": undefined;
 	"ui.chat.bridgeReceipt.unavailable_reason.signed_out": undefined;
+	"ui.chat.canonical.access_ended.detail": undefined;
+	"ui.chat.canonical.access_ended.detail_device": { device: string };
+	"ui.chat.canonical.access_ended.title": undefined;
 	"ui.chat.canonical.aida_wake.check_again": undefined;
 	"ui.chat.canonical.aida_wake.failed_hint": undefined;
 	"ui.chat.canonical.aida_wake.failed_title": { name: string };

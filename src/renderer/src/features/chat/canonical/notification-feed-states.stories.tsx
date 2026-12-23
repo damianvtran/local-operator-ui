@@ -25,7 +25,9 @@
 import type { Meta, StoryObj } from "@storybook/react";
 import { useRef } from "react";
 import "../../../styles/index.css";
+import { DESKTOP_STREAM_DETAIL } from "../../../../../shared/desktop-stream-notice";
 import { CanonicalTranscript } from "./canonical-transcript";
+import { streamFailureNotice } from "./session-failure-notice";
 import type { TranscriptRecord, TranscriptState } from "./transcript-reducer";
 
 function transcriptOf(records: TranscriptRecord[]): TranscriptState {
@@ -105,6 +107,9 @@ function Panel({
 	records,
 	stale,
 	missing,
+	accessEnded,
+	ownerDevice,
+	connectionLost,
 	status,
 	/** SIZED TO THE CONTENT for the two sparse states — see `ConversationGone`. */
 	height = "h-[560px]",
@@ -112,6 +117,10 @@ function Panel({
 	records: TranscriptRecord[];
 	stale?: boolean;
 	missing?: boolean;
+	accessEnded?: boolean;
+	ownerDevice?: string;
+	/** The transport's own terminal notice, for the state it is told apart from. */
+	connectionLost?: boolean;
 	status: "connecting" | "live" | "unavailable";
 	height?: string;
 }) {
@@ -146,10 +155,16 @@ function Panel({
 				containerRef={containerRef}
 				isSmallView={false}
 				status={status}
-				failure={null}
+				failure={
+					connectionLost
+						? streamFailureNotice(DESKTOP_STREAM_DETAIL.connectionFailed)
+						: null
+				}
 				onReconnect={() => undefined}
 				stale={stale}
 				missing={missing}
+				accessEnded={accessEnded}
+				ownerDevice={ownerDevice}
 			/>
 		</div>
 	);
@@ -197,6 +212,52 @@ export const LoadingFirstOpen: Story = {
 export const ConversationGone: Story = {
 	render: () => (
 		<Panel height="h-[200px]" records={[]} missing status="unavailable" />
+	),
+};
+
+/**
+ * A conversation on another device that no longer shares it with this one. It is
+ * not gone and nothing is broken, so it names the device, says where access is
+ * given, and offers the one thing that can help: asking again.
+ */
+export const AccessEnded: Story = {
+	render: () => (
+		<Panel
+			height="h-[200px]"
+			records={[]}
+			missing
+			accessEnded
+			ownerDevice="studio-mac"
+			status="unavailable"
+		/>
+	),
+};
+
+/** The same state when this window never learned the owner's name. */
+export const AccessEndedUnnamedDevice: Story = {
+	render: () => (
+		<Panel
+			height="h-[200px]"
+			records={[]}
+			missing
+			accessEnded
+			status="unavailable"
+		/>
+	),
+};
+
+/**
+ * What access ending must NOT look like, and what a real connection failure must
+ * keep looking like: the rows stay, and the notice is about the transport.
+ */
+export const ConnectionLostWithPaint: Story = {
+	render: () => (
+		<Panel
+			height="h-[320px]"
+			records={CACHED_ROWS.slice(0, 2)}
+			connectionLost
+			status="unavailable"
+		/>
 	),
 };
 

@@ -131,6 +131,10 @@ const bundle = await build({
 			// imported from the test's copy would write a second store and the
 			// held notice would never see the switch this case is about.
 			'export { DEFAULT_LOCALE, setLocale } from "./src/i18n/locale.ts";',
+			// The refusal class the hook tests with `instanceof`, and the paint cache it
+			// writes: both must be this bundle's own instances to say anything.
+			'export { DesktopControlError } from "@shared/api/local-operator/desktop-api";',
+			'export { readPaint, writePaint } from "./src/renderer/src/shared/store/paint-cache.ts";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -728,6 +732,235 @@ test("a stream that never opens is retried without a receipt, within a bounded s
 	assert.equal(mounted.view().transcript.records.length, 1);
 	assert.equal(mounted.view().subscriptionId, SUBSCRIPTION);
 });
+
+/* ------------------------------------------------ remote access that ended */
+
+const DENIED = "remote_view_denied";
+
+/** The refusal frame the relay emits, with whatever the body declared. */
+const refuse = (status, code) =>
+	stream().onEvent({
+		kind: "error",
+		streamId: "s",
+		detail: DESKTOP_STREAM_DETAIL.refused(status),
+		status,
+		...(code ? { code } : {}),
+	});
+
+/** A mounted conversation with one painted row and a live stream. */
+async function mountPainted(tag) {
+	test_state.streams.length = 0;
+	test_state.historyRequests.length = 0;
+	timerQueue.length = 0;
+	test_state.network = async () => ({
+		entries: [],
+		has_more: false,
+		cursor_missing: false,
+	});
+	const module = await loadHook(tag);
+	const mounted = mountHook(module, SESSION);
+	await settle();
+	send(openFrame());
+	// An older page exists, so the cases about reads have one to ask for.
+	const frame = snapshotFrame([userEntry("m1", "hello")]);
+	frame.payload.history.has_more = true;
+	send(frame);
+	await settle();
+	// The paint's own timer backstop, so what is queued later is the case's own.
+	await runTimers();
+	assert.equal(mounted.view().status, "live");
+	assert.equal(mounted.view().transcript.records.length, 1);
+	return { module, mounted };
+}
+
+/** The denied state, whole: said once, nothing painted, nothing pending. */
+function assertAccessEnded(mounted) {
+	const view = mounted.view();
+	assert.equal(view.accessEnded, true);
+	assert.equal(
+		view.missing,
+		true,
+		"the composer and claims stand down with it",
+	);
+	assert.equal(view.status, "unavailable");
+	assert.equal(view.failure, null, "it is not a connection failure");
+	assert.equal(view.transcript.records.length, 0);
+	assert.equal(view.frontend, null);
+	assert.equal(view.heldFrontend, null);
+	assert.equal(view.cachedFrontend, null);
+	assert.equal(view.hydrated, false);
+	assert.equal(view.subscriptionId, null);
+	assert.deepEqual(
+		timerQueue.map((entry) => entry.delay),
+		[],
+		"no retry, deadline or re-check is left armed",
+	);
+}
+
+test("a stream refused with the declared code ends access at once, and Try again loads it once access is back", async () => {
+	const { module, mounted } = await mountPainted("access-stream");
+	module.writePaint(SESSION, { transcript: mounted.view().transcript });
+	assert.notEqual(module.readPaint(SESSION), null, "the cache holds the paint");
+
+	// The owner ends the live stream first; the reconnect is what hears why. A
+	// frame that was still queued to paint must not land after the answer.
+	stream().onEvent({ kind: "end", streamId: "s" });
+	await settle();
+	assert.equal(
+		mounted.view().transcript.records.length,
+		1,
+		"a drop keeps rows",
+	);
+	assert.deepEqual(await runTimers(), [500]);
+	assert.equal(test_state.streams.length, 2);
+	send(openFrame());
+	send(snapshotFrame([userEntry("m2", "queued")]));
+	refuse(403, DENIED);
+	await settle();
+	assertAccessEnded(mounted);
+	assert.equal(module.readPaint(SESSION), null, "the saved paint goes too");
+	assert.deepEqual(await runTimers({ deadline: true, recheck: true }), []);
+	assert.equal(test_state.streams.length, 2, "nothing asks again on its own");
+
+	// Still refused: the same state, not an error and not a loop.
+	mounted.view().retry();
+	await settle();
+	assert.equal(test_state.streams.length, 3, "Try again asks once");
+	assert.equal(mounted.view().missing, false, "the press is acknowledged");
+	assert.equal(mounted.view().status, "connecting");
+	refuse(403, DENIED);
+	await settle();
+	assertAccessEnded(mounted);
+
+	// Access restored: an ordinary load, asked for from the beginning.
+	mounted.view().retry();
+	await settle();
+	assert.equal(test_state.streams.length, 4);
+	assert.equal(stream().args.epoch, undefined, "no cursor from before");
+	assert.equal(stream().args.afterSeq, undefined);
+	send(openFrame());
+	send(snapshotFrame([userEntry("m1", "hello"), userEntry("m2", "again")]));
+	await settle();
+	const view = mounted.view();
+	assert.equal(view.status, "live");
+	assert.equal(view.missing, false);
+	assert.equal(view.accessEnded, undefined);
+	assert.equal(view.hydrated, true);
+	assert.deepEqual(
+		view.transcript.records.map((record) => record.id),
+		["m1", "m2"],
+		"the rows from before access ended load again",
+	);
+});
+
+test("a resync after access ended asks the owner again and clears the notice", async () => {
+	const { module, mounted } = await mountPainted("access-resync");
+	refuse(403, DENIED);
+	await settle();
+	assertAccessEnded(mounted);
+	module.resyncCanonicalSession(SESSION);
+	await settle();
+	send(openFrame());
+	send(snapshotFrame([userEntry("m1", "hello")]));
+	await settle();
+	assert.equal(mounted.view().missing, false);
+	assert.equal(mounted.view().accessEnded, undefined);
+	assert.equal(mounted.view().transcript.records.length, 1);
+});
+
+test("a history read refused with the declared code ends access, and a late refusal from before Try again does not", async () => {
+	const { module, mounted } = await mountPainted("access-history");
+	const denied = () =>
+		new module.DesktopControlError(403, "refused", undefined, DENIED);
+	let refuseLate;
+	test_state.network = () =>
+		new Promise((_, reject) => {
+			refuseLate = () => reject(denied());
+		});
+	void mounted.view().refreshTail(0, 0);
+	await settle();
+	assert.equal(typeof refuseLate, "function", "a read is out");
+	const late = refuseLate;
+
+	test_state.network = async () => {
+		throw denied();
+	};
+	await mounted.view().loadOlder();
+	await settle();
+	assertAccessEnded(mounted);
+
+	test_state.network = async () => ({
+		entries: [userEntry("m1", "hello")],
+		has_more: false,
+		cursor_missing: false,
+	});
+	mounted.view().retry();
+	await settle();
+	send(openFrame());
+	send(snapshotFrame([userEntry("m1", "hello")]));
+	await settle();
+	late();
+	await settle();
+	assert.equal(mounted.view().accessEnded, undefined);
+	assert.equal(mounted.view().status, "live");
+	assert.equal(mounted.view().transcript.records.length, 1);
+});
+
+for (const [name, answer] of [
+	["a 403 with no code", () => refuse(403)],
+	["a 403 with another code", () => refuse(403, "pairing_needs_app")],
+	["the code on another status", () => refuse(503, DENIED)],
+	["a 503", () => refuse(503)],
+	["a network drop", () => fail(DESKTOP_STREAM_DETAIL.connectionFailed)],
+	[
+		"a stream that ends",
+		() => stream().onEvent({ kind: "end", streamId: "s" }),
+	],
+]) {
+	test(`${name} keeps the painted rows and keeps retrying`, async () => {
+		const { mounted } = await mountPainted(`access-guard-${name}`);
+		const delays = [];
+		for (let attempt = 0; attempt < 6; attempt += 1) {
+			answer();
+			await settle();
+			assert.equal(mounted.view().status, "reconnecting");
+			assert.equal(mounted.view().missing, false);
+			assert.equal(mounted.view().accessEnded, undefined);
+			assert.equal(mounted.view().transcript.records.length, 1);
+			delays.push(...(await runTimers()));
+		}
+		assert.deepEqual(delays, [500, 1000, 2000, 4000, 8000, 8000]);
+		answer();
+		await settle();
+		assert.equal(mounted.view().status, "unavailable");
+		assert.notEqual(mounted.view().failure, null, "the ordinary notice");
+		assert.equal(mounted.view().missing, false);
+		assert.equal(mounted.view().transcript.records.length, 1);
+	});
+}
+
+for (const [name, status, code] of [
+	["an uncoded 403", 403, undefined],
+	["a 503", 503, undefined],
+	["a network failure", null, undefined],
+]) {
+	test(`a history read that fails with ${name} keeps the conversation as it was`, async () => {
+		const { module, mounted } = await mountPainted(`access-read-${status}`);
+		test_state.network = async () => {
+			throw new module.DesktopControlError(status, "failed", undefined, code);
+		};
+		const before = test_state.historyRequests.length;
+		await mounted.view().loadOlder();
+		await settle();
+		assert.ok(test_state.historyRequests.length > before, "a read went out");
+		assert.equal(mounted.view().olderFailed, true, "and its failure is stated");
+		assert.equal(mounted.view().status, "live");
+		assert.equal(mounted.view().missing, false);
+		assert.equal(mounted.view().accessEnded, undefined);
+		assert.equal(mounted.view().transcript.records.length, 1);
+		assert.equal(stream().disposed, false, "the stream is left alone");
+	});
+}
 
 test("an applied snapshot page is what proves history, and a missing one stays unproven until the reconcile lands", async () => {
 	test_state.streams.length = 0;

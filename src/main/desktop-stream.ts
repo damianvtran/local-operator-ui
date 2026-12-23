@@ -14,7 +14,10 @@
  */
 
 import { randomBytes } from "node:crypto";
-import { DESKTOP_STREAM_DETAIL } from "../shared/desktop-stream-notice";
+import {
+	DESKTOP_STREAM_DETAIL,
+	declaredRefusalCode,
+} from "../shared/desktop-stream-notice";
 import { appendJournalOrderIds } from "../shared/journal-order-query";
 import {
 	type SnapshotReceipt,
@@ -57,6 +60,38 @@ const SILENCE_TIMEOUT_MS = 45_000;
 
 /** Watchdog cadence: fine enough to bound detection, coarse enough to be free. */
 const WATCHDOG_TICK_MS = 1_000;
+
+/**
+ * How long a refusal waits for its own body before it is reported without one.
+ *
+ * The body only adds a category to an answer the status line already gave, so a
+ * backend that stalls after its headers must not hold the refusal (and with it
+ * the pane's retry) back.
+ */
+const REFUSAL_BODY_TIMEOUT_MS = 1_000;
+
+/**
+ * The category a refused stream declared, or `undefined` for every refusal that
+ * carries none: no JSON body, one that does not parse, one that is late.
+ */
+async function refusalCode(response: Response): Promise<string | undefined> {
+	const type = response.headers.get("content-type") ?? "";
+	if (!type.includes("application/json")) return undefined;
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const body = await Promise.race([
+			response.json() as Promise<unknown>,
+			new Promise<undefined>((resolve) => {
+				timer = setTimeout(() => resolve(undefined), REFUSAL_BODY_TIMEOUT_MS);
+			}),
+		]);
+		return declaredRefusalCode(body);
+	} catch {
+		return undefined;
+	} finally {
+		clearTimeout(timer);
+	}
+}
 
 /** Relay frame cap, matching the backend's per-frame bound. */
 const MAX_FRAME_BYTES = 8 * 1024 * 1024;
@@ -271,6 +306,11 @@ export type RelayEvent =
 			 * gone (M6).
 			 */
 			status?: number;
+			/**
+			 * The category the refusal body declared (`detail.code`), when it did:
+			 * the difference between two refusals that share a status.
+			 */
+			code?: string;
 	  }
 	| { streamId: string; kind: "end" };
 
@@ -484,6 +524,7 @@ export class DesktopStreamRelay {
 			const mainHeadersEpochMs = firstPaint ? receiptEpochMs() : undefined;
 			let mainFirstDataEpochMs: number | undefined;
 			if (!response.ok || !response.body) {
+				const code = await refusalCode(response);
 				emit({
 					streamId,
 					kind: "error",
@@ -492,6 +533,7 @@ export class DesktopStreamRelay {
 					// from "this transport is down". Both are refusals; only one of
 					// them is about the session, and the two need different words.
 					status: response.status,
+					...(code ? { code } : {}),
 				});
 				return;
 			}

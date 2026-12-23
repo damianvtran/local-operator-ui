@@ -251,6 +251,20 @@ test("the tombstone notice is its own only for session_temporary_deleted", () =>
 	}
 });
 
+test("a remote conversation that is no longer shared says so and offers to ask again", () => {
+	const named = missingSessionNotice(false, true, " studio-mac ");
+	assert.equal(named.kind, "access-ended");
+	assert.equal(named.title, "ui.chat.canonical.access_ended.title");
+	assert.equal(named.device, "studio-mac");
+	assert.equal(named.action, "ui.common.actions.retry_again");
+	for (const unknown of [undefined, null, "", "  "])
+		assert.equal(missingSessionNotice(false, true, unknown).device, null);
+	assert.equal(
+		missingSessionNotice(false, false, "studio-mac").kind,
+		"generic",
+	);
+});
+
 /* -------------------------------------------------------------- wire */
 
 const SESSION = "2d5ad5da0025";

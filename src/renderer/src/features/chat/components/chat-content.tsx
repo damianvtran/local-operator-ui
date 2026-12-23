@@ -1589,8 +1589,38 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * state - and the tombstone, and must not be cleared by a catalogue page that
 		 * still lists an id whose own stream has 404'd.
 		 */
+		/*
+		 * A remote conversation this device may no longer view is refused however the
+		 * catalogue lists it: its row can outlive the access, and the row is what
+		 * names the owner. A delete still outranks it, as the truer statement.
+		 */
+		const accessEnded = !sessionGone && canonical?.view.accessEnded === true;
 		const gone =
-			sessionGone || (canonical?.view.missing === true && !listedNow);
+			sessionGone ||
+			accessEnded ||
+			(canonical?.view.missing === true && !listedNow);
+		/*
+		 * THE OWNER'S NAME, REMEMBERED WHILE THE PANE IS OPEN: the row can leave the
+		 * catalogue in the same moment access ends, which is exactly when the notice
+		 * needs the name. Keyed by conversation so one pane never names another's.
+		 */
+		const listedOwner = useCanonicalSessionsStore((state) => {
+			const row = sessionId
+				? state.sessionsById
+					? state.sessionsById[sessionId]
+					: state.sessions?.find((entry) => entry.session_id === sessionId)
+				: undefined;
+			return row?.locality === "remote" && row.owner_device_name
+				? row.owner_device_name
+				: null;
+		});
+		const lastOwner = useRef<{ sessionId: string; name: string } | null>(null);
+		if (sessionId && listedOwner)
+			lastOwner.current = { sessionId, name: listedOwner };
+		const ownerDevice =
+			lastOwner.current?.sessionId === sessionId
+				? (lastOwner.current?.name ?? null)
+				: null;
 		const conversationUnavailable =
 			sessionGone || canonical?.view.missing === true;
 		/*
@@ -3347,6 +3377,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 													temporaryEnabled &&
 													canonical.view.temporaryDeleted === true
 												}
+												accessEnded={accessEnded}
+												ownerDevice={ownerDevice}
 												sideConversation={sideConversationTarget}
 												/*
 												 * The cached paint's own THREE facts, beside the rows it seeded: where

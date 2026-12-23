@@ -58,6 +58,35 @@ export const DESKTOP_STREAM_DETAIL = {
 	refusedWithoutStatus: "The event stream was refused.",
 } as const;
 
+/**
+ * The code the desktop plane declares (403, `detail.code`) when the device that
+ * owns a remote conversation says this device may no longer view it.
+ *
+ * An ANSWER about the conversation, not a fault of the connection: asking again
+ * on a timer gets the same answer, so the pane stops and says so. It is not
+ * permanent either, which is what separates it from a 404: once the owner grants
+ * access again the next read succeeds.
+ *
+ * Matched on the code and never on the bare status. An older backend sends a
+ * 403 without it, and that stays an ordinary refusal with its ordinary retries.
+ */
+export const REMOTE_VIEW_DENIED_CODE = "remote_view_denied";
+
+/** A machine code: short, one word, no prose, no URL and no room for a token. */
+const REFUSAL_CODE = /^[a-z][a-z0-9_.]{0,63}$/;
+
+/**
+ * The category a refusal body declares at `detail.code`, or `undefined`.
+ *
+ * Only a code-shaped value passes, because the relay forwards this to the
+ * renderer and its rule is that no part of a response body travels as prose.
+ */
+export function declaredRefusalCode(body: unknown): string | undefined {
+	const detail = (body as { detail?: unknown } | null | undefined)?.detail;
+	const code = (detail as { code?: unknown } | null | undefined)?.code;
+	return typeof code === "string" && REFUSAL_CODE.test(code) ? code : undefined;
+}
+
 /** What the reader can do about the failure, if anything. */
 export type SessionFailureAction = "reconnect";
 
