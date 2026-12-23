@@ -1084,6 +1084,9 @@ export function useScrollPaging({
 			pinnedRef.current = true;
 			lastObservedTop.current = el.scrollTop;
 			lastObservedRange.current = range;
+			// A pin re-taken here is a NEW viewport: seed the row comparison
+			// instead of inheriting a sample from before the reader left.
+			tailAnchor.current = sampleAnchor();
 		}
 		if (range <= 1) {
 			anchor.current = { sample: null, until: 0, inputRevision: 0 };
@@ -2242,6 +2245,9 @@ export function useScrollPaging({
 				lastReaderDirection.current = null;
 				lastObservedTop.current = el.scrollTop;
 				lastObservedRange.current = scrollRange(el);
+				// A scroll-to-tail flight or a disclosure close lands somewhere
+				// else in the conversation; the row sample has to be this one.
+				tailAnchor.current = sampleAnchor();
 				anchor.current = { sample: null, until: 0, inputRevision: 0 };
 				layout.drop();
 			},
@@ -2259,6 +2265,7 @@ export function useScrollPaging({
 		publishStart,
 		schedule,
 		clearSuspendedPin,
+		sampleAnchor,
 	]);
 
 	useEffect(() => {
@@ -2501,6 +2508,7 @@ export function useScrollPaging({
 						pinnedRef.current = true;
 						lastObservedTop.current = el.scrollTop;
 						lastObservedRange.current = scrollRange(el);
+						tailAnchor.current = sampleAnchor();
 					}
 					refreshReaderHold();
 				} else if (
@@ -2697,6 +2705,7 @@ export function useScrollPaging({
 			// Update authoritative tail-pinning state on non-own scroll events.
 			if (range <= 1) {
 				pinnedRef.current = true;
+				tailAnchor.current = sampleAnchor();
 			} else if (!flying.current && !navigating.current) {
 				// No dead zone: a sub-pixel step off the tail is still the reader
 				// leaving. The one decrease that is NOT theirs is layout clamping
@@ -2727,6 +2736,7 @@ export function useScrollPaging({
 					lastReaderDirection.current = "down";
 					if (fromTail <= 2) {
 						pinnedRef.current = true;
+						tailAnchor.current = sampleAnchor();
 					}
 				}
 			}
@@ -2820,6 +2830,7 @@ export function useScrollPaging({
 		onJumpToLatest,
 		clearSuspendedPin,
 		refreshReaderHold,
+		sampleAnchor,
 		schedule,
 		startSlotRef,
 		watchOffset,

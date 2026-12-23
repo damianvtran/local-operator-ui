@@ -1579,6 +1579,49 @@ test("a scroll-anchored drop with a longer range keeps the pin; a moved row stil
 	);
 });
 
+/*
+ * A PIN RE-TAKEN IS A NEW VIEWPORT. The row sample must come from the pin's
+ * own viewport, not from the one before the reader left or before a
+ * scroll-to-tail flight landed. Each pin-take path seeds `tailAnchor` for that
+ * reason; without it the first anchoring drop after any re-pin reads the old
+ * row at a different offset as reader travel and releases the pin again.
+ */
+test("a pin re-taken by a scroll-to-tail landing seeds the anchor sample", (t) => {
+	const hook = mountHook({ ...START_OPTIONS, scrollHeight: 6000, fromTail: 0 });
+	t.after(hook.close);
+	hook.setScrollHeight(6020);
+	hook.triggerResize(); // a normal tail write seeds the sample in THIS viewport
+	const tail = hook.scrollTop;
+	// The flight lands lower in the conversation: the top row is now elsewhere
+	// on screen (the old sample measured it at offset 20, this viewport at 60).
+	hook.setRowTop(160);
+	hook.pinToTail();
+	// Then the same anchoring shape: offset down 6, row unmoved, 124px streamed.
+	hook.setScrollHeight(6020 + 124);
+	hook.setScrollTop(tail - 6);
+	hook.triggerResize();
+	assert.equal(hook.following, true, "the re-taken pin compared its own row");
+	assert.equal(hook.scrollTop, hook.range, "carried to the new tail");
+});
+
+test("scrolling back down to the tail seeds the anchor sample", (t) => {
+	const hook = mountHook({
+		...START_OPTIONS,
+		scrollHeight: 6000,
+		fromTail: 50,
+	});
+	t.after(hook.close);
+	assert.equal(hook.following, false);
+	const tail = hook.range;
+	reach(hook, tail); // the reader arrives at the tail: the pin is taken
+	assert.equal(hook.following, true, "arrived and re-pinned");
+	hook.setScrollHeight(6000 + 124);
+	hook.setScrollTop(tail - 6);
+	hook.triggerResize();
+	assert.equal(hook.following, true, "the re-pin compared its own row");
+	assert.equal(hook.scrollTop, hook.range, "carried to the new tail");
+});
+
 test("a close at the tail cannot grant a pin it does not own", async (t) => {
 	for (const reason of [
 		"already released",
