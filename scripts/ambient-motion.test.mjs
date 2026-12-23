@@ -189,6 +189,113 @@ test("only a mounted app shell arms the idle timer, and unmounting clears it", a
 	}
 });
 
+test("a window coming back runs React Query's focus pass; leaving does not", async () => {
+	const dom = new JSDOM("<main id='root'></main>", {
+		url: "http://localhost/",
+	});
+	const saved = new Map();
+	for (const [name, value] of Object.entries({
+		window: dom.window,
+		document: dom.window.document,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	})) {
+		saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Object.defineProperty(globalThis, name, {
+			value,
+			configurable: true,
+			writable: true,
+		});
+	}
+	let React;
+	let root;
+	let unsubscribe;
+	let client;
+	try {
+		const require = createRequire(import.meta.url);
+		React = require("react");
+		const { createRoot } = require("react-dom/client");
+		const {
+			QueryClient,
+			QueryObserver,
+			focusManager,
+		} = require("@tanstack/react-query");
+		const { outputFiles } = await build({
+			stdin: {
+				contents:
+					'export { useWindowAttention } from "./src/renderer/src/shared/hooks/use-window-attention"; export { windowAttention } from "./src/renderer/src/shared/lib/window-attention";',
+				resolveDir: process.cwd(),
+			},
+			bundle: true,
+			format: "cjs",
+			platform: "node",
+			packages: "external",
+			write: false,
+			alias: { "@shared": `${process.cwd()}/src/renderer/src/shared` },
+		});
+		const mod = { exports: {} };
+		new Function("require", "module", "exports", outputFiles[0].text)(
+			require,
+			mod,
+			mod.exports,
+		);
+		const { useWindowAttention, windowAttention } = mod.exports;
+
+		let reads = 0;
+		client = new QueryClient({
+			defaultOptions: {
+				queries: {
+					staleTime: 0,
+					retry: false,
+					gcTime: Number.POSITIVE_INFINITY,
+				},
+			},
+		});
+		client.mount();
+		const observer = new QueryObserver(client, {
+			queryKey: ["return-refresh"],
+			queryFn: async () => ++reads,
+			staleTime: 0,
+			refetchOnWindowFocus: true,
+		});
+		unsubscribe = observer.subscribe(() => {});
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(reads, 1, "mounting the observer reads once");
+
+		const Shell = () => {
+			useWindowAttention();
+			return null;
+		};
+		root = createRoot(dom.window.document.getElementById("root"));
+		await React.act(async () => root.render(React.createElement(Shell)));
+		assert.equal(reads, 1, "rendering the shell does not read");
+
+		await React.act(async () => windowAttention.setWindowAttended(false));
+		assert.equal(reads, 1, "leaving the window does not read");
+		assert.equal(
+			focusManager.isFocused(),
+			true,
+			"and does not pause the interval polls that keep statuses live",
+		);
+
+		await React.act(async () => windowAttention.setWindowAttended(true));
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		assert.equal(reads, 2, "coming back refreshes the stale query");
+
+		await React.act(async () => root.unmount());
+		root = undefined;
+	} finally {
+		unsubscribe?.();
+		client?.clear();
+		client?.unmount();
+		if (root) await React.act(async () => root.unmount());
+		dom.window.close();
+		for (const [name, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else delete globalThis[name];
+		}
+	}
+});
+
 test("a lone edge refreshes promptly and a stream of them at a bounded rate", () => {
 	assert.equal(activityRefreshDelay(60_000, true), 400);
 	assert.equal(activityRefreshDelay(60_000, false), 400);
