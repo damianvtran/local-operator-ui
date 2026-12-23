@@ -119,6 +119,7 @@ import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
 import { type WithoutParams, listSeparator, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
+import { windowAttention } from "@shared/lib/window-attention";
 import {
 	CATALOGUE_HEAD_PAGE,
 	type CanonicalSessionRow,
@@ -198,6 +199,7 @@ import {
 	peerLinkDownVisibleLabel,
 	peerUncertainLabel,
 } from "../../mesh/peer-presence";
+import { activityRefreshDelay } from "../activity-refresh";
 import { focusRowAfterRemoval } from "../archive-confirm";
 import { ARCHIVE_FAILURE_TOAST_MS } from "../archive-undo";
 import {
@@ -1157,8 +1159,6 @@ const CHAT_SIDEBAR_FEED_PICK = [
 	"catalogueRevision",
 	"activityRevision",
 ] as const;
-
-const ACTIVITY_REFRESH_DEBOUNCE_MS = 400;
 
 const selectSidebarPairingCause = (signal: ServerHealthSignal | undefined) =>
 	signal?.snapshot && !signal.snapshot.pairing.available
@@ -2460,6 +2460,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 		localStorage.setItem("chat-sidebar-disclosures", JSON.stringify(expanded));
 	}, [expanded]);
 	const activityRefreshTimerRef = useRef<number | null>(null);
+	const lastActivityRefreshAtRef = useRef(0);
+	const runActivityRefresh = useCallback(() => {
+		if (activityRefreshTimerRef.current !== null)
+			window.clearTimeout(activityRefreshTimerRef.current);
+		activityRefreshTimerRef.current = null;
+		lastActivityRefreshAtRef.current = Date.now();
+		void refreshCatalogue();
+	}, [refreshCatalogue]);
 	const lastCatalogueRevRef = useRef(feed.catalogueRevision);
 	const lastActivityRevRef = useRef(feed.activityRevision);
 
@@ -2520,27 +2528,35 @@ export const ChatSidebar = memo(function ChatSidebar({
 		void refreshCatalogue();
 	}, [ready, feed.available, feed.catalogueRevision, refreshCatalogue]);
 
-	// Coalesce bursty completion/status activity edges onto a 400 ms trailing
-	// refresh so multi-session activity spikes do not hammer `sessions.list`.
+	// Coalesce completion/status activity edges (`activityRefreshDelay`). An armed
+	// refresh is left alone by later edges: it reads the list as it is when it
+	// fires, and re-arming per edge postponed it for as long as edges kept coming.
 	useEffect(() => {
 		const prev = lastActivityRevRef.current;
 		lastActivityRevRef.current = feed.activityRevision;
 		if (!ready || !feed.available) return;
 		if (feed.activityRevision === prev) return;
-		if (activityRefreshTimerRef.current !== null) {
-			window.clearTimeout(activityRefreshTimerRef.current);
-		}
-		activityRefreshTimerRef.current = window.setTimeout(() => {
-			activityRefreshTimerRef.current = null;
-			void refreshCatalogue();
-		}, ACTIVITY_REFRESH_DEBOUNCE_MS);
+		if (activityRefreshTimerRef.current !== null) return;
+		activityRefreshTimerRef.current = window.setTimeout(
+			runActivityRefresh,
+			activityRefreshDelay(
+				Date.now() - lastActivityRefreshAtRef.current,
+				windowAttention.attended(),
+			),
+		);
+	}, [ready, feed.available, feed.activityRevision, runActivityRefresh]);
+	useEffect(() => {
+		const off = windowAttention.subscribe((attended) => {
+			if (attended && activityRefreshTimerRef.current !== null)
+				runActivityRefresh();
+		});
 		return () => {
-			if (activityRefreshTimerRef.current !== null) {
-				window.clearTimeout(activityRefreshTimerRef.current);
-				activityRefreshTimerRef.current = null;
-			}
+			off();
+			if (activityRefreshTimerRef.current === null) return;
+			window.clearTimeout(activityRefreshTimerRef.current);
+			activityRefreshTimerRef.current = null;
 		};
-	}, [ready, feed.available, feed.activityRevision, refreshCatalogue]);
+	}, [runActivityRefresh]);
 	/*
 	 * A GROUP'S OWN READ, on the expansion that asks for it.
 	 *

@@ -12,6 +12,7 @@
  * this file decides only how it is painted.
  */
 
+import { SpinningLoader } from "@shared/components/common/spinning-loader";
 import { cn } from "@shared/lib/utils";
 import {
 	Check,
@@ -81,7 +82,7 @@ export const CHILD_INK: Record<ChildStatus, string> = {
 };
 
 export const SubagentStateIcon = ({ status }: { status: ChildStatus }) => {
-	const Icon = CHILD_ICON[status];
+	const Icon = status === "running" ? SpinningLoader : CHILD_ICON[status];
 	return (
 		<span
 			aria-hidden={true}
@@ -90,15 +91,9 @@ export const SubagentStateIcon = ({ status }: { status: ChildStatus }) => {
 				CHILD_INK[status],
 			)}
 		>
-			<Icon
-				className={cn(
-					"size-4",
-					// Reduced motion: the glyph holds its frame. Shape already
-					// distinguishes it, which is why motion is a bonus and not the
-					// contract.
-					status === "running" && "motion-safe:animate-spin",
-				)}
-			/>
+			{/* Reduced motion: the running glyph holds its frame. Shape already
+			 * distinguishes it, which is why motion is a bonus and not the contract. */}
+			<Icon className="size-4" />
 		</span>
 	);
 };

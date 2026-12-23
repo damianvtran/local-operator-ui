@@ -393,6 +393,17 @@ export type WindowChromeState = {
 	fullScreen: boolean;
 	maximized: boolean;
 	focused: boolean;
+	/**
+	 * Whether somebody can be working in this window: shown, not minimised and
+	 * holding the OS focus. The renderer rests its decorative motion and slows its
+	 * background refreshes on `false` (`renderer/shared/lib/window-attention.ts`).
+	 *
+	 * Beside `focused` rather than derived from it because a window that can NEVER
+	 * take focus (the `headless` and `inactive` launch modes) is always attended:
+	 * those runs exist to measure the app a user gets, so they must not be handed
+	 * the resting one.
+	 */
+	attended: boolean;
 };
 
 /** What main keeps in `window-chrome.json`: the mode, and the last known colours

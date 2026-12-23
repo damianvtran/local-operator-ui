@@ -127,6 +127,7 @@ import { useCheckFirstTimeUser } from "@shared/hooks/use-check-first-time-user";
 import { useLowCreditsDialog } from "@shared/hooks/use-low-credits-dialog";
 import { useNavigationGestures } from "@shared/hooks/use-navigation-gestures";
 import { useSettingsUrlBridge } from "@shared/hooks/use-settings-route";
+import { useWindowAttention } from "@shared/hooks/use-window-attention";
 import { useWindowChrome } from "@shared/hooks/use-window-chrome";
 import { useAgentMessagesOnboardingStore } from "@shared/store/agent-messages-onboarding-store";
 import {
@@ -361,6 +362,7 @@ const App: FC = () => {
 	 * renders nothing.
 	 */
 	useWindowChrome();
+	useWindowAttention();
 	/*
 	 * SETTINGS IS A DIALOG, NOT A ROUTE. The shell renders its routes over this
 	 * BACKGROUND location: the real one, except on a stale `/settings` URL, which

@@ -1,4 +1,5 @@
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
+import { SpinningLoader } from "@shared/components/common/spinning-loader";
 import {
 	Badge,
 	type BadgeProps,
@@ -32,7 +33,6 @@ import {
 	EqualApproximately,
 	HelpCircle,
 	Hourglass,
-	LoaderCircle,
 	type LucideIcon,
 	MessageCircleQuestion,
 	MessageSquare,
@@ -85,7 +85,7 @@ export type SessionMentionPillState =
 
 type SessionMentionStatusView = {
 	state: SessionMentionPillState;
-	Icon: LucideIcon | null;
+	Icon: LucideIcon | typeof SpinningLoader | null;
 	ink: string;
 	unreadDot: boolean;
 	badgeLabel: string;
@@ -201,8 +201,8 @@ export function resolveSessionMentionStatus(
 	if (mark.code === "busy") {
 		return {
 			state: "running",
-			Icon: LoaderCircle,
-			ink: "text-ink-muted motion-safe:animate-spin",
+			Icon: SpinningLoader,
+			ink: "text-ink-muted",
 			unreadDot: false,
 			badgeLabel: wireStatusLabel || t("ui.chat.voice.phase_working"),
 			badgeVariant: "info",
@@ -223,8 +223,8 @@ export function resolveSessionMentionStatus(
 	if (mark.backgroundWork || mark.code === "delegating") {
 		return {
 			state: "running",
-			Icon: LoaderCircle,
-			ink: "text-ink-muted motion-safe:animate-spin",
+			Icon: SpinningLoader,
+			ink: "text-ink-muted",
 			unreadDot: false,
 			badgeLabel:
 				backgroundWorkClause(normalizedRow) ||
