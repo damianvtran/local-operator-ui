@@ -4821,8 +4821,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated access_ended.title/detail/detail_device; other keys unchanged, prior translator i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean-with-findings",
+					"instance": "791ddab1baaa-access-ended-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-es.json",
+					"receipt_sha256": "3ea185ff99a6aaf319623b59e396ea468e8d62877b8ca9f84abdfb51e3d3b4e2",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: ES-1 NIT. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "772c42f90c0c636791982347ab48d31fe69f6e2fcf6b6f1614c35f766601e0f7",
@@ -6225,8 +6243,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated placeholder.access_ended; other keys unchanged, prior translator i18n-translator (anthropic/claude-sonnet-5-5, 2026-11-13). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-es.json",
+					"receipt_sha256": "3ea185ff99a6aaf319623b59e396ea468e8d62877b8ca9f84abdfb51e3d3b4e2",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "c81a017e28a496b6bdd2f327ec652a21ffc8541d9ae4f48a62e573af833eff93",
@@ -27814,8 +27850,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated access_ended.title/detail/detail_device; other keys unchanged, prior translator i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "changes_requested",
+					"instance": "791ddab1baaa-access-ended-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 1,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-fr.json",
+					"receipt_sha256": "cc21bc2b7f767b127b0d3d2b051387e77e2255d1bbc611596b8aa7b4cebee1dd",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: FR-1 MAJOR. Same model as the translator, different session."
+				}
+			],
+			"status": "changes_requested",
 			"superseded": [
 				{
 					"source_sha256": "772c42f90c0c636791982347ab48d31fe69f6e2fcf6b6f1614c35f766601e0f7",
@@ -29269,8 +29323,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated placeholder.access_ended; other keys unchanged, prior translator i18n-translator (anthropic/claude-sonnet-5-5, 2026-11-13). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-fr.json",
+					"receipt_sha256": "cc21bc2b7f767b127b0d3d2b051387e77e2255d1bbc611596b8aa7b4cebee1dd",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "c81a017e28a496b6bdd2f327ec652a21ffc8541d9ae4f48a62e573af833eff93",
@@ -51333,8 +51405,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated access_ended.title/detail/detail_device; other keys unchanged, prior translator i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean-with-findings",
+					"instance": "791ddab1baaa-access-ended-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-hi.json",
+					"receipt_sha256": "9b4c8bab467e2d8898d6459c5d5a324dbf36ef93f6a0438997fccb95bc55084f",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: HI-1 MINOR. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "772c42f90c0c636791982347ab48d31fe69f6e2fcf6b6f1614c35f766601e0f7",
@@ -52764,8 +52854,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated placeholder.access_ended; other keys unchanged, prior translator i18n-translator (anthropic/claude-sonnet-5-5, 2026-11-13). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-hi.json",
+					"receipt_sha256": "9b4c8bab467e2d8898d6459c5d5a324dbf36ef93f6a0438997fccb95bc55084f",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "c81a017e28a496b6bdd2f327ec652a21ffc8541d9ae4f48a62e573af833eff93",
@@ -74381,8 +74489,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated access_ended.title/detail/detail_device; other keys unchanged, prior translator i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-ru.json",
+					"receipt_sha256": "bfd70e234b02ac236bde85865be0cffe3ec7b531dee95f717318289d84061b95",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "772c42f90c0c636791982347ab48d31fe69f6e2fcf6b6f1614c35f766601e0f7",
@@ -75788,8 +75914,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated placeholder.access_ended; other keys unchanged, prior translator i18n-translator (anthropic/claude-sonnet-5-5, 2026-11-13). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-ru.json",
+					"receipt_sha256": "bfd70e234b02ac236bde85865be0cffe3ec7b531dee95f717318289d84061b95",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "c81a017e28a496b6bdd2f327ec652a21ffc8541d9ae4f48a62e573af833eff93",
@@ -97497,8 +97641,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated access_ended.title/detail/detail_device; other keys unchanged, prior translator i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-ur.json",
+					"receipt_sha256": "0465aa968702eb776cb49568e0a36c162418606af9c3ad7677a9af2cc6d9b961",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "772c42f90c0c636791982347ab48d31fe69f6e2fcf6b6f1614c35f766601e0f7",
@@ -98972,8 +99134,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated placeholder.access_ended; other keys unchanged, prior translator i18n-translator (anthropic/claude-sonnet-5-5, 2026-11-13). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-ur.json",
+					"receipt_sha256": "0465aa968702eb776cb49568e0a36c162418606af9c3ad7677a9af2cc6d9b961",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "c81a017e28a496b6bdd2f327ec652a21ffc8541d9ae4f48a62e573af833eff93",
@@ -120573,8 +120753,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated access_ended.title/detail/detail_device; other keys unchanged, prior translator i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-vi.json",
+					"receipt_sha256": "53f02e784ca08acbddc708ae450f4e0d9ac7224de7c960482cc2efd53eea4dd4",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "772c42f90c0c636791982347ab48d31fe69f6e2fcf6b6f1614c35f766601e0f7",
@@ -122016,8 +122214,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated placeholder.access_ended; other keys unchanged, prior translator i18n-translator (anthropic/claude-sonnet-5-5, 2026-11-13). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-vi.json",
+					"receipt_sha256": "53f02e784ca08acbddc708ae450f4e0d9ac7224de7c960482cc2efd53eea4dd4",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "c81a017e28a496b6bdd2f327ec652a21ffc8541d9ae4f48a62e573af833eff93",
@@ -144405,8 +144621,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated access_ended.title/detail/detail_device; other keys unchanged, prior translator i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean-with-findings",
+					"instance": "791ddab1baaa-access-ended-zh-cn",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-zh-cn.json",
+					"receipt_sha256": "e576eefd5909de28c7a5d4abaaa77fa25a3d97859f199e194bf6905aee5f270a",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: ZH-1 MINOR. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "772c42f90c0c636791982347ab48d31fe69f6e2fcf6b6f1614c35f766601e0f7",
@@ -145824,8 +146058,26 @@
 				"date": "2026-12-23",
 				"note": "Session 8fddd3ba174c translated placeholder.access_ended; other keys unchanged, prior translator i18n-translator (anthropic/claude-sonnet-5-5, 2026-11-13). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "791ddab1baaa-access-ended-zh-cn",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/791ddab1baaa-access-ended-zh-cn.json",
+					"receipt_sha256": "e576eefd5909de28c7a5d4abaaa77fa25a3d97859f199e194bf6905aee5f270a",
+					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "c81a017e28a496b6bdd2f327ec652a21ffc8541d9ae4f48a62e573af833eff93",

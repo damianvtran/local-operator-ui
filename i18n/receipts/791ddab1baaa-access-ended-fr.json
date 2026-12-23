@@ -1,0 +1,53 @@
+{
+  "instance": "791ddab1baaa-access-ended-fr",
+  "auditor": "i18n-auditor",
+  "model": "anthropic/claude-opus-5-6",
+  "date": "2026-12-23",
+  "locale": "fr",
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "fad9dd3fa504aa9c264f90ed766615c4131f1304",
+  "independence": "Independent i18n-auditor, session 791ddab1baaa. The translations were written by session 8fddd3ba174c on the same model (anthropic/claude-opus-5-6); this session wrote none of the audited bytes.",
+  "scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5. Read with the en context sidecars, the core glossary and the locale style guide at core origin/main. Static audit; no rendered evidence.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "changes_requested",
+      "sha256": {
+        "en": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+        "fr": "0d8fd05138febd7f0bf69504652cb4f6a24bd241a2016efa6fd128ad8e354e14"
+      },
+      "context_sha256": "99f5b10875ef1cdb5372dab61d1db7149fdf6d23f2d45a550971029d932b975b",
+      "reviewed_keys": [
+        "ui.chat.canonical.access_ended.title",
+        "ui.chat.canonical.access_ended.detail_device",
+        "ui.chat.canonical.access_ended.detail"
+      ],
+      "findings": [
+        {
+          "id": "FR-1",
+          "severity": "MAJOR",
+          "key": "ui.chat.canonical.access_ended.detail_device",
+          "related_keys": [
+            "ui.chat.canonical.access_ended.detail"
+          ],
+          "current": "Elle se trouve sur {device}. Autorisez-y l’accès depuis cet appareil, puis réessayez.",
+          "proposed": "Elle se trouve sur {device}. Là-bas, autorisez l’accès depuis cet appareil, puis réessayez.",
+          "proposed_related": "Elle se trouve sur un autre appareil. Là-bas, autorisez l’accès depuis cet appareil, puis réessayez.",
+          "reason": "The access has no stated target, so « y » can be read as that target: « autorisez l’accès à {device}, depuis cet appareil ». Shipped fr copy uses « depuis cet appareil/ordinateur » for where the person acts, which reinforces that reading and sends them to the wrong device. The same opening in ui.settings.integrations is safe because it names the target (« l’accès à {name} »). « Là-bas » can only be the place to act and is how ui.mesh already renders 'there'.",
+          "disposition": "Applied by this auditor at the delegating manager's request, after this receipt was recorded. This auditor is therefore the author of both replacements and does not audit them; a different auditor must."
+        }
+      ]
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "4ba5e6ef351543b8274c91302e19acddf291be9dfd60fe25e5159ed8841de650",
+        "fr": "af3bcb27afa4da67ed4ecf72bad16996d9760f8c721b1d3df2509ce76f1e291a"
+      },
+      "context_sha256": "c473f9ca65ee032f3347731d40ae94ca6729fe2762ec9bad3fcc3bf798e6bfb6",
+      "reviewed_keys": [
+        "ui.chat.composer.placeholder.access_ended"
+      ],
+      "findings": []
+    }
+  }
+}
