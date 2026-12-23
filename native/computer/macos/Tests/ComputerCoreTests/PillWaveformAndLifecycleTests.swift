@@ -1504,6 +1504,255 @@ struct PillWaveformAndLifecycleTests {
         #expect(died.requiresRebuild(comparedTo: captured))
     }
 
+    @Test("Post-registration drift check catches changes landed during AudioDeviceStart and falls back when nominal sample rate is omitted")
+    func coreAudioPostRegistrationDriftCheckAndSampleRateFallback() {
+        // 1. Sample-rate fallback prevents infinite rebuild loops on drivers omitting global nominal rate.
+        let fallbackCalled = TestAtomicCounter()
+        let directRate = CoreAudioDeviceQueries.resolveDeviceSampleRate(nominalRate: 24_000.0) {
+            fallbackCalled.increment()
+            return 48_000.0
+        }
+        #expect(directRate == 24_000.0 && fallbackCalled.value == 0)
+
+        let fallbackRate = CoreAudioDeviceQueries.resolveDeviceSampleRate(nominalRate: 0.0) {
+            fallbackCalled.increment()
+            return 48_000.0
+        }
+        #expect(fallbackRate == 48_000.0 && fallbackCalled.value == 1)
+
+        let missingRate = CoreAudioDeviceQueries.resolveDeviceSampleRate(nominalRate: 0.0) { nil }
+        #expect(missingRate == 0.0)
+
+        // 2. One-shot post-registration drift check catches AirPods A2DP -> HFP transition that happened
+        //    during AudioDeviceStart (before edge-triggered listeners were attached).
+        let captured = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: true,
+            nominalSampleRate: 48_000.0,
+            inputChannelCount: 1
+        )
+        let drifted = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: true,
+            nominalSampleRate: 24_000.0,
+            inputChannelCount: 1
+        )
+        let queue = DispatchQueue(label: "com.local-operator.computer.test-drift-check")
+
+        // Drifted + active -> notifies exactly once.
+        let driftNotifies = TestAtomicCounter()
+        schedulePostRegistrationDriftCheck(
+            capturedState: captured,
+            queue: queue,
+            queryState: { drifted },
+            isStopped: { false },
+            notify: { driftNotifies.increment() }
+        )
+        queue.sync {}
+        #expect(driftNotifies.value == 1)
+
+        // Unchanged + active -> zero notifications.
+        let stableNotifies = TestAtomicCounter()
+        schedulePostRegistrationDriftCheck(
+            capturedState: captured,
+            queue: queue,
+            queryState: { captured },
+            isStopped: { false },
+            notify: { stableNotifies.increment() }
+        )
+        queue.sync {}
+        #expect(stableNotifies.value == 0)
+
+        // Drifted + already stopped -> suppressed cleanly.
+        let stoppedNotifies = TestAtomicCounter()
+        schedulePostRegistrationDriftCheck(
+            capturedState: captured,
+            queue: queue,
+            queryState: { drifted },
+            isStopped: { true },
+            notify: { stoppedNotifies.increment() }
+        )
+        queue.sync {}
+        #expect(stoppedNotifies.value == 0)
+    }
+
+    @Test("Route change firing after preroll adoption before drainStartupPCM completes preserves buffered opening speech")
+    func routeChangeAfterPrerollAdoptionBeforeDrainCompletesPreservesOpeningSpeech() async throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let capture = VoiceCaptureID(bindingId: "b-drain-race", requestId: "req-drain", generation: "g-drain")
+
+        let chunk1: [Int16] = (0..<640).map { Int16(sin(2.0 * .pi * 240.0 * Double($0) / 16_000.0) * 0.20 * 32_767.0) }
+        let chunk2: [Int16] = (0..<640).map { Int16(sin(2.0 * .pi * 320.0 * Double($0) / 16_000.0) * 0.20 * 32_767.0) }
+        let chunk3: [Int16] = (0..<640).map { Int16(sin(2.0 * .pi * 400.0 * Double($0) / 16_000.0) * 0.20 * 32_767.0) }
+
+        try coordinator.prepareInput(for: capture)
+        let handle1 = try #require(backend.handles.first)
+        backend.pushPCM(chunk1)
+
+        // During enable()'s drainStartupPCM() replay of chunk1 (`preroll` is already nil while
+        // `startupPCM` is still non-nil []), push chunk2 onto handle1 and fire a debounced route change
+        // BEFORE drainStartupPCM() loops for its second iteration.
+        let triggered = TestAtomicCounter()
+        coordinator.setStreamCallbacks(onPCMChunk: { _, _ in
+            guard triggered.value == 0 else { return }
+            triggered.increment()
+            chunk2.withUnsafeBufferPointer { handle1.onPCM($0) }
+            handle1.changeRoute()
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
+        }, onSilenceGap: nil)
+
+        let stream = try coordinator.openVoiceStream(bindingId: "b-drain-race", streamMode: true, capture: capture)
+        #expect(triggered.value == 1)
+        #expect(backend.handles.count == 2 && handle1.stopped && !backend.handles[1].stopped)
+
+        backend.pushPCM(chunk3)
+        coordinator.disable()
+
+        var frames: [Data] = []
+        for await frame in stream { frames.append(frame) }
+        #expect(frames == [
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 0, pcm16: chunk1),
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 640, pcm16: chunk2),
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 1_280, pcm16: chunk3),
+        ])
+    }
+
+    @Test("CoreAudioHALCallbackContext.selectInputMode routes unpacked 16-bit and Float32 PCM to genericPCM")
+    func coreAudioHALSelectInputModeUnpackedPCM() {
+        // Unpacked 16-bit signed integer in 32-bit container (kAudioFormatFlagIsPacked == 0), mono & stereo.
+        let unpackedMonoInt16 = AudioStreamBasicDescription(
+            mSampleRate: 48_000.0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        let (monoUnpackedMode, _) = CoreAudioHALCallbackContext.selectInputMode(
+            hardwareFormat: unpackedMonoInt16,
+            totalInputChannels: 1
+        )
+        #expect(monoUnpackedMode == .genericPCM(bytesPerFrame: 4))
+
+        let unpackedStereoInt16 = AudioStreamBasicDescription(
+            mSampleRate: 48_000.0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger,
+            mBytesPerPacket: 8,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 8,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        let (stereoUnpackedMode, _) = CoreAudioHALCallbackContext.selectInputMode(
+            hardwareFormat: unpackedStereoInt16,
+            totalInputChannels: 2
+        )
+        #expect(stereoUnpackedMode == .genericPCM(bytesPerFrame: 8))
+
+        // Unpacked 32-bit float (kAudioFormatFlagIsPacked == 0) also routes safely to genericPCM.
+        let unpackedFloat32 = AudioStreamBasicDescription(
+            mSampleRate: 48_000.0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat,
+            mBytesPerPacket: 8,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 8,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 32,
+            mReserved: 0
+        )
+        let (unpackedFloatMode, _) = CoreAudioHALCallbackContext.selectInputMode(
+            hardwareFormat: unpackedFloat32,
+            totalInputChannels: 1
+        )
+        #expect(unpackedFloatMode == .genericPCM(bytesPerFrame: 8))
+
+        // Packed mono Int16 and packed stereo Int16 still select their fast paths.
+        let packedMonoInt16 = CoreAudioDeviceQueries.makeTargetPCM16Format(sampleRate: 24_000.0)
+        #expect(CoreAudioHALCallbackContext.selectInputMode(hardwareFormat: packedMonoInt16, totalInputChannels: 1).mode == .directMonoInt16)
+        let packedStereoInt16 = AudioStreamBasicDescription(
+            mSampleRate: 48_000.0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        #expect(CoreAudioHALCallbackContext.selectInputMode(hardwareFormat: packedStereoInt16, totalInputChannels: 2).mode == .downmixInt16)
+    }
+
+    @Test("AVFoundationVoiceBackend 3-tier chain advances directly to AVAudioEngine when primary already fell back to AudioQueue")
+    func threeTierFallbackAdvancesToAVAudioEngineWhenPrimaryFellBackToAudioQueue() throws {
+        let log = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let failHAL = OSAllocatedUnfairLock<Error?>(initialState: nil)
+        let failAQ = OSAllocatedUnfairLock<Error?>(initialState: nil)
+
+        let backend = AVFoundationVoiceBackend(
+            targetSampleRate: 16_000.0,
+            tapBufferSize: 512,
+            halStarter: { onPCM in
+                log.withLock { $0.append("hal") }
+                if let err = failHAL.withLock({ $0 }) { throw err }
+                return TestVoiceEngineHandle(onPCM: onPCM)
+            },
+            audioQueueStarter: { onPCM in
+                log.withLock { $0.append("aq") }
+                if let err = failAQ.withLock({ $0 }) { throw err }
+                return TestVoiceEngineHandle(onPCM: onPCM)
+            },
+            avAudioEngineStarter: { onPCM in
+                log.withLock { $0.append("av") }
+                return TestVoiceEngineHandle(onPCM: onPCM)
+            }
+        )
+
+        // 1. Primary succeeds on HAL -> watchdog recovery (`voiceProcessing: false`) tries AudioQueue (Tier 2).
+        _ = try backend.startAudioEngine(voiceProcessing: true) { _ in }
+        _ = try backend.startAudioEngine(voiceProcessing: false) { _ in }
+        #expect(log.withLock { $0 } == ["hal", "aq"])
+
+        // 2. Primary HAL init fails -> falls back to AudioQueue -> watchdog recovery skips AudioQueue and
+        //    advances directly to AVAudioEngine (Tier 3) instead of repeating AudioQueue.
+        log.withLock { $0.removeAll() }
+        failHAL.withLock { $0 = ComputerAPIError(httpStatus: 500, code: "audio_init_failed", message: "synthetic hal err") }
+        _ = try backend.startAudioEngine(voiceProcessing: true) { _ in }
+        _ = try backend.startAudioEngine(voiceProcessing: false) { _ in }
+        #expect(log.withLock { $0 } == ["hal", "aq", "av"])
+
+        // 3. Once HAL succeeds again on a new primary start, the flag resets so watchdog uses Tier 2 again.
+        log.withLock { $0.removeAll() }
+        failHAL.withLock { $0 = nil }
+        _ = try backend.startAudioEngine(voiceProcessing: true) { _ in }
+        _ = try backend.startAudioEngine(voiceProcessing: false) { _ in }
+        #expect(log.withLock { $0 } == ["hal", "aq"])
+
+        // 4. microphone_unavailable from Tier 1 or Tier 2 rethrows immediately without falling back.
+        log.withLock { $0.removeAll() }
+        failHAL.withLock { $0 = ComputerAPIError(httpStatus: 503, code: "microphone_unavailable", message: "no mic") }
+        #expect(throws: ComputerAPIError.self) {
+            _ = try backend.startAudioEngine(voiceProcessing: true) { _ in }
+        }
+        #expect(log.withLock { $0 } == ["hal"])
+
+        log.withLock { $0.removeAll() }
+        failHAL.withLock { $0 = nil }
+        failAQ.withLock { $0 = ComputerAPIError(httpStatus: 503, code: "microphone_unavailable", message: "no mic") }
+        #expect(throws: ComputerAPIError.self) {
+            _ = try backend.startAudioEngine(voiceProcessing: false) { _ in }
+        }
+        #expect(log.withLock { $0 } == ["aq"])
+    }
+
     // MARK: - 4. DiscoveryStore Supersession Protection
 
     @Test("DiscoveryStore yields without clobbering host.json when superseded by a newer live instance")

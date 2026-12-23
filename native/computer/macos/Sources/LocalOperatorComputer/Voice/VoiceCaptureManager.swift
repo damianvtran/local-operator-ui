@@ -354,10 +354,28 @@ enum CoreAudioDeviceQueries {
         return format
     }
 
+    static func resolveDeviceSampleRate(
+        nominalRate: Double,
+        formatSampleRate: () -> Double?
+    ) -> Double {
+        if nominalRate > 0 { return nominalRate }
+        if let fallback = formatSampleRate(), fallback > 0 { return fallback }
+        return 0.0
+    }
+
     static func queryDeviceState(for capturedDeviceID: AudioDeviceID) -> DeviceAudioState {
         let currentDefault = defaultInputDeviceID() ?? AudioDeviceID(kAudioObjectUnknown)
         let alive = isDeviceAlive(capturedDeviceID)
-        let rate = alive ? nominalSampleRate(capturedDeviceID) : 0.0
+        let rate: Double
+        if alive {
+            // Fall back to the hardware stream format rate when a driver omits the global
+            // nominal sample rate property so we never trigger an infinite rebuild loop.
+            rate = resolveDeviceSampleRate(nominalRate: nominalSampleRate(capturedDeviceID)) {
+                queryHardwareInputFormat(capturedDeviceID)?.mSampleRate
+            }
+        } else {
+            rate = 0.0
+        }
         let channels = alive ? inputChannelCount(capturedDeviceID) : 0
         return DeviceAudioState(
             defaultDeviceID: currentDefault,
@@ -404,6 +422,43 @@ private struct CoreAudioRegisteredListener {
     let block: AudioObjectPropertyListenerBlock
 }
 
+/// Evaluates current device state against the state captured at `start()` and invokes `notify`
+/// only when a material drift occurred while the handle is still active.
+@discardableResult
+func evaluateCoreAudioDeviceDrift(
+    capturedState: CoreAudioDeviceQueries.DeviceAudioState,
+    queryState: () -> CoreAudioDeviceQueries.DeviceAudioState,
+    isStopped: () -> Bool,
+    notify: () -> Void
+) -> Bool {
+    guard !isStopped() else { return false }
+    let current = queryState()
+    guard current.requiresRebuild(comparedTo: capturedState) else { return false }
+    notify()
+    return true
+}
+
+/// Dispatches a one-shot state check on `queue` immediately after registering edge-triggered
+/// CoreAudio property listeners so a Bluetooth A2DP -> HFP transition that landed during
+/// `AudioDeviceStart` (before listener registration) triggers recovery without waiting for
+/// the 1.2 s stall watchdog.
+func schedulePostRegistrationDriftCheck(
+    capturedState: CoreAudioDeviceQueries.DeviceAudioState,
+    queue: DispatchQueue,
+    queryState: @escaping @Sendable () -> CoreAudioDeviceQueries.DeviceAudioState,
+    isStopped: @escaping @Sendable () -> Bool,
+    notify: @escaping @Sendable () -> Void
+) {
+    queue.async {
+        evaluateCoreAudioDeviceDrift(
+            capturedState: capturedState,
+            queryState: queryState,
+            isStopped: isStopped,
+            notify: notify
+        )
+    }
+}
+
 private func registerCoreAudioDeviceListeners(
     deviceID: AudioDeviceID,
     capturedState: CoreAudioDeviceQueries.DeviceAudioState,
@@ -411,11 +466,16 @@ private func registerCoreAudioDeviceListeners(
     isStopped: @escaping @Sendable () -> Bool,
     notify: @escaping @Sendable () -> Void
 ) -> [CoreAudioRegisteredListener] {
+    let queryCurrent: @Sendable () -> CoreAudioDeviceQueries.DeviceAudioState = {
+        CoreAudioDeviceQueries.queryDeviceState(for: deviceID)
+    }
     let block: AudioObjectPropertyListenerBlock = { _, _ in
-        guard !isStopped() else { return }
-        let current = CoreAudioDeviceQueries.queryDeviceState(for: deviceID)
-        guard current.requiresRebuild(comparedTo: capturedState) else { return }
-        notify()
+        evaluateCoreAudioDeviceDrift(
+            capturedState: capturedState,
+            queryState: queryCurrent,
+            isStopped: isStopped,
+            notify: notify
+        )
     }
     let targets: [(AudioObjectID, AudioObjectPropertyAddress)] = [
         (AudioObjectID(kAudioObjectSystemObject), CoreAudioDeviceQueries.defaultInputAddress),
@@ -433,6 +493,13 @@ private func registerCoreAudioDeviceListeners(
     if registered.isEmpty {
         fputs("[voice] input_observer_unavailable\n", stderr)
     }
+    schedulePostRegistrationDriftCheck(
+        capturedState: capturedState,
+        queue: queue,
+        queryState: queryCurrent,
+        isStopped: isStopped,
+        notify: notify
+    )
     return registered
 }
 
@@ -534,7 +601,7 @@ private let halConverterInputDataProc: AudioConverterComplexInputDataProc = {
 ///   `AudioDeviceStop` + `AudioDeviceDestroyIOProcID`, and ONLY THEN calls `dispose()` to tear
 ///   down `AudioConverterRef` and free scratch buffers after CoreAudio's IO thread has exited.
 final class CoreAudioHALCallbackContext: @unchecked Sendable {
-    enum InputMode {
+    enum InputMode: Equatable {
         case directMonoFloat32
         case directMonoInt16
         case downmixFloat32
@@ -559,19 +626,20 @@ final class CoreAudioHALCallbackContext: @unchecked Sendable {
     ) -> (mode: InputMode, converterInputFormat: AudioStreamBasicDescription) {
         let flags = hardwareFormat.mFormatFlags
         let isBigEndian = (flags & kAudioFormatFlagIsBigEndian) != 0
+        let isPacked = (flags & kAudioFormatFlagIsPacked) != 0
         let isFloat = (flags & kAudioFormatFlagIsFloat) != 0
         let isSignedInt = (flags & kAudioFormatFlagIsSignedInteger) != 0
         let effectiveChannels = max(Int(hardwareFormat.mChannelsPerFrame), max(1, totalInputChannels))
 
-        if !isBigEndian, isFloat, hardwareFormat.mBitsPerChannel == 32 {
+        if !isBigEndian, isPacked, isFloat, hardwareFormat.mBitsPerChannel == 32 {
             let monoFloatFmt = CoreAudioDeviceQueries.makeMonoFloat32Format(sampleRate: hardwareFormat.mSampleRate)
             if effectiveChannels == 1 {
                 return (.directMonoFloat32, monoFloatFmt)
             }
             return (.downmixFloat32, monoFloatFmt)
         }
-        if !isBigEndian, isSignedInt, hardwareFormat.mBitsPerChannel == 16 {
-            if effectiveChannels == 1, (flags & kAudioFormatFlagIsPacked) != 0 {
+        if !isBigEndian, isPacked, isSignedInt, hardwareFormat.mBitsPerChannel == 16 {
+            if effectiveChannels == 1 {
                 return (.directMonoInt16, CoreAudioDeviceQueries.makeTargetPCM16Format(sampleRate: hardwareFormat.mSampleRate))
             }
             return (.downmixInt16, CoreAudioDeviceQueries.makeMonoFloat32Format(sampleRate: hardwareFormat.mSampleRate))
@@ -654,22 +722,26 @@ final class CoreAudioHALCallbackContext: @unchecked Sendable {
     /// Must only be called AFTER `AudioDeviceDestroyIOProcID` has synchronously returned
     /// (or on failed startup before `AudioDeviceStart` / in `deinit`).
     func dispose() {
-        let activeConverter: AudioConverterRef? = lock.withLock {
+        let (activeConverter, outBase, floatBase): (
+            AudioConverterRef?, UnsafeMutablePointer<Int16>?, UnsafeMutablePointer<Float>?
+        ) = lock.withLock {
             stopped = true
             let c = converter
             converter = nil
-            return c
+            let ob = outputScratch.baseAddress
+            outputScratch = UnsafeMutableBufferPointer<Int16>(start: nil, count: 0)
+            let fb = monoFloatScratch.baseAddress
+            monoFloatScratch = UnsafeMutableBufferPointer<Float>(start: nil, count: 0)
+            return (c, ob, fb)
         }
         if let activeConverter {
             AudioConverterDispose(activeConverter)
         }
-        if let outBase = outputScratch.baseAddress {
+        if let outBase {
             outBase.deallocate()
-            outputScratch = UnsafeMutableBufferPointer<Int16>(start: nil, count: 0)
         }
-        if let floatBase = monoFloatScratch.baseAddress {
+        if let floatBase {
             floatBase.deallocate()
-            monoFloatScratch = UnsafeMutableBufferPointer<Float>(start: nil, count: 0)
         }
     }
 
@@ -1453,13 +1525,33 @@ private final class TapConversionState: @unchecked Sendable {
     }
 }
 
-private final class AVFoundationVoiceBackend: VoiceCaptureBackend, @unchecked Sendable {
+final class AVFoundationVoiceBackend: VoiceCaptureBackend, @unchecked Sendable {
+    typealias EngineStarter = @Sendable (@escaping @Sendable (UnsafeBufferPointer<Int16>) -> Void) throws -> any VoiceAudioEngineHandle
+
     private let targetSampleRate: Double
     private let tapBufferSize: AVAudioFrameCount
+    private let lock = NSLock()
+    /// Tracks whether the most recent primary (`voiceProcessing: true`) start already fell back
+    /// at init time from Tier 1 (Direct HAL) to Tier 2 (AudioQueue), so a subsequent watchdog
+    /// recovery (`voiceProcessing: false`) advances straight to Tier 3 (AVAudioEngine) instead
+    /// of repeating the same Tier 2 backend.
+    private var primaryFellBackToAudioQueue = false
+    private let halStarter: EngineStarter?
+    private let audioQueueStarter: EngineStarter?
+    private let avAudioEngineStarter: EngineStarter?
 
-    init(targetSampleRate: Double, tapBufferSize: AVAudioFrameCount) {
+    init(
+        targetSampleRate: Double,
+        tapBufferSize: AVAudioFrameCount,
+        halStarter: EngineStarter? = nil,
+        audioQueueStarter: EngineStarter? = nil,
+        avAudioEngineStarter: EngineStarter? = nil
+    ) {
         self.targetSampleRate = targetSampleRate
         self.tapBufferSize = tapBufferSize
+        self.halStarter = halStarter
+        self.audioQueueStarter = audioQueueStarter
+        self.avAudioEngineStarter = avAudioEngineStarter
     }
 
     func microphonePermissionState() -> PermissionState {
@@ -1486,22 +1578,59 @@ private final class AVFoundationVoiceBackend: VoiceCaptureBackend, @unchecked Se
         // Primary (`voiceProcessing: true`): Direct CoreAudio input-only HAL IOProc + AudioConverter
         // (~68 ms warm / ~175 ms cold, ~2.6 ms teardown, no AQME linger or CADefaultDeviceAggregate).
         // Secondary (`voiceProcessing: false` watchdog recovery, or HAL init fallback): AudioQueueNewInput.
-        // Tertiary: standard non-VPIO AVAudioEngine.
+        // Tertiary: standard non-VPIO AVAudioEngine (also chosen directly on watchdog recovery when
+        // primary already fell back to AudioQueue at init time).
         if voiceProcessing {
+            lock.withLock { primaryFellBackToAudioQueue = false }
             do {
+                if let halStarter {
+                    return try halStarter(onPCM)
+                }
                 return try CoreAudioHALVoiceHandle.start(sampleRate: targetSampleRate, onPCM: onPCM)
             } catch let apiError as ComputerAPIError where apiError.code == "microphone_unavailable" {
                 throw apiError
             } catch {
                 fputs("[voice] hal_audio_fallback\n", stderr)
             }
+            do {
+                let handle: any VoiceAudioEngineHandle
+                if let audioQueueStarter {
+                    handle = try audioQueueStarter(onPCM)
+                } else {
+                    handle = try AudioQueueVoiceHandle.start(sampleRate: targetSampleRate, onPCM: onPCM)
+                }
+                lock.withLock { primaryFellBackToAudioQueue = true }
+                return handle
+            } catch let apiError as ComputerAPIError where apiError.code == "microphone_unavailable" {
+                throw apiError
+            } catch {
+                fputs("[voice] audio_queue_fallback\n", stderr)
+            }
+            if let avAudioEngineStarter {
+                return try avAudioEngineStarter(onPCM)
+            }
+            return try startStandardAVAudioEngine(onPCM: onPCM)
         }
-        do {
-            return try AudioQueueVoiceHandle.start(sampleRate: targetSampleRate, onPCM: onPCM)
-        } catch let apiError as ComputerAPIError where apiError.code == "microphone_unavailable" {
-            throw apiError
-        } catch {
-            fputs("[voice] audio_queue_fallback\n", stderr)
+
+        let skipAudioQueue = lock.withLock { () -> Bool in
+            let alreadyOnAudioQueue = primaryFellBackToAudioQueue
+            primaryFellBackToAudioQueue = false
+            return alreadyOnAudioQueue
+        }
+        if !skipAudioQueue {
+            do {
+                if let audioQueueStarter {
+                    return try audioQueueStarter(onPCM)
+                }
+                return try AudioQueueVoiceHandle.start(sampleRate: targetSampleRate, onPCM: onPCM)
+            } catch let apiError as ComputerAPIError where apiError.code == "microphone_unavailable" {
+                throw apiError
+            } catch {
+                fputs("[voice] audio_queue_fallback\n", stderr)
+            }
+        }
+        if let avAudioEngineStarter {
+            return try avAudioEngineStarter(onPCM)
         }
         return try startStandardAVAudioEngine(onPCM: onPCM)
     }

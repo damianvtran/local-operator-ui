@@ -1309,12 +1309,10 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         routeChangeDebounce = nil
         engineGeneration &+= 1
         let next = engineGeneration
-        let isPrerolling = (preroll != nil)
-        // Preserve already-buffered preroll speech across a route change, while clearing
-        // dead/silent buffers when recovering from a stalled/zero watchdog timeout.
-        if !routeChanged || !isPrerolling {
-            startupPCM = []
-        } else if startupPCM == nil {
+        // Preserve any non-nil undrained `startupPCM` across a route change (whether still
+        // prerolling OR adopted by `enable()` just before `drainStartupPCM()` completes), while
+        // clearing dead/silent buffers when recovering from a stalled/zero watchdog timeout.
+        if !routeChanged || startupPCM == nil {
             startupPCM = []
         }
         engineHandle = nil
