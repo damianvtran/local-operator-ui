@@ -1465,9 +1465,12 @@ invitation is not proof of write access.
   applies one rule to every author, so GitHub shows "Review required", `BLOCKED`
   and "the base branch policy prohibits the merge" on a core contributor's PR too.
   That block exists for everyone else. Look the PR's author up in the core
-  contributor list in `.github/CODEOWNERS`: if they are on it, the PR's agent
-  rounds are clean and the required checks are green, merge with `--admin`. Do not
-  ask anyone for an approval.
+  contributor list in `.github/CODEOWNERS` **on `main`**, never on the PR's
+  branch, because a PR can edit that file and add its own author: `git fetch
+  origin main && git show origin/main:.github/CODEOWNERS`. If the author is on it,
+  the PR's agent rounds are clean and the required checks are green, merge; when
+  only the missing approval blocks the merge, use `--admin`. Do not ask anyone for
+  an approval.
 - **Tier 1 — the PR is a core contributor's:** `damianvtran`, `bbqben`,
   `olafagbemi`, `sherman-tsui` and `SanaKetabchi`, as listed in
   `.github/CODEOWNERS`. **No human approval is needed** (operator decision,
@@ -1487,8 +1490,8 @@ invitation is not proof of write access.
   access. It requires **both** an approving GitHub review from a core contributor
   **or a core contributor's agent** **and** a clean independent agent review. An
   agent's approval says that an agent recorded it. **Never use `--admin` on a
-  Tier-2 PR.** An agent acting for an outside contributor asks for that approval on
-  the PR.
+  Tier-2 PR.** An agent acting for an outside contributor asks for that approval in
+  a plain PR comment, with no `@`-tag and no reviewer added.
 - **Never approve your own work:** author and reviewer must be distinct agents.
   Post `### Agent review — round <N>` on the pushed head with `Reviewer:` (actual
   agent and model) and `Scope: <base>..<head>`. A stale head is not an approval;
