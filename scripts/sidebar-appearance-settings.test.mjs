@@ -859,6 +859,84 @@ test("the preview's Time section splits Today by tag only where the real list do
 	assert.equal(off.rows, 4);
 });
 
+test("the preview's Pinned splits by tag under 'By tag' only where the real list does: the tag capability", async (t) => {
+	const drawn = async (tagsAvailable, pinnedChats, tagsEnabled = false) => {
+		reset();
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled },
+			sidebarAppearance: { ...lib.DEFAULT_SIDEBAR_APPEARANCE, pinnedChats },
+		});
+		const { container } = await mount(t, settings(tagsAvailable));
+		const root = container.querySelector("[data-sidebar-appearance-preview]");
+		return {
+			heads: [...root.querySelectorAll("[data-sidebar-section-heading]")].map(
+				(n) => n.textContent.replace(TRAILING_COUNT, ""),
+			),
+			order: [
+				...root.querySelectorAll(
+					"[data-sidebar-section-heading], [data-preview-row]",
+				),
+			].map((n) =>
+				n.hasAttribute("data-preview-row")
+					? n.getAttribute("data-preview-row")
+					: n.textContent.replace(TRAILING_COUNT, ""),
+			),
+		};
+	};
+	const flat = {
+		heads: ["Pinned", "Today", "This week"],
+		order: [
+			"Pinned",
+			"report",
+			"launch",
+			"Today",
+			"question",
+			"This week",
+			"budget",
+		],
+	};
+	// No tag registry: "By tag" has nothing to split by, so Pinned draws flat as on
+	// the real list, whether or not the stored switch asks for tag sub-headings.
+	assert.deepEqual(await drawn(false, "tag"), flat);
+	assert.deepEqual(await drawn(false, "tag", true), flat);
+	// With the capability: "By tag" splits Pinned whatever Split time sections says.
+	const unsplit = {
+		heads: ["Pinned", "Work", "Home", "Today", "This week"],
+		order: [
+			"Pinned",
+			"Work",
+			"launch",
+			"Home",
+			"report",
+			"Today",
+			"question",
+			"This week",
+			"budget",
+		],
+	};
+	assert.deepEqual(await drawn(true, "tag"), unsplit);
+	assert.deepEqual(await drawn(true, "tag", true), {
+		heads: ["Pinned", "Work", "Home", "Today", "Work", "This week"],
+		order: [
+			"Pinned",
+			"Work",
+			"launch",
+			"Home",
+			"report",
+			"Today",
+			"Work",
+			"question",
+			"This week",
+			"budget",
+		],
+	});
+	// Regression guard: "One list" draws flat on both sides of the capability.
+	assert.deepEqual(await drawn(false, "list"), flat);
+	assert.deepEqual(await drawn(true, "list"), flat);
+	// Nor does "As today": no setting draws a tag group without the registry.
+	assert.deepEqual(await drawn(false, "today", true), flat);
+});
+
 test("Tag mode's preview does not depend on the Time section's tag switch", async (t) => {
 	for (const tagsEnabled of [false, true]) {
 		reset();

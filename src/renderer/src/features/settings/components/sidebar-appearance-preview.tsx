@@ -385,8 +385,14 @@ export const SidebarAppearancePreview: FC<{
 	 * registry, or the View options switch off, draws Today's rows under one heading).
 	 */
 	tagsInSections: boolean;
+	/**
+	 * Whether the backend has the tag registry (`session_tags`), whatever the View
+	 * options switch says: with no registry the real list has no tag to draw, so
+	 * Pinned under "By tag" is flat there and must be flat here.
+	 */
+	tagsAvailable: boolean;
 	appearance: SidebarAppearance;
-}> = ({ groupBy, tagsInSections, appearance }) => {
+}> = ({ groupBy, tagsInSections, tagsAvailable, appearance }) => {
 	useI18nLocale();
 	const all = samples();
 	/*
@@ -421,8 +427,8 @@ export const SidebarAppearancePreview: FC<{
 	 * they read Home then Work; split by tag they read Work then Home, which is what
 	 * lets the Pinned chats setting show. "As today" follows `tagsInSections`, so with
 	 * the time sections unsplit it is the flat list "One list" is, and "By tag"
-	 * splits whatever that setting says. Today splits by tag likewise only when
-	 * `tagsInSections` is on.
+	 * splits whatever that setting says, but only with a tag registry
+	 * (`tagsAvailable`). Today splits by tag likewise only when `tagsInSections` is on.
 	 */
 	const pinned = all
 		.filter((s) => s.pin !== undefined)
@@ -437,6 +443,7 @@ export const SidebarAppearancePreview: FC<{
 			return held.length > 0 ? [tagGroup(`${prefix}-${tag}`, tag, held)] : [];
 		});
 	const pinnedFlat =
+		!tagsAvailable ||
 		appearance.pinnedChats === "list" ||
 		(appearance.pinnedChats === "today" && !tagsInSections);
 	const arrangedGroups: Group[] =

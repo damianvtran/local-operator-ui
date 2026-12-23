@@ -466,6 +466,7 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 				groupBy={drawn}
 				// The real list's term for tag sub-headings inside a time section.
 				tagsInSections={tagsAvailable && view.tagsEnabled}
+				tagsAvailable={tagsAvailable}
 				appearance={appearance}
 			/>
 		</fieldset>
