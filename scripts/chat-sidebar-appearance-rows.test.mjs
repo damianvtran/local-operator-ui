@@ -112,6 +112,8 @@ globalThis.requestAnimationFrame = (callback) => {
 	return queuedFrames.length;
 };
 globalThis.cancelAnimationFrame = () => {};
+// jsdom ships no `CSS`; the fixture's ids are hex, which need no escaping.
+globalThis.CSS = { escape: String };
 // jsdom implements no layout, so no scrolling: the panel's own effects would
 // throw on the first render otherwise.
 DOM.window.Element.prototype.scrollIntoView = () => {};
@@ -1101,10 +1103,17 @@ const FOLD_KEY = "chat-sidebar-disclosures";
 const FOLD_ON = { ...DEFAULTS, foldHeadings: true };
 
 /** Mount with the fold map preset, read what a case asks, return the saved map. */
-async function folded(appearance, preset, read, selected, view) {
+async function folded(
+	appearance,
+	preset,
+	read,
+	selected,
+	view,
+	rows = fixtureRows(),
+) {
 	values.set(FOLD_KEY, JSON.stringify(preset));
 	let out;
-	await renderToday(fixtureRows(), SECTION, {
+	await renderToday(rows, SECTION, {
 		appearance,
 		selected,
 		view,
@@ -1587,6 +1596,165 @@ test("a row whose agent HAS a picture draws the same markup at the defaults", as
 });
 const PICTURED_ROW_DEFAULT =
 	'<span data-session-mark="avatar" class="relative flex shrink-0 size-4"><span class="relative flex shrink-0 overflow-hidden border border-control bg-sunken size-4 rounded-full" aria-hidden="true" data-agent-mark=""><span class="flex size-full items-center justify-center rounded-full bg-sunken font-medium text-ink-muted text-meta"><svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="lucide lucide-bot size-2.5" aria-hidden="true"><path d="M12 8V4H8"></path><rect width="16" height="12" x="4" y="8" rx="2"></rect><path d="M2 14h2"></path><path d="M20 14h2"></path><path d="M15 13v2"></path><path d="M9 13v2"></path></svg></span></span></span>';
+
+/** Open a row's action menu from the keyboard (Shift+F10 on the row). */
+async function openRowMenu(container, id) {
+	const button = container.querySelector(
+		`[data-session-row="${id}"] [data-chat-row]`,
+	);
+	await act(async () => button.focus());
+	await act(async () => {
+		button.dispatchEvent(
+			new DOM.window.KeyboardEvent("keydown", {
+				key: "F10",
+				shiftKey: true,
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+}
+const menuItem = (label) => {
+	const item = [
+		...document.querySelectorAll(
+			'[data-session-action-menu] [role="menuitem"]',
+		),
+	].find((node) => node.textContent.includes(label));
+	assert.ok(item, `the row menu offers ${label}`);
+	return item;
+};
+
+/** Pin a row the two ways a keyboard can: the chord on it, or its row menu. */
+const PIN_BY = {
+	chord: async (container, id) => {
+		const button = container.querySelector(
+			`[data-session-row="${id}"] [data-chat-row]`,
+		);
+		await act(async () => button.focus());
+		assert.equal(document.activeElement, button, "control: the row has focus");
+		await act(async () => {
+			button.dispatchEvent(
+				new DOM.window.KeyboardEvent("keydown", {
+					key: "p",
+					ctrlKey: true,
+					shiftKey: true,
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+	},
+	menu: async (container, id) => {
+		await openRowMenu(container, id);
+		await act(async () => menuItem("Pin conversation").click());
+	},
+};
+/** Pin `id` with Pinned preset as given; where focus is once everything settled. */
+async function pinAndRead(how, preset, id, selected) {
+	globalThis.__desktop = async (request) =>
+		request.op === "sessions.pin"
+			? { session_id: request.sessionId, pinned: request.pinned }
+			: defaultDesktop(request);
+	try {
+		return await folded(
+			FOLD_ON,
+			preset,
+			async (container) => {
+				await PIN_BY[how](container, id);
+				await act(async () => {
+					await new Promise((resolve) => setTimeout(resolve, 30));
+				});
+				const held = document.activeElement;
+				const heading = container.querySelector(
+					'[data-chat-heading-fold="pinned"]',
+				);
+				return {
+					pinned: lib.useCanonicalSessionsStore
+						.getState()
+						.sessions.find((row) => row.session_id === id)?.pinned,
+					focus:
+						held === document.body
+							? "body"
+							: held === heading
+								? "pinned heading"
+								: held
+										.closest("[data-session-row]")
+										?.getAttribute("data-session-row"),
+					open: heading?.getAttribute("aria-expanded"),
+					count: heading?.querySelector("[data-sidebar-heading-count]")
+						?.textContent,
+				};
+			},
+			selected,
+			undefined,
+			// The wire says `pinned` on every row; a row without it offers no pin.
+			fixtureRows().map((row) => ({ pinned: false, ...row })),
+		);
+	} finally {
+		globalThis.__desktop = defaultDesktop;
+		lib.useCanonicalSessionsStore.setState({ pinFacts: {} });
+	}
+}
+
+test("a keyboard pin into a folded Pinned section puts focus on that section's heading, and leaves it folded", async () => {
+	for (const how of ["chord", "menu"]) {
+		const { out, saved } = await pinAndRead(
+			how,
+			{ "section:pinned": false },
+			"aa0000000006",
+		);
+		assert.deepEqual(
+			out,
+			{ pinned: true, focus: "pinned heading", open: "false", count: "3" },
+			how,
+		);
+		assert.deepEqual(
+			saved,
+			{ "section:pinned": false },
+			`${how}: still folded`,
+		);
+	}
+});
+
+test("a keyboard pin keeps focus on the row when the row is still drawn", async () => {
+	// Pinned open: the row is drawn there.
+	const open = await pinAndRead("chord", {}, "aa0000000006");
+	assert.equal(open.out.pinned, true);
+	assert.equal(open.out.focus, "aa0000000006", "Pinned open");
+	// Pinned folded, but the current chat's row is the one a folded section keeps.
+	for (const how of ["chord", "menu"]) {
+		const current = await pinAndRead(
+			how,
+			{ "section:pinned": false },
+			"aa0000000006",
+			"aa0000000006",
+		);
+		assert.equal(current.out.pinned, true);
+		assert.equal(current.out.open, "false");
+		assert.equal(current.out.focus, "aa0000000006", `${how}: the current row`);
+	}
+});
+
+test("only a pin puts focus back in a folded Pinned: the menu's other acts keep their own hand-off", async () => {
+	// Rename opens a panel that takes focus itself; the row must not take it back.
+	const { out } = await folded(
+		FOLD_ON,
+		{ "section:pinned": false },
+		async (container) => {
+			await openRowMenu(container, "aa0000000002");
+			await act(async () => menuItem("Rename").click());
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 30));
+			});
+			return {
+				menu: document.querySelector("[data-session-action-menu]"),
+				onRow: document.activeElement.closest("[data-session-row]") !== null,
+			};
+		},
+		"aa0000000002",
+	);
+	assert.deepEqual(out, { menu: null, onRow: false });
+});
 
 /* ---------------------------------------------------------- Pinned chats */
 

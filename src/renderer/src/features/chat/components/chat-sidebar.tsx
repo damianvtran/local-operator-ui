@@ -2168,8 +2168,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 			`[data-session-row="${moved.id}"]`,
 		);
 		if (!row) {
-			// The row is gone entirely (the read removed it): nothing to correct, and the
-			// ref must not survive into the next press as a stale anchor.
+			// Pinned into a folded section: the row is not drawn, its heading is.
+			if (moved.follow) foldedPinStop(moved.id)?.focus();
+			// Otherwise the row is gone entirely (the read removed it): nothing to correct.
+			// Either way the ref must not survive into the next press as a stale anchor.
 			movedRef.current = null;
 			return;
 		}
@@ -3610,6 +3612,24 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => tagBucketsByRow(pinnedTagGroups),
 		[pinnedTagGroups],
 	);
+	/**
+	 * Where focus belongs after `id` was pinned into a FOLDED Pinned section, or null
+	 * when that is not what happened. A folded section draws no row but the current
+	 * chat's, so without this the caret falls to `document.body`. The heading stands
+	 * for the hidden row and its button is the press that shows it; the fold is the
+	 * reader's own choice, so it is not opened for them.
+	 */
+	const foldedPinStop = (id: string): HTMLElement | null => {
+		if (!pinsFolded || !pinnedIndex.has(id)) return null;
+		const section = pinnedSectionRef.current;
+		return (
+			section?.querySelector<HTMLElement>(
+				`[data-session-row="${CSS.escape(id)}"] [data-chat-row]`,
+			) ??
+			section?.querySelector<HTMLElement>("[data-chat-heading-fold]") ??
+			null
+		);
+	};
 	/** The rows a move of `id` counts over: its tag group's, or the whole flat list. */
 	const pinBucketIds = (id: string): readonly string[] =>
 		pinnedBuckets.get(id)?.ids ?? pinnedDrawnIds;
@@ -8004,6 +8024,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const menuOpenedByKeyboard = useRef(false);
 	const menuFocusReturnRef = useRef<HTMLElement | null>(null);
 	const menuHandedOffFocusRef = useRef(false);
+	/** The row this menu just pinned; every other hand-off leaves it null. */
+	const menuPinnedRowRef = useRef<string | null>(null);
 	const lastSessionMenuIdRef = useRef<string | null>(null);
 	const lastEntityMenuKeyRef = useRef<string | null>(null);
 	const reviewAfterMenuClose = useRef<(() => void) | null>(null);
@@ -10945,6 +10967,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 											menuHandedOffFocusRef.current = false;
 											menuFocusReturnRef.current = null;
 											menuOpenedByKeyboard.current = false;
+											/*
+											 * A pin commits while this menu still traps focus, so the
+											 * trap takes back the caret the pin placed; place it again
+											 * now that the menu is gone.
+											 */
+											const pinnedId = menuPinnedRowRef.current;
+											menuPinnedRowRef.current = null;
+											if (pinnedId) foldedPinStop(pinnedId)?.focus();
 											return;
 										}
 										if (tagRow) return;
@@ -10996,6 +11026,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 									{pinsEnabled && activeMenuRow.pinned !== undefined && (
 										<DropdownMenuItem
 											onSelect={() => {
+												menuPinnedRowRef.current = activeMenuRow.session_id;
 												menuHandedOffFocusRef.current = true;
 												handleToggleRowPin(activeMenuRow, {
 													follow: true,
