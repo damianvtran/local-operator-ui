@@ -2098,9 +2098,9 @@ test("the View options finish scrolls with the leading padding, not the viewport
 	);
 });
 
-test("the component draws the band's controls and the popover's four groups", () => {
+test("the component draws the band's one control and the popover's four groups", () => {
 	// The markup assertions this suite can make about a component it cannot
-	// render: the three icon-only buttons exist, each is named for a screen
+	// render: the band's one icon-only button exists, is named for a screen
 	// reader, and each of the popover's groups is drawn. A control that lost its
 	// `aria-label` would be an unlabelled button, and that is a real regression
 	// rather than a style question - so it is pinned here beside the menu's
@@ -2119,11 +2119,19 @@ test("the component draws the band's controls and the popover's four groups", ()
 	for (const hook of [
 		"data-sidebar-band",
 		"data-sidebar-view-options",
-		"data-sidebar-create",
 		"data-sidebar-page-more",
-		"data-sidebar-open-agent",
 	]) {
 		assert.ok(source.includes(hook), `${hook} is not drawn`);
+	}
+	// The band holds View options and nothing else: Search, New agent or team and
+	// Open agent were removed, and a control added back would fail here.
+	for (const hook of [
+		/data-sidebar-search/,
+		// `data-sidebar-create-team-header` is the Teams heading's own control.
+		/data-sidebar-create(?!-team-header)/,
+		/data-sidebar-open-agent/,
+	]) {
+		assert.ok(!hook.test(source), `${hook} is drawn again`);
 	}
 	const copy = JSON.parse(
 		readFileSync("src/i18n/catalogues/en/ui.chat.sidebar_view.json", "utf8"),
@@ -2156,61 +2164,56 @@ test("the component draws the band's controls and the popover's four groups", ()
 	assert.ok(
 		source.includes('navigate("/agents?create=agent")') &&
 			source.includes('navigate("/agents?create=team")'),
-		"the create menu is not wired to the two existing authoring flows",
+		"the Agents and Teams headings are not wired to the two authoring flows",
 	);
 	/*
-	 * Both names are catalogue messages now: the anchor is the key the control
-	 * renders, and the copy beside it is what a screen reader announces.
+	 * The name is a catalogue message: the anchor is the key the control renders,
+	 * and the copy beside it is what a screen reader announces.
 	 */
 	const sidebarCopy = JSON.parse(
 		readFileSync("src/i18n/catalogues/en/ui.chat.sidebar.json", "utf8"),
 	);
 	assert.ok(
-		source.includes('aria-label={t("ui.chat.sidebar.header.search")}'),
-		"the band's search control has no accessible name",
+		source.includes('aria-label={t("ui.chat.sidebar.header.view_options")}'),
+		"the band's view options control has no accessible name",
 	);
 	assert.equal(
-		sidebarCopy["ui.chat.sidebar.header.search"],
-		"Search chats and agents",
-		"the band's search control announces a different message",
+		sidebarCopy["ui.chat.sidebar.header.view_options"],
+		"View options",
+		"the band's view options control announces a different message",
 	);
+	// The filter field is the one place the Search name is still drawn.
 	assert.ok(
-		source.includes('aria-label={t("ui.chat.sidebar.header.open_agent")}'),
-		"the band's agent jump has no accessible name",
-	);
-	assert.equal(
-		sidebarCopy["ui.chat.sidebar.header.open_agent"],
-		"Open agent…",
-		"the band's agent jump announces a different message",
+		source.includes('aria-label={t("ui.chat.sidebar.header.search")}'),
+		"the filter field has no accessible name",
 	);
 });
 
 /*
- * THE AGENT JUMP'S SEED (issue #663): the band control opens the palette and
- * writes the agents-scope seed, in that order.
- *
- * WHAT THIS FILE CAN SAY about it: the two writes exist at the control's own
- * anchor and in the order the store's shapes want - `openCommandPalette`
- * raises the flag and does not touch the query, and the seed is written after
- * it, so both land in the one commit the palette's open-time sync reads. What
- * the seed MEANS is `palette-search.ts`'s table and is pinned in
- * `scripts/palette-search.test.mjs`; that the palette then renders seeded is
- * the story's frame and QA's walk.
+ * THE BAND HOLDS ONE CONTROL: View options. Search, New agent or team and Open
+ * agent are gone, the band is still drawn only with the list, and it stays
+ * right-aligned with no label.
  */
-test("the band's agent jump opens the palette and seeds it to the agent scope", () => {
+test("the band draws View options alone, right-aligned and unlabelled", () => {
 	const source = readFileSync(SIDEBAR, "utf8");
-	const at = source.indexOf("data-sidebar-open-agent");
-	assert.notEqual(at, -1, "the band's Open agent… control is gone");
-	const control = source.slice(at, at + 1_800);
+	const at = source.indexOf("data-sidebar-band");
+	assert.notEqual(at, -1, "the band is gone");
+	const end = source.indexOf("data-sidebar-view-panel", at);
+	assert.notEqual(end, -1, "the band's view panel is gone");
+	const band = source.slice(at, end);
 	assert.ok(
-		control.includes("openCommandPalette()") &&
-			control.includes("setCommandPaletteQuery(AGENT_ROSTER_SEED)"),
-		"the control no longer opens the palette seeded to the agents scope",
+		band.includes("justify-end"),
+		"the band is no longer right-aligned",
 	);
+	assert.equal(
+		(band.match(/<Button\b/g) ?? []).length,
+		1,
+		"the band draws a button other than View options",
+	);
+	assert.ok(band.includes("data-sidebar-view-options"));
 	assert.ok(
-		control.indexOf("openCommandPalette()") <
-			control.indexOf("setCommandPaletteQuery("),
-		"the order fails: `openCommandPalette()` must come before `setCommandPaletteQuery(...)`, so both writes land in the one commit the palette's open-time sync reads",
+		!/<(h[1-6]|span|label)\b/.test(band),
+		"the band draws a label or heading",
 	);
 });
 

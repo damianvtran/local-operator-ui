@@ -1988,15 +1988,14 @@ export const TagModeSearch: Story = {
 		await ready();
 		await waitFor(() => expect(tagGroup("review")).not.toBeNull());
 		await userEvent.click(tagChevron("review"));
-		// The band's search button opens the field; the field is the textbox.
-		await userEvent.click(
-			document.querySelector<HTMLElement>(
-				"[data-sidebar-search]",
-			) as HTMLElement,
-		);
+		// A printable key on a focused row opens the field (type-to-filter); the
+		// opening character is cleared so the query below is the whole query.
+		document.querySelector<HTMLElement>("[data-chat-row]")?.focus();
+		await userEvent.keyboard("x");
 		const field = await within(document.body).findByRole("textbox", {
 			name: "Search chats and agents",
 		});
+		await userEvent.clear(field);
 		await userEvent.type(field, "the");
 		await waitFor(() =>
 			expect(document.querySelector("[data-chat-tag-section]")).toBeNull(),

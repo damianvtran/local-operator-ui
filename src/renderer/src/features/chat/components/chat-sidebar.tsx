@@ -143,7 +143,6 @@ import { Tag } from "lucide-react";
 import {
 	Archive,
 	ArchiveRestore,
-	AtSign,
 	Bell,
 	Bot,
 	CheckCheck,
@@ -153,7 +152,6 @@ import {
 	CircleAlert,
 	Copy,
 	FileText,
-	FolderPlus,
 	GitFork,
 	GripVertical,
 	Link2,
@@ -165,12 +163,9 @@ import {
 	Pin,
 	PinOff,
 	Plus,
-	Search,
 	Settings2,
 	SlidersHorizontal,
 	Trash2,
-	UserPlus,
-	Users,
 	X,
 } from "lucide-react";
 import {
@@ -193,7 +188,6 @@ import {
 import { useLocation, useNavigate } from "react-router-dom";
 import { sidebarReadToken } from "../../../../../shared/completion-attention";
 import { SESSION_SEARCH_MAX_CHARS } from "../../../../../shared/desktop-contract";
-import { AGENT_ROSTER_SEED } from "../../command-palette/palette-search";
 import {
 	peerLinkDownLabel,
 	peerLinkDownVisibleLabel,
@@ -1945,20 +1939,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const setChatSidebarView = useUiPreferencesStore(
 		(state) => state.setChatSidebarView,
 	);
-	/*
-	 * THE PALETTE'S TWO WRITES, for the band's `Open agent…` control (issue
-	 * #663). Read as separate selectors for the reason every selector in this
-	 * component is: the store is wide, and a control that needs two writes
-	 * should not subscribe the panel to the rest.
-	 */
-	const openCommandPalette = useUiPreferencesStore(
-		(state) => state.openCommandPalette,
-	);
-	const setCommandPaletteQuery = useUiPreferencesStore(
-		(state) => state.setCommandPaletteQuery,
-	);
 	const [viewOpen, setViewOpen] = useState(false);
-	const [createOpen, setCreateOpen] = useState(false);
 	const [expanded, setExpanded] = useState<Record<string, boolean>>(() => {
 		try {
 			return JSON.parse(
@@ -10216,25 +10197,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 				{/*
 				 * THE BAND: the segment that divides the destinations above from the
 				 * agents/teams/chats below, and the column's one control surface for the
-				 * list's arrangement.
+				 * list's arrangement. It holds one control, `View options`, at the trailing
+				 * edge. Search is not here: the list narrows by typing into it, and the
+				 * palette's `Search` row is the column's one visible search. Creating an
+				 * agent or team is the Agents / Teams headings' own control, and opening
+				 * an agent is the palette's agents scope.
 				 *
-				 * THE OPERATOR'S DIRECTION (2026-09-25), quoted because it is the reason
-				 * this row exists: "It might also be worthwhile to have a segment diving
-				 * the nav from the agents/teams/chats that has view options and buttons to
-				 * create teams/agents similar to creating workspaces in dsh" ... "Make sure
-				 * the buttons are subtle and probably icon-only with tooltips on hover and
-				 * clicking pops out comprehensive options for customizing the view."
+				 * NO TEXT LABEL: a label would name the same thing the first section label
+				 * below it names, over a column that holds two kinds of section.
 				 *
-				 * NO TEXT LABEL, and that is the one place this deliberately differs from
-				 * the reference. dsh's row prints `Workspaces`; a label here would be the
-				 * `Chats` heading this panel removed on design round 1's D1 - 32px of
-				 * chrome naming the same thing the first section label below it names,
-				 * over a column that holds TWO kinds of section (agents and teams as well
-				 * as chats, which no single noun covers). What is left is what the operator
-				 * actually asked for: the three buttons, at the trailing edge, over a row
-				 * that divides one block of the column from the next.
-				 *
-				 * ICON-ONLY WITH TOOLTIPS, so each control carries an `aria-label` of its
+				 * ICON-ONLY WITH A TOOLTIP, so the control carries an `aria-label` of its
 				 * own rather than relying on the tooltip: Radix's tooltip adds
 				 * `aria-describedby` and only while open, which is not a name.
 				 */}
@@ -10242,8 +10214,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				 * THE BAND IS THE LIST'S CONTROL SURFACE, SO IT TAKES THE LIST'S OWN
 				 * GATE. `showList` is the catalogue's answer, the same value that decides
 				 * whether the two regions are drawn at all - and a band drawn without them
-				 * is three controls over nothing: `Search` would open a field whose list is
-				 * not mounted and `View options` would switch sections nothing is drawing.
+				 * is a control over nothing: `View options` would switch sections nothing is
+				 * drawing.
 				 * The rule is the one the withdrawn gate already states for the boundary
 				 * ("no catalogue means no regions to split"), applied to the row above
 				 * them. Observed in the no-backend `states` frame, 2026-09-25.
@@ -10256,30 +10228,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 						data-sidebar-band
 						className="mb-2 flex h-7 shrink-0 items-center justify-end gap-0.5"
 					>
-						<Tooltip content={t("ui.chat.sidebar.header.search")}>
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								className="text-ink-dim/80"
-								data-sidebar-search
-								aria-label={t("ui.chat.sidebar.header.search")}
-								onClick={() => {
-									/*
-									 * The field is drawn only while filtering (`filterOpen`), so this
-									 * control is what OPENS it - the same state the list's own typing
-									 * and Escape's ladder already move, rather than a second search
-									 * surface. The focus lands on the next frame because the input
-									 * is `hidden` until this state commits.
-									 */
-									setFilterOpen(true);
-									window.requestAnimationFrame(() =>
-										searchRef.current?.focus(),
-									);
-								}}
-							>
-								<Search aria-hidden="true" />
-							</Button>
-						</Tooltip>
 						<Popover open={viewOpen} onOpenChange={setViewOpen}>
 							<Tooltip content={t("ui.chat.sidebar.header.view_options")}>
 								<PopoverTrigger asChild>
@@ -10355,116 +10303,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 								/>
 							</PopoverContent>
 						</Popover>
-						<Popover open={createOpen} onOpenChange={setCreateOpen}>
-							<Tooltip content={t("ui.chat.sidebar.header.create")}>
-								<PopoverTrigger asChild>
-									<Button
-										variant="ghost"
-										size="icon-sm"
-										className="text-ink-dim/80"
-										data-sidebar-create
-										aria-label={t("ui.chat.sidebar.header.create")}
-										aria-expanded={createOpen}
-									>
-										<FolderPlus aria-hidden="true" />
-									</Button>
-								</PopoverTrigger>
-							</Tooltip>
-							<PopoverContent
-								align="end"
-								className="w-44 p-1"
-								data-sidebar-create-panel
-							>
-								{/*
-								 * THE TWO EXISTING FLOWS, and they are navigations rather than
-								 * dialogs because the authoring surfaces ARE pages: `
-								 * /agents?create=agent` is what the Agents row's own `Create agent`
-								 * control and the command palette both open. A second, modal
-								 * authoring form here would be a second way to create a profile, and
-								 * the one thing the authoring routes guarantee is that it is the
-								 * same form, the same validation and the same save.
-								 */}
-								<button
-									type="button"
-									data-sidebar-row-button
-									data-sidebar-create-agent
-									onClick={() => {
-										setCreateOpen(false);
-										navigate("/agents?create=agent");
-									}}
-									className="flex min-h-7 w-full items-center gap-2 rounded-md px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
-								>
-									<UserPlus aria-hidden="true" className="size-3.5 shrink-0" />
-									<span className="min-w-0 flex-1 truncate">
-										{t("ui.chat.sidebar.header.create_agent")}
-									</span>
-								</button>
-								<button
-									type="button"
-									data-sidebar-row-button
-									data-sidebar-create-team
-									onClick={() => {
-										setCreateOpen(false);
-										navigate("/agents?create=team");
-									}}
-									className="flex min-h-7 w-full items-center gap-2 rounded-md px-1 py-0.5 text-start text-body-sm text-ink-muted transition-colors duration-fast ease-out-quart hover:bg-row-hover hover:text-ink"
-								>
-									<Users aria-hidden="true" className="size-3.5 shrink-0" />
-									<span className="min-w-0 flex-1 truncate">
-										{t("ui.chat.sidebar.header.create_team")}
-									</span>
-								</button>
-							</PopoverContent>
-						</Popover>
-						<Tooltip content={t("ui.chat.sidebar.header.open_agent")}>
-							{/*
-							 * THE FOURTH BAND CONTROL (issue #663): the roster's jump. The
-							 * section filter above survives a cap-bound roster, but a reader
-							 * who has not expanded the section still has no path to a
-							 * standalone agent that does not begin with "scan a long
-							 * disclosure list" - this control is that path: one press, and
-							 * the palette is open on its agents scope with the field ready
-							 * for a name, whatever the roster's length.
-							 *
-							 * OPEN, THEN SEED, and the order is the store's own shape:
-							 * `openCommandPalette` only raises `isCommandPaletteOpen` - it
-							 * does not touch the query (`ui-preferences-store.ts`, verified
-							 * rather than assumed) - and `closeCommandPalette` clears the
-							 * query on every close. The seed goes in AFTER the open so both
-							 * writes land in one commit, which is what the palette's open-time
-							 * sync reads; a palette already open moves to the agents view
-							 * rather than toggling shut - the promise #659's Cmd+P door makes
-							 * for its own seed.
-							 *
-							 * ONE CLOSE PATH KEEPS THE QUERY, AND THAT IS THE STORE'S OWN CALL
-							 * (agent review round 1, B1). Cmd+K closes through
-							 * `toggleCommandPalette`, which RETAINS the query on close by design
-							 * ("Retain when closing"), so a seeded `@` can outlive a
-							 * toggle-close and reappear at the next unseeded door - the rail's
-							 * own Search row, for one. That reach path belongs to ANY query this
-							 * store has ever held, not to this control, and narrowing it means
-							 * changing the toggle's retain - a store-level decision this control
-							 * records rather than makes. What the comment above may NOT claim is
-							 * that no seed can leak, and its first version did.
-							 *
-							 * NO NEW CHORD rides with it: the two keyboard doors stay the
-							 * palette's own, and a gesture nobody can discover from the
-							 * column is not what a reader asking "where is my agent" needs.
-							 */}
-							<Button
-								variant="ghost"
-								size="icon-sm"
-								className="text-ink-dim/80"
-								data-sidebar-open-agent
-								aria-label={t("ui.chat.sidebar.header.open_agent")}
-								onClick={() => {
-									openCommandPalette();
-									setCommandPaletteQuery(AGENT_ROSTER_SEED);
-								}}
-							>
-								<AtSign aria-hidden="true" />
-							</Button>
-						</Tooltip>
 					</div>
 				)}
 				{/* The field carries its own clear control rather than relying on
