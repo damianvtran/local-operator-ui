@@ -4100,7 +4100,11 @@ function firstRunFragment(start, end) {
 // Keep both fixtures on the shipped cleanup decision: neither has opened a
 // preview, so only the idle cleanup result is stubbed, not the quit guard.
 function firstRunWillQuitFragment(end) {
+	// The shipped will-quit block holds the quit on answers `before-quit` released
+	// (`askAnswers.leaving()`). These fixtures only drive will-quit, so no Send is
+	// ever waiting and the hold settles at once.
 	return `const stopHeifPreviews = () => null;
+		const askAnswers = { leaving: () => null };
 		${firstRunFragment("\n\tconst previewCleanup =", end)}`;
 }
 
