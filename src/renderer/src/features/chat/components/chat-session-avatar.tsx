@@ -48,6 +48,8 @@ import { AgentAvatar, AvatarFallback } from "@shared/components/ui/avatar";
 import { cn } from "@shared/lib/utils";
 import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
 import { Bot } from "lucide-react";
+import type { CSSProperties } from "react";
+import { tagPlateColours } from "../sidebar-tag-colour";
 import {
 	BackgroundWorkLane,
 	ChatSessionStatus,
@@ -94,6 +96,7 @@ export const SESSION_MARK_BOX = "size-4";
 export function ChatSessionPicture({
 	row,
 	always = false,
+	colourful = false,
 }: {
 	row: CanonicalSessionRow;
 	/**
@@ -104,16 +107,24 @@ export function ChatSessionPicture({
 	 * box for a chat with no agent.
 	 */
 	always?: boolean;
+	/**
+	 * Settings > Appearance > Sidebar > "Colourful sidebar": every plate this row
+	 * draws (the empty-agent one and the one under a picture that has not loaded)
+	 * takes a colour derived from the agent's id. Off passes no style at all.
+	 */
+	colourful?: boolean;
 }) {
 	const agentId = row.agent_id ?? null;
 	const sha256 = row.avatar_sha256 ?? null;
 	if (!agentId) return always ? <SessionMarkSpacer /> : null;
-	if (!sha256) return always ? <SessionMarkPlate /> : null;
+	const tint = colourful ? tagPlateColours(agentId) : undefined;
+	if (!sha256) return always ? <SessionMarkPlate tint={tint} /> : null;
 	return (
 		<LeadingSessionPicture
 			agentId={agentId}
 			sha256={sha256}
 			plateWhenEmpty={always}
+			tint={tint}
 		/>
 	);
 }
@@ -130,13 +141,13 @@ export function SessionMarkSpacer() {
 }
 
 /** The plate for an agent that has no picture of its own, when pictures are on. */
-export function SessionMarkPlate() {
+export function SessionMarkPlate({ tint }: { tint?: CSSProperties }) {
 	return (
 		<span
 			data-session-mark="plate"
 			className={cn("relative flex shrink-0", SESSION_MARK_BOX)}
 		>
-			<AgentMarkPlate />
+			<AgentMarkPlate tint={tint} />
 		</span>
 	);
 }
@@ -145,13 +156,16 @@ function LeadingSessionPicture({
 	agentId,
 	sha256,
 	plateWhenEmpty,
+	tint,
 }: {
 	agentId: string;
 	sha256: string;
 	plateWhenEmpty: boolean;
+	tint?: CSSProperties;
 }) {
 	const { url, settled } = useAgentAvatarState(agentId, sha256, 16);
-	if (settled && !url) return plateWhenEmpty ? <SessionMarkPlate /> : null;
+	if (settled && !url)
+		return plateWhenEmpty ? <SessionMarkPlate tint={tint} /> : null;
 	return (
 		<span
 			data-session-mark="avatar"
@@ -162,7 +176,7 @@ function LeadingSessionPicture({
 				sha256={sha256}
 				className={cn(SESSION_MARK_BOX, "rounded-full")}
 				cssPx={16}
-				fallback={<AgentMarkPlate />}
+				fallback={<AgentMarkPlate tint={tint} />}
 				glyph={<Bot className="size-2.5" aria-hidden="true" />}
 			/>
 		</span>
@@ -301,14 +315,15 @@ function PicturedSessionAvatar({
  * `AgentMark` shows inside a picture whose image has not decoded, drawn without
  * the image. `aria-hidden` because it names nothing - the row's status does.
  */
-function AgentMarkPlate() {
+function AgentMarkPlate({ tint }: { tint?: CSSProperties }) {
 	return (
 		<AgentAvatar
 			aria-hidden="true"
 			className={cn(SESSION_MARK_BOX, "rounded-full")}
 			data-agent-mark=""
 		>
-			<AvatarFallback>
+			{/* `tint` is only ever set by the Colourful sidebar: absent, no `style`. */}
+			<AvatarFallback {...(tint ? { style: tint } : {})}>
 				<Bot className="size-2.5" aria-hidden="true" />
 			</AvatarFallback>
 		</AgentAvatar>

@@ -29,6 +29,7 @@ import {
 	MoreHorizontal,
 	Pencil,
 	Plus,
+	Tag,
 	Trash2,
 } from "lucide-react";
 import {
@@ -39,6 +40,7 @@ import {
 	useState,
 } from "react";
 import type { TagCategory } from "../../../../../shared/desktop-contract";
+import { tagDotColour, tagNameColour, tagRank } from "../sidebar-tag-colour";
 import { ChatSessionStatus } from "./chat-session-status";
 
 /**
@@ -229,6 +231,7 @@ export function ChatTagHeader({
 	headingId,
 	live = null,
 	attentionCount = 0,
+	look,
 }: {
 	id: string;
 	name: string;
@@ -269,6 +272,14 @@ export function ChatTagHeader({
 	 */
 	live?: { row: CanonicalSessionRow; count: number } | null;
 	attentionCount?: number;
+	/**
+	 * Settings > Appearance > Sidebar. `clear` marks the group apart from the time
+	 * headings (a tag glyph and an inset line above); `colourful` colours the name
+	 * (and the glyph) with the tag's derived colour. Absent is today's header: no
+	 * class, style or element is added. Never applied to Untagged or to the footer's
+	 * unused-tag slots, which are not tag groups.
+	 */
+	look?: { colourful: boolean; clear: boolean };
 }) {
 	useI18nLocale();
 	const registry = useChatTagRegistry();
@@ -425,6 +436,12 @@ export function ChatTagHeader({
 			)
 		: "";
 	const NameTag = headingId ? "h3" : "span";
+	const styled = look !== undefined && managed && !unused;
+	const clear = styled && look.clear;
+	// The colour is the tag's rank in the registry, not its id: eight tags, eight colours.
+	const rank = useSessionTagsStore((state) => tagRank(state.categories, id));
+	const nameColour =
+		styled && look.colourful && rank >= 0 ? tagNameColour(rank) : undefined;
 	const activity = live
 		? `${foldLabel}, ${t("ui.chat.tag_mode.live", { count: live.count })}`
 		: foldLabel;
@@ -459,7 +476,12 @@ export function ChatTagHeader({
 			<div
 				data-tag-drop-target={id}
 				{...(unused ? { "data-tag-unused-slot": "" } : {})}
-				className="group/header relative flex h-7 items-center gap-2 px-2 text-meta text-ink-dim hover:bg-row-hover"
+				className={cn(
+					"group/header relative flex h-7 items-center gap-2 px-2 text-meta text-ink-dim hover:bg-row-hover",
+					// An inset hairline above the group, clear of the sticky backdrop.
+					clear &&
+						"before:pointer-events-none before:absolute before:inset-x-2 before:top-0 before:h-px before:bg-hairline",
+				)}
 				onContextMenu={(event) => {
 					if (!managed) return;
 					event.preventDefault();
@@ -540,14 +562,32 @@ export function ChatTagHeader({
 						}}
 					/>
 				) : (
-					<NameTag
-						id={headingId}
-						className="min-w-0 flex-1 truncate"
-						title={label}
-						onDoubleClick={() => managed && setRenaming(true)}
-					>
-						{label}
-					</NameTag>
+					<>
+						{clear && (
+							<Tag
+								aria-hidden="true"
+								data-chat-tag-glyph=""
+								className="-me-1 size-3 shrink-0"
+								style={
+									look?.colourful && rank >= 0
+										? { color: tagDotColour(rank) }
+										: undefined
+								}
+							/>
+						)}
+						<NameTag
+							id={headingId}
+							className={cn(
+								"min-w-0 flex-1 truncate",
+								clear && "font-medium text-ink-muted",
+							)}
+							{...(nameColour ? { style: { color: nameColour } } : {})}
+							title={label}
+							onDoubleClick={() => managed && setRenaming(true)}
+						>
+							{label}
+						</NameTag>
+					</>
 				)}
 				{live && (
 					<span

@@ -680,12 +680,34 @@ test("the sidebar draws those sections, and a label is not a control", () => {
 	 * branch must still be a bare `<h3>`: both halves together are the old
 	 * "a label is a heading, not a control" claim, read through the indirection.
 	 */
-	// The whole helper, so a `disclosure` prop (the branch that renders a
-	// button) cannot be added without failing here.
+	/*
+	 * Colourful sidebar and Fold headings keep the claim, narrowed to the one
+	 * setting that may break it: the helper still has no `<button>` of its own, and
+	 * the heading takes a `disclosure` ONLY when the reader turned "Fold headings"
+	 * on (`foldHeadings && key && fold ? {...} : undefined`). With the setting at
+	 * its default the prop is `undefined`, so the label is the bare heading it has
+	 * always been; a `disclosure` that is not gated on the setting is what this
+	 * refuses.
+	 */
 	assert.match(
 		label,
-		/^const sectionLabel = \(label: string, action\?: ReactNode\) => \(\s*<SidebarSectionHeading label=\{label\} action=\{action\} \/>\s*\);/,
-		"the section label helper must render the shared heading with a label and an action only; its `disclosure` branch renders a button, and pressing a heading would act again",
+		/^const sectionLabel = \(\s*label: string,\s*action\?: ReactNode,\s*key\?: string,\s*fold\?: readonly CanonicalSessionRow\[\],?\s*\) => \{/,
+		"the section label helper takes a label and an action; a key and fold rows are only for the opt-in fold",
+	);
+	assert.match(
+		label,
+		/<SidebarSectionHeading\s+label=\{label\}\s+action=\{action\}/,
+		"the section label helper must render the shared heading with the label and the action",
+	);
+	assert.equal(
+		(label.match(/disclosure=/g) ?? []).length,
+		1,
+		"one `disclosure` prop, so there is one place to gate",
+	);
+	assert.match(
+		label,
+		/disclosure=\{\s*foldActive && key && fold\s*\?\s*\{[\s\S]*?\}\s*:\s*undefined\s*\}/,
+		"a section label may be a control only behind the Fold headings setting and no query; ungated, pressing a heading acts again",
 	);
 	const heading = readFileSync(
 		join(
@@ -697,7 +719,7 @@ test("the sidebar draws those sections, and a label is not a control", () => {
 	const plainBranch = heading.slice(heading.lastIndexOf(") : ("));
 	assert.match(
 		plainBranch,
-		/^\) : \(\s*<h3 className=\{labelStyle\}>\{label\}<\/h3>\s*\)\}/,
+		/^\) : \(\s*<h3 className=\{labelStyle\}( \{\.\.\.toneStyle\})?>\s*\{label\}\s*<\/h3>\s*\)\}/,
 		"the label is a heading, which is what gives the list its structure",
 	);
 	// And the header action is a SIBLING of the label rather than nested in it.

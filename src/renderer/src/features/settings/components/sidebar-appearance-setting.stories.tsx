@@ -57,3 +57,17 @@ export const Customised: Story = {
 		/>
 	),
 };
+
+/** Colour, tag dots, clear tag headings and foldable headings, grouped by tag. */
+export const ColourAndHeadings: Story = {
+	render: () => (
+		<Frame
+			startAt={{
+				colourful: true,
+				rowDots: "unread-tag",
+				tagHeadings: "clear",
+				foldHeadings: true,
+			}}
+		/>
+	),
+};

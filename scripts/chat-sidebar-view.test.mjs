@@ -198,6 +198,9 @@ const {
 	SIDEBAR_SECTION_ROWS,
 	toggleSectionDisclosure,
 	tagDisclosureKey,
+	sectionFoldKey,
+	sectionFolded,
+	toggleSectionFold,
 	tagGroupCollapsed,
 	tagGroupBodyRows,
 	toggleTagDisclosure,
@@ -2893,4 +2896,39 @@ test("Needs you: pageOrder ranks lanes 0..3 newest-first, pageRows preserves all
 	const wedgedCue = foldedLiveCue([fillers[0], wedgedRow], true);
 	assert.equal(wedgedCue?.row.session_id, "wedged");
 	assert.equal(wedgedCue?.count, 1);
+});
+
+/*
+ * A CHAT SECTION HEADING'S FOLD ("Fold headings"): `section:<key>` in the same
+ * disclosure map, absent = open, an unfold removes the key, and no other writer's
+ * key is touched or collides.
+ */
+test("a section heading's fold is keyed section:<key>, round-trips, and shares no key", () => {
+	assert.equal(sectionFoldKey("pinned"), "section:pinned");
+	assert.equal(sectionFolded({}, "pinned"), false);
+	const other = { "tag:review": false, "agent:a": true, "team:t": false };
+	const folded = toggleSectionFold(other, "pinned");
+	assert.equal(sectionFolded(folded, "pinned"), true);
+	assert.equal(sectionFolded(folded, "today"), false);
+	assert.deepEqual(folded, { ...other, "section:pinned": false });
+	const restored = JSON.parse(JSON.stringify(folded));
+	assert.equal(sectionFolded(restored, "pinned"), true);
+	assert.deepEqual(toggleSectionFold(restored, "pinned"), other);
+	// The three namespaces cannot meet: a section key has no colon.
+	for (const key of [
+		"needs_you",
+		"pinned",
+		"unread",
+		"running",
+		"today",
+		"yesterday",
+		"week",
+		"older",
+	]) {
+		assert.equal(sectionFoldKey(key).startsWith("section:"), true);
+		assert.equal(
+			tagGroupCollapsed({ [sectionFoldKey(key)]: false }, key),
+			false,
+		);
+	}
 });

@@ -19,7 +19,11 @@ import {
 	parseSidebarView,
 } from "@features/chat/chat-sidebar-view";
 import { sanitizeSidebarAppearance } from "@features/chat/sidebar-appearance";
-import type { SidebarDensity } from "@features/chat/sidebar-appearance";
+import type {
+	SidebarDensity,
+	SidebarRowDots,
+	SidebarTagHeadings,
+} from "@features/chat/sidebar-appearance";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
@@ -231,6 +235,82 @@ export const SidebarPicturesSetting: FC<{
 	);
 };
 
+export const SidebarColourSetting: FC<{
+	value: boolean;
+	onChange: (next: boolean) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-colour" }) => {
+	useI18nLocale();
+	return (
+		<OnOffRow
+			label={t(`${BASE}.colour_label`)}
+			description={t(`${BASE}.colour_description`)}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
+export const SidebarRowDotsSetting: FC<{
+	value: SidebarRowDots;
+	onChange: (next: SidebarRowDots) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-row-dots" }) => {
+	useI18nLocale();
+	return (
+		<ChoiceRow
+			label={t(`${BASE}.row_dots_label`)}
+			description={t(`${BASE}.row_dots_description`)}
+			choices={[
+				{ value: "unread", label: t(`${BASE}.row_dots_unread`) },
+				{ value: "unread-tag", label: t(`${BASE}.row_dots_unread_tag`) },
+			]}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
+export const SidebarTagHeadingsSetting: FC<{
+	value: SidebarTagHeadings;
+	onChange: (next: SidebarTagHeadings) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-tag-headings" }) => {
+	useI18nLocale();
+	return (
+		<ChoiceRow
+			label={t(`${BASE}.tag_headings_label`)}
+			description={t(`${BASE}.tag_headings_description`)}
+			choices={[
+				{ value: "standard", label: t(`${BASE}.tag_headings_standard`) },
+				{ value: "clear", label: t(`${BASE}.tag_headings_clear`) },
+			]}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
+export const SidebarFoldSetting: FC<{
+	value: boolean;
+	onChange: (next: boolean) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-fold-headings" }) => {
+	useI18nLocale();
+	return (
+		<OnOffRow
+			label={t(`${BASE}.fold_label`)}
+			description={t(`${BASE}.fold_description`)}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
 /**
  * The Sidebar group of Settings > Appearance, bound to the real stores: the four
  * rows, then the preview that follows them.
@@ -280,7 +360,28 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 				value={appearance.agentPictures}
 				onChange={(agentPictures) => setAppearance({ agentPictures })}
 			/>
-			<SidebarAppearancePreview groupBy={drawn} appearance={appearance} />
+			<SidebarColourSetting
+				value={appearance.colourful}
+				onChange={(colourful) => setAppearance({ colourful })}
+			/>
+			<SidebarRowDotsSetting
+				value={appearance.rowDots}
+				onChange={(rowDots) => setAppearance({ rowDots })}
+			/>
+			<SidebarTagHeadingsSetting
+				value={appearance.tagHeadings}
+				onChange={(tagHeadings) => setAppearance({ tagHeadings })}
+			/>
+			<SidebarFoldSetting
+				value={appearance.foldHeadings}
+				onChange={(foldHeadings) => setAppearance({ foldHeadings })}
+			/>
+			<SidebarAppearancePreview
+				groupBy={drawn}
+				// The real list's term for tag sub-headings inside a time section.
+				tagsInSections={tagsAvailable && view.tagsEnabled}
+				appearance={appearance}
+			/>
 		</fieldset>
 	);
 };

@@ -18,5 +18,17 @@
 	"ui.settings.appearance.sidebar.preview_chat_question": "快速提问",
 	"ui.settings.appearance.sidebar.preview_chat_budget": "预算笔记",
 	"ui.settings.appearance.sidebar.preview_tag_work": "工作",
-	"ui.settings.appearance.sidebar.preview_tag_home": "家"
+	"ui.settings.appearance.sidebar.preview_tag_home": "家",
+	"ui.settings.appearance.sidebar.colour_label": "彩色侧边栏",
+	"ui.settings.appearance.sidebar.colour_description": "关闭时，侧边栏颜色与现在一致。开启后，分区标题、标签名称和默认智能体头像会带上颜色。警告和错误保留各自的颜色。",
+	"ui.settings.appearance.sidebar.row_dots_label": "行内圆点",
+	"ui.settings.appearance.sidebar.row_dots_description": "“仅未读”是行目前的样子：未读对话显示一个圆点。“未读 + 标签”还会显示一个与对话标签同色的圆点。",
+	"ui.settings.appearance.sidebar.row_dots_unread": "仅未读",
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": "未读 + 标签",
+	"ui.settings.appearance.sidebar.tag_headings_label": "标签标题",
+	"ui.settings.appearance.sidebar.tag_headings_description": "“标准”是标签标题目前的样子。“醒目”会加上标签图标和一条细线，让标签分组与时间标题区分开。",
+	"ui.settings.appearance.sidebar.tag_headings_standard": "标准",
+	"ui.settings.appearance.sidebar.tag_headings_clear": "醒目",
+	"ui.settings.appearance.sidebar.fold_label": "可折叠标题",
+	"ui.settings.appearance.sidebar.fold_description": "关闭时，标题只是普通文字，与现在一致。开启后，可以折叠“待你处理”“已置顶”“运行中”和时间标题。折叠的状态会被记住。"
 }

@@ -18,5 +18,17 @@
 	"ui.settings.appearance.sidebar.preview_chat_question": "فوری سوال",
 	"ui.settings.appearance.sidebar.preview_chat_budget": "بجٹ کے نوٹس",
 	"ui.settings.appearance.sidebar.preview_tag_work": "کام",
-	"ui.settings.appearance.sidebar.preview_tag_home": "گھر"
+	"ui.settings.appearance.sidebar.preview_tag_home": "گھر",
+	"ui.settings.appearance.sidebar.colour_label": "رنگین سائیڈ بار",
+	"ui.settings.appearance.sidebar.colour_description": "بند ہو تو سائیڈ بار کے رنگ جیسے ابھی ہیں ویسے ہی رہتے ہیں۔ چالو ہو تو حصوں کی سرخیوں، ٹیگ کے ناموں اور ایجنٹ کی ڈیفالٹ تصویروں میں رنگ شامل ہو جاتا ہے۔ انتباہات اور غلطیاں اپنے ہی رنگ رکھتی ہیں۔",
+	"ui.settings.appearance.sidebar.row_dots_label": "قطاروں کے نقطے",
+	"ui.settings.appearance.sidebar.row_dots_description": "“صرف نہ پڑھی گئی” قطاروں کی موجودہ شکل ہے: نہ پڑھی گئی چیٹ کے لیے ایک نقطہ۔ “نہ پڑھی گئی + ٹیگ” میں چیٹ کے ٹیگ کے رنگ کا نقطہ بھی دکھائی دیتا ہے۔",
+	"ui.settings.appearance.sidebar.row_dots_unread": "صرف نہ پڑھی گئی",
+	"ui.settings.appearance.sidebar.row_dots_unread_tag": "نہ پڑھی گئی + ٹیگ",
+	"ui.settings.appearance.sidebar.tag_headings_label": "ٹیگ کی سرخیاں",
+	"ui.settings.appearance.sidebar.tag_headings_description": "“معیاری” ٹیگ کی سرخیوں کی موجودہ شکل ہے۔ “نمایاں” ٹیگ کا آئیکن اور باریک لکیر شامل کرتا ہے تاکہ ٹیگ کا گروپ وقت کی سرخیوں سے الگ نظر آئے۔",
+	"ui.settings.appearance.sidebar.tag_headings_standard": "معیاری",
+	"ui.settings.appearance.sidebar.tag_headings_clear": "نمایاں",
+	"ui.settings.appearance.sidebar.fold_label": "سمیٹی جا سکنے والی سرخیاں",
+	"ui.settings.appearance.sidebar.fold_description": "بند ہو تو سرخیاں سادہ لیبل رہتی ہیں، جیسا ابھی ہے۔ چالو ہو تو آپ “آپ کی توجہ درکار”، “پن شدہ”، “جاری” اور وقت کی سرخیاں سمیٹ سکتے ہیں۔ جو آپ سمیٹتے ہیں وہ یاد رکھا جاتا ہے۔"
 }
