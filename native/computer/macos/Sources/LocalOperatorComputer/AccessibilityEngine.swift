@@ -128,6 +128,107 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXSubroleAttribute,
     ]
 
+    private static let appWindowSummaryAttributes: [String] = [
+        kAXWindowsAttribute,
+        kAXMainWindowAttribute,
+        kAXFocusedWindowAttribute,
+    ]
+
+    private static let appMainAndFocusedAttributes: [String] = [
+        kAXMainWindowAttribute,
+        kAXFocusedWindowAttribute,
+    ]
+
+    /// Tight per-app AX Mach IPC timeout used during full-desktop `listApps()` scans so a
+    /// sluggish background app cannot delay desktop discovery (parallelized across PIDs).
+    package static let listAppsFullScanAXTimeout: Float = 0.12
+    /// Per-app AX Mach IPC timeout retained for targeted single-PID receipts (`focus`/`launch`/`manageWindow`).
+    package static let listAppsTargetedAXTimeout: Float = 0.25
+
+    package struct ListAppsAXPlan: Equatable, Sendable {
+        package let shouldInspectAX: Bool
+        package let includeChildOverlays: Bool
+        package let timeout: Float
+    }
+
+    private final class ConcurrentSlotBuffer<Element: Sendable>: @unchecked Sendable {
+        private let buffer: UnsafeMutableBufferPointer<Element?>
+
+        init(count: Int) {
+            buffer = UnsafeMutableBufferPointer<Element?>.allocate(capacity: count)
+            buffer.initialize(repeating: nil)
+        }
+
+        deinit {
+            buffer.deinitialize()
+            buffer.deallocate()
+        }
+
+        func store(_ value: Element?, at index: Int) {
+            precondition(index >= 0 && index < buffer.count)
+            buffer[index] = value
+        }
+
+        func takeAll() -> [Element?] {
+            Array(buffer)
+        }
+    }
+
+    /// Decides whether and how `listApps(onlyPID:)` should query Accessibility for one candidate PID.
+    ///
+    /// - Targeted single-PID receipts (`onlyPID != nil`) always run full AX inspection including
+    ///   child overlays with the full `0.25s` timeout so post-action receipts remain complete.
+    /// - Full-desktop scans (`onlyPID == nil`) skip AX IPC for trivial background single-window
+    ///   layer-0 apps because `WindowPIDResolver.filterAndSortWindows` always preserves a 1-element
+    ///   window list unchanged and background windows are never focused.
+    /// - Full-desktop scans only crawl `AXSheets` / direct `AXChildren` overlays when the app owns
+    ///   at least one `layer > 0` CGWindow (floating panel, popover, sheet, or modal); pure layer-0
+    ///   multi-window apps only need top-level `AXWindows` / `AXMainWindow` / `AXFocusedWindow`
+    ///   to filter Electron inset backdrops and sort the primary window first.
+    package static func listAppsAXPlan(
+        axTrusted: Bool,
+        onlyPID: pid_t?,
+        isFrontApp: Bool,
+        windowLayers: [Int]
+    ) -> ListAppsAXPlan {
+        let timeout = onlyPID == nil ? listAppsFullScanAXTimeout : listAppsTargetedAXTimeout
+        guard axTrusted, !windowLayers.isEmpty else {
+            return ListAppsAXPlan(shouldInspectAX: false, includeChildOverlays: false, timeout: timeout)
+        }
+        if onlyPID != nil {
+            return ListAppsAXPlan(shouldInspectAX: true, includeChildOverlays: true, timeout: timeout)
+        }
+        if !isFrontApp && windowLayers.count == 1 && windowLayers[0] == 0 {
+            return ListAppsAXPlan(shouldInspectAX: false, includeChildOverlays: false, timeout: timeout)
+        }
+        return ListAppsAXPlan(
+            shouldInspectAX: true,
+            includeChildOverlays: windowLayers.contains { $0 > 0 },
+            timeout: timeout
+        )
+    }
+
+    /// Runs independent per-PID inspection closures concurrently via `DispatchQueue.concurrentPerform`
+    /// while skipping GCD dispatch overhead for 0 or 1 items. Each iteration writes to a strictly
+    /// disjoint slot in `ConcurrentSlotBuffer`, avoiding lock contention across PIDs.
+    package static func mapInParallel<Input: Sendable, Output: Sendable>(
+        _ items: [Input],
+        worker: @Sendable (Input) -> Output?
+    ) -> [Output?] {
+        switch items.count {
+        case 0:
+            return []
+        case 1:
+            return [worker(items[0])]
+        default:
+            let results = ConcurrentSlotBuffer<Output>(count: items.count)
+            DispatchQueue.concurrentPerform(iterations: items.count) { idx in
+                results.store(worker(items[idx]), at: idx)
+            }
+            return results.takeAll()
+        }
+    }
+
     private static let maxDirectWindowChildrenToInspect: Int = 64
 
     private static let visibleChildrenPreferredRoles: Set<String> = [
@@ -291,9 +392,11 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// Lists running GUI applications and their visible on-screen windows using `NSWorkspace`
     /// and `CGWindowListCopyWindowInfo` (Tier 0 metadata — zero Screen Recording).
     ///
-    /// When Accessibility permission is granted, enriches each listed app's windows with
-    /// `has_ax_window` and `is_main`, filters out empty non-AX child overlays (such as
-    /// Electron inset backdrops), and sorts so index 0 is always the real primary window.
+    /// When Accessibility permission is granted, inspects frontmost, multi-window, and layered
+    /// apps concurrently to enrich windows with `has_ax_window` and `is_main`, filter out empty
+    /// non-AX child overlays (such as Electron inset backdrops), and sort so index 0 is always
+    /// the real primary window. Single-window layer-0 background apps skip redundant AX IPC
+    /// during full-desktop scans; targeted single-PID receipts always run full AX inspection.
     public func listApps() -> AppsResult {
         listApps(onlyPID: nil)
     }
@@ -304,11 +407,25 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let windowList = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
 
-        struct RawCGWindow {
+        struct RawCGWindow: Sendable {
             let windowId: String
             let title: String
             let bounds: Rect
             let layer: Int
+        }
+
+        struct CandidateApp: Sendable {
+            let pid: pid_t
+            let bundleId: String
+            let name: String
+            let isFrontApp: Bool
+            let rawWindows: [RawCGWindow]
+        }
+
+        struct AXInspectionTarget: Sendable {
+            let candidateIndex: Int
+            let pid: pid_t
+            let plan: ListAppsAXPlan
         }
 
         var rawWindowsByPID: [pid_t: [RawCGWindow]] = [:]
@@ -346,94 +463,136 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
 
         let axTrusted = AXIsProcessTrusted()
+
+        // Stage 1: Synchronously filter running applications using pure NSWorkspace +
+        // CGWindowList metadata and partition out the PIDs that require AX inspection.
+        var candidates: [CandidateApp] = []
+        var axTargets: [AXInspectionTarget] = []
+
+        for app in NSWorkspace.shared.runningApplications {
+            let pid = app.processIdentifier
+            guard onlyPID == nil || pid == onlyPID else { continue }
+            let rawWindows = rawWindowsByPID[pid] ?? []
+            let execName = Self.executableName(for: app)
+            let hasVisibleStandardWindow = rawWindows.contains { $0.layer >= 0 && $0.layer <= 3 }
+            guard WindowPIDResolver.shouldListApp(
+                bundleId: app.bundleIdentifier,
+                executableName: execName,
+                isRegularActivationPolicy: app.activationPolicy == .regular,
+                hasVisibleWindows: hasVisibleStandardWindow,
+                isTerminated: app.isTerminated
+            ), let bundleId = WindowPIDResolver.effectiveBundleId(
+                bundleId: app.bundleIdentifier,
+                executableName: execName
+            ) else {
+                continue
+            }
+
+            let isFrontApp = (pid == frontPID)
+            let axPlan = Self.listAppsAXPlan(
+                axTrusted: axTrusted,
+                onlyPID: onlyPID,
+                isFrontApp: isFrontApp,
+                windowLayers: rawWindows.map(\.layer)
+            )
+            let candidateIndex = candidates.count
+            candidates.append(
+                CandidateApp(
+                    pid: pid,
+                    bundleId: bundleId,
+                    name: app.localizedName ?? bundleId,
+                    isFrontApp: isFrontApp,
+                    rawWindows: rawWindows
+                )
+            )
+            if axPlan.shouldInspectAX {
+                axTargets.append(
+                    AXInspectionTarget(candidateIndex: candidateIndex, pid: pid, plan: axPlan)
+                )
+            }
+        }
+
+        // Stage 2: Inspect all candidate PIDs that need AX concurrently so wall-clock latency
+        // scales with max(1 app) rather than sum(all running GUI apps).
+        var snapshotsByCandidateIndex: [AXWindowSnapshot?] = Array(repeating: nil, count: candidates.count)
+        let inspectedSnapshots = Self.mapInParallel(axTargets) { [self] target in
+            self.inspectAXWindows(
+                forPID: target.pid,
+                timeout: target.plan.timeout,
+                includeChildOverlays: target.plan.includeChildOverlays
+            )
+        }
+        for (target, snapshot) in zip(axTargets, inspectedSnapshots) {
+            snapshotsByCandidateIndex[target.candidateIndex] = snapshot
+        }
+
+        // Stage 3: Annotate, filter, and deterministically sort windows and apps.
         var focusedWindowId: String?
+        let runningApps = candidates.enumerated().map { idx, candidate -> AppInfo in
+            let axSnapshot = snapshotsByCandidateIndex[idx]
+            let isFrontApp = candidate.isFrontApp
 
-        let runningApps = NSWorkspace.shared.runningApplications
-            .compactMap { app -> AppInfo? in
-                let pid = app.processIdentifier
-                guard onlyPID == nil || pid == onlyPID else { return nil }
-                let rawWindows = rawWindowsByPID[pid] ?? []
-                let execName = Self.executableName(for: app)
-                let hasVisibleStandardWindow = rawWindows.contains { $0.layer >= 0 && $0.layer <= 3 }
-                guard WindowPIDResolver.shouldListApp(
-                    bundleId: app.bundleIdentifier,
-                    executableName: execName,
-                    isRegularActivationPolicy: app.activationPolicy == .regular,
-                    hasVisibleWindows: hasVisibleStandardWindow,
-                    isTerminated: app.isTerminated
-                ), let bundleId = WindowPIDResolver.effectiveBundleId(
-                    bundleId: app.bundleIdentifier,
-                    executableName: execName
-                ) else {
-                    return nil
-                }
-
-                let axSnapshot: AXWindowSnapshot? = (axTrusted && !rawWindows.isEmpty)
-                    ? inspectAXWindows(forPID: pid, timeout: 0.25)
-                    : nil
-                let isFrontApp = (pid == frontPID)
-
-                let annotated: [AppWindowInfo] = rawWindows.map { raw in
-                    let hasAX: Bool? = axSnapshot.flatMap { $0.matchesAXWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) }
-                    let isMain: Bool? = axSnapshot.flatMap { $0.matchesMainWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) }
-                    let isFocused: Bool
-                    if isFrontApp {
-                        if let axFocused = axSnapshot?.matchesFocusedWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) {
-                            isFocused = axFocused
-                        } else {
-                            isFocused = false
-                        }
+            let annotated: [AppWindowInfo] = candidate.rawWindows.map { raw in
+                let hasAX: Bool? = axSnapshot.flatMap { $0.matchesAXWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) }
+                let isMain: Bool? = axSnapshot.flatMap { $0.matchesMainWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) }
+                let isFocused: Bool
+                if isFrontApp {
+                    if let axFocused = axSnapshot?.matchesFocusedWindow(windowId: raw.windowId, bounds: raw.bounds.cgRect) {
+                        isFocused = axFocused
                     } else {
                         isFocused = false
                     }
-                    return AppWindowInfo(
-                        windowId: raw.windowId,
-                        title: raw.title,
-                        bounds: raw.bounds,
-                        focused: isFocused,
-                        minimized: false,
-                        isMain: isMain,
-                        hasAxWindow: hasAX,
-                        onscreen: true,
-                        layer: raw.layer
-                    )
+                } else {
+                    isFocused = false
                 }
-
-                var sortedWindows = WindowPIDResolver.filterAndSortWindows(annotated)
-                if isFrontApp && !sortedWindows.isEmpty {
-                    if let existingIdx = sortedWindows.firstIndex(where: { $0.focused }) {
-                        focusedWindowId = sortedWindows[existingIdx].windowId
-                    } else {
-                        // Promote index 0 (guaranteed real main/AX window after filter+sort)
-                        // as the focused window when AX focused attribute was unavailable.
-                        let top = sortedWindows[0]
-                        sortedWindows[0] = AppWindowInfo(
-                            windowId: top.windowId,
-                            title: top.title,
-                            bounds: top.bounds,
-                            focused: true,
-                            minimized: top.minimized,
-                            isMain: top.isMain,
-                            hasAxWindow: top.hasAxWindow,
-                            onscreen: top.onscreen,
-                            layer: top.layer
-                        )
-                        focusedWindowId = top.windowId
-                    }
-                }
-
-                return AppInfo(
-                    appId: bundleId,
-                    name: app.localizedName ?? bundleId,
-                    pid: pid,
-                    frontmost: isFrontApp,
-                    windows: sortedWindows
+                return AppWindowInfo(
+                    windowId: raw.windowId,
+                    title: raw.title,
+                    bounds: raw.bounds,
+                    focused: isFocused,
+                    minimized: false,
+                    isMain: isMain,
+                    hasAxWindow: hasAX,
+                    onscreen: true,
+                    layer: raw.layer
                 )
             }
-            .sorted {
-                let cmp = $0.name.localizedCaseInsensitiveCompare($1.name)
-                return cmp == .orderedSame ? $0.pid < $1.pid : cmp == .orderedAscending
+
+            var sortedWindows = WindowPIDResolver.filterAndSortWindows(annotated)
+            if isFrontApp && !sortedWindows.isEmpty {
+                if let existingIdx = sortedWindows.firstIndex(where: { $0.focused }) {
+                    focusedWindowId = sortedWindows[existingIdx].windowId
+                } else {
+                    // Promote index 0 (guaranteed real main/AX window after filter+sort)
+                    // as the focused window when AX focused attribute was unavailable.
+                    let top = sortedWindows[0]
+                    sortedWindows[0] = AppWindowInfo(
+                        windowId: top.windowId,
+                        title: top.title,
+                        bounds: top.bounds,
+                        focused: true,
+                        minimized: top.minimized,
+                        isMain: top.isMain,
+                        hasAxWindow: top.hasAxWindow,
+                        onscreen: top.onscreen,
+                        layer: top.layer
+                    )
+                    focusedWindowId = top.windowId
+                }
             }
+
+            return AppInfo(
+                appId: candidate.bundleId,
+                name: candidate.name,
+                pid: candidate.pid,
+                frontmost: isFrontApp,
+                windows: sortedWindows
+            )
+        }
+        .sorted {
+            let cmp = $0.name.localizedCaseInsensitiveCompare($1.name)
+            return cmp == .orderedSame ? $0.pid < $1.pid : cmp == .orderedAscending
+        }
 
         return AppsResult(apps: runningApps, focusedWindowId: focusedWindowId)
     }
@@ -3425,16 +3584,34 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return nil
     }
 
-    private struct AXWindowSnapshot {
-        let axWindowIDs: Set<String>
-        let axFallbackBounds: [CGRect]
-        let hasAXData: Bool
-        let mainWindowID: String?
-        let mainWindowBounds: CGRect?
-        let focusedWindowID: String?
-        let focusedWindowBounds: CGRect?
+    package struct AXWindowSnapshot: Sendable {
+        package let axWindowIDs: Set<String>
+        package let axFallbackBounds: [CGRect]
+        package let hasAXData: Bool
+        package let mainWindowID: String?
+        package let mainWindowBounds: CGRect?
+        package let focusedWindowID: String?
+        package let focusedWindowBounds: CGRect?
 
-        func matchesAXWindow(windowId: String, bounds: CGRect) -> Bool? {
+        package init(
+            axWindowIDs: Set<String>,
+            axFallbackBounds: [CGRect],
+            hasAXData: Bool,
+            mainWindowID: String?,
+            mainWindowBounds: CGRect?,
+            focusedWindowID: String?,
+            focusedWindowBounds: CGRect?
+        ) {
+            self.axWindowIDs = axWindowIDs
+            self.axFallbackBounds = axFallbackBounds
+            self.hasAXData = hasAXData
+            self.mainWindowID = mainWindowID
+            self.mainWindowBounds = mainWindowBounds
+            self.focusedWindowID = focusedWindowID
+            self.focusedWindowBounds = focusedWindowBounds
+        }
+
+        package func matchesAXWindow(windowId: String, bounds: CGRect) -> Bool? {
             guard hasAXData else { return nil }
             if axWindowIDs.contains(windowId) { return true }
             if axFallbackBounds.contains(where: { AccessibilityEngine.rectsMatchWithinTolerance($0, bounds, tolerance: 1.0) }) {
@@ -3443,7 +3620,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return false
         }
 
-        func matchesMainWindow(windowId: String, bounds: CGRect) -> Bool? {
+        package func matchesMainWindow(windowId: String, bounds: CGRect) -> Bool? {
             if let mainWindowID { return mainWindowID == windowId }
             if let mainWindowBounds {
                 return AccessibilityEngine.rectsMatchWithinTolerance(mainWindowBounds, bounds, tolerance: 1.0)
@@ -3451,7 +3628,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return nil
         }
 
-        func matchesFocusedWindow(windowId: String, bounds: CGRect) -> Bool? {
+        package func matchesFocusedWindow(windowId: String, bounds: CGRect) -> Bool? {
             if let focusedWindowID { return focusedWindowID == windowId }
             if let focusedWindowBounds {
                 return AccessibilityEngine.rectsMatchWithinTolerance(focusedWindowBounds, bounds, tolerance: 1.0)
@@ -3460,10 +3637,33 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
     }
 
+    private static func isTerminalAXConnectionError(_ error: AXError) -> Bool {
+        switch error {
+        case .cannotComplete, .apiDisabled, .invalidUIElement:
+            return true
+        default:
+            return false
+        }
+    }
+
+    private static func embeddedAXError(in value: Any) -> AXError? {
+        let cfObj = value as CFTypeRef
+        guard CFGetTypeID(cfObj) == AXValueGetTypeID() else { return nil }
+        var err: AXError = .success
+        guard AXValueGetValue(cfObj as! AXValue, .axError, &err) else { return nil }
+        return err
+    }
+
+    /// Thread-safe per-PID Accessibility window snapshotter (touches no mutable state on `self`).
+    ///
+    /// Batches app-level `AXWindows` / `AXMainWindow` / `AXFocusedWindow` into one Mach IPC
+    /// (falling back cleanly if an app rejects multi-attribute queries) and only crawls
+    /// `AXChildren` / `AXSheets` child overlays when `includeChildOverlays == true`.
     private func inspectAXWindows(
         forPID pid: pid_t,
         timeout: Float = AccessibilityEngine.messagingTimeoutSeconds,
-        preloadedWindows: [AXUIElement]? = nil
+        preloadedWindows: [AXUIElement]? = nil,
+        includeChildOverlays: Bool = true
     ) -> AXWindowSnapshot? {
         guard AXIsProcessTrusted() else { return nil }
         let axApp = AXUIElementCreateApplication(pid)
@@ -3476,24 +3676,99 @@ public final class AccessibilityEngine: @unchecked Sendable {
             }
         }
 
+        var mainEl: AXUIElement?
+        var focusedEl: AXUIElement?
+
         if let preloadedWindows {
             for win in preloadedWindows { appendUnique(win) }
+            var valuesRef: CFArray?
+            let batchErr = AXUIElementCopyMultipleAttributeValues(
+                axApp,
+                Self.appMainAndFocusedAttributes as CFArray,
+                [],
+                &valuesRef
+            )
+            if batchErr == .success, let arr = valuesRef as? [Any], arr.count == 2 {
+                let rawMain = arr[0] as CFTypeRef
+                if CFGetTypeID(rawMain) == AXUIElementGetTypeID() {
+                    mainEl = (rawMain as! AXUIElement)
+                }
+                let rawFocused = arr[1] as CFTypeRef
+                if CFGetTypeID(rawFocused) == AXUIElementGetTypeID() {
+                    focusedEl = (rawFocused as! AXUIElement)
+                }
+            } else if !Self.isTerminalAXConnectionError(batchErr) {
+                var mainRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &mainRef) == .success,
+                   let mainRef, CFGetTypeID(mainRef) == AXUIElementGetTypeID()
+                {
+                    mainEl = (mainRef as! AXUIElement)
+                }
+                var focusedRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+                   let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID()
+                {
+                    focusedEl = (focusedRef as! AXUIElement)
+                }
+            }
         } else {
-            var windowsRef: CFTypeRef?
-            if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef) == .success,
-               let list = windowsRef as? [AXUIElement]
-            {
-                for win in list { appendUnique(win) }
+            var valuesRef: CFArray?
+            let batchErr = AXUIElementCopyMultipleAttributeValues(
+                axApp,
+                Self.appWindowSummaryAttributes as CFArray,
+                [],
+                &valuesRef
+            )
+            if batchErr == .success, let arr = valuesRef as? [Any], arr.count == 3 {
+                if let list = arr[0] as? [AXUIElement] {
+                    for win in list { appendUnique(win) }
+                }
+                let rawMain = arr[1] as CFTypeRef
+                if CFGetTypeID(rawMain) == AXUIElementGetTypeID() {
+                    mainEl = (rawMain as! AXUIElement)
+                }
+                let rawFocused = arr[2] as CFTypeRef
+                if CFGetTypeID(rawFocused) == AXUIElementGetTypeID() {
+                    focusedEl = (rawFocused as! AXUIElement)
+                }
+                // Bail immediately if every batched attribute reported a terminal transport/liveness
+                // error so a timed-out or non-AX app does not incur an extra child-overlay crawl.
+                let allTerminalErrors = arr.allSatisfy { raw in
+                    guard let err = Self.embeddedAXError(in: raw) else { return false }
+                    return Self.isTerminalAXConnectionError(err) || err == .notImplemented
+                }
+                if allTerminalErrors {
+                    return nil
+                }
+            } else if Self.isTerminalAXConnectionError(batchErr) {
+                return nil
+            } else {
+                var windowsRef: CFTypeRef?
+                let winErr = AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &windowsRef)
+                if winErr == .success, let list = windowsRef as? [AXUIElement] {
+                    for win in list { appendUnique(win) }
+                } else if Self.isTerminalAXConnectionError(winErr) {
+                    return nil
+                }
+                var mainRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &mainRef) == .success,
+                   let mainRef, CFGetTypeID(mainRef) == AXUIElementGetTypeID()
+                {
+                    mainEl = (mainRef as! AXUIElement)
+                }
+                var focusedRef: CFTypeRef?
+                if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
+                   let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID()
+                {
+                    focusedEl = (focusedRef as! AXUIElement)
+                }
             }
         }
 
         var mainID: String?
         var mainBounds: CGRect?
-        var mainRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axApp, kAXMainWindowAttribute as CFString, &mainRef) == .success,
-           let mainRef, CFGetTypeID(mainRef) == AXUIElementGetTypeID()
-        {
-            let mainEl = mainRef as! AXUIElement
+        if let mainEl {
+            AXUIElementSetMessagingTimeout(mainEl, timeout)
             appendUnique(mainEl)
             if let id = Self.cgWindowID(for: mainEl) {
                 mainID = String(id)
@@ -3504,26 +3779,29 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         var focusedID: String?
         var focusedBounds: CGRect?
-        var focusedRef: CFTypeRef?
-        if AXUIElementCopyAttributeValue(axApp, kAXFocusedWindowAttribute as CFString, &focusedRef) == .success,
-           let focusedRef, CFGetTypeID(focusedRef) == AXUIElementGetTypeID()
-        {
-            let focusedEl = focusedRef as! AXUIElement
+        if let focusedEl {
+            AXUIElementSetMessagingTimeout(focusedEl, timeout)
             appendUnique(focusedEl)
-            if let id = Self.cgWindowID(for: focusedEl) {
+            if let mainEl, CFEqual(focusedEl, mainEl) {
+                focusedID = mainID
+                focusedBounds = mainBounds
+            } else if let id = Self.cgWindowID(for: focusedEl) {
                 focusedID = String(id)
             } else {
                 focusedBounds = copyBounds(focusedEl)?.cgRect
             }
         }
 
-        // Also check direct AXChildren of axApp for interactive sheets/popovers/floating windows
-        // omitted from kAXWindowsAttribute (skipping already-collected top-level windows).
-        let appChildren = copyElementArrayAttribute(axApp, attribute: kAXChildrenAttribute as CFString)
-        for child in appChildren.prefix(Self.maxDirectWindowChildrenToInspect) {
-            if topLevelElements.contains(where: { CFEqual($0, child) }) { continue }
-            if isInteractiveAXWindowOrOverlay(child) {
-                topLevelElements.append(child)
+        if includeChildOverlays {
+            // Also check direct AXChildren of axApp for interactive sheets/popovers/floating windows
+            // omitted from kAXWindowsAttribute (skipping already-collected top-level windows).
+            let appChildren = copyElementArrayAttribute(axApp, attribute: kAXChildrenAttribute as CFString)
+            for child in appChildren.prefix(Self.maxDirectWindowChildrenToInspect) {
+                if topLevelElements.contains(where: { CFEqual($0, child) }) { continue }
+                AXUIElementSetMessagingTimeout(child, timeout)
+                if isInteractiveAXWindowOrOverlay(child) {
+                    topLevelElements.append(child)
+                }
             }
         }
 
@@ -3531,50 +3809,81 @@ public final class AccessibilityEngine: @unchecked Sendable {
         var parentWindowIDs: Set<String> = []
         var fallbackBounds: [CGRect] = []
         for win in topLevelElements {
+            if let mainEl, CFEqual(win, mainEl) {
+                if let mainID {
+                    axIDs.insert(mainID)
+                    parentWindowIDs.insert(mainID)
+                } else if let mainBounds {
+                    fallbackBounds.append(mainBounds)
+                }
+                continue
+            }
+            if let focusedEl, CFEqual(win, focusedEl) {
+                if let focusedID {
+                    axIDs.insert(focusedID)
+                    parentWindowIDs.insert(focusedID)
+                } else if let focusedBounds {
+                    fallbackBounds.append(focusedBounds)
+                }
+                continue
+            }
             if let winID = Self.cgWindowID(for: win) {
                 let idStr = String(winID)
                 axIDs.insert(idStr)
                 parentWindowIDs.insert(idStr)
-            } else if let b = copyBounds(win)?.cgRect {
-                fallbackBounds.append(b)
-            }
-        }
-
-        // Collect attached child AXSheet / AXPopover / AXDrawer / dialog / floating-window
-        // elements under each top-level AX window so real interactive sheets & popovers are
-        // annotated `isAXWindow = true` even when omitted from `kAXWindowsAttribute`.
-        var childOverlays: [AXUIElement] = []
-        func appendUniqueChild(_ el: AXUIElement) {
-            if !topLevelElements.contains(where: { CFEqual($0, el) })
-                && !childOverlays.contains(where: { CFEqual($0, el) })
-            {
-                childOverlays.append(el)
-            }
-        }
-        for win in topLevelElements {
-            let sheets = copyElementArrayAttribute(win, attribute: "AXSheets" as CFString)
-            for sheet in sheets {
-                appendUniqueChild(sheet)
-            }
-            let directChildren = copyElementArrayAttribute(win, attribute: kAXChildrenAttribute as CFString)
-            for child in directChildren.prefix(Self.maxDirectWindowChildrenToInspect) {
-                if isInteractiveAXWindowOrOverlay(child) {
-                    appendUniqueChild(child)
-                }
-            }
-        }
-
-        for overlay in childOverlays {
-            if let winID = Self.cgWindowID(for: overlay) {
-                let idStr = String(winID)
-                axIDs.insert(idStr)
-                // If `_AXUIElementGetWindow` returned the parent window's ID for an attached
-                // sheet/popover, also record its bounds so its own CGWindow matches `isAXWindow = true`.
-                if parentWindowIDs.contains(idStr), let b = copyBounds(overlay)?.cgRect {
+            } else {
+                AXUIElementSetMessagingTimeout(win, timeout)
+                if let b = copyBounds(win)?.cgRect {
                     fallbackBounds.append(b)
                 }
-            } else if let b = copyBounds(overlay)?.cgRect {
-                fallbackBounds.append(b)
+            }
+        }
+
+        if includeChildOverlays {
+            // Collect attached child AXSheet / AXPopover / AXDrawer / dialog / floating-window
+            // elements under each top-level AX window so real interactive sheets & popovers are
+            // annotated `isAXWindow = true` even when omitted from `kAXWindowsAttribute`.
+            var childOverlays: [AXUIElement] = []
+            func appendUniqueChild(_ el: AXUIElement) {
+                if !topLevelElements.contains(where: { CFEqual($0, el) })
+                    && !childOverlays.contains(where: { CFEqual($0, el) })
+                {
+                    childOverlays.append(el)
+                }
+            }
+            for win in topLevelElements {
+                AXUIElementSetMessagingTimeout(win, timeout)
+                let sheets = copyElementArrayAttribute(win, attribute: "AXSheets" as CFString)
+                for sheet in sheets {
+                    appendUniqueChild(sheet)
+                }
+                let directChildren = copyElementArrayAttribute(win, attribute: kAXChildrenAttribute as CFString)
+                for child in directChildren.prefix(Self.maxDirectWindowChildrenToInspect) {
+                    AXUIElementSetMessagingTimeout(child, timeout)
+                    if isInteractiveAXWindowOrOverlay(child) {
+                        appendUniqueChild(child)
+                    }
+                }
+            }
+
+            for overlay in childOverlays {
+                if let winID = Self.cgWindowID(for: overlay) {
+                    let idStr = String(winID)
+                    axIDs.insert(idStr)
+                    // If `_AXUIElementGetWindow` returned the parent window's ID for an attached
+                    // sheet/popover, also record its bounds so its own CGWindow matches `isAXWindow = true`.
+                    if parentWindowIDs.contains(idStr) {
+                        AXUIElementSetMessagingTimeout(overlay, timeout)
+                        if let b = copyBounds(overlay)?.cgRect {
+                            fallbackBounds.append(b)
+                        }
+                    }
+                } else {
+                    AXUIElementSetMessagingTimeout(overlay, timeout)
+                    if let b = copyBounds(overlay)?.cgRect {
+                        fallbackBounds.append(b)
+                    }
+                }
             }
         }
 
