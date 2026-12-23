@@ -418,6 +418,22 @@ test("rule 5: a boundary cannot move, and says which boundary it is", () => {
 	);
 });
 
+/* Under tag headings the ends are the GROUP's, so each sentence says whose. */
+test("rule 5: inside a tag group the boundary names the group", () => {
+	assert.equal(
+		pinMoveBoundaryNote("Work", 0, 3, "Review"),
+		"“Work” is already the first pinned chat in “Review”.",
+	);
+	assert.equal(
+		pinMoveBoundaryNote("Work", 2, 3, "Review"),
+		"“Work” is already the last pinned chat in “Review”.",
+	);
+	assert.equal(
+		pinMoveBoundaryNote("Work", 0, 1, "Untagged"),
+		"“Work” is the only pinned chat in “Untagged”.",
+	);
+});
+
 /*
  * THE THIRD ANSWER: A ROW THAT OFFERS NO MOVE (UX round 1, U4; measured on a live
  * run).

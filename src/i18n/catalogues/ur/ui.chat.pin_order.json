@@ -1,0 +1,5 @@
+{
+	"ui.chat.pin_order.group_only": "“{group}” میں “{name}” واحد پن شدہ چیٹ ہے۔",
+	"ui.chat.pin_order.group_first": "“{name}” پہلے سے “{group}” کی پہلی پن شدہ چیٹ ہے۔",
+	"ui.chat.pin_order.group_last": "“{name}” پہلے سے “{group}” کی آخری پن شدہ چیٹ ہے۔"
+}

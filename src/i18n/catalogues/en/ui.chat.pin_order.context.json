@@ -1,0 +1,32 @@
+{
+	"ui.chat.pin_order.group_only": {
+		"role": "Screen-reader announcement (live region) after a move that could not happen",
+		"tone": "Calm statement of fact; not an error.",
+		"length": "One short sentence. English is 33 characters without the names.",
+		"note": "Said when the reader presses Move up or Move down on the only pinned chat under that tag heading, so there is nothing to move it past. Pinned chats under other headings may exist: the sentence must not say it is the only pinned chat overall.",
+		"placeholders": {
+			"name": "The chat's own title, in quotation marks because it can be any text.",
+			"group": "The tag heading the chat sits under in the Pinned section: a tag name the reader typed, or the translated word for \"Untagged\". In quotation marks because it can be any text."
+		}
+	},
+	"ui.chat.pin_order.group_first": {
+		"role": "Screen-reader announcement (live region) after a move that could not happen",
+		"tone": "Calm statement of fact; not an error.",
+		"length": "One short sentence. English is 42 characters without the names.",
+		"note": "Said when the reader presses Move up on the first pinned chat under that tag heading. \"First\" is the position from the top of that group, not the date it was pinned.",
+		"placeholders": {
+			"name": "The chat's own title, in quotation marks because it can be any text.",
+			"group": "The tag heading the chat sits under in the Pinned section: a tag name the reader typed, or the translated word for \"Untagged\". In quotation marks because it can be any text."
+		}
+	},
+	"ui.chat.pin_order.group_last": {
+		"role": "Screen-reader announcement (live region) after a move that could not happen",
+		"tone": "Calm statement of fact; not an error.",
+		"length": "One short sentence. English is 41 characters without the names.",
+		"note": "Said when the reader presses Move down on the last pinned chat under that tag heading. \"Last\" is the bottom position in that group, not the date it was pinned.",
+		"placeholders": {
+			"name": "The chat's own title, in quotation marks because it can be any text.",
+			"group": "The tag heading the chat sits under in the Pinned section: a tag name the reader typed, or the translated word for \"Untagged\". In quotation marks because it can be any text."
+		}
+	}
+}

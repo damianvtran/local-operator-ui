@@ -1,0 +1,5 @@
+{
+	"ui.chat.pin_order.group_only": "«{name}» — единственный закреплённый чат в группе «{group}».",
+	"ui.chat.pin_order.group_first": "«{name}» — уже первый закреплённый чат в группе «{group}».",
+	"ui.chat.pin_order.group_last": "«{name}» — уже последний закреплённый чат в группе «{group}»."
+}

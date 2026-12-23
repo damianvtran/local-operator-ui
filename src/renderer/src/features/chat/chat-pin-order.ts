@@ -1,4 +1,5 @@
 import type { CanonicalSessionRow } from "@shared/store/canonical-sessions-store";
+import { t } from "../../../../i18n";
 
 /**
  * The `Pinned chats` section's DESKTOP-LOCAL manual order, as a decision rather
@@ -418,12 +419,24 @@ export function pinMoveNote(
  * cannot happen - a single pinned row is both boundaries at once, which is why
  * "the only pinned chat" is its own sentence rather than "the first" or "the
  * last".
+ *
+ * `group` is the localized name of the tag heading the row is drawn under, and
+ * absent while Pinned is one flat list. A move stays inside its group, so there
+ * "the last pinned chat" would be untrue of a row with other pins drawn below it.
  */
 export function pinMoveBoundaryNote(
 	label: string,
 	position: number,
 	total: number,
+	group?: string,
 ): string {
+	if (group !== undefined) {
+		const params = { name: label, group };
+		if (total <= 1) return t("ui.chat.pin_order.group_only", params);
+		return position <= 0
+			? t("ui.chat.pin_order.group_first", params)
+			: t("ui.chat.pin_order.group_last", params);
+	}
 	if (total <= 1) return `“${label}” is the only pinned chat.`;
 	if (position <= 0) return `“${label}” is already the first pinned chat.`;
 	return `“${label}” is already the last pinned chat.`;

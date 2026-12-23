@@ -165457,6 +165457,216 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.chat.pin_order",
+			"source_sha256": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242",
+			"target_sha256": "fea0604d2b4e2a0967d30c333fbaaa6601c1bd4ecd5e1c012e91cbdeda0a3e81",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-23"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-23",
+					"result": "clean-with-findings",
+					"instance": "82eacb20d5f6-pin-order-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 3
+					},
+					"receipt": "i18n/receipts/82eacb20d5f6-pin-order-es.json",
+					"receipt_sha256": "c36e4c749ac89d1a5415998dc9777dd7709b97af05c8b4e4aa6e53b1b808d93f",
+					"scope": "All 3 keys of ui.chat.pin_order (new namespace: the end-of-group announcement for pinned chats)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.chat.pin_order",
+			"source_sha256": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242",
+			"target_sha256": "96cdfccf63c6fcafc9efe847fbf02198aad5c87b310ad06298980083270b2fac",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-23"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-23",
+					"result": "clean-with-findings",
+					"instance": "82eacb20d5f6-pin-order-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 3
+					},
+					"receipt": "i18n/receipts/82eacb20d5f6-pin-order-fr.json",
+					"receipt_sha256": "2b729f054982fc51b8766412bb9a100d8d20c4ceebabd041b41b82fe07d051fa",
+					"scope": "All 3 keys of ui.chat.pin_order (new namespace: the end-of-group announcement for pinned chats)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.chat.pin_order",
+			"source_sha256": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242",
+			"target_sha256": "45c6285c8845bef648bfce5206fd5ca21bafdcbec97d1ca2935f3d0b42be2bd0",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-23"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-23",
+					"result": "clean-with-findings",
+					"instance": "82eacb20d5f6-pin-order-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/82eacb20d5f6-pin-order-hi.json",
+					"receipt_sha256": "53420b674157e389b0d97eec843ca002ae447268f88dc54ef1a072a5482ddb08",
+					"scope": "All 3 keys of ui.chat.pin_order (new namespace: the end-of-group announcement for pinned chats)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.chat.pin_order",
+			"source_sha256": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242",
+			"target_sha256": "453aacdc4dd944d91ce448217fdfe1019cac731c15b29bf5195c789d5040142c",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-23"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "82eacb20d5f6-pin-order-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/82eacb20d5f6-pin-order-ru.json",
+					"receipt_sha256": "5c4ff0ef953e2bc8db196797b7d86367d8b359985f91b506e6a0a4b267669cf0",
+					"scope": "All 3 keys of ui.chat.pin_order (new namespace: the end-of-group announcement for pinned chats)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.chat.pin_order",
+			"source_sha256": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242",
+			"target_sha256": "561097b584701f4cf0962d7a08d4668b22a7ec4396ed330baf0cfec1ef63945c",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-23"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-23",
+					"result": "clean-with-findings",
+					"instance": "82eacb20d5f6-pin-order-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/82eacb20d5f6-pin-order-ur.json",
+					"receipt_sha256": "674a022cf502b225c0292fc622452a05ecccc04d2e9b60102e7204822103cac7",
+					"scope": "All 3 keys of ui.chat.pin_order (new namespace: the end-of-group announcement for pinned chats)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.chat.pin_order",
+			"source_sha256": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242",
+			"target_sha256": "5bad2850bd840e213aab728635888a93c9ac2036ed4803394ad8bc7f77cd8d65",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-23"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "82eacb20d5f6-pin-order-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/82eacb20d5f6-pin-order-vi.json",
+					"receipt_sha256": "64d1872516f4e115f926a9e57d4812ff05a805ad4b36ccfdf1d246f2f2bbb0a5",
+					"scope": "All 3 keys of ui.chat.pin_order (new namespace: the end-of-group announcement for pinned chats)."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.pin_order",
+			"source_sha256": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242",
+			"target_sha256": "005b71687bc18281038f0eea0860bd64b84987678371458ee559a9325a9bc72d",
+			"translator": {
+				"agent": "coder",
+				"model": "anthropic/claude-opus-5-6",
+				"date": "2026-12-23"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openai/gpt-6.2-sol",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "82eacb20d5f6-pin-order-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/82eacb20d5f6-pin-order-zh-CN.json",
+					"receipt_sha256": "63cfc9bef866aa09030d58173d59a551867ff0d32545ddcbbf911bc7f71b4555",
+					"scope": "All 3 keys of ui.chat.pin_order (new namespace: the end-of-group announcement for pinned chats)."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

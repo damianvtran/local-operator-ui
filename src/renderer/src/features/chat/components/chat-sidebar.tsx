@@ -17,7 +17,7 @@ import {
 	type TagGroup,
 	type TagModeGroup,
 	groupChatsByTag,
-	tagBucketRowIds,
+	tagBucketsByRow,
 	unusedTags,
 	withUnloadedTags,
 } from "@features/chat/chat-tag-groups";
@@ -3545,11 +3545,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 *     lazily inside the move below rather than here, because it is a full pass over
 	 *     the loaded page and only a move needs it.
 	 *
-	 * `pinnedIndex` is the drawn position of each row, which is where the row menu's
-	 * two Move items' offered/inapplicable state and the announcement's "position N of
-	 * M" come from - one map rather than an `indexOf` per row per render.
+	 * `pinnedIndex` is the FLAT drawn position of each row, which is the section's
+	 * membership test (`offersPinnedMove`). What a move counts over - the two Move
+	 * items' offered/inapplicable state, the boundary sentence and the announcement's
+	 * "position N of M" - is `pinBucketIds` below: the row's own tag group while the
+	 * section is split by tag, the whole drawn order while it is not.
 	 */
-	const pinnedCatalogueIds = pinned.map((row) => row.session_id);
 	/**
 	 * The row's own name, for the three sentences that have to name it.
 	 *
@@ -3575,6 +3576,43 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => new Map(pinnedDrawnIds.map((id, index) => [id, index] as const)),
 		[pinnedDrawnIds],
 	);
+	/*
+	 * THE PINNED SECTION'S TAG GROUPS, computed ONCE for the render and for every
+	 * move: which rows a move may cross is the group the reader sees the row in, so
+	 * the menu, the chord, the drag and the headings all read this one answer.
+	 */
+	const pinnedShown = isSectionShown(view, "pinned");
+	const pinnedTagGroups = useMemo(
+		() =>
+			pinnedShown && groupBy === "section" && pinned.length > 0
+				? groupChatsByTag(orderedPinned, tagCategories, pinnedByTag)
+				: null,
+		[
+			pinnedShown,
+			groupBy,
+			pinned.length,
+			orderedPinned,
+			tagCategories,
+			pinnedByTag,
+		],
+	);
+	/*
+	 * "By tag" over pins that are ALL Untagged (a registry exists, no pin carries a
+	 * tag): the only group would be a lone "Untagged N" heading above the list, so
+	 * the Pinned section draws without it. Only "By tag" - "As today" keeps the lone
+	 * Untagged it has always drawn, and a single REAL tag keeps its heading.
+	 */
+	const pinnedLoneUntagged =
+		pinnedChats === "tag" &&
+		pinnedTagGroups?.length === 1 &&
+		pinnedTagGroups[0]?.id === "untagged";
+	const pinnedBuckets = useMemo(
+		() => tagBucketsByRow(pinnedTagGroups),
+		[pinnedTagGroups],
+	);
+	/** The rows a move of `id` counts over: its tag group's, or the whole flat list. */
+	const pinBucketIds = (id: string): readonly string[] =>
+		pinnedBuckets.get(id)?.ids ?? pinnedDrawnIds;
 	/**
 	 * The move a menu item or the chord performs (issue #693).
 	 *
@@ -3599,21 +3637,31 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * Silence there would read as a broken key, which is the failure
 	 * `project-board.tsx` names for its own grip.
 	 */
-	const moveBoundarySentence = (sessionId: string) =>
-		pinMoveBoundaryNote(
+	const moveBoundarySentence = (sessionId: string) => {
+		const shown = pinBucketIds(sessionId);
+		/*
+		 * The group is named only where its heading is drawn: "By tag" over pins that
+		 * are all Untagged draws no heading, and there the list IS the pinned chats.
+		 */
+		const bucket = pinnedLoneUntagged
+			? undefined
+			: pinnedBuckets.get(sessionId);
+		return pinMoveBoundaryNote(
 			rowLabel(sessionId),
-			pinnedIndex.get(sessionId) ?? 0,
-			pinnedDrawnIds.length,
+			Math.max(0, shown.indexOf(sessionId)),
+			shown.length,
+			bucket?.id === "untagged" ? t("ui.chat.tags.untagged") : bucket?.name,
 		);
+	};
 	const movePinnedRow = (
 		sessionId: string,
 		direction: PinMoveStep,
 		follow: boolean,
 	) => {
-		const at = pinnedIndex.get(sessionId);
-		if (at === undefined) return;
+		if (!pinnedIndex.has(sessionId)) return;
+		const shown = pinBucketIds(sessionId);
 		const label = rowLabel(sessionId);
-		if (!canMovePinnedRow(pinnedDrawnIds, sessionId, direction)) {
+		if (!canMovePinnedRow(shown, sessionId, direction)) {
 			announcePinMove(moveBoundarySentence(sessionId));
 			return;
 		}
@@ -3629,7 +3677,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				(row) => row.session_id,
 			),
 			view.pins,
-			pinnedDrawnIds,
+			shown,
 			sessionId,
 			direction,
 		);
@@ -3652,7 +3700,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * correction is asked to stand down - a move is not a section change (Q1, R3).
 		 */
 		rememberMovedRow(sessionId, follow, null, "row", false);
-		const drawn = pinnedOrder(pinnedCatalogueIds, next);
+		const drawn = pinnedOrder(shown, next);
 		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
 	};
 	/**
@@ -3753,9 +3801,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * section does not own), and a slot computed from an array would then count a
 	 * row the pointer cannot cross.
 	 */
-	const pinBucketIds = (id: string) =>
-		tagBucketRowIds(orderedPinned, tagCategories, pinnedByTag, id);
-
 	const pinDropTargetRef = useRef<string | null>(null);
 	const [pinHeaderTarget, setPinHeaderTarget] = useState(false);
 	const pinDropAllowedRef = useRef(true);
@@ -3949,12 +3994,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	const dropPinnedRow = (sessionId: string, slot: number) => {
 		const label = rowLabel(sessionId);
+		const shown = pinBucketIds(sessionId);
 		const next = movePinnedOrderTo(
 			pinnedRows([...listed, ...heldRows], pinsEnabled).map(
 				(row) => row.session_id,
 			),
 			view.pins,
-			pinBucketIds(sessionId),
+			shown,
 			sessionId,
 			slot,
 		);
@@ -3982,7 +4028,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * scrolled list by a whole row after every downward drop (R3).
 		 */
 		rememberMovedRow(sessionId, false, null, "row", false);
-		const drawn = pinnedOrder(pinnedCatalogueIds, next);
+		const drawn = pinnedOrder(shown, next);
 		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
 	};
 	const settlePinDrag = (commit: boolean, point?: { x: number; y: number }) => {
@@ -4682,7 +4728,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 		(key): key is ChatListSection =>
 			key !== "needs_you" && key !== "pinned" && !isEntitySection(key),
 	);
-	const pinnedShown = isSectionShown(view, "pinned");
 	/*
 	 * Bulk Mark all read attaches to the passive `Unread` heading when shown and
 	 * non-empty, or falls back to the first visible passive section below Pinned
@@ -5181,30 +5226,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 				: null,
 		[groupBy, tagModeRows, tagCategories, tagRowsGrouped],
 	);
-	const pinnedTagGroups = useMemo(
-		() =>
-			pinnedShown && groupBy === "section" && pinned.length > 0
-				? groupChatsByTag(orderedPinned, tagCategories, pinnedByTag)
-				: null,
-		[
-			pinnedShown,
-			groupBy,
-			pinned.length,
-			orderedPinned,
-			tagCategories,
-			pinnedByTag,
-		],
-	);
-	/*
-	 * "By tag" over pins that are ALL Untagged (a registry exists, no pin carries a
-	 * tag): the only group would be a lone "Untagged N" heading above the list, so
-	 * the Pinned section draws without it. Only "By tag" - "As today" keeps the lone
-	 * Untagged it has always drawn, and a single REAL tag keeps its heading.
-	 */
-	const pinnedLoneUntagged =
-		pinnedChats === "tag" &&
-		pinnedTagGroups?.length === 1 &&
-		pinnedTagGroups[0]?.id === "untagged";
 	const sectionTagGroups = useMemo(() => {
 		if (groupBy !== "section" || !tagRowsGrouped) return null;
 		// In Time sections, optional tag folders can reorder or even hide
@@ -5390,8 +5411,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	) => {
 		const id = row.session_id;
 		const offersMove = offersPinnedMove(id, nested);
+		const moveIds = offersMove ? pinBucketIds(id) : [];
 		const moveKey = offersMove
-			? `${canMovePinnedRow(pinnedDrawnIds, id, -1) ? 1 : 0}${canMovePinnedRow(pinnedDrawnIds, id, 1) ? 1 : 0}`
+			? `${canMovePinnedRow(moveIds, id, -1) ? 1 : 0}${canMovePinnedRow(moveIds, id, 1) ? 1 : 0}`
 			: "";
 		const readAckKey =
 			readAckNotice?.sessionId === id
@@ -10865,11 +10887,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 									openSessionMenu.nested,
 								)
 							: false;
+					const menuMoveIds = activeMenuRow
+						? pinBucketIds(activeMenuRow.session_id)
+						: [];
 					const menuUp = activeMenuRow
-						? canMovePinnedRow(pinnedDrawnIds, activeMenuRow.session_id, -1)
+						? canMovePinnedRow(menuMoveIds, activeMenuRow.session_id, -1)
 						: false;
 					const menuDown = activeMenuRow
-						? canMovePinnedRow(pinnedDrawnIds, activeMenuRow.session_id, 1)
+						? canMovePinnedRow(menuMoveIds, activeMenuRow.session_id, 1)
 						: false;
 					const menuShowDelete =
 						activeMenuRow !== undefined &&
