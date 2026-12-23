@@ -27882,7 +27882,7 @@
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-6",
 				"date": "2026-12-23",
-				"note": "Session 8fddd3ba174c translated access_ended.title/detail/detail_device; other keys unchanged, prior translator i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Awaiting independent audit."
+				"note": "Session 8fddd3ba174c translated access_ended.title; detail/detail_device authored by i18n-auditor session 791ddab1baaa (FR-1 fix). Other keys: prior i18n-translator (openrouter/mistralai/mistral-5-flash, 2026-12-18). Audited by two other sessions."
 			},
 			"auditors": [
 				{
@@ -27901,6 +27901,23 @@
 					"receipt_sha256": "5aa413ed7c53b79ef71dcf0e88410bddab404258107bc9544702b8ea16481c16",
 					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
 					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean-with-findings",
+					"instance": "fdfd7e275f45-access-ended-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/fdfd7e275f45-access-ended-fr.json",
+					"receipt_sha256": "58b434b29817c9c47071ce18a26fceb15a88d14dfb958219ef2365277a336579",
+					"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
+					"note": "Fresh second audit of the current access_ended copy; findings: FR-B1 NIT, open. Same model as the authors, different session."
 				}
 			],
 			"status": "audited",
@@ -51497,6 +51514,23 @@
 					"receipt_sha256": "62469febc9c31a6ae5753e25f0ec463d79d1ccde719713c9aa980b9dc9be531a",
 					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
 					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "fdfd7e275f45-access-ended-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/fdfd7e275f45-access-ended-hi.json",
+					"receipt_sha256": "89611c0f39f81458284491b0b45cba62156e36b4fc6898cb4b73dc2197675103",
+					"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
+					"note": "Fresh second audit of the current access_ended copy; findings: none. Same model as the translator, different session."
 				}
 			],
 			"status": "audited",
@@ -144856,6 +144890,23 @@
 					"receipt_sha256": "eeaab5b76eeefd28b99d28165ab656425cdebab41deafccb90c8a38b495e29bd",
 					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
 					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+				},
+				{
+					"agent": "i18n-auditor",
+					"model": "anthropic/claude-opus-5-6",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "fdfd7e275f45-access-ended-zh-cn",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/fdfd7e275f45-access-ended-zh-cn.json",
+					"receipt_sha256": "76a8a6fe03924ebcd8ca47b767c135a36d38d32a6e20547c0b11e5e9e2f0d03b",
+					"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
+					"note": "Fresh second audit of the current access_ended copy; findings: none. Same model as the translator, different session."
 				}
 			],
 			"status": "audited",
