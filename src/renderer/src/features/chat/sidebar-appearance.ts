@@ -1,0 +1,106 @@
+/**
+ * The chat sidebar's row appearance preferences (Settings > Appearance > Sidebar).
+ *
+ * THE RULE THIS MODULE EXISTS TO KEEP: with every field at its default the
+ * sidebar renders BYTE-IDENTICAL to what shipped before the settings did. So a
+ * default emits nothing - no class, no attribute, no element - and each helper
+ * here answers `""` or `false` for it. `scripts/chat-sidebar-today-identity.test.mjs`
+ * holds the markup to that.
+ *
+ * What the fields are NOT: `SidebarView` (`chat-sidebar-view.ts`) owns grouping,
+ * order and the clock a row's time reads; this object holds only how a row LOOKS.
+ * Group by is written through `chatSidebarView.groupBy` by the Settings row, not
+ * stored here.
+ *
+ * SHAPED PER FIELD, because later settings add keys beside these: each field is
+ * judged on its own, so a hand-edited value for one never resets the others, and
+ * a key this build does not know is dropped rather than carried.
+ */
+
+export type SidebarDensity = "comfortable" | "compact";
+
+export const SIDEBAR_DENSITIES: readonly SidebarDensity[] = [
+	"comfortable",
+	"compact",
+];
+
+export type SidebarAppearance = {
+	/** Row height. `comfortable` is today's `min-h-8` (32px). */
+	density: SidebarDensity;
+	/** The visible relative time at the end of a chat row. */
+	timeOnRows: boolean;
+	/**
+	 * A picture on every agent chat. Off keeps today's rule: only an agent that has
+	 * its own picture draws one.
+	 */
+	agentPictures: boolean;
+};
+
+export const DEFAULT_SIDEBAR_APPEARANCE: SidebarAppearance = {
+	density: "comfortable",
+	timeOnRows: true,
+	agentPictures: false,
+};
+
+const isDensity = (value: unknown): value is SidebarDensity =>
+	value === "comfortable" || value === "compact";
+
+/**
+ * Judge a stored (or about-to-be-written) value, field by field.
+ *
+ * `fallback` is what an unusable field becomes: the defaults when reading a blob
+ * (an absent key is today's sidebar), and the CURRENT value when applying a patch
+ * (so a bad write cannot undo a good setting).
+ */
+export function sanitizeSidebarAppearance(
+	value: unknown,
+	fallback: SidebarAppearance = DEFAULT_SIDEBAR_APPEARANCE,
+): SidebarAppearance {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) {
+		return { ...fallback };
+	}
+	const raw = value as Partial<Record<keyof SidebarAppearance, unknown>>;
+	return {
+		density: isDensity(raw.density) ? raw.density : fallback.density,
+		timeOnRows:
+			typeof raw.timeOnRows === "boolean"
+				? raw.timeOnRows
+				: fallback.timeOnRows,
+		agentPictures:
+			typeof raw.agentPictures === "boolean"
+				? raw.agentPictures
+				: fallback.agentPictures,
+	};
+}
+
+/*
+ * The row classes, shared by the real sidebar and the Settings preview so only the
+ * sample data can drift between them. They are the strings `chat-sidebar.tsx`
+ * always carried, moved here unchanged.
+ *
+ * `group/row` and `relative` are the agent picture's pencil (agent profile
+ * pictures, 2026-10-30): the edit link is a SIBLING of the row button, laid over
+ * the picture, and only reachable while the box is hovered or the link holds focus.
+ */
+export const SIDEBAR_ROW_STYLE =
+	"flex min-h-8 min-w-0 items-center gap-1.5 rounded-md px-2 py-1 text-body-sm text-ink-muted hover:bg-row-hover hover:text-ink group-hover:text-ink focus-visible:outline focus-visible:outline-2 focus-visible:outline-accent focus-visible:outline-offset-2";
+export const SIDEBAR_ROW_BOX_STYLE =
+	"group/row relative flex min-h-8 items-center gap-1 rounded-md";
+/** The drawn relative time at the end of a chat row. */
+export const SIDEBAR_ROW_TIME_STYLE =
+	"shrink-0 font-mono text-ink-dim text-mono-sm tabular-nums";
+
+/**
+ * The extra class a density asks for: nothing for `comfortable`, so the default
+ * row's `className` is the one it always was. Compact lowers the row's floor from
+ * `min-h-8` (32px) to `min-h-7` (28px); the caller merges it after the row style
+ * (`cn`), which is what makes the later `min-h` win.
+ *
+ * Applied to a chat row's BUTTON and its BOX together: the box is the element that
+ * owns the height, and a button taller than its box would overflow it.
+ */
+export function sidebarRowDensityClass(
+	density: SidebarDensity | undefined,
+): string {
+	return density === "compact" ? "min-h-7" : "";
+}

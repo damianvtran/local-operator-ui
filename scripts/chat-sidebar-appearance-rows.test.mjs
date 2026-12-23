@@ -1,0 +1,835 @@
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
+import { after, test } from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
+
+/*
+ * THE SIDEBAR APPEARANCE SETTINGS, applied to the real \`ChatSidebar\`.
+ *
+ * Two promises:
+ *   1. DEFAULTS DRAW TODAY'S SIDEBAR. The store is set EXPLICITLY to the defaults
+ *      and the markup is compared with \`fixtures/chat-sidebar-today.golden.json\`
+ *      (read-only here; recorded on unmodified main by chat-sidebar-today-identity)
+ *      under every Group by x Order by. \`chat-sidebar-today-identity\` covers the
+ *      same golden with the store's own default; this is the case where a stored
+ *      value is the default, so the setting's code path is the one running.
+ *   2. EACH SETTING DOES ITS ONE THING when it is not the default.
+ *
+ * The harness below is \\`chat-sidebar-today-identity.test.mjs\\`'s, copied: that file is
+ * the pinned golden's owner and is not edited for a setting.
+ */
+
+// React DOM feature-detects at import time, so the document exists first.
+const DOM = new JSDOM("<!doctype html><html><body></body></html>", {
+	url: "http://localhost/chats",
+});
+/*
+ * jsdom's own constructors are FORCED onto the global - Node 26 defines `Event`
+ * and `CustomEvent` itself, and a React tree whose events are built from Node's
+ * classes fails inside the commit phase with an error that reads like a
+ * component bug. The recipe is `typed-row-call-sites.test.mjs`'s, adopted by
+ * `mark-all-read-control.test.mjs` and reused here.
+ */
+const FORCE_FROM_JSDOM = [
+	"Event",
+	"CustomEvent",
+	"UIEvent",
+	"MouseEvent",
+	"PointerEvent",
+	"KeyboardEvent",
+	"FocusEvent",
+	"InputEvent",
+	"CompositionEvent",
+	"HTMLElement",
+	"Element",
+	"Node",
+	"DocumentFragment",
+	"Range",
+	"Selection",
+	"DOMRect",
+	"DOMRectReadOnly",
+	"getComputedStyle",
+	"requestAnimationFrame",
+	"cancelAnimationFrame",
+];
+for (const key of Object.getOwnPropertyNames(DOM.window)) {
+	if (key === "window" || key === "self" || key === "globalThis") continue;
+	if (key in globalThis && !FORCE_FROM_JSDOM.includes(key)) continue;
+	try {
+		globalThis[key] = DOM.window[key];
+	} catch {
+		// jsdom's own accessors refuse to be read out of scope.
+	}
+}
+globalThis.window = DOM.window;
+globalThis.document = DOM.window.document;
+/*
+ * THE PLATFORM THIS HARNESS PINS, as `chat-sidebar-today-identity.test.mjs` pins
+ * it (copied: that file is the golden's owner and is not edited here). The golden
+ * records the Mac spelling of platform-dependent copy (the row menu hint, the
+ * shortcut caps) and the sidebar reads the platform from node's own global
+ * `navigator`, which is the HOST's (`MacIntel` on macOS, `Linux x64` on a Linux
+ * runner). Unpinned, the identity cases pass on a Mac and fail on CI.
+ * `defineProperty`, not assignment: node's `navigator` is an accessor with no
+ * setter. Set before any sidebar module is built, put back in `after()`.
+ */
+const HOST_NAVIGATOR = Object.getOwnPropertyDescriptor(globalThis, "navigator");
+Object.defineProperty(globalThis, "navigator", {
+	value: {
+		platform: "MacIntel",
+		userAgent:
+			"Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0.0.0 Safari/537.36",
+		language: "en-US",
+		languages: ["en-US"],
+	},
+	configurable: true,
+	writable: true,
+});
+after(() => {
+	if (HOST_NAVIGATOR)
+		Object.defineProperty(globalThis, "navigator", HOST_NAVIGATOR);
+	else Reflect.deleteProperty(globalThis, "navigator");
+});
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+/*
+ * THE FRAME LOOP THIS HARNESS OWNS, AND WHY IT QUEUES RATHER THAN RUNS.
+ *
+ * `toast.dismiss` does not remove a toast by itself: sonner's observer notifies
+ * its subscribers from a `requestAnimationFrame`, and jsdom without
+ * `pretendToBeVisual` has no frame at all - the globals promotion above assigns
+ * `undefined`, so an effect that retires a toast threw `ReferenceError:
+ * requestAnimationFrame is not defined` from inside a commit phase. The queue
+ * answers the dependency without pretending to be a browser, and it is never
+ * drained here: nothing in this file dismisses a toast, so no case races a real
+ * frame clock.
+ */
+const queuedFrames = [];
+globalThis.requestAnimationFrame = (callback) => {
+	queuedFrames.push(callback);
+	return queuedFrames.length;
+};
+globalThis.cancelAnimationFrame = () => {};
+// jsdom implements no layout, so no scrolling: the panel's own effects would
+// throw on the first render otherwise.
+DOM.window.Element.prototype.scrollIntoView = () => {};
+/*
+ * jsdom ships no `ResizeObserver`, and the sidebar needs one on every mount: it
+ * measures its own column to derive the split's capacity. A no-op is the honest
+ * stub here rather than a recording one - jsdom computes no layout, so a case
+ * that wanted the capacity would be asserting against zeroes it invented.
+ */
+globalThis.ResizeObserver = class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+/*
+ * `useMediaQuery` is a `useSyncExternalStore` over `window.matchMedia`, and
+ * jsdom implements none. Set on the jsdom window rather than on `globalThis`
+ * for the reason the hooks read it there.
+ */
+DOM.window.matchMedia = (query) => ({
+	media: query,
+	matches: false,
+	addEventListener: () => {},
+	removeEventListener: () => {},
+	dispatchEvent: () => false,
+});
+
+/**
+ * The store's persistence needs this, and the cases read it back: the point of
+ * the dismissal is that it PERSISTS, so one case asserts the envelope the
+ * shipped store writes rather than only the store's in-memory state.
+ */
+const values = new Map();
+globalThis.localStorage = {
+	getItem: (key) => values.get(key) ?? null,
+	setItem: (key, value) => values.set(key, value),
+	removeItem: (key) => values.delete(key),
+};
+
+/* --------------------------------------------------------------- the bridge */
+
+/**
+ * The transport below `desktopResult`, and the catalogue the hooks serve.
+ *
+ * `sessions.list` is answered with the case's own rows: the sidebar refreshes the
+ * catalogue on mount, and an empty answer would wipe the fixture it just read.
+ * Any other op a case did not expect fails loudly here rather than surfacing as
+ * a missing element somewhere else.
+ */
+const defaultDesktop = async (request) => {
+	if (request.op === "sessions.list")
+		// The wire names the id, title and clock `id`, `name` and `mtime`
+		// (`projectRows` renames them); the fixture is written in the row's own words.
+		return {
+			sessions: (globalThis.__rows ?? []).map(
+				({ session_id, title, updated_at, ...rest }) => ({
+					...rest,
+					id: session_id,
+					name: title,
+					mtime: updated_at,
+				}),
+			),
+			truncated: false,
+		};
+	if (request.op === "tags.list") return { tags: globalThis.__tags ?? [] };
+	throw new Error(`unexpected desktop op in this test: ${request.op}`);
+};
+globalThis.__desktop = defaultDesktop;
+
+/* ------------------------------------------------------------------ stubs */
+
+/**
+ * The modules replaced wholesale, and the patterns the plugin matches them by.
+ * The set is `mark-all-read-control.test.mjs`'s - the same sidebar graph - with
+ * one difference that matters to this file: `useProfiles` reads its catalogue
+ * off `globalThis.__profiles` at call time, because the re-arm case is ABOUT a
+ * catalogue that changes and a frozen fixture could not express one.
+ */
+const STUB_PATHS = [
+	"@shared/api/local-operator/desktop-hooks",
+	"@shared/api/local-operator/profile-hooks",
+	"@shared/api/local-operator/session-search",
+	"@features/notifications/notifications-api",
+	"@shared/hooks/use-desktop-feed",
+	"@shared/api/local-operator/backend-error",
+	"react-router-dom",
+	"@shared/hooks/use-canonical-session",
+	"@shared/api/local-operator/desktop-api",
+	"@shared/hooks/use-connectivity-status",
+	"@shared/themes",
+];
+const STUB_FILTERS = STUB_PATHS.map((path) => new RegExp(`^${path}$`));
+/**
+ * The namespace's load hook matches every path inside it, and it is a module
+ * constant rather than an inline literal because `lint/performance/useTopLevelRegex`
+ * (and `check-scripts-lint.mjs`, which treats that warning as not-lint-clean)
+ * fails a literal created inside a callback.
+ */
+const ANY_PATH = /.*/;
+
+const STUB_CONTENTS = {
+	"@shared/api/local-operator/desktop-api": `export {DESKTOP_REFUSAL_PLACEHOLDER, DesktopControlError, UserFacingError, userFacingMessage, isRemoteReceiptDeferral, mediaError, discardHoverPrewarmedStream, discardPrewarmedStream, prewarmSessionStream, prewarmedSessionStreamId} from ${JSON.stringify(
+		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`,
+	)}
+export {DESKTOP_FOREGROUND_REQUIRED_CODE, DESKTOP_FOREGROUND_REQUIRED_MESSAGE} from ${JSON.stringify(
+		`${process.cwd()}/src/shared/desktop-contract.ts`,
+	)}
+export const desktopResult = request => globalThis.__desktop(request);
+/*
+ * Agent pictures: the shipped sidebar/status graph now imports the avatar
+ * hooks, which read the roster through desktopControlResponse and picture
+ * bytes through desktopMedia. This fixture is not about pictures, so both
+ * answer without IO (an empty roster means no picture, so no byte read is
+ * attempted) and stay off the case's own request seam, which keeps the request
+ * log about the control under test. mediaError is the shipped, pure one.
+ */
+export const desktopControlResponse = async () => new Response(JSON.stringify({ result: { agents: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
+export const desktopMedia = async () => ({ status: 404, kind: "error", detail: "no media in this fixture" });`,
+	/*
+	 * Capabilities: the gate the section's own reads ride, so
+	 * `session_catalogue: 2` is present as it is in `mark-all-read`'s harness,
+	 * and `profile_catalogue` as the agents section needs.
+	 */
+	// The view menu imports the renderer i18n barrel, whose language-write seam
+	// uses real query keys. Re-export those keys too: keep this partial hook
+	// fixture compatible without inventing fake keys or suppressing link errors.
+	"@shared/api/local-operator/desktop-hooks": `export {desktopFeatureEnabled, desktopFeatureState, desktopKeys} from ${JSON.stringify(
+		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-hooks.ts`,
+	)}
+export const useDesktopCapabilities = () => ({
+	data: { desktop_available: true, features: { session_catalogue: 2, profile_catalogue: 1, team_catalogue: 1, session_pins: 1, session_tags: 1 } },
+	error: null,
+	isLoading: false,
+	refetch: async () => undefined,
+});`,
+	"@shared/api/local-operator/profile-hooks": `export const useProfiles = () => ({ data: globalThis.__profiles ?? [], error: null, isLoading: false, refetch: async () => undefined });
+export const useTeams = () => ({ data: [], error: null, isLoading: false, refetch: async () => undefined });`,
+	"@shared/api/local-operator/session-search":
+		"export const useChatSearch = () => ({ data: undefined, refused: false, isError: false, refetch: async () => undefined });",
+	// No notifications capability here: return the disabled hook's result without IO.
+	"@features/notifications/notifications-api":
+		"export const useUnreadAgentNotices = () => undefined;",
+	"@shared/hooks/use-desktop-feed":
+		"export const useDesktopFeed = () => ({ available: false, connected: true, catalogueRevision: 0 });",
+	"@shared/hooks/use-connectivity-status":
+		"const __health = { online: true, snapshot: null }; export const useServerHealth = () => ({ data: __health }); export const useServerHealthSelector = (select) => select(__health); export const useServerOffline = () => false; export const useServerUpdating = () => false; export const useServerPairingCause = () => null;",
+	/*
+	 * `backendLoadErrorMessage` joined this list with the sidebar's remote rows:
+	 * their hover sentence resolves the network name through
+	 * `features/mesh/mesh-store`, whose error path composes with the real
+	 * helper - and a stub missing an export fails the BUNDLE, not an assertion
+	 * (the same shape the R2-1 note above records).
+	 */
+	"@shared/api/local-operator/backend-error":
+		"export const compatibilityBannerShown = () => false;\nexport const retryDesktopQuery = () => false;\nexport const backendLoadErrorMessage = (lead) => lead;",
+	// `Link` as well as `useNavigate`: the hub mark draws the sign-in sentence as a
+	// link, and a stub that exports only the hook fails the BUNDLE rather than an
+	// assertion (agent review round 2, R2-1). `useLocation` for the same reason:
+	// the row menu's Fork item reads the route to decide whether to navigate to
+	// `/chat` (#739), and a missing export fails the bundle, not an assertion.
+	"react-router-dom":
+		'export const useNavigate = () => () => undefined;\nexport const useLocation = () => ({ pathname: "/chat" });\nexport const Link = ({ children }) => children;',
+	"@shared/themes": `export const DEFAULT_THEME = "localOperatorDark";
+export const isThemeName = (id) => id === "localOperatorDark";`,
+	"@shared/hooks/use-canonical-session": `export const echoPendingUser = () => undefined;
+export const retractPendingUser = () => undefined;
+export const retractLocalEcho = () => "retracted";
+export const peekLocalEcho = () => "unseen";
+export const paintPendingSend = () => undefined;
+export const settlePendingSend = () => undefined;
+export const hasPendingSend = () => false;
+export const movePendingSendIdentity = () => undefined;
+export const replacePendingSendText = () => undefined;
+export const discardPendingSends = () => undefined;
+export const pendingSendForView = () => null;
+export const discardPendingEchoes = () => undefined;`,
+};
+
+/* ---------------------------------------------------------------- the clock */
+
+/*
+ * The Today / This week boundaries are LOCAL midnights, so the same instant files
+ * a row differently in Tokyo and in UTC. The golden is recorded in UTC and the
+ * process is pinned to it, which makes it independent of the machine's zone.
+ */
+process.env.TZ = "UTC";
+
+/*
+ * Frozen so the Today / This week / Older boundaries cannot drift with the day
+ * the suite runs. Only `Date.now` is pinned: timers keep the real clock, so the
+ * sidebar's own 60 s interval never fires inside a case and nothing waits.
+ */
+const NOW_MS = Date.UTC(2026, 11, 18, 17, 0, 0);
+Date.now = () => NOW_MS;
+const ago = (seconds) => NOW_MS / 1000 - seconds;
+const HOUR = 3600;
+const DAY = 24 * HOUR;
+
+/* --------------------------------------------------------------- the fixture */
+
+const TAGS = [
+	{ id: "tag-review", name: "Review", order: 0, conversations: 3 },
+	{ id: "tag-project", name: "Project", order: 1, conversations: 3 },
+];
+const tagged = (id) => ({
+	tags: [{ id, name: TAGS.find((tag) => tag.id === id).name }],
+	primary: id,
+});
+const BUSY = { code: "busy", label: "Working" };
+const APPROVAL = { code: "approval", label: "Approval needed" };
+const COMPLETE = { code: "complete", label: "Unseen completion" };
+const UNREAD = {
+	conversation_id: "session/aa0000000005",
+	completion_token: "[redacted]",
+	anchor_id: "result-1",
+	kind: "complete",
+	unseen: true,
+	revision: [4, 3],
+	human_unread: {
+		sequence: 4,
+		completion_token: "[redacted]",
+		anchor_id: "result-1",
+		kind: "complete",
+		at_ms: NOW_MS - 2 * HOUR * 1000,
+	},
+};
+
+/**
+ * One row per case the queue model and today's sections have to tell apart:
+ * a gate on the reader (needs you), a pinned row, a pinned row that is also
+ * running, a running row, an unread answer, tagged / agent-bound / untagged
+ * rows, and two old rows for the week and older boundaries. Ids are hex because
+ * the harness's `CSS.escape` stub is `String`.
+ */
+const fixtureRows = () => [
+	{
+		session_id: "aa0000000001",
+		title: "Approve the deploy plan",
+		active: true,
+		status: APPROVAL,
+		updated_at: ago(5 * 60),
+		created_at: ago(2 * DAY),
+		binding: { agent: "alpha" },
+		...tagged("tag-review"),
+	},
+	{
+		session_id: "aa0000000002",
+		title: "Design notes",
+		pinned: true,
+		updated_at: ago(3 * HOUR),
+		created_at: ago(9 * DAY),
+		binding: { agent: "alpha" },
+		...tagged("tag-project"),
+	},
+	{
+		session_id: "aa0000000003",
+		title: "Pinned migration run",
+		pinned: true,
+		active: true,
+		status: BUSY,
+		updated_at: ago(10 * 60),
+		created_at: ago(1 * HOUR),
+		binding: { agent: "beta" },
+		...tagged("tag-review"),
+	},
+	{
+		session_id: "aa0000000004",
+		title: "Running data import",
+		active: true,
+		status: BUSY,
+		updated_at: ago(20 * 60),
+		// Born long before its neighbours' last activity, so "Most recent" files it
+		// below them while "Active first" lifts it: Order by then separates the
+		// `tag` and `flat` goldens. `section` and `agent` read the same under both
+		// Order by modes - on main Order by does not touch them - so those pairs are
+		// byte-identical by design, not by accident.
+		created_at: ago(8 * HOUR),
+		binding: { agent: "beta" },
+	},
+	{
+		session_id: "aa0000000005",
+		title: "Unread summary",
+		status: COMPLETE,
+		attention: UNREAD,
+		updated_at: ago(2 * HOUR),
+		created_at: ago(1 * DAY),
+		binding: { agent: "alpha" },
+		...tagged("tag-review"),
+	},
+	{
+		session_id: "aa0000000006",
+		title: "Untagged scratch chat",
+		updated_at: ago(6 * HOUR),
+		created_at: ago(6 * HOUR),
+	},
+	{
+		session_id: "aa0000000007",
+		title: "Last week's planning",
+		updated_at: ago(3 * DAY),
+		created_at: ago(5 * DAY),
+		binding: { agent: "gamma" },
+		...tagged("tag-project"),
+	},
+	{
+		session_id: "aa0000000008",
+		title: "Old research thread",
+		updated_at: ago(40 * DAY),
+		created_at: ago(41 * DAY),
+		binding: { team: "ops" },
+		...tagged("tag-project"),
+	},
+	{
+		session_id: "aa0000000009",
+		title: "Pinned and waiting on you",
+		pinned: true,
+		active: true,
+		status: APPROVAL,
+		updated_at: ago(30 * 60),
+		created_at: ago(4 * HOUR),
+		binding: { team: "ops" },
+	},
+];
+const PINS_ORDER = ["aa0000000009", "aa0000000002", "aa0000000003"];
+
+/* ----------------------------------------------------------------- the build */
+
+async function load() {
+	const result = await build({
+		stdin: {
+			contents: [
+				'export { ChatSidebar } from "./src/renderer/src/features/chat/components/chat-sidebar";',
+				'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+				'export { useSessionTagsStore } from "./src/renderer/src/shared/store/session-tags-store";',
+				'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
+				'export { DEFAULT_SIDEBAR_VIEW } from "./src/renderer/src/features/chat/chat-sidebar-view";',
+				'export { QueryClient, QueryClientProvider } from "@tanstack/react-query";',
+			].join("\n"),
+			resolveDir: process.cwd(),
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		write: false,
+		mainFields: ["module", "main"],
+		conditions: ["import"],
+		alias: {
+			"@shared": `${process.cwd()}/src/renderer/src/shared`,
+			"@features": `${process.cwd()}/src/renderer/src/features`,
+		},
+		external: ["react", "react-dom", "react/jsx-runtime"],
+		packages: "external",
+		jsx: "automatic",
+		plugins: [
+			{
+				name: "sidebar-fixture",
+				setup(builder) {
+					for (const [index, path] of STUB_PATHS.entries()) {
+						builder.onResolve({ filter: STUB_FILTERS[index] }, () => ({
+							path,
+							namespace: "sidebar-fixture",
+						}));
+					}
+					builder.onLoad(
+						{ filter: ANY_PATH, namespace: "sidebar-fixture" },
+						(args) => {
+							const contents = STUB_CONTENTS[args.path];
+							return contents === undefined
+								? undefined
+								: { contents, loader: "js", resolveDir: process.cwd() };
+						},
+					);
+				},
+			},
+		],
+	});
+	const path = new URL(
+		"._chat-sidebar-appearance-rows.bundle.mjs",
+		import.meta.url,
+	);
+	await writeFile(path, result.outputFiles[0].text);
+	after(() => unlink(path).catch(() => {}));
+	return import(path.href);
+}
+
+globalThis.__profiles = [];
+const { createRoot } = await import("react-dom/client");
+const lib = await load();
+
+/* --------------------------------------------------------------- the render */
+
+const NORMALISE = [
+	// React `useId` (`:r1:`, `«r1»`) and the Radix ids derived from it.
+	[/(?:radix-)?(?::r[0-9a-z]+:|«r[0-9a-z]+»)/g, "ID"],
+];
+const normalise = (html) =>
+	NORMALISE.reduce((out, [pattern, to]) => out.replace(pattern, to), html);
+
+/** Mount the shipped sidebar over `rows` under one Group by x Order by. */
+async function renderToday(
+	rows,
+	{ groupBy, orderBy },
+	{ appearance, withDom } = {},
+) {
+	globalThis.__tags = TAGS;
+	globalThis.__rows = rows;
+	lib.useSessionTagsStore.setState({
+		categories: TAGS,
+		loading: false,
+		error: null,
+	});
+	lib.useUiPreferencesStore.setState({
+		// \`undefined\` leaves the store's own default in place.
+		...(appearance === undefined ? {} : { sidebarAppearance: appearance }),
+		chatSidebarView: {
+			...lib.DEFAULT_SIDEBAR_VIEW,
+			groupBy,
+			orderBy,
+			pins: PINS_ORDER,
+		},
+	});
+	lib.useCanonicalSessionsStore.setState({
+		sessions: rows,
+		loading: false,
+		error: null,
+	});
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	const queryClient = new lib.QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
+	});
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					lib.QueryClientProvider,
+					{ client: queryClient },
+					React.createElement(lib.ChatSidebar, {
+						selectedConversation: undefined,
+						onSelectConversation: () => undefined,
+						onStageDraft: () => undefined,
+					}),
+				),
+			);
+		});
+		// Let the mount's effects (tag registry fetch, capability reads) settle.
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		// Awaited: a case may change a setting while the sidebar is mounted.
+		if (withDom) await withDom(container);
+		return normalise(container.innerHTML);
+	} finally {
+		await act(async () => root.unmount());
+		queryClient.clear();
+		container.remove();
+	}
+}
+
+/* ----------------------------------------------------------------- the cases */
+
+const DEFAULTS = {
+	density: "comfortable",
+	timeOnRows: true,
+	agentPictures: false,
+};
+const MODES = ["section", "tag", "agent", "flat"].flatMap((groupBy) =>
+	["active-first", "recent"].map((orderBy) => ({ groupBy, orderBy })),
+);
+const golden = JSON.parse(
+	readFileSync(
+		new URL("./fixtures/chat-sidebar-today.golden.json", import.meta.url),
+		"utf8",
+	),
+);
+const SECTION = MODES[0];
+
+for (const mode of MODES) {
+	test(`defaults set EXPLICITLY draw Today's sidebar under ${mode.groupBy} / ${mode.orderBy}`, async () => {
+		const html = await renderToday(fixtureRows(), mode, {
+			appearance: { ...DEFAULTS },
+		});
+		assert.equal(html, golden[`${mode.groupBy}|${mode.orderBy}`]);
+	});
+}
+
+test("a store holding something unusable draws Today's sidebar too", async () => {
+	const html = await renderToday(fixtureRows(), SECTION, {
+		appearance: { density: "huge", timeOnRows: "no", agentPictures: 1 },
+	});
+	assert.equal(html, golden["section|active-first"]);
+});
+
+/** What a case reads out of the mounted tree, before it is unmounted. */
+const read = (container) => ({
+	rows: [...container.querySelectorAll("[data-chat-row]")].map((button) => ({
+		button: button.className,
+		box: button.parentElement.className,
+		marks: [...button.querySelectorAll("[data-session-mark]")].map((mark) =>
+			mark.getAttribute("data-session-mark"),
+		),
+		// The first thing inside the label cluster, before the title.
+		lead: button
+			.querySelector("[data-session-label-fade] > span")
+			?.firstElementChild?.getAttribute("data-session-mark"),
+		time: button.querySelector("[data-session-time]")?.textContent ?? null,
+		srOnly: [...button.querySelectorAll(".sr-only")].map(
+			(node) => node.textContent,
+		),
+	})),
+	times: container.querySelectorAll("[data-session-time]").length,
+});
+async function mounted(appearance, rows = fixtureRows(), mode = SECTION) {
+	let seen;
+	const html = await renderToday(rows, mode, {
+		appearance,
+		withDom: (container) => {
+			seen = read(container);
+		},
+	});
+	return { html, ...seen };
+}
+const hasClass = (className, name) => className.split(" ").includes(name);
+
+test("compact: the row button and its box take min-h-7 INSTEAD of min-h-8", async () => {
+	const { rows, html } = await mounted({ ...DEFAULTS, density: "compact" });
+	assert.ok(rows.length >= 8, "the fixture's rows are on screen");
+	for (const row of rows) {
+		assert.ok(hasClass(row.button, "min-h-7"), row.button);
+		assert.ok(!hasClass(row.button, "min-h-8"), row.button);
+		assert.ok(hasClass(row.box, "min-h-7"), row.box);
+		assert.ok(!hasClass(row.box, "min-h-8"), row.box);
+	}
+	// Only height: the row's other classes are the comfortable row's.
+	assert.notEqual(html, golden["section|active-first"]);
+});
+
+test("comfortable: no row carries min-h-7 and every row keeps min-h-8", async () => {
+	const { rows } = await mounted({ ...DEFAULTS });
+	for (const row of rows) {
+		assert.ok(!hasClass(row.button, "min-h-7"));
+		assert.ok(hasClass(row.button, "min-h-8"));
+		assert.ok(hasClass(row.box, "min-h-8"));
+	}
+});
+
+test("time off: the drawn time goes, the screen-reader sentence stays", async () => {
+	const on = await mounted({ ...DEFAULTS });
+	const off = await mounted({ ...DEFAULTS, timeOnRows: false });
+	assert.ok(on.times >= 4, "the fixture draws several times by default");
+	assert.equal(off.times, 0);
+	const sentences = (rows) => rows.map((row) => row.srOnly);
+	assert.deepEqual(sentences(off.rows), sentences(on.rows));
+	assert.ok(
+		on.rows.some((row) => row.srOnly.length > 0 && row.time !== null),
+		"a timed row carries its sentence",
+	);
+	// What is left is the default markup minus the time spans, nothing else.
+	const withoutTimes = on.html.replace(
+		/<span aria-hidden="true" data-session-time="true" class="[^"]*">[^<]*<\/span>/g,
+		"",
+	);
+	assert.notEqual(withoutTimes, on.html, "the strip removed something");
+	assert.equal(off.html, withoutTimes);
+});
+
+const agentRows = () =>
+	fixtureRows().map((row) =>
+		row.binding?.agent
+			? { ...row, agent_id: `agent-${row.binding.agent}` }
+			: row,
+	);
+
+test("pictures off: a row draws a picture only when its agent has its own (here: none)", async () => {
+	const seen = await mounted({ ...DEFAULTS }, agentRows());
+	for (const row of seen.rows) assert.deepEqual(row.marks, []);
+	// And the markup is Today's even though the rows carry an agent id.
+	const plain = await renderToday(agentRows(), SECTION);
+	assert.equal(seen.html, plain);
+});
+
+test("pictures on: every row has ONE 16px leading box, so the titles stay aligned", async () => {
+	const { rows } = await mounted(
+		{ ...DEFAULTS, agentPictures: true },
+		agentRows(),
+	);
+	assert.ok(rows.length >= 8);
+	const byLead = {};
+	for (const row of rows) {
+		assert.equal(row.marks.length, 1, JSON.stringify(row.marks));
+		byLead[row.lead] = (byLead[row.lead] ?? 0) + 1;
+	}
+	assert.ok(byLead.plate >= 4, "agent chats draw the plate");
+	assert.ok(byLead.spacer >= 2, "chats with no agent keep an empty box");
+	assert.equal(byLead.plate + byLead.spacer, rows.length);
+});
+
+test("pictures on adds only the leading boxes to Today's markup", async () => {
+	const off = await mounted({ ...DEFAULTS }, agentRows());
+	const on = await mounted({ ...DEFAULTS, agentPictures: true }, agentRows());
+	const stripped = on.html.replace(
+		/<span[^>]*data-session-mark="(?:spacer|plate)"[^>]*>(?:<span[^>]*>(?:<span[^>]*>(?:<svg[^>]*>.*?<\/svg>)?<\/span>)?<\/span>)?<\/span>/g,
+		"",
+	);
+	assert.notEqual(stripped, on.html);
+	assert.equal(stripped, off.html);
+});
+
+test("negative control: the compact class on the default sidebar defeats the golden", async () => {
+	const html = await renderToday(fixtureRows(), SECTION, {
+		appearance: { ...DEFAULTS, density: "compact" },
+	});
+	assert.notEqual(html, golden["section|active-first"]);
+});
+
+/* ------------------------------------------- a setting changed while mounted */
+
+/**
+ * The rows are memoised, so a setting that reaches them only by a prop must be a
+ * prop the memo sees: dropping `sidebarAppearance={...}` from the row's call
+ * site leaves every case above green (each mounts with the value already set).
+ * These cases change the store while the real sidebar is up and read the SAME
+ * row nodes afterwards.
+ */
+test("a setting changed while the sidebar is mounted updates the SAME rows: density", async () => {
+	let checked = false;
+	await renderToday(fixtureRows(), SECTION, {
+		appearance: { ...DEFAULTS },
+		withDom: async (container) => {
+			const buttons = [...container.querySelectorAll("[data-chat-row]")];
+			assert.ok(buttons.length >= 8, "the fixture's rows are on screen");
+			assert.ok(!hasClass(buttons[0].className, "min-h-7"));
+			await act(async () => {
+				lib.useUiPreferencesStore
+					.getState()
+					.setSidebarAppearance({ density: "compact" });
+			});
+			const after = [...container.querySelectorAll("[data-chat-row]")];
+			assert.ok(
+				after.length === buttons.length &&
+					after.every((node, i) => node === buttons[i]),
+				"the compact change kept every existing row node",
+			);
+			for (const button of buttons) {
+				assert.ok(
+					hasClass(button.className, "min-h-7"),
+					`row button not compact: ${button.className}`,
+				);
+				assert.ok(
+					hasClass(button.parentElement.className, "min-h-7"),
+					`row box not compact: ${button.parentElement.className}`,
+				);
+			}
+			await act(async () => {
+				lib.useUiPreferencesStore
+					.getState()
+					.setSidebarAppearance({ density: "comfortable" });
+			});
+			for (const button of buttons) {
+				assert.ok(
+					!hasClass(button.className, "min-h-7") &&
+						!hasClass(button.parentElement.className, "min-h-7"),
+					`row still compact after going back: ${button.className}`,
+				);
+			}
+			checked = true;
+		},
+	});
+	assert.ok(checked, "the in-mount checks ran");
+});
+
+test("a setting changed while the sidebar is mounted updates the SAME rows: time on rows", async () => {
+	let checked = false;
+	await renderToday(fixtureRows(), SECTION, {
+		appearance: { ...DEFAULTS },
+		withDom: async (container) => {
+			const buttons = [...container.querySelectorAll("[data-chat-row]")];
+			const timed = (button) => button.querySelector("[data-session-time]");
+			const sentences = () =>
+				buttons.map((button) =>
+					[...button.querySelectorAll(".sr-only")].map((n) => n.textContent),
+				);
+			const before = sentences();
+			assert.ok(buttons.some(timed), "the fixture draws times by default");
+			assert.ok(
+				before.some((list) => list.length > 0),
+				"a timed row carries its sentence",
+			);
+			await act(async () => {
+				lib.useUiPreferencesStore
+					.getState()
+					.setSidebarAppearance({ timeOnRows: false });
+			});
+			const after = [...container.querySelectorAll("[data-chat-row]")];
+			assert.ok(
+				after.length === buttons.length &&
+					after.every((node, i) => node === buttons[i]),
+				"hiding the time kept every existing row node",
+			);
+			assert.ok(
+				buttons.every((button) => !timed(button)),
+				"a drawn time survived timeOnRows: false",
+			);
+			assert.deepEqual(sentences(), before);
+			await act(async () => {
+				lib.useUiPreferencesStore
+					.getState()
+					.setSidebarAppearance({ timeOnRows: true });
+			});
+			assert.ok(
+				buttons.some(timed),
+				"the drawn times came back with timeOnRows: true",
+			);
+			checked = true;
+		},
+	});
+	assert.ok(checked, "the in-mount checks ran");
+});

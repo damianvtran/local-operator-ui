@@ -1,0 +1,22 @@
+{
+	"ui.settings.appearance.sidebar.heading": "Barra lateral",
+	"ui.settings.appearance.sidebar.group_by_description": "«Sección temporal» agrupa los chats en Hoy, Esta semana y demás. «Etiqueta» los agrupa por etiqueta.",
+	"ui.settings.appearance.sidebar.group_by_other_hint": "La lista está agrupada de otra forma. Cámbialo en Opciones de vista de la barra lateral.",
+	"ui.settings.appearance.sidebar.density_label": "Altura de las filas",
+	"ui.settings.appearance.sidebar.density_description": "Cómoda es el aspecto actual de las filas. Compacta hace cada fila más baja.",
+	"ui.settings.appearance.sidebar.density_comfortable": "Cómoda",
+	"ui.settings.appearance.sidebar.density_compact": "Compacta",
+	"ui.settings.appearance.sidebar.time_label": "Hora en las filas",
+	"ui.settings.appearance.sidebar.time_description": "Activado muestra hace cuánto estuvo activo un chat, como ahora. Desactivado la oculta; los lectores de pantalla la siguen leyendo. La fecha que se usa se elige en Opciones de vista.",
+	"ui.settings.appearance.sidebar.pictures_label": "Foto para cada agente",
+	"ui.settings.appearance.sidebar.pictures_description": "Desactivado muestra foto solo en los agentes que tienen una propia, como ahora. Activado muestra también una foto predeterminada en el resto. Estas fotos son siempre pequeñas y no siguen el Tamaño de la foto del agente.",
+	"ui.settings.appearance.sidebar.on": "Activado",
+	"ui.settings.appearance.sidebar.off": "Desactivado",
+	"ui.settings.appearance.sidebar.preview_caption": "Vista previa con chats de ejemplo",
+	"ui.settings.appearance.sidebar.preview_chat_launch": "Planificar el lanzamiento",
+	"ui.settings.appearance.sidebar.preview_chat_report": "Informe semanal",
+	"ui.settings.appearance.sidebar.preview_chat_question": "Pregunta rápida",
+	"ui.settings.appearance.sidebar.preview_chat_budget": "Notas del presupuesto",
+	"ui.settings.appearance.sidebar.preview_tag_work": "Trabajo",
+	"ui.settings.appearance.sidebar.preview_tag_home": "Casa"
+}
