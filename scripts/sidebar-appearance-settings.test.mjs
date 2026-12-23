@@ -937,6 +937,39 @@ test("the preview's Pinned splits by tag under 'By tag' only where the real list
 	assert.deepEqual(await drawn(false, "today", true), flat);
 });
 
+test("the preview draws tag dots only with the tag capability, whatever the tag switch says", async (t) => {
+	const dots = async (tagsAvailable, rowDots, tagsEnabled) => {
+		reset();
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled },
+			sidebarAppearance: { ...lib.DEFAULT_SIDEBAR_APPEARANCE, rowDots },
+		});
+		const { root } = await mount(t, settings(tagsAvailable));
+		const preview = document.querySelector("[data-sidebar-appearance-preview]");
+		const count = preview.querySelectorAll("[data-sidebar-tag-dot]").length;
+		const rows = preview.querySelectorAll("[data-preview-row]").length;
+		await act(async () => root.unmount());
+		return { count, rows };
+	};
+	for (const tagsEnabled of [false, true]) {
+		assert.deepEqual(
+			await dots(false, "unread-tag", tagsEnabled),
+			{ count: 0, rows: 4 },
+			`no tag support, tagsEnabled=${tagsEnabled}`,
+		);
+		// A row's dot is its tag's, not its group's: the split switch does not gate it.
+		assert.deepEqual(
+			await dots(true, "unread-tag", tagsEnabled),
+			{ count: 4, rows: 4 },
+			`tag support, tagsEnabled=${tagsEnabled}`,
+		);
+		assert.deepEqual(await dots(true, "unread", tagsEnabled), {
+			count: 0,
+			rows: 4,
+		});
+	}
+});
+
 test("Tag mode's preview does not depend on the Time section's tag switch", async (t) => {
 	for (const tagsEnabled of [false, true]) {
 		reset();

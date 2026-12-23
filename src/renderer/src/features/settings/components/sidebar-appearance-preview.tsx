@@ -388,7 +388,8 @@ export const SidebarAppearancePreview: FC<{
 	/**
 	 * Whether the backend has the tag registry (`session_tags`), whatever the View
 	 * options switch says: with no registry the real list has no tag to draw, so
-	 * Pinned under "By tag" is flat there and must be flat here.
+	 * Pinned under "By tag" is flat there and must be flat here, and no row has a
+	 * tag dot.
 	 */
 	tagsAvailable: boolean;
 	appearance: SidebarAppearance;
@@ -500,7 +501,8 @@ export const SidebarAppearancePreview: FC<{
 		},
 	];
 	const groups = groupBy === "agent" ? agentGroups : arrangedGroups;
-	const tagDot = appearance.rowDots === "unread-tag";
+	// A stored "Unread + tag" draws no tag dot without a registry, as in the real row.
+	const tagDot = tagsAvailable && appearance.rowDots === "unread-tag";
 	const clear = appearance.tagHeadings === "clear";
 	return (
 		<div
