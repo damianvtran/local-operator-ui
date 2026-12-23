@@ -1,5 +1,5 @@
 import { chmodSync, readFileSync, renameSync, writeFileSync } from "node:fs";
-import { existsSync, realpathSync } from "node:fs";
+import { existsSync, realpathSync, statSync } from "node:fs";
 import { access, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -81,16 +81,18 @@ import {
 } from "../shared/window-glass";
 import { VOICE_PAGE_CHANNELS } from "../voice-page/channels";
 import { AppAttentionService } from "./app-attention-service";
-import { ATTEST_DEBUG_SWITCHES } from "./app-attest";
+import { ATTEST_DEBUG_SWITCHES, dialAttest } from "./app-attest";
 import { createAppIconBadge } from "./app-icon-badge";
 import { appIconBadgeBitmap } from "./app-icon-badge-bitmap";
 import { applicationMenuLabels } from "./application-menu-labels";
 import {
 	ASK_ATTEST_PROBE_WORLD_ID,
-	type AskAnswerHost,
-	AskSheetLock,
+	ASK_ENGAGE_BEAT_MS,
+	type AskAttestHost,
+	AskListenerWarmer,
+	RecentUserInput,
 	askAttestSocketPath,
-	attestAskAnswer,
+	sendAnswerWithProof,
 } from "./ask-attest";
 import { uploadAttachment } from "./attachment-upload";
 import {
@@ -2169,6 +2171,8 @@ function telemetryWebPreferences(): { additionalArguments: string[] } {
 // Some APIs can only be used after this event occurs.
 // Define mainWindow at a higher scope to be accessible in event handlers
 let mainWindow: BrowserWindow | null = null;
+// When a person last pressed something in it, for `ask-attest.ts`.
+const recentUserInput = new RecentUserInput();
 // A replacement Windows taskbar target needs a fresh native write, not a new
 // unread observer. This callback never creates, presents or retains a window.
 let refreshAppIconBadge = (): void => {};
@@ -3706,6 +3710,23 @@ app
 		stopAppIconBadge = () => appAttention.stop();
 		resumeAppIconBadge = () => appAttention.resume();
 		app.once("will-quit", stopBadgeLocale);
+		// Packaged only: core refuses every other build, so there is nothing to warm.
+		const askListeners = app.isPackaged
+			? new AskListenerWarmer(
+					(sessionId) => {
+						const socket = statSync(
+							askAttestSocketPath(quickSendConfigDir(), sessionId),
+							{ throwIfNoEntry: false },
+						);
+						return socket ? `${socket.ino}:${socket.ctimeMs}` : null;
+					},
+					(sessionId) =>
+						dialAttest(
+							askAttestSocketPath(quickSendConfigDir(), sessionId),
+							null,
+						),
+				)
+			: null;
 		const sendDesktop = guardForegroundReceipts(
 			() => mainWindow,
 			async (input, signal) => {
@@ -3717,6 +3738,11 @@ app
 				 */
 				qwenVoice.noteDesktopAnswer(input, response);
 				appAttention.observeResponse(input, response);
+				if (askListeners && (input as { op?: unknown }).op === "asks.list")
+					void askListeners.observe(
+						(response.body as { result?: { asks?: unknown } } | null)?.result
+							?.asks,
+					);
 				return response;
 			},
 		);
@@ -4589,8 +4615,6 @@ app
 		 * first" - and every bump also burns that window's token outright.
 		 */
 		const meshPairingConfirmations = new MeshPairingConfirmations();
-		// The ONE ask-answer sheet (`ask-attest.ts`): never two at once.
-		const askSheetLock = new AskSheetLock();
 		const pairingDocumentGenerations = new WeakMap<
 			Electron.WebContents,
 			number
@@ -4802,22 +4826,18 @@ app
 					: answerMeshPairing(pairingRequest, host);
 			},
 			/*
-			 * Main's own attested ask answer (`ask-attest.ts`): the shared click-
-			 * provenance gate (`app-attest.ts`), the isolated-world activation
-			 * pre-filter, main's own `asks.list` read, a window-modal native sheet
-			 * built from that read, then - on the sheet's confirm button only - the
-			 * attestation over `<config>/run/attest/<session_id>.sock` and the SAME
-			 * frozen answer forwarded as an ordinary `sessions.answer`. Only the main
-			 * window may confirm (the ask cards live there), so the sender is checked
-			 * against it alone, exactly as for the pairing card.
+			 * Every queued-ask answer passes here on its way out (`ask-attest.ts`): main
+			 * tries to prove it is the operator's, silently, then sends the same body.
+			 * Only the main window can be proven, so the sender is checked against it
+			 * alone, exactly as for the pairing card; any other window just sends.
 			 */
-			async (event, askRequest) => {
+			(event, answer, forward) => {
 				const owner = mainWindow;
 				const admitted = () =>
 					owner !== null &&
 					!owner.isDestroyed() &&
 					isAdmittedSender(event, [{ window: owner, url: rendererUrl }]);
-				const host: AskAnswerHost = {
+				const host: AskAttestHost = {
 					facts: () => ({
 						platform: process.platform,
 						packaged: app.isPackaged,
@@ -4853,6 +4873,10 @@ app
 							generation: pairingDocumentGeneration(owner.webContents),
 						};
 					},
+					recentInput: () =>
+						owner !== null &&
+						!owner.isDestroyed() &&
+						recentUserInput.has(owner.webContents),
 					// Isolated world, `userGesture` false: see the pairing probe above.
 					userActivation: async () =>
 						owner !== null && !owner.isDestroyed()
@@ -4863,59 +4887,29 @@ app
 								)) === true
 							: false,
 					readAsks: () => sendDesktop({ op: "asks.list" }),
-					/*
-					 * The conversation the sheet names (security review round 1, S1), from
-					 * main's own catalogue read. Archived and temporary rows included so
-					 * any conversation that can hold an ask is found; a row past the page
-					 * still gets a sheet naming its session id.
-					 */
-					readSessions: () =>
-						sendDesktop({
-							op: "sessions.list",
-							limit: 500,
-							include_archived: true,
-							include_temporary: true,
-						}),
-					/*
-					 * The TRUSTED CONTROL, the pairing sheet's shape: window-modal,
-					 * button 0 confirms and is the ONLY approval; Cancel is both the
-					 * default and the cancel id, so a held Return and Escape dismiss.
-					 */
-					showSheet: async (sheet, signal) => {
-						if (owner === null || owner.isDestroyed()) return false;
-						const { response } = await dialog.showMessageBox(owner, {
-							type: "question",
-							buttons: [sheet.actionLabel, sheet.cancelLabel],
-							defaultId: 1,
-							cancelId: 1,
-							noLink: true,
-							message: sheet.message,
-							detail: sheet.detail,
-							signal,
-						});
-						return response === 0 && !signal.aborted;
-					},
-					sheet: askSheetLock,
 					configDir: () => quickSendConfigDir(),
-					forward: sendDesktop,
+					log: (line) => logger.warn(line, LogFileType.BACKEND),
 					/*
-					 * START A PARKED RUNTIME WHILE THE SHEET IS OPEN (a-f372). The attest
-					 * listener lives inside the session's runtime, so a parked session has
-					 * none and the one dial used to fail. A bare `sessions.warm` from main
+					 * START A PARKED RUNTIME (a-f372): the listener lives inside it, and
+					 * asks are often answered hours later. A bare `sessions.warm` from main
 					 * spawns nothing (`session-engage.ts` header), so this does what opening
-					 * the session does: the same engage the update re-engage uses, over the
-					 * same relay and roster read. An existing socket means a live runtime:
-					 * no stream is opened for it. The answer is advisory - only a dial that
-					 * the listener accepts attests anything.
+					 * the session does. A runtime that is already up without a listener (an
+					 * older core) will never have one: say so at once instead of waiting.
 					 */
 					ensureListener: async (sessionId, signal) => {
 						if (
-							existsSync(askAttestSocketPath(quickSendConfigDir(), sessionId))
+							sessionHasRuntime(
+								await backendService.servingSessionFleet(),
+								sessionId,
+							) !== false
 						)
-							return true;
+							return existsSync(
+								askAttestSocketPath(quickSendConfigDir(), sessionId),
+							);
 						const relay = backendService.getStreamRelay();
 						const outcome = await engageSessionThroughStream({
 							sessionId,
+							beatMs: ASK_ENGAGE_BEAT_MS,
 							subscribe: (id, emit) =>
 								relay.subscribe({ sessionId: id }, (frame) => {
 									if (frame.kind === "data")
@@ -4938,8 +4932,8 @@ app
 									op: "sessions.warm",
 									sessionId: id,
 								}),
-							// Once the ceremony ends (abort), stop holding: a live runtime
-							// reads true, a cancelled one ends the engage on its next poll.
+							// Once the attempt is over (abort), stop holding: a live runtime
+							// reads true, an abandoned one ends the engage on its next poll.
 							hasRuntime: async () =>
 								signal.aborted
 									? true
@@ -4959,7 +4953,7 @@ app
 						return outcome.engaged;
 					},
 				};
-				return attestAskAnswer(askRequest, host);
+				return sendAnswerWithProof(answer, host, forward);
 			},
 		);
 		/*
@@ -6213,6 +6207,10 @@ app
 			 * when a renderer can hear it.
 			 */
 			claimParkedConsentAttention(mainWindow);
+
+			// Watched from creation, so the press that sends an ask answer was seen by
+			// main whatever happened first (`ask-attest.ts`).
+			if (mainWindow) recentUserInput.watch(mainWindow.webContents);
 
 			// Add before-input-event listener for zoom control
 			if (mainWindow) {

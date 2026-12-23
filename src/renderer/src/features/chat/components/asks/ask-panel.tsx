@@ -202,20 +202,6 @@ export type AskPanelProps = {
 	 * moot. It is not inferred here: the two values are the wire's vocabulary.
 	 */
 	onDismiss?: (ask: PendingAsk, reason: AskDismissReason) => void;
-	/**
-	 * SEND THE ANSWER AS THE OPERATOR (`asks.attestedAnswer`, `src/main/ask-attest.ts`):
-	 * the "Sign and send…" / "Confirm change…" control beside Send answer / Update answer. Main
-	 * shows a native sheet and, on the person's confirm, attests the exact answer to
-	 * the runtime, so it is stamped as the operator's rather than `unverified` and the
-	 * dangerous-delete guard can count it as consent. `revise` is true from the change
-	 * form. Absent where the surface cannot confirm (a story, a read-only mount): the
-	 * panel then draws no such control. Plain Send answer is unchanged beside it.
-	 */
-	onConfirm?: (
-		ask: PendingAsk,
-		answers: Record<string, string[]>,
-		revise: boolean,
-	) => void;
 	/** An answer is in flight from any surface: every control is disabled. */
 	answering?: boolean;
 	/**
@@ -327,7 +313,6 @@ const AskRow = ({
 	onDecline,
 	onRevise,
 	onDismiss,
-	onConfirm,
 	conversationOf,
 	onCommand,
 	browserHandoff,
@@ -347,7 +332,6 @@ const AskRow = ({
 	onDecline: AskPanelProps["onDecline"];
 	onRevise?: AskPanelProps["onRevise"];
 	onDismiss?: AskPanelProps["onDismiss"];
-	onConfirm?: AskPanelProps["onConfirm"];
 	conversationOf?: AskPanelProps["conversationOf"];
 	onCommand?: AskPanelProps["onCommand"];
 	browserHandoff?: AskPanelProps["browserHandoff"];
@@ -360,9 +344,8 @@ const AskRow = ({
 }) => {
 	const { ask, status, waiting, canAnswer, canDecline, delivering } =
 		presentation;
-	// Observe the bit, not the catalogue. A late peer fact must update an open
-	// menu even when the ask is unchanged; the same reader also checks presses
-	// before React has committed that new snapshot.
+	// Observe the bit, not the catalogue: a late peer fact must update the notice
+	// even when the ask is unchanged.
 	const readRemoteApproval = useCallback(
 		() => approvalPlacement.isRemote(approvalSessionId),
 		[approvalPlacement, approvalSessionId],
@@ -375,9 +358,6 @@ const AskRow = ({
 		() => false,
 	);
 	const remoteNoticeId = useId();
-	const [moreActionsOpen, setMoreActionsOpen] = useState(false);
-	const confirmOffered = onConfirm !== undefined && !remoteApproval;
-	const previouslyOfferedConfirm = useRef(confirmOffered);
 	/*
 	 * THE CARD'S CONTEXT LINE (SA-D7's manager override; harness PR #2833). Read
 	 * as a PAIR: a count without its stamp is a shape the queue does not publish,
@@ -445,15 +425,6 @@ const AskRow = ({
 			);
 	}, [accepted]);
 	const busy = answering || Boolean(outcome?.sending);
-	/*
-	 * Which door is in flight, so only the confirm control reads "Waiting for your
-	 * confirmation…" while main's sheet is up - a plain Send answer in flight must
-	 * not claim a sheet is open. Cleared when the card stops being busy.
-	 */
-	const [confirming, setConfirming] = useState(false);
-	useEffect(() => {
-		if (!busy) setConfirming(false);
-	}, [busy]);
 	/*
 	 * Count edits, not values (R2-1/U1). Secret fields deliberately live outside
 	 * `draft`; comparing only that object's identity left Send disabled after a
@@ -750,94 +721,19 @@ const AskRow = ({
 	 * `Send answer` does" because it calls this, with the same gate.
 	 */
 	/*
-	 * Whether `More actions` has anything to hold: Sign and send… where main
-	 * offers its sheet, Decline where the ask can be declined, Dismiss… where the
-	 * backend advertises it. The same three gates the buttons carried.
+	 * Whether `More actions` has anything to hold: Decline where the ask can be
+	 * declined, Dismiss… where the backend advertises it. The same two gates the
+	 * buttons carried.
 	 */
-	const hasMoreActions =
-		confirmOffered || canDecline || (onDismiss !== undefined && canAnswer);
-	useLayoutEffect(() => {
-		const lostConfirm = previouslyOfferedConfirm.current && remoteApproval;
-		previouslyOfferedConfirm.current = confirmOffered;
-		if (!lostConfirm || !moreActionsOpen) return;
-		// Radix restores focus to More actions when it still exists. If Confirm
-		// was the only item, give focus to the surviving action band instead.
-		setMoreActionsOpen(false);
-		if (!hasMoreActions) actionsRef.current?.focus();
-	}, [confirmOffered, hasMoreActions, moreActionsOpen, remoteApproval]);
+	const hasMoreActions = canDecline || (onDismiss !== undefined && canAnswer);
 	const sendAnswer = () => {
 		const answers = askAnswerMap(ask, draft, secrets);
-		// A confirm press the page handler dropped (send lock held) never made the
-		// card busy, so the busy effect could not clear its flag; a plain send must
-		// not inherit the confirm label (code review round 1, N1).
-		setConfirming(false);
 		if (answers !== null) onAnswer(ask, answers);
 	};
 	const sendChange = () => {
 		if (onRevise === undefined) return;
-		setConfirming(false);
 		const answers = askAnswerMap(ask, changeDraft, secrets, recorded);
 		if (answers !== null) onRevise(ask, answers);
-	};
-	/*
-	 * THE OPERATOR-CONFIRMED TWINS of the two submits: the SAME answer map, built by
-	 * the same `askAnswerMap` from the same draft, handed to `onConfirm` instead. Main
-	 * re-reads the ask and shows it on a native sheet; nothing here is trusted there.
-	 */
-	const stillOffersConfirm = () => confirmOffered && !readRemoteApproval();
-	const confirmAnswer = () => {
-		if (onConfirm === undefined || !stillOffersConfirm()) return;
-		const answers = askAnswerMap(ask, draft, secrets);
-		if (answers === null) return;
-		setConfirming(true);
-		onConfirm(ask, answers, false);
-	};
-	/*
-	 * THE CHANGE ROW'S CONFIRM, ONLY WHERE IT CAN COUNT (QA round 1, Q1). Core folds an
-	 * answer and its revisions to the WEAKEST surface (deliberate anti-laundering), so
-	 * confirming a change to an answer stamped `unverified` can never become consent.
-	 * When the row says how the recorded answer was stamped, a non-trusted stamp hides
-	 * the control and names why; an older row without `answered_by` keeps it, and
-	 * main - which reads the row itself and enforces this - refuses with the same
-	 * sentence. UX only: the decision is main's.
-	 */
-	const confirmChangeWithheld = confirmOffered && askConfirmChangeWithheld(ask);
-	const confirmChangeOffered = confirmOffered && !confirmChangeWithheld;
-	const changeActionsRef = useRef<HTMLDivElement>(null);
-	const confirmChangeRef = useRef<HTMLButtonElement | null>(null);
-	const lostChangeFocus = useRef(false);
-	const bindConfirmChange = useCallback((node: HTMLButtonElement | null) => {
-		// React detaches the ref before removing the button. Read focus then: it
-		// can change after render, and in a layout effect the old node is gone.
-		const previous = confirmChangeRef.current;
-		lostChangeFocus.current =
-			node === null &&
-			previous !== null &&
-			previous.ownerDocument.activeElement === previous;
-		confirmChangeRef.current = node;
-	}, []);
-	useLayoutEffect(() => {
-		// Consume only this commit's loss; a later placement change must not
-		// take focus back from an unrelated press or from the More actions menu.
-		const restore = lostChangeFocus.current;
-		lostChangeFocus.current = false;
-		const actions = changeActionsRef.current;
-		if (!restore || !remoteApproval || actions === null) return;
-		const { activeElement, body } = actions.ownerDocument;
-		if (activeElement !== null && activeElement !== body) return;
-		// Update is first when enabled, then Cancel. A busy form keeps a
-		// programmatic landing point without putting a disabled action in Tab's way.
-		const target =
-			actions.querySelector<HTMLButtonElement>("button:not(:disabled)") ??
-			actions;
-		target.focus({ preventScroll: true });
-	});
-	const confirmChange = () => {
-		if (onConfirm === undefined || !stillOffersConfirm()) return;
-		const answers = askAnswerMap(ask, changeDraft, secrets, recorded);
-		if (answers === null) return;
-		setConfirming(true);
-		onConfirm(ask, answers, true);
 	};
 	/*
 	 * ENTER IN AN ANSWER FIELD (the shared composer's convention: Enter commits,
@@ -1426,28 +1322,21 @@ const AskRow = ({
 						{
 							/*
 							 * ONE PRIMARY, ONE DOOR (the 2026-11-24 ask-panel consult, adopted by
-							 * the operator): the row held four competing controls - Send answer,
-							 * Sign and send…, Decline and a far-right Dismiss… - and wrapped
-							 * to three lines at the drawer's 356 px floor. `More actions` now
-							 * holds the three that are not the ordinary answer; each stays a
-							 * DISTINCT action with its own outcome, so the menu merges nothing
-							 * into a shared "other" path. The menu is drawn only when it has an
-							 * item, each item keeps its own gate exactly as its button had it,
-							 * and the consequence hint below keeps saying that Send answer is
-							 * not approval wherever Confirm is offered.
+							 * the operator): the row held competing controls beside Send answer
+							 * and wrapped to three lines at the drawer's 356 px floor. `More
+							 * actions` now holds the ones that are not the ordinary answer; each
+							 * stays a DISTINCT action with its own outcome, so the menu merges
+							 * nothing into a shared "other" path. The menu is drawn only when it
+							 * has an item, and each item keeps its own gate exactly as its button
+							 * had it.
 							 *
 							 * THE TRIGGER IS THE DISMISS CHOOSER'S RETURN-FOCUS TARGET
 							 * (`dismissTrigger`): Dismiss… now lives behind it, and a Cancel
 							 * must hand the keyboard back to the control that opened the
-							 * chooser. While main's confirm sheet is up the trigger carries the
-							 * waiting word that the Confirm button used to carry, at the wider
-							 * of the two widths so the row does not shift.
+							 * chooser.
 							 */
 							hasMoreActions ? (
-								<DropdownMenu
-									open={moreActionsOpen}
-									onOpenChange={setMoreActionsOpen}
-								>
+								<DropdownMenu>
 									<DropdownMenuTrigger asChild>
 										<button
 											ref={dismissTrigger}
@@ -1455,22 +1344,11 @@ const AskRow = ({
 											data-lo-ask-more=""
 											className="inline-flex h-8 items-center gap-1 rounded-md border border-control px-3 text-ink text-body-sm hover:bg-row-hover"
 										>
-											<ConfirmLabel
-												idle={t("ui.agents.detail.action.more_actions")}
-												confirming={confirming && busy}
-											/>
+											{t("ui.agents.detail.action.more_actions")}
 											<ChevronDown aria-hidden="true" size={14} />
 										</button>
 									</DropdownMenuTrigger>
 									<DropdownMenuContent align="start" side="top">
-										{confirmOffered ? (
-											<DropdownMenuItem
-												disabled={disabled || !ready || retryPending || busy}
-												onSelect={confirmAnswer}
-											>
-												{t("ui.chat.ask_attest.action.confirm")}
-											</DropdownMenuItem>
-										) : null}
 										{canDecline ? (
 											<DropdownMenuItem
 												disabled={busy}
@@ -1492,23 +1370,6 @@ const AskRow = ({
 							) : null
 						}
 					</div>
-					{confirmOffered ? (
-						/*
-						 * THE CONSEQUENCE, BEFORE THE CLICK (design round 1, D1; UX round 1,
-						 * U2): nothing else on the card says that Send answer will not count as
-						 * approval for a delete or move, and the sheet that does say it only
-						 * opens after the right button was found. Quiet meta ink, its own line,
-						 * and only where Confirm is drawn.
-						 *
-						 * It follows the actions row and PRECEDES THE FOOT (this merge): the band
-						 * is already a column (`flex flex-col gap-1.5`), so the hint needs no
-						 * `basis-full` wrapper to take its own line, and the foot stays the
-						 * band's last child for the bottom-bleed reason above.
-						 */
-						<p className="text-ink-dim text-meta">
-							{t("ui.chat.ask_attest.action.hint")}
-						</p>
-					) : null}
 					{/*
 					 * THE FOOT: progress while the card is not ready, and the id in EVERY state
 					 * (design spec, D13/S2). The progress line answers "why is Send disabled?"
@@ -1574,11 +1435,7 @@ const AskRow = ({
 									{t("ui.chat.ask_attest.action.remote_hint")}
 								</p>
 							) : null}
-							<div
-								ref={changeActionsRef}
-								tabIndex={-1}
-								className="flex items-center gap-2"
-							>
+							<div className="flex items-center gap-2">
 								<button
 									type="button"
 									disabled={busy || !changeReady}
@@ -1599,25 +1456,6 @@ const AskRow = ({
 									 */}
 									{t("ui.chat.asks.update_answer")}
 								</button>
-								{confirmChangeOffered ? (
-									<button
-										ref={bindConfirmChange}
-										type="button"
-										disabled={busy || !changeReady}
-										onClick={confirmChange}
-										className={cn(
-											"rounded-md border px-3 py-1.5 text-body-sm",
-											busy || !changeReady
-												? "border-hairline bg-surface text-ink-dim"
-												: "border-control text-ink hover:bg-sunken",
-										)}
-									>
-										<ConfirmLabel
-											idle={t("ui.chat.ask_attest.action.confirm_change")}
-											confirming={confirming && busy}
-										/>
-									</button>
-								) : null}
 								<button
 									type="button"
 									disabled={busy}
@@ -1632,17 +1470,6 @@ const AskRow = ({
 									{t("ui.chat.asks.cancel")}
 								</button>
 							</div>
-							{confirmChangeWithheld ? (
-								/*
-								 * Why there is no Confirm change here (QA round 1, Q1): the recorded
-								 * answer was sent unconfirmed, and core keeps the weakest surface across
-								 * an answer and its changes, so no change can make it count. Saying so
-								 * beats a button main would refuse; main refuses it regardless.
-								 */
-								<p className="text-ink-dim text-meta">
-									{t("ui.chat.ask_attest.refusal.answer_unconfirmed")}
-								</p>
-							) : null}
 						</>
 					) : (
 						<button
@@ -1854,7 +1681,6 @@ export const AskPanel = ({
 	onDecline,
 	onRevise,
 	onDismiss,
-	onConfirm,
 	answering = false,
 	outcomes,
 	nowMs,
@@ -2384,7 +2210,6 @@ export const AskPanel = ({
 				onDecline={onDecline}
 				onRevise={onRevise}
 				onDismiss={onDismiss === undefined ? undefined : dismissAsk}
-				onConfirm={onConfirm}
 				conversationOf={conversationOf}
 				onCommand={onCommand}
 				browserHandoff={browserHandoff}
@@ -2840,56 +2665,3 @@ export const AskPanel = ({
 		</div>
 	);
 };
-
-/**
- * Whether the change row must NOT offer Confirm change (QA round 1, Q1): the row
- * says how the recorded answer was stamped, and that stamp is not one the guard
- * trusts, so core's weakest-surface fold could never make a confirmed change count.
- * An absent stamp (an older row) is not known, so the control stays and main decides.
- */
-export const askConfirmChangeWithheld = (ask: PendingAsk): boolean => {
-	const surface = ask.answered_by?.surface;
-	return typeof surface === "string" && !GUARD_TRUSTED_SURFACES.has(surface);
-};
-
-/**
- * Core's `asks.surfaces.GUARD_TRUSTED_SURFACES`, mirrored for the change row's
- * presentation only (main's `src/main/ask-attest.ts` holds the enforcing copy).
- */
-const GUARD_TRUSTED_SURFACES: ReadonlySet<string> = new Set([
-	"terminal",
-	"tui",
-	"desktop",
-	"mirror",
-]);
-
-/**
- * The confirm control's label, sized to the WIDER of its idle and in-flight words
- * so the row does not shift while main's sheet is up (design round 1, D6): both
- * are stacked in one grid cell and the one not shown is invisible, never removed.
- */
-function ConfirmLabel({
-	idle,
-	confirming,
-}: {
-	idle: string;
-	confirming: boolean;
-}) {
-	const progress = t("ui.chat.ask_attest.action.confirming");
-	return (
-		<span className="inline-grid">
-			<span
-				className={cn("col-start-1 row-start-1", confirming && "invisible")}
-				aria-hidden={confirming}
-			>
-				{idle}
-			</span>
-			<span
-				className={cn("col-start-1 row-start-1", !confirming && "invisible")}
-				aria-hidden={!confirming}
-			>
-				{progress}
-			</span>
-		</span>
-	);
-}

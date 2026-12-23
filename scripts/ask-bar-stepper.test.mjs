@@ -9,8 +9,7 @@
  *   - Multi-select additive checkboxes (no auto-advance), free-text `Enter` advance/submit.
  *   - Atomic per-ask FIFO `"Submit all (K)"` / `"Submit N answered"` with partial failure
  *     retaining failed ask draft + ephemeral secret + error and jumping to failed step.
- *   - `features.ask_dismiss` gating, `!remoteApproval` confirm gating, external
- *     `AskCommandRow`, borderless `bg-surface` / `data-glass-panel="subtle"` surface contract.
+ *   - `features.ask_dismiss` gating, external `AskCommandRow`, borderless `bg-surface` / `data-glass-panel="subtle"` surface contract.
  *   - 180ms CSS Grid minimize (`grid-template-rows: 1fr` -> `0fr`) & minimized 1-line strip.
  * - `useAskOpenPolicy` auto-expand on new ask ID set + stay minimized for same set
  *   (including across remount) without stealing composer focus.
@@ -1720,9 +1719,9 @@ test("atomic FIFO Submit all clears succeeded ask secrets, retains failed ask se
 	}
 });
 
-/* ----------- features.ask_dismiss, remoteApproval, external command row ---- */
+/* ------------------ features.ask_dismiss, external command row ------------ */
 
-test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval is true, and mounts AskCommandRow outside scroll body", () => {
+test("AskBar gates dismiss menu on onDismiss and mounts AskCommandRow outside scroll body", () => {
 	const openRows = makeOpenRows([
 		makeAsk("a-cmd", [
 			{
@@ -1735,7 +1734,7 @@ test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval 
 		]),
 	]);
 
-	// 1. Without onDismiss + with remoteApproval=true
+	// 1. Without onDismiss
 	const view = mount(
 		createElement(AskBar, {
 			sessionId: "sess-cap",
@@ -1744,13 +1743,7 @@ test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval 
 			onSetExpanded: () => {},
 			drafts: { "a-cmd": { q1: ["Done"] } },
 			onDraftChange: () => {},
-			onConfirm: () => {},
 			onCommand: () => true,
-			approvalSessionIdOf: () => "sess-cap",
-			approvalPlacement: {
-				subscribe: () => () => {},
-				isRemote: () => true,
-			},
 		}),
 	);
 	try {
@@ -1758,11 +1751,6 @@ test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval 
 			view.host.querySelector("[data-lo-ask-bar-dismiss]"),
 			null,
 			"zero dismiss menu rendered when features.ask_dismiss is absent",
-		);
-		assert.equal(
-			view.host.querySelector("[data-lo-ask-bar-confirm]"),
-			null,
-			"Sign and send is hidden when remoteApproval is true",
 		);
 
 		const body = view.host.querySelector("[data-lo-ask-bar-body]");
@@ -1775,7 +1763,7 @@ test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval 
 			"AskCommandRow lives outside the max-h-[28vh] scroll body so Insert/Run never clips",
 		);
 
-		// 2. Re-render with onDismiss + local approval (remoteApproval=false)
+		// 2. Re-render with onDismiss
 		view.rerender(
 			createElement(AskBar, {
 				sessionId: "sess-cap",
@@ -1785,22 +1773,12 @@ test("AskBar gates dismiss menu on onDismiss, hides Confirm when remoteApproval 
 				drafts: { "a-cmd": { q1: ["Done"] } },
 				onDraftChange: () => {},
 				onDismiss: () => {},
-				onConfirm: () => {},
 				onCommand: () => true,
-				approvalSessionIdOf: () => "sess-cap",
-				approvalPlacement: {
-					subscribe: () => () => {},
-					isRemote: () => false,
-				},
 			}),
 		);
 		assert.ok(
 			view.host.querySelector("[data-lo-ask-bar-dismiss]"),
 			"dismiss menu trigger renders when features.ask_dismiss is advertised",
-		);
-		assert.ok(
-			view.host.querySelector("[data-lo-ask-bar-confirm]"),
-			"Sign and send renders when local and ask is complete",
 		);
 	} finally {
 		view.unmount();

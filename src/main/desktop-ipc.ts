@@ -20,12 +20,7 @@ import {
 	LINK_PREVIEW_RESOLVE_CHANNEL,
 } from "../shared/link-preview";
 import { stampSnapshotSend } from "../shared/snapshot-receipt";
-import {
-	ASK_ATTEST_MAIN_OPS,
-	type AskAttestedAnswerRequest,
-	askAttestRefusal,
-	isAskAttestMainOp,
-} from "./ask-attest";
+import { type QueuedAskAnswer, queuedAskAnswer } from "./ask-attest";
 import type { DesktopMediaResponse } from "./desktop-media";
 import type { DesktopNotifier } from "./desktop-notifier";
 import type { DesktopStreamRelay, RelayEvent } from "./desktop-stream";
@@ -520,18 +515,17 @@ export function registerDesktopIPC(
 		request: PairingMainRequest,
 	) => Promise<DesktopResponse>,
 	/**
-	 * Main's own attested ask answer (`ask-attest.ts` ASK_ATTEST_MAIN_OPS): the
-	 * native-sheet ceremony that attests an answer to the session's runtime and
-	 * then forwards it as an ordinary `sessions.answer`. Never forwarded as sent -
-	 * that would skip the sheet. Absent (a harness, an older wiring) means it is
-	 * refused here with the same 403 an unreachable listener answers, so the card
-	 * offers the unconfirmed send instead.
+	 * Main's silent proof that a queued-ask answer is the operator's
+	 * (`ask-attest.ts` `sendAnswerWithProof`). It must call `forward` exactly once,
+	 * whatever it finds: `forward` is the ordinary send of the body as it arrived, so
+	 * a host without this argument (a harness) behaves exactly as if it had missed.
 	 *
 	 * APPENDED LAST for the reason `teamBridgeNotifier` gives.
 	 */
-	askAttest?: (
+	proveAnswer?: (
 		event: IpcMainInvokeEvent,
-		request: AskAttestedAnswerRequest,
+		answer: QueuedAskAnswer,
+		forward: () => Promise<DesktopResponse>,
 	) => Promise<DesktopResponse>,
 ): void {
 	const opened = new Map<string, string>();
@@ -659,17 +653,6 @@ export function registerDesktopIPC(
 					? meshPairing(event, parsed.data as PairingMainRequest)
 					: Promise.resolve(pairingAttestRefusal("listener_unavailable"));
 			}
-			if (isAskAttestMainOp(input)) {
-				const parsed = desktopRequestSchema.safeParse(input);
-				if (!parsed.success || !ASK_ATTEST_MAIN_OPS.has(parsed.data.op))
-					return Promise.resolve({
-						status: 422,
-						body: { detail: "Invalid desktop operation." }, // i18n: ignore wire diagnostic, mirrors desktop-transport
-					});
-				return askAttest
-					? askAttest(event, parsed.data as AskAttestedAnswerRequest)
-					: Promise.resolve(askAttestRefusal("listener_unavailable"));
-			}
 			const refusal = admitDesktopRequest?.(input);
 			if (refusal !== null && refusal !== undefined) return refusal;
 			let controller: AbortController | undefined;
@@ -699,11 +682,17 @@ export function registerDesktopIPC(
 							};
 						})()
 					: undefined;
+			// The same send for every op. An answer only gets main's proof attempt in
+			// front of it, so every card, drawer, batch and Enter path is covered here.
+			const forward = () =>
+				controller ? guarded(input, controller.signal) : guarded(input);
+			const answer = proveAnswer ? queuedAskAnswer(input) : null;
 			let outcome: ReturnType<typeof guarded>;
 			try {
-				outcome = controller
-					? guarded(input, controller.signal)
-					: guarded(input);
+				outcome =
+					proveAnswer && answer
+						? proveAnswer(event, answer, forward)
+						: forward();
 			} catch (error) {
 				cleanup?.();
 				throw error;

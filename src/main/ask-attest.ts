@@ -1,103 +1,71 @@
 /**
- * The main-process half of answering a queued ask AS THE OPERATOR from the desktop.
+ * The main-process half of making an ordinary Send count as the OPERATOR'S answer.
  *
  * WHY THIS EXISTS. Core stamps every ask answer with the surface that gave it
- * (`asks/surfaces`), and the dangerous-delete guard counts an answer as the
- * operator's consent only when that stamp is proved. A runtime the wake
- * supervisor, a peer or a model's `bash` started gives the desktop app no
- * capability to prove with, so the operator's own click on a card used to land as
- * `by.surface = unverified` and the guard - correctly - refused it as consent.
- * Core's fix (`asks/app_attest.py`, local-operator #4132) is a per-runtime AF_UNIX
- * listener at `<config>/run/attest/<session_id>.sock` that identifies its dialler
- * by kernel audit token and the app's CODE SIGNATURE, and records the exact answer
- * content that dialler attests, single-use, for 30 s. When serve's ordinary
- * `ask_respond` / `ask_revise` then carries the SAME content, the stamp is
- * `desktop` (`proof: app-signature`). Nothing dialled that listener until this
- * module: it is the dialler, plus the one decision core cannot make from outside
- * the process - whether a PERSON confirmed this exact answer.
+ * (`asks/surfaces`), and the dangerous-delete guard counts an answer as consent
+ * only when that stamp is proved. A runtime the wake supervisor, a peer or a
+ * model's `bash` started gives the desktop app no capability to prove with, so the
+ * operator's own click landed as `by.surface = unverified` and the guard refused
+ * it (incidents a-48e3, a-73d3). Core's fix (`asks/app_attest.py`, local-operator
+ * #4132) is a per-runtime AF_UNIX listener at
+ * `<config>/run/attest/<session_id>.sock` that identifies its dialler by kernel
+ * audit token and the app's CODE SIGNATURE, and records the exact answer content
+ * that dialler attests, single-use, for 30 s. When serve's ordinary `ask_respond` /
+ * `ask_revise` then carries the SAME content, the stamp is `desktop`. This module
+ * is that dialler, plus the one decision core cannot make from outside the
+ * process: whether a PERSON is driving this window right now.
  *
- * WHAT IT PROTECTS, HONESTLY. The desktop API is reachable by anything holding the
- * desktop bearer - an agent the operator runs, a peer, Team Bridge, a relay. None
- * of them can produce an attested answer: the listener admits only the signed,
- * unmodified app's main process, and main attests only after its own click-
- * provenance gate (`app-attest.ts`) AND a native sheet the person approved. An
- * agent holding only the bearer can still answer through `sessions.answer`; that
- * answer is stamped `unverified`, exactly as before, and the guard keeps refusing
- * it as consent. Nothing here weakens the guard: an attestation only ever
- * vouches for content a person approved on a trusted control.
- *   - Dev and unsigned builds NEVER attest (operator decision D4): the gate
- *     refuses `not_packaged` and core's verifier refuses them with no override.
- *   - The residual is OS-level synthetic input (Accessibility/TCC-granted
- *     automation clicking the real native sheet), shared with #4132 and the
- *     pairing card; this does not claim to close it.
- *   - Phone and relay answers are a separate, signed-device follow-up; this file
- *     covers the desktop window only.
+ * SILENT, BY THE OPERATOR'S DECISION. The first version proved an answer only
+ * through a second door ("Sign and send...") and a native confirmation sheet. In
+ * a-73d3 the operator pressed the ordinary Send, as anyone would, and the approval
+ * did not count. The operator asked for no OS popup, no Touch ID and no extra
+ * button: "we must prioritize smooth user experience and minimal clicks". So the
+ * plain `sessions.answer` carries the proof itself, and nothing is asked twice.
  *
- * THE CEREMONY (`attestAskAnswer`), one main-only op `asks.attestedAnswer`:
- *   1. The gate (packaged macOS build, `normal` window mode, no debugger, DevTools,
- *      CDP/inspect/`--lo-*` switch, agent launch flag or dev-driver env; the main
- *      window visible, not minimised and focused) and the sender document.
- *   2. The isolated-world activation read - a PRE-FILTER only, so a page cannot
- *      raise sheets the person never asked for. It authorizes nothing.
- *   3. FREEZE the exact answer (session, ask, act, answers) before anything is
- *      read or shown. Everything after attests and forwards that object.
- *   4. Claim the ONE sheet (a second request while one is open is refused, never
- *      queued: a queue would let a page line up sheets behind the one being read).
- *   5. Main reads the ask ITSELF (`asks.list`, the same read the fleet drawer
- *      uses). Every word of the sheet - question text, chosen option labels, the
- *      image count - comes from that read and the frozen answer, never from
- *      renderer-supplied labels. The ask must still be answerable for this act.
- *   6. A WINDOW-MODAL native sheet (`dialog.showMessageBox(mainWindow, ...)`),
- *      which no page script, CDP session or dev driver can click. It closes itself
- *      at the ask's expiry. Cancel, Escape and dismissal dial and forward nothing.
- *   7. Only on the sheet's confirm button: re-read the ask (still answerable, same
- *      words, same expiry), re-run the whole gate (focus included) and the sender
- *      document, then dial the session's socket with the FROZEN content, then
- *      forward that same frozen body through the ordinary `sessions.answer` route.
- *   A missing socket (cold runtime, no listener) or a refused verdict is a keyed
- *   403 the card renders, offering the unconfirmed send or the conversation -
- *   never a silent forward as if it were verified.
- *   8. Read the forward's own receipt: serve answers `consent_bearing` from the
- *      runtime's STAMP. Anything but `true` (a stale or impostor listener that
- *      said ok, an older serve) is the keyed `not_consent_bearing` - the ONE
- *      refusal after which the answer WAS sent - so the card never reports a
- *      confirmation the guard will not count (security review round 1, S3).
+ * WHAT IS STILL PROTECTED. The desktop API is reachable by anything holding the
+ * desktop bearer: an agent the operator runs, a peer, Team Bridge, a relay. None of
+ * them passes through this process, so none can produce a proven answer; theirs is
+ * stamped `unverified` exactly as before and the guard keeps refusing it. Dev and
+ * unsigned builds never attest (decision D4), nor does a window that is unfocused,
+ * driven over CDP, or has DevTools open.
  *
- * WHAT MAIN REFUSES TO ATTEST, because the sheet could not show it honestly:
- *   - an answer to a SECRET question (the sheet shows "(hidden)", so the person
- *     would vouch for content they cannot see; a secret is never consent) - S4;
- *   - typed text longer than the sheet shows (`ASK_SHEET_TEXT_LIMIT`) - S5;
- *   - a CHANGE to an answer that was not itself confirmed: core keeps the WEAKEST
- *     surface across an answer and its revisions (`asks/store.py` fold, deliberate
- *     anti-laundering, owned by core #4493), so a confirmed revision of a
- *     plain-sent answer can never become consent. Main reads `answered_by` from
- *     its own `asks.list` row and refuses unless it is a guard-trusted surface
- *     (QA round 1, Q1). Absent `answered_by` is unverified: fail closed.
+ * WHAT WAS GIVEN UP. The sheet was a surface no page script could draw or click, so
+ * a person had confirmed the exact words. That is gone: main now proves that a
+ * person used this window within the last few seconds, NOT that they chose this
+ * answer. A script running INSIDE the app's own main window (a compromised
+ * dependency, an injection bug) could ride on a real click within
+ * `ASK_INPUT_WINDOW_MS` and have an answer of its own choosing attested. The
+ * operator accepted that for a Send that just works. OS-level synthetic input
+ * (Accessibility-granted automation) was a residual before and still is.
  *
- * WHAT THE SHEET NAMES (security review round 1, S1): the conversation (its
- * title from main's own `sessions.list` read, plus its session id) and the agent
- * bound to it, so a renderer that names ANOTHER session's identical ask cannot get
- * an indistinguishable sheet. Every agent- or person-written string on the sheet
- * is flattened (`sheetText`: newlines collapsed, control/format/bidi characters
- * stripped) so a question cannot draw a fake answer line (S2).
+ * ATTEST ONLY WHEN all of this holds, every fact read by main:
+ *   - the shared provenance gate (`app-attest.ts`), from the main window's own main
+ *     frame, and still the same document immediately before each dial;
+ *   - a mouse press or Enter/Space that MAIN saw on that webContents within
+ *     `ASK_INPUT_WINDOW_MS` (`RecentUserInput`), and the page's own transient
+ *     activation read from an isolated world. One press may cover several asks
+ *     (Submit all), so it is not single-use;
+ *   - main's own `asks.list` read has the ask, still answerable for this act, and no
+ *     answered question is secret (a secret is never consent).
  *
- * WHICH ACTS. Only `respond` and `revise` are attested: they carry an answer the
- * guard may read as consent. Decline and dismiss approve nothing, so they keep
- * their ordinary path and this op cannot express them (its schema is strict).
+ * IT NEVER GATES. Any miss, refusal, timeout or error forwards the same body once,
+ * as if this module were not here. Everything together is bounded by
+ * `ASK_ATTEST_BOUND_MS`. The one cost is the proof: when the receipt says the answer
+ * is not consent-bearing, main logs why (`sendAnswerWithProof`), never the words.
  *
- * The renderer never sees the socket and cannot reach it: `ASK_ATTEST_MAIN_OPS`
- * are desktop ops `desktop-ipc.ts` never forwards on its own.
+ * WHICH ACTS. Only `respond` and `revise`: they carry an answer the guard may read
+ * as consent. Decline, dismiss and gate (`epoch`) answers are never touched.
  *
- * NO `electron` IMPORT. Every Electron fact arrives through `AskAnswerHost`, so the
- * ceremony is tested with typed doubles and a real socket
- * (`scripts/ask-attest.test.mjs`) and cannot drift from what main wires.
+ * NO `electron` IMPORT. Every Electron fact arrives through `AskAttestHost`, so this
+ * is tested with typed doubles and a real socket (`scripts/ask-attest.test.mjs`).
  */
 
 import { createHash } from "node:crypto";
-import { t } from "../i18n/index";
-import type {
-	DesktopRequest,
-	DesktopResponse,
+import {
+	ASK_ATTEST_BOUND_MS,
+	type DesktopRequest,
+	type DesktopResponse,
+	desktopRequestSchema,
 } from "../shared/desktop-contract";
 import {
 	type AttestDialFailure,
@@ -111,14 +79,8 @@ import {
 	sameAttestDocument,
 } from "./app-attest";
 
-/** The one desktop op main answers itself for an attested ask answer. */
-export const ASK_ATTEST_OP = "asks.attestedAnswer" as const;
-
 /** Core's frame `op` (`AttestService._ask_frame`). */
 export const ASK_ATTEST_FRAME_OP = "ask_attest";
-
-/** The refusal code every local refusal answers with (403; the card keys its copy on `reason`). */
-export const ASK_ATTEST_REFUSED = "ask_attest_refused";
 
 /**
  * The isolated world main reads page activation in. Not 0 (the page's own world,
@@ -127,76 +89,53 @@ export const ASK_ATTEST_REFUSED = "ask_attest_refused";
  */
 export const ASK_ATTEST_PROBE_WORLD_ID = 1_985;
 
-/** How many characters of one question or answer the sheet shows before an ellipsis. */
-export const ASK_SHEET_TEXT_LIMIT = 400;
+/**
+ * How recent the person's last press must be for a Send to be theirs.
+ *
+ * Chromium's own transient user activation lasts 5 s (`kActivationLifespan`), and
+ * the isolated-world read below is already bound by it, so a longer window here
+ * would add nothing and a shorter one would refuse what the browser still calls
+ * the user's gesture.
+ */
+export const ASK_INPUT_WINDOW_MS = 5_000;
 
-/** Why main would not attest, or why the attestation failed. Stable: the card keys on it. */
-export type AskAttestRefusal =
+/**
+ * How often a parked session's engage looks for its stream and its runtime.
+ *
+ * `engageSessionThroughStream` sleeps one beat before it leases and one between
+ * roster reads, and its default is 5 s (it was built for an update's re-engage,
+ * which nobody is watching). At that pace a parked session could never be proven
+ * inside `ASK_ATTEST_BOUND_MS`.
+ */
+export const ASK_ENGAGE_BEAT_MS = 200;
+
+/** Why an answer went out without a proof. Fixed strings: they are what main logs. */
+export type AskAttestMiss =
 	| AttestProvenanceRefusal
 	| AttestDialFailure
+	/** Main saw no press on this window within `ASK_INPUT_WINDOW_MS`. */
+	| "no_recent_input"
+	/** The page itself reports no transient activation. */
 	| "no_user_action"
-	/** The sending document changed (navigation, renderer loss) mid-ceremony. */
+	/** The sending document changed (navigation, renderer loss) meanwhile. */
 	| "document_changed"
-	/** A native confirmation sheet is already open; this request raised none. */
-	| "sheet_open"
-	/** Main's own read of the asks failed: nothing to name on a sheet. */
+	/** Main's own read of the asks failed. */
 	| "ask_read_failed"
-	/** Main's read has no such ask, or it can no longer take this act. */
+	/** Main's read has no such ask here, or it can no longer take this act. */
 	| "ask_closed"
-	/** The ask's words, questions or deadline changed while the sheet was open. */
-	| "ask_changed"
-	/** The ask's deadline passed before the answer could be attested. */
-	| "expired"
-	/** The answer includes a secret question's value, which the sheet cannot show. */
+	/** An answered question is secret: never attested. */
 	| "secret_answer"
-	/** Typed text is longer than the sheet shows. */
-	| "answer_too_long"
-	/** A change to an answer that was not itself confirmed (core keeps the weakest). */
+	/** A change to an answer that was not itself proven (core keeps the weakest). */
 	| "answer_unconfirmed"
-	/** SENT, but the runtime did not stamp it consent-bearing (see step 8). */
-	| "not_consent_bearing"
-	/**
-	 * The session's runtime was asked to start (`ensureListener`) but its listener
-	 * never answered within `ASK_LISTENER_WAIT_MS`. Nothing was sent.
-	 */
-	| "listener_timeout"
-	/** The engage itself said no runtime came up (or threw). Nothing was sent. */
-	| "runtime_not_started";
-
-/**
- * How long, after the person confirms, main keeps re-dialling a session whose
- * listener is not there yet.
- *
- * WHY A WAIT AT ALL (session 00e6a1cd8f62, ask a-f372): a parked runtime has no
- * listener, so the old single dial met no socket and the confirmed answer could
- * not be attested; that runtime came up 1.07 s later. The engage starts when the
- * sheet OPENS (see `ensureListener`), so by the time a person has read and
- * confirmed it the runtime is usually up and this wait costs nothing.
- *
- * WHY THIS NUMBER. The only measurements there are: a-f372's 1.07 s, and the
- * cold engage's ~1.1 s median that `SESSION_ENGAGE_HOLD_MS` was sized from
- * (`backend/session-engage.ts`). That module holds the stream for its open bound
- * plus its hold (5 s + 20 s) before it gives up on a runtime, so a listener wait
- * any shorter would refuse a runtime the engage is still allowed to bring up, and
- * any longer would wait on an engage that has already reported failure. It is
- * the same 25 s, measured from the confirm. Two other clocks still bind: the
- * ask's own expiry is re-checked before every dial, and core's 30 s attestation
- * window (`ATTESTATION_TTL_S`) is unaffected - it starts at the SUCCESSFUL dial,
- * and the forward follows it immediately.
- */
-export const ASK_LISTENER_WAIT_MS = 25_000;
-
-/**
- * The pause between dials while waiting. A refused connect on a missing AF_UNIX
- * path is a cheap local syscall, and 100 ms is below what a person notices after
- * the ~1 s runtime start.
- */
-export const ASK_LISTENER_POLL_MS = 100;
+	/** The session has no runtime with a listener, and none could be started. */
+	| "runtime_not_started"
+	/** Anything unexpected. The answer still goes out. */
+	| "error";
 
 /**
  * Core's `asks.surfaces.GUARD_TRUSTED_SURFACES`: the stamps the dangerous-delete
  * guard counts as the operator's. Mirrored, not owned: main reads it only to
- * refuse a revise-confirm that core's weakest-surface fold could never honour.
+ * skip a revise that core's weakest-surface fold could never honour.
  */
 export const GUARD_TRUSTED_SURFACES: ReadonlySet<string> = new Set([
 	"terminal",
@@ -205,21 +144,35 @@ export const GUARD_TRUSTED_SURFACES: ReadonlySet<string> = new Set([
 	"mirror",
 ]);
 
-export type AskAttestedAnswerRequest = Extract<
-	DesktopRequest,
-	{ op: typeof ASK_ATTEST_OP }
->;
-
-/** The forward main sends after attesting: the ordinary queued-ask answer body. */
+/** The ordinary answer op, whichever of its shapes it carries. */
 export type AskForwardRequest = Extract<
 	DesktopRequest,
 	{ op: "sessions.answer" }
 >;
 
+/** The `respond`/`revise` shape of `sessions.answer`: the only one ever attested. */
+export type QueuedAskAnswer = Pick<AskForwardRequest, "sessionId" | "revise"> &
+	Required<Pick<AskForwardRequest, "askId" | "answers">>;
+
 /**
- * The ONE answer a sheet asks about and an attestation vouches for, frozen before
- * anything is read or shown. Deep-copied and frozen so a renderer that mutates the
- * object it sent (or sends again) cannot change what is attested or forwarded.
+ * The queued-ask answer in a renderer's request, or null when it is anything else:
+ * another op, a decline, a dismissal, a gate answer, or a body the contract refuses
+ * (which goes on to be refused by the transport, as it always was).
+ */
+export function queuedAskAnswer(input: unknown): QueuedAskAnswer | null {
+	if ((input as { op?: unknown } | null)?.op !== "sessions.answer") return null;
+	const parsed = desktopRequestSchema.safeParse(input);
+	if (!parsed.success || parsed.data.op !== "sessions.answer") return null;
+	const { sessionId, askId, answers, revise, decline, dismiss, epoch } =
+		parsed.data;
+	if (askId === undefined || answers === undefined) return null;
+	if (decline || dismiss || epoch !== undefined) return null;
+	return { sessionId, askId, answers, revise };
+}
+
+/**
+ * The ONE answer an attestation vouches for, copied and frozen before the first
+ * await, so nothing can change it between main's reads and the dial.
  */
 export type FrozenAskAnswer = Readonly<{
 	sessionId: string;
@@ -228,12 +181,7 @@ export type FrozenAskAnswer = Readonly<{
 	answers: Readonly<Record<string, readonly string[]>>;
 }>;
 
-export function freezeAskAnswer(
-	request: Pick<
-		AskAttestedAnswerRequest,
-		"sessionId" | "askId" | "answers" | "revise"
-	>,
-): FrozenAskAnswer {
+export function freezeAskAnswer(request: QueuedAskAnswer): FrozenAskAnswer {
 	const answers: Record<string, readonly string[]> = {};
 	for (const [questionId, values] of Object.entries(request.answers))
 		answers[questionId] = Object.freeze(values.map((value) => String(value)));
@@ -365,7 +313,7 @@ export function askAttestSocketPath(
 	return attestSocketPath(configDir, `${sessionId}.sock`);
 }
 
-/** One question as MAIN reads it: only what the sheet and the checks use. */
+/** One question as MAIN reads it: only what the checks use. */
 export type MainAskQuestion = {
 	id: string;
 	question: string;
@@ -430,10 +378,10 @@ function mainAskRow(raw: unknown): MainAskRow | null {
  * for this act; else why not.
  *
  * - `respond` needs `open`; `revise` needs `answered` and NOT yet delivered (the
- *   window design §10 names; core refuses otherwise, this only keeps a sheet from
- *   asking about an answer core would refuse).
- * - Every answered question id must be one of the ask's questions, so a sheet
- *   never shows an answer to a question main cannot name.
+ *   window design §10 names; core refuses otherwise).
+ * - Every answered question id must be one of the ask's questions, so main never
+ *   vouches for an answer to a question it cannot name (and whose secrecy it
+ *   cannot check).
  * - A row past its deadline is closed whatever its status says.
  */
 export function liveAskRow(
@@ -466,7 +414,7 @@ export function liveAskRow(
 	if (keys.length === 0 || keys.some((key) => !ids.has(key)))
 		return { refusal: "ask_closed" };
 	// Q1: core's fold keeps the weakest surface, so only a change to an answer that
-	// was ITSELF trusted can still be consent afterwards. Checked on both reads.
+	// was ITSELF trusted can still be consent afterwards.
 	if (
 		answer.act === "revise" &&
 		!GUARD_TRUSTED_SURFACES.has(row.answeredBySurface ?? "")
@@ -475,43 +423,18 @@ export function liveAskRow(
 	return { row };
 }
 
-/**
- * Whether the sheet can show `answer` honestly enough to attest it: no secret
- * question's value (S4) and no typed text past `ASK_SHEET_TEXT_LIMIT` (S5).
- * Measured on the flattened text the sheet would draw.
- */
-export function askAttestable(
-	answer: FrozenAskAnswer,
-	row: MainAskRow,
-): "secret_answer" | "answer_too_long" | null {
-	for (const question of row.questions) {
-		const values = answer.answers[question.id];
-		if (!values) continue;
-		if (question.secret) return "secret_answer";
-		for (const value of values)
-			if (
-				!question.options.includes(value) &&
-				sheetText(value).length > ASK_SHEET_TEXT_LIMIT
-			)
-				return "answer_too_long";
-	}
-	return null;
+/** Whether `answer` holds the value of a question main's own read calls secret. */
+function answersSecret(answer: FrozenAskAnswer, row: MainAskRow): boolean {
+	return row.questions.some(
+		(question) => question.secret && answer.answers[question.id] !== undefined,
+	);
 }
-
-/** The words of one native confirmation sheet, built by MAIN alone. */
-export type AskSheet = {
-	message: string;
-	detail: string;
-	/** The one button that confirms (index 0); the other is Cancel. */
-	actionLabel: string;
-	cancelLabel: string;
-};
 
 /** Unicode control (Cc) and format (Cf: bidi overrides/isolates, zero-width) characters. */
 const SHEET_INVISIBLE = /[\p{Cc}\p{Cf}]/gu;
 
 /**
- * Agent- or person-written text as ONE flat line for the native sheet (S2): every
+ * Agent- or person-written text as ONE flat line (`ask-panel-form.ts`): every
  * whitespace run (newlines, U+2028/2029 included) becomes one space, and control
  * and format characters are removed, so a question cannot draw its own fake
  * "→ No" line and a bidi override cannot reorder what the person reads.
@@ -524,21 +447,13 @@ export function sheetText(text: string): string {
 		.trim();
 }
 
-function clip(text: string, limit = ASK_SHEET_TEXT_LIMIT): string {
-	const flat = sheetText(text);
-	return flat.length > limit ? `${flat.slice(0, limit)}…` : flat;
-}
-
-/** How many characters of a conversation title or agent name the sheet shows. */
-export const ASK_SHEET_LABEL_LIMIT = 120;
-
 /**
  * Which conversation an ask belongs to, from MAIN's own read (`sessions.list`):
  * its display name and bound agent, each "" when the read has none.
  */
 export type AskSessionLabel = { title: string; agent: string };
 
-/** The conversation's row in a `sessions.list` answer, reduced to the sheet's label. */
+/** The conversation's row in a `sessions.list` answer, reduced to its label. */
 export function askSessionLabel(
 	body: unknown,
 	sessionId: string,
@@ -555,369 +470,236 @@ export function askSessionLabel(
 	};
 }
 
-/**
- * The sheet for `answer` against main's own `row`. The question text and option
- * labels are the row's. A chosen value that is one of the question's options is
- * shown as that label; anything else is the person's own typed text, shown as
- * sent (clipped for length) because it IS what will be sent - and a secret
- * question's value is never put on screen.
- */
-export function askSheet(
-	answer: FrozenAskAnswer,
-	row: MainAskRow,
-	label: AskSessionLabel | null = null,
-): AskSheet {
-	const lines: string[] = [];
-	// S1: the session id ALWAYS (it is what the attestation is bound to), the title
-	// and the agent when main's read has them.
-	const title = clip(label?.title ?? "", ASK_SHEET_LABEL_LIMIT);
-	const agent = clip(label?.agent ?? "", ASK_SHEET_LABEL_LIMIT);
-	const where = [
-		title
-			? t("ui.chat.ask_attest.sheet.conversation", {
-					title,
-					session: answer.sessionId,
-				})
-			: t("ui.chat.ask_attest.sheet.conversation_untitled", {
-					session: answer.sessionId,
-				}),
-	];
-	if (agent) where.push(t("ui.chat.ask_attest.sheet.agent", { agent }));
-	lines.push(where.join("\n"));
-	for (const question of row.questions) {
-		const values = answer.answers[question.id];
-		if (!values) continue;
-		const shown = question.secret
-			? t("ui.chat.ask_attest.sheet.secret_value")
-			: values.length === 0
-				? t("ui.chat.ask_attest.sheet.no_value")
-				: values
-						.map((value) =>
-							question.options.includes(value)
-								? clip(value)
-								: t("ui.chat.ask_attest.sheet.typed_value", {
-										value: clip(value),
-									}),
-						)
-						.join(", ");
-		lines.push(
-			t("ui.chat.ask_attest.sheet.answer_line", {
-				question: clip(question.question) || question.id,
-				answer: shown,
-			}),
-		);
-	}
-	lines.push(t("ui.chat.ask_attest.sheet.consent_note"));
-	return {
-		message:
-			answer.act === "revise"
-				? t("ui.chat.ask_attest.sheet.message_revise")
-				: t("ui.chat.ask_attest.sheet.message_respond"),
-		detail: lines.join("\n\n"),
-		// D3: the button repeats the question's verb (macOS alert convention, and the
-		// mesh sheet's "Admit"/"Join").
-		actionLabel:
-			answer.act === "revise"
-				? t("ui.chat.ask_attest.sheet.button.change")
-				: t("ui.chat.ask_attest.sheet.button.send"),
-		cancelLabel: t("ui.chat.ask_attest.sheet.button.cancel"),
-	};
-}
-
-/**
- * The ONE native sheet that may be open for an ask answer. A second request while
- * one is open is refused, never queued (a queue would let a page line up sheets
- * behind the one being read, and a reflexive second click would confirm the next).
- */
-export class AskSheetLock {
-	#open = false;
-
-	/** Claim the sheet; false when one is already open. */
-	open(): boolean {
-		if (this.#open) return false;
-		this.#open = true;
-		return true;
-	}
-
-	close(): void {
-		this.#open = false;
-	}
-
-	get isOpen(): boolean {
-		return this.#open;
-	}
-}
-
-/** What main supplies per call; every field is main's own reading. */
+/** Main's own reads, as `ask-panel-form.ts` takes them. */
 export type AskAnswerHost = {
+	/** Main's own `asks.list` read (`GET /v1/desktop/asks`). */
+	readAsks: () => Promise<DesktopResponse>;
+	/** Main's own `sessions.list` read. */
+	readSessions: () => Promise<DesktopResponse>;
+	nowMs?: () => number;
+};
+
+/** What main supplies per answer; every field is main's own reading. */
+export type AskAttestHost = Pick<AskAnswerHost, "readAsks" | "nowMs"> & {
 	/** The gate's facts, read at the moment of the call. */
 	facts: () => AttestProvenanceFacts;
 	/** The SENDING document, or null when it is not the main window's main frame. */
 	document: () => AttestDocument | null;
-	/** Isolated-world `navigator.userActivation.isActive`: a pre-filter only. */
+	/** Whether main saw a press on this window recently (`RecentUserInput`). */
+	recentInput: () => boolean;
+	/** Isolated-world `navigator.userActivation.isActive`. */
 	userActivation: () => Promise<boolean>;
-	/** Main's own `asks.list` read (`GET /v1/desktop/asks`). */
-	readAsks: () => Promise<DesktopResponse>;
-	/**
-	 * Main's own `sessions.list` read, for the conversation the sheet names (S1).
-	 * A failed or missing read is not a refusal: the sheet still names the session id.
-	 */
-	readSessions: () => Promise<DesktopResponse>;
-	/**
-	 * Show `sheet` WINDOW-MODAL on the main window and resolve true ONLY for its
-	 * action button. Cancel, Escape, closing it, an abort through `signal` (the
-	 * ask's expiry) or any failure is false.
-	 */
-	showSheet: (sheet: AskSheet, signal: AbortSignal) => Promise<boolean>;
-	sheet: AskSheetLock;
 	configDir: () => string;
-	/** The ordinary desktop forwarder (the same one `sessions.answer` rides). */
-	forward: (input: AskForwardRequest) => Promise<DesktopResponse>;
-	nowMs?: () => number;
 	/**
-	 * Bring up the session's runtime (and so its attest listener), resolving true
-	 * once a runtime is there and false when it could not be started. Called when
-	 * the sheet OPENS, so the runtime starts while the person reads; main does not
-	 * trust its answer as proof of anything - only a successful dial attests. In
-	 * `index.ts` this is `engageSessionThroughStream` (what opening the session
-	 * does), skipped when the socket already exists. Absent: one dial, as before.
+	 * Bring up a parked session's runtime, and so its listener: true once a runtime
+	 * is there. Core binds the listener BEFORE it publishes the runtime's record
+	 * (`session/runtime/server.py` `_serve`), so one more dial settles it and there
+	 * is nothing to poll for. Must stop when `signal` aborts.
 	 */
 	ensureListener?: (sessionId: string, signal: AbortSignal) => Promise<boolean>;
-	/** Override for `ASK_LISTENER_WAIT_MS` (tests). */
-	listenerWaitMs?: number;
-	attest?: (
-		socketPath: string,
-		frame: AskAttestFrame,
-	) => Promise<AttestDialFailure | null>;
+	/** Main's log: a reason and ids, never the question or the answer. */
+	log?: (line: string) => void;
+	/** Override for `ASK_ATTEST_BOUND_MS` (tests). */
+	boundMs?: number;
+	attest?: typeof dialAttest;
 };
 
-/** A local refusal, in the desktop plane's `{detail: {code, reason, message}}` shape. */
-export function askAttestRefusal(reason: AskAttestRefusal): DesktopResponse {
-	return {
-		status: 403,
-		body: {
-			detail: {
-				code: ASK_ATTEST_REFUSED,
-				reason,
-				// The card keys its own copy on `code`/`reason`; this sentence is for
-				// logs and older renderers only.
-				message: `This app could not confirm the answer as yours (${reason}).`, // i18n: ignore main-process diagnostic, renderer renders keyed copy
-			},
-		},
-	};
-}
-
-async function readSessionLabel(
-	host: AskAnswerHost,
-	sessionId: string,
-): Promise<AskSessionLabel | null> {
-	try {
-		const response = await host.readSessions();
-		if (!(response.status >= 200 && response.status < 300)) return null;
-		return askSessionLabel(response.body, sessionId);
-	} catch {
-		return null;
-	}
-}
-
 async function readLiveAsk(
-	host: AskAnswerHost,
+	host: AskAttestHost,
 	answer: FrozenAskAnswer,
-	nowMs: number,
 ): Promise<ReturnType<typeof liveAskRow>> {
-	let response: DesktopResponse;
-	try {
-		response = await host.readAsks();
-	} catch {
-		return { refusal: "ask_read_failed" };
-	}
+	const response = await host.readAsks();
 	if (!(response.status >= 200 && response.status < 300))
 		return { refusal: "ask_read_failed" };
-	return liveAskRow(record(record(response.body)?.result)?.asks, answer, nowMs);
+	return liveAskRow(
+		record(record(response.body)?.result)?.asks,
+		answer,
+		(host.nowMs ?? Date.now)(),
+	);
+}
+
+/** Try to attest `request`: null when the runtime accepted it, else why not. */
+async function tryAttest(
+	request: QueuedAskAnswer,
+	host: AskAttestHost,
+	signal: AbortSignal,
+	deadline: number,
+): Promise<AskAttestMiss | null> {
+	const refused = attestProvenanceRefusal(host.facts());
+	if (refused) return refused;
+	const document = host.document();
+	if (!document) return "no_window";
+	// Read once, at the Send: a slow runtime must not age out the press that sent it.
+	if (!host.recentInput()) return "no_recent_input";
+	const answer = freezeAskAnswer(request);
+	const [active, read] = await Promise.all([
+		boundedActivation(() => host.userActivation()),
+		readLiveAsk(host, answer),
+	]);
+	if (!active) return "no_user_action";
+	if ("refusal" in read) return read.refusal;
+	if (answersSecret(answer, read.row)) return "secret_answer";
+
+	const dial = async (): Promise<AskAttestMiss | null> => {
+		// Re-proved before EVERY dial: a wait for the runtime must not become a time
+		// in which the person left or the page navigated and main still vouches.
+		const late = attestProvenanceRefusal(host.facts());
+		if (late) return late;
+		const current = host.document();
+		if (!current || !sameAttestDocument(document, current))
+			return "document_changed";
+		const timeoutMs = deadline - performance.now();
+		if (signal.aborted || timeoutMs <= 0) return "timeout";
+		// Cut at the bound, so main stops vouching once the answer has gone out plain.
+		return (host.attest ?? dialAttest)(
+			askAttestSocketPath(host.configDir(), answer.sessionId),
+			askAttestFrame(answer),
+			{ timeoutMs },
+		);
+	};
+	const first = await dial();
+	// Only a MISSING listener is worth a second dial; anything else is a verdict.
+	if (first !== "listener_unavailable" || !host.ensureListener) return first;
+	if (!(await host.ensureListener(answer.sessionId, signal)))
+		return "runtime_not_started";
+	return dial();
 }
 
 /**
- * `asks.attestedAnswer`: the whole ceremony (see the file header). `request` is
- * already schema-valid (`desktop-ipc.ts` parsed it).
+ * Send one queued-ask answer, proven when it can be (see the file header).
+ *
+ * `forward` is the ordinary send of the body the renderer gave, and it is called
+ * EXACTLY ONCE whatever happens before it. That is the whole contract: this can
+ * add a proof and at most `ASK_ATTEST_BOUND_MS`, and can take nothing away.
  */
-export async function attestAskAnswer(
-	request: AskAttestedAnswerRequest,
-	host: AskAnswerHost,
+export async function sendAnswerWithProof(
+	request: QueuedAskAnswer,
+	host: AskAttestHost,
+	forward: () => Promise<DesktopResponse>,
 ): Promise<DesktopResponse> {
-	const nowMs = host.nowMs ?? Date.now;
-	const refused = attestProvenanceRefusal(host.facts());
-	if (refused) return askAttestRefusal(refused);
-	const document = host.document();
-	if (!document) return askAttestRefusal("no_window");
-	// Frozen BEFORE the first await: nothing the renderer does after sending can
-	// change what is shown, attested or forwarded.
-	const answer = freezeAskAnswer(request);
-	if (!(await boundedActivation(() => host.userActivation())))
-		return askAttestRefusal("no_user_action");
-	const late = attestProvenanceRefusal(host.facts());
-	if (late) return askAttestRefusal(late);
-	const after = host.document();
-	if (!after || !sameAttestDocument(document, after))
-		return askAttestRefusal("document_changed");
-	if (!host.sheet.open()) return askAttestRefusal("sheet_open");
-	const engaging = new AbortController();
-	try {
-		const before = await readLiveAsk(host, answer, nowMs());
-		if ("refusal" in before) return askAttestRefusal(before.refusal);
-		const unshowable = askAttestable(answer, before.row);
-		if (unshowable) return askAttestRefusal(unshowable);
-		const label = await readSessionLabel(host, answer.sessionId);
-		const sheet = askSheet(answer, before.row, label);
-		const expiresAtMs = before.row.expiresAtMs;
-		/*
-		 * WARM WHILE THE PERSON READS (a-f372). Started only after main's own read
-		 * proved there is a live, showable ask, so a page cannot use this door to
-		 * start runtimes for nothing; it runs concurrently with the sheet. A throw
-		 * (sync or async) is "not started", never a reason to send unattested.
-		 */
-		let engaged: boolean | null = null;
-		if (host.ensureListener) {
-			let started: Promise<boolean>;
-			try {
-				started = Promise.resolve(
-					host.ensureListener(answer.sessionId, engaging.signal),
-				);
-			} catch {
-				started = Promise.resolve(false);
-			}
-			void started
-				.then((ok) => ok === true)
-				.catch(() => false)
-				.then((ok) => {
-					engaged = ok;
-				});
-		}
-		// The ask's own clock closes the sheet: a confirmation after expiry is no answer.
-		const expiry = new AbortController();
-		const timer =
-			expiresAtMs === null
-				? undefined
-				: setTimeout(() => expiry.abort(), Math.max(0, expiresAtMs - nowMs()));
-		let approved = false;
-		try {
-			approved = (await host.showSheet(sheet, expiry.signal)) === true;
-		} catch {
-			approved = false;
-		} finally {
-			clearTimeout(timer);
-		}
-		if (expiry.signal.aborted) return askAttestRefusal("expired");
-		// No sheet could be shown, or it closed with its window: not the person's
-		// cancel, so say why instead of reporting "cancelled".
-		if (!approved && !host.document()) return askAttestRefusal("no_window");
-		// Cancel, Escape or a dismissed sheet: nothing dialled, nothing sent, and not
-		// an error either - the card just becomes answerable again.
-		if (!approved)
-			return { status: 200, body: { result: { cancelled: true } } };
-		const current = host.document();
-		if (!current || !sameAttestDocument(document, current))
-			return askAttestRefusal("document_changed");
-		const again = await readLiveAsk(host, answer, nowMs());
-		if ("refusal" in again) return askAttestRefusal(again.refusal);
-		// What the person read must still be true: same deadline, same words.
-		const reread = askSheet(answer, again.row, label);
-		if (
-			again.row.expiresAtMs !== expiresAtMs ||
-			reread.message !== sheet.message ||
-			reread.detail !== sheet.detail
-		)
-			return askAttestRefusal("ask_changed");
-		// The focus gate is read AFTER the fresh read, not in the first task after
-		// the sheet closes: AppKit may hand key status back to the parent a beat
-		// after the sheet orders out (pairing code review round 3, R3-m1).
-		const settled = attestProvenanceRefusal(host.facts());
-		if (settled) return askAttestRefusal(settled);
-		// And the sender document once more, right before the dial: the fresh read
-		// awaited core, and the page may have navigated meanwhile.
-		const dialling = host.document();
-		if (!dialling || !sameAttestDocument(document, dialling))
-			return askAttestRefusal("document_changed");
-		if (expiresAtMs !== null && !(expiresAtMs > nowMs()))
-			return askAttestRefusal("expired");
-		// ONE frozen answer is attested and forwarded, so the two cannot disagree
-		// and neither can differ from what the sheet showed.
-		const dial = host.attest ?? dialAttest;
-		const socketPath = askAttestSocketPath(host.configDir(), answer.sessionId);
-		const frame = askAttestFrame(answer);
-		// Real time, not `nowMs`: this bounds how long the person waits.
-		const waitUntil =
-			performance.now() + (host.listenerWaitMs ?? ASK_LISTENER_WAIT_MS);
-		for (;;) {
-			const failure = await dial(socketPath, frame);
-			if (failure === null) break;
-			/*
-			 * ONLY A MISSING LISTENER IS RETRIED. A listener that answered and refused
-			 * (impostor, wrong signature, bad frame) or timed out is a verdict; dialling
-			 * it again would only repeat it. Without `ensureListener` nothing is
-			 * starting the runtime, so there is nothing to wait for. Every way out of
-			 * this loop that is not a successful dial is a keyed refusal: there is no
-			 * path to `forward` that skips the attestation.
-			 */
-			if (failure !== "listener_unavailable" || !host.ensureListener)
-				return askAttestRefusal(failure);
-			if (engaged === false) return askAttestRefusal("runtime_not_started");
-			if (performance.now() >= waitUntil)
-				return askAttestRefusal("listener_timeout");
-			await new Promise((resolve) =>
-				setTimeout(
-					resolve,
-					Math.min(
-						ASK_LISTENER_POLL_MS,
-						Math.max(1, waitUntil - performance.now()),
-					),
-				),
-			);
-			/*
-			 * EVERY RETRY RE-PROVES WHAT THE FIRST DIAL DID: the gate (focus
-			 * included), the same sender document and the ask's deadline. A wait must
-			 * not become a window in which the person walked away, the page navigated
-			 * or the question closed while main still attests on their behalf.
-			 */
-			const waiting = attestProvenanceRefusal(host.facts());
-			if (waiting) return askAttestRefusal(waiting);
-			const still = host.document();
-			if (!still || !sameAttestDocument(document, still))
-				return askAttestRefusal("document_changed");
-			if (expiresAtMs !== null && !(expiresAtMs > nowMs()))
-				return askAttestRefusal("expired");
-		}
-		const forwarded = await host.forward(askForwardRequest(answer));
-		// Step 8 (S3): a delivered answer the runtime did not stamp consent-bearing
-		// must not read as a confirmation. A non-2xx forward (busy, settled) is the
-		// ordinary refusal and passes through for the card's own copy.
-		if (
-			forwarded.status >= 200 &&
-			forwarded.status < 300 &&
-			record(record(forwarded.body)?.result)?.consent_bearing !== true
-		)
-			return askAttestRefusal("not_consent_bearing");
-		return forwarded;
-	} finally {
-		// The engage is the caller's to stop early; its own hold bounds it anyway.
-		engaging.abort();
-		host.sheet.close();
+	const boundMs = host.boundMs ?? ASK_ATTEST_BOUND_MS;
+	const stop = new AbortController();
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const miss = await Promise.race([
+		tryAttest(request, host, stop.signal, performance.now() + boundMs).catch(
+			(): AskAttestMiss => "error",
+		),
+		new Promise<AskAttestMiss>((resolve) => {
+			timer = setTimeout(() => resolve("timeout"), boundMs);
+		}),
+	]);
+	clearTimeout(timer);
+	stop.abort();
+	const response = await forward();
+	// `consent_bearing` is serve's reading of the runtime's own stamp. False is what
+	// a refused delete later traces back to, so say why while it is still known.
+	if (record(record(response.body)?.result)?.consent_bearing === false)
+		host.log?.(
+			`Ask ${request.askId} in ${request.sessionId}: the answer does not count as consent (${miss ?? "attested, but the runtime stamped it unverified"})`,
+		);
+	return response;
+}
+
+/** The slice of Electron's `WebContents` that `RecentUserInput` listens to. */
+export type UserInputSource = {
+	on(
+		event: "before-mouse-event",
+		listener: (event: unknown, mouse: { type: string }) => void,
+	): unknown;
+	on(
+		event: "before-input-event",
+		listener: (
+			event: unknown,
+			input: { type: string; key: string; isAutoRepeat: boolean },
+		) => void,
+	): unknown;
+	on(event: "did-navigate", listener: () => void): unknown;
+};
+
+/**
+ * When a person last pressed something in a window, as MAIN saw it.
+ *
+ * WHY NOT ONLY `navigator.userActivation`. That is the page's own state, read from
+ * the renderer. These events pass through the main process on their way to the
+ * page, so page script cannot raise them: `element.click()` and dispatched events
+ * never appear here. Input injected over CDP does (measured on Electron 45.1.0,
+ * `browser/extensions/tab-engagement.ts`), which is why the provenance gate refuses
+ * an attached debugger and every remote-debugging launch.
+ *
+ * Only the presses that can activate a control count: mouse buttons, Enter, Space.
+ * Moving, scrolling and typing are not a decision to send. A new document starts
+ * with none. An assistive press that arrives as neither goes out unproven.
+ */
+export class RecentUserInput {
+	readonly #at = new WeakMap<object, number>();
+
+	constructor(private readonly now: () => number = () => performance.now()) {}
+
+	watch(contents: UserInputSource): void {
+		const mark = () => this.#at.set(contents, this.now());
+		contents.on("before-mouse-event", (_event, mouse) => {
+			if (mouse.type === "mouseDown" || mouse.type === "mouseUp") mark();
+		});
+		contents.on("before-input-event", (_event, input) => {
+			if (
+				input.type === "keyDown" &&
+				!input.isAutoRepeat &&
+				(input.key === "Enter" || input.key === " ")
+			)
+				mark();
+		});
+		contents.on("did-navigate", () => this.#at.delete(contents));
+	}
+
+	/** Whether `contents` had such a press within `ASK_INPUT_WINDOW_MS`. */
+	has(contents: object): boolean {
+		const at = this.#at.get(contents);
+		return at !== undefined && this.now() - at <= ASK_INPUT_WINDOW_MS;
 	}
 }
 
 /**
- * The ask ops MAIN answers itself (`desktop-ipc.ts` checks this before any generic
- * forwarding). Never forwarded as sent: there is no core route by this name, and
- * forwarding it would skip the ceremony.
+ * Let each runtime with an open ask check this app's signature BEFORE the answer.
+ *
+ * WHY. Core's first check of an app process is a nested code check of the whole
+ * bundle, cached per runtime afterwards. A first connection took 3.7-4.6 s against
+ * the installed 0.80.5 on a loaded Mac (2026-12-23) and later Sends ~0.5 s, so
+ * without this the first Send in every conversation would stall for seconds, or
+ * miss the bound and go out unproven.
+ * The listener runs that check when a connection opens, before any frame, so
+ * connecting is enough. NOTHING IS ATTESTED HERE: no frame is sent.
+ *
+ * It follows the `asks.list` replies main already relays (no read or timer of its
+ * own), skips a parked session (no socket, and an open ask is no reason to start a
+ * runtime), and goes one at a time because each check costs a core's worth of
+ * hashing. `identity` changes when a runtime restarts, whose cache is then empty.
  */
-export const ASK_ATTEST_MAIN_OPS: ReadonlySet<string> = new Set([
-	ASK_ATTEST_OP,
-]);
+export class AskListenerWarmer {
+	readonly #warmed = new Map<string, string>();
+	#running = false;
 
-/** Whether a renderer input is one of main's own ask-attestation ops. */
-export function isAskAttestMainOp(input: unknown): boolean {
-	return (
-		typeof input === "object" &&
-		input !== null &&
-		ASK_ATTEST_MAIN_OPS.has(String((input as { op?: unknown }).op))
-	);
+	constructor(
+		private readonly identity: (sessionId: string) => string | null,
+		private readonly connect: (sessionId: string) => Promise<unknown>,
+	) {}
+
+	async observe(asks: unknown): Promise<void> {
+		// A reply that arrives mid-run is dropped: the poll brings another.
+		if (this.#running || !Array.isArray(asks)) return;
+		this.#running = true;
+		try {
+			for (const raw of asks) {
+				const row = record(raw);
+				const sessionId = str(row?.session_id);
+				if (row?.status !== "open" || !sessionId) continue;
+				const identity = this.identity(sessionId);
+				if (identity === null || this.#warmed.get(sessionId) === identity)
+					continue;
+				this.#warmed.set(sessionId, identity);
+				await this.connect(sessionId).catch(() => undefined);
+			}
+		} finally {
+			this.#running = false;
+		}
+	}
 }

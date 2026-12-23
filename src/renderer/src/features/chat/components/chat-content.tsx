@@ -111,7 +111,6 @@ import {
 	openAskBrowserHandoff,
 } from "../ask-browser-handoff";
 import {
-	askApprovalPlacement,
 	askCommandStillRunnable,
 	fileAskCommand,
 	readAskAgentPlacement,
@@ -841,15 +840,6 @@ type ChatContentProps = {
 		 * §10 rules out.
 		 */
 		onReviseAsk?: (askId: string, answers: Record<string, string[]>) => void;
-		/**
-		 * Send an answer AS THE OPERATOR after main's native confirmation sheet
-		 * (`AskPanelProps.onConfirm`); `revise` from the change form.
-		 */
-		onConfirmAsk?: (
-			askId: string,
-			answers: Record<string, string[]>,
-			revise: boolean,
-		) => void;
 		/**
 		 * PUT AN OPEN ASK AWAY without answering it (harness PR #2833, SA-D5).
 		 *
@@ -2831,7 +2821,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 			() => readAskAgentPlacement(sessionId),
 			[sessionId],
 		);
-		const readAskApprovalSessionId = useCallback(() => sessionId, [sessionId]);
 		const askBrowserHandoff = useMemo<AskBrowserHandoffAction | undefined>(
 			() =>
 				sessionId
@@ -3647,14 +3636,11 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 										onAnswer={canonical?.onAnswerAsk}
 										onDecline={canonical?.onDeclineAsk}
 										onDismiss={canonical?.onDismissAsk}
-										onConfirm={canonical?.onConfirmAsk}
 										answering={Boolean(canonical?.admitting)}
 										outcomes={canonical?.askOutcomes}
 										onCommand={handleAskCommand}
 										browserHandoff={askBrowserHandoff}
 										commandPlacementOf={readAskCommandPlacement}
-										approvalSessionIdOf={readAskApprovalSessionId}
-										approvalPlacement={askApprovalPlacement}
 										focusIntent={askBarFocusIntent}
 										onConsumeFocusIntent={clearAskBarFocusIntent}
 									/>

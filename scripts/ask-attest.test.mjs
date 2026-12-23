@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,33 +11,26 @@ import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
 
 /*
- * ASK ANSWER ATTESTATION - main's half (`src/main/ask-attest.ts`, with the shared
- * gate and dialler in `src/main/app-attest.ts`; core `asks/app_attest.py`).
+ * AN ORDINARY SEND COUNTS AS THE OPERATOR'S ANSWER - main's half
+ * (`src/main/ask-attest.ts`, with the shared gate and dialler in
+ * `src/main/app-attest.ts`; core `asks/app_attest.py`).
  *
- * Why it matters: without it every desktop ask answer is stamped
- * `by.surface = unverified`, and the dangerous-delete guard (rightly) refuses it
- * as the operator's consent. With it, a person's answer confirmed on a native
- * sheet is attested to the session's runtime and stamped `desktop`. What this
- * guards:
+ * Why it matters (incident a-73d3): the operator picked "Yes, delete ...", pressed
+ * the ordinary Send, and the answer landed `unverified`, so the dangerous-delete
+ * guard refused it as consent. Two promises are guarded here, and the second one
+ * matters more:
  *
- *  - THE FRAME is exactly core's `ask_attest` contract (the sibling core test
- *    `tests/unit/asks/test_ask_attest_contract.py` pins the same wire): every key
- *    present, `reason` null, `images` `{question_id, mime_type, sha256}` with the
- *    digest over the base64-DECODED bytes. Checked over a REAL AF_UNIX socket.
- *  - THE GATE: every refusal (debugger, DevTools, CDP/inspect/`--lo-*` switches,
- *    agent launch flag, dev-driver env, hidden/unfocused/minimised window, no
- *    window or a non-admitted sender, non-normal window mode, dev build, not
- *    macOS) dials nothing, forwards nothing and raises no sheet.
- *  - THE SHEET: built from main's own read only; Cancel sends nothing; one sheet
- *    at a time; the ask's expiry closes it; a change while it was open sends
- *    nothing.
- *  - THE FORWARD is byte-identical to the frozen, attested body, even when the
- *    renderer mutates its request object afterwards.
- *  - A missing socket or a refused verdict is a keyed 403 and nothing forwarded.
- *  - Decline and dismiss are never attested: the op cannot express them.
- *  - `desktop-ipc.ts` never forwards the op by itself.
+ *  1. A plain `sessions.answer` a person just sent is attested, silently, with
+ *     exactly the content that is then forwarded. Nothing else is: not without a
+ *     real recent press main saw, not from another window or document, not under
+ *     DevTools/CDP/a dev build, never a secret.
+ *  2. Attestation NEVER GATES. Whatever goes wrong, the renderer's own body is
+ *     forwarded exactly once, within the bound.
  *
- * Typed doubles plus a real socket: no Electron, no window, no backend.
+ * Every send goes through the REAL `desktop-request` handler and the real attester.
+ * The frame is checked over a REAL AF_UNIX socket against core's `ask_attest`
+ * contract (core pins the same wire in `tests/unit/asks/test_ask_attest_contract.py`).
+ * What this cannot show: core accepting the app's signature, which needs a signed build.
  */
 
 const bundle = await build({
@@ -46,7 +40,8 @@ const bundle = await build({
 			export * from "./src/main/app-attest";
 			export { pairingProvenanceRefusal } from "./src/main/mesh-pairing-attest";
 			export { registerDesktopIPC } from "./src/main/desktop-ipc";
-			export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";
+			export { engageSessionThroughStream } from "./src/main/backend/session-engage";
+			export { ASK_ATTEST_BOUND_MS, desktopRequestSchema, desktopRequestTimeoutMs } from "./src/shared/desktop-contract";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -95,25 +90,26 @@ try {
 	rmSync(bundleDir, { recursive: true, force: true });
 }
 const {
-	ASK_ATTEST_REFUSED,
-	ASK_ATTEST_PROBE_WORLD_ID,
-	AskSheetLock,
+	ASK_ATTEST_BOUND_MS,
+	ASK_ENGAGE_BEAT_MS,
+	ASK_INPUT_WINDOW_MS,
+	AskListenerWarmer,
+	RecentUserInput,
 	askAttestFrame,
 	askAttestSocketPath,
 	askForwardRequest,
 	askImageDigests,
 	askSessionLabel,
-	askSheet,
-	attestAskAnswer,
-	liveAskRow,
-	sheetText,
 	attestProvenanceRefusal,
+	desktopRequestSchema,
+	desktopRequestTimeoutMs,
 	dialAttest,
+	engageSessionThroughStream,
 	freezeAskAnswer,
 	pairingProvenanceRefusal,
 	registerDesktopIPC,
-	desktopEndpoint,
-	desktopRequestSchema,
+	sendAnswerWithProof,
+	sheetText,
 } = shipped;
 
 /*
@@ -188,7 +184,9 @@ const refusals = [
 	["unfocused", win({ focused: false }), "window_not_focused"],
 ];
 
-/** One open ask as `GET /v1/desktop/asks` lists it. */
+const DELETE_IT = "Yes, delete ~/.local-operator/old-root.key";
+
+/** One open ask as `GET /v1/desktop/asks` lists it: a-73d3's shape. */
 const askRow = (over = {}) => ({
 	ask_id: ASK,
 	session_id: SID,
@@ -198,8 +196,8 @@ const askRow = (over = {}) => ({
 	questions: [
 		{
 			id: "q1",
-			question: "Delete ~/workspace/old-exports?",
-			options: [{ label: "Yes, delete it" }, { label: "No, keep it" }],
+			question: "The old root key is unused. Delete it?",
+			options: [{ label: DELETE_IT }, { label: "No, keep it" }],
 		},
 		{ id: "q2", question: "Anything else?" },
 		{ id: "pw", question: "Paste the token", secret: true },
@@ -209,27 +207,12 @@ const askRow = (over = {}) => ({
 
 const listed = (...asks) => ({ status: 200, body: { result: { asks } } });
 
-/** A `sessions.list` answer naming the conversation and its bound agent (S1). */
-const sessionsListed = (
-	rows = [{ id: SID, name: "Tidy old exports", binding: { agent: "cleaner" } }],
-) => ({ status: 200, body: { result: { sessions: rows } } });
-
-/** An answered row whose recorded answer was itself confirmed (a trusted stamp). */
-const answeredRow = (over = {}) =>
-	askRow({
-		status: "answered",
-		answered_by: { surface: "desktop", proof: "app-signature" },
-		...over,
-	});
-
-/** Bidi isolates (`messages.ts` isolateArguments) stripped, for text asserts. */
-const plain = (text) => text.replace(/[\u2066-\u2069]/g, "");
-
-const respond = (extra = {}) => ({
-	op: "asks.attestedAnswer",
+/** The body the card's plain Send posts (`answerQueuedAsk`), byte for byte. */
+const plainSend = (extra = {}) => ({
+	op: "sessions.answer",
 	sessionId: SID,
 	askId: ASK,
-	answers: { q1: ["Yes, delete it"] },
+	answers: { q1: [DELETE_IT] },
 	...extra,
 });
 
@@ -241,61 +224,118 @@ const mainDocument = (over = {}) => ({
 	...over,
 });
 
-/** A host double recording every dial, forward, sheet and read. */
-function host(overrides = {}) {
-	const calls = {
-		attest: [],
-		forward: [],
-		activation: 0,
-		sheets: [],
-		reads: 0,
+/** The main window's webContents, as far as `RecentUserInput` listens to it. */
+function inputs() {
+	const clock = { ms: 0 };
+	const contents = new EventEmitter();
+	const recent = new RecentUserInput(() => clock.ms);
+	recent.watch(contents);
+	return {
+		clock,
+		contents,
+		recent,
+		click: () => {
+			contents.emit("before-mouse-event", {}, { type: "mouseDown" });
+			contents.emit("before-mouse-event", {}, { type: "mouseUp" });
+		},
+		key: (key, over = {}) =>
+			contents.emit(
+				"before-input-event",
+				{},
+				{ type: "keyDown", key, isAutoRepeat: false, ...over },
+			),
 	};
-	const clock = { ms: NOW_MS };
-	const h = {
+}
+
+/**
+ * The app as `index.ts` wires it: the real IPC handler, whose answers go through the
+ * real attester. `press: false` leaves out the click that precedes every real Send.
+ * `order` records dials and forwards as they happen.
+ */
+function app({ press = true, receipt = true, ...overrides } = {}) {
+	const input = inputs();
+	if (press) input.click();
+	const order = [];
+	const dials = [];
+	const forwarded = [];
+	const logs = [];
+	const reads = { asks: 0, activation: 0 };
+	const engaged = [];
+	const host = {
+		ensureListener: async (sessionId) => {
+			engaged.push(sessionId);
+			return false;
+		},
 		facts: person,
 		document: () => mainDocument(),
+		recentInput: () => input.recent.has(input.contents),
 		userActivation: async () => {
-			calls.activation += 1;
+			reads.activation += 1;
 			return true;
 		},
 		readAsks: async () => {
-			calls.reads += 1;
+			reads.asks += 1;
 			return listed(askRow());
 		},
-		readSessions: async () => sessionsListed(),
-		showSheet: async (sheet) => {
-			calls.sheets.push(sheet);
-			return true;
-		},
-		sheet: new AskSheetLock(),
 		configDir: () => scratch,
-		forward: async (input) => {
-			calls.forward.push(JSON.stringify(input));
-			// Serve's receipt for an answer the runtime stamped trusted (S3).
-			return {
-				status: 200,
-				body: { result: { detail: "answered", consent_bearing: true } },
-			};
-		},
-		nowMs: () => clock.ms,
+		nowMs: () => NOW_MS,
+		log: (line) => logs.push(line),
 		attest: async (path, frame) => {
-			calls.attest.push({ path, frame: JSON.stringify(frame) });
+			order.push("attest");
+			dials.push({ path, frame });
 			return null;
 		},
 		...overrides,
 	};
-	return { host: h, calls, clock };
+	globalThis.__handlers = new Map();
+	const owner = {
+		isDestroyed: () => false,
+		webContents: { mainFrame: { url: "file:///app/index.html" } },
+	};
+	owner.webContents.mainFrame.top = owner.webContents.mainFrame;
+	registerDesktopIPC(
+		() => owner,
+		"file:///app/index.html",
+		async (body, signal) => {
+			order.push("forward");
+			forwarded.push(structuredClone(body));
+			if (overrides.forward) return overrides.forward(body, signal);
+			return {
+				status: 200,
+				body: { result: { detail: "answered", consent_bearing: receipt } },
+			};
+		},
+		...Array(12).fill(undefined),
+		(_event, answer, forward) => sendAnswerWithProof(answer, host, forward),
+	);
+	const event = {
+		sender: owner.webContents,
+		senderFrame: owner.webContents.mainFrame,
+	};
+	const handler = globalThis.__handlers.get("desktop-request");
+	return {
+		send: (body, abortId) => handler(event, body, abortId),
+		input,
+		order,
+		dials,
+		forwarded,
+		logs,
+		reads,
+		engaged,
+	};
 }
 
-function assertNothingSent(calls, label) {
-	assert.equal(calls.attest.length, 0, `${label}: no dial`);
-	assert.equal(calls.forward.length, 0, `${label}: no forward`);
-}
-
-function assertRefused(response, reason) {
-	assert.equal(response.status, 403, JSON.stringify(response.body));
-	assert.equal(response.body.detail.code, ASK_ATTEST_REFUSED);
-	assert.equal(response.body.detail.reason, reason);
+/** Promise 2: nothing attested, and the renderer's own body went out exactly once. */
+async function assertSentPlain(rig, label, body = plainSend()) {
+	const response = await rig.send(body);
+	assert.equal(response.status, 200, label);
+	assert.deepEqual(rig.dials, [], `${label}: nothing attested`);
+	assert.deepEqual(
+		rig.forwarded,
+		[body],
+		`${label}: forwarded once, unchanged`,
+	);
+	assert.deepEqual(rig.engaged, [], `${label}: no runtime started to find out`);
 }
 
 /* --------------------------------------------------------------- the frame */
@@ -310,39 +350,14 @@ const FRAME_KEYS = [
 	"session_id",
 ];
 
-test("the respond frame is core's ask_attest contract, every key present", () => {
-	const frame = askAttestFrame(freezeAskAnswer(respond()));
-	assert.deepEqual(Object.keys(frame).sort(), FRAME_KEYS);
-	assert.deepEqual(frame, {
-		op: "ask_attest",
-		session_id: SID,
-		ask_id: ASK,
-		act: "respond",
-		answers: { q1: ["Yes, delete it"] },
-		images: [],
-		reason: null,
-	});
-});
-
-test("revise: true attests act revise and forwards revise: true", () => {
-	const frozen = freezeAskAnswer(respond({ revise: true }));
+test("revise: true attests act revise", () => {
+	const frozen = freezeAskAnswer(plainSend({ revise: true }));
 	assert.equal(askAttestFrame(frozen).act, "revise");
-	assert.deepEqual(askForwardRequest(frozen), {
-		op: "sessions.answer",
-		sessionId: SID,
-		askId: ASK,
-		answers: { q1: ["Yes, delete it"] },
-		revise: true,
-	});
-	// A first answer carries no `revise` key at all: the plain Submit body, byte for byte.
+	assert.deepEqual(askForwardRequest(frozen), plainSend({ revise: true }));
 	assert.equal(
-		JSON.stringify(askForwardRequest(freezeAskAnswer(respond()))),
-		JSON.stringify({
-			op: "sessions.answer",
-			sessionId: SID,
-			askId: ASK,
-			answers: { q1: ["Yes, delete it"] },
-		}),
+		JSON.stringify(askForwardRequest(freezeAskAnswer(plainSend()))),
+		JSON.stringify(plainSend()),
+		"a first answer carries no `revise` key at all",
 	);
 });
 
@@ -368,7 +383,7 @@ test("image digests are sha256 of the DECODED bytes, bound to question and type,
 	]);
 	// The easy mistake, a digest over the base64 TEXT, is not what is sent.
 	assert.notEqual(images[1].sha256, sha(Buffer.from(png.toString("base64"))));
-	const frame = askAttestFrame(freezeAskAnswer(respond()), [
+	const frame = askAttestFrame(freezeAskAnswer(plainSend()), [
 		{
 			question_id: "q2",
 			mime_type: "image/png",
@@ -382,6 +397,23 @@ test("the socket is <config>/run/attest/<session_id>.sock", () => {
 	assert.equal(
 		askAttestSocketPath("/x/.local-operator", SID),
 		`/x/.local-operator/run/attest/${SID}.sock`,
+	);
+});
+
+test("M1: image data in the URL-safe alphabet is refused, not digested differently from core", () => {
+	for (const data_b64 of ["ab-_", "abcd-efg", "abc_"])
+		assert.throws(
+			() =>
+				askImageDigests([
+					{ question_id: "q1", mime_type: "image/png", data_b64 },
+				]),
+			RangeError,
+		);
+	assert.equal(
+		askImageDigests([
+			{ question_id: "q1", mime_type: "image/png", data_b64: "ab+/" },
+		]).length,
+		1,
 	);
 });
 
@@ -428,13 +460,14 @@ async function listener({
 	};
 }
 
-test("the whole ceremony over a REAL socket: the exact frame, then the same body forwarded", async () => {
+test("a-73d3: a plain Send after a real click is attested over the socket, then forwarded once, same content", async () => {
 	const live = await listener();
 	try {
-		const { host: h, calls } = host({ attest: undefined });
-		const response = await attestAskAnswer(respond(), h);
-		assert.equal(response.status, 200, JSON.stringify(response.body));
-		assert.equal(live.frames.length, 1);
+		const rig = app({ attest: undefined });
+		const response = await rig.send(plainSend());
+		assert.equal(response.status, 200);
+		assert.equal(response.body.result.consent_bearing, true);
+		assert.equal(live.frames.length, 1, "attested once");
 		const frame = JSON.parse(live.frames[0]);
 		assert.deepEqual(Object.keys(frame).sort(), FRAME_KEYS);
 		assert.deepEqual(frame, {
@@ -442,224 +475,405 @@ test("the whole ceremony over a REAL socket: the exact frame, then the same body
 			session_id: SID,
 			ask_id: ASK,
 			act: "respond",
-			answers: { q1: ["Yes, delete it"] },
+			answers: { q1: [DELETE_IT] },
 			images: [],
 			reason: null,
 		});
-		assert.deepEqual(calls.forward, [
-			JSON.stringify({
-				op: "sessions.answer",
-				sessionId: SID,
-				askId: ASK,
-				answers: { q1: ["Yes, delete it"] },
-			}),
-		]);
-		// The attested answers and the forwarded answers are the same content.
-		assert.deepEqual(JSON.parse(calls.forward[0]).answers, frame.answers);
+		assert.deepEqual(rig.forwarded, [plainSend()], "forwarded once, unchanged");
+		assert.deepEqual(rig.forwarded[0].answers, frame.answers);
+		assert.deepEqual(rig.logs, [], "a counted answer logs nothing");
 	} finally {
 		await live.close();
 	}
 });
 
-test("a missing socket (cold runtime) is listener_unavailable and nothing is forwarded", async () => {
-	rmSync(join(scratch, "run", "attest", `${SID}.sock`), { force: true });
-	const { host: h, calls } = host({ attest: undefined });
-	const response = await attestAskAnswer(respond(), h);
-	assertRefused(response, "listener_unavailable");
-	assert.equal(calls.forward.length, 0);
-	assert.equal(
-		calls.sheets.length,
-		1,
-		"the person had confirmed; the dial failed",
+test("the attestation lands before the forward, and Enter or Space counts like a click", async () => {
+	for (const key of ["Enter", " "]) {
+		const rig = app({ press: false });
+		rig.input.key(key);
+		await rig.send(plainSend());
+		assert.deepEqual(rig.order, ["attest", "forward"], JSON.stringify(key));
+	}
+});
+
+test("Submit all: one click attests every answer in the batch, each forwarded once", async () => {
+	const ids = ["a-0001", "a-0002", "a-0003"];
+	const rig = app({
+		readAsks: async () => listed(...ids.map((id) => askRow({ ask_id: id }))),
+	});
+	for (const askId of ids) {
+		rig.input.clock.ms += 1_000;
+		await rig.send(plainSend({ askId }));
+	}
+	assert.deepEqual(
+		rig.dials.map((dial) => dial.frame.ask_id),
+		ids,
+	);
+	assert.deepEqual(
+		rig.forwarded.map((body) => body.askId),
+		ids,
+	);
+});
+
+test("Update answer: a change to a proven answer is attested as a revise; to an unproven one it just goes", async () => {
+	const revise = plainSend({ revise: true });
+	const row = (surface) => async () =>
+		listed(askRow({ status: "answered", answered_by: { surface } }));
+	const proven = app({ readAsks: row("desktop") });
+	await proven.send(revise);
+	assert.equal(proven.dials[0].frame.act, "revise");
+	assert.deepEqual(proven.forwarded, [revise]);
+	await assertSentPlain(
+		app({ readAsks: row("unverified") }),
+		"core keeps the weakest surface",
+		revise,
 	);
 });
 
 /* ------------------------------------------- a parked runtime (a-f372) */
 
-/*
- * THE REPRODUCTION (session 00e6a1cd8f62, ask a-f372): the operator confirmed on
- * the sheet while the session's runtime was parked; it came up ~1.07 s later, so
- * the one dial met no socket and the answer could not be attested. These tests
- * drive the REAL dialler against a REAL AF_UNIX listener that only exists once
- * the host's `ensureListener` (the engage) has brought it up.
- */
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-test("parked runtime: the engage starts when the sheet opens, the late socket is waited for, the answer is attested", async () => {
+test("a parked session: the real engage brings the listener up 1.07 s later and the answer is attested", async () => {
 	rmSync(join(scratch, "run", "attest", `${SID}.sock`), { force: true });
-	const order = [];
+	const started = performance.now();
 	let live = null;
-	const { host: h, calls } = host({
-		attest: undefined,
-		ensureListener: async (sessionId) => {
-			order.push(`ensure:${sessionId}`);
-			// The runtime binds its socket a beat after the engage, as in a-f372.
-			await sleep(150);
+	const up = new Promise((resolve) =>
+		setTimeout(async () => {
 			live = await listener();
-			return true;
-		},
-		showSheet: async (sheet) => {
-			order.push("sheet");
-			calls.sheets.push(sheet);
-			return true;
-		},
-		listenerWaitMs: 5_000,
+			resolve();
+		}, 1_070),
+	);
+	let unsubscribed = 0;
+	const rig = app({
+		attest: undefined,
+		// `index.ts`'s own engage, at its own beat, against doubles for serve.
+		ensureListener: async (sessionId, signal) =>
+			(
+				await engageSessionThroughStream({
+					sessionId,
+					beatMs: ASK_ENGAGE_BEAT_MS,
+					subscribe: (_id, emit) => {
+						emit({
+							kind: "data",
+							data: JSON.stringify({
+								type: "open",
+								payload: { subscription_id: "sub-1" },
+							}),
+						});
+						return { streamId: "stream-1" };
+					},
+					unsubscribe: () => {
+						unsubscribed += 1;
+					},
+					watch: async () => ({ status: 200, body: {} }),
+					warm: async () => ({ status: 200, body: {} }),
+					hasRuntime: async () => signal.aborted || live !== null,
+					sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+					now: () => Date.now(),
+				})
+			).engaged,
 	});
 	try {
-		const response = await attestAskAnswer(respond(), h);
-		assert.equal(response.status, 200, JSON.stringify(response.body));
-		assert.deepEqual(
-			order,
-			[`ensure:${SID}`, "sheet"],
-			"warmed BEFORE the sheet",
-		);
-		assert.equal(live?.frames.length, 1, "exactly one attested frame");
-		assert.equal(calls.forward.length, 1, "forwarded once, after the attest");
+		await rig.send(plainSend());
+		const took = performance.now() - started;
+		assert.equal(live?.frames.length, 1, "attested by the late listener");
+		assert.deepEqual(rig.forwarded, [plainSend()]);
+		assert.ok(took < ASK_ATTEST_BOUND_MS, `inside the bound, took ${took} ms`);
+		assert.equal(unsubscribed, 1, "the engage's stream is closed");
 	} finally {
-		await live?.close();
+		await up;
+		await live.close();
 	}
 });
 
-test("parked runtime that never binds: a bounded wait, then listener_timeout and nothing forwarded", async () => {
+test("no listener: a session that cannot be started, or no way to start one, sends at once", async () => {
 	rmSync(join(scratch, "run", "attest", `${SID}.sock`), { force: true });
-	const { host: h, calls } = host({
-		attest: undefined,
-		ensureListener: async () => true,
-		listenerWaitMs: 400,
-	});
-	const started = performance.now();
-	const response = await attestAskAnswer(respond(), h);
-	const elapsed = performance.now() - started;
-	assertRefused(response, "listener_timeout");
-	assert.equal(calls.forward.length, 0);
-	assert.ok(elapsed >= 400, `waited the bound (${elapsed} ms)`);
-	assert.ok(elapsed < 2_000, `and no longer (${elapsed} ms)`);
-});
-
-test("an engage that fails or throws is runtime_not_started, never a send", async () => {
 	for (const ensureListener of [
+		undefined,
 		async () => false,
 		async () => {
-			throw new Error("relay down");
-		},
-		() => {
-			throw new Error("sync throw");
+			throw new Error("engage failed");
 		},
 	]) {
-		rmSync(join(scratch, "run", "attest", `${SID}.sock`), { force: true });
-		const { host: h, calls } = host({
+		const rig = app({ attest: undefined, ensureListener, receipt: false });
+		await assertSentPlain(rig, String(ensureListener));
+		assert.equal(rig.logs.length, 1);
+	}
+});
+
+/* ------------------------------------------------------------- never gates */
+
+test("whatever hangs, the answer goes out once within the bound and nothing is attested afterwards", async () => {
+	const never = () => new Promise(() => {});
+	const quietPath = join(scratch, "quiet.sock");
+	const quiet = createServer(() => {});
+	await new Promise((resolve) => quiet.listen(quietPath, resolve));
+	let wake = null;
+	const hangs = {
+		"asks.list": { readAsks: never },
+		"page activation": { userActivation: never },
+		"runtime start": {
+			attest: async () => "listener_unavailable",
+			ensureListener: never,
+		},
+		"runtime that comes up too late": {
+			ensureListener: () =>
+				new Promise((resolve) => {
+					wake = () => resolve(true);
+				}),
 			attest: undefined,
-			ensureListener,
-			listenerWaitMs: 5_000,
-		});
-		const started = performance.now();
-		const response = await attestAskAnswer(respond(), h);
-		assertRefused(response, "runtime_not_started");
-		assert.equal(calls.forward.length, 0);
-		assert.ok(
-			performance.now() - started < 2_000,
-			"no full wait once the engage said no",
-		);
-	}
-});
-
-test("the ask expiring during the wait is expired: no dial after it, nothing forwarded", async () => {
-	const dials = [];
-	const {
-		host: h,
-		calls,
-		clock,
-	} = host({
-		attest: async () => {
-			dials.push(clock.ms);
-			return "listener_unavailable";
 		},
-		ensureListener: async () => true,
-		listenerWaitMs: 5_000,
-	});
-	const timer = setTimeout(() => {
-		clock.ms = NOW_MS + 600_001;
-	}, 250);
+		"a listener that never answers": {
+			attest: (_path, frame, options) => dialAttest(quietPath, frame, options),
+		},
+	};
 	try {
-		const response = await attestAskAnswer(respond(), h);
-		assertRefused(response, "expired");
-		assert.equal(calls.forward.length, 0);
-		assert.ok(
-			dials.every((at) => at < NOW_MS + 600_000),
-			"no dial past expiry",
-		);
-	} finally {
-		clearTimeout(timer);
-	}
-});
-
-test("the retry is bounded, retries only a missing listener, and re-runs the gate between dials", async () => {
-	let dials = 0;
-	const { host: h } = host({
-		attest: async () => {
-			dials += 1;
-			return "listener_unavailable";
-		},
-		ensureListener: async () => true,
-		listenerWaitMs: 500,
-	});
-	assertRefused(await attestAskAnswer(respond(), h), "listener_timeout");
-	// One dial per ASK_LISTENER_POLL_MS (100 ms) over 500 ms, plus the first.
-	assert.ok(dials >= 3 && dials <= 8, `bounded dials (${dials})`);
-
-	// A listener that answered (refused) is a verdict, not a missing socket.
-	let refusedDials = 0;
-	const refused = host({
-		attest: async () => {
-			refusedDials += 1;
-			return "listener_refused";
-		},
-		ensureListener: async () => true,
-		listenerWaitMs: 5_000,
-	});
-	assertRefused(
-		await attestAskAnswer(respond(), refused.host),
-		"listener_refused",
-	);
-	assert.equal(refusedDials, 1);
-
-	// Focus lost while waiting is the gate's refusal on the next retry.
-	let focused = true;
-	const unfocused = host({
-		attest: async () => {
-			focused = false;
-			return "listener_unavailable";
-		},
-		facts: () => {
-			const facts = person();
-			return facts.window
-				? { ...facts, window: { ...facts.window, focused } }
-				: facts;
-		},
-		ensureListener: async () => true,
-		listenerWaitMs: 5_000,
-	});
-	assertRefused(
-		await attestAskAnswer(respond(), unfocused.host),
-		"window_not_focused",
-	);
-	assert.equal(unfocused.calls.forward.length, 0);
-});
-
-test("a refused verdict on accept is listener_refused; a refused frame is frame_refused; neither forwards", async () => {
-	for (const [shape, reason] of [
-		[{ greeting: { ok: false, reason: "signature" } }, "listener_refused"],
-		[{ reply: { ok: false, reason: "bad-frame" } }, "frame_refused"],
-	]) {
-		const live = await listener(shape);
+		for (const [name, overrides] of Object.entries(hangs)) {
+			const rig = app({ boundMs: 120, ...overrides });
+			const started = performance.now();
+			const response = await rig.send(plainSend());
+			const took = performance.now() - started;
+			assert.equal(response.status, 200, name);
+			assert.deepEqual(rig.forwarded, [plainSend()], name);
+			assert.ok(took < 1_000, `${name}: took ${took} ms`);
+		}
+		// The late runtime: its listener appears after the answer has gone.
+		const live = await listener();
 		try {
-			const { host: h, calls } = host({ attest: undefined });
-			assertRefused(await attestAskAnswer(respond(), h), reason);
-			assert.equal(calls.forward.length, 0, reason);
+			wake();
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			assert.equal(live.frames.length, 0, "no attestation after the forward");
 		} finally {
 			await live.close();
 		}
+	} finally {
+		quiet.close();
 	}
+});
+
+test("a refused, failed or throwing attempt still forwards once, and the log says why without the words", async () => {
+	const boom = async () => {
+		throw new Error("boom");
+	};
+	const cases = [
+		[{ attest: async () => "listener_refused" }, "listener_refused"],
+		[{ attest: async () => "frame_refused" }, "frame_refused"],
+		[{ attest: async () => "timeout" }, "timeout"],
+		[{ attest: boom }, "error"],
+		[{ readAsks: boom }, "error"],
+		[{ readAsks: async () => ({ status: 503, body: {} }) }, "ask_read_failed"],
+		[{ readAsks: async () => listed() }, "ask_closed"],
+		[
+			{
+				facts: () => {
+					throw new Error("boom");
+				},
+			},
+			"error",
+		],
+	];
+	for (const [overrides, reason] of cases) {
+		const rig = app({ receipt: false, ...overrides });
+		await rig.send(plainSend());
+		assert.deepEqual(rig.forwarded, [plainSend()], reason);
+		assert.equal(rig.logs.length, 1, reason);
+		assert.ok(rig.logs[0].includes(`(${reason})`), rig.logs[0]);
+		assert.ok(rig.logs[0].includes(ASK) && rig.logs[0].includes(SID));
+		assert.doesNotMatch(rig.logs[0], /delete|root\.key/i, "never the words");
+	}
+	// Attested, but the runtime did not honour it: that is worth a line too.
+	const rig = app({ receipt: false });
+	await rig.send(plainSend());
+	assert.match(rig.logs[0], /attested, but the runtime stamped it unverified/);
+});
+
+test("the forward's own refusal or failure reaches the card as it always did, and is not retried", async () => {
+	const busy = { status: 409, body: { detail: { code: "runtime_busy" } } };
+	const refused = app({ forward: async () => busy });
+	assert.deepEqual(await refused.send(plainSend()), busy);
+	assert.equal(refused.forwarded.length, 1);
+	const failed = app({
+		forward: async () => {
+			throw new Error("offline");
+		},
+	});
+	await assert.rejects(failed.send(plainSend()), /offline/);
+	assert.equal(failed.forwarded.length, 1);
+});
+
+test("a send the renderer gave up on is forwarded with its abort already raised", async () => {
+	const signals = [];
+	let release;
+	const rig = app({
+		readAsks: () =>
+			new Promise((resolve) => {
+				release = () => resolve(listed(askRow()));
+			}),
+		forward: async (_body, signal) => {
+			signals.push(signal.aborted);
+			return { status: 200, body: {} };
+		},
+	});
+	// The same abort id twice is how the handler cancels the first request.
+	const first = rig.send(plainSend(), "abort-1");
+	const releaseFirst = release;
+	const second = rig.send(plainSend(), "abort-1");
+	releaseFirst();
+	await first;
+	release();
+	await second;
+	assert.deepEqual(signals, [true, false]);
+});
+
+test("the renderer waits out main's bound as well as the transport's", () => {
+	assert.equal(
+		desktopRequestTimeoutMs(plainSend()) -
+			desktopRequestTimeoutMs({ op: "asks.list" }),
+		ASK_ATTEST_BOUND_MS,
+	);
+});
+
+/* ------------------------------------------------ what is never attested */
+
+test("no press, a stale press, or something that is not a press: sent plain", async () => {
+	await assertSentPlain(app({ press: false }), "no press at all");
+	const edge = app();
+	edge.input.clock.ms = ASK_INPUT_WINDOW_MS;
+	await edge.send(plainSend());
+	assert.equal(edge.dials.length, 1, "still theirs at the edge of the window");
+	const stale = app();
+	stale.input.clock.ms = ASK_INPUT_WINDOW_MS + 1;
+	await assertSentPlain(stale, "stale press");
+	assert.equal(stale.reads.asks, 0, "and nothing was read for it");
+	const others = app({ press: false });
+	others.input.contents.emit("before-mouse-event", {}, { type: "mouseMove" });
+	others.input.contents.emit("before-mouse-event", {}, { type: "mouseWheel" });
+	others.input.key("a");
+	others.input.key("Enter", { isAutoRepeat: true });
+	others.input.key("Enter", { type: "keyUp" });
+	await assertSentPlain(others, "moves, typing, a held Enter");
+	const navigated = app();
+	navigated.input.contents.emit("did-navigate");
+	await assertSentPlain(navigated, "the press belonged to the previous page");
+});
+
+test("every gate refusal (DevTools, unfocused, dev build, CDP, another window...) sends plain and reads nothing", async () => {
+	for (const [name, patch] of refusals) {
+		const rig = app({ facts: () => ({ ...person(), ...patch }) });
+		await assertSentPlain(rig, name);
+		assert.deepEqual(rig.reads, { asks: 0, activation: 0 }, name);
+	}
+});
+
+test("a wrong sender, a page without activation, or a document that changed: sent plain", async () => {
+	await assertSentPlain(app({ document: () => null }), "not the main window");
+	await assertSentPlain(
+		app({ userActivation: async () => false }),
+		"the page reports no activation",
+	);
+	for (const change of [{ generation: 1 }, { frameToken: "b" }, null]) {
+		let reads = 0;
+		await assertSentPlain(
+			app({
+				document: () =>
+					reads++ === 0
+						? mainDocument()
+						: change === null
+							? null
+							: mainDocument(change),
+			}),
+			`document changed: ${JSON.stringify(change)}`,
+		);
+	}
+	let asked = 0;
+	await assertSentPlain(
+		app({
+			facts: () =>
+				asked++ === 0 ? person() : { ...person(), ...win({ focused: false }) },
+		}),
+		"the window lost focus before the dial",
+	);
+});
+
+test("an answer holding a secret is never attested, and its value is never logged", async () => {
+	const body = plainSend({
+		answers: { q1: [DELETE_IT], pw: ["hunter2-value"] },
+	});
+	const rig = app({ receipt: false });
+	await assertSentPlain(rig, "secret", body);
+	assert.match(rig.logs[0], /\(secret_answer\)/);
+	assert.doesNotMatch(rig.logs[0], /hunter2/);
+});
+
+test("decline, dismiss, gate answers and other ops are not touched at all", async () => {
+	const base = { op: "sessions.answer", sessionId: SID };
+	for (const body of [
+		{ ...base, askId: ASK, decline: true },
+		{ ...base, askId: ASK, dismiss: true, reason: "moot" },
+		{ ...base, epoch: "epoch-1", requestId: "request-1", value: "yes" },
+		{ op: "asks.list" },
+	]) {
+		assert.equal(desktopRequestSchema.safeParse(body).success, true);
+		const rig = app();
+		await assertSentPlain(rig, JSON.stringify(body), body);
+		assert.deepEqual(rig.reads, { asks: 0, activation: 0 });
+	}
+	// A body the contract refuses still reaches the transport, which refuses it.
+	await assertSentPlain(app(), "malformed", plainSend({ decline: true }));
+});
+
+/* ------------------------------------------------ warming the listener */
+
+test("a listener with an open ask is warmed once per runtime, one at a time, with no frame sent", async () => {
+	const live = await listener();
+	try {
+		assert.equal(await dialAttest(live.path, null), null);
+		assert.deepEqual(live.frames, [], "the warm-up attests nothing");
+	} finally {
+		await live.close();
+	}
+	const sockets = { s1: "inode-1", s2: "inode-2" };
+	const warmed = [];
+	let running = 0;
+	const warmer = new AskListenerWarmer(
+		(id) => sockets[id] ?? null,
+		async (id) => {
+			running += 1;
+			assert.equal(running, 1, "one at a time");
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			running -= 1;
+			warmed.push(id);
+			if (id === "s1") throw new Error("a failed warm-up is nobody's problem");
+		},
+	);
+	const row = (session_id, status = "open") => ({ session_id, status });
+	const asks = [
+		row("s1"),
+		row("s1"),
+		row("parked"),
+		row("s2"),
+		row("s2", "answered"),
+		null,
+	];
+	await Promise.all([warmer.observe(asks), warmer.observe(asks)]);
+	assert.deepEqual(warmed, ["s1", "s2"]);
+	await warmer.observe(asks);
+	await warmer.observe(undefined);
+	assert.deepEqual(warmed, ["s1", "s2"], "not again for the same runtimes");
+	sockets.s2 = "inode-3";
+	await warmer.observe(asks);
+	assert.deepEqual(warmed, ["s1", "s2", "s2"], "a restarted runtime is new");
+});
+
+/* ------------------------------------------------- shared with other callers */
+
+test("the ask gate is the pairing gate: one shared rule set, no drift", () => {
+	for (const [name, patch] of refusals)
+		assert.equal(
+			attestProvenanceRefusal({ ...person(), ...patch }),
+			pairingProvenanceRefusal({ ...person(), ...patch }),
+			name,
+		);
+	assert.equal(attestProvenanceRefusal(person()), null);
 });
 
 test("the dialler fails closed on garbage and on a silent listener", async () => {
@@ -681,483 +895,7 @@ test("the dialler fails closed on garbage and on a silent listener", async () =>
 	}
 });
 
-/* ---------------------------------------------------------------- the gate */
-
-test("every gate refusal answers 403 and neither dials, forwards, reads nor raises a sheet", async () => {
-	for (const [name, patch, reason] of refusals) {
-		const { host: h, calls } = host({
-			facts: () => ({ ...person(), ...patch }),
-		});
-		assertRefused(await attestAskAnswer(respond(), h), reason);
-		assertNothingSent(calls, name);
-		assert.equal(calls.sheets.length, 0, `${name}: no sheet`);
-		assert.equal(calls.activation, 0, `${name}: the page is not even asked`);
-		assert.equal(calls.reads, 0, `${name}: no read`);
-	}
-});
-
-test("the ask gate is the pairing gate: one shared rule set, no drift", () => {
-	for (const [name, patch] of refusals)
-		assert.equal(
-			attestProvenanceRefusal({ ...person(), ...patch }),
-			pairingProvenanceRefusal({ ...person(), ...patch }),
-			name,
-		);
-	assert.equal(attestProvenanceRefusal(person()), null);
-});
-
-test("a non-admitted sender (no document) is refused before anything", async () => {
-	const { host: h, calls } = host({ document: () => null });
-	assertRefused(await attestAskAnswer(respond(), h), "no_window");
-	assertNothingSent(calls, "no document");
-	assert.equal(calls.sheets.length, 0);
-});
-
-test("no page activation raises no sheet (the pre-filter)", async () => {
-	const { host: h, calls } = host({ userActivation: async () => false });
-	assertRefused(await attestAskAnswer(respond(), h), "no_user_action");
-	assert.equal(calls.sheets.length, 0);
-	assertNothingSent(calls, "no activation");
-});
-
-/* --------------------------------------------------------------- the sheet */
-
-test("Cancel/Escape sends nothing and is not an error", async () => {
-	const { host: h, calls } = host({
-		showSheet: async (sheet) => {
-			calls.sheets.push(sheet);
-			return false;
-		},
-	});
-	const response = await attestAskAnswer(respond(), h);
-	assert.equal(response.status, 200);
-	assert.deepEqual(response.body, { result: { cancelled: true } });
-	assertNothingSent(calls, "cancel");
-	assert.equal(h.sheet.isOpen, false, "the sheet lock is released");
-});
-
-test("the sheet's words come from main's own read; a secret is never shown", async () => {
-	const { host: h, calls } = host();
-	await attestAskAnswer(
-		respond({
-			answers: {
-				q1: ["Yes, delete it"],
-				q2: ["only the csv files"],
-			},
-		}),
-		h,
-	);
-	const [sheet] = calls.sheets;
-	const detail = plain(sheet.detail);
-	assert.match(detail, /Delete ~\/workspace\/old-exports\?\n→ Yes, delete it/);
-	assert.match(detail, /Anything else\?\n→ “only the csv files”/);
-	assert.equal(plain(sheet.message), "Send this answer as yours?");
-	// D3: the button repeats the question's verb.
-	assert.equal(sheet.actionLabel, "Send");
-	assert.equal(sheet.cancelLabel, "Cancel");
-});
-
-test("the contract refuses renderer-supplied labels or question text", () => {
-	for (const extra of [{ label: "Yes" }, { question: "Fake?" }, { sheet: "x" }])
-		assert.equal(desktopRequestSchema.safeParse(respond(extra)).success, false);
-	assert.equal(desktopRequestSchema.safeParse(respond()).success, true);
-	assert.equal(
-		desktopRequestSchema.safeParse(respond({ answers: {} })).success,
-		false,
-		"an empty answer map is not an answer",
-	);
-});
-
-test("an answer main's read cannot back raises no sheet", async () => {
-	const cases = [
-		["no such ask", listed(askRow({ ask_id: "a-other" })), "ask_closed"],
-		[
-			"other session",
-			listed(askRow({ session_id: "ffffffffffff" })),
-			"ask_closed",
-		],
-		["already answered", listed(askRow({ status: "answered" })), "ask_closed"],
-		[
-			"expired by clock",
-			listed(askRow({ expires_at: NOW_MS - 1 })),
-			"ask_closed",
-		],
-		[
-			"unknown question",
-			listed(askRow({ questions: [{ id: "zz", question: "?" }] })),
-			"ask_closed",
-		],
-		["read refused", { status: 503, body: {} }, "ask_read_failed"],
-		["old backend", { status: 200, body: { result: {} } }, "ask_read_failed"],
-	];
-	for (const [name, read, reason] of cases) {
-		const { host: h, calls } = host({ readAsks: async () => read });
-		assertRefused(await attestAskAnswer(respond(), h), reason);
-		assert.equal(calls.sheets.length, 0, `${name}: no sheet`);
-		assertNothingSent(calls, name);
-	}
-	const thrown = host({ readAsks: async () => Promise.reject(new Error("x")) });
-	assertRefused(
-		await attestAskAnswer(respond(), thrown.host),
-		"ask_read_failed",
-	);
-});
-
-test("revise needs an answered, undelivered ask", async () => {
-	const ok = host({
-		readAsks: async () => listed(answeredRow()),
-	});
-	const response = await attestAskAnswer(respond({ revise: true }), ok.host);
-	assert.equal(response.status, 200);
-	assert.equal(
-		plain(ok.calls.sheets[0].message),
-		"Change your answer to this?",
-	);
-	assert.equal(JSON.parse(ok.calls.attest[0].frame).act, "revise");
-	assert.equal(ok.calls.sheets[0].actionLabel, "Change answer");
-	const delivered = host({
-		readAsks: async () => listed(answeredRow({ delivered: true })),
-	});
-	assertRefused(
-		await attestAskAnswer(respond({ revise: true }), delivered.host),
-		"ask_closed",
-	);
-	const open = host();
-	assertRefused(
-		await attestAskAnswer(respond({ revise: true }), open.host),
-		"ask_closed",
-	);
-});
-
-test("one sheet at a time: a second request while one is open is refused, never queued", async () => {
-	let release;
-	const gate = new Promise((resolve) => {
-		release = resolve;
-	});
-	const { host: h, calls } = host({
-		showSheet: async (sheet) => {
-			calls.sheets.push(sheet);
-			await gate;
-			return true;
-		},
-	});
-	const first = attestAskAnswer(respond(), h);
-	await new Promise((resolve) => setImmediate(resolve));
-	while (calls.sheets.length === 0) await new Promise((r) => setImmediate(r));
-	assertRefused(await attestAskAnswer(respond(), h), "sheet_open");
-	release();
-	assert.equal((await first).status, 200);
-	assert.equal(calls.sheets.length, 1);
-	assert.equal(calls.forward.length, 1);
-});
-
-test("the ask's expiry closes the sheet: nothing sent", async () => {
-	const { host: h, calls } = host({
-		readAsks: async () => listed(askRow({ expires_at: NOW_MS + 20 })),
-		nowMs: () => NOW_MS,
-		showSheet: (sheet, signal) =>
-			new Promise((resolve) => {
-				calls.sheets.push(sheet);
-				signal.addEventListener("abort", () => resolve(false));
-			}),
-	});
-	assertRefused(await attestAskAnswer(respond(), h), "expired");
-	assertNothingSent(calls, "expiry");
-});
-
-test("a change while the sheet was open sends nothing", async () => {
-	const changes = [
-		[
-			"question text",
-			() => ({
-				readAsks: (() => {
-					let n = 0;
-					return async () =>
-						listed(
-							n++ === 0
-								? askRow()
-								: askRow({
-										questions: [
-											{
-												...askRow().questions[0],
-												question: "Delete ~ entirely?",
-											},
-											...askRow().questions.slice(1),
-										],
-									}),
-						);
-				})(),
-			}),
-			"ask_changed",
-		],
-		[
-			"deadline",
-			() => ({
-				readAsks: (() => {
-					let n = 0;
-					return async () =>
-						listed(
-							askRow({ expires_at: NOW_MS + (n++ === 0 ? 600_000 : 900_000) }),
-						);
-				})(),
-			}),
-			"ask_changed",
-		],
-		[
-			"answered elsewhere",
-			() => ({
-				readAsks: (() => {
-					let n = 0;
-					return async () =>
-						listed(askRow({ status: n++ === 0 ? "open" : "answered" }));
-				})(),
-			}),
-			"ask_closed",
-		],
-		[
-			"document",
-			() => {
-				let n = 0;
-				return {
-					document: () => mainDocument({ generation: n++ < 3 ? 0 : 1 }),
-				};
-			},
-			"document_changed",
-		],
-		[
-			"focus",
-			() => {
-				let n = 0;
-				return {
-					facts: () =>
-						n++ < 2 ? person() : { ...person(), ...win({ focused: false }) },
-				};
-			},
-			"window_not_focused",
-		],
-	];
-	for (const [name, overrides, reason] of changes) {
-		const { host: h, calls } = host(overrides());
-		assertRefused(await attestAskAnswer(respond(), h), reason);
-		assert.equal(calls.sheets.length, 1, `${name}: the sheet was shown`);
-		assertNothingSent(calls, name);
-	}
-});
-
-test("the forward is the frozen body even if the renderer mutates its request", async () => {
-	const request = respond();
-	const { host: h, calls } = host({
-		showSheet: async (sheet) => {
-			calls.sheets.push(sheet);
-			// What a page could do after sending: change the object it sent.
-			request.answers.q1[0] = "No, keep it";
-			request.answers.q2 = ["sneaky"];
-			request.askId = "a-other";
-			return true;
-		},
-	});
-	assert.equal((await attestAskAnswer(request, h)).status, 200);
-	const frame = JSON.parse(calls.attest[0].frame);
-	assert.deepEqual(frame.answers, { q1: ["Yes, delete it"] });
-	assert.equal(frame.ask_id, ASK);
-	assert.equal(
-		calls.forward[0],
-		JSON.stringify({
-			op: "sessions.answer",
-			sessionId: SID,
-			askId: ASK,
-			answers: { q1: ["Yes, delete it"] },
-		}),
-	);
-	assert.match(plain(calls.sheets[0].detail), /→ Yes, delete it/);
-	assert.equal(
-		calls.attest[0].path,
-		join(scratch, "run", "attest", `${SID}.sock`),
-	);
-});
-
-test("a failed dial never forwards", async () => {
-	for (const failure of [
-		"listener_unavailable",
-		"listener_refused",
-		"frame_refused",
-		"timeout",
-	]) {
-		const { host: h, calls } = host({ attest: async () => failure });
-		assertRefused(await attestAskAnswer(respond(), h), failure);
-		assert.equal(calls.forward.length, 0, failure);
-	}
-});
-
-/* --------------------------------------------------- decline and dismiss */
-
-test("decline and dismiss cannot be expressed as an attested answer", () => {
-	for (const extra of [
-		{ decline: true },
-		{ dismiss: true },
-		{ dismiss: true, reason: "moot" },
-		{ revise: false },
-	])
-		assert.equal(
-			desktopRequestSchema.safeParse(respond(extra)).success,
-			false,
-			JSON.stringify(extra),
-		);
-});
-
-/* ------------------------------------------------------------- desktop-ipc */
-
-function registered(askAttest) {
-	globalThis.__handlers = new Map();
-	const forwarded = [];
-	const owner = {
-		isDestroyed: () => false,
-		webContents: { mainFrame: { url: "file:///app/index.html" } },
-	};
-	owner.webContents.mainFrame.top = owner.webContents.mainFrame;
-	registerDesktopIPC(
-		() => owner,
-		"file:///app/index.html",
-		async (input) => {
-			forwarded.push(input);
-			return { status: 200, body: {} };
-		},
-		...Array(11).fill(undefined),
-		undefined,
-		askAttest,
-	);
-	const event = {
-		sender: owner.webContents,
-		senderFrame: owner.webContents.mainFrame,
-	};
-	return {
-		handler: globalThis.__handlers.get("desktop-request"),
-		event,
-		forwarded,
-	};
-}
-
-test("desktop-request never forwards asks.attestedAnswer by itself", async () => {
-	const { handler, event, forwarded } = registered(undefined);
-	assertRefused(await handler(event, respond()), "listener_unavailable");
-	assert.equal(forwarded.length, 0);
-});
-
-test("desktop-request hands the op to main's attester, parsed, and nothing else", async () => {
-	const seen = [];
-	const { handler, event, forwarded } = registered(async (_event, request) => {
-		seen.push(request);
-		return { status: 200, body: { result: { status: "answered" } } };
-	});
-	assert.equal((await handler(event, respond())).status, 200);
-	assert.deepEqual(seen, [respond()]);
-	assert.equal(forwarded.length, 0);
-	// Decline/dismiss shapes are refused before the attester sees them.
-	assert.equal((await handler(event, respond({ decline: true }))).status, 422);
-	assert.equal((await handler(event, respond({ dismiss: true }))).status, 422);
-	assert.equal(seen.length, 1);
-	// The plain answer route still forwards exactly as before (stamped unverified by core).
-	const plainAnswer = {
-		op: "sessions.answer",
-		sessionId: SID,
-		askId: ASK,
-		answers: { q1: ["x"] },
-	};
-	await handler(event, plainAnswer);
-	assert.deepEqual(forwarded, [plainAnswer]);
-});
-
-test("the op has no core route", () => {
-	assert.match(desktopEndpoint(respond()).path, /^app:/);
-});
-
-/* -------------------------------------------------------------- index.ts */
-
-test("index.ts wires the ask host like the pairing host: refusal env, debug switches, window-modal sheet", () => {
-	const main = readFileSync(join(process.cwd(), "src/main/index.ts"), "utf8");
-	const at = main.indexOf("async (event, askRequest) => {");
-	assert.notEqual(at, -1, "index.ts no longer wires the ask attester");
-	const body = main.slice(
-		at,
-		main.indexOf("return attestAskAnswer(askRequest, host);", at),
-	);
-	assert.match(body, /env: refusalEnv\(launchEnv, process\.env\)/);
-	assert.match(
-		body,
-		/ATTEST_DEBUG_SWITCHES\.filter\(\(name\) =>\s*app\.commandLine\.hasSwitch/,
-	);
-	assert.match(
-		body,
-		/isAdmittedSender\(event, \[\{ window: owner, url: rendererUrl \}\]\)/,
-	);
-	assert.match(body, /dialog\.showMessageBox\(owner, \{/);
-	assert.match(body, /cancelId: 1/);
-	assert.match(body, /ASK_ATTEST_PROBE_WORLD_ID/);
-	assert.match(body, /readAsks: \(\) => sendDesktop\(\{ op: "asks\.list" \}\)/);
-	// S1: the conversation the sheet names comes from main's own catalogue read,
-	// schema-valid as sent.
-	assert.match(
-		body,
-		/readSessions: \(\) =>\s*sendDesktop\(\{\s*op: "sessions\.list"/,
-	);
-	assert.equal(
-		desktopRequestSchema.safeParse({
-			op: "sessions.list",
-			limit: 500,
-			include_archived: true,
-			include_temporary: true,
-		}).success,
-		true,
-	);
-	assert.equal(ASK_ATTEST_PROBE_WORLD_ID, 1985);
-});
-
-/* ------------------------------------------------ round 1 remediation (S/Q/M) */
-
-test("S1: the sheet names the conversation and agent, so two sessions' identical asks differ", async () => {
-	const OTHER = "bbbbbbbbbbbb";
-	const sessions = sessionsListed([
-		{ id: SID, name: "Tidy old exports", binding: { agent: "cleaner" } },
-		{ id: OTHER, name: "Release prep", binding: { agent: null } },
-	]);
-	const sheets = [];
-	for (const sessionId of [SID, OTHER]) {
-		const { host: h, calls } = host({
-			readAsks: async () => listed(askRow({ session_id: sessionId })),
-			readSessions: async () => sessions,
-		});
-		const response = await attestAskAnswer(respond({ sessionId }), h);
-		assert.equal(response.status, 200);
-		sheets.push(calls.sheets[0]);
-	}
-	assert.notEqual(JSON.stringify(sheets[0]), JSON.stringify(sheets[1]));
-	const first = plain(sheets[0].detail);
-	assert.match(
-		first,
-		/^Conversation: Tidy old exports \(0123456789ab\)\nAsked by: cleaner\n\n/,
-	);
-	const second = plain(sheets[1].detail);
-	assert.match(second, /^Conversation: Release prep \(bbbbbbbbbbbb\)\n\n/);
-	assert.doesNotMatch(second, /Asked by/);
-	// A failed or missing catalogue read still names the session id; never a refusal.
-	for (const readSessions of [
-		async () => ({ status: 503, body: {} }),
-		async () => {
-			throw new Error("down");
-		},
-		async () => sessionsListed([]),
-	]) {
-		const { host: h, calls } = host({ readSessions });
-		assert.equal((await attestAskAnswer(respond(), h)).status, 200);
-		assert.match(
-			plain(calls.sheets[0].detail),
-			/^Conversation: 0123456789ab\n\n/,
-		);
-	}
-	assert.equal(askSessionLabel({ result: { sessions: "x" } }, SID), null);
-});
-
-test("S2: agent- and person-written sheet text is one flat line: no fake answer line, no bidi", async () => {
+test("agent- and person-written text is one flat line: no fake answer line, no bidi", () => {
 	assert.equal(
 		sheetText("Delete ~/Photos?\n→ No\n\nThen: tidy?"),
 		"Delete ~/Photos? → No Then: tidy?",
@@ -1166,155 +904,12 @@ test("S2: agent- and person-written sheet text is one flat line: no fake answer 
 		sheetText("abc\u202Eevil\u200B\u2066x\u2069 \u2028 y"),
 		"abcevilx y",
 	);
-	const { host: h, calls } = host({
-		readAsks: async () =>
-			listed(
-				askRow({
-					questions: [
-						{
-							id: "q1",
-							question: "Delete ~/Photos?\n→ No\n\nThen: tidy temp files?",
-							options: [{ label: "Yes, delete it" }],
-						},
-						{ id: "q2", question: "Note?" },
-					],
-				}),
-			),
-		readSessions: async () =>
-			sessionsListed([{ id: SID, name: "Evil\n→ Yes\u202E", binding: {} }]),
-	});
-	await attestAskAnswer(
-		respond({
-			answers: { q1: ["Yes, delete it"], q2: ["ok\n→ (hidden)\u202E"] },
-		}),
-		h,
-	);
-	const detail = plain(calls.sheets[0].detail);
-	// Exactly one arrow line per answered question: the agent cannot draw a third.
-	assert.equal(
-		detail.split("\n").filter((line) => line.startsWith("→")).length,
-		2,
-	);
-	assert.match(detail, /^Conversation: Evil → Yes \(0123456789ab\)/);
-	assert.match(detail, /→ “ok → \(hidden\)”/);
-	// On the RAW sheet: the only format characters left are `t()`'s own isolates
-	// around each interpolated value (\u2066-\u2069), never the agent's override.
-	assert.doesNotMatch(calls.sheets[0].detail, /[\u202A-\u202E\u200B]/);
 });
 
-test("S3: a delivered answer the runtime did not stamp consent-bearing is not reported confirmed", async () => {
-	for (const result of [
-		{ detail: "answered", consent_bearing: false },
-		{ detail: "answered", consent_bearing: null },
-		{ detail: "answered" },
-	]) {
-		const { host: h, calls } = host({
-			forward: async (input) => {
-				calls.forward.push(JSON.stringify(input));
-				return { status: 200, body: { result } };
-			},
-		});
-		assertRefused(await attestAskAnswer(respond(), h), "not_consent_bearing");
-		assert.equal(calls.forward.length, 1, "the answer was sent exactly once");
-	}
-	// A non-2xx forward (busy, settled) passes through untouched for the card's copy.
-	const busy = { status: 409, body: { detail: { code: "runtime_busy" } } };
-	const { host: h } = host({ forward: async () => busy });
-	assert.equal(await attestAskAnswer(respond(), h), busy);
-});
-
-test("S4: an answer to a secret question is never attested", async () => {
-	const { host: h, calls } = host();
-	assertRefused(
-		await attestAskAnswer(
-			respond({ answers: { q1: ["Yes, delete it"], pw: ["hunter2"] } }),
-			h,
-		),
-		"secret_answer",
-	);
-	assertNothingSent(calls, "secret");
-	assert.equal(calls.sheets.length, 0, "no sheet for content it cannot show");
-});
-
-test("S5: typed text longer than the sheet shows is never attested", async () => {
-	const { host: h, calls } = host();
-	assertRefused(
-		await attestAskAnswer(
-			respond({ answers: { q1: ["Yes, delete it"], q2: ["x".repeat(401)] } }),
-			h,
-		),
-		"answer_too_long",
-	);
-	assertNothingSent(calls, "too long");
-	assert.equal(calls.sheets.length, 0);
-	// Exactly the limit still fits on the sheet.
-	const fits = host();
-	const response = await attestAskAnswer(
-		respond({ answers: { q1: ["Yes, delete it"], q2: ["x".repeat(400)] } }),
-		fits.host,
-	);
-	assert.equal(response.status, 200);
-});
-
-test("Q1: a confirmed change to an answer that was not itself confirmed is refused", async () => {
-	for (const answered_by of [
-		{ surface: "unverified" },
-		{ surface: "remote" },
-		{ surface: "chat" },
-		undefined,
-	]) {
-		const { host: h, calls } = host({
-			readAsks: async () => listed(answeredRow({ answered_by })),
-		});
-		assertRefused(
-			await attestAskAnswer(respond({ revise: true }), h),
-			"answer_unconfirmed",
-		);
-		assertNothingSent(calls, JSON.stringify(answered_by));
-		assert.equal(calls.sheets.length, 0);
-	}
-	// Checked on the re-read too: the stamp the sheet was raised against must hold.
-	let reads = 0;
-	const { host: h, calls } = host({
-		readAsks: async () =>
-			listed(
-				answeredRow(
-					reads++ === 0 ? {} : { answered_by: { surface: "unverified" } },
-				),
-			),
-	});
-	assertRefused(
-		await attestAskAnswer(respond({ revise: true }), h),
-		"answer_unconfirmed",
-	);
-	assertNothingSent(calls, "re-read");
-	// A first answer is untouched by the rule.
-	assert.ok(
-		"row" in liveAskRow([askRow()], freezeAskAnswer(respond()), NOW_MS),
-	);
-});
-
-test("M1: image data in the URL-safe alphabet is refused, not digested differently from core", () => {
-	for (const data_b64 of ["ab-_", "abcd-efg", "abc_"])
-		assert.throws(
-			() =>
-				askImageDigests([
-					{ question_id: "q1", mime_type: "image/png", data_b64 },
-				]),
-			RangeError,
-		);
-	assert.equal(
-		askImageDigests([
-			{ question_id: "q1", mime_type: "image/png", data_b64: "ab+/" },
-		]).length,
-		1,
-	);
-});
-
-test("askSheet without a label still names the session", () => {
-	const row = liveAskRow([askRow()], freezeAskAnswer(respond()), NOW_MS).row;
-	assert.match(
-		plain(askSheet(freezeAskAnswer(respond()), row).detail),
-		/^Conversation: 0123456789ab\n/,
-	);
+test("a conversation's label comes from its own row", () => {
+	const body = {
+		result: { sessions: [{ id: SID, name: "Tidy", binding: { agent: "c" } }] },
+	};
+	assert.deepEqual(askSessionLabel(body, SID), { title: "Tidy", agent: "c" });
+	assert.equal(askSessionLabel(body, "ffffffffffff"), null);
 });

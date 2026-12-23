@@ -162,7 +162,6 @@ import {
 	answerReport,
 	answerValue,
 	approvalAnswerValue,
-	confirmQueuedAsk,
 	createSendLock,
 	declineQueuedAsk,
 	dismissQueuedAsk,
@@ -3945,37 +3944,6 @@ function SessionPanel({
 		}
 		settleAskOutcome(taskId, outcome, outcome.status === "sent");
 	};
-	/*
-	 * THE OPERATOR-CONFIRMED DOOR (`confirmQueuedAsk`, `src/main/ask-attest.ts`): the
-	 * same answer or change, sent only after the person confirms it on main's native
-	 * sheet, so core stamps it as the operator's and the dangerous-delete guard can
-	 * count it as consent. Same lock and outcome surface as its siblings; a cancelled
-	 * sheet is `refused` (nothing sent) and main's refusal is keyed copy in the outcome
-	 * line (`askAttestRefusalSentence`) - never a silent unconfirmed send.
-	 */
-	const confirmAsk = async (
-		taskId: string,
-		answers: Record<string, string[]>,
-		revise: boolean,
-	) => {
-		if (!sessionId || sendLock.held) return;
-		setAdmitting(true);
-		setAskOutcomes((current) => ({
-			...current,
-			[taskId]: { sending: true, refused: null },
-		}));
-		let outcome: AnswerOutcome;
-		try {
-			outcome = await confirmQueuedAsk(
-				{ taskId, answers, sessionId, revise, lock: sendLock },
-				(request) => desktopResult(request),
-			);
-		} finally {
-			setAdmitting(false);
-		}
-		settleAskOutcome(taskId, outcome, revise && outcome.status === "sent");
-		if (!revise && outcome.status === "sent") followAskReply(taskId, answers);
-	};
 	const declineAsk = async (taskId: string) => {
 		if (!sessionId || sendLock.held) return;
 		setAdmitting(true);
@@ -5703,7 +5671,6 @@ function SessionPanel({
 		answerAsk,
 		declineAsk,
 		reviseAsk,
-		confirmAsk,
 		dismissAsk,
 	});
 	askHandlersRef.current = {
@@ -5713,7 +5680,6 @@ function SessionPanel({
 		answerAsk,
 		declineAsk,
 		reviseAsk,
-		confirmAsk,
 		dismissAsk,
 	};
 	const stableOnAnswer = useCallback(
@@ -5747,11 +5713,6 @@ function SessionPanel({
 	const stableOnReviseAsk = useCallback(
 		(taskId: string, answers: Record<string, string[]>) =>
 			void askHandlersRef.current.reviseAsk(taskId, answers),
-		[],
-	);
-	const stableOnConfirmAsk = useCallback(
-		(taskId: string, answers: Record<string, string[]>, revise: boolean) =>
-			void askHandlersRef.current.confirmAsk(taskId, answers, revise),
 		[],
 	);
 	const stableOnDismissAsk = useCallback(
@@ -5812,7 +5773,6 @@ function SessionPanel({
 			onFillSecretAnswer: stableOnFillSecretAnswer,
 			onDeclineAsk: stableOnDeclineAsk,
 			onReviseAsk: stableOnReviseAsk,
-			onConfirmAsk: stableOnConfirmAsk,
 			onDismissAsk: askDismissEnabled ? stableOnDismissAsk : undefined,
 			askOutcomes,
 			askExpanded,
@@ -5848,7 +5808,6 @@ function SessionPanel({
 			stableOnFillSecretAnswer,
 			stableOnDeclineAsk,
 			stableOnReviseAsk,
-			stableOnConfirmAsk,
 			askDismissEnabled,
 			stableOnDismissAsk,
 			askOutcomes,
