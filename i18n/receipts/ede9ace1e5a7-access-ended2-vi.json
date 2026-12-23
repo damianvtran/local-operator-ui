@@ -1,0 +1,39 @@
+{
+  "instance": "ede9ace1e5a7-access-ended2-vi",
+  "auditor": "i18n-auditor",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+  "date": "2026-12-23",
+  "locale": "vi",
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "655c7dc8a78949da613ce2ef6beeb3aa1c95d20d",
+  "independence": "Independent i18n-auditor, session ede9ace1e5a7 (second independent audit, docs/I18N.md:239). This session wrote none of the audited bytes. Translator session 8fddd3ba174c wrote the strings and refined zh-CN/hi at 655c7dc8a7; prior auditor session 791ddab1baaa authored the current fr detail and detail_device, so neither string is this session's work. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214 after quota failure.",
+  "scope": "Second independent audit of all seven locales: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; current bytes at 655c7dc8a7. Read with the en context sidecars, the core glossary and the locale style guide at core origin/main. Static audit; no rendered evidence.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+        "vi": "7a024a46cd04465c922baa7039c21ba66db6d59a6aeeb6504862813300b76f90"
+      },
+      "context_sha256": "99f5b10875ef1cdb5372dab61d1db7149fdf6d23f2d45a550971029d932b975b",
+      "reviewed_keys": [
+        "ui.chat.canonical.access_ended.title",
+        "ui.chat.canonical.access_ended.detail_device",
+        "ui.chat.canonical.access_ended.detail"
+      ],
+      "findings": []
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "4ba5e6ef351543b8274c91302e19acddf291be9dfd60fe25e5159ed8841de650",
+        "vi": "6099b046deee7361cf41a7add12681dd23c598c6ad6efb12d9f64d50b9f35316"
+      },
+      "context_sha256": "c473f9ca65ee032f3347731d40ae94ca6729fe2762ec9bad3fcc3bf798e6bfb6",
+      "reviewed_keys": [
+        "ui.chat.composer.placeholder.access_ended"
+      ],
+      "findings": []
+    }
+  }
+}
