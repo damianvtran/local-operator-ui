@@ -1175,7 +1175,7 @@ without multi-agent review or QA ceremonies; a bump commit carrying any other
 change is a defect.
 
 Never use `--admin` to bypass a red guard or required check — `--admin` only
-completes a Tier-1 owner PR blocked solely by GitHub's self-approval rule (see
+completes a core contributor's PR blocked solely by the missing approval (see
 *Who may merge: two tiers*).
 
 ### The merge gate (full suite)
@@ -1455,25 +1455,40 @@ and required status checks (`Bytecode Build Check`, `CI Gate`, and
 `Merge gate (full suite)`). On a personal-account repo, `RepositoryRole` id 5
 (`bypass_mode: always`) belongs solely to the owner (`damianvtran`); any
 user-scoped `bypass_mode: pull_request` actors still need separate write access,
-cannot push directly, and never bypass Tier 2. Get the ruleset IDs from the
+cannot push directly, and must not use the bypass on a Tier-2 PR. Get the ruleset IDs from the
 branch-rules response and inspect actor modes with
 `gh api repos/damianvtran/local-operator-ui/rulesets/<id>`; verify current write
 access via the collaborators endpoint below. A ruleset entry or a pending
 invitation is not proof of write access.
 
-- **Tier 1 — the PR is the owner's (acting for `damianvtran`):** a clean, fresh,
-  independent agent review plus classified-green required CI is sufficient to
-  merge (no second human click required). Because GitHub forbids approving your
-  own PR (`422 Review Can not approve your own pull request`), try normal merge
-  first; if refused solely for missing approval, complete with
-  `gh pr merge --admin` and **disclose plainly** on the PR (and release notes if
-  shipped) that independent agent review served as approval because the owner
-  cannot approve their own PR (never frame it as bypassing a broken control —
-  the approval count protects Tier 2). Never `--admin` past a red required check.
-- **Tier 2 — outside contributor / non-owner PR:** requires **both** a
-  collaborator's GitHub approving review **and** a clean independent agent
-  review. **Never use `--admin` on a Tier-2 PR.** An agent not acting for the
-  owner hands the reviewed PR to the owner for human approval before merge.
+- **`REVIEW_REQUIRED` is not a stop sign on a core contributor's PR.** The ruleset
+  applies one rule to every author, so GitHub shows "Review required", `BLOCKED`
+  and "the base branch policy prohibits the merge" on a core contributor's PR too.
+  That block exists for everyone else. Look the PR's author up in the core
+  contributor list in `.github/CODEOWNERS`: if they are on it, the PR's agent
+  rounds are clean and the required checks are green, merge with `--admin`. Do not
+  ask anyone for an approval.
+- **Tier 1 — the PR is a core contributor's:** `damianvtran`, `bbqben`,
+  `olafagbemi`, `sherman-tsui` and `SanaKetabchi`, as listed in
+  `.github/CODEOWNERS`. **No human approval is needed** (operator decision,
+  2026-12-23): a clean, fresh, independent agent review plus classified-green
+  required CI is sufficient to merge. An agent acting for any of them, under that
+  contributor's account, opens the PR, gets it reviewed and merges it; it does not
+  hand it to the owner, and another core contributor's agent may complete the merge
+  too. Because GitHub forbids approving your own PR (`422 Review Can not approve
+  your own pull request`), try normal merge first; if refused solely for missing
+  approval, complete with `gh pr merge --admin` (it needs the ruleset bypass each
+  core contributor has, not the admin role) and **disclose plainly** on the PR (and
+  release notes if shipped) that independent agent review served as approval
+  because an account cannot approve its own PR (never frame it as bypassing a
+  broken control — the approval count protects Tier 2). Never `--admin` past a red
+  required check.
+- **Tier 2 — the PR is anyone else's:** someone not on that list, even with write
+  access. It requires **both** an approving GitHub review from a core contributor
+  **or a core contributor's agent** **and** a clean independent agent review. An
+  agent's approval says that an agent recorded it. **Never use `--admin` on a
+  Tier-2 PR.** An agent acting for an outside contributor asks for that approval on
+  the PR.
 - **Never approve your own work:** author and reviewer must be distinct agents.
   Post `### Agent review — round <N>` on the pushed head with `Reviewer:` (actual
   agent and model) and `Scope: <base>..<head>`. A stale head is not an approval;
