@@ -122,13 +122,16 @@ export const ASK_BATCH_GAP_MS = 1_000;
  * The longest one press can cover a batch, counted from the press itself.
  *
  * WHY THIS NUMBER. The largest batch among 2,502 recorded answers was 5 (49 batches
- * in all, 2026-12-23), and it should survive the slowest first proof. That is
- * `ASK_ATTEST_BOUND_MS` (8 s) and its forward (~0.6 s, the median spacing of answers
- * in a quick batch), then ~1.1 s for each of the three asks between it and the last
- * (~0.5 s proof on a checked runtime, ~0.6 s forward): 11.9 s. A longer or slower
+ * in all, 2026-12-23), and the cap must still cover it when the first proof uses
+ * the whole of `ASK_ATTEST_BOUND_MS`: 8 s bound + ~0.6 s forward + 4 x ~1.6 s for
+ * the four asks between it and the last (a localhost `asks.list` read ~50 ms, a
+ * ~0.5 s proof on a checked runtime, a ~0.6 s forward and the renderer's turn),
+ * i.e. ~15 s. 12 s left no room for the read: the fifth ask's press check landed at
+ * 12,000 ms before it and went unproven. At 15 s the headroom is ~2.7 s (asserted
+ * in `scripts/ask-attest.test.mjs` `submitAll` with `readMs`). A longer or slower
  * batch still sends every answer; the ones past the cap go unproven.
  */
-export const ASK_PRESS_CAP_MS = 12_000;
+export const ASK_PRESS_CAP_MS = 15_000;
 
 /**
  * How long a quit waits for an answer it just released to leave the process.
@@ -546,9 +549,8 @@ async function readLiveAsk(
 /** A press main accepted for a Send, and the document it was made in. */
 type AcceptedPress = { at: number; document: AttestDocument };
 
-/** Which press each Send of a batch rides on: `carried` in, `accepted` out. */
+/** The press a Send was proven by: `#pressMiss` sets it, `#send` carries it on. */
 type BatchPress = {
-	carried: (AcceptedPress & { answeredAt: number }) | null;
 	accepted: AcceptedPress | null;
 };
 
@@ -559,7 +561,7 @@ type BatchPress = {
  * is riding on and the answers still waiting for their proof.
  */
 export class AskAnswerProver {
-	#carried: BatchPress["carried"] = null;
+	#carried: (AcceptedPress & { answeredAt: number }) | null = null;
 	readonly #waiting = new Set<AbortController>();
 	readonly #sends = new Set<Promise<void>>();
 
@@ -593,10 +595,7 @@ export class AskAnswerProver {
 		forward: () => Promise<DesktopResponse>,
 	): Promise<DesktopResponse> {
 		const boundMs = host.boundMs ?? ASK_ATTEST_BOUND_MS;
-		// Taken, not read: one answered Send admits one more, so two Sends at once
-		// cannot both ride on it, and a Send that is refused ends the batch.
-		const press: BatchPress = { carried: this.#carried, accepted: null };
-		this.#carried = null;
+		const press: BatchPress = { accepted: null };
 		const stop = new AbortController();
 		this.#waiting.add(stop);
 		let timer: ReturnType<typeof setTimeout> | undefined;
@@ -629,8 +628,10 @@ export class AskAnswerProver {
 			return response;
 		} finally {
 			// Whatever became of THIS answer: a batch may hold a secret or a closed ask,
-			// and the press that sent the batch is as good for the next one.
-			if (press.accepted)
+			// and the press that sent the batch is as good for the next one. A Send the
+			// quit released is not a batch step, so it hands nothing on: after a cancelled
+			// quit the next Send needs a fresh press, as it would have anyway.
+			if (press.accepted && miss !== "app_quitting")
 				this.#carried = { ...press.accepted, answeredAt: this.now() };
 		}
 	}
@@ -639,8 +640,9 @@ export class AskAnswerProver {
 	 * Stop waiting and forward every held answer now, unproven.
 	 *
 	 * For a quit: the process would otherwise go down holding an answer the person
-	 * already sent. It leaves no state behind, so if the quit is cancelled the next
-	 * Send is proven as usual.
+	 * already sent. A Send released this way does not pass its press on (see
+	 * `#send`), so if the quit is cancelled the next Send is proven only by a fresh
+	 * press, as usual.
 	 */
 	forwardWaiting(): void {
 		for (const stop of this.#waiting) stop.abort();
@@ -665,7 +667,7 @@ export class AskAnswerProver {
 		document: AttestDocument,
 		host: AskAttestHost,
 	): Promise<AskAttestMiss | null> {
-		const { carried } = press;
+		const carried = this.#carried;
 		const now = this.now();
 		if (
 			carried &&
@@ -673,7 +675,11 @@ export class AskAnswerProver {
 			now - carried.answeredAt <= ASK_BATCH_GAP_MS &&
 			now - carried.at <= ASK_PRESS_CAP_MS
 		) {
-			// Its ORIGINAL time goes on, so a batch can never extend its own cap.
+			// Taken here, AFTER the gate and document checks and with no await between:
+			// an answer that never had a document (the mini view) must not spend the
+			// batch's press, and one carry still admits one Send. Its ORIGINAL time
+			// goes on, so a batch can never extend its own cap.
+			this.#carried = null;
 			press.accepted = { at: carried.at, document };
 			return null;
 		}

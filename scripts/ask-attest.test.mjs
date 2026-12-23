@@ -510,13 +510,16 @@ test("the attestation lands before the forward, and Enter or Space counts like a
  */
 async function submitAll(
 	count,
-	{ proof, forwardMs = 600, turnMs = 20, ...over },
+	{ proof, forwardMs = 600, turnMs = 20, readMs = 0, ...over },
 ) {
 	const ids = Array.from({ length: count }, (_, n) => `a-000${n}`);
 	const outcomes = [];
 	const sentAt = [];
 	const rig = app({
-		readAsks: async () => listed(...ids.map((id) => askRow({ ask_id: id }))),
+		readAsks: async () => {
+			rig.input.clock.ms += readMs;
+			return listed(...ids.map((id) => askRow({ ask_id: id })));
+		},
 		attest: async (_path, frame) => {
 			const { ms, failure = null } = proof(ids.indexOf(frame.ask_id));
 			rig.input.clock.ms += ms;
@@ -556,14 +559,22 @@ test("Submit all: a slow first proof outlives the press, and every later ask is 
 	}
 });
 
-test("Submit all: the largest real batch fits the cap even when the first proof uses the whole bound", async () => {
-	const { ids, proven, sentAt } = await submitAll(5, {
-		proof: (n) =>
-			n === 0 ? { ms: ASK_ATTEST_BOUND_MS, failure: "timeout" } : { ms: 500 },
-	});
-	assert.deepEqual(proven, ids.slice(1));
-	assert.ok(sentAt[4] <= ASK_PRESS_CAP_MS);
-	// ...and the cap is the press's, so an endless batch cannot renew it.
+test("Submit all: the largest real batch fits the cap with headroom even when the first proof uses the whole bound and each read costs a round trip", async () => {
+	for (const readMs of [0, 50, 90, 200]) {
+		const { ids, proven, sentAt } = await submitAll(5, {
+			proof: (n) =>
+				n === 0 ? { ms: ASK_ATTEST_BOUND_MS, failure: "timeout" } : { ms: 500 },
+			readMs,
+		});
+		assert.deepEqual(proven, ids.slice(1), `read ${readMs} ms`);
+		assert.ok(
+			ASK_PRESS_CAP_MS - sentAt[4] >= 1_000,
+			`headroom at read ${readMs} ms: ${ASK_PRESS_CAP_MS - sentAt[4]} ms (sentAt ${sentAt[4]})`,
+		);
+	}
+});
+
+test("Submit all: the cap is the press's, so an endless batch cannot renew it", async () => {
 	const long = await submitAll(9, {
 		proof: (n) => ({ ms: n === 0 ? 7_000 : 1_000 }),
 	});
@@ -586,7 +597,7 @@ test("Submit all: a secret in the middle is not attested and does not end the ba
 	assert.deepEqual(proven, [ids[0], ids[2]]);
 });
 
-test("Submit all: every other check still runs for each ask, and losing one ends the batch", async () => {
+test("Submit all: every other check still runs for each ask; a Send the gate refuses leaves the batch press to the next one", async () => {
 	for (const leaves of [false, true]) {
 		let facts = person();
 		const rig = app({
@@ -605,9 +616,9 @@ test("Submit all: every other check still runs for each ask, and losing one ends
 		await rig.send(plainSend());
 		assert.equal(
 			rig.dials.length,
-			leaves ? 1 : 3,
+			leaves ? 2 : 3,
 			leaves
-				? "switching away ends it, coming back does not revive it"
+				? "switching away refuses that Send; the press still covers the next, inside the gap and cap"
 				: "control",
 		);
 		assert.equal(rig.forwarded.length, 3);
@@ -762,13 +773,45 @@ test("quitting while an answer waits for its proof forwards it at once, exactly 
 	const rig = app({
 		readAsks: () => (hold ? never() : Promise.resolve(listed(askRow()))),
 	});
+	// The press is four and a half seconds old when the quit aborts the Send, so
+	// the released Send's `answeredAt` is 4500; then 900 ms elapses: inside the
+	// batch gap, past the 5 s input window. Only a carried press could prove there.
+	rig.input.clock.ms = 4_500;
 	const sent = rig.send(plainSend());
 	(await beforeQuitHandler(rig.prover))({ preventDefault() {} });
 	await sent;
 	hold = false;
+	rig.input.clock.ms += 900;
+	await rig.send(plainSend());
+	assert.equal(
+		rig.dials.length,
+		0,
+		"a cancelled quit leaves no carried press behind",
+	);
+	assert.equal(rig.forwarded.length, 2, "both Sends went out once");
 	rig.input.click();
 	await rig.send(plainSend());
-	assert.equal(rig.dials.length, 1, "the quit was cancelled: proven as usual");
+	assert.equal(
+		rig.dials.length,
+		1,
+		"the quit was cancelled: a fresh press is proven as usual",
+	);
+});
+
+test("an answer that never had a document (the mini view) does not spend the batch press", async () => {
+	let document = mainDocument();
+	const rig = app({ document: () => document });
+	rig.input.clock.ms = 4_500;
+	await rig.send(plainSend());
+	assert.equal(rig.dials.length, 1);
+	// Inside the batch gap, past the 5 s input window: only the carry can prove.
+	rig.input.clock.ms += 900;
+	document = null;
+	await rig.send(plainSend());
+	assert.equal(rig.dials.length, 1, "no document is never attested");
+	document = mainDocument();
+	await rig.send(plainSend());
+	assert.equal(rig.dials.length, 2, "the main window's batch kept its press");
 });
 
 test("the quit waits for a released answer to leave, but not for a daemon that never replies", async () => {
