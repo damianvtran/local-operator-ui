@@ -22,9 +22,11 @@
  * `Reconnecting`, and the sentence is longer than that word.
  */
 
+import { MessageInput } from "@shared/components/composer/message-input";
 import type { Meta, StoryObj } from "@storybook/react";
 import { useRef } from "react";
 import "../../../styles/index.css";
+import "../components/story-electron-shim";
 import { DESKTOP_STREAM_DETAIL } from "../../../../../shared/desktop-stream-notice";
 import { CanonicalTranscript } from "./canonical-transcript";
 import { streamFailureNotice } from "./session-failure-notice";
@@ -170,6 +172,39 @@ function Panel({
 	);
 }
 
+/** The ended-access notice with the composer it speaks for, as the page stacks them. */
+function AccessEndedPane({
+	ownerDevice,
+	narrow = false,
+}: {
+	ownerDevice?: string;
+	narrow?: boolean;
+}) {
+	return (
+		<div className={narrow ? "w-[390px] bg-canvas" : "bg-canvas"}>
+			<Panel
+				// Four lines of notice in the narrow frame, so it needs the room.
+				height={narrow ? "h-[280px]" : "h-[200px]"}
+				records={[]}
+				missing
+				accessEnded
+				ownerDevice={ownerDevice}
+				status="unavailable"
+			/>
+			<MessageInput
+				isLoading={false}
+				// The page's own stand-in: rows live in the transcript, not here.
+				messages={[{ id: "canonical", role: "system", timestamp: new Date(0) }]}
+				conversationId="story"
+				isSmallView={narrow}
+				unavailable
+				accessEnded
+				onSendMessage={async () => true}
+			/>
+		</div>
+	);
+}
+
 const meta: Meta = {
 	title: "Chat/Notification feed states",
 	parameters: { layout: "fullscreen" },
@@ -218,30 +253,24 @@ export const ConversationGone: Story = {
 /**
  * A conversation on another device that no longer shares it with this one. It is
  * not gone and nothing is broken, so it names the device, says where access is
- * given, and offers the one thing that can help: asking again.
+ * given, and offers the one thing that can help: asking again. The composer is in
+ * the frame because it has to agree with the notice above it.
  */
 export const AccessEnded: Story = {
-	render: () => (
-		<Panel
-			height="h-[200px]"
-			records={[]}
-			missing
-			accessEnded
-			ownerDevice="studio-mac"
-			status="unavailable"
-		/>
-	),
+	render: () => <AccessEndedPane ownerDevice="studio-mac" />,
 };
 
 /** The same state when this window never learned the owner's name. */
 export const AccessEndedUnnamedDevice: Story = {
+	render: () => <AccessEndedPane />,
+};
+
+/** A narrow window, and a device name with nowhere to break. */
+export const AccessEndedNarrowLongDevice: Story = {
 	render: () => (
-		<Panel
-			height="h-[200px]"
-			records={[]}
-			missing
-			accessEnded
-			status="unavailable"
+		<AccessEndedPane
+			narrow
+			ownerDevice="studioworkstationintheupstairsofficebesidethewindowoverlookingthegarden01"
 		/>
 	),
 };

@@ -297,6 +297,7 @@ export { joinTranscript };
  * ladder's ORDER is unchanged and stays locale-independent.
  */
 export const COMPOSER_PLACEHOLDER = {
+	accessEnded: "ui.chat.composer.placeholder.access_ended",
 	unavailable: "ui.chat.composer.placeholder.unavailable",
 	busy: "ui.chat.composer.placeholder.busy",
 	answer: "ui.chat.composer.placeholder.answer",
@@ -400,6 +401,12 @@ export const COMPOSER_PLACEHOLDER = {
 export const composerPlaceholder = (state: {
 	/** The conversation is not on this machine. */
 	unavailable: boolean;
+	/**
+	 * It is `unavailable` because the device it is on no longer shares it with
+	 * this one. Read first: the conversation is not gone, and the notice above the
+	 * box says it can be opened again.
+	 */
+	accessEnded?: boolean;
 	/** `isLoading && currentJobId` - the box is refused, with its own sentence. */
 	inputDisabled: boolean;
 	/** A pending `ask` gate is waiting for an answer in this pane. */
@@ -465,6 +472,7 @@ export const composerPlaceholder = (state: {
 	/** Session voice is on here; the box takes typing as well as speech. */
 	voiceOn?: boolean;
 }): string => {
+	if (state.accessEnded) return t(COMPOSER_PLACEHOLDER.accessEnded);
 	if (state.unavailable) return t(COMPOSER_PLACEHOLDER.unavailable);
 	if (state.secretAnswer) return t(COMPOSER_PLACEHOLDER.secretAnswer);
 	if (

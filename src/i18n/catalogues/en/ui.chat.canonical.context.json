@@ -3564,16 +3564,16 @@
 	},
 	"ui.chat.canonical.access_ended.detail": {
 		"role": "second line of the access-ended notice when the owning device's name is not known",
-		"tone": "plain helpful sentence, full stop",
-		"length": "One sentence.",
-		"note": "Says where the reader can restore access: on the other device, the one the conversation is on. Same meaning as detail_device without a name.",
+		"tone": "plain helpful sentences, full stops",
+		"length": "Two short sentences.",
+		"note": "Same meaning as detail_device, without a name. 'Try again' is the button right below, so keep the wording close to ui.common.actions.retry_again.",
 		"placeholders": {}
 	},
 	"ui.chat.canonical.access_ended.detail_device": {
 		"role": "second line of the access-ended notice, naming the device the conversation is on",
 		"tone": "plain helpful sentences, full stops",
 		"length": "Two short sentences.",
-		"note": "'It' is the conversation in the headline; 'there' is the named device; 'here' is the device the reader is using.",
+		"note": "'It' is the conversation in the headline; 'there' is on the named device; 'this device' is the one the reader is using. 'Try again' is the button right below, so keep the wording close to ui.common.actions.retry_again.",
 		"placeholders": {
 			"device": "the other computer's name, e.g. studio-mac; shown verbatim"
 		}

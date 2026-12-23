@@ -266,11 +266,11 @@ import {
 	useSessionMove,
 } from "../move-session";
 import { openConversation } from "../open-conversation";
-import { openTrace } from "../open-trace";
 import { PickerOutlet } from "../pickers/picker-registry";
 import type { FailureCause } from "../send-recovery";
 import { resolveSessionAskFrame } from "../session-asks";
 import { modelAccessLocality } from "../session-status/session-model";
+import { reportStreamAnswer } from "../session-validation";
 import { useSideSendRecovery } from "../side-conversations";
 import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
@@ -4977,6 +4977,8 @@ function SessionPanel({
 	 *   sends arrive together, from one frame.
 	 * - `confirmSessionMissing` closes it on the stream's 404, tombstoning the id
 	 *   so the pane lands on the missing-session notice.
+	 * - an owner that no longer shares the conversation is neither: see
+	 *   `reportStreamAnswer`, which is where every arm is decided.
 	 * - `windowOpen` is in the deps so a window opened over a stream that is
 	 *   ALREADY live (the active row clicked while a draft is staged: the panel is
 	 *   keyed on the session, so `canonical.status` does not change) is closed in
@@ -5003,22 +5005,19 @@ function SessionPanel({
 	);
 	useEffect(() => {
 		if (!sessionId || (!windowOpen && !validationTicket)) return;
-		const store = useCanonicalSessionsStore.getState();
-		if (canonical.missing) {
-			// Record the 404 before closing the open trace's validation window.
-			openTrace.fail(sessionId, "missing");
-			store.confirmSessionMissing(sessionId);
-		} else if (canonical.status === "live") {
-			store.confirmSessionLive(sessionId, canonical.verifiedSessionId);
-		} else if (canonical.status === "unavailable" && validationTicket) {
-			store.endSessionValidation(validationTicket, "refused");
-		}
+		reportStreamAnswer(sessionId, validationTicket, {
+			accessEnded: canonical.accessEnded,
+			missing: canonical.missing,
+			status: canonical.status,
+			verifiedSessionId: canonical.verifiedSessionId,
+		});
 	}, [
 		sessionId,
 		windowOpen,
 		validationTicket,
 		canonical.status,
 		canonical.missing,
+		canonical.accessEnded,
 		canonical.verifiedSessionId,
 	]);
 	/*

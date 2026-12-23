@@ -1254,7 +1254,12 @@ test("wiring: every stage has its one hook and the entrances start traces", () =
 		/const connect = \(\) => \{[\s\S]{0,400}const openTraceToken = openTrace\.currentToken\(\);/,
 	);
 	assert.match(
-		read("features/chat/components/chat-page.tsx"),
+		read("features/chat/session-validation.ts"),
 		/openTrace\.fail\(sessionId, "missing"\);\s*store\.confirmSessionMissing\(sessionId\);/,
+	);
+	// The page reports through that module, and tells it which kind of missing.
+	assert.match(
+		read("features/chat/components/chat-page.tsx"),
+		/reportStreamAnswer\(sessionId, validationTicket, \{\s*accessEnded: canonical\.accessEnded,/,
 	);
 });

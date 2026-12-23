@@ -135,6 +135,10 @@ const bundle = await build({
 			// writes: both must be this bundle's own instances to say anything.
 			'export { DesktopControlError } from "@shared/api/local-operator/desktop-api";',
 			'export { readPaint, writePaint } from "./src/renderer/src/shared/store/paint-cache.ts";',
+			// The click's side of an open: the store the row lives in, and the page's
+			// own report of what the stream answered.
+			'export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store.ts";',
+			'export { reportStreamAnswer } from "./src/renderer/src/features/chat/session-validation.ts";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -851,6 +855,108 @@ test("a stream refused with the declared code ends access at once, and Try again
 		["m1", "m2"],
 		"the rows from before access ended load again",
 	);
+});
+
+/**
+ * A click on a listed remote conversation whose stream has answered nothing yet:
+ * `openSession`, then the pane mounts, as the app orders them. `report` is the
+ * page's effect, under the page's own condition.
+ */
+async function clickRemote(tag) {
+	test_state.streams.length = 0;
+	timerQueue.length = 0;
+	const module = await loadHook(tag);
+	const store = module.useCanonicalSessionsStore;
+	const row = {
+		session_id: SESSION,
+		title: "Shared from the studio",
+		locality: "remote",
+		owner_device_name: "studio-mac",
+	};
+	const draft = {
+		key: "draft:reply",
+		sessionId: SESSION,
+		createRequestId: "create",
+		admissionRequestId: "admit",
+	};
+	store.setState({
+		sessions: [row],
+		drafts: { [draft.key]: draft },
+		forgotten: {},
+		activeSessionId: null,
+		activeDraftKey: null,
+	});
+	const ticket = {};
+	await store.getState().openSession(SESSION, ticket);
+	assert.equal(store.getState().validatingSessionId, SESSION);
+	const mounted = mountHook(module, SESSION);
+	await settle();
+	const report = () => {
+		const state = store.getState();
+		const pending = state.sessionValidationReceipt?.ticket;
+		if (state.validatingSessionId === SESSION || pending)
+			module.reportStreamAnswer(SESSION, pending, mounted.view());
+	};
+	report();
+	assert.equal(store.getState().sessionValidationReceipt.status, "pending");
+	return { store, mounted, report, draft };
+}
+
+test("opening a conversation whose access already ended keeps its row and drafts, and Try again opens it", async () => {
+	const { store, mounted, report, draft } = await clickRemote("access-open");
+	refuse(403, DENIED);
+	await settle();
+	report();
+	assertAccessEnded(mounted);
+	const kept = () => {
+		const state = store.getState();
+		assert.equal(state.activeSessionId, SESSION, "the view stays on it");
+		assert.deepEqual(
+			state.sessions.map((entry) => entry.session_id),
+			[SESSION],
+			"the row stays listed",
+		);
+		assert.deepEqual(state.forgotten, {}, "nothing records it as gone");
+		assert.equal(state.drafts[draft.key]?.sessionId, SESSION);
+	};
+	kept();
+	assert.equal(store.getState().sessionValidationReceipt.status, "refused");
+
+	// Refused again, then allowed: the same open, finished by its own stream.
+	mounted.view().retry();
+	await settle();
+	report();
+	refuse(403, DENIED);
+	await settle();
+	report();
+	assertAccessEnded(mounted);
+	kept();
+	mounted.view().retry();
+	await settle();
+	send(openFrame());
+	send(snapshotFrame([userEntry("m1", "hello")]));
+	await settle();
+	report();
+	assert.equal(mounted.view().status, "live");
+	assert.equal(mounted.view().accessEnded, undefined);
+	assert.equal(mounted.view().transcript.records.length, 1);
+	assert.equal(store.getState().validatingSessionId, null, "sends are allowed");
+	kept();
+});
+
+test("opening a conversation that does not exist still removes its row", async () => {
+	const { store, mounted, report, draft } = await clickRemote("missing-open");
+	refuse(404);
+	await settle();
+	report();
+	assert.equal(mounted.view().missing, true);
+	assert.equal(mounted.view().accessEnded, undefined);
+	const state = store.getState();
+	assert.deepEqual(state.sessions, []);
+	assert.notEqual(state.forgotten[SESSION], undefined);
+	assert.equal(state.drafts[draft.key]?.sessionId, undefined);
+	assert.equal(state.sessionValidationReceipt.status, "refused");
+	assert.equal(state.validatingSessionId, null);
 });
 
 test("a resync after access ended asks the owner again and clears the notice", async () => {

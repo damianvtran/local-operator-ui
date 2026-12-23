@@ -2743,6 +2743,16 @@ test("placeholderOverride replaces the invitation; every state sentence outranks
 		"the invitation slot takes the host's sentence",
 	);
 	assert.equal(
+		composerPlaceholder({
+			...base,
+			idle: "Host copy",
+			unavailable: true,
+			accessEnded: true,
+		}),
+		"Not shared with this device",
+		"a conversation that can be opened again is not called gone",
+	);
+	assert.equal(
 		composerPlaceholder({ ...base, idle: "Host copy", unavailable: true }),
 		t(COMPOSER_PLACEHOLDER.unavailable),
 		"and a state sentence still outranks it",

@@ -3867,6 +3867,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									// carries the sentence and the way out (M6); this only
 									// refuses the keystroke.
 									unavailable={conversationUnavailable}
+									accessEnded={accessEnded}
 									currentJobId={canonical ? null : currentJobId}
 									onCancelJob={onCancelJob}
 									canonicalStop={canonicalStop}

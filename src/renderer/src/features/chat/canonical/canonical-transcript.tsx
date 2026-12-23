@@ -11194,7 +11194,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								>
 									{t(missingNotice.title)}
 								</p>
-								<p className="text-ink-dim text-meta">
+								{/* `wrap-anywhere`: a device name can be one long unbroken word. */}
+								<p className="wrap-anywhere text-ink-dim text-meta">
 									{missingNotice.kind !== "access-ended"
 										? t(missingNotice.detail)
 										: missingNotice.device

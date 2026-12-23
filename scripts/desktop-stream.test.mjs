@@ -277,6 +277,65 @@ test("a refusal whose body never finishes is still reported", async () => {
 	});
 });
 
+/** A refusal whose JSON never ends, counting what is taken from it. */
+function endlessRefusal({ stall = false } = {}) {
+	const chunk = new TextEncoder().encode(`${stall ? "{" : " "}`.repeat(1024));
+	const body = { read: 0, cancelled: false };
+	body.response = new Response(
+		new ReadableStream({
+			pull(controller) {
+				if (stall && body.read > 0) return new Promise(() => undefined);
+				body.read += chunk.byteLength;
+				controller.enqueue(chunk);
+			},
+			cancel() {
+				body.cancelled = true;
+			},
+		}),
+		{ status: 403, headers: { "Content-Type": "application/json" } },
+	);
+	return body;
+}
+
+test("a refusal whose body never ends is read up to a cap, then cancelled", async () => {
+	const body = endlessRefusal();
+	assert.deepEqual(await refusalFrame(body.response), {
+		kind: "error",
+		detail: DESKTOP_STREAM_DETAIL.refused(403),
+		status: 403,
+	});
+	assert.equal(body.cancelled, true);
+	assert.ok(body.read <= 20 * 1024, `read ${body.read} bytes`);
+	const { read } = body;
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.equal(body.read, read, "nothing reads on behind the frame");
+});
+
+test("disposing while a refusal's body is being read cancels it", async () => {
+	const original = globalThis.fetch;
+	const body = endlessRefusal({ stall: true });
+	globalThis.fetch = async () => body.response;
+	const relay = new DesktopStreamRelay("http://127.0.0.1:9/", "token");
+	const frames = [];
+	try {
+		relay.subscribe({ sessionId: SESSION }, (frame) => frames.push(frame));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.ok(body.read > 0, "the body is being read");
+		assert.equal(body.cancelled, false);
+		relay.dispose();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.equal(body.cancelled, true, "without waiting for the deadline");
+		assert.deepEqual(
+			frames.filter((frame) => frame.kind === "error"),
+			[],
+			"a stream nobody holds reports no refusal",
+		);
+	} finally {
+		relay.dispose();
+		globalThis.fetch = original;
+	}
+});
+
 /*
  * THE TERMINATOR'S OWN SPELLING, which is the part of the framing above that
  * cannot be inferred from a pure-LF stream.

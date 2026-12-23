@@ -7149,6 +7149,12 @@ export function useCanonicalSessionStream(
 		};
 
 		const connect = () => {
+			const sourceRead = journalOrderRead(viewRef.current.transcript);
+			// The open trace live when this connection opened. Its `snapshot` stage
+			// is noted against this token, not just the session id, so on A->B->A a
+			// late snapshot from the first A's connection cannot stamp the second
+			// A's trace (a reconnect under the second A captures the new token).
+			const openTraceToken = openTrace.currentToken();
 			/*
 			 * EVERY NEW CONNECTION ASKS THE OWNER AGAIN, whoever opened it (Try again,
 			 * a resync, a capability change), so the notice goes here rather than in
@@ -7164,12 +7170,6 @@ export function useCanonicalSessionStream(
 					status: "connecting",
 				}));
 			}
-			const sourceRead = journalOrderRead(viewRef.current.transcript);
-			// The open trace live when this connection opened. Its `snapshot` stage
-			// is noted against this token, not just the session id, so on A->B->A a
-			// late snapshot from the first A's connection cannot stamp the second
-			// A's trace (a reconnect under the second A captures the new token).
-			const openTraceToken = openTrace.currentToken();
 			/*
 			 * THE CONNECTION'S OWN IDENTITY, AND WHY A GENERATION IS NOT ENOUGH.
 			 * `generation` names the session VISIT; this names the SUBSCRIPTION. A

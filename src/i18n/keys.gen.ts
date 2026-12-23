@@ -6592,6 +6592,7 @@ export type MessageParams = {
 	"ui.chat.composer.long_transcript.title": undefined;
 	"ui.chat.composer.message": undefined;
 	"ui.chat.composer.pause_recording": undefined;
+	"ui.chat.composer.placeholder.access_ended": undefined;
 	"ui.chat.composer.placeholder.aida_waking": { name: string };
 	"ui.chat.composer.placeholder.answer": undefined;
 	"ui.chat.composer.placeholder.aside": undefined;

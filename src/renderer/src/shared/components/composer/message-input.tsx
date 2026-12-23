@@ -1327,6 +1327,11 @@ export type MessageInputProps = {
 	 */
 	unavailable?: boolean;
 	/**
+	 * Why it is `unavailable`, when the device it is on no longer shares it with
+	 * this one. Changes the box's words only; `unavailable` still does the refusing.
+	 */
+	accessEnded?: boolean;
+	/**
 	 * Whether this pane can address a SESSION — the dispatcher's own question.
 	 *
 	 * The page builds one dispatcher per pane and hands it the canonical session id
@@ -2201,6 +2206,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			focusScope,
 			autoFocus = true,
 			unavailable = false,
+			accessEnded = false,
 			mentionsEnabled = false,
 			mentionsUnsupported = false,
 			admissionSeamHonoured = false,
@@ -12516,6 +12522,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 													? inline.placeholder
 													: composerPlaceholder({
 															unavailable,
+															accessEnded,
 															secretAnswer: secretAnswerPending,
 															inputDisabled: isInputDisabled,
 															awaitingAnswer,

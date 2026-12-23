@@ -70,26 +70,45 @@ const WATCHDOG_TICK_MS = 1_000;
  */
 const REFUSAL_BODY_TIMEOUT_MS = 1_000;
 
+/** A refusal is one code and a sentence; anything larger is not one. */
+const REFUSAL_BODY_MAX_BYTES = 16 * 1024;
+
 /**
  * The category a refused stream declared, or `undefined` for every refusal that
- * carries none: no JSON body, one that does not parse, one that is late.
+ * carries none: no JSON body, one that does not parse, one that is late or large.
+ *
+ * Read by hand rather than with `response.json()`, which cannot be stopped: the
+ * body is cancelled at the size cap, at the deadline and when the subscription
+ * is disposed, so no refusal leaves a connection reading behind it.
  */
-async function refusalCode(response: Response): Promise<string | undefined> {
+async function refusalCode(
+	response: Response,
+	signal: AbortSignal,
+): Promise<string | undefined> {
 	const type = response.headers.get("content-type") ?? "";
-	if (!type.includes("application/json")) return undefined;
-	let timer: ReturnType<typeof setTimeout> | undefined;
+	if (!response.body || !type.includes("application/json")) return undefined;
+	const reader = response.body.getReader();
+	const stop = () => void reader.cancel().catch(() => undefined);
+	const timer = setTimeout(stop, REFUSAL_BODY_TIMEOUT_MS);
+	signal.addEventListener("abort", stop, { once: true });
 	try {
-		const body = await Promise.race([
-			response.json() as Promise<unknown>,
-			new Promise<undefined>((resolve) => {
-				timer = setTimeout(() => resolve(undefined), REFUSAL_BODY_TIMEOUT_MS);
-			}),
-		]);
-		return declaredRefusalCode(body);
+		const decoder = new TextDecoder();
+		let text = "";
+		let bytes = 0;
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			bytes += value.byteLength;
+			if (bytes > REFUSAL_BODY_MAX_BYTES) return undefined;
+			text += decoder.decode(value, { stream: true });
+		}
+		return declaredRefusalCode(JSON.parse(text + decoder.decode()));
 	} catch {
 		return undefined;
 	} finally {
 		clearTimeout(timer);
+		signal.removeEventListener("abort", stop);
+		stop();
 	}
 }
 
@@ -524,7 +543,11 @@ export class DesktopStreamRelay {
 			const mainHeadersEpochMs = firstPaint ? receiptEpochMs() : undefined;
 			let mainFirstDataEpochMs: number | undefined;
 			if (!response.ok || !response.body) {
-				const code = await refusalCode(response);
+				const code = await refusalCode(response, signal);
+				if (signal.aborted) {
+					emit({ streamId, kind: "end" });
+					return;
+				}
 				emit({
 					streamId,
 					kind: "error",
