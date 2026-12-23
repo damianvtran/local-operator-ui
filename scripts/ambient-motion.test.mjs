@@ -9,10 +9,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { mock, test } from "node:test";
 import { build } from "esbuild";
+import { JSDOM } from "jsdom";
 
 const load = async (contents, plugins = []) => {
 	const { outputFiles } = await build({
@@ -64,6 +66,10 @@ test("attention follows the window, and an idle spell ends it", () => {
 	mock.timers.enable({ apis: ["setTimeout", "Date"] });
 	try {
 		const attention = createWindowAttention(1_000);
+		attention.noteInput();
+		mock.timers.tick(5_000);
+		assert.equal(attention.attended(), true, "nothing is timed before watch()");
+		const stop = attention.watch();
 		const seen = [];
 		attention.subscribe((value) => seen.push(value));
 		assert.equal(attention.attended(), true);
@@ -85,8 +91,101 @@ test("attention follows the window, and an idle spell ends it", () => {
 		assert.equal(attention.attended(), true, "and one input ends it");
 		mock.timers.tick(1_100);
 		assert.equal(attention.attended(), false, "idleness is watched for again");
+
+		stop();
+		assert.equal(attention.attended(), true, "an ended watch claims nothing");
+		attention.watch();
+		mock.timers.tick(1_000);
+		assert.equal(
+			attention.attended(),
+			false,
+			"a window that never gets an input goes idle too",
+		);
 	} finally {
 		mock.timers.reset();
+	}
+});
+
+/*
+ * The module is imported by the sidebar and the transcript, so by most of the
+ * renderer's suites. A five-minute timer armed on import kept every one of those
+ * processes alive after its tests had passed, and the six CI shards ran out their
+ * 40-minute deadline.
+ */
+const activeTimeouts = () =>
+	process.getActiveResourcesInfo().filter((name) => name === "Timeout").length;
+
+test("only a mounted app shell arms the idle timer, and unmounting clears it", async () => {
+	const dom = new JSDOM("<main id='root'></main>", {
+		url: "http://localhost/",
+	});
+	const saved = new Map();
+	for (const [name, value] of Object.entries({
+		window: dom.window,
+		document: dom.window.document,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	})) {
+		saved.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Object.defineProperty(globalThis, name, {
+			value,
+			configurable: true,
+			writable: true,
+		});
+	}
+	try {
+		const require = createRequire(import.meta.url);
+		const React = require("react");
+		const { createRoot } = require("react-dom/client");
+		const { outputFiles } = await build({
+			stdin: {
+				contents:
+					'export { useWindowAttention } from "./src/renderer/src/shared/hooks/use-window-attention"; export { windowAttention } from "./src/renderer/src/shared/lib/window-attention";',
+				resolveDir: process.cwd(),
+			},
+			bundle: true,
+			format: "cjs",
+			platform: "node",
+			packages: "external",
+			write: false,
+			alias: { "@shared": `${process.cwd()}/src/renderer/src/shared` },
+		});
+		const before = activeTimeouts();
+		const mod = { exports: {} };
+		new Function("require", "module", "exports", outputFiles[0].text)(
+			require,
+			mod,
+			mod.exports,
+		);
+		const { useWindowAttention, windowAttention } = mod.exports;
+		windowAttention.attended();
+		windowAttention.noteInput();
+		assert.equal(
+			activeTimeouts(),
+			before,
+			"importing the module times nothing",
+		);
+
+		const Shell = () => {
+			useWindowAttention();
+			return null;
+		};
+		const root = createRoot(dom.window.document.getElementById("root"));
+		await React.act(async () => root.render(React.createElement(Shell)));
+		assert.equal(activeTimeouts(), before + 1, "mounting arms one timer");
+		await React.act(async () => root.unmount());
+		assert.equal(activeTimeouts(), before, "unmounting clears it");
+		dom.window.dispatchEvent(new dom.window.Event("pointermove"));
+		assert.equal(
+			activeTimeouts(),
+			before,
+			"and no listener is left to re-arm it",
+		);
+	} finally {
+		dom.window.close();
+		for (const [name, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else delete globalThis[name];
+		}
 	}
 });
 

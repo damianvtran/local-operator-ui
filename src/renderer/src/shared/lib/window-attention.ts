@@ -29,12 +29,23 @@ export type WindowAttention = {
 	subscribe: (listener: (attended: boolean) => void) => () => void;
 	setWindowAttended: (attended: boolean) => void;
 	noteInput: () => void;
+	/**
+	 * Start the idle watch; the returned function ends it. A window that never gets
+	 * an input goes idle `idleMs` after this call.
+	 *
+	 * Explicit rather than part of construction because the instance below is made
+	 * on import, by every module that only asks `attended()`: a timer armed there
+	 * belongs to nobody, and it held each test process that imported one open for
+	 * the full five minutes.
+	 */
+	watch: () => () => void;
 };
 
 export function createWindowAttention(
 	idleMs: number = INPUT_IDLE_MS,
 ): WindowAttention {
 	let windowAttended = true;
+	let watching = false;
 	let idle = false;
 	let published = true;
 	let lastInput = Date.now();
@@ -58,14 +69,17 @@ export function createWindowAttention(
 			publish();
 		}, delay);
 	};
+	const stopTimer = () => {
+		if (timer !== null) clearTimeout(timer);
+		timer = null;
+	};
 	const noteInput = () => {
 		lastInput = Date.now();
 		idle = false;
-		if (timer === null && windowAttended) watchIdle(idleMs);
+		if (timer === null && watching && windowAttended) watchIdle(idleMs);
 		publish();
 	};
 
-	watchIdle(idleMs);
 	return {
 		attended: () => published,
 		subscribe(listener) {
@@ -78,11 +92,23 @@ export function createWindowAttention(
 			if (next === windowAttended) return;
 			windowAttended = next;
 			if (next) return noteInput();
-			if (timer !== null) clearTimeout(timer);
-			timer = null;
+			stopTimer();
 			publish();
 		},
 		noteInput,
+		watch() {
+			watching = true;
+			noteInput();
+			return () => {
+				watching = false;
+				stopTimer();
+				// Nobody reports the window from here on, so the last report must not
+				// outlive its reporter: back to "attended until told otherwise".
+				windowAttended = true;
+				idle = false;
+				publish();
+			};
+		},
 	};
 }
 

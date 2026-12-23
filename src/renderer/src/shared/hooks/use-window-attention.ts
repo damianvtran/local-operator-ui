@@ -29,7 +29,9 @@ export function useWindowAttention(): void {
 		const options = { capture: true, passive: true } as const;
 		for (const type of INPUT_EVENTS)
 			window.addEventListener(type, windowAttention.noteInput, options);
+		const stopWatch = windowAttention.watch();
 		return () => {
+			stopWatch();
 			offAttention();
 			offState?.();
 			for (const type of INPUT_EVENTS)
