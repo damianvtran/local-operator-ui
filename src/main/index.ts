@@ -88,11 +88,11 @@ import { applicationMenuLabels } from "./application-menu-labels";
 import {
 	ASK_ATTEST_PROBE_WORLD_ID,
 	ASK_ENGAGE_BEAT_MS,
+	AskAnswerProver,
 	type AskAttestHost,
 	AskListenerWarmer,
 	RecentUserInput,
 	askAttestSocketPath,
-	sendAnswerWithProof,
 } from "./ask-attest";
 import { uploadAttachment } from "./attachment-upload";
 import {
@@ -2173,6 +2173,7 @@ function telemetryWebPreferences(): { additionalArguments: string[] } {
 let mainWindow: BrowserWindow | null = null;
 // When a person last pressed something in it, for `ask-attest.ts`.
 const recentUserInput = new RecentUserInput();
+const askAnswers = new AskAnswerProver();
 // A replacement Windows taskbar target needs a fresh native write, not a new
 // unread observer. This callback never creates, presents or retains a window.
 let refreshAppIconBadge = (): void => {};
@@ -4873,10 +4874,10 @@ app
 							generation: pairingDocumentGeneration(owner.webContents),
 						};
 					},
-					recentInput: () =>
-						owner !== null &&
-						!owner.isDestroyed() &&
-						recentUserInput.has(owner.webContents),
+					recentPress: () =>
+						owner !== null && !owner.isDestroyed()
+							? recentUserInput.last(owner.webContents)
+							: null,
 					// Isolated world, `userGesture` false: see the pairing probe above.
 					userActivation: async () =>
 						owner !== null && !owner.isDestroyed()
@@ -4953,7 +4954,7 @@ app
 						return outcome.engaged;
 					},
 				};
-				return sendAnswerWithProof(answer, host, forward);
+				return askAnswers.send(answer, host, forward);
 			},
 		);
 		/*
@@ -7166,8 +7167,10 @@ app.on("will-quit", (event) => {
 	// Wait for the exact sips children to close before unlinking their snapshots.
 	// Share the existing bounded quit hold rather than adding a second terminal.
 	const previewCleanup = stopHeifPreviews();
+	// The answers `before-quit` released get the same hold until they have left.
+	const answersLeaving = askAnswers.leaving();
 	const backendClean = backendService.isOwnedCleanupComplete();
-	if (backendClean && !previewCleanup) {
+	if (backendClean && !previewCleanup && !answersLeaving) {
 		if (headlessFirstRunSetup.failed()) {
 			event.preventDefault();
 			app.exit(1);
@@ -7194,6 +7197,7 @@ app.on("will-quit", (event) => {
 	void Promise.all([
 		backendClean ? undefined : backendService.stop(false),
 		previewCleanup,
+		answersLeaving,
 	])
 		.then(() => {
 			clearTimeout(failsafe);
@@ -7303,6 +7307,10 @@ app.on("before-quit", async (event) => {
 	 * its own cancellation (`./quit-state` owns why it is the only one).
 	 */
 	quitState.begin();
+	// An ask answer still waiting for its proof goes out now, unproven, rather than
+	// dying with the process. Synchronous, because the windows close when this part
+	// returns; `will-quit` then gives it a moment to leave.
+	askAnswers.forwardWaiting();
 	activeUpdateService?.stopOvernightChecks();
 	headlessFirstRunSetup.clearDeadline();
 	stopAppIconBadge();

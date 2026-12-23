@@ -1,14 +1,14 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { EventEmitter } from "node:events";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { after, test } from "node:test";
 import { pathToFileURL } from "node:url";
-import { build } from "esbuild";
+import { build, transform } from "esbuild";
 
 /*
  * AN ORDINARY SEND COUNTS AS THE OPERATOR'S ANSWER - main's half
@@ -97,7 +97,9 @@ const {
 	RecentUserInput,
 	askAttestFrame,
 	askAttestSocketPath,
-	askForwardRequest,
+	ASK_BATCH_GAP_MS,
+	ASK_PRESS_CAP_MS,
+	AskAnswerProver,
 	askImageDigests,
 	askSessionLabel,
 	attestProvenanceRefusal,
@@ -108,7 +110,6 @@ const {
 	freezeAskAnswer,
 	pairingProvenanceRefusal,
 	registerDesktopIPC,
-	sendAnswerWithProof,
 	sheetText,
 } = shipped;
 
@@ -230,10 +231,18 @@ function inputs() {
 	const contents = new EventEmitter();
 	const recent = new RecentUserInput(() => clock.ms);
 	recent.watch(contents);
+	// Chromium's side of the same press: transient activation, gone after 5 s.
+	let activatedAt = null;
+	const activate = () => {
+		activatedAt = clock.ms;
+	};
+	contents.on("before-mouse-event", activate);
+	contents.on("before-input-event", activate);
 	return {
 		clock,
 		contents,
 		recent,
+		pageActive: () => activatedAt !== null && clock.ms - activatedAt < 5_000,
 		click: () => {
 			contents.emit("before-mouse-event", {}, { type: "mouseDown" });
 			contents.emit("before-mouse-event", {}, { type: "mouseUp" });
@@ -261,6 +270,7 @@ function app({ press = true, receipt = true, ...overrides } = {}) {
 	const logs = [];
 	const reads = { asks: 0, activation: 0 };
 	const engaged = [];
+	const prover = new AskAnswerProver(() => input.clock.ms);
 	const host = {
 		ensureListener: async (sessionId) => {
 			engaged.push(sessionId);
@@ -268,10 +278,10 @@ function app({ press = true, receipt = true, ...overrides } = {}) {
 		},
 		facts: person,
 		document: () => mainDocument(),
-		recentInput: () => input.recent.has(input.contents),
+		recentPress: () => input.recent.last(input.contents),
 		userActivation: async () => {
 			reads.activation += 1;
-			return true;
+			return input.pageActive();
 		},
 		readAsks: async () => {
 			reads.asks += 1;
@@ -306,7 +316,7 @@ function app({ press = true, receipt = true, ...overrides } = {}) {
 			};
 		},
 		...Array(12).fill(undefined),
-		(_event, answer, forward) => sendAnswerWithProof(answer, host, forward),
+		(_event, answer, forward) => prover.send(answer, host, forward),
 	);
 	const event = {
 		sender: owner.webContents,
@@ -315,6 +325,7 @@ function app({ press = true, receipt = true, ...overrides } = {}) {
 	const handler = globalThis.__handlers.get("desktop-request");
 	return {
 		send: (body, abortId) => handler(event, body, abortId),
+		prover,
 		input,
 		order,
 		dials,
@@ -353,12 +364,6 @@ const FRAME_KEYS = [
 test("revise: true attests act revise", () => {
 	const frozen = freezeAskAnswer(plainSend({ revise: true }));
 	assert.equal(askAttestFrame(frozen).act, "revise");
-	assert.deepEqual(askForwardRequest(frozen), plainSend({ revise: true }));
-	assert.equal(
-		JSON.stringify(askForwardRequest(freezeAskAnswer(plainSend()))),
-		JSON.stringify(plainSend()),
-		"a first answer carries no `revise` key at all",
-	);
 });
 
 test("image digests are sha256 of the DECODED bytes, bound to question and type, sorted", () => {
@@ -496,23 +501,304 @@ test("the attestation lands before the forward, and Enter or Space counts like a
 	}
 });
 
-test("Submit all: one click attests every answer in the batch, each forwarded once", async () => {
-	const ids = ["a-0001", "a-0002", "a-0003"];
+/* --------------------------------------------------------- Submit all */
+
+/**
+ * A `Submit all`: the asks sent one after another, as the bar does, each only once
+ * the last has returned. Time is the rig's clock: `proof(n)` is what the nth proof
+ * takes, and each forward and each renderer turn cost what they do on a real Mac.
+ */
+async function submitAll(
+	count,
+	{ proof, forwardMs = 600, turnMs = 20, ...over },
+) {
+	const ids = Array.from({ length: count }, (_, n) => `a-000${n}`);
+	const outcomes = [];
+	const sentAt = [];
 	const rig = app({
 		readAsks: async () => listed(...ids.map((id) => askRow({ ask_id: id }))),
+		attest: async (_path, frame) => {
+			const { ms, failure = null } = proof(ids.indexOf(frame.ask_id));
+			rig.input.clock.ms += ms;
+			if (failure === null) outcomes.push(frame.ask_id);
+			return failure;
+		},
+		forward: async () => {
+			rig.input.clock.ms += forwardMs;
+			return { status: 200, body: { result: { consent_bearing: true } } };
+		},
+		...over,
 	});
 	for (const askId of ids) {
-		rig.input.clock.ms += 1_000;
+		rig.input.clock.ms += turnMs;
+		sentAt.push(rig.input.clock.ms);
 		await rig.send(plainSend({ askId }));
 	}
 	assert.deepEqual(
-		rig.dials.map((dial) => dial.frame.ask_id),
-		ids,
-	);
-	assert.deepEqual(
 		rig.forwarded.map((body) => body.askId),
 		ids,
+		"every answer is forwarded once, in order",
 	);
+	return { rig, ids, proven: outcomes, sentAt };
+}
+
+test("Submit all: a slow first proof outlives the press, and every later ask is still proven on it", async () => {
+	for (const firstMs of [4_400, 4_600]) {
+		const { rig, ids, proven, sentAt } = await submitAll(5, {
+			proof: (n) => ({ ms: n === 0 ? firstMs : 500 }),
+		});
+		assert.ok(
+			sentAt[2] > 5_000,
+			"the press itself had expired by the third ask",
+		);
+		assert.deepEqual(proven, ids, `first proof ${firstMs} ms`);
+		assert.equal(rig.reads.activation, 1, "the one press was read once");
+	}
+});
+
+test("Submit all: the largest real batch fits the cap even when the first proof uses the whole bound", async () => {
+	const { ids, proven, sentAt } = await submitAll(5, {
+		proof: (n) =>
+			n === 0 ? { ms: ASK_ATTEST_BOUND_MS, failure: "timeout" } : { ms: 500 },
+	});
+	assert.deepEqual(proven, ids.slice(1));
+	assert.ok(sentAt[4] <= ASK_PRESS_CAP_MS);
+	// ...and the cap is the press's, so an endless batch cannot renew it.
+	const long = await submitAll(9, {
+		proof: (n) => ({ ms: n === 0 ? 7_000 : 1_000 }),
+	});
+	const covered = long.ids.filter((_, n) => long.sentAt[n] <= ASK_PRESS_CAP_MS);
+	assert.deepEqual(long.proven, covered);
+	assert.ok(covered.length < 9, "the rest went out unproven");
+});
+
+test("Submit all: a secret in the middle is not attested and does not end the batch", async () => {
+	const secret = { id: "q1", question: "Paste the token", secret: true };
+	const { ids, proven } = await submitAll(3, {
+		proof: () => ({ ms: 4_600 }),
+		readAsks: async () =>
+			listed(
+				askRow({ ask_id: "a-0000" }),
+				askRow({ ask_id: "a-0001", questions: [secret] }),
+				askRow({ ask_id: "a-0002" }),
+			),
+	});
+	assert.deepEqual(proven, [ids[0], ids[2]]);
+});
+
+test("Submit all: every other check still runs for each ask, and losing one ends the batch", async () => {
+	for (const leaves of [false, true]) {
+		let facts = person();
+		const rig = app({
+			facts: () => facts,
+			forward: async () => {
+				// The first forward outlasts the press; the rest are instant.
+				if (rig.forwarded.length === 1) rig.input.clock.ms += 5_500;
+				return { status: 200, body: { result: { consent_bearing: true } } };
+			},
+		});
+		await rig.send(plainSend());
+		if (leaves)
+			facts = { ...person(), window: { ...person().window, focused: false } };
+		await rig.send(plainSend());
+		facts = person();
+		await rig.send(plainSend());
+		assert.equal(
+			rig.dials.length,
+			leaves ? 1 : 3,
+			leaves
+				? "switching away ends it, coming back does not revive it"
+				: "control",
+		);
+		assert.equal(rig.forwarded.length, 3);
+	}
+});
+
+test("the press behind one Send does not cover a later one that is late, past the cap, elsewhere, or never had it", async () => {
+	const HELD = 4_900;
+	/** A proven Send, then a second one `gap` ms after main answered the first. */
+	const second = async (gap, over = {}, between = () => {}) => {
+		const rig = app({
+			forward: async () => {
+				rig.input.clock.ms += HELD;
+				return { status: 200, body: { result: { consent_bearing: true } } };
+			},
+			...over,
+		});
+		await rig.send(plainSend());
+		rig.input.clock.ms += gap;
+		between(rig);
+		await rig.send(plainSend());
+		assert.equal(rig.forwarded.length, 2, "both are forwarded");
+		return rig.dials.length;
+	};
+	assert.equal(await second(ASK_BATCH_GAP_MS), 2, "the control: at the gap");
+	assert.equal(await second(ASK_BATCH_GAP_MS + 1), 1, "past the gap");
+
+	const slow = (ms) => async () => {
+		rigClock.ms += ms;
+		return { status: 200, body: { result: { consent_bearing: true } } };
+	};
+	let rigClock;
+	for (const [ms, dials] of [
+		[ASK_PRESS_CAP_MS, 2],
+		[ASK_PRESS_CAP_MS + 1, 1],
+	]) {
+		const rig = app({ forward: slow(ms) });
+		rigClock = rig.input.clock;
+		await rig.send(plainSend());
+		await rig.send(plainSend());
+		assert.equal(rig.dials.length, dials, `${ms} ms after the press`);
+	}
+
+	for (const change of [
+		{ frameToken: "frame-token-b" },
+		{ generation: 1 },
+		{ processId: 42 },
+		{ webContentsId: 8 },
+	]) {
+		let document = mainDocument();
+		assert.equal(
+			await second(500, { document: () => document }, () => {
+				document = mainDocument(change);
+			}),
+			1,
+			`another document: ${JSON.stringify(change)}`,
+		);
+	}
+
+	const none = app({ press: false });
+	await none.send(plainSend());
+	await none.send(plainSend());
+	assert.equal(none.dials.length, 0, "no press was ever seen");
+	const inert = app({ userActivation: async () => false });
+	await inert.send(plainSend());
+	await inert.send(plainSend());
+	assert.equal(inert.dials.length, 0, "a press the page did not get");
+});
+
+test("two Sends at once cannot both ride on the press behind an earlier one", async () => {
+	const rig = app({
+		forward: async () => {
+			if (rig.forwarded.length === 1) rig.input.clock.ms += 6_000;
+			return { status: 200, body: { result: { consent_bearing: true } } };
+		},
+	});
+	await rig.send(plainSend());
+	await Promise.all([rig.send(plainSend()), rig.send(plainSend())]);
+	assert.equal(rig.dials.length, 2, "the first Send, and one of the two");
+	assert.equal(rig.forwarded.length, 3);
+});
+
+/* --------------------------------------------------------------- quitting */
+
+/** `index.ts`'s own `before-quit` handler, with everything but `askAnswers` inert. */
+async function beforeQuitHandler(askAnswers) {
+	const source = readFileSync("src/main/index.ts", "utf8");
+	const start = source.indexOf('app.on("before-quit", async (event) => {');
+	const end = source.indexOf("\n});\n", start) + 5;
+	assert.ok(start > 0 && end > start);
+	const { code } = await transform(source.slice(start, end), { loader: "ts" });
+	// Every other name is a callable that never settles an `await`, so exactly the
+	// synchronous part runs - the only part Electron waits for.
+	const inert = new Proxy(() => {}, {
+		get: (_target, key) => (key === Symbol.toPrimitive ? () => "" : inert),
+		apply: () => inert,
+	});
+	let handler;
+	const scope = new Proxy(
+		{
+			askAnswers,
+			app: {
+				on: (_event, listener) => {
+					handler = listener;
+				},
+			},
+		},
+		{
+			has: () => true,
+			// `with` asks the scope for @@unscopables first: a truthy answer would hide
+			// every name from it, so that one key must stay undefined.
+			get: (own, key) =>
+				key === Symbol.unscopables ? undefined : key in own ? own[key] : inert,
+		},
+	);
+	new Function("scope", `with (scope) { ${code} }`)(scope);
+	return handler;
+}
+
+test("quitting while an answer waits for its proof forwards it at once, exactly once, and a cancelled quit changes nothing", async () => {
+	const never = () => new Promise(() => {});
+	for (const [name, held] of Object.entries({
+		"asks.list": { readAsks: never },
+		dial: { attest: never },
+		"runtime start": {
+			attest: async () => "listener_unavailable",
+			ensureListener: never,
+		},
+	})) {
+		const rig = app({ ...held, receipt: false });
+		assert.equal(rig.prover.leaving(), null, "nothing holds an idle quit");
+		const sent = rig.send(plainSend());
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.deepEqual(rig.forwarded, [], `${name}: held for its proof`);
+		const quit = await beforeQuitHandler(rig.prover);
+		quit({ preventDefault() {} });
+		// Microtasks only: no timer and no event-loop turn that a dying process may
+		// not get.
+		for (let n = 0; n < 20; n++) await null;
+		assert.deepEqual(rig.forwarded, [plainSend()], `${name}: forwarded`);
+		assert.equal((await sent).status, 200);
+		assert.match(rig.logs[0], /app_quitting/);
+		quit({ preventDefault() {} });
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(
+			rig.forwarded.length,
+			1,
+			`${name}: a second quit repeats nothing`,
+		);
+	}
+	let hold = true;
+	const rig = app({
+		readAsks: () => (hold ? never() : Promise.resolve(listed(askRow()))),
+	});
+	const sent = rig.send(plainSend());
+	(await beforeQuitHandler(rig.prover))({ preventDefault() {} });
+	await sent;
+	hold = false;
+	rig.input.click();
+	await rig.send(plainSend());
+	assert.equal(rig.dials.length, 1, "the quit was cancelled: proven as usual");
+});
+
+test("the quit waits for a released answer to leave, but not for a daemon that never replies", async () => {
+	let reply;
+	const rig = app({
+		attest: () => new Promise(() => {}),
+		forward: () =>
+			new Promise((resolve) => {
+				reply = () => resolve({ status: 200, body: { result: {} } });
+			}),
+	});
+	const sent = rig.send(plainSend());
+	await new Promise((resolve) => setImmediate(resolve));
+	rig.prover.forwardWaiting();
+	let left = false;
+	const leaving = rig.prover.leaving().then(() => {
+		left = true;
+	});
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(left, false, "still on its way out");
+	reply();
+	await Promise.all([sent, leaving]);
+	assert.equal(rig.prover.leaving(), null);
+
+	const stuck = app({ forward: () => new Promise(() => {}) });
+	void stuck.send(plainSend());
+	await new Promise((resolve) => setImmediate(resolve));
+	const started = performance.now();
+	await stuck.prover.leaving();
+	assert.ok(performance.now() - started < 3_000, "bounded");
 });
 
 test("Update answer: a change to a proven answer is attested as a revise; to an unproven one it just goes", async () => {
@@ -715,6 +1001,8 @@ test("a send the renderer gave up on is forwarded with its abort already raised"
 	});
 	// The same abort id twice is how the handler cancels the first request.
 	const first = rig.send(plainSend(), "abort-1");
+	// The read starts after the activation check's turn.
+	while (release === undefined) await new Promise((r) => setImmediate(r));
 	const releaseFirst = release;
 	const second = rig.send(plainSend(), "abort-1");
 	releaseFirst();
@@ -737,7 +1025,9 @@ test("the renderer waits out main's bound as well as the transport's", () => {
 test("no press, a stale press, or something that is not a press: sent plain", async () => {
 	await assertSentPlain(app({ press: false }), "no press at all");
 	const edge = app();
-	edge.input.clock.ms = ASK_INPUT_WINDOW_MS;
+	// The last instant both signals still hold: main's window is inclusive, while
+	// Chromium's activation is spent at exactly 5 s.
+	edge.input.clock.ms = ASK_INPUT_WINDOW_MS - 1;
 	await edge.send(plainSend());
 	assert.equal(edge.dials.length, 1, "still theirs at the edge of the window");
 	const stale = app();

@@ -34,24 +34,34 @@
  * person used this window within the last few seconds, NOT that they chose this
  * answer. A script running INSIDE the app's own main window (a compromised
  * dependency, an injection bug) could ride on a real click within
- * `ASK_INPUT_WINDOW_MS` and have an answer of its own choosing attested. The
- * operator accepted that for a Send that just works. OS-level synthetic input
- * (Accessibility-granted automation) was a residual before and still is.
+ * `ASK_INPUT_WINDOW_MS` and have an answer of its own choosing attested. After a
+ * Send main accepted, that script could also ride the batch rule below, up to
+ * `ASK_PRESS_CAP_MS` after the click. The operator accepted that for a Send that
+ * just works.
+ *
+ * WHAT NEITHER VERSION STOPS. OS-level synthetic input looks like a person to this
+ * process: Accessibility-granted automation, including this harness's own
+ * `computer` tool, which could click the old sheet just as well.
  *
  * ATTEST ONLY WHEN all of this holds, every fact read by main:
  *   - the shared provenance gate (`app-attest.ts`), from the main window's own main
  *     frame, and still the same document immediately before each dial;
  *   - a mouse press or Enter/Space that MAIN saw on that webContents within
  *     `ASK_INPUT_WINDOW_MS` (`RecentUserInput`), and the page's own transient
- *     activation read from an isolated world. One press may cover several asks
- *     (Submit all), so it is not single-use;
+ *     activation read from an isolated world. OR, for a batch, the press main
+ *     accepted for the previous Send: Submit all sends its asks one after another,
+ *     and a slow first proof would otherwise outlive the press for the rest. That
+ *     needs the same document, a Send within `ASK_BATCH_GAP_MS` of main answering
+ *     the previous one, and no more than `ASK_PRESS_CAP_MS` since the press itself.
+ *     It replaces ONLY these two reads; every other check here runs for each ask;
  *   - main's own `asks.list` read has the ask, still answerable for this act, and no
  *     answered question is secret (a secret is never consent).
  *
  * IT NEVER GATES. Any miss, refusal, timeout or error forwards the same body once,
  * as if this module were not here. Everything together is bounded by
  * `ASK_ATTEST_BOUND_MS`. The one cost is the proof: when the receipt says the answer
- * is not consent-bearing, main logs why (`sendAnswerWithProof`), never the words.
+ * is not consent-bearing, main logs why (`AskAnswerProver`), never the words. A quit
+ * ends the wait at once (`forwardWaiting`), so the answer leaves before the app does.
  *
  * WHICH ACTS. Only `respond` and `revise`: they carry an answer the guard may read
  * as consent. Decline, dismiss and gate (`epoch`) answers are never touched.
@@ -100,6 +110,37 @@ export const ASK_ATTEST_PROBE_WORLD_ID = 1_985;
 export const ASK_INPUT_WINDOW_MS = 5_000;
 
 /**
+ * How soon after main answers one Send the next must arrive to be the same batch.
+ *
+ * Counted from the ANSWER, not from the proof: the renderer sends the next ask only
+ * once the previous one has returned, and that forward alone takes a good part of a
+ * second. What is left to cover is the renderer's own turn and one IPC hop.
+ */
+export const ASK_BATCH_GAP_MS = 1_000;
+
+/**
+ * The longest one press can cover a batch, counted from the press itself.
+ *
+ * WHY THIS NUMBER. The largest batch among 2,502 recorded answers was 5 (49 batches
+ * in all, 2026-12-23), and it should survive the slowest first proof. That is
+ * `ASK_ATTEST_BOUND_MS` (8 s) and its forward (~0.6 s, the median spacing of answers
+ * in a quick batch), then ~1.1 s for each of the three asks between it and the last
+ * (~0.5 s proof on a checked runtime, ~0.6 s forward): 11.9 s. A longer or slower
+ * batch still sends every answer; the ones past the cap go unproven.
+ */
+export const ASK_PRESS_CAP_MS = 12_000;
+
+/**
+ * How long a quit waits for an answer it just released to leave the process.
+ *
+ * Measured on Electron 45.1.0 (2026-12-23, load ~120): without a wait, 3 of 25
+ * quits never delivered the released request to a local server; with it, 25 of 25
+ * did. An answer usually returns in ~0.6 s, and a daemon too busy to reply must
+ * not hold the quit.
+ */
+export const ASK_QUIT_LEAVE_MS = 1_000;
+
+/**
  * How often a parked session's engage looks for its stream and its runtime.
  *
  * `engageSessionThroughStream` sleeps one beat before it leases and one between
@@ -129,6 +170,8 @@ export type AskAttestMiss =
 	| "answer_unconfirmed"
 	/** The session has no runtime with a listener, and none could be started. */
 	| "runtime_not_started"
+	/** The app began to quit while this answer waited for its proof. */
+	| "app_quitting"
 	/** Anything unexpected. The answer still goes out. */
 	| "error";
 
@@ -284,24 +327,6 @@ export function askAttestFrame(
 		answers,
 		images: askImageDigests(images),
 		reason: null,
-	};
-}
-
-/**
- * The forward, built from the FROZEN answer: byte-for-byte the body the plain
- * Submit/Revise doors build (`answerQueuedAsk` / `reviseQueuedAsk` in
- * `ask-answer.ts`), so serve sends the runtime exactly the content attested.
- */
-export function askForwardRequest(answer: FrozenAskAnswer): AskForwardRequest {
-	const answers: Record<string, string[]> = {};
-	for (const [questionId, values] of Object.entries(answer.answers))
-		answers[questionId] = [...values];
-	return {
-		op: "sessions.answer",
-		sessionId: answer.sessionId,
-		askId: answer.askId,
-		answers,
-		...(answer.act === "revise" ? { revise: true } : {}),
 	};
 }
 
@@ -485,8 +510,8 @@ export type AskAttestHost = Pick<AskAnswerHost, "readAsks" | "nowMs"> & {
 	facts: () => AttestProvenanceFacts;
 	/** The SENDING document, or null when it is not the main window's main frame. */
 	document: () => AttestDocument | null;
-	/** Whether main saw a press on this window recently (`RecentUserInput`). */
-	recentInput: () => boolean;
+	/** When main last saw a press on this window, if recently (`RecentUserInput`). */
+	recentPress: () => number | null;
 	/** Isolated-world `navigator.userActivation.isActive`. */
 	userActivation: () => Promise<boolean>;
 	configDir: () => string;
@@ -518,86 +543,192 @@ async function readLiveAsk(
 	);
 }
 
-/** Try to attest `request`: null when the runtime accepted it, else why not. */
-async function tryAttest(
-	request: QueuedAskAnswer,
-	host: AskAttestHost,
-	signal: AbortSignal,
-	deadline: number,
-): Promise<AskAttestMiss | null> {
-	const refused = attestProvenanceRefusal(host.facts());
-	if (refused) return refused;
-	const document = host.document();
-	if (!document) return "no_window";
-	// Read once, at the Send: a slow runtime must not age out the press that sent it.
-	if (!host.recentInput()) return "no_recent_input";
-	const answer = freezeAskAnswer(request);
-	const [active, read] = await Promise.all([
-		boundedActivation(() => host.userActivation()),
-		readLiveAsk(host, answer),
-	]);
-	if (!active) return "no_user_action";
-	if ("refusal" in read) return read.refusal;
-	if (answersSecret(answer, read.row)) return "secret_answer";
+/** A press main accepted for a Send, and the document it was made in. */
+type AcceptedPress = { at: number; document: AttestDocument };
 
-	const dial = async (): Promise<AskAttestMiss | null> => {
-		// Re-proved before EVERY dial: a wait for the runtime must not become a time
-		// in which the person left or the page navigated and main still vouches.
-		const late = attestProvenanceRefusal(host.facts());
-		if (late) return late;
-		const current = host.document();
-		if (!current || !sameAttestDocument(document, current))
-			return "document_changed";
-		const timeoutMs = deadline - performance.now();
-		if (signal.aborted || timeoutMs <= 0) return "timeout";
-		// Cut at the bound, so main stops vouching once the answer has gone out plain.
-		return (host.attest ?? dialAttest)(
-			askAttestSocketPath(host.configDir(), answer.sessionId),
-			askAttestFrame(answer),
-			{ timeoutMs },
-		);
-	};
-	const first = await dial();
-	// Only a MISSING listener is worth a second dial; anything else is a verdict.
-	if (first !== "listener_unavailable" || !host.ensureListener) return first;
-	if (!(await host.ensureListener(answer.sessionId, signal)))
-		return "runtime_not_started";
-	return dial();
-}
+/** Which press each Send of a batch rides on: `carried` in, `accepted` out. */
+type BatchPress = {
+	carried: (AcceptedPress & { answeredAt: number }) | null;
+	accepted: AcceptedPress | null;
+};
 
 /**
- * Send one queued-ask answer, proven when it can be (see the file header).
+ * Sends queued-ask answers, each proven when it can be (see the file header).
  *
- * `forward` is the ordinary send of the body the renderer gave, and it is called
- * EXACTLY ONCE whatever happens before it. That is the whole contract: this can
- * add a proof and at most `ASK_ATTEST_BOUND_MS`, and can take nothing away.
+ * One per app: it holds the two facts that outlive a single Send, the press a batch
+ * is riding on and the answers still waiting for their proof.
  */
-export async function sendAnswerWithProof(
-	request: QueuedAskAnswer,
-	host: AskAttestHost,
-	forward: () => Promise<DesktopResponse>,
-): Promise<DesktopResponse> {
-	const boundMs = host.boundMs ?? ASK_ATTEST_BOUND_MS;
-	const stop = new AbortController();
-	let timer: ReturnType<typeof setTimeout> | undefined;
-	const miss = await Promise.race([
-		tryAttest(request, host, stop.signal, performance.now() + boundMs).catch(
-			(): AskAttestMiss => "error",
-		),
-		new Promise<AskAttestMiss>((resolve) => {
-			timer = setTimeout(() => resolve("timeout"), boundMs);
-		}),
-	]);
-	clearTimeout(timer);
-	stop.abort();
-	const response = await forward();
-	// `consent_bearing` is serve's reading of the runtime's own stamp. False is what
-	// a refused delete later traces back to, so say why while it is still known.
-	if (record(record(response.body)?.result)?.consent_bearing === false)
-		host.log?.(
-			`Ask ${request.askId} in ${request.sessionId}: the answer does not count as consent (${miss ?? "attested, but the runtime stamped it unverified"})`,
+export class AskAnswerProver {
+	#carried: BatchPress["carried"] = null;
+	readonly #waiting = new Set<AbortController>();
+	readonly #sends = new Set<Promise<void>>();
+
+	/** `now` must be the clock `RecentUserInput` reads. */
+	constructor(private readonly now: () => number = () => performance.now()) {}
+
+	/**
+	 * Send one answer. `forward` is the ordinary send of the body the renderer gave,
+	 * and it is called EXACTLY ONCE whatever happens before it. That is the whole
+	 * contract: this can add a proof and at most `ASK_ATTEST_BOUND_MS`, and can take
+	 * nothing away.
+	 */
+	send(
+		request: QueuedAskAnswer,
+		host: AskAttestHost,
+		forward: () => Promise<DesktopResponse>,
+	): Promise<DesktopResponse> {
+		const sent = this.#send(request, host, forward);
+		const settled: Promise<void> = sent.then(
+			() => undefined,
+			() => undefined,
 		);
-	return response;
+		this.#sends.add(settled);
+		void settled.then(() => this.#sends.delete(settled));
+		return sent;
+	}
+
+	async #send(
+		request: QueuedAskAnswer,
+		host: AskAttestHost,
+		forward: () => Promise<DesktopResponse>,
+	): Promise<DesktopResponse> {
+		const boundMs = host.boundMs ?? ASK_ATTEST_BOUND_MS;
+		// Taken, not read: one answered Send admits one more, so two Sends at once
+		// cannot both ride on it, and a Send that is refused ends the batch.
+		const press: BatchPress = { carried: this.#carried, accepted: null };
+		this.#carried = null;
+		const stop = new AbortController();
+		this.#waiting.add(stop);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const miss = await Promise.race([
+			this.#attempt(
+				request,
+				host,
+				press,
+				stop.signal,
+				performance.now() + boundMs,
+			).catch((): AskAttestMiss => "error"),
+			new Promise<AskAttestMiss>((resolve) => {
+				timer = setTimeout(() => resolve("timeout"), boundMs);
+				stop.signal.addEventListener("abort", () => resolve("app_quitting"), {
+					once: true,
+				});
+			}),
+		]);
+		clearTimeout(timer);
+		this.#waiting.delete(stop);
+		stop.abort();
+		try {
+			const response = await forward();
+			// `consent_bearing` is serve's reading of the runtime's own stamp. False is
+			// what a refused delete later traces back to, so say why while it is known.
+			if (record(record(response.body)?.result)?.consent_bearing === false)
+				host.log?.(
+					`Ask ${request.askId} in ${request.sessionId}: the answer does not count as consent (${miss ?? "attested, but the runtime stamped it unverified"})`,
+				);
+			return response;
+		} finally {
+			// Whatever became of THIS answer: a batch may hold a secret or a closed ask,
+			// and the press that sent the batch is as good for the next one.
+			if (press.accepted)
+				this.#carried = { ...press.accepted, answeredAt: this.now() };
+		}
+	}
+
+	/**
+	 * Stop waiting and forward every held answer now, unproven.
+	 *
+	 * For a quit: the process would otherwise go down holding an answer the person
+	 * already sent. It leaves no state behind, so if the quit is cancelled the next
+	 * Send is proven as usual.
+	 */
+	forwardWaiting(): void {
+		for (const stop of this.#waiting) stop.abort();
+	}
+
+	/**
+	 * Settles once no answer is on its way out, or after `ASK_QUIT_LEAVE_MS`; null
+	 * when there is none. `will-quit` waits on it, because Electron can end the
+	 * process within milliseconds of `before-quit` and take the request with it.
+	 */
+	leaving(): Promise<void> | null {
+		if (this.#sends.size === 0) return null;
+		return Promise.race([
+			Promise.all(this.#sends).then(() => undefined),
+			new Promise<void>((resolve) => setTimeout(resolve, ASK_QUIT_LEAVE_MS)),
+		]);
+	}
+
+	/** Whether a person's press is behind this Send: null when it is, else why not. */
+	async #pressMiss(
+		press: BatchPress,
+		document: AttestDocument,
+		host: AskAttestHost,
+	): Promise<AskAttestMiss | null> {
+		const { carried } = press;
+		const now = this.now();
+		if (
+			carried &&
+			sameAttestDocument(carried.document, document) &&
+			now - carried.answeredAt <= ASK_BATCH_GAP_MS &&
+			now - carried.at <= ASK_PRESS_CAP_MS
+		) {
+			// Its ORIGINAL time goes on, so a batch can never extend its own cap.
+			press.accepted = { at: carried.at, document };
+			return null;
+		}
+		// Read once, at the Send: a slow runtime must not age out the press behind it.
+		const at = host.recentPress();
+		if (at === null) return "no_recent_input";
+		if (!(await boundedActivation(() => host.userActivation())))
+			return "no_user_action";
+		press.accepted = { at, document };
+		return null;
+	}
+
+	/** Try to attest `request`: null when the runtime accepted it, else why not. */
+	async #attempt(
+		request: QueuedAskAnswer,
+		host: AskAttestHost,
+		press: BatchPress,
+		signal: AbortSignal,
+		deadline: number,
+	): Promise<AskAttestMiss | null> {
+		const refused = attestProvenanceRefusal(host.facts());
+		if (refused) return refused;
+		const document = host.document();
+		if (!document) return "no_window";
+		const pressMiss = await this.#pressMiss(press, document, host);
+		if (pressMiss) return pressMiss;
+		const answer = freezeAskAnswer(request);
+		const read = await readLiveAsk(host, answer);
+		if ("refusal" in read) return read.refusal;
+		if (answersSecret(answer, read.row)) return "secret_answer";
+
+		const dial = async (): Promise<AskAttestMiss | null> => {
+			// Re-proved before EVERY dial: a wait for the runtime must not become a time
+			// in which the person left or the page navigated and main still vouches.
+			const late = attestProvenanceRefusal(host.facts());
+			if (late) return late;
+			const current = host.document();
+			if (!current || !sameAttestDocument(document, current))
+				return "document_changed";
+			const timeoutMs = deadline - performance.now();
+			if (signal.aborted || timeoutMs <= 0) return "timeout";
+			// Cut at the bound, so main stops vouching once the answer has gone out plain.
+			return (host.attest ?? dialAttest)(
+				askAttestSocketPath(host.configDir(), answer.sessionId),
+				askAttestFrame(answer),
+				{ timeoutMs },
+			);
+		};
+		const first = await dial();
+		// Only a MISSING listener is worth a second dial; anything else is a verdict.
+		if (first !== "listener_unavailable" || !host.ensureListener) return first;
+		if (!(await host.ensureListener(answer.sessionId, signal)))
+			return "runtime_not_started";
+		return dial();
+	}
 }
 
 /** The slice of Electron's `WebContents` that `RecentUserInput` listens to. */
@@ -627,7 +758,8 @@ export type UserInputSource = {
  * an attached debugger and every remote-debugging launch.
  *
  * Only the presses that can activate a control count: mouse buttons, Enter, Space.
- * Moving, scrolling and typing are not a decision to send. A new document starts
+ * Main cannot see what had the focus, so a Space or a new line typed into a text
+ * field counts too; other keys, moving and scrolling do not. A new document starts
  * with none. An assistive press that arrives as neither goes out unproven.
  */
 export class RecentUserInput {
@@ -651,10 +783,12 @@ export class RecentUserInput {
 		contents.on("did-navigate", () => this.#at.delete(contents));
 	}
 
-	/** Whether `contents` had such a press within `ASK_INPUT_WINDOW_MS`. */
-	has(contents: object): boolean {
+	/** When `contents` last had such a press, or null past `ASK_INPUT_WINDOW_MS`. */
+	last(contents: object): number | null {
 		const at = this.#at.get(contents);
-		return at !== undefined && this.now() - at <= ASK_INPUT_WINDOW_MS;
+		return at !== undefined && this.now() - at <= ASK_INPUT_WINDOW_MS
+			? at
+			: null;
 	}
 }
 

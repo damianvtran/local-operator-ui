@@ -516,7 +516,7 @@ export function registerDesktopIPC(
 	) => Promise<DesktopResponse>,
 	/**
 	 * Main's silent proof that a queued-ask answer is the operator's
-	 * (`ask-attest.ts` `sendAnswerWithProof`). It must call `forward` exactly once,
+	 * (`ask-attest.ts` `AskAnswerProver`). It must call `forward` exactly once,
 	 * whatever it finds: `forward` is the ordinary send of the body as it arrived, so
 	 * a host without this argument (a harness) behaves exactly as if it had missed.
 	 *
