@@ -96,6 +96,7 @@ import enUiChatMoveCwd from "./catalogues/en/ui.chat.move_cwd.json";
 import enUiChatOverview from "./catalogues/en/ui.chat.overview.json";
 import enUiChatPageChrome from "./catalogues/en/ui.chat.page_chrome.json";
 import enUiChatPickers from "./catalogues/en/ui.chat.pickers.json";
+import enUiChatPinOrder from "./catalogues/en/ui.chat.pin_order.json";
 import enUiChatQuotaResend from "./catalogues/en/ui.chat.quota_resend.json";
 import enUiChatRadientSession from "./catalogues/en/ui.chat.radient_session.json";
 import enUiChatReadAck from "./catalogues/en/ui.chat.read_ack.json";
@@ -309,6 +310,7 @@ import esUiChatMoveCwd from "./catalogues/es/ui.chat.move_cwd.json";
 import esUiChatOverview from "./catalogues/es/ui.chat.overview.json";
 import esUiChatPageChrome from "./catalogues/es/ui.chat.page_chrome.json";
 import esUiChatPickers from "./catalogues/es/ui.chat.pickers.json";
+import esUiChatPinOrder from "./catalogues/es/ui.chat.pin_order.json";
 import esUiChatQuotaResend from "./catalogues/es/ui.chat.quota_resend.json";
 import esUiChatRadientSession from "./catalogues/es/ui.chat.radient_session.json";
 import esUiChatReadAck from "./catalogues/es/ui.chat.read_ack.json";
@@ -522,6 +524,7 @@ import frUiChatMoveCwd from "./catalogues/fr/ui.chat.move_cwd.json";
 import frUiChatOverview from "./catalogues/fr/ui.chat.overview.json";
 import frUiChatPageChrome from "./catalogues/fr/ui.chat.page_chrome.json";
 import frUiChatPickers from "./catalogues/fr/ui.chat.pickers.json";
+import frUiChatPinOrder from "./catalogues/fr/ui.chat.pin_order.json";
 import frUiChatQuotaResend from "./catalogues/fr/ui.chat.quota_resend.json";
 import frUiChatRadientSession from "./catalogues/fr/ui.chat.radient_session.json";
 import frUiChatReadAck from "./catalogues/fr/ui.chat.read_ack.json";
@@ -735,6 +738,7 @@ import hiUiChatMoveCwd from "./catalogues/hi/ui.chat.move_cwd.json";
 import hiUiChatOverview from "./catalogues/hi/ui.chat.overview.json";
 import hiUiChatPageChrome from "./catalogues/hi/ui.chat.page_chrome.json";
 import hiUiChatPickers from "./catalogues/hi/ui.chat.pickers.json";
+import hiUiChatPinOrder from "./catalogues/hi/ui.chat.pin_order.json";
 import hiUiChatQuotaResend from "./catalogues/hi/ui.chat.quota_resend.json";
 import hiUiChatRadientSession from "./catalogues/hi/ui.chat.radient_session.json";
 import hiUiChatReadAck from "./catalogues/hi/ui.chat.read_ack.json";
@@ -948,6 +952,7 @@ import ruUiChatMoveCwd from "./catalogues/ru/ui.chat.move_cwd.json";
 import ruUiChatOverview from "./catalogues/ru/ui.chat.overview.json";
 import ruUiChatPageChrome from "./catalogues/ru/ui.chat.page_chrome.json";
 import ruUiChatPickers from "./catalogues/ru/ui.chat.pickers.json";
+import ruUiChatPinOrder from "./catalogues/ru/ui.chat.pin_order.json";
 import ruUiChatQuotaResend from "./catalogues/ru/ui.chat.quota_resend.json";
 import ruUiChatRadientSession from "./catalogues/ru/ui.chat.radient_session.json";
 import ruUiChatReadAck from "./catalogues/ru/ui.chat.read_ack.json";
@@ -1161,6 +1166,7 @@ import urUiChatMoveCwd from "./catalogues/ur/ui.chat.move_cwd.json";
 import urUiChatOverview from "./catalogues/ur/ui.chat.overview.json";
 import urUiChatPageChrome from "./catalogues/ur/ui.chat.page_chrome.json";
 import urUiChatPickers from "./catalogues/ur/ui.chat.pickers.json";
+import urUiChatPinOrder from "./catalogues/ur/ui.chat.pin_order.json";
 import urUiChatQuotaResend from "./catalogues/ur/ui.chat.quota_resend.json";
 import urUiChatRadientSession from "./catalogues/ur/ui.chat.radient_session.json";
 import urUiChatReadAck from "./catalogues/ur/ui.chat.read_ack.json";
@@ -1374,6 +1380,7 @@ import viUiChatMoveCwd from "./catalogues/vi/ui.chat.move_cwd.json";
 import viUiChatOverview from "./catalogues/vi/ui.chat.overview.json";
 import viUiChatPageChrome from "./catalogues/vi/ui.chat.page_chrome.json";
 import viUiChatPickers from "./catalogues/vi/ui.chat.pickers.json";
+import viUiChatPinOrder from "./catalogues/vi/ui.chat.pin_order.json";
 import viUiChatQuotaResend from "./catalogues/vi/ui.chat.quota_resend.json";
 import viUiChatRadientSession from "./catalogues/vi/ui.chat.radient_session.json";
 import viUiChatReadAck from "./catalogues/vi/ui.chat.read_ack.json";
@@ -1587,6 +1594,7 @@ import zhCNUiChatMoveCwd from "./catalogues/zh-CN/ui.chat.move_cwd.json";
 import zhCNUiChatOverview from "./catalogues/zh-CN/ui.chat.overview.json";
 import zhCNUiChatPageChrome from "./catalogues/zh-CN/ui.chat.page_chrome.json";
 import zhCNUiChatPickers from "./catalogues/zh-CN/ui.chat.pickers.json";
+import zhCNUiChatPinOrder from "./catalogues/zh-CN/ui.chat.pin_order.json";
 import zhCNUiChatQuotaResend from "./catalogues/zh-CN/ui.chat.quota_resend.json";
 import zhCNUiChatRadientSession from "./catalogues/zh-CN/ui.chat.radient_session.json";
 import zhCNUiChatReadAck from "./catalogues/zh-CN/ui.chat.read_ack.json";
@@ -1803,6 +1811,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatOverview,
 	...enUiChatPageChrome,
 	...enUiChatPickers,
+	...enUiChatPinOrder,
 	...enUiChatQuotaResend,
 	...enUiChatRadientSession,
 	...enUiChatReadAck,
@@ -2024,6 +2033,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatOverview,
 		...esUiChatPageChrome,
 		...esUiChatPickers,
+		...esUiChatPinOrder,
 		...esUiChatQuotaResend,
 		...esUiChatRadientSession,
 		...esUiChatReadAck,
@@ -2239,6 +2249,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatOverview,
 		...frUiChatPageChrome,
 		...frUiChatPickers,
+		...frUiChatPinOrder,
 		...frUiChatQuotaResend,
 		...frUiChatRadientSession,
 		...frUiChatReadAck,
@@ -2454,6 +2465,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatOverview,
 		...hiUiChatPageChrome,
 		...hiUiChatPickers,
+		...hiUiChatPinOrder,
 		...hiUiChatQuotaResend,
 		...hiUiChatRadientSession,
 		...hiUiChatReadAck,
@@ -2669,6 +2681,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatOverview,
 		...ruUiChatPageChrome,
 		...ruUiChatPickers,
+		...ruUiChatPinOrder,
 		...ruUiChatQuotaResend,
 		...ruUiChatRadientSession,
 		...ruUiChatReadAck,
@@ -2884,6 +2897,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatOverview,
 		...urUiChatPageChrome,
 		...urUiChatPickers,
+		...urUiChatPinOrder,
 		...urUiChatQuotaResend,
 		...urUiChatRadientSession,
 		...urUiChatReadAck,
@@ -3099,6 +3113,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatOverview,
 		...viUiChatPageChrome,
 		...viUiChatPickers,
+		...viUiChatPinOrder,
 		...viUiChatQuotaResend,
 		...viUiChatRadientSession,
 		...viUiChatReadAck,
@@ -3314,6 +3329,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatOverview,
 		...zhCNUiChatPageChrome,
 		...zhCNUiChatPickers,
+		...zhCNUiChatPinOrder,
 		...zhCNUiChatQuotaResend,
 		...zhCNUiChatRadientSession,
 		...zhCNUiChatReadAck,
@@ -8406,6 +8422,9 @@ export type MessageParams = {
 		destination: string;
 	};
 	"ui.chat.pickers.use_picker_backend.the_backend_refused_it": undefined;
+	"ui.chat.pin_order.group_first": { name: string; group: string };
+	"ui.chat.pin_order.group_last": { name: string; group: string };
+	"ui.chat.pin_order.group_only": { name: string; group: string };
 	"ui.chat.quota_resend.failed": undefined;
 	"ui.chat.quota_resend.rate_limited": undefined;
 	"ui.chat.quota_resend.refresh_checking": undefined;
@@ -14644,6 +14663,11 @@ export type MessageParams = {
 	"ui.settings.appearance.sidebar.on": undefined;
 	"ui.settings.appearance.sidebar.pictures_description": undefined;
 	"ui.settings.appearance.sidebar.pictures_label": undefined;
+	"ui.settings.appearance.sidebar.pinned_description": undefined;
+	"ui.settings.appearance.sidebar.pinned_label": undefined;
+	"ui.settings.appearance.sidebar.pinned_list": undefined;
+	"ui.settings.appearance.sidebar.pinned_tag": undefined;
+	"ui.settings.appearance.sidebar.pinned_today": undefined;
 	"ui.settings.appearance.sidebar.preview_caption": undefined;
 	"ui.settings.appearance.sidebar.preview_chat_budget": undefined;
 	"ui.settings.appearance.sidebar.preview_chat_launch": undefined;

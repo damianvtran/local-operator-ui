@@ -21,7 +21,10 @@
  */
 
 import { SIDEBAR_DEFAULT_WIDTH } from "@features/chat/chat-sidebar-layout";
-import type { SidebarGroupBy } from "@features/chat/chat-sidebar-view";
+import {
+	SIDEBAR_SECTION_LABEL,
+	type SidebarGroupBy,
+} from "@features/chat/chat-sidebar-view";
 import {
 	SessionMarkPlate,
 	SessionMarkSpacer,
@@ -63,6 +66,8 @@ type Sample = {
 	/** A running chat draws its status and no time, as the real row does. */
 	running?: boolean;
 	time?: { unit: "minute" | "hour" | "day"; count: number };
+	/** Where the user's own pin order puts it; absent = not pinned. */
+	pin?: number;
 };
 
 /**
@@ -80,6 +85,7 @@ const samples = (): readonly Sample[] => [
 		tag: "work",
 		agent: "own",
 		time: { unit: "minute", count: 5 },
+		pin: 1,
 	},
 	{
 		id: "report",
@@ -88,6 +94,7 @@ const samples = (): readonly Sample[] => [
 		tag: "home",
 		agent: "plain",
 		running: true,
+		pin: 0,
 	},
 	{
 		id: "question",
@@ -378,8 +385,15 @@ export const SidebarAppearancePreview: FC<{
 	 * registry, or the View options switch off, draws Today's rows under one heading).
 	 */
 	tagsInSections: boolean;
+	/**
+	 * Whether the backend has the tag registry (`session_tags`), whatever the View
+	 * options switch says: with no registry the real list has no tag to draw, so
+	 * Pinned under "By tag" is flat there and must be flat here, and no row has a
+	 * tag dot.
+	 */
+	tagsAvailable: boolean;
 	appearance: SidebarAppearance;
-}> = ({ groupBy, tagsInSections, appearance }) => {
+}> = ({ groupBy, tagsInSections, tagsAvailable, appearance }) => {
 	useI18nLocale();
 	const all = samples();
 	/*
@@ -408,69 +422,87 @@ export const SidebarAppearancePreview: FC<{
 		count: rows.length,
 		rows,
 	});
-	const today = all.filter((s) => s.section === "today");
-	const groups: Group[] =
+	/*
+	 * Pinned is a Time-section thing (Tag mode has no Pinned section), so the two
+	 * pinned samples leave their time section only there. In the user's pin order
+	 * they read Home then Work; split by tag they read Work then Home, which is what
+	 * lets the Pinned chats setting show. "As today" follows `tagsInSections`, so with
+	 * the time sections unsplit it is the flat list "One list" is, and "By tag"
+	 * splits whatever that setting says, but only with a tag registry
+	 * (`tagsAvailable`). Today splits by tag likewise only when `tagsInSections` is on.
+	 */
+	const pinned = all
+		.filter((s) => s.pin !== undefined)
+		.sort((a, b) => (a.pin ?? 0) - (b.pin ?? 0));
+	const timed = all.filter((s) => s.pin === undefined);
+	const today = timed.filter((s) => s.section === "today");
+	const week = timed.filter((s) => s.section === "week");
+	/** One group per tag that holds a row, as the real list omits an empty one. */
+	const tagGroups = (prefix: string, rows: readonly Sample[]): Group[] =>
+		(["work", "home"] as const).flatMap((tag) => {
+			const held = rows.filter((s) => s.tag === tag);
+			return held.length > 0 ? [tagGroup(`${prefix}-${tag}`, tag, held)] : [];
+		});
+	const pinnedFlat =
+		!tagsAvailable ||
+		appearance.pinnedChats === "list" ||
+		(appearance.pinnedChats === "today" && !tagsInSections);
+	const arrangedGroups: Group[] =
 		groupBy === "tag"
-			? [
-					tagGroup(
-						"tag-work",
-						"work",
-						all.filter((s) => s.tag === "work"),
-					),
-					tagGroup(
-						"tag-home",
-						"home",
-						all.filter((s) => s.tag === "home"),
-					),
-				]
+			? tagGroups("tag", all)
 			: groupBy === "flat"
 				? [{ key: "flat", label: null, count: all.length, rows: all }]
-				: groupBy === "agent"
-					? [
-							{
-								key: "agent-default",
-								label: t("ui.chat.draft_target.default_agent"),
-								count: all.filter((s) => s.agent !== null).length,
-								rows: all.filter((s) => s.agent !== null),
-							},
-							{
-								key: "agent-ungrouped",
-								label: t("ui.chat.sidebar_view.ungrouped"),
-								count: all.filter((s) => s.agent === null).length,
-								rows: all.filter((s) => s.agent === null),
-							},
-						]
-					: [
-							{
-								key: "today",
-								label: t("ui.chat.sidebar_view.section.today"),
-								section: "today",
-								count: today.length,
-								rows: tagsInSections ? [] : today,
-							},
-							...(tagsInSections
-								? [
-										tagGroup(
-											"today-tag-work",
-											"work",
-											today.filter((s) => s.tag === "work"),
-										),
-										tagGroup(
-											"today-tag-home",
-											"home",
-											today.filter((s) => s.tag === "home"),
-										),
-									]
-								: []),
-							{
-								key: "week",
-								label: t("ui.chat.sidebar_view.section.week"),
-								section: "week",
-								count: all.filter((s) => s.section === "week").length,
-								rows: all.filter((s) => s.section === "week"),
-							},
-						];
-	const tagDot = appearance.rowDots === "unread-tag";
+				: [
+						{
+							key: "pinned",
+							label: t(SIDEBAR_SECTION_LABEL.pinned),
+							section: "pinned",
+							count: pinned.length,
+							rows: pinnedFlat ? pinned : [],
+						},
+						...(pinnedFlat ? [] : tagGroups("pinned-tag", pinned)),
+						{
+							key: "today",
+							label: t("ui.chat.sidebar_view.section.today"),
+							section: "today",
+							count: today.length,
+							rows: tagsInSections ? [] : today,
+						},
+						...(tagsInSections ? tagGroups("today-tag", today) : []),
+						{
+							key: "week",
+							label: t("ui.chat.sidebar_view.section.week"),
+							section: "week",
+							count: week.length,
+							rows: week,
+						},
+					];
+	/*
+	 * AGENT AND TEAM is its own arrangement, not a Time section: the real list draws
+	 * `groupRows`' headings (a bound agent's name, then the residual Ungrouped) with
+	 * no time, Pinned or tag heading, and pinned chats lead their own agent's group
+	 * in the pin order. So no Pinned chats or tag setting reaches it; the first
+	 * heading stands in for a named agent with the Default agent's label.
+	 */
+	const byAgent = (bound: boolean): Group["rows"] =>
+		[...pinned, ...timed].filter((s) => (s.agent !== null) === bound);
+	const agentGroups: Group[] = [
+		{
+			key: "agent-default",
+			label: t("ui.chat.draft_target.default_agent"),
+			count: byAgent(true).length,
+			rows: byAgent(true),
+		},
+		{
+			key: "agent-ungrouped",
+			label: t("ui.chat.sidebar_view.ungrouped"),
+			count: byAgent(false).length,
+			rows: byAgent(false),
+		},
+	];
+	const groups = groupBy === "agent" ? agentGroups : arrangedGroups;
+	// A stored "Unread + tag" draws no tag dot without a registry, as in the real row.
+	const tagDot = tagsAvailable && appearance.rowDots === "unread-tag";
 	const clear = appearance.tagHeadings === "clear";
 	return (
 		<div

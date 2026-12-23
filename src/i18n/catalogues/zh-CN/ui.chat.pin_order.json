@@ -1,0 +1,5 @@
+{
+	"ui.chat.pin_order.group_only": "“{name}”是“{group}”中唯一的置顶对话。",
+	"ui.chat.pin_order.group_first": "“{name}”已经是“{group}”中的第一个置顶对话。",
+	"ui.chat.pin_order.group_last": "“{name}”已经是“{group}”中的最后一个置顶对话。"
+}

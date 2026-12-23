@@ -129,6 +129,16 @@ const selected = (container, id) =>
 		.filter((node) => node.getAttribute("aria-selected") === "true")
 		.map((node) => node.textContent);
 
+/**
+ * The user's own "Split time sections by tag" on: the preview's Pinned splits by
+ * tag under "As today" only then. Tests about the tag headings start from it.
+ */
+const splitSectionsOn = () =>
+	act(async () => {
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled: true },
+		});
+	});
 const settings = (tagsAvailable) =>
 	React.createElement(lib.SidebarAppearanceSettingsFor, { tagsAvailable });
 
@@ -186,6 +196,7 @@ test("density, time and pictures write sidebarAppearance, one field each", async
 		foldHeadings: true,
 		navStyle: "list",
 		badgeStyle: "count",
+		pinnedChats: "today",
 	});
 	await press(tab(container, "appearance.sidebar-density", "Comfortable"));
 	assert.equal(store.getState().sidebarAppearance.density, "comfortable");
@@ -278,6 +289,7 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 	reset();
 	tagsOn();
 	const { container } = await mount(t, settings(true));
+	await splitSectionsOn();
 	const root = container.querySelector("[data-sidebar-appearance-preview]");
 	const samples = root.querySelector("[inert]");
 	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
@@ -310,7 +322,14 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 		[...root.querySelectorAll("[data-sidebar-section-heading]")].map((n) =>
 			n.textContent.replace(TRAILING_COUNT, ""),
 		);
-	assert.deepEqual(heads(), ["Today", "Work", "Home", "This week"]);
+	assert.deepEqual(heads(), [
+		"Pinned",
+		"Work",
+		"Home",
+		"Today",
+		"Work",
+		"This week",
+	]);
 	const timed = () => root.querySelectorAll("[data-preview-time]").length;
 	const marks = () =>
 		root.querySelectorAll(
@@ -343,7 +362,14 @@ test("the preview is ONE DOM node, updated in place, whichever setting changes",
 	await press(tab(container, "appearance.sidebar-time", "On"));
 	await press(tab(container, "appearance.sidebar-pictures", "Off"));
 	same();
-	assert.deepEqual(heads(), ["Today", "Work", "Home", "This week"]);
+	assert.deepEqual(heads(), [
+		"Pinned",
+		"Work",
+		"Home",
+		"Today",
+		"Work",
+		"This week",
+	]);
 	assert.equal(timed(), 3);
 	assert.equal(marks(), 0);
 });
@@ -367,7 +393,7 @@ test("the preview under Agent and team grouping shows agent headings, never the 
 			.sort(),
 		["budget", "launch", "question", "report"],
 	);
-	// Leaving Agent and team for the stored default restores Today / This week.
+	// Leaving Agent and team for the stored default restores the time sections.
 	await act(async () => {
 		store.setState({
 			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy: "section" },
@@ -377,8 +403,171 @@ test("the preview under Agent and team grouping shows agent headings, never the 
 		[...root.querySelectorAll("[data-sidebar-section-heading]")].map(
 			(n) => n.textContent,
 		),
-		["Today", "This week"],
+		["Pinned", "Today", "This week"],
 	);
+});
+
+test("pinned chats writes its own field, and the preview's Pinned sample splits in place", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
+	const headNodes = () => [...root.querySelectorAll("[data-preview-heading]")];
+	const timeHeadings = () =>
+		headNodes().filter((node) =>
+			["Pinned", "Today", "This week"].includes(
+				node.textContent.replace(TRAILING_COUNT, ""),
+			),
+		);
+	let sections = timeHeadings();
+	assert.equal(sections.length, 3);
+	const same = () => {
+		// `ok(a === b)`, never `equal(a, b)`: see the first preview test.
+		assert.ok(
+			container.querySelector("[data-sidebar-appearance-preview]") === root,
+			"the preview root was replaced",
+		);
+		for (const node of rowNodes)
+			assert.ok(root.contains(node), "a row node was replaced");
+		for (const node of sections)
+			assert.ok(root.contains(node), "a time heading node was replaced");
+	};
+	const names = () =>
+		headNodes().map((node) => node.textContent.replace(TRAILING_COUNT, ""));
+	// The sample chats in the order the card draws them, with the heading above each.
+	const order = () =>
+		[
+			...root.querySelectorAll("[data-preview-heading], [data-preview-row]"),
+		].map(
+			(node) =>
+				node.getAttribute("data-preview-row") ??
+				node.textContent.replace(TRAILING_COUNT, ""),
+		);
+	const today = () => ({ ...lib.DEFAULT_SIDEBAR_APPEARANCE });
+	assert.deepEqual(store.getState().sidebarAppearance, today());
+	// "As today" with the time sections unsplit (the default): Pinned is flat.
+	assert.deepEqual(order().slice(0, 4), [
+		"Pinned",
+		"report",
+		"launch",
+		"Today",
+	]);
+	await press(tab(container, "appearance.sidebar-pinned", "One list"));
+	same();
+	assert.deepEqual(store.getState().sidebarAppearance, {
+		...today(),
+		pinnedChats: "list",
+	});
+	// One list: the pin order, no tag heading inside Pinned; Today stays unsplit.
+	assert.deepEqual(order().slice(0, 4), [
+		"Pinned",
+		"report",
+		"launch",
+		"Today",
+	]);
+	assert.deepEqual(names(), ["Pinned", "Today", "This week"]);
+	await press(tab(container, "appearance.sidebar-pinned", "By tag"));
+	same();
+	assert.equal(store.getState().sidebarAppearance.pinnedChats, "tag");
+	assert.deepEqual(order().slice(0, 5), [
+		"Pinned",
+		"Work",
+		"launch",
+		"Home",
+		"report",
+	]);
+	// It acts on Time section only: Tag and One list have no Pinned section.
+	await press(tab(container, "appearance.sidebar-group-by", "Tag"));
+	assert.deepEqual(names(), ["Work", "Home"]);
+	await press(tab(container, "appearance.sidebar-group-by", "Time section"));
+	// A regrouping replaces the headings (rows are moved), so read them again.
+	sections = timeHeadings();
+	await press(tab(container, "appearance.sidebar-pinned", "As today"));
+	same();
+	assert.deepEqual(store.getState().sidebarAppearance, today());
+});
+
+test("the preview's Pinned follows the user's own Split time sections by tag: As today is One list when unsplit and By tag when split", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const root = container.querySelector("[data-sidebar-appearance-preview]");
+	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
+	const order = () =>
+		[...root.querySelectorAll("[data-preview-heading], [data-preview-row]")]
+			.map(
+				(node) =>
+					node.getAttribute("data-preview-row") ??
+					node.textContent.replace(TRAILING_COUNT, ""),
+			)
+			.slice(0, 5)
+			.join(",");
+	const same = () => {
+		// `ok(a === b)`, never `equal(a, b)`: see the first preview test.
+		assert.ok(
+			container.querySelector("[data-sidebar-appearance-preview]") === root,
+			"the preview root was replaced",
+		);
+		for (const node of rowNodes)
+			assert.ok(root.contains(node), "a row node was replaced");
+	};
+	const pick = (label) =>
+		press(tab(container, "appearance.sidebar-pinned", label));
+	const FLAT_OFF = "Pinned,report,launch,Today,question";
+	const FLAT_ON = "Pinned,report,launch,Today,Work";
+	const SPLIT = "Pinned,Work,launch,Home,report";
+	const split = (tagsEnabled) =>
+		act(async () => {
+			store.setState({
+				chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled },
+			});
+		});
+	await split(false);
+	assert.equal(order(), FLAT_OFF, "unsplit: As today is flat");
+	await pick("By tag");
+	same();
+	assert.equal(order(), SPLIT, "unsplit: By tag still splits");
+	await pick("One list");
+	assert.equal(order(), FLAT_OFF);
+	await pick("As today");
+	await split(true);
+	same();
+	assert.equal(order(), SPLIT, "split: As today is By tag");
+	await pick("By tag");
+	assert.equal(order(), SPLIT);
+	await pick("One list");
+	same();
+	assert.equal(order(), FLAT_ON, "split: One list is always flat");
+	await pick("As today");
+	await split(false);
+	same();
+	assert.equal(
+		order(),
+		FLAT_OFF,
+		"turning the split off flattens As today in place",
+	);
+});
+
+test("the appearance rows stack the control under the label at 480px or narrower, in the row's own container", async (t) => {
+	reset();
+	const { container } = await mount(t, settings(true));
+	const rows = [...container.querySelectorAll("[data-search-row]")];
+	assert.ok(rows.length >= 10, "the sidebar rows are present");
+	for (const el of rows) {
+		const id = el.getAttribute("data-search-row");
+		// The row is the container; the flex line is inside it, so a container query
+		// on the line resolves against the row and not the settings page.
+		assert.match(el.className, /(^|\s)@container\/choicerow(\s|$)/, id);
+		const line = el.firstElementChild;
+		assert.match(line.className, /(^|\s)flex(\s|$)/, id);
+		assert.match(line.className, /@max-\[480px\]\/choicerow:flex-col/, id);
+		// The tablist still sits after the label column, so stacking puts it below.
+		assert.ok(
+			line.querySelector('[role="tablist"]') !== null &&
+				line.children.length === 2 &&
+				line.children[1].querySelector('[role="tablist"]') !== null,
+			`${id}: the control is the second flex child`,
+		);
+	}
 });
 
 test("the preview has no tab stop, and nothing but the running mark's own spinner moves", async (t) => {
@@ -484,15 +673,16 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	reset();
 	tagsOn();
 	const { container } = await mount(t, settings(true));
+	await splitSectionsOn();
 	const root = container.querySelector("[data-sidebar-appearance-preview]");
 	const rowNodes = [...root.querySelectorAll("[data-preview-row]")];
 	// Headings are keyed by group, so a REGROUPING replaces them (rows are moved);
 	// the four settings under test never regroup, and the nodes are re-read after
 	// each Group by change.
 	let headNodes = [...root.querySelectorAll("[data-preview-heading]")];
-	// Time: Today, its two tag sub-headings (the real list draws them inside a time
-	// section), This week.
-	assert.equal(headNodes.length, 4);
+	// Time: Pinned and its two tag sub-headings, Today and its one (the real list
+	// draws them inside a time section), This week.
+	assert.equal(headNodes.length, 6);
 	const same = () => {
 		assert.ok(
 			container.querySelector("[data-sidebar-appearance-preview]") === root,
@@ -510,13 +700,13 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	// The real tag heading always draws its chevron and count (`ChatTagHeader`
 	// gets `disclosure` unconditionally): the two tag sub-headings do, the two
 	// section headings, which Foldable owns, do not.
-	assert.equal(q("[data-sidebar-heading-count]"), 2, "tag headings only");
+	assert.equal(q("[data-sidebar-heading-count]"), 3, "tag headings only");
 	assert.equal(
 		q("[data-preview-heading] svg.rotate-90"),
-		2,
+		3,
 		"tag headings only",
 	);
-	assert.equal(q("[data-preview-heading]"), 4, "two section and two tag");
+	assert.equal(q("[data-preview-heading]"), 6, "three section and three tag");
 	assert.equal(root.innerHTML.includes("--lo-tag"), false);
 
 	await press(tab(container, "appearance.sidebar-colour", "On"));
@@ -545,7 +735,7 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	same();
 	assert.equal(
 		q("[data-chat-tag-glyph]"),
-		2,
+		3,
 		"a glyph on each tag sub-heading",
 	);
 	await press(tab(container, "appearance.sidebar-tag-headings", "Standard"));
@@ -554,10 +744,10 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	same();
 	assert.equal(
 		q("[data-sidebar-heading-count]"),
-		4,
+		6,
 		"Foldable adds the section headings' counts to the tag headings'",
 	);
-	assert.equal(q("[data-preview-heading] svg.rotate-90"), 4, "and a chevron");
+	assert.equal(q("[data-preview-heading] svg.rotate-90"), 6, "and a chevron");
 	assert.ok(
 		[...root.querySelectorAll("[data-preview-heading]")].every((h) =>
 			h.querySelector("svg.rotate-90")?.classList.contains("order-first"),
@@ -593,10 +783,10 @@ test("colour, row dots, tag headings and fold update the SAME preview nodes, and
 	same();
 	assert.equal(q("[data-sidebar-tag-dot]"), 0);
 	assert.equal(q("[data-chat-tag-glyph]"), 0);
-	assert.equal(q("[data-sidebar-heading-count]"), 2, "tag headings only");
+	assert.equal(q("[data-sidebar-heading-count]"), 3, "tag headings only");
 	assert.equal(
 		q("[data-preview-heading] svg.rotate-90"),
-		2,
+		3,
 		"tag headings only",
 	);
 	assert.equal(root.innerHTML.includes("--lo-tag"), false);
@@ -627,27 +817,38 @@ test("the preview's Time section splits Today by tag only where the real list do
 			rows: root.querySelectorAll("[data-preview-row]").length,
 		};
 	};
-	// The default view has tags off: the real list draws Today's rows under Today.
+	// The default view has tags off: the real list draws Pinned and Today's rows flat.
 	const off = await drawn(true, false);
-	assert.deepEqual(off.heads, ["Today", "This week"]);
+	assert.deepEqual(off.heads, ["Pinned", "Today", "This week"]);
 	assert.deepEqual(off.order, [
-		"Today",
-		"launch",
+		"Pinned",
 		"report",
+		"launch",
+		"Today",
 		"question",
 		"This week",
 		"budget",
 	]);
-	// Switch on, with the capability: the tag sub-headings split Today.
+	// Switch on, with the capability: the tag sub-headings split Pinned (As today)
+	// and Today alike.
 	const on = await drawn(true, true);
-	assert.deepEqual(on.heads, ["Today", "Work", "Home", "This week"]);
-	assert.deepEqual(on.order, [
+	assert.deepEqual(on.heads, [
+		"Pinned",
+		"Work",
+		"Home",
 		"Today",
 		"Work",
+		"This week",
+	]);
+	assert.deepEqual(on.order, [
+		"Pinned",
+		"Work",
 		"launch",
-		"question",
 		"Home",
 		"report",
+		"Today",
+		"Work",
+		"question",
 		"This week",
 		"budget",
 	]);
@@ -656,6 +857,117 @@ test("the preview's Time section splits Today by tag only where the real list do
 	assert.deepEqual(absent, off);
 	assert.equal(on.rows, 4);
 	assert.equal(off.rows, 4);
+});
+
+test("the preview's Pinned splits by tag under 'By tag' only where the real list does: the tag capability", async (t) => {
+	const drawn = async (tagsAvailable, pinnedChats, tagsEnabled = false) => {
+		reset();
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled },
+			sidebarAppearance: { ...lib.DEFAULT_SIDEBAR_APPEARANCE, pinnedChats },
+		});
+		const { container } = await mount(t, settings(tagsAvailable));
+		const root = container.querySelector("[data-sidebar-appearance-preview]");
+		return {
+			heads: [...root.querySelectorAll("[data-sidebar-section-heading]")].map(
+				(n) => n.textContent.replace(TRAILING_COUNT, ""),
+			),
+			order: [
+				...root.querySelectorAll(
+					"[data-sidebar-section-heading], [data-preview-row]",
+				),
+			].map((n) =>
+				n.hasAttribute("data-preview-row")
+					? n.getAttribute("data-preview-row")
+					: n.textContent.replace(TRAILING_COUNT, ""),
+			),
+		};
+	};
+	const flat = {
+		heads: ["Pinned", "Today", "This week"],
+		order: [
+			"Pinned",
+			"report",
+			"launch",
+			"Today",
+			"question",
+			"This week",
+			"budget",
+		],
+	};
+	// No tag registry: "By tag" has nothing to split by, so Pinned draws flat as on
+	// the real list, whether or not the stored switch asks for tag sub-headings.
+	assert.deepEqual(await drawn(false, "tag"), flat);
+	assert.deepEqual(await drawn(false, "tag", true), flat);
+	// With the capability: "By tag" splits Pinned whatever Split time sections says.
+	const unsplit = {
+		heads: ["Pinned", "Work", "Home", "Today", "This week"],
+		order: [
+			"Pinned",
+			"Work",
+			"launch",
+			"Home",
+			"report",
+			"Today",
+			"question",
+			"This week",
+			"budget",
+		],
+	};
+	assert.deepEqual(await drawn(true, "tag"), unsplit);
+	assert.deepEqual(await drawn(true, "tag", true), {
+		heads: ["Pinned", "Work", "Home", "Today", "Work", "This week"],
+		order: [
+			"Pinned",
+			"Work",
+			"launch",
+			"Home",
+			"report",
+			"Today",
+			"Work",
+			"question",
+			"This week",
+			"budget",
+		],
+	});
+	// Regression guard: "One list" draws flat on both sides of the capability.
+	assert.deepEqual(await drawn(false, "list"), flat);
+	assert.deepEqual(await drawn(true, "list"), flat);
+	// Nor does "As today": no setting draws a tag group without the registry.
+	assert.deepEqual(await drawn(false, "today", true), flat);
+});
+
+test("the preview draws tag dots only with the tag capability, whatever the tag switch says", async (t) => {
+	const dots = async (tagsAvailable, rowDots, tagsEnabled) => {
+		reset();
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, tagsEnabled },
+			sidebarAppearance: { ...lib.DEFAULT_SIDEBAR_APPEARANCE, rowDots },
+		});
+		const { root } = await mount(t, settings(tagsAvailable));
+		const preview = document.querySelector("[data-sidebar-appearance-preview]");
+		const count = preview.querySelectorAll("[data-sidebar-tag-dot]").length;
+		const rows = preview.querySelectorAll("[data-preview-row]").length;
+		await act(async () => root.unmount());
+		return { count, rows };
+	};
+	for (const tagsEnabled of [false, true]) {
+		assert.deepEqual(
+			await dots(false, "unread-tag", tagsEnabled),
+			{ count: 0, rows: 4 },
+			`no tag support, tagsEnabled=${tagsEnabled}`,
+		);
+		// A row's dot is its tag's, not its group's: the split switch does not gate it.
+		assert.deepEqual(
+			await dots(true, "unread-tag", tagsEnabled),
+			{ count: 4, rows: 4 },
+			`tag support, tagsEnabled=${tagsEnabled}`,
+		);
+		assert.deepEqual(await dots(true, "unread", tagsEnabled), {
+			count: 0,
+			rows: 4,
+		});
+	}
 });
 
 test("Tag mode's preview does not depend on the Time section's tag switch", async (t) => {
@@ -744,4 +1056,54 @@ test("navigation style and badges update the SAME preview nodes: list by default
 	assert.equal(q("[data-attention-badge]"), 3);
 	assert.equal(q("[data-attention-dot]"), 0);
 	assert.equal(q("button, a, input, [tabindex]"), 0, "still nothing to focus");
+});
+
+test("Agent and team draws only agent headings, pinned first inside a group, whatever Pinned chats or the tag switch say", async (t) => {
+	const drawn = async (groupBy, pinnedChats, tagsEnabled) => {
+		reset();
+		store.setState({
+			chatSidebarView: { ...lib.DEFAULT_SIDEBAR_VIEW, groupBy, tagsEnabled },
+			sidebarAppearance: { ...lib.DEFAULT_SIDEBAR_APPEARANCE, pinnedChats },
+		});
+		const { container } = await mount(t, settings(true));
+		const root = container.querySelector("[data-sidebar-appearance-preview]");
+		return [
+			...root.querySelectorAll("[data-preview-heading], [data-preview-row]"),
+		].map(
+			(node) =>
+				node.getAttribute("data-preview-row") ??
+				node.textContent.replace(TRAILING_COUNT, ""),
+		);
+	};
+	const agent = [
+		"Default agent",
+		// Pin order (report, then launch) leads; then the unpinned bound chat.
+		"report",
+		"launch",
+		"budget",
+		"Ungrouped",
+		"question",
+	];
+	const flat = ["launch", "report", "question", "budget"];
+	const tag = ["Work", "launch", "question", "Home", "report", "budget"];
+	for (const pinnedChats of ["today", "list", "tag"]) {
+		for (const tagsEnabled of [false, true]) {
+			const label = `pinnedChats=${pinnedChats} tagsEnabled=${tagsEnabled}`;
+			assert.deepEqual(
+				await drawn("agent", pinnedChats, tagsEnabled),
+				agent,
+				label,
+			);
+			assert.deepEqual(
+				await drawn("flat", pinnedChats, tagsEnabled),
+				flat,
+				label,
+			);
+			assert.deepEqual(
+				await drawn("tag", pinnedChats, tagsEnabled),
+				tag,
+				label,
+			);
+		}
+	}
 });

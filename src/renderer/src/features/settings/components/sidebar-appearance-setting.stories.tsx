@@ -76,3 +76,13 @@ export const ColourAndHeadings: Story = {
 export const IconsAndDots: Story = {
 	render: () => <Frame startAt={{ navStyle: "icons", badgeStyle: "off" }} />,
 };
+
+/** Pinned as one flat list in the user's own order, with no tag groups. */
+export const PinnedOneList: Story = {
+	render: () => <Frame startAt={{ pinnedChats: "list" }} />,
+};
+
+/** Pinned always split by tag, even where the time sections are not. */
+export const PinnedByTag: Story = {
+	render: () => <Frame startAt={{ pinnedChats: "tag" }} />,
+};

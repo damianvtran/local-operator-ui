@@ -418,6 +418,22 @@ test("rule 5: a boundary cannot move, and says which boundary it is", () => {
 	);
 });
 
+/* Under tag headings the ends are the GROUP's, so each sentence says whose. */
+test("rule 5: inside a tag group the boundary names the group", () => {
+	assert.equal(
+		pinMoveBoundaryNote("Work", 0, 3, "Review"),
+		"“Work” is already the first pinned chat in “Review”.",
+	);
+	assert.equal(
+		pinMoveBoundaryNote("Work", 2, 3, "Review"),
+		"“Work” is already the last pinned chat in “Review”.",
+	);
+	assert.equal(
+		pinMoveBoundaryNote("Work", 0, 1, "Untagged"),
+		"“Work” is the only pinned chat in “Untagged”.",
+	);
+});
+
 /*
  * THE THIRD ANSWER: A ROW THAT OFFERS NO MOVE (UX round 1, U4; measured on a live
  * run).
@@ -730,8 +746,9 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 			source.includes(
 				`{taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}`,
 			) ||
-			source.includes(
-				`: taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}`,
+			// The last argument is "By tag" drawing Pinned without a lone Untagged heading.
+			/:\s*taggedRows\(\s*orderedPinned,\s*"pinned",\s*false,\s*pinnedTagGroups,\s*!pinnedLoneUntagged,?\s*\)\}/.test(
+				source,
 			),
 	);
 	assert.match(
@@ -753,7 +770,9 @@ test("the move is a row control: a menu, a chord, and a live region", () => {
 	assert.ok(
 		// The body draws through `tagGroupBodyRows` since issue #1639 (a folded
 		// group draws none), still with the same non-nested, drag-enabled call.
-		/tagGroupBodyRows\(bucket\.rows, expanded, bucket\.id\)\.map\(\(row\) =>\s*sessionRow\(row, false, true\)/.test(
+		// A headerless group (Pinned under By tag over all-Untagged pins) draws every
+		// row, the fold being the header's to undo, so the call is the headed arm.
+		/tagGroupBodyRows\(bucket\.rows, expanded, bucket\.id\)[^)]*\)?[\s\S]{0,60}\)\.map\(\(row\) =>\s*sessionRow\(row, false, true\)/.test(
 			grouping,
 		),
 	);

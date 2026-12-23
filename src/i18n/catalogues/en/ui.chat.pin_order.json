@@ -1,0 +1,5 @@
+{
+	"ui.chat.pin_order.group_only": "“{name}” is the only pinned chat in “{group}”.",
+	"ui.chat.pin_order.group_first": "“{name}” is already the first pinned chat in “{group}”.",
+	"ui.chat.pin_order.group_last": "“{name}” is already the last pinned chat in “{group}”."
+}

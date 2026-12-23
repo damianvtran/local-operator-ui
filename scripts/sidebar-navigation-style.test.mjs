@@ -1121,10 +1121,12 @@ test("icons: a move that stays on the line keeps focus on the row and leaves the
 	assert.equal(read.focus, "library");
 });
 
-test("list: Reset that sends a moved row into a closed More reveals it for the visit, focuses it, and leaves the saved fold alone", async () => {
-	const read = await withNavigation(
+/** Reset Schedules out of the line in the default (list) style, with More saved as given. */
+const listReset = (moreOpen) =>
+	withNavigation(
 		{
 			appearance: withDefaults(),
+			moreOpen,
 			layout: {
 				visible: [...nav.DEFAULT_SIDEBAR_LAYOUT.visible, "schedules"],
 				more: nav.DEFAULT_SIDEBAR_LAYOUT.more.filter(
@@ -1134,31 +1136,52 @@ test("list: Reset that sends a moved row into a closed More reveals it for the v
 			features: FEATURES,
 		},
 		async (container, { act }) => {
+			const more = () => container.querySelector("[data-sidebar-more]");
+			const read = () => ({
+				expanded: more().getAttribute("aria-expanded"),
+				inMore: !!container.querySelector(
+					'[data-sidebar-row="schedules"][data-sidebar-region="more"]',
+				),
+				focus: focusedRow(),
+				saved: nav.useUiPreferencesStore.getState().sidebarOverflowExpanded,
+			});
 			const button = container.querySelector(
 				'[data-tour-tag="nav-item-schedules"]',
 			);
 			button.focus();
 			await openRowMenu(act, button);
 			await chooseItem(act, "Reset");
-			const landed = {
-				mounted: !!container.querySelector(
-					'[data-sidebar-row="schedules"][data-sidebar-region="more"]',
-				),
-				focus: focusedRow(),
-				saved: nav.useUiPreferencesStore.getState().sidebarOverflowExpanded,
+			const landed = read();
+			await click(act, more());
+			const pressed = read();
+			return {
+				landed,
+				pressed: {
+					expanded: pressed.expanded,
+					inMore: pressed.inMore,
+					saved: pressed.saved,
+				},
 			};
-			/* The reveal is the visit's, not a preference: the More press closes it. */
-			await click(act, container.querySelector("[data-sidebar-more]"));
-			landed.afterPress = !!container.querySelector(
-				'[data-sidebar-row="schedules"]',
-			);
-			return landed;
 		},
 	);
-	assert.equal(read.mounted, true, "the destination is visible");
-	assert.equal(read.focus, "schedules");
-	assert.equal(read.saved, false, "the saved fold is not rewritten");
-	assert.equal(read.afterPress, false, "the More press closes the reveal");
+
+test("list: Reset is main's: a closed More stays closed over the row it took, and the next More press opens it", async () => {
+	assert.deepEqual(await listReset(false), {
+		landed: { expanded: "false", inMore: false, focus: "BODY", saved: false },
+		pressed: { expanded: "true", inMore: true, saved: true },
+	});
+});
+
+test("list: Reset is main's: an open More stays open, draws the row and focuses it", async () => {
+	assert.deepEqual(await listReset(true), {
+		landed: {
+			expanded: "true",
+			inMore: true,
+			focus: "schedules",
+			saved: true,
+		},
+		pressed: { expanded: "false", inMore: false, saved: false },
+	});
 });
 
 test("list: Move to More still opens the saved fold and focuses the row where it landed", async () => {

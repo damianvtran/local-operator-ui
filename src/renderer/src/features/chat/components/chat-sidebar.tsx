@@ -17,7 +17,7 @@ import {
 	type TagGroup,
 	type TagModeGroup,
 	groupChatsByTag,
-	tagBucketRowIds,
+	tagBucketsByRow,
 	unusedTags,
 	withUnloadedTags,
 } from "@features/chat/chat-tag-groups";
@@ -1971,6 +1971,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		rowDots,
 		tagHeadings,
 		foldHeadings,
+		pinnedChats,
 	} = sanitizeSidebarAppearance(rawSidebarAppearance);
 	/*
 	 * Tag headers and tag dots read these. `undefined` at the defaults, so the
@@ -2167,8 +2168,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 			`[data-session-row="${moved.id}"]`,
 		);
 		if (!row) {
-			// The row is gone entirely (the read removed it): nothing to correct, and the
-			// ref must not survive into the next press as a stale anchor.
+			// Pinned into a folded section: the row is not drawn, its heading is.
+			if (moved.follow) foldedPinStop(moved.id)?.focus();
+			// Otherwise the row is gone entirely (the read removed it): nothing to correct.
+			// Either way the ref must not survive into the next press as a stale anchor.
 			movedRef.current = null;
 			return;
 		}
@@ -3496,6 +3499,24 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	const tagRowsGrouped = tagsGrouped && !query.trim();
 	/*
+	 * WHETHER THE PINNED SECTION IS DRAWN UNDER TAG HEADERS (Settings > Appearance >
+	 * Sidebar > Pinned chats). `today` follows the time sections' own split
+	 * (`tagRowsGrouped`), which is how Pinned has always been drawn. `list` never
+	 * splits, so the pin order reads straight down. `tag` splits whenever the tag
+	 * registry exists, even with "Split time sections by tag" off; it needs
+	 * `tagsAvailable` because the registry is only fetched on a backend that has it,
+	 * and search still suspends it, as it suspends every tag arrangement. Only Time
+	 * section has a Pinned section, so the other arrangements never read this.
+	 *
+	 * ONE SPELLING for the bucketing, the pin drag's slot and the re-tag drag, so a
+	 * header is never drawn where its drop target is not armed.
+	 */
+	const pinnedByTag =
+		groupBy === "section" &&
+		(pinnedChats === "tag"
+			? tagsAvailable && !query.trim()
+			: pinnedChats === "today" && tagRowsGrouped);
+	/*
 	 * A pin pressed in this panel is written at the BOTTOM of the stored order (issue
 	 * #1067, rule 3; the WHY is on `appendPinnedOrder`). Kept out of the pin control's
 	 * handler so that handler stays short beside the row markup it sits in.
@@ -3526,11 +3547,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 *     lazily inside the move below rather than here, because it is a full pass over
 	 *     the loaded page and only a move needs it.
 	 *
-	 * `pinnedIndex` is the drawn position of each row, which is where the row menu's
-	 * two Move items' offered/inapplicable state and the announcement's "position N of
-	 * M" come from - one map rather than an `indexOf` per row per render.
+	 * `pinnedIndex` is the FLAT drawn position of each row, which is the section's
+	 * membership test (`offersPinnedMove`). What a move counts over - the two Move
+	 * items' offered/inapplicable state, the boundary sentence and the announcement's
+	 * "position N of M" - is `pinBucketIds` below: the row's own tag group while the
+	 * section is split by tag, the whole drawn order while it is not.
 	 */
-	const pinnedCatalogueIds = pinned.map((row) => row.session_id);
 	/**
 	 * The row's own name, for the three sentences that have to name it.
 	 *
@@ -3556,6 +3578,61 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => new Map(pinnedDrawnIds.map((id, index) => [id, index] as const)),
 		[pinnedDrawnIds],
 	);
+	/*
+	 * THE PINNED SECTION'S TAG GROUPS, computed ONCE for the render and for every
+	 * move: which rows a move may cross is the group the reader sees the row in, so
+	 * the menu, the chord, the drag and the headings all read this one answer.
+	 */
+	const pinnedShown = isSectionShown(view, "pinned");
+	const pinnedTagGroups = useMemo(
+		() =>
+			pinnedShown && groupBy === "section" && pinned.length > 0
+				? groupChatsByTag(orderedPinned, tagCategories, pinnedByTag)
+				: null,
+		[
+			pinnedShown,
+			groupBy,
+			pinned.length,
+			orderedPinned,
+			tagCategories,
+			pinnedByTag,
+		],
+	);
+	/*
+	 * "By tag" over pins that are ALL Untagged (a registry exists, no pin carries a
+	 * tag): the only group would be a lone "Untagged N" heading above the list, so
+	 * the Pinned section draws without it. Only "By tag" - "As today" keeps the lone
+	 * Untagged it has always drawn, and a single REAL tag keeps its heading.
+	 */
+	const pinnedLoneUntagged =
+		pinnedChats === "tag" &&
+		pinnedTagGroups?.length === 1 &&
+		pinnedTagGroups[0]?.id === "untagged";
+	const pinnedBuckets = useMemo(
+		() => tagBucketsByRow(pinnedTagGroups),
+		[pinnedTagGroups],
+	);
+	/**
+	 * Where focus belongs after `id` was pinned into a FOLDED Pinned section, or null
+	 * when that is not what happened. A folded section draws no row but the current
+	 * chat's, so without this the caret falls to `document.body`. The heading stands
+	 * for the hidden row and its button is the press that shows it; the fold is the
+	 * reader's own choice, so it is not opened for them.
+	 */
+	const foldedPinStop = (id: string): HTMLElement | null => {
+		if (!pinsFolded || !pinnedIndex.has(id)) return null;
+		const section = pinnedSectionRef.current;
+		return (
+			section?.querySelector<HTMLElement>(
+				`[data-session-row="${CSS.escape(id)}"] [data-chat-row]`,
+			) ??
+			section?.querySelector<HTMLElement>("[data-chat-heading-fold]") ??
+			null
+		);
+	};
+	/** The rows a move of `id` counts over: its tag group's, or the whole flat list. */
+	const pinBucketIds = (id: string): readonly string[] =>
+		pinnedBuckets.get(id)?.ids ?? pinnedDrawnIds;
 	/**
 	 * The move a menu item or the chord performs (issue #693).
 	 *
@@ -3580,21 +3657,31 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * Silence there would read as a broken key, which is the failure
 	 * `project-board.tsx` names for its own grip.
 	 */
-	const moveBoundarySentence = (sessionId: string) =>
-		pinMoveBoundaryNote(
+	const moveBoundarySentence = (sessionId: string) => {
+		const shown = pinBucketIds(sessionId);
+		/*
+		 * The group is named only where its heading is drawn: "By tag" over pins that
+		 * are all Untagged draws no heading, and there the list IS the pinned chats.
+		 */
+		const bucket = pinnedLoneUntagged
+			? undefined
+			: pinnedBuckets.get(sessionId);
+		return pinMoveBoundaryNote(
 			rowLabel(sessionId),
-			pinnedIndex.get(sessionId) ?? 0,
-			pinnedDrawnIds.length,
+			Math.max(0, shown.indexOf(sessionId)),
+			shown.length,
+			bucket?.id === "untagged" ? t("ui.chat.tags.untagged") : bucket?.name,
 		);
+	};
 	const movePinnedRow = (
 		sessionId: string,
 		direction: PinMoveStep,
 		follow: boolean,
 	) => {
-		const at = pinnedIndex.get(sessionId);
-		if (at === undefined) return;
+		if (!pinnedIndex.has(sessionId)) return;
+		const shown = pinBucketIds(sessionId);
 		const label = rowLabel(sessionId);
-		if (!canMovePinnedRow(pinnedDrawnIds, sessionId, direction)) {
+		if (!canMovePinnedRow(shown, sessionId, direction)) {
 			announcePinMove(moveBoundarySentence(sessionId));
 			return;
 		}
@@ -3610,7 +3697,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				(row) => row.session_id,
 			),
 			view.pins,
-			pinnedDrawnIds,
+			shown,
 			sessionId,
 			direction,
 		);
@@ -3633,7 +3720,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * correction is asked to stand down - a move is not a section change (Q1, R3).
 		 */
 		rememberMovedRow(sessionId, follow, null, "row", false);
-		const drawn = pinnedOrder(pinnedCatalogueIds, next);
+		const drawn = pinnedOrder(shown, next);
 		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
 	};
 	/**
@@ -3734,17 +3821,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * section does not own), and a slot computed from an array would then count a
 	 * row the pointer cannot cross.
 	 */
-	const pinBucketIds = (id: string) =>
-		tagBucketRowIds(
-			orderedPinned,
-			tagCategories,
-			tagsAvailable &&
-				view.tagsEnabled &&
-				groupBy === "section" &&
-				!query.trim(),
-			id,
-		);
-
 	const pinDropTargetRef = useRef<string | null>(null);
 	const [pinHeaderTarget, setPinHeaderTarget] = useState(false);
 	const pinDropAllowedRef = useRef(true);
@@ -3938,12 +4014,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	const dropPinnedRow = (sessionId: string, slot: number) => {
 		const label = rowLabel(sessionId);
+		const shown = pinBucketIds(sessionId);
 		const next = movePinnedOrderTo(
 			pinnedRows([...listed, ...heldRows], pinsEnabled).map(
 				(row) => row.session_id,
 			),
 			view.pins,
-			pinBucketIds(sessionId),
+			shown,
 			sessionId,
 			slot,
 		);
@@ -3971,7 +4048,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * scrolled list by a whole row after every downward drop (R3).
 		 */
 		rememberMovedRow(sessionId, false, null, "row", false);
-		const drawn = pinnedOrder(pinnedCatalogueIds, next);
+		const drawn = pinnedOrder(shown, next);
 		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
 	};
 	const settlePinDrag = (commit: boolean, point?: { x: number; y: number }) => {
@@ -4037,7 +4114,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * Both tag arrangements re-tag by drag (design §2.8): in Tag mode a drop onto
 		 * a header or body is the most direct gesture the list has.
 		 */
-		enabled: tagRowsGrouped,
+		enabled: tagRowsGrouped || pinnedByTag,
 		arm: (id) => {
 			announcePinMove(t("ui.chat.tags.move_armed", { name: rowLabel(id) }));
 			/*
@@ -4671,7 +4748,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 		(key): key is ChatListSection =>
 			key !== "needs_you" && key !== "pinned" && !isEntitySection(key),
 	);
-	const pinnedShown = isSectionShown(view, "pinned");
 	/*
 	 * Bulk Mark all read attaches to the passive `Unread` heading when shown and
 	 * non-empty, or falls back to the first visible passive section below Pinned
@@ -5170,20 +5246,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 				: null,
 		[groupBy, tagModeRows, tagCategories, tagRowsGrouped],
 	);
-	const pinnedTagGroups = useMemo(
-		() =>
-			pinnedShown && groupBy === "section" && pinned.length > 0
-				? groupChatsByTag(orderedPinned, tagCategories, tagRowsGrouped)
-				: null,
-		[
-			pinnedShown,
-			groupBy,
-			pinned.length,
-			orderedPinned,
-			tagCategories,
-			tagRowsGrouped,
-		],
-	);
 	const sectionTagGroups = useMemo(() => {
 		if (groupBy !== "section" || !tagRowsGrouped) return null;
 		// In Time sections, optional tag folders can reorder or even hide
@@ -5208,6 +5270,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 		scope: string,
 		topLevel = false,
 		pregrouped?: TagGroup<CanonicalSessionRow>[] | null,
+		/*
+		 * `false` draws each group's wrapper and body WITHOUT its header: Pinned under
+		 * "By tag" when every pin is Untagged, where a lone "Untagged N" heading would
+		 * label the whole list with the absence of a tag. The wrapper stays because the
+		 * row drag arms from it (`use-chat-tag-drag`), and the fold is ignored because
+		 * the header that would undo it is not drawn.
+		 */
+		headed = true,
 	) => {
 		const loaded =
 			pregrouped !== undefined
@@ -5242,7 +5312,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * folded group still lands, and the rising count confirms it (the fold
 			 * is not sprung open under the pointer - `toggleTagDisclosure` says why).
 			 */
-			const collapsed = tagGroupCollapsed(expanded, bucket.id);
+			const collapsed = headed && tagGroupCollapsed(expanded, bucket.id);
 			const bodyId = tagGroupBodyId(scope, bucket.id);
 			const headingId = topLevel ? `${bodyId}-heading` : undefined;
 			/*
@@ -5295,37 +5365,40 @@ export const ChatSidebar = memo(function ChatSidebar({
 					{...(collapsed ? { "data-chat-tag-collapsed": "" } : {})}
 					className="[&[data-tag-drop-preview]_[data-chat-row]]:bg-row-selected [&[data-tag-drop-preview]_[data-session-row]]:bg-row-selected"
 				>
-					<ChatTagHeader
-						id={bucket.id}
-						name={bucket.name}
-						count={bucket.rows.length}
-						above={visibleTags[visibleTags.indexOf(bucket.id) - 1] ?? null}
-						below={visibleTags[visibleTags.indexOf(bucket.id) + 1] ?? null}
-						announce={announcePinMove}
-						headingId={headingId}
-						look={tagHeaderLook}
-						live={topLevel ? foldedLiveCue(bucket.rows, collapsed) : null}
-						attentionCount={
-							collapsed ? bucket.rows.filter(needsSidebarAttention).length : 0
-						}
-						disclosure={{
-							collapsed,
-							bodyId,
-							onToggle: () =>
-								setExpanded((current) =>
-									toggleTagDisclosure(current, bucket.id),
-								),
-						}}
-					/>
+					{headed ? (
+						<ChatTagHeader
+							id={bucket.id}
+							name={bucket.name}
+							count={bucket.rows.length}
+							above={visibleTags[visibleTags.indexOf(bucket.id) - 1] ?? null}
+							below={visibleTags[visibleTags.indexOf(bucket.id) + 1] ?? null}
+							announce={announcePinMove}
+							headingId={headingId}
+							look={tagHeaderLook}
+							live={topLevel ? foldedLiveCue(bucket.rows, collapsed) : null}
+							attentionCount={
+								collapsed ? bucket.rows.filter(needsSidebarAttention).length : 0
+							}
+							disclosure={{
+								collapsed,
+								bodyId,
+								onToggle: () =>
+									setExpanded((current) =>
+										toggleTagDisclosure(current, bucket.id),
+									),
+							}}
+						/>
+					) : null}
 					<div
 						id={bodyId}
 						hidden={collapsed}
 						data-tag-drop-target={bucket.id}
 						data-tag-drop-body
 					>
-						{tagGroupBodyRows(bucket.rows, expanded, bucket.id).map((row) =>
-							sessionRow(row, false, true),
-						)}
+						{(headed
+							? tagGroupBodyRows(bucket.rows, expanded, bucket.id)
+							: bucket.rows
+						).map((row) => sessionRow(row, false, true))}
 					</div>
 				</div>
 			);
@@ -5358,8 +5431,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	) => {
 		const id = row.session_id;
 		const offersMove = offersPinnedMove(id, nested);
+		const moveIds = offersMove ? pinBucketIds(id) : [];
 		const moveKey = offersMove
-			? `${canMovePinnedRow(pinnedDrawnIds, id, -1) ? 1 : 0}${canMovePinnedRow(pinnedDrawnIds, id, 1) ? 1 : 0}`
+			? `${canMovePinnedRow(moveIds, id, -1) ? 1 : 0}${canMovePinnedRow(moveIds, id, 1) ? 1 : 0}`
 			: "";
 		const readAckKey =
 			readAckNotice?.sessionId === id
@@ -7878,11 +7952,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 			if (target && !target.closest("[hidden]")) {
 				holdPageAnchor(list, anchor);
 				target.focus({ preventScroll: true });
-			} else if (sectionTagGroups) {
+			} else if (sectionTagGroups || pinnedTagGroups) {
 				// The last question can return to a folded folder. The same tag
 				// occurs in multiple sections; follow the actual destination,
 				// not the first chevron with its name. Never unfold on expiry.
-				const folders = { pinned: pinnedTagGroups, ...sectionTagGroups.groups };
+				const folders = {
+					pinned: pinnedTagGroups,
+					...sectionTagGroups?.groups,
+				};
 				for (const [scope, groups] of Object.entries(folders)) {
 					const folder = groups?.find((group) =>
 						group.rows.some((row) => row.session_id === anchor.id),
@@ -7947,6 +8024,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const menuOpenedByKeyboard = useRef(false);
 	const menuFocusReturnRef = useRef<HTMLElement | null>(null);
 	const menuHandedOffFocusRef = useRef(false);
+	/** The row this menu just pinned; every other hand-off leaves it null. */
+	const menuPinnedRowRef = useRef<string | null>(null);
 	const lastSessionMenuIdRef = useRef<string | null>(null);
 	const lastEntityMenuKeyRef = useRef<string | null>(null);
 	const reviewAfterMenuClose = useRef<(() => void) | null>(null);
@@ -10048,7 +10127,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 								false,
 								null,
 							)
-						: taggedRows(orderedPinned, "pinned", false, pinnedTagGroups)}
+						: taggedRows(
+								orderedPinned,
+								"pinned",
+								false,
+								pinnedTagGroups,
+								!pinnedLoneUntagged,
+							)}
 					{/*
 					 * THE INSERTION INDICATOR, and it exists ONLY while a drag does: a 2px line in
 					 * the gap the row would land in, `bg-accent`'s colour step and nothing else -
@@ -10824,11 +10909,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 									openSessionMenu.nested,
 								)
 							: false;
+					const menuMoveIds = activeMenuRow
+						? pinBucketIds(activeMenuRow.session_id)
+						: [];
 					const menuUp = activeMenuRow
-						? canMovePinnedRow(pinnedDrawnIds, activeMenuRow.session_id, -1)
+						? canMovePinnedRow(menuMoveIds, activeMenuRow.session_id, -1)
 						: false;
 					const menuDown = activeMenuRow
-						? canMovePinnedRow(pinnedDrawnIds, activeMenuRow.session_id, 1)
+						? canMovePinnedRow(menuMoveIds, activeMenuRow.session_id, 1)
 						: false;
 					const menuShowDelete =
 						activeMenuRow !== undefined &&
@@ -10879,6 +10967,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 											menuHandedOffFocusRef.current = false;
 											menuFocusReturnRef.current = null;
 											menuOpenedByKeyboard.current = false;
+											/*
+											 * A pin commits while this menu still traps focus, so the
+											 * trap takes back the caret the pin placed; place it again
+											 * now that the menu is gone.
+											 */
+											const pinnedId = menuPinnedRowRef.current;
+											menuPinnedRowRef.current = null;
+											if (pinnedId) foldedPinStop(pinnedId)?.focus();
 											return;
 										}
 										if (tagRow) return;
@@ -10930,6 +11026,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 									{pinsEnabled && activeMenuRow.pinned !== undefined && (
 										<DropdownMenuItem
 											onSelect={() => {
+												menuPinnedRowRef.current = activeMenuRow.session_id;
 												menuHandedOffFocusRef.current = true;
 												handleToggleRowPin(activeMenuRow, {
 													follow: true,

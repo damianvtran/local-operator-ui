@@ -191,6 +191,36 @@
 		"length": "Three short sentences; no length cap, keep every fact. English is 141 characters.",
 		"note": "\"Needs you\", \"Pinned\" and \"Running\" are the sidebar's own heading names; keep them matching. \"Off\" and \"On\" are the labels of the two tabs."
 	},
+	"ui.settings.appearance.sidebar.pinned_label": {
+		"role": "Row label for how the Pinned section of the sidebar is arranged",
+		"tone": "Neutral noun phrase in sentence case.",
+		"length": "Field label beside a three-option control; two words. English is 12 characters.",
+		"note": "Pinned is the sidebar section that holds the chats the reader pinned to the top. It matches the section heading \"Pinned\"."
+	},
+	"ui.settings.appearance.sidebar.pinned_description": {
+		"role": "Help text under the Pinned chats control",
+		"tone": "Plain explanatory prose.",
+		"length": "Four short sentences; no length cap, keep every fact. English is 241 characters.",
+		"note": "\"As today\", \"One list\" and \"By tag\" are the labels of the three tabs; keep them matching. \"Pinned\" is the sidebar section's name. \"Tag groups\" are the headings that group chats by their tag. \"Grouped by time\" means the sidebar's Group by is Time section. \"Time sections are split by tag\" refers to the Split time sections by tag switch in the sidebar's View options; keep that wording consistent with it."
+	},
+	"ui.settings.appearance.sidebar.pinned_today": {
+		"role": "Tab label: keep the Pinned section as it is now",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; two words. English is 8 characters.",
+		"note": "Today's setting. \"Today\" here means \"as it is now\", not the time heading \"Today\". Pairs with \"One list\" and \"By tag\"."
+	},
+	"ui.settings.appearance.sidebar.pinned_list": {
+		"role": "Tab label: Pinned is one list in the reader's own order",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; two words. English is 8 characters.",
+		"note": "Pairs with \"As today\" and \"By tag\"."
+	},
+	"ui.settings.appearance.sidebar.pinned_tag": {
+		"role": "Tab label: Pinned is split into groups, one per tag",
+		"tone": "Short option label, sentence case.",
+		"length": "Segmented-control tab; two words. English is 6 characters.",
+		"note": "Pairs with \"As today\" and \"One list\"."
+	},
 	"ui.settings.appearance.sidebar.nav_style_label": {
 		"role": "Row label for the choice between a list and a row of icons for the sidebar destinations (Agents, Library, Browser and the like)",
 		"tone": "Neutral noun phrase in sentence case.",

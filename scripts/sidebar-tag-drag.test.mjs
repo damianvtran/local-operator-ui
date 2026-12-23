@@ -28,7 +28,7 @@ const {
 	chatTagBucket,
 	movedTagAssignment,
 	groupChatsByTag,
-	tagBucketRowIds,
+	tagBucketsByRow,
 	movePinnedOrderTo,
 	pinDragSlot,
 	tagDropTargetAt,
@@ -46,6 +46,11 @@ const row = (session_id, primary, tags = primary ? [primary] : []) => ({
 	primary,
 	tags: tags.map((id) => ({ id, name: id })),
 });
+
+/** The rows a move of `id` counts over, as the sidebar reads them. */
+const tagBucketRowIds = (rows, tags, enabled, id) =>
+	tagBucketsByRow(groupChatsByTag(rows, tags, enabled)).get(id)?.ids ??
+	rows.map((item) => item.session_id);
 
 test("hold boundary is 180 ms with inclusive 5px slop; scroll never arms", () => {
 	assert.equal(tagDragPhase(0, 0), "pending");

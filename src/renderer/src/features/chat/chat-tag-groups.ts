@@ -84,21 +84,24 @@ export function draftPrimary(
 	return primary !== null && ids.includes(primary) ? primary : (ids[0] ?? null);
 }
 
-/** Reorder only within the visual bucket. The flat fallback is intentional:
- * tags disabled, no occupied tags, and search must retain the shipped order. */
-export function tagBucketRowIds<
-	T extends { session_id: string; tags?: TagRef[]; primary?: string | null },
->(
-	rows: readonly T[],
-	categories: readonly TagCategory[],
-	enabled: boolean,
-	id: string,
-): string[] {
-	const groups = groupChatsByTag(rows, categories, enabled);
-	return (
-		groups?.find((group) => group.rows.some((row) => row.session_id === id))
-			?.rows ?? rows
-	).map((row) => row.session_id);
+/** The group a row is drawn in, as the ids a reorder of that row may cross. */
+export type TagBucket = { id: string; name: string; ids: readonly string[] };
+
+/**
+ * Every grouped row's own bucket, keyed by session id, from the groups the section
+ * DRAWS (never regrouped per row). A row with no entry is in no group: tags
+ * disabled, no registry and search all keep the shipped flat order, so the caller
+ * falls back to the whole list there.
+ */
+export function tagBucketsByRow<T extends { session_id: string }>(
+	groups: readonly TagGroup<T>[] | null,
+): ReadonlyMap<string, TagBucket> {
+	const buckets = new Map<string, TagBucket>();
+	for (const { id, name, rows } of groups ?? []) {
+		const bucket = { id, name, ids: rows.map((row) => row.session_id) };
+		for (const rowId of bucket.ids) buckets.set(rowId, bucket);
+	}
+	return buckets;
 }
 
 /** A Tag-mode group: a loaded bucket, or a tag whose chats are all unloaded. */

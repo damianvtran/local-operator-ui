@@ -23,6 +23,7 @@ import type {
 	SidebarBadgeStyle,
 	SidebarDensity,
 	SidebarNavStyle,
+	SidebarPinnedChats,
 	SidebarRowDots,
 	SidebarTagHeadings,
 } from "@features/chat/sidebar-appearance";
@@ -69,37 +70,43 @@ const ChoiceRow = <V extends string>({
 		<div
 			data-search-row={searchRow}
 			data-search-control=""
-			className="flex items-start justify-between gap-4"
+			// The row is its own container, so it stacks by the width IT has (the
+			// settings column is narrower than the window): at 480px or less the control
+			// drops under the label and its help instead of squeezing them, which the
+			// longer Russian and Urdu labels did at 414px. Wider is unchanged.
+			className="@container/choicerow"
 		>
-			<div className="min-w-0 flex-1">
-				<span
-					id={labelId}
-					className="flex min-h-6 items-center text-body text-ink"
-				>
-					{label}
-				</span>
-				<p className="mt-0.5 max-w-2xl text-body-sm text-ink-muted">
-					{description}
-				</p>
-				{hint ? (
-					<p className="mt-0.5 max-w-2xl text-body-sm text-ink-dim">{hint}</p>
-				) : null}
-			</div>
-			{/* Fixed height, matching `ToggleSetting`, so the row's baseline holds. */}
-			<div className="flex min-h-6 shrink-0 items-center">
-				<Tabs value={value} onValueChange={(next) => onChange(next as V)}>
-					<TabsList aria-labelledby={labelId}>
-						{choices.map((choice) => (
-							<TabsTrigger
-								key={choice.value}
-								value={choice.value}
-								disabled={choice.disabled}
-							>
-								{choice.label}
-							</TabsTrigger>
-						))}
-					</TabsList>
-				</Tabs>
+			<div className="flex items-start justify-between gap-4 @max-[480px]/choicerow:flex-col @max-[480px]/choicerow:items-stretch @max-[480px]/choicerow:gap-2">
+				<div className="min-w-0 flex-1 @max-[480px]/choicerow:flex-none">
+					<span
+						id={labelId}
+						className="flex min-h-6 items-center text-body text-ink"
+					>
+						{label}
+					</span>
+					<p className="mt-0.5 max-w-2xl text-body-sm text-ink-muted">
+						{description}
+					</p>
+					{hint ? (
+						<p className="mt-0.5 max-w-2xl text-body-sm text-ink-dim">{hint}</p>
+					) : null}
+				</div>
+				{/* Fixed height, matching `ToggleSetting`, so the row's baseline holds. */}
+				<div className="flex min-h-6 shrink-0 items-center">
+					<Tabs value={value} onValueChange={(next) => onChange(next as V)}>
+						<TabsList aria-labelledby={labelId}>
+							{choices.map((choice) => (
+								<TabsTrigger
+									key={choice.value}
+									value={choice.value}
+									disabled={choice.disabled}
+								>
+									{choice.label}
+								</TabsTrigger>
+							))}
+						</TabsList>
+					</Tabs>
+				</div>
 			</div>
 		</div>
 	);
@@ -356,6 +363,28 @@ export const SidebarBadgeStyleSetting: FC<{
 	);
 };
 
+export const SidebarPinnedChatsSetting: FC<{
+	value: SidebarPinnedChats;
+	onChange: (next: SidebarPinnedChats) => void;
+	searchRow?: string;
+}> = ({ value, onChange, searchRow = "appearance.sidebar-pinned" }) => {
+	useI18nLocale();
+	return (
+		<ChoiceRow
+			label={t(`${BASE}.pinned_label`)}
+			description={t(`${BASE}.pinned_description`)}
+			choices={[
+				{ value: "today", label: t(`${BASE}.pinned_today`) },
+				{ value: "list", label: t(`${BASE}.pinned_list`) },
+				{ value: "tag", label: t(`${BASE}.pinned_tag`) },
+			]}
+			value={value}
+			onChange={onChange}
+			searchRow={searchRow}
+		/>
+	);
+};
+
 /**
  * The Sidebar group of Settings > Appearance, bound to the real stores: the four
  * rows, then the preview that follows them.
@@ -421,6 +450,10 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 				value={appearance.foldHeadings}
 				onChange={(foldHeadings) => setAppearance({ foldHeadings })}
 			/>
+			<SidebarPinnedChatsSetting
+				value={appearance.pinnedChats}
+				onChange={(pinnedChats) => setAppearance({ pinnedChats })}
+			/>
 			<SidebarNavStyleSetting
 				value={appearance.navStyle}
 				onChange={(navStyle) => setAppearance({ navStyle })}
@@ -433,6 +466,7 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 				groupBy={drawn}
 				// The real list's term for tag sub-headings inside a time section.
 				tagsInSections={tagsAvailable && view.tagsEnabled}
+				tagsAvailable={tagsAvailable}
 				appearance={appearance}
 			/>
 		</fieldset>

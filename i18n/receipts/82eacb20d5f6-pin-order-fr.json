@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "model": "openai/gpt-6.2-sol",
+  "instance": "82eacb20d5f6-pin-order-fr",
+  "session": "82eacb20d5f6",
+  "team": "lopdev",
+  "date": "2026-12-23",
+  "locale": "fr",
+  "namespace": "ui.chat.pin_order",
+  "independence": "Separate audit run, not an author of the translations. Translator identity supplied by the manager: coder, anthropic/claude-opus-5-6, job 0fe26f0db358. Auditor model and session are from this run’s runtime header.",
+  "worktree": "/Users/bentran/workspace/repos/local-operator-ui/.worktrees/sidebar-stack-integration @ 7b92b5e13d4974654d42b5687aa3d8fcf7289195 + frozen uncommitted catalogue files",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242",
+    "fr": "96cdfccf63c6fcafc9efe847fbf02198aad5c87b310ad06298980083270b2fac"
+  },
+  "inputs": {
+    "source": {
+      "path": "src/i18n/catalogues/en/ui.chat.pin_order.json",
+      "sha256": "aac8442268114623c164deadef66ccec898c00ef53474e52fb8b5d7e2eb8e242"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.chat.pin_order.context.json",
+      "sha256": "516066e49fa88eabaa98c0d3b97ee96e75a62a97f338d089c058b4680944e2b2"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/fr/ui.chat.pin_order.json",
+      "sha256": "96cdfccf63c6fcafc9efe847fbf02198aad5c87b310ad06298980083270b2fac"
+    }
+  },
+  "coverage": {
+    "keys": [
+      "ui.chat.pin_order.group_only",
+      "ui.chat.pin_order.group_first",
+      "ui.chat.pin_order.group_last"
+    ],
+    "new_keys": [
+      "ui.chat.pin_order.group_only",
+      "ui.chat.pin_order.group_first",
+      "ui.chat.pin_order.group_last"
+    ]
+  },
+  "policy_sources": [
+    "Desktop AGENTS.md and docs/I18N.md",
+    "Core i18n/glossary.md and i18n/style-guides/fr.md at the desktop HOWTO pin 532fd42d46a5f4b0930f252f2bc33ee517628c91; compared relevant rules with local origin/main 28597a5e1f.",
+    "Desktop ui.chat.tags, ui.chat.sidebar_view and ui.settings.appearance.sidebar catalogues for terminology and local typography."
+  ],
+  "verification": {
+    "mechanical": "Matched all seven supported locales; this target and English have identical three-key sets with no duplicate keys, one each of {name}/{group} per string, both quoted, NFC text and no Cc/Cf control characters. Verified English, context and target SHA-256 against actual bytes.",
+    "source_route": "chat-sidebar.tsx passes the shown bucket index, bucket size and actual tag label or localized Untagged; chat-pin-order.ts selects the only/first/last key for that group.",
+    "locale_review": "Seule, déjà la première, and déjà la dernière agree with conversation épinglée; dans plus the quoted heading confines each statement to that group. The spacing issue below does not change meaning.",
+    "limits": "Source-only; no app, build, install, push or CI. No rendered line/width, mixed-direction name, or screen-reader test. Scoped to the three new group-boundary messages; no verdict on existing flat-list announcements."
+  },
+  "findings": [
+    {
+      "severity": "NIT",
+      "key": "ui.chat.pin_order.group_only",
+      "issue": "Spaces inside both pairs of guillemets are U+00A0. i18n/style-guides/fr.md and the neighbouring desktop sidebar description use U+202F inside guillemets.",
+      "disposition": "Non-blocking; defer typography cleanup."
+    },
+    {
+      "severity": "NIT",
+      "key": "ui.chat.pin_order.group_first",
+      "issue": "Spaces inside both pairs of guillemets are U+00A0. i18n/style-guides/fr.md and the neighbouring desktop sidebar description use U+202F inside guillemets.",
+      "disposition": "Non-blocking; defer typography cleanup."
+    },
+    {
+      "severity": "NIT",
+      "key": "ui.chat.pin_order.group_last",
+      "issue": "Spaces inside both pairs of guillemets are U+00A0. i18n/style-guides/fr.md and the neighbouring desktop sidebar description use U+202F inside guillemets.",
+      "disposition": "Non-blocking; defer typography cleanup."
+    }
+  ]
+}
