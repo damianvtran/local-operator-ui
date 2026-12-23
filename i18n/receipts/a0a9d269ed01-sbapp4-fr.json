@@ -1,0 +1,108 @@
+{
+	"schema": 1,
+	"auditor": "i18n-auditor",
+	"agent": "i18n-auditor",
+	"model": "anthropic/claude-opus-5-5",
+	"instance": "a0a9d269ed01-sbapp4-fr",
+	"session": "a0a9d269ed01",
+	"team": "lopdev",
+	"date": "2026-12-18",
+	"locale": "fr",
+	"namespace": "ui.settings.appearance.sidebar",
+	"independence": "Independent of the translator (i18n-translator, anthropic/claude-sonnet-5-5, job 7685e7835e28 delegated by the lopdev manager) for the 9 new keys; this auditor did not write the translation. Supersedes receipt e611c8bf3321-sbapp3-fr because the file bytes changed.",
+	"worktree": ".worktrees/sidebar-appearance-4 @ 782301dcce + uncommitted catalogue files",
+	"status": "passed",
+	"result": "clean-with-findings",
+	"sha256": {
+		"en": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd",
+		"fr": "6289ba29b1c88aa5204ddecb5d00091e2ff7ebe284ce1ead131dd3663df82b4e"
+	},
+	"inputs": {
+		"source": {
+			"path": "src/i18n/catalogues/en/ui.settings.appearance.sidebar.json",
+			"sha256": "523874d3894c41e9c448802cb1122ec2297e284650bb7ea5ab1c6543f24b35bd"
+		},
+		"context": {
+			"path": "src/i18n/catalogues/en/ui.settings.appearance.sidebar.context.json",
+			"sha256": "ae383dd5692dc7da2dadaa0b40a460c6f6f5f4b9dae062862ecf645e1e74801c"
+		},
+		"target": {
+			"path": "src/i18n/catalogues/fr/ui.settings.appearance.sidebar.json",
+			"sha256": "6289ba29b1c88aa5204ddecb5d00091e2ff7ebe284ce1ead131dd3663df82b4e"
+		}
+	},
+	"coverage": {
+		"keys": [
+			"ui.settings.appearance.sidebar.heading",
+			"ui.settings.appearance.sidebar.group_by_description",
+			"ui.settings.appearance.sidebar.group_by_other_hint",
+			"ui.settings.appearance.sidebar.density_label",
+			"ui.settings.appearance.sidebar.density_description",
+			"ui.settings.appearance.sidebar.density_comfortable",
+			"ui.settings.appearance.sidebar.density_compact",
+			"ui.settings.appearance.sidebar.time_label",
+			"ui.settings.appearance.sidebar.time_description",
+			"ui.settings.appearance.sidebar.pictures_label",
+			"ui.settings.appearance.sidebar.pictures_description",
+			"ui.settings.appearance.sidebar.on",
+			"ui.settings.appearance.sidebar.off",
+			"ui.settings.appearance.sidebar.preview_caption",
+			"ui.settings.appearance.sidebar.preview_chat_launch",
+			"ui.settings.appearance.sidebar.preview_chat_report",
+			"ui.settings.appearance.sidebar.preview_chat_question",
+			"ui.settings.appearance.sidebar.preview_chat_budget",
+			"ui.settings.appearance.sidebar.preview_tag_work",
+			"ui.settings.appearance.sidebar.preview_tag_home",
+			"ui.settings.appearance.sidebar.colour_label",
+			"ui.settings.appearance.sidebar.colour_description",
+			"ui.settings.appearance.sidebar.row_dots_label",
+			"ui.settings.appearance.sidebar.row_dots_description",
+			"ui.settings.appearance.sidebar.row_dots_unread",
+			"ui.settings.appearance.sidebar.row_dots_unread_tag",
+			"ui.settings.appearance.sidebar.tag_headings_label",
+			"ui.settings.appearance.sidebar.tag_headings_description",
+			"ui.settings.appearance.sidebar.tag_headings_standard",
+			"ui.settings.appearance.sidebar.tag_headings_clear",
+			"ui.settings.appearance.sidebar.fold_label",
+			"ui.settings.appearance.sidebar.fold_description",
+			"ui.settings.appearance.sidebar.nav_style_label",
+			"ui.settings.appearance.sidebar.nav_style_description",
+			"ui.settings.appearance.sidebar.nav_style_list",
+			"ui.settings.appearance.sidebar.nav_style_icons",
+			"ui.settings.appearance.sidebar.badges_label",
+			"ui.settings.appearance.sidebar.badges_description",
+			"ui.settings.appearance.sidebar.badges_count",
+			"ui.settings.appearance.sidebar.badges_dot",
+			"ui.settings.appearance.sidebar.badges_off"
+		],
+		"new_keys": [
+			"ui.settings.appearance.sidebar.nav_style_label",
+			"ui.settings.appearance.sidebar.nav_style_description",
+			"ui.settings.appearance.sidebar.nav_style_list",
+			"ui.settings.appearance.sidebar.nav_style_icons",
+			"ui.settings.appearance.sidebar.badges_label",
+			"ui.settings.appearance.sidebar.badges_description",
+			"ui.settings.appearance.sidebar.badges_count",
+			"ui.settings.appearance.sidebar.badges_dot",
+			"ui.settings.appearance.sidebar.badges_off"
+		],
+		"carried_forward": "The 32 keys audited by receipt e611c8bf3321-sbapp3-fr are value-identical to HEAD 782301dcce (checked by script); only the 9 new keys were reviewed for meaning in this pass."
+	},
+	"verification": "Read the 9 new values against English and .context.json; terms compared with this file's 32 existing keys (on/off, row dots, density/tag-heading tab pattern, quote style) and the locale's ui.shell.sidebar_navigation, ui.library.page.more_destinations, ui.agentMessages badge wording and ui.chat.sidebar* terms. Checked: key set and order equal English; no ICU placeholders; NFC; no C0/C1, zero-width or bidi control chars (fr U+202F matches the fr convention); both descriptions keep ‘first tab = as today’; badges_description keeps that Off still shows a dot for anything waiting for your decision; tab labels one word, length compared with existing tabs (no rendered measurement). Notes, not an execution log.",
+	"findings": [
+		{
+			"severity": "MINOR",
+			"id": "FR-1",
+			"key": "ui.settings.appearance.sidebar.badges_label",
+			"issue": "“Pastilles” collided with this file's row_dots_label “Pastilles des lignes” / row_dots_description, where “pastille” means the row dot, so two adjacent settings used one word for different things; the fr glossary for badge is “badge” (ui.agentMessages.settings.session.none “badge seul”). Plain “Badges” (the glossary spelling) was tried and refused by scripts/i18n/locale-parity.test.mjs as byte-identical to English, matching the earlier precedent (tag_headings_standard “Normal”).",
+			"fix": "“Indicateurs”: distinct from the row-dot term “pastille”, not byte-identical to English, ordinary French UI wording for status markers.",
+			"disposition": "fixed in this audit pass (minimal edit to the uncommitted catalogue); final bytes hashed below"
+		},
+		{
+			"severity": "INFO",
+			"key": "ui.settings.appearance.sidebar.nav_style_description",
+			"issue": "“destinations” is rendered as “navigation links” (not ui.library.page.more_destinations' term); this matches the .context.json note (the destination links at the top of the sidebar) and reads clearer in a settings help line.",
+			"disposition": "no action"
+		}
+	]
+}

@@ -63,6 +63,8 @@ export type TeamBridgeNavItem = {
 	path: string;
 	tourTag: string;
 	attention: number;
+	/** A request, hold or invitation waits on the user; unread messages alone do not. */
+	needsYou: boolean;
 	attentionTag: string;
 	attentionName: (count: number) => string;
 };
@@ -172,6 +174,7 @@ export function useTeamBridgeNavItem(
 					: TEAM_BRIDGE_PATH,
 		tourTag: TEAM_BRIDGE_TOUR_TAG,
 		attention: waiting || invitations || unreadTotal,
+		needsYou: waiting > 0 || invitations > 0,
 		attentionTag: TEAM_BRIDGE_BADGE_TAG,
 		attentionName: (count: number) => {
 			/* Requests alone keep their own wording; once holds or outbound/inbound

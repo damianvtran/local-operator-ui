@@ -30,5 +30,14 @@
 	"ui.settings.appearance.sidebar.tag_headings_standard": "Estándar",
 	"ui.settings.appearance.sidebar.tag_headings_clear": "Destacado",
 	"ui.settings.appearance.sidebar.fold_label": "Encabezados plegables",
-	"ui.settings.appearance.sidebar.fold_description": "Desactivado mantiene los encabezados como simples rótulos, como ahora. Activado permite plegar “Acción requerida”, “Fijadas”, “En curso” y los encabezados de tiempo. Lo que plegues se recuerda."
+	"ui.settings.appearance.sidebar.fold_description": "Desactivado mantiene los encabezados como simples rótulos, como ahora. Activado permite plegar “Acción requerida”, “Fijadas”, “En curso” y los encabezados de tiempo. Lo que plegues se recuerda.",
+	"ui.settings.appearance.sidebar.nav_style_label": "Estilo de navegación",
+	"ui.settings.appearance.sidebar.nav_style_description": "Lista es el aspecto actual. Iconos muestra los enlaces de navegación en una sola fila de iconos; pasa el cursor o el foco sobre un icono para ver su nombre.",
+	"ui.settings.appearance.sidebar.nav_style_list": "Lista",
+	"ui.settings.appearance.sidebar.nav_style_icons": "Iconos",
+	"ui.settings.appearance.sidebar.badges_label": "Insignias",
+	"ui.settings.appearance.sidebar.badges_description": "Cantidad es el aspecto actual: un número. Punto muestra un punto pequeño en su lugar. Desactivado oculta los recuentos que solo informan, y sigue mostrando un punto para todo lo que espera tu decisión.",
+	"ui.settings.appearance.sidebar.badges_count": "Cantidad",
+	"ui.settings.appearance.sidebar.badges_dot": "Punto",
+	"ui.settings.appearance.sidebar.badges_off": "Desactivado"
 }

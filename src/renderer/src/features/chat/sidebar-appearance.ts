@@ -33,6 +33,21 @@ export type SidebarRowDots = "unread" | "unread-tag";
 /** `standard` is today's tag group header; `clear` marks it apart from the time headings. */
 export type SidebarTagHeadings = "standard" | "clear";
 
+/**
+ * How the destinations are drawn in the EXPANDED sidebar. `list` is today's column
+ * of labelled rows; `icons` is one line of icon buttons. The collapsed 56px strip
+ * is an icon column already and ignores this.
+ */
+export type SidebarNavStyle = "list" | "icons";
+
+/**
+ * How a destination's waiting count is drawn, in the list and in the icon row.
+ * `count` is today's numbered pill; `dot` is a small dot; `off` hides the
+ * informational counts but keeps a dot for whatever needs the user's action
+ * (`sidebarBadgeMark`). The collapsed strip keeps its corner badge.
+ */
+export type SidebarBadgeStyle = "count" | "dot" | "off";
+
 export type SidebarAppearance = {
 	/** Row height. `comfortable` is today's `min-h-8` (32px). */
 	density: SidebarDensity;
@@ -55,6 +70,10 @@ export type SidebarAppearance = {
 	 * Off keeps today's static headings.
 	 */
 	foldHeadings: boolean;
+	/** `list` is today's labelled rows. */
+	navStyle: SidebarNavStyle;
+	/** `count` is today's numbered pill. */
+	badgeStyle: SidebarBadgeStyle;
 };
 
 export const DEFAULT_SIDEBAR_APPEARANCE: SidebarAppearance = {
@@ -65,6 +84,8 @@ export const DEFAULT_SIDEBAR_APPEARANCE: SidebarAppearance = {
 	rowDots: "unread",
 	tagHeadings: "standard",
 	foldHeadings: false,
+	navStyle: "list",
+	badgeStyle: "count",
 };
 
 const isDensity = (value: unknown): value is SidebarDensity =>
@@ -102,6 +123,16 @@ export function sanitizeSidebarAppearance(
 				? raw.tagHeadings
 				: fallback.tagHeadings,
 		foldHeadings: flag(raw.foldHeadings, fallback.foldHeadings),
+		navStyle:
+			raw.navStyle === "list" || raw.navStyle === "icons"
+				? raw.navStyle
+				: fallback.navStyle,
+		badgeStyle:
+			raw.badgeStyle === "count" ||
+			raw.badgeStyle === "dot" ||
+			raw.badgeStyle === "off"
+				? raw.badgeStyle
+				: fallback.badgeStyle,
 	};
 }
 
@@ -135,4 +166,31 @@ export function sidebarRowDensityClass(
 	density: SidebarDensity | undefined,
 ): string {
 	return density === "compact" ? "min-h-7" : "";
+}
+
+/** What a destination's waiting count draws: the numbered pill, a bare dot, or nothing. */
+export type SidebarBadgeMark = "count" | "dot" | null;
+
+/**
+ * WHAT A DESTINATION'S COUNT DRAWS UNDER A BADGE STYLE.
+ *
+ * THE RULE THAT THE `off` STYLE CANNOT BREAK: something waiting on the user's own
+ * decision never disappears from the sidebar. `needsYou` is the caller's answer to
+ * "does any part of this count wait on the user to act" (an approval, a missed
+ * message from the chief of staff, an agent proposal, a Team Bridge request or
+ * invitation, a notification ask that is still waiting), as against a figure that
+ * only informs (an unread update, an unread message). `off` hides the second kind
+ * and keeps a dot for the first; `dot` shows a dot for both; `count` is today.
+ *
+ * Zero draws nothing in every style, as `AttentionBadge` has always done.
+ */
+export function sidebarBadgeMark(
+	style: SidebarBadgeStyle,
+	count: number,
+	needsYou: boolean,
+): SidebarBadgeMark {
+	if (!(count > 0)) return null;
+	if (style === "dot") return "dot";
+	if (style === "off") return needsYou ? "dot" : null;
+	return "count";
 }
