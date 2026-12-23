@@ -597,6 +597,21 @@ export function useScrollPaging({
 		inputRevision: number;
 	}>({ sample: null, until: 0, inputRevision: 0 });
 	/*
+	 * THE TOP VISIBLE ROW AS IT SAT AT THE LAST TAIL WRITE.
+	 *
+	 * A pinned reader's offset can move without the reader: the browser's scroll
+	 * anchoring lowers `scrollTop` to absorb a reflow above the viewport, and
+	 * that reflow may also leave the range longer than before (a fold closing
+	 * above a streaming tail). The offset alone is then the same shape as a
+	 * reader departing, but the ROW does not move on screen for layout, while a
+	 * real reader scroll moves it by the same delta they travelled. Sample the
+	 * anchor when a tail write lands so `writeLayout` can ask that question
+	 * (2026-12-23: a 6px layout drop inside a +124px chunk was misread as a
+	 * departure, lost the tail pin and then paid one forced layout read per
+	 * streaming commit for the rest of the turn).
+	 */
+	const tailAnchor = useRef<AnchorSample | null>(null);
+	/*
 	 * The offset our own write of `scrollTop` produced, or null. The `scroll`
 	 * event that write fires is our own motion and must never be attributed to
 	 * the reader (clause A).
@@ -1137,11 +1152,33 @@ export function useScrollPaging({
 				 * end of every turn.
 				 */
 				if (departedTail(before, range)) {
-					pinnedRef.current = false;
-					lastReaderDirection.current = "up";
-					lastObservedTop.current = before;
-					lastObservedRange.current = range;
-					return;
+					/*
+					 * A LAYOUT-DRIVEN DROP CAN GROW THE RANGE. The guard above
+					 * treats a lower offset as the reader unless the range
+					 * shortened; that misses the frame where what shrank above
+					 * the viewport was outweighed by what streamed in below, so
+					 * the browser's scroll anchoring lowered the offset and the
+					 * range is still longer than the last one observed. Ask the
+					 * held top row instead: scroll anchoring keeps it at the
+					 * same viewport offset, a reader's travel moves it. When the
+					 * row is gone (or was never sampled) the old reading stands:
+					 * releasing the pin is the safe side for a real departure.
+					 */
+					const prior = tailAnchor.current;
+					const held =
+						prior === null ? null : measureHeld(prior.id, prior.point);
+					const layoutDriven =
+						prior !== null &&
+						held !== null &&
+						Math.abs(held.viewportOffset - prior.viewportOffset) < 0.5;
+					if (!layoutDriven) {
+						pinnedRef.current = false;
+						lastReaderDirection.current = "up";
+						lastObservedTop.current = before;
+						lastObservedRange.current = range;
+						tailAnchor.current = null;
+						return;
+					}
 				}
 				// Skip no-op tail writes (< 0.5px) so we never cancel a native departure
 				// or emit a spurious scroll event; still refresh `lastObservedTop` so a
@@ -1149,12 +1186,14 @@ export function useScrollPaging({
 				if (Math.abs(range - before) < 0.5) {
 					lastObservedTop.current = before;
 					lastObservedRange.current = range;
+					tailAnchor.current = sampleAnchor() ?? null;
 					return;
 				}
 				el.scrollTop = range;
 				const after = el.scrollTop;
 				lastObservedTop.current = after;
 				lastObservedRange.current = range;
+				tailAnchor.current = sampleAnchor() ?? null;
 				acknowledgeOwnWrite(before, after);
 				return;
 			}
@@ -1201,7 +1240,13 @@ export function useScrollPaging({
 			}
 			acknowledgeOwnWrite(before, after);
 		},
-		[containerRef, acknowledgeOwnWrite, departedTail],
+		[
+			containerRef,
+			acknowledgeOwnWrite,
+			departedTail,
+			measureHeld,
+			sampleAnchor,
+		],
 	);
 
 	/** Re-assert the held anchor. Cheap, and a no-op on a stable extent. */
@@ -1350,6 +1395,7 @@ export function useScrollPaging({
 					if (active) {
 						nativeScroll.current = null;
 						pinnedRef.current = false;
+						tailAnchor.current = null;
 					}
 					// A leased navigation can write and release before its scroll
 					// event arrives. Take the new drag baseline on release too.
@@ -1988,6 +2034,8 @@ export function useScrollPaging({
 			until: 0,
 			inputRevision: travel.current.revision,
 		};
+		// A row sampled in the previous conversation cannot speak for this one.
+		tailAnchor.current = null;
 		/*
 		 * The DOM half's measurement state belongs to the conversation too
 		 * (review round 1, R1-6). Left alone, the first input of a NEW conversation
@@ -2199,6 +2247,7 @@ export function useScrollPaging({
 			},
 			releaseTailPin: () => {
 				pinnedRef.current = false;
+				tailAnchor.current = null;
 				lastObservedTop.current = el.scrollTop;
 				lastObservedRange.current = scrollRange(el);
 			},
@@ -2328,7 +2377,10 @@ export function useScrollPaging({
 					return;
 			}
 			if (event.deltaY < 0) {
-				if (scrollRange(el) > 1) pinnedRef.current = false;
+				if (scrollRange(el) > 1) {
+					pinnedRef.current = false;
+					tailAnchor.current = null;
+				}
 				lastReaderDirection.current = "up";
 				beginStartVisit("gesture");
 			} else {
@@ -2371,7 +2423,10 @@ export function useScrollPaging({
 					// The one keystroke that means "start of conversation". Deliberate,
 					// so it re-arms the latch: the terminal UI gives `ctrl+home` the
 					// same standing for the same reason.
-					if (scrollRange(el) > 1) pinnedRef.current = false;
+					if (scrollRange(el) > 1) {
+						pinnedRef.current = false;
+						tailAnchor.current = null;
+					}
 					lastReaderDirection.current = "up";
 					beginStartVisit("key");
 					input("up", false, true);
@@ -2390,7 +2445,10 @@ export function useScrollPaging({
 					 * wheel. A single discrete press stays discrete, which is what the
 					 * latch's own contract wants.
 					 */
-					if (scrollRange(el) > 1) pinnedRef.current = false;
+					if (scrollRange(el) > 1) {
+						pinnedRef.current = false;
+						tailAnchor.current = null;
+					}
 					lastReaderDirection.current = "up";
 					beginStartVisit("key");
 					input("up", event.repeat);
@@ -2408,7 +2466,10 @@ export function useScrollPaging({
 						dragUntil = Number.NEGATIVE_INFINITY;
 						markerPointerId = null;
 						if (event.shiftKey) {
-							if (scrollRange(el) > 1) pinnedRef.current = false;
+							if (scrollRange(el) > 1) {
+								pinnedRef.current = false;
+								tailAnchor.current = null;
+							}
 							lastReaderDirection.current = "up";
 							beginStartVisit("key");
 						} else {
@@ -2657,9 +2718,11 @@ export function useScrollPaging({
 				if (movedUp || movedDown) clearSuspendedPin();
 				if (movedUp) {
 					pinnedRef.current = false;
+					tailAnchor.current = null;
 					lastReaderDirection.current = "up";
 				} else if (fromTail > TAIL_EPS_PX) {
 					pinnedRef.current = false;
+					tailAnchor.current = null;
 				} else if (movedDown) {
 					lastReaderDirection.current = "down";
 					if (fromTail <= 2) {
