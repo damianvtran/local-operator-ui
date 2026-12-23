@@ -1204,9 +1204,16 @@ test("a failed reconciliation keeps stale values locked and retries only the rea
 					await settle(retry, "an uncertain write offers receipt retry");
 					await click(dom, retry());
 				}
-				await settle(() => reads === 2, "authoritative read started");
+				// The refusal and the read it triggers can both finish in microtasks,
+				// before React Query's timer tells the page to paint "saving". So wait
+				// for the painted lock; the read stays open until `refresh` resolves.
+				await settle(
+					() =>
+						reads === 2 &&
+						syncChoice(dom, updates).getAttribute("aria-disabled") === "true",
+					"the controls lock while the authoritative read is open",
+				);
 				const optIn = syncChoice(dom, updates);
-				assert.equal(optIn.getAttribute("aria-disabled"), "true");
 				assert.equal(optIn.getAttribute("aria-checked"), "false");
 				await click(dom, optIn);
 				refresh.resolve({ status: 503 });
