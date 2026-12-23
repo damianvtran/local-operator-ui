@@ -54,6 +54,7 @@ let package = Package(
                 .linkedFramework("Carbon"),
                 .linkedFramework("AVFoundation"),
                 .linkedFramework("AudioToolbox"),
+                .linkedFramework("CoreAudio"),
                 .linkedFramework("ServiceManagement"),
                 .linkedFramework("CryptoKit"),
                 .linkedFramework("UniformTypeIdentifiers"),

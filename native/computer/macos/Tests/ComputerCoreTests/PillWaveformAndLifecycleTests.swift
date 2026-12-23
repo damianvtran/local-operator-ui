@@ -704,7 +704,7 @@ struct PillWaveformAndLifecycleTests {
         #expect(String(decoding: last.dropFirst(5), as: UTF8.self) == #"{"type":"stream.discard","reason":"input_failed"}"#)
     }
 
-    @Test("A route rebuild preserves offsets, ignores retired notifications, and cannot reopen a stopped mic")
+    @Test("A route rebuild preserves offsets, coalesces bursts, ignores retired notifications, and cannot reopen a stopped mic")
     func routeRebuildKeepsStream() async throws {
         let clock = TestVoiceClock()
         let backend = TestVoiceFallbackBackend(supportsFallback: true)
@@ -714,7 +714,10 @@ struct PillWaveformAndLifecycleTests {
         backend.pushPCM(pcm)
         let original = try #require(backend.handles.first)
         original.changeRoute()
-        original.changeRoute() // already queued before detachment
+        original.changeRoute() // rapid duplicate / already queued before detachment
+        // Trailing debounce holds rebuild until CoreAudio finishes settling (~120 ms).
+        #expect(!original.stopped && backend.handles.count == 1)
+        clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
         #expect(original.stopped && coordinator.isListening)
         #expect(backend.startVoiceProcessingFlags == [true, true])
         backend.pushPCM(pcm)
@@ -733,14 +736,16 @@ struct PillWaveformAndLifecycleTests {
 
     @Test("A route change racing Stop tears down the replacement, never reconnects or reports input failure")
     func routeChangeRacingStop() throws {
+        let clock = TestVoiceClock()
         let backend = TestVoiceFallbackBackend(supportsFallback: true)
-        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
         let failures = TestAtomicCounter()
         coordinator.setCallbacks(onSpeechStateChanged: { _ in }, onBargeIn: {}, onUtterance: { _ in },
                                  onInputFailure: { _, _ in failures.increment() })
         try coordinator.enable(bindingId: "route-stop")
         backend.beforeReturn = { [weak coordinator] in coordinator?.disable(discardStream: true) }
         backend.handles.first?.changeRoute()
+        clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
         #expect(!coordinator.listeningRequested && backend.handles.count == 2)
         #expect(backend.handles.allSatisfy { $0.stopped })
         #expect(failures.value == 0)
@@ -1017,6 +1022,735 @@ struct PillWaveformAndLifecycleTests {
         }
         #expect(firstOffset == 0)
         #expect(totalSamples == initialZeroBuffer.count + openingSpeech.count + trailingSpeech.count)
+    }
+
+    @Test("Bluetooth route-change bursts coalesce into one trailing rebuild and cancel cleanly on disable")
+    func routeChangeBurstCoalescingAndCancelOnDisable() throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+
+        try coordinator.enable(bindingId: "b-bt-burst", streamMode: true)
+        let handle1 = try #require(backend.handles.first)
+
+        // Simulate AirPods A2DP -> HFP emitting 4 property notifications over 100 ms.
+        handle1.changeRoute()
+        clock.advance(byMs: 30)
+        handle1.changeRoute()
+        clock.advance(byMs: 30)
+        handle1.changeRoute()
+        clock.advance(byMs: 40)
+        handle1.changeRoute()
+
+        // Still inside the 120 ms trailing debounce window after the 4th notification -> zero rebuilds yet.
+        clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs - 10))
+        #expect(backend.handles.count == 1 && !handle1.stopped)
+
+        // Crossing 120 ms after the final notification triggers ONE clean rebuild on primary HAL.
+        clock.advance(byMs: 15)
+        #expect(backend.handles.count == 2)
+        #expect(backend.startVoiceProcessingFlags == [true, true])
+        #expect(handle1.stopped && backend.handles[1].stopped == false)
+
+        // Disabling mid-debounce cancels the scheduled rebuild cleanly (never opens a 3rd handle).
+        backend.handles[1].changeRoute()
+        clock.advance(byMs: 40)
+        coordinator.disable(discardStream: true)
+        clock.advance(byMs: 500)
+        #expect(backend.handles.count == 2 && !coordinator.hasRunningEngine)
+    }
+
+    @Test("Preroll arms watchdog and route recovery before stream adoption and survives mid-swap stream adoption")
+    func prerollWatchdogAndRouteRecoveryBeforeStreamAdoption() async throws {
+        let queue = DispatchQueue(label: "com.local-operator.computer.test-preroll-recovery")
+        let speech400ms: [Int16] = (0..<6_400).map { i in
+            Int16(sin(2.0 * .pi * 260.0 * Double(i) / 16_000.0) * 0.18 * 32767.0)
+        }
+        let speech200ms: [Int16] = (0..<3_200).map { i in
+            Int16(sin(2.0 * .pi * 300.0 * Double(i) / 16_000.0) * 0.18 * 32767.0)
+        }
+
+        // Scenario A: Stalled tap during preroll recovers via watchdog BEFORE /voice/stream arrives.
+        do {
+            let clock = TestVoiceClock()
+            let backend = TestVoiceFallbackBackend(supportsFallback: true)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+            let capture = VoiceCaptureID(bindingId: "b-stall", requestId: "req-stall", generation: "g-1")
+
+            let startTask = try coordinator.beginInput(bindingId: "b-stall", capture: capture, queue: queue)
+            try await startTask.value
+            #expect(backend.startVoiceProcessingFlags == [true])
+
+            // Zero callbacks arrive for 1200 ms while still in preroll -> watchdog fires and switches to tier 2.
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.voiceProcessingSilenceFallbackMs))
+            #expect(backend.startVoiceProcessingFlags == [true, false])
+            #expect(backend.handles[0].stopped && !backend.handles[1].stopped)
+
+            // Recovered engine delivers speech while still in preroll -> meters RMS cleanly without publishing.
+            backend.pushPCM(speech400ms)
+            #expect(coordinator.latestInputRMS > 0.08)
+
+            // Now /voice/stream arrives and adopts the recovered preroll cleanly.
+            let stream = try coordinator.openVoiceStream(bindingId: "b-stall", streamMode: true, capture: capture)
+            let collector = Task { () -> [Data] in
+                var out: [Data] = []
+                for await frame in stream { out.append(frame) }
+                return out
+            }
+            coordinator.disable()
+            let rawFrames = await collector.value
+            let pcmFrames = try rawFrames
+                .flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }
+                .filter { $0.type == .pcm16 }
+            let totalSamples = pcmFrames.reduce(0) { $0 + max(0, ($1.payload.count - 8) / 2) }
+            #expect(totalSamples == speech400ms.count)
+        }
+
+        // Scenario B: Healthy preroll audio sets tapState = .signal and does NOT falsely fall back,
+        // and a Bluetooth route-change burst during preroll coalesces into ONE rebuild preserving speech.
+        do {
+            let clock = TestVoiceClock()
+            let backend = TestVoiceFallbackBackend(supportsFallback: true)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+            let capture = VoiceCaptureID(bindingId: "b-route-preroll", requestId: "req-route", generation: "g-2")
+
+            let startTask = try coordinator.beginInput(bindingId: "b-route-preroll", capture: capture, queue: queue)
+            try await startTask.value
+
+            backend.pushPCM(speech200ms)
+            // Advance 1200 ms -> tapState was .signal during preroll, so NO fallback!
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.voiceProcessingSilenceFallbackMs))
+            #expect(backend.startVoiceProcessingFlags == [true])
+
+            // Emit a 3-notification Bluetooth HFP burst during preroll.
+            let handle1 = try #require(backend.handles.first)
+            handle1.changeRoute()
+            clock.advance(byMs: 30)
+            handle1.changeRoute()
+            clock.advance(byMs: 30)
+            handle1.changeRoute()
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
+            #expect(backend.startVoiceProcessingFlags == [true, true])
+            #expect(handle1.stopped && !backend.handles[1].stopped)
+
+            // Replacement delivers more opening speech before adoption; BOTH pre- and post-route speech survive.
+            backend.pushPCM(speech400ms)
+            let stream = try coordinator.openVoiceStream(bindingId: "b-route-preroll", streamMode: true, capture: capture)
+            let collector = Task { () -> [Data] in
+                var out: [Data] = []
+                for await frame in stream { out.append(frame) }
+                return out
+            }
+            coordinator.disable()
+            let rawFrames = await collector.value
+            let pcmFrames = try rawFrames
+                .flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }
+                .filter { $0.type == .pcm16 }
+            let totalSamples = pcmFrames.reduce(0) { $0 + max(0, ($1.payload.count - 8) / 2) }
+            #expect(totalSamples == speech200ms.count + speech400ms.count)
+        }
+
+        // Scenario C: /voice/stream adopts preroll WHILE recoverInput is mid-swap (engineHandle == nil).
+        do {
+            let clock = TestVoiceClock()
+            let backend = TestVoiceFallbackBackend(supportsFallback: true, startupPCM: speech200ms)
+            let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+            let capture = VoiceCaptureID(bindingId: "b-midswap", requestId: "req-midswap", generation: "g-3")
+
+            let startTask = try coordinator.beginInput(bindingId: "b-midswap", capture: capture, queue: queue)
+            try await startTask.value
+
+            let adoptedStreamBox = OSAllocatedUnfairLock<AsyncStream<Data>?>(initialState: nil)
+            backend.beforeReturn = { [weak coordinator] in
+                guard let coordinator else { return }
+                let stream = try coordinator.openVoiceStream(bindingId: "b-midswap", streamMode: true, capture: capture)
+                adoptedStreamBox.withLock { $0 = stream }
+            }
+            backend.handles.first?.changeRoute()
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
+
+            let stream = try #require(adoptedStreamBox.withLock { $0 })
+            let collector = Task { () -> [Data] in
+                var out: [Data] = []
+                for await frame in stream { out.append(frame) }
+                return out
+            }
+            #expect(coordinator.isStreamMode && backend.handles.count == 2)
+            backend.pushPCM(speech200ms)
+            coordinator.disable()
+            let rawFrames = await collector.value
+            let pcmFrames = try rawFrames
+                .flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }
+                .filter { $0.type == .pcm16 }
+            let totalSamples = pcmFrames.reduce(0) { $0 + max(0, ($1.payload.count - 8) / 2) }
+            // Retained pre-route startupPCM (200ms) + replacement startupPCM (200ms) + live (200ms).
+            #expect(totalSamples == speech200ms.count * 3)
+        }
+    }
+
+    @Test("CoreAudioHALCallbackContext converts mono/stereo/4ch interleaved & non-interleaved formats and handles teardown safely")
+    func coreAudioHALConverterFormatsAndZeroCrashSafety() throws {
+        func computeRMS(_ samples: [Int16]) -> Double {
+            guard !samples.isEmpty else { return 0.0 }
+            let sumSq = samples.reduce(0.0) { acc, s in
+                let d = Double(s) / 32_768.0
+                return acc + d * d
+            }
+            return sqrt(sumSq / Double(samples.count))
+        }
+
+        func makeFloatASBD(sampleRate: Double, channels: UInt32, nonInterleaved: Bool) -> AudioStreamBasicDescription {
+            let flags: AudioFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked
+                | (nonInterleaved ? kAudioFormatFlagIsNonInterleaved : 0)
+            let bytesPerFrame = nonInterleaved ? UInt32(MemoryLayout<Float>.size) : channels * UInt32(MemoryLayout<Float>.size)
+            return AudioStreamBasicDescription(
+                mSampleRate: sampleRate,
+                mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: flags,
+                mBytesPerPacket: bytesPerFrame,
+                mFramesPerPacket: 1,
+                mBytesPerFrame: bytesPerFrame,
+                mChannelsPerFrame: channels,
+                mBitsPerChannel: 32,
+                mReserved: 0
+            )
+        }
+
+        func makeInt16ASBD(sampleRate: Double, channels: UInt32, nonInterleaved: Bool) -> AudioStreamBasicDescription {
+            let flags: AudioFormatFlags = kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked
+                | (nonInterleaved ? kAudioFormatFlagIsNonInterleaved : 0)
+            let bytesPerFrame = nonInterleaved ? UInt32(MemoryLayout<Int16>.size) : channels * UInt32(MemoryLayout<Int16>.size)
+            return AudioStreamBasicDescription(
+                mSampleRate: sampleRate,
+                mFormatID: kAudioFormatLinearPCM,
+                mFormatFlags: flags,
+                mBytesPerPacket: bytesPerFrame,
+                mFramesPerPacket: 1,
+                mBytesPerFrame: bytesPerFrame,
+                mChannelsPerFrame: channels,
+                mBitsPerChannel: 16,
+                mReserved: 0
+            )
+        }
+
+        // 1. Mono Float32 across real macOS / Bluetooth rates: 48 kHz, 44.1 kHz, 24 kHz (AirPods HFP), 16 kHz, 8 kHz (BT SCO).
+        for rate: Double in [48_000.0, 44_100.0, 24_000.0, 16_000.0, 8_000.0] {
+            let collected = OSAllocatedUnfairLock<[Int16]>(initialState: [])
+            let ctx = try CoreAudioHALCallbackContext(
+                hardwareFormat: makeFloatASBD(sampleRate: rate, channels: 1, nonInterleaved: false),
+                totalInputChannels: 1,
+                targetSampleRate: 16_000.0
+            ) { buf in
+                let slice = Array(buf)
+                collected.withLock { $0.append(contentsOf: slice) }
+            }
+            defer { ctx.dispose() }
+
+            // Feed 4 consecutive 512-frame callbacks (~phase-continuous 300 Hz sine at 0.25 amplitude -> ~0.1768 RMS).
+            let chunkFrames = 512
+            let chunks = 4
+            for chunk in 0..<chunks {
+                var samples = (0..<chunkFrames).map { i -> Float in
+                    let idx = chunk * chunkFrames + i
+                    return Float(sin(2.0 * .pi * 300.0 * Double(idx) / rate) * 0.25)
+                }
+                samples.withUnsafeMutableBytes { raw in
+                    var abl = AudioBufferList(
+                        mNumberBuffers: 1,
+                        mBuffers: AudioBuffer(
+                            mNumberChannels: 1,
+                            mDataByteSize: UInt32(raw.count),
+                            mData: raw.baseAddress
+                        )
+                    )
+                    ctx.processInputBufferList(&abl)
+                }
+            }
+
+            let out = collected.withLock { $0 }
+            let expected = Double(chunkFrames * chunks) * (16_000.0 / rate)
+            #expect(abs(Double(out.count) - expected) < 64.0, "Rate \(rate): expected ~\(expected) samples, got \(out.count)")
+            let rms = computeRMS(out)
+            #expect(rms > 0.14 && rms < 0.21, "Rate \(rate): expected ~0.177 RMS, got \(rms)")
+        }
+
+        // 2. Stereo Interleaved Float32 @ 48 kHz (USB stereo mic).
+        do {
+            let collected = OSAllocatedUnfairLock<[Int16]>(initialState: [])
+            let ctx = try CoreAudioHALCallbackContext(
+                hardwareFormat: makeFloatASBD(sampleRate: 48_000.0, channels: 2, nonInterleaved: false),
+                totalInputChannels: 2,
+                targetSampleRate: 16_000.0
+            ) { buf in
+                let slice = Array(buf)
+                collected.withLock { $0.append(contentsOf: slice) }
+            }
+            defer { ctx.dispose() }
+
+            let frames = 1_536
+            var interleaved = [Float](repeating: 0, count: frames * 2)
+            for i in 0..<frames {
+                let s = Float(sin(2.0 * .pi * 320.0 * Double(i) / 48_000.0) * 0.30)
+                interleaved[i * 2] = s
+                interleaved[i * 2 + 1] = s
+            }
+            interleaved.withUnsafeMutableBytes { raw in
+                var abl = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+                )
+                ctx.processInputBufferList(&abl)
+            }
+            let out = collected.withLock { $0 }
+            #expect(abs(out.count - 512) < 32)
+            let rms = computeRMS(out)
+            #expect(rms > 0.18 && rms < 0.25, "Stereo interleaved downmix RMS expected ~0.212, got \(rms)")
+        }
+
+        // 3. 4-channel Non-Interleaved Float32 @ 48 kHz (multi-channel interface / aggregate device).
+        do {
+            let collected = OSAllocatedUnfairLock<[Int16]>(initialState: [])
+            let ctx = try CoreAudioHALCallbackContext(
+                hardwareFormat: makeFloatASBD(sampleRate: 48_000.0, channels: 4, nonInterleaved: true),
+                totalInputChannels: 4,
+                targetSampleRate: 16_000.0
+            ) { buf in
+                let slice = Array(buf)
+                collected.withLock { $0.append(contentsOf: slice) }
+            }
+            defer { ctx.dispose() }
+
+            let frames = 1_536
+            var ch0 = (0..<frames).map { Float(sin(2.0 * .pi * 280.0 * Double($0) / 48_000.0) * 0.40) }
+            var ch1 = ch0
+            var ch2 = ch0
+            var ch3 = ch0
+            let ablPtr = AudioBufferList.allocate(maximumBuffers: 4)
+            defer { free(ablPtr.unsafeMutablePointer) }
+            ch0.withUnsafeMutableBytes { r0 in
+                ch1.withUnsafeMutableBytes { r1 in
+                    ch2.withUnsafeMutableBytes { r2 in
+                        ch3.withUnsafeMutableBytes { r3 in
+                            ablPtr[0] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(r0.count), mData: r0.baseAddress)
+                            ablPtr[1] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(r1.count), mData: r1.baseAddress)
+                            ablPtr[2] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(r2.count), mData: r2.baseAddress)
+                            ablPtr[3] = AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(r3.count), mData: r3.baseAddress)
+                            ctx.processInputBufferList(ablPtr.unsafePointer)
+                        }
+                    }
+                }
+            }
+            let out = collected.withLock { $0 }
+            #expect(abs(out.count - 512) < 32)
+            let rms = computeRMS(out)
+            #expect(rms > 0.24 && rms < 0.33, "4-ch non-interleaved downmix RMS expected ~0.283, got \(rms)")
+        }
+
+        // 4. Mono Int16 @ 24 kHz + Stereo Interleaved Int16 @ 48 kHz + oversized frame burst (8,192 frames > 4,096 scratch).
+        do {
+            let collected = OSAllocatedUnfairLock<[Int16]>(initialState: [])
+            let ctx = try CoreAudioHALCallbackContext(
+                hardwareFormat: makeInt16ASBD(sampleRate: 24_000.0, channels: 1, nonInterleaved: false),
+                totalInputChannels: 1,
+                targetSampleRate: 16_000.0,
+                initialInputFrameCapacity: 512
+            ) { buf in
+                let slice = Array(buf)
+                collected.withLock { $0.append(contentsOf: slice) }
+            }
+            defer { ctx.dispose() }
+
+            let frames = 8_192
+            var samples = (0..<frames).map { Int16(sin(2.0 * .pi * 300.0 * Double($0) / 24_000.0) * 0.25 * 32_767.0) }
+            samples.withUnsafeMutableBytes { raw in
+                var abl = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+                )
+                ctx.processInputBufferList(&abl)
+            }
+            let out = collected.withLock { $0 }
+            let expected = Double(frames) * (16_000.0 / 24_000.0)
+            #expect(abs(Double(out.count) - expected) < 64.0)
+            #expect(computeRMS(out) > 0.14)
+        }
+
+        do {
+            let collected = OSAllocatedUnfairLock<[Int16]>(initialState: [])
+            let ctx = try CoreAudioHALCallbackContext(
+                hardwareFormat: makeInt16ASBD(sampleRate: 48_000.0, channels: 2, nonInterleaved: false),
+                totalInputChannels: 2,
+                targetSampleRate: 16_000.0
+            ) { buf in
+                let slice = Array(buf)
+                collected.withLock { $0.append(contentsOf: slice) }
+            }
+            defer { ctx.dispose() }
+
+            let frames = 1_536
+            var interleaved = [Int16](repeating: 0, count: frames * 2)
+            for i in 0..<frames {
+                let s = Int16(sin(2.0 * .pi * 250.0 * Double(i) / 48_000.0) * 0.25 * 32_767.0)
+                interleaved[i * 2] = s
+                interleaved[i * 2 + 1] = s
+            }
+            interleaved.withUnsafeMutableBytes { raw in
+                var abl = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(mNumberChannels: 2, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+                )
+                ctx.processInputBufferList(&abl)
+            }
+            let out = collected.withLock { $0 }
+            #expect(abs(out.count - 512) < 32)
+            #expect(computeRMS(out) > 0.14)
+        }
+
+        // 5. Malformed/empty AudioBufferLists and markStopped/dispose teardown safety.
+        do {
+            let count = TestAtomicCounter()
+            let ctx = try CoreAudioHALCallbackContext(
+                hardwareFormat: makeFloatASBD(sampleRate: 48_000.0, channels: 1, nonInterleaved: false),
+                totalInputChannels: 1,
+                targetSampleRate: 16_000.0
+            ) { _ in
+                count.increment()
+            }
+
+            // mNumberBuffers == 0
+            var zeroBuffers = AudioBufferList(
+                mNumberBuffers: 0,
+                mBuffers: AudioBuffer(mNumberChannels: 0, mDataByteSize: 0, mData: nil)
+            )
+            ctx.processInputBufferList(&zeroBuffers)
+
+            // mData == nil and mDataByteSize == 0
+            var nilData = AudioBufferList(
+                mNumberBuffers: 1,
+                mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: 0, mData: nil)
+            )
+            ctx.processInputBufferList(&nilData)
+            #expect(count.value == 0)
+
+            // markStopped() immediately fences subsequent buffers; double dispose() is idempotent.
+            ctx.markStopped()
+            #expect(ctx.isStopped)
+            var samples = [Float](repeating: 0.25, count: 512)
+            samples.withUnsafeMutableBytes { raw in
+                var abl = AudioBufferList(
+                    mNumberBuffers: 1,
+                    mBuffers: AudioBuffer(mNumberChannels: 1, mDataByteSize: UInt32(raw.count), mData: raw.baseAddress)
+                )
+                ctx.processInputBufferList(&abl)
+            }
+            #expect(count.value == 0)
+            ctx.dispose()
+            ctx.dispose()
+        }
+    }
+
+    @Test("CoreAudioDeviceQueries.DeviceAudioState filters property chatter and catches Bluetooth HFP & hot-swap transitions")
+    func coreAudioDeviceStateRebuildPredicate() {
+        let captured = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: true,
+            nominalSampleRate: 24_000.0,
+            inputChannelCount: 1
+        )
+        // Identical state or negligible float jitter must NOT trigger spurious rebuilds.
+        #expect(!captured.requiresRebuild(comparedTo: captured))
+        let jitter = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: true,
+            nominalSampleRate: 24_000.2,
+            inputChannelCount: 1
+        )
+        #expect(!jitter.requiresRebuild(comparedTo: captured))
+
+        // Sample-rate shift (e.g. AirPods A2DP 48 kHz -> HFP 24 kHz / 16 kHz) MUST rebuild.
+        let rateChanged = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: true,
+            nominalSampleRate: 48_000.0,
+            inputChannelCount: 1
+        )
+        #expect(rateChanged.requiresRebuild(comparedTo: captured))
+
+        // Input channel layout shift (e.g. stereo -> mono or 0 channels) MUST rebuild.
+        let channelsChanged = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: true,
+            nominalSampleRate: 24_000.0,
+            inputChannelCount: 2
+        )
+        #expect(channelsChanged.requiresRebuild(comparedTo: captured))
+
+        // Default input hot-swap MUST rebuild.
+        let defaultSwapped = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 77,
+            isAlive: true,
+            nominalSampleRate: 24_000.0,
+            inputChannelCount: 1
+        )
+        #expect(defaultSwapped.requiresRebuild(comparedTo: captured))
+
+        // Device death (BT disconnect / USB unplug) MUST rebuild.
+        let died = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: false,
+            nominalSampleRate: 24_000.0,
+            inputChannelCount: 1
+        )
+        #expect(died.requiresRebuild(comparedTo: captured))
+    }
+
+    @Test("Post-registration drift check catches changes landed during AudioDeviceStart and falls back when nominal sample rate is omitted")
+    func coreAudioPostRegistrationDriftCheckAndSampleRateFallback() {
+        // 1. Sample-rate fallback prevents infinite rebuild loops on drivers omitting global nominal rate.
+        let fallbackCalled = TestAtomicCounter()
+        let directRate = CoreAudioDeviceQueries.resolveDeviceSampleRate(nominalRate: 24_000.0) {
+            fallbackCalled.increment()
+            return 48_000.0
+        }
+        #expect(directRate == 24_000.0 && fallbackCalled.value == 0)
+
+        let fallbackRate = CoreAudioDeviceQueries.resolveDeviceSampleRate(nominalRate: 0.0) {
+            fallbackCalled.increment()
+            return 48_000.0
+        }
+        #expect(fallbackRate == 48_000.0 && fallbackCalled.value == 1)
+
+        let missingRate = CoreAudioDeviceQueries.resolveDeviceSampleRate(nominalRate: 0.0) { nil }
+        #expect(missingRate == 0.0)
+
+        // 2. One-shot post-registration drift check catches AirPods A2DP -> HFP transition that happened
+        //    during AudioDeviceStart (before edge-triggered listeners were attached).
+        let captured = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: true,
+            nominalSampleRate: 48_000.0,
+            inputChannelCount: 1
+        )
+        let drifted = CoreAudioDeviceQueries.DeviceAudioState(
+            defaultDeviceID: 91,
+            isAlive: true,
+            nominalSampleRate: 24_000.0,
+            inputChannelCount: 1
+        )
+        let queue = DispatchQueue(label: "com.local-operator.computer.test-drift-check")
+
+        // Drifted + active -> notifies exactly once.
+        let driftNotifies = TestAtomicCounter()
+        schedulePostRegistrationDriftCheck(
+            capturedState: captured,
+            queue: queue,
+            queryState: { drifted },
+            isStopped: { false },
+            notify: { driftNotifies.increment() }
+        )
+        queue.sync {}
+        #expect(driftNotifies.value == 1)
+
+        // Unchanged + active -> zero notifications.
+        let stableNotifies = TestAtomicCounter()
+        schedulePostRegistrationDriftCheck(
+            capturedState: captured,
+            queue: queue,
+            queryState: { captured },
+            isStopped: { false },
+            notify: { stableNotifies.increment() }
+        )
+        queue.sync {}
+        #expect(stableNotifies.value == 0)
+
+        // Drifted + already stopped -> suppressed cleanly.
+        let stoppedNotifies = TestAtomicCounter()
+        schedulePostRegistrationDriftCheck(
+            capturedState: captured,
+            queue: queue,
+            queryState: { drifted },
+            isStopped: { true },
+            notify: { stoppedNotifies.increment() }
+        )
+        queue.sync {}
+        #expect(stoppedNotifies.value == 0)
+    }
+
+    @Test("Route change firing after preroll adoption before drainStartupPCM completes preserves buffered opening speech")
+    func routeChangeAfterPrerollAdoptionBeforeDrainCompletesPreservesOpeningSpeech() async throws {
+        let clock = TestVoiceClock()
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let capture = VoiceCaptureID(bindingId: "b-drain-race", requestId: "req-drain", generation: "g-drain")
+
+        let chunk1: [Int16] = (0..<640).map { Int16(sin(2.0 * .pi * 240.0 * Double($0) / 16_000.0) * 0.20 * 32_767.0) }
+        let chunk2: [Int16] = (0..<640).map { Int16(sin(2.0 * .pi * 320.0 * Double($0) / 16_000.0) * 0.20 * 32_767.0) }
+        let chunk3: [Int16] = (0..<640).map { Int16(sin(2.0 * .pi * 400.0 * Double($0) / 16_000.0) * 0.20 * 32_767.0) }
+
+        try coordinator.prepareInput(for: capture)
+        let handle1 = try #require(backend.handles.first)
+        backend.pushPCM(chunk1)
+
+        // During enable()'s drainStartupPCM() replay of chunk1 (`preroll` is already nil while
+        // `startupPCM` is still non-nil []), push chunk2 onto handle1 and fire a debounced route change
+        // BEFORE drainStartupPCM() loops for its second iteration.
+        let triggered = TestAtomicCounter()
+        coordinator.setStreamCallbacks(onPCMChunk: { _, _ in
+            guard triggered.value == 0 else { return }
+            triggered.increment()
+            chunk2.withUnsafeBufferPointer { handle1.onPCM($0) }
+            handle1.changeRoute()
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
+        }, onSilenceGap: nil)
+
+        let stream = try coordinator.openVoiceStream(bindingId: "b-drain-race", streamMode: true, capture: capture)
+        #expect(triggered.value == 1)
+        #expect(backend.handles.count == 2 && handle1.stopped && !backend.handles[1].stopped)
+
+        backend.pushPCM(chunk3)
+        coordinator.disable()
+
+        var frames: [Data] = []
+        for await frame in stream { frames.append(frame) }
+        #expect(frames == [
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 0, pcm16: chunk1),
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 640, pcm16: chunk2),
+            VoiceStreamWireCodec.encodePCMChunk(sampleOffset: 1_280, pcm16: chunk3),
+        ])
+    }
+
+    @Test("CoreAudioHALCallbackContext.selectInputMode routes unpacked 16-bit and Float32 PCM to genericPCM")
+    func coreAudioHALSelectInputModeUnpackedPCM() {
+        // Unpacked 16-bit signed integer in 32-bit container (kAudioFormatFlagIsPacked == 0), mono & stereo.
+        let unpackedMonoInt16 = AudioStreamBasicDescription(
+            mSampleRate: 48_000.0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        let (monoUnpackedMode, _) = CoreAudioHALCallbackContext.selectInputMode(
+            hardwareFormat: unpackedMonoInt16,
+            totalInputChannels: 1
+        )
+        #expect(monoUnpackedMode == .genericPCM(bytesPerFrame: 4))
+
+        let unpackedStereoInt16 = AudioStreamBasicDescription(
+            mSampleRate: 48_000.0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger,
+            mBytesPerPacket: 8,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 8,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        let (stereoUnpackedMode, _) = CoreAudioHALCallbackContext.selectInputMode(
+            hardwareFormat: unpackedStereoInt16,
+            totalInputChannels: 2
+        )
+        #expect(stereoUnpackedMode == .genericPCM(bytesPerFrame: 8))
+
+        // Unpacked 32-bit float (kAudioFormatFlagIsPacked == 0) also routes safely to genericPCM.
+        let unpackedFloat32 = AudioStreamBasicDescription(
+            mSampleRate: 48_000.0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kAudioFormatFlagIsFloat,
+            mBytesPerPacket: 8,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 8,
+            mChannelsPerFrame: 1,
+            mBitsPerChannel: 32,
+            mReserved: 0
+        )
+        let (unpackedFloatMode, _) = CoreAudioHALCallbackContext.selectInputMode(
+            hardwareFormat: unpackedFloat32,
+            totalInputChannels: 1
+        )
+        #expect(unpackedFloatMode == .genericPCM(bytesPerFrame: 8))
+
+        // Packed mono Int16 and packed stereo Int16 still select their fast paths.
+        let packedMonoInt16 = CoreAudioDeviceQueries.makeTargetPCM16Format(sampleRate: 24_000.0)
+        #expect(CoreAudioHALCallbackContext.selectInputMode(hardwareFormat: packedMonoInt16, totalInputChannels: 1).mode == .directMonoInt16)
+        let packedStereoInt16 = AudioStreamBasicDescription(
+            mSampleRate: 48_000.0,
+            mFormatID: kAudioFormatLinearPCM,
+            mFormatFlags: kLinearPCMFormatFlagIsSignedInteger | kLinearPCMFormatFlagIsPacked,
+            mBytesPerPacket: 4,
+            mFramesPerPacket: 1,
+            mBytesPerFrame: 4,
+            mChannelsPerFrame: 2,
+            mBitsPerChannel: 16,
+            mReserved: 0
+        )
+        #expect(CoreAudioHALCallbackContext.selectInputMode(hardwareFormat: packedStereoInt16, totalInputChannels: 2).mode == .downmixInt16)
+    }
+
+    @Test("AVFoundationVoiceBackend 3-tier chain advances directly to AVAudioEngine when primary already fell back to AudioQueue")
+    func threeTierFallbackAdvancesToAVAudioEngineWhenPrimaryFellBackToAudioQueue() throws {
+        let log = OSAllocatedUnfairLock<[String]>(initialState: [])
+        let failHAL = OSAllocatedUnfairLock<Error?>(initialState: nil)
+        let failAQ = OSAllocatedUnfairLock<Error?>(initialState: nil)
+
+        let backend = AVFoundationVoiceBackend(
+            targetSampleRate: 16_000.0,
+            tapBufferSize: 512,
+            halStarter: { onPCM in
+                log.withLock { $0.append("hal") }
+                if let err = failHAL.withLock({ $0 }) { throw err }
+                return TestVoiceEngineHandle(onPCM: onPCM)
+            },
+            audioQueueStarter: { onPCM in
+                log.withLock { $0.append("aq") }
+                if let err = failAQ.withLock({ $0 }) { throw err }
+                return TestVoiceEngineHandle(onPCM: onPCM)
+            },
+            avAudioEngineStarter: { onPCM in
+                log.withLock { $0.append("av") }
+                return TestVoiceEngineHandle(onPCM: onPCM)
+            }
+        )
+
+        // 1. Primary succeeds on HAL -> watchdog recovery (`voiceProcessing: false`) tries AudioQueue (Tier 2).
+        _ = try backend.startAudioEngine(voiceProcessing: true) { _ in }
+        _ = try backend.startAudioEngine(voiceProcessing: false) { _ in }
+        #expect(log.withLock { $0 } == ["hal", "aq"])
+
+        // 2. Primary HAL init fails -> falls back to AudioQueue -> watchdog recovery skips AudioQueue and
+        //    advances directly to AVAudioEngine (Tier 3) instead of repeating AudioQueue.
+        log.withLock { $0.removeAll() }
+        failHAL.withLock { $0 = ComputerAPIError(httpStatus: 500, code: "audio_init_failed", message: "synthetic hal err") }
+        _ = try backend.startAudioEngine(voiceProcessing: true) { _ in }
+        _ = try backend.startAudioEngine(voiceProcessing: false) { _ in }
+        #expect(log.withLock { $0 } == ["hal", "aq", "av"])
+
+        // 3. Once HAL succeeds again on a new primary start, the flag resets so watchdog uses Tier 2 again.
+        log.withLock { $0.removeAll() }
+        failHAL.withLock { $0 = nil }
+        _ = try backend.startAudioEngine(voiceProcessing: true) { _ in }
+        _ = try backend.startAudioEngine(voiceProcessing: false) { _ in }
+        #expect(log.withLock { $0 } == ["hal", "aq"])
+
+        // 4. microphone_unavailable from Tier 1 or Tier 2 rethrows immediately without falling back.
+        log.withLock { $0.removeAll() }
+        failHAL.withLock { $0 = ComputerAPIError(httpStatus: 503, code: "microphone_unavailable", message: "no mic") }
+        #expect(throws: ComputerAPIError.self) {
+            _ = try backend.startAudioEngine(voiceProcessing: true) { _ in }
+        }
+        #expect(log.withLock { $0 } == ["hal"])
+
+        log.withLock { $0.removeAll() }
+        failHAL.withLock { $0 = nil }
+        failAQ.withLock { $0 = ComputerAPIError(httpStatus: 503, code: "microphone_unavailable", message: "no mic") }
+        #expect(throws: ComputerAPIError.self) {
+            _ = try backend.startAudioEngine(voiceProcessing: false) { _ in }
+        }
+        #expect(log.withLock { $0 } == ["aq"])
     }
 
     // MARK: - 4. DiscoveryStore Supersession Protection

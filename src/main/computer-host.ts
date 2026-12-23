@@ -2321,9 +2321,12 @@ type LiveStage =
 	| "fallback"
 	| "failed_closed";
 
-/** Only local clocks, ordinals and public numeric counters, never payloads,
- * voice identifiers or speaker metadata. Derive the same join key locally
- * from an existing dedicated Computer session, not the mutable work session. */
+type LiveFilteredReason = "filtered_bystander" | "insufficient_audio";
+
+/** Only local clocks, ordinals, fixed stage/reason labels and public numeric
+ * counters, never payloads, voice identifiers or speaker metadata. Derive the
+ * same join key locally from an existing dedicated Computer session, not the
+ * mutable work session. */
 function liveTrace(
 	sessionId: string,
 	stream: number,
@@ -2341,12 +2344,17 @@ function liveTrace(
 	let current: Attempt | undefined;
 	const counter = (n?: number | null) =>
 		n != null && Number.isSafeInteger(n) && n >= 0 ? n : undefined;
-	const record = (stage: LiveStage, item?: Attempt) => {
+	const record = (
+		stage: LiveStage,
+		item?: Attempt,
+		reason?: LiveFilteredReason,
+	) => {
 		const now = performance.now();
 		const row = {
 			computer,
 			stream,
 			stage,
+			reason,
 			elapsed_ms: Math.round(now - start),
 			attempt: item?.attempt,
 			attempt_ms: item ? Math.round(now - item.since) : undefined,
@@ -2380,12 +2388,13 @@ function liveTrace(
 			stage: "filtered" | "refused" | "admitted",
 			episode?: number | null,
 			segment?: number,
+			reason?: LiveFilteredReason,
 		) => {
 			// A dispatched turn can outlive this capture and overlap later utterances.
 			const item = utterance(episode);
 			item.segment = counter(segment);
 			current = undefined;
-			record(stage, item);
+			record(stage, item, reason);
 			return (next: LiveTurnStage) => record(next, item);
 		},
 		end: (stage: LiveStage) => record(stage, current),
@@ -6248,10 +6257,14 @@ export class ComputerHostManager {
 					this.relayLiveCue(bindingId, "listening");
 				} else {
 					if (ev.episode_id != null) finishedEpisodes.add(ev.episode_id);
-					if (ev.state === "filtered_bystander")
+					const filterReason: LiveFilteredReason =
+						ev.state === "filtered_bystander"
+							? "filtered_bystander"
+							: "insufficient_audio";
+					if (filterReason === "filtered_bystander")
 						this.voiceLockStats.filteredCount += 1;
 					else this.voiceLockStats.insufficientAudioCount += 1;
-					trace.finish("filtered", ev.episode_id);
+					trace.finish("filtered", ev.episode_id, undefined, filterReason);
 					// A passive check is not a request to repeat. Only unwind an actual
 					// in-progress cue; an idle or working HUD needs no update.
 					this.voiceLockLiveCue = "listening";

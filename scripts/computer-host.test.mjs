@@ -7845,6 +7845,54 @@ test("Live feedback: admission ends checking and late verification cannot replac
 	});
 });
 
+test("Live feedback: voice_flow filtered stage records exact reason for filtered_bystander and insufficient_audio", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-filtered-reasons";
+		const conn = await h.startLive(binding);
+		const prefix = "[computer] voice_flow ";
+		const rows = () =>
+			h.info
+				.filter((line) => line.startsWith(prefix))
+				.map((line) => JSON.parse(line.slice(prefix.length)));
+
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 11 });
+		conn.sendJson({
+			type: "status",
+			state: "filtered_bystander",
+			episode_id: 11,
+		});
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 12 });
+		conn.sendJson({
+			type: "status",
+			state: "insufficient_audio",
+			episode_id: 12,
+		});
+
+		await waitUntil(
+			() => rows().filter((row) => row.stage === "filtered").length === 2,
+		);
+
+		const trace = rows();
+		const filtered = trace.filter((row) => row.stage === "filtered");
+		assert.deepEqual(
+			filtered.map((row) => ({
+				episode_id: row.episode_id,
+				reason: row.reason,
+			})),
+			[
+				{ episode_id: 11, reason: "filtered_bystander" },
+				{ episode_id: 12, reason: "insufficient_audio" },
+			],
+		);
+		for (const row of trace.filter((entry) => entry.stage !== "filtered")) {
+			assert.equal("reason" in row, false);
+		}
+		const stats = h.manager.getVoiceLockStats();
+		assert.equal(stats.filteredCount, 1);
+		assert.equal(stats.insufficientAudioCount, 1);
+	});
+});
+
 test("Live feedback: silent input failure discards without flushing or blaming Voice Lock", async () => {
 	await withRoutedMic(async (h, press) => {
 		const pressEvent = press();

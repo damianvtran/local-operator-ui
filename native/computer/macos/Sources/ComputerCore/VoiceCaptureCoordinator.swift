@@ -135,10 +135,14 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     public typealias SilenceGapCallback = @Sendable (_ bindingId: String, _ gap: VoiceVADEngine.SilenceGap) -> Void
 
     public static let completedSampleExpiryMs: Int = 30_000
-    /// If CoreAudio `VoiceProcessingIO` delivers 1.2 s of pure digital zeros (all samples == 0
-    /// or a stalled tap after `.app` bundle replacement / aggregate route glitch), restart once
-    /// with standard non-VP audio input while keeping the listening session and stream alive.
+    /// If the primary audio capture backend delivers 1.2 s of pure digital zeros (all samples == 0
+    /// or a stalled tap after a Bluetooth profile switch / aggregate route glitch), restart once
+    /// with the secondary capture backend while keeping the listening session and stream alive.
     public static let voiceProcessingSilenceFallbackMs: Int = 1_200
+    /// Trailing debounce window for CoreAudio input-route / format-change bursts (for example
+    /// AirPods A2DP -> HFP transitions emit 2–4 notifications over ~100 ms). Coalescing waits
+    /// until CoreAudio finishes settling so capture rebuilds once instead of thrashing mid-switch.
+    public static let routeChangeDebounceMs: Int = 120
 
     private let backend: any VoiceCaptureBackend
     private let clock: any VoiceCaptureClock
@@ -170,6 +174,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     private var loggedSignal = false
     private var hasFallenBackFromVoiceProcessing = false
     private var inputWatchdog: (any VoiceCaptureCancellable)?
+    private var routeChangeDebounce: (any VoiceCaptureCancellable)?
     private var inputFailure: InputFailureCallback?
 
     // Active Stage B `/voice/stream` subscriber (single owner at a time; bounded FIFO prevents tap blocking).
@@ -401,11 +406,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             throw ComputerAPIError(httpStatus: 409, code: "stale_binding", message: "Cannot replace an active microphone.")
         }
         if let id = preroll {
-            guard id == capture, bindingId == id.bindingId, let handle = engineHandle else {
+            guard id == capture, bindingId == id.bindingId else {
                 lock.unlock()
                 throw ComputerAPIError(httpStatus: 409, code: "stale_binding", message: "Voice press no longer matches.")
             }
             let generation = engineGeneration
+            let hasActiveHandle = (engineHandle != nil)
             preroll = nil
             activeStreamMode = streamMode
             activeStreamSubscriber = subscriber
@@ -420,10 +426,14 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
                 _latestInputRMS = 0.0
                 stageAFallbackLocked = true
             }
-            armInputWatchdogLocked()
+            if hasActiveHandle {
+                armInputWatchdogLocked()
+            }
             lock.unlock()
-            observeInput(handle, generation: generation)
-            if !discardLivePrefix {
+            // `observeInput` is already attached during `startInput` / `recoverInput`.
+            // If a route/watchdog rebuild is mid-swap (`!hasActiveHandle`), `recoverInput`
+            // will arm the watchdog and drain `startupPCM` once the replacement installs.
+            if hasActiveHandle, !discardLivePrefix {
                 drainStartupPCM(generation: generation)
             }
             return
@@ -506,6 +516,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         self.preroll = preroll
         stageAFallbackLocked = false
         _latestInputRMS = 0.0
+        tapState = .absent
+        loggedSignal = false
         return engineGeneration
     }
 
@@ -568,8 +580,13 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         activeBindingId = bindingId
         activeCapture = capture
         hasFallenBackFromVoiceProcessing = false
-        loggedSignal = false
-        if !preparing {
+        if preparing {
+            // Arm the watchdog and route observer immediately during preroll so a stalled
+            // Bluetooth HFP switch or wedged tap recovers BEFORE `/voice/stream` arrives,
+            // while preserving any non-zero signal already delivered synchronously in start().
+            armInputWatchdogLocked(resetTapState: false)
+        } else {
+            loggedSignal = false
             if discardLivePrefix {
                 startupPCM = nil
             }
@@ -577,8 +594,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         }
         lock.unlock()
         previous?.finish()
-        if preparing { return }
         observeInput(handle, generation: startGen)
+        if preparing { return }
         if !discardLivePrefix {
             drainStartupPCM(generation: startGen)
         }
@@ -664,6 +681,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         _latestInputRMS = 0.0
         inputWatchdog?.cancel()
         inputWatchdog = nil
+        routeChangeDebounce?.cancel()
+        routeChangeDebounce = nil
 
         if enabled, engineHandle != nil {
             // Pause continuous-listening VAD dispatch and flush partial speech so zero calibration audio leaks.
@@ -919,6 +938,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         hasFallenBackFromVoiceProcessing = false
         inputWatchdog?.cancel()
         inputWatchdog = nil
+        routeChangeDebounce?.cancel()
+        routeChangeDebounce = nil
         activeSample = nil
         completedSample = nil
         activeSampleWatchdog?.handle.cancel()
@@ -1039,8 +1060,21 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             // Use the stream's existing FIFO budget even if a backend stalls in start().
             let capacity = Self.streamBufferFrames * streamVadEngine.config.streamChunkSamples
             startupPCM?.append(contentsOf: buffer.prefix(max(0, capacity - count)))
-            if preroll != nil { _latestInputRMS = bufferRMS }
+            var firstSignal = false
+            if preroll != nil {
+                _latestInputRMS = bufferRMS
+                firstSignal = hasNonZero && !loggedSignal
+                if hasNonZero {
+                    loggedSignal = true
+                    tapState = .signal
+                } else if tapState == .absent {
+                    tapState = .zeros
+                }
+            }
             lock.unlock()
+            if firstSignal {
+                clock.dispatchAsync { fputs("[voice] tap_signal\n", stderr) }
+            }
             return
         }
         if activeSample != nil {
@@ -1214,10 +1248,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
 
     // Continue checking after the first healthy buffer. A disconnected input can stall
     // later; check the fallback at the same interval rather than listening forever.
-    private func armInputWatchdogLocked() {
+    private func armInputWatchdogLocked(resetTapState: Bool = true) {
         inputWatchdog?.cancel()
         guard backend.supportsVoiceProcessingFallback else { return }
-        tapState = .absent
+        if resetTapState {
+            tapState = .absent
+        }
         let generation = engineGeneration
         inputWatchdog = clock.scheduleAfter(milliseconds: Self.voiceProcessingSilenceFallbackMs) { [weak self] in
             self?.recoverInput(generation: generation, routeChanged: false)
@@ -1226,12 +1262,25 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
 
     private func observeInput(_ handle: any VoiceAudioEngineHandle, generation: UInt64) {
         handle.observeInputChanges { [weak self] in
-            // AVAudioEngine configuration callbacks can run on its internal dispatch
-            // queue. Never stop or rebuild the engine synchronously in that callback.
-            self?.clock.dispatchAsync { [weak self] in
-                self?.recoverInput(generation: generation, routeChanged: true)
-            }
+            // CoreAudio / AVAudioEngine property callbacks can run on internal dispatch
+            // queues and emit bursts over ~100 ms during Bluetooth A2DP -> HFP transitions.
+            // Coalesce rapid notifications with a trailing debounce so hardware rebuilds
+            // once after CoreAudio settles, never synchronously on the listener queue.
+            self?.scheduleRouteRecovery(generation: generation)
         }
+    }
+
+    private func scheduleRouteRecovery(generation: UInt64) {
+        lock.lock()
+        guard enabled, activeSample == nil, engineGeneration == generation, engineHandle != nil else {
+            lock.unlock()
+            return
+        }
+        routeChangeDebounce?.cancel()
+        routeChangeDebounce = clock.scheduleAfter(milliseconds: Self.routeChangeDebounceMs) { [weak self] in
+            self?.recoverInput(generation: generation, routeChanged: true)
+        }
+        lock.unlock()
     }
 
     private func recoverInput(generation: UInt64, routeChanged: Bool) {
@@ -1256,11 +1305,20 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         let voiceProcessing = !hasFallenBackFromVoiceProcessing
         inputWatchdog?.cancel()
         inputWatchdog = nil
+        routeChangeDebounce?.cancel()
+        routeChangeDebounce = nil
         engineGeneration &+= 1
         let next = engineGeneration
-        startupPCM = []
+        // Preserve any non-nil undrained `startupPCM` across a route change (whether still
+        // prerolling OR adopted by `enable()` just before `drainStartupPCM()` completes), while
+        // clearing dead/silent buffers when recovering from a stalled/zero watchdog timeout.
+        if !routeChanged || startupPCM == nil {
+            startupPCM = []
+        }
         engineHandle = nil
         _latestInputRMS = 0
+        tapState = .absent
+        loggedSignal = false
         lock.unlock()
 
         fputs(routeChanged ? "[voice] input_route_changed\n" : "[voice] tap_\(state.rawValue) fallback\n", stderr)
@@ -1283,11 +1341,13 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             return
         }
         engineHandle = replacement
-        loggedSignal = false
-        armInputWatchdogLocked()
+        let stillPrerolling = (preroll != nil)
+        armInputWatchdogLocked(resetTapState: !stillPrerolling)
         lock.unlock()
         observeInput(replacement, generation: next)
-        drainStartupPCM(generation: next)
+        if !stillPrerolling {
+            drainStartupPCM(generation: next)
+        }
     }
 
     private func requireMicrophonePermission(_ message: String) throws {
