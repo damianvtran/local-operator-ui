@@ -3718,19 +3718,23 @@ export function useCanonicalSessionStream(
 	 * refusal is acted on whichever request hears it first. The stream alone is
 	 * not enough: an idle remote conversation can be read with no stream at all.
 	 *
-	 * Only the declared code counts. Any other failure is rethrown untouched and
-	 * reaches the caller's own retry, so a dropped connection keeps its rows.
+	 * Only the declared code counts. Any other failure reaches the caller's own
+	 * retry untouched, so a dropped connection keeps its rows.
+	 *
+	 * NOT `async`, and the caller gets the request's OWN promise: a wrapper would
+	 * hand every page over a microtask later than the request settled, and an open
+	 * is ordered on that turn. The check hangs off the side instead, attached first
+	 * so it has run before the caller's own `catch`.
 	 */
 	const readSession = useCallback(
-		async <T>(
+		<T>(
 			request: Parameters<typeof desktopResult>[0],
 			options?: Parameters<typeof desktopResult>[1],
 		): Promise<T> => {
 			const generation = generationRef.current;
 			const ask = accessAskRef.current;
-			try {
-				return await desktopResult<T>(request, options);
-			} catch (error) {
+			const read = desktopResult<T>(request, options);
+			read.catch((error: unknown) => {
 				if (
 					error instanceof DesktopControlError &&
 					error.status === 403 &&
@@ -3739,8 +3743,8 @@ export function useCanonicalSessionStream(
 					accessAskRef.current === ask
 				)
 					endAccessRef.current?.();
-				throw error;
-			}
+			});
+			return read;
 		},
 		[],
 	);
@@ -7078,8 +7082,9 @@ export function useCanonicalSessionStream(
 		 * the rows to load when access returns. `viewEpoch` still moves, so a page
 		 * already in flight belongs to a view that is gone.
 		 *
-		 * What the reader chose is kept (open turns, dismissed cards, drafts): the
-		 * conversation still exists and can come back.
+		 * Dismissed cards and drafts are kept: the conversation still exists and can
+		 * come back. Expanded turns are not, because the transcript forgets them when
+		 * `viewEpoch` moves, so after Try again they load collapsed.
 		 */
 		const endAccess = () => {
 			// A draft's bridge is not a conversation anyone was reading; see the 404 arm.
