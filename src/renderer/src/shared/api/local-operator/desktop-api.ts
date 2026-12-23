@@ -1085,6 +1085,8 @@ export type DesktopStreamEvent = {
 	 * text for a conversation that is simply gone.
 	 */
 	status?: number;
+	/** The category the refusal body declared (`detail.code`), when it did. */
+	code?: string;
 };
 
 /** What one stream subscription asks the desktop plane for. */

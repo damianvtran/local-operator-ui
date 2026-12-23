@@ -10209,6 +10209,14 @@ export type DesktopStreamEvent = {
 	 * and a frame-budget overflow are failures, not refusals.
 	 */
 	status?: number;
+	/**
+	 * The category the refusal body declared (`detail.code`), when it did.
+	 *
+	 * The status alone cannot say which refusal this was: a 403 is also what the
+	 * plane answers for a rotated token. Absent from every older backend, and a
+	 * reader without it behaves exactly as it did before the field existed.
+	 */
+	code?: string;
 };
 
 /**

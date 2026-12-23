@@ -204,6 +204,138 @@ test("a refused stream carries the status, which is how a 404 is tellable apart"
 	globalThis.fetch = original;
 });
 
+/** One refused subscription, and the single frame it produced. */
+async function refusalFrame(response) {
+	const original = globalThis.fetch;
+	globalThis.fetch = async () => response;
+	const relay = new DesktopStreamRelay("http://127.0.0.1:9/", "token");
+	try {
+		const frame = await new Promise((resolve) => {
+			relay.subscribe({ sessionId: SESSION }, resolve);
+		});
+		const { streamId, ...rest } = frame;
+		assert.equal(typeof streamId, "string");
+		return rest;
+	} finally {
+		relay.dispose();
+		globalThis.fetch = original;
+	}
+}
+
+const refusal = (status, body) =>
+	new Response(typeof body === "string" ? body : JSON.stringify(body), {
+		status,
+		headers: { "Content-Type": "application/json" },
+	});
+
+test("a refusal carries the code its body declared, and nothing else from the body", async () => {
+	assert.deepEqual(
+		await refusalFrame(
+			refusal(403, {
+				detail: { code: "remote_view_denied", text: "studio-mac said no" },
+			}),
+		),
+		{
+			kind: "error",
+			detail: DESKTOP_STREAM_DETAIL.refused(403),
+			status: 403,
+			code: "remote_view_denied",
+		},
+	);
+});
+
+test("a refusal that declares no usable code is the frame it always was", async () => {
+	const plain = (status) => ({
+		kind: "error",
+		detail: DESKTOP_STREAM_DETAIL.refused(status),
+		status,
+	});
+	for (const [status, body] of [
+		[403, { detail: "Forbidden" }],
+		[403, { detail: { text: "no code" } }],
+		[403, { detail: { code: "Not a code: http://host/?token=x" } }],
+		[403, { detail: { code: 7 } }],
+		[503, "{not json"],
+		[503, "null"],
+	])
+		assert.deepEqual(await refusalFrame(refusal(status, body)), plain(status));
+	assert.deepEqual(
+		await refusalFrame(new Response(null, { status: 401 })),
+		plain(401),
+	);
+});
+
+test("a refusal whose body never finishes is still reported", async () => {
+	const stalled = new Response(new ReadableStream({ start() {} }), {
+		status: 403,
+		headers: { "Content-Type": "application/json" },
+	});
+	assert.deepEqual(await refusalFrame(stalled), {
+		kind: "error",
+		detail: DESKTOP_STREAM_DETAIL.refused(403),
+		status: 403,
+	});
+});
+
+/** A refusal whose JSON never ends, counting what is taken from it. */
+function endlessRefusal({ stall = false } = {}) {
+	const chunk = new TextEncoder().encode(`${stall ? "{" : " "}`.repeat(1024));
+	const body = { read: 0, cancelled: false };
+	body.response = new Response(
+		new ReadableStream({
+			pull(controller) {
+				if (stall && body.read > 0) return new Promise(() => undefined);
+				body.read += chunk.byteLength;
+				controller.enqueue(chunk);
+			},
+			cancel() {
+				body.cancelled = true;
+			},
+		}),
+		{ status: 403, headers: { "Content-Type": "application/json" } },
+	);
+	return body;
+}
+
+test("a refusal whose body never ends is read up to a cap, then cancelled", async () => {
+	const body = endlessRefusal();
+	assert.deepEqual(await refusalFrame(body.response), {
+		kind: "error",
+		detail: DESKTOP_STREAM_DETAIL.refused(403),
+		status: 403,
+	});
+	assert.equal(body.cancelled, true);
+	assert.ok(body.read <= 20 * 1024, `read ${body.read} bytes`);
+	const { read } = body;
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	assert.equal(body.read, read, "nothing reads on behind the frame");
+});
+
+test("disposing while a refusal's body is being read cancels it", async () => {
+	const original = globalThis.fetch;
+	const body = endlessRefusal({ stall: true });
+	globalThis.fetch = async () => body.response;
+	const relay = new DesktopStreamRelay("http://127.0.0.1:9/", "token");
+	const frames = [];
+	try {
+		relay.subscribe({ sessionId: SESSION }, (frame) => frames.push(frame));
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.ok(body.read > 0, "the body is being read");
+		assert.equal(body.cancelled, false);
+		relay.dispose();
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		assert.equal(body.cancelled, true, "without waiting for the deadline");
+		assert.deepEqual(
+			frames.filter((frame) => frame.kind === "error"),
+			[],
+			"a stream nobody holds reports no refusal",
+		);
+	} finally {
+		relay.dispose();
+		globalThis.fetch = original;
+	}
+});
+
 /*
  * THE TERMINATOR'S OWN SPELLING, which is the part of the framing above that
  * cannot be inferred from a pure-LF stream.

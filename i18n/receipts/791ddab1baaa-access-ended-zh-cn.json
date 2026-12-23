@@ -1,0 +1,52 @@
+{
+  "instance": "791ddab1baaa-access-ended-zh-cn",
+  "auditor": "i18n-auditor",
+  "model": "anthropic/claude-opus-5-6",
+  "date": "2026-12-23",
+  "locale": "zh-CN",
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "fad9dd3fa504aa9c264f90ed766615c4131f1304",
+  "independence": "Independent i18n-auditor, session 791ddab1baaa. The translations were written by session 8fddd3ba174c on the same model (anthropic/claude-opus-5-6); this session wrote none of the audited bytes.",
+  "scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5. Read with the en context sidecars, the core glossary and the locale style guide at core origin/main. Static audit; no rendered evidence.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+        "zh-CN": "264f68223b230530bc33bc9a039f5c4d6ca32a3322ad317be23f58f4939d0863"
+      },
+      "context_sha256": "99f5b10875ef1cdb5372dab61d1db7149fdf6d23f2d45a550971029d932b975b",
+      "reviewed_keys": [
+        "ui.chat.canonical.access_ended.title",
+        "ui.chat.canonical.access_ended.detail_device",
+        "ui.chat.canonical.access_ended.detail"
+      ],
+      "findings": [
+        {
+          "id": "ZH-1",
+          "severity": "MINOR",
+          "key": "ui.chat.canonical.access_ended.detail_device",
+          "related_keys": [
+            "ui.chat.canonical.access_ended.detail"
+          ],
+          "current": "它在{device}上。在那台设备上允许此设备访问，然后再试一次。",
+          "proposed": "它在{device}上。请在那台设备上允许此设备访问，然后再试一次。",
+          "reason": "The zh-CN guide puts 请 on the first next-step clause of a refusal body; this is a bare imperative. Meaning is clear. Graded MINOR as in earlier receipts for the same omission (1e46a3725c01-zh-CN, ff20f86abb96-dictation-retake-zh-cn).",
+          "disposition": "open, not applied"
+        }
+      ]
+    },
+    "ui.chat.composer": {
+      "status": "passed",
+      "sha256": {
+        "en": "4ba5e6ef351543b8274c91302e19acddf291be9dfd60fe25e5159ed8841de650",
+        "zh-CN": "053f7f3aef98b91f33bacc75394e4057d56ad5e40d8d1196c41ad807dc1b5144"
+      },
+      "context_sha256": "c473f9ca65ee032f3347731d40ae94ca6729fe2762ec9bad3fcc3bf798e6bfb6",
+      "reviewed_keys": [
+        "ui.chat.composer.placeholder.access_ended"
+      ],
+      "findings": []
+    }
+  }
+}

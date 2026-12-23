@@ -153,6 +153,7 @@ export type OpenOutcome =
 	| "settled"
 	| "superseded"
 	| "missing"
+	| "refused"
 	| "left"
 	| "timeout";
 
@@ -282,7 +283,10 @@ export interface OpenTracer {
 		options?: { fallback?: boolean },
 	): void;
 	/** Ends the open trace for `sessionId` with a terminal non-settled outcome. */
-	fail(sessionId: string | null | undefined, outcome: "missing" | "left"): void;
+	fail(
+		sessionId: string | null | undefined,
+		outcome: "missing" | "refused" | "left",
+	): void;
 	/**
 	 * Records one of the `paint*` fields for the open trace whose target is
 	 * `sessionId`: the seed the pane's first commit came from, then whether that

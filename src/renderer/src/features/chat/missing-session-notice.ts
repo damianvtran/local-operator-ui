@@ -37,6 +37,11 @@ export const MISSING_SESSION_NOTICE_ID = "lo-missing-session-notice";
  * store's `startNewChat` rule); the cached transcript was already dropped by the
  * 404 that raised the notice. Every other missing conversation keeps the generic
  * sentence and its one action.
+ *
+ * A remote conversation its owner no longer shares with this device
+ * (`accessEnded`) is not lost at all, so its one action asks again instead of
+ * starting something new. The owner is named when this window knows the name;
+ * without one the sentence still stands on its own.
  */
 export type MissingSessionNotice =
 	| {
@@ -58,11 +63,27 @@ export type MissingSessionNotice =
 				{ key: "ui.chat.canonical.temporary_deleted.new"; temporary: true },
 				{ key: "ui.chat.canonical.temporary_deleted.back"; temporary: false },
 			];
+	  }
+	| {
+			kind: "access-ended";
+			title: "ui.chat.canonical.access_ended.title";
+			/** The owner's name, or `null` to use the sentence that needs none. */
+			device: string | null;
+			action: "ui.common.actions.retry_again";
 	  };
 
 export function missingSessionNotice(
 	temporaryDeleted: boolean | undefined,
+	accessEnded?: boolean,
+	ownerDevice?: string | null,
 ): MissingSessionNotice {
+	if (accessEnded === true)
+		return {
+			kind: "access-ended",
+			title: "ui.chat.canonical.access_ended.title",
+			device: ownerDevice?.trim() || null,
+			action: "ui.common.actions.retry_again",
+		};
 	if (temporaryDeleted === true)
 		return {
 			kind: "temporary",
