@@ -2073,7 +2073,9 @@ test("dragging a pin by its grip: 'tag' moves a row inside its tag group only, w
 	}
 });
 
-test("the row menu's Move chord is one global pin order in all three values, as it is Today", async () => {
+test("the row menu's Move chord moves within the drawn bucket in all three values, past the in-bucket neighbour", async () => {
+	// aa..10's in-bucket neighbour (Project aa..02) is also its flat neighbour here,
+	// so the stored result is the same in all three; the bucket-only cases are below.
 	const seen = {};
 	for (const value of ["today", "list", "tag"]) {
 		await renderToday(pinnedFixtureRows(), SECTION, {
@@ -2094,4 +2096,152 @@ test("the row menu's Move chord is one global pin order in all three values, as 
 	]);
 	assert.deepEqual(seen.list, seen.today);
 	assert.deepEqual(seen.tag, seen.today);
+});
+
+/**
+ * Open a pinned row's action menu and read its two Move items' inapplicable state.
+ * Radix portals the one hoisted menu into `document.body`, so it is read there.
+ */
+async function moveOffered(container, id) {
+	const trigger = container.querySelector(`[data-session-menu-button="${id}"]`);
+	assert.ok(trigger, `row ${id} has a menu trigger`);
+	await act(async () => {
+		trigger.click();
+	});
+	const menu = document.querySelector('[data-session-action-menu]');
+	assert.ok(menu, `the action menu for ${id} opened`);
+	const item = (label) => {
+		const found = [...menu.querySelectorAll('[role="menuitem"]')].find((node) =>
+			node.textContent.includes(label),
+		);
+		assert.ok(found, `row ${id}: ${label} is in the row menu`);
+		return found;
+	};
+	const state = {
+		up: item("Move conversation up").getAttribute("aria-disabled") === "true",
+		down:
+			item("Move conversation down").getAttribute("aria-disabled") === "true",
+	};
+	await act(async () => {
+		trigger.click();
+	});
+	return state;
+}
+
+test("pinned chats 'tag': the row menu offers a move only inside the row's own tag bucket", async () => {
+	await renderToday(pinnedFixtureRows(), SECTION, {
+		appearance: PINNED("tag"),
+		view: TAGS_ON,
+		withDom: async (container) => {
+			// Registry order: Review [aa..03], Project [aa..02, aa..10], Untagged [aa..11].
+			assert.deepEqual(pinnedShape(container).grouped, [
+				["aa0000000003"],
+				["aa0000000002", "aa0000000010"],
+				["aa0000000011"],
+			]);
+			// A row alone in its bucket has nowhere to move inside it.
+			assert.deepEqual(await moveOffered(container, "aa0000000003"), {
+				up: true,
+				down: true,
+			});
+			assert.deepEqual(await moveOffered(container, "aa0000000011"), {
+				up: true,
+				down: true,
+			});
+			// The Project pair offers only the direction that stays in Project.
+			assert.deepEqual(await moveOffered(container, "aa0000000002"), {
+				up: true,
+				down: false,
+			});
+			assert.deepEqual(await moveOffered(container, "aa0000000010"), {
+				up: false,
+				down: true,
+			});
+		},
+	});
+});
+
+test("pinned chats 'tag': the Move chord moves past the in-bucket neighbour and refuses a foreign-tag one", async () => {
+	// Interleaved pins: Project aa..02, Untagged aa..11, Project aa..10, Review aa..03.
+	// The flat neighbour of aa..02 is aa..11 (Untagged), so a flat swap would leave
+	// the render untouched; its bucket neighbour is aa..10 (Project).
+	const PINS = [
+		"aa0000000009",
+		"aa0000000002",
+		"aa0000000011",
+		"aa0000000010",
+		"aa0000000003",
+	];
+	const view = { ...TAGS_ON, pins: PINS };
+	const announcement = (container) =>
+		container.querySelector("[data-sidebar-pin-order-announcement]")?.textContent ??
+		"";
+
+	let moved;
+	await renderToday(pinnedFixtureRows(), SECTION, {
+		appearance: PINNED("tag"),
+		view,
+		withDom: async (container) => {
+			await chord(container, "aa0000000002", "ArrowDown");
+			moved = {
+				pins: pinOrder().filter((id) => PIN_IDS.includes(id)),
+				grouped: pinnedShape(container).grouped,
+				said: announcement(container),
+			};
+		},
+	});
+	assert.deepEqual(
+		moved.pins,
+		["aa0000000010", "aa0000000011", "aa0000000002", "aa0000000003"],
+		"the stored order swapped the two Project rows, not aa..11 (Untagged)",
+	);
+	assert.deepEqual(
+		moved.grouped,
+		[
+			["aa0000000003"],
+			["aa0000000010", "aa0000000002"],
+			["aa0000000011"],
+		],
+		"the drawn Project rows changed order",
+	);
+	assert.equal(
+		moved.said,
+		"Moved “Design notes” to position 2 of 2.",
+		"the live region counts the bucket, not the flat list",
+	);
+
+	// Boundaries: aa..10 is Project's last row (flat neighbour aa..03 is Review) and
+	// aa..11 is alone in Untagged (flat neighbours on both sides are Project).
+	for (const [id, key, sentence] of [
+		[
+			"aa0000000010",
+			"ArrowDown",
+			"“Pinned project two” is already the last pinned chat.",
+		],
+		[
+			"aa0000000011",
+			"ArrowUp",
+			"“Pinned loose chat” is the only pinned chat.",
+		],
+		[
+			"aa0000000011",
+			"ArrowDown",
+			"“Pinned loose chat” is the only pinned chat.",
+		],
+	]) {
+		let pins;
+		let said;
+		await renderToday(pinnedFixtureRows(), SECTION, {
+			appearance: PINNED("tag"),
+			view,
+			withDom: async (container) => {
+				await chord(container, id, key);
+				pins = pinOrder();
+				// The dwell timer is cleared by unmount; nothing else writes the store.
+				said = announcement(container);
+			},
+		});
+		assert.deepEqual(pins, PINS, `${id} ${key} wrote nothing`);
+		assert.equal(said, sentence, `${id} ${key} answered at the bucket boundary`);
+	}
 });

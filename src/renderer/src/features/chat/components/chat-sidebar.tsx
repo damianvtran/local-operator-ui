@@ -239,7 +239,6 @@ import {
 	pinMoveBoundaryNote,
 	pinMoveNote,
 	pinMoveUntargetedNote,
-	pinnedOrder,
 } from "../chat-pin-order";
 import {
 	CHAT_REGION_ENTRY_ATTR,
@@ -3545,11 +3544,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 *     lazily inside the move below rather than here, because it is a full pass over
 	 *     the loaded page and only a move needs it.
 	 *
-	 * `pinnedIndex` is the drawn position of each row, which is where the row menu's
-	 * two Move items' offered/inapplicable state and the announcement's "position N of
-	 * M" come from - one map rather than an `indexOf` per row per render.
+	 * `pinnedIndex` is the FLAT drawn position of each row, which is the pinned
+	 * section's membership test (`offersPinnedMove`). Which rows a move is offered
+	 * over, its boundary sentence and the announcement's "position N of M" come from
+	 * `pinBucketIds` below instead: under "Pinned chats: By tag" the rows a move
+	 * counts over are the row's own tag bucket, not the flat order.
 	 */
-	const pinnedCatalogueIds = pinned.map((row) => row.session_id);
 	/**
 	 * The row's own name, for the three sentences that have to name it.
 	 *
@@ -3575,6 +3575,35 @@ export const ChatSidebar = memo(function ChatSidebar({
 		() => new Map(pinnedDrawnIds.map((id, index) => [id, index] as const)),
 		[pinnedDrawnIds],
 	);
+	/*
+	 * THE SHOWN LIST A PINNED MOVE COUNTS OVER: the tag bucket `id` is drawn in while
+	 * Pinned is split by tag (`pinnedByTag`), or the whole drawn order when it is one
+	 * flat list. `tagBucketRowIds` is the drag's own resolver, and every move path
+	 * reads the same list through this one function - the boundary sentence, the
+	 * chord and the menu items' move, the menu's offered state, the row's move key
+	 * and the drag's drop target - so a row at the edge of its bucket is never offered
+	 * (or announced as) a move into a foreign-tag neighbour.
+	 */
+	const pinBucketIds = (id: string) =>
+		tagBucketRowIds(orderedPinned, tagCategories, pinnedByTag, id);
+	/**
+	 * The move sentence after `order` lands, counting the shown bucket rather than the
+	 * flat stored order: recomputed through the same resolver and the same order the
+	 * render will draw, so the reader hears the position they can check by looking.
+	 */
+	const movedBucketNote = (
+		label: string,
+		sessionId: string,
+		order: readonly string[],
+	) => {
+		const shown = tagBucketRowIds(
+			orderPinnedRows(pinned, order),
+			tagCategories,
+			pinnedByTag,
+			sessionId,
+		);
+		return pinMoveNote(label, shown.indexOf(sessionId), shown.length);
+	};
 	/**
 	 * The move a menu item or the chord performs (issue #693).
 	 *
@@ -3599,21 +3628,25 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * Silence there would read as a broken key, which is the failure
 	 * `project-board.tsx` names for its own grip.
 	 */
-	const moveBoundarySentence = (sessionId: string) =>
-		pinMoveBoundaryNote(
+	const moveBoundarySentence = (sessionId: string) => {
+		const shown = pinBucketIds(sessionId);
+		const at = shown.indexOf(sessionId);
+		return pinMoveBoundaryNote(
 			rowLabel(sessionId),
-			pinnedIndex.get(sessionId) ?? 0,
-			pinnedDrawnIds.length,
+			at < 0 ? 0 : at,
+			shown.length,
 		);
+	};
 	const movePinnedRow = (
 		sessionId: string,
 		direction: PinMoveStep,
 		follow: boolean,
 	) => {
-		const at = pinnedIndex.get(sessionId);
-		if (at === undefined) return;
+		const shown = pinBucketIds(sessionId);
+		const at = shown.indexOf(sessionId);
+		if (at < 0) return;
 		const label = rowLabel(sessionId);
-		if (!canMovePinnedRow(pinnedDrawnIds, sessionId, direction)) {
+		if (!canMovePinnedRow(shown, sessionId, direction)) {
 			announcePinMove(moveBoundarySentence(sessionId));
 			return;
 		}
@@ -3629,7 +3662,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				(row) => row.session_id,
 			),
 			view.pins,
-			pinnedDrawnIds,
+			shown,
 			sessionId,
 			direction,
 		);
@@ -3652,8 +3685,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * correction is asked to stand down - a move is not a section change (Q1, R3).
 		 */
 		rememberMovedRow(sessionId, follow, null, "row", false);
-		const drawn = pinnedOrder(pinnedCatalogueIds, next);
-		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
+		announcePinMove(movedBucketNote(label, sessionId, next));
 	};
 	/**
 	 * Whether the move is offered for a row at all, as one predicate with two call
@@ -3753,9 +3785,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * section does not own), and a slot computed from an array would then count a
 	 * row the pointer cannot cross.
 	 */
-	const pinBucketIds = (id: string) =>
-		tagBucketRowIds(orderedPinned, tagCategories, pinnedByTag, id);
-
 	const pinDropTargetRef = useRef<string | null>(null);
 	const [pinHeaderTarget, setPinHeaderTarget] = useState(false);
 	const pinDropAllowedRef = useRef(true);
@@ -3982,8 +4011,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		 * scrolled list by a whole row after every downward drop (R3).
 		 */
 		rememberMovedRow(sessionId, false, null, "row", false);
-		const drawn = pinnedOrder(pinnedCatalogueIds, next);
-		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
+		announcePinMove(movedBucketNote(label, sessionId, next));
 	};
 	const settlePinDrag = (commit: boolean, point?: { x: number; y: number }) => {
 		if (point) previewPinTarget(point.x, point.y);
@@ -5390,8 +5418,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	) => {
 		const id = row.session_id;
 		const offersMove = offersPinnedMove(id, nested);
+		const moveIds = offersMove ? pinBucketIds(id) : [];
 		const moveKey = offersMove
-			? `${canMovePinnedRow(pinnedDrawnIds, id, -1) ? 1 : 0}${canMovePinnedRow(pinnedDrawnIds, id, 1) ? 1 : 0}`
+			? `${canMovePinnedRow(moveIds, id, -1) ? 1 : 0}${canMovePinnedRow(moveIds, id, 1) ? 1 : 0}`
 			: "";
 		const readAckKey =
 			readAckNotice?.sessionId === id
@@ -10865,11 +10894,14 @@ export const ChatSidebar = memo(function ChatSidebar({
 									openSessionMenu.nested,
 								)
 							: false;
+					const menuMoveIds = activeMenuRow
+						? pinBucketIds(activeMenuRow.session_id)
+						: [];
 					const menuUp = activeMenuRow
-						? canMovePinnedRow(pinnedDrawnIds, activeMenuRow.session_id, -1)
+						? canMovePinnedRow(menuMoveIds, activeMenuRow.session_id, -1)
 						: false;
 					const menuDown = activeMenuRow
-						? canMovePinnedRow(pinnedDrawnIds, activeMenuRow.session_id, 1)
+						? canMovePinnedRow(menuMoveIds, activeMenuRow.session_id, 1)
 						: false;
 					const menuShowDelete =
 						activeMenuRow !== undefined &&

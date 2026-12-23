@@ -45,7 +45,7 @@ type Choice<V extends string> = { value: V; label: string; disabled?: boolean };
 /**
  * One labelled row with a segmented control: the shape `AgentAvatarSizeSetting`
  * has (label and help on the left, tabs on the right, the tablist named by the
- * visible label), so the four rows read as the page's own.
+ * visible label), so the settings rows read as the page's own.
  */
 const ChoiceRow = <V extends string>({
 	label,
@@ -386,7 +386,7 @@ export const SidebarPinnedChatsSetting: FC<{
 };
 
 /**
- * The Sidebar group of Settings > Appearance, bound to the real stores: the four
+ * The Sidebar group of Settings > Appearance, bound to the real stores: the settings
  * rows, then the preview that follows them.
  */
 export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
@@ -466,6 +466,7 @@ export const SidebarAppearanceSettingsFor: FC<{ tagsAvailable: boolean }> = ({
 				groupBy={drawn}
 				// The real list's term for tag sub-headings inside a time section.
 				tagsInSections={tagsAvailable && view.tagsEnabled}
+				tagsAvailable={tagsAvailable}
 				appearance={appearance}
 			/>
 		</fieldset>

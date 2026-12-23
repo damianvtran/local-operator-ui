@@ -216,7 +216,8 @@ const PreviewHeading: FC<{
 	const tagGlyph = tag !== null && clear;
 	// A tag heading is always a disclosure in the real list (`ChatTagHeader` is
 	// given `disclosure` unconditionally); Foldable only adds it to the sections.
-	const fold = appearance.foldHeadings || tag !== null;
+	// Agent-group headings never fold (`groupRows` draws them as plain headings).
+	const fold = tag !== null || (section !== null && appearance.foldHeadings);
 	return (
 		<div
 			data-preview-heading=""
@@ -385,8 +386,14 @@ export const SidebarAppearancePreview: FC<{
 	 * registry, or the View options switch off, draws Today's rows under one heading).
 	 */
 	tagsInSections: boolean;
+	/**
+	 * Whether the backend advertises the tag registry (`session_tags`): the real
+	 * list's Pinned section splits under "By tag" only with the registry, so without
+	 * the capability Pinned draws flat whatever the setting stores.
+	 */
+	tagsAvailable: boolean;
 	appearance: SidebarAppearance;
-}> = ({ groupBy, tagsInSections, appearance }) => {
+}> = ({ groupBy, tagsInSections, tagsAvailable, appearance }) => {
 	useI18nLocale();
 	const all = samples();
 	/*
@@ -421,8 +428,9 @@ export const SidebarAppearancePreview: FC<{
 	 * they read Home then Work; split by tag they read Work then Home, which is what
 	 * lets the Pinned chats setting show. "As today" follows `tagsInSections`, so with
 	 * the time sections unsplit it is the flat list "One list" is, and "By tag"
-	 * splits whatever that setting says. Today splits by tag likewise only when
-	 * `tagsInSections` is on.
+	 * splits whatever that setting says - but like the real list it needs the tag
+	 * capability (`tagsAvailable`), so without it Pinned draws flat. Today splits by
+	 * tag likewise only when `tagsInSections` is on.
 	 */
 	const pinned = all
 		.filter((s) => s.pin !== undefined)
@@ -438,7 +446,8 @@ export const SidebarAppearancePreview: FC<{
 		});
 	const pinnedFlat =
 		appearance.pinnedChats === "list" ||
-		(appearance.pinnedChats === "today" && !tagsInSections);
+		(appearance.pinnedChats === "today" && !tagsInSections) ||
+		(appearance.pinnedChats === "tag" && !tagsAvailable);
 	const arrangedGroups: Group[] =
 		groupBy === "tag"
 			? tagGroups("tag", all)
