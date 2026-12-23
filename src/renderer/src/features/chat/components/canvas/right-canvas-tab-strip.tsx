@@ -34,6 +34,7 @@ import {
 	useConsoleResultPress,
 } from "@features/console/hooks/use-console-attention";
 import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
+import { SpinningLoader } from "@shared/components/common/spinning-loader";
 import {
 	Button,
 	DropdownMenu,
@@ -184,15 +185,11 @@ export type RightCanvasTabStripProps = {
 };
 
 const SubagentCompactIcon: FC<{ status: ChildStatus }> = ({ status }) => {
-	const Icon = CHILD_ICON[status];
+	const Icon = status === "running" ? SpinningLoader : CHILD_ICON[status];
 	return (
 		<Icon
 			aria-hidden="true"
-			className={cn(
-				"size-3.5 shrink-0",
-				CHILD_INK[status],
-				status === "running" && "motion-safe:animate-spin",
-			)}
+			className={cn("size-3.5 shrink-0", CHILD_INK[status])}
 		/>
 	);
 };

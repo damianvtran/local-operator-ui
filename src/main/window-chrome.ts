@@ -359,6 +359,12 @@ export function attachWindowChrome(
 		fullScreen: window.isDestroyed() ? false : window.isFullScreen(),
 		maximized: window.isDestroyed() ? false : window.isMaximized(),
 		focused: window.isDestroyed() ? false : window.isFocused(),
+		/* Main answers this because the renderer cannot: a hidden, minimised or
+		 * occluded window still reports `visibilityState === "visible"` there. */
+		attended:
+			!window.isDestroyed() &&
+			(!window.isFocusable() ||
+				(window.isFocused() && window.isVisible() && !window.isMinimized())),
 	});
 
 	const pushState = (): void => {
@@ -484,6 +490,12 @@ export function attachWindowChrome(
 	window.on("unmaximize", onResizeState);
 	window.on("focus", onFocus);
 	window.on("blur", onBlur);
+	/* `hide` and `minimize` need not be accompanied by a `blur`, and `attended`
+	 * depends on both. */
+	window.on("show", onResizeState);
+	window.on("hide", onResizeState);
+	window.on("minimize", onResizeState);
+	window.on("restore", onResizeState);
 
 	/* The first frame's colours, before any report can arrive. `backgroundColor` is
 	 * what the OS paints before the renderer's first frame, and leaving it at
@@ -506,6 +518,10 @@ export function attachWindowChrome(
 		window.removeListener("unmaximize", onResizeState);
 		window.removeListener("focus", onFocus);
 		window.removeListener("blur", onBlur);
+		window.removeListener("show", onResizeState);
+		window.removeListener("hide", onResizeState);
+		window.removeListener("minimize", onResizeState);
+		window.removeListener("restore", onResizeState);
 	};
 
 	return { sync, dispose };

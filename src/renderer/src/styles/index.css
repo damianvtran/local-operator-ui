@@ -108,7 +108,8 @@
 	}
 }
 .lo-intent-pulse {
-	animation: lo-intent-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
+	animation: lo-intent-pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite
+		var(--lo-ambient-play);
 }
 @media (prefers-reduced-motion: reduce) {
 	.lo-intent-pulse {
@@ -122,7 +123,7 @@
 	[data-music-motif][data-active] rect {
 		transform-box: fill-box;
 		transform-origin: center;
-		animation: lo-music-crest 2.7s ease-in-out infinite;
+		animation: lo-music-crest 2.7s ease-in-out infinite var(--lo-ambient-play);
 	}
 }
 @keyframes lo-music-crest {
@@ -253,7 +254,7 @@
 	opacity: 1;
 }
 .lo-intent-shimmer-wave[data-run="true"] {
-	animation: lo-intent-shimmer-sweep 1.5s linear infinite;
+	animation: lo-intent-shimmer-sweep 1.5s steps(90) infinite;
 	animation-delay: var(--lo-shimmer-phase, 0ms);
 }
 :dir(rtl) .lo-intent-shimmer-wave[data-run="true"] {
@@ -267,6 +268,24 @@
 	.lo-intent-shimmer-wave[data-run="true"] {
 		display: none;
 		animation: none;
+	}
+}
+
+/* At rest the sweep is not paused but gone, exactly as under reduced motion: a
+ * paused band would sit across the words as if it meant something. */
+:root[data-ambient-motion="rest"] {
+	& .lo-intent-shimmer[data-active="true"] .lo-intent-shimmer-base {
+		opacity: 1;
+	}
+	& .lo-intent-shimmer-wave[data-run="true"] {
+		display: none;
+		animation: none;
+	}
+	/* Streamed text lands without its fade. A stream reveals faster than the fade
+	 * lasts, so it is a never-ending animation in all but name. Shortened, not
+	 * cancelled: cancelling would replay every fade when the window comes back. */
+	& .lo-stream-ink {
+		animation-duration: 0.01ms;
 	}
 }
 
@@ -2163,7 +2182,31 @@ html[data-glass~="canvas"] {
  * @see docs/branding.md for the reasoning behind each ramp.
  */
 
+/* ---- ambient motion: every animation that never ends ---------------------
+ *
+ * An infinite animation costs a frame per display refresh for as long as the
+ * window is on screen, whoever is or is not looking. So each one in this file
+ * reads its play state from this one token, and `useWindowAttention` sets
+ * `data-ambient-motion="rest"` on the root while nobody is working in the window
+ * (unfocused, hidden, or five minutes without input). It resumes from the frame
+ * it stopped on. `scripts/ambient-motion.test.mjs` refuses an infinite animation
+ * that does not carry the token.
+ *
+ * The `steps()` on the spinners and the activity sweep cap them at 60 frames a
+ * second. On a 60Hz panel that is every frame; on a 120Hz one it halves the work.
+ */
+:root {
+	--lo-ambient-play: running;
+}
+:root[data-ambient-motion="rest"] {
+	--lo-ambient-play: paused;
+}
+
 @theme {
+	--animate-spin: spin 1s steps(60) infinite var(--lo-ambient-play);
+	--animate-pulse: pulse 2s cubic-bezier(0.4, 0, 0.6, 1) infinite
+		var(--lo-ambient-play);
+
 	/* ---- colour: role names, not hues -------------------------------------
 	 * Utilities read `bg-surface`, `text-ink-muted`, `border-control`. A
 	 * component never names a colour, so a theme swap is a variable swap and
@@ -2419,7 +2462,7 @@ html[data-glass~="canvas"] {
 	 * invisible placeholder to exactly those users.
 	 */
 	--animate-pulse-visible: pulse-visible 2s cubic-bezier(0.4, 0, 0.6, 1)
-		infinite;
+		infinite var(--lo-ambient-play);
 
 	@keyframes pulse-visible {
 		0%,
@@ -2526,7 +2569,8 @@ html[data-glass~="canvas"] {
 	 */
 	--animate-install-enter: install-enter var(--duration-slow) ease-out-quart
 		both;
-	--animate-install-turn: install-turn 1.8s linear infinite;
+	--animate-install-turn: install-turn 1.8s linear infinite
+		var(--lo-ambient-play);
 
 	@keyframes install-turn {
 		to {
@@ -2569,7 +2613,7 @@ html[data-glass~="canvas"] {
 	 *   - `infinite` and `linear`: the machine has not stated an end, and an
 	 *     eased sweep would imply one.
 	 */
-	--animate-shimmer: shimmer 1.6s linear infinite;
+	--animate-shimmer: shimmer 1.6s linear infinite var(--lo-ambient-play);
 
 	@keyframes shimmer {
 		from {

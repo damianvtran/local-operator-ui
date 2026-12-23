@@ -1,3 +1,4 @@
+import { SpinningLoader } from "@shared/components/common/spinning-loader";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -15,7 +16,6 @@ import {
 	EqualApproximately,
 	HelpCircle,
 	Hourglass,
-	LoaderCircle,
 	MessageCircleQuestion,
 	MessageSquare,
 	Pause,
@@ -595,7 +595,7 @@ export function sessionStatusMark(
 			: code === "waiting"
 				? Hourglass
 				: code === "busy"
-					? LoaderCircle
+					? SpinningLoader
 					: code === "approval"
 						? ShieldAlert
 						: code === "answer"
@@ -644,7 +644,7 @@ export function sessionStatusMark(
 			: code === "waiting"
 				? "text-ink-muted"
 				: code === "busy"
-					? "text-ink-muted motion-safe:animate-spin"
+					? "text-ink-muted"
 					: code === "wedged"
 						? "text-warning forced-colors:text-[CanvasText]"
 						: code === "error"

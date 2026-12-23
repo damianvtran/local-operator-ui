@@ -1,3 +1,4 @@
+import { windowAttention } from "@shared/lib/window-attention";
 import { subscribeLocale } from "../../../../i18n/locale";
 import { t } from "../../../../i18n/messages";
 import { formatSnapshotReceipt } from "../../../../shared/snapshot-receipt";
@@ -7657,7 +7658,11 @@ export function useCanonicalSessionStream(
 						// hidden or backgrounded window stops delivering animation
 						// frames entirely, so a timer backstop keeps state (and the
 						// notification path that reads it) current at a coarser rate.
-						if (!raf) raf = requestAnimationFrame(flush);
+						// In practice this window is never told to stop painting (see
+						// `window-attention.ts`), so an unattended one asks for no
+						// frame and the backstop alone drives it.
+						if (!raf && windowAttention.attended())
+							raf = requestAnimationFrame(flush);
 						armFallback();
 					} catch {
 						// A malformed frame is skipped, never fatal: the next snapshot
