@@ -9763,3 +9763,63 @@ test("recentBrowsing anchors the header favicon across up to two non-browser too
 	]);
 	assert.deepEqual(urlLess.recentBrowsing, {});
 });
+
+test("recentBrowsing clears when an opaque collapsed_segment follows the browser call", () => {
+	const collapsedRecord = {
+		kind: "collapsed_segment",
+		id: "seg-ph-browse",
+		ts: TS + 20,
+		runKey: "a-browse-clear",
+		segmentKey: "seg:ph-browse",
+		firstId: "tool:old",
+		spanStartId: "entry-old",
+		spanEndId: "entry-old2",
+		firstSeq: 1,
+		lastSeq: 2,
+		firstTs: TS + 20,
+		lastTs: TS + 21,
+		rowCount: 2,
+		paintableCount: 2,
+		afterAnswer: false,
+		labelKind: null,
+		internal: null,
+		group: null,
+		completed: true,
+		sawWork: true,
+		closesQuietly: false,
+		stampTs: null,
+		actionCount: 2,
+		crossSessionActionCount: 0,
+		actionBuckets: [{ name: "read", count: 2 }],
+		failedCount: 0,
+		workedSeconds: 0.4,
+		crossSessionWorkedSeconds: 0,
+		partial: false,
+		complete: true,
+		intents: ["Inspecting schema"],
+		receiptSender: null,
+		media: [],
+		mediaCount: 0,
+	};
+	const plan = planOf(
+		[
+			user("u1"),
+			tool("t1", {
+				toolName: "browser",
+				phase: "done",
+				args: { url: "https://docs.example/api", tab: 7 },
+			}),
+			{ record: collapsedRecord, gap: "trace", closesTurn: false },
+			tool("t2", { toolName: "read", phase: "running" }),
+		],
+		true,
+	);
+	const segments = plan.runs[0].segments;
+	for (const segment of segments) {
+		assert.equal(
+			segment.facts.recentBrowsing,
+			null,
+			"the opaque collapsed span clears any browser anchor before it",
+		);
+	}
+});

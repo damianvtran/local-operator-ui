@@ -469,6 +469,7 @@ test("selectActiveBrowsingFavicon resolves by tabId, exact/origin URL, and sessi
 
 test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, anchored recent-browsing continuity, and 200ms settle exit", async () => {
 	let subscribeCalls = 0;
+	let unsubscribeCalls = 0;
 	window.api = {
 		browser: {
 			state: async () => ({
@@ -495,7 +496,9 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, anc
 			}),
 			onStateChanged: () => {
 				subscribeCalls += 1;
-				return () => {};
+				return () => {
+					unsubscribeCalls += 1;
+				};
 			},
 			onConsentChanged: () => () => {},
 		},
@@ -664,6 +667,7 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, anc
 	// Anchor expires once browsing is no longer recent: hide immediately,
 	// unsubscribe, and drop the image after the 200ms exit fade.
 	const subscribedBeforeExpire = subscribeCalls;
+	const unsubscribedBeforeExpire = unsubscribeCalls;
 	await act(async () => {
 		root.render(
 			createElement(ActiveBrowserFavicon, {
@@ -684,7 +688,11 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, anc
 	assert.equal(
 		subscribeCalls,
 		subscribedBeforeExpire,
-		"expired anchor stops subscribing to the projection",
+		"expired anchor must not re-subscribe to the projection",
+	);
+	assert.ok(
+		unsubscribeCalls > unsubscribedBeforeExpire,
+		"expired anchor releases the projection subscription",
 	);
 	await act(async () => {
 		await new Promise((r) => setTimeout(r, 240));
