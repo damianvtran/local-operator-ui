@@ -31,6 +31,20 @@ import { spawn, spawnSync } from "node:child_process";
 /** Grace between the stop signal and the escalation, so SIGTERM can work first. */
 export const GROUP_SIGNAL_GRACE_MS = 5_000;
 
+/** How long one Windows `taskkill` tree stop may block before it is abandoned. */
+const WINDOWS_TREE_STOP_TIMEOUT_MS = 10_000;
+
+/** Platform-specific knobs, injectable so both branches are contract-testable. */
+export type InstallGroupOptions = {
+	/** The platform whose process-tree rules apply; defaults to this host. */
+	platform?: NodeJS.Platform;
+	/**
+	 * The Windows tree-stop runner. Injectable so a test on another host can assert
+	 * the invocation without spawning `taskkill`.
+	 */
+	runTaskkill?: (pid: number) => boolean;
+};
+
 /**
  * How long a caller waits for a signalled group to disappear.
  *
@@ -51,9 +65,22 @@ const MAX_STREAM_CHARS = 4 * 1024 * 1024;
  * group, and treating it as gone is how a second installer gets started beside
  * one that is running.
  */
-export function isInstallGroupAlive(pid: number): boolean {
+export function isInstallGroupAlive(
+	pid: number,
+	platform: NodeJS.Platform = process.platform,
+): boolean {
 	try {
-		process.kill(-pid, 0);
+		if (platform === "win32") {
+			/*
+			 * Windows has no process groups addressed by a negative pid. Liveness of the
+			 * run is its root process (`taskkill /T` stops the descendants as a tree), and
+			 * `process.kill(pid, 0)` is Node's existence probe there - `EPERM` still counts
+			 * as alive, for the same reason as the group arm below.
+			 */
+			process.kill(pid, 0);
+		} else {
+			process.kill(-pid, 0);
+		}
 		return true;
 	} catch (error) {
 		return (error as NodeJS.ErrnoException).code === "EPERM";
@@ -95,10 +122,56 @@ export function readProcessStartStamp(pid: number): string | null {
 }
 
 /** Signal a whole process group. False when there is nothing to signal. */
+/**
+ * The `taskkill` invocation that stops a Windows process tree.
+ *
+ * `/T` walks the children (the front end's `uv`/`pipx`/`pip` child is the process
+ * that rewrites the install), and `/F` is the only stop Windows offers a tree -
+ * there is no SIGTERM equivalent to give a grace to. `windowsHide` is load-bearing:
+ * `taskkill` is a console program and the app is a GUI process, so without it a
+ * console window flashes on the user's desktop for every stop.
+ */
+export function windowsTreeStopInvocation(pid: number): {
+	command: "taskkill";
+	args: string[];
+	options: { windowsHide: true; timeout: number; encoding: "utf8" };
+} {
+	return {
+		command: "taskkill",
+		args: ["/pid", String(pid), "/T", "/F"],
+		options: {
+			windowsHide: true,
+			timeout: WINDOWS_TREE_STOP_TIMEOUT_MS,
+			encoding: "utf8",
+		},
+	};
+}
+
+/** Stop a Windows process tree with a bounded `taskkill` wait. */
+export function stopWindowsInstallTree(pid: number): boolean {
+	try {
+		const invocation = windowsTreeStopInvocation(pid);
+		const result = spawnSync(
+			invocation.command,
+			invocation.args,
+			invocation.options,
+		);
+		return result.status === 0;
+	} catch {
+		return false;
+	}
+}
+
+/** Signal a whole process group (POSIX) or process tree (Windows). False when there is nothing to signal. */
 export function signalInstallGroup(
 	pid: number,
 	signal: NodeJS.Signals,
+	options: InstallGroupOptions = {},
 ): boolean {
+	if ((options.platform ?? process.platform) === "win32") {
+		const stop = options.runTaskkill ?? stopWindowsInstallTree;
+		return stop(pid);
+	}
 	try {
 		process.kill(-pid, signal);
 		return true;
@@ -118,13 +191,15 @@ export function signalInstallGroup(
 export async function waitForInstallGroupGone(
 	pid: number,
 	timeoutMs = GROUP_EXIT_WAIT_MS,
+	options: InstallGroupOptions = {},
 ): Promise<boolean> {
+	const platform = options.platform ?? process.platform;
 	const started = Date.now();
 	while (Date.now() - started < timeoutMs) {
-		if (!isInstallGroupAlive(pid)) return true;
+		if (!isInstallGroupAlive(pid, platform)) return true;
 		await new Promise((resolve) => setTimeout(resolve, 100));
 	}
-	return !isInstallGroupAlive(pid);
+	return !isInstallGroupAlive(pid, platform);
 }
 
 /** What one run of the install's front end produced. */
@@ -158,9 +233,20 @@ export function runInOwnProcessGroup(input: {
 	/** Called once, with the group leader, before anything else can be decided. */
 	onSpawn?: (pid: number) => void;
 	log?: (line: string, level?: "info" | "warn" | "error") => void;
+	/** Platform whose process-tree rules apply; defaults to this host. */
+	platform?: NodeJS.Platform;
+	/** Injectable spawn, so the Windows spawn flags are contract-testable off Windows. */
+	spawnImpl?: typeof spawn;
+	/** Injectable Windows tree stop, for the same reason as `spawnImpl`. */
+	runTaskkill?: (pid: number) => boolean;
 }): Promise<GroupRunResult> {
 	const graceMs = input.graceMs ?? GROUP_SIGNAL_GRACE_MS;
 	const log = input.log ?? (() => {});
+	const platform = input.platform ?? process.platform;
+	const groupOptions: InstallGroupOptions = {
+		platform,
+		...(input.runTaskkill ? { runTaskkill: input.runTaskkill } : {}),
+	};
 	return new Promise<GroupRunResult>((resolve) => {
 		let settled = false;
 		let timedOut = false;
@@ -193,14 +279,31 @@ export function runInOwnProcessGroup(input: {
 
 		let child: ReturnType<typeof spawn> | null = null;
 		try {
-			child = spawn(input.command, input.args, {
-				detached: true,
+			const spawnOptions: Parameters<typeof spawn>[2] = {
+				/*
+				 * POSIX: its own group leader, whose negative pid addresses the whole
+				 * tree. Windows has no negative-pid group: `taskkill /T` walks the tree
+				 * instead, and `detached` there would only open a console window of its
+				 * own for the front end.
+				 */
+				detached: platform !== "win32",
+				windowsHide: true,
 				cwd: input.cwd,
 				...(input.env ? { env: input.env } : {}),
 				// No inherited stdin: the front end is non-interactive, and an
 				// inherited terminal on a GUI process is a handle to nothing.
 				stdio: ["ignore", "pipe", "pipe"],
-			});
+			};
+			/*
+			 * THE DEFAULT BRANCH CALLS THE IMPORTED `spawn` DIRECTLY, on purpose. The
+			 * bytecode-cache guard enumerates this file's child-process sites by scanning
+			 * the imported binding's call text, so routing the production path through an
+			 * alias (`spawnImpl(...)`) would take the updater spawn out of that table;
+			 * the injected runner is for tests on other platforms only.
+			 */
+			child = input.spawnImpl
+				? input.spawnImpl(input.command, input.args, spawnOptions)
+				: spawn(input.command, input.args, spawnOptions);
 		} catch (error) {
 			log(
 				`Could not start ${input.command}: ${(error as Error).message}`,
@@ -257,22 +360,28 @@ export function runInOwnProcessGroup(input: {
 		timer = setTimeout(() => {
 			timedOut = true;
 			log(
-				`The updater did not finish within ${input.timeoutMs}ms; stopping the process group this run started. Its own children (uv, pipx, pip) run inside that group, so signalling only the front end would leave the installer running`,
+				platform === "win32"
+					? `The updater did not finish within ${input.timeoutMs}ms; stopping the process tree this run started (taskkill /T /F). Its own children (uv, pipx, pip) run in that tree, so stopping only the front end would leave the installer running`
+					: `The updater did not finish within ${input.timeoutMs}ms; stopping the process group this run started. Its own children (uv, pipx, pip) run inside that group, so signalling only the front end would leave the installer running`,
 				"warn",
 			);
 			/*
-			 * The only signals this module ever sends, and they go to the group the
-			 * child it spawned itself leads - never to a server pid, which this module
-			 * has no name for and no way to reach.
+			 * The only stops this module ever sends, and they go to the process tree
+			 * the child it spawned itself leads - never to a server pid, which this
+			 * module has no name for and no way to reach.
 			 */
-			if (groupPid !== null) signalInstallGroup(groupPid, "SIGTERM");
+			if (groupPid !== null)
+				signalInstallGroup(groupPid, "SIGTERM", groupOptions);
 			escalation = setTimeout(() => {
-				if (groupPid === null || !isInstallGroupAlive(groupPid)) return;
+				if (groupPid === null || !isInstallGroupAlive(groupPid, platform))
+					return;
 				log(
-					`The updater's process group was still alive ${graceMs}ms after the stop signal; killing it`,
+					platform === "win32"
+						? `The updater's process tree was still alive ${graceMs}ms after taskkill; stopping it again`
+						: `The updater's process group was still alive ${graceMs}ms after the stop signal; killing it`,
 					"warn",
 				);
-				signalInstallGroup(groupPid, "SIGKILL");
+				signalInstallGroup(groupPid, "SIGKILL", groupOptions);
 			}, graceMs);
 			/*
 			 * The escalation is armed on its own handle and `unref`'d: this timer is
@@ -288,7 +397,8 @@ export function runInOwnProcessGroup(input: {
 				stderr,
 				ran: false,
 				timedOut: true,
-				groupStillRunning: groupPid !== null && isInstallGroupAlive(groupPid),
+				groupStillRunning:
+					groupPid !== null && isInstallGroupAlive(groupPid, platform),
 			});
 		}, input.timeoutMs);
 	});

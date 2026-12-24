@@ -65,6 +65,7 @@ const {
 	readInstallIdentity,
 	resolveCommandPath,
 	resolveGlobalInstallPlan,
+	updateFeatureLevel,
 } = install;
 
 const roots = [];
@@ -886,4 +887,116 @@ test("a pair the marker rule calls a failure is never a retirement", () => {
 	assert.equal(targetStanding("0.28.3", "0.29.2"), "passed");
 	assert.equal(targetStanding("0.30.0", "0.29.1"), "ahead");
 	assert.equal(targetStanding("nightly", "0.29.1"), "unorderable");
+});
+
+// ---------------------------------------------------------------------------
+// Windows: the uv-tool swap route is licensed by features.update
+// ---------------------------------------------------------------------------
+
+test("updateFeatureLevel reads the capability and fails closed on absent or unusable values", () => {
+	assert.equal(updateFeatureLevel(undefined), 0);
+	assert.equal(updateFeatureLevel(null), 0);
+	assert.equal(updateFeatureLevel({}), 0);
+	assert.equal(updateFeatureLevel({ update: 1 }), 1);
+	assert.equal(updateFeatureLevel({ update: "2" }), 2);
+	assert.equal(updateFeatureLevel({ update: "nope" }), 0);
+	assert.equal(updateFeatureLevel({ update: Number.POSITIVE_INFINITY }), 0);
+});
+
+test("a Windows uv-tool install is managed only when the backend advertises features.update", () => {
+	const root = tempRoot("windows-swap");
+	const prefix = legacyInstall(root, { version: "0.55.10" });
+	const identity = readInstallIdentity(join(prefix, "bin", "local-operator"));
+	assert.equal(classifyGlobalInstall(identity), "uv-tool");
+	// No POSIX generation layout anywhere above it.
+	assert.equal(generationInstallRoot(identity), null);
+
+	const offered = resolveGlobalInstallPlan({
+		identity,
+		platform: "win32",
+		updateCapability: 1,
+	});
+	assert.equal(offered.canManageUpdate, true);
+	assert.equal(offered.managedRoute, "windows-swap");
+	assert.equal(offered.updateCommand, "lop update");
+	assert.equal(offered.sourceBuild, false);
+
+	// Missing, zero, negative or unreadable capability keeps the manual-required refusal.
+	for (const updateCapability of [undefined, 0, -1, Number.NaN]) {
+		const refused = resolveGlobalInstallPlan({
+			identity,
+			platform: "win32",
+			updateCapability,
+		});
+		assert.equal(
+			refused.canManageUpdate,
+			false,
+			`capability ${String(updateCapability)} must fail closed`,
+		);
+		assert.equal(refused.managedRoute, null);
+		assert.equal(refused.updateCommand, "lop update");
+	}
+
+	// The capability is a Windows licence only: POSIX keeps the layout rule and stays refused.
+	const posix = resolveGlobalInstallPlan({
+		identity,
+		platform: "linux",
+		updateCapability: 1,
+	});
+	assert.equal(posix.canManageUpdate, false);
+	assert.equal(posix.managedRoute, null);
+
+	// POSIX generation installs are unchanged by the capability.
+	const stable = join(root, "stable");
+	const generation = join(stable, "generations", "g1");
+	uvToolEnv(generation, { version: "0.56.0", sourceRef: "pypi 0.56.0" });
+	symlinkSync(generation, join(stable, "current"));
+	const generationPlan = resolveGlobalInstallPlan({
+		identity: readInstallIdentity(join(generation, "bin", "local-operator")),
+		platform: "linux",
+		updateCapability: 1,
+	});
+	assert.equal(generationPlan.canManageUpdate, true);
+	assert.equal(generationPlan.managedRoute, "entry-point");
+
+	// Non-uv installs stay refused on Windows even with the capability.
+	const pipPrefix = join(root, "pip-venv");
+	mkdirSync(join(pipPrefix, "bin"), { recursive: true });
+	writeFileSync(join(pipPrefix, "bin", "local-operator"), "#!/bin/sh\n", {
+		mode: 0o755,
+	});
+	writeFileSync(join(pipPrefix, "pyvenv.cfg"), "home = /usr/bin\n");
+	const pipIdentity = readInstallIdentity(
+		join(pipPrefix, "bin", "local-operator"),
+	);
+	assert.equal(classifyGlobalInstall(pipIdentity), "pip");
+	const pipPlan = resolveGlobalInstallPlan({
+		identity: pipIdentity,
+		platform: "win32",
+		updateCapability: 1,
+	});
+	assert.equal(pipPlan.canManageUpdate, false);
+	assert.equal(pipPlan.managedRoute, null);
+
+	const editablePlan = resolveGlobalInstallPlan({
+		identity: { path: "/synthetic/local-operator", editable: true },
+		platform: "win32",
+		updateCapability: 1,
+	});
+	assert.equal(editablePlan.canManageUpdate, false);
+	assert.equal(editablePlan.managedRoute, null);
+
+	// A source build keeps the same refusal without `lop-update`: `lop update`
+	// would install the published wheel over the checkout build.
+	const sourcePrefix = legacyInstall(tempRoot("windows-source"), {
+		version: "0.56.5",
+		sourceRef: "67586aa1f47eea6be7dad0cdde3e2462f96f465d main",
+	});
+	const sourcePlan = resolveGlobalInstallPlan({
+		identity: readInstallIdentity(join(sourcePrefix, "bin", "local-operator")),
+		platform: "win32",
+		updateCapability: 1,
+	});
+	assert.equal(sourcePlan.canManageUpdate, false);
+	assert.equal(sourcePlan.managedRoute, null);
 });

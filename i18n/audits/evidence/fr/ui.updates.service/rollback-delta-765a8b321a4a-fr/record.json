@@ -1,0 +1,95 @@
+{
+  "schema": 1,
+  "kind": "independent_delta_i18n_audit",
+  "audit_kind": "linguistic_and_mechanical_delta",
+  "round": 1,
+  "audit_id": "rollback-delta-765a8b321a4a-fr",
+  "audit_date": "2026-12-24",
+  "date": "2026-12-24",
+  "locale": "fr",
+  "namespace": "ui.updates.service",
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "765a8b321a4a",
+    "instance": "765a8b321a4a-rb-fr",
+    "model": "deepseek/deepseek-flash",
+    "independence": "Independent auditor; did not author or modify any translation.",
+    "independent_from_translator_session": true
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "model": "deepseek/deepseek-flash",
+    "session": "d1759236f599",
+    "date": "2026-12-24"
+  },
+  "base": "071e447fc62c8580888db705587514dbcbab8bae",
+  "head": "abf0318f9deaca3f31b686fbe90c902e59a47a92",
+  "branch": "fix/windows-server-update",
+  "pr": 2671,
+  "scope": "Two-key PR #2671 delta (fr): ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message audited against the on-disk English source and context sidecar at abf0318f9deaca3f31b686fbe90c902e59a47a92; the other 39 keys are unchanged context, not re-audited.",
+  "key_count": 2,
+  "reviewed_keys": [
+    "ui.updates.service.rollback.restored.message",
+    "ui.updates.service.rollback.failed.message"
+  ],
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.updates.service.json",
+      "sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.updates.service.context.json",
+      "sha256": "69fdce0ca00f773a28932fbe5fb476dcb5a3ea7a980080b68c581ab9267b7ede"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/fr/ui.updates.service.json",
+      "sha256": "29bbb2e7431e8d77d3051e8103d17a978ba620ce9f403a38b0a210641ea50b42"
+    }
+  },
+  "style_and_glossary": [
+    {
+      "repo": "local-operator",
+      "path": "i18n/glossary.md",
+      "sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+    },
+    {
+      "repo": "local-operator",
+      "path": "i18n/style-guides/fr.md",
+      "sha256": "5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7"
+    }
+  ],
+  "mechanical_checks": {
+    "generate_check": "ok — src/i18n/keys.gen.ts is byte-identical to a fresh generation",
+    "check_coverage": "ok — 7 gated language(s) over 212 namespace(s); 0 allowed key(s) remain across 0 pair(s)",
+    "check_duplicates": "ok — 1935 file(s) scanned, 0 duplicate key(s)",
+    "context_parity": "ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s)",
+    "check_strings": "ok — 2179 file(s) scanned, 0 literal(s) at or below the baseline"
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": {
+    "blocker": [],
+    "major": [],
+    "minor": [],
+    "nit": []
+  },
+  "severity_counts": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "nit": 0
+  },
+  "artifacts": [
+    {
+      "path": "i18n/audits/evidence/fr/ui.updates.service/rollback-delta-765a8b321a4a-fr/mechanical.json",
+      "sha256": "c3c9c1cbd70747d11c9cc69f0399ebe22f74b7e2021d989ab8fb16efeea6e226"
+    },
+    {
+      "path": "i18n/audits/evidence/fr/ui.updates.service/rollback-delta-765a8b321a4a-fr/report.md",
+      "sha256": "2f54cb38d475eeb9d7f928fe990f47bcd6847f8f01938623184e73ae45370637"
+    }
+  ],
+  "not_executed": [
+    "No rendered-frame or live-app capture for this two-key ledger delta; verification is source-level (ICU parse, placeholder parity, character/bidi scan, mechanical i18n gates) and linguistic."
+  ]
+}

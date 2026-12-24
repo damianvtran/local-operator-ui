@@ -51,7 +51,9 @@ const {
 	isInstallGroupAlive,
 	readProcessStartStamp,
 	runInOwnProcessGroup,
+	signalInstallGroup,
 	waitForInstallGroupGone,
+	windowsTreeStopInvocation,
 } = runner;
 
 const installBundle = await build({
@@ -471,4 +473,82 @@ test("a rebuild's landing is the marker, not the version", () => {
 	// the marker, or the prefix could not be read, and both are failures.
 	assert.equal(landed(state("a".repeat(40), 1), state(null, null)), false);
 	assert.equal(landed(state(null, null), state(null, null)), false);
+});
+
+// ---------------------------------------------------------------------------
+// Windows: hidden spawn, no POSIX group, taskkill /T /F tree stop
+// ---------------------------------------------------------------------------
+
+test("the Windows tree stop invocation is taskkill /pid <pid> /T /F with windowsHide", () => {
+	const invocation = windowsTreeStopInvocation(9876);
+	assert.equal(invocation.command, "taskkill");
+	assert.deepEqual(invocation.args, ["/pid", "9876", "/T", "/F"]);
+	assert.equal(
+		invocation.options.windowsHide,
+		true,
+		"a console taskkill must not flash a window on the user's desktop",
+	);
+	assert.ok(
+		invocation.options.timeout > 0 && invocation.options.timeout <= 30_000,
+	);
+});
+
+test("signalInstallGroup on win32 uses the tree stop instead of a negative-pid signal", () => {
+	const stopped = [];
+	const ok = signalInstallGroup(9876, "SIGTERM", {
+		platform: "win32",
+		runTaskkill: (pid) => {
+			stopped.push(pid);
+			return true;
+		},
+	});
+	assert.equal(ok, true);
+	assert.deepEqual(stopped, [9876]);
+});
+
+test("a Windows run spawns hidden and not detached, and its timed-out tree is stopped with taskkill", async () => {
+	const { EventEmitter } = await import("node:events");
+	const spawnCalls = [];
+	const stopped = [];
+	const fakeSpawn = (command, args, options) => {
+		spawnCalls.push({ command, args, options });
+		const child = new EventEmitter();
+		child.pid = 4242;
+		child.stdout = null;
+		child.stderr = null;
+		return child;
+	};
+	const logLines = [];
+	const result = await runInOwnProcessGroup({
+		command: "C:\\synthetic\\local-operator.exe",
+		args: ["update"],
+		timeoutMs: 40,
+		graceMs: 20,
+		platform: "win32",
+		spawnImpl: fakeSpawn,
+		runTaskkill: (pid) => {
+			stopped.push(pid);
+			return true;
+		},
+		log: (line) => logLines.push(line),
+	});
+	assert.equal(spawnCalls.length, 1);
+	assert.equal(
+		spawnCalls[0].options.detached,
+		false,
+		"Windows has no negative-pid group; detached would only open a console",
+	);
+	assert.equal(
+		spawnCalls[0].options.windowsHide,
+		true,
+		"the Windows front end must never open a console window",
+	);
+	assert.equal(result.timedOut, true);
+	assert.equal(result.ran, false);
+	assert.equal(result.groupPid, 4242);
+	assert.deepEqual(stopped, [4242]);
+	assert.ok(
+		logLines.some((line) => line.includes("taskkill")),
+		"the stop names taskkill on the Windows path",
+	);
 });

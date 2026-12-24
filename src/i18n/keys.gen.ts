@@ -17086,6 +17086,11 @@ export type MessageParams = {
 	"ui.updates.service.not_installed.message": undefined;
 	"ui.updates.service.release_publishing.message": { version: string };
 	"ui.updates.service.release_unreadable.message": undefined;
+	"ui.updates.service.rollback.failed.message": { target: string };
+	"ui.updates.service.rollback.restored.message": {
+		target: string;
+		version: string;
+	};
 	"ui.updates.service.server_failure.exited": { command: string; code: string };
 	"ui.updates.service.server_failure.installed_fallback": undefined;
 	"ui.updates.service.server_failure.not_effective": {

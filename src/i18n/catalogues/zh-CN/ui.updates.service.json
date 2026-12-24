@@ -37,5 +37,7 @@
 	"ui.updates.service.global.unknown.remedy": "应用无法确定此服务器的安装方式，请用安装它时所用的工具更新——uv、pipx或pip",
 	"ui.updates.service.global.source_rebuild.remedy": "用`lop-update`重新构建此检出。应用会先等待本机上正在进行的各个会话轮次结束，随后重新构建并就地重装此安装——因此重建期间开始的一轮仍可能被中断——整个过程最长可能需要半小时。此安装仍会报告该检出的版本，而不是应用所提供的版本。",
 	"ui.updates.service.global.legacy_installer.remedy": "此安装早于无中断安装程序，请先在终端中更新一次；该更新程序会就地重写共享环境，可能会在会话执行中途将其中断。此后的更新由应用管理。",
-	"ui.updates.service.global.app_owned.remedy": "此服务器运行于Local Operator自己的托管环境，没有任何软件包管理器负责该环境——因此没有任何终端命令能正确地更新它。应用只能更新由它自己启动的服务器：请先停止此服务器，然后重新启动Local Operator，让它启动自己的服务器。"
+	"ui.updates.service.global.app_owned.remedy": "此服务器运行于Local Operator自己的托管环境，没有任何软件包管理器负责该环境——因此没有任何终端命令能正确地更新它。应用只能更新由它自己启动的服务器：请先停止此服务器，然后重新启动Local Operator，让它启动自己的服务器。",
+	"ui.updates.service.rollback.restored.message": "服务器更新至{target}未完成：后端未能以新版本重新启动。Local Operator已恢复{version}并重启了服务器。",
+	"ui.updates.service.rollback.failed.message": "服务器更新至{target}未完成：后端未能以新版本重新启动。此前的版本未能恢复；请查看更新服务日志，然后重启Local Operator。"
 }

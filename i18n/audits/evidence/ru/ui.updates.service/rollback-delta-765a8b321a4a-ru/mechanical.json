@@ -1,0 +1,65 @@
+{
+  "schema": 1,
+  "locale": "ru",
+  "namespace": "ui.updates.service",
+  "date": "2026-12-24",
+  "keys": [
+    {
+      "key": "ui.updates.service.rollback.restored.message",
+      "en": "The server update to {target} did not finish: the backend did not come back on the new version. Local Operator restored {version} and restarted the server.",
+      "target": "Обновление сервера до {target} не завершилось: бэкенд не вернулся к работе на новой версии. Local Operator восстановил {version} и перезапустил сервер.",
+      "placeholders_en": [
+        "target",
+        "version"
+      ],
+      "placeholders_target": [
+        "target",
+        "version"
+      ],
+      "context": {
+        "role": "Update or install failure panel and the notice that reports a failed install",
+        "tone": "Calm and factual, no blame and no exclamation; says what did not happen, then the one step the reader can take. Product name Local Operator stays verbatim.",
+        "length": "Two sentences; the panel's body column is narrow, so keep the shape of the source rather than expanding it.",
+        "note": "English source: The server update to {target} did not finish: the backend did not come back on the new version. Local Operator restored {version} and restarted the server. Used when a Windows server update installed but the restarted server did not verify on the new version, and the app then ran the install's rollback and verified the previous version is serving again. Placeholders: {target} is the version that was offered (or the fallback phrase 'the new release'); {version} is the previous version restored (or the fallback phrase 'its previous version')."
+      }
+    },
+    {
+      "key": "ui.updates.service.rollback.failed.message",
+      "en": "The server update to {target} did not finish: the backend did not come back on the new version. Restoring the previous version failed; see the update service log, then restart Local Operator.",
+      "target": "Обновление сервера до {target} не завершилось: бэкенд не вернулся к работе на новой версии. Не удалось восстановить предыдущую версию; смотрите журнал службы обновлений, затем перезапустите Local Operator.",
+      "placeholders_en": [
+        "target"
+      ],
+      "placeholders_target": [
+        "target"
+      ],
+      "context": {
+        "role": "Update or install failure panel and the notice that reports a failed install",
+        "tone": "Calm and factual, no blame and no exclamation; says what did not happen, then the one step the reader can take. Product name Local Operator stays verbatim.",
+        "length": "Two sentences; the panel's body column is narrow, so keep the shape of the source rather than expanding it.",
+        "note": "English source: The server update to {target} did not finish: the backend did not come back on the new version. Restoring the previous version failed; see the update service log, then restart Local Operator. Used when the Windows install swap installed a new build, post-install verification failed, and the rollback command or the restarted backend did not verify the previous version. Placeholder: {target} is the version that was offered (or the fallback phrase 'the new release')."
+      }
+    }
+  ],
+  "checks": {
+    "placeholder_parity": "ok — restored: {target}, {version}; failed: {target} (both locales match en)",
+    "icu_parse": "ok — @formatjs/icu-messageformat-parser parses both values; argument set matches en",
+    "nfc": "ok — both values NFC-normalised",
+    "bidi_controls": "none — no RLM/LRM/ALM/isolate/embedding/BOM/ZW* in either value",
+    "length_budget": "no maxCells declared for these keys in the en context sidecar; sentence count and structure kept (2 sentences) per context length guidance",
+    "gates": {
+      "generate_check": "ok — src/i18n/keys.gen.ts is byte-identical to a fresh generation",
+      "check_coverage": "ok — 7 gated language(s) over 212 namespace(s); 0 allowed key(s) remain across 0 pair(s)",
+      "check_duplicates": "ok — 1935 file(s) scanned, 0 duplicate key(s)",
+      "context_parity": "ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s)",
+      "check_strings": "ok — 2179 file(s) scanned, 0 literal(s) at or below the baseline"
+    }
+  },
+  "sha256": {
+    "en": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+    "context": "69fdce0ca00f773a28932fbe5fb476dcb5a3ea7a980080b68c581ab9267b7ede",
+    "target": "e5c70bade8227aaa5cd30085c96e19ae037e3959c09a8b12afa208d32ae1144a",
+    "glossary": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+    "style_guide": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+  }
+}
