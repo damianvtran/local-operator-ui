@@ -116,11 +116,18 @@ export const ChildModelPicker = ({
 		[catalogue.data, filter],
 	);
 	const pendingModel = pending?.model;
+	/*
+	 * The card marks the child's SELECTION — what `/model` changes — like the
+	 * parent's pickers read `selected_model`: the effective `model` may be a
+	 * fallback that is answering, not the child's own pick. An older backend
+	 * sends no `selected_model`, where `model` was the only spec.
+	 */
+	const selected = status?.selected_model ?? status?.model;
 	const currentSelector =
 		pendingModel?.kind === "model"
 			? `${pendingModel.provider}/${pendingModel.modelId}`
-			: status?.model?.provider && status.model.model_id
-				? `${status.model.provider}/${status.model.model_id}`
+			: selected?.provider && selected.model_id
+				? `${selected.provider}/${selected.model_id}`
 				: null;
 	const rungs = (status?.effort_choices ?? []).filter(
 		(rung): rung is string => typeof rung === "string" && rung !== "",

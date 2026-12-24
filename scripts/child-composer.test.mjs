@@ -311,6 +311,71 @@ test("childStatusFrontend: the strip reads the child's model, effort and rungs",
 	assert.equal(childSpeechRegistrationId(childId), `subagent:${childId}`);
 });
 
+test("child status separates the effective fallback from the selected model", () => {
+	const frontend = childStatusFrontend({
+		sessionId,
+		status: {
+			model: {
+				provider: "deepseek",
+				model_id: "deepseek-flash",
+				label: "DeepSeek Flash",
+				requested_label: "anthropic/gpt-6.3-astra",
+			},
+			selected_model: {
+				provider: "anthropic",
+				model_id: "gpt-6.3-astra",
+				label: "anthropic/gpt-6.3-astra",
+			},
+			effort: "high",
+			effort_choices: ["low", "high"],
+		},
+		row: { ...absentReadings, modelLabel: "anthropic/gpt-6.3-astra" },
+	});
+	// Effective: the fallback that is serving, with the effort rungs it accepts.
+	assert.deepEqual(frontend.effective_model, {
+		provider: "deepseek",
+		model_id: "deepseek-flash",
+		display_name: "DeepSeek Flash",
+		reasoning_effort: "high",
+		reasoning_efforts: ["low", "high"],
+	});
+	// Selected: the child's own pick, identity only, and no bare selector name.
+	assert.equal(frontend.selected_model.provider, "anthropic");
+	assert.equal(frontend.selected_model.model_id, "gpt-6.3-astra");
+	assert.equal(
+		frontend.selected_model.display_name,
+		null,
+		"a bare selector is not a name",
+	);
+	assert.equal(frontend.selected_model.reasoning_effort ?? null, null);
+	assert.equal(frontend.selected_model.reasoning_efforts ?? null, null);
+	assert.deepEqual(modelIdentity(frontend.selected_model), {
+		name: "gpt-6.3-astra",
+		selector: "anthropic/gpt-6.3-astra",
+	});
+});
+
+test("an older backend without selected_model mirrors selected from effective", () => {
+	const frontend = childStatusFrontend({
+		sessionId,
+		status: {
+			model: {
+				provider: "deepseek",
+				model_id: "deepseek-flash",
+				label: "DeepSeek Flash",
+			},
+			effort: "low",
+			effort_choices: ["low", "high"],
+		},
+		row: { ...absentReadings, modelLabel: "ignored roster label" },
+	});
+	assert.equal(frontend.selected_model, frontend.effective_model);
+	assert.deepEqual(modelIdentity(frontend.selected_model), {
+		name: "DeepSeek Flash",
+		selector: "deepseek/deepseek-flash",
+	});
+});
+
 const geminiSelector = "google-vertex/gemini-4-neon";
 const childModelReading = (model, modelLabel = "Previous Child Model") =>
 	childStatusFrontend({
