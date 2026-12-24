@@ -36,6 +36,18 @@
  * (`selection-bubble-toolbar.tsx`) for selected text; raising a link strip over
  * the same words would be two toolbars for one gesture, so a non-collapsed
  * selection hides this one and suppresses the pointer's dwell until it collapses.
+ *
+ * THE KEYBOARD REACHES IT TOO (round 1, design D2). The editor's root is its one
+ * tab stop and its anchors are not focusable, so the link under the caret is
+ * found from the selection, not from a focus target: `Shift+F10` and the
+ * ContextMenu key raise the strip and focus its first button, and `Tab` does the
+ * same when the caret is inside a link - except inside a list item, where the
+ * editor's own Tab rule (indent) wins. There is no trap: Tab off the last button
+ * walks out of the strip, `Shift+Tab` off the first returns to the editor root,
+ * and Escape closes the strip and hands focus back to the editor root. A strip
+ * that holds focus is the keyboard's: pointer movement neither dismisses it nor
+ * swaps its subject, and clearing a subject a focused strip holds hands focus to
+ * the editor root rather than unmounting the focused button to `<body>`.
  */
 
 import {
@@ -55,6 +67,7 @@ import {
 	File as FileIcon,
 	FolderOpen,
 	PanelRightOpen,
+	Pencil,
 } from "lucide-react";
 import type { FC, ReactNode, RefObject } from "react";
 import {
@@ -87,6 +100,21 @@ import { opensInCanvas } from "../../../utils/open-in-canvas";
 /** The same rounding margin the transcript's corridor adds on top of the gap. */
 const CORRIDOR_MARGIN_PX = 2;
 
+/**
+ * The block boxes a link can sit in, for the mid-row placement rule.
+ *
+ * A link can begin anywhere in a block, so the placement needs the block's own
+ * top: the transcript passes its row element to `placeQuoteControl` and flips a
+ * link that is not on the row's first line BELOW itself (round 1, design D2, UX
+ * U6). The canvas has no row element - every block in the document is one - so
+ * the nearest block ancestor plays that part, falling back to the editor root.
+ */
+const LINK_ROW_SELECTOR =
+	"p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,dt,dd,pre,figcaption";
+
+/** The strip's own marker, as a selector. */
+const LINK_TOOLBAR_SELECTOR = `[${LINK_TOOLBAR_ATTR}]`;
+
 /** The actions a canvas link strip can carry: the model's minus Quote. */
 type StripActionId = Exclude<LinkActionId, "quote">;
 
@@ -108,6 +136,11 @@ export type CanvasLinkToolbarProps = {
 	documentPath: string | undefined;
 	/** The canvas this editor is hosted in - the one surface a press can open a document into. */
 	pane: CanvasPane;
+	/**
+	 * An Edit press: the editor puts the selection on this anchor's text and opens
+	 * the link dialog pre-filled from it, so the anchor can be rewritten in place.
+	 */
+	onEditLink: (anchor: Element) => void;
 };
 
 export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
@@ -116,6 +149,7 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 	scrollerRef,
 	documentPath,
 	pane,
+	onEditLink,
 }) => {
 	useI18nLocale();
 	const [subject, setSubject] = useState<Element | null>(null);
@@ -129,12 +163,23 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 	const [placement, setPlacement] = useState<StripPlacement | null>(null);
 	const stripRef = useRef<HTMLDivElement>(null);
 	/*
-	 * "Copied" is a property of the PRESS, not of the strip: it remembers which
-	 * anchor it copied, so pointing at a second link (a new subject) already
-	 * shows that link's own unpressed state without an effect resetting a flag.
+	 * "Copied" belongs to the link it was pressed on AND to that visit: it remembers
+	 * which anchor it copied, so pointing at a second link already shows that link's
+	 * own unpressed state, and publishing a subject clears it - without that reset,
+	 * hovering A, copying it, hovering B and coming back to A would greet the
+	 * reader with "Copied" and no press behind it (the transcript's toolkit resets
+	 * on a new target too, `link-toolkit.tsx`).
 	 */
 	const [copiedSubject, setCopiedSubject] = useState<Element | null>(null);
 	const copied = subject !== null && copiedSubject === subject;
+	/*
+	 * THE ONE PLACE THE SUBJECT IS PUBLISHED, so the copied state cannot outlive
+	 * the visit it was made in: every show and every clear goes through here.
+	 */
+	const publishSubject = useCallback((next: Element | null) => {
+		setSubject((previous) => (previous === next ? previous : next));
+		setCopiedSubject((previous) => (previous === null ? previous : null));
+	}, []);
 	/*
 	 * A re-render trigger for a probe answer landing. The answer itself is read
 	 * from `link-actions`'s cache during render rather than copied into local
@@ -186,6 +231,15 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			: null;
 
 	/*
+	 * THE MATRIX AS A PRIMITIVE, for the placement effect's dependency list: the
+	 * ids and the reason note are what change the strip's own width, and the model
+	 * object itself is rebuilt on every render (round 1, design D4).
+	 */
+	const modelKey = model
+		? `${model.actions.map((entry) => entry.id).join("|")}|${model.note ?? ""}`
+		: "";
+
+	/*
 	 * LIVENESS IS ASKED FOR THE RESOLVED PATH, through the same cache and
 	 * `window.api.probeFiles` bridge the transcript uses. No bridge at all
 	 * (Storybook, browser development) leaves the answer unknown, which the model
@@ -216,28 +270,58 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 	 */
 	const dwellRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 	const hoveredRef = useRef<Element | null>(null);
+	/*
+	 * A keyboard raise asks for focus as well as a subject; the request is
+	 * honoured once the strip is on screen (see the layout effect below), because
+	 * a strip that has not been placed yet is `invisible` and cannot take focus.
+	 */
+	const pendingFocusRef = useRef(false);
+	/* The current placement, for the listeners without re-subscribing on it. */
+	const placementRef = useRef<StripPlacement | null>(null);
+	placementRef.current = placement;
+
+	const clearDwell = useCallback(() => {
+		if (dwellRef.current !== null) {
+			clearTimeout(dwellRef.current);
+			dwellRef.current = null;
+		}
+	}, []);
+
+	/*
+	 * CLEARING THE SUBJECT HANDS FOCUS BACK TO THE EDITOR FIRST when the strip is
+	 * holding it: the strip unmounts on the next render, and a focused button
+	 * that unmounts drops focus on `<body>` - out of the document the reader was
+	 * editing (round 1, design D2). The editor root is the editor's one tab stop
+	 * (its anchors are not focusable), so that is where focus goes.
+	 */
+	const clearSubject = useCallback(() => {
+		pendingFocusRef.current = false;
+		const active = document.activeElement;
+		if (active && stripRef.current?.contains(active)) {
+			editorRef.current?.focus();
+		}
+		publishSubject(null);
+	}, [editorRef, publishSubject]);
+
+	/* Dismiss for the strip's own handlers: the dwell and the hover request go too. */
+	const dismiss = useCallback(() => {
+		clearDwell();
+		hoveredRef.current = null;
+		clearSubject();
+	}, [clearDwell, clearSubject]);
 
 	useEffect(() => {
 		const container = containerRef.current;
 		const editor = editorRef.current;
 		if (!container || !editor) return;
-		const clearDwell = () => {
-			if (dwellRef.current !== null) {
-				clearTimeout(dwellRef.current);
-				dwellRef.current = null;
-			}
-		};
-		const clearSubject = () => {
-			setSubject((previous) => (previous === null ? previous : null));
-		};
 		/*
-		 * The link an event is about: an anchor inside the editor whose raw href
-		 * the resolver can act on. `other` is not a subject, so hovering a
-		 * `mailto:` link raises nothing and hides a strip that was up for a
-		 * neighbour.
+		 * The link a node is in: an anchor inside the editor whose raw href the
+		 * resolver can act on. `other` is not a subject, so hovering a `mailto:`
+		 * link raises nothing and hides a strip that was up for a neighbour.
 		 */
-		const linkAt = (eventTarget: EventTarget | null): Element | null => {
-			const element = eventTarget instanceof Element ? eventTarget : null;
+		const linkOf = (node: Node | null): Element | null => {
+			const element =
+				node instanceof Element ? node : (node?.parentElement ?? null);
 			const anchor = element?.closest("a[href]") ?? null;
 			if (!anchor || !editor.contains(anchor)) return null;
 			const resolved = resolveCanvasHref(
@@ -246,6 +330,44 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			);
 			return resolved && resolved.kind !== "other" ? anchor : null;
 		};
+		const linkAt = (eventTarget: EventTarget | null): Element | null =>
+			eventTarget instanceof Node ? linkOf(eventTarget) : null;
+		/*
+		 * A key event's target is the focused element, but a listener on the
+		 * document also sees events dispatched ON the document itself - which is
+		 * not an Element and has no `closest`.
+		 */
+		const closestTo = (
+			eventTarget: EventTarget | null,
+			selector: string,
+		): Element | null =>
+			eventTarget instanceof Element ? eventTarget.closest(selector) : null;
+		/*
+		 * THE LINK UNDER THE CARET. The editor's root is its one tab stop, so the
+		 * keyboard's keys arrive with the root as their target and the SELECTION
+		 * is what says where the reader is; both ends of the range have to sit in
+		 * the same anchor, so a selection that merely starts in a link is not a
+		 * link the reader is on.
+		 */
+		const caretLink = (): Element | null => {
+			const selection = window.getSelection();
+			if (!selection || selection.rangeCount === 0) return null;
+			const range = selection.getRangeAt(0);
+			const start = linkOf(range.startContainer);
+			return start !== null && linkOf(range.endContainer) === start
+				? start
+				: null;
+		};
+		const stripHasFocus = (): boolean => {
+			const active = document.activeElement;
+			return active !== null && stripRef.current?.contains(active) === true;
+		};
+		const stripButtons = (): HTMLButtonElement[] =>
+			Array.from(
+				stripRef.current?.querySelectorAll<HTMLButtonElement>(
+					"button:not([disabled])",
+				) ?? [],
+			);
 		const revealAfterDwell = (link: Element | null) => {
 			clearDwell();
 			hoveredRef.current = link;
@@ -259,13 +381,31 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			dwellRef.current = setTimeout(() => {
 				dwellRef.current = null;
 				if (hoveredRef.current !== link || hasHighlight()) return;
-				setSubject((previous) => (previous === link ? previous : link));
+				publishSubject(link);
 			}, HOVER_DWELL_MS);
+		};
+		/*
+		 * THE KEYBOARD'S OWN RAISE. It skips the dwell and the highlight hold:
+		 * the reader asked for this link's actions on purpose, and a strip that
+		 * answered a key by waiting 120ms would feel like a missed keypress.
+		 */
+		const raiseForKeyboard = (link: Element) => {
+			clearDwell();
+			hoveredRef.current = link;
+			if (subjectRef.current === link && placementRef.current) {
+				const [first] = stripButtons();
+				if (first) {
+					first.focus();
+					return;
+				}
+			}
+			pendingFocusRef.current = true;
+			publishSubject(link);
 		};
 		const onTheWayToStrip = (x: number, y: number): boolean => {
 			const anchor = subjectRef.current;
 			if (!anchor || !editor.contains(anchor)) return false;
-			const strip = container.querySelector(`[${LINK_TOOLBAR_ATTR}]`);
+			const strip = container.querySelector(LINK_TOOLBAR_SELECTOR);
 			const by = QUOTE_CONTROL_GAP + CORRIDOR_MARGIN_PX;
 			for (const element of [anchor, strip]) {
 				if (!element) continue;
@@ -284,19 +424,49 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			return false;
 		};
 		const onPointerOver = (event: PointerEvent) => {
+			/*
+			 * A strip that holds the keyboard's focus belongs to the keyboard: the
+			 * pointer wandering past must not swap its subject under the focused
+			 * button (round 1, design D2).
+			 */
+			if (stripHasFocus()) return;
 			const eventTarget = event.target as Element | null;
 			/* The pointer on the strip is still the reader pointing at the link. */
-			if (eventTarget?.closest(`[${LINK_TOOLBAR_ATTR}]`)) return;
+			if (closestTo(event.target, LINK_TOOLBAR_SELECTOR)) return;
 			const link = linkAt(eventTarget);
 			/* The gap between the anchor and its strip is on the way to a button. */
 			if (!link && onTheWayToStrip(event.clientX, event.clientY)) return;
 			revealAfterDwell(link);
 		};
 		const onPointerOut = (event: PointerEvent) => {
+			if (stripHasFocus()) return;
 			const related = event.relatedTarget as Node | null;
 			if (related && container.contains(related)) return;
-			if (onTheWayToStrip(event.clientX, event.clientY)) return;
+			/*
+			 * LEAVING THE WINDOW (`relatedTarget` null) IS NOT ON THE WAY TO THE
+			 * STRIP: the pointer is over nothing at all, and the corridor - which
+			 * tests the anchor's own box too - would read the link it just left as
+			 * still being on it, leaving the strip up until the pointer returned
+			 * (round 1, NIT 2).
+			 */
+			if (related !== null && onTheWayToStrip(event.clientX, event.clientY)) {
+				return;
+			}
 			revealAfterDwell(null);
+		};
+		/*
+		 * FOCUS LEAVING THE STRIP DISMISSES IT. The keyboard tabbed into it, so the
+		 * subject is the keyboard's until the reader walks away (Tab past the last
+		 * button) or acts (Escape, a press). A `relatedTarget` still inside the
+		 * strip is just the next button - not leaving.
+		 */
+		const onFocusOut = (event: FocusEvent) => {
+			const strip = stripRef.current;
+			const target = event.target as Node | null;
+			if (!strip || !target || !strip.contains(target)) return;
+			const related = event.relatedTarget as Node | null;
+			if (related && strip.contains(related)) return;
+			clearSubject();
 		};
 		/*
 		 * A NON-COLLAPSED SELECTION HIDES THE STRIP. The editor's own selection
@@ -310,34 +480,96 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			clearSubject();
 		};
 		/*
+		 * THE KEYBOARD'S KEYS, on the container because both the editor's root and
+		 * the strip are inside it.
+		 *
+		 * Inside the strip, `Shift+Tab` off the FIRST button returns to the editor
+		 * root: left to the browser it would walk backwards into the document
+		 * behind the editor, since the strip is rendered after the editable root.
+		 * A forward Tab off the LAST button is left to the browser on purpose - the
+		 * strip is the last control in the editor's wrapper, so the default walks
+		 * out of the editor's controls instead of trapping the keyboard in it.
+		 *
+		 * On the editor, `Shift+F10` and the ContextMenu key raise the link under
+		 * the caret and focus its first button, and `Tab` does the same when the
+		 * caret is inside a link - EXCEPT in a list item, where the editor's own Tab
+		 * rule (indent, `wysiwyg-markdown-editor.tsx`) wins, so a link inside a
+		 * list keeps indenting.
+		 */
+		const onContainerKeyDown = (event: KeyboardEvent) => {
+			const target = event.target as Element | null;
+			if (closestTo(event.target, LINK_TOOLBAR_SELECTOR)) {
+				if (event.key === "Tab" && event.shiftKey) {
+					const [first] = stripButtons();
+					if (first && first === target) {
+						event.preventDefault();
+						editor.focus();
+					}
+				}
+				return;
+			}
+			if (event.key === "Tab") {
+				if (event.shiftKey || event.altKey || event.ctrlKey || event.metaKey) {
+					return;
+				}
+				const link = caretLink();
+				if (!link || link.closest("li")) return;
+				event.preventDefault();
+				raiseForKeyboard(link);
+				return;
+			}
+			const asked =
+				event.key === "ContextMenu" || (event.shiftKey && event.key === "F10");
+			if (!asked) return;
+			const link = caretLink();
+			if (!link) return;
+			event.preventDefault();
+			raiseForKeyboard(link);
+		};
+		/*
 		 * ESCAPE DISMISSES THE STRIP, on the document because the pointer moved
 		 * nothing but the cursor: focus is wherever the reader left it - usually
-		 * inside the editor or on the body - and neither is inside the strip.
+		 * inside the editor or on the body - and neither is inside the strip. A
+		 * strip that HAS focus answers Escape itself (its own `onKeyDown`), so
+		 * this listener leaves keys whose target is inside the strip alone.
 		 */
-		const onKeyDown = (event: KeyboardEvent) => {
+		const onDocumentKeyDown = (event: KeyboardEvent) => {
+			if (closestTo(event.target, LINK_TOOLBAR_SELECTOR)) return;
 			if (event.key !== "Escape" || subjectRef.current === null) return;
 			clearDwell();
 			clearSubject();
 		};
 		container.addEventListener("pointerover", onPointerOver);
 		container.addEventListener("pointerout", onPointerOut);
+		container.addEventListener("focusout", onFocusOut);
+		container.addEventListener("keydown", onContainerKeyDown);
 		document.addEventListener("selectionchange", onSelectionChange);
-		document.addEventListener("keydown", onKeyDown);
+		document.addEventListener("keydown", onDocumentKeyDown);
 		return () => {
 			clearDwell();
 			container.removeEventListener("pointerover", onPointerOver);
 			container.removeEventListener("pointerout", onPointerOut);
+			container.removeEventListener("focusout", onFocusOut);
+			container.removeEventListener("keydown", onContainerKeyDown);
 			document.removeEventListener("selectionchange", onSelectionChange);
-			document.removeEventListener("keydown", onKeyDown);
+			document.removeEventListener("keydown", onDocumentKeyDown);
 		};
-	}, [containerRef, editorRef, documentPath]);
+	}, [
+		containerRef,
+		editorRef,
+		documentPath,
+		clearDwell,
+		clearSubject,
+		publishSubject,
+	]);
 
 	/*
-	 * WHERE THE STRIP SITS: above the link, flipped below when there is no room,
-	 * clamped to the editor's scroll viewport (intersected with the window),
-	 * hidden when the link's line has left it. `placeQuoteControl` owns all four
-	 * rules (see `quote-anchor.ts`); this only converts its viewport coordinates
-	 * into the editor's relative container, which is the strip's own origin.
+	 * WHERE THE STRIP SITS: above the link, flipped below when there is no room or
+	 * when the link is not on its block's first line, clamped to the editor's
+	 * scroll viewport (intersected with the window), hidden when the link's line
+	 * has left it. `placeQuoteControl` owns all four rules (see
+	 * `quote-anchor.ts`); this only converts its viewport coordinates into the
+	 * editor's relative container, which is the strip's own origin.
 	 */
 	const measure = useCallback(() => {
 		const editor = editorRef.current;
@@ -345,6 +577,19 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 		const strip = stripRef.current;
 		const anchor = subjectRef.current;
 		if (!editor || !container || !strip) {
+			setPlacement((previous) => (previous === null ? previous : null));
+			return;
+		}
+		/*
+		 * THE ANCHOR CAN BE DETACHED. An external change to the file repaints the
+		 * editor's body from `content`, replacing every node under the root while
+		 * the strip is still up: the subject would point at an anchor that no
+		 * longer exists, and the strip would stay mounted (invisible) with the old
+		 * link's label until the next pointer move (round 1, NIT 1). Dropping the
+		 * subject here is what closes it.
+		 */
+		if (anchor && !anchor.isConnected) {
+			clearSubject();
 			setPlacement((previous) => (previous === null ? previous : null));
 			return;
 		}
@@ -362,6 +607,15 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			right: rect.right,
 			bottom: rect.bottom,
 		}));
+		/*
+		 * THE BLOCK THE LINK IS IN, for the transcript's mid-row rule (round 1,
+		 * design D1): a link that does not begin on its block's first line is placed
+		 * BELOW itself, because 8px above it would cover the line of prose before
+		 * it - the same rule `placeQuoteControl` holds for the transcript's rows,
+		 * and the reason `belowWhenOffFirstLine` exists there.
+		 */
+		const row = anchor.closest(LINK_ROW_SELECTOR) ?? editor;
+		const rowRect = row.getBoundingClientRect();
 		const placed = placeQuoteControl({
 			lines,
 			container: {
@@ -379,6 +633,13 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			// Measured from the strip itself: its width comes from the buttons the
 			// matrix offered, so a hard-coded pair would be a second definition of it.
 			size: { width: strip.offsetWidth, height: strip.offsetHeight },
+			row: {
+				top: rowRect.top,
+				left: rowRect.left,
+				right: rowRect.right,
+				bottom: rowRect.bottom,
+			},
+			belowWhenOffFirstLine: true,
 		});
 		const next: StripPlacement | null = placed
 			? {
@@ -397,7 +658,7 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 				? previous
 				: next,
 		);
-	}, [containerRef, editorRef, scrollerRef]);
+	}, [containerRef, editorRef, scrollerRef, clearSubject]);
 
 	useLayoutEffect(() => {
 		if (!subject) {
@@ -405,8 +666,11 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			return;
 		}
 		// Re-measure when the matrix changes the strip's own width (a probe answer
-		// landing, the "Copied" label).
-		void model;
+		// landing, the "Copied" label). The key is a primitive: `model` is a fresh
+		// object every render, and listing it here tore down and re-subscribed the
+		// scroll listener, the resize listener and both ResizeObservers on every
+		// render (round 1, design D4).
+		void modelKey;
 		measure();
 		let frame = 0;
 		const schedule = () => {
@@ -433,7 +697,22 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			window.removeEventListener("resize", schedule);
 			observer?.disconnect();
 		};
-	}, [subject, model, measure, editorRef, scrollerRef]);
+	}, [subject, modelKey, measure, editorRef, scrollerRef]);
+
+	/*
+	 * KEYBOARD RAISE FOCUSES THE FIRST BUTTON, once the strip is on screen: a
+	 * strip that has no placement yet carries `invisible`, which is out of the tab
+	 * order and cannot take focus, so the request waits for the measure that
+	 * placed it. A raise whose link is scrolled out of the viewport never gets a
+	 * placement and therefore never steals focus.
+	 */
+	useLayoutEffect(() => {
+		if (!pendingFocusRef.current || !subject || !placement) return;
+		pendingFocusRef.current = false;
+		stripRef.current
+			?.querySelector<HTMLButtonElement>("button:not([disabled])")
+			?.focus();
+	}, [subject, placement]);
 
 	if (!model || !target) return null;
 
@@ -465,6 +744,22 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 		if (!(await revealLocalTarget(target.target))) {
 			setProbeTick((tick) => tick + 1);
 		}
+	};
+	/*
+	 * EDIT LINK (round 1, design D3). A click on a link opens it now, so the
+	 * pointer no longer drops the caret inside one and there is no other visible
+	 * way to edit a destination. The strip - and only this strip, the transcript
+	 * has no editable document under it - leads with this press: the editor takes
+	 * the selection over the anchor's text and opens the link dialog on its raw
+	 * `href`. The dismiss comes first so the editor, not the unmounting button,
+	 * holds focus when the dialog opens.
+	 */
+	const editLabel = t("ui.chat.canonical.link_actions.edit_link");
+	const handleEdit = () => {
+		const anchor = subjectRef.current;
+		if (!anchor) return;
+		dismiss();
+		onEditLink(anchor);
 	};
 
 	const icons: Record<StripActionId, ReactNode> = {
@@ -505,7 +800,43 @@ export const CanvasLinkToolbar: FC<CanvasLinkToolbarProps> = ({
 			style={
 				placement ? { top: placement.top, left: placement.left } : undefined
 			}
+			/*
+			 * ESCAPE INSIDE THE STRIP closes it and hands focus back to the editor
+			 * root, the editor's one tab stop (its anchors are not focusable).
+			 * `preventDefault` first: the app has its own Escape and the strip was
+			 * the thing the reader was in. A pointer press never takes focus into
+			 * the strip at all - `FloatingToolbar` cancels `mousedown` - so the
+			 * strip a mouse raised is dismissed by pointer-out as before, and the
+			 * focus this hands back is the keyboard's.
+			 */
+			onKeyDown={(event) => {
+				if (event.key !== "Escape") return;
+				event.preventDefault();
+				dismiss();
+				editorRef.current?.focus();
+			}}
 		>
+			{/*
+			 * The canvas's own leading affordance, rendered beside the model's matrix
+			 * rather than inside it: how to EDIT a link is a property of this surface
+			 * (a document whose text can be rewritten), not of the target. The
+			 * transcript's strip, which shares `linkToolbarModel`, keeps its matrix
+			 * byte-identical.
+			 */}
+			<Tooltip
+				content={editLabel}
+				side={placement?.placement === "below" ? "bottom" : "top"}
+			>
+				<Button
+					variant="ghost"
+					size="icon-sm"
+					aria-label={editLabel}
+					className="text-ink-dim hover:bg-accent-wash hover:text-accent"
+					onClick={handleEdit}
+				>
+					<Pencil />
+				</Button>
+			</Tooltip>
 			{model.actions.map((action) => {
 				// `omitQuote` makes this unreachable; the guard is the type narrowing.
 				if (action.id === "quote") return null;

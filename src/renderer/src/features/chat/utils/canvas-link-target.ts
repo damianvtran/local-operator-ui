@@ -38,6 +38,20 @@ const ROOTED = /^(\/|~\/)/;
 const IN_DOCUMENT = /^[?#]/;
 
 /**
+ * Where a RELATIVE destination stops and its fragment or query begins: the first
+ * `#` or `?`.
+ *
+ * The fragment/query is dropped from a relative link because it names a place
+ * inside the destination FILE, not part of its path: `brief.md#part` is the
+ * sibling `brief.md`, and leaving the suffix on produced a path no file has (a
+ * false "No file at …/brief.md#part" strip, and an OS refusal on the press).
+ * Only the relative branch strips it - a URL's fragment is the browser's
+ * (`https://x/y#z` must stay whole), and `file://` and rooted paths keep the
+ * classifier's answer untouched.
+ */
+const RELATIVE_SUFFIX = /[?#]/;
+
+/**
  * The directory a relative href resolves against, or `null` when the document
  * path is not a rooted filesystem spelling.
  */
@@ -89,7 +103,8 @@ function normalizePath(path: string): string {
  * - `~/…` and `/abs…` -> `file` (the probe and the openers expand the tilde);
  * - a relative destination -> `file` resolved against the document's directory
  *   and normalized, with percent-encoding undone once, fail-safe, the same way
- *   `file://` hrefs are decoded;
+ *   `file://` hrefs are decoded; a `#fragment` or `?query` on a relative
+ *   destination is dropped first (`brief.md#part` is `brief.md`);
  * - a fragment (`#heading`), `mailto:`, any other scheme, or a relative
  *   destination with no resolvable document path -> `other`, left inert.
  */
@@ -102,7 +117,11 @@ export function resolveCanvasHref(
 	if (SCHEME.test(href) || ROOTED.test(href)) return classifyHref(href);
 	const base = directoryOf(documentPath);
 	if (!base) return { kind: "other", target: href };
-	const relative = decodeHrefPath(href);
+	/* `brief.md#part` / `brief.md?raw=1` name the file before the suffix. */
+	const suffix = href.search(RELATIVE_SUFFIX);
+	const destination = suffix === -1 ? href : href.slice(0, suffix);
+	if (!destination) return { kind: "other", target: href };
+	const relative = decodeHrefPath(destination);
 	const joined = base === "/" ? `/${relative}` : `${base}/${relative}`;
 	return { kind: "file", target: normalizePath(joined) };
 }

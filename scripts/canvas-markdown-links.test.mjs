@@ -265,6 +265,7 @@ function mountDom() {
 				type === "keydown"
 					? window.KeyboardEvent
 					: type === "click" ||
+							type === "dblclick" ||
 							type.startsWith("mouse") ||
 							type.startsWith("pointer")
 						? window.MouseEvent
@@ -494,6 +495,37 @@ const anchorFor = (editor, text) => {
 	return anchor;
 };
 
+/** The blocks a link can sit in: the component's own row selector, restated here. */
+const ROW_SELECTOR =
+	"p,li,h1,h2,h3,h4,h5,h6,blockquote,td,th,dt,dd,pre,figcaption";
+
+/**
+ * Stub the boxes the placement reads: the editor's container, its scroller, the
+ * anchor's own line and the BLOCK the anchor sits in.
+ *
+ * The block's box defaults to the anchor's own first line - a link on its
+ * block's first line, the case the transcript's mid-row rule leaves ABOVE.
+ * `rowTop` puts the link lower in its paragraph (the mid-row case).
+ */
+const stubGeometry = (
+	editor,
+	anchor,
+	{ line = rect(120, 200, 80, 18), rowTop } = {},
+) => {
+	const container = editor.parentElement;
+	const scroller = container?.parentElement;
+	assert.ok(container && scroller, "the editor sits in its container/scroller");
+	box(container, CONTAINER_BOX);
+	box(scroller, SCROLLER_BOX);
+	lines(anchor, line);
+	const row = anchor.closest(ROW_SELECTOR) ?? editor;
+	box(
+		row,
+		rect(line.left, rowTop ?? line.top, line.right - line.left, line.height),
+	);
+	return { container, scroller, row };
+};
+
 /**
  * Rest the pointer on an anchor for longer than the dwell.
  *
@@ -504,17 +536,46 @@ const anchorFor = (editor, text) => {
 async function hoverAnchor(
 	editor,
 	anchor,
-	{ line = rect(120, 200, 80, 18), x = 130, y = 205 } = {},
+	{ line = rect(120, 200, 80, 18), x = 130, y = 205, rowTop } = {},
 ) {
-	const container = editor.parentElement;
-	const scroller = container?.parentElement;
-	assert.ok(container && scroller, "the editor sits in its container/scroller");
-	box(container, CONTAINER_BOX);
-	box(scroller, SCROLLER_BOX);
-	lines(anchor, line);
+	const { container, scroller } = stubGeometry(editor, anchor, {
+		line,
+		rowTop,
+	});
 	await frame.dispatch(anchor, "pointerover", { clientX: x, clientY: y });
 	return { container, scroller };
 }
+
+/** Put a collapsed caret at `offset` inside a text node, as a click or arrow key would. */
+const caretIn = (node, offset = 0) => {
+	const range = frame.document.createRange();
+	range.setStart(node, offset);
+	range.collapse(true);
+	const selection = frame.window.getSelection();
+	selection.removeAllRanges();
+	selection.addRange(range);
+};
+
+/** Type into a controlled React input the way a reader's keystroke does. */
+const setInputValue = async (input, value) => {
+	const setter = Object.getOwnPropertyDescriptor(
+		frame.window.HTMLInputElement.prototype,
+		"value",
+	)?.set;
+	act(() => {
+		setter?.call(input, value);
+		input.dispatchEvent(new frame.window.Event("input", { bubbles: true }));
+	});
+};
+
+/** The link dialog's own button, by its visible label (the dialog is a portal on body). */
+const dialogButton = (document, label) => {
+	const found = [...document.querySelectorAll("[role=dialog] button")].find(
+		(candidate) => candidate.textContent === label,
+	);
+	assert.ok(found, `the link dialog must offer ${label}`);
+	return found;
+};
 
 const canvasState = () => useCanvasStore.getState().conversations[CONVERSATION];
 
@@ -621,6 +682,37 @@ test("pure resolver: a relative href resolves against the document's directory",
 	assert.deepEqual(resolveCanvasHref("brief.md", "artifact:abc123"), {
 		kind: "other",
 		target: "brief.md",
+	});
+	/*
+	 * A fragment or query names a place INSIDE the destination file, not part of
+	 * its path: `brief.md#part` is the sibling `brief.md` (round-1 code review,
+	 * MAJOR 1 - the suffix produced a path no file has).
+	 */
+	assert.deepEqual(resolveCanvasHref("brief.md#part", DOC_PATH), {
+		kind: "file",
+		target: BRIEF,
+	});
+	assert.deepEqual(resolveCanvasHref("brief.md?raw=1", DOC_PATH), {
+		kind: "file",
+		target: BRIEF,
+	});
+	assert.deepEqual(resolveCanvasHref("../shared/plan.md#x", DOC_PATH), {
+		kind: "file",
+		target: PLAN,
+	});
+	/* The split happens BEFORE decoding: a percent-encoded `#` is a file's name. */
+	assert.deepEqual(resolveCanvasHref("a%23b.md", DOC_PATH), {
+		kind: "file",
+		target: "/tmp/lo-canvas-notes/a#b.md",
+	});
+	/* `#heading` alone still names no file, and a URL keeps its own fragment. */
+	assert.deepEqual(resolveCanvasHref("#heading", DOC_PATH), {
+		kind: "other",
+		target: "#heading",
+	});
+	assert.deepEqual(resolveCanvasHref("https://x/y#z", DOC_PATH), {
+		kind: "url",
+		target: "https://x/y#z",
 	});
 });
 
@@ -878,6 +970,7 @@ test("hover dwell raises the strip with the transcript's matrix minus Quote, and
 	assert.equal(strip.getAttribute("aria-label"), "Actions for brief.md");
 	assert.equal(strip.getAttribute("role"), "toolbar");
 	assert.deepEqual(buttonLabels(frame.document), [
+		"Edit link",
 		"Copy path",
 		"Open in canvas",
 		"Open in default app",
@@ -959,6 +1052,7 @@ test("a URL's strip offers Copy link and Open in browser, and copies the href", 
 		"Actions for docs",
 	);
 	assert.deepEqual(buttonLabels(frame.document), [
+		"Edit link",
 		"Copy link",
 		"Open in browser",
 	]);
@@ -984,7 +1078,7 @@ test("a missing path says why instead of offering a press that would do nothing"
 	await settle(HOVER_DWELL_WAIT_MS);
 	await settle();
 
-	assert.deepEqual(buttonLabels(frame.document), ["Copy path"]);
+	assert.deepEqual(buttonLabels(frame.document), ["Edit link", "Copy path"]);
 	const note = stripOf(frame.document)?.querySelector("span");
 	assert.ok(note, "the strip must carry the reason");
 	assert.equal(note.textContent, "No file at …/lo-canvas-notes/gone.md");
@@ -1001,6 +1095,7 @@ test("a type with no viewer keeps the single Open, and a fragment link raises no
 	await settle(HOVER_DWELL_WAIT_MS);
 	await settle();
 	assert.deepEqual(buttonLabels(frame.document), [
+		"Edit link",
 		"Copy path",
 		"Open",
 		"Open folder",
@@ -1124,5 +1219,498 @@ test("the pointer may cross the gap to the strip; Escape dismisses it; a selecti
 		stripOf(frame.document),
 		null,
 		"a non-collapsed selection hides the link strip",
+	);
+});
+
+test("a host with no canvas pane keeps the double-click that follows a link", async () => {
+	const calls = stubApi(frame.window);
+	const windowOpened = [];
+	frame.window.open = (...args) => {
+		windowOpened.push(args);
+		return null;
+	};
+	const editor = await renderEditor();
+	const site = anchorFor(editor, "site");
+	const event = await frame.dispatch(site, "dblclick", { detail: 2 });
+	assert.equal(
+		event.defaultPrevented,
+		true,
+		"the host answers the double-click",
+	);
+	assert.equal(
+		windowOpened.length,
+		1,
+		"the Library viewer's link opens in the browser",
+	);
+	assert.equal(windowOpened[0][0], SITE);
+	assert.deepEqual(
+		calls.external,
+		[],
+		"no renderer-side open on the no-pane host",
+	);
+});
+
+test("the canvas host opens on a click and renders no double-click handler", async () => {
+	const calls = stubApi(frame.window);
+	const windowOpened = [];
+	frame.window.open = (...args) => {
+		windowOpened.push(args);
+		return null;
+	};
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const site = anchorFor(editor, "site");
+	const event = await frame.dispatch(site, "dblclick", { detail: 2 });
+	assert.equal(
+		event.defaultPrevented,
+		false,
+		"the canvas host has no double-click handler to answer with",
+	);
+	assert.deepEqual(windowOpened, []);
+	assert.deepEqual(calls.external, []);
+});
+
+test("a link off its block's first line is placed BELOW it, so the line above stays readable", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	/*
+	 * The block's first line sits at 178..198 and the anchor's own line at
+	 * 200..220: 22px under the block's top, which `placeQuoteControl`'s mid-row
+	 * rule (half the anchor's line height) reads as NOT on the first line.
+	 */
+	await hoverAnchor(editor, brief, {
+		line: rect(80, 200, 120, 20),
+		rowTop: 178,
+	});
+	await settle(HOVER_DWELL_WAIT_MS);
+	await settle();
+	const placed = placementOf(frame.document);
+	assert.ok(placed, "the strip must be placed");
+	/*
+	 * Below: top = last.bottom + gap = 220 + 8 = 228, and the container's origin
+	 * is (40, 100), so 128. Above would have been 200 - 8 - 32 = 160 -> 60, which
+	 * is the placement that covered the line above (round-1 design D1).
+	 */
+	assert.equal(placed.top, 128, "a mid-block link gets the strip below it");
+	assert.equal(placed.left, 40);
+});
+
+test("keyboard: Shift+F10 and the ContextMenu key raise the strip on the caret's link and focus its first button; Escape hands focus back", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	stubGeometry(editor, brief);
+
+	caretIn(brief.firstChild, 2);
+	const asked = await frame.dispatch(editor, "keydown", {
+		key: "F10",
+		shiftKey: true,
+	});
+	assert.equal(asked.defaultPrevented, true, "the key is the app's");
+	await settle();
+	assert.ok(stripOf(frame.document), "Shift+F10 raises the strip");
+	assert.equal(
+		frame.document.activeElement,
+		button(frame.document, "Edit link"),
+		"the strip's first button takes focus",
+	);
+
+	const escapeKey = await frame.dispatch(
+		frame.document.activeElement,
+		"keydown",
+		{
+			key: "Escape",
+		},
+	);
+	assert.equal(
+		escapeKey.defaultPrevented,
+		true,
+		"Escape in the strip is the strip's",
+	);
+	await settle();
+	assert.equal(stripOf(frame.document), null, "Escape closes the strip");
+	assert.equal(
+		frame.document.activeElement,
+		editor,
+		"focus returns to the editor root, not <body>",
+	);
+
+	caretIn(brief.firstChild, 2);
+	const askedAgain = await frame.dispatch(editor, "keydown", {
+		key: "ContextMenu",
+	});
+	assert.equal(askedAgain.defaultPrevented, true);
+	await settle();
+	assert.ok(stripOf(frame.document), "ContextMenu raises the strip");
+	assert.equal(
+		frame.document.activeElement,
+		button(frame.document, "Edit link"),
+	);
+});
+
+test("keyboard: Tab in a link raises the strip, Shift+Tab off the first button returns to the editor, and the last button traps nothing", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	stubGeometry(editor, brief);
+
+	caretIn(brief.firstChild, 2);
+	const asked = await frame.dispatch(editor, "keydown", { key: "Tab" });
+	assert.equal(asked.defaultPrevented, true, "Tab in a link opens its strip");
+	await settle();
+	assert.ok(stripOf(frame.document));
+	const first = button(frame.document, "Edit link");
+	assert.equal(frame.document.activeElement, first);
+
+	const back = await frame.dispatch(first, "keydown", {
+		key: "Tab",
+		shiftKey: true,
+	});
+	assert.equal(back.defaultPrevented, true);
+	await settle();
+	assert.equal(frame.document.activeElement, editor);
+	assert.equal(stripOf(frame.document), null, "leaving the strip closes it");
+
+	caretIn(brief.firstChild, 2);
+	await frame.dispatch(editor, "keydown", { key: "Tab" });
+	await settle();
+	const buttons = [...stripOf(frame.document).querySelectorAll("button")];
+	const out = await frame.dispatch(buttons[buttons.length - 1], "keydown", {
+		key: "Tab",
+	});
+	assert.equal(
+		out.defaultPrevented,
+		false,
+		"the last button does not trap Tab",
+	);
+});
+
+test("keyboard: Tab inside a list item still indents, even with the caret in a link", async () => {
+	stubApi(frame.window);
+	// Its own document path: the editor's Tab rule runs `indent`, which reports a
+	// content change into the module-level draft buffer keyed by the document.
+	const editor = await renderEditor({
+		content: "- [brief](brief.md)",
+		props: {
+			conversationId: CONVERSATION,
+			document: documentFor(
+				"- [brief](brief.md)",
+				"/tmp/lo-canvas-notes/list-notes.md",
+			),
+		},
+	});
+	const brief = anchorFor(editor, "brief");
+	assert.ok(brief.closest("li"), "the link sits inside a list item");
+	stubGeometry(editor, brief);
+
+	caretIn(brief.firstChild, 2);
+	const asked = await frame.dispatch(editor, "keydown", { key: "Tab" });
+	assert.equal(
+		asked.defaultPrevented,
+		true,
+		"the editor's indent consumed the key",
+	);
+	await settle(HOVER_DWELL_WAIT_MS + 40);
+	assert.equal(
+		stripOf(frame.document),
+		null,
+		"the list rule wins over the link strip",
+	);
+});
+
+test("a strip that holds focus is not dismissed by the pointer; a selection change hands focus to the editor", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	const { container } = await hoverAnchor(editor, brief);
+	await settle(HOVER_DWELL_WAIT_MS);
+	await settle();
+	const first = button(frame.document, "Edit link");
+	act(() => {
+		first.focus();
+	});
+	assert.equal(frame.document.activeElement, first);
+
+	/* The pointer leaves the editor: a strip the keyboard holds stays. */
+	await frame.dispatch(container, "pointerout", {
+		relatedTarget: null,
+		clientX: 900,
+		clientY: 600,
+	});
+	await settle();
+	assert.ok(
+		stripOf(frame.document),
+		"pointer-out must not unmount a focused strip",
+	);
+	assert.equal(frame.document.activeElement, first);
+
+	/* The editor's own selection strip takes over: focus goes to the editor, not <body>. */
+	const range = frame.document.createRange();
+	range.selectNodeContents(brief);
+	const selection = frame.window.getSelection();
+	selection.removeAllRanges();
+	selection.addRange(range);
+	await frame.dispatch(frame.document, "selectionchange");
+	await settle();
+	assert.equal(stripOf(frame.document), null);
+	assert.equal(frame.document.activeElement, editor);
+});
+
+test("keyboard: focus leaving the strip dismisses it", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	stubGeometry(editor, brief);
+	caretIn(brief.firstChild, 2);
+	await frame.dispatch(editor, "keydown", { key: "F10", shiftKey: true });
+	await settle();
+	assert.ok(stripOf(frame.document));
+	act(() => {
+		editor.focus();
+	});
+	await settle();
+	assert.equal(
+		stripOf(frame.document),
+		null,
+		"focus outside the strip closes it",
+	);
+	assert.equal(frame.document.activeElement, editor);
+});
+
+test("Edit link opens the dialog on the anchor's raw href and updates the anchor in place", async () => {
+	const calls = stubApi(frame.window);
+	// Its own document path: applying the edit reports a content change into the
+	// module-level draft buffer keyed by the document, and the default path is
+	// shared with every later test.
+	const editor = await renderEditor({
+		props: {
+			conversationId: CONVERSATION,
+			document: documentFor(CONTENT, "/tmp/lo-canvas-notes/edit-notes.md"),
+		},
+	});
+	const brief = anchorFor(editor, "brief");
+	await hoverAnchor(editor, brief);
+	await settle(HOVER_DWELL_WAIT_MS);
+	await settle();
+
+	await frame.dispatch(button(frame.document, "Edit link"), "click");
+	await settle(20);
+	assert.equal(stripOf(frame.document), null, "the press dismisses the strip");
+
+	const url = frame.document.querySelector('input[type="url"]');
+	const text = frame.document.querySelector('input[type="text"]');
+	assert.ok(url && text, "the link dialog must open");
+	assert.equal(
+		url.value,
+		"brief.md",
+		"the dialog shows the raw href attribute, not a resolved URL",
+	);
+	assert.equal(text.value, "brief");
+
+	await setInputValue(url, "other.md");
+	await setInputValue(text, "renamed");
+	await frame.dispatch(dialogButton(frame.document, "Insert"), "click");
+	await settle();
+
+	assert.equal(brief.getAttribute("href"), "other.md");
+	assert.equal(brief.textContent, "renamed");
+	assert.deepEqual(calls.opened, [], "editing a link opens nothing");
+	assert.deepEqual(calls.external, []);
+});
+
+test("cancelling Edit link leaves the document untouched and returns focus to the editor", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	await hoverAnchor(editor, brief);
+	await settle(HOVER_DWELL_WAIT_MS);
+	await settle();
+	const before = editor.innerHTML;
+
+	await frame.dispatch(button(frame.document, "Edit link"), "click");
+	await settle(20);
+	const url = frame.document.querySelector('input[type="url"]');
+	assert.ok(url, "the link dialog must open");
+	await setInputValue(url, "somewhere-else.md");
+	await frame.dispatch(dialogButton(frame.document, "Cancel"), "click");
+	await settle(20);
+
+	assert.equal(editor.innerHTML, before, "a cancelled edit writes nothing");
+	assert.equal(brief.getAttribute("href"), "brief.md");
+	assert.equal(frame.document.activeElement, editor);
+});
+
+test("the insert-link handler pre-fills the anchor's raw href, not its resolved property", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	/*
+	 * The selection bubble's own link button reads the caret's anchor. A
+	 * non-collapsed selection wholly inside the link raises that strip.
+	 */
+	const range = frame.document.createRange();
+	range.setStart(brief.firstChild, 0);
+	range.setEnd(brief.firstChild, 5);
+	const selection = frame.window.getSelection();
+	selection.removeAllRanges();
+	selection.addRange(range);
+	box(brief, rect(120, 200, 80, 18));
+	range.getBoundingClientRect = () => rect(120, 200, 80, 18);
+	range.getClientRects = () => [rect(120, 200, 80, 18)];
+	await frame.dispatch(frame.document, "selectionchange");
+	await settle(20);
+
+	const insertLinkButton = frame.document.querySelector(
+		'button[aria-label="Insert link"]',
+	);
+	assert.ok(insertLinkButton, "the selection strip must offer its link button");
+	await frame.dispatch(insertLinkButton, "click");
+	await settle(20);
+	const url = frame.document.querySelector('input[type="url"]');
+	assert.ok(url, "the link dialog must open");
+	assert.equal(url.value, "brief.md");
+});
+
+test("a URL's strip never probes the filesystem", async () => {
+	const calls = stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const site = anchorFor(editor, "site");
+	await hoverAnchor(editor, site);
+	await settle(HOVER_DWELL_WAIT_MS + 40);
+	assert.ok(stripOf(frame.document));
+	assert.deepEqual(calls.probe, [], "a URL is not a path to stat");
+});
+
+test("hovering another link replaces the strip, and the Copy press does not follow it", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	const plan = anchorFor(editor, "plan");
+
+	await hoverAnchor(editor, brief);
+	await settle(HOVER_DWELL_WAIT_MS);
+	await settle();
+	await frame.dispatch(button(frame.document, "Copy path"), "click");
+	await settle();
+	assert.ok(
+		frame.document.querySelector(
+			'[data-lo-link-toolbar] button[aria-label="Copied"]',
+		),
+		"the press reports itself",
+	);
+
+	await hoverAnchor(editor, plan);
+	await settle(HOVER_DWELL_WAIT_MS + 20);
+	await settle();
+	assert.equal(
+		stripOf(frame.document)?.getAttribute("aria-label"),
+		"Actions for plan.md",
+		"the second link replaces the first link's strip",
+	);
+	assert.equal(
+		frame.document.querySelector(
+			'[data-lo-link-toolbar] button[aria-label="Copied"]',
+		),
+		null,
+		"the second link was not copied",
+	);
+
+	await hoverAnchor(editor, brief);
+	await settle(HOVER_DWELL_WAIT_MS + 20);
+	await settle();
+	assert.equal(
+		stripOf(frame.document)?.getAttribute("aria-label"),
+		"Actions for brief.md",
+	);
+	assert.equal(
+		frame.document.querySelector(
+			'[data-lo-link-toolbar] button[aria-label="Copied"]',
+		),
+		null,
+		"a new visit to the first link starts un-pressed",
+	);
+});
+
+test("pointerout leaving the container dismisses the strip, including out of the window", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	const { container } = await hoverAnchor(editor, brief);
+	await settle(HOVER_DWELL_WAIT_MS);
+	await settle();
+	assert.ok(stripOf(frame.document));
+	box(brief, rect(120, 200, 80, 18));
+
+	/* Into something outside the editor's wrapper. */
+	await frame.dispatch(container, "pointerout", {
+		relatedTarget: frame.document.body,
+		clientX: 900,
+		clientY: 600,
+	});
+	await settle();
+	assert.equal(
+		stripOf(frame.document),
+		null,
+		"leaving the container dismisses it",
+	);
+
+	/* Out of the window while resting on the anchor: no relatedTarget at all. */
+	await frame.dispatch(brief, "pointerover", { clientX: 130, clientY: 205 });
+	await settle(HOVER_DWELL_WAIT_MS);
+	await settle();
+	assert.ok(stripOf(frame.document));
+	await frame.dispatch(brief, "pointerout", {
+		relatedTarget: null,
+		clientX: 130,
+		clientY: 205,
+	});
+	await settle();
+	assert.equal(
+		stripOf(frame.document),
+		null,
+		"a pointer that left the window is not on the way to the strip",
+	);
+});
+
+test("a strip whose anchor was detached by an external repaint is dropped", async () => {
+	stubApi(frame.window);
+	const editor = await renderEditor({
+		props: { conversationId: CONVERSATION },
+	});
+	const brief = anchorFor(editor, "brief");
+	const { scroller } = await hoverAnchor(editor, brief);
+	await settle(HOVER_DWELL_WAIT_MS);
+	await settle();
+	assert.ok(stripOf(frame.document));
+
+	brief.remove();
+	await frame.dispatch(scroller, "scroll");
+	await settle(20);
+	assert.equal(
+		stripOf(frame.document),
+		null,
+		"a detached anchor's subject is cleared",
 	);
 });

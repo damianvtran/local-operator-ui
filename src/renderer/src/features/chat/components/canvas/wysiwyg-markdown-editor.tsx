@@ -544,6 +544,12 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	const insertionPositionReady =
 		activeDiff?.find !== "" || insertionPosition?.diff === activeDiff;
 	const selectionRef = useRef<Range | null>(null);
+	/*
+	 * The anchor an Edit from the canvas link strip is rewriting, or `null` for
+	 * an ordinary Insert. Read by the dialog's Apply (update in place) and by its
+	 * Close (hand focus and the selection back to the editor).
+	 */
+	const editingLinkRef = useRef<Element | null>(null);
 	const editorContentRef = useRef<HTMLDivElement>(null);
 	const relativeContainerRef = useRef<HTMLDivElement>(null);
 	const scrollPositionRef = useRef<number | null>(null);
@@ -1781,7 +1787,16 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		while (element && element !== editorRef.current) {
 			if (element.nodeName === "A") {
 				const anchor = element as HTMLAnchorElement;
-				setLinkDialogData({ url: anchor.href, text: anchor.innerText });
+				/*
+				 * THE RAW `href` ATTRIBUTE, never `anchor.href`: the property is
+				 * resolved against the renderer's base URL, so a relative
+				 * `brief.md` would open the dialog as `file:///…/brief.md` and
+				 * saving the dialog would rewrite the destination with it.
+				 */
+				setLinkDialogData({
+					url: anchor.getAttribute("href") ?? "",
+					text: anchor.innerText,
+				});
 				setIsLinkDialogOpen(true);
 				return;
 			}
@@ -1792,10 +1807,78 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		setIsLinkDialogOpen(true);
 	}, []);
 
+	/*
+	 * EDIT LINK: the canvas strip's Edit press.
+	 *
+	 * A single click on a link now OPENS it, so the pointer no longer leaves the
+	 * caret inside one and the Insert-link toolbar button cannot be reached that
+	 * way (round-1 design D3). The press names its anchor outright: the selection
+	 * is put over the anchor's own text, the anchor is remembered so the dialog's
+	 * Apply updates THAT element in place, and the dialog opens on the anchor's
+	 * text and its RAW `href` attribute.
+	 */
+	const startEditingLink = useCallback((anchor: Element) => {
+		const range = window.document.createRange();
+		range.selectNodeContents(anchor);
+		selectionRef.current = range.cloneRange();
+		const selection = window.getSelection();
+		if (selection) {
+			selection.removeAllRanges();
+			selection.addRange(range);
+		}
+		editingLinkRef.current = anchor;
+		setLinkDialogData({
+			url: anchor.getAttribute("href") ?? "",
+			text: anchor.textContent ?? "",
+		});
+		setIsLinkDialogOpen(true);
+	}, []);
+
+	/*
+	 * Closing the link dialog: an EDIT that ends without Apply (Cancel, Escape,
+	 * a click outside) leaves the document untouched and hands the reader back to
+	 * the editor with the anchor's text still selected. The dialog's own focus
+	 * return cannot do it - its opener was the strip's Edit button, which the
+	 * press unmounted - so the restore is deferred to the next frame, after the
+	 * dialog's close has run its own focus handling.
+	 */
+	const closeLinkDialog = useCallback(() => {
+		setIsLinkDialogOpen(false);
+		if (!editingLinkRef.current) return;
+		editingLinkRef.current = null;
+		requestAnimationFrame(() => {
+			editorRef.current?.focus();
+			const selection = window.getSelection();
+			if (selection && selectionRef.current) {
+				selection.removeAllRanges();
+				selection.addRange(selectionRef.current);
+			}
+		});
+	}, []);
+
 	const handleInsertLink = useCallback(
 		(url: string, text: string) => {
 			editorRef.current?.focus();
 			const selection = window.getSelection();
+			const editing = editingLinkRef.current;
+			editingLinkRef.current = null;
+			/*
+			 * AN EDIT FROM THE LINK STRIP UPDATES ITS OWN ANCHOR IN PLACE, codec or
+			 * not: the reader named that link, so the press rewrites its destination
+			 * and its text rather than inserting a second link beside it. The
+			 * content change is reported through the same path an edit takes, so a
+			 * source-preserving draft serializes the anchor as markdown too.
+			 */
+			if (editing && editorRef.current?.contains(editing)) {
+				if (selection && selectionRef.current) {
+					selection.removeAllRanges();
+					selection.addRange(selectionRef.current);
+				}
+				editing.setAttribute("href", url);
+				editing.textContent = text;
+				handleContentChange();
+				return;
+			}
 			if (!selection || !selectionRef.current) return;
 
 			selection.removeAllRanges();
@@ -2132,6 +2215,45 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 		handleContentChange();
 		detectSlashCommand();
 	}, [handleContentChange, detectSlashCommand]);
+
+	/*
+	 * DOUBLE-CLICK OPENS A LINK IN THE HOSTS THAT HAVE NO CANVAS PANE.
+	 *
+	 * The Library's markdown detail viewer renders this editor with no
+	 * `conversationId` and no pane, so it has neither the click handler below nor
+	 * the hover strip - this handler WAS its only way to follow an http(s) link,
+	 * and `window.open` reaches the system browser through the main process's own
+	 * window guard. It is scoped to those hosts (the canvas host renders no
+	 * `onDoubleClick` at all): there a plain click already opens the link, and a
+	 * second press of the double-click is held by the `detail` guard.
+	 *
+	 * `codec` hosts were already a no-op here and stay one: a source-preserving
+	 * draft owns its own link handling.
+	 */
+	const handleExternalDoubleClick = useCallback(
+		(event: React.MouseEvent) => {
+			if (codec) {
+				event.preventDefault();
+				return;
+			}
+			const target = event.target as HTMLElement;
+
+			// Check if the clicked element is a link or is within a link
+			let linkElement: HTMLAnchorElement | null = null;
+			if (target.tagName === "A") {
+				linkElement = target as HTMLAnchorElement;
+			} else {
+				// Check if the target is within a link element using closest
+				linkElement = target.closest?.("a") ?? null;
+			}
+
+			if (linkElement?.href) {
+				event.preventDefault();
+				window.open(linkElement.href, "_blank", "noopener,noreferrer");
+			}
+		},
+		[codec],
+	);
 
 	const handleClick = useCallback(
 		(event: React.MouseEvent) => {
@@ -3210,6 +3332,12 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 							handleClick(event);
 							detectSlashCommand();
 						}}
+						/*
+						 * The hosts with no canvas pane keep the old double-click to
+						 * follow a link; the canvas host opens on a single click and
+						 * renders no double-click handler at all (M2, round 1).
+						 */
+						onDoubleClick={canvasPane ? undefined : handleExternalDoubleClick}
 						suppressContentEditableWarning
 						onBlur={() => {
 							setSlashMenu(null);
@@ -3231,6 +3359,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 							scrollerRef={editorContentRef}
 							documentPath={document.path}
 							pane={canvasPane}
+							onEditLink={startEditingLink}
 						/>
 					)}
 					{inlineEdit?.range && !reviewState && (
@@ -3458,7 +3587,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 
 			<InsertLinkDialog
 				open={isLinkDialogOpen}
-				onClose={() => setIsLinkDialogOpen(false)}
+				onClose={closeLinkDialog}
 				onInsert={handleInsertLink}
 				initialData={linkDialogData}
 			/>
