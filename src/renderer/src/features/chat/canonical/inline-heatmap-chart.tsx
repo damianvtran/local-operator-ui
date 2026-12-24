@@ -199,7 +199,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 	// Memoised so a hover does not re-render the (memo) tables; review R5.
 	const dataColumns = useMemo(
 		() => [
-			{ label: value.unit ?? "" },
+			{ label: value.unit ?? "", numeric: false },
 			...value.columns.map((label) => ({ label, numeric: true })),
 		],
 		[value.unit, value.columns],

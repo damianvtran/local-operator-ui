@@ -10,7 +10,6 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  * hover/focus export toolbar that copies the visible rows as Markdown, CSV or
  * JSON.
  */
-import { cn } from "@shared/lib/utils";
 import {
 	ArrowDown,
 	ArrowUp,

@@ -847,7 +847,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	// Memoised so a hover does not re-render the (memo) tables; review R5.
 	const columns = useMemo(
 		() => [
-			{ label: "" },
+			{ label: "", numeric: false },
 			...series.map((entry) => {
 				const unit =
 					dual && entry.axis === "right" ? value.rightUnit : value.unit;
