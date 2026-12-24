@@ -496,4 +496,22 @@ test("the capabilities query watches the open plane, and re-negotiates a shut on
 		CAPABILITY_RENEGOTIATE_MS,
 		"the failing arm is the other half of the same freeze",
 	);
+	/*
+	 * Returning to the window retries a failed gate read even while the previous
+	 * answer is inside `staleTime`: a failed refetch keeps `data`, so the ordinary
+	 * stale check would skip the read and leave the timeout/stale banner up until
+	 * the next 30 s poll.
+	 */
+	const focusRefetch = options.refetchOnWindowFocus;
+	assert.equal(typeof focusRefetch, "function");
+	assert.equal(
+		focusRefetch({ state: { status: "error" } }),
+		"always",
+		"a failed capabilities read is retried as soon as the window returns",
+	);
+	assert.equal(
+		focusRefetch({ state: { status: "success" } }),
+		true,
+		"a healthy answer keeps the default stale rule",
+	);
 });

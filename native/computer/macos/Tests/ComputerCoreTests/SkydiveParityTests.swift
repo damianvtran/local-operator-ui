@@ -1629,4 +1629,96 @@ struct SkydiveParityTests {
         // Original ("obs_diff_1", "f_m3_1") must remain cached too.
         #expect(capture.lookupFrame(observationId: "obs_diff_1", frameId: "f_m3_1") != nil)
     }
+
+    @Test("Active-lease thinking TTL is 30s, pasteboard restore grace is 200ms, and lease acquire immediately shows .thinking cursor with cursorIntent")
+    func leaseAcquireImmediateThinkingCursorAndConstants() async throws {
+        #expect(AgentCursorOverlay.activeLeaseThinkingTTLMs == 30_000)
+        #expect(InputEngine.pasteboardRestoreGraceMs == 200)
+
+        let tmpDir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("lop-lease-cursor-t0-\(UUID().uuidString.lowercased())")
+        try FileManager.default.createDirectory(at: tmpDir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: tmpDir) }
+
+        let delegate = CompanionAppDelegate(
+            options: CompanionLaunchOptions(
+                configDirOverride: tmpDir.path,
+                controlKeyOverride: "ctrl-t0",
+                disableHotkey: true,
+                isHeadless: true
+            )
+        )
+
+        // 1. Desktop input lease acquire with cursorIntent immediately shows `.thinking` at t = 0 with that label and a finite point.
+        let acquireCtx = AuthenticatedRequestContext(
+            requestId: "req-t0-1",
+            invocationSource: .directUI,
+            sessionId: "sess-t0",
+            turnId: "turn-t0",
+            workerId: nil,
+            leaseId: nil,
+            hasValidControlKey: true,
+            cursorIntent: "Opening Steam",
+            cursorScope: .desktop
+        )
+        let lease = try #require(try await delegate.handleLease(
+            context: acquireCtx,
+            params: LeaseParams(operation: .acquire, mode: .input, target: Target(appId: "com.example.NotRunning"), ttlSeconds: 30)
+        ).lease)
+        let snap = try #require(delegate.leaseCursorSnapshotForTesting(leaseId: lease.leaseId))
+        #expect(snap.visible == true)
+        #expect(snap.mode == .thinking)
+        #expect(snap.label == "Opening Steam")
+        #expect(snap.cgPoint != nil)
+
+        // Release clears cursor cleanly.
+        _ = try await delegate.handleLease(
+            context: AuthenticatedRequestContext(
+                requestId: "req-t0-rel",
+                invocationSource: .directUI,
+                sessionId: "sess-t0",
+                turnId: "turn-t0",
+                workerId: nil,
+                leaseId: lease.leaseId,
+                hasValidControlKey: true,
+                cursorScope: .desktop
+            ),
+            params: LeaseParams(operation: .release)
+        )
+
+        // 2. Desktop input lease acquire without cursorIntent falls back to localized "cursor.thinking".
+        let defaultCtx = AuthenticatedRequestContext(
+            requestId: "req-t0-2",
+            invocationSource: .directUI,
+            sessionId: "sess-t0",
+            turnId: "turn-t0-2",
+            workerId: nil,
+            leaseId: nil,
+            hasValidControlKey: true,
+            cursorScope: .desktop
+        )
+        let lease2 = try #require(try await delegate.handleLease(
+            context: defaultCtx,
+            params: LeaseParams(operation: .acquire, mode: .input, target: Target(appId: "com.example.NotRunning"), ttlSeconds: 30)
+        ).lease)
+        let snap2 = try #require(delegate.leaseCursorSnapshotForTesting(leaseId: lease2.leaseId))
+        #expect(snap2.visible == true)
+        #expect(snap2.mode == .thinking)
+        #expect(snap2.label == L10n.t("cursor.thinking"))
+        #expect(snap2.cgPoint != nil)
+
+        _ = try await delegate.handleLease(
+            context: AuthenticatedRequestContext(
+                requestId: "req-t0-rel2",
+                invocationSource: .directUI,
+                sessionId: "sess-t0",
+                turnId: "turn-t0-2",
+                workerId: nil,
+                leaseId: lease2.leaseId,
+                hasValidControlKey: true,
+                cursorScope: .desktop
+            ),
+            params: LeaseParams(operation: .release)
+        )
+    }
 }

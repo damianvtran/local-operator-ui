@@ -106,6 +106,10 @@ enum CursorIntentHeader {
         case "/apps":
             guard case .object(let fields) = params,
                   fields["operation"] == .string("launch") || fields["operation"] == .string("focus") else { return nil }
+        case "/lease":
+            guard case .object(let fields) = params,
+                  fields["operation"] == .string("acquire"),
+                  fields["mode"] == .string("input") else { return nil }
         default: return nil
         }
         guard let header, header.utf8.count <= ((320 + 2) / 3) * 4,
@@ -1341,13 +1345,60 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 keepAlive: keepAlive,
                 postFlush: nil
             )
-        } catch {
+        } catch let valError as RequestValidationError {
             return DispatchOutcome(
                 responseData: makeErrorHTTPResponse(
                     status: 400,
                     requestId: context.requestId,
                     error: ErrorBody(
                         code: "invalid_params",
+                        message: valError.localizedDescription,
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
+            )
+        } catch let keyError as CanonicalKeyError {
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 400,
+                    requestId: context.requestId,
+                    error: ErrorBody(
+                        code: "invalid_key",
+                        message: keyError.localizedDescription,
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
+            )
+        } catch let decodingError as DecodingError {
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 400,
+                    requestId: context.requestId,
+                    error: ErrorBody(
+                        code: "invalid_params",
+                        message: decodingError.localizedDescription,
+                        retryable: false
+                    ),
+                    keepAlive: keepAlive
+                ),
+                keepAlive: keepAlive,
+                postFlush: nil
+            )
+        } catch {
+            // Unexpected OS / runtime failures (e.g. LaunchServices NSError) must surface as
+            // 500 internal_error rather than being misclassified as 400 invalid_params.
+            return DispatchOutcome(
+                responseData: makeErrorHTTPResponse(
+                    status: 500,
+                    requestId: context.requestId,
+                    error: ErrorBody(
+                        code: "internal_error",
                         message: error.localizedDescription,
                         retryable: false
                     ),

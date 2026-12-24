@@ -3350,7 +3350,7 @@ test("MarkdownRenderer renders session pills with navigator, degrades cleanly on
 	assert.ok(titleSpan, "pill label must have truncate class");
 	assert.equal(titleSpan.textContent, row.title);
 	// Live running spinner inside pill (with forced-colors protection)
-	const spinnerSvg = pill.querySelector("svg.motion-safe\\:animate-spin");
+	const spinnerSvg = pill.querySelector(".motion-safe\\:animate-spin");
 	assert.ok(spinnerSvg, "busy session must render spinning wheel");
 	assert.ok(
 		spinnerSvg
@@ -3857,7 +3857,7 @@ test("SessionMentionPill reflects every live session status accurately", () => {
 		);
 		if (c.expectSpinner) {
 			assert.ok(
-				pill.querySelector("svg.motion-safe\\:animate-spin"),
+				pill.querySelector(".motion-safe\\:animate-spin"),
 				`${c.id} must spin`,
 			);
 		}

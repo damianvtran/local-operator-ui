@@ -249,4 +249,192 @@ struct WindowPIDResolverTests {
             ) == false
         )
     }
+
+    @Test("effectiveBundleId maps unbundled GUI binaries deterministically and fails closed on security binaries")
+    func effectiveBundleIdMappingAndSecurityDenylist() {
+        // Bundled apps pass through unchanged.
+        #expect(
+            WindowPIDResolver.effectiveBundleId(
+                bundleId: "com.valvesoftware.steam",
+                executableName: "steam_osx"
+            ) == "com.valvesoftware.steam"
+        )
+        #expect(
+            WindowPIDResolver.effectiveBundleId(
+                bundleId: "com.apple.Safari",
+                executableName: nil
+            ) == "com.apple.Safari"
+        )
+
+        // Wine / CrossOver / raw GUI binaries resolve to deterministic `unbundled.<sanitized>`.
+        #expect(
+            WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "wineloader")
+                == "unbundled.wineloader"
+        )
+        #expect(
+            WindowPIDResolver.effectiveBundleId(bundleId: "", executableName: "wine64-preloader")
+                == "unbundled.wine64-preloader"
+        )
+        #expect(
+            WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "/opt/wine/bin/wine-preloader")
+                == "unbundled.wine-preloader"
+        )
+        #expect(
+            WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "My Game (x64)! v1..2")
+                == "unbundled.my-game-x64-v1.2"
+        )
+
+        // Length cap at 64 sanitized characters.
+        let longName = String(repeating: "a", count: 100)
+        let capped = WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: longName)
+        #expect(capped == "unbundled." + String(repeating: "a", count: 64))
+
+        // Empty / punctuation-only executable names fail closed.
+        #expect(WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: nil) == nil)
+        #expect(WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "   ") == nil)
+        #expect(WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: "!!!---...") == nil)
+
+        // Security, credential, and companion binaries MUST fail closed.
+        for denied in [
+            "SecurityAgent",
+            "securityagent",
+            "coreautha",
+            "CoreAuthUI",
+            "coreauthui",
+            "UserNotificationCenter",
+            "loginwindow",
+            "LocalOperatorComputer",
+            "LocalOperatorHotkeyHelper",
+            "Keychain Access",
+            "keychain",
+            "Passwords",
+            "passwords",
+            "tccd",
+            "ctkahp",
+            "1Password",
+            "1Password 7",
+            "OnePassword",
+            "Bitwarden",
+            "KeePassXC",
+            "LastPass",
+            "Dashlane",
+            "Authy Desktop",
+            "Yubico Authenticator",
+            "NordPass",
+            "Proton Pass",
+            "LocalAuthenticationUIAgent",
+            "AuthorizationHost",
+            "UniversalAccessAuthWarn",
+            "ScreenSaverEngine",
+            "LockScreen",
+            "authd",
+            "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
+        ] {
+            #expect(
+                WindowPIDResolver.effectiveBundleId(bundleId: nil, executableName: denied) == nil,
+                "Expected fail-closed nil for denied executable '\(denied)'"
+            )
+            #expect(WindowPIDResolver.isDeniedUnbundledExecutable(denied) == true)
+        }
+    }
+
+    @Test("Visible-window unbundled Wine processes are listed while windowless daemons and security binaries stay excluded")
+    func unbundledProcessListingPolicy() {
+        let candidates: [WindowPIDResolver.ListedAppCandidate] = [
+            // Visible-window unbundled Wine game process -> MUST be listed.
+            .init(pid: 1101, bundleId: nil, executableName: "wineloader", isRegularActivationPolicy: false),
+            .init(pid: 1102, bundleId: "", executableName: "wine64-preloader", isRegularActivationPolicy: false),
+            // Windowless unbundled background daemon -> MUST stay excluded.
+            .init(pid: 1103, bundleId: nil, executableName: "wineloader", isRegularActivationPolicy: false),
+            .init(pid: 1104, bundleId: nil, executableName: "background_daemon", isRegularActivationPolicy: false),
+            // Protected security/companion unbundled binaries -> MUST stay excluded even with visible windows.
+            .init(pid: 1105, bundleId: nil, executableName: "SecurityAgent", isRegularActivationPolicy: true),
+            .init(pid: 1106, bundleId: nil, executableName: "coreautha", isRegularActivationPolicy: true),
+            .init(pid: 1107, bundleId: nil, executableName: "LocalOperatorComputer", isRegularActivationPolicy: false),
+            // Unbundled regular GUI app -> listed.
+            .init(pid: 1108, bundleId: nil, executableName: "sdl_game", isRegularActivationPolicy: true),
+        ]
+
+        let visibleWindowPIDs: Set<pid_t> = [1101, 1102, 1105, 1106, 1107]
+        let listed = WindowPIDResolver.filterListedApps(candidates, visibleWindowPIDs: visibleWindowPIDs)
+
+        #expect(listed.map(\.pid) == [1101, 1102, 1108])
+    }
+
+    @Test("PolicyEngine blocks consent sheets on unbundled.* and hard-denies protected unbundled.* targets")
+    func policyEngineEnforcesUnbundledConsentAndHardDeny() {
+        let policy = PolicyEngine()
+
+        // Synthetic `unbundled.*` targets must NEVER bypass explicit OS consent-sheet detection.
+        #expect(
+            policy.isSensitiveConsentWindow(
+                bundleId: "unbundled.wineloader",
+                windowTitle: "Helper would like to control this computer using accessibility features."
+            ) == true
+        )
+        #expect(
+            policy.isSensitiveConsentWindow(
+                bundleId: "unbundled.helper",
+                windowTitle: "Enter your password to allow this."
+            ) == true
+        )
+        #expect(
+            policy.shouldExcludeFromDisplayCapture(
+                bundleId: "unbundled.wineloader",
+                windowTitle: "App would like to record this computer's screen"
+            ) == true
+        )
+        if case let .deny(code, _) = policy.evaluateObservation(
+            bundleId: "unbundled.wineloader",
+            windowTitle: "App would like to access files in your Desktop folder"
+        ) {
+            #expect(code == "policy_denied")
+        } else {
+            Issue.record("Expected consent sheet on unbundled.* to be denied")
+        }
+
+        // Benign unbundled Wine/game window remains allowed.
+        #expect(
+            policy.isSensitiveConsentWindow(bundleId: "unbundled.wineloader", windowTitle: "Diablo II") == false
+        )
+        #expect(policy.evaluateAppAccess(bundleId: "unbundled.wineloader") == .allow)
+        #expect(policy.evaluateObservation(bundleId: "unbundled.wineloader", windowTitle: "Diablo II") == .allow)
+        #expect(policy.evaluateInput(bundleId: "unbundled.wineloader", windowTitle: "Diablo II") == .allow)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "unbundled.wineloader", windowTitle: "Diablo II") == false)
+
+        // Direct RPC calls targeting protected `unbundled.*` security/credential surfaces MUST fail closed.
+        for deniedTarget in [
+            "unbundled.",
+            "unbundled.securityagent",
+            "unbundled.passwords",
+            "unbundled.coreauthui",
+            "unbundled.tccd",
+            "unbundled.ctkahp",
+            "unbundled.onepassword",
+            "unbundled.authy",
+            "unbundled.yubico",
+            "unbundled.nordpass",
+            "unbundled.protonpass",
+            "unbundled.localauthenticationui",
+            "unbundled.authorizationhost",
+            "unbundled.universalaccessauthwarn",
+            "unbundled.screensaverengine",
+            "unbundled.lockscreen",
+        ] {
+            #expect(policy.isHardDenied(bundleId: deniedTarget) == true, "Expected hard-deny for '\(deniedTarget)'")
+            #expect(policy.isBlocked(bundleId: deniedTarget) == true)
+            #expect(policy.shouldExcludeFromDisplayCapture(bundleId: deniedTarget) == true)
+            for decision in [
+                policy.evaluateAppAccess(bundleId: deniedTarget),
+                policy.evaluateObservation(bundleId: deniedTarget, windowTitle: "Window"),
+                policy.evaluateInput(bundleId: deniedTarget, windowTitle: "Window"),
+            ] {
+                if case let .deny(code, _) = decision {
+                    #expect(code == "policy_denied", "Expected policy_denied for '\(deniedTarget)', got '\(code)'")
+                } else {
+                    Issue.record("Expected policy_denied for direct target '\(deniedTarget)'")
+                }
+            }
+        }
+    }
 }

@@ -1,0 +1,23 @@
+{
+	"ui.teamBridge.alertSecurity.count_findings": "{count, plural, other {# phát hiện}}",
+	"ui.teamBridge.alertSecurity.count_targets": "{kind, select, repo {{count, plural, other {# kho lưu trữ bị ảnh hưởng}}} service {{count, plural, other {# dịch vụ bị ảnh hưởng}}} project {{count, plural, other {# dự án bị ảnh hưởng}}} host {{count, plural, other {# máy chủ bị ảnh hưởng}}} image {{count, plural, other {# ảnh bị ảnh hưởng}}} package {{count, plural, other {# gói bị ảnh hưởng}}} other {{count, plural, other {# mục tiêu bị ảnh hưởng}}}}",
+	"ui.teamBridge.alertSecurity.count_actionable": "{count, plural, other {# cần xử lý}}",
+	"ui.teamBridge.alertSecurity.count_informational": "{count, plural, other {# chỉ để tham khảo}}",
+	"ui.teamBridge.alertSecurity.count_unlisted": "{count, plural, other {# phát hiện khác không được liệt kê}}",
+	"ui.teamBridge.alertSecurity.severity": "{severity, select, critical {Nghiêm trọng} high {Cao} medium {Trung bình} low {Thấp} info {Thông tin} other {Không rõ mức độ}}",
+	"ui.teamBridge.alertSecurity.severity_breakdown": "Phát hiện theo mức độ",
+	"ui.teamBridge.alertSecurity.targets_heading": "{kind, select, repo {Kho lưu trữ bị ảnh hưởng} service {Dịch vụ bị ảnh hưởng} project {Dự án bị ảnh hưởng} host {Máy chủ bị ảnh hưởng} image {Ảnh bị ảnh hưởng} package {Gói bị ảnh hưởng} other {Mục tiêu bị ảnh hưởng}}",
+	"ui.teamBridge.alertSecurity.target_unnamed": "Mục tiêu không có tên",
+	"ui.teamBridge.alertSecurity.target_actionable": "Cần xử lý",
+	"ui.teamBridge.alertSecurity.show_more_targets": "{kind, select, repo {{count, plural, other {Hiện thêm # kho lưu trữ}}} service {{count, plural, other {Hiện thêm # dịch vụ}}} project {{count, plural, other {Hiện thêm # dự án}}} host {{count, plural, other {Hiện thêm # máy chủ}}} image {{count, plural, other {Hiện thêm # ảnh}}} package {{count, plural, other {Hiện thêm # gói}}} other {{count, plural, other {Hiện thêm # mục tiêu}}}}",
+	"ui.teamBridge.alertSecurity.show_informational_targets": "{kind, select, repo {{count, plural, other {Hiện # kho lưu trữ chỉ để tham khảo}}} service {{count, plural, other {Hiện # dịch vụ chỉ để tham khảo}}} project {{count, plural, other {Hiện # dự án chỉ để tham khảo}}} host {{count, plural, other {Hiện # máy chủ chỉ để tham khảo}}} image {{count, plural, other {Hiện # ảnh chỉ để tham khảo}}} package {{count, plural, other {Hiện # gói chỉ để tham khảo}}} other {{count, plural, other {Hiện # mục tiêu chỉ để tham khảo}}}}",
+	"ui.teamBridge.alertSecurity.hide_informational": "Ẩn các mục chỉ để tham khảo",
+	"ui.teamBridge.alertSecurity.show_more_findings": "{count, plural, other {Hiện thêm # phát hiện}}",
+	"ui.teamBridge.alertSecurity.show_informational_findings": "{count, plural, other {Hiện # phát hiện chỉ để tham khảo}}",
+	"ui.teamBridge.alertSecurity.show_fewer": "Thu gọn",
+	"ui.teamBridge.alertSecurity.labelled_target": "{label}, {target}",
+	"ui.teamBridge.alertSecurity.raw_show": "Hiện siêu dữ liệu thô",
+	"ui.teamBridge.alertSecurity.raw_hide": "Ẩn siêu dữ liệu thô",
+	"ui.teamBridge.alertSecurity.raw_label": "Siêu dữ liệu thô của cảnh báo",
+	"ui.teamBridge.alertSecurity.resolved_note": "Ghi nhận trước khi cảnh báo này được khắc phục"
+}

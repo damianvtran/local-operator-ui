@@ -94,6 +94,13 @@
 		"note": "Replaces the idle invitation on a new chat whose temporary switch is on, before the first message. Says the chat is not kept in the chat list, then invites typing, like the idle line. Use the glossary term for 'temporary chat'. Shown only while the box is empty.",
 		"placeholders": {}
 	},
+	"ui.chat.composer.placeholder.access_ended": {
+		"role": "composer placeholder for one input state",
+		"tone": "short state phrase, sentence case, no full stop",
+		"length": "About five words; one line in a narrow window.",
+		"note": "Shown in the read-only message box when the conversation is on another device that no longer shares it with this one. The conversation still exists, so do not say it is gone or deleted. Keep the verb consistent with ui.chat.canonical.access_ended.title, the headline above the box.",
+		"placeholders": {}
+	},
 	"ui.chat.composer.placeholder.unavailable": {
 		"role": "composer placeholder for one input state",
 		"tone": "short state sentence, sentence case",

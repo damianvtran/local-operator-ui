@@ -257,16 +257,16 @@ struct CursorRenderingTests {
         }
         let first = receipt.deferRead(cue("Old"), at: 1.04)
         let next = receipt.deferRead(cue("Latest"), at: 1.08)
-        let early = receipt.takeRead(at: 1.7)
+        let early = receipt.takeRead(at: 2.1)
         #expect(first && next && receipt.hasPendingRead && early == nil)
-        #expect(tail.opacity(at: 1.7, idle: 5, reducedMotion: false) == 1)
+        #expect(tail.opacity(at: 2.1, idle: 5, reducedMotion: false) == 1)
         #expect(!gate.snapshot.visible && gate.isCurrentGeneration(release.generation))
-        let due = receipt.takeRead(at: 2.05)
+        let due = receipt.takeRead(at: 2.5)
         let show = try #require(due)
         show()
         #expect(gate.snapshot.label == "Latest" && gate.snapshot.cgPoint == nil)
-        let replay = receipt.takeRead(at: 3)
-        let late = receipt.deferRead(cue("Late"), at: 3)
+        let replay = receipt.takeRead(at: 3.5)
+        let late = receipt.deferRead(cue("Late"), at: 3.5)
         #expect(!receipt.hasPendingRead && replay == nil && !late)
         gate.beginImmediateHide()
         show()
@@ -314,22 +314,26 @@ struct CursorRenderingTests {
         }
     }
 
-    @Test("Short release is readable, long actions do not restart, and HID input cuts off every frame")
+    @Test("Short release is readable for 1.5s, passive mouseMoved preserves receipts, and active HID input cuts off every frame")
     func normalTail() {
+        #expect(CursorVisualTail.readableDuration == 1.5)
         let tail = CursorVisualTail(submitted: 1, released: 1.01)
         let cleanup: Set<CGEventType> = [.leftMouseUp, .rightMouseUp, .otherMouseUp, .keyUp, .flagsChanged]
         let cleanupIdle = CursorVisualTail.idleDuration { cleanup.contains($0) ? 0 : 2 }
-        #expect(tail.opacity(at: 1.85, idle: cleanupIdle, reducedMotion: false) == 1)
-        for human in [CGEventType.keyDown, .mouseMoved, .leftMouseDown, .rightMouseDown, .scrollWheel] {
+        #expect(tail.opacity(at: 2.2, idle: cleanupIdle, reducedMotion: false) == 1)
+        // Passive physical mouse movement under the non-hijacking dual cursor must NOT erase the visual tail.
+        let passiveMoveIdle = CursorVisualTail.idleDuration { $0 == .mouseMoved ? 0 : 2 }
+        #expect(tail.opacity(at: 2.2, idle: passiveMoveIdle, reducedMotion: false) == 1)
+        for human in [CGEventType.keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .leftMouseDragged] {
             let idle = CursorVisualTail.idleDuration { $0 == human ? 0 : 2 }
-            #expect(tail.opacity(at: 1.85, idle: idle, reducedMotion: false) == 0)
+            #expect(tail.opacity(at: 2.2, idle: idle, reducedMotion: false) == 0)
         }
-        let fade = tail.opacity(at: 2.11, idle: 2, reducedMotion: false)
+        let fade = tail.opacity(at: 2.56, idle: 2, reducedMotion: false)
         #expect(fade > 0 && fade < 1)
-        #expect(tail.opacity(at: 2.11, idle: 2, reducedMotion: true) == 0)
-        #expect(tail.opacity(at: 2.2, idle: 2, reducedMotion: false) == 0)
+        #expect(tail.opacity(at: 2.56, idle: 2, reducedMotion: true) == 0)
+        #expect(tail.opacity(at: 2.65, idle: 2, reducedMotion: false) == 0)
         #expect(tail.opacity(at: 1.02, idle: 0.001, reducedMotion: false) == 0)
-        #expect(tail.opacity(at: 1.9, idle: 0.1, reducedMotion: true) == 0)
+        #expect(tail.opacity(at: 2.2, idle: 0.1, reducedMotion: true) == 0)
         let old = CursorVisualTail(submitted: 1, released: 4)
         #expect(old.opacity(at: 4.13, idle: 2, reducedMotion: false) == 0)
     }

@@ -3,9 +3,9 @@ import Foundation
 
 /// Speech-reactive amplitude normalizer for the floating Pill's listening waveform.
 ///
-/// Calibrated for 16 kHz mono PCM16 captured through `AVAudioEngine` + `VoiceProcessingIO`,
-/// where denoised room tone sits around `0.001–0.002` RMS and quiet-to-normal speech sits
-/// around `0.008–0.08` RMS:
+/// Calibrated for 16 kHz mono PCM16 captured through CoreAudio `AudioQueueNewInput`
+/// (and standard non-VP `AVAudioEngine` fallback), where quiet room tone sits around
+/// `0.001–0.002` RMS and quiet-to-normal speech sits around `0.008–0.08` RMS:
 /// - Room tone below `noiseFloor` (`0.0035`) gates cleanly to `0.0` so idle noise never jitters.
 /// - An adaptive decaying peak reference (`referenceFloor = 0.030`, `referenceDecay = 0.94`)
 ///   keeps quiet speech clearly visible while preventing loud speech from clipping above `1.0`.

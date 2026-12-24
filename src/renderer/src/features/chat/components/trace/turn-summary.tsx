@@ -59,6 +59,7 @@ import {
 } from "./intent-shimmer";
 import {
 	type ActiveToolFacts,
+	type BrowsingTargetFacts,
 	buildToolGroupHeader,
 } from "./tool-group-header-model";
 import type { WorkingLineProps } from "./working-line";
@@ -124,6 +125,12 @@ export type TurnSummaryProps = {
 	activePhaseLabel?: string;
 	/** Newest in-flight tool inside the span, when active. */
 	activeTool?: ActiveToolFacts | null;
+	/**
+	 * The site of the newest browser call while one is still recent in this
+	 * span. Keeps the favicon anchored across interleaved non-browser calls and
+	 * thinking gaps instead of flickering off and back on between browser steps.
+	 */
+	recentBrowsing?: BrowsingTargetFacts | null;
 	/** Canonical session ID for scoping active browser-tool favicon matching. */
 	sessionId?: string | null;
 	/** Count of in-flight composing tools (for plural composing fallback). */
@@ -236,6 +243,16 @@ const activeToolEqual = (
 		a.browsingUrl === b.browsingUrl &&
 		a.browsingTabId === b.browsingTabId);
 
+const browsingTargetEqual = (
+	a: BrowsingTargetFacts | null | undefined,
+	b: BrowsingTargetFacts | null | undefined,
+): boolean =>
+	a === b ||
+	(a != null &&
+		b != null &&
+		a.browsingUrl === b.browsingUrl &&
+		a.browsingTabId === b.browsingTabId);
+
 const spanExpansionEqual = (
 	a: TurnSummaryProps["spanExpansion"],
 	b: TurnSummaryProps["spanExpansion"],
@@ -288,6 +305,7 @@ const turnSummaryPropsEqual = (
 		prev.mediaCount !== next.mediaCount ||
 		!intentsEqual(prev.intents, next.intents) ||
 		!activeToolEqual(prev.activeTool, next.activeTool) ||
+		!browsingTargetEqual(prev.recentBrowsing, next.recentBrowsing) ||
 		!groupEqual(prev.group, next.group) ||
 		!episodeEqual(prev.episode, next.episode) ||
 		!spanExpansionEqual(prev.spanExpansion, next.spanExpansion)
@@ -324,6 +342,7 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	latestIntent,
 	activePhaseLabel,
 	activeTool = null,
+	recentBrowsing = null,
 	sessionId = null,
 	inFlightComposingCount = 0,
 	proseSummary = null,
@@ -341,6 +360,11 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 
 	const isActive = active ?? episode?.active === true;
 	const isBrowsing = activeTool?.toolName.trim().toLowerCase() === "browser";
+	// The active browser call's own target wins; otherwise a recent browser call
+	// in the same group keeps the site icon anchored across the interleaved tool
+	// or thinking step so the header does not flicker between browser steps.
+	const faviconTarget = isBrowsing ? activeTool : recentBrowsing;
+	const faviconAnchored = !isBrowsing && recentBrowsing !== null;
 	const [nowMs, setNowMs] = useState<number>(() => Date.now());
 	const shouldTickElapsed = isActive && activeStartedAtMs != null;
 
@@ -585,10 +609,10 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 						<ActiveBrowserFavicon
 							active={isActive}
 							isBrowsing={isBrowsing}
-							thinkingGap={header.kind === "thinking-gap"}
+							anchored={faviconAnchored}
 							sessionId={sessionId}
-							browsingUrl={activeTool?.browsingUrl}
-							browsingTabId={activeTool?.browsingTabId}
+							browsingUrl={faviconTarget?.browsingUrl}
+							browsingTabId={faviconTarget?.browsingTabId}
 						/>
 						<IntentShimmer
 							text={header.text}

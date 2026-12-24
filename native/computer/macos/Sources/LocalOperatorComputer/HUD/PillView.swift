@@ -363,6 +363,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     /// (typed drafts always take precedence; never clobbered by generic `update()` pushes).
     private var finalizedUserLine: String?
     private var liveCue: PillLiveCue?
+    package var currentLiveCueForTesting: PillLiveCue? { liveCue }
     private var isSendingDraft: Bool = false
 
     public override init(frame frameRect: NSRect) {

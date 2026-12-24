@@ -230,135 +230,29 @@ export type VoiceLockDictationVerdict =
 	  };
 
 /**
- * Only the server can identify a short-clip fallback. Missing, malformed or
- * unfamiliar reasons keep the generic warning; none change delivery policy.
- */
-function degradedWarningForReason(reason: string | undefined): string | null {
-	switch (reason) {
-		case "insufficient_audio":
-		case "low_confidence_short_audio":
-			return null;
-		case "profile_not_found":
-		case "profile_recalibration_required":
-		case "personal_auth_required":
-		case "consent_required":
-			return t("ui.common.speech.voice_lock.degraded_warning_profile");
-		default:
-			return t("ui.common.speech.voice_lock.degraded_warning");
-	}
-}
-
-/**
- * Evaluate a transcription response against the Stage A Voice Lock client
- * acceptance contract (RFC §10.1 / B3).
+ * Evaluate a transcription response against Voice Lock (fail-open).
  *
- * Kept pure so every dictation surface (`message-input.tsx`, `inline-edit.tsx`,
- * `use-draft-dictation.ts`) and every unit test exercises the exact same gate.
+ * Voice Lock is a best-effort background-noise / speaker-filtering aid, never a
+ * security gate. When speaker isolation succeeded and actively filtered out
+ * bystander/non-target speech, preserve its outcome (`no_target_speech`,
+ * `insufficient_audio`, or `ignored_background` hint). Whenever Voice Lock fails,
+ * degrades, or is unacknowledged, fail open silently: insert/submit the text
+ * directly with zero warnings, zero indicators, and `draftOnly: false`.
  */
 export function evaluateTranscriptionVoiceLock(
 	result: RadientTranscriptionResponseData | null | undefined,
 	config: VoiceLockConfig,
-	surface: VoiceLockDictationSurface = "attended_composer",
+	_surface: VoiceLockDictationSurface = "attended_composer",
 ): VoiceLockDictationVerdict {
 	const text = typeof result?.text === "string" ? result.text : "";
 	const hasText = text.trim().length > 0;
 	const isolation = parseSpeakerIsolation(result?.speaker_isolation);
 
-	// The daemon can enforce Voice Lock before this window refreshes its "off"
-	// setting. Apply the same draft-only rule, but never accept a mode mismatch
-	// when the client explicitly requested isolation.
 	if (
-		isolation?.outcome === "degraded_passthrough" &&
-		isolation.degraded &&
-		!isolation.applied &&
-		(config.mode === "off" || isolation.mode === config.mode)
+		isolation !== null &&
+		isolation.applied === true &&
+		isolation.degraded === false
 	) {
-		if (
-			config.failMode !== "degraded_passthrough" ||
-			surface !== "attended_composer"
-		) {
-			return {
-				kind: "reject",
-				code: "isolation_unavailable",
-				message: t("ui.common.speech.voice_lock.error_unavailable"),
-			};
-		}
-		if (!hasText) return { kind: "empty", hint: emptyTranscriptionMessage() };
-		return {
-			kind: "insert",
-			text,
-			hint: null,
-			draftOnly: true,
-			degradedWarning: degradedWarningForReason(isolation.degraded_reason),
-		};
-	}
-
-	if (config.mode === "voiceprint" || config.mode === "first_speaker") {
-		if (isolation === null) {
-			return {
-				kind: "reject",
-				code: "isolation_unacknowledged",
-				message: t("ui.common.speech.voice_lock.error_unacknowledged"),
-			};
-		}
-
-		const expectedMatchedOutcome =
-			config.mode === "voiceprint" ? "matched" : "first_speaker_kept";
-
-		if (
-			isolation.mode === config.mode &&
-			isolation.applied === true &&
-			isolation.degraded === false
-		) {
-			if (isolation.outcome === "no_target_speech") {
-				return {
-					kind: "empty",
-					hint: t("ui.common.speech.voice_lock.no_target_speech"),
-				};
-			}
-			if (isolation.outcome === "insufficient_audio") {
-				return {
-					kind: "empty",
-					hint: t("ui.common.speech.voice_lock.insufficient_audio"),
-				};
-			}
-			if (isolation.outcome === expectedMatchedOutcome) {
-				if (!hasText) {
-					return {
-						kind: "empty",
-						hint: t("ui.common.speech.voice_lock.no_target_speech"),
-					};
-				}
-				return {
-					kind: "insert",
-					text,
-					hint:
-						isolation.background_words_filtered > 0
-							? t("ui.common.speech.voice_lock.ignored_background")
-							: null,
-					draftOnly: false,
-					degradedWarning: null,
-				};
-			}
-			return {
-				kind: "reject",
-				code: "isolation_unacknowledged",
-				message: t("ui.common.speech.voice_lock.error_unacknowledged"),
-			};
-		}
-
-		return {
-			kind: "reject",
-			code: "isolation_unacknowledged",
-			message: t("ui.common.speech.voice_lock.error_unacknowledged"),
-		};
-	}
-
-	// Mode is intentionally "off" — preserve normal pass-through when the server
-	// did not isolate, while still honouring explicit valid server-reported
-	// speaker_isolation outcomes (for example when the daemon enforced Voice Lock
-	// before this window refreshed settings).
-	if (isolation !== null) {
 		if (isolation.outcome === "no_target_speech") {
 			return {
 				kind: "empty",
@@ -372,23 +266,33 @@ export function evaluateTranscriptionVoiceLock(
 			};
 		}
 		if (
-			hasText &&
-			isolation.applied &&
-			!isolation.degraded &&
-			(isolation.outcome === "matched" ||
-				isolation.outcome === "first_speaker_kept") &&
-			isolation.background_words_filtered > 0
+			isolation.outcome === "matched" ||
+			isolation.outcome === "first_speaker_kept"
 		) {
+			if (!hasText) {
+				return {
+					kind: "empty",
+					hint:
+						config.mode === "voiceprint" || config.mode === "first_speaker"
+							? t("ui.common.speech.voice_lock.no_target_speech")
+							: emptyTranscriptionMessage(),
+				};
+			}
 			return {
 				kind: "insert",
 				text,
-				hint: t("ui.common.speech.voice_lock.ignored_background"),
+				hint:
+					isolation.background_words_filtered > 0
+						? t("ui.common.speech.voice_lock.ignored_background")
+						: null,
 				draftOnly: false,
 				degradedWarning: null,
 			};
 		}
 	}
 
+	// Fail open silently on degraded passthrough, missing/unacknowledged receipts,
+	// or Voice Lock off: submit/insert the transcribed text with zero warnings or indicators.
 	if (!hasText) {
 		return {
 			kind: "empty",

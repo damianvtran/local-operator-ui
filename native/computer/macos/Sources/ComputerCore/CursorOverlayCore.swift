@@ -348,7 +348,7 @@ package struct CursorClickTarget: Sendable {
 /// Normal release is a *visual receipt*, not more time on the input lease. Long-running
 /// actions have already been legible; avoid replaying them or restarting their pulse.
 package struct CursorVisualTail {
-    fileprivate static let readableDuration: TimeInterval = 1.05
+    package static let readableDuration: TimeInterval = 1.5
     package static let fadeDuration: TimeInterval = 0.12
     package let released: TimeInterval
     private let fadeAt: TimeInterval
@@ -360,8 +360,12 @@ package struct CursorVisualTail {
 
     // A catch-all HID query would count releaseAllHeldInputs() posting synthetic
     // key-up and mouse-up events just after finishNormally(), erasing the tail.
+    // Passive physical `.mouseMoved` is intentionally excluded too: with our
+    // non-hijacking dual cursor, the user moves their own mouse freely without
+    // disrupting the agent, so passive pointer motion must not erase visible
+    // receipts or reading cues (only active clicks, drags, scrolls, or keys do).
     private static let interruptions: [CGEventType] = [
-        .mouseMoved, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown,
+        .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown,
         .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
     ]
 

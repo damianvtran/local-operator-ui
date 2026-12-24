@@ -10564,6 +10564,13 @@ export function applyEvent(
 			});
 		}
 		case "subagent_end": {
+			// The harness launches internal children (contract verification H1/H2,
+			// completion verifier, computer-use workers) with `announce=False`: their
+			// result is consumed by the launcher and never enters this conversation,
+			// so their completion is not a conversational milestone. The backend
+			// marks them `announced: false`; old backends omit the field, which
+			// reads as announced and keeps the notice.
+			if (event.announced === false) return state;
 			const id = `subagent:${String(event.job_id ?? "")}`;
 			const status = String(event.status ?? "");
 			const text = `${String(event.label ?? "Subagent")} ${status || "finished"}`;

@@ -2616,42 +2616,21 @@ test("R2: Voice Lock silent drops emit zero toasts and setup/auth refusals route
 		assert.equal(phase(), "listening", `rig ${silentCode} stays listening`);
 	}
 
-	// 2. All 9 Voice Lock setup/auth/availability refusal codes route to warning toast
-	//    with localized copy and a 1-click jump to openSettings({ panel: "voice" }).
-	const refusalCases = [
-		[
-			"voice_profile_not_found",
-			"ui.common.speech.voice_lock.error_profile_needed",
-		],
-		[
-			"voice_profile_recalibration_required",
-			"ui.common.speech.voice_lock.error_profile_needed",
-		],
-		[
-			"personal_auth_required",
-			"ui.common.speech.voice_lock.error_personal_auth",
-		],
-		["consent_required", "ui.common.speech.voice_lock.error_consent_needed"],
-		[
-			"consent_version_stale",
-			"ui.common.speech.voice_lock.error_consent_needed",
-		],
-		["isolation_unavailable", "ui.common.speech.voice_lock.error_unavailable"],
-		[
-			"isolation_unacknowledged",
-			"ui.common.speech.voice_lock.error_unacknowledged",
-		],
-		[
-			"speaker_isolation_unsupported_provider",
-			"ui.common.speech.voice_lock.error_unsupported_provider",
-		],
-		[
-			"speaker_isolation_unsupported_model",
-			"ui.common.speech.voice_lock.error_unsupported_provider",
-		],
+	// 2. All 9 Voice Lock setup/auth/availability refusal codes settle silently
+	//    with zero toasts and keep voice mode listening cleanly.
+	const refusalCodes = [
+		"voice_profile_not_found",
+		"voice_profile_recalibration_required",
+		"personal_auth_required",
+		"consent_required",
+		"consent_version_stale",
+		"isolation_unavailable",
+		"isolation_unacknowledged",
+		"speaker_isolation_unsupported_provider",
+		"speaker_isolation_unsupported_model",
 	];
 
-	for (const [code, expectedKey] of refusalCases) {
+	for (const code of refusalCodes) {
 		useVoiceStore.getState().setExchange(null, null);
 		useVoiceStore.getState().setActive({ session_id: "s-byok", enabled_at: 1 });
 		globalThis.__voiceToasts = [];
@@ -2659,15 +2638,8 @@ test("R2: Voice Lock silent drops emit zero toasts and setup/auth refusals route
 		globalThis.__voiceOpenSettings = [];
 		applyByokMessage(takeMessage("take_start"));
 		applyByokMessage(takeMessage("take_failed", { status: 422, code }));
-		assert.deepEqual(toasts(), [["warning", expectedKey]], `BYOK ${code}`);
-		assert.equal(phase(), "error", `BYOK ${code} marks take not_sent`);
-		const byokAction = globalThis.__voiceToastOptions.at(-1)?.options?.action;
-		assert.equal(
-			byokAction?.label,
-			"ui.common.speech.voice_lock.open_settings",
-		);
-		byokAction?.onClick?.();
-		assert.deepEqual(globalThis.__voiceOpenSettings, [{ panel: "voice" }]);
+		assert.deepEqual(toasts(), [], `BYOK ${code} emits zero toasts`);
+		assert.equal(phase(), "listening", `BYOK ${code} stays listening`);
 
 		useVoiceStore.getState().setExchange(null, null);
 		globalThis.__voiceToasts = [];
@@ -2683,11 +2655,8 @@ test("R2: Voice Lock silent drops emit zero toasts and setup/auth refusals route
 		const rigOutcome = await rigTake;
 		assert.equal(rigOutcome.ok, false);
 		assert.equal(rigOutcome.code, code);
-		assert.deepEqual(toasts(), [["warning", expectedKey]], `rig ${code}`);
-		const rigAction = globalThis.__voiceToastOptions.at(-1)?.options?.action;
-		assert.equal(rigAction?.label, "ui.common.speech.voice_lock.open_settings");
-		rigAction?.onClick?.();
-		assert.deepEqual(globalThis.__voiceOpenSettings, [{ panel: "voice" }]);
+		assert.deepEqual(toasts(), [], `rig ${code} emits zero toasts`);
+		assert.equal(phase(), "listening", `rig ${code} stays listening`);
 	}
 
 	useVoiceStore.getState().setExchange(null, null);

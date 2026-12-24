@@ -162,7 +162,6 @@ import {
 	answerReport,
 	answerValue,
 	approvalAnswerValue,
-	confirmQueuedAsk,
 	createSendLock,
 	declineQueuedAsk,
 	dismissQueuedAsk,
@@ -266,11 +265,11 @@ import {
 	useSessionMove,
 } from "../move-session";
 import { openConversation } from "../open-conversation";
-import { openTrace } from "../open-trace";
 import { PickerOutlet } from "../pickers/picker-registry";
 import type { FailureCause } from "../send-recovery";
 import { resolveSessionAskFrame } from "../session-asks";
 import { modelAccessLocality } from "../session-status/session-model";
+import { reportStreamAnswer } from "../session-validation";
 import { useSideSendRecovery } from "../side-conversations";
 import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
@@ -3945,37 +3944,6 @@ function SessionPanel({
 		}
 		settleAskOutcome(taskId, outcome, outcome.status === "sent");
 	};
-	/*
-	 * THE OPERATOR-CONFIRMED DOOR (`confirmQueuedAsk`, `src/main/ask-attest.ts`): the
-	 * same answer or change, sent only after the person confirms it on main's native
-	 * sheet, so core stamps it as the operator's and the dangerous-delete guard can
-	 * count it as consent. Same lock and outcome surface as its siblings; a cancelled
-	 * sheet is `refused` (nothing sent) and main's refusal is keyed copy in the outcome
-	 * line (`askAttestRefusalSentence`) - never a silent unconfirmed send.
-	 */
-	const confirmAsk = async (
-		taskId: string,
-		answers: Record<string, string[]>,
-		revise: boolean,
-	) => {
-		if (!sessionId || sendLock.held) return;
-		setAdmitting(true);
-		setAskOutcomes((current) => ({
-			...current,
-			[taskId]: { sending: true, refused: null },
-		}));
-		let outcome: AnswerOutcome;
-		try {
-			outcome = await confirmQueuedAsk(
-				{ taskId, answers, sessionId, revise, lock: sendLock },
-				(request) => desktopResult(request),
-			);
-		} finally {
-			setAdmitting(false);
-		}
-		settleAskOutcome(taskId, outcome, revise && outcome.status === "sent");
-		if (!revise && outcome.status === "sent") followAskReply(taskId, answers);
-	};
 	const declineAsk = async (taskId: string) => {
 		if (!sessionId || sendLock.held) return;
 		setAdmitting(true);
@@ -4977,6 +4945,8 @@ function SessionPanel({
 	 *   sends arrive together, from one frame.
 	 * - `confirmSessionMissing` closes it on the stream's 404, tombstoning the id
 	 *   so the pane lands on the missing-session notice.
+	 * - an owner that no longer shares the conversation is neither: see
+	 *   `reportStreamAnswer`, which is where every arm is decided.
 	 * - `windowOpen` is in the deps so a window opened over a stream that is
 	 *   ALREADY live (the active row clicked while a draft is staged: the panel is
 	 *   keyed on the session, so `canonical.status` does not change) is closed in
@@ -5003,22 +4973,19 @@ function SessionPanel({
 	);
 	useEffect(() => {
 		if (!sessionId || (!windowOpen && !validationTicket)) return;
-		const store = useCanonicalSessionsStore.getState();
-		if (canonical.missing) {
-			// Record the 404 before closing the open trace's validation window.
-			openTrace.fail(sessionId, "missing");
-			store.confirmSessionMissing(sessionId);
-		} else if (canonical.status === "live") {
-			store.confirmSessionLive(sessionId, canonical.verifiedSessionId);
-		} else if (canonical.status === "unavailable" && validationTicket) {
-			store.endSessionValidation(validationTicket, "refused");
-		}
+		reportStreamAnswer(sessionId, validationTicket, {
+			accessEnded: canonical.accessEnded,
+			missing: canonical.missing,
+			status: canonical.status,
+			verifiedSessionId: canonical.verifiedSessionId,
+		});
 	}, [
 		sessionId,
 		windowOpen,
 		validationTicket,
 		canonical.status,
 		canonical.missing,
+		canonical.accessEnded,
 		canonical.verifiedSessionId,
 	]);
 	/*
@@ -5704,7 +5671,6 @@ function SessionPanel({
 		answerAsk,
 		declineAsk,
 		reviseAsk,
-		confirmAsk,
 		dismissAsk,
 	});
 	askHandlersRef.current = {
@@ -5714,7 +5680,6 @@ function SessionPanel({
 		answerAsk,
 		declineAsk,
 		reviseAsk,
-		confirmAsk,
 		dismissAsk,
 	};
 	const stableOnAnswer = useCallback(
@@ -5748,11 +5713,6 @@ function SessionPanel({
 	const stableOnReviseAsk = useCallback(
 		(taskId: string, answers: Record<string, string[]>) =>
 			void askHandlersRef.current.reviseAsk(taskId, answers),
-		[],
-	);
-	const stableOnConfirmAsk = useCallback(
-		(taskId: string, answers: Record<string, string[]>, revise: boolean) =>
-			void askHandlersRef.current.confirmAsk(taskId, answers, revise),
 		[],
 	);
 	const stableOnDismissAsk = useCallback(
@@ -5813,7 +5773,6 @@ function SessionPanel({
 			onFillSecretAnswer: stableOnFillSecretAnswer,
 			onDeclineAsk: stableOnDeclineAsk,
 			onReviseAsk: stableOnReviseAsk,
-			onConfirmAsk: stableOnConfirmAsk,
 			onDismissAsk: askDismissEnabled ? stableOnDismissAsk : undefined,
 			askOutcomes,
 			askExpanded,
@@ -5849,7 +5808,6 @@ function SessionPanel({
 			stableOnFillSecretAnswer,
 			stableOnDeclineAsk,
 			stableOnReviseAsk,
-			stableOnConfirmAsk,
 			askDismissEnabled,
 			stableOnDismissAsk,
 			askOutcomes,

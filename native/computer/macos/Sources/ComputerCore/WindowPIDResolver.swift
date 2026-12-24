@@ -16,21 +16,183 @@ public enum WindowPIDResolver {
         "com.local-operator.computer.hotkey-helper",
     ]
 
+    /// Maximum length of the sanitized executable suffix in `"unbundled.<suffix>"`.
+    public static let maxUnbundledSuffixLength = 64
+
+    /// Exact (lowercased or compact alphanumeric) executable names that MUST fail closed
+    /// when a process has no macOS bundle identifier. Covers OS authentication prompts,
+    /// TCC/credential/password managers, and our own companion binaries — aligned with
+    /// `PolicyEngine.hardDeniedBundleIDs` and `PolicyEngine.defaultDeniedSensitivePrefixes`.
+    private static let deniedUnbundledExactNames: Set<String> = [
+        "securityagent",
+        "coreautha",
+        "coreauthui",
+        "usernotificationcenter",
+        "loginwindow",
+        "localoperatorcomputer",
+        "localoperatorhotkeyhelper",
+        "keychain",
+        "passwords",
+        "tccd",
+        "ctkahp",
+        "1password",
+        "onepassword",
+        "bitwarden",
+        "keepassxc",
+        "keepass",
+        "lastpass",
+        "dashlane",
+        "authy",
+        "yubico",
+        "nordpass",
+        "protonpass",
+        "authd",
+        "securityd",
+        "secd",
+        "authorizationhost",
+        "localauthentication",
+        "localauthenticationui",
+        "universalaccessauthwarn",
+        "screensaverengine",
+        "lockscreen",
+    ]
+
+    /// Lowercased compact-alphanumeric executable prefixes that MUST fail closed when a
+    /// process has no macOS bundle identifier (e.g. `Keychain Access`, `1Password 7`,
+    /// `CoreAuthUI`, `LocalAuthenticationUIAgent`, `Proton Pass`, `Yubico Authenticator`).
+    private static let deniedUnbundledPrefixes: [String] = [
+        "securityagent",
+        "coreautha",
+        "coreauthui",
+        "usernotificationcenter",
+        "loginwindow",
+        "localoperatorcomputer",
+        "localoperatorhotkeyhelper",
+        "keychain",
+        "passwords",
+        "tccd",
+        "ctkahp",
+        "1password",
+        "onepassword",
+        "bitwarden",
+        "keepassxc",
+        "keepass",
+        "lastpass",
+        "dashlane",
+        "authy",
+        "yubico",
+        "nordpass",
+        "protonpass",
+        "localauthentication",
+        "authorizationhost",
+        "universalaccessauthwarn",
+        "screensaverengine",
+        "lockscreen",
+    ]
+
+    /// Returns `true` when an unbundled process's executable name matches the fail-closed
+    /// security, credential-manager, or companion binary denylist.
+    public static func isDeniedUnbundledExecutable(_ executableName: String?) -> Bool {
+        guard let raw = executableName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return false }
+        let base = (raw as NSString).lastPathComponent
+        let lower = base.lowercased()
+        let compact = String(lower.unicodeScalars.filter {
+            ($0.value >= 97 && $0.value <= 122) || ($0.value >= 48 && $0.value <= 57)
+        })
+        if deniedUnbundledExactNames.contains(lower) || deniedUnbundledExactNames.contains(compact) {
+            return true
+        }
+        return deniedUnbundledPrefixes.contains { compact.hasPrefix($0) }
+    }
+
+    /// Resolves a deterministic, safe application identifier for both bundled macOS apps
+    /// and unbundled visible GUI processes (such as Wine/CrossOver `wineloader` or
+    /// `wine64-preloader` and raw SDL/game binaries).
+    ///
+    /// - Returns `bundleId` unchanged whenever `bundleId` is non-empty.
+    /// - Otherwise, fails closed (`nil`) if `executableName` is absent, empty after
+    ///   sanitization, or matches the protected security/credential/companion denylist.
+    /// - Sanitizes allowed unbundled executable basenames to lowercase ASCII `[a-z0-9._-]`
+    ///   (max 64 characters) and prefixes with `"unbundled."`.
+    public static func effectiveBundleId(
+        bundleId: String?,
+        executableName: String?
+    ) -> String? {
+        if let bundleId, !bundleId.isEmpty {
+            return bundleId
+        }
+        guard let raw = executableName?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty,
+              !isDeniedUnbundledExecutable(raw)
+        else {
+            return nil
+        }
+
+        let base = (raw as NSString).lastPathComponent.lowercased()
+        var sanitized = ""
+        sanitized.reserveCapacity(min(base.count, maxUnbundledSuffixLength))
+        var pendingDash = false
+        var lastWasDot = false
+        for scalar in base.unicodeScalars {
+            let v = scalar.value
+            let isAlnum = (v >= 97 && v <= 122) || (v >= 48 && v <= 57)
+            let isDot = v == 46
+            let isUnderscore = v == 95
+            let isDash = v == 45
+            if isAlnum || isUnderscore {
+                if pendingDash && !sanitized.isEmpty && !lastWasDot {
+                    sanitized.append("-")
+                }
+                pendingDash = false
+                lastWasDot = false
+                sanitized.unicodeScalars.append(scalar)
+            } else if isDot {
+                if !sanitized.isEmpty && !lastWasDot {
+                    pendingDash = false
+                    lastWasDot = true
+                    sanitized.append(".")
+                }
+            } else if isDash {
+                if !sanitized.isEmpty && !lastWasDot {
+                    pendingDash = true
+                }
+            } else {
+                if !sanitized.isEmpty && !lastWasDot {
+                    pendingDash = true
+                }
+            }
+        }
+        let trimSet = CharacterSet(charactersIn: ".-_")
+        var trimmed = sanitized.trimmingCharacters(in: trimSet)
+        if trimmed.count > maxUnbundledSuffixLength {
+            trimmed = String(trimmed.prefix(maxUnbundledSuffixLength))
+                .trimmingCharacters(in: trimSet)
+        }
+        guard !trimmed.isEmpty, !isDeniedUnbundledExecutable(trimmed) else {
+            return nil
+        }
+        return "unbundled.\(trimmed)"
+    }
+
     /// Lightweight representation of a running application for pure `listApps()` filtering.
     public struct ListedAppCandidate: Equatable, Sendable {
         public let pid: pid_t
         public let bundleId: String?
+        public let executableName: String?
         public let isRegularActivationPolicy: Bool
         public let isTerminated: Bool
 
         public init(
             pid: pid_t,
             bundleId: String?,
+            executableName: String? = nil,
             isRegularActivationPolicy: Bool,
             isTerminated: Bool = false
         ) {
             self.pid = pid
             self.bundleId = bundleId
+            self.executableName = executableName
             self.isRegularActivationPolicy = isRegularActivationPolicy
             self.isTerminated = isTerminated
         }
@@ -38,20 +200,24 @@ public enum WindowPIDResolver {
 
     /// Determines whether a running application should be included in `listApps()`.
     ///
-    /// - Excludes terminated processes, processes without a bundle ID, and the companion's
-    ///   own bundle/hotkey-helper IDs.
+    /// - Excludes terminated processes, protected/excluded unbundled security or companion
+    ///   binaries, and the companion's own bundle/hotkey-helper IDs.
     /// - Always includes `.regular` applications (even when they have zero on-screen windows).
     /// - Includes non-regular applications (such as `.accessory` Electron `--window-mode=inactive`
-    ///   instances or utility panels) ONLY when they own at least one visible Layer 0..3 window,
-    ///   so windowless background daemons stay out of discovery.
+    ///   instances, utility panels, or unbundled Wine/CrossOver GUI processes) ONLY when they
+    ///   own at least one visible Layer 0..3 window, so windowless background daemons stay out
+    ///   of discovery.
     public static func shouldListApp(
         bundleId: String?,
+        executableName: String? = nil,
         isRegularActivationPolicy: Bool,
         hasVisibleWindows: Bool,
         isTerminated: Bool = false
     ) -> Bool {
-        guard !isTerminated, let bundleId, !bundleId.isEmpty else { return false }
-        guard !excludedBundleIDs.contains(bundleId) else { return false }
+        guard !isTerminated,
+              let resolvedBundleId = effectiveBundleId(bundleId: bundleId, executableName: executableName)
+        else { return false }
+        guard !excludedBundleIDs.contains(resolvedBundleId) else { return false }
         return isRegularActivationPolicy || hasVisibleWindows
     }
 
@@ -64,6 +230,7 @@ public enum WindowPIDResolver {
         candidates.filter { candidate in
             shouldListApp(
                 bundleId: candidate.bundleId,
+                executableName: candidate.executableName,
                 isRegularActivationPolicy: candidate.isRegularActivationPolicy,
                 hasVisibleWindows: visibleWindowPIDs.contains(candidate.pid),
                 isTerminated: candidate.isTerminated

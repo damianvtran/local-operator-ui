@@ -785,6 +785,147 @@ const alertVisualsSchema: z.ZodType<
 	.optional()
 	.catch(undefined);
 
+/*
+ * SECURITY FINDINGS on an alert (`alert_meta.security`, agent-server's
+ * `team_bridge.security_alert/v1`): one shape for CVE rollups, SonarQube, Sentry
+ * and other scanners. The surrounding `alert_meta` stays the only source of
+ * trigger/resolved state and overall severity; this block only says WHAT was
+ * found and WHERE.
+ *
+ * FAIL SOFT, LEAF BY LEAF, like the rest of `alert_meta`: a bad leaf costs that
+ * leaf and a non-object row costs that row. Only an unrecognised `schema` drops
+ * the whole block, because a future version may give the same names different
+ * meanings; the alert and the page still render.
+ *
+ * Counts are the source's own claims and stay independent of `groups`, which the
+ * hub may have cut to fit (it reports the cut in `counts.unlisted`). The array
+ * bounds below are the hub's caps, so they never cut a conforming payload.
+ * String caps are UTF-16 and 2x the hub's rune caps, so astral text never trips.
+ */
+export const TEAM_BRIDGE_SECURITY_SCHEMA = "team_bridge.security_alert/v1";
+const SECURITY_MAX_GROUPS = 20;
+const SECURITY_MAX_FINDINGS = 50;
+
+export const TEAM_BRIDGE_SECURITY_SEVERITIES = [
+	"critical",
+	"high",
+	"medium",
+	"low",
+	"info",
+	"unknown",
+] as const;
+export type TeamBridgeSecuritySeverity =
+	(typeof TEAM_BRIDGE_SECURITY_SEVERITIES)[number];
+export const TEAM_BRIDGE_SECURITY_KINDS = [
+	"repo",
+	"service",
+	"project",
+	"host",
+	"image",
+	"package",
+	"other",
+] as const;
+export type TeamBridgeSecurityKind =
+	(typeof TEAM_BRIDGE_SECURITY_KINDS)[number];
+
+const securityText = (max: number) =>
+	z.string().max(max).optional().catch(undefined);
+const securityFlag = z.boolean().optional().catch(undefined);
+const securityCount = z
+	.number()
+	.int()
+	.nonnegative()
+	.max(1_000_000)
+	.optional()
+	.catch(undefined);
+const securitySeverity = z
+	.enum(TEAM_BRIDGE_SECURITY_SEVERITIES)
+	.catch("unknown")
+	.optional();
+
+/** The first `max` rows, minus any the row schema cannot read at all. */
+const securityRows = <Row extends z.ZodTypeAny>(row: Row, max: number) =>
+	z
+		.array(z.unknown())
+		.transform((items) =>
+			items.slice(0, max).flatMap((item): z.output<Row>[] => {
+				const parsed = row.safeParse(item);
+				return parsed.success ? [parsed.data] : [];
+			}),
+		)
+		.optional()
+		.catch(undefined);
+
+const teamBridgeSecurityFindingSchema = z.object({
+	id: securityText(400),
+	title: securityText(400),
+	severity: securitySeverity,
+	actionable: securityFlag,
+	url: securityText(512),
+});
+export type TeamBridgeSecurityFinding = z.infer<
+	typeof teamBridgeSecurityFindingSchema
+>;
+
+const teamBridgeSecurityGroupSchema = z.object({
+	name: securityText(400),
+	kind: z.enum(TEAM_BRIDGE_SECURITY_KINDS).catch("other").optional(),
+	severity: securitySeverity,
+	actionable: securityFlag,
+	finding_count: securityCount,
+	reason: securityText(240),
+	url: securityText(512),
+	findings: securityRows(
+		teamBridgeSecurityFindingSchema,
+		SECURITY_MAX_FINDINGS,
+	),
+});
+export type TeamBridgeSecurityGroup = z.infer<
+	typeof teamBridgeSecurityGroupSchema
+>;
+
+export const teamBridgeSecurityBlockSchema = z.object({
+	schema: z.literal(TEAM_BRIDGE_SECURITY_SCHEMA),
+	category: z
+		.enum([
+			"vulnerability",
+			"threat",
+			"code_quality",
+			"error",
+			"secret",
+			"other",
+		])
+		.catch("other")
+		.optional(),
+	actionable: securityFlag,
+	counts: z
+		.object({
+			findings: securityCount,
+			actionable: securityCount,
+			informational: securityCount,
+			targets: securityCount,
+			unlisted: securityCount,
+		})
+		.optional()
+		.catch(undefined),
+	severity_counts: z
+		.object({
+			critical: securityCount,
+			high: securityCount,
+			medium: securityCount,
+			low: securityCount,
+			info: securityCount,
+			unknown: securityCount,
+		})
+		.optional()
+		.catch(undefined),
+	groups: securityRows(teamBridgeSecurityGroupSchema, SECURITY_MAX_GROUPS),
+	raw: z.unknown(),
+});
+export type TeamBridgeSecurityBlock = z.infer<
+	typeof teamBridgeSecurityBlockSchema
+>;
+
 export const teamBridgeAlertMetaSchema = z
 	.object({
 		incident_key: alertString,
@@ -833,6 +974,7 @@ export const teamBridgeAlertMetaSchema = z
 			.optional()
 			.catch(undefined),
 		visuals: alertVisualsSchema,
+		security: teamBridgeSecurityBlockSchema.optional().catch(undefined),
 		claim_summary: teamBridgeAlertClaimSummarySchema
 			.optional()
 			.catch(undefined),

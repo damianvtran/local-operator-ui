@@ -1,0 +1,41 @@
+{
+  "instance": "fdfd7e275f45-access-ended-fr",
+  "auditor": "i18n-auditor",
+  "model": "anthropic/claude-opus-5-6",
+  "date": "2026-12-23",
+  "locale": "fr",
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "655c7dc8a78949da613ce2ef6beeb3aa1c95d20d",
+  "independence": "Independent i18n-auditor, session fdfd7e275f45. The title was written by translator session 8fddd3ba174c; detail and detail_device were written by the first auditor, session 791ddab1baaa. All three sessions ran on the same model (anthropic/claude-opus-5-6); this session wrote none of the audited bytes.",
+  "scope": "Fresh second audit of ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys in the file unchanged against c442c621c5. Read with the en context sidecar, the core glossary and the locale style guide at core origin/main 51c4cd6af2. Static audit; no rendered evidence.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+        "fr": "e70faef990221acbc1e9358830ede1619084e5d5eefe112aa13e7880dfb13f48"
+      },
+      "context_sha256": "99f5b10875ef1cdb5372dab61d1db7149fdf6d23f2d45a550971029d932b975b",
+      "reviewed_keys": [
+        "ui.chat.canonical.access_ended.title",
+        "ui.chat.canonical.access_ended.detail_device",
+        "ui.chat.canonical.access_ended.detail"
+      ],
+      "findings": [
+        {
+          "id": "FR-B1",
+          "severity": "NIT",
+          "key": "ui.chat.canonical.access_ended.detail",
+          "related_keys": [
+            "ui.chat.canonical.access_ended.detail_device"
+          ],
+          "current": "Elle se trouve sur un autre appareil. Là-bas, autorisez l’accès depuis cet appareil, puis réessayez.",
+          "proposed": "Elle se trouve sur un autre appareil. Là-bas, autorisez l’accès depuis cet appareil-ci, puis réessayez.",
+          "proposed_related": "Elle se trouve sur {device}. Là-bas, autorisez l’accès depuis cet appareil-ci, puis réessayez.",
+          "reason": "« cet appareil » can point back to the device just named: ui.chat.read_ack.description.remote uses it that way after « un autre appareil ». « -ci » would rule that out. The headline directly above uses « cet appareil » for the reader's device and « Là-bas » contrasts with it, so the intended reading is the natural one, and the other reading still sends the reader to the right device.",
+          "disposition": "open, not applied; optional"
+        }
+      ]
+    }
+  }
+}

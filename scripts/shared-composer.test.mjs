@@ -2743,6 +2743,16 @@ test("placeholderOverride replaces the invitation; every state sentence outranks
 		"the invitation slot takes the host's sentence",
 	);
 	assert.equal(
+		composerPlaceholder({
+			...base,
+			idle: "Host copy",
+			unavailable: true,
+			accessEnded: true,
+		}),
+		"Not shared with this device",
+		"a conversation that can be opened again is not called gone",
+	);
+	assert.equal(
 		composerPlaceholder({ ...base, idle: "Host copy", unavailable: true }),
 		t(COMPOSER_PLACEHOLDER.unavailable),
 		"and a state sentence still outranks it",
@@ -4504,11 +4514,11 @@ test("a transcript parked behind a send reveals the tail only after its text is 
 	}
 });
 
-// A server-side Voice Lock decision still applies when this window's local
-// settings say "off". Arm a genuine one-press send before the receipt arrives.
+// Voice Lock fails open silently: degraded_passthrough submits transcribed text
+// normally with zero toasts and zero notice banners, including across an away switch.
 for (const reason of ["insufficient_audio", "low_confidence_short_audio"]) {
 	for (const away of [false, true]) {
-		test(`Send recording: ${reason} ${away ? "cannot follow a switch" : "lands silently as a draft"}`, async () => {
+		test(`Send recording: ${reason} fails open silently${away ? " across an away switch" : ""}`, async () => {
 			useConversationInputStore.setState(RESET);
 			resetDictatedSendsForTests();
 			mic.next = async () => fakeStream();
@@ -4541,30 +4551,32 @@ for (const reason of ["insufficient_audio", "low_confidence_short_audio"]) {
 				await act(async () => release());
 				await settle();
 
-				assert.deepEqual(calls, [], "unverified words must never auto-send");
+				assert.equal(
+					calls.length,
+					1,
+					"degraded_passthrough auto-sends normally",
+				);
+				assert.equal(calls[0].content, "yes");
+				if (away) {
+					assert.deepEqual(calls[0].options, { originBound: true });
+					assert.equal(useDictatedSendStore.getState().refused[A], undefined);
+				}
 				assert.equal(dictatedSends.has(A), false);
 				const drafts = useConversationInputStore.getState();
 				assert.equal(drafts.getCurrentInput(B), "");
-				assert.equal(drafts.getCurrentInput(A), away ? "" : "yes");
-				assert.equal(frame.textarea().value, away ? "" : "yes");
-				if (away) {
-					assert.equal(
-						useDictatedSendStore.getState().refused[A]?.reason,
-						"transcription",
-					);
-				} else {
-					assert.deepEqual(
-						{
-							toasts: toast
-								.getHistory()
-								.slice(before)
-								.map(({ title }) => title),
-							banner: frame.container.querySelector("[data-voice-lock-notice]")
-								?.textContent,
-						},
-						{ toasts: [], banner: undefined },
-					);
-				}
+				assert.equal(drafts.getCurrentInput(A), "");
+				assert.equal(frame.textarea().value, "");
+				assert.deepEqual(
+					{
+						toasts: toast
+							.getHistory()
+							.slice(before)
+							.map(({ title }) => title),
+						banner: frame.container.querySelector("[data-voice-lock-notice]")
+							?.textContent,
+					},
+					{ toasts: [], banner: undefined },
+				);
 			} finally {
 				release();
 				await frame.unmount();

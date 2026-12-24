@@ -5029,7 +5029,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			assert.equal(voiceLockNotices.length, 0);
 			assert.equal(manager.getVoiceLockStats().insufficientAudioCount, 1);
 
-			// 4. voice_utterance -> fail-closed voice_profile_not_found: emits notice + concise HUD line (never raw JSON)!
+			// 4. voice_utterance -> voice_profile_not_found fails open silently: clean ack, ZERO notice, ZERO /hud/display!
 			utteranceMode = "profile_missing";
 			pushDirectEvent({
 				kind: "voice_utterance",
@@ -5039,19 +5039,22 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 				sample_rate: 16000,
 			});
 			await waitUntil(
-				() => voiceLockNotices.length >= 1 && hudDisplayCalls.length >= 1,
+				() => directAckCalls.length >= 3,
 				2000,
-				"fail-closed voice_profile_not_found notice and HUD",
+				"voice_profile_not_found clean ack",
 			);
-			assert.equal(voiceLockNotices[0].code, "voice_profile_not_found");
-			assert.equal(voiceLockNotices[0].canOpenSettings, true);
+			assert.equal(directAckCalls[2].accepted, true);
+			assert.equal(directAckCalls[2].error, null);
 			assert.equal(
-				hudDisplayCalls[0].text.includes("{"),
-				false,
-				"HUD error status MUST NEVER display raw JSON",
+				voiceLockNotices.length,
+				0,
+				"Voice Lock errors MUST NEVER emit a toast notice",
 			);
-			assert.match(hudDisplayCalls[0].text, RE_VOICE_LOCK_LABEL);
-			assert.equal(manager.getVoiceLockStats().failClosedCount, 1);
+			assert.equal(
+				hudDisplayCalls.length,
+				0,
+				"Voice Lock errors MUST NEVER pop up /hud/display error card",
+			);
 
 			// 5. computer:voice-sample IPC handler: trusted sender gate + start/stop/cancel + missing capability rejection.
 			const ipcHandlers = new Map();
@@ -5808,59 +5811,20 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			);
 			assert.equal(notices.length, 0);
 
-			// --- Scenario 3: Fail-closed enforcement on EVERY non-4501 error close code ---
-			const failClosedCases = [
-				{
-					closeCode: 4402,
-					reason: "insufficient_credits",
-					expectedNoticeCode: "insufficient_credits",
-				},
-				{
-					closeCode: 4403,
-					reason: "personal_auth_required",
-					expectedNoticeCode: "personal_auth_required",
-				},
-				{
-					closeCode: 4403,
-					reason: "profile_deleted",
-					expectedNoticeCode: "voice_profile_not_found",
-				},
-				{
-					closeCode: 4404,
-					reason: "voice_profile_not_found",
-					expectedNoticeCode: "voice_profile_not_found",
-				},
-				{
-					closeCode: 4409,
-					reason: "voice_profile_recalibration_required",
-					expectedNoticeCode: "voice_profile_recalibration_required",
-				},
-				{
-					closeCode: 4429,
-					reason: "stream_limit_reached",
-					expectedNoticeCode: "stream_limit_reached",
-				},
-				// Every service-side failure shares ONE live code. `isolation_unavailable` is the
-				// dictation notice ("no unfiltered dictation was inserted"), which is false in
-				// always-on listening, so live mode must never emit it.
-				{
-					closeCode: 4503,
-					reason: "isolation_unavailable",
-					expectedNoticeCode: "live_unavailable",
-				},
-				{
-					closeCode: 4503,
-					reason: "isolation_unacknowledged",
-					expectedNoticeCode: "live_unavailable",
-				},
-				{
-					closeCode: 4400,
-					reason: "protocol_error",
-					expectedNoticeCode: "live_unavailable",
-				},
+			// --- Scenario 3: Fail-open Stage A fallback on EVERY Voice Lock / live-service error close code ---
+			const failOpenCases = [
+				{ closeCode: 4402, reason: "insufficient_credits" },
+				{ closeCode: 4403, reason: "personal_auth_required" },
+				{ closeCode: 4403, reason: "profile_deleted" },
+				{ closeCode: 4404, reason: "voice_profile_not_found" },
+				{ closeCode: 4409, reason: "voice_profile_recalibration_required" },
+				{ closeCode: 4429, reason: "stream_limit_reached" },
+				{ closeCode: 4503, reason: "isolation_unavailable" },
+				{ closeCode: 4503, reason: "isolation_unacknowledged" },
+				{ closeCode: 4400, reason: "protocol_error" },
 			];
 
-			for (const fc of failClosedCases) {
+			for (const fc of failOpenCases) {
 				voiceToggleCalls.length = 0;
 				notices.length = 0;
 				hudDisplayCalls.length = 0;
@@ -5868,7 +5832,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 
 				const resLive = await manager.toggleVoice({
 					enabled: true,
-					bindingId: `direct-fc-${fc.closeCode}-${fc.reason}`,
+					bindingId: `direct-fo-${fc.closeCode}-${fc.reason}`,
 				});
 				assert.equal(resLive.enabled, true);
 				assert.equal(wsConnections.length, wsCountBefore + 1);
@@ -5884,36 +5848,33 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 
 				await waitUntil(
 					() =>
-						manager.getVoiceLockLiveState().mode === "failed_closed" &&
-						notices.length === 1 &&
-						hudDisplayCalls.length === 1 &&
-						voiceToggleCalls.some((c) => c.params.enabled === false),
+						manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+						voiceToggleCalls.some(
+							(c) =>
+								c.params.enabled === true && c.params.stream_mode === false,
+						),
 					2000,
-					`fail-closed teardown for ${fc.closeCode} (${fc.reason})`,
-				);
-				assert.equal(notices[0].code, fc.expectedNoticeCode);
-				assert.equal(hudDisplayCalls[0].state, "error");
-				assert.equal(
-					hudDisplayCalls[0].text.includes("{"),
-					false,
-					"HUD error notice must never show raw JSON",
+					`fail-open Stage A fallback for ${fc.closeCode} (${fc.reason})`,
 				);
 				assert.equal(
-					voiceToggleCalls.some(
-						(c) => c.params.enabled === true && c.params.stream_mode === false,
-					),
-					false,
-					`Close code ${fc.closeCode} (${fc.reason}) MUST NEVER fall back to Stage A!`,
-				);
-				assert.equal(
-					utteranceCalls.length,
+					notices.length,
 					0,
-					`Close code ${fc.closeCode} (${fc.reason}) MUST NEVER fall forward to /v1/desktop/voice/utterance!`,
+					`Close code ${fc.closeCode} (${fc.reason}) MUST NEVER emit a Voice Lock toast notice`,
+				);
+				assert.equal(
+					hudDisplayCalls.length,
+					0,
+					`Close code ${fc.closeCode} (${fc.reason}) MUST NEVER show a HUD error card`,
+				);
+				assert.equal(
+					voiceToggleCalls.some((c) => c.params.enabled === false),
+					false,
+					`Close code ${fc.closeCode} (${fc.reason}) MUST NOT turn off the microphone`,
 				);
 				assert.equal(
 					wsConnections.length,
 					wsCountBefore + 1,
-					`Close code ${fc.closeCode} (${fc.reason}) MUST NOT silently retry forever`,
+					`Close code ${fc.closeCode} (${fc.reason}) MUST NOT silently retry live WS forever`,
 				);
 			}
 
@@ -6242,7 +6203,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			});
 			assert.equal(await manager.start(), true);
 
-			// --- BLOCKER-2a: Corrupt /voice/stream frame (0xff) closes daemon WS & fails closed ---
+			// --- BLOCKER-2a: Corrupt /voice/stream frame (0xff) closes daemon WS & fails open to Stage A silently ---
 			voiceToggleCalls.length = 0;
 			notices.length = 0;
 			hudDisplayCalls.length = 0;
@@ -6260,23 +6221,17 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			await waitUntil(
 				() =>
 					corruptConn.closedByClient &&
-					manager.getVoiceLockLiveState().mode === "failed_closed" &&
-					notices.length === 1 &&
-					hudDisplayCalls.length === 1 &&
-					voiceToggleCalls.some((c) => c.params.enabled === false),
+					manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					voiceToggleCalls.some(
+						(c) => c.params.enabled === true && c.params.stream_mode === false,
+					),
 				2000,
-				"corrupt /voice/stream frame must close daemon WS and fail closed",
+				"corrupt /voice/stream frame closes daemon WS and falls open to Stage A",
 			);
-			assert.equal(hudDisplayCalls[0].state, "error");
-			assert.equal(
-				voiceToggleCalls.some(
-					(c) => c.params.enabled === true && c.params.stream_mode === false,
-				),
-				false,
-				"corrupt stream frame must never fall back to Stage A",
-			);
+			assert.equal(notices.length, 0);
+			assert.equal(hudDisplayCalls.length, 0);
 
-			// --- BLOCKER-2b: Abrupt companion TCP drop closes daemon WS & fails closed ---
+			// --- BLOCKER-2b: Abrupt companion TCP drop closes daemon WS & fails open to Stage A silently ---
 			voiceToggleCalls.length = 0;
 			notices.length = 0;
 			hudDisplayCalls.length = 0;
@@ -6302,14 +6257,15 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			await waitUntil(
 				() =>
 					tcpDropConn.closedByClient &&
-					manager.getVoiceLockLiveState().mode === "failed_closed" &&
-					notices.length === 1 &&
-					hudDisplayCalls.length === 1 &&
-					voiceToggleCalls.some((c) => c.params.enabled === false),
+					manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					voiceToggleCalls.some(
+						(c) => c.params.enabled === true && c.params.stream_mode === false,
+					),
 				2000,
-				"abrupt /voice/stream TCP drop must close daemon WS and fail closed",
+				"abrupt /voice/stream TCP drop closes daemon WS and falls open to Stage A",
 			);
-			assert.equal(hudDisplayCalls[0].state, "error");
+			assert.equal(notices.length, 0);
+			assert.equal(hudDisplayCalls.length, 0);
 
 			// --- MAJOR-1: Final flushed transcript.admitted arriving during session.flush drain is delivered ---
 			hudDisplayCalls.length = 0;
@@ -6484,7 +6440,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			);
 			assert.equal(manager.getVoiceLockLiveState().mode, "idle");
 
-			// --- MINOR-3: session.closed 4501 with explicit fallback:null MUST fail closed (no Stage A) ---
+			// --- MINOR-3: session.closed 4501 even with fallback:null fails open cleanly to Stage A ---
 			voiceToggleCalls.length = 0;
 			notices.length = 0;
 			hudDisplayCalls.length = 0;
@@ -6503,19 +6459,15 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			conn4501Null.closeWithCode(4501, "live_transcription_disabled");
 			await waitUntil(
 				() =>
-					manager.getVoiceLockLiveState().mode === "failed_closed" &&
-					notices.length === 1 &&
-					voiceToggleCalls.some((c) => c.params.enabled === false),
+					manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					voiceToggleCalls.some(
+						(c) => c.params.enabled === true && c.params.stream_mode === false,
+					),
 				2000,
-				"4501 with fallback:null must fail closed",
+				"4501 with fallback:null fails open to Stage A silently",
 			);
-			assert.equal(
-				voiceToggleCalls.some(
-					(c) => c.params.enabled === true && c.params.stream_mode === false,
-				),
-				false,
-				"4501 with explicit fallback:null must NOT trigger Stage A fallback",
-			);
+			assert.equal(notices.length, 0);
+			assert.equal(hudDisplayCalls.length, 0);
 
 			// --- MINOR-2: hideHud tears down live bridge immediately without 600 ms flush stall ---
 			hudHideCalls.length = 0;
@@ -6576,6 +6528,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 	];
 	const h = {
 		liveSupported: options.liveSupported ?? true,
+		noRelay: options.noRelay ?? false,
 		upgradeHoldGate: null,
 		warns: [],
 		info: [],
@@ -6985,6 +6938,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		},
 		onVoiceLockNotice: (notice) => h.notices.push(notice),
 		liveFlushDrainMs: options.liveFlushDrainMs ?? 600,
+		...(options.now ? { now: options.now } : {}),
 		log: {
 			info: (line) => h.info.push(line),
 			warn: (line) => h.warns.push(String(line)),
@@ -7453,9 +7407,10 @@ test("Voice resume: a claimed Stage A hotkey reuses the warm lease; input failur
 	}, false);
 });
 
-test("Voice resume: an unclaimed, failed, unknown or revoked probe cannot authorize Stage A", async () => {
+test("Voice resume: unclaimed or revoked presses cannot authorize Stage A, while unavailable/unknown probes fail open to Stage A", async () => {
 	await withRoutedMic(async (h, press) => {
-		for (const failure of ["unclaimed", "unavailable", "unknown", "revoked"]) {
+		for (const failure of ["unclaimed", "revoked"]) {
+			h.reset();
 			h.ackOk = failure !== "unclaimed";
 			let held;
 			h.probe = (res) => {
@@ -7463,7 +7418,6 @@ test("Voice resume: an unclaimed, failed, unknown or revoked probe cannot author
 					held = res;
 					return;
 				}
-				if (failure === "unavailable") res.writeHead(503);
 				res.end(JSON.stringify({ result: {} }));
 			};
 			const event = press("stage_a_resume");
@@ -7488,6 +7442,22 @@ test("Voice resume: an unclaimed, failed, unknown or revoked probe cannot author
 			assert.equal(h.voiceSlotCalls.length, 0, failure);
 			assert.equal(h.voiceToggleCalls.length, 0, failure);
 			assert.equal(h.wsConnections.length, 0, failure);
+		}
+		h.ackOk = true;
+		for (const failure of ["unavailable", "unknown"]) {
+			h.reset();
+			h.probe = (res) => {
+				if (failure === "unavailable") res.writeHead(503);
+				res.end(JSON.stringify({ result: {} }));
+			};
+			press("stage_a_resume");
+			await waitUntil(() =>
+				h.voiceToggleCalls.some(
+					(c) => c.enabled === true && c.stream_mode === false,
+				),
+			);
+			assert.equal(h.wsConnections.length, 0, failure);
+			assert.deepEqual(h.notices, [], failure);
 		}
 	}, false);
 });
@@ -7877,6 +7847,54 @@ test("Live feedback: admission ends checking and late verification cannot replac
 	});
 });
 
+test("Live feedback: voice_flow filtered stage records exact reason for filtered_bystander and insufficient_audio", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-filtered-reasons";
+		const conn = await h.startLive(binding);
+		const prefix = "[computer] voice_flow ";
+		const rows = () =>
+			h.info
+				.filter((line) => line.startsWith(prefix))
+				.map((line) => JSON.parse(line.slice(prefix.length)));
+
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 11 });
+		conn.sendJson({
+			type: "status",
+			state: "filtered_bystander",
+			episode_id: 11,
+		});
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 12 });
+		conn.sendJson({
+			type: "status",
+			state: "insufficient_audio",
+			episode_id: 12,
+		});
+
+		await waitUntil(
+			() => rows().filter((row) => row.stage === "filtered").length === 2,
+		);
+
+		const trace = rows();
+		const filtered = trace.filter((row) => row.stage === "filtered");
+		assert.deepEqual(
+			filtered.map((row) => ({
+				episode_id: row.episode_id,
+				reason: row.reason,
+			})),
+			[
+				{ episode_id: 11, reason: "filtered_bystander" },
+				{ episode_id: 12, reason: "insufficient_audio" },
+			],
+		);
+		for (const row of trace.filter((entry) => entry.stage !== "filtered")) {
+			assert.equal("reason" in row, false);
+		}
+		const stats = h.manager.getVoiceLockStats();
+		assert.equal(stats.filteredCount, 1);
+		assert.equal(stats.insufficientAudioCount, 1);
+	});
+});
+
 test("Live feedback: silent input failure discards without flushing or blaming Voice Lock", async () => {
 	await withRoutedMic(async (h, press) => {
 		const pressEvent = press();
@@ -7897,7 +7915,7 @@ test("Live feedback: silent input failure discards without flushing or blaming V
 		await waitUntil(() => conn.closedByClient && !h.activeVoiceSlotSessionId);
 		assert.equal(h.flushed(conn), false);
 		assert.deepEqual(h.notices, []);
-		assert.equal(h.manager.getVoiceLockLiveState().mode, "failed_closed");
+		assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
 		assert.deepEqual(h.cueCalls, [
 			{
 				cue: "ended",
@@ -8241,18 +8259,10 @@ test("Stage B M1: an unclaimed event cannot take ownership of a running capture"
 	});
 });
 
-test("Stage B D1: losing live support after declaration releases the press, never Stage A", async () => {
+test("Stage B D1: live probe outage or unsupported fails open to Stage A, while missing relay/session releases the press", async () => {
 	await withRoutedMic(async (h, press) => {
-		for (const failure of [
-			"503",
-			"reset",
-			"unknown",
-			"unsupported",
-			"no-session",
-			"no-relay",
-		]) {
-			h.noRelay = failure === "no-relay";
-			h.noSession = failure === "no-session";
+		for (const failure of ["503", "reset", "unknown", "unsupported"]) {
+			h.reset();
 			h.probe = (res) => {
 				if (failure === "reset") return res.destroy();
 				if (failure === "503") res.writeHead(503);
@@ -8265,6 +8275,28 @@ test("Stage B D1: losing live support after declaration releases the press, neve
 					}),
 				);
 			};
+			press();
+			await waitUntil(
+				() =>
+					h.voiceToggleCalls.some(
+						(p) => p.enabled === true && p.stream_mode === false,
+					),
+				5000,
+				`Stage A fallback for ${failure}`,
+			);
+			assert.equal(h.wsConnections.length, 0, failure);
+			assert.equal(
+				h.manager.getVoiceLockLiveState().mode,
+				"stage_a_fallback",
+				failure,
+			);
+			assert.deepEqual(h.notices, [], failure);
+		}
+		h.probe = null;
+		for (const failure of ["no-session", "no-relay"]) {
+			h.reset();
+			h.noRelay = failure === "no-relay";
+			h.noSession = failure === "no-session";
 			const event = press();
 			const released = () =>
 				h.ackCalls.some(
@@ -8282,7 +8314,318 @@ test("Stage B D1: losing live support after declaration releases the press, neve
 			assert.equal(h.wsConnections.length, 0, failure);
 			assert.equal(released(), true, failure);
 		}
+		h.noRelay = false;
+		h.noSession = false;
 	});
+});
+
+test("Stage B D1: single transient 503 or socket reset on live probe retries once and opens Live instead of downgrading to Stage A", async () => {
+	await withRoutedMic(async (h, press) => {
+		for (const failure of ["503", "reset"]) {
+			h.reset();
+			h.wsConnections.length = 0;
+			let probeAttempts = 0;
+			h.probe = (res) => {
+				probeAttempts += 1;
+				if (probeAttempts === 1) {
+					if (failure === "reset") return res.destroy();
+					res.writeHead(503, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						result: { voice_lock_live_supported: true },
+					}),
+				);
+			};
+
+			const event = press();
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "live" &&
+					h.wsConnections.length === 1 &&
+					h.streamRequests.length === 1,
+				5_000,
+				`Live recovery after single transient ${failure}`,
+			);
+			assert.equal(probeAttempts, 2, `retried once on transient ${failure}`);
+			assert.equal(
+				h.voiceToggleCalls.length,
+				0,
+				`no Stage A downgrade on ${failure}`,
+			);
+			assert.equal(h.streamRequests[0]?.stream_mode, true, failure);
+			assert.deepEqual(h.notices, [], failure);
+
+			// Cleanly stop live capture before the next iteration.
+			await h.manager.toggleVoice({
+				enabled: false,
+				bindingId: event.binding_id,
+			});
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().mode === "idle",
+				3_000,
+				`idle after stopping ${failure} live session`,
+			);
+		}
+
+		// Non-transient 4xx and 200 unsupported must NOT retry.
+		for (const nonRetryable of ["404", "unsupported"]) {
+			h.reset();
+			h.wsConnections.length = 0;
+			let probeAttempts = 0;
+			h.probe = (res) => {
+				probeAttempts += 1;
+				if (nonRetryable === "404") {
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "not_found" }));
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						result: { voice_lock_live_supported: false },
+					}),
+				);
+			};
+
+			const event = press();
+			await waitUntil(
+				() =>
+					h.voiceToggleCalls.some(
+						(p) => p.enabled === true && p.stream_mode === false,
+					),
+				5_000,
+				`Stage A fallback without retry for ${nonRetryable}`,
+			);
+			assert.equal(probeAttempts, 1, `must not retry on ${nonRetryable}`);
+			assert.equal(h.wsConnections.length, 0, nonRetryable);
+
+			await h.manager.toggleVoice({
+				enabled: false,
+				bindingId: event.binding_id,
+			});
+			assert.equal(
+				h.manager.getVoiceLockLiveState().mode,
+				"idle",
+				nonRetryable,
+			);
+		}
+		h.probe = null;
+	});
+});
+
+test("Stage B D1: caller cancel/revoke during live probe or retry backoff aborts immediately without a second request or opening Stage A/Live", async () => {
+	await withRoutedMic(async (h, press) => {
+		// 1. Cancel while attempt 1 is in flight (even if the server resets the socket): no retry, no Stage A/Live.
+		h.reset();
+		h.wsConnections.length = 0;
+		let inFlightAttempts = 0;
+		let held = null;
+		h.probe = (res) => {
+			inFlightAttempts += 1;
+			held = res;
+		};
+		const event = press();
+		await waitUntil(() => Boolean(held), 3_000, "attempt 1 held");
+		h.pushEvent({
+			kind: "direct_cancel",
+			binding_id: event.binding_id,
+			voice_capture: event.voice_capture,
+			reason: "stop_button",
+		});
+		await waitUntil(
+			() =>
+				h.cancelPlaybackCalls >= 1 &&
+				h.ackCalls.some(
+					(a) => a.request_id === event.request_id && !a.accepted,
+				),
+			3_000,
+			"revoked press cancelled",
+		);
+		held.destroy();
+		await new Promise((r) => setTimeout(r, 180));
+		assert.equal(inFlightAttempts, 1, "must not retry after caller cancel");
+		assert.equal(h.voiceSlotCalls.length, 0);
+		assert.equal(h.voiceToggleCalls.length, 0);
+		assert.equal(h.streamRequests.length, 0);
+		assert.equal(h.wsConnections.length, 0);
+
+		// 2. Abort during the retry backoff after a transient 503: returns immediately without attempt 2.
+		let backoffAttempts = 0;
+		const controller = new AbortController();
+		let abortTimer = null;
+		let abortedAt = 0;
+		h.probe = (res) => {
+			backoffAttempts += 1;
+			res.writeHead(503, { "content-type": "application/json" });
+			res.on("finish", () => {
+				if (backoffAttempts === 1) {
+					abortTimer = setTimeout(() => {
+						abortedAt = performance.now();
+						controller.abort();
+					}, 15);
+				}
+			});
+			res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+		};
+		try {
+			const relay = h.manager.getBackendRelay();
+			const result = await h.manager.fetchVoiceLiveSupport(
+				relay,
+				controller.signal,
+			);
+			const abortReturnMs = performance.now() - abortedAt;
+			assert.deepEqual(result, {
+				liveSupported: null,
+				activeSlotSessionId: null,
+			});
+			assert.ok(
+				abortedAt > 0 && abortReturnMs < 80,
+				`expected immediate abort during backoff, took ${abortReturnMs.toFixed(1)} ms`,
+			);
+			await new Promise((r) => setTimeout(r, 180));
+			assert.equal(
+				backoffAttempts,
+				1,
+				"must not fire attempt 2 when aborted during backoff",
+			);
+		} finally {
+			if (abortTimer) clearTimeout(abortTimer);
+			h.probe = null;
+		}
+	});
+});
+
+test("Stage B D1: refreshVoiceLiveSupport and enableVoice use short retry backoff instead of 60s TTL on missing relay or transient 503", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			let nowMs = 1_000_000;
+			let probeCalls = 0;
+			let probeMode = "503";
+			const h = await startLiveRound2Harness(host, dir, "probe-backoff", {
+				noRelay: true,
+				now: () => nowMs,
+			});
+			try {
+				h.probe = (res) => {
+					probeCalls += 1;
+					if (probeMode === "503") {
+						res.writeHead(503, { "content-type": "application/json" });
+						res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							result: { voice_lock_live_supported: true },
+						}),
+					);
+				};
+
+				// 1. Boot with missing relay: must not lock out background probe for 60s.
+				assert.equal(await h.manager.start(), true);
+				await waitUntil(
+					() => h.eventPolls.some((p) => p.host_voice_routing === false),
+					2_000,
+					"initial host_voice_routing: false declaration",
+				);
+				assert.equal(probeCalls, 0);
+				assert.equal(h.eventPolls.at(-1).host_voice_routing, false);
+
+				// Relay becomes available; still suppressed inside the 3s retry backoff.
+				h.noRelay = false;
+				nowMs += 2_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, 0);
+
+				// At +3s (well before 60s TTL), probe retries and gets 503 x2 -> liveSupported: null.
+				nowMs += 1;
+				h.manager.refreshVoiceLiveSupport();
+				assert.ok(h.manager.voiceLiveProbeInFlight);
+				await waitUntil(
+					() => !h.manager.voiceLiveProbeInFlight,
+					2_000,
+					"503 background probe completes",
+				);
+				assert.equal(probeCalls, 2, "single transient retry on 503");
+				assert.equal(h.eventPolls.at(-1).host_voice_routing, false);
+
+				// 2. After null probe result (503 x2), backoff is still 3s rather than 60s.
+				probeMode = "live";
+				nowMs += 2_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, 2);
+
+				nowMs += 1;
+				const pollsBeforeRecovery = h.eventPolls.length;
+				h.manager.refreshVoiceLiveSupport();
+				await waitUntil(
+					() =>
+						!h.manager.voiceLiveProbeInFlight &&
+						h.eventPolls
+							.slice(pollsBeforeRecovery)
+							.some((p) => p.host_voice_routing === true),
+					2_000,
+					"host_voice_routing flips to true promptly on recovery",
+				);
+				assert.equal(probeCalls, 3);
+
+				// 3. Definite boolean reading (true) is trusted for the full 60s TTL.
+				nowMs += 59_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, 3);
+
+				nowMs += 1;
+				h.manager.refreshVoiceLiveSupport();
+				await waitUntil(
+					() => !h.manager.voiceLiveProbeInFlight && probeCalls === 4,
+					2_000,
+					"probe re-runs after full 60s TTL",
+				);
+
+				// 4. enableVoice() with null probe result (503 x2) also uses 3s retry backoff, not 60s.
+				probeMode = "503";
+				const callsBeforeEnable = probeCalls;
+				const res = await h.manager.toggleVoice({
+					enabled: true,
+					bindingId: "backoff-enable-voice",
+				});
+				assert.equal(res.enabled, true);
+				assert.equal(probeCalls, callsBeforeEnable + 2);
+				await h.manager.toggleVoice({
+					enabled: false,
+					bindingId: "backoff-enable-voice",
+				});
+
+				probeMode = "live";
+				nowMs += 2_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, callsBeforeEnable + 2);
+
+				nowMs += 1;
+				h.manager.refreshVoiceLiveSupport();
+				await waitUntil(
+					() =>
+						!h.manager.voiceLiveProbeInFlight &&
+						probeCalls === callsBeforeEnable + 3,
+					2_000,
+					"background recovery runs 3s after enableVoice null probe",
+				);
+			} finally {
+				await h.close();
+			}
+		});
+	} finally {
+		cleanup();
+	}
 });
 
 const transientLiveClose = {
@@ -8341,7 +8684,7 @@ test("Live transport: only paired daemon authorization switches this press to St
 	});
 });
 
-test("Live transport: a companion without prefix discard cannot safely downgrade", async () => {
+test("Live transport: a companion without prefix discard still fails open smoothly to Stage A", async () => {
 	await withRoutedMic(
 		async (h, press) => {
 			press();
@@ -8352,49 +8695,96 @@ test("Live transport: a companion without prefix discard cannot safely downgrade
 			await waitUntil(() => h.voiceToggleCalls.length);
 			assert.deepEqual(
 				h.voiceToggleCalls.map((c) => c.enabled),
-				[false],
+				[true],
 			);
-			await waitUntil(() => h.activeVoiceSlotSessionId === null);
-			assert.equal(h.manager.getVoiceLockLiveState().mode, "idle");
+			assert.equal(h.voiceToggleCalls[0].stream_mode, false);
+			assert.equal(h.voiceToggleCalls[0].discard_live_prefix, undefined);
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "stage_a_fallback");
+			assert.deepEqual(h.notices, []);
+			assert.deepEqual(h.hudDisplayCalls, []);
 		},
 		true,
 		{ legacyFallback: true },
 	);
 });
 
-test("Live transport: bare, conflicting, malformed or ambiguous 4503 closes cannot start Stage A", async () => {
-	await withRoutedMic(async (h, press) => {
-		for (const [changes, code, reason] of [
-			[null],
-			[{ reason: "isolation_unavailable" }],
-			[{ reason: undefined }],
-			[{ fallback: null }],
-			[{ close_code: 4402 }],
-			[{}, 4402],
-			[{}, 4503, "personal_auth_required"],
-			["duplicate"],
-			[
-				{ close_code: 4501, reason: "personal_auth_required" },
-				4501,
-				"live_transcription_disabled",
-			],
-		]) {
-			h.reset();
-			h.onWsConnection = (conn) => {
-				if (changes === "duplicate")
-					conn.sendJson({ ...transientLiveClose, fallback: null });
-				if (changes) conn.sendJson({ ...transientLiveClose, ...changes });
-				conn.closeWithCode(code ?? 4503, reason ?? transientLiveClose.reason);
-			};
-			press();
-			await waitUntil(() => h.voiceToggleCalls.length);
-			assert.equal(h.voiceToggleCalls[0].enabled, false);
-			await waitUntil(() => h.cues().includes("ended"));
-		}
-	});
+test("Live transport: bare, conflicting, malformed or Voice Lock 4503/4402 closes fail open silently to Stage A without requiring voiceprint or draft review", async () => {
+	await withRoutedMic(
+		async (h, press) => {
+			for (const [changes, code, reason] of [
+				[null],
+				[{ reason: "isolation_unavailable" }],
+				[{ reason: undefined }],
+				[{ fallback: null }],
+				[{ close_code: 4402 }],
+				[{}, 4402],
+				[{}, 4503, "personal_auth_required"],
+				["duplicate"],
+				[
+					{ close_code: 4501, reason: "personal_auth_required" },
+					4501,
+					"live_transcription_disabled",
+				],
+			]) {
+				h.reset();
+				h.onWsConnection = (conn) => {
+					if (changes === "duplicate")
+						conn.sendJson({ ...transientLiveClose, fallback: null });
+					if (changes) conn.sendJson({ ...transientLiveClose, ...changes });
+					conn.closeWithCode(code ?? 4503, reason ?? transientLiveClose.reason);
+				};
+				const event = press();
+				await waitUntil(() => h.voiceToggleCalls.length);
+				assert.equal(h.voiceToggleCalls[0].enabled, true);
+				assert.equal(h.voiceToggleCalls[0].stream_mode, false);
+				assert.equal(
+					h.manager.getVoiceLockLiveState().mode,
+					"stage_a_fallback",
+				);
+				assert.deepEqual(h.notices, []);
+				assert.equal(h.cues().includes("ended"), false);
+
+				// Verify Stage A fallback utterance submits directly without require_voiceprint or review_draft!
+				let capturedForm = "";
+				h.utterance = (res, raw) => {
+					capturedForm = raw;
+					res.end(
+						JSON.stringify({
+							result: {
+								text: "open steam",
+								admission: { status: "admitted" },
+							},
+						}),
+					);
+				};
+				const reqId = "cccccccc-cccc-4ccc-8ccc-000000000001";
+				h.pushEvent({
+					kind: "voice_utterance",
+					binding_id: event.binding_id,
+					voice_capture: event.voice_capture,
+					request_id: reqId,
+					audio_b64: "AAAAAA==",
+					sample_rate: 16000,
+				});
+				await waitUntil(() => capturedForm.length > 0);
+				assert.equal(
+					capturedForm.includes('name="require_voiceprint"'),
+					false,
+					"Stage A fallback must NOT send require_voiceprint",
+				);
+				assert.equal(
+					capturedForm.includes('name="review_draft"'),
+					false,
+					"Stage A fallback must NOT force review_draft",
+				);
+			}
+		},
+		true,
+		{ reviewDraft: true },
+	);
 });
 
-test("Stage B D1: a bare 4501 or a conflicting close frame never authorizes local capture", async () => {
+test("Stage B D1: a bare 4501 or conflicting close frame fails open smoothly to Stage A silently", async () => {
 	await withRoutedMic(async (h, press) => {
 		for (const conflicting of [false, true]) {
 			h.reset();
@@ -8409,12 +8799,15 @@ test("Stage B D1: a bare 4501 or a conflicting close frame never authorizes loca
 			};
 			const event = press();
 			await waitUntil(() => h.voiceToggleCalls.length > 0);
-			assert.equal(h.voiceToggleCalls[0].enabled, false);
+			assert.equal(h.voiceToggleCalls[0].enabled, true);
+			assert.equal(h.voiceToggleCalls[0].stream_mode, false);
 			assert.deepEqual(
 				h.voiceToggleCalls[0].voice_capture,
 				event.voice_capture,
 			);
-			await waitUntil(() => h.cues().includes("ended"));
+			assert.equal(h.manager.getVoiceLockLiveState().mode, "stage_a_fallback");
+			assert.deepEqual(h.notices, []);
+			assert.equal(h.cues().includes("ended"), false);
 		}
 	});
 });
@@ -8445,7 +8838,7 @@ test("Stage B M1: hide during a claimed probe cannot install over a newer same-b
 	});
 });
 
-test("Stage B M1: a delayed 4402 disable cannot end the next capture on the same binding", async () => {
+test("Stage B M1: a delayed superseded disable cannot end the next capture on the same binding", async () => {
 	await withRoutedMic(async (h, press) => {
 		let reply;
 		let closing;
@@ -8462,11 +8855,11 @@ test("Stage B M1: a delayed 4402 disable cannot end the next capture on the same
 		await waitUntil(() => h.manager.getVoiceLockLiveState().mode === "live");
 		h.lastConn().sendJson({
 			type: "session.closed",
-			reason: "insufficient_credits",
-			close_code: 4402,
+			reason: "superseded",
+			close_code: 4409,
 			fallback: null,
 		});
-		h.lastConn().closeWithCode(4402, "insufficient_credits");
+		h.lastConn().closeWithCode(4409, "superseded");
 		await waitUntil(() => reply);
 		h.holdDisable = null;
 		press();
@@ -9052,141 +9445,151 @@ test("Stage B round 2 (D4/D6/D8 + MINOR-A/B + NIT): endings are coded and jargon
 			});
 			assert.equal(await h.manager.start(), true);
 
-			// --- D4: every fail-closed ending reaches the HUD as a code and the renderer as a notice ---
-			const endings = [
-				{
-					closeCode: 4402,
-					reason: "insufficient_credits",
-					code: "insufficient_credits",
-					canOpenSettings: true,
-					settingsPanel: "account",
-					severity: "warning",
-				},
-				{
-					closeCode: 4429,
-					reason: "stream_limit_reached",
-					code: "stream_limit_reached",
-					canOpenSettings: false,
-					settingsPanel: null,
-					severity: "warning",
-				},
-				{
-					closeCode: 4409,
-					reason: "superseded",
-					code: "superseded",
-					canOpenSettings: false,
-					settingsPanel: null,
-					severity: "info",
-				},
-				{
-					closeCode: 4409,
-					reason: "voice_not_enabled",
-					code: "voice_not_enabled",
-					canOpenSettings: false,
-					settingsPanel: null,
-					severity: "warning",
-				},
-				{
-					closeCode: 4404,
-					reason: "voice_profile_not_found",
-					code: "voice_profile_not_found",
-					canOpenSettings: true,
-					settingsPanel: "voice",
-					severity: "warning",
-				},
-				{
-					closeCode: 4409,
-					reason: "voice_profile_recalibration_required",
-					code: "voice_profile_recalibration_required",
-					canOpenSettings: true,
-					settingsPanel: "voice",
-					severity: "warning",
-				},
-				{
-					closeCode: 4403,
-					reason: "personal_auth_required",
-					code: "personal_auth_required",
-					canOpenSettings: true,
-					settingsPanel: "voice",
-					severity: "warning",
-				},
-				...[
-					[4503, "upstream_error"],
-					[4503, "isolation_unavailable"],
-					[4408, "heartbeat_timeout"],
-					[4400, "protocol_error"],
-					[4401, "live_ticket_invalid"],
-					[4499, "some_future_reason"],
-				].map(([closeCode, reason]) => ({
-					closeCode,
-					reason,
-					code: "live_unavailable",
-					canOpenSettings: false,
-					settingsPanel: null,
-					severity: "warning",
-				})),
+			// --- D4: Voice Lock / live-service errors fail open silently to Stage A, while genuine
+			//         non-Voice-Lock ends (superseded, voice_not_enabled) tear down silently with zero toast ---
+			const failOpenEndings = [
+				[4402, "insufficient_credits"],
+				[4429, "stream_limit_reached"],
+				[4404, "voice_profile_not_found"],
+				[4409, "voice_profile_recalibration_required"],
+				[4403, "personal_auth_required"],
+				[4503, "upstream_error"],
+				[4503, "isolation_unavailable"],
+				[4408, "heartbeat_timeout"],
+				[4400, "protocol_error"],
+				[4401, "live_ticket_invalid"],
+				[4499, "some_future_reason"],
 			];
-			for (const ending of endings) {
-				const label = `${ending.closeCode} (${ending.reason})`;
-				const bindingId = `r2-end-${ending.closeCode}-${ending.reason}`;
+			for (const [closeCode, reason] of failOpenEndings) {
+				const label = `${closeCode} (${reason})`;
+				const bindingId = `r2-end-${closeCode}-${reason}`;
 				const conn = await h.startLive(bindingId);
 				h.reset();
 				conn.sendJson({
 					type: "session.closed",
-					reason: ending.reason,
-					close_code: ending.closeCode,
+					reason,
+					close_code: closeCode,
 					fallback: null,
 				});
-				conn.closeWithCode(ending.closeCode, ending.reason);
+				conn.closeWithCode(closeCode, reason);
 				await waitUntil(
 					() =>
-						h.manager.getVoiceLockLiveState().mode === "failed_closed" &&
-						h.notices.length === 1 &&
-						h.cueCalls.some((c) => c.cue === "ended"),
+						h.manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+						h.voiceToggleCalls.some(
+							(c) =>
+								c.enabled === true &&
+								c.stream_mode === false &&
+								c.binding_id === bindingId,
+						),
 					WAIT_MS,
-					`fail-closed ending for ${label}`,
+					`fail-open Stage A fallback for ${label}`,
 				);
-				assert.deepEqual(
-					h.cueCalls.filter((c) => c.cue === "ended"),
-					[
-						{
-							binding_id: bindingId,
-							cue: "ended",
-							code: ending.code,
-							voice_capture: h.capture,
-						},
-					],
-					`${label}: the HUD gets a code to localize, never an English sentence`,
+				assert.equal(
+					h.cueCalls.filter((c) => c.cue === "ended").length,
+					0,
+					label,
 				);
 				assert.equal(h.hudDisplayCalls.length, 0, `${label}: no /hud/display`);
-				const notice = h.notices[0];
-				assert.equal(notice.code, ending.code, label);
-				assert.equal(notice.canOpenSettings, ending.canOpenSettings, label);
-				assert.equal(notice.settingsPanel, ending.settingsPanel, label);
-				assert.equal(notice.severity, ending.severity, label);
+				assert.equal(h.notices.length, 0, `${label}: zero Voice Lock notice`);
 				assert.equal(
-					RE_NOTICE_JARGON.test(notice.message),
+					h.voiceToggleCalls.some((c) => c.enabled === false),
 					false,
-					`${label}: fallback sentence must be plain words: ${notice.message}`,
-				);
-				assert.equal(
-					h.voiceToggleCalls.some(
-						(c) => c.enabled === false && c.binding_id === bindingId,
-					),
-					true,
-					`${label}: the microphone is closed`,
-				);
-				assert.equal(
-					h.voiceToggleCalls.some((c) => c.enabled === true),
-					false,
-					`${label}: MUST NEVER fall back to Stage A`,
+					`${label}: mic must NOT be stopped`,
 				);
 			}
-			const unavailable = h.notices[0].message;
+			for (const [closeCode, reason] of [
+				[4409, "superseded"],
+				[4409, "voice_not_enabled"],
+			]) {
+				const label = `${closeCode} (${reason})`;
+				const bindingId = `r2-end-${closeCode}-${reason}`;
+				const conn = await h.startLive(bindingId);
+				h.reset();
+				conn.sendJson({
+					type: "session.closed",
+					reason,
+					close_code: closeCode,
+					fallback: null,
+				});
+				conn.closeWithCode(closeCode, reason);
+				await waitUntil(
+					() =>
+						h.manager.getVoiceLockLiveState().mode === "idle" &&
+						h.voiceToggleCalls.some(
+							(c) => c.enabled === false && c.binding_id === bindingId,
+						),
+					WAIT_MS,
+					`clean non-Voice-Lock teardown for ${label}`,
+				);
+				assert.equal(h.notices.length, 0, `${label}: zero Voice Lock toast`);
+				assert.equal(h.hudDisplayCalls.length, 0, `${label}: zero HUD error`);
+				assert.equal(
+					h.cueCalls.filter((c) => c.cue === "ended").length,
+					0,
+					label,
+				);
+			}
+
+			// --- D1 + D3: Voice Lock transcript.refused codes stay silent, and Stage A fallback clears lastRelayedLiveCue ---
+			const d3Conn = await h.startLive("r2-d3-silent");
+			h.reset();
+			for (const code of [
+				"voice_profile_not_found",
+				"live_unavailable",
+				"isolation_unavailable",
+			]) {
+				d3Conn.sendJson({
+					type: "transcript.refused",
+					code,
+					text: "Voice Lock unavailable",
+				});
+			}
+			d3Conn.sendJson({ type: "status", state: "verifying" });
+			await waitUntil(
+				() => h.cueCalls.some((c) => c.cue === "verifying"),
+				WAIT_MS,
+				"verifying cue relayed before fallback",
+			);
+			await h.manager.liveCueChain;
 			assert.equal(
-				RE_NOTHING_SENT_CLAIM.test(unavailable),
+				h.cueCalls.some((c) => c.cue === "refused"),
 				false,
-				"the service-trouble sentence must not promise that nothing was sent",
+				"Voice Lock transcript.refused codes must never emit refused cue",
+			);
+			assert.equal(
+				h.hudDisplayCalls.length,
+				0,
+				"Voice Lock transcript.refused codes must never pop HUD display",
+			);
+			assert.equal(
+				h.notices.length,
+				0,
+				"Voice Lock transcript.refused codes must never emit notice",
+			);
+			d3Conn.sendJson({
+				type: "session.closed",
+				reason: "live_unavailable",
+				close_code: 4503,
+				fallback: "stage_a",
+			});
+			d3Conn.closeWithCode(4503, "live_unavailable");
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					h.voiceToggleCalls.some(
+						(c) => c.enabled === true && c.stream_mode === false,
+					),
+				WAIT_MS,
+				"Stage A fallback clears live cue dedupe state",
+			);
+			assert.equal(h.manager.getVoiceLockLiveState().cue, null);
+			const nextLiveConn = await h.startLive("r2-d1-after-fallback");
+			h.reset();
+			nextLiveConn.sendJson({ type: "status", state: "verifying" });
+			await waitUntil(
+				() => h.cueCalls.some((c) => c.cue === "verifying"),
+				WAIT_MS,
+				"verifying cue is not suppressed by stale dedupe after prior fallback",
 			);
 
 			// --- D6a: Esc mid-utterance (direct_cancel esc_stop_voice) discards: no session.flush ---
@@ -11795,7 +12198,7 @@ test("Voice cold start: overlap the live probe and dedicated bind, never slot or
 	});
 });
 
-test("Voice cold start: a failed handshake ends the press without a Voice Lock verdict", async () => {
+test("Voice cold start: a failed live WS handshake fails open smoothly to Stage A without notices", async () => {
 	await withRoutedMic(async (h) => {
 		h.manager.createWebSocket = () => {
 			throw new Error("synthetic startup transport failure");
@@ -11804,29 +12207,29 @@ test("Voice cold start: a failed handshake ends the press without a Voice Lock v
 			enabled: true,
 			bindingId: "handshake",
 		});
-		assert.equal(result.enabled, false);
+		assert.equal(result.enabled, true);
+		assert.equal(h.manager.getVoiceLockLiveState().mode, "stage_a_fallback");
 		assert.deepEqual(h.notices, []);
-		assert.equal(h.cueCalls.at(-1)?.code, "startup_failed");
+		assert.deepEqual(h.cueCalls, []);
 		assert.deepEqual(h.streamRequests, []);
-		assert.equal(h.activeVoiceSlotSessionId, null);
+		assert.equal(h.voiceToggleCalls[0]?.enabled, true);
+		assert.equal(h.voiceToggleCalls[0]?.stream_mode, false);
 	});
 });
 
-test("Voice cold start: unknown support is not Stage A permission, even for renderer enable", async () => {
+test("Voice cold start: unknown live support fails open smoothly to Stage A without notices", async () => {
 	await withRoutedMic(async (h) => {
 		h.probe = (res) => res.end(JSON.stringify({ result: {} }));
 		const result = await h.manager.toggleVoice({
 			enabled: true,
 			bindingId: "missing-support",
 		});
-		assert.equal(result.enabled, false);
-		assert.deepEqual(h.voiceToggleCalls, []);
-		assert.deepEqual(h.voiceSlotCalls, []);
+		assert.equal(result.enabled, true);
+		assert.equal(h.voiceToggleCalls[0]?.enabled, true);
 		assert.deepEqual(h.streamRequests, []);
 		assert.deepEqual(h.wsConnections, []);
 		assert.deepEqual(h.notices, []);
-		await waitUntil(() => h.cueCalls.length);
-		assert.equal(h.cueCalls[0].code, "startup_failed");
+		assert.deepEqual(h.cueCalls, []);
 	});
 });
 
@@ -12718,7 +13121,7 @@ test("Wave A session.ready mismatch closes WS fail-closed (4409) and scoped qwen
 			h = await startLiveRound2Harness(host, dir, "mismatch-bearer");
 			assert.equal(await h.manager.start(), true);
 
-			// 1. Mismatched session_id in session.ready closes fail-closed (4409)!
+			// 1. Mismatched session_id in session.ready closes the bad live WS (4409) and falls open to Stage A cleanly!
 			h.onWsConnection = (conn) => {
 				conn.sendJson({
 					type: "session.ready",
@@ -12731,17 +13134,18 @@ test("Wave A session.ready mismatch closes WS fail-closed (4409) and scoped qwen
 				enabled: true,
 				bindingId: "mismatch-bind",
 			});
-			assert.equal(toggleRes.enabled, false);
+			assert.equal(toggleRes.enabled, true);
 			await waitUntil(
 				() =>
-					h.manager.getVoiceLockLiveState().mode === "failed_closed" &&
+					h.manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
 					h.wsConnections[0]?.closedByClient,
 				2_000,
-				"session.ready mismatch fail-closed 4409",
+				"session.ready mismatch closes bad WS 4409 and falls open to Stage A",
 			);
 			assert.equal(h.wsConnections[0].closeCode, 4409);
+			assert.deepEqual(h.notices, []);
 
-			// 2. Missing session_id in session.ready ALSO closes fail-closed (4409)!
+			// 2. Missing session_id in session.ready ALSO closes bad WS (4409) and falls open cleanly!
 			h.onWsConnection = (conn) => {
 				conn.sendJson({
 					type: "session.ready",
@@ -12753,13 +13157,16 @@ test("Wave A session.ready mismatch closes WS fail-closed (4409) and scoped qwen
 				enabled: true,
 				bindingId: "missing-bind",
 			});
-			assert.equal(toggleRes2.enabled, false);
+			assert.equal(toggleRes2.enabled, true);
 			await waitUntil(
-				() => h.wsConnections[1]?.closedByClient,
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+					h.wsConnections[1]?.closedByClient,
 				2_000,
-				"session.ready missing session_id fail-closed 4409",
+				"session.ready missing session_id closes bad WS 4409 and falls open to Stage A",
 			);
 			assert.equal(h.wsConnections[1].closeCode, 4409);
+			assert.deepEqual(h.notices, []);
 		});
 	} finally {
 		if (h) await h.close();

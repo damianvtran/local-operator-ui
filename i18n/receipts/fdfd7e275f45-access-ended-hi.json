@@ -1,0 +1,27 @@
+{
+  "instance": "fdfd7e275f45-access-ended-hi",
+  "auditor": "i18n-auditor",
+  "model": "anthropic/claude-opus-5-6",
+  "date": "2026-12-23",
+  "locale": "hi",
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "655c7dc8a78949da613ce2ef6beeb3aa1c95d20d",
+  "independence": "Independent i18n-auditor, session fdfd7e275f45. All three strings were written by translator session 8fddd3ba174c; its current detail and detail_device apply the wording the first auditor, session 791ddab1baaa, proposed in HI-1. All three sessions ran on the same model (anthropic/claude-opus-5-6); this session wrote none of the audited bytes.",
+  "scope": "Fresh second audit of ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys in the file unchanged against c442c621c5. Read with the en context sidecar, the core glossary and the locale style guide at core origin/main 51c4cd6af2. Static audit; no rendered evidence.",
+  "namespaces": {
+    "ui.chat.canonical": {
+      "status": "passed",
+      "sha256": {
+        "en": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+        "hi": "ef64a61d97375978d0af9d020fbb8b2a5d0db7d49c1ef73d5427b15075a2b437"
+      },
+      "context_sha256": "99f5b10875ef1cdb5372dab61d1db7149fdf6d23f2d45a550971029d932b975b",
+      "reviewed_keys": [
+        "ui.chat.canonical.access_ended.title",
+        "ui.chat.canonical.access_ended.detail_device",
+        "ui.chat.canonical.access_ended.detail"
+      ],
+      "findings": []
+    }
+  }
+}

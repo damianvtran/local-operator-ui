@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import os
 import Testing
 @testable import ComputerCore
 @testable import LocalOperatorComputer
@@ -133,6 +134,28 @@ struct AppActivationTests {
         #expect(throws: ComputerAPIError.self) { try authorize(sensitiveSettings, sensitiveSettings, title: "Privacy & Security") }
         #expect(throws: ComputerAPIError.self) { try authorize(from, from, secure: true) }
         #expect(throws: ComputerAPIError.self) { try authorize(from, from, focused: true) }
+
+        // Direct-activation fallback also allows the exact target PID already becoming frontmost,
+        // while still rejecting unrelated processes, sibling PIDs, and Secure Input.
+        let targetFg = Source(pid: 99, bundleId: target.appId)
+        try action.authorizeDispatch(from: from, current: targetFg, sourceTitle: nil, targetTitle: nil,
+                                     allowPendingTargetWindow: true, allowTargetForeground: targetFg,
+                                     focusedSecure: false, secureInput: false)
+        #expect(throws: ComputerAPIError.self) {
+            try action.authorizeDispatch(from: from, current: Source(pid: 100, bundleId: target.appId),
+                                         sourceTitle: nil, targetTitle: nil, allowPendingTargetWindow: true,
+                                         allowTargetForeground: targetFg, focusedSecure: false, secureInput: false)
+        }
+        #expect(throws: ComputerAPIError.self) {
+            try action.authorizeDispatch(from: from, current: targetFg, sourceTitle: nil, targetTitle: nil,
+                                         allowPendingTargetWindow: true, allowTargetForeground: targetFg,
+                                         focusedSecure: true, secureInput: false)
+        }
+        #expect(throws: ComputerAPIError.self) {
+            try action.authorizeDispatch(from: from, current: targetFg, sourceTitle: nil, targetTitle: nil,
+                                         allowPendingTargetWindow: true, allowTargetForeground: targetFg,
+                                         focusedSecure: false, secureInput: true)
+        }
     }
 
     @Test("Only desktop input leases may show an immediate pointer; failed and interrupted intents yield")
@@ -206,4 +229,582 @@ struct AppActivationTests {
             #expect(try JSONDecoder().decode(StatusResult.self, from: data) == result)
         }
     }
+
+    @Test("Launch URL resolution skips non-.app inner bundles (e.g. Steam.AppBundle/Steam) and verifies exact bundle ID")
+    func resolveLaunchBundleURLForInnerBundles() {
+        let steamId = "com.valvesoftware.steam"
+        let innerBundle = URL(fileURLWithPath: "/Users/example/Library/Application Support/Steam/Steam.AppBundle/Steam")
+        let installedApp = URL(fileURLWithPath: "/Applications/Steam.app")
+        let wrongCaseApp = URL(fileURLWithPath: "/Applications/Other.app")
+
+        // Inner running binary without `.app` suffix must fall back to installed `.app` URL.
+        let resolved = AccessibilityEngine.Activation.resolveLaunchBundleURL(
+            targetAppId: steamId,
+            existingBundleURL: innerBundle,
+            installedBundleURL: installedApp,
+            bundleIdentifierOf: { url in
+                if url == innerBundle || url == installedApp { return steamId }
+                if url == wrongCaseApp { return "com.valvesoftware.STEAM" }
+                return nil
+            }
+        )
+        #expect(resolved == installedApp)
+
+        // When existing IS a `.app` bundle with exact matching bundle ID, prefer existing.
+        let customCopy = URL(fileURLWithPath: "/Users/example/Applications/Steam.app")
+        let preferExisting = AccessibilityEngine.Activation.resolveLaunchBundleURL(
+            targetAppId: steamId,
+            existingBundleURL: customCopy,
+            installedBundleURL: installedApp,
+            bundleIdentifierOf: { _ in steamId }
+        )
+        #expect(preferExisting == customCopy)
+
+        // Case-mismatched or wrong-bundle `.app` URLs are strictly rejected.
+        let rejected = AccessibilityEngine.Activation.resolveLaunchBundleURL(
+            targetAppId: steamId,
+            existingBundleURL: innerBundle,
+            installedBundleURL: wrongCaseApp,
+            bundleIdentifierOf: { url in url == wrongCaseApp ? "com.valvesoftware.STEAM" : nil }
+        )
+        #expect(rejected == nil)
+    }
+
+    @Test("Cold launch follows same-bundle bootstrapper PID handoff and strictly refuses wrong-bundle or pinned handoffs")
+    func sameBundleBootstrapperHandoff() {
+        typealias Candidate = AccessibilityEngine.Activation.ProcessCandidate
+        let steamTarget = Target(appId: "com.valvesoftware.steam")
+        let activation = AccessibilityEngine.Activation(target: steamTarget, policy: PolicyEngine(), checkLease: {})
+
+        let bootstrapper = Candidate(pid: 100, bundleId: "com.valvesoftware.steam", isTerminated: false)
+        let exitedBootstrapper = Candidate(pid: 100, bundleId: "com.valvesoftware.steam", isTerminated: true)
+        let innerSteam = Candidate(pid: 200, bundleId: "com.valvesoftware.steam", isTerminated: false)
+        let wrongCase = Candidate(pid: 201, bundleId: "com.valvesoftware.STEAM", isTerminated: false)
+        let otherApp = Candidate(pid: 202, bundleId: "com.apple.Finder", isTerminated: false)
+
+        // 1. Spawned inner process with exact same bundle ID becomes frontmost -> hand off to PID 200.
+        #expect(activation.evaluateHandoff(
+            current: bootstrapper,
+            frontmost: innerSteam,
+            runningMatch: nil,
+            allowSameBundleHandoff: true
+        ) == .handoff(pid: 200))
+
+        // 2. Bootstrapper exits after spawning inner Steam -> hand off to runningMatch PID 200.
+        #expect(activation.evaluateHandoff(
+            current: exitedBootstrapper,
+            frontmost: otherApp,
+            runningMatch: innerSteam,
+            allowSameBundleHandoff: true
+        ) == .handoff(pid: 200))
+
+        // 3. Bootstrapper just exited and child hasn't registered yet -> wait within cold-launch settle window.
+        #expect(activation.evaluateHandoff(
+            current: exitedBootstrapper,
+            frontmost: otherApp,
+            runningMatch: nil,
+            allowSameBundleHandoff: true
+        ) == .waitForReplacement)
+
+        // 4. Different or case-mismatched bundle ID NEVER qualifies for handoff.
+        #expect(activation.evaluateHandoff(
+            current: bootstrapper,
+            frontmost: wrongCase,
+            runningMatch: wrongCase,
+            allowSameBundleHandoff: true
+        ) == .keepCurrent)
+        #expect(activation.evaluateHandoff(
+            current: exitedBootstrapper,
+            frontmost: wrongCase,
+            runningMatch: wrongCase,
+            allowSameBundleHandoff: true
+        ) == .waitForReplacement)
+
+        // 5. Disabled handoff (focus / existing app) or pinned window NEVER hands off.
+        #expect(activation.evaluateHandoff(
+            current: exitedBootstrapper,
+            frontmost: innerSteam,
+            runningMatch: innerSteam,
+            allowSameBundleHandoff: false
+        ) == .stale)
+        let pinnedActivation = AccessibilityEngine.Activation(
+            target: Target(appId: "com.valvesoftware.steam", windowId: "99"),
+            policy: PolicyEngine(),
+            checkLease: {}
+        )
+        #expect(pinnedActivation.evaluateHandoff(
+            current: bootstrapper,
+            frontmost: innerSteam,
+            runningMatch: innerSteam,
+            allowSameBundleHandoff: true
+        ) == .keepCurrent)
+        #expect(pinnedActivation.evaluateHandoff(
+            current: exitedBootstrapper,
+            frontmost: innerSteam,
+            runningMatch: innerSteam,
+            allowSameBundleHandoff: true
+        ) == .stale)
+    }
+
+    @Test("Cold-launch settle budget allows 1.5s while exiting immediately on the first exposed frame")
+    func coldLaunchSettleExitsImmediatelyOnExposedFrame() async throws {
+        #expect(AccessibilityEngine.coldLaunchSettleTimeout == .milliseconds(1_500))
+        let bounds = CGRect(x: 40, y: 60, width: 800, height: 600)
+        let win = CursorWindow(pid: 42, id: "100", bounds: bounds)
+        var calls = 0
+        let start = ContinuousClock.now
+        let frame = try await AccessibilityEngine.settleActivation(timeout: AccessibilityEngine.coldLaunchSettleTimeout) {
+            calls += 1
+            if calls < 2 { return .pending }
+            let anchor = CursorAnchor.resolve(pid: 42, frontmostPID: 42, windowID: nil, windowBounds: nil,
+                                              point: nil, windows: [win], onDisplay: { _ in true })
+            return .foreground(anchor)
+        }
+        let elapsed = ContinuousClock.now - start
+        #expect(calls == 2)
+        #expect(elapsed < .milliseconds(500))
+        guard case .foreground(.some) = frame else {
+            Issue.record("Expected exposed anchor")
+            return
+        }
+    }
+
+    @Test("HTTPServer maps unexpected OS NSError to 500 internal_error and DecodingError to 400 invalid_params")
+    func httpServerClassifiesRuntimeVsDecodingErrors() async throws {
+        let urlSession = URLSession(configuration: .ephemeral)
+        defer { urlSession.invalidateAndCancel() }
+
+        func invokeApps(throwing error: any Error) async throws -> (Int, String) {
+            let server = ComputerHTTPServer(
+                instanceId: "inst-err-cls",
+                sessionKey: "k-err-cls",
+                controlKey: "c-err-cls",
+                handler: MockActivationErrorHandler(errorToThrow: error)
+            )
+            let port = try await server.start()
+            defer { server.stop() }
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/apps")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("k-err-cls", forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue("inst-err-cls", forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            req.httpBody = Data("""
+            {"proto":1,"request_id":"req-err-1","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":null,"params":{"operation":"list"}}
+            """.utf8)
+            let (data, resp) = try await urlSession.data(for: req)
+            let decoded = try JSONDecoder().decode(ErrorEnvelope.self, from: data)
+            return ((resp as! HTTPURLResponse).statusCode, decoded.error.code)
+        }
+
+        let lsError = NSError(
+            domain: NSOSStatusErrorDomain,
+            code: -10810,
+            userInfo: [NSLocalizedDescriptionKey: "LaunchServices openApplication failed"]
+        )
+        let (osStatus, osCode) = try await invokeApps(throwing: lsError)
+        #expect(osStatus == 500)
+        #expect(osCode == "internal_error")
+
+        let decodeError = DecodingError.dataCorrupted(
+            DecodingError.Context(codingPath: [], debugDescription: "Malformed field")
+        )
+        let (decStatus, decCode) = try await invokeApps(throwing: decodeError)
+        #expect(decStatus == 400)
+        #expect(decCode == "invalid_params")
+    }
+
+    @Test("System Settings existing untitled window (meta != nil, title == nil/empty) and AX window with nil title fail closed with policy_denied")
+    func systemSettingsUntitledExistingWindowFailsClosed() throws {
+        let settingsActivation = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(),
+            checkLease: {}
+        )
+
+        // 1. Existing untitled window (`meta != nil`, so `allowPendingWindow == false`) MUST fail closed
+        //    with `policy_denied` for both `nil` and empty `""` titles (never bypassing pane guard).
+        for untitled in [nil, "", "   "] as [String?] {
+            do {
+                try settingsActivation.authorize(title: untitled, allowPendingWindow: false, secureInput: false)
+                Issue.record("Expected System Settings existing untitled window (\(String(describing: untitled))) to fail closed")
+            } catch let err as ComputerAPIError {
+                #expect(err.code == "policy_denied")
+                #expect(err.httpStatus == 403)
+            }
+        }
+
+        // 2. Existing AXUIElement window mutation (`try activation.authorize(title: winTitle)`, default
+        //    `allowPendingWindow == false`) with `winTitle == nil` MUST fail closed with `policy_denied`.
+        do {
+            try settingsActivation.authorize(title: nil, secureInput: false)
+            Issue.record("Expected existing AX window with nil title to fail closed for System Settings")
+        } catch let err as ComputerAPIError {
+            #expect(err.code == "policy_denied")
+            #expect(err.httpStatus == 403)
+        }
+
+        // 3. Genuine windowless state (`meta == nil`, so `allowPendingWindow == true` and `title == nil`)
+        //    permits bundle-level access, while non-empty sensitive pane titles still fail closed even when
+        //    `allowPendingWindow == true`.
+        try settingsActivation.authorize(title: nil, allowPendingWindow: true, secureInput: false)
+        do {
+            try settingsActivation.authorize(title: "Privacy & Security", allowPendingWindow: true, secureInput: false)
+            Issue.record("Expected sensitive System Settings pane title to fail closed even with allowPendingWindow=true")
+        } catch let err as ComputerAPIError {
+            #expect(err.code == "policy_denied")
+            #expect(err.httpStatus == 403)
+        }
+    }
+
+    @Test("HTTPServer delivers X-Lop-Cursor-Intent on POST /lease ONLY for acquire + input and strips it otherwise")
+    func httpServerDeliversCursorIntentOnlyOnLeaseAcquireInput() async throws {
+        let recorder = LeaseIntentRecorderHandler()
+        let server = ComputerHTTPServer(
+            instanceId: "inst-lease-intent",
+            sessionKey: "k-lease-intent",
+            controlKey: "c-lease-intent",
+            handler: recorder
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+
+        let urlSession = URLSession(configuration: .ephemeral)
+        defer { urlSession.invalidateAndCancel() }
+
+        let encodedIntent = Data("Opening Steam".utf8).base64EncodedString()
+
+        func postLease(paramsJSON: String) async throws -> String? {
+            recorder.reset()
+            var req = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/lease")!)
+            req.httpMethod = "POST"
+            req.setValue("application/json", forHTTPHeaderField: "Content-Type")
+            req.setValue("k-lease-intent", forHTTPHeaderField: ComputerProtocol.keyHeader)
+            req.setValue("inst-lease-intent", forHTTPHeaderField: ComputerProtocol.instanceHeader)
+            req.setValue(encodedIntent, forHTTPHeaderField: "X-Lop-Cursor-Intent")
+            req.httpBody = Data("""
+            {"proto":1,"request_id":"req-intent-1","invocation_source":"agent_tool","session_id":"s1","turn_id":null,"worker_id":null,"lease_id":"lease-1","params":\(paramsJSON)}
+            """.utf8)
+            let (_, resp) = try await urlSession.data(for: req)
+            #expect((resp as! HTTPURLResponse).statusCode == 200)
+            return recorder.lastCursorIntent
+        }
+
+        // 1. acquire + input -> intent delivered cleanly.
+        let inputIntent = try await postLease(
+            paramsJSON: #"{"operation":"acquire","mode":"input","target":{"app_id":"com.valvesoftware.steam"}}"#
+        )
+        #expect(inputIntent == "Opening Steam")
+
+        // 2. acquire + background -> stripped (nil).
+        let bgIntent = try await postLease(
+            paramsJSON: #"{"operation":"acquire","mode":"background","target":{"app_id":"com.valvesoftware.steam","window_id":"42"}}"#
+        )
+        #expect(bgIntent == nil)
+
+        // 3. acquire + stream -> stripped (nil).
+        let streamIntent = try await postLease(
+            paramsJSON: #"{"operation":"acquire","mode":"stream","target":{"app_id":"com.valvesoftware.steam"}}"#
+        )
+        #expect(streamIntent == nil)
+
+        // 4. renew -> stripped (nil).
+        let renewIntent = try await postLease(paramsJSON: #"{"operation":"renew","ttl_s":30}"#)
+        #expect(renewIntent == nil)
+
+        // 5. release -> stripped (nil).
+        let releaseIntent = try await postLease(paramsJSON: #"{"operation":"release"}"#)
+        #expect(releaseIntent == nil)
+    }
+
+    @Test("Same-vendor child helpers (Steam) and CrossOver/Wine handoffs match strictly while rejecting spoofs")
+    func childHelperAndCrossOverHandoffMatching() {
+        typealias Act = AccessibilityEngine.Activation
+
+        // Exact + same-vendor dot-separated child helper matching (Steam).
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam", targetAppId: "com.valvesoftware.steam"))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam.helper", targetAppId: "com.valvesoftware.steam"))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam.helper.renderer", targetAppId: "com.valvesoftware.steam"))
+        #expect(Act.isChildHelper(candidateBundleId: "com.valvesoftware.steam.helper", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.isChildHelper(candidateBundleId: "com.valvesoftware.steam", targetAppId: "com.valvesoftware.steam"))
+
+        // Reject sibling prefixes without a dot, case mismatches, malformed dots, and unrelated apps.
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam2", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.STEAM.helper", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam.", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam..helper", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.valvesoftware.steam.helper.", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.apple.Safari", targetAppId: "com.valvesoftware.steam"))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wineloader", targetAppId: "com.valvesoftware.steam"))
+
+        // CrossOver bottle stub -> CrossOver / Wine / unbundled.wine* handoff.
+        let bottleStub = "com.codeweavers.CrossOverHelper.Steam.a1b2c3d4"
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wineloader", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wine64-preloader", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wine-preloader", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "org.winehq.wine", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "com.codeweavers.CrossOver", targetAppId: bottleStub))
+        #expect(Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.wineloader", targetAppId: "com.codeweavers.CrossOver"))
+        #expect(Act.isChildHelper(candidateBundleId: "unbundled.wineloader", targetAppId: bottleStub))
+
+        // CrossOver stub MUST reject unrelated apps and non-Wine unbundled processes.
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.apple.Safari", targetAppId: bottleStub))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "unbundled.othergame", targetAppId: bottleStub))
+        #expect(!Act.matchesTargetOrChildHelper(candidateBundleId: "com.apple.keychainaccess", targetAppId: bottleStub))
+    }
+
+    @Test("Child-helper and CrossOver receipts verify unpinned helpers and fail closed on policy denials or pinned targets")
+    func childHelperReceiptAndPolicyFailClosed() throws {
+        let steamTarget = Target(appId: "com.valvesoftware.steam")
+        let helperWindow = WindowInfo(
+            windowId: "510",
+            title: "Steam",
+            bounds: Rect(x: 100, y: 100, width: 1280, height: 800),
+            focused: true,
+            minimized: false
+        )
+        let helperApp = AppInfo(
+            appId: "com.valvesoftware.steam.helper",
+            name: "Steam Helper",
+            pid: 12338,
+            frontmost: true,
+            windows: [helperWindow]
+        )
+        let helperSnapshot = AppsResult(apps: [helperApp], focusedWindowId: "510")
+
+        // Unpinned launch accepts verified same-vendor helper and returns its live window receipt.
+        let allowed = AccessibilityEngine.Activation(target: steamTarget, policy: PolicyEngine(), checkLease: {})
+        let receipt = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+        #expect(receipt == AppsResult(apps: [helperApp], focusedWindowId: "510"))
+
+        // Without allowChildHelper, helper bundle mismatch fails with 409 stale_observation.
+        #expect {
+            _ = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: false, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 409
+        }
+
+        // Pinned window target NEVER accepts a child helper even if allowChildHelper is true.
+        let pinned = AccessibilityEngine.Activation(
+            target: Target(appId: "com.valvesoftware.steam", windowId: "510"),
+            policy: PolicyEngine(),
+            checkLease: {}
+        )
+        #expect {
+            _ = try pinned.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 409
+        }
+
+        // User-blocked helper bundle MUST fail closed with 403 policy_denied.
+        let blockedHelperPolicy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.valvesoftware.steam.helper"]))
+        let blockedActivation = AccessibilityEngine.Activation(target: steamTarget, policy: blockedHelperPolicy, checkLease: {})
+        #expect {
+            _ = try blockedActivation.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403
+        }
+
+        // Secure Input active MUST fail closed with 403 even on an allowed child helper.
+        #expect {
+            _ = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: true)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403
+        }
+
+        // Hard-denied child helper prefix (e.g. parent com.apple -> child com.apple.keychainaccess) fails closed with 403.
+        let keychainApp = AppInfo(
+            appId: "com.apple.keychainaccess",
+            name: "Keychain Access",
+            pid: 9991,
+            frontmost: true,
+            windows: [WindowInfo(windowId: "700", title: "Keychain Access", bounds: Rect(x: 0, y: 0, width: 640, height: 480), focused: true, minimized: false)]
+        )
+        let keychainSnapshot = AppsResult(apps: [keychainApp], focusedWindowId: "700")
+        let appleParent = AccessibilityEngine.Activation(target: Target(appId: "com.apple"), policy: PolicyEngine(), checkLease: {})
+        #expect {
+            _ = try appleParent.receipt(keychainSnapshot, pid: 9991, allowChildHelper: true, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403
+        }
+
+        // CrossOver bottle stub -> unbundled.wineloader receipt succeeds when allowed and fails closed when blocked.
+        let crossOverTarget = Target(appId: "com.codeweavers.CrossOverHelper.Steam.abc123")
+        let wineApp = AppInfo(
+            appId: "unbundled.wineloader",
+            name: "Median XL",
+            pid: 22440,
+            frontmost: true,
+            windows: [WindowInfo(windowId: "812", title: "Diablo II", bounds: Rect(x: 50, y: 50, width: 1024, height: 768), focused: true, minimized: false)]
+        )
+        let wineSnapshot = AppsResult(apps: [wineApp], focusedWindowId: "812")
+        let crossOverAllowed = AccessibilityEngine.Activation(target: crossOverTarget, policy: PolicyEngine(), checkLease: {})
+        #expect(try crossOverAllowed.receipt(wineSnapshot, pid: 22440, allowChildHelper: true, secureInput: false) == wineSnapshot)
+
+        let blockedWinePolicy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["unbundled.wineloader"]))
+        let crossOverBlocked = AccessibilityEngine.Activation(target: crossOverTarget, policy: blockedWinePolicy, checkLease: {})
+        #expect {
+            _ = try crossOverBlocked.receipt(wineSnapshot, pid: 22440, allowChildHelper: true, secureInput: false)
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403
+        }
+    }
+
+    @Test("Sentinel window bounds filter excludes Steam-style 1x1 off-screen sentinels while preserving real windows")
+    func sentinelWindowBoundsFiltering() {
+        typealias Act = AccessibilityEngine.Activation
+        #expect(Act.isSentinelWindowBounds(CGRect(x: -15000, y: 16116, width: 1, height: 1)) == true)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: 0, y: 0, width: 2, height: 2)) == true)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: 0, y: 0, width: 0, height: 400)) == true)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: CGFloat.nan, y: 0, width: 800, height: 600)) == true)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: 100, y: 100, width: 1280, height: 800)) == false)
+        #expect(Act.isSentinelWindowBounds(CGRect(x: 10, y: 10, width: 120, height: 40)) == false)
+    }
+
+    @Test("Inner-bundle reopen retry fails closed on nil foreground and never swallows policy, lease, or cancellation errors")
+    func innerBundleReopenRetryFailClosedAndErrorPropagation() throws {
+        typealias Act = AccessibilityEngine.Activation
+        let steamTarget = Target(appId: "com.valvesoftware.steam")
+        let activation = Act(target: steamTarget, policy: PolicyEngine(), checkLease: {})
+
+        // Nil foreground (e.g. denied unbundled SecurityAgent/coreautha took focus) MUST fail closed with 409 stale_observation.
+        #expect {
+            try activation.authorizeRetryDispatch(
+                current: nil,
+                sourceTitle: nil,
+                targetTitle: nil,
+                focusedSecure: false,
+                secureInput: false
+            )
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 409 && (err as? ComputerAPIError)?.code == "stale_observation"
+        }
+
+        let benignForeground = Act.Foreground(pid: 55, bundleId: "com.apple.Finder")
+        // Focused secure field MUST fail closed with 403 secure_input_active.
+        #expect {
+            try activation.authorizeRetryDispatch(
+                current: benignForeground,
+                sourceTitle: "Desktop",
+                targetTitle: nil,
+                focusedSecure: true,
+                secureInput: false
+            )
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "secure_input_active"
+        }
+
+        // Global Secure Input MUST fail closed with 403 secure_input_active.
+        #expect {
+            try activation.authorizeRetryDispatch(
+                current: benignForeground,
+                sourceTitle: "Desktop",
+                targetTitle: nil,
+                focusedSecure: false,
+                secureInput: true
+            )
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "secure_input_active"
+        }
+
+        // Hard-denied security prompt foreground MUST fail closed with 403 policy_denied.
+        #expect {
+            try activation.authorizeRetryDispatch(
+                current: Act.Foreground(pid: 99, bundleId: "com.apple.SecurityAgent"),
+                sourceTitle: "Authenticate",
+                targetTitle: nil,
+                focusedSecure: false,
+                secureInput: false
+            )
+        } throws: { err in
+            (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "policy_denied"
+        }
+
+        // Ordinary foreground with no secure input authorizes cleanly.
+        try activation.authorizeRetryDispatch(
+            current: benignForeground,
+            sourceTitle: "Desktop",
+            targetTitle: nil,
+            focusedSecure: false,
+            secureInput: false
+        )
+
+        // Error fallback classifier: ONLY benign 409 stale_observation may fall back to directResult;
+        // CancellationError, 403 policy/secure-input denials, lease revocations, and unexpected errors MUST rethrow.
+        #expect(Act.shouldFallbackToDirectResultAfterReopenError(Act.stale) == true)
+        #expect(Act.shouldFallbackToDirectResultAfterReopenError(CancellationError()) == false)
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                ComputerAPIError(httpStatus: 403, code: "policy_denied", message: "blocked")
+            ) == false
+        )
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "secure")
+            ) == false
+        )
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                ComputerAPIError(httpStatus: 409, code: "lease_revoked", message: "revoked")
+            ) == false
+        )
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                ComputerAPIError(httpStatus: 500, code: "action_failed", message: "failed")
+            ) == false
+        )
+        #expect(
+            Act.shouldFallbackToDirectResultAfterReopenError(
+                NSError(domain: NSCocoaErrorDomain, code: -1)
+            ) == false
+        )
+    }
+}
+
+private final class LeaseIntentRecorderHandler: ComputerHostHandler, @unchecked Sendable {
+    private let captured = OSAllocatedUnfairLock<String?>(initialState: nil)
+    var lastCursorIntent: String? { captured.withLock { $0 } }
+    func reset() { captured.withLock { $0 = nil } }
+
+    func isReady() async -> Bool { true }
+    func handleStatus(context: AuthenticatedRequestContext, params: StatusParams) async throws -> StatusResult { fatalError("unused") }
+    func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult { fatalError("unused") }
+    func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult { fatalError("unused") }
+    func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt { fatalError("unused") }
+    func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult { fatalError("unused") }
+    func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult {
+        captured.withLock { $0 = context.cursorIntent }
+        return LeaseResult(leaseId: context.leaseId ?? "lease-rec", lease: nil)
+    }
+    func handlePermissionsGuide(context: AuthenticatedRequestContext, params: PermissionsGuideParams) async throws -> PermissionsGuideResult { fatalError("unused") }
+    func handleHUDShow(context: AuthenticatedRequestContext, params: HUDShowParams) async throws -> HUDVisibilityResult { fatalError("unused") }
+    func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult { fatalError("unused") }
+    func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult { fatalError("unused") }
+    func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult { fatalError("unused") }
+    func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult { fatalError("unused") }
+    func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult { fatalError("unused") }
+    func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult { fatalError("unused") }
+    func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult { fatalError("unused") }
+    func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult { fatalError("unused") }
+}
+
+private final class MockActivationErrorHandler: ComputerHostHandler, @unchecked Sendable {
+    let errorToThrow: any Error
+    init(errorToThrow: any Error) { self.errorToThrow = errorToThrow }
+    func isReady() async -> Bool { true }
+    func handleStatus(context: AuthenticatedRequestContext, params: StatusParams) async throws -> StatusResult { throw errorToThrow }
+    func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult { throw errorToThrow }
+    func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult { throw errorToThrow }
+    func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt { throw errorToThrow }
+    func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult { throw errorToThrow }
+    func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult { throw errorToThrow }
+    func handlePermissionsGuide(context: AuthenticatedRequestContext, params: PermissionsGuideParams) async throws -> PermissionsGuideResult { throw errorToThrow }
+    func handleHUDShow(context: AuthenticatedRequestContext, params: HUDShowParams) async throws -> HUDVisibilityResult { throw errorToThrow }
+    func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult { throw errorToThrow }
+    func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult { throw errorToThrow }
+    func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult { throw errorToThrow }
+    func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult { throw errorToThrow }
+    func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult { throw errorToThrow }
+    func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult { throw errorToThrow }
+    func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult { throw errorToThrow }
+    func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult { throw errorToThrow }
 }

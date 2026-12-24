@@ -3325,34 +3325,6 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		 * `desktopRequestSchema`, and the member form does not compile.
 		 */
 		.strict(),
-	/*
-	 * ANSWER A QUEUED ASK AS THE OPERATOR (`src/main/ask-attest.ts`). MAIN-ONLY:
-	 * `desktop-ipc.ts` answers it itself and never forwards it. Main freezes this
-	 * exact answer, reads the ask itself, shows a window-modal native sheet built
-	 * from that read, and only on the sheet's confirm button attests the content
-	 * to the session's runtime (`<config>/run/attest/<sid>.sock`, core
-	 * `asks/app_attest.py`) and forwards the SAME content as an ordinary
-	 * `sessions.answer`. That is what lets core stamp the answer `desktop` instead
-	 * of `unverified`, so the dangerous-delete guard can count it as consent.
-	 *
-	 * Only `respond` (no `revise`) and `revise: true` exist here: a decline or a
-	 * dismissal approves nothing, so it keeps the plain route and this arm cannot
-	 * express it (`.strict()`). No labels travel: every word on the sheet is
-	 * main's own read. The value grammar is `sessions.answer`'s own.
-	 */
-	z
-		.object({
-			op: z.literal("asks.attestedAnswer"),
-			sessionId,
-			askId: id,
-			answers: z
-				.record(z.string(), z.array(z.string().max(32768)))
-				.refine((answers) => Object.keys(answers).length > 0, {
-					message: "answers must name at least one question", // i18n: ignore wire validation diagnostic
-				}),
-			revise: z.literal(true).optional(),
-		})
-		.strict(),
 	z
 		.object({
 			op: z.literal("sessions.seen"),
@@ -9719,11 +9691,32 @@ export function desktopRequestDeadlineMs(
  */
 export const DESKTOP_DEADLINE_MARGIN_MS = 5000;
 
+/**
+ * The most main may add to an ask answer while it tries to prove the answer is the
+ * operator's (`src/main/ask-attest.ts`). After it the answer goes out unproven.
+ *
+ * WHY THIS NUMBER. A running session needs ~0.2-0.6 s and never comes near it. A
+ * PARKED one has two things to do first: start its runtime (1.07 s in a-f372) and let
+ * that runtime check the app's signature for the first time (3.7, 4.3 and 4.6 s
+ * against the installed 0.80.5 at load ~80, 2026-12-23), so 5 s was too close. Timed
+ * end to end with a stand-in runtime, five of six runs took 3.0-4.4 s and one, with
+ * cold disk caches at load ~108, still missed 8 s and went out unproven. It is a
+ * ceiling, not a delay: the answer goes the moment the attempt settles either way.
+ */
+export const ASK_ATTEST_BOUND_MS = 8000;
+
 /** The renderer's own deadline for one request, derived from the transport's. */
 export function desktopRequestTimeoutMs(
 	request: DesktopRequest | DesktopRequest["op"],
 ): number {
-	return desktopRequestDeadlineMs(request) + DESKTOP_DEADLINE_MARGIN_MS;
+	const op = typeof request === "string" ? request : request.op;
+	return (
+		desktopRequestDeadlineMs(request) +
+		DESKTOP_DEADLINE_MARGIN_MS +
+		// Main's attempt runs BEFORE the transport's clock starts, so without this a
+		// slow answer would hit the renderer's bound first and read as a failed Send.
+		(op === "sessions.answer" ? ASK_ATTEST_BOUND_MS : 0)
+	);
 }
 
 /**
@@ -10209,6 +10202,14 @@ export type DesktopStreamEvent = {
 	 * and a frame-budget overflow are failures, not refusals.
 	 */
 	status?: number;
+	/**
+	 * The category the refusal body declared (`detail.code`), when it did.
+	 *
+	 * The status alone cannot say which refusal this was: a 403 is also what the
+	 * plane answers for a rotated token. Absent from every older backend, and a
+	 * reader without it behaves exactly as it did before the field existed.
+	 */
+	code?: string;
 };
 
 /**
@@ -12207,13 +12208,6 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 */
 		case "pairings.eligibility":
 			return { path: "app:mesh-pairing/eligibility", method: "GET" };
-		/*
-		 * MAIN-ONLY, like the two pairing ops above: `desktop-ipc.ts` answers it and
-		 * core has no such route. Main forwards an ordinary `sessions.answer` after
-		 * the native sheet and the attestation (`src/main/ask-attest.ts`).
-		 */
-		case "asks.attestedAnswer":
-			return { path: "app:ask-attest/answer", method: "POST" };
 		case "pairings.confirm":
 			return { path: "app:mesh-pairing/confirm", method: "POST" };
 		/*

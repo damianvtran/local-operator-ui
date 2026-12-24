@@ -247,6 +247,7 @@ export const LibraryTrajectory: FC<LibraryTrajectoryProps> = ({
 							 * asset outlives a session that was deleted elsewhere.
 							 */
 							missing={canonical.missing}
+							accessEnded={canonical.accessEnded}
 							/* The failure notice's own action: the same `retry` the chat page's
 							 * notice presses, so a transport failure here is recoverable in place. */
 							onReconnect={canonical.retry}

@@ -1165,6 +1165,14 @@ export type CanonicalTranscriptProps = {
 	 */
 	missingTemporary?: boolean;
 	/**
+	 * The `missing` conversation still exists on another device, which no longer
+	 * lets this one view it: the notice says so and offers `onReconnect` as "Try
+	 * again". Ignored unless `missing`.
+	 */
+	accessEnded?: boolean;
+	/** The owning device's name for that notice, when this window knows it. */
+	ownerDevice?: string | null;
+	/**
 	 * Side-conversation launch target for selection toolbars when side
 	 * conversations are available for this session (local, non-temporary, real
 	 * session with `side_conversations` capability enabled).
@@ -5305,6 +5313,7 @@ const CollapsedBarEntry = memo(function CollapsedBarEntry({
 					intents={segment.facts.intents}
 					latestIntent={segment.facts.latestIntent}
 					activeTool={segment.facts.activeTool}
+					recentBrowsing={segment.facts.recentBrowsing}
 					sessionId={sessionId}
 					inFlightComposingCount={segment.facts.inFlightComposingCount}
 					proseSummary={segment.facts.proseSummary}
@@ -5719,6 +5728,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	remote = false,
 	missing = false,
 	missingTemporary = false,
+	accessEnded = false,
+	ownerDevice = null,
 	sideConversation,
 	attachmentScope,
 	toolCanvasOwner,
@@ -5807,7 +5818,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		order: ReadonlyMap<string, number>;
 		slotElements?: ReadonlyMap<string, HTMLElement>;
 	} | null>(null);
-	const missingNotice = missingSessionNotice(missingTemporary);
+	const missingNotice = missingSessionNotice(
+		missingTemporary,
+		accessEnded,
+		ownerDevice,
+	);
 	const [domWindowRequested] = useState(transcriptDomWindowEnabled);
 	const [domWindowForced] = useState(transcriptDomWindowForced);
 	const slotExtents = useRef(new Map<string, SlotExtent>());
@@ -10537,6 +10552,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						intents={entry.segment.facts.intents}
 						latestIntent={entry.segment.facts.latestIntent}
 						activeTool={entry.segment.facts.activeTool}
+						recentBrowsing={entry.segment.facts.recentBrowsing}
 						sessionId={sessionId ?? conversationId ?? null}
 						inFlightComposingCount={entry.segment.facts.inFlightComposingCount}
 						proseSummary={entry.segment.facts.proseSummary}
@@ -11180,10 +11196,28 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								>
 									{t(missingNotice.title)}
 								</p>
-								<p className="text-ink-dim text-meta">
-									{t(missingNotice.detail)}
+								{/* `wrap-anywhere`: a device name can be one long unbroken word. */}
+								<p className="wrap-anywhere text-ink-dim text-meta">
+									{missingNotice.kind !== "access-ended"
+										? t(missingNotice.detail)
+										: missingNotice.device
+											? t("ui.chat.canonical.access_ended.detail_device", {
+													device: missingNotice.device,
+												})
+											: t("ui.chat.canonical.access_ended.detail")}
 								</p>
-								{missingNotice.kind === "temporary" ? (
+								{missingNotice.kind === "access-ended" ? (
+									// A question again, not a way out: the owner can restore
+									// access at any time, and the next read is what notices.
+									<Button
+										variant="outline"
+										size="sm"
+										className="self-start"
+										onClick={onReconnect}
+									>
+										{t(missingNotice.action)}
+									</Button>
+								) : missingNotice.kind === "temporary" ? (
 									<div className="flex flex-wrap gap-2">
 										{missingNotice.actions.map((action) => (
 											<Button

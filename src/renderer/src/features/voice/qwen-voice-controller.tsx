@@ -33,10 +33,7 @@
  * reading this folder's source.
  */
 
-import {
-	navigateOrOpenSettings,
-	openSettings,
-} from "@features/settings/settings-dialog-store";
+import { navigateOrOpenSettings } from "@features/settings/settings-dialog-store";
 import {
 	desktopMedia,
 	desktopResult,
@@ -448,16 +445,6 @@ export function voiceLockRefusalMessage(
 	}
 }
 
-function showVoiceLockRefusalToast(code: string, message: string): void {
-	showWarningToast(message, {
-		id: `voice-lock-refusal:${code}`, // i18n: ignore toast deduplication id, never rendered
-		action: {
-			label: t("ui.common.speech.voice_lock.open_settings"),
-			onClick: () => openSettings({ panel: "voice" }),
-		},
-	});
-}
-
 /** The sentence a refused take owes the reader, per voice code. */
 function utteranceFailure(result: DesktopMediaResponse): string {
 	if (result.kind === "error" && result.voiceCode === "voice_not_enabled")
@@ -573,16 +560,11 @@ export async function sendVoiceTake(text: string): Promise<VoiceTakeOutcome> {
 		showCardToast(sessionId, sentence);
 	} else if (
 		code === "voice_lock_filtered" ||
-		code === "voice_lock_insufficient_audio"
+		code === "voice_lock_insufficient_audio" ||
+		voiceLockMessage !== null
 	) {
-		// Bystander speech or sub-threshold blip dropped silently by Voice Lock —
-		// settle cleanly with zero toast and keep listening.
+		// Voice Lock fails open silently: settle cleanly with zero toast and keep listening.
 		settleExchange(sessionId);
-	} else if (voiceLockMessage !== null) {
-		// Fail-closed Voice Lock setup/auth/availability refusal: show actionable
-		// localized notice with a 1-click jump to Settings › Speech.
-		useVoiceStore.getState().setExchange("error", sessionId, "not_sent");
-		showVoiceLockRefusalToast(code, voiceLockMessage);
 	} else if (code === "empty_transcript") {
 		settleExchange(sessionId);
 		showInfoToast(sentence);
@@ -690,8 +672,8 @@ export function applyByokMessage(message: unknown): void {
 	}
 	const voiceLockMessage = voiceLockRefusalMessage(value.code);
 	if (voiceLockMessage !== null) {
-		store.setExchange("error", sessionId, "not_sent");
-		showVoiceLockRefusalToast(value.code ?? "voice_lock", voiceLockMessage);
+		// Voice Lock fails open silently: settle cleanly with zero toast and keep listening.
+		settleExchange(sessionId);
 		return;
 	}
 	switch (value.code) {
@@ -751,7 +733,8 @@ async function onRigTake(take: { taskId: string; text: string }) {
 			"paused",
 			"voice_lock_filtered",
 			"voice_lock_insufficient_audio",
-		].includes(outcome.code);
+		].includes(outcome.code) &&
+		voiceLockRefusalMessage(outcome.code) === null;
 	if (spoken) markPhraseSpoken();
 	await bridge()?.result(
 		outcome.ok

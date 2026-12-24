@@ -118,8 +118,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var currentMicState: MicCaptureState = .off
     private var currentLiveCue: PillLiveCue?
     // Only the operator's direct Computer controls select a mode. A routed enable,
-    // live cue, permission grant, HUD show or a hotkey dismissal is not a selection.
+    // live cue, permission grant, HUD show, transient error, or dismissal is not a selection.
     private var prefersDirectVoice = false
+    private let persistsVoicePreference: Bool
+    package var prefersDirectVoiceForTesting: Bool { stateLock.withLock { prefersDirectVoice } }
     private var voiceMuted = false
     private var hasWarmVoiceSession = false
     /// Monotonic generation bumped on every barge-in, new turn, or dismiss so stale late
@@ -137,6 +139,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// Test hook invoked right after `ensureAppKitBooted()` in `handleCursorState` to exercise
     /// mid-boot lease revocation deterministically without requiring live AppKit startup.
     package var beforeDirectLeaseCursorApplyForTesting: (@Sendable () async -> Void)?
+
+    package func leaseCursorSnapshotForTesting(leaseId: String) -> AgentCursorOverlay.StateSnapshot? {
+        leaseClients.client(for: leaseId)?.overlay.snapshot
+    }
 
     // Lock-protected hot snapshot for sub-millisecond off-MainActor `/status`.
     private let statusCacheLock = NSLock()
@@ -193,6 +199,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         let configURL = DiscoveryStore.defaultConfigDir(overridePath: options.configDirOverride)
         self.discoveryStore = DiscoveryStore(configDir: configURL)
+        let persistsVoicePref = !options.isHeadless
+            || options.configDirOverride != nil
+            || !(env["LOCAL_OPERATOR_CONFIG_DIR"] ?? "").isEmpty
+        self.persistsVoicePreference = persistsVoicePref
+        self.prefersDirectVoice = persistsVoicePref
+            ? (self.discoveryStore.loadVoicePreference()?.prefersDirectVoice ?? false)
+            : false
         self.policyEngine = PolicyEngine.load(fromConfigDir: configURL)
         self.diffEngine = AXDiffEngine()
         self.leaseManager = LeaseManager()
@@ -302,6 +315,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// Transitions the main thread from pure `CFRunLoopRun()` into `NSApplication.shared.run()`
     /// if AppKit has not been initialized yet. Zero cost once AppKit is running.
     private func ensureAppKitBooted() async {
+        if options.isHeadless { return }
         let alreadyRunning = stateLock.withLock { appKitStarted }
         if alreadyRunning { return }
 
@@ -412,7 +426,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     private func installStatusCacheObservers() {
-        let initialFrontmost = NSWorkspace.shared.frontmostApplication?.bundleIdentifier
+        let initialFrontmost = NSWorkspace.shared.frontmostApplication.flatMap(AccessibilityEngine.effectiveBundleId(for:))
         let initialDisplays = Self.queryDisplaysViaCoreGraphics()
         statusCacheLock.withLock {
             cachedFrontmostAppId = initialFrontmost
@@ -429,7 +443,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             queue: nil
         ) { [weak self] note in
             let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-            let bundleId = app?.bundleIdentifier
+            let bundleId = app.flatMap(AccessibilityEngine.effectiveBundleId(for:))
             self?.focusEpoch.invalidate()
             self?.captureEngine.invalidateFilterCache()
             self?.statusCacheLock.withLock {
@@ -1116,15 +1130,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             stopDirectHUD(userInitiated: true)
             return
         }
-        // No passive re-arm, no legacy fallback and no permission prompt. Check
-        // permission again after ordering the panel and before opening the tap.
-        let resume = stateLock.withLock { prefersDirectVoice } && voiceToggleRouter.hasHostDeclaration
+        // Resume direct voice whenever the user prefers voice and macOS microphone
+        // permission is already granted (never prompting on hotkey). Works immediately
+        // after restarts and updates even before host voice routing is declared.
+        let resume = stateLock.withLock { prefersDirectVoice }
             && voiceManager.microphonePermissionState() == .granted
         guard present(prepareDirectSummon(), !resume) else {
             stopDirectHUD(userInitiated: false)
             return
         }
         if resume { toggleDirectVoiceFromUI(automatic: true) }
+    }
+
+    private func persistVoicePreferenceIfEnabled(_ prefers: Bool) {
+        guard persistsVoicePreference else { return }
+        try? discoveryStore.saveVoicePreference(prefers)
     }
 
     /// Mint the new binding before presentation. Separate the state transition from
@@ -1139,15 +1159,18 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     @MainActor
-    private func selectTypingMode() {
-        stateLock.withLock { prefersDirectVoice = false }
+    private func selectTypingMode(recordPreference: Bool = true) {
+        if recordPreference {
+            stateLock.withLock { prefersDirectVoice = false }
+            persistVoicePreferenceIfEnabled(false)
+        }
         if stateLock.withLock({ currentMicState == .starting }) || voiceManager.listeningRequested {
-            toggleDirectVoiceFromUI(typing: true)
+            toggleDirectVoiceFromUI(typing: true, recordPreference: recordPreference)
         }
     }
 
     @MainActor
-    private func toggleDirectVoiceFromUI(automatic: Bool = false, typing: Bool = false) {
+    private func toggleDirectVoiceFromUI(automatic: Bool = false, typing: Bool = false, recordPreference: Bool = true) {
         guard stateLock.withLock({ hudVisible }) else { return }
         // This includes an unclaimed/claimed enable and the gap between watchdog engines.
         // A second press withdraws the first, rather than requesting another microphone.
@@ -1155,9 +1178,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if starting || voiceManager.listeningRequested {
             guard !automatic else { return }
             let midSpeech = stateLock.withLock {
-                prefersDirectVoice = false
+                if recordPreference { prefersDirectVoice = false }
                 return !typing && (currentMicState == .speechDetected || currentLiveCue == .verifying)
             }
+            if recordPreference { persistVoicePreferenceIfEnabled(false) }
             let capture = voiceToggleRouter.abandonPending(flush: midSpeech)
             fputs("[voice] input_muted\n", stderr)
             if voiceManager.listeningRequested { voiceManager.disable(discardStream: !midSpeech) }
@@ -1206,11 +1230,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             hudVisible = true
             hasWarmVoiceSession = true
             let muted = voiceMuted
-            if !automatic { prefersDirectVoice = true }
+            if !automatic && recordPreference { prefersDirectVoice = true }
             voiceMuted = false
             currentLiveCue = nil
             return (b, muted || automatic)
         }
+        if !automatic && recordPreference { persistVoicePreferenceIfEnabled(true) }
         cardController?.clearVoiceNotice()
         let task = stateLock.withLock {
             currentMicState = .starting
@@ -1233,6 +1258,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return
         }
         pillController?.resignEmptyInputFocusForVoice()
+        pillController?.setLiveCue(source: .directUI, nil)
         pillController?.updateState(source: .directUI, micState: .starting, taskState: task)
         if case let .requested(id) = decision {
             let pressed = ContinuousClock.now
@@ -1263,7 +1289,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let result = await start.result
             guard let self, !Task.isCancelled,
                   self.stateLock.withLock({ self.hudVisible && !self.voiceMuted && self.activeDirectBindingId == binding }),
-                  self.voiceToggleRouter.owns(capture, bindingId: binding, allowPending: true) else { return }
+                  (capture == nil
+                      ? self.voiceToggleRouter.hasNoActiveOrPendingCapture
+                      : self.voiceToggleRouter.owns(capture, bindingId: binding, allowPending: true)) else { return }
             if case .failure = result {
                 self.reportFailedInput(binding: binding)
                 return
@@ -1322,11 +1350,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         guard let pill = pillController else { return }
         // Clear the cached row even when the panel isn't currently ordered front.
         pill.updateState(source: .directUI, micState: .off, taskState: task)
-        if pill.isVisible, let frame = pill.currentFrame, !task.isWorking {
-            let key = inputFailed ? "voice_lock.ended.microphone_unavailable" : "voice_lock.ended.startup_failed"
+        // Only surface a HUD error card for genuine microphone hardware failures;
+        // Voice Lock / startup failures fail silently without popping an error card.
+        if inputFailed, pill.isVisible, let frame = pill.currentFrame, !task.isWorking {
             ensureCardController().display(
-                source: .directUI, pillFrame: frame, text: L10n.t(key),
-                step: nil, speaking: false, persist: inputFailed, voiceNotice: true
+                source: .directUI, pillFrame: frame, text: L10n.t("voice_lock.ended.microphone_unavailable"),
+                step: nil, speaking: false, persist: true, voiceNotice: true
             )
         }
     }
@@ -1357,7 +1386,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             bargeInBlockedRequestId = nil
             bargeInPending = false
             hudGeneration &+= 1
-            prefersDirectVoice = false
             voiceMuted = false
             currentMicState = .off
             currentLiveCue = nil
@@ -1434,7 +1462,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             let stop = request != nil || capture != nil || listening || voiceMuted || hasWarmVoiceSession
                 || directTaskState != .idle || bargeInPending || bindingSubmittedWork
             let draft = pendingSubmitDraft
-            if keepEditing { prefersDirectVoice = false }
             hudVisible = keepEditing
             hudGeneration &+= 1
             // Even an unscoped late Hide or card for the stopped turn must not clear
@@ -2281,10 +2308,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 _ = try? leaseManager.release(leaseId: lease.leaseId, sessionId: context.sessionId)
                 throw error
             }
-            if !options.isHeadless && mode == .input {
-                // Show the visible agent cursor immediately on lease acquisition (Skydive parity)
-                // instead of waiting until after the first click finishes.
-                await ensureAppKitBooted()
+            if mode == .input {
+                // Show the visible agent cursor immediately at t=0 on lease acquisition (both
+                // `.desktop` and `.app` scopes) instead of waiting until after the first click
+                // finishes or staying invisible during initial LLM thinking.
+                if !options.isHeadless {
+                    await ensureAppKitBooted()
+                }
                 let initialAnchor = axEngine.cursorAnchor(
                     target: target,
                     scope: lease.cursorScope,
@@ -2292,23 +2322,38 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 )
                 let fallbackPoint: CGPoint?
                 if initialAnchor == nil && lease.cursorScope == .desktop {
-                    fallbackPoint = await MainActor.run {
-                        let screens = NSScreen.screens
-                        let primaryHeight = screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
-                        if let pillFrame = pillController.flatMap({ $0.isVisible ? $0.currentFrame : nil }),
-                           let screen = screens.first(where: { $0.frame.intersects(pillFrame) }) ?? NSScreen.main ?? screens.first
-                        {
-                            return CGPoint(
-                                x: min(screen.frame.maxX - 24, pillFrame.maxX + PillWindowController.topMargin),
-                                y: primaryHeight - pillFrame.midY
-                            )
+                    // Fallback order when the target isn't frontmost yet:
+                    // 1. Visible target window center (if running & unoccluded in background)
+                    // 2. Beside the visible Pill HUD
+                    // 3. Active display center
+                    if let visibleTargetPoint = axEngine.cursorAnchor(
+                        target: target,
+                        scope: .app,
+                        allowInteractiveOverlays: true
+                    )?.point {
+                        fallbackPoint = visibleTargetPoint
+                    } else if !options.isHeadless {
+                        fallbackPoint = await MainActor.run {
+                            let screens = NSScreen.screens
+                            let primaryHeight = screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
+                            if let pillFrame = pillController.flatMap({ $0.isVisible ? $0.currentFrame : nil }),
+                               let screen = screens.first(where: { $0.frame.intersects(pillFrame) }) ?? NSScreen.main ?? screens.first
+                            {
+                                return CGPoint(
+                                    x: min(screen.frame.maxX - 24, pillFrame.maxX + PillWindowController.topMargin),
+                                    y: primaryHeight - pillFrame.midY
+                                )
+                            }
+                            let screen = NSScreen.main ?? screens.first
+                            if let frame = screen?.visibleFrame {
+                                return CGPoint(x: frame.midX, y: primaryHeight - frame.midY)
+                            }
+                            let mainBounds = CGDisplayBounds(CGMainDisplayID())
+                            return CGPoint(x: mainBounds.midX, y: mainBounds.midY)
                         }
-                        let screen = NSScreen.main ?? screens.first
-                        if let frame = screen?.visibleFrame {
-                            return CGPoint(x: frame.midX, y: primaryHeight - frame.midY)
-                        }
+                    } else {
                         let mainBounds = CGDisplayBounds(CGMainDisplayID())
-                        return CGPoint(x: mainBounds.midX, y: mainBounds.midY)
+                        fallbackPoint = CGPoint(x: mainBounds.midX, y: mainBounds.midY)
                     }
                 } else {
                     fallbackPoint = nil
@@ -2325,7 +2370,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                         _ = leaseOverlay.showLeaseState(
                             mode: .thinking,
                             at: startPoint,
-                            label: L10n.t("cursor.thinking"),
+                            label: context.cursorIntent ?? L10n.t("cursor.thinking"),
                             ttlMs: thinkingTTL,
                             scope: lease.cursorScope,
                             target: target,
@@ -2701,11 +2746,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
 
             let pill = self.ensurePillController()
-            if pill.presentationMode == .hidden {
+            if !options.isHeadless && pill.presentationMode == .hidden {
                 pill.show(source: context.invocationSource, focusField: false)
             }
             pill.resignEmptyInputFocusForVoice()
             cardController?.clearVoiceNotice()
+            pill.setLiveCue(source: context.invocationSource, nil)
             pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
             return VoiceToggleResult(enabled: true, sessionId: context.sessionId)
         } else {
@@ -2720,6 +2766,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
 
             if visible {
+                self.pillController?.setLiveCue(source: context.invocationSource, nil)
                 self.pillController?.updateState(source: context.invocationSource, micState: nextMic, taskState: task)
             }
             return VoiceToggleResult(enabled: false, sessionId: context.sessionId)
@@ -2750,11 +2797,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return directTaskState
         }
         let pill = self.ensurePillController()
-        if pill.presentationMode == .hidden {
+        if !options.isHeadless && pill.presentationMode == .hidden {
             pill.show(source: context.invocationSource, focusField: false)
         }
         pill.resignEmptyInputFocusForVoice()
         cardController?.clearVoiceNotice()
+        pill.setLiveCue(source: context.invocationSource, nil)
         pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
         return stream
     }
@@ -2925,11 +2973,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 currentLiveCue = nil
                 return directTaskState
             }
-            let text = L10n.t(VoiceLockHUDCopy.endedKey(forCode: startup ? "startup_failed" : params.code))
-            let persist = VoiceLockHUDCopy.endedCardPersists(forCode: params.code)
+            let effectiveCode = startup ? "startup_failed" : params.code
+            let suppressNotice = VoiceLockHUDCopy.shouldSuppressEndedNotice(forCode: effectiveCode)
             guard let pill = self.pillController, pill.isVisible else { return VoiceCueResult(applied: false) }
             pill.updateState(source: .directUI, micState: .off, taskState: task)
-            if let frame = pill.currentFrame, !task.isWorking {
+            if !suppressNotice, let frame = pill.currentFrame, !task.isWorking {
+                let text = L10n.t(VoiceLockHUDCopy.endedKey(forCode: effectiveCode))
+                let persist = VoiceLockHUDCopy.endedCardPersists(forCode: effectiveCode)
                 self.ensureCardController().display(
                     source: .directUI,
                     pillFrame: frame,
@@ -3209,7 +3259,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 pill?.setLiveCue(source: .directUI, nil)
             }
             if let draft = params.reviewDraft {
-                selectTypingMode()
+                selectTypingMode(recordPreference: false)
                 pill?.restoreDraft(draft, focusField: false)
             } else {
                 pill?.updateState(source: .directUI, micState: mic, taskState: task)

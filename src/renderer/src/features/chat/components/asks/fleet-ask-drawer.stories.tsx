@@ -461,7 +461,6 @@ export const KnownRemoteConversationChange: Story = {
 						onAnswer={() => undefined}
 						onDecline={() => undefined}
 						onRevise={() => undefined}
-						onConfirm={() => undefined}
 						approvalSessionIdOf={() => "fixture-remote-session"}
 						approvalPlacement={askApprovalPlacement}
 					/>

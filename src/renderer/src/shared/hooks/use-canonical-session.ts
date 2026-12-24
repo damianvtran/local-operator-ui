@@ -1,3 +1,4 @@
+import { windowAttention } from "@shared/lib/window-attention";
 import { subscribeLocale } from "../../../../i18n/locale";
 import { t } from "../../../../i18n/messages";
 import { formatSnapshotReceipt } from "../../../../shared/snapshot-receipt";
@@ -206,6 +207,7 @@ import type {
 } from "../../../../shared/desktop-session-contract";
 import {
 	DESKTOP_STREAM_DETAIL,
+	REMOTE_VIEW_DENIED_CODE,
 	type SessionFailureNotice,
 } from "../../../../shared/desktop-stream-notice";
 import {
@@ -703,6 +705,17 @@ export type CanonicalSessionView = {
 	 * absent on every other path, which is the generic notice.
 	 */
 	temporaryDeleted?: boolean;
+	/**
+	 * True when the conversation is `missing` because the device that owns it no
+	 * longer lets this one view it (403 `remote_view_denied`).
+	 *
+	 * It shares `missing` rather than standing beside it, so every reader that
+	 * already stands down for a conversation it cannot have (the composer, the
+	 * working claims, the history slot) stands down here too. Two things differ:
+	 * the notice names the reason, and its action is `retry`, because the owner
+	 * can grant access again. The next connection clears both flags.
+	 */
+	accessEnded?: boolean;
 	/** The painted conversation, durable and live, oldest first. */
 	transcript: TranscriptState;
 	/** Older durable rows are being fetched. */
@@ -3690,6 +3703,52 @@ export function useCanonicalSessionStream(
 		}
 		return sessionAbortRef.current.signal;
 	}, []);
+	/**
+	 * Ends this pane's access to the conversation; owned by the effect that holds
+	 * the stream, for the reason `retryRef` is.
+	 */
+	const endAccessRef = useRef<(() => void) | null>(null);
+	/**
+	 * Which ASK a read belongs to: bumped when access ends and again when a new
+	 * connection asks afresh. A refusal still in flight from before the reader
+	 * pressed Try again answers the old question, and must not close the new one.
+	 */
+	const accessAskRef = useRef(0);
+	/**
+	 * Every read of this conversation's content goes through here, so the owner's
+	 * refusal is acted on whichever request hears it first. The stream alone is
+	 * not enough: an idle remote conversation can be read with no stream at all.
+	 *
+	 * Only the declared code counts. Any other failure reaches the caller's own
+	 * retry untouched, so a dropped connection keeps its rows.
+	 *
+	 * NOT `async`, and the caller gets the request's OWN promise: a wrapper would
+	 * hand every page over a microtask later than the request settled, and an open
+	 * is ordered on that turn. The check hangs off the side instead, attached first
+	 * so it has run before the caller's own `catch`.
+	 */
+	const readSession = useCallback(
+		<T>(
+			request: Parameters<typeof desktopResult>[0],
+			options?: Parameters<typeof desktopResult>[1],
+		): Promise<T> => {
+			const generation = generationRef.current;
+			const ask = accessAskRef.current;
+			const read = desktopResult<T>(request, options);
+			read.catch((error: unknown) => {
+				if (
+					error instanceof DesktopControlError &&
+					error.status === 403 &&
+					error.code === REMOTE_VIEW_DENIED_CODE &&
+					generationRef.current === generation &&
+					accessAskRef.current === ask
+				)
+					endAccessRef.current?.();
+			});
+			return read;
+		},
+		[],
+	);
 	const getReceipt = useCallback(() => receiptRef.current, []);
 	/**
 	 * The user-visible Retry, owned by the effect that holds the stream.
@@ -4580,7 +4639,7 @@ export function useCanonicalSessionStream(
 				const condensedArgs = condensedQueryArgs();
 				const openFrameRead = openFrameRef.current;
 				try {
-					page = await desktopResult<DesktopHistoryPage>(
+					page = await readSession<DesktopHistoryPage>(
 						{
 							op: "sessions.history",
 							inlineUi: true,
@@ -7013,6 +7072,88 @@ export function useCanonicalSessionStream(
 			}
 		};
 
+		/*
+		 * THE OWNER ANSWERED THAT THIS DEVICE MAY NOT VIEW THE CONVERSATION.
+		 *
+		 * An answer, so nothing here waits or retries, and nothing this window kept
+		 * stays: not the rows, not the frames still queued to paint, not the readings
+		 * or the pending ask in `frontend`, not the cached paint a later click would
+		 * open with. The transcript is a fresh one rather than a `/clear`ed one -
+		 * a clear records an instant that keeps older rows out, and those are exactly
+		 * the rows to load when access returns. `viewEpoch` still moves, so a page
+		 * already in flight belongs to a view that is gone.
+		 *
+		 * Dismissed cards and drafts are kept: the conversation still exists and can
+		 * come back. Expanded turns are not, because the transcript forgets them when
+		 * `viewEpoch` moves, so after Try again they load collapsed.
+		 */
+		const endAccess = () => {
+			// A draft's bridge is not a conversation anyone was reading; see the 404 arm.
+			if (!isSessionRef.current || viewRef.current.accessEnded) return;
+			accessAskRef.current += 1;
+			clearSnapshotTimer();
+			if (retryTimer) window.clearTimeout(retryTimer);
+			retryTimer = 0;
+			if (recheckTimer) window.clearTimeout(recheckTimer);
+			recheckTimer = 0;
+			if (raf) cancelAnimationFrame(raf);
+			raf = 0;
+			if (fallback) window.clearTimeout(fallback);
+			fallback = 0;
+			pending.current = [];
+			attempt = 0;
+			closeStream();
+			supersedeHistoryWork();
+			acceptedReceipt = null;
+			receiptRef.current = null;
+			if (sessionId) invalidatePaint(sessionId);
+			paintProjectionRef.current = undefined;
+			paintCursorProvenRef.current = false;
+			hydratedFromColdRef.current = false;
+			paintedIds.current = EMPTY_TRANSCRIPT.index;
+			replayBornIds.current = new Set();
+			pageBornIds.current = new Set();
+			commitView((current) => ({
+				...current,
+				subscriptionId: null,
+				status: "unavailable",
+				missing: true,
+				accessEnded: true,
+				failure: null,
+				verifiedSessionId: null,
+				frontend: null,
+				heldFrontend: null,
+				cachedFrontend: null,
+				contextCarried: false,
+				pendingModel: null,
+				history: null,
+				cold: false,
+				attaching: false,
+				terminal: null,
+				transcript: {
+					...EMPTY_TRANSCRIPT,
+					viewEpoch: current.transcript.viewEpoch + 1,
+				},
+				stale: false,
+				paintScroll: null,
+				paintBusy: false,
+				paintComplete: null,
+				cachedOpenFrame: null,
+				cachedHasMore: false,
+				subagentPulses: {},
+				labelPending: NO_LABELS_PENDING,
+				labelMarked: NO_LABELS_MARKED,
+				labelHoldLate: false,
+				hydrated: false,
+				historyReadPending: false,
+				loadingOlder: false,
+				olderFailed: false,
+				liveUpdatesPaused: false,
+				liveUpdatesReloading: false,
+				liveUpdatesReloadFailed: false,
+			}));
+		};
+
 		const connect = () => {
 			const sourceRead = journalOrderRead(viewRef.current.transcript);
 			// The open trace live when this connection opened. Its `snapshot` stage
@@ -7020,6 +7161,21 @@ export function useCanonicalSessionStream(
 			// late snapshot from the first A's connection cannot stamp the second
 			// A's trace (a reconnect under the second A captures the new token).
 			const openTraceToken = openTrace.currentToken();
+			/*
+			 * EVERY NEW CONNECTION ASKS THE OWNER AGAIN, whoever opened it (Try again,
+			 * a resync, a capability change), so the notice goes here rather than in
+			 * each of them: rows that load must never sit under a claim that they
+			 * cannot. If the answer is still no, `endAccess` puts it back.
+			 */
+			if (viewRef.current.accessEnded) {
+				accessAskRef.current += 1;
+				commitView((current) => ({
+					...current,
+					missing: false,
+					accessEnded: undefined,
+					status: "connecting",
+				}));
+			}
 			/*
 			 * THE CONNECTION'S OWN IDENTITY, AND WHY A GENERATION IS NOT ENOUGH.
 			 * `generation` names the session VISIT; this names the SUBSCRIPTION. A
@@ -7233,6 +7389,21 @@ export function useCanonicalSessionStream(
 						// that re-arms the bound for its own connection.
 						clearSnapshotTimer();
 						closeStream();
+						/*
+						 * Matched on the declared code, never on the 403 alone: the same
+						 * status is what a rotated token gets, and that one is worth
+						 * retrying. A backend that does not declare the code falls
+						 * through to the ordinary retries below.
+						 */
+						if (
+							event.kind === "error" &&
+							event.status === 403 &&
+							event.code === REMOTE_VIEW_DENIED_CODE &&
+							isSessionRef.current
+						) {
+							endAccess();
+							return;
+						}
 						/*
 						 * 404 is about the SESSION, not the transport: the desktop plane
 						 * answers it for an id this host does not have. It is terminal by
@@ -7657,7 +7828,11 @@ export function useCanonicalSessionStream(
 						// hidden or backgrounded window stops delivering animation
 						// frames entirely, so a timer backstop keeps state (and the
 						// notification path that reads it) current at a coarser rate.
-						if (!raf) raf = requestAnimationFrame(flush);
+						// In practice this window is never told to stop painting (see
+						// `window-attention.ts`), so an unattended one asks for no
+						// frame and the backstop alone drives it.
+						if (!raf && windowAttention.attended())
+							raf = requestAnimationFrame(flush);
 						armFallback();
 					} catch {
 						// A malformed frame is skipped, never fatal: the next snapshot
@@ -7800,6 +7975,7 @@ export function useCanonicalSessionStream(
 		// Non-null only while this effect owns the stream, so a Retry pressed after
 		// the session changed (or after unmount) cannot re-open the old session.
 		retryRef.current = reopen;
+		endAccessRef.current = endAccess;
 		/*
 		 * THE BANNER'S RELOAD. It is `resync` rather than `reopen`: the reader has
 		 * not reported a dead connection (the stream may be open and merely unable
@@ -7906,6 +8082,7 @@ export function useCanonicalSessionStream(
 		return () => {
 			generationRef.current += 1;
 			retryRef.current = null;
+			endAccessRef.current = null;
 			hydrateRef.current = null;
 			retireHistoryWorkRef.current = null;
 			reloadRef.current = null;
@@ -7942,6 +8119,7 @@ export function useCanonicalSessionStream(
 			pending.current = [];
 		};
 	}, [
+		readSession,
 		commitView,
 		invalidatePaint,
 		sessionId,
@@ -8191,6 +8369,7 @@ export function useCanonicalSessionStream(
 			// mounted across a switch, so a kept flag would paint the temporary
 			// tombstone over the next conversation's ordinary 404.
 			temporaryDeleted: sameSession ? current.temporaryDeleted : undefined,
+			accessEnded: sameSession ? current.accessEnded : undefined,
 			status: "connecting",
 			// A different session's children are different children, and a pulse
 			// carried across is a counter no reader can match to a job.
@@ -8931,7 +9110,7 @@ export function useCanonicalSessionStream(
 					 * generation, never bodies for another one.
 					 */
 					const generation = viewRef.current.transcript.journalGeneration;
-					const page = await desktopResult<DesktopHistoryPage>(
+					const page = await readSession<DesktopHistoryPage>(
 						{
 							op: "sessions.history",
 							...(kind === "payload"
@@ -8956,7 +9135,7 @@ export function useCanonicalSessionStream(
 						? { kind: "payload", page, peer, streamEpoch }
 						: { kind: "lookup", page, peer, streamEpoch };
 				}
-				const frame = await desktopResult<
+				const frame = await readSession<
 					Extract<DesktopSessionFrame, { type: "snapshot" }>
 				>(
 					{
@@ -9063,6 +9242,7 @@ export function useCanonicalSessionStream(
 				}
 			});
 	}, [
+		readSession,
 		commitView,
 		sessionId,
 		journalOrder,
@@ -9099,7 +9279,7 @@ export function useCanonicalSessionStream(
 					// Read once: the page is judged under the flag it was ASKED with.
 					const projected = openFrameRef.current;
 					const condensedArgs = condensedQueryArgs();
-					return desktopResult<DesktopHistoryPage>(
+					return readSession<DesktopHistoryPage>(
 						{
 							op: "sessions.history",
 							inlineUi: true,
@@ -9188,6 +9368,7 @@ export function useCanonicalSessionStream(
 			return outcome;
 		},
 		[
+			readSession,
 			commitView,
 			sessionId,
 			peerScopedNow,
@@ -9296,7 +9477,7 @@ export function useCanonicalSessionStream(
 			try {
 				const condensedArgs = condensedQueryArgs();
 				const projected = openFrameRef.current;
-				const page = await desktopResult<DesktopHistoryPage>(
+				const page = await readSession<DesktopHistoryPage>(
 					{
 						op: "sessions.history",
 						inlineUi: true,
@@ -9389,6 +9570,7 @@ export function useCanonicalSessionStream(
 			}
 		},
 		[
+			readSession,
 			commitView,
 			sessionId,
 			peerScopedNow,
@@ -9605,7 +9787,7 @@ export function useCanonicalSessionStream(
 				holdsSpan(state);
 			const task = (async (): Promise<DesktopHistorySpanPage | null> => {
 				try {
-					const page = await desktopResult<DesktopHistorySpanPage>(
+					const page = await readSession<DesktopHistorySpanPage>(
 						{
 							op: "sessions.historySpan",
 							sessionId: requested,
@@ -9644,7 +9826,7 @@ export function useCanonicalSessionStream(
 			inflight.promise = task;
 			return task;
 		},
-		[commitView, sessionId, getSessionSignal],
+		[readSession, commitView, sessionId, getSessionSignal],
 	);
 
 	const loadAround = useCallback(
@@ -9661,7 +9843,7 @@ export function useCanonicalSessionStream(
 			const epoch = epochRef.current.epoch;
 			const viewEpochAtDispatch = viewRef.current.transcript.viewEpoch;
 			try {
-				const page = await desktopResult<DesktopHistoryPage>(
+				const page = await readSession<DesktopHistoryPage>(
 					{
 						op: "sessions.history",
 						inlineUi: inlineUiRef.current,
@@ -9723,7 +9905,14 @@ export function useCanonicalSessionStream(
 				return false;
 			}
 		},
-		[commitView, condensedNow, sessionId, streamDeclaredNow, getSessionSignal],
+		[
+			readSession,
+			commitView,
+			condensedNow,
+			sessionId,
+			streamDeclaredNow,
+			getSessionSignal,
+		],
 	);
 
 	/*
@@ -9858,7 +10047,7 @@ export function useCanonicalSessionStream(
 					const readWitness = receiptRef.current;
 					let page: DesktopHistoryPage | undefined;
 					try {
-						page = await desktopResult<DesktopHistoryPage>(
+						page = await readSession<DesktopHistoryPage>(
 							{
 								op: "sessions.history",
 								inlineUi: inlineUiRef.current,
@@ -9945,6 +10134,7 @@ export function useCanonicalSessionStream(
 			}
 		},
 		[
+			readSession,
 			commitView,
 			condensedNow,
 			condensedQueryArgs,
@@ -10009,7 +10199,7 @@ export function useCanonicalSessionStream(
 				).length + 4,
 			),
 		);
-		void desktopResult<DesktopHistoryPage>(
+		void readSession<DesktopHistoryPage>(
 			{
 				op: "sessions.history",
 				inlineUi: inlineUiRef.current,
@@ -10073,6 +10263,7 @@ export function useCanonicalSessionStream(
 				// expandable on demand even if the reload fails.
 			});
 	}, [
+		readSession,
 		commitView,
 		condensedNow,
 		currentProjection,
