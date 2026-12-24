@@ -22952,8 +22952,26 @@
 				"date": "2026-12-24",
 				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
+					"result": "clean",
+					"instance": "765a8b321a4a-rb-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/765a8b321a4a-rb-es.json",
+					"receipt_sha256": "8e230f34c2f4977e9f7cc081591e4adb8c481819591f3eb57761c6771c86f469",
+					"scope": "Two-key PR #2671 delta: ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message; other 39 keys unchanged context",
+					"note": "Tracked audit record: i18n/audits/evidence/es/ui.updates.service/rollback-delta-765a8b321a4a-es/record.json"
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -46685,8 +46703,26 @@
 				"date": "2026-12-24",
 				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
+					"result": "clean",
+					"instance": "765a8b321a4a-rb-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/765a8b321a4a-rb-fr.json",
+					"receipt_sha256": "06e3d6d8ccc1ed93bcb8941ba936bfdb245f5fb5fccedb662888c81da0716eb8",
+					"scope": "Two-key PR #2671 delta: ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message; other 39 keys unchanged context",
+					"note": "Tracked audit record: i18n/audits/evidence/fr/ui.updates.service/rollback-delta-765a8b321a4a-fr/record.json"
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -69996,8 +70032,26 @@
 				"date": "2026-12-24",
 				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
+					"result": "clean",
+					"instance": "765a8b321a4a-rb-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/765a8b321a4a-rb-hi.json",
+					"receipt_sha256": "42efff24d6c4efb5bd7bf630ecfb9cf622e374d2dcd17d9baeff6c589cf993c6",
+					"scope": "Two-key PR #2671 delta: ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message; other 39 keys unchanged context",
+					"note": "Tracked audit record: i18n/audits/evidence/hi/ui.updates.service/rollback-delta-765a8b321a4a-hi/record.json"
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -93156,8 +93210,26 @@
 				"date": "2026-12-24",
 				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
+					"result": "clean",
+					"instance": "765a8b321a4a-rb-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/765a8b321a4a-rb-ru.json",
+					"receipt_sha256": "c7582075db41ece8edf0e3853d534c4a375cb54b8440c72d5a038387d25e7d5f",
+					"scope": "Two-key PR #2671 delta: ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message; other 39 keys unchanged context",
+					"note": "Tracked audit record: i18n/audits/evidence/ru/ui.updates.service/rollback-delta-765a8b321a4a-ru/record.json"
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -116392,8 +116464,26 @@
 				"date": "2026-12-24",
 				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
+					"result": "clean",
+					"instance": "765a8b321a4a-rb-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/765a8b321a4a-rb-ur.json",
+					"receipt_sha256": "71990d6ea14e348dd9ac93b4dcef240bd158a30ceafafbe22e8e5320f77cdde2",
+					"scope": "Two-key PR #2671 delta: ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message; other 39 keys unchanged context",
+					"note": "Tracked audit record: i18n/audits/evidence/ur/ui.updates.service/rollback-delta-765a8b321a4a-ur/record.json"
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -140192,8 +140282,26 @@
 				"date": "2026-12-24",
 				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
+					"result": "clean",
+					"instance": "765a8b321a4a-rb-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/765a8b321a4a-rb-vi.json",
+					"receipt_sha256": "9bf1ed3a40021144fbf3d38c3e342aa02d1e84dcaf0e8e882d302bf9fdec10ff",
+					"scope": "Two-key PR #2671 delta: ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message; other 39 keys unchanged context",
+					"note": "Tracked audit record: i18n/audits/evidence/vi/ui.updates.service/rollback-delta-765a8b321a4a-vi/record.json"
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -164416,8 +164524,26 @@
 				"date": "2026-12-24",
 				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
+					"result": "clean",
+					"instance": "765a8b321a4a-rb-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/765a8b321a4a-rb-zh-CN.json",
+					"receipt_sha256": "1e915f9ff72760a6e76d8b7734bf52a330f7b9572de6865755897c4387bd82d3",
+					"scope": "Two-key PR #2671 delta: ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message; other 39 keys unchanged context",
+					"note": "Tracked audit record: i18n/audits/evidence/zh-CN/ui.updates.service/rollback-delta-765a8b321a4a-zh-cn/record.json"
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",

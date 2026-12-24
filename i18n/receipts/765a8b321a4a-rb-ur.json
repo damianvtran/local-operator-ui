@@ -1,0 +1,89 @@
+{
+  "schema": 1,
+  "kind": "independent_delta_i18n_audit",
+  "audit_kind": "linguistic_and_mechanical_delta",
+  "round": 1,
+  "agent": "i18n-auditor",
+  "session": "765a8b321a4a",
+  "instance": "765a8b321a4a-rb-ur",
+  "model": "deepseek/deepseek-flash",
+  "independence": "Independent auditor; did not author or modify any translation.",
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "765a8b321a4a",
+    "instance": "765a8b321a4a-rb-ur",
+    "model": "deepseek/deepseek-flash",
+    "independent_from_translator_session": true,
+    "independence": "Independent auditor; did not author or modify any translation."
+  },
+  "locale": "ur",
+  "namespace": "ui.updates.service",
+  "date": "2026-12-24",
+  "head": "abf0318f9deaca3f31b686fbe90c902e59a47a92",
+  "base": "071e447fc62c8580888db705587514dbcbab8bae",
+  "branch": "fix/windows-server-update",
+  "pr": 2671,
+  "scope": "Two-key PR #2671 delta (ur): ui.updates.service.rollback.restored.message and ui.updates.service.rollback.failed.message; other 39 keys unchanged context, not re-audited.",
+  "keys_read": 2,
+  "reviewed_keys": [
+    "ui.updates.service.rollback.restored.message",
+    "ui.updates.service.rollback.failed.message"
+  ],
+  "status": "passed",
+  "result": "clean",
+  "findings": {
+    "blocker": [],
+    "major": [],
+    "minor": [],
+    "nit": []
+  },
+  "severity_counts": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "nit": 0
+  },
+  "sha256": {
+    "en": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+    "ur": "10d4b9a940b6f87b84e849f9ad41633986ea7152297f113dc8059f32eeb05941"
+  },
+  "context_sha256": "69fdce0ca00f773a28932fbe5fb476dcb5a3ea7a980080b68c581ab9267b7ede",
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.updates.service.json",
+      "sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.updates.service.context.json",
+      "sha256": "69fdce0ca00f773a28932fbe5fb476dcb5a3ea7a980080b68c581ab9267b7ede"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/ur/ui.updates.service.json",
+      "sha256": "10d4b9a940b6f87b84e849f9ad41633986ea7152297f113dc8059f32eeb05941"
+    }
+  },
+  "style_and_glossary": [
+    {
+      "repo": "local-operator",
+      "path": "i18n/glossary.md",
+      "sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7"
+    },
+    {
+      "repo": "local-operator",
+      "path": "i18n/style-guides/ur.md",
+      "sha256": "7276e96210fe5f23fd82a39ae4cc0c88b2c1009d3a551d914efc3f61516eddc4"
+    }
+  ],
+  "record": {
+    "path": "i18n/audits/evidence/ur/ui.updates.service/rollback-delta-765a8b321a4a-ur/record.json",
+    "sha256": "e2eb28c414d8438856a4c60746240edd4a6aa7c17a62838ebbb7fe6bfeb8fba6"
+  },
+  "report": {
+    "path": "i18n/audits/evidence/ur/ui.updates.service/rollback-delta-765a8b321a4a-ur/report.md",
+    "sha256": "5f578b5a28a53f55a319c2d473c39d1414ba961a33ce229547bc35a5d2b67df6"
+  },
+  "mechanical": {
+    "path": "i18n/audits/evidence/ur/ui.updates.service/rollback-delta-765a8b321a4a-ur/mechanical.json",
+    "sha256": "e321a82515db58387d249d5b3cf4a8841abc9c876422ce2bd2b47de960a8973a"
+  }
+}
