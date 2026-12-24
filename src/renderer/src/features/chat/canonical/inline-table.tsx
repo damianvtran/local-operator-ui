@@ -141,7 +141,7 @@ function InlineDataGrid({
 											)}
 											onClick={() => onSort(index)}
 											className={cn(
-												"flex min-h-6 w-full items-center gap-1 rounded-sm px-1 py-1.5 font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
+												"-mx-1 flex min-h-6 w-full items-center gap-1 rounded-sm px-1 py-1.5 font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
 												numeric[index] ? "justify-end" : "justify-start",
 											)}
 										>

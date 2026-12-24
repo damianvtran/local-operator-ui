@@ -588,6 +588,13 @@ test("highlighted line, pie, series, scatter and heatmap render emphasis", async
 	);
 	assert.ok(legendBold, "highlightSeries bolds its legend entry");
 	assert.ok(series.querySelector("[data-lo-chart-highlight-band]"));
+	const seriesBars = [...series.querySelectorAll("path[fill=currentColor]")];
+	const highlightedBars = seriesBars.filter(
+		(bar) => bar.getAttribute("data-lo-chart-highlight") === "true",
+	);
+	assert.ok(highlightedBars.length >= 3, "highlightSeries bars are marked");
+	for (const bar of highlightedBars)
+		assert.match(cls(bar), /text-chart-bar-hover/);
 	const seriesDesc = describedText(series)
 		.map((node) => node.textContent)
 		.join(" ");

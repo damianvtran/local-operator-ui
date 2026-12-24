@@ -1196,7 +1196,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 										fill="currentColor"
 										className={cn(
 											DIM_TRANSITION,
-											single && (isActive || categoryHighlighted(bar.category))
+											(single && isActive) || highlighted
 												? HIGHLIGHT_INK
 												: SLOT_INK[bar.series],
 										)}
