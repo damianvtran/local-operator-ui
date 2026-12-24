@@ -40,6 +40,7 @@
 	"ui.chat.pickers.destination_pickers.sign_in_state_unknown": "Estado de inicio de sesión desconocido",
 	"ui.chat.pickers.destination_pickers.signed_in": "Sesión iniciada",
 	"ui.chat.pickers.destination_pickers.needs_sign_in660cb8": "Requiere iniciar sesión",
+	"ui.chat.pickers.destination_pickers.recents": "Recientes",
 	"ui.chat.pickers.destination_pickers.the_default_was_not_saved": "No se guardó el valor predeterminado",
 	"ui.chat.pickers.destination_pickers.this_pane_has_not_resolved_a_model_to_change": "{refused} Este panel no ha resuelto qué modelo cambiar.",
 	"ui.chat.pickers.destination_pickers.show_all_supported_models": "Mostrar todos los modelos compatibles",

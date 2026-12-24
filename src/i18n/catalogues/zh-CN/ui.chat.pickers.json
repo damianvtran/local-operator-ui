@@ -40,6 +40,7 @@
 	"ui.chat.pickers.destination_pickers.sign_in_state_unknown": "登录状态未知",
 	"ui.chat.pickers.destination_pickers.signed_in": "已登录",
 	"ui.chat.pickers.destination_pickers.needs_sign_in660cb8": "需要登录",
+	"ui.chat.pickers.destination_pickers.recents": "最近使用",
 	"ui.chat.pickers.destination_pickers.the_default_was_not_saved": "默认值未保存",
 	"ui.chat.pickers.destination_pickers.this_pane_has_not_resolved_a_model_to_change": "{refused} 此窗格尚未解析出可更改的模型。",
 	"ui.chat.pickers.destination_pickers.show_all_supported_models": "显示所有支持的模型",
