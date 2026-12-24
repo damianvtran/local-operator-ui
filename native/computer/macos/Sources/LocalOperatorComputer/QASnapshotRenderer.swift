@@ -188,6 +188,122 @@ public final class QASnapshotRenderer {
             description: "Pill while listening + thinking (Stop visible, 192pt lane shows 'Steer this task…', waveform hidden)"
         ))
 
+        // 2c. Pill — Non-blocking processing waveform motif QA suite (dark/light, traveling sweep frames,
+        //     Reduce Motion static arch, parallel follow-up live speech blending, RTL).
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-processing-dark-f1.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            liveCue: .verifying,
+            waveformPreview: (level: 0.0, phase: 0.35, reducedMotion: false),
+            processingPreview: true,
+            description: "Pill processing waveform motif (quiet, phase=0.35s, dark — replaces literal 'Checking your voice…' text)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-processing-dark-f2.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            liveCue: .verifying,
+            waveformPreview: (level: 0.0, phase: 0.72, reducedMotion: false),
+            processingPreview: true,
+            description: "Pill processing waveform motif (quiet, phase=0.72s, dark — second frame proving traveling crest)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-processing-light-f1.png",
+            appearance: .aqua,
+            backdrop: .light,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            liveCue: .verifying,
+            waveformPreview: (level: 0.0, phase: 0.35, reducedMotion: false),
+            processingPreview: true,
+            description: "Pill processing waveform motif (quiet, phase=0.35s, light — full-opacity sRGB hintInk->liveInk blend)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-processing-reduced-motion-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            liveCue: .verifying,
+            waveformPreview: (level: 0.0, phase: 0.35, reducedMotion: true),
+            processingPreview: true,
+            description: "Pill processing waveform under Reduce Motion (calm static center-weighted arch, dark)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-processing-reduced-motion-light.png",
+            appearance: .aqua,
+            backdrop: .light,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            liveCue: .verifying,
+            waveformPreview: (level: 0.0, phase: 0.35, reducedMotion: true),
+            processingPreview: true,
+            description: "Pill processing waveform under Reduce Motion (calm static center-weighted arch, light)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-processing-parallel-speech-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            liveCue: .verifying,
+            waveformPreview: (level: 0.65, phase: 0.35, reducedMotion: false),
+            processingPreview: true,
+            description: "Pill processing waveform blended with parallel follow-up live speech (level=0.65, dark)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-processing-parallel-speech-light.png",
+            appearance: .aqua,
+            backdrop: .light,
+            micState: .speechDetected,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            liveCue: .verifying,
+            waveformPreview: (level: 0.65, phase: 0.35, reducedMotion: false),
+            processingPreview: true,
+            description: "Pill processing waveform blended with parallel follow-up live speech (level=0.65, light)"
+        ))
+        artifacts.append(try renderPillSnapshot(
+            to: outputDir,
+            filename: "pill-wave-processing-rtl-dark.png",
+            appearance: .darkAqua,
+            backdrop: .dark,
+            micState: .listening,
+            taskState: .idle,
+            partialSpeech: nil,
+            draft: nil,
+            rtl: true,
+            liveCue: .verifying,
+            waveformPreview: (level: 0.0, phase: 0.35, reducedMotion: false),
+            processingPreview: true,
+            description: "Pill processing waveform mirrored right-to-left under RTL layout direction (dark)"
+        ))
+
         // 3. Pill — Speech detected (44% live motif + waveform + partial)
         artifacts.append(try renderPillSnapshot(
             to: outputDir,
@@ -407,7 +523,9 @@ public final class QASnapshotRenderer {
                 partialSpeech: nil,
                 draft: nil,
                 liveCue: .verifying,
-                description: "Voice Lock live: verifying (mic.fill live tint, 'Checking your voice…' hint, no waveform)"
+                waveformPreview: (level: 0.0, phase: 0.35, reducedMotion: false),
+                processingPreview: true,
+                description: "Voice Lock live: verifying (mic.fill live tint, processing waveform motif, no literal status text)"
             ))
             artifacts.append(try renderPillSnapshot(
                 to: outputDir,
@@ -1420,11 +1538,27 @@ public final class QASnapshotRenderer {
         )
         liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .verifying)
         check(
-            !liveRow.showsWaveform && liveRow.waveformView.isHidden
+            liveRow.showsWaveform
+                && !liveRow.waveformView.isHidden
+                && liveRow.waveformView.isProcessing
                 && !liveRow.waveformView.isDisplayLinkActive
-                && placeholder(liveRow) == L10n.t("pill.placeholder.verifying")
+                && placeholder(liveRow).isEmpty
+                && placeholder(liveRow) != L10n.t("pill.placeholder.verifying")
                 && micValue(liveRow) == L10n.t("pill.mic.a11y_verifying"),
-            "Verifying cue hides waveform and shows its own hint and VoiceOver value"
+            "Verifying cue renders processing waveform motif with no literal checking text and preserves VoiceOver verifying value"
+        )
+        // Focusing inputField during .verifying still allows typing immediately without showing "Checking your voice…".
+        check(
+            livePanel.makeFirstResponder(liveRow.inputField)
+                && !liveRow.showsWaveform
+                && liveRow.waveformView.isHidden
+                && placeholder(liveRow) != L10n.t("pill.placeholder.verifying"),
+            "Focusing inputField while verifying switches cleanly to typing without displaying literal checking text"
+        )
+        liveRow.resignEmptyInputFocusForVoice()
+        check(
+            liveRow.showsWaveform && liveRow.waveformView.isProcessing,
+            "Resigning empty focus during verifying restores processing waveform"
         )
         liveRow.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
         check(
@@ -1504,11 +1638,17 @@ public final class QASnapshotRenderer {
         if let row = cached.inputField?.superview as? PillRowView {
             cached.updateState(source: .directUI, micState: .listening, taskState: .idle)
             cached.setLiveCue(source: .directUI, .verifying)
-            check(placeholder(row) == L10n.t("pill.placeholder.verifying"), "Offscreen controller entered checking")
+            check(
+                row.showsWaveform
+                    && !row.waveformView.isHidden
+                    && row.waveformView.isProcessing
+                    && placeholder(row).isEmpty,
+                "Offscreen controller entered processing waveform without literal checking text"
+            )
             cached.updateState(source: .directUI, micState: .listening, taskState: .thinking(step: nil))
             cached.setLiveCue(source: .directUI, .verifying)
             cached.updateState(source: .directUI, micState: .listening, taskState: .idle)
-            check(row.showsWaveform && placeholder(row).isEmpty, "Checking cannot return when a working turn settles")
+            check(row.showsWaveform && !row.waveformView.isProcessing && placeholder(row).isEmpty, "Checking cannot return when a working turn settles")
             cached.setLiveCue(source: .directUI, .retry)
             cached.updateState(source: .directUI, micState: .speechDetected, taskState: .idle)
             check(row.showsWaveform && placeholder(row).isEmpty, "Speech clears retry without disclosing words")
@@ -1695,6 +1835,7 @@ public final class QASnapshotRenderer {
         liveCue: PillLiveCue? = nil,
         finalizedUserLine: String? = nil,
         waveformPreview: (level: CGFloat, phase: CGFloat, reducedMotion: Bool)? = nil,
+        processingPreview: Bool? = nil,
         description: String
     ) throws -> RenderedArtifact {
         let canvasSize = NSSize(width: 432, height: 120)
@@ -1717,7 +1858,8 @@ public final class QASnapshotRenderer {
                 row.waveformView.setPreview(
                     level: preview.level,
                     phase: preview.phase,
-                    reducedMotion: preview.reducedMotion
+                    reducedMotion: preview.reducedMotion,
+                    processing: processingPreview
                 )
             }
             row.layoutSubtreeIfNeeded()

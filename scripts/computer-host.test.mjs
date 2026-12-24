@@ -6732,6 +6732,10 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 			if (req.url === "/voice/cue") {
 				h.cueCalls.push(params);
 				h.delivery.push(params.cue);
+				if (h.cueOverride) {
+					const handled = h.cueOverride(params, res, env, reply);
+					if (handled) return;
+				}
 				if (params.cue === "working" && h.holdWorking) {
 					h.holdWorking((applied) => reply(res, env, { applied }));
 					return;
@@ -6938,6 +6942,9 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		},
 		onVoiceLockNotice: (notice) => h.notices.push(notice),
 		liveFlushDrainMs: options.liveFlushDrainMs ?? 600,
+		...(options.voiceVerifyingWatchdogMs !== undefined
+			? { voiceVerifyingWatchdogMs: options.voiceVerifyingWatchdogMs }
+			: {}),
 		...(options.now ? { now: options.now } : {}),
 		log: {
 			info: (line) => h.info.push(line),
@@ -20023,4 +20030,281 @@ server.listen(0, "127.0.0.1", () => {
 		}
 		cleanup();
 	}
+});
+
+test("Stage B cue recovery: working returning stale or HTTP failure never poisons lastRelayedLiveCue and recovers Swift out of verifying", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "recover-verifying-bind";
+		const conn = await h.startLive(binding);
+
+		// Part A: POST /voice/cue("working") returns { applied: false } ("stale").
+		h.holdWorking = (done) => done(false);
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+		await waitUntil(
+			() => h.cues().includes("verifying"),
+			3_000,
+			"verifying cue",
+		);
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 1,
+			segment_seq: 1,
+			text: "open calendar",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() =>
+				h.cues().length >= 3 &&
+				h.cues()[0] === "verifying" &&
+				h.cues()[1] === "working" &&
+				h.cues()[2] === "listening",
+			3_000,
+			"stale working triggers listening recovery cue",
+		);
+		assert.deepEqual(h.cues().slice(0, 3), [
+			"verifying",
+			"working",
+			"listening",
+		]);
+		assert.equal(h.manager.getVoiceLockLiveState().cue, "listening");
+
+		// Dedup must NOT be poisoned: a subsequent verifying -> listening round-trip works cleanly.
+		h.holdWorking = null;
+		h.reset();
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 2 });
+		conn.sendJson({ type: "status", state: "listening", episode_id: 2 });
+		await waitUntil(
+			() => h.cues().length >= 2,
+			3_000,
+			"post-recovery round trip",
+		);
+		assert.deepEqual(h.cues(), ["verifying", "listening"]);
+
+		// Part B: POST /voice/cue("working") fails with HTTP 500 ("unsupported" transport failure).
+		h.reset();
+		let failedOnce = false;
+		h.cueOverride = (params, res) => {
+			if (params.cue === "working" && !failedOnce) {
+				failedOnce = true;
+				res.writeHead(500, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						ok: false,
+						error: { code: "internal", message: "boom" },
+					}),
+				);
+				return true;
+			}
+			return false;
+		};
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 3 });
+		await waitUntil(
+			() => h.cues().includes("verifying"),
+			3_000,
+			"verifying before 500",
+		);
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 3,
+			segment_seq: 2,
+			text: "open notes",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() =>
+				h.cues().length >= 3 &&
+				h.cues()[0] === "verifying" &&
+				h.cues()[1] === "working" &&
+				h.cues()[2] === "listening",
+			3_000,
+			"failed working triggers listening recovery cue",
+		);
+		assert.deepEqual(h.cues().slice(0, 3), [
+			"verifying",
+			"working",
+			"listening",
+		]);
+		h.cueOverride = null;
+	});
+});
+
+test("Stage B verifying watchdog expires after timeout, relays listening, and clears dedup", async () => {
+	await withRoutedMic(
+		async (h) => {
+			const binding = "watchdog-bind";
+			const conn = await h.startLive(binding);
+
+			// 1. Stuck verifying triggers watchdog -> relays "listening" and resets state.
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+			await waitUntil(
+				() => h.cues().includes("verifying"),
+				3_000,
+				"initial verifying",
+			);
+			await waitUntil(
+				() => h.cues().length >= 2 && h.cues()[1] === "listening",
+				3_000,
+				"watchdog relays listening recovery",
+			);
+			assert.deepEqual(h.cues(), ["verifying", "listening"]);
+			assert.equal(h.manager.getVoiceLockLiveState().cue, "listening");
+
+			// 2. Subsequent verifying is NOT suppressed by stale dedup and can settle normally before timeout.
+			h.reset();
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 2 });
+			await waitUntil(
+				() => h.cues().includes("verifying"),
+				3_000,
+				"second verifying",
+			);
+			conn.sendJson({
+				type: "transcript.admitted",
+				episode_id: 2,
+				segment_seq: 1,
+				text: "check reminders",
+				admission: { admitted: true, assistant_reply: "All clear." },
+			});
+			await waitUntil(
+				() => h.hudDisplayCalls.length === 1,
+				3_000,
+				"admitted answer",
+			);
+			await new Promise((r) => setTimeout(r, 220));
+			assert.deepEqual(
+				h.cues(),
+				["verifying", "working"],
+				"watchdog cancelled on transcript.admitted must not emit a spurious listening cue",
+			);
+		},
+		true,
+		{ voiceVerifyingWatchdogMs: 120 },
+	);
+});
+
+test("Stage A parallel FIFO queuing: phrase #2 never aborts in-flight phrase #1 and both complete in FIFO order", async () => {
+	await withRoutedMic(async (h, press) => {
+		const send = await stageAMic(h, press);
+		const submittedOrder = [];
+		let firstAborted = false;
+		let releaseFirst = null;
+		let callCount = 0;
+
+		h.utterance = (res) => {
+			callCount += 1;
+			const idx = callCount;
+			if (idx === 1) {
+				submittedOrder.push("phrase-1-start");
+				res.on("close", () => {
+					if (!res.writableEnded) firstAborted = true;
+				});
+				releaseFirst = () => {
+					submittedOrder.push("phrase-1-end");
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							result: {
+								text: "first phrase",
+								admission: { status: "admitted" },
+							},
+						}),
+					);
+				};
+				return;
+			}
+			submittedOrder.push(`phrase-${idx}-start`);
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					result: {
+						text: "second phrase",
+						admission: { status: "admitted" },
+					},
+				}),
+			);
+			submittedOrder.push(`phrase-${idx}-end`);
+		};
+
+		const ack1 = send({ text: "first phrase" });
+		await waitUntil(() => releaseFirst !== null, 3_000, "phrase #1 in flight");
+
+		// Phrase #2 arrives while phrase #1's POST /utterance is STILL in flight!
+		const ack2 = send({ text: "second phrase" });
+		await new Promise((r) => setTimeout(r, 100));
+
+		assert.equal(
+			firstAborted,
+			false,
+			"phrase #2 MUST NOT abort in-flight phrase #1",
+		);
+		assert.equal(
+			callCount,
+			1,
+			"phrase #2 waits in FIFO queue behind phrase #1",
+		);
+
+		// Release phrase #1 -> both #1 and #2 complete in exact FIFO order!
+		releaseFirst();
+		await waitUntil(
+			() => Boolean(ack1()) && Boolean(ack2()),
+			3_000,
+			"both acks landed",
+		);
+
+		assert.equal(firstAborted, false);
+		assert.equal(ack1().accepted, true);
+		assert.equal(ack1().partial_transcript, "first phrase");
+		assert.equal(ack2().accepted, true);
+		assert.equal(ack2().partial_transcript, "second phrase");
+		assert.deepEqual(submittedOrder, [
+			"phrase-1-start",
+			"phrase-1-end",
+			"phrase-2-start",
+			"phrase-2-end",
+		]);
+		const admittedTranscripts = h.ackCalls
+			.filter((a) => a.partial_transcript)
+			.map((a) => a.partial_transcript);
+		assert.deepEqual(admittedTranscripts, ["first phrase", "second phrase"]);
+	}, false);
+});
+
+test("Stage A explicit cancel: direct_cancel stop_button aborts in-flight phrase #1 and queued phrase #2", async () => {
+	await withRoutedMic(async (h, press) => {
+		const send = await stageAMic(h, press);
+		let firstAborted = false;
+		let firstArrived = false;
+		let callCount = 0;
+
+		h.utterance = (res) => {
+			callCount += 1;
+			firstArrived = true;
+			res.on("close", () => {
+				if (!res.writableEnded) firstAborted = true;
+			});
+		};
+
+		send({ text: "first phrase" });
+		await waitUntil(() => firstArrived, 3_000, "phrase #1 arrived");
+		send({ text: "queued phrase" });
+
+		// Explicit user stop MUST abort both in-flight phrase #1 and prevent queued phrase #2 from posting.
+		h.pushEvent({
+			kind: "direct_cancel",
+			binding_id: "direct-round3",
+			request_id: "bbbbbbbb-bbbb-4bbb-8bbb-000000000001",
+			reason: "stop_button",
+		});
+
+		await waitUntil(
+			() => firstAborted,
+			3_000,
+			"phrase #1 aborted on explicit stop",
+		);
+		await new Promise((r) => setTimeout(r, 120));
+		assert.equal(
+			callCount,
+			1,
+			"queued phrase #2 must never post after explicit stop",
+		);
+	}, false);
 });

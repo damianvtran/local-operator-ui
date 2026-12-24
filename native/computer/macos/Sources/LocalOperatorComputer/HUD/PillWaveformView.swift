@@ -41,6 +41,7 @@ public final class PillWaveformView: NSView {
 
     public private(set) var isActive: Bool = false
     public private(set) var isVerifiedSpeech: Bool = false
+    public private(set) var isProcessing: Bool = false
 
     public var isDisplayLinkActive: Bool {
         displayLink != nil
@@ -60,14 +61,17 @@ public final class PillWaveformView: NSView {
     private var displayedLevel: CGFloat = 0.0
     private var targetLevel: CGFloat = 0.0
     private var phaseSeconds: CGFloat = 0.0
+    private var processingStartTime: CFTimeInterval?
+    private var processingPhaseSeconds: Double = 0.0
     private var tickAccumulator: Double = 0.0
     private var lastTimestamp: CFTimeInterval?
     private var reducedMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
 
     // Deterministic preview overrides used by `--render-qa-snapshots` and headless tests.
     private var previewLevel: CGFloat?
-    private var previewPhase: CGFloat?
+    private var previewPhase: Double?
     private var previewReducedMotion: Bool?
+    private var previewProcessing: Bool?
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -84,10 +88,20 @@ public final class PillWaveformView: NSView {
         setAccessibilityElement(false)
     }
 
-    public func configure(active: Bool, verifiedSpeech: Bool) {
-        let changed = (isActive != active) || (isVerifiedSpeech != verifiedSpeech)
+    public func configure(active: Bool, verifiedSpeech: Bool, processing: Bool = false) {
+        let wasProcessing = isProcessing
+        let changed = (isActive != active) || (isVerifiedSpeech != verifiedSpeech) || (isProcessing != processing)
         isActive = active
         isVerifiedSpeech = verifiedSpeech
+        isProcessing = processing
+        if processing && !wasProcessing {
+            // Start each processing sweep cleanly at the leading edge using monotonic wall time.
+            processingStartTime = CACurrentMediaTime()
+            processingPhaseSeconds = 0.0
+        } else if !processing && wasProcessing {
+            processingStartTime = nil
+            processingPhaseSeconds = 0.0
+        }
         if !active {
             stopDisplayLink(resetLevel: true)
         } else {
@@ -100,11 +114,19 @@ public final class PillWaveformView: NSView {
 
     /// Injects deterministic offscreen preview state for QA snapshots, immediately stopping any
     /// running `CADisplayLink` so snapshot captures remain strictly frame-accurate and zero-CPU.
-    public func setPreview(level: CGFloat?, phase: CGFloat?, reducedMotion: Bool = false) {
+    public func setPreview(
+        level: CGFloat?,
+        phase: CGFloat? = nil,
+        reducedMotion: Bool? = nil,
+        processing: Bool? = nil,
+        phaseSeconds: Double? = nil
+    ) {
         previewLevel = level
-        previewPhase = phase
-        previewReducedMotion = (level != nil || phase != nil) ? reducedMotion : nil
-        if previewLevel != nil || previewPhase != nil {
+        previewPhase = phaseSeconds ?? phase.map { Double($0) }
+        previewProcessing = processing
+        let hasOverride = previewLevel != nil || previewPhase != nil || previewProcessing != nil
+        previewReducedMotion = hasOverride ? (reducedMotion ?? false) : nil
+        if hasOverride {
             stopDisplayLink(resetLevel: false)
         } else {
             syncDisplayLinkState()
@@ -128,7 +150,7 @@ public final class PillWaveformView: NSView {
         if shouldRunDisplayLink {
             startDisplayLinkIfNeeded()
         } else {
-            stopDisplayLink(resetLevel: previewLevel == nil && previewPhase == nil)
+            stopDisplayLink(resetLevel: !hasPreviewOverride)
         }
     }
 
@@ -158,11 +180,55 @@ public final class PillWaveformView: NSView {
         guard geometry.capsuleCount > 0 else { return }
 
         let tokens = HUDPalette.tokens(for: effectiveAppearance)
-        let fillColor = isVerifiedSpeech ? tokens.liveInk : tokens.hintInk
         let effectiveLevel = previewLevel ?? displayedLevel
-        let effectivePhase = previewPhase ?? phaseSeconds
         let effectiveReducedMotion = previewReducedMotion ?? reducedMotion
+        let effectiveProcessing = previewProcessing ?? isProcessing
         let centerY = bounds.height / 2.0
+
+        if effectiveProcessing {
+            let effectiveProcessingPhase = previewPhase ?? processingPhaseSeconds
+            let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
+                || (superview?.userInterfaceLayoutDirection == .rightToLeft)
+            let hintRGB = Self.sRGBComponents(of: tokens.hintInk)
+            let liveRGB = Self.sRGBComponents(of: tokens.liveInk)
+
+            ctx.saveGState()
+            for idx in 0..<geometry.capsuleCount {
+                let h = geometry.processingBarHeight(
+                    at: idx,
+                    level: Float(effectiveLevel),
+                    phaseSeconds: effectiveProcessingPhase,
+                    reducedMotion: effectiveReducedMotion,
+                    isRTL: isRTL
+                )
+                let blend = geometry.processingAccentBlend(
+                    at: idx,
+                    level: Float(effectiveLevel),
+                    phaseSeconds: effectiveProcessingPhase,
+                    reducedMotion: effectiveReducedMotion,
+                    isRTL: isRTL
+                )
+                let x = geometry.x(at: idx)
+                let y = centerY - h / 2.0
+                let rect = CGRect(
+                    x: x,
+                    y: y,
+                    width: PillWaveformGeometry.capsuleWidth,
+                    height: h
+                )
+                let radius = min(PillWaveformGeometry.cornerRadius, h / 2.0)
+                let capsulePath = CGPath(roundedRect: rect, cornerWidth: radius, cornerHeight: radius, transform: nil)
+                let color = Self.interpolateSRGB(from: hintRGB, to: liveRGB, t: blend)
+                ctx.setFillColor(color.cgColor)
+                ctx.addPath(capsulePath)
+                ctx.fillPath()
+            }
+            ctx.restoreGState()
+            return
+        }
+
+        let fillColor = isVerifiedSpeech ? tokens.liveInk : tokens.hintInk
+        let effectivePhase = previewPhase.map { CGFloat($0) } ?? phaseSeconds
 
         let path = CGMutablePath()
         for idx in 0..<geometry.capsuleCount {
@@ -191,15 +257,42 @@ public final class PillWaveformView: NSView {
         ctx.restoreGState()
     }
 
+    private static func sRGBComponents(of color: NSColor) -> (r: CGFloat, g: CGFloat, b: CGFloat) {
+        if let converted = color.usingColorSpace(.sRGB) {
+            return (converted.redComponent, converted.greenComponent, converted.blueComponent)
+        }
+        if let converted = color.usingColorSpace(.deviceRGB) {
+            return (converted.redComponent, converted.greenComponent, converted.blueComponent)
+        }
+        return (0.5, 0.5, 0.5)
+    }
+
+    private static func interpolateSRGB(
+        from a: (r: CGFloat, g: CGFloat, b: CGFloat),
+        to b: (r: CGFloat, g: CGFloat, b: CGFloat),
+        t: CGFloat
+    ) -> NSColor {
+        let clamped = min(1.0, max(0.0, t))
+        return NSColor(
+            srgbRed: a.r + (b.r - a.r) * clamped,
+            green: a.g + (b.g - a.g) * clamped,
+            blue: a.b + (b.b - a.b) * clamped,
+            alpha: 1.0
+        )
+    }
+
     // MARK: - Display Link Management
+
+    private var hasPreviewOverride: Bool {
+        previewLevel != nil || previewPhase != nil || previewProcessing != nil
+    }
 
     private var shouldRunDisplayLink: Bool {
         isActive
             && !isHiddenOrHasHiddenAncestor
             && window != nil
             && (window?.isVisible == true)
-            && previewLevel == nil
-            && previewPhase == nil
+            && !hasPreviewOverride
     }
 
     private func frameRateRange(reducedMotion: Bool) -> CAFrameRateRange {
@@ -232,6 +325,8 @@ public final class PillWaveformView: NSView {
             displayedLevel = 0.0
             targetLevel = 0.0
             phaseSeconds = 0.0
+            processingStartTime = nil
+            processingPhaseSeconds = 0.0
         }
     }
 
@@ -255,6 +350,14 @@ public final class PillWaveformView: NSView {
             phaseSeconds += CGFloat(min(dt, 0.25))
             if phaseSeconds > 10_000 {
                 phaseSeconds = phaseSeconds.truncatingRemainder(dividingBy: 42.0)
+            }
+            if isProcessing {
+                let wallNow = CACurrentMediaTime()
+                let start = processingStartTime ?? wallNow
+                if processingStartTime == nil {
+                    processingStartTime = start
+                }
+                processingPhaseSeconds = max(0.0, wallNow - start)
             }
         }
 

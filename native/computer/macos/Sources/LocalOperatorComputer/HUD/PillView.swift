@@ -490,10 +490,11 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     }
 
     /// True whenever the full-width listening waveform owns the input lane instead of placeholder copy.
+    /// `.verifying` keeps the waveform mounted in processing mode rather than swapping to literal status text.
     public var showsWaveform: Bool {
         guard !isCompactMicMode else { return false }
         guard micState == .listening || micState == .speechDetected else { return false }
-        guard liveCue == nil else { return false }
+        guard liveCue == nil || liveCue == .verifying else { return false }
         guard taskState == .idle || taskState == .paused else { return false }
         guard !isSendingDraft else { return false }
         guard (partialSpeechText ?? "").isEmpty else { return false }
@@ -514,7 +515,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
     }
 
     public func stopWaveformAnimation() {
-        waveformView.configure(active: false, verifiedSpeech: false)
+        waveformView.configure(active: false, verifiedSpeech: false, processing: false)
     }
 
     public func refreshAccessibilityMotion() {
@@ -532,7 +533,12 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
         self.taskState = taskState
         self.partialSpeechText = partialSpeech
         // A live cue describes an open microphone; with the mic off/muted it would be a lie.
-        self.liveCue = micState == .listening && !taskState.isWorking ? liveCue : nil
+        // Preserve `.verifying` across `.speechDetected` so parallel follow-up speech blends
+        // live amplitude on top of the processing waveform motif, while `.retry`/`.reconnecting`
+        // still clear immediately when new speech begins.
+        let micOpen = (micState == .listening || micState == .speechDetected)
+        let allowsCue = !taskState.isWorking && (liveCue == .verifying ? micOpen : micState == .listening)
+        self.liveCue = allowsCue ? liveCue : nil
         applyState()
     }
 
@@ -632,7 +638,7 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             NSLayoutConstraint.deactivate(fullModeConstraints)
             brandView.isHidden = true
             inputField.isHidden = true
-            waveformView.configure(active: false, verifiedSpeech: false)
+            waveformView.configure(active: false, verifiedSpeech: false, processing: false)
             waveformView.isHidden = true
             stopButton.isHidden = true
             micButton.menu = buildCompactContextMenu()
@@ -767,16 +773,21 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
 
         let isRTL = (userInterfaceLayoutDirection == .rightToLeft)
         inputField.alignment = isRTL ? .right : .left
+        waveformView.userInterfaceLayoutDirection = userInterfaceLayoutDirection
 
         if showsWaveform {
             waveformView.isHidden = false
-            waveformView.configure(active: true, verifiedSpeech: micState == .speechDetected)
+            waveformView.configure(
+                active: true,
+                verifiedSpeech: micState == .speechDetected,
+                processing: liveCue == .verifying
+            )
             inputField.placeholderAttributedString = nil
             inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
             return
         }
 
-        waveformView.configure(active: false, verifiedSpeech: false)
+        waveformView.configure(active: false, verifiedSpeech: false, processing: false)
         waveformView.isHidden = true
 
         let placeholderText: String
@@ -816,14 +827,11 @@ public final class PillRowView: NSView, NSTextFieldDelegate {
             placeholderText = L10n.t("pill.placeholder.reconnecting")
             placeholderColor = tokens.hintInk
             inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
-        } else if micState == .listening, liveCue == .verifying {
-            placeholderText = L10n.t("pill.placeholder.verifying")
-            placeholderColor = tokens.hintInk
-            inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))
         } else if micState == .listening || micState == .speechDetected {
             // Speech with no partial text is the normal case in Voice Lock live mode, which never
-            // shows unverified words. It must keep saying "Listening…": falling through to the
-            // idle hint made the Pill look switched off for exactly as long as the user spoke.
+            // shows unverified words. `.verifying` renders the processing waveform motif instead of
+            // literal "Checking your voice…" text, so when the input field is focused for typing it
+            // stays on the calm listening hint.
             placeholderText = L10n.t("pill.placeholder.listening")
             placeholderColor = tokens.hintInk
             inputField.setAccessibilityLabel(L10n.t("pill.input.a11y_label"))

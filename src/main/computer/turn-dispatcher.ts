@@ -231,6 +231,12 @@ export interface TurnDispatcherDeps {
 	) => void;
 	onTaskLaunched: () => void;
 	onMarkLiveCueConsumed: () => void;
+	/**
+	 * Invoked when Stage B `POST /voice/cue("working")` returns `"stale"`/`"unsupported"`
+	 * or rejects before applying so the host clears dedup state and relays `"listening"`
+	 * if the live bridge is still open, preventing Swift from stranding in `.verifying`.
+	 */
+	onResetStaleLiveCue?: (bindingId: string) => void;
 	/** Check whether voice output is currently enabled and unmuted for this session (V8). */
 	isVoiceSpeakEligible?: (bindingId: string, sessionId: string) => boolean;
 	/**
@@ -269,6 +275,17 @@ export class ComputerTurnDispatcher {
 	private readonly turnTimers = new Map<
 		string,
 		ReturnType<typeof setTimeout>
+	>();
+	/** Per-binding FIFO promise tail serializing Stage A `/v1/desktop/voice/utterance` admissions. */
+	private readonly stageAUtteranceQueues = new Map<string, Promise<void>>();
+	/**
+	 * Dedicated AbortControllers for queued/in-flight Stage A utterance admissions per binding.
+	 * Cancelled ONLY on explicit stop/cancel (`abortBindingTask`), session revocation
+	 * (`abortTasksForSession`), or shutdown (`abortAll`) — NEVER when phrase #2 arrives!
+	 */
+	private readonly stageAUtteranceControllers = new Map<
+		string,
+		Set<{ controller: AbortController; sessionId: string | null }>
 	>();
 
 	constructor(deps: TurnDispatcherDeps) {
@@ -359,11 +376,18 @@ export class ComputerTurnDispatcher {
 		});
 	}
 
-	/** Abort and remove any active task for `bindingId` synchronously. */
+	/** Abort and remove any active task and queued Stage A utterances for `bindingId` synchronously. */
 	abortBindingTask(bindingId: string): ActiveDirectTask | undefined {
 		this.clearThinkingTimer(bindingId);
 		const held = this.bargeInPendingBindings.delete(bindingId);
 		this.bargeInReleaseWaiters.delete(bindingId);
+		const queuedStageA = this.stageAUtteranceControllers.get(bindingId);
+		if (queuedStageA) {
+			for (const entry of queuedStageA) {
+				entry.controller.abort();
+			}
+			this.stageAUtteranceControllers.delete(bindingId);
+		}
 		const existing = this.activeDirectTasks.get(bindingId);
 		if (existing) {
 			existing.controller.abort();
@@ -374,10 +398,17 @@ export class ComputerTurnDispatcher {
 		return existing;
 	}
 
-	/** Abort all tasks belonging to a revoked session ID. */
+	/** Abort all tasks and queued Stage A utterances belonging to a revoked session ID. */
 	abortTasksForSession(sessionId: string): void {
 		if (this.lastSubmission?.sessionId === sessionId)
 			this.lastSubmission = null;
+		for (const entries of this.stageAUtteranceControllers.values()) {
+			for (const entry of entries) {
+				if (entry.sessionId === sessionId) {
+					entry.controller.abort();
+				}
+			}
+		}
 		for (const [bindingId, task] of this.activeDirectTasks) {
 			if (task.sessionId === sessionId) {
 				this.clearThinkingTimer(bindingId);
@@ -386,7 +417,7 @@ export class ComputerTurnDispatcher {
 		}
 	}
 
-	/** Abort all active tasks on poller stop / shutdown. */
+	/** Abort all active tasks and queued Stage A utterances on poller stop / shutdown. */
 	abortAll(): void {
 		this.lastSubmission = null;
 		for (const timer of this.turnTimers.values()) {
@@ -395,6 +426,13 @@ export class ComputerTurnDispatcher {
 		this.turnTimers.clear();
 		this.bargeInPendingBindings.clear();
 		this.bargeInReleaseWaiters.clear();
+		for (const entries of this.stageAUtteranceControllers.values()) {
+			for (const entry of entries) {
+				entry.controller.abort();
+			}
+		}
+		this.stageAUtteranceControllers.clear();
+		this.stageAUtteranceQueues.clear();
 		for (const task of this.activeDirectTasks.values()) {
 			task.controller.abort();
 		}
@@ -1131,7 +1169,15 @@ export class ComputerTurnDispatcher {
 		});
 	}
 
-	/** Path 2: Stage A local VAD `voice_utterance` from companion. */
+	/**
+	 * Path 2: Stage A local VAD `voice_utterance` from companion.
+	 *
+	 * Uses a per-binding FIFO promise queue with dedicated `AbortController`s so speaking
+	 * phrase #2 while phrase #1's `POST /v1/desktop/voice/utterance` is still in flight
+	 * NEVER aborts phrase #1: phrase #1 completes admission and starts its turn observer,
+	 * then phrase #2 submits and steers right behind it in spoken order. Explicit Stop/Esc/
+	 * HUD-close (`abortBindingTask`) cancels every queued and in-flight utterance immediately.
+	 */
 	dispatchVoiceUtterance(
 		bindingId: string,
 		requestId: string,
@@ -1151,341 +1197,296 @@ export class ComputerTurnDispatcher {
 			? (this.deps.getVoiceOwner() ?? undefined)
 			: undefined;
 
-		// D7: If a Stage A voice utterance arrives while an active turn is paused under
-		// a temporary barge-in hold, evaluate admission BEFORE superseding the existing
-		// task so bystander / insufficient-audio clips restore the original turn cleanly!
-		const heldExistingTask = this.bargeInPendingBindings.has(bindingId)
-			? this.activeDirectTasks.get(bindingId)
-			: undefined;
-		if (heldExistingTask && !heldExistingTask.controller.signal.aborted) {
-			const probeController = new AbortController();
-			const onExistingAbort = () => probeController.abort();
-			heldExistingTask.controller.signal.addEventListener(
-				"abort",
-				onExistingAbort,
-				{ once: true },
-			);
-			void (async () => {
+		const utteranceController = new AbortController();
+		const queueEntry: {
+			controller: AbortController;
+			sessionId: string | null;
+		} = {
+			controller: utteranceController,
+			sessionId: this.deps.leaseManager.getBindingSessionId(bindingId),
+		};
+		let controllers = this.stageAUtteranceControllers.get(bindingId);
+		if (!controllers) {
+			controllers = new Set();
+			this.stageAUtteranceControllers.set(bindingId, controllers);
+		}
+		controllers.add(queueEntry);
+		this.deps.onTaskLaunched();
+
+		const hasLaterQueuedUtterance = (): boolean => {
+			const set = this.stageAUtteranceControllers.get(bindingId);
+			if (!set) return false;
+			for (const item of set) {
+				if (item !== queueEntry && !item.controller.signal.aborted) {
+					return true;
+				}
+			}
+			return false;
+		};
+
+		const releaseBargeInIfIdleQueue = (wasBargeInHeld: boolean): void => {
+			if (wasBargeInHeld && !hasLaterQueuedUtterance()) {
+				this.releaseBargeInPending(bindingId);
+			}
+		};
+
+		const runQueuedUtterance = async (): Promise<void> => {
+			let preObserveSeq: number | undefined;
+			let transferredPreObserveToTask = false;
+			try {
+				if (
+					utteranceController.signal.aborted ||
+					owner?.controller.signal.aborted
+				) {
+					return;
+				}
+
+				const wasBargeInHeld = this.bargeInPendingBindings.has(bindingId);
+				let bound: BoundSessionInfo | null;
 				try {
-					let bound: BoundSessionInfo | null;
-					try {
-						bound = await this.deps.leaseManager.bindSessionOnce(
-							bindingId,
-							probeController.signal,
-							true,
-						);
-					} catch (error) {
-						if (probeController.signal.aborted) return;
-						await this.deps.ackDirectEvent(
-							ackId,
-							false,
-							safeDirectAckError(error),
-							event.text ?? null,
-						);
-						this.releaseBargeInPending(bindingId);
-						return;
-					}
-					if (probeController.signal.aborted) return;
-					if (!bound) {
-						await this.deps.ackDirectEvent(
-							ackId,
-							false,
-							safeDirectAckError("no_active_session"),
-							event.text ?? null,
-						);
-						this.releaseBargeInPending(bindingId);
-						return;
-					}
-					const { sessionId, lease, relay, requestSeq } = bound;
-					if (
-						!this.deps.leaseManager.isLeaseStillCurrent(
-							lease,
-							bindingId,
-							requestSeq,
-						)
-					) {
-						this.releaseBargeInPending(bindingId);
-						return;
-					}
-					this.deps.recordVoiceUtteranceMetrics(event, receivedAtMs);
-					const relayRes = await this.deps.relayVoiceUtterance(
-						{
-							sessionId,
-							requestId,
-							text: event.text ?? "",
-							audioBase64: event.audio_b64 ?? undefined,
-							sampleRate: event.sample_rate ?? undefined,
-						},
-						probeController.signal,
-						relay,
-						owner,
-						event.request_id ?? undefined,
-					);
-					if (
-						probeController.signal.aborted ||
-						owner?.controller.signal.aborted ||
-						!this.deps.leaseManager.isLeaseStillCurrent(
-							lease,
-							bindingId,
-							requestSeq,
-						)
-					)
-						return;
-					if (relayRes.status === 404 || relayRes.status === 410) {
-						await this.deps.leaseManager.revokeMatchingLease(
-							lease.rootKey,
-							lease.revision,
-							lease.sessionId,
-						);
-					}
-					const probeTask: ActiveDirectTask = {
+					bound = await this.deps.leaseManager.bindSessionOnce(
 						bindingId,
-						requestId,
-						sessionId,
-						controller: probeController,
-						submitted: true,
-					};
-					if (
-						await this.deps.handleVoiceLockRefusal(
-							bindingId,
-							requestId,
-							ackId,
-							relayRes,
-							probeTask,
-							owner,
-						)
-					) {
-						this.releaseBargeInPending(bindingId);
-						return;
-					}
-					if (!relayRes.ok) {
-						this.deps.log.warn(
-							`[computer] voice_utterance rejected status=${relayRes.status} code=${relayRes.errorCode ?? "unknown"}`,
-						);
-						await this.deps.ackDirectEvent(
-							ackId,
-							false,
-							safeDirectAckError(relayRes.errorCode ?? null),
-							relayRes.text ?? null,
-						);
-						this.releaseBargeInPending(bindingId);
-						return;
-					}
-					const activeWorkerId = this.deps.streamManager.activeWorkerId;
-					const steerText = relayRes.text?.trim();
-					if (activeWorkerId && steerText) {
-						this.fireBackupWorkerSteer(
-							relay,
-							activeWorkerId,
-							steerText,
-							requestId,
-						);
-					}
-					// Admitted -> supersede held turn cleanly and observe the steered turn!
-					this.deps.streamManager.advanceTurnSequence({ admitBargeIn: true });
-					this.launchDirectTask(bindingId, requestId, async (task) => {
-						task.sessionId = sessionId;
-						this.markSubmitted(task, sessionId);
-						const ackPromise = this.deps
-							.ackDirectEvent(ackId, true, null, relayRes.text ?? null)
-							.catch(() => {});
-						if (!this.isDirectTaskActive(bindingId, task)) {
-							await ackPromise;
-							return;
-						}
-						const syncReply = extractSynchronousAssistantReply(
-							relayRes.admission,
-							relayRes.text,
-						);
-						try {
-							await this.observeAndDisplayTurn({
-								bindingId,
-								requestId,
-								sessionId,
-								bound,
-								task,
-								userPrompt: relayRes.text,
-								syncReply,
-								isSteer: true,
-								owner: null,
-								beforeFirstDisplay: ackPromise,
-							});
-						} finally {
-							await ackPromise;
-						}
+						utteranceController.signal,
+						true,
+					);
+				} catch (error) {
+					if (utteranceController.signal.aborted) return;
+					this.deps.log.warn(
+						`[computer] voice_utterance bind failed (${error instanceof ComputerSessionRelayError ? `${error.code}/${error.status ?? "none"}: ${error.message}` : String(error)})`,
+					);
+					await this.deps.ackDirectEvent(
+						ackId,
+						false,
+						safeDirectAckError(error),
+						event.text ?? null,
+					);
+					releaseBargeInIfIdleQueue(wasBargeInHeld);
+					return;
+				}
+				if (
+					utteranceController.signal.aborted ||
+					owner?.controller.signal.aborted
+				) {
+					return;
+				}
+				if (!bound) {
+					await this.deps.ackDirectEvent(
+						ackId,
+						false,
+						safeDirectAckError("no_active_session"),
+						event.text ?? null,
+					);
+					releaseBargeInIfIdleQueue(wasBargeInHeld);
+					return;
+				}
+				const { sessionId, lease, relay, requestSeq } = bound;
+				queueEntry.sessionId = sessionId;
+
+				// SEC-2: Re-verify lease freshness immediately before `/utterance`.
+				if (
+					!this.deps.leaseManager.isLeaseStillCurrent(
+						lease,
+						bindingId,
+						requestSeq,
+					)
+				) {
+					releaseBargeInIfIdleQueue(wasBargeInHeld);
+					return;
+				}
+
+				const existingTask = this.activeDirectTasks.get(bindingId);
+				const hasLiveTask =
+					existingTask !== undefined && !existingTask.controller.signal.aborted;
+				const activeWorkerId = this.deps.streamManager.activeWorkerId;
+				const isSteer =
+					wasBargeInHeld ||
+					hasLiveTask ||
+					this.deps.streamManager.isStreaming ||
+					activeWorkerId !== null;
+
+				// D7 + FIFO safety: when a turn is already active (or held under barge-in),
+				// evaluate admission BEFORE advancing turnSeq/replacing `activeDirectTasks`
+				// so bystander/filtered clips leave Turn 1 intact! When idle, advance turnSeq
+				// and arm pre-observe buffering before POST /utterance to capture 0ms Lane-1 ACKs.
+				const preserveExistingTurnDuringAdmission =
+					wasBargeInHeld || hasLiveTask;
+				if (!preserveExistingTurnDuringAdmission) {
+					this.deps.streamManager.advanceTurnSequence();
+					preObserveSeq = this.deps.streamManager.armPreObserveBuffer({
+						isSteer,
+						requireAck: true,
 					});
-				} finally {
-					heldExistingTask.controller.signal.removeEventListener(
-						"abort",
-						onExistingAbort,
+				}
+
+				if (
+					String(event.text ?? "").trim() ||
+					String(event.audio_b64 ?? "").trim()
+				) {
+					this.deps.streamManager.clearStopOnlyWorker();
+					this.lastSubmission = { bindingId, sessionId };
+				}
+				this.deps.recordVoiceUtteranceMetrics(event, receivedAtMs);
+
+				// SEC-1: Pass the pinned operation relay into `relayVoiceUtterance`.
+				const relayRes = await this.deps.relayVoiceUtterance(
+					{
+						sessionId,
+						requestId,
+						text: event.text ?? "",
+						audioBase64: event.audio_b64 ?? undefined,
+						sampleRate: event.sample_rate ?? undefined,
+					},
+					utteranceController.signal,
+					relay,
+					owner,
+					event.request_id ?? undefined,
+				);
+				if (
+					utteranceController.signal.aborted ||
+					owner?.controller.signal.aborted ||
+					!this.deps.leaseManager.isLeaseStillCurrent(
+						lease,
+						bindingId,
+						requestSeq,
+					)
+				) {
+					return;
+				}
+
+				if (relayRes.status === 404 || relayRes.status === 410) {
+					await this.deps.leaseManager.revokeMatchingLease(
+						lease.rootKey,
+						lease.revision,
+						lease.sessionId,
 					);
 				}
-			})();
-			return;
-		}
 
-		this.deps.streamManager.advanceTurnSequence();
-
-		this.launchDirectTask(bindingId, requestId, async (task) => {
-			let bound: BoundSessionInfo | null;
-			try {
-				bound = await this.deps.leaseManager.bindSessionOnce(
+				const admissionTask: ActiveDirectTask = {
 					bindingId,
-					task.controller.signal,
-					true,
-				);
-			} catch (error) {
-				if (!this.isDirectTaskActive(bindingId, task)) return;
-				this.deps.log.warn(
-					`[computer] voice_utterance bind failed (${error instanceof ComputerSessionRelayError ? `${error.code}/${error.status ?? "none"}: ${error.message}` : String(error)})`,
-				);
-				await this.deps.ackDirectEvent(
-					ackId,
-					false,
-					safeDirectAckError(error),
-					event.text ?? null,
-				);
-				return;
-			}
-			if (!this.isDirectTaskActive(bindingId, task)) return;
-			if (!bound) {
-				await this.deps.ackDirectEvent(
-					ackId,
-					false,
-					safeDirectAckError("no_active_session"),
-					event.text ?? null,
-				);
-				return;
-			}
-			const { sessionId, lease, relay, requestSeq } = bound;
-			task.sessionId = sessionId;
-
-			// SEC-2: Re-verify lease freshness immediately before `/utterance`.
-			if (
-				!this.isDirectTaskActive(bindingId, task) ||
-				!this.deps.leaseManager.isLeaseStillCurrent(
-					lease,
-					bindingId,
-					requestSeq,
-				)
-			) {
-				return;
-			}
-
-			if (
-				String(event.text ?? "").trim() ||
-				String(event.audio_b64 ?? "").trim()
-			) {
-				this.markSubmitted(task, sessionId);
-			}
-			this.deps.recordVoiceUtteranceMetrics(event, receivedAtMs);
-
-			const activeWorkerId = this.deps.streamManager.activeWorkerId;
-			const isSteer =
-				this.deps.streamManager.isStreaming || activeWorkerId !== null;
-
-			// Like typed submissions, voice can receive both the HUD ACK and
-			// finalizer before the admission response or companion ACK lands.
-			task.preObserveSeq = this.deps.streamManager.armPreObserveBuffer({
-				isSteer,
-				requireAck: true,
-			});
-			// SEC-1: Pass the pinned operation relay into `relayVoiceUtterance`.
-			const relayRes = await this.deps.relayVoiceUtterance(
-				{
+					requestId,
 					sessionId,
-					requestId,
-					text: event.text ?? "",
-					audioBase64: event.audio_b64 ?? undefined,
-					sampleRate: event.sample_rate ?? undefined,
-				},
-				task.controller.signal,
-				relay,
-				owner,
-				event.request_id ?? undefined,
-			);
-			if (
-				!this.isDirectTaskActive(bindingId, task) ||
-				owner?.controller.signal.aborted ||
-				!this.deps.leaseManager.isLeaseStillCurrent(
-					lease,
-					bindingId,
-					requestSeq,
-				)
-			)
-				return;
+					controller: utteranceController,
+					submitted: true,
+				};
+				if (
+					await this.deps.handleVoiceLockRefusal(
+						bindingId,
+						requestId,
+						ackId,
+						relayRes,
+						admissionTask,
+						owner,
+					)
+				) {
+					releaseBargeInIfIdleQueue(wasBargeInHeld);
+					return;
+				}
 
-			if (relayRes.status === 404 || relayRes.status === 410) {
-				await this.deps.leaseManager.revokeMatchingLease(
-					lease.rootKey,
-					lease.revision,
-					lease.sessionId,
-				);
-			}
+				if (!relayRes.ok) {
+					this.deps.log.warn(
+						`[computer] voice_utterance rejected status=${relayRes.status} code=${relayRes.errorCode ?? "unknown"}`,
+					);
+					// D4: Never forward raw server error copy onto /direct/ack or Response Card!
+					await this.deps.ackDirectEvent(
+						ackId,
+						false,
+						safeDirectAckError(relayRes.errorCode ?? null),
+						relayRes.text ?? null,
+					);
+					releaseBargeInIfIdleQueue(wasBargeInHeld);
+					return;
+				}
 
-			if (
-				await this.deps.handleVoiceLockRefusal(
-					bindingId,
-					requestId,
-					ackId,
-					relayRes,
-					task,
-					owner,
-				)
-			) {
-				return;
-			}
+				// Both native text and uploaded audio require daemon admission. Never
+				// steer with the raw event or retarget a worker that has since changed.
+				// Carries `steer_id: requestId` so Core deduplicates cleanly against /messages.
+				const steerWorkerId = this.deps.streamManager.activeWorkerId;
+				if (
+					steerWorkerId &&
+					(!activeWorkerId || steerWorkerId === activeWorkerId) &&
+					relayRes.text?.trim()
+				) {
+					this.fireBackupWorkerSteer(
+						relay,
+						steerWorkerId,
+						relayRes.text,
+						requestId,
+					);
+				}
 
-			if (!relayRes.ok) {
-				this.deps.log.warn(
-					`[computer] voice_utterance rejected status=${relayRes.status} code=${relayRes.errorCode ?? "unknown"}`,
-				);
-				// D4: Never forward raw server error copy onto /direct/ack or Response Card!
-				await this.deps.ackDirectEvent(
-					ackId,
-					false,
-					safeDirectAckError(relayRes.errorCode ?? null),
-					relayRes.text ?? null,
-				);
-				return;
-			}
+				if (preserveExistingTurnDuringAdmission) {
+					this.deps.streamManager.advanceTurnSequence({
+						admitBargeIn: wasBargeInHeld,
+					});
+				}
 
-			// Both native text and uploaded audio require daemon admission. Never
-			// steer with the raw event or retarget a worker that has since changed.
-			// Carries `steer_id: requestId` so Core deduplicates cleanly against /messages.
-			if (
-				activeWorkerId &&
-				this.deps.streamManager.activeWorkerId === activeWorkerId &&
-				relayRes.text?.trim()
-			) {
-				this.fireBackupWorkerSteer(
-					relay,
-					activeWorkerId,
+				const syncReply = extractSynchronousAssistantReply(
+					relayRes.admission,
 					relayRes.text,
-					requestId,
 				);
+				// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`.
+				// Await the fast loopback ack before releasing the FIFO queue so Swift receives
+				// back-to-back utterance acks in spoken order while the SSE observer runs in parallel.
+				const ackPromise = this.deps
+					.ackDirectEvent(ackId, true, null, relayRes.text ?? null)
+					.catch(() => {});
+
+				transferredPreObserveToTask = true;
+				const handedPreObserveSeq = preObserveSeq;
+				this.launchDirectTask(bindingId, requestId, async (task) => {
+					task.sessionId = sessionId;
+					task.preObserveSeq = handedPreObserveSeq;
+					this.markSubmitted(task, sessionId);
+					if (!this.isDirectTaskActive(bindingId, task)) {
+						await ackPromise;
+						return;
+					}
+					try {
+						await this.observeAndDisplayTurn({
+							bindingId,
+							requestId,
+							sessionId,
+							bound,
+							task,
+							userPrompt: relayRes.text,
+							syncReply,
+							isSteer,
+							owner: null,
+							beforeFirstDisplay: ackPromise,
+						});
+					} finally {
+						await ackPromise;
+					}
+				});
+
+				await ackPromise;
+			} catch (error) {
+				if (!utteranceController.signal.aborted) {
+					this.deps.log.warn(
+						`[computer] voice_utterance (${bindingId}/${requestId}) failed: ${String(error)}`,
+					);
+				}
+			} finally {
+				if (preObserveSeq !== undefined && !transferredPreObserveToTask) {
+					this.deps.streamManager.clearPreObserveBuffer(preObserveSeq);
+				}
+				const set = this.stageAUtteranceControllers.get(bindingId);
+				set?.delete(queueEntry);
+				if (set && set.size === 0) {
+					this.stageAUtteranceControllers.delete(bindingId);
+				}
 			}
+		};
 
-			// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`.
-			await this.deps.ackDirectEvent(ackId, true, null, relayRes.text ?? null);
-			if (!this.isDirectTaskActive(bindingId, task)) return;
-
-			const syncReply = extractSynchronousAssistantReply(
-				relayRes.admission,
-				relayRes.text,
-			);
-			await this.observeAndDisplayTurn({
-				bindingId,
-				requestId,
-				sessionId,
-				bound,
-				task,
-				userPrompt: relayRes.text,
-				syncReply,
-				isSteer,
-				owner: null,
-			});
+		const prevTail =
+			this.stageAUtteranceQueues.get(bindingId) ?? Promise.resolve();
+		const nextTail = prevTail.then(runQueuedUtterance, runQueuedUtterance);
+		const cleanedTail = nextTail.finally(() => {
+			if (this.stageAUtteranceQueues.get(bindingId) === cleanedTail) {
+				this.stageAUtteranceQueues.delete(bindingId);
+			}
 		});
+		this.stageAUtteranceQueues.set(bindingId, cleanedTail);
 	}
 
 	/**
@@ -1543,6 +1544,13 @@ export class ComputerTurnDispatcher {
 			task.sessionId = bound.sessionId;
 			this.markSubmitted(task, bound.sessionId);
 
+			let resetStaleLiveCueCalled = false;
+			const resetStaleLiveCueOnce = (): void => {
+				if (resetStaleLiveCueCalled) return;
+				resetStaleLiveCueCalled = true;
+				this.deps.onResetStaleLiveCue?.(bindingId);
+			};
+
 			// Fire ONE single non-blocking `/voice/cue` (`working` + `user_text`) in
 			// parallel with activating the SSE turn observer!
 			const workingCuePromise = this.deps
@@ -1551,12 +1559,23 @@ export class ComputerTurnDispatcher {
 					...(trimmedUserText ? { userText: trimmedUserText } : {}),
 					task,
 				})
-				.then((result) => {
-					trace?.(`working_${result}`);
-					// A rejected request cannot own a subsequent SSE write or speech hint.
-					if (result === "stale") task.controller.abort();
-					return result;
-				});
+				.then(
+					(result) => {
+						trace?.(`working_${result}`);
+						// A rejected request cannot own a subsequent SSE write or speech hint.
+						if (result === "stale") task.controller.abort();
+						// If `working` did not apply (stale/failed/aborted), recover Swift out
+						// of `.verifying` so the Pill can never strand indefinitely.
+						if (result !== "applied") {
+							resetStaleLiveCueOnce();
+						}
+						return result;
+					},
+					() => {
+						resetStaleLiveCueOnce();
+						return "unsupported" as const;
+					},
+				);
 
 			let answered = false;
 			let workingResult: "applied" | "stale" | "unsupported" = "applied";
@@ -1587,6 +1606,9 @@ export class ComputerTurnDispatcher {
 				workingResult = await workingCuePromise;
 			} finally {
 				workingResult = await workingCuePromise.catch(() => "unsupported");
+				if (workingResult !== "applied") {
+					resetStaleLiveCueOnce();
+				}
 				trace?.(
 					task.controller.signal.aborted
 						? "cancelled"

@@ -286,6 +286,8 @@ const DIRECT_POLL_REARM_MS = 10;
 const DIRECT_POLL_IDLE_MS = 200;
 const LEGACY_FAST_EMPTY_THRESHOLD_MS = 100;
 const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
+/** Safety watchdog for a stuck live `verifying` cue before recovering Swift back to `listening`. */
+export const VOICE_VERIFYING_WATCHDOG_MS = 10_000;
 const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
 const DESKTOP_COMPUTER_PREWARM_DEBOUNCE_MS = 1_500;
 /** Companion capability covering host-routed mic presses, `POST /voice/cue` and `stream.discard`. */
@@ -2296,6 +2298,8 @@ export interface ComputerHostManagerOptions {
 	installedAppDirs?: string[];
 	/** Optional override for the 180 ms quiet `"Thinking…"`/`"Updating…"` fallback timer (used in tests). */
 	thinkingFallbackDelayMs?: number;
+	/** Optional override for the 10 s `verifying` live-cue recovery watchdog (used in tests). */
+	voiceVerifyingWatchdogMs?: number;
 	/** Optional override for bounded session ensure retry backoffs (used in tests). */
 	sessionRetryDelaysMs?: readonly number[];
 	/** Optional override for unexpected-crash auto-recovery backoff delays (used in tests; default [500, 1500, 3000]). */
@@ -2564,6 +2568,10 @@ export class ComputerHostManager {
 	private declaredHostVoiceRouting: boolean | null = null;
 	/** Last live cue relayed to the HUD, so a repeat costs no request. */
 	private lastRelayedLiveCue: string | null = null;
+	private readonly voiceVerifyingWatchdogMs: number;
+	private voiceVerifyingWatchdogTimer: ReturnType<typeof setTimeout> | null =
+		null;
+	private voiceVerifyingWatchdogBindingId: string | null = null;
 	/** Serializes `/voice/cue` posts: two cues 100 ms apart must land in order. */
 	private liveCueChain: Promise<unknown> = Promise.resolve();
 	private lastDirectEventSeq = 0;
@@ -2618,6 +2626,8 @@ export class ComputerHostManager {
 		this.isProcessAliveImpl = options.isProcessAliveImpl;
 		this.createWebSocket = options.createWebSocket;
 		this.liveFlushDrainMs = options.liveFlushDrainMs;
+		this.voiceVerifyingWatchdogMs =
+			options.voiceVerifyingWatchdogMs ?? VOICE_VERIFYING_WATCHDOG_MS;
 		this.installedAppDirs = options.installedAppDirs;
 		this.healthMonitorIntervalMs = options.healthMonitorIntervalMs ?? 15_000;
 		this.residentLeaseTtlS =
@@ -2784,8 +2794,34 @@ export class ComputerHostManager {
 				}
 			},
 			onMarkLiveCueConsumed: () => {
+				this.clearVoiceVerifyingWatchdog();
 				this.voiceLockLiveCue = "listening";
-				this.lastRelayedLiveCue = "listening";
+				// Do NOT pre-populate `lastRelayedLiveCue = "listening"` before `POST /voice/cue("working")`
+				// actually applies; otherwise a stale/failed working POST poisons dedup and drops
+				// every subsequent `relayLiveCue("listening")`, stranding Swift in `.verifying`.
+				this.lastRelayedLiveCue = null;
+			},
+			onResetStaleLiveCue: (bindingId) => {
+				// `working` failed, returned `"stale"`, or aborted before applying: actively recover
+				// Swift out of `.verifying` if the live bridge is still open and not already showing
+				// a newer active cue (`speech_detected`, `verifying`, or `reconnecting`).
+				if (
+					this.voiceLockLiveBridge?.bindingId !== bindingId ||
+					this.voiceOwner?.id.binding_id !== bindingId
+				) {
+					return;
+				}
+				if (
+					this.voiceLockLiveCue === "speech_detected" ||
+					this.voiceLockLiveCue === "verifying" ||
+					this.voiceLockLiveCue === "reconnecting"
+				) {
+					return;
+				}
+				this.clearVoiceVerifyingWatchdog();
+				this.lastRelayedLiveCue = null;
+				this.voiceLockLiveCue = "listening";
+				this.relayLiveCue(bindingId, "listening");
 			},
 			isVoiceSpeakEligible: (_bindingId, sessionId) =>
 				!this.voiceMuted &&
@@ -6089,7 +6125,18 @@ export class ComputerHostManager {
 			// An applied working cue still needs a completion if the mic changed during the POST.
 			if (!extra.task && owner !== this.voiceOwner) return "stale";
 			if (!res?.ok) return "unsupported";
-			return res.result.applied === false ? "stale" : "applied";
+			const applied = res.result.applied === false ? "stale" : "applied";
+			if (
+				cue === "working" &&
+				applied === "applied" &&
+				owner === this.voiceOwner &&
+				this.lastRelayedLiveCue === null
+			) {
+				// Swift's `.working` handler retired any prior `.verifying` cue; mark dedup
+				// cleanly only now that `working` actually landed (and only if no newer cue raced).
+				this.lastRelayedLiveCue = "listening";
+			}
+			return applied;
 		};
 		// One at a time, in call order: `speech_detected` then `verifying` can be 100 ms
 		// apart, and two concurrent loopback requests are not guaranteed to land in order.
@@ -6098,8 +6145,45 @@ export class ComputerHostManager {
 		return queued;
 	}
 
+	private clearVoiceVerifyingWatchdog(): void {
+		if (this.voiceVerifyingWatchdogTimer) {
+			clearTimeout(this.voiceVerifyingWatchdogTimer);
+			this.voiceVerifyingWatchdogTimer = null;
+		}
+		this.voiceVerifyingWatchdogBindingId = null;
+	}
+
+	private armVoiceVerifyingWatchdog(bindingId: string): void {
+		this.clearVoiceVerifyingWatchdog();
+		if (this.voiceVerifyingWatchdogMs <= 0) return;
+		this.voiceVerifyingWatchdogBindingId = bindingId;
+		const timer = setTimeout(() => {
+			if (this.voiceVerifyingWatchdogTimer !== timer) return;
+			this.voiceVerifyingWatchdogTimer = null;
+			const targetBinding = this.voiceVerifyingWatchdogBindingId;
+			this.voiceVerifyingWatchdogBindingId = null;
+			if (!targetBinding) return;
+			if (
+				this.voiceLockLiveBridge?.bindingId !== targetBinding ||
+				this.voiceLockLiveCue !== "verifying"
+			) {
+				return;
+			}
+			this.log.warn(
+				`[computer] voice verifying watchdog expired after ${this.voiceVerifyingWatchdogMs}ms; recovering HUD to listening`,
+			);
+			this.lastRelayedLiveCue = null;
+			this.voiceLockLiveCue = "listening";
+			this.turnDispatcher.releaseBargeInPending(targetBinding);
+			this.relayLiveCue(targetBinding, "listening");
+		}, this.voiceVerifyingWatchdogMs);
+		timer.unref?.();
+		this.voiceVerifyingWatchdogTimer = timer;
+	}
+
 	/** Clears both local and deduplicated live-cue state so future cues never stall. */
 	private clearVoiceLockLiveCue(): void {
+		this.clearVoiceVerifyingWatchdog();
 		this.voiceLockLiveCue = null;
 		this.lastRelayedLiveCue = null;
 	}
@@ -6109,9 +6193,19 @@ export class ComputerHostManager {
 		bindingId: string,
 		cue: "listening" | "speech_detected" | "verifying" | "reconnecting",
 	): void {
-		if (this.lastRelayedLiveCue === cue) return;
+		if (cue === "verifying") {
+			if (this.lastRelayedLiveCue === cue) return;
+			this.armVoiceVerifyingWatchdog(bindingId);
+		} else {
+			this.clearVoiceVerifyingWatchdog();
+			if (this.lastRelayedLiveCue === cue) return;
+		}
 		this.lastRelayedLiveCue = cue;
-		void this.postVoiceCue(bindingId, cue);
+		void this.postVoiceCue(bindingId, cue).then((result) => {
+			if (result !== "applied" && this.lastRelayedLiveCue === cue) {
+				this.lastRelayedLiveCue = null;
+			}
+		});
 	}
 
 	/**

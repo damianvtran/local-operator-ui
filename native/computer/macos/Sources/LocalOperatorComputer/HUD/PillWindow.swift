@@ -154,8 +154,20 @@ public final class PillWindowController {
         rowView?.waveformView.levelProvider = provider
     }
 
-    public func setWaveformPreview(level: CGFloat?, phase: CGFloat?, reducedMotion: Bool = false) {
-        rowView?.waveformView.setPreview(level: level, phase: phase, reducedMotion: reducedMotion)
+    public func setWaveformPreview(
+        level: CGFloat?,
+        phase: CGFloat? = nil,
+        reducedMotion: Bool? = nil,
+        processing: Bool? = nil,
+        phaseSeconds: Double? = nil
+    ) {
+        rowView?.waveformView.setPreview(
+            level: level,
+            phase: phase,
+            reducedMotion: reducedMotion,
+            processing: processing,
+            phaseSeconds: phaseSeconds
+        )
     }
 
     public func resignEmptyInputFocusForVoice() {
@@ -250,7 +262,10 @@ public final class PillWindowController {
         self.partialSpeech = partialSpeech
         // A check belongs to one utterance. An admitted request retires it even though
         // the microphone remains open, including after the working state settles.
-        if micState != .listening || taskState.isWorking {
+        // Preserve `.verifying` while `.speechDetected` so follow-up speech blends live
+        // RMS on top of the processing waveform; `.retry`/`.reconnecting` still clear on speech.
+        let micOpen = (micState == .listening || micState == .speechDetected)
+        if taskState.isWorking || !(liveCue == .verifying ? micOpen : micState == .listening) {
             liveCue = nil
         }
         if enteringVoice {

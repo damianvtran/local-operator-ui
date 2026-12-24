@@ -120,4 +120,173 @@ public struct PillWaveformGeometry: Sendable, Equatable {
         )
         return min(Self.maxBarHeight, max(Self.minBarHeight, rawH))
     }
+
+    /// Computes capsule height while speech is being processed/verified, delegating to
+    /// `PillWaveformEngine` with this lane's exact `capsuleCount`.
+    public func processingBarHeight(
+        at index: Int,
+        level: Float,
+        phaseSeconds: Double,
+        reducedMotion: Bool,
+        isRTL: Bool = false
+    ) -> CGFloat {
+        PillWaveformEngine.processingBarHeight(
+            at: index,
+            level: level,
+            phaseSeconds: phaseSeconds,
+            reducedMotion: reducedMotion,
+            isRTL: isRTL,
+            barCount: capsuleCount
+        )
+    }
+
+    /// Computes the sRGB accent blend factor (`0...1`, `hintInk` -> `liveInk`) for a capsule
+    /// while speech is being processed/verified, using this lane's exact `capsuleCount`.
+    public func processingAccentBlend(
+        at index: Int,
+        level: Float,
+        phaseSeconds: Double,
+        reducedMotion: Bool,
+        isRTL: Bool = false
+    ) -> CGFloat {
+        PillWaveformEngine.processingAccentBlend(
+            at: index,
+            level: level,
+            phaseSeconds: phaseSeconds,
+            reducedMotion: reducedMotion,
+            isRTL: isRTL,
+            barCount: capsuleCount
+        )
+    }
+}
+
+/// Pure, deterministic waveform synthesis for the Pill's non-blocking speech-processing motif.
+///
+/// Replaces literal `"Checking your voice…"` placeholder text with a calm traveling Gaussian crest
+/// across the same full-width rounded-capsule array used for listening, eliminating layout jumps
+/// while clearly distinguishing active verification from quiet idle dots. Speaking a follow-up
+/// phrase while an earlier utterance is processing blends live speech amplitude and accent ink
+/// immediately (`max(processing, live)`) so parallel speech feels responsive from the first syllable.
+public enum PillWaveformEngine {
+    public static let defaultBarCount: Int = 27
+    public static let processingPeriodSeconds: Double = 1.15
+    /// Slightly elevated above idle `minBarHeight` (3 pt) so processing reads as active at any instant.
+    public static let processingBaselineHeight: CGFloat = 4.0
+    /// Crest height stays well within the 32 pt lane (max 22 pt) so live follow-up speech still towers above it.
+    public static let processingPeakHeight: CGFloat = 13.0
+    public static let processingSigma: Double = 0.16
+    public static let processingBaseAccent: CGFloat = 0.18
+
+    private static func smoothstep(_ edge0: Double, _ edge1: Double, _ x: Double) -> Double {
+        let t = min(1.0, max(0.0, (x - edge0) / (edge1 - edge0)))
+        return t * t * (3.0 - 2.0 * t)
+    }
+
+    private static func normalizedCoordinates(
+        at index: Int,
+        barCount: Int,
+        isRTL: Bool
+    ) -> (u: Double, centerDist: Double) {
+        let clampedIndex = min(barCount - 1, max(0, index))
+        let rawU = barCount > 1 ? Double(clampedIndex) / Double(barCount - 1) : 0.5
+        let u = isRTL ? (1.0 - rawU) : rawU
+        let center = Double(barCount - 1) / 2.0
+        let d = center > 0 ? abs(Double(clampedIndex) - center) / center : 0.0
+        return (u, d)
+    }
+
+    private static func gaussianWave(u: Double, phaseSeconds: Double) -> Double {
+        let period = processingPeriodSeconds
+        let frac = ((phaseSeconds.truncatingRemainder(dividingBy: period)) + period)
+            .truncatingRemainder(dividingBy: period) / period
+        // Sweep center across -0.22...+1.22 with C1-continuous fade-in/out outside [0.12, 0.88]
+        // so the crest enters and exits softly with zero pop on cycle wrap.
+        let crestCenter = -0.22 + 1.44 * frac
+        let envelope = smoothstep(0.0, 0.12, frac) * smoothstep(0.0, 0.12, 1.0 - frac)
+        let dist = (u - crestCenter) / processingSigma
+        return exp(-0.5 * dist * dist) * envelope
+    }
+
+    private static func reducedMotionArchWeight(centerDist d: Double) -> Double {
+        // Symmetric static bell arch: 1.0 at center, ~0.157 at outer edges (height ~4.02 pt > 3 pt idle).
+        exp(-0.5 * pow(d / 0.52, 2.0))
+    }
+
+    private static func liveSpeechHeight(
+        centerDist d: Double,
+        clampedLevel: Float,
+        phaseSeconds: Double,
+        reducedMotion: Bool
+    ) -> CGFloat {
+        let w = 0.42 + 0.58 * exp(-0.5 * pow(d / 0.42, 2.0))
+        let ripple = reducedMotion
+            ? 1.0
+            : (0.82 + 0.18 * sin(2.0 * .pi * 1.1 * phaseSeconds - d * 4.5))
+        return PillWaveformGeometry.minBarHeight
+            + (PillWaveformGeometry.maxBarHeight - PillWaveformGeometry.minBarHeight)
+            * CGFloat(clampedLevel) * CGFloat(w * ripple)
+    }
+
+    /// Computes the capsule height in `minBarHeight...maxBarHeight` while speech is processing.
+    /// Blends live speech amplitude (`max(processingHeight, liveSpeechHeight)`) so follow-up speech
+    /// animates immediately without waiting for the previous utterance to finish verifying.
+    public static func processingBarHeight(
+        at index: Int,
+        level: Float,
+        phaseSeconds: Double,
+        reducedMotion: Bool,
+        isRTL: Bool = false,
+        barCount: Int = defaultBarCount
+    ) -> CGFloat {
+        guard barCount > 0 else { return PillWaveformGeometry.minBarHeight }
+        let clampedLevel: Float = level.isFinite ? min(1.0, max(0.0, level)) : 0.0
+        let safePhase: Double = phaseSeconds.isFinite ? phaseSeconds : 0.0
+        let (u, d) = normalizedCoordinates(at: index, barCount: barCount, isRTL: isRTL)
+
+        let processingHeight: CGFloat
+        if reducedMotion {
+            let arch = reducedMotionArchWeight(centerDist: d)
+            processingHeight = PillWaveformGeometry.minBarHeight + 6.5 * CGFloat(arch)
+        } else {
+            let crest = gaussianWave(u: u, phaseSeconds: safePhase)
+            processingHeight = processingBaselineHeight
+                + (processingPeakHeight - processingBaselineHeight) * CGFloat(crest)
+        }
+
+        let liveHeight = liveSpeechHeight(
+            centerDist: d,
+            clampedLevel: clampedLevel,
+            phaseSeconds: safePhase,
+            reducedMotion: reducedMotion
+        )
+        return min(
+            PillWaveformGeometry.maxBarHeight,
+            max(PillWaveformGeometry.minBarHeight, max(processingHeight, liveHeight))
+        )
+    }
+
+    /// Computes the per-capsule sRGB color blend factor in `0.0...1.0` (`hintInk` -> `liveInk`)
+    /// at full 1.0 opacity so WCAG AA contrast holds across both dark and light appearances.
+    public static func processingAccentBlend(
+        at index: Int,
+        level: Float,
+        phaseSeconds: Double,
+        reducedMotion: Bool,
+        isRTL: Bool = false,
+        barCount: Int = defaultBarCount
+    ) -> CGFloat {
+        guard barCount > 0 else { return 0.0 }
+        let clampedLevel: Float = level.isFinite ? min(1.0, max(0.0, level)) : 0.0
+        let safePhase: Double = phaseSeconds.isFinite ? phaseSeconds : 0.0
+        let (u, d) = normalizedCoordinates(at: index, barCount: barCount, isRTL: isRTL)
+
+        let speechAccent = min(1.0, CGFloat(clampedLevel) * 1.15)
+        if reducedMotion {
+            let arch = reducedMotionArchWeight(centerDist: d)
+            return min(1.0, max(0.55 * CGFloat(arch), max(CGFloat(clampedLevel), speechAccent)))
+        }
+        let crest = gaussianWave(u: u, phaseSeconds: safePhase)
+        let waveAccent = processingBaseAccent + (1.0 - processingBaseAccent) * CGFloat(crest)
+        return min(1.0, max(waveAccent, speechAccent))
+    }
 }
