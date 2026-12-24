@@ -20308,3 +20308,229 @@ test("Stage A explicit cancel: direct_cancel stop_button aborts in-flight phrase
 		);
 	}, false);
 });
+
+test("Stage A remediation MAJOR #1: direct_submit cancels in-flight Stage A utterance and muteVoice aborts Stage A upload", async () => {
+	// Part A: typed direct_submit cancels an in-flight Stage A utterance so it cannot overwrite the typed turn.
+	await withRoutedMic(async (h, press) => {
+		const send = await stageAMic(h, press);
+		let voiceAborted = false;
+		let voiceArrived = false;
+		h.utterance = (res) => {
+			voiceArrived = true;
+			res.on("close", () => {
+				if (!res.writableEnded) voiceAborted = true;
+			});
+		};
+
+		const voiceAck = send({ text: "slow voice phrase" });
+		await waitUntil(() => voiceArrived, 3_000, "Stage A utterance arrived");
+
+		const typedReqId = "cccccccc-cccc-4ccc-8ccc-000000000001";
+		h.pushEvent({
+			kind: "direct_submit",
+			binding_id: "direct-round3",
+			request_id: typedReqId,
+			text: "typed override",
+		});
+
+		await waitUntil(
+			() => voiceAborted,
+			3_000,
+			"direct_submit aborts in-flight Stage A utterance",
+		);
+		await waitUntil(
+			() =>
+				h.ackCalls.some(
+					(a) => a.request_id === typedReqId && a.accepted === true,
+				),
+			3_000,
+			"typed direct_submit accepted",
+		);
+		await new Promise((r) => setTimeout(r, 100));
+		assert.equal(
+			voiceAck(),
+			undefined,
+			"aborted Stage A utterance must never emit an admission ack over the typed turn",
+		);
+	}, false);
+
+	// Part B: muteVoice aborts an in-flight Stage A POST /utterance immediately via combined owner signal.
+	await withRoutedMic(async (h, press) => {
+		const send = await stageAMic(h, press);
+		let mutedAborted = false;
+		let voiceArrived = false;
+		h.utterance = (res) => {
+			voiceArrived = true;
+			res.on("close", () => {
+				if (!res.writableEnded) mutedAborted = true;
+			});
+		};
+
+		send({ text: "voice before mute" });
+		await waitUntil(
+			() => voiceArrived,
+			3_000,
+			"Stage A utterance arrived before mute",
+		);
+		await h.manager.muteVoice("direct-round3");
+		await waitUntil(
+			() => mutedAborted,
+			3_000,
+			"muteVoice aborts in-flight Stage A POST /utterance",
+		);
+	}, false);
+});
+
+test("Stage B remediation MAJOR #3: back-to-back verifying episodes reset the watchdog deadline", async () => {
+	await withRoutedMic(
+		async (h) => {
+			const binding = "watchdog-reset-bind";
+			const conn = await h.startLive(binding);
+
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+			await waitUntil(
+				() => h.cues().includes("verifying"),
+				3_000,
+				"episode 1 verifying",
+			);
+
+			// At ~300ms (before the 500ms watchdog expires), episode 2 enters verifying:
+			// watchdog MUST reset for a fresh 500ms window even though lastRelayedLiveCue === "verifying".
+			await new Promise((r) => setTimeout(r, 300));
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 2 });
+
+			// At ~600ms total (past episode 1's 500ms deadline, inside episode 2's fresh 500ms window):
+			// watchdog must NOT have fired prematurely!
+			await new Promise((r) => setTimeout(r, 300));
+			assert.deepEqual(
+				h.cues(),
+				["verifying"],
+				"back-to-back verifying episode 2 must reset watchdog instead of firing at episode 1's deadline",
+			);
+			assert.equal(h.manager.getVoiceLockLiveState().cue, "verifying");
+
+			// Around ~800ms total, episode 2's reset watchdog expires cleanly and relays "listening".
+			await waitUntil(
+				() => h.cues().length >= 2 && h.cues()[1] === "listening",
+				3_000,
+				"episode 2 reset watchdog eventually recovers to listening",
+			);
+			assert.deepEqual(h.cues(), ["verifying", "listening"]);
+		},
+		true,
+		{ voiceVerifyingWatchdogMs: 500 },
+	);
+});
+
+test("Stage B remediation MINOR #1: superseded working cue returning stale never sends listening over newer active task", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "superseded-working-bind";
+		const conn = await h.startLive(binding);
+
+		const workingCallbacks = [];
+		h.holdWorking = (done) => {
+			workingCallbacks.push(done);
+		};
+
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+		await waitUntil(
+			() => h.cues().includes("verifying"),
+			3_000,
+			"verifying cue",
+		);
+
+		// Dispatch turn 1, then immediately supersede it with turn 2 while turn 1's working POST is in flight.
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 1,
+			segment_seq: 1,
+			text: "first turn",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => workingCallbacks.length === 1,
+			3_000,
+			"turn 1 working POST in flight",
+		);
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 2,
+			segment_seq: 2,
+			text: "second turn",
+			admission: { admitted: true, assistant_reply: "Done second." },
+		});
+
+		// Turn 1's stale working response lands AFTER turn 2 already became the active task.
+		workingCallbacks[0](false);
+		await waitUntil(
+			() => workingCallbacks.length === 2,
+			3_000,
+			"turn 2 working POST arrives",
+		);
+		workingCallbacks[1](true);
+
+		await waitUntil(
+			() => h.hudDisplayCalls.some((c) => c.text === "Done second."),
+			3_000,
+			"turn 2 answer displayed",
+		);
+		await new Promise((r) => setTimeout(r, 150));
+		assert.equal(
+			h.cues().includes("listening"),
+			false,
+			"superseded turn 1 stale working must NOT emit a spurious listening cue over turn 2",
+		);
+	});
+});
+
+test("Stage A remediation MINOR #2: unexpected throw in runQueuedUtterance acks negatively, releases bargeInPending, and allows phrase #2", async () => {
+	await withRoutedMic(async (h, press) => {
+		const send = await stageAMic(h, press);
+
+		// Arm bargeInPending before phrase #1 arrives.
+		h.manager.turnDispatcher.markBargeInPending("direct-round3");
+
+		const originalRelay = h.manager.relayVoiceUtterance.bind(h.manager);
+		let relayCalls = 0;
+		h.manager.relayVoiceUtterance = async (...args) => {
+			relayCalls += 1;
+			if (relayCalls === 1) {
+				throw new Error("unexpected relay crash");
+			}
+			return await originalRelay(...args);
+		};
+
+		h.utterance = (res) => {
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					result: {
+						text: "second phrase ok",
+						admission: { status: "admitted" },
+					},
+				}),
+			);
+		};
+
+		const ack1 = send({ text: "crashing phrase" });
+		await waitUntil(
+			ack1,
+			3_000,
+			"phrase #1 receives negative ack on unexpected throw",
+		);
+		assert.equal(ack1().accepted, false);
+
+		// Verify bargeInPending was released after the queue drained on phrase #1's crash.
+		assert.equal(
+			h.manager.turnDispatcher.bargeInPendingBindings.has("direct-round3"),
+			false,
+			"bargeInPending must be released after unexpected throw in runQueuedUtterance",
+		);
+
+		// Subsequent phrase #2 still runs cleanly through the FIFO queue.
+		const ack2 = send({ text: "second phrase ok" });
+		await waitUntil(ack2, 3_000, "phrase #2 succeeds after phrase #1 throw");
+		assert.equal(ack2().accepted, true);
+		assert.equal(ack2().partial_transcript, "second phrase ok");
+	}, false);
+});

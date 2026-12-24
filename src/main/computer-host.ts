@@ -5326,6 +5326,7 @@ export class ComputerHostManager {
 		const epoch = owner ? owner.slotEpoch : this.voiceSlotEpoch;
 		owner?.trace?.end(options?.inputFailed ? "input_failed" : "mute");
 		this.turnDispatcher.releaseBargeInPending(bindingId);
+		this.turnDispatcher.abortQueuedStageAUtterances(bindingId);
 		owner?.controller.abort();
 		if (owner && this.voiceOwner === owner) {
 			this.voiceOwner = null;
@@ -6194,8 +6195,10 @@ export class ComputerHostManager {
 		cue: "listening" | "speech_detected" | "verifying" | "reconnecting",
 	): void {
 		if (cue === "verifying") {
-			if (this.lastRelayedLiveCue === cue) return;
+			// Always refresh the verifying watchdog on each verifying episode so back-to-back
+			// episodes get a full recovery window even when `lastRelayedLiveCue` is already "verifying".
 			this.armVoiceVerifyingWatchdog(bindingId);
+			if (this.lastRelayedLiveCue === cue) return;
 		} else {
 			this.clearVoiceVerifyingWatchdog();
 			if (this.lastRelayedLiveCue === cue) return;
@@ -8131,6 +8134,19 @@ export class ComputerHostManager {
 
 		try {
 			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice/utterance`;
+			// Combine utterance signal with capture owner signal so `muteVoice` (`owner.controller.abort()`)
+			// cancels an in-flight Stage A upload immediately instead of letting it run to completion.
+			const requestSignal =
+				signal && owner
+					? AbortSignal.any([signal, owner.controller.signal])
+					: (owner?.controller.signal ?? signal);
+			if (requestSignal?.aborted) {
+				return {
+					ok: false,
+					status: 0,
+					errorCode: "aborted",
+				};
+			}
 			const postUtterance = async () =>
 				this.fetchImpl(endpoint, {
 					method: "POST",
@@ -8138,8 +8154,8 @@ export class ComputerHostManager {
 						Authorization: `Bearer ${relay.token}`,
 					},
 					body: buildForm(),
-					signal: signal
-						? AbortSignal.any([signal, AbortSignal.timeout(15_000)])
+					signal: requestSignal
+						? AbortSignal.any([requestSignal, AbortSignal.timeout(15_000)])
 						: AbortSignal.timeout(15_000),
 				});
 			let res = await postUtterance();

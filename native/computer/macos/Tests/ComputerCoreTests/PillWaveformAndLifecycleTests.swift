@@ -2429,6 +2429,124 @@ struct PillWaveformAndLifecycleTests {
         #expect(app.pendingStageAUtteranceCountForTesting == 0)
         #expect(row.showsWaveform && !row.waveformView.isProcessing && row.currentLiveCueForTesting == nil)
     }
+
+    @Test("Stage A utterance emitted while working arms verifying watchdog when working turn settles to idle")
+    @MainActor
+    func stageAUtteranceWhileWorkingArmsWatchdogOnSettle() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator),
+            verifyingWatchdogTimeoutSeconds: 0.14
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: false)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+
+        let phrase = (0..<3_200).map { Int16(6500 * sin(Double($0) * 0.137)) } + [Int16](repeating: 0, count: 6_400)
+        backend.pushPCM(phrase)
+        let ev1 = try await app.handleDirectEvents(context: context, params: poll)
+        let req1 = try #require(ev1.events.last(where: { $0.kind == .voiceUtterance })?.requestId)
+        let bindingId = try #require(ev1.events.last(where: { $0.kind == .voiceUtterance })?.bindingId)
+
+        // Admit phrase #1 so Turn 1 enters `.thinking` (cancelling the watchdog).
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: req1, accepted: true, partialTranscript: "Open Mail")
+        )
+        #expect(!app.isVerifyingWatchdogArmedForTesting)
+
+        // Speak phrase #2 while Turn 1 is still working: queued in pendingStageARequestIds, but
+        // effectiveCue is nil while working so watchdog stays disarmed until Turn 1 settles.
+        backend.pushPCM(phrase)
+        #expect(app.pendingStageAUtteranceCountForTesting == 1)
+        #expect(!app.isVerifyingWatchdogArmedForTesting)
+
+        // Turn 1 settles via `.settled` while phrase #2 is still unacked:
+        // effectiveCue transitions nil -> .verifying AND syncVerifyingWatchdog MUST arm the watchdog!
+        let settled = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: bindingId, cue: .settled, requestId: req1)
+        )
+        #expect(settled.applied)
+        #expect(row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
+        #expect(app.isVerifyingWatchdogArmedForTesting)
+
+        // Wait for the armed watchdog to expire and auto-recover Swift out of stuck `.verifying`.
+        try await Task.sleep(nanoseconds: 280_000_000)
+        #expect(app.pendingStageAUtteranceCountForTesting == 0)
+        #expect(row.currentLiveCueForTesting == nil && !row.waveformView.isProcessing)
+    }
+
+    @Test("Queued Stage A phrase #2 receiving accepted: false after phrase #1 settled surfaces rejection cleanly")
+    @MainActor
+    func queuedStageAPhrase2RejectionSurfacesAfterPhrase1Settled() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: false)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+
+        let phrase = (0..<3_200).map { Int16(6500 * sin(Double($0) * 0.137)) } + [Int16](repeating: 0, count: 6_400)
+        backend.pushPCM(phrase)
+        backend.pushPCM(phrase)
+
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let utterances = events.events.filter { $0.kind == .voiceUtterance }
+        #expect(utterances.count == 2)
+        let req1 = try #require(utterances[0].requestId)
+        let req2 = try #require(utterances[1].requestId)
+        let bindingId = try #require(utterances[0].bindingId)
+
+        // Phrase #1 is admitted, runs, and settles back to idle while phrase #2 is still pending.
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: req1, accepted: true, partialTranscript: "Open Notes")
+        )
+        let settled = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: bindingId, cue: .settled, requestId: req1)
+        )
+        #expect(settled.applied)
+        #expect(app.pendingStageAUtteranceCountForTesting == 1)
+        #expect(row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
+
+        // Phrase #2 is then rejected (`accepted: false`): MUST surface the rejection error instead of swallowing it!
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: req2, accepted: false, error: "Could not process voice request")
+        )
+        #expect(app.lastDirectAckRejectionForTesting == "Could not process voice request")
+        #expect(app.pendingStageAUtteranceCountForTesting == 0)
+        #expect(row.currentLiveCueForTesting == nil && !row.waveformView.isProcessing)
+    }
 }
 
 // MARK: - Deterministic Test Doubles

@@ -376,18 +376,22 @@ export class ComputerTurnDispatcher {
 		});
 	}
 
+	/** Abort and clear all queued/in-flight Stage A `/utterance` admissions for `bindingId`. */
+	abortQueuedStageAUtterances(bindingId: string): void {
+		const queuedStageA = this.stageAUtteranceControllers.get(bindingId);
+		if (!queuedStageA) return;
+		for (const entry of queuedStageA) {
+			entry.controller.abort();
+		}
+		this.stageAUtteranceControllers.delete(bindingId);
+	}
+
 	/** Abort and remove any active task and queued Stage A utterances for `bindingId` synchronously. */
 	abortBindingTask(bindingId: string): ActiveDirectTask | undefined {
 		this.clearThinkingTimer(bindingId);
 		const held = this.bargeInPendingBindings.delete(bindingId);
 		this.bargeInReleaseWaiters.delete(bindingId);
-		const queuedStageA = this.stageAUtteranceControllers.get(bindingId);
-		if (queuedStageA) {
-			for (const entry of queuedStageA) {
-				entry.controller.abort();
-			}
-			this.stageAUtteranceControllers.delete(bindingId);
-		}
+		this.abortQueuedStageAUtterances(bindingId);
 		const existing = this.activeDirectTasks.get(bindingId);
 		if (existing) {
 			existing.controller.abort();
@@ -978,6 +982,9 @@ export class ComputerTurnDispatcher {
 			return;
 		}
 
+		// Explicit typed submit supersedes any queued/in-flight Stage A voice utterances
+		// so a slower voice upload cannot overwrite or abort the newer typed turn.
+		this.abortQueuedStageAUtterances(bindingId);
 		// Synchronously advance turnSeq so any late deltas from a superseded turn drop immediately.
 		this.deps.streamManager.advanceTurnSequence();
 
@@ -1233,6 +1240,8 @@ export class ComputerTurnDispatcher {
 		const runQueuedUtterance = async (): Promise<void> => {
 			let preObserveSeq: number | undefined;
 			let transferredPreObserveToTask = false;
+			let wasBargeInHeld = false;
+			let ackSent = false;
 			try {
 				if (
 					utteranceController.signal.aborted ||
@@ -1241,7 +1250,7 @@ export class ComputerTurnDispatcher {
 					return;
 				}
 
-				const wasBargeInHeld = this.bargeInPendingBindings.has(bindingId);
+				wasBargeInHeld = this.bargeInPendingBindings.has(bindingId);
 				let bound: BoundSessionInfo | null;
 				try {
 					bound = await this.deps.leaseManager.bindSessionOnce(
@@ -1254,6 +1263,7 @@ export class ComputerTurnDispatcher {
 					this.deps.log.warn(
 						`[computer] voice_utterance bind failed (${error instanceof ComputerSessionRelayError ? `${error.code}/${error.status ?? "none"}: ${error.message}` : String(error)})`,
 					);
+					ackSent = true;
 					await this.deps.ackDirectEvent(
 						ackId,
 						false,
@@ -1270,6 +1280,7 @@ export class ComputerTurnDispatcher {
 					return;
 				}
 				if (!bound) {
+					ackSent = true;
 					await this.deps.ackDirectEvent(
 						ackId,
 						false,
@@ -1378,6 +1389,7 @@ export class ComputerTurnDispatcher {
 						owner,
 					)
 				) {
+					ackSent = true;
 					releaseBargeInIfIdleQueue(wasBargeInHeld);
 					return;
 				}
@@ -1387,6 +1399,7 @@ export class ComputerTurnDispatcher {
 						`[computer] voice_utterance rejected status=${relayRes.status} code=${relayRes.errorCode ?? "unknown"}`,
 					);
 					// D4: Never forward raw server error copy onto /direct/ack or Response Card!
+					ackSent = true;
 					await this.deps.ackDirectEvent(
 						ackId,
 						false,
@@ -1427,6 +1440,7 @@ export class ComputerTurnDispatcher {
 				// U2: Pass dictated transcript ONLY as `partial_transcript` in `/direct/ack`.
 				// Await the fast loopback ack before releasing the FIFO queue so Swift receives
 				// back-to-back utterance acks in spoken order while the SSE observer runs in parallel.
+				ackSent = true;
 				const ackPromise = this.deps
 					.ackDirectEvent(ackId, true, null, relayRes.text ?? null)
 					.catch(() => {});
@@ -1465,6 +1479,13 @@ export class ComputerTurnDispatcher {
 					this.deps.log.warn(
 						`[computer] voice_utterance (${bindingId}/${requestId}) failed: ${String(error)}`,
 					);
+					if (!ackSent) {
+						ackSent = true;
+						await this.deps
+							.ackDirectEvent(ackId, false, safeDirectAckError(error), null)
+							.catch(() => {});
+					}
+					releaseBargeInIfIdleQueue(wasBargeInHeld);
 				}
 			} finally {
 				if (preObserveSeq !== undefined && !transferredPreObserveToTask) {
@@ -1512,6 +1533,8 @@ export class ComputerTurnDispatcher {
 			activeWorkerId !== null ||
 			this.activeDirectTasks.has(bindingId);
 
+		// Stage B admission supersedes any lingering Stage A utterance queue on this binding.
+		this.abortQueuedStageAUtterances(bindingId);
 		// Synchronously advance turnSeq so late deltas from a superseded turn drop immediately.
 		this.deps.streamManager.advanceTurnSequence({ admitBargeIn: true });
 		// Collapse listening+working into ONE cue: mark live cue consumed without emitting a separate `"listening"` POST!
@@ -1547,6 +1570,10 @@ export class ComputerTurnDispatcher {
 			let resetStaleLiveCueCalled = false;
 			const resetStaleLiveCueOnce = (): void => {
 				if (resetStaleLiveCueCalled) return;
+				// If a newer turn already superseded this task on the same binding, never
+				// send a stale `"listening"` recovery over the newer turn's `"working"` cue.
+				const current = this.activeDirectTasks.get(bindingId);
+				if (current && current !== task) return;
 				resetStaleLiveCueCalled = true;
 				this.deps.onResetStaleLiveCue?.(bindingId);
 			};

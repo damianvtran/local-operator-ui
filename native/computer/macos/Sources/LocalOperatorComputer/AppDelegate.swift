@@ -129,6 +129,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var verifyingWatchdogGeneration: UInt64 = 0
     private let verifyingWatchdogTimeoutSeconds: TimeInterval
     @MainActor private var verifyingWatchdogTask: Task<Void, Never>?
+    @MainActor package private(set) var lastDirectAckRejectionForTesting: String?
+    @MainActor package var isVerifyingWatchdogArmedForTesting: Bool { verifyingWatchdogTask != nil }
     // Only the operator's direct Computer controls select a mode. A routed enable,
     // live cue, permission grant, HUD show, transient error, or dismissal is not a selection.
     private var prefersDirectVoice = false
@@ -706,6 +708,19 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         verifyingWatchdogTask = nil
     }
 
+    /// Reconciles watchdog liveness whenever `effectiveLiveCueLocked()` transitions (including
+    /// when a working turn settles back to `.idle` while a queued Stage A utterance is still pending).
+    @MainActor
+    private func syncVerifyingWatchdog(for cue: PillLiveCue?) {
+        if cue == .verifying {
+            if verifyingWatchdogTask == nil {
+                armVerifyingWatchdog()
+            }
+        } else {
+            cancelVerifyingWatchdog()
+        }
+    }
+
     @MainActor
     private func handleVerifyingWatchdogExpired(generation: UInt64) {
         let recovered = stateLock.withLock { () -> (MicCaptureState, PillTaskState)? in
@@ -1063,7 +1078,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     self.hudGeneration &+= 1
                     self.bargeInBlockedRequestId = nil
                     self.bargeInPending = false
-                    self.activeDirectRequestId = requestId
+                    // Keep an active working turn's `activeDirectRequestId` intact while a follow-up
+                    // Stage A utterance is still unadmitted so the working turn can stream and settle
+                    // cleanly; `handleDirectAck` adopts `requestId` once admitted.
+                    if !self.directTaskState.isWorking {
+                        self.activeDirectRequestId = requestId
+                    }
                     self.pendingVoice = (requestId, utterance.bindingId, utterance.voiceCapture, true)
                     self.pendingStageARequestIds.insert(requestId)
                     self.currentMicState = .listening
@@ -1082,8 +1102,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                             (self.currentMicState, self.directTaskState, self.effectiveLiveCueLocked(), self.hudVisible)
                         }
                         guard visible else { return }
-                        self.pillController?.setLiveCue(source: .directUI, cue)
+                        // Apply mic/task state before liveCue so PillWindow does not drop `.verifying`
+                        // while transitioning out of `.starting` or a working turn.
                         self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+                        self.pillController?.setLiveCue(source: .directUI, cue)
                         if cue == .verifying {
                             self.armVerifyingWatchdog()
                         }
@@ -1114,8 +1136,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 (self.currentMicState, self.directTaskState, self.effectiveLiveCueLocked(), self.hudVisible)
             }
             guard visible else { return }
-            self.pillController?.setLiveCue(source: .directUI, cue)
             self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+            self.pillController?.setLiveCue(source: .directUI, cue)
         }
     }
 
@@ -2845,7 +2867,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         guard let mic = update else { return HUDDisplayResult(displayed: false) }
         cancelThinkingFallbackTimer()
-        if effectiveCue != .verifying { cancelVerifyingWatchdog() }
+        syncVerifyingWatchdog(for: effectiveCue)
         let isBusy: Bool
         switch taskState {
         case .thinking, .speaking: isBusy = true
@@ -2856,9 +2878,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         guard let pill = self.pillController, pill.isVisible else { return HUDDisplayResult(displayed: false) }
         if taskState == .idle {
             pill.setFinalizedUserLine(source: context.invocationSource, nil)
-            pill.setLiveCue(source: context.invocationSource, effectiveCue)
         }
         pill.updateState(source: context.invocationSource, micState: mic, taskState: taskState)
+        if taskState == .idle {
+            // Apply liveCue AFTER leaving working taskState so PillWindow preserves `.verifying`
+            // for any queued Stage A utterance still awaiting admission.
+            pill.setLiveCue(source: context.invocationSource, effectiveCue)
+        }
 
         // D5: Hide the card cleanly when both trimmed text and step are empty (e.g. `mode: "clear"`),
         // never presenting a blank 352×44 pt rectangle for 8 seconds!
@@ -3042,7 +3068,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 currentLiveCue = nil
                 return effectiveLiveCueLocked()
             }
-            if effectiveCue != .verifying { cancelVerifyingWatchdog() }
+            syncVerifyingWatchdog(for: effectiveCue)
             pillController?.setLiveCue(source: .directUI, effectiveCue)
             let applied = voiceManager.applyVerifiedSpeech(bindingId: params.bindingId, speaking: true)
             return VoiceCueResult(applied: applied)
@@ -3058,7 +3084,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 currentLiveCue = nil
                 return effectiveLiveCueLocked()
             }
-            if effectiveCue != .verifying { cancelVerifyingWatchdog() }
+            syncVerifyingWatchdog(for: effectiveCue)
             self.pillController?.setLiveCue(source: .directUI, effectiveCue)
             return VoiceCueResult(applied: applied)
 
@@ -3129,12 +3155,12 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
             guard let mic = update else { return VoiceCueResult(applied: false) }
             cancelThinkingFallbackTimer()
-            if effectiveCue != .verifying { cancelVerifyingWatchdog() }
+            syncVerifyingWatchdog(for: effectiveCue)
             cardController?.hide(source: .directUI)
             voiceManager.setAgentBusy(false)
             self.pillController?.setFinalizedUserLine(source: .directUI, nil)
-            self.pillController?.setLiveCue(source: .directUI, effectiveCue)
             self.pillController?.updateState(source: .directUI, micState: mic, taskState: .idle)
+            self.pillController?.setLiveCue(source: .directUI, effectiveCue)
             return VoiceCueResult(applied: true)
 
         case .refused:
@@ -3159,10 +3185,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     effectiveLiveCueLocked()
                 )
             }
-            if effectiveCue != .verifying { cancelVerifyingWatchdog() }
-            pillController?.setLiveCue(source: .directUI, effectiveCue)
-            guard let pill = self.pillController, pill.isVisible else { return VoiceCueResult(applied: false) }
+            syncVerifyingWatchdog(for: effectiveCue)
+            guard let pill = self.pillController, pill.isVisible else {
+                self.pillController?.setLiveCue(source: .directUI, effectiveCue)
+                return VoiceCueResult(applied: false)
+            }
             pill.updateState(source: .directUI, micState: mic, taskState: task)
+            pill.setLiveCue(source: .directUI, effectiveCue)
             if let frame = pill.currentFrame {
                 self.ensureCardController().display(
                     source: .directUI,
@@ -3462,6 +3491,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                         previousDirectTaskStateBeforeVoiceUtterance = nil
                     }
                     guard activeDirectRequestId == params.requestId, pendingSubmitRequestId == nil else {
+                        // If an earlier parallel phrase already settled to idle (`activeDirectRequestId == nil`),
+                        // surface a rejection for this queued phrase rather than silently swallowing it.
+                        if !params.accepted && pendingSubmitRequestId == nil
+                            && (activeDirectRequestId == nil || activeDirectRequestId == params.requestId)
+                        {
+                            directTaskState = .idle
+                            bargeInPending = false
+                            bargeInBlockedRequestId = nil
+                            return .rejectedOther(errorMsg: params.error ?? L10n.t("card.error.send_failed"))
+                        }
                         return .queuedStageADrained
                     }
                     activeDirectRequestId = previousDirectRequestIdBeforeVoiceUtterance
@@ -3471,11 +3510,17 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     if params.accepted { return .filteredVoiceUtterance }
                     return .rejectedOther(errorMsg: params.error ?? L10n.t("card.error.send_failed"))
                 }
-                // An earlier parallel Stage A utterance settled while a newer one is still in flight:
-                // keep the newer utterance's active request & processing waveform untouched.
-                return params.accepted
-                    ? .queuedStageADrained
-                    : .rejectedOther(errorMsg: params.error ?? L10n.t("card.error.send_failed"))
+                // An earlier parallel Stage A utterance settled while another turn may still be active:
+                // preserve any active request, but surface a rejection if the HUD is idle.
+                if !params.accepted && pendingSubmitRequestId == nil
+                    && (activeDirectRequestId == nil || activeDirectRequestId == params.requestId)
+                {
+                    directTaskState = .idle
+                    bargeInPending = false
+                    bargeInBlockedRequestId = nil
+                    return .rejectedOther(errorMsg: params.error ?? L10n.t("card.error.send_failed"))
+                }
+                return .queuedStageADrained
             }
             if !params.accepted {
                 if activeDirectRequestId == params.requestId {
@@ -3491,20 +3536,20 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let (mic, task, effectiveCue) = stateLock.withLock {
             (currentMicState, directTaskState, effectiveLiveCueLocked())
         }
-        if effectiveCue != .verifying { cancelVerifyingWatchdog() }
+        syncVerifyingWatchdog(for: effectiveCue)
         let pill = pillController
         switch outcome {
         case .acceptedPending:
             pill?.setSendingDraft(false)
             pill?.clearDraft()
-            pill?.setLiveCue(source: .directUI, effectiveCue)
             pill?.updateState(source: .directUI, micState: mic, taskState: task)
+            pill?.setLiveCue(source: .directUI, effectiveCue)
         case let .acceptedVoiceUtterance(userText, isSteer, generation):
             voiceManager.setAgentBusy(true)
             scheduleThinkingCardFallback(generation: generation, isSteer: isSteer)
-            pill?.setLiveCue(source: .directUI, effectiveCue)
             pill?.setFinalizedUserLine(source: .directUI, userText)
             pill?.updateState(source: .directUI, micState: mic, taskState: task)
+            pill?.setLiveCue(source: .directUI, effectiveCue)
         case .filteredVoiceUtterance:
             let busy = task != .idle && task != .paused
             voiceManager.setAgentBusy(busy)
@@ -3512,29 +3557,32 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             if !busy {
                 cardController?.hide(source: .directUI)
                 pill?.setFinalizedUserLine(source: .directUI, nil)
-                pill?.setLiveCue(source: .directUI, effectiveCue)
             }
             if let draft = params.reviewDraft {
                 selectTypingMode(recordPreference: false)
                 pill?.restoreDraft(draft, focusField: false)
             } else {
                 pill?.updateState(source: .directUI, micState: mic, taskState: task)
+                if !busy {
+                    pill?.setLiveCue(source: .directUI, effectiveCue)
+                }
             }
         case .queuedStageADrained:
-            pill?.setLiveCue(source: .directUI, effectiveCue)
             pill?.updateState(source: .directUI, micState: mic, taskState: task)
+            pill?.setLiveCue(source: .directUI, effectiveCue)
         case let .rejectedPending(_, message), let .rejectedOther(message):
+            lastDirectAckRejectionForTesting = message
             voiceManager.setAgentBusy(task != .idle && task != .paused)
             cancelThinkingFallbackTimer()
+            if case let .rejectedPending(draft, _) = outcome {
+                pill?.setSendingDraft(false)
+                pill?.restoreDraft(draft, focusField: true)
+            } else {
+                pill?.setFinalizedUserLine(source: .directUI, nil)
+            }
+            pill?.updateState(source: .directUI, micState: mic, taskState: task)
             pill?.setLiveCue(source: .directUI, effectiveCue)
             guard let pill, pill.isVisible else { return receipt }
-            if case let .rejectedPending(draft, _) = outcome {
-                pill.setSendingDraft(false)
-                pill.restoreDraft(draft, focusField: true)
-            } else {
-                pill.setFinalizedUserLine(source: .directUI, nil)
-            }
-            pill.updateState(source: .directUI, micState: mic, taskState: task)
             if let frame = pill.currentFrame {
                 ensureCardController().display(
                     source: .directUI, pillFrame: frame, text: message, step: nil, speaking: false, persist: true
