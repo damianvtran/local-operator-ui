@@ -18,6 +18,12 @@ export function InlineSeriesChart({ value }: { value: InlineSeries }) {
 				rightUnit: value.rightUnit,
 				labels: value.labels,
 				series: value.series,
+				...(value.highlight === undefined
+					? {}
+					: { highlight: value.highlight }),
+				...(value.highlightSeries === undefined
+					? {}
+					: { highlightSeries: value.highlightSeries }),
 			}}
 		/>
 	);

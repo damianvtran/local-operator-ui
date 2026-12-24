@@ -644,5 +644,12 @@
 	"ui.chat.canonical.inline_ui.reply.unanswered": "未回答的卡片",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "上一张未回答的卡片",
 	"ui.chat.canonical.inline_ui.reply.next_card": "下一张未回答的卡片",
-	"ui.chat.canonical.inline_ui.reply.dismiss_all": "收起所有未回答的卡片"
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "收起所有未回答的卡片",
+	"ui.chat.canonical.inline_ui.table.copy_csv": "复制为CSV",
+	"ui.chat.canonical.inline_ui.table.copy_json": "复制为JSON",
+	"ui.chat.canonical.inline_ui.table.copy_markdown": "复制为Markdown",
+	"ui.chat.canonical.inline_ui.table.no_matches": "没有匹配的行",
+	"ui.chat.canonical.inline_ui.table.rows_shown": "{shown, number}/{total, number}行",
+	"ui.chat.canonical.inline_ui.table.search": "搜索行",
+	"ui.chat.canonical.inline_ui.table.sort_column": "按{column}排序"
 }

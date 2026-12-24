@@ -4605,5 +4605,59 @@
 		"role": "Accessible name and tooltip of the icon button in the unanswered cards bar that dismisses every unanswered inline card",
 		"tone": "Short imperative",
 		"note": "Collapses all unanswered cards in the conversation for later without confirmation; each card can still be reopened individually and this does not decline requests or send answers. Cards currently sending are skipped."
+	},
+	"ui.chat.canonical.inline_ui.table.copy_csv": {
+		"role": "Tooltip and accessible name of the icon button that copies an inline table as CSV",
+		"tone": "Short imperative, sentence case",
+		"length": "Two or three words.",
+		"note": "Hover-toolbar action on an inline table or spreadsheet; copies the currently visible rows.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.inline_ui.table.copy_json": {
+		"role": "Tooltip and accessible name of the icon button that copies an inline table as JSON",
+		"tone": "Short imperative, sentence case",
+		"length": "Two or three words.",
+		"note": "Hover-toolbar action on an inline table or spreadsheet; copies the currently visible rows as an array of objects.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.inline_ui.table.copy_markdown": {
+		"role": "Tooltip and accessible name of the icon button that copies an inline table as a Markdown table",
+		"tone": "Short imperative, sentence case",
+		"length": "Three words.",
+		"note": "Hover-toolbar action on an inline table or spreadsheet; copies the currently visible rows as a GFM table.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.inline_ui.table.no_matches": {
+		"role": "Empty-state row shown in an inline table when the row search matches nothing",
+		"tone": "Plain, neutral",
+		"length": "Three words.",
+		"note": "Centred in place of the table rows; clearing the search restores all rows.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.inline_ui.table.rows_shown": {
+		"role": "Live count of visible rows above an inline table after filtering",
+		"tone": "Neutral, numeric, sentence case",
+		"length": "Five words or fewer.",
+		"note": "Announced politely as the search filters rows; {shown} equals {total} when unfiltered.",
+		"placeholders": {
+			"shown": "number of rows currently visible",
+			"total": "number of rows in the table before filtering"
+		}
+	},
+	"ui.chat.canonical.inline_ui.table.search": {
+		"role": "Placeholder and accessible name of the search field above an inline table",
+		"tone": "Short noun phrase, sentence case",
+		"length": "Two words.",
+		"note": "Filters the table's rows case-insensitively across every column.",
+		"placeholders": {}
+	},
+	"ui.chat.canonical.inline_ui.table.sort_column": {
+		"role": "Accessible name of a sortable inline table column header button",
+		"tone": "Short imperative with the column name",
+		"length": "Two or three words plus the column name.",
+		"note": "The header's aria-sort attribute carries the ascending/descending state; clicking again reverses the order.",
+		"placeholders": {
+			"column": "the column header label as authored in the table"
+		}
 	}
 }

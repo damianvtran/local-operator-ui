@@ -5952,6 +5952,16 @@ export type MessageParams = {
 	"ui.chat.canonical.inline_ui.reply.send_answers": undefined;
 	"ui.chat.canonical.inline_ui.reply.unanswered": undefined;
 	"ui.chat.canonical.inline_ui.reply.update_answers": undefined;
+	"ui.chat.canonical.inline_ui.table.copy_csv": undefined;
+	"ui.chat.canonical.inline_ui.table.copy_json": undefined;
+	"ui.chat.canonical.inline_ui.table.copy_markdown": undefined;
+	"ui.chat.canonical.inline_ui.table.no_matches": undefined;
+	"ui.chat.canonical.inline_ui.table.rows_shown": {
+		shown: number;
+		total: number;
+	};
+	"ui.chat.canonical.inline_ui.table.search": undefined;
+	"ui.chat.canonical.inline_ui.table.sort_column": { column: string };
 	"ui.chat.canonical.lightbox.filmstrip_aria": {
 		count: number;
 		count_display: string;
@@ -6894,7 +6904,12 @@ export type MessageParams = {
 	"ui.chat.inline_chart.also": undefined;
 	"ui.chat.inline_chart.axis_break": { from: string; to: string };
 	"ui.chat.inline_chart.axis_range": { from: string; to: string };
+	"ui.chat.inline_chart.copy_data": undefined;
+	"ui.chat.inline_chart.copy_image": undefined;
+	"ui.chat.inline_chart.copy_image_failed": undefined;
 	"ui.chat.inline_chart.data_toggle": undefined;
+	"ui.chat.inline_chart.highlighted": { labels: string };
+	"ui.chat.inline_chart.highlighted_mark": undefined;
 	"ui.chat.inline_chart.more": { count: number };
 	"ui.chat.inline_chart.named_axis_range": {
 		axis: string;

@@ -26,11 +26,48 @@
 			"to": "highest displayed tick, already formatted with any unit"
 		}
 	},
+	"ui.chat.inline_chart.copy_data": {
+		"role": "Tooltip and accessible name of the hover-toolbar button that copies an inline chart's data as a Markdown table",
+		"tone": "Short imperative, sentence case",
+		"length": "Two or three words.",
+		"note": "Icon-only button in the top-right corner of a chart figure.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.copy_image": {
+		"role": "Tooltip and accessible name of the hover-toolbar button that copies an inline chart as a PNG image",
+		"tone": "Short imperative, sentence case",
+		"length": "Two or three words.",
+		"note": "Icon-only button in the top-right corner of a chart figure; copies the rendered chart to the clipboard as an image.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.copy_image_failed": {
+		"role": "Error toast when copying a chart image to the clipboard fails",
+		"tone": "Plain, apologetic without blame",
+		"length": "One short sentence.",
+		"note": "Shown when the renderer has no canvas or clipboard image support, or the SVG could not be rasterised.",
+		"placeholders": {}
+	},
 	"ui.chat.inline_chart.data_toggle": {
 		"role": "button that expands the exact values behind an inline chart as a table",
 		"tone": "noun phrase, sentence case, no verb",
 		"length": "Two or three words; sits under the chart beside a chevron.",
 		"note": "Collapsed by default. The same label ships on the mobile app and the relay web viewer, keep it a short noun phrase.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.highlighted": {
+		"role": "Screen-reader description of the items a chart highlights",
+		"tone": "Plain, labels follow a colon",
+		"length": "One short line; labels are a localized list such as 'North, Europe'.",
+		"note": "Visually hidden; referenced by the chart's aria-describedby so highlight emphasis is never colour-only.",
+		"placeholders": {
+			"labels": "localized list of highlighted category, point, slice, row or series labels"
+		}
+	},
+	"ui.chat.inline_chart.highlighted_mark": {
+		"role": "Screen-reader live-region word marking the focused chart item as highlighted",
+		"tone": "Single lowercase adjective matching the surrounding announcement",
+		"length": "One word.",
+		"note": "Inserted in the live announcement after the value of a highlighted mark, e.g. 'Nov 18, Spend, 140.61 USD, highlighted, 3 of 9'.",
 		"placeholders": {}
 	},
 	"ui.chat.inline_chart.more": {

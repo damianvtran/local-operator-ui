@@ -644,5 +644,12 @@
 	"ui.chat.canonical.inline_ui.reply.unanswered": "Unanswered cards",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "Previous unanswered card",
 	"ui.chat.canonical.inline_ui.reply.next_card": "Next unanswered card",
-	"ui.chat.canonical.inline_ui.reply.dismiss_all": "Dismiss all unanswered cards"
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "Dismiss all unanswered cards",
+	"ui.chat.canonical.inline_ui.table.copy_csv": "Copy as CSV",
+	"ui.chat.canonical.inline_ui.table.copy_json": "Copy as JSON",
+	"ui.chat.canonical.inline_ui.table.copy_markdown": "Copy as Markdown",
+	"ui.chat.canonical.inline_ui.table.no_matches": "No matching rows",
+	"ui.chat.canonical.inline_ui.table.rows_shown": "{shown, number} of {total, number} rows",
+	"ui.chat.canonical.inline_ui.table.search": "Search rows",
+	"ui.chat.canonical.inline_ui.table.sort_column": "Sort by {column}"
 }

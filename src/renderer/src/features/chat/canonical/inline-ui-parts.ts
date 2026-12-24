@@ -1,5 +1,7 @@
 import {
 	type InlineSeries,
+	MAX_HIGHLIGHT_ITEMS,
+	decodeHighlightLabels,
 	decodeInlineSeries,
 	isInlineNumber,
 } from "./inline-series";
@@ -9,6 +11,8 @@ export type CategoryChart = {
 	title: string;
 	unit?: string;
 	data: [string, number][];
+	/** Data labels emphasised as the chart's highlight. */
+	highlight?: string[];
 };
 type Table = {
 	type: "table";
@@ -22,6 +26,8 @@ export type Scatter = {
 	xLabel: string;
 	yLabel: string;
 	data: [number, number][];
+	/** Exact (x, y) points emphasised as the chart's highlight. */
+	highlight?: [number, number][];
 };
 export type Heatmap = {
 	type: "heatmap";
@@ -30,6 +36,8 @@ export type Heatmap = {
 	columns: string[];
 	rowLabels: string[];
 	rows: (number | null)[][];
+	/** Row labels emphasised as the chart's highlight. */
+	highlight?: string[];
 };
 type Spreadsheet = {
 	type: "spreadsheet";
@@ -533,6 +541,23 @@ function decodeProviderLogin(
 	// can reach a future host adapter through the decoded value.
 	return { type: "provider-login", target: { kind, id } };
 }
+/** Highlighted scatter points: at most 8 finite (x, y) pairs. */
+function decodeScatterHighlight(
+	value: unknown,
+): [number, number][] | undefined | null {
+	if (value === undefined) return undefined;
+	if (!Array.isArray(value) || value.length > MAX_HIGHLIGHT_ITEMS) return null;
+	if (
+		!value.every(
+			(point): point is [number, number] =>
+				Array.isArray(point) && point.length === 2 && point.every(isNumber),
+		)
+	)
+		return null;
+	const pairs = value as [number, number][];
+	return pairs.map(([x, y]) => [x, y]);
+}
+
 function decode(value: unknown): InlineUi | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const record = value as Record<string, unknown>;
@@ -568,9 +593,15 @@ function decode(value: unknown): InlineUi | null {
 			)
 		)
 			return null;
-		return unit === undefined
-			? { type, title, data }
-			: { type, title, unit, data };
+		const highlight = decodeHighlightLabels(record.highlight);
+		if (highlight === null) return null;
+		return {
+			type,
+			title,
+			data,
+			...(unit === undefined ? {} : { unit }),
+			...(highlight === undefined ? {} : { highlight }),
+		};
 	}
 	if (type === "scatter") {
 		if (
@@ -585,7 +616,16 @@ function decode(value: unknown): InlineUi | null {
 			)
 		)
 			return null;
-		return { type, title, xLabel, yLabel, data };
+		const highlight = decodeScatterHighlight(record.highlight);
+		if (highlight === null) return null;
+		return {
+			type,
+			title,
+			xLabel,
+			yLabel,
+			data,
+			...(highlight === undefined ? {} : { highlight }),
+		};
 	}
 	if (type === "table" || type === "spreadsheet" || type === "heatmap") {
 		if (
@@ -609,9 +649,17 @@ function decode(value: unknown): InlineUi | null {
 				)
 			)
 				return null;
-			return unit === undefined
-				? { type, title, columns, rowLabels, rows }
-				: { type, title, unit, columns, rowLabels, rows };
+			const highlight = decodeHighlightLabels(record.highlight);
+			if (highlight === null) return null;
+			return {
+				type,
+				title,
+				columns,
+				rowLabels,
+				rows,
+				...(unit === undefined ? {} : { unit }),
+				...(highlight === undefined ? {} : { highlight }),
+			};
 		}
 		const isValue = (cell: unknown): cell is string | number =>
 			isText(cell) || isNumber(cell);

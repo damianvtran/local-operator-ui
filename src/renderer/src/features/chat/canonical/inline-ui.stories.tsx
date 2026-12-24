@@ -108,6 +108,36 @@ const histogram = {
 	],
 };
 
+// Highlight emphasis is never colour-only: the mark takes the accent-contrast
+// ink and its label is bold. These fixtures let design review every renderer.
+const highlightedBars = {
+	...bar,
+	title: "Revenue by region (Europe highlighted)",
+	highlight: ["Europe"],
+};
+const highlightedLine = {
+	...line,
+	title: "Month-over-month change (April highlighted)",
+	highlight: ["April"],
+};
+const highlightedPie = {
+	...pie,
+	title: "Renewals by plan (Team highlighted)",
+	highlight: ["Team"],
+};
+const highlightedScatter = {
+	...scatter,
+	title: "Response time by workload (two points highlighted)",
+	highlight: [
+		[15, 55],
+		[42, 95],
+	],
+};
+const highlightedHeatmap = {
+	...heatmap,
+	title: "Support queue by shift (Wednesday highlighted)",
+	highlight: ["Wednesday"],
+};
 const series = {
 	type: "series",
 	labels: ["January", "February", "March", "April"],
@@ -119,6 +149,12 @@ const series = {
 	],
 };
 const grouped = { ...series, title: "Sales by channel", mode: "grouped" };
+const highlightedSeries = {
+	...grouped,
+	title: "Sales by channel (March and Partners highlighted)",
+	highlight: ["March"],
+	highlightSeries: ["Partners"],
+};
 // Synthetic reproduction: all 26 grouped values are close together, but the
 // same axis must still show where zero is and disclose the omitted interval.
 const clustered = {
@@ -483,6 +519,16 @@ const scenarios = {
 			yLabel: "Rate (%)",
 		},
 	],
+	highlighted: [
+		sample,
+		highlightedBars,
+		highlightedPie,
+		highlightedLine,
+		highlightedSeries,
+		highlightedScatter,
+		highlightedHeatmap,
+	],
+	interactiveTable: [sample, table, followup],
 	zeroBaselines: [grouped, histogram, stacked, percent, line],
 	shares: [percent, dual],
 	partial: [sample, bar, followup],
@@ -845,6 +891,27 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const Catalog: Story = { args: { scenario: "catalog" } };
+export const Highlighted: Story = { args: { scenario: "highlighted" } };
+export const HighlightedDark: Story = {
+	args: { scenario: "highlighted", theme: "localOperatorDark", glass: "on" },
+};
+export const HighlightedLight: Story = {
+	args: {
+		scenario: "highlighted",
+		theme: "localOperatorLight",
+		glass: "off",
+	},
+};
+export const InteractiveTable: Story = {
+	args: { scenario: "interactiveTable" },
+};
+export const InteractiveTableLight: Story = {
+	args: {
+		scenario: "interactiveTable",
+		theme: "localOperatorLight",
+		glass: "off",
+	},
+};
 export const ClusteredAxes: Story = { args: { scenario: "clusteredAxes" } };
 export const ClusteredAxesNarrow: Story = {
 	args: { scenario: "clusteredAxes", width: 360 },

@@ -644,5 +644,12 @@
 	"ui.chat.canonical.inline_ui.reply.unanswered": "Cartes sans réponse",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "Carte précédente sans réponse",
 	"ui.chat.canonical.inline_ui.reply.next_card": "Carte suivante sans réponse",
-	"ui.chat.canonical.inline_ui.reply.dismiss_all": "Réduire toutes les cartes sans réponse"
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "Réduire toutes les cartes sans réponse",
+	"ui.chat.canonical.inline_ui.table.copy_csv": "Copier en CSV",
+	"ui.chat.canonical.inline_ui.table.copy_json": "Copier en JSON",
+	"ui.chat.canonical.inline_ui.table.copy_markdown": "Copier en Markdown",
+	"ui.chat.canonical.inline_ui.table.no_matches": "Aucune ligne correspondante",
+	"ui.chat.canonical.inline_ui.table.rows_shown": "{shown, number} sur {total, plural, one {{total, number} ligne} many {{total, number} de lignes} other {{total, number} lignes}}",
+	"ui.chat.canonical.inline_ui.table.search": "Rechercher des lignes",
+	"ui.chat.canonical.inline_ui.table.sort_column": "Trier par {column}"
 }

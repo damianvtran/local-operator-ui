@@ -11,16 +11,25 @@
  */
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
-import { type PointerEvent as ReactPointerEvent, useId, useMemo } from "react";
+import { FileText, Image } from "lucide-react";
+import {
+	type PointerEvent as ReactPointerEvent,
+	useId,
+	useMemo,
+	useRef,
+} from "react";
 import {
 	ChartData,
 	ChartHeader,
+	ChartHighlights,
 	ChartRoot,
 	ChartTooltip,
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
 	LiveRegion,
+	highlightSet,
+	isHighlighted,
 	textWidth,
 	useActiveMark,
 	useAnnounce,
@@ -35,7 +44,13 @@ import {
 	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
+import {
+	copySvgAsPng,
+	copyTextToClipboard,
+	tableToMarkdown,
+} from "./inline-ui-export";
 import type { Heatmap } from "./inline-ui-parts";
+import { InlineVisualToolbar } from "./inline-visual-toolbar";
 
 const CELL_GAP = 2;
 const CELL_RADIUS = 3;
@@ -65,6 +80,8 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 	const id = useId();
 	const titleId = `${id}-title`; // i18n: ignore DOM id, never shown
 	const dataId = `${id}-data`; // i18n: ignore DOM id, never shown
+	const highlightId = `${id}-highlight`; // i18n: ignore DOM id, never shown
+	const svgRef = useRef<SVGSVGElement>(null);
 	// useId's colons are legal in an id but not worth testing inside url().
 	const hatchId = `${id.replace(/:/g, "")}-hatch`; // i18n: ignore DOM id, never shown
 	const numbers = useChartNumbers();
@@ -77,6 +94,13 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 	const marks = useActiveMark({ categories: columns, series: rowCount });
 	const rootRef = useMergedRef(measureRef, marks.rootRef);
 	const active = marks.active;
+	const highlights = useMemo(
+		() => highlightSet(value.highlight),
+		[value.highlight],
+	);
+	const hasHighlight = highlights.size > 0;
+	const rowHighlighted = (row: number) =>
+		hasHighlight && isHighlighted(highlights, value.rowLabels[row]);
 
 	const domain = useMemo(() => {
 		const cells = value.rows.flat().filter((cell) => cell !== null);
@@ -174,7 +198,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 	// Memoised so a hover does not re-render the (memo) tables; review R5.
 	const dataColumns = useMemo(
 		() => [
-			{ label: value.unit ?? "" },
+			{ label: value.unit ?? "", numeric: false },
 			...value.columns.map((label) => ({ label, numeric: true })),
 		],
 		[value.unit, value.columns],
@@ -205,12 +229,60 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 			heading: value.columns[column],
 			rows: [{ label: value.rowLabels[row], value: text }],
 			text: announce(
-				[value.rowLabels[row], value.columns[column], text],
+				[
+					value.rowLabels[row],
+					value.columns[column],
+					text,
+					rowHighlighted(row)
+						? t("ui.chat.inline_chart.highlighted_mark")
+						: undefined,
+				],
 				row * columns + column,
 				rowCount * columns,
 			),
 		};
 	})();
+
+	const emphasisRows = useMemo(
+		() =>
+			value.rowLabels
+				.map((label, row) => (isHighlighted(highlights, label) ? row : -1))
+				.filter((row) => row >= 0),
+		[value.rowLabels, highlights],
+	);
+	const highlightLabels = useMemo(
+		() => value.highlight ?? [],
+		[value.highlight],
+	);
+	const exportActions = useMemo(
+		() => [
+			{
+				id: "copy-image",
+				label: t("ui.chat.inline_chart.copy_image"),
+				icon: Image,
+				failureMessage: t("ui.chat.inline_chart.copy_image_failed"),
+				run: async () => {
+					const svg = svgRef.current;
+					if (!svg) throw new Error("svg-unavailable");
+					await copySvgAsPng(svg);
+				},
+			},
+			{
+				id: "copy-data",
+				label: t("ui.chat.inline_chart.copy_data"),
+				icon: FileText,
+				run: () =>
+					copyTextToClipboard(
+						tableToMarkdown(
+							dataColumns.map((column) => column.label),
+							dataRows,
+							dataColumns.map((column) => Boolean(column.numeric)),
+						),
+					),
+			},
+		],
+		[dataColumns, dataRows],
+	);
 
 	const legend = domain && domain.min !== domain.max && (
 		<span className="flex items-center gap-2 tabular-nums" dir="ltr">
@@ -227,16 +299,22 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 	);
 
 	return (
-		<figure className="min-w-0" data-lo-inline-ui="heatmap">
+		<figure
+			className="group/inline relative min-w-0"
+			data-lo-inline-ui="heatmap"
+		>
 			<ChartHeader
 				title={value.title}
 				titleId={titleId}
 				end={legend || undefined}
 			/>
+			<InlineVisualToolbar actions={exportActions} />
 			<ChartRoot
 				rootRef={rootRef}
 				titleId={titleId}
-				describedById={dataId}
+				describedById={[highlightLabels.length > 0 ? highlightId : null, dataId]
+					.filter(Boolean)
+					.join(" ")}
 				keys={marks.rootProps}
 				// Row pitch 28 wide / 24 narrow; the wide pitch is reserved until
 				// the first measurement, so a narrow chart may only shrink once.
@@ -246,6 +324,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 			>
 				{layout && (
 					<svg
+						ref={svgRef}
 						aria-hidden="true"
 						width={width}
 						height={layout.svgHeight}
@@ -274,19 +353,29 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 								/>
 							</pattern>
 						</defs>
-						{layout.rowLabels.map((label, row) => (
-							<text
-								key={`row-${row}-${label}`}
-								x={layout.x0 - 8}
-								y={row * layout.pitch + (layout.pitch - CELL_GAP) / 2}
-								textAnchor="end"
-								dominantBaseline="middle"
-								className={cn("fill-ink-muted text-meta", DIM_TRANSITION)}
-								opacity={active && active.series !== row ? DIM : 1}
-							>
-								{label}
-							</text>
-						))}
+						{layout.rowLabels.map((label, row) => {
+							const highlighted = rowHighlighted(row);
+							return (
+								<text
+									key={`row-${row}-${label}`}
+									data-lo-chart-highlight={highlighted ? "true" : undefined}
+									x={layout.x0 - 8}
+									y={row * layout.pitch + (layout.pitch - CELL_GAP) / 2}
+									textAnchor="end"
+									dominantBaseline="middle"
+									className={cn(
+										"text-meta",
+										highlighted
+											? "fill-accent font-semibold"
+											: "fill-ink-muted",
+										DIM_TRANSITION,
+									)}
+									opacity={active && active.series !== row ? DIM : 1}
+								>
+									{label}
+								</text>
+							);
+						})}
 						{layout.columnLabels.map(({ column, text, x, anchor }) => (
 							<text
 								key={`column-${column}`}
@@ -326,6 +415,24 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 									);
 								}),
 							)}
+							{layout &&
+								value.rowLabels.map((_, row) =>
+									rowHighlighted(row) ? (
+										<rect
+											// biome-ignore lint/suspicious/noArrayIndexKey: rows are positional; repeated labels share a row index.
+											key={`highlight-row-${row}`}
+											data-lo-chart-highlight-row=""
+											x={layout.x0}
+											y={row * layout.pitch}
+											width={Math.max(0, layout.slot * columns)}
+											height={Math.max(0, layout.pitch - CELL_GAP)}
+											rx={CELL_RADIUS}
+											fill="none"
+											strokeWidth={1.5}
+											className="stroke-accent"
+										/>
+									) : null,
+								)}
 						</g>
 					</svg>
 				)}
@@ -340,7 +447,13 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 				)}
 				<LiveRegion text={readout?.text ?? ""} />
 			</ChartRoot>
-			<ChartData describedById={dataId} columns={dataColumns} rows={dataRows} />
+			<ChartHighlights id={highlightId} labels={highlightLabels} />
+			<ChartData
+				describedById={dataId}
+				columns={dataColumns}
+				rows={dataRows}
+				emphasisRows={emphasisRows}
+			/>
 		</figure>
 	);
 }

@@ -11,20 +11,25 @@
  */
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
-import { useId, useMemo, useState } from "react";
+import { FileText, Image } from "lucide-react";
+import { useId, useMemo, useRef, useState } from "react";
 import {
 	ChartData,
 	ChartHeader,
+	ChartHighlights,
 	ChartRoot,
 	ChartTooltip,
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
+	HIGHLIGHT_INK,
 	LiveRegion,
 	OTHER_INK,
 	SLOT_INK,
 	type TooltipAnchor,
 	type TooltipRow,
+	highlightSet,
+	isHighlighted,
 	textWidth,
 	useActiveMark,
 	useAnnounce,
@@ -44,7 +49,13 @@ import {
 	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
+import {
+	copySvgAsPng,
+	copyTextToClipboard,
+	tableToMarkdown,
+} from "./inline-ui-export";
 import type { CategoryChart } from "./inline-ui-parts";
+import { InlineVisualToolbar } from "./inline-visual-toolbar";
 
 /* Direct labels: slices of 3% or more (wide); in-ring percents: 8% (narrow). */
 const LABEL_SHARE = 0.03;
@@ -72,7 +83,10 @@ function useSlotColours(
 	ref: { readonly current: HTMLElement | null },
 	enabled: boolean,
 ) {
-	const [colours, setColours] = useState<string[]>([]);
+	const [colours, setColours] = useState<{
+		slots: string[];
+		highlight: string;
+	}>({ slots: [], highlight: "" });
 	const [theme, setTheme] = useState(0);
 	useIsomorphicLayoutEffect(() => {
 		if (typeof MutationObserver === "undefined") return;
@@ -87,11 +101,17 @@ function useSlotColours(
 		const node = ref.current;
 		if (!enabled || !node) return;
 		const style = getComputedStyle(node);
-		const next = SLOT_INK.map((_, index) =>
-			style.getPropertyValue(`--color-chart-${index + 1}`).trim(),
-		);
+		const next = {
+			slots: SLOT_INK.map((_, index) =>
+				style.getPropertyValue(`--color-chart-${index + 1}`).trim(),
+			),
+			highlight: style.getPropertyValue("--color-chart-bar-hover").trim(),
+		};
 		setColours((previous) =>
-			previous.join() === next.join() ? previous : next,
+			previous.slots.join() === next.slots.join() &&
+			previous.highlight === next.highlight
+				? previous
+				: next,
 		);
 	}, [enabled, ref, theme]);
 	return colours;
@@ -101,6 +121,8 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 	const id = useId();
 	const titleId = `${id}-title`; // i18n: ignore DOM id, never shown
 	const dataId = `${id}-data`; // i18n: ignore DOM id, never shown
+	const highlightId = `${id}-highlight`; // i18n: ignore DOM id, never shown
+	const svgRef = useRef<SVGSVGElement>(null);
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
 	const [measureRef, width, font, fontEpoch] =
@@ -114,6 +136,11 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 	);
 	const marks = useActiveMark({ categories: slices.length, series: 1 });
 	const rootRef = useMergedRef(measureRef, marks.rootRef);
+	const highlights = useMemo(
+		() => highlightSet(value.highlight),
+		[value.highlight],
+	);
+	const hasHighlight = highlights.size > 0;
 	const active = marks.active?.category ?? null;
 	const wide = width >= NARROW_WIDTH;
 	const colours = useSlotColours(marks.rootRef, width > 0 && !wide);
@@ -247,7 +274,18 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			amount,
 			share: numbers.pieShare(slice.share),
 			anchor,
-			text: announce([slice.label, amount, share], active, slices.length),
+			text: announce(
+				[
+					slice.label,
+					amount,
+					share,
+					isHighlighted(highlights, slice.label)
+						? t("ui.chat.inline_chart.highlighted_mark")
+						: undefined,
+				],
+				active,
+				slices.length,
+			),
 		};
 	})();
 
@@ -306,17 +344,65 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 		]);
 	}, [value.data, numbers]);
 
+	const sliceHighlighted = (index: number) =>
+		hasHighlight && isHighlighted(highlights, slices[index]?.label);
+	const emphasisRows = useMemo(
+		() =>
+			value.data
+				.map(([label], index) =>
+					isHighlighted(highlights, label) ? index : -1,
+				)
+				.filter((index) => index >= 0),
+		[value.data, highlights],
+	);
+	const highlightLabels = useMemo(
+		() => value.highlight ?? [],
+		[value.highlight],
+	);
+	const exportActions = useMemo(
+		() => [
+			{
+				id: "copy-image",
+				label: t("ui.chat.inline_chart.copy_image"),
+				icon: Image,
+				failureMessage: t("ui.chat.inline_chart.copy_image_failed"),
+				run: async () => {
+					const svg = svgRef.current;
+					if (!svg) throw new Error("svg-unavailable");
+					await copySvgAsPng(svg);
+				},
+			},
+			{
+				id: "copy-data",
+				label: t("ui.chat.inline_chart.copy_data"),
+				icon: FileText,
+				run: () =>
+					copyTextToClipboard(
+						tableToMarkdown(
+							columns.map((column) => column.label),
+							rows,
+							columns.map((column) => Boolean(column.numeric)),
+						),
+					),
+			},
+		],
+		[columns, rows],
+	);
+
 	return (
-		<figure className="min-w-0" data-lo-inline-ui="pie">
+		<figure className="group/inline relative min-w-0" data-lo-inline-ui="pie">
 			<ChartHeader
 				title={value.title}
 				titleId={titleId}
 				start={value.unit ? <bdi>{value.unit}</bdi> : undefined}
 			/>
+			<InlineVisualToolbar actions={exportActions} />
 			<ChartRoot
 				rootRef={rootRef}
 				titleId={titleId}
-				describedById={dataId}
+				describedById={[highlightLabels.length > 0 ? highlightId : null, dataId]
+					.filter(Boolean)
+					.join(" ")}
 				keys={marks.rootProps}
 				className={cn(
 					// Before the first measurement: the wide donut's height.
@@ -326,6 +412,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			>
 				{layout && (
 					<svg
+						ref={svgRef}
 						aria-hidden="true"
 						width={layout.svgWidth}
 						height={layout.height}
@@ -334,30 +421,41 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 						className="mx-auto block select-none overflow-visible"
 					>
 						<g className={ENTER}>
-							{slices.map((slice, index) => (
-								<path
-									key={`slice-${index}-${slice.label}`}
-									d={donutSlicePath(
-										layout.cx,
-										layout.cy,
-										layout.inner,
-										layout.outer,
-										slice.start,
-										slice.end,
-									)}
-									fill="currentColor"
-									fillRule="evenodd"
-									className={cn(inkOf(index), DIM_TRANSITION)}
-									opacity={active !== null && active !== index ? DIM : 1}
-									{...markHandlers(index)}
-								/>
-							))}
+							{slices.map((slice, index) => {
+								const highlighted = sliceHighlighted(index);
+								return (
+									<path
+										key={`slice-${index}-${slice.label}`}
+										data-lo-chart-highlight={highlighted ? "true" : undefined}
+										d={donutSlicePath(
+											layout.cx,
+											layout.cy,
+											layout.inner,
+											layout.outer,
+											slice.start,
+											slice.end,
+										)}
+										fill="currentColor"
+										fillRule="evenodd"
+										className={cn(
+											highlighted ? HIGHLIGHT_INK : inkOf(index),
+											DIM_TRANSITION,
+										)}
+										opacity={active !== null && active !== index ? DIM : 1}
+										{...markHandlers(index)}
+									/>
+								);
+							})}
 						</g>
 						{!wide &&
 							slices.map((slice, index) => {
 								if (slice.share < IN_RING_SHARE || slice.slot === null)
 									return null;
-								const ink = inRingInk(colours[slice.slot] ?? "");
+								const ink = inRingInk(
+									sliceHighlighted(index)
+										? colours.highlight
+										: (colours.slots[slice.slot] ?? ""),
+								);
 								if (!ink) return null;
 								const point = polar(
 									layout.cx,
@@ -373,7 +471,10 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 										fill={ink}
 										textAnchor="middle"
 										dominantBaseline="middle"
-										className="pointer-events-none text-meta tabular-nums"
+										className={cn(
+											"pointer-events-none text-meta tabular-nums",
+											sliceHighlighted(index) && "font-semibold",
+										)}
 									>
 										{numbers.pieShare(slice.share)}
 									</text>
@@ -381,9 +482,11 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 							})}
 						{layout.labels.map((label) => {
 							const end = label.elbow.x + label.side * LEADER_RUN;
+							const highlighted = sliceHighlighted(label.index);
 							return (
 								<g
 									key={`label-${label.index}`}
+									data-lo-chart-highlight={highlighted ? "true" : undefined}
 									className={DIM_TRANSITION}
 									opacity={active !== null && active !== label.index ? DIM : 1}
 									{...markHandlers(label.index)}
@@ -402,7 +505,13 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 										dominantBaseline="middle"
 										className="text-meta"
 									>
-										<tspan className="fill-ink">{label.text}</tspan>
+										<tspan
+											className={
+												highlighted ? "fill-accent font-semibold" : "fill-ink"
+											}
+										>
+											{label.text}
+										</tspan>
 										<tspan className="fill-ink-muted tabular-nums">
 											{` ${label.share}`}
 										</tspan>
@@ -432,10 +541,14 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 					{small.map(({ slice, index }, order) => (
 						<span
 							key={`small-${index}-${slice.label}`}
+							data-lo-chart-highlight={
+								sliceHighlighted(index) ? "true" : undefined
+							}
 							className={cn(
 								"whitespace-nowrap",
 								DIM_TRANSITION,
 								active === index && "text-ink",
+								sliceHighlighted(index) && "font-semibold text-accent",
 							)}
 							{...markHandlers(index)}
 						>
@@ -454,6 +567,9 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 						<li
 							key={`legend-${index}-${slice.label}`}
 							className={cn("flex min-w-0 items-center gap-2", DIM_TRANSITION)}
+							data-lo-chart-highlight={
+								sliceHighlighted(index) ? "true" : undefined
+							}
 							style={{
 								opacity: active !== null && active !== index ? DIM : 1,
 							}}
@@ -463,10 +579,17 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 								aria-hidden="true"
 								className={cn(
 									"size-2.5 shrink-0 rounded-[2px] bg-current",
-									inkOf(index),
+									sliceHighlighted(index) ? HIGHLIGHT_INK : inkOf(index),
 								)}
 							/>
-							<bdi className="min-w-0 flex-1 truncate text-ink">
+							<bdi
+								className={cn(
+									"min-w-0 flex-1 truncate",
+									sliceHighlighted(index)
+										? "font-semibold text-accent"
+										: "text-ink",
+								)}
+							>
 								{slice.label}
 							</bdi>
 							<span className="text-ink-muted tabular-nums">
@@ -476,7 +599,13 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 					))}
 				</ul>
 			)}
-			<ChartData describedById={dataId} columns={columns} rows={rows} />
+			<ChartHighlights id={highlightId} labels={highlightLabels} />
+			<ChartData
+				describedById={dataId}
+				columns={columns}
+				rows={rows}
+				emphasisRows={emphasisRows}
+			/>
 		</figure>
 	);
 }

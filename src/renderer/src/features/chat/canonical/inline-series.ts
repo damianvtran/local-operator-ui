@@ -9,10 +9,38 @@ export type InlineSeries = {
 	series: Series[];
 	unit?: string;
 	rightUnit?: string;
+	/** Categories (x labels) emphasised as the chart's highlight. */
+	highlight?: string[];
+	/** Series names emphasised as the chart's highlight. */
+	highlightSeries?: string[];
 };
 
 const MAX_CATEGORIES = 32;
 const MAX_SERIES = 4;
+export const MAX_HIGHLIGHT_ITEMS = 8;
+export const MAX_HIGHLIGHT_SERIES = 4;
+export const MAX_HIGHLIGHT_LABEL_LENGTH = 64;
+
+/** A highlight entry: non-blank string of at most 64 characters. */
+export const isHighlightLabel = (value: unknown): value is string =>
+	typeof value === "string" &&
+	value.trim().length > 0 &&
+	value.length <= MAX_HIGHLIGHT_LABEL_LENGTH;
+
+/**
+ * Decode an optional highlight list. `undefined` means the field is absent,
+ * `null` means the payload is invalid (the caller rejects the whole widget),
+ * and an array is the trimmed list capped at `limit`.
+ */
+export function decodeHighlightLabels(
+	value: unknown,
+	limit: number = MAX_HIGHLIGHT_ITEMS,
+): string[] | undefined | null {
+	if (value === undefined) return undefined;
+	if (!Array.isArray(value) || value.length > limit) return null;
+	if (!value.every(isHighlightLabel)) return null;
+	return value.map((entry) => entry.trim());
+}
 const isText = (value: unknown): value is string =>
 	typeof value === "string" && value.length <= 256;
 const isLabel = (value: unknown): value is string =>
@@ -88,6 +116,13 @@ export function decodeInlineSeries(
 	)
 		return null;
 
+	const highlight = decodeHighlightLabels(value.highlight);
+	const highlightSeries = decodeHighlightLabels(
+		value.highlightSeries,
+		MAX_HIGHLIGHT_SERIES,
+	);
+	if (highlight === null || highlightSeries === null) return null;
+
 	return {
 		type,
 		title,
@@ -96,5 +131,7 @@ export function decodeInlineSeries(
 		series,
 		...(unit === undefined ? {} : { unit }),
 		...(rightUnit === undefined ? {} : { rightUnit }),
+		...(highlight === undefined ? {} : { highlight }),
+		...(highlightSeries === undefined ? {} : { highlightSeries }),
 	};
 }

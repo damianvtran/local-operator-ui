@@ -13,22 +13,32 @@
  */
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
-import { type PointerEvent as ReactPointerEvent, useId, useMemo } from "react";
+import { FileText, Image } from "lucide-react";
+import {
+	type PointerEvent as ReactPointerEvent,
+	useId,
+	useMemo,
+	useRef,
+} from "react";
 import {
 	ChartData,
 	ChartHeader,
+	ChartHighlights,
 	ChartRangeNote,
 	ChartRoot,
 	ChartTooltip,
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
+	HIGHLIGHT_INK,
 	LegendItem,
 	LiveRegion,
 	type Mark,
 	SLOT_INK,
 	type TooltipRow,
 	axisBounds,
+	highlightSet,
+	isHighlighted,
 	shownRangeNote,
 	textWidth,
 	useActiveMark,
@@ -58,6 +68,12 @@ import {
 	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
+import {
+	copySvgAsPng,
+	copyTextToClipboard,
+	tableToMarkdown,
+} from "./inline-ui-export";
+import { InlineVisualToolbar } from "./inline-visual-toolbar";
 
 export type CartesianSeries = {
 	label: string;
@@ -73,6 +89,10 @@ export type CartesianInput = {
 	rightUnit?: string;
 	labels: string[];
 	series: CartesianSeries[];
+	/** Category (x label) names emphasised as the chart's highlight. */
+	highlight?: string[];
+	/** Series names emphasised as the chart's highlight (series mode). */
+	highlightSeries?: string[];
 };
 
 type Kind = "line" | "bars" | "horizontal";
@@ -241,11 +261,23 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	const titleId = `${id}-title`; // i18n: ignore DOM id, never shown
 	const dataId = `${id}-data`; // i18n: ignore DOM id, never shown
 	const rangeId = `${id}-range`; // i18n: ignore DOM id, never shown
+	const highlightId = `${id}-highlight`; // i18n: ignore DOM id, never shown
+	const svgRef = useRef<SVGSVGElement>(null);
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
 	const [measureRef, width, font, fontEpoch] =
 		useMeasuredWidth<HTMLDivElement>();
 	const { labels, series, mode } = value;
+	const highlights = useMemo(
+		() => highlightSet(value.highlight),
+		[value.highlight],
+	);
+	const highlightedSeries = useMemo(
+		() => highlightSet(value.highlightSeries),
+		[value.highlightSeries],
+	);
+	const hasHighlight = highlights.size > 0;
+	const hasHighlightSeries = highlightedSeries.size > 0;
 	const percent = mode === "percent";
 	const stacked = mode === "stacked";
 	const dual = mode === "dual";
@@ -787,6 +819,9 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			}
 		}
 		const focus = Math.min(active.series, series.length - 1);
+		const activeHighlighted =
+			isHighlighted(highlights, labels[category]) ||
+			(multi && isHighlighted(highlightedSeries, series[focus].label));
 		const text = announce(
 			[
 				labels[category],
@@ -796,6 +831,9 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 					? t("ui.chat.inline_chart.share_of_total", {
 							share: numbers.share(shares[focus]),
 						})
+					: undefined,
+				activeHighlighted
+					? t("ui.chat.inline_chart.highlighted_mark")
 					: undefined,
 			],
 			category,
@@ -808,7 +846,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	// Memoised so a hover does not re-render the (memo) tables; review R5.
 	const columns = useMemo(
 		() => [
-			{ label: "" },
+			{ label: "", numeric: false },
 			...series.map((entry) => {
 				const unit =
 					dual && entry.axis === "right" ? value.rightUnit : value.unit;
@@ -832,6 +870,51 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			]),
 		[labels, series, numbers],
 	);
+	const emphasisRows = useMemo(
+		() =>
+			labels
+				.map((label, category) =>
+					isHighlighted(highlights, label) ? category : -1,
+				)
+				.filter((category) => category >= 0),
+		[labels, highlights],
+	);
+	const highlightLabels = useMemo(() => {
+		const names = [
+			...(value.highlight ?? []),
+			...(value.highlightSeries ?? []),
+		];
+		return Array.from(new Set(names));
+	}, [value.highlight, value.highlightSeries]);
+	const exportActions = useMemo(
+		() => [
+			{
+				id: "copy-image",
+				label: t("ui.chat.inline_chart.copy_image"),
+				icon: Image,
+				failureMessage: t("ui.chat.inline_chart.copy_image_failed"),
+				run: async () => {
+					const svg = svgRef.current;
+					if (!svg) throw new Error("svg-unavailable");
+					await copySvgAsPng(svg);
+				},
+			},
+			{
+				id: "copy-data",
+				label: t("ui.chat.inline_chart.copy_data"),
+				icon: FileText,
+				run: () =>
+					copyTextToClipboard(
+						tableToMarkdown(
+							columns.map((column) => column.label),
+							rows,
+							columns.map((column) => Boolean(column.numeric)),
+						),
+					),
+			},
+		],
+		[columns, rows],
+	);
 
 	const activeSeries = active
 		? Math.min(active.series, series.length - 1)
@@ -850,6 +933,9 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 							: entry.label
 					}
 					dim={dimSeries(index)}
+					emphasised={
+						hasHighlightSeries && isHighlighted(highlightedSeries, entry.label)
+					}
 					onEnter={() =>
 						marks.point(
 							{ category: active?.category ?? 0, series: index },
@@ -862,9 +948,11 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		: null;
 
 	const horizontal = kind === "horizontal";
+	const categoryHighlighted = (category: number) =>
+		hasHighlight && isHighlighted(highlights, labels[category]);
 	return (
 		<figure
-			className="@container/chart min-w-0"
+			className="@container/chart group/inline relative min-w-0"
 			data-lo-inline-ui={value.type}
 			data-series-mode={mode}
 			data-lo-chart-kind={kind}
@@ -886,16 +974,24 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 					) : undefined
 				}
 			/>
+			<InlineVisualToolbar actions={exportActions} />
 			<ChartRoot
 				rootRef={rootRef}
 				titleId={titleId}
-				describedById={layout?.note ? `${rangeId} ${dataId}` : dataId}
+				describedById={[
+					layout?.note ? rangeId : null,
+					highlightLabels.length > 0 ? highlightId : null,
+					dataId,
+				]
+					.filter(Boolean)
+					.join(" ")}
 				keys={marks.rootProps}
 				className={cn(!layout && "h-[calc(clamp(180px,34cqw,240px)+36px)]")}
 				style={layout ? { height: layout.svgHeight } : undefined}
 			>
 				{layout && (
 					<svg
+						ref={svgRef}
 						aria-hidden="true"
 						width={width}
 						height={layout.svgHeight}
@@ -904,6 +1000,47 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 						className="block touch-pan-y select-none overflow-visible"
 						{...marks.pointerHandlers(locate, { scrub: kind === "line" })}
 					>
+						{/* Highlighted categories get a subtle accent-wash band behind the
+						    marks; the bold accent label below carries the same meaning
+						    without relying on colour. */}
+						{labels.map((label, category) => {
+							if (!hasHighlight || !isHighlighted(highlights, label))
+								return null;
+							if (horizontal) {
+								return (
+									<rect
+										// biome-ignore lint/suspicious/noArrayIndexKey: bands are positional; repeated labels share a category index.
+										key={`band-${category}`}
+										x={layout.x0}
+										y={layout.y0 + category * HORIZONTAL_ROW}
+										width={Math.max(0, layout.x1 - layout.x0)}
+										height={HORIZONTAL_ROW}
+										className="fill-accent-wash"
+										data-lo-chart-highlight-band=""
+									/>
+								);
+							}
+							const left = Math.max(
+								layout.x0,
+								layout.centre(category) - layout.slot / 2,
+							);
+							const right = Math.min(
+								layout.x1,
+								layout.centre(category) + layout.slot / 2,
+							);
+							return (
+								<rect
+									// biome-ignore lint/suspicious/noArrayIndexKey: bands are positional; repeated labels share a category index.
+									key={`band-${category}`}
+									x={left}
+									y={layout.y0}
+									width={Math.max(0, right - left)}
+									height={Math.max(0, layout.y1 - layout.y0)}
+									className="fill-accent-wash"
+									data-lo-chart-highlight-band=""
+								/>
+							);
+						})}
 						{/* Gridlines and tick labels; the only spine mark is a real break. */}
 						{layout.valueTicks.map((tick, index) => {
 							const pos = snap(layout.valueAt(tick));
@@ -967,34 +1104,57 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 							/>
 						)}
 						{kind === "horizontal"
-							? layout.categoryLabels.map((text, category) => (
-									<text
-										key={`cat-${category}-${text}`}
-										x={layout.x0 - 8}
-										y={
-											layout.y0 + category * HORIZONTAL_ROW + HORIZONTAL_ROW / 2
-										}
-										textAnchor="end"
-										dominantBaseline="middle"
-										className={cn("fill-ink-muted text-meta", DIM_TRANSITION)}
-										opacity={active && active.category !== category ? DIM : 1}
-									>
-										{text}
-									</text>
-								))
-							: layout.xLabels.map(({ category, text, x, anchor }) => (
-									<text
-										key={`x-${category}`}
-										// Which category this label names, for box checks in tests.
-										data-lo-chart-xlabel={category}
-										x={x}
-										y={layout.y1 + 18}
-										textAnchor={anchor}
-										className="fill-ink-muted text-meta"
-									>
-										{text}
-									</text>
-								))}
+							? layout.categoryLabels.map((text, category) => {
+									const highlighted = categoryHighlighted(category);
+									return (
+										<text
+											key={`cat-${category}-${text}`}
+											data-lo-chart-highlight={highlighted ? "true" : undefined}
+											x={layout.x0 - 8}
+											y={
+												layout.y0 +
+												category * HORIZONTAL_ROW +
+												HORIZONTAL_ROW / 2
+											}
+											textAnchor="end"
+											dominantBaseline="middle"
+											className={cn(
+												"text-meta",
+												highlighted
+													? "fill-accent font-semibold"
+													: "fill-ink-muted",
+												DIM_TRANSITION,
+											)}
+											opacity={active && active.category !== category ? DIM : 1}
+										>
+											{text}
+										</text>
+									);
+								})
+							: layout.xLabels.map(({ category, text, x, anchor }) => {
+									const highlighted = categoryHighlighted(category);
+									return (
+										<text
+											key={`x-${category}`}
+											// Which category this label names, for box checks in tests.
+											data-lo-chart-xlabel={category}
+											data-lo-chart-highlight={highlighted ? "true" : undefined}
+											x={x}
+											y={layout.y1 + 18}
+											textAnchor={anchor}
+											className={cn(
+												"text-meta",
+												highlighted
+													? "fill-accent font-semibold"
+													: "fill-ink-muted",
+												DIM_TRANSITION,
+											)}
+											opacity={active && active.category !== category ? DIM : 1}
+										>
+											{text}
+										</text>
+									);
+								})}
 						{kind === "line" && active && (
 							<line
 								x1={Math.round(layout.centre(active.category)) + 0.5}
@@ -1013,9 +1173,15 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 										? active.series === bar.series
 										: true);
 								const single = series.length === 1;
+								const seriesHighlighted =
+									hasHighlightSeries &&
+									isHighlighted(highlightedSeries, series[bar.series]?.label);
+								const highlighted =
+									categoryHighlighted(bar.category) || seriesHighlighted;
 								return (
 									<path
 										key={`bar-${bar.category}-${bar.series}`}
+										data-lo-chart-highlight={highlighted ? "true" : undefined}
 										d={barPath(
 											bar.x,
 											bar.width,
@@ -1028,8 +1194,10 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 										fill="currentColor"
 										className={cn(
 											DIM_TRANSITION,
-											single && isActive
-												? "text-chart-bar-hover"
+											(single &&
+												(isActive || categoryHighlighted(bar.category))) ||
+												seriesHighlighted
+												? HIGHLIGHT_INK
 												: SLOT_INK[bar.series],
 										)}
 										opacity={active && !isActive ? DIM : 1}
@@ -1039,8 +1207,13 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 							{layout.lines.map((points, index) => (
 								<g
 									key={`line-${series[index].label}-${index}`}
-									className={cn(SLOT_INK[index], DIM_TRANSITION)}
-									opacity={dimSeries(index) ? DIM : 1}
+									className={cn(
+										isHighlighted(highlightedSeries, series[index].label)
+											? HIGHLIGHT_INK
+											: SLOT_INK[index],
+										DIM_TRANSITION,
+									)}
+									opacity={active && dimSeries(index) ? DIM : 1}
 								>
 									<polyline
 										points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
@@ -1053,16 +1226,26 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 											dual && series[index].axis === "right" ? "6 4" : undefined
 										}
 									/>
-									{labels.length <= 12 &&
-										points.map(({ x, y }, category) => (
+									{points.map(({ x, y }, category) => {
+										const highlighted = categoryHighlighted(category);
+										if (labels.length > 12 && !highlighted) return null;
+										return (
 											<circle
 												key={`dot-${labels[category]}-${x}`}
+												data-lo-chart-highlight={
+													highlighted ? "true" : undefined
+												}
 												cx={x}
 												cy={y}
-												r={2.5}
+												r={highlighted ? 4 : 2.5}
 												fill="currentColor"
+												className={cn(
+													DIM_TRANSITION,
+													highlighted && HIGHLIGHT_INK,
+												)}
 											/>
-										))}
+										);
+									})}
 								</g>
 							))}
 						</g>
@@ -1093,7 +1276,13 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 				<LiveRegion text={readout?.text ?? ""} />
 			</ChartRoot>
 			{layout?.note && <ChartRangeNote id={rangeId} text={layout.note} />}
-			<ChartData describedById={dataId} columns={columns} rows={rows} />
+			<ChartHighlights id={highlightId} labels={highlightLabels} />
+			<ChartData
+				describedById={dataId}
+				columns={columns}
+				rows={rows}
+				emphasisRows={emphasisRows}
+			/>
 		</figure>
 	);
 }
