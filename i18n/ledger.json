@@ -22944,34 +22944,16 @@
 		{
 			"locale": "es",
 			"namespace": "ui.updates.service",
-			"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
-			"target_sha256": "ab251ac509f8a873873a5b688f5330fa81e296746a7339c1f7ed276d03ab9f79",
+			"source_sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+			"target_sha256": "bd36764bf8f858aa5ce7845d4ae2209d1981af4c6e61a3140fd3275aca0414e8",
 			"translator": {
-				"agent": "translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-08",
-				"note": "PR #1760 keyed the update flow's remaining English (ui.updates.service, ui.updates.status, ui.installer.setup_cause) and translated it in the same PR. The translator is recorded locale-wide and relayed, not verified, and is not attributed per key; see docs/i18n/update-flow-provenance.md."
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-24",
+				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "3b8c5a1e-uf3-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 3
-					},
-					"receipt": "i18n/receipts/3b8c5a1e-uf3-es.json",
-					"receipt_sha256": "118a7ea510f4caff1d44d7200b0fd254d2dc12b1e533043750e8972d8e9599f7",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -22993,6 +22975,30 @@
 							"receipt_sha256": "ed19717837e77c49cbb15843898a4402496e0da87fc6a6678fc3711a607ef498",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
+					"target_sha256": "ab251ac509f8a873873a5b688f5330fa81e296746a7339c1f7ed276d03ab9f79",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "3b8c5a1e-uf3-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 3
+							},
+							"receipt": "i18n/receipts/3b8c5a1e-uf3-es.json",
+							"receipt_sha256": "118a7ea510f4caff1d44d7200b0fd254d2dc12b1e533043750e8972d8e9599f7",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -46671,34 +46677,16 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.updates.service",
-			"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
-			"target_sha256": "91f712b7c4fcb68ee54fe96e48d97ba54097a9ab88b3f71a16551b184bc62d76",
+			"source_sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+			"target_sha256": "29bbb2e7431e8d77d3051e8103d17a978ba620ce9f403a38b0a210641ea50b42",
 			"translator": {
-				"agent": "translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-08",
-				"note": "PR #1760 keyed the update flow's remaining English (ui.updates.service, ui.updates.status, ui.installer.setup_cause) and translated it in the same PR. The translator is recorded locale-wide and relayed, not verified, and is not attributed per key; see docs/i18n/update-flow-provenance.md."
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-24",
+				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "a7c41e29-uf4-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/a7c41e29-uf4-fr.json",
-					"receipt_sha256": "98000ea18e1fbfb5b17d83e3c466ccfb59ea7b31eb5f85a3aae6b60a3393d905",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -46720,6 +46708,30 @@
 							"receipt_sha256": "4d7823cd3f25e6ac4b6f4d29718f6c7d8323647fc67ce8a81fbc9acf9fa841a9",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
+					"target_sha256": "91f712b7c4fcb68ee54fe96e48d97ba54097a9ab88b3f71a16551b184bc62d76",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "a7c41e29-uf4-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/a7c41e29-uf4-fr.json",
+							"receipt_sha256": "98000ea18e1fbfb5b17d83e3c466ccfb59ea7b31eb5f85a3aae6b60a3393d905",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -69976,34 +69988,16 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.updates.service",
-			"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
-			"target_sha256": "c66c889abad341e9f930dfd9ad3ac5418cc6dc5314cb0e0e421467b2dc35d3c7",
+			"source_sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+			"target_sha256": "ddbacf53de5f69a776503e5ca97b8d6509e018648a07aabf23a79fd73a0f3588",
 			"translator": {
-				"agent": "translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-08",
-				"note": "PR #1760 keyed the update flow's remaining English (ui.updates.service, ui.updates.status, ui.installer.setup_cause) and translated it in the same PR. The translator is recorded locale-wide and relayed, not verified, and is not attributed per key; see docs/i18n/update-flow-provenance.md."
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-24",
+				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean",
-					"instance": "9e4a3b17-uf3-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/9e4a3b17-uf3-hi.json",
-					"receipt_sha256": "c1c844ed717ad8d528273c1f715a68b129e08b0ebb55dde37335a1c3a6e3047a",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -70025,6 +70019,30 @@
 							"receipt_sha256": "3274c0aa1151e5bf925f7f8406366810f2525248b3f1c92960f4ec50d4a63db4",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
+					"target_sha256": "c66c889abad341e9f930dfd9ad3ac5418cc6dc5314cb0e0e421467b2dc35d3c7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "9e4a3b17-uf3-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9e4a3b17-uf3-hi.json",
+							"receipt_sha256": "c1c844ed717ad8d528273c1f715a68b129e08b0ebb55dde37335a1c3a6e3047a",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -93130,34 +93148,16 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.updates.service",
-			"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
-			"target_sha256": "65d40c366e2d89625a8222390363fcecaced622d179e5582bb331a011a79bab1",
+			"source_sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+			"target_sha256": "e5c70bade8227aaa5cd30085c96e19ae037e3959c09a8b12afa208d32ae1144a",
 			"translator": {
-				"agent": "translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-08",
-				"note": "PR #1760 keyed the update flow's remaining English (ui.updates.service, ui.updates.status, ui.installer.setup_cause) and translated it in the same PR. The translator is recorded locale-wide and relayed, not verified, and is not attributed per key; see docs/i18n/update-flow-provenance.md."
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-24",
+				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean",
-					"instance": "e5a8b3d1-uf3-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/e5a8b3d1-uf3-ru.json",
-					"receipt_sha256": "306e4a1f990fc78d79948270c773cc01cfe9e87f1364e8e9a72dfa20a3f0d2e1",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -93179,6 +93179,30 @@
 							"receipt_sha256": "4804e7ebd49579bc2393500bdf3f189ff85b20b4d206866a91ff580257b61ab4",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
+					"target_sha256": "65d40c366e2d89625a8222390363fcecaced622d179e5582bb331a011a79bab1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "e5a8b3d1-uf3-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e5a8b3d1-uf3-ru.json",
+							"receipt_sha256": "306e4a1f990fc78d79948270c773cc01cfe9e87f1364e8e9a72dfa20a3f0d2e1",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -116360,34 +116384,16 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.updates.service",
-			"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
-			"target_sha256": "36741a3ca655e410d5804a786f9a20e6877a829f0b4d8392ff8b429a4320cc26",
+			"source_sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+			"target_sha256": "10d4b9a940b6f87b84e849f9ad41633986ea7152297f113dc8059f32eeb05941",
 			"translator": {
-				"agent": "translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-08",
-				"note": "PR #1760 keyed the update flow's remaining English (ui.updates.service, ui.updates.status, ui.installer.setup_cause) and translated it in the same PR. The translator is recorded locale-wide and relayed, not verified, and is not attributed per key; see docs/i18n/update-flow-provenance.md."
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-24",
+				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [
-				{
-					"agent": "translation-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-08",
-					"result": "clean",
-					"instance": "4ef64bfa8a64-ui1764-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/4ef64bfa8a64-ui1764-ur.json",
-					"receipt_sha256": "e599cb86fa5a5fe9dabb4c2c67dbcb37ecb01692f9b9e9a9ab87c49dfe8b4e3c",
-					"scope": "issue #1762 delta: rebuild_unchanged at the post-fix bytes (two U+200E removed, no lexical change, byte-identity proved for the other 38 keys); independent audit by translation-auditor",
-					"note": "LRM pair removed from storage; token isolated with <bdi dir=\"ltr\"> at the update panel; fribidi shows the new bytes render glyph-identical to the audited LRM version only with that isolate"
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -116433,6 +116439,30 @@
 							"receipt_sha256": "ceaee4b6201f38edddfe0c36957f28abc51c881ec9c8f8dde3917fc59877b562",
 							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
 							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
+					"target_sha256": "36741a3ca655e410d5804a786f9a20e6877a829f0b4d8392ff8b429a4320cc26",
+					"auditors": [
+						{
+							"agent": "translation-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-08",
+							"result": "clean",
+							"instance": "4ef64bfa8a64-ui1764-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4ef64bfa8a64-ui1764-ur.json",
+							"receipt_sha256": "e599cb86fa5a5fe9dabb4c2c67dbcb37ecb01692f9b9e9a9ab87c49dfe8b4e3c",
+							"scope": "issue #1762 delta: rebuild_unchanged at the post-fix bytes (two U+200E removed, no lexical change, byte-identity proved for the other 38 keys); independent audit by translation-auditor",
+							"note": "LRM pair removed from storage; token isolated with <bdi dir=\"ltr\"> at the update panel; fribidi shows the new bytes render glyph-identical to the audited LRM version only with that isolate"
 						}
 					],
 					"status": "audited"
@@ -140154,34 +140184,16 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.updates.service",
-			"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
-			"target_sha256": "6a018f8742380354a57f886f66e98481b6355f7dd3479dbc702ea1ae79aa16ab",
+			"source_sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+			"target_sha256": "348ebb06f8099942a0f42e1feead0699c5bb66fc620a5a85d6961dd02695beb7",
 			"translator": {
-				"agent": "translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-08",
-				"note": "PR #1760 keyed the update flow's remaining English (ui.updates.service, ui.updates.status, ui.installer.setup_cause) and translated it in the same PR. The translator is recorded locale-wide and relayed, not verified, and is not attributed per key; see docs/i18n/update-flow-provenance.md."
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-24",
+				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "e3a85f17-uf3-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 2
-					},
-					"receipt": "i18n/receipts/e3a85f17-uf3-vi.json",
-					"receipt_sha256": "7dfdd977b3c7bd608cd286bd778dd8176e9bc68ce6bd86160f4f4994c449a5fc",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -140203,6 +140215,30 @@
 							"receipt_sha256": "eb5c2d3b346bf33b4ee00ef794aa8cb9827ef629930c31f2569eed7f3fde2046",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
+					"target_sha256": "6a018f8742380354a57f886f66e98481b6355f7dd3479dbc702ea1ae79aa16ab",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "e3a85f17-uf3-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 2
+							},
+							"receipt": "i18n/receipts/e3a85f17-uf3-vi.json",
+							"receipt_sha256": "7dfdd977b3c7bd608cd286bd778dd8176e9bc68ce6bd86160f4f4994c449a5fc",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
@@ -164372,34 +164408,16 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.updates.service",
-			"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
-			"target_sha256": "c1937b4648321d61b27b89f09035620c1b9bbe46e8c0669e128081246c2cc7ca",
+			"source_sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+			"target_sha256": "2102236c2a235f063cf975033cb933e9e5a94e9b70eec7d16a44d3d0a56f15f9",
 			"translator": {
-				"agent": "translator",
-				"model": "anthropic/claude-sonnet-5-5",
-				"date": "2026-11-08",
-				"note": "PR #1760 keyed the update flow's remaining English (ui.updates.service, ui.updates.status, ui.installer.setup_cause) and translated it in the same PR. The translator is recorded locale-wide and relayed, not verified, and is not attributed per key; see docs/i18n/update-flow-provenance.md."
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-24",
+				"note": "Session d1759236f599 translated rollback.restored.message and rollback.failed.message; other 39 keys unchanged from prior translator (anthropic/claude-sonnet-5-5, 2026-11-08). Awaiting independent audit."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-sonnet-5-5",
-					"date": "2026-11-08",
-					"result": "clean-with-findings",
-					"instance": "e91b3d6f-uf3-zh-cn",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/e91b3d6f-uf3-zh-cn.json",
-					"receipt_sha256": "c6add48d7f99bf19ab04eff9a119bce68350d7ff080f1de7f8b5d5f7ad745973",
-					"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
-					"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "856e8b40cb826f277ae373446fac676b21aefa396ada79827e47d06e0cf3bd04",
@@ -164421,6 +164439,30 @@
 							"receipt_sha256": "bed335e388a5f52682c79a0ea1e37bfe03c13024d64c6cc05f665fff10859bbb",
 							"scope": "update-flow namespaces (ui.updates.service, ui.updates.status, ui.installer.setup_cause; 48 keys); multi-namespace receipt",
 							"note": "Update-flow keying PR: any minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e473e1fcca579cd11a398c7c21b86b4ef5d56efa5a48f09bce6b047170aa5ae2",
+					"target_sha256": "c1937b4648321d61b27b89f09035620c1b9bbe46e8c0669e128081246c2cc7ca",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-sonnet-5-5",
+							"date": "2026-11-08",
+							"result": "clean-with-findings",
+							"instance": "e91b3d6f-uf3-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/e91b3d6f-uf3-zh-cn.json",
+							"receipt_sha256": "c6add48d7f99bf19ab04eff9a119bce68350d7ff080f1de7f8b5d5f7ad745973",
+							"scope": "wave 2: app_owned.remedy added; wave-1 audit polish folded in; fr disk_space ICU skeleton defect found by the wave-2 audit and fixed (U+202F inside argument header)",
+							"note": "Update-flow keying PR wave 2: minor/nit findings deferred, recorded in this receipt; see docs/i18n/update-flow-provenance.md."
 						}
 					],
 					"status": "audited"
