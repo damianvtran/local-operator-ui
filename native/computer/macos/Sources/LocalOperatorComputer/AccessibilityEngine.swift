@@ -2095,7 +2095,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             windows: windows,
             displays: Self.activeDisplayBounds(),
             bar: bar,
-            read: Self.readMenuItem,
+            read: { Self.readMenuItem($0, messagingTimeout: messagingTimeout) },
             hitTest: { point in
                 guard let hit = Self.systemWideAXElement(at: point, timeout: messagingTimeout) else {
                     return nil
@@ -2131,7 +2131,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXSizeAttribute, kAXChildrenAttribute, kAXVisibleChildrenAttribute,
     ]
 
-    private static func readMenuItem(_ element: AXUIElement) -> ApplicationMenu.Item? {
+    private static func readMenuItem(
+        _ element: AXUIElement,
+        messagingTimeout: Float = AccessibilityEngine.messagingTimeoutSeconds
+    ) -> ApplicationMenu.Item? {
+        if messagingTimeout < Self.messagingTimeoutSeconds {
+            AXUIElementSetMessagingTimeout(element, messagingTimeout)
+        }
         var pid: pid_t = 0
         var result: CFArray?
         guard AXUIElementGetPid(element, &pid) == .success,

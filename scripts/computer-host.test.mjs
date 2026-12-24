@@ -19616,3 +19616,411 @@ server.listen(0, "127.0.0.1", () => {
 		cleanup();
 	}
 });
+
+test("crash auto-recovery: stop() during in-flight respawnAfterCrash() cancels start() and leaves zero orphan PIDs", async () => {
+	const { host, cleanup } = await loadModules();
+	let manager = null;
+	const spawnedPids = [];
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const logFile = join(dir, "stop-inflight-boots.ndjson");
+			const warnLogs = [];
+
+			// Boot #1 crashes after first /direct/events; boot #2 delays binding /health by 400ms
+			// so stop() arrives right in the middle of respawnAfterCrash() -> start() -> waitForHealth().
+			const fakeCompPath = join(dir, "fake-computer-inflight-stop.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+const configDir = process.env.LOCAL_OPERATOR_CONFIG_DIR;
+const runDir = join(configDir, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+const logFile = ${JSON.stringify(logFile)};
+const existingBoots = existsSync(logFile)
+  ? readFileSync(logFile, "utf8").trim().split("\\n").filter(Boolean).length
+  : 0;
+const bootNumber = existingBoots + 1;
+const instanceId = randomUUID();
+const sessionKey = "b".repeat(64);
+appendFileSync(logFile, JSON.stringify({ boot: bootNumber, pid: process.pid, instanceId }) + "\\n");
+
+let crashed = false;
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const env = raw ? JSON.parse(raw) : {};
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, proto: 1, instance_id: instanceId, ready: true }));
+      return;
+    }
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true,
+        result: {
+          platform: process.platform, arch: process.arch, app_version: "0.80.12",
+          capabilities: ["ax", "hud", "voice"],
+          permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" },
+          frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0,
+        },
+      }));
+      return;
+    }
+    if (req.url === "/direct/events") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { events: [], latest_seq: 0 } }));
+      if (bootNumber === 1 && !crashed) {
+        crashed = true;
+        setTimeout(() => {
+          try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+          process.exit(133);
+        }, 40);
+      }
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { ok: true } }));
+  });
+});
+
+const startServer = () => {
+  server.listen(0, "127.0.0.1", () => {
+    writeFileSync(join(runDir, "host.json"), JSON.stringify({
+      host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+      port: server.address().port, session_key: sessionKey,
+      platform: process.platform, arch: process.arch, app_version: "0.80.12",
+      bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+      heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+    }));
+  });
+};
+
+if (bootNumber >= 2) {
+  setTimeout(startServer, 450);
+} else {
+  startServer();
+}
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.80.12",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				crashRecoveryBackoffMs: [40, 200, 400],
+				log: {
+					info: () => {},
+					warn: (msg) => warnLogs.push(msg),
+					error: () => {},
+				},
+			});
+
+			assert.equal(await manager.start(), true);
+
+			// Wait until recovery boot #2 has actually spawned and is still waiting to bind /health.
+			await waitUntil(
+				() => {
+					if (!existsSync(logFile)) return false;
+					const lines = readFileSync(logFile, "utf8")
+						.trim()
+						.split("\n")
+						.filter(Boolean);
+					return lines.length >= 2;
+				},
+				5_000,
+				"recovery boot #2 spawned mid-start",
+			);
+
+			const bootsBeforeStop = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			for (const b of bootsBeforeStop) spawnedPids.push(b.pid);
+
+			// Call stop() WHILE respawnAfterCrash() is in the middle of start() -> waitForHealth().
+			await manager.stop({ force: true });
+
+			// Wait past boot #2's 450ms delayed server bind to confirm it was terminated and no timers ran.
+			await new Promise((r) => setTimeout(r, 650));
+
+			assert.equal(
+				manager.getStatusSnapshot().running,
+				false,
+				"manager must remain stopped after stop() during in-flight crash recovery",
+			);
+			const boot2Pid = bootsBeforeStop[1].pid;
+			let boot2Alive = false;
+			try {
+				process.kill(boot2Pid, 0);
+				boot2Alive = true;
+			} catch {
+				boot2Alive = false;
+			}
+			assert.equal(
+				boot2Alive,
+				false,
+				`recovery boot #2 (pid=${boot2Pid}) must not survive as an orphan after stop()`,
+			);
+			const bootsAfterStop = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			assert.equal(
+				bootsAfterStop.length,
+				2,
+				"no further recovery boot may launch after stop()",
+			);
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		for (const pid of spawnedPids) {
+			try {
+				process.kill(pid, "SIGKILL");
+			} catch {
+				// Already exited.
+			}
+		}
+		cleanup();
+	}
+});
+
+test("crash auto-recovery: LaunchServices pre-ready failure schedules retries 2/3 and 3/3 and stops at cap", async () => {
+	const { host, cleanup } = await loadModules();
+	let macManager = null;
+	const launchedRealChildren = [];
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const homeDir = join(dir, "home");
+			const warnLogs = [];
+
+			const outerApp = join(dir, "Local Operator.app");
+			const resourcesPath = join(outerApp, "Contents", "Resources");
+			mkdirSync(resourcesPath, { recursive: true });
+			const bundledCompanionApp = join(
+				outerApp,
+				"Contents",
+				"Helpers",
+				"Local Operator Computer.app",
+			);
+			const bundledExecDir = join(bundledCompanionApp, "Contents", "MacOS");
+			mkdirSync(bundledExecDir, { recursive: true });
+			const bundledExec = join(bundledExecDir, "LocalOperatorComputer");
+			writeFileSync(
+				bundledExec,
+				`#!${process.execPath}
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+const argv = process.argv.slice(2);
+const flagValue = (name) => {
+  const idx = argv.indexOf(name);
+  return idx >= 0 && idx + 1 < argv.length ? argv[idx + 1] : null;
+};
+const configDir = flagValue("--config-dir") || process.env.LOCAL_OPERATOR_CONFIG_DIR;
+const runDir = join(configDir, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+const tokenFile = flagValue("--control-key-file");
+if (tokenFile && existsSync(tokenFile)) {
+  readFileSync(tokenFile, "utf8");
+  rmSync(tokenFile, { force: true });
+}
+const instanceId = randomUUID();
+const sessionKey = "c".repeat(64);
+let crashed = false;
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const env = raw ? JSON.parse(raw) : {};
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, proto: 1, instance_id: instanceId, ready: true }));
+      return;
+    }
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true,
+        result: {
+          platform: "darwin", arch: process.arch, app_version: "0.80.12",
+          capabilities: ["ax", "hud", "voice"],
+          permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" },
+          frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0,
+        },
+      }));
+      return;
+    }
+    if (req.url === "/direct/events") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { events: [], latest_seq: 0 } }));
+      if (!crashed) {
+        crashed = true;
+        setTimeout(() => {
+          try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+          process.exit(133);
+        }, 40);
+      }
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { ok: true } }));
+  });
+});
+
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(join(runDir, "host.json"), JSON.stringify({
+    host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+    port: server.address().port, session_key: sessionKey,
+    platform: "darwin", arch: process.arch, app_version: "0.80.12",
+    bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+    heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+  }));
+});
+`,
+				"utf8",
+			);
+			chmodSync(bundledExec, 0o755);
+
+			const stubCodesign = (cmd, args) => {
+				if (cmd === "/usr/bin/codesign" && args.includes("--verify")) {
+					return { status: 0, stdout: "", stderr: "" };
+				}
+				if (cmd === "/usr/bin/codesign" && args.includes("-dvv")) {
+					return {
+						status: 0,
+						stdout: "",
+						stderr: "CDHash=0123456789abcdef0123456789abcdef01234567\n",
+					};
+				}
+				return { status: 0, stdout: "", stderr: "" };
+			};
+
+			let openCallCount = 0;
+			const spySpawn = (command, args, opts) => {
+				if (command === "/usr/bin/open") {
+					openCallCount += 1;
+					// Call #1 succeeds and boots the companion; recovery calls #2/#3/#4 fail
+					// pre-ready (exit 1) so child & ownedPid remain null throughout recovery.
+					if (openCallCount === 1) {
+						const appIdx = args.indexOf("-a");
+						const bundlePath = appIdx >= 0 ? args[appIdx + 1] : "";
+						const argsIdx = args.indexOf("--args");
+						const appArgs = argsIdx >= 0 ? args.slice(argsIdx + 1) : [];
+						const realExec = join(
+							bundlePath,
+							"Contents",
+							"MacOS",
+							"LocalOperatorComputer",
+						);
+						const realChild = spawn(realExec, appArgs, {
+							stdio: "ignore",
+							env: {
+								...process.env,
+								LOCAL_OPERATOR_COMPUTER_MANAGED: "1",
+							},
+						});
+						launchedRealChildren.push(realChild);
+						return spawn(process.execPath, ["-e", "process.exit(0)"], {
+							stdio: ["ignore", "pipe", "pipe"],
+						});
+					}
+					return spawn(
+						process.execPath,
+						[
+							"-e",
+							'process.stderr.write("LSOpenURLsWithRole failed"); process.exit(1)',
+						],
+						{ stdio: ["ignore", "pipe", "pipe"] },
+					);
+				}
+				return spawn(command, args, opts);
+			};
+
+			macManager = new host.ComputerHostManager({
+				isPackaged: true,
+				platform: "darwin",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath,
+				appVersion: "0.80.12",
+				home: homeDir,
+				env: { LOCAL_OPERATOR_CONFIG_DIR: configDir },
+				execRunner: stubCodesign,
+				spawnImpl: spySpawn,
+				crashRecoveryBackoffMs: [30, 50, 70],
+				crashRecoveryWindowMs: 60_000,
+				log: {
+					info: () => {},
+					warn: (msg) => warnLogs.push(msg),
+					error: () => {},
+				},
+			});
+
+			assert.equal(await macManager.start(), true);
+
+			await waitUntil(
+				() => warnLogs.some((msg) => msg.includes("stopping auto-recovery")),
+				8_000,
+				"LaunchServices pre-ready recovery exhausted all 3 attempts and stopped at cap",
+			);
+
+			await new Promise((r) => setTimeout(r, 250));
+
+			assert.equal(
+				openCallCount,
+				4,
+				"expected 1 initial LaunchServices boot + 3 bounded pre-ready recovery attempts",
+			);
+			assert.ok(
+				warnLogs.some((msg) => msg.includes("auto-recovery 1/3")),
+				`expected attempt 1/3 log: ${warnLogs.join(" | ")}`,
+			);
+			assert.ok(
+				warnLogs.some((msg) => msg.includes("auto-recovery 2/3")),
+				`expected attempt 2/3 log: ${warnLogs.join(" | ")}`,
+			);
+			assert.ok(
+				warnLogs.some((msg) => msg.includes("auto-recovery 3/3")),
+				`expected attempt 3/3 log: ${warnLogs.join(" | ")}`,
+			);
+		});
+	} finally {
+		if (macManager) await macManager.stop({ force: true });
+		for (const c of launchedRealChildren) {
+			try {
+				c.kill("SIGKILL");
+			} catch {
+				// Already exited.
+			}
+		}
+		cleanup();
+	}
+});

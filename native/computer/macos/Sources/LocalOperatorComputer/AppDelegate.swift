@@ -260,14 +260,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// Temporarily passes synthetic pointer injection bursts through visible `PillPanel` and
     /// `ResponseCardPanel` windows when one or more Quartz target coordinates land underneath them.
     ///
-    /// Fast path: skips any Main Thread hop unless AppKit is running and CoreGraphics confirms at
-    /// least one target point overlaps a visible window owned by `getpid()`.
+    /// Fast path: skips CoreGraphics window enumeration and any Main Thread hop unless AppKit is
+    /// running AND the floating HUD (`hudVisible`) is actually displayed, avoiding unnecessary
+    /// main-thread hops on every `agent_tool` or off-HUD click where only `AgentCursorPanel` sits
+    /// under the pointer.
     /// Deadlock invariant: invoked by `InputEngine` strictly outside all locks (`LeaseManager.lock`,
     /// `SharedPointerCoordinator.coordinatorLock`, `stateLock`, `cursorMemoryLock`).
     private func beginHUDPointerPassThrough(for points: [CGPoint]) -> (@Sendable () -> Void)? {
         guard !points.isEmpty else { return nil }
-        let hasAppKit = stateLock.withLock { appKitStarted }
-        guard hasAppKit, AccessibilityEngine.anyPointOverlapsOwnVisibleWindow(points) else {
+        let hasVisibleHUD = stateLock.withLock { appKitStarted && hudVisible }
+        guard hasVisibleHUD, AccessibilityEngine.anyPointOverlapsOwnVisibleWindow(points) else {
             return nil
         }
         let acquireOnMain: () -> [ObjectIdentifier] = {

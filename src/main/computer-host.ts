@@ -2572,6 +2572,8 @@ export class ComputerHostManager {
 	private readonly sessionStream: ComputerSessionStreamManager;
 	private readonly turnDispatcher: ComputerTurnDispatcher;
 	private restartInFlight: Promise<ComputerRestartResponse> | null = null;
+	private startInFlight: Promise<boolean> | null = null;
+	private lastStartDeferredForExternalLease = false;
 	private readonly crashRecoveryBackoffMs: readonly number[];
 	private readonly crashRecoveryWindowMs: number;
 	private crashRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
@@ -3005,11 +3007,135 @@ export class ComputerHostManager {
 		this.updateStatus(this.buildOfflineStatus(error));
 	}
 
+	private isStartCancelled(startEpoch: number): boolean {
+		return this.stopping || this.lifecycleEpoch !== startEpoch;
+	}
+
+	/** Best-effort teardown of any child/LaunchServices process created by a start() canceled mid-flight. */
+	private async cleanupAbortedStart(
+		launched:
+			| {
+					mode: "launchservices";
+					previousInstanceId: string | null;
+					launchStartedAtS: number;
+					tokenPath: string;
+			  }
+			| { mode: "direct" },
+	): Promise<void> {
+		this.cleanupPendingControlToken();
+		this.started = false;
+		if (this.healthTimer) {
+			clearInterval(this.healthTimer);
+			this.healthTimer = null;
+		}
+		this.stopPidWatch();
+		this.stopDirectEventPoller();
+
+		const child = this.child;
+		let targetPid = this.ownedPid ?? child?.pid ?? null;
+		if (targetPid === null && launched.mode === "launchservices") {
+			const record = this.getDiscoveryRecord({ forceReload: true });
+			if (
+				record !== null &&
+				record.instance_id !== launched.previousInstanceId &&
+				record.started_at >= launched.launchStartedAtS - 2 &&
+				Number.isInteger(record.pid) &&
+				record.pid > 0 &&
+				record.pid !== process.pid
+			) {
+				targetPid = record.pid;
+			}
+		}
+
+		this.child = null;
+		this.ownedPid = null;
+		this.ownedInstanceId = null;
+		this.legacyDirectEventsNoWaitMs = false;
+		this.legacyDirectEventsInstanceId = null;
+
+		if (child) {
+			const alreadyExited =
+				child.exitCode !== null || child.signalCode !== null;
+			if (!alreadyExited) {
+				try {
+					child.kill("SIGTERM");
+				} catch {
+					// Already exited.
+				}
+				await new Promise<void>((resolvePromise) => {
+					const timer = setTimeout(() => {
+						try {
+							child.kill("SIGKILL");
+						} catch {
+							// Already gone.
+						}
+						resolvePromise();
+					}, 1_000);
+					timer.unref?.();
+					child.once("exit", () => {
+						clearTimeout(timer);
+						resolvePromise();
+					});
+				});
+			}
+			return;
+		}
+
+		if (targetPid !== null && targetPid !== process.pid) {
+			const alive = this.isProcessAliveImpl ?? isProcessAlive;
+			const sendKill =
+				this.killProcess ??
+				((pid: number, signal: NodeJS.Signals) => {
+					process.kill(pid, signal);
+				});
+			if (!alive(targetPid)) return;
+			try {
+				sendKill(targetPid, "SIGTERM");
+			} catch {
+				// Already exited.
+			}
+			const deadline = Date.now() + 1_000;
+			while (Date.now() < deadline && alive(targetPid)) {
+				await new Promise((r) => setTimeout(r, 50));
+			}
+			if (alive(targetPid)) {
+				try {
+					sendKill(targetPid, "SIGKILL");
+				} catch {
+					// Already gone.
+				}
+			}
+		}
+	}
+
 	/** Locate and (on macOS) atomically stage the companion, then spawn it. */
 	async start(
 		options: { afterTccRestart?: boolean; noHotkey?: boolean } = {},
 	): Promise<boolean> {
 		this.cancelPendingCrashRecovery();
+		if (this.stopping) {
+			return false;
+		}
+		const startEpoch = this.lifecycleEpoch;
+		this.lastStartDeferredForExternalLease = false;
+		const run = this.startInternal(options, startEpoch);
+		this.startInFlight = run;
+		try {
+			return await run;
+		} finally {
+			if (this.startInFlight === run) {
+				this.startInFlight = null;
+			}
+		}
+	}
+
+	private async startInternal(
+		options: { afterTccRestart?: boolean; noHotkey?: boolean },
+		startEpoch: number,
+	): Promise<boolean> {
+		if (this.isStartCancelled(startEpoch)) {
+			return false;
+		}
 		if (isComputerHostDisabled(this.env)) {
 			this.log.info(
 				`[computer] disabled via ${COMPUTER_DISABLE_ENV}; staying inert`,
@@ -3064,7 +3190,11 @@ export class ComputerHostManager {
 			isAlive: this.isProcessAliveImpl,
 			log: this.log,
 		});
+		if (this.isStartCancelled(startEpoch)) {
+			return false;
+		}
 		if (staleCleanup.skippedLeasePids.length > 0) {
+			this.lastStartDeferredForExternalLease = true;
 			this.ownedInstanceId = null;
 			this.ownedPid = null;
 			this.log.info(
@@ -3104,8 +3234,16 @@ export class ComputerHostManager {
 			return false;
 		}
 
+		if (this.isStartCancelled(startEpoch)) {
+			return false;
+		}
+
 		const launched = await this.spawnCompanion(options);
 		if (!launched.ok) {
+			return false;
+		}
+		if (this.isStartCancelled(startEpoch)) {
+			await this.cleanupAbortedStart(launched);
 			return false;
 		}
 
@@ -3116,11 +3254,17 @@ export class ComputerHostManager {
 					? LAUNCH_SERVICES_HEALTH_TIMEOUT_MS
 					: DIRECT_SPAWN_HEALTH_TIMEOUT_MS,
 				launched,
+				startEpoch,
 			);
 		} finally {
 			// Best-effort cleanup of one-shot control token file if the companion
 			// never started or failed before consuming it.
 			this.cleanupPendingControlToken();
+		}
+
+		if (this.isStartCancelled(startEpoch)) {
+			await this.cleanupAbortedStart(launched);
+			return false;
 		}
 
 		if (ready) {
@@ -3134,9 +3278,21 @@ export class ComputerHostManager {
 				this.startPidWatch();
 			}
 			await this.syncShortcutToCompanion();
+			if (this.isStartCancelled(startEpoch)) {
+				await this.cleanupAbortedStart(launched);
+				return false;
+			}
 			this.startDirectEventPoller();
 			await this.refreshStatus();
+			if (this.isStartCancelled(startEpoch)) {
+				await this.cleanupAbortedStart(launched);
+				return false;
+			}
 			await this.resetVoiceStateAfterRestart();
+			if (this.isStartCancelled(startEpoch)) {
+				await this.cleanupAbortedStart(launched);
+				return false;
+			}
 			// Background, non-blocking to hotkey readiness: eagerly attach the resident session
 			// so persistent SSE opens before the first hotkey press (graceful 404 fallback).
 			void this.ensureResidentSession().catch((error) => {
@@ -3523,9 +3679,13 @@ export class ComputerHostManager {
 					tokenPath: string;
 			  }
 			| { mode: "direct" },
+		startEpoch?: number,
 	): Promise<boolean> {
 		const deadline = Date.now() + timeoutMs;
 		while (Date.now() < deadline) {
+			if (startEpoch !== undefined && this.isStartCancelled(startEpoch)) {
+				return false;
+			}
 			if (launch.mode === "direct" && this.child === null) {
 				return false;
 			}
@@ -3551,6 +3711,9 @@ export class ComputerHostManager {
 							signal: AbortSignal.timeout(1_500),
 						},
 					);
+					if (startEpoch !== undefined && this.isStartCancelled(startEpoch)) {
+						return false;
+					}
 					if (res.ok) {
 						const body = (await res.json()) as {
 							ok?: boolean;
@@ -3558,6 +3721,9 @@ export class ComputerHostManager {
 							instance_id?: string;
 							ready?: boolean;
 						};
+						if (startEpoch !== undefined && this.isStartCancelled(startEpoch)) {
+							return false;
+						}
 						if (
 							body.ok === true &&
 							body.proto === COMPUTER_PROTO_VERSION &&
@@ -6975,8 +7141,9 @@ export class ComputerHostManager {
 		}
 		this.crashRecoveryInFlight = true;
 		this.crashRecoveryChildExited = false;
+		let started = false;
 		const run = (async (): Promise<ComputerRestartResponse> => {
-			const started = await this.start();
+			started = await this.start();
 			return { accepted: started, old_instance_id: null };
 		})();
 		this.restartInFlight = run;
@@ -6984,18 +7151,28 @@ export class ComputerHostManager {
 			return await run;
 		} finally {
 			const childExitedDuringRecovery = this.crashRecoveryChildExited;
+			const deferredForExternalLease = this.lastStartDeferredForExternalLease;
 			this.crashRecoveryInFlight = false;
 			this.crashRecoveryChildExited = false;
 			if (this.restartInFlight === run) {
 				this.restartInFlight = null;
 			}
+			// Re-schedule bounded retries whenever a recovery attempt fails before becoming
+			// healthy (covers both direct-spawn early exits and macOS LaunchServices pre-ready
+			// `/usr/bin/open` or `/health` failures where `child` and `ownedPid` remain null).
 			if (
-				childExitedDuringRecovery &&
+				!started &&
 				!this.started &&
 				!this.stopping &&
-				this.lifecycleEpoch === scheduledEpoch
+				this.lifecycleEpoch === scheduledEpoch &&
+				!deferredForExternalLease &&
+				!isComputerHostDisabled(this.env)
 			) {
-				this.scheduleCrashRecovery("recovery launch exited before ready");
+				this.scheduleCrashRecovery(
+					childExitedDuringRecovery
+						? "recovery launch exited before ready"
+						: "recovery launch did not become healthy",
+				);
 			}
 		}
 	}
@@ -8075,6 +8252,15 @@ export class ComputerHostManager {
 		this.cancelPendingCrashRecovery();
 		this.started = false;
 		try {
+			// Drain any in-flight `start()` (e.g. an active `respawnAfterCrash()` attempt) after
+			// bumping `lifecycleEpoch` and setting `stopping = true` so it aborts and cleans up
+			// any spawned child before `stop()` finishes — never leaking an orphan companion or
+			// timers after shutdown. Safe when called from `restartCompanion()` because
+			// `restartCompanion()` calls `stop()` before `start()`.
+			const pendingStart = this.startInFlight;
+			if (pendingStart) {
+				await pendingStart.catch(() => {});
+			}
 			if (this.healthTimer) {
 				clearInterval(this.healthTimer);
 				this.healthTimer = null;
