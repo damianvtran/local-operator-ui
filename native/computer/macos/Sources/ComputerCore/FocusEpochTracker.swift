@@ -10,7 +10,7 @@ import Foundation
 ///
 /// Safety invariants:
 /// - Every `NSWorkspace.didActivateApplicationNotification`, `AXObserver` window/focus
-///   invalidation, `PhysicalInputMonitor` interruption, and display reconfiguration
+///   invalidation, lease revocation / explicit stop, and display reconfiguration
 ///   atomically bumps `epoch` BEFORE returning.
 /// - `IsSecureEventInputEnabled()` and `leaseManager.validate(...)` are NEVER cached
 ///   here — they remain checked on every single `CGEventPost`.

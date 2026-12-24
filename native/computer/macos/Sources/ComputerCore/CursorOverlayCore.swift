@@ -405,8 +405,8 @@ package enum CursorBadgeLayout {
 /// Thread-safe generation-gated state coordinator for `AgentCursorOverlay`.
 ///
 /// Why this lives in `ComputerCore`:
-/// `hide()` / `hideImmediately()` can fire synchronously from `PhysicalInputMonitor` or
-/// `LeaseManager` revocation while an earlier `present(...)` closure is still queued on
+/// `hide()` / `hideImmediately()` can fire synchronously from an explicit stop (`⌘.`, HUD Stop)
+/// or `LeaseManager` revocation while an earlier `present(...)` closure is still queued on
 /// `DispatchQueue.main`. Incrementing `stateGeneration` synchronously under lock inside BOTH
 /// `beginPresentation(...)` and `beginImmediateHide()` — and checking `expectedGen == stateGeneration`
 /// when the dispatched block executes — guarantees a stale queued presentation NEVER resurrects

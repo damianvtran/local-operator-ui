@@ -801,9 +801,11 @@ struct SkydiveParityTests {
         }
     }
 
-    @Test("InlineScreenshotDeduplicator omits image_base64 on unchanged pixel hash and 1280px maxEdge preserves Retina mapping")
-    func inlineScreenshotDedupAnd1280MaxEdgeGeometry() throws {
-        // 1. 1280px maxEdge caps 2x Retina 2880x1800 -> 1280x800 and maps coordinates accurately.
+    @Test("InlineScreenshotDeduplicator omits image_base64 on unchanged pixel hash and 1024px maxEdge preserves Retina mapping")
+    func inlineScreenshotDedupAnd1024MaxEdgeGeometry() throws {
+        // 1. Inline screenshot maxEdge aligns 1:1 with Core IMAGE_INGEST_MAX_EDGE (1024),
+        //    capping 2x Retina 2880x1800 -> 1024x640 and mapping coordinates accurately.
+        #expect(InputEngine.inlineScreenshotMaxEdge == 1_024)
         let logicalBounds = Rect(x: 100, y: 50, width: 1440, height: 900)
         let geoOut = try ScreenCaptureEngine.computeCaptureGeometry(
             logicalBounds: logicalBounds,
@@ -812,14 +814,14 @@ struct SkydiveParityTests {
             scale: nil,
             maxEdge: InputEngine.inlineScreenshotMaxEdge
         )
-        #expect(geoOut.modelWidth == 1280)
-        #expect(geoOut.modelHeight == 800)
+        #expect(geoOut.modelWidth == 1024)
+        #expect(geoOut.modelHeight == 640)
         let frameGeom = FrameGeometry(
             native: try FrameSize(width: geoOut.nativeWidth, height: geoOut.nativeHeight),
             modelVisible: try FrameSize(width: geoOut.modelWidth, height: geoOut.modelHeight),
             captureBounds: geoOut.effectiveBounds
         )
-        let centerDesktop = try frameGeom.modelToDesktopLogical(x: 640, y: 400, captureBounds: logicalBounds)
+        let centerDesktop = try frameGeom.modelToDesktopLogical(x: 512, y: 320, captureBounds: logicalBounds)
         #expect(abs(centerDesktop.x - (100.0 + 720.0)) <= 1.0)
         #expect(abs(centerDesktop.y - (50.0 + 450.0)) <= 1.0)
 
@@ -830,8 +832,8 @@ struct SkydiveParityTests {
             frameId: "frame_1",
             mimeType: "image/jpeg",
             imageBase64: "AAAA",
-            width: 1280,
-            height: 800,
+            width: 1024,
+            height: 640,
             geometry: frameGeom,
             windowTitle: "CapCut",
             sha256: "digest_same_pixels"
@@ -846,8 +848,8 @@ struct SkydiveParityTests {
             frameId: "frame_2",
             mimeType: "image/jpeg",
             imageBase64: "AAAA",
-            width: 1280,
-            height: 800,
+            width: 1024,
+            height: 640,
             geometry: frameGeom,
             windowTitle: "CapCut",
             sha256: "digest_same_pixels"
@@ -912,8 +914,8 @@ struct SkydiveParityTests {
             frameId: "frame_3",
             mimeType: "image/jpeg",
             imageBase64: "BBBB",
-            width: 1280,
-            height: 800,
+            width: 1024,
+            height: 640,
             geometry: frameGeom,
             windowTitle: "CapCut",
             sha256: "digest_new_pixels"
@@ -922,6 +924,205 @@ struct SkydiveParityTests {
         #expect(r4.unchanged == false)
         #expect(r4.screenshot.imageBase64 == "BBBB")
         #expect(r4.screenshot.observationId == "obs_3")
+    }
+
+    @Test("Inline 1024px maxEdge preserves exact 1:1 coordinate mapping across Retina Electron, 1x, cropped, and negative-origin multi-display captures")
+    func inline1024CoordinateMappingAcrossMultiAppGeometries() throws {
+        #expect(InputEngine.inlineScreenshotMaxEdge == 1_024)
+
+        // 1. Retina 2x Electron window with non-zero y=33 menu-bar offset (e.g., 1728x1084 below 33pt menu bar).
+        let electronBounds = Rect(x: 0, y: 33, width: 1728, height: 1084)
+        let electronGeo = try ScreenCaptureEngine.computeCaptureGeometry(
+            logicalBounds: electronBounds,
+            backingScale: 2.0,
+            crop: nil,
+            scale: nil,
+            maxEdge: InputEngine.inlineScreenshotMaxEdge
+        )
+        #expect(electronGeo.nativeWidth == 3456)
+        #expect(electronGeo.nativeHeight == 2168)
+        #expect(electronGeo.modelWidth == 1024)
+        #expect(electronGeo.modelHeight == 642)
+        #expect(electronGeo.effectiveBounds == electronBounds)
+        let electronFrame = FrameGeometry(
+            native: try FrameSize(width: electronGeo.nativeWidth, height: electronGeo.nativeHeight),
+            modelVisible: try FrameSize(width: electronGeo.modelWidth, height: electronGeo.modelHeight),
+            captureBounds: electronGeo.effectiveBounds
+        )
+        // Top-left maps to exact (0, 33) menu-bar origin (zero y-drift).
+        let electronTL = try electronFrame.modelToDesktopLogical(x: 0, y: 0, captureBounds: electronGeo.effectiveBounds)
+        #expect(electronTL.x == 0.0 && electronTL.y == 33.0)
+        // Center maps cleanly to (864, 575).
+        let electronCenter = try electronFrame.modelToDesktopLogical(x: 512, y: 321, captureBounds: electronGeo.effectiveBounds)
+        #expect(abs(electronCenter.x - 864.0) <= 1.0)
+        #expect(abs(electronCenter.y - 575.0) <= 1.0)
+        // Regression for session 67d8e56bb8eb (1093/1366 = 0.800 mismatch when Swift used 1280 vs Core 1024):
+        // At 1024px longest edge, model pixel x=809 maps to desktop x=1365.0 (within 1pt of 1366, NOT 1093!).
+        let electronTarget = try electronFrame.modelToDesktopLogical(x: 809, y: 321, captureBounds: electronGeo.effectiveBounds)
+        #expect(abs(electronTarget.x - 1366.0) <= 1.5)
+        #expect(abs(electronTarget.y - 575.0) <= 1.0)
+
+        // 2. 1x display windows: large (1920x1080 -> 1024x576) and small (800x600 -> 800x600, no upscaling).
+        let large1xBounds = Rect(x: 120, y: 40, width: 1920, height: 1080)
+        let large1xGeo = try ScreenCaptureEngine.computeCaptureGeometry(
+            logicalBounds: large1xBounds,
+            backingScale: 1.0,
+            crop: nil,
+            scale: nil,
+            maxEdge: InputEngine.inlineScreenshotMaxEdge
+        )
+        #expect(large1xGeo.nativeWidth == 1920 && large1xGeo.nativeHeight == 1080)
+        #expect(large1xGeo.modelWidth == 1024 && large1xGeo.modelHeight == 576)
+        let large1xFrame = FrameGeometry(
+            native: try FrameSize(width: large1xGeo.nativeWidth, height: large1xGeo.nativeHeight),
+            modelVisible: try FrameSize(width: large1xGeo.modelWidth, height: large1xGeo.modelHeight),
+            captureBounds: large1xGeo.effectiveBounds
+        )
+        let large1xCenter = try large1xFrame.modelToDesktopLogical(x: 512, y: 288, captureBounds: large1xGeo.effectiveBounds)
+        #expect(large1xCenter.x == 1080.0 && large1xCenter.y == 580.0)
+
+        let small1xBounds = Rect(x: 200, y: 80, width: 800, height: 600)
+        let small1xGeo = try ScreenCaptureEngine.computeCaptureGeometry(
+            logicalBounds: small1xBounds,
+            backingScale: 1.0,
+            crop: nil,
+            scale: nil,
+            maxEdge: InputEngine.inlineScreenshotMaxEdge
+        )
+        #expect(small1xGeo.modelWidth == 800 && small1xGeo.modelHeight == 600)
+        let small1xFrame = FrameGeometry(
+            native: try FrameSize(width: small1xGeo.nativeWidth, height: small1xGeo.nativeHeight),
+            modelVisible: try FrameSize(width: small1xGeo.modelWidth, height: small1xGeo.modelHeight),
+            captureBounds: small1xGeo.effectiveBounds
+        )
+        let small1xPt = try small1xFrame.modelToDesktopLogical(x: 250, y: 150, captureBounds: small1xGeo.effectiveBounds)
+        #expect(small1xPt.x == 450.0 && small1xPt.y == 230.0)
+
+        // 3. Cropped capture inside an offset Retina 2x Electron window (y=33 menu-bar offset).
+        let cropWinBounds = Rect(x: 100, y: 33, width: 1440, height: 900)
+        let cropRegion = Rect(x: 240, y: 120, width: 640, height: 480)
+        let cropGeo = try ScreenCaptureEngine.computeCaptureGeometry(
+            logicalBounds: cropWinBounds,
+            backingScale: 2.0,
+            crop: cropRegion,
+            scale: nil,
+            maxEdge: InputEngine.inlineScreenshotMaxEdge
+        )
+        // sourceRect stays window-local; effectiveBounds offsets into global desktop coordinates.
+        #expect(cropGeo.sourceRect == CGRect(x: 240, y: 120, width: 640, height: 480))
+        #expect(cropGeo.effectiveBounds == Rect(x: 340, y: 153, width: 640, height: 480))
+        #expect(cropGeo.nativeWidth == 1280 && cropGeo.nativeHeight == 960)
+        #expect(cropGeo.modelWidth == 1024 && cropGeo.modelHeight == 768)
+        let cropFrame = FrameGeometry(
+            native: try FrameSize(width: cropGeo.nativeWidth, height: cropGeo.nativeHeight),
+            modelVisible: try FrameSize(width: cropGeo.modelWidth, height: cropGeo.modelHeight),
+            captureBounds: cropGeo.effectiveBounds,
+            cropRect: cropGeo.cropRect
+        )
+        let cropTL = try cropFrame.modelToDesktopLogical(x: 0, y: 0, captureBounds: cropGeo.effectiveBounds)
+        #expect(cropTL.x == 340.0 && cropTL.y == 153.0)
+        let cropCenter = try cropFrame.modelToDesktopLogical(x: 512, y: 384, captureBounds: cropGeo.effectiveBounds)
+        #expect(cropCenter.x == 660.0 && cropCenter.y == 393.0)
+
+        // 4. Multi-display negative-origin secondary screen (full display + cropped Retina window).
+        let negDisplayBounds = Rect(x: -1920, y: -120, width: 1920, height: 1080)
+        let negDisplayGeo = try ScreenCaptureEngine.computeCaptureGeometry(
+            logicalBounds: negDisplayBounds,
+            backingScale: 1.0,
+            crop: nil,
+            scale: nil,
+            maxEdge: InputEngine.inlineScreenshotMaxEdge
+        )
+        #expect(negDisplayGeo.modelWidth == 1024 && negDisplayGeo.modelHeight == 576)
+        let negDisplayFrame = FrameGeometry(
+            native: try FrameSize(width: negDisplayGeo.nativeWidth, height: negDisplayGeo.nativeHeight),
+            modelVisible: try FrameSize(width: negDisplayGeo.modelWidth, height: negDisplayGeo.modelHeight),
+            captureBounds: negDisplayGeo.effectiveBounds
+        )
+        let negTL = try negDisplayFrame.modelToDesktopLogical(x: 0, y: 0, captureBounds: negDisplayGeo.effectiveBounds)
+        #expect(negTL.x == -1920.0 && negTL.y == -120.0)
+        let negCenter = try negDisplayFrame.modelToDesktopLogical(x: 512, y: 288, captureBounds: negDisplayGeo.effectiveBounds)
+        #expect(negCenter.x == -960.0 && negCenter.y == 420.0)
+        let negBR = try negDisplayFrame.modelToDesktopLogical(x: 1023, y: 575, captureBounds: negDisplayGeo.effectiveBounds)
+        #expect(negBR.x == -1.0 && negBR.y == 959.0)
+
+        let negCropWin = Rect(x: -1500, y: 33, width: 1200, height: 800)
+        let negCropGeo = try ScreenCaptureEngine.computeCaptureGeometry(
+            logicalBounds: negCropWin,
+            backingScale: 2.0,
+            crop: Rect(x: 100, y: 50, width: 500, height: 400),
+            scale: nil,
+            maxEdge: InputEngine.inlineScreenshotMaxEdge
+        )
+        // sourceRect stays positive window-local even when the window lives at negative global X.
+        #expect(negCropGeo.sourceRect == CGRect(x: 100, y: 50, width: 500, height: 400))
+        #expect(negCropGeo.effectiveBounds == Rect(x: -1400, y: 83, width: 500, height: 400))
+        #expect(negCropGeo.modelWidth == 1000 && negCropGeo.modelHeight == 800)
+        let negCropFrame = FrameGeometry(
+            native: try FrameSize(width: negCropGeo.nativeWidth, height: negCropGeo.nativeHeight),
+            modelVisible: try FrameSize(width: negCropGeo.modelWidth, height: negCropGeo.modelHeight),
+            captureBounds: negCropGeo.effectiveBounds,
+            cropRect: negCropGeo.cropRect
+        )
+        let negCropCenter = try negCropFrame.modelToDesktopLogical(x: 500, y: 400, captureBounds: negCropGeo.effectiveBounds)
+        #expect(negCropCenter.x == -1150.0 && negCropCenter.y == 283.0)
+
+        // 5. End-to-end InputEngine.resolveDesktopPoint against cached Electron + negative-display frames.
+        let policy = PolicyEngine()
+        let focusEpoch = FocusEpochTracker()
+        let capture = ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false })
+        let leaseMgr = LeaseManager()
+        let target = Target(appId: "com.electron.Example", windowId: "42")
+        let lease = try leaseMgr.acquire(
+            sessionId: "s_coords", turnId: nil, workerId: nil,
+            mode: .input, target: target, ttlSeconds: 30, cursorScope: .desktop
+        )
+        let input = InputEngine(
+            policy: policy,
+            leaseManager: leaseMgr,
+            axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch),
+            captureEngine: capture,
+            physicalMonitor: PhysicalInputMonitor(),
+            focusEpoch: focusEpoch
+        )
+        capture.cacheFrame(RecordedFrameMetadata(
+            observationId: "obs_electron",
+            frameId: "f_electron",
+            target: target,
+            geometry: electronFrame,
+            captureBounds: electronGeo.effectiveBounds,
+            capturedAt: 1.0
+        ))
+        let resolvedElectron = try input.resolveDesktopPoint(
+            observationId: "obs_electron",
+            frameId: "f_electron",
+            x: 809,
+            y: 321,
+            expectedTarget: target,
+            lease: lease
+        )
+        #expect(resolvedElectron.isDisplayFrame == false)
+        #expect(abs(resolvedElectron.desktopPoint.x - 1366.0) <= 1.5)
+        #expect(abs(resolvedElectron.desktopPoint.y - 575.0) <= 1.0)
+
+        capture.cacheFrame(RecordedFrameMetadata(
+            observationId: "obs_neg_disp",
+            frameId: "f_neg_disp",
+            target: nil,
+            geometry: negDisplayFrame,
+            captureBounds: negDisplayGeo.effectiveBounds,
+            capturedAt: 2.0
+        ))
+        let resolvedNegDisp = try input.resolveDesktopPoint(
+            observationId: "obs_neg_disp",
+            frameId: "f_neg_disp",
+            x: 512,
+            y: 288,
+            expectedTarget: target,
+            lease: lease
+        )
+        #expect(resolvedNegDisp.isDisplayFrame == true)
+        #expect(resolvedNegDisp.desktopPoint == CGPoint(x: -960.0, y: 420.0))
     }
 
     // MARK: - 6. Wave 1 Remediation Regression Tests

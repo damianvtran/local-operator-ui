@@ -9,8 +9,9 @@ import ComputerCore
 /// - Active `input` or semantic-only `background` lease (verified before EVERY action)
 /// - Fail-closed `PolicyEngine` target & frontmost-app check
 /// - `IsSecureEventInputEnabled()` & `AXSecureTextField` refusal before any typing/key/paste
-/// - Instant yield on `PhysicalInputMonitor` interruption (all synthetic events carry
-///   `PhysicalInputMonitor.syntheticEventTag`)
+/// - Cooperative shared control via `PhysicalInputMonitor` + `SharedPointerCoordinator`
+///   (all synthetic events carry `PhysicalInputMonitor.syntheticEventTag`; explicit `⌘.`,
+///   HUD Stop/Esc, or `/interrupt` revokes leases immediately)
 /// - Clean release of any held modifiers/buttons on error or cancellation
 public final class InputEngine: @unchecked Sendable {
     private let policy: PolicyEngine
@@ -25,10 +26,11 @@ public final class InputEngine: @unchecked Sendable {
     private let focusEpoch: FocusEpochTracker
     private let destinationDiagnoser: (@Sendable (InputDestination, CGPoint?) -> AccessibilityEngine.InputDestinationResolution)?
     private let eventPoster: @Sendable (CGEvent) -> Void
-    /// Token-optimal inline post-action screenshot encoding defaults (`1280` px longest edge,
-    /// JPEG quality `0.78`), cutting vision-tile tokens and loopback transfer time by 4-6x vs
-    /// uncompressed Retina PNGs while `FrameGeometry` maps coordinates back to full Retina scale.
-    public static let inlineScreenshotMaxEdge: Int = 1_280
+    /// Token-optimal inline post-action screenshot encoding defaults (`1024` px longest edge,
+    /// aligned 1:1 with Core's `IMAGE_INGEST_MAX_EDGE = 1024`, JPEG quality `0.78`), keeping
+    /// model-visible pixel coordinates exact across inline shots without Core PIL downscaling
+    /// or JPEG->PNG bloat while `FrameGeometry` maps coordinates back to full Retina scale.
+    public static let inlineScreenshotMaxEdge: Int = 1_024
     public static let inlineScreenshotJpegQuality: Double = 0.78
 
     /// Optional hook invoked right before a synthetic pointer injection burst with its Quartz

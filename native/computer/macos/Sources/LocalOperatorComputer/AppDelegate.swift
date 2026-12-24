@@ -868,13 +868,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             }
         }
 
-        // 2. Physical user input monitor -> instant yield (`user_interrupted`), never auto-resume.
-        physicalMonitor.setInterruptHandler { [weak self] reason in
-            guard let self else { return }
-            self.focusEpoch.invalidate()
-            self.leaseManager.interruptByUser(reason: reason)
-            self.leaseClients.hidePassiveCues()
-        }
+        // 2. Cooperative shared control: `physicalMonitor` passively tracks the operator's
+        //    independent hardware pointer (`SharedPointerState` / `UserCursorMirrorPanel`)
+        //    and NEVER interrupts active leases on physical mouse motion, clicks, drags,
+        //    scrolls, or typing. Explicit stops stay wired through `HotkeyManager` (`⌘.`),
+        //    the floating HUD Stop/Esc button, and `leaseManager.interruptByUser`.
 
         // 3. Carbon HotkeyManager: toggle/summon pill directly on MainActor without extra Task hop,
         //    record delivery, and wire ⌘. emergency stop.
@@ -2364,7 +2362,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                         }
                     }
                 }
-                // Human input can win setup, or arrive while ScreenCaptureKit starts.
+                // An explicit stop (`⌘.` / Stop button) can arrive while ScreenCaptureKit starts.
                 try Task.checkCancellation()
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: context.sessionId, requiredMode: mode)
                 if mode == .stream || (mode == .input && params.captureStream?.enabled == true) {
