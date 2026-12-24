@@ -308,10 +308,23 @@ function hasSpokenParagraph(message: Record<string, unknown>): boolean {
 	return SPOKEN_MARKER.test(text);
 }
 
+/**
+ * `keepReading` is the person's "Keep reading while I talk" switch (default
+ * off). Off is today's rule: a new take closes the window and drops the waiting
+ * queue, a typed message drops it too. On, neither DROPS anything: the queue
+ * keeps reading, a take sent while the window is open leaves it open, and a
+ * reply that lands before the take's own row binds is still read (the binding
+ * then flushes it rather than resetting the candidate away). A typed message
+ * still closes the window - voice answers voice - but cuts nothing off.
+ */
+export type VoiceTurnsOptions = { keepReading?: boolean };
+
 export function stepVoiceTurns(
 	state: VoiceTurnsState,
 	input: VoiceTurnsInput,
+	options: VoiceTurnsOptions = {},
 ): VoiceTurnsStep {
+	const keepReading = options.keepReading === true;
 	if (input.kind === "armed") {
 		// No id, no binding: a take without one could never be matched to its turn.
 		if (
@@ -324,14 +337,14 @@ export function stepVoiceTurns(
 		return {
 			state: {
 				...state,
-				run: false,
+				run: keepReading ? state.run : false,
 				takes:
 					takes.length > VOICE_TAKES_LIMIT
 						? takes.slice(takes.length - VOICE_TAKES_LIMIT)
 						: takes,
 			},
 			speak: [],
-			...(state.run ? { clear: "take" as const } : {}),
+			...(state.run && !keepReading ? { clear: "take" as const } : {}),
 		};
 	}
 	if (input.kind === "expired") {
@@ -550,7 +563,7 @@ export function stepVoiceTurns(
 					return {
 						state: { ...state, run: false },
 						speak: [],
-						clear: "typed",
+						...(keepReading ? {} : { clear: "typed" as const }),
 					};
 				}
 			}
@@ -565,10 +578,23 @@ export function stepVoiceTurns(
 		 * THE BINDING: this turn carries the take's own words. Whatever the
 		 * assistant said before them (a steer lands mid-turn) answered something
 		 * else, so the answer is only what follows.
+		 *
+		 * KEEP READING: what it said before them is still owed to the person, who
+		 * asked to hear everything, so a `Spoken:` summary that was the candidate
+		 * is read now instead of being reset away.
 		 */
+		const owed =
+			keepReading &&
+			state.run &&
+			state.lastSpokenSummary &&
+			state.lastMessageId !== null &&
+			!state.spoken.includes(state.lastMessageId)
+				? state.lastMessageId
+				: null;
 		return {
 			state: {
 				...state,
+				...(owed ? { spoken: remember(state.spoken, owed) } : {}),
 				takes: state.takes.filter((take) => take !== id),
 				answering: true,
 				// A TAKE SETS THE WINDOW: everything the agent says until the person
@@ -583,7 +609,7 @@ export function stepVoiceTurns(
 				lastMessageId: null,
 				lastSpokenSummary: false,
 			},
-			speak: [],
+			speak: owed ? [{ kind: "message", messageId: owed }] : [],
 		};
 	}
 	if (type === "message_end") {

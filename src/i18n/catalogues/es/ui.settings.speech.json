@@ -90,5 +90,7 @@
 	"ui.settings.speech.voice_lock.multi_device_hint": "Añade muestras desde otro micrófono o dispositivo móvil (hasta {max} en total) para que Voice Lock te reconozca en todos tus dispositivos.",
 	"ui.settings.speech.voice_volume.label": "Volumen de la voz",
 	"ui.settings.speech.voice_volume.description": "Volumen de la voz del asistente en el modo de voz con manos libres. Se recuerda en este equipo. Silenciar la voz sigue funcionando por encima de este ajuste.",
-	"ui.settings.speech.voice_volume.valuetext": "{percent} por ciento"
+	"ui.settings.speech.voice_volume.valuetext": "{percent} por ciento",
+	"ui.settings.speech.keep_reading.label": "Seguir leyendo mientras hablo",
+	"ui.settings.speech.keep_reading.description": "Si está activado, la respuesta sigue reproduciéndose mientras hablas o escribes, y las respuestas en cola se siguen leyendo, así que oyes ambas y no se corta nada. Si está desactivado, hablar detiene la lectura. Se recuerda en este equipo. Con altavoces, el micrófono puede captar la respuesta, por lo que lo mejor son los auriculares."
 }

@@ -1,0 +1,47 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "anthropic/claude-sonnet-5-5",
+  "instance": "ed63987438ed-hi",
+  "session": "ed63987438ed",
+  "date": "2026-12-21",
+  "provider_fallback": null,
+  "repo": "damianvtran/local-operator-ui",
+  "base_head": "ea1dd41ae2",
+  "locale": "hi",
+  "namespace": "ui.settings.speech",
+  "status": "passed",
+  "scope": "Two-key delta: ui.settings.speech.keep_reading.label and .description (switch row + helper text; hands-free voice).",
+  "reviewed_keys": [
+    "ui.settings.speech.keep_reading.label",
+    "ui.settings.speech.keep_reading.description"
+  ],
+  "translator": {
+    "agent": "i18n-translator",
+    "model": "anthropic/claude-sonnet-5-5",
+    "provenance": "Manager-provided; produced this session by i18n-translator."
+  },
+  "independence": "Different agent and session from translator; auditor did not translate. Reviewed bytes on disk; no translation edits, no MT service.",
+  "source_path": "src/i18n/catalogues/en/ui.settings.speech.json",
+  "target_path": "src/i18n/catalogues/hi/ui.settings.speech.json",
+  "context_path": "src/i18n/catalogues/en/ui.settings.speech.context.json",
+  "sha256": {
+    "en": "3411a04041f938f19768f08dad8862591a703e870689801a6993f9a7eb552b7d",
+    "hi": "01ac916d1663b3248702e0b3aba461f89c7270afbc7f656e21501d5c2140f989"
+  },
+  "context_sha256": "0e4b14123b49a74edb6f2100f5edbb9be10860882b3240e103b8f9a62a0b5848",
+  "reference_repo": "damianvtran/local-operator",
+  "reference_head": "5a30911a3a269bc12db2b2d9374afd0f18c30675",
+  "reference_sha256": {
+    "i18n/glossary.md": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+    "i18n/style-guides/hi.md": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+  },
+  "review": "Meaning overlap (reply keeps playing while speaking/typing; queued replies read; off = talking stops reading; remembered on this computer; speakers feed mic, headphones best) preserved. Address/register per style guide; mic/computer/assistant terms match voice_volume and neighbours; no ICU/placeholder tokens; both keys present with same key set as en.",
+  "checks": [
+    "key set identical to en (96 keys)",
+    "no placeholders/ICU in either key",
+    "length: label vs 25 en, description vs 274 en measured",
+    "register matches style guide (fr vous, es tú, zh 你, ru вы, vi bạn, ur/hi آپ/आप)",
+    "ur: Urdu punctuation ۔ ، only, no manual bidi marks; hi: danda ।"
+  ],
+  "findings": []
+}

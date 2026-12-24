@@ -36,6 +36,7 @@ for (const [key, value] of Object.entries({
 	HTMLElement: window.HTMLElement,
 	HTMLInputElement: window.HTMLInputElement,
 	HTMLButtonElement: window.HTMLButtonElement,
+	HTMLFormElement: window.HTMLFormElement,
 	Element: window.Element,
 	Node: window.Node,
 	NodeFilter: window.NodeFilter,
@@ -164,6 +165,7 @@ const bundle = await build({
 			export * from "./src/renderer/src/features/voice/voice-controls-model";
 			export { useVoiceOutputStore } from "./src/renderer/src/features/voice/voice-output-store";
 			export { VoiceControls } from "./src/renderer/src/features/voice/voice-controls";
+			export { VoiceKeepReadingSetting } from "./src/renderer/src/features/settings/components/voice-keep-reading-setting";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 		`,
 		resolveDir: process.cwd(),
@@ -196,8 +198,13 @@ await unlink(bundlePath);
 const React = await import("react");
 const { createRoot } = await import("react-dom/client");
 const { act } = React;
-const { QueryClient, QueryClientProvider, VoiceControls, useVoiceOutputStore } =
-	m;
+const {
+	QueryClient,
+	QueryClientProvider,
+	VoiceControls,
+	VoiceKeepReadingSetting,
+	useVoiceOutputStore,
+} = m;
 
 const client = new QueryClient({
 	defaultOptions: {
@@ -257,7 +264,7 @@ afterEach(async () => {
 		refuseOn: [],
 		delay: {},
 	});
-	useVoiceOutputStore.setState({ volume: 100 });
+	useVoiceOutputStore.setState({ volume: 100, keepReading: false });
 	window.localStorage.clear();
 });
 after(() => {
@@ -323,6 +330,61 @@ test("STORE: volume defaults to 100, clamps on write, resets to 100 and is kept 
 	assert.equal(s().volume, 0);
 	s().resetVolume();
 	assert.equal(s().volume, 100);
+});
+
+/* --------------------------- keep reading (issue 2638) --------------------------- */
+
+test("STORE: keep-reading defaults OFF, is kept in localStorage, and a stored non-boolean never switches it on", () => {
+	const s = () => useVoiceOutputStore.getState();
+	assert.equal(s().keepReading, false, "today's behaviour is the default");
+	s().setKeepReading(true);
+	assert.equal(s().keepReading, true);
+	assert.equal(
+		JSON.parse(window.localStorage.getItem("voice-output")).state.keepReading,
+		true,
+	);
+	s().setKeepReading(false);
+	assert.equal(s().keepReading, false);
+	// The merge is what a reload runs over a stored value from anywhere.
+	const merged = useVoiceOutputStore.persist
+		.getOptions()
+		.merge({ volume: 40, keepReading: "yes" }, s());
+	assert.equal(merged.keepReading, false, "only a real true counts");
+	assert.equal(merged.volume, 40, "volume is untouched by the new field");
+	assert.equal(
+		useVoiceOutputStore.persist
+			.getOptions()
+			.merge({ volume: 40, keepReading: true }, s()).keepReading,
+		true,
+	);
+});
+
+test("SETTING ROW: Keep reading while I talk is a switch that writes the store, and is absent without the desktop bridge", async () => {
+	const rowRoot = async () => {
+		doc().body.innerHTML = "<div id='root'></div>";
+		root = createRoot(doc().getElementById("root"));
+		await act(async () => {
+			root.render(React.createElement(VoiceKeepReadingSetting));
+		});
+		await flush();
+	};
+	await rowRoot();
+	assert.equal(doc().querySelector("[role=switch]"), null, "no bridge, no row");
+	await act(async () => root.unmount());
+	window.api.desktop.qwenVoice = {};
+	try {
+		await rowRoot();
+		const sw = doc().querySelector("[role=switch]");
+		assert.ok(sw, "the switch is drawn");
+		assert.equal(sw.getAttribute("aria-checked"), "false");
+		await click(sw);
+		await flush();
+		assert.equal(useVoiceOutputStore.getState().keepReading, true);
+		assert.match(doc().body.textContent, /Keep reading while I talk/);
+		assert.match(doc().body.textContent, /headphones/i);
+	} finally {
+		window.api.desktop.qwenVoice = undefined;
+	}
 });
 
 /* -------------------------------- the panel -------------------------------- */

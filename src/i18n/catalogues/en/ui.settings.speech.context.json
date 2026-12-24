@@ -618,5 +618,17 @@
 		"placeholders": {
 			"percent": "Whole number from 0 to 100, already formatted."
 		}
+	},
+	"ui.settings.speech.keep_reading.label": {
+		"role": "label of a switch row in Settings, Speech",
+		"tone": "short label, first person, as the person would say it",
+		"length": "One short row label. English is 25 characters.",
+		"note": "Hands-free voice only. On: the assistant keeps reading its reply while the person speaks or types, so both go on at the same time. Off: the person talking stops the reading."
+	},
+	"ui.settings.speech.keep_reading.description": {
+		"role": "description under the keep-reading switch",
+		"tone": "plain, short sentences",
+		"length": "Wrapping helper text under the switch, four short sentences. English is 274 characters.",
+		"note": "Explains both states, says the choice is remembered on this computer only, and warns that speakers can feed the assistant's voice back into the microphone, where headphones avoid it."
 	}
 }

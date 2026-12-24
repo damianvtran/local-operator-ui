@@ -20,6 +20,12 @@ export const VOICE_PAGE_CHANNELS = {
 	 */
 	volume: "voice-page:volume",
 	/**
+	 * main -> page: whether the person's own speech may cut a reply that is
+	 * playing ("Keep reading while I talk"). On means it may not: the page keeps
+	 * playing and still captures the take. Absent means off (today's barge-in).
+	 */
+	keepReading: "voice-page:keep-reading",
+	/**
 	 * page -> main: where playback is. The page owns the audio clock, so only it
 	 * can tell main a segment has begun (main fetches the next one then, never
 	 * earlier: one request ahead) or that the reply ran out.

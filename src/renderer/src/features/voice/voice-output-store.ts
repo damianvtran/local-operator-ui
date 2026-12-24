@@ -9,6 +9,12 @@
  * change, and main hands it to the page's gain node, so the strip, Settings and
  * the sound always agree.
  *
+ * KEEP READING WHILE I TALK (default off) lives here too, for the same reason:
+ * whether the person's own speech may cut a reply is how this computer's voice
+ * page behaves, and it follows the computer, not the account. Off is today's
+ * barge-in. On, speaking or typing in the voice-holding conversation does not
+ * stop the playing reply or drop the waiting read-aloud queue.
+ *
  * Speed is not here. It is the daemon's `speech.voice.pace`.
  */
 
@@ -21,6 +27,9 @@ type VoiceOutputState = {
 	volume: number;
 	setVolume: (percent: number) => void;
 	resetVolume: () => void;
+	/** Hear the reply and talk at the same time (default off). */
+	keepReading: boolean;
+	setKeepReading: (on: boolean) => void;
 };
 
 export const useVoiceOutputStore = create<VoiceOutputState>()(
@@ -29,6 +38,8 @@ export const useVoiceOutputStore = create<VoiceOutputState>()(
 			volume: DEFAULT_VOLUME,
 			setVolume: (percent) => set({ volume: clampVolume(percent) }),
 			resetVolume: () => set({ volume: DEFAULT_VOLUME }),
+			keepReading: false,
+			setKeepReading: (on) => set({ keepReading: on === true }),
 		}),
 		{
 			name: "voice-output",
@@ -38,6 +49,9 @@ export const useVoiceOutputStore = create<VoiceOutputState>()(
 			merge: (persisted, current) => ({
 				...current,
 				volume: clampVolume((persisted as { volume?: unknown } | null)?.volume),
+				// Only a real `true` switches it on; anything else keeps today's barge-in.
+				keepReading:
+					(persisted as { keepReading?: unknown } | null)?.keepReading === true,
 			}),
 		},
 	),

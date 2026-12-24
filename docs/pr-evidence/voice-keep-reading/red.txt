@@ -1,0 +1,24 @@
+# RED: new tests against origin/main ea1dd41ae2 (implementation absent)
+# command: node --test --test-concurrency=1 scripts/{voice-page,byok-voice-main,voice-turns,voice-volume-ipc,voice-controls}.test.mjs
+ℹ fail 17
+ℹ pass 238
+ℹ tests 255
+✔ KEEP READING off: a new take drops the queue and closes the window (today)
+✔ KEEP READING off: a reply that lands after the next take armed is not read (the 16:56:52 case)
+✖ KEEP READING on: a new take drops nothing and leaves the window open
+✖ KEEP READING on: a summary that is the last thing before the take's row binds is not lost
+✖ KEEP READING on: that same reply is still read, in order, then the new answer
+✖ KEEP READING: a take still follows the person's speech while the reply plays
+✖ KEEP READING: a typed message closes the window either way, but only the default drops the queue
+✖ KEEP READING: hearing yields only by default; with it on, speech neither cuts the read-aloud nor repaints Speaking
+✖ KEEP READING: preload, bridge and page entry carry it by its own channel constant
+✖ KEEP READING: speech_start mid-reply stops nothing - the next segment is still fetched, the hearing event still goes up, no cancel
+✖ KEEP READING: turning it off restores barge-in on the next speech_start
+✖ KEEP-READING IPC: a sender that is not the main window's own frame is refused
+✖ KEEP-READING IPC: only a real boolean true switches it on; anything else is off
+✖ MAIN: a keep-reading push never builds the voice page; the switch waits for it
+✖ PAGE: keep-reading goes down its own channel, and is re-applied on load and on a recreate only when on
+✖ TRACE: playback start, end, cut and failure each leave one main-log line naming the reply
+✖ VAD: the keep-reading switch is read at each speech start, so turning it off restores barge-in
+✖ VAD: with keep-reading on, speech start while playing does NOT stop playback, and the event still goes up
+✖ scripts/voice-controls.test.mjs

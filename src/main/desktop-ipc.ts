@@ -1178,6 +1178,8 @@ export function registerQwenVoiceIPC(
 		setMuted: (muted: boolean) => unknown;
 		/** The voice's own output level, a whole percent; the app-owned page applies it. */
 		setVolume: (percent: number) => void;
+		/** Whether the person's speech may cut a playing reply; the voice page applies it. */
+		setKeepReading: (on: boolean) => void;
 		/** Stop the audio now playing; the rig stays up (a speech press barges in). */
 		cancelPlayback: () => void;
 	},
@@ -1241,6 +1243,15 @@ export function registerQwenVoiceIPC(
 		authorize(event);
 		if (typeof percent !== "number" || !Number.isFinite(percent)) return;
 		voice.setVolume(Math.min(100, Math.max(0, Math.round(percent))));
+	});
+	/**
+	 * KEEP-READING IS TYPED: the only two meanings are on and off, and only a real
+	 * `true` turns it on, so a stray value from the renderer leaves today's
+	 * barge-in in place. Nothing is persisted here; the renderer owns the value.
+	 */
+	ipcMain.handle("voice.qwen.keep-reading", (event, on: unknown) => {
+		authorize(event);
+		voice.setKeepReading(on === true);
 	});
 	ipcMain.handle("voice.qwen.cancel-playback", (event) => {
 		authorize(event);

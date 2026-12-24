@@ -90,5 +90,7 @@
 	"ui.settings.speech.voice_lock.multi_device_hint": "दूसरे माइक्रोफ़ोन या मोबाइल डिवाइस से नमूने जोड़ें (कुल {max} तक) ताकि Voice Lock आपको सभी डिवाइस पर पहचान सके।",
 	"ui.settings.speech.voice_volume.label": "आवाज़ का वॉल्यूम",
 	"ui.settings.speech.voice_volume.description": "हैंड्स-फ़्री आवाज़ में सहायक की आवाज़ कितनी तेज़ हो। इस कंप्यूटर पर याद रखा जाता है। आवाज़ म्यूट करना इसके ऊपर भी काम करता है।",
-	"ui.settings.speech.voice_volume.valuetext": "{percent} प्रतिशत"
+	"ui.settings.speech.voice_volume.valuetext": "{percent} प्रतिशत",
+	"ui.settings.speech.keep_reading.label": "मेरे बोलते समय भी पढ़ना जारी रखें",
+	"ui.settings.speech.keep_reading.description": "चालू होने पर, आपके बोलने या टाइप करने के दौरान भी जवाब चलता रहता है, और कतार में लगे जवाब भी पढ़े जाते हैं, इसलिए आप दोनों सुनते हैं और कुछ भी कटता नहीं। बंद होने पर, बोलने से पढ़ना रुक जाता है। इस कंप्यूटर पर याद रखा जाता है। स्पीकर पर माइक्रोफ़ोन जवाब को पकड़ सकता है, इसलिए हेडफ़ोन सबसे अच्छे रहते हैं।"
 }

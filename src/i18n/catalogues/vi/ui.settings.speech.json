@@ -90,5 +90,7 @@
 	"ui.settings.speech.voice_lock.multi_device_hint": "Thêm mẫu từ micro khác hoặc thiết bị di động (tối đa {max} mẫu) để Voice Lock nhận ra bạn trên nhiều thiết bị.",
 	"ui.settings.speech.voice_volume.label": "Âm lượng giọng nói",
 	"ui.settings.speech.voice_volume.description": "Âm lượng giọng của trợ lý trong chế độ giọng nói rảnh tay. Được ghi nhớ trên máy tính này. Tắt tiếng giọng nói vẫn có tác dụng bên trên mức này.",
-	"ui.settings.speech.voice_volume.valuetext": "{percent} phần trăm"
+	"ui.settings.speech.voice_volume.valuetext": "{percent} phần trăm",
+	"ui.settings.speech.keep_reading.label": "Tiếp tục đọc khi tôi nói",
+	"ui.settings.speech.keep_reading.description": "Khi bật, câu trả lời vẫn tiếp tục phát trong lúc bạn nói hoặc gõ, và các câu trả lời đang chờ vẫn được đọc, nên bạn nghe được cả hai và không có gì bị cắt ngang. Khi tắt, bạn bắt đầu nói là việc đọc sẽ dừng. Được ghi nhớ trên máy tính này. Với loa ngoài, micrô có thể thu lại câu trả lời, vì vậy dùng tai nghe là tốt nhất."
 }

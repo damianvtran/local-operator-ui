@@ -757,9 +757,19 @@ const TURN_SESSIONS_KEPT = 8;
 const turnsBySession = new Map<string, VoiceTurnsState>();
 let speakSink: ((source: VoiceSpeakSource) => void) | null = null;
 
+/**
+ * "Keep reading while I talk", read at the moment of each decision so the switch
+ * applies to the next sentence with no restart. Off by default.
+ */
+function keepReadingOn(): boolean {
+	return useVoiceOutputStore.getState().keepReading === true;
+}
+
 export function feedTurns(sessionId: string, input: VoiceTurnsInput): void {
 	const before = turnsBySession.get(sessionId) ?? initialVoiceTurns();
-	const step = stepVoiceTurns(before, input);
+	const step = stepVoiceTurns(before, input, {
+		keepReading: keepReadingOn(),
+	});
 	clearTakeExpiry(before, step.state);
 	turnsBySession.delete(sessionId);
 	turnsBySession.set(sessionId, step.state);
@@ -986,7 +996,7 @@ const PLAYBACK_START_WINDOW_MS = 30_000;
 
 type VoiceEventState = Pick<
 	ReturnType<typeof useVoiceStore.getState>,
-	"active" | "exchange" | "playbackStartedAt" | "lastSpoken"
+	"active" | "exchange" | "playbackStartedAt" | "lastSpoken" | "activity"
 >;
 
 /**
@@ -1018,9 +1028,16 @@ export function voiceEventEffects(
 	type: string,
 	accepted: boolean | undefined,
 	now: number,
+	keepReading = false,
 ): {
 	/** The activity to mirror; `undefined` leaves it alone. */
 	activity: "speaking" | "hearing" | null | undefined;
+	/**
+	 * Whether this event is the person talking over the read-aloud and so cuts it
+	 * (stops the runner, drops the waiting queue, closes the window). Never with
+	 * "Keep reading while I talk" on: they overlap, nothing is cut.
+	 */
+	yields: boolean;
 	/** The playback note to record, if this window may record it. */
 	playback: "started" | "ended" | "cancelled" | null;
 	/** Whether the reply-end cue may play. */
@@ -1040,8 +1057,21 @@ export function voiceEventEffects(
 						now - spoken.at < PLAYBACK_START_WINDOW_MS)
 				: state.playbackStartedAt !== null));
 	const next = activityOfEvent(type);
+	/*
+	 * KEEP READING: the strip says what is MOST audible. While a reply is being
+	 * read, the person's speech neither repaints it as "Hearing you" nor, when
+	 * it ends, idles it - the reply's own `playback.ended` does that.
+	 */
+	const overlapped =
+		keepReading &&
+		state.activity === "speaking" &&
+		type.startsWith("realtime.provider.speech_");
 	const activity =
-		next === null || !ours ? undefined : next === "idle" ? null : next;
+		next === null || !ours || overlapped
+			? undefined
+			: next === "idle"
+				? null
+				: next;
 	let playback: "started" | "ended" | "cancelled" | null = null;
 	if (ours && holder) {
 		if (type === "realtime.playback.started") playback = "started";
@@ -1049,7 +1079,12 @@ export function voiceEventEffects(
 			playback = "ended";
 		else if (type === "realtime.playback.cancelled") playback = "cancelled";
 	}
-	return { activity, playback, tone: playback === "ended" };
+	return {
+		activity,
+		yields: activity === "hearing" && !keepReading,
+		playback,
+		tone: playback === "ended",
+	};
 }
 
 /** The router's navigate, set by the mounted controller (it sits inside the router). */
@@ -1614,6 +1649,19 @@ export const QwenVoiceController: FC = () => {
 		void Promise.resolve(bridge()?.setVolume?.(volume)).catch(() => undefined);
 	}, [volume]);
 
+	/*
+	 * "KEEP READING WHILE I TALK" goes to main the same way, on mount and on every
+	 * change: the voice page stops its own audio at the detector's start, so main
+	 * has to tell it. Off (the default) is pushed too, so a page main kept the
+	 * switch for never outlives the person turning it off.
+	 */
+	const keepReading = useVoiceOutputStore((s) => s.keepReading);
+	useEffect(() => {
+		void Promise.resolve(bridge()?.setKeepReading?.(keepReading)).catch(
+			() => undefined,
+		);
+	}, [keepReading]);
+
 	// 1. The slot mirror: the feed's level frame goes into the one cache entry.
 	const client = useQueryClient();
 	useEffect(() => {
@@ -1651,6 +1699,7 @@ export const QwenVoiceController: FC = () => {
 				event.type,
 				event.accepted,
 				now,
+				keepReadingOn(),
 			);
 			if (effects.activity !== undefined)
 				useVoiceStore.getState().setActivity(effects.activity);
@@ -1691,7 +1740,7 @@ export const QwenVoiceController: FC = () => {
 			 * microphone needs quiet, and the summaries owed are dropped ("Not
 			 * played") rather than read over them.
 			 */
-			if (effects.activity === "hearing") {
+			if (effects.yields) {
 				stopRunner();
 				useVoiceStore.getState().clearQueue();
 				// The one playing is cut; the store marks its card "stopped early"

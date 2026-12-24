@@ -90,5 +90,7 @@
 	"ui.settings.speech.voice_lock.multi_device_hint": "کسی دوسرے مائیکروفون یا موبائل ڈیوائس سے نمونے شامل کریں (کل {max} تک) تاکہ Voice Lock آپ کو تمام ڈیوائسز پر پہچان سکے۔",
 	"ui.settings.speech.voice_volume.label": "آواز کی سطح",
 	"ui.settings.speech.voice_volume.description": "ہینڈز فری آواز میں معاون کی آواز کتنی بلند ہو۔ اس کمپیوٹر پر یاد رکھا جاتا ہے۔ آواز خاموش کرنے کا بٹن اس کے اوپر بھی کام کرتا ہے۔",
-	"ui.settings.speech.voice_volume.valuetext": "{percent} فیصد"
+	"ui.settings.speech.voice_volume.valuetext": "{percent} فیصد",
+	"ui.settings.speech.keep_reading.label": "جب میں بولوں تو پڑھنا جاری رکھیں",
+	"ui.settings.speech.keep_reading.description": "آن ہونے پر، آپ کے بولنے یا ٹائپ کرنے کے دوران بھی جواب چلتا رہتا ہے، اور قطار میں موجود جوابات بھی پڑھے جاتے ہیں، اس لیے آپ دونوں سنتے ہیں اور کچھ نہیں کٹتا۔ آف ہونے پر، بولنے سے پڑھنا رک جاتا ہے۔ اس کمپیوٹر پر یاد رکھا جاتا ہے۔ اسپیکر پر مائیکروفون جواب کی آواز پکڑ سکتا ہے، اس لیے ہیڈ فون سب سے بہتر رہتے ہیں۔"
 }

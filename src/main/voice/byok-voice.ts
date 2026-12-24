@@ -119,6 +119,8 @@ export interface ByokPagePort {
 	setMuted(muted: boolean): void;
 	/** The person's output level, a whole percent (0 to 100). */
 	setVolume(percent: number): void;
+	/** Whether the person's speech may cut a playing reply ("Keep reading while I talk"). */
+	setKeepReading(on: boolean): void;
 	prepareMicrophone(options?: MicrophonePreflight): Promise<QwenMicAccess>;
 }
 
@@ -224,6 +226,12 @@ export class ByokVoice implements ByokVoicePort {
 	private generation = 0;
 	private reported: string | null = null;
 	private reply: Reply | null = null;
+	/**
+	 * "KEEP READING WHILE I TALK": the person's own speech does not cut a reply
+	 * that is playing. Off by default (barge-in is today's behaviour). The page
+	 * is told too, because the page stops its own audio before main hears of it.
+	 */
+	private keepReading = false;
 	private readonly newId: () => string;
 	private readonly now: () => number;
 	private readonly log: (message: string) => void;
@@ -263,7 +271,7 @@ export class ByokVoice implements ByokVoicePort {
 			return;
 		}
 		// A move between two sessions stops the old one's sound; the page stays.
-		if (moved) this.stopReply();
+		if (moved) this.stopReply("the voice moved to another conversation");
 		void this.ensureListening();
 	}
 
@@ -289,7 +297,7 @@ export class ByokVoice implements ByokVoicePort {
 		this.log(`byok-voice: ${reason}`);
 		// The page adapter has already dropped its view; there is nothing to close.
 		this.generation += 1;
-		this.stopReply();
+		this.stopReply("the voice page stopped");
 		this.pageOpen = false;
 		this.resetReady();
 		this.failed = true;
@@ -302,7 +310,7 @@ export class ByokVoice implements ByokVoicePort {
 	 */
 	pageRestarted(): void {
 		if (!this.pageOpen) return;
-		this.stopReply();
+		this.stopReply("the voice page restarted");
 		// The dead document's utterance is over: its "hearing" and slot must not
 		// outlive it (a later cancel would emit a stray speech_stopped).
 		this.hearing = false;
@@ -326,6 +334,16 @@ export class ByokVoice implements ByokVoicePort {
 		this.shutdown();
 	}
 
+	/**
+	 * Keep playing while the person talks (and keep capturing their take). Only an
+	 * explicit stop, Replay, Pause or Mute still ends a reply. Also pushed to the
+	 * page, which would otherwise stop its own audio at the detector's start.
+	 */
+	setKeepReading(on: boolean): void {
+		this.keepReading = on === true;
+		this.deps.page.setKeepReading(this.keepReading);
+	}
+
 	/** Immediately interrupt any active spoken reply without tearing down the voice session. */
 	cancelPlayback(sessionId?: string | null): void {
 		if (sessionId === null) return;
@@ -333,7 +351,7 @@ export class ByokVoice implements ByokVoicePort {
 			const activeSession = this.reply?.sessionId ?? this.slot;
 			if (activeSession !== sessionId) return;
 		}
-		this.stopReply();
+		this.stopReply("cancel requested");
 	}
 
 	/** `voice-page:take`: one finished utterance's WAV, from the page's own contents. */
@@ -391,8 +409,14 @@ export class ByokVoice implements ByokVoicePort {
 				? "realtime.provider.speech_started"
 				: "realtime.provider.speech_stopped",
 		);
+		if (raw !== "speech_start") return;
+		if (this.keepReading) {
+			if (this.reply)
+				this.trace(this.reply, "playback kept through speech_start");
+			return;
+		}
 		// The page already stopped its own audio; main stops fetching.
-		if (raw === "speech_start") this.stopReply();
+		this.stopReply("speech_start");
 	}
 
 	/** `voice-page:progress`: the page's audio clock, which gates "one ahead". */
@@ -414,6 +438,7 @@ export class ByokVoice implements ByokVoicePort {
 				return;
 			if (value.index === 0 && !reply.started) {
 				reply.started = true;
+				this.trace(reply, "playback started");
 				this.event("realtime.playback.started");
 			}
 			// Which part is playing, for the reading highlight; the renderer holds
@@ -428,12 +453,14 @@ export class ByokVoice implements ByokVoicePort {
 			return;
 		}
 		if (value.kind === "failed") {
+			this.trace(reply, "playback failed: the page could not play a segment");
 			// The page could not play a segment (undecodable audio): the reply is
 			// over, and the person is told, not left on a silent "Speaking".
 			this.failReply(reply, "failed");
 			return;
 		}
 		if (value.kind === "drained") {
+			this.trace(reply, "playback ended");
 			reply.cancelled = true;
 			this.reply = null;
 			this.event("realtime.playback.ended", { accepted: true });
@@ -446,7 +473,7 @@ export class ByokVoice implements ByokVoicePort {
 			return { spoken: false, reason: "not_active" };
 		if (!this.pageOpen) return { spoken: false, reason: "no_client" };
 		if (!(entry.segments > 0)) return { spoken: false, reason: "no_segments" };
-		this.stopReply();
+		this.stopReply("a new reply replaced it");
 		const reply: Reply = {
 			id: this.newId(),
 			sessionId: entry.sessionId,
@@ -557,6 +584,7 @@ export class ByokVoice implements ByokVoicePort {
 		words: { detail?: string } = {},
 	): void {
 		if (reply.cancelled) return;
+		this.trace(reply, `playback failed: ${code}`);
 		this.send({
 			kind: "speech_failed",
 			sessionId: reply.sessionId,
@@ -567,12 +595,23 @@ export class ByokVoice implements ByokVoicePort {
 		this.cancelReply(reply);
 	}
 
-	/** End the current reply: stop the page, release anything waiting. */
-	private stopReply(): void {
+	/**
+	 * End the current reply: stop the page, release anything waiting. The reason
+	 * is logged so a reply nobody heard can be traced to what cut it.
+	 */
+	private stopReply(reason = "stopped"): void {
 		const reply = this.reply;
 		if (!reply) return;
+		this.trace(reply, `playback cut: ${reason}`);
 		this.deps.page.stop();
 		this.cancelReply(reply);
+	}
+
+	/** One main-log line per playback step: ids only, never the words. */
+	private trace(reply: Reply, what: string): void {
+		this.log(
+			`byok-voice: ${what} (reply ${reply.id.slice(0, 8)}, session ${reply.sessionId})`,
+		);
 	}
 
 	private cancelReply(reply: Reply): void {
@@ -688,7 +727,7 @@ export class ByokVoice implements ByokVoicePort {
 	/** `always` closes even a page this file thinks is closed (idempotent, and cheap). */
 	private closePage(always = false): void {
 		this.generation += 1;
-		this.stopReply();
+		this.stopReply("the voice page closed");
 		if (this.pageOpen || always) this.deps.page.close();
 		this.pageOpen = false;
 		this.resetReady();

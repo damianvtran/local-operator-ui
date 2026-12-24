@@ -77,6 +77,8 @@ export class ByokVoicePage implements ByokPagePort {
 	private muted = false;
 	/** The person's output level (whole percent), remembered the same way. */
 	private volume = 100;
+	/** "Keep reading while I talk", remembered the same way (off is the page default). */
+	private keepReading = false;
 	private lastCrashAt: number | null = null;
 	private readonly pageUrl: string;
 	private readonly log: (message: string) => void;
@@ -149,6 +151,7 @@ export class ByokVoicePage implements ByokPagePort {
 		contents.on("did-finish-load", () => {
 			if (this.muted) this.send(C.mute, true);
 			if (this.volume !== 100) this.send(C.volume, this.volume);
+			if (this.keepReading) this.send(C.keepReading, true);
 		});
 		this.installCrashRecovery(contents);
 		this.log(`byok-page: loading ${this.pageUrl}`);
@@ -195,6 +198,12 @@ export class ByokVoicePage implements ByokPagePort {
 			? Math.min(100, Math.max(0, Math.round(percent)))
 			: 100;
 		this.send(C.volume, this.volume);
+	}
+
+	/** Whether the person's speech may cut a playing reply; only `true` turns it on. */
+	setKeepReading(on: boolean): void {
+		this.keepReading = on === true;
+		this.send(C.keepReading, this.keepReading);
 	}
 
 	prepareMicrophone(options: MicrophonePreflight = {}): Promise<QwenMicAccess> {

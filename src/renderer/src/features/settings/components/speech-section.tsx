@@ -83,6 +83,7 @@ import {
 import { backendSettingsKeys } from "./backend-settings-section";
 import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
 import { SpeechProviderSetting } from "./speech-provider-setting";
+import { VoiceKeepReadingSetting } from "./voice-keep-reading-setting";
 import { VoiceLockCard } from "./voice-lock-card";
 import { VoiceSwitchSetting } from "./voice-switch-setting";
 import { VoiceVolumeSetting } from "./voice-volume-setting";
@@ -505,6 +506,7 @@ export const SpeechSection: FC<SpeechSectionProps> = ({
 				<SpeechProviderSetting onOpenProviders={onOpenProviders} />
 				<VoiceSwitchSetting />
 				<VoiceVolumeSetting />
+				<VoiceKeepReadingSetting />
 				<VoiceLockCard
 					settings={settings.settings}
 					hasRadientSession={hasRadientSession}

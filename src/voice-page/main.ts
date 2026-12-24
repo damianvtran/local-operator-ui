@@ -94,11 +94,21 @@ bridge.onVolume((percent) => {
 	applyGain();
 });
 
+/*
+ * KEEP READING WHILE I TALK: main pushes the person's switch; the detector reads
+ * it at each speech start. Off by default, and a recreated page is re-told by main.
+ */
+let keepReading = false;
+bridge.onKeepReading((on) => {
+	keepReading = on;
+});
+
 const vad = new VadController({
 	createVad,
 	sendTake: (wav) => bridge.sendTake(wav),
 	sendVad: (kind) => bridge.sendVad(kind),
 	isPlaying: () => scheduler.playing,
+	keepReading: () => keepReading,
 	stopPlayback: () => {
 		inbox.stop();
 		scheduler.stop();
