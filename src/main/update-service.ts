@@ -232,6 +232,7 @@ import {
 	shipItJobLabel,
 	shouldAttemptPipRescue,
 	stagedSignatureBlock,
+	updateFeatureLevel,
 	verifyStagedArtifact,
 	watchdogIsOurs,
 	watchdogSignals,
@@ -302,6 +303,16 @@ const GLOBAL_UPDATE_TIMEOUT_MS = 15 * 60 * 1000;
  * applies: an expired budget stops the group rather than the direct child.
  */
 const SOURCE_REBUILD_TIMEOUT_MS = 30 * 60 * 1000;
+
+/**
+ * How long the Windows swap rollback may take before it is stopped.
+ *
+ * Restoring the last accepted swap tree is a rename and a health check, far cheaper
+ * than the install it undoes - so it gets its own shorter budget rather than
+ * inheriting the install's 15 minutes, and it still runs through the bounded
+ * process-tree stop if it hangs.
+ */
+const WINDOWS_ROLLBACK_TIMEOUT_MS = 5 * 60 * 1000;
 
 /**
  * The SIGTERM grace the update fallback's restart gives the daemon it stops.
@@ -1380,6 +1391,18 @@ export type BackendUpdateErrorReport = {
 		 * The structured arm renders the legacy safety clause from this reading.
 		 */
 		groupSurvived?: boolean;
+	};
+	/**
+	 * Set when the Windows swap route installed the new build but its post-install
+	 * restart/health verification failed, and the app then drove
+	 * `<front end> install rollback`. Absent on every other failure arm.
+	 */
+	rollback?: {
+		attempted: boolean;
+		/** True only when the restarted backend was health-verified on the previous version. */
+		restored: boolean;
+		/** The version the backend reported after rollback, when it answered. */
+		version: string | null;
 	};
 	/**
 	 * Set when this report is a REFUSAL rather than a failure: the fleet did not
@@ -8630,7 +8653,7 @@ export class UpdateService {
 	 */
 	private servingConsoleScript(prefix: string): string | null {
 		const script =
-			process.platform === "win32"
+			this.serverUpdatePlatform === "win32"
 				? join(prefix, "Scripts", "local-operator.exe")
 				: join(prefix, "bin", "local-operator");
 		return existsSync(script) ? script : null;
@@ -8677,7 +8700,7 @@ export class UpdateService {
 		 * resolution before it spawns anything, and these are what the check told the
 		 * user they were choosing between.
 		 */
-		managedRoute: "entry-point" | "source-build" | null;
+		managedRoute: "entry-point" | "source-build" | "windows-swap" | null;
 		installPrefix: string | null;
 		/**
 		 * The version the resolved install reports on disk, or null.
@@ -8829,6 +8852,11 @@ export class UpdateService {
 			const plan = resolveGlobalInstallPlan({
 				identity,
 				sourceRebuild: resolveCommandPath("lop-update"),
+				platform: this.serverUpdatePlatform,
+				updateCapability:
+					this.serverUpdatePlatform === "win32"
+						? await this.readUpdateCapabilityLevel()
+						: 0,
 			});
 			logger.info(
 				`External backend install (${startupMode}): ${plan.detail}; remedy is ` +
@@ -10032,6 +10060,41 @@ export class UpdateService {
 	 */
 	private backendIsAppOwned(): boolean {
 		return this.backendService?.servingInstall().owned.owned ?? false;
+	}
+
+	/**
+	 * The platform whose install layout and swap mechanism apply.
+	 *
+	 * A FIELD rather than `process.platform` at each use, because the Windows route
+	 * has to be contract-testable off Windows: the fixtures drive the same shipped
+	 * press with this set to `"win32"` and a synthetic install tree.
+	 */
+	serverUpdatePlatform: NodeJS.Platform = process.platform;
+
+	/**
+	 * The serving backend's advertised `features.update` level from `/v1/capabilities`.
+	 *
+	 * Reads the same capability route and `result.features` envelope every other
+	 * capability gate uses (`DesktopNotifier`, `desktop-feed`, `main-locale`).
+	 * Fails closed to 0 - no 200, no envelope, no answer - so a check against a
+	 * backend that cannot advertise the capability keeps today's manual-required
+	 * refusal rather than offering a swap it may not be able to undo.
+	 */
+	private async readUpdateCapabilityLevel(
+		backend: Pick<BackendServiceManager, "requestDesktop"> | null = this
+			.backendService,
+	): Promise<number> {
+		if (!backend) return 0;
+		try {
+			const response = await backend.requestDesktop({ op: "capabilities" });
+			if (response?.status !== 200) return 0;
+			const body = response.body as {
+				result?: { features?: Record<string, unknown> };
+			} | null;
+			return updateFeatureLevel(body?.result?.features);
+		} catch {
+			return 0;
+		}
 	}
 
 	/**
@@ -11292,6 +11355,148 @@ export class UpdateService {
 	 * until then it is the evidence that an updater is still writing into the install
 	 * root - the thing another launch has to see.
 	 */
+	/**
+	 * Report a failed post-install restart/health/version verification, rolling back
+	 * the Windows swap first when that is the route the press ran.
+	 *
+	 * Every other route keeps its existing single `backend-update-error` unchanged:
+	 * on POSIX generations the tree a failed restart would have to undo was never
+	 * swapped in place, and the rebuild route owns its own diagnostics. On Windows
+	 * the swap has already replaced the install tree, so the failure report must
+	 * carry BOTH the failed verification and the rollback result - and it may only
+	 * claim the previous version is back after the rollback command and the
+	 * restarted backend both verify it.
+	 */
+	private async reportPostInstallVerificationFailure(input: {
+		message: string;
+		windowsSwapRoute: boolean;
+		backend: BackendServiceManager;
+		installPath: string | null;
+		before: string | null;
+		target: string | null;
+	}): Promise<false> {
+		if (!input.windowsSwapRoute) {
+			this.sendToRenderer("backend-update-error", {
+				message: input.message,
+				phase: "update",
+				authored: "message",
+				logPath: serverUpdateLogPath(),
+			});
+			return false;
+		}
+		logger.warn(
+			`Rolling back the Windows install swap after post-install verification failed: ${input.message}`,
+			LogFileType.UPDATE_SERVICE,
+		);
+		const rollback = await this.rollbackWindowsSwap({
+			backend: input.backend,
+			installPath: input.installPath,
+			before: input.before,
+		});
+		const targetLabel =
+			input.target ?? t("ui.updates.service.server_failure.target_fallback");
+		this.sendToRenderer("backend-update-error", {
+			message: rollback.restored
+				? t("ui.updates.service.rollback.restored.message", {
+						target: targetLabel,
+						version:
+							input.before ??
+							t("ui.updates.service.server_failure.installed_fallback"),
+					})
+				: t("ui.updates.service.rollback.failed.message", {
+						target: targetLabel,
+					}),
+			rollback,
+			phase: "update",
+			authored: "message",
+			logPath: serverUpdateLogPath(),
+		});
+		return false;
+	}
+
+	/**
+	 * Undo a Windows uv-tool swap through the install's own `install rollback`.
+	 *
+	 * The command restores the last accepted swap tree and re-verifies health on the
+	 * CLI side; restoring is still only CLAIMED here once the app has also restarted
+	 * the daemon it owns, seen it healthy, and read the version it had before the
+	 * install from the restarted backend. Any missing reading, failed restart, or
+	 * version that is not the previous one answers `restored: false` with whatever
+	 * was observed, so the panel never reports a rollback that did not happen.
+	 */
+	private async rollbackWindowsSwap(input: {
+		backend: BackendServiceManager;
+		installPath: string | null;
+		before: string | null;
+	}): Promise<{
+		attempted: boolean;
+		restored: boolean;
+		version: string | null;
+	}> {
+		const { backend, installPath, before } = input;
+		if (!installPath) {
+			logger.error(
+				"Cannot roll back the Windows install swap: no install front end was resolved",
+				LogFileType.UPDATE_SERVICE,
+			);
+			return { attempted: false, restored: false, version: null };
+		}
+		const run = await this.runGlobalUpdate(
+			{ path: installPath, args: ["install", "rollback"] },
+			WINDOWS_ROLLBACK_TIMEOUT_MS,
+		);
+		if (run.exitCode !== 0) {
+			logger.error(
+				`The Windows install rollback did not complete (exited ${run.exitCode}, ran ${run.ran}): ${run.stderr.trim() || run.stdout.trim() || "no output"}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return { attempted: true, restored: false, version: null };
+		}
+		const restarted = await backend.restart({
+			stopGraceMs: UPDATE_RESTART_STOP_GRACE_MS,
+		});
+		if (!restarted) {
+			logger.error(
+				"The Windows install rollback ran, but the backend did not restart onto the restored tree",
+				LogFileType.UPDATE_SERVICE,
+			);
+			return { attempted: true, restored: false, version: null };
+		}
+		let healthy = await this.checkBackendHealth();
+		if (!healthy) {
+			await backend.start();
+			healthy = await this.checkBackendHealth();
+		}
+		if (!healthy) {
+			logger.error(
+				"The Windows install rollback ran, but the restarted backend failed its health check",
+				LogFileType.UPDATE_SERVICE,
+			);
+			return { attempted: true, restored: false, version: null };
+		}
+		const reported = await this.waitForBackendVersion(before);
+		const order =
+			reported !== null && before !== null
+				? compareVersions(reported, before)
+				: null;
+		const matchesPrevious =
+			reported !== null &&
+			before !== null &&
+			(order === 0 || (order === null && reported.trim() === before.trim()));
+		if (!matchesPrevious) {
+			logger.error(
+				`The Windows install rollback did not verify the previous version: expected ${before ?? "unknown"}, backend reports ${reported ?? "no reading"}`,
+				LogFileType.UPDATE_SERVICE,
+			);
+			return { attempted: true, restored: false, version: reported };
+		}
+		logger.info(
+			`The Windows install rollback restored version ${reported}`,
+			LogFileType.UPDATE_SERVICE,
+		);
+		return { attempted: true, restored: true, version: reported };
+	}
+
 	private async holdGlobalInstallGuardUntilGroupGone(
 		groupPid: number,
 	): Promise<void> {
@@ -11371,6 +11576,11 @@ export class UpdateService {
 		const freshPlan = resolveGlobalInstallPlan({
 			identity: servingIdentity ?? readInstallIdentity(installPath),
 			sourceRebuild: rebuildPath,
+			platform: this.serverUpdatePlatform,
+			updateCapability:
+				this.serverUpdatePlatform === "win32"
+					? await this.readUpdateCapabilityLevel(backend)
+					: 0,
 		});
 		const rebuildRoute =
 			freshPlan.managedRoute === "source-build" && rebuildPath !== null;
@@ -11382,6 +11592,14 @@ export class UpdateService {
 		 * serve reload is proven by post-condition rather than assumed.
 		 */
 		const generationInstall = freshPlan.managedRoute === "entry-point";
+		/*
+		 * THE WINDOWS SWAP ROUTE. Windows has no generations layout: the install's own
+		 * front end swaps the tree with rename/health/undo
+		 * (`windows_install.replace_running_install`), and the app owns the restart
+		 * that follows - plus the rollback below when the restarted backend does not
+		 * verify on the new version.
+		 */
+		const windowsSwapRoute = freshPlan.managedRoute === "windows-swap";
 		if (!consolePath && !rebuildRoute) {
 			this.sendToRenderer("backend-update-error", {
 				message: t("ui.updates.service.install_not_found.message"),
@@ -11918,13 +12136,14 @@ export class UpdateService {
 				"Backend service restart failed after the global install update",
 				LogFileType.UPDATE_SERVICE,
 			);
-			this.sendToRenderer("backend-update-error", {
+			return await this.reportPostInstallVerificationFailure({
 				message: t("ui.updates.service.no_restart.message"),
-				phase: "update",
-				authored: "message",
-				logPath: serverUpdateLogPath(),
+				windowsSwapRoute,
+				backend,
+				installPath,
+				before,
+				target,
 			});
-			return false;
 		}
 		const healthy = await this.checkBackendHealth();
 		if (!healthy) {
@@ -11934,13 +12153,14 @@ export class UpdateService {
 			);
 			await backend.start();
 			if (!(await this.checkBackendHealth())) {
-				this.sendToRenderer("backend-update-error", {
+				return await this.reportPostInstallVerificationFailure({
 					message: t("ui.updates.service.no_restart_properly.message"),
-					phase: "update",
-					authored: "message",
-					logPath: serverUpdateLogPath(),
+					windowsSwapRoute,
+					backend,
+					installPath,
+					before,
+					target,
 				});
-				return false;
 			}
 		}
 		const reported = await this.waitForBackendVersion(
@@ -11956,17 +12176,18 @@ export class UpdateService {
 				`Backend restarted onto the updated install but did not report ${target ?? "the target version"}`,
 				LogFileType.UPDATE_SERVICE,
 			);
-			this.sendToRenderer("backend-update-error", {
+			return await this.reportPostInstallVerificationFailure({
 				message: target
 					? t("ui.updates.panel.service.restart.message_version", {
 							version: target,
 						})
 					: t("ui.updates.panel.service.restart.message"),
-				phase: "update",
-				authored: "message",
-				logPath: serverUpdateLogPath(),
+				windowsSwapRoute,
+				backend,
+				installPath,
+				before,
+				target,
 			});
-			return false;
 		}
 		logger.info(
 			`Backend reports version ${reported} after the global install update`,

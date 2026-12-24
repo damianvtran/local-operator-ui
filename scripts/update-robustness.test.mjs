@@ -12964,6 +12964,15 @@ const driveGlobalUpdate = async ({
 	drainBudgetMs = 5,
 	drainPollMs = 1,
 	/*
+	 * The platform whose install route rules apply (the Windows swap suite runs the
+	 * shipped press on any host), the backend's advertised `features.update`, and a
+	 * scripted sequence for `waitForBackendVersion` (null entries model a poll that
+	 * never reached the requested version).
+	 */
+	platform = process.platform,
+	updateCapability = undefined,
+	waitVersions = null,
+	/*
 	 * The plan's own route reading, which the offer and the restart decision now
 	 * both consult: `"entry-point"` is the harness's GENERATION layout - the one
 	 * where the install lands beside every running process - and null is the
@@ -12995,6 +13004,7 @@ const driveGlobalUpdate = async ({
 	const engagedIds = new Set();
 	const calls = {
 		installers: [],
+		commandArgs: [],
 		/** The budget each reach for an installer was given, in the order taken. */
 		budgets: [],
 		restarts: 0,
@@ -13022,6 +13032,7 @@ const driveGlobalUpdate = async ({
 		serveQueues[key].length > 1
 			? serveQueues[key].shift()
 			: (serveQueues[key][0] ?? fallback);
+	const restartQueue = Array.isArray(restartOk) ? [...restartOk] : null;
 	const backend = {
 		getStartupMode: () => service.LocalOperatorStartupMode[startupMode],
 		getBackendUrl: () => "http://127.0.0.1:9",
@@ -13039,6 +13050,9 @@ const driveGlobalUpdate = async ({
 			 * a fixture that dropped the argument could not tell it from the default.
 			 */
 			calls.restartStopGraceMs.push(options?.stopGraceMs ?? null);
+			if (restartQueue) {
+				return restartQueue.length > 1 ? restartQueue.shift() : restartQueue[0];
+			}
 			return restartOk;
 		},
 		start: async () => {
@@ -13103,9 +13117,41 @@ const driveGlobalUpdate = async ({
 		 * must on a backend that cannot answer (the catch in
 		 * `UpdateService.readRuntimeCensus` covers the absence).
 		 */
-		...(runtimeRoster || engageStub
+		...(runtimeRoster || engageStub || updateCapability !== undefined
 			? {
 					requestDesktop: async (request) => {
+						/*
+						 * The capability route is the same one the app reads for every other
+						 * feature gate; answering it here lets the real plan decide the Windows
+						 * route from the backend's `features.update`.
+						 */
+						if (request?.op === "capabilities") {
+							return {
+								status: 200,
+								body: {
+									status: 200,
+									message: "",
+									result: {
+										features:
+											updateCapability === undefined
+												? {}
+												: { update: updateCapability },
+									},
+								},
+							};
+						}
+						/*
+						 * A fixture that supplies ONLY the capability answer keeps the rest of
+						 * the desktop surface absent, the way a backend that cannot answer
+						 * `runtimes.list` did before: a 404 lets the census fall back rather
+						 * than inventing an empty result.
+						 */
+						if (!runtimeRoster && !engageStub) {
+							return {
+								status: 404,
+								body: { status: 404, message: "not available" },
+							};
+						}
 						calls.runtimeReads.push(request?.op ?? "?");
 						/*
 						 * THE ENGAGE'S TWO OPS, answered 200 by the stub (A4): the warm is what
@@ -13192,6 +13238,7 @@ const driveGlobalUpdate = async ({
 		updateService.fleetDrainBudgetMs = drainBudgetMs;
 		updateService.fleetDrainPollMs = drainPollMs;
 		updateService.resolveLocalOperatorPath = () => shimPath;
+		updateService.serverUpdatePlatform = platform;
 		if (!realUpdatePlan) {
 			updateService.resolveBackendUpdatePlan = async () => ({
 				canManageUpdate: true,
@@ -13226,6 +13273,7 @@ const driveGlobalUpdate = async ({
 		 */
 		updateService.runGlobalUpdate = async (command, budgetMs) => {
 			calls.installers.push(command.path);
+			calls.commandArgs.push(command.args);
 			calls.budgets.push(budgetMs);
 			if (runGate) await runGate({ markerPath });
 			return {
@@ -13257,7 +13305,11 @@ const driveGlobalUpdate = async ({
 			installKind: null,
 		});
 		if (stubWait) {
-			updateService.waitForBackendVersion = async () => daemonReports;
+			const versions = waitVersions === null ? null : [...waitVersions];
+			updateService.waitForBackendVersion = async () => {
+				if (!versions) return daemonReports;
+				return versions.length > 1 ? versions.shift() : (versions[0] ?? null);
+			};
 		}
 		updateService.checkBackendHealth = async () => true;
 		return {
@@ -21980,4 +22032,195 @@ test("Move to Applications: success, declined conflict, cancelled, thrown and no
 	});
 	assert.equal(called, false);
 	assert.equal(off.reason, "not-on-disk-image");
+});
+
+/**
+ * A Windows uv-tool install on disk: no POSIX generation layout, the receipt and
+ * `Lib/site-packages` dist-info a uv tool writes, and the console script under
+ * `Scripts/` the Windows serving-script reader resolves.
+ */
+const syntheticWindowsUvToolInstall = () => {
+	const root = tempDir("lo-windows-swap-");
+	const prefix = join(root, "uv", "tools", "local-operator");
+	mkdirSync(join(prefix, "Scripts"), { recursive: true });
+	writeFileSync(join(prefix, "Scripts", "local-operator.exe"), "", "utf8");
+	writeFileSync(join(prefix, "pyvenv.cfg"), "home = C:\\\\synthetic\n", "utf8");
+	writeFileSync(
+		join(prefix, "uv-receipt.toml"),
+		'[tool]\nname = "local-operator"\n',
+		"utf8",
+	);
+	const distInfo = join(
+		prefix,
+		"Lib",
+		"site-packages",
+		"local_operator-0.55.10.dist-info",
+	);
+	mkdirSync(distInfo, { recursive: true });
+	writeFileSync(
+		join(distInfo, "METADATA"),
+		"Metadata-Version: 2.1\nName: local-operator\nVersion: 0.55.10\n",
+		"utf8",
+	);
+	writeFileSync(join(distInfo, "INSTALLER"), "uv\n", "utf8");
+	return {
+		root,
+		prefix,
+		script: join(prefix, "Scripts", "local-operator.exe"),
+	};
+};
+
+test("a Windows uv-tool press installs, restarts and verifies without invoking rollback", async () => {
+	const install = syntheticWindowsUvToolInstall();
+	const run = await driveGlobalUpdate({
+		before: "0.55.10",
+		after: "0.56.0",
+		target: "0.56.0",
+		daemonReports: "0.56.0",
+		servingPrefix: install.prefix,
+		platform: "win32",
+		updateCapability: 1,
+		realUpdatePlan: true,
+		waitVersions: ["0.56.0"],
+	});
+	try {
+		assert.equal(await run.updateService.updateBackend("0.56.0"), true);
+		assert.deepEqual(run.calls.commandArgs, [["update"]]);
+		assert.equal(run.calls.restarts, 1);
+		const completed = backendCompletion(run.sent);
+		assert.ok(completed, JSON.stringify(run.sent.map((c) => c.channel)));
+		assert.equal(completed.payload.restarted, true);
+		assert.equal(completed.payload.moved, true);
+		assert.deepEqual(backendErrors(run.sent), []);
+	} finally {
+		run.dispose();
+		rmSync(install.root, { recursive: true, force: true });
+	}
+});
+
+test("a Windows uv-tool press whose restart fails rolls back and verifies the previous version", async () => {
+	const install = syntheticWindowsUvToolInstall();
+	const run = await driveGlobalUpdate({
+		before: "0.55.10",
+		after: "0.56.0",
+		target: "0.56.0",
+		daemonReports: "0.55.10",
+		servingPrefix: install.prefix,
+		platform: "win32",
+		updateCapability: 1,
+		realUpdatePlan: true,
+		restartOk: [false, true],
+		waitVersions: ["0.55.10"],
+	});
+	try {
+		assert.equal(await run.updateService.updateBackend("0.56.0"), false);
+		assert.deepEqual(run.calls.commandArgs, [
+			["update"],
+			["install", "rollback"],
+		]);
+		assert.equal(run.calls.restarts, 2);
+		const errors = backendErrors(run.sent);
+		assert.equal(errors.length, 1);
+		assert.deepEqual(errors[0].payload.rollback, {
+			attempted: true,
+			restored: true,
+			version: "0.55.10",
+		});
+		assert.match(errors[0].payload.message, /restored/);
+	} finally {
+		run.dispose();
+		rmSync(install.root, { recursive: true, force: true });
+	}
+});
+
+test("a Windows uv-tool press whose version verification fails rolls back", async () => {
+	const install = syntheticWindowsUvToolInstall();
+	const run = await driveGlobalUpdate({
+		before: "0.55.10",
+		after: "0.56.0",
+		target: "0.56.0",
+		daemonReports: "0.55.10",
+		servingPrefix: install.prefix,
+		platform: "win32",
+		updateCapability: 1,
+		realUpdatePlan: true,
+		// First poll (the target version) never settles; the rollback poll sees the old version.
+		waitVersions: [null, "0.55.10"],
+	});
+	try {
+		assert.equal(await run.updateService.updateBackend("0.56.0"), false);
+		assert.deepEqual(run.calls.commandArgs, [
+			["update"],
+			["install", "rollback"],
+		]);
+		const errors = backendErrors(run.sent);
+		assert.equal(errors.length, 1);
+		assert.equal(errors[0].payload.rollback.restored, true);
+		assert.equal(errors[0].payload.rollback.version, "0.55.10");
+	} finally {
+		run.dispose();
+		rmSync(install.root, { recursive: true, force: true });
+	}
+});
+
+test("a rollback that does not verify the previous version is never reported as restored", async () => {
+	const install = syntheticWindowsUvToolInstall();
+	const run = await driveGlobalUpdate({
+		before: "0.55.10",
+		after: "0.56.0",
+		target: "0.56.0",
+		daemonReports: "0.56.0",
+		servingPrefix: install.prefix,
+		platform: "win32",
+		updateCapability: 1,
+		realUpdatePlan: true,
+		restartOk: [false, true],
+		// The backend after rollback still reports the NEW version: not restored.
+		waitVersions: ["0.56.0"],
+	});
+	try {
+		assert.equal(await run.updateService.updateBackend("0.56.0"), false);
+		assert.deepEqual(run.calls.commandArgs, [
+			["update"],
+			["install", "rollback"],
+		]);
+		const errors = backendErrors(run.sent);
+		assert.equal(errors.length, 1);
+		assert.deepEqual(errors[0].payload.rollback, {
+			attempted: true,
+			restored: false,
+			version: "0.56.0",
+		});
+		assert.doesNotMatch(errors[0].payload.message, /restored/);
+	} finally {
+		run.dispose();
+		rmSync(install.root, { recursive: true, force: true });
+	}
+});
+
+test("a Windows uv-tool install without features.update keeps the manual-required refusal", async () => {
+	const install = syntheticWindowsUvToolInstall();
+	const run = await driveGlobalUpdate({
+		before: "0.55.10",
+		after: "0.56.0",
+		target: "0.56.0",
+		daemonReports: "0.55.10",
+		servingPrefix: install.prefix,
+		platform: "win32",
+		updateCapability: 0,
+		realUpdatePlan: true,
+	});
+	try {
+		assert.equal(await run.updateService.updateBackend("0.56.0"), false);
+		assert.deepEqual(run.calls.commandArgs, []);
+		assert.equal(run.calls.restarts, 0);
+		const channels = run.sent.map((c) => c.channel);
+		assert.ok(
+			channels.includes("backend-update-manual-required"),
+			`expected manual-required, got ${JSON.stringify(channels)}`,
+		);
+	} finally {
+		run.dispose();
+		rmSync(install.root, { recursive: true, force: true });
+	}
 });

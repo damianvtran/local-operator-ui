@@ -4125,9 +4125,19 @@ export type BackendPlan = {
 	 * that same tool, and only that tool: with `lop-update` absent from the machine
 	 * the arm falls back to the refusal and the command, unchanged.
 	 *
+	 * `windows-swap` is the Windows uv-tool route, licensed by the serving backend's
+	 * `features.update >= 1` capability. Windows has no POSIX generations layout:
+	 * the install's own front end swaps the tree through
+	 * `local_operator.windows_install.replace_running_install` (rename the running
+	 * install aside, install, verify health, and undo on failure), and this app
+	 * owns the post-install restart, health verification and rollback
+	 * (`<front end> install rollback`). An older backend that does not advertise the
+	 * capability keeps the manual-required refusal rather than receiving a swap it
+	 * cannot undo.
+	 *
 	 * null for every refusal, which is what the surfaces read.
 	 */
-	managedRoute: "entry-point" | "source-build" | null;
+	managedRoute: "entry-point" | "source-build" | "windows-swap" | null;
 	/**
 	 * The install tree the managed route rewrites, when it may rewrite one.
 	 *
@@ -5115,6 +5125,21 @@ function installPrefixOf(identity: InstallIdentity): string | null {
  * app told the operator to pip into a uv tool environment (reviews R2, U4, D4);
  * "we could not tell" is a claim we can support, and pip is not.
  */
+/**
+ * The advertised `features.update` level from a `/v1/capabilities` result.
+ *
+ * Absent, non-numeric or non-finite answers read as 0, which is the same
+ * fail-closed reading the other capability gates use: a backend that does not
+ * advertise the capability is either older or unknown, and may not receive a
+ * managed swap it cannot roll back.
+ */
+export function updateFeatureLevel(
+	features: Record<string, unknown> | null | undefined,
+): number {
+	const level = Number(features?.update ?? 0);
+	return Number.isFinite(level) ? level : 0;
+}
+
 export function resolveGlobalInstallPlan(input: {
 	identity: InstallIdentity;
 	/**
@@ -5126,7 +5151,20 @@ export function resolveGlobalInstallPlan(input: {
 	 * worth. Null means what it says - the app has no rebuild route here.
 	 */
 	sourceRebuild?: string | null;
+	/**
+	 * The platform whose install layout and swap mechanism apply. Injected so the
+	 * Windows route is testable without a Windows host.
+	 */
+	platform?: NodeJS.Platform;
+	/**
+	 * The serving backend's advertised `features.update` level (`updateFeatureLevel`).
+	 * Zero when the capability is absent or the read failed, which keeps the
+	 * existing manual-required refusal.
+	 */
+	updateCapability?: number;
 }): BackendPlan {
+	const platform = input.platform ?? process.platform;
+	const updateCapability = Number(input.updateCapability ?? 0);
 	const kind = classifyGlobalInstall(input.identity);
 	const installPrefix = installPrefixOf(input.identity);
 	// A uv tool built from a git snapshot and the checkout itself both report the
@@ -5188,7 +5226,8 @@ export function resolveGlobalInstallPlan(input: {
 		 * `lop update` puts the host on the generation layout and the button works
 		 * from then on.
 		 */
-		const managed = generationInstallRoot(input.identity) !== null;
+		const managed =
+			platform !== "win32" && generationInstallRoot(input.identity) !== null;
 		/*
 		 * THE SOURCE-BUILD ROUTE, and why it is NOT gated on the generation layout the
 		 * way the entry point is. That gate exists because `<console path> update`
@@ -5203,11 +5242,31 @@ export function resolveGlobalInstallPlan(input: {
 		 */
 		const sourceRebuildRoute =
 			!managed && sourceBuild && (input.sourceRebuild ?? null) !== null;
+		/*
+		 * THE WINDOWS SWAP ROUTE. Windows has no generation layout to prove safety
+		 * with, so the licence is the serving backend's own capability: with
+		 * `features.update >= 1` the install's front end swaps the tree through
+		 * `local_operator.windows_install.replace_running_install` (rename the running
+		 * install aside, install, verify health, undo the rename on failure), and the app
+		 * restarts the daemon it owns, verifies the new version, and drives
+		 * `<front end> install rollback` when that verification fails. Without the
+		 * capability the refusal below stands unchanged: an older front end cannot
+		 * guarantee the rename/health/undo contract, so the app must not start a swap on
+		 * the user's behalf. A SOURCE BUILD is excluded for the provenance reason above:
+		 * `lop update` installs the published wheel over it, which is the wrong answer
+		 * for a checkout build and is why the source-build route exists as its own arm.
+		 */
+		const windowsSwapRoute =
+			!managed &&
+			!sourceRebuildRoute &&
+			!sourceBuild &&
+			platform === "win32" &&
+			(Number.isFinite(updateCapability) ? updateCapability : 0) >= 1;
 		const provenance = sourceBuild
 			? " source build of this machine's checkout; `lop update` would install the published release over it."
 			: "";
 		return {
-			canManageUpdate: managed || sourceRebuildRoute,
+			canManageUpdate: managed || sourceRebuildRoute || windowsSwapRoute,
 			updateCommand: sourceRebuildRoute ? "lop-update" : "lop update",
 			/*
 			 * The remedy is the sentence above the command well in the by-hand panel
@@ -5244,11 +5303,12 @@ export function resolveGlobalInstallPlan(input: {
 			 * panels, and in the by-hand panel the next line was the version sentence,
 			 * so the promise landed on the wrong line (review D5).
 			 */
-			remedy: managed
-				? t("ui.common.updates.update_notification.remedy_managed_global")
-				: sourceRebuildRoute
-					? t("ui.updates.service.global.source_rebuild.remedy")
-					: t("ui.updates.service.global.legacy_installer.remedy"),
+			remedy:
+				managed || windowsSwapRoute
+					? t("ui.common.updates.update_notification.remedy_managed_global")
+					: sourceRebuildRoute
+						? t("ui.updates.service.global.source_rebuild.remedy")
+						: t("ui.updates.service.global.legacy_installer.remedy"),
 			detail: `${detail}${
 				managed
 					? provenance
@@ -5261,7 +5321,9 @@ export function resolveGlobalInstallPlan(input: {
 				? "entry-point"
 				: sourceRebuildRoute
 					? "source-build"
-					: null,
+					: windowsSwapRoute
+						? "windows-swap"
+						: null,
 			installPrefix,
 		};
 	}
