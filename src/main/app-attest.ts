@@ -252,6 +252,8 @@ export function dialAttest(
 				const ok = reply !== null && reply.ok === true;
 				if (!greeted) {
 					if (!ok) return finish("listener_refused");
+					// Null attests nothing: the caller only wanted the peer check done.
+					if (frame === null) return finish(null);
 					greeted = true;
 					socket.write(`${JSON.stringify(frame)}\n`);
 				} else {
@@ -266,8 +268,10 @@ export function dialAttest(
 /**
  * Ask the page whether it holds transient user activation, bounded: a hung
  * renderer is refused rather than awaited, and the timer is cleared once the page
- * answers (code review F3). A PRE-FILTER only - it keeps a page from raising
- * native sheets nobody asked for; the sheet is what authorizes.
+ * answers (code review F3). For a pairing it is a PRE-FILTER only - it keeps a page
+ * from raising native sheets nobody asked for; the sheet is what authorizes. An ask
+ * answer has no sheet, so there it is one of the facts that decide
+ * (`ask-attest.ts`).
  */
 export async function boundedActivation(
 	read: () => Promise<boolean>,

@@ -1,0 +1,23 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+  "instance": "22a4b6f12df1-askattest-hi",
+  "date": "2026-12-23",
+  "locale": "hi",
+  "namespace": "ui.chat.ask_attest",
+  "independence": "Independent i18n auditor; read-only at ~/local-operator-ui/.worktrees/ask-attest-primary @ 2cbf9bff50 + uncommitted deletion; wrote no catalogue, ledger or code change. Not the translator.",
+  "scope": "Deletion audit: the 28 ui.chat.ask_attest keys removed from all catalogues, and the 5 kept values (action.remote_hint, sheet.agent, sheet.conversation, sheet.conversation_untitled, sheet.message_respond) verified byte-identical to 2cbf9bff50 and read against the English + context sidecar, glossary and locale style guide. No new or edited translation was introduced by this change.",
+  "status": "passed",
+  "sha256": {
+    "hi": "44fd51878d7989e966f65ff1f2e391541db25f8d99cd8f7d1326e429d9a13362",
+    "en": "dbb25b98d56f287b5aeb235f14a6a88d42871d2037edaa9beb9dc0501e4bf3b5"
+  },
+  "checks": {
+    "key_set": "equals English (5 keys); deleted set is the same 28 keys in every locale; order preserved",
+    "kept_values": "byte-identical to git show 2cbf9bff50",
+    "placeholders": "{agent},{title},{session} match English in every kept key",
+    "leftovers": "no reader of any deleted key in src/ or scripts/; no 'Sign and send' equivalent remains in the locale catalogues",
+    "validators": "locale-parity / context-parity / typed-keys tests run read-only (see report)"
+  },
+  "findings": []
+}

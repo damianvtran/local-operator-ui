@@ -58,7 +58,6 @@ import {
 	useMemo,
 	useRef,
 	useState,
-	useSyncExternalStore,
 } from "react";
 import type { PendingAsk } from "../../../../../../shared/desktop-session-contract";
 import {
@@ -107,12 +106,10 @@ import { AskBrowserHandoffButton } from "./ask-browser-handoff-button";
 import { AskCommandRow, AskCommandRunDialog } from "./ask-command";
 import { useAskDictationScope } from "./ask-dictation";
 import {
-	type AskApprovalPlacementSource,
 	type AskCommandRequest,
 	AskQuestionField,
 	DISMISS_REASONS,
 	LIVE_CONTROL,
-	UNKNOWN_APPROVAL_PLACEMENT,
 	UNKNOWN_PLACEMENT,
 	dismissReasonNote,
 	dismissReasonTitle,
@@ -189,18 +186,11 @@ export type AskBarProps = {
 	 * 422 `extra="forbid"` body.
 	 */
 	onDismiss?: (askId: string, reason: AskDismissReason) => void;
-	onConfirm?: (
-		askId: string,
-		answers: Record<string, string[]>,
-		revise: boolean,
-	) => void;
 	answering?: boolean;
 	outcomes?: Readonly<Record<string, AskOutcome | undefined>>;
 	onCommand?: (request: AskCommandRequest) => boolean;
 	browserHandoff?: AskBrowserHandoffAction;
 	commandPlacementOf?: (ask: PendingAsk) => AskAgentPlacement;
-	approvalSessionIdOf?: (ask: PendingAsk) => string | null | undefined;
-	approvalPlacement?: AskApprovalPlacementSource;
 	/** Optional one-shot jump/focus request from Overview, inline transcript, secretAsk, or `panel.ask`. */
 	focusIntent?: AskBarFocusIntent | null;
 	onConsumeFocusIntent?: (nonce: number) => void;
@@ -227,14 +217,11 @@ export const AskBar: FC<AskBarProps> = memo(
 		onAnswer,
 		onDecline,
 		onDismiss,
-		onConfirm,
 		answering = false,
 		outcomes,
 		onCommand,
 		browserHandoff,
 		commandPlacementOf,
-		approvalSessionIdOf,
-		approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
 		focusIntent,
 		onConsumeFocusIntent,
 		className,
@@ -320,7 +307,6 @@ export const AskBar: FC<AskBarProps> = memo(
 			null,
 		);
 		const [submittingBatch, setSubmittingBatch] = useState(false);
-		const [confirming, setConfirming] = useState(false);
 		const [runCommandDialog, setRunCommandDialog] = useState<{
 			ask: PendingAsk;
 			questionId: string;
@@ -533,27 +519,10 @@ export const AskBar: FC<AskBarProps> = memo(
 			else root.focus({ preventScroll: true });
 		}, [expanded, currentStep, pendingFocus]);
 
-		const approvalSessionId = currentStep
-			? (approvalSessionIdOf?.(currentStep.ask) ?? sessionId)
-			: sessionId;
-		const readRemoteApproval = useCallback(
-			() => approvalPlacement.isRemote(approvalSessionId),
-			[approvalPlacement, approvalSessionId],
-		);
-		const remoteApproval = useSyncExternalStore(
-			approvalPlacement.subscribe,
-			readRemoteApproval,
-			() => false,
-		);
-
 		const busy =
 			answering ||
 			submittingBatch ||
 			(currentStep ? Boolean(outcomes?.[currentStep.askId]?.sending) : false);
-
-		useEffect(() => {
-			if (!busy) setConfirming(false);
-		}, [busy]);
 
 		const answeredCount = useMemo(
 			() => answeredStepCount(steps, drafts, secretsByAskId),
@@ -572,15 +541,6 @@ export const AskBar: FC<AskBarProps> = memo(
 		const currentStepAnswered = currentStep
 			? stepIsAnswered(currentStep, drafts, secretsByAskId)
 			: false;
-		const currentAskAnswers = useMemo(
-			() =>
-				currentStep
-					? askAnswerMap(currentStep.ask, currentDraft, currentSecrets)
-					: null,
-			[currentStep, currentDraft, currentSecrets],
-		);
-		const currentAskComplete = currentAskAnswers !== null;
-
 		const primaryCta = useMemo(
 			() =>
 				resolveAskBarPrimaryCta({
@@ -751,32 +711,6 @@ export const AskBar: FC<AskBarProps> = memo(
 			drafts,
 			secretsByAskId,
 			onSetExpanded,
-		]);
-
-		const handleConfirmCurrent = useCallback(() => {
-			if (
-				!onConfirm ||
-				!currentStep ||
-				!currentAskAnswers ||
-				remoteApproval ||
-				readRemoteApproval() ||
-				busy
-			) {
-				return;
-			}
-			cancelAutoAdvance();
-			cancelSelection();
-			setConfirming(true);
-			onConfirm(currentStep.askId, currentAskAnswers, false);
-		}, [
-			onConfirm,
-			currentStep,
-			currentAskAnswers,
-			remoteApproval,
-			readRemoteApproval,
-			busy,
-			cancelAutoAdvance,
-			cancelSelection,
 		]);
 
 		const handleCellChange = useCallback(
@@ -1153,9 +1087,6 @@ export const AskBar: FC<AskBarProps> = memo(
 					}
 				: null;
 
-		const confirmOffered =
-			onConfirm !== undefined && !remoteApproval && currentAskComplete;
-
 		const minimizedText =
 			steps.length === 1
 				? (() => {
@@ -1501,21 +1432,6 @@ export const AskBar: FC<AskBarProps> = memo(
 										onClick={handlePrev}
 									>
 										{t("ui.chat.ask_bar.back")}
-									</Button>
-								) : null}
-
-								{confirmOffered ? (
-									<Button
-										type="button"
-										variant="tonal"
-										size="sm"
-										data-lo-ask-bar-confirm=""
-										disabled={busy || dictation.busy}
-										onClick={handleConfirmCurrent}
-									>
-										{confirming
-											? t("ui.chat.ask_attest.action.confirming")
-											: t("ui.chat.ask_attest.action.confirm")}
 									</Button>
 								) : null}
 

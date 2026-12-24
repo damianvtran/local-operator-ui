@@ -2962,9 +2962,9 @@ export function isSessionUnvalidated(
  *
  * IT CANNOT COMPOUND THE RENDERER'S OWN DEADLINE, which is the one reading that
  * would make it worse. `withDeadline` (`desktop-api.ts`) races every
- * `desktopRequest` against a fresh `desktopRequestTimeoutMs` - 25 s for
- * `sessions.answer` (`DESKTOP_CONTROL_DEADLINE_MS` 20 s + margin 5 s) - so
- * "4 x 25 s + 6 s = 106 s" looks like the cap. It is not one: an attempt that
+ * `desktopRequest` against a fresh `desktopRequestTimeoutMs` - 33 s for
+ * `sessions.answer` (`DESKTOP_CONTROL_DEADLINE_MS` 20 s + margin 5 s + main's
+ * `ASK_ATTEST_BOUND_MS` 8 s) - so "4 x 33 s + 6 s = 138 s" looks like the cap. It is not one: an attempt that
  * reaches that timeout raises `deadline_exceeded`, which this loop does not
  * catch, so it is thrown on the FIRST attempt and only refusals the ROUTE
  * authored are ever repeated. The deadline is a ceiling on a single attempt, not

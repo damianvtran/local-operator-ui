@@ -8,7 +8,7 @@ const { outputFiles } = await build({
 	stdin: {
 		contents: `
 			export * from "./src/main/ask-panel-form";
-			export { askAttestFrame, askForwardRequest } from "./src/main/ask-attest";
+			export { askAttestFrame } from "./src/main/ask-attest";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -22,7 +22,6 @@ const {
 	ASK_PANEL_DOCUMENT,
 	ASK_PANEL_SUBMIT,
 	askAttestFrame,
-	askForwardRequest,
 	createAskPanelForm,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(outputFiles[0].contents).toString("base64")}`
@@ -148,10 +147,7 @@ test("synthetic POST maps to the same frozen content for the existing attestatio
 		answers: { [question.id]: ["<Confirm>"] },
 	});
 	assert.ok(Object.isFrozen(answer.answers[question.id]));
-	assert.deepEqual(
-		askAttestFrame(answer).answers,
-		askForwardRequest(answer).answers,
-	);
+	assert.deepEqual(askAttestFrame(answer).answers, answer.answers);
 	assert.equal(
 		await form.consume(post(nonce, [["choice", "0"]])),
 		null,
