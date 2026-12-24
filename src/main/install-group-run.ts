@@ -243,7 +243,6 @@ export function runInOwnProcessGroup(input: {
 	const graceMs = input.graceMs ?? GROUP_SIGNAL_GRACE_MS;
 	const log = input.log ?? (() => {});
 	const platform = input.platform ?? process.platform;
-	const spawnImpl = input.spawnImpl ?? spawn;
 	const groupOptions: InstallGroupOptions = {
 		platform,
 		...(input.runTaskkill ? { runTaskkill: input.runTaskkill } : {}),
