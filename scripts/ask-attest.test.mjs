@@ -108,6 +108,7 @@ const {
 	dialAttest,
 	engageSessionThroughStream,
 	freezeAskAnswer,
+	GUARD_TRUSTED_SURFACES,
 	pairingProvenanceRefusal,
 	registerDesktopIPC,
 	sheetText,
@@ -852,10 +853,26 @@ test("Update answer: a change to a proven answer is attested as a revise; to an 
 	await proven.send(revise);
 	assert.equal(proven.dials[0].frame.act, "revise");
 	assert.deepEqual(proven.forwarded, [revise]);
+	const phone = app({ readAsks: row("phone") });
+	await phone.send(revise);
+	assert.equal(
+		phone.dials[0].frame.act,
+		"revise",
+		"a phone-signed answer is guard-trusted in core",
+	);
+	assert.deepEqual(phone.forwarded, [revise]);
 	await assertSentPlain(
 		app({ readAsks: row("unverified") }),
 		"core keeps the weakest surface",
 		revise,
+	);
+});
+
+test("GUARD_TRUSTED_SURFACES mirrors core's asks.surfaces.GUARD_TRUSTED_SURFACES", () => {
+	assert.deepEqual(
+		[...GUARD_TRUSTED_SURFACES].sort(),
+		["desktop", "mirror", "phone", "terminal", "tui"],
+		"core's guard-trusted stamps: terminal, tui, desktop, mirror, phone",
 	);
 });
 
