@@ -56,17 +56,25 @@ function formatWorkedDuration(durationS: number): string {
 	return formatDuration(Math.max(1, Math.round(durationS)));
 }
 
+/**
+ * The site a `browser` call drives, parsed from its tool args. URL-less
+ * actions (`click`, `snapshot`, ...) carry neither field; the favicon selector
+ * then falls back to the session's held tab.
+ */
+export type BrowsingTargetFacts = {
+	/** Target URL from `browser` tool args (`open`/`goto`), omitted for other tools. */
+	browsingUrl?: string | null;
+	/** Target numeric tab ID from `browser` tool args when explicitly numeric. */
+	browsingTabId?: number | null;
+};
+
 export type ActiveToolFacts = {
 	toolName: string;
 	intent: string | null;
 	phase: "composing" | "queued" | "running";
 	summary: string;
 	op: string;
-	/** Target URL from `browser` tool args (`open`/`goto`), omitted for other tools. */
-	browsingUrl?: string | null;
-	/** Target numeric tab ID from `browser` tool args when explicitly numeric. */
-	browsingTabId?: number | null;
-};
+} & BrowsingTargetFacts;
 
 export type ToolGroupHeaderInput = {
 	active: boolean;

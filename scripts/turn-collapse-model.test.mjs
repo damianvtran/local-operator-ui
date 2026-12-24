@@ -9695,3 +9695,131 @@ test("R5: large backward clock jump (-3h) fails closed and splits instead of cla
 		"minor -500ms clock skew within INVOCATION_FLOOR_SKEW_MS still lumps",
 	);
 });
+
+test("recentBrowsing anchors the header favicon across up to two non-browser tool rows, then clears", () => {
+	const browser = (id, extra = {}) =>
+		tool(id, {
+			toolName: "browser",
+			phase: "done",
+			args: { url: "https://docs.example/api", tab: "#7" },
+			...extra,
+		});
+	const read = (id) => tool(id, { toolName: "read", phase: "done" });
+	const factsOfRows = (rows) =>
+		planOf([user("u1"), ...rows], true).runs[0].segments[0].facts;
+
+	// One or two interleaved non-browser tool rows after a browser call keep the
+	// anchor (its site fields parsed from the browser args).
+	const afterOne = factsOfRows([browser("t1"), read("t2")]);
+	assert.deepEqual(afterOne.recentBrowsing, {
+		browsingUrl: "https://docs.example/api",
+		browsingTabId: 7,
+	});
+	const afterTwo = factsOfRows([browser("t1"), read("t2"), read("t3")]);
+	assert.deepEqual(afterTwo.recentBrowsing, {
+		browsingUrl: "https://docs.example/api",
+		browsingTabId: 7,
+	});
+
+	// Three non-browser rows after the browser call put it outside the recency
+	// window, so the anchor clears.
+	const afterThree = factsOfRows([
+		browser("t1"),
+		read("t2"),
+		read("t3"),
+		read("t4"),
+	]);
+	assert.equal(afterThree.recentBrowsing, null);
+
+	// A later browser call re-anchors with its own site, and the active tool
+	// keeps reporting its target.
+	const refreshed = factsOfRows([
+		browser("t1"),
+		read("t2"),
+		read("t3"),
+		read("t4"),
+		tool("t5", {
+			toolName: "browser",
+			phase: "running",
+			args: { url: "https://other.example/x", tab: 11 },
+		}),
+	]);
+	assert.deepEqual(refreshed.recentBrowsing, {
+		browsingUrl: "https://other.example/x",
+		browsingTabId: 11,
+	});
+	assert.equal(refreshed.activeTool?.browsingUrl, "https://other.example/x");
+	assert.equal(refreshed.activeTool?.browsingTabId, 11);
+
+	// A URL-less browser action still anchors with an empty target, so the
+	// favicon selector can fall back to the session's held tab.
+	const urlLess = factsOfRows([
+		tool("t1", {
+			toolName: "browser",
+			phase: "done",
+			args: { action: "click" },
+		}),
+		read("t2"),
+	]);
+	assert.deepEqual(urlLess.recentBrowsing, {});
+});
+
+test("recentBrowsing clears when an opaque collapsed_segment follows the browser call", () => {
+	const collapsedRecord = {
+		kind: "collapsed_segment",
+		id: "seg-ph-browse",
+		ts: TS + 20,
+		runKey: "a-browse-clear",
+		segmentKey: "seg:ph-browse",
+		firstId: "tool:old",
+		spanStartId: "entry-old",
+		spanEndId: "entry-old2",
+		firstSeq: 1,
+		lastSeq: 1,
+		firstTs: TS + 20,
+		lastTs: TS + 21,
+		rowCount: 1,
+		paintableCount: 1,
+		afterAnswer: false,
+		labelKind: null,
+		internal: null,
+		group: null,
+		completed: true,
+		sawWork: true,
+		closesQuietly: false,
+		stampTs: null,
+		actionCount: 1,
+		crossSessionActionCount: 0,
+		actionBuckets: [{ name: "read", count: 1 }],
+		failedCount: 0,
+		workedSeconds: 0.4,
+		crossSessionWorkedSeconds: 0,
+		partial: false,
+		complete: true,
+		intents: ["Inspecting schema"],
+		receiptSender: null,
+		media: [],
+		mediaCount: 0,
+	};
+	const plan = planOf(
+		[
+			user("u1"),
+			tool("t1", {
+				toolName: "browser",
+				phase: "done",
+				args: { url: "https://docs.example/api", tab: 7 },
+			}),
+			{ record: collapsedRecord, gap: "trace", closesTurn: false },
+			tool("t2", { toolName: "read", phase: "running" }),
+		],
+		true,
+	);
+	const segments = plan.runs[0].segments;
+	for (const segment of segments) {
+		assert.equal(
+			segment.facts.recentBrowsing,
+			null,
+			"the opaque collapsed span clears any browser anchor before it",
+		);
+	}
+});
