@@ -1939,26 +1939,63 @@ public struct PointerTrailWaypoint: Codable, Equatable, Sendable {
     }
 }
 
+/// One dwell anchor on the wire: the pointer rested within the anchor radius of `(x, y)` from
+/// `start_ms` ago until `end_ms` ago (`t_ms` convention: age in milliseconds before the
+/// snapshot instant, so `start_ms - end_ms == duration_ms`).
+public struct PointerTrailDwellWaypoint: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let startMs: Int
+    public let endMs: Int
+    public let durationMs: Int
+
+    enum CodingKeys: String, CodingKey {
+        case x
+        case y
+        case startMs = "start_ms"
+        case endMs = "end_ms"
+        case durationMs = "duration_ms"
+    }
+
+    public init(x: Double, y: Double, startMs: Int, endMs: Int, durationMs: Int) {
+        self.x = x
+        self.y = y
+        self.startMs = startMs
+        self.endMs = endMs
+        self.durationMs = durationMs
+    }
+}
+
 /// Wire payload for `observe.pointer_trail`: the bounded passive pointer trail clipped to
 /// `span_s`. `bbox` is the bounding box of `points` in display points, `null` when empty.
+/// `dwells` lists the same window's stop anchors and is omitted when there are none.
 public struct PointerTrailPayload: Codable, Equatable, Sendable {
     public let spanS: Double
     public let points: [PointerTrailWaypoint]
     public let clicks: [PointerTrailWaypoint]
     public let bbox: Rect?
+    public let dwells: [PointerTrailDwellWaypoint]?
 
     enum CodingKeys: String, CodingKey {
         case spanS = "span_s"
         case points
         case clicks
         case bbox
+        case dwells
     }
 
-    public init(spanS: Double, points: [PointerTrailWaypoint], clicks: [PointerTrailWaypoint], bbox: Rect?) {
+    public init(
+        spanS: Double,
+        points: [PointerTrailWaypoint],
+        clicks: [PointerTrailWaypoint],
+        bbox: Rect?,
+        dwells: [PointerTrailDwellWaypoint]? = nil
+    ) {
         self.spanS = spanS
         self.points = points
         self.clicks = clicks
         self.bbox = bbox
+        self.dwells = (dwells?.isEmpty ?? true) ? nil : dwells
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1967,6 +2004,7 @@ public struct PointerTrailPayload: Codable, Equatable, Sendable {
         try c.encode(points, forKey: .points)
         try c.encode(clicks, forKey: .clicks)
         try c.encode(bbox, forKey: .bbox)
+        try c.encodeIfPresent(dwells, forKey: .dwells)
     }
 }
 
@@ -2009,7 +2047,16 @@ public enum UserPointerComposer {
         let bbox = snapshot.bbox.map {
             Rect(x: Double($0.minX), y: Double($0.minY), width: Double($0.width), height: Double($0.height))
         }
-        return PointerTrailPayload(spanS: snapshot.spanSeconds, points: points, clicks: clicks, bbox: bbox)
+        let dwells = snapshot.dwells.map { dwell -> PointerTrailDwellWaypoint in
+            let startMs = ageMs(dwell.start)
+            let endMs = ageMs(dwell.end ?? now)
+            return PointerTrailDwellWaypoint(
+                x: dwell.x, y: dwell.y, startMs: startMs, endMs: endMs, durationMs: max(0, startMs - endMs)
+            )
+        }
+        return PointerTrailPayload(
+            spanS: snapshot.spanSeconds, points: points, clicks: clicks, bbox: bbox, dwells: dwells
+        )
     }
 }
 

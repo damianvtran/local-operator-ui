@@ -45,7 +45,9 @@ public struct PointerTrailClick: Equatable, Sendable {
 
 /// A stop anchor: the pointer rested within `dwellRadius` of `(x, y)` for at least
 /// `dwellThreshold` seconds, starting at `start`. `end` is the last time the pointer was
-/// still inside the anchor radius (`nil` while the pointer is still resting there).
+/// still inside the anchor radius (`nil` while the pointer is still resting there); never the
+/// departure event, so a rest that qualified on departure reports only its definitely-inside
+/// interval and may be shorter than `dwellThreshold`.
 public struct PointerTrailDwell: Equatable, Sendable {
     public let x: Double
     public let y: Double
@@ -172,6 +174,9 @@ public final class PointerTrail: @unchecked Sendable {
         let x: Double
         let y: Double
         let start: TimeInterval
+        /// Last timestamp the pointer was observed inside the anchor radius. A dwell closes here,
+        /// never at the departure event, so a rest is never overstated.
+        var lastInside: TimeInterval
         var dwellId: UInt64?
     }
 
@@ -329,30 +334,47 @@ public final class PointerTrail: @unchecked Sendable {
     }
 
     /// Turns stops into dwell anchors: an anchor opens when the pointer arrives somewhere new
-    /// and closes when it leaves the anchor radius. No timer is needed — a rest produces no
-    /// events, so the stop is detected on the next event that is still inside the radius.
+    /// and closes when it leaves the anchor radius. No timer is needed — a real mouse at rest
+    /// emits nothing, so a qualifying rest is detected two ways: an event that is still inside
+    /// the radius after the threshold, or the first event that leaves the radius after it. Both
+    /// paths close the dwell at the last timestamp observed inside the radius.
     private func updateDwellLocked(x: Double, y: Double, t: TimeInterval) {
-        guard let current = anchor else {
-            anchor = Anchor(x: x, y: y, start: t, dwellId: nil)
+        guard var current = anchor else {
+            anchor = Anchor(x: x, y: y, start: t, lastInside: t, dwellId: nil)
             return
         }
         let distance = hypot(x - current.x, y - current.y)
         if distance <= Double(configuration.dwellRadiusPoints) {
+            current.lastInside = t
             if let id = current.dwellId {
                 if let index = dwells.firstIndex(where: { $0.id == id }) {
                     dwells[index].end = t
                 }
             } else if t - current.start >= configuration.dwellThresholdSeconds {
-                nextDwellId &+= 1
-                dwells.append(StoredDwell(id: nextDwellId, x: current.x, y: current.y, start: current.start, end: t))
-                if dwells.count > configuration.dwellCap {
-                    dwells.removeFirst(dwells.count - configuration.dwellCap)
-                }
-                anchor?.dwellId = nextDwellId
+                current.dwellId = appendDwellLocked(
+                    x: current.x, y: current.y, start: current.start, end: t
+                )
             }
+            anchor = current
             return
         }
-        anchor = Anchor(x: x, y: y, start: t, dwellId: nil)
+        // Departure: the rest qualified even though no later event ever landed inside the radius.
+        if current.dwellId == nil, t - current.start >= configuration.dwellThresholdSeconds {
+            appendDwellLocked(
+                x: current.x, y: current.y, start: current.start, end: current.lastInside
+            )
+        }
+        anchor = Anchor(x: x, y: y, start: t, lastInside: t, dwellId: nil)
+    }
+
+    @discardableResult
+    private func appendDwellLocked(x: Double, y: Double, start: TimeInterval, end: TimeInterval) -> UInt64 {
+        nextDwellId &+= 1
+        dwells.append(StoredDwell(id: nextDwellId, x: x, y: y, start: start, end: end))
+        if dwells.count > configuration.dwellCap {
+            dwells.removeFirst(dwells.count - configuration.dwellCap)
+        }
+        return nextDwellId
     }
 
     private static func boundingBox(of points: [PointerTrailPoint]) -> CGRect? {

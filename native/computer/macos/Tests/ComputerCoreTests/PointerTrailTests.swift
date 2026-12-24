@@ -160,6 +160,68 @@ func pointerTrailDwellAnchors() {
     #expect(trail.snapshot(spanSeconds: 0.2, now: 1.1).dwells.count == 1)
 }
 
+@Test("trail closes a qualifying rest on departure when no later event lands inside the radius")
+func pointerTrailDwellOnDeparture() throws {
+    // Clean rest-then-depart, the real-mouse case: a resting pointer emits nothing, and the
+    // first event after the rest is usually far outside the radius.
+    let trail = PointerTrail()
+    trail.recordPointer(at: CGPoint(x: 50, y: 50), t: 0)
+    trail.recordPointer(at: CGPoint(x: 90, y: 90), t: 0.6)
+    let departed = trail.snapshot(spanSeconds: 10, now: 0.6)
+    #expect(departed.dwells.count == 1)
+    let first = try #require(departed.dwells.first)
+    #expect(first.x == 50)
+    #expect(first.y == 50)
+    #expect(first.start == 0)
+    // `end` is the last timestamp observed inside the radius, never the 0.6 departure.
+    #expect(first.end == 0)
+    #expect(first.duration(at: 0.6) == 0)
+
+    // A second qualifying rest after departing records a second dwell, and none is duplicated.
+    trail.recordPointer(at: CGPoint(x: 150, y: 150), t: 1.3)
+    let two = trail.snapshot(spanSeconds: 10, now: 1.3)
+    #expect(two.dwells.count == 2)
+    let second = try #require(two.dwells.last)
+    #expect(second.x == 90)
+    #expect(second.y == 90)
+    #expect(second.start == 0.6)
+    #expect(second.end == 0.6)
+
+    // Departure before the threshold emits nothing; the rest that follows the move still does.
+    let quick = PointerTrail()
+    quick.recordPointer(at: CGPoint(x: 20, y: 20), t: 0)
+    quick.recordPointer(at: CGPoint(x: 60, y: 60), t: 0.3)
+    #expect(quick.snapshot(spanSeconds: 10, now: 0.3).dwells.isEmpty)
+    quick.recordPointer(at: CGPoint(x: 60.5, y: 60), t: 0.8)
+    let afterMove = quick.snapshot(spanSeconds: 10, now: 0.8)
+    #expect(afterMove.dwells.count == 1)
+    #expect(afterMove.dwells.first?.x == 60)
+    #expect(afterMove.dwells.first?.start == 0.3)
+    #expect(afterMove.dwells.first?.end == 0.8)
+
+    // An in-radius sample before departing bounds `end` and yields a measured duration.
+    let mixed = PointerTrail()
+    mixed.recordPointer(at: CGPoint(x: 50, y: 50), t: 0)
+    mixed.recordPointer(at: CGPoint(x: 50.5, y: 50.5), t: 0.3) // inside, still below threshold
+    mixed.recordPointer(at: CGPoint(x: 90, y: 90), t: 0.5)
+    let mixedDwells = mixed.snapshot(spanSeconds: 10, now: 0.5).dwells
+    #expect(mixedDwells.count == 1)
+    let mixedDwell = try #require(mixedDwells.first)
+    #expect(mixedDwell.start == 0)
+    #expect(mixedDwell.end == 0.3)
+    #expect(abs(mixedDwell.duration(at: 0.5) - 0.3) < 0.000_001)
+
+    // In-radius jitter after a dwell was emitted keeps extending that one dwell.
+    let jitter = PointerTrail()
+    jitter.recordPointer(at: CGPoint(x: 10, y: 10), t: 0)
+    jitter.recordPointer(at: CGPoint(x: 10.4, y: 10), t: 0.45)
+    jitter.recordPointer(at: CGPoint(x: 10.2, y: 10.3), t: 0.7)
+    let jittered = jitter.snapshot(spanSeconds: 10, now: 0.7)
+    #expect(jittered.dwells.count == 1)
+    #expect(jittered.dwells.first?.start == 0)
+    #expect(jittered.dwells.first?.end == 0.7)
+}
+
 @Test("trail clear drops samples, clicks, dwells and the current position")
 func pointerTrailClear() {
     let trail = PointerTrail()
@@ -557,6 +619,41 @@ func observationPointerTrailPayload() throws {
     #expect(plainObj["user_pointer"] == nil)
     #expect(plainObj["pointer_trail"] == nil)
     #expect(try JSONDecoder().decode(ObservationResult.self, from: JSONEncoder().encode(base)) == base)
+}
+
+@Test("pointer_trail payload carries dwell anchors and omits the key when there are none")
+func pointerTrailDwellPayload() throws {
+    let trail = PointerTrail()
+    trail.recordPointer(at: CGPoint(x: 50, y: 50), t: 0)
+    trail.recordPointer(at: CGPoint(x: 50.5, y: 50), t: 0.3)
+    trail.recordPointer(at: CGPoint(x: 150, y: 150), t: 0.9)
+    let snapshot = trail.snapshot(spanSeconds: 10, now: 1.0)
+    let payload = try #require(UserPointerComposer.trailPayload(from: snapshot, spanSeconds: 10))
+    let dwells = try #require(payload.dwells)
+    #expect(dwells.count == 1)
+    #expect(dwells[0].x == 50)
+    #expect(dwells[0].y == 50)
+    #expect(dwells[0].startMs == 1000)
+    #expect(dwells[0].endMs == 700)
+    #expect(dwells[0].durationMs == 300)
+
+    let obj = try jsonObject(payload)
+    let dwellObjs = try #require(obj["dwells"] as? [[String: Any]])
+    #expect(Set(dwellObjs[0].keys) == ["x", "y", "start_ms", "end_ms", "duration_ms"])
+    #expect(dwellObjs[0]["start_ms"] as? Int == 1000)
+    #expect(dwellObjs[0]["duration_ms"] as? Int == 300)
+
+    let roundTripped = try JSONDecoder().decode(PointerTrailPayload.self, from: JSONEncoder().encode(payload))
+    #expect(roundTripped == payload)
+    #expect(roundTripped.dwells == dwells)
+
+    // No dwells -> the key is absent, so the legacy key set is unchanged for empty trails.
+    let empty = try #require(
+        UserPointerComposer.trailPayload(from: PointerTrail().snapshot(spanSeconds: 10, now: 5), spanSeconds: 10)
+    )
+    #expect(empty.dwells == nil)
+    #expect((try jsonObject(empty))["dwells"] == nil)
+    #expect(PointerTrailPayload(spanS: 1, points: [], clicks: [], bbox: nil, dwells: []).dwells == nil)
 }
 
 @Test("default capabilities, discovery record and status advertise user_pointer")

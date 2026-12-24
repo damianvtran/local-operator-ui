@@ -12,7 +12,7 @@ import ComputerCore
 /// - **Main-thread safe:** uses `AccessibilityEngine.systemWideAXElement(at:timeout:)`, which
 ///   routes own-window overlaps (the pointer over our pill/overlay) synchronously onto
 ///   `@MainActor` so `NSView.accessibilityHitTest:` is never invoked off-main.
-/// - **Cheap on repetition:** results (including `nil`) are cached for `250 ms` per 1 pt-rounded
+/// - **Cheap on repetition:** results (including `nil`) are cached for `250 ms` per 0.5 pt-rounded
 ///   point so frequent `/status` polls do not re-run AX IPC while the pointer rests.
 enum UserPointerProbe {
     /// AX messaging timeout for the hit-test itself (seconds).
