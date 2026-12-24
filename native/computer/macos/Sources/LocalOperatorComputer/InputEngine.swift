@@ -512,23 +512,23 @@ public final class InputEngine: @unchecked Sendable {
             )
         }
 
-        let actionFrameId: String?
-        switch action {
-        case let .click(_, fid, _, _, _, _),
-             let .doubleClick(_, fid, _, _, _, _),
-             let .tripleClick(_, fid, _, _, _, _),
-             let .hover(_, fid, _, _),
-             let .mouseDown(_, fid, _, _, _, _),
-             let .mouseUp(_, fid, _, _, _, _),
-             let .drag(_, fid, _, _, _, _, _, _, _, _),
-             let .scroll(_, fid, _, _, _, _, _):
-            actionFrameId = fid
-        default:
-            actionFrameId = nil
+        if action.isDirectPointerAction, lease.cursorScope != .desktop {
+            // Frame-less pointer actions address top-left screen coordinates, which escape
+            // the pinned-window isolation of an app-scoped lease.
+            throw ComputerAPIError(
+                httpStatus: 409,
+                code: "stale_observation",
+                message: "Frame-less pointer actions use screen coordinates and require a desktop-scoped input lease.",
+                retryable: false
+            )
         }
-        let isDisplayFramePointer = lease.cursorScope == .desktop
-            && actionFrameId.flatMap({ captureEngine.lookupFrame(observationId: action.observationId, frameId: $0) })?.target == nil
-            && actionFrameId.flatMap({ captureEngine.lookupFrame(observationId: action.observationId, frameId: $0) }) != nil
+        let isDisplayFramePointer: Bool = {
+            if action.isDirectPointerAction { return lease.cursorScope == .desktop }
+            guard let frameId = action.pointerFrameId, let observationId = action.observationId,
+                  let meta = captureEngine.lookupFrame(observationId: observationId, frameId: frameId)
+            else { return false }
+            return lease.cursorScope == .desktop && meta.target == nil
+        }()
 
         let metadata = axEngine.findWindowMetadata(target: target)
         if lease.mode == .background {
@@ -599,7 +599,8 @@ public final class InputEngine: @unchecked Sendable {
             bundleId: target.appId,
             windowTitle: metadata?.title,
             isSecureInputEnabled: checkSecure && secureEnabled,
-            isFocusedFieldSecure: focusedSecure
+            isFocusedFieldSecure: focusedSecure,
+            paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: target)
         )
         if case let .deny(code, message) = targetDecision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -613,7 +614,8 @@ public final class InputEngine: @unchecked Sendable {
                 bundleId: frontmost,
                 windowTitle: frontTitle,
                 isSecureInputEnabled: checkSecure && secureEnabled,
-                isFocusedFieldSecure: focusedSecure
+                isFocusedFieldSecure: focusedSecure,
+                paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: Target(appId: frontmost))
             )
             if case let .deny(code, message) = frontDecision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -1199,12 +1201,15 @@ public final class InputEngine: @unchecked Sendable {
         )
     }
 
-    private func buildPostDiffObservation(target: Target, baseObservationId: String, includeMenus: Bool = false) async -> ObservationResult? {
+    private func buildPostDiffObservation(target: Target, baseObservationId: String?, includeMenus: Bool = false) async -> ObservationResult? {
         let obsId = "obs_\(UUID().uuidString.replacingOccurrences(of: "-", with: "").prefix(16).lowercased())"
+        // A frame-less action has no base observation to diff against: return a full AX tree
+        // so `return_diff` callers still get a fresh observation.
+        let mode: ObserveMode = baseObservationId == nil ? .ax : .axDiff
         guard let axRes = try? await axEngine.observeAX(
             target: target,
             observationId: obsId,
-            mode: .axDiff,
+            mode: mode,
             baseObservationId: baseObservationId,
             maxDepth: 10,
             lineBudget: 400,
@@ -1216,7 +1221,7 @@ public final class InputEngine: @unchecked Sendable {
             observationId: obsId,
             target: target,
             capturedAt: Date().timeIntervalSince1970,
-            mode: .axDiff,
+            mode: mode,
             tree: axRes.tree,
             frame: nil,
             windowTitle: axRes.windowTitle,
@@ -1231,13 +1236,39 @@ public final class InputEngine: @unchecked Sendable {
     /// `lease.cursorScope == .desktop`; callers must enforce `PolicyEngine` on the resolved
     /// desktop point before dispatching input.
     package func resolveDesktopPoint(
-        observationId: String,
-        frameId: String,
+        observationId: String?,
+        frameId: String?,
         x: Int,
         y: Int,
         expectedTarget: Target,
         lease: LeaseInfo
     ) throws -> (nativePoint: PixelPoint, desktopPoint: CGPoint, isDisplayFrame: Bool) {
+        guard let frameId else {
+            // Direct screen coordinates: top-left display points, no observation/frame needed.
+            guard lease.cursorScope == .desktop else {
+                throw ComputerAPIError(
+                    httpStatus: 409,
+                    code: "stale_observation",
+                    message: "Frame-less pointer actions use screen coordinates and require a desktop-scoped input lease.",
+                    retryable: false
+                )
+            }
+            guard let resolved = Self.directScreenPoint(x: x, y: y) else {
+                throw ComputerAPIError(
+                    httpStatus: 400,
+                    code: "out_of_bounds",
+                    message: "Screen coordinate (\(x), \(y)) lies outside active displays."
+                )
+            }
+            return (resolved.native, resolved.desktop, true)
+        }
+        guard let observationId else {
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "Pointer action with 'frame_id' requires 'observation_id'."
+            )
+        }
         guard let meta = captureEngine.lookupFrame(observationId: observationId, frameId: frameId) else {
             throw ComputerAPIError(
                 httpStatus: 409,
@@ -1279,6 +1310,28 @@ public final class InputEngine: @unchecked Sendable {
                 message: geoErr.localizedDescription
             )
         }
+    }
+
+    /// Maps top-left screen coordinates in display points to the containing display's
+    /// native pixel space (display scale applied) for receipts and bounds checks.
+    static func directScreenPoint(x: Int, y: Int) -> (desktop: CGPoint, native: PixelPoint)? {
+        let desktop = CGPoint(x: CGFloat(x), y: CGFloat(y))
+        var count: UInt32 = 0
+        guard CGGetActiveDisplayList(0, nil, &count) == .success, count > 0 else { return nil }
+        var ids = [CGDirectDisplayID](repeating: 0, count: Int(count))
+        guard CGGetActiveDisplayList(count, &ids, &count) == .success else { return nil }
+        for id in ids.prefix(Int(count)) {
+            let bounds = CGDisplayBounds(id)
+            guard bounds.width > 0, bounds.height > 0, bounds.contains(desktop) else { continue }
+            let pxW = max(1, CGDisplayPixelsWide(id))
+            let pxH = max(1, CGDisplayPixelsHigh(id))
+            let sx = Double(pxW) / Double(bounds.width)
+            let sy = Double(pxH) / Double(bounds.height)
+            let nx = Int(((Double(x) - Double(bounds.minX)) * sx).rounded())
+            let ny = Int(((Double(y) - Double(bounds.minY)) * sy).rounded())
+            return (desktop, PixelPoint(x: nx, y: ny))
+        }
+        return nil
     }
 
     // MARK: - Pointer Primitives

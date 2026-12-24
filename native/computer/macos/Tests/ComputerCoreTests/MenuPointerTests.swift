@@ -357,19 +357,21 @@ struct MenuPointerTests {
             denied()
         }
 
-        // System Settings: localized (or momentarily empty) window titles never gate the
-        // menu surface; sensitive panes are gated by AX pane identifiers in observation/input.
+        // System Settings menu surface fails closed: the menu check has no verified pane
+        // identifier, so localized/empty titles never allow it. Sensitive or unverified
+        // panes are denied in observation/input; positively identified ordinary panes are
+        // covered by PolicyEngine's identifier tests.
         c.app = "com.apple.SystemSettings"
         c.title = nil
         c.windowCGTitle = nil
-        allowed()
+        denied()
         for paneTitle in ["Privacy & Security", "Touch ID & Password", "Passwords", "FileVault"] {
             c.title = paneTitle
-            allowed()
+            denied()
         }
         c.title = "Appearance"
-        c.windowCGTitle = nil // works even when Screen Recording isn't granted
-        allowed()
+        c.windowCGTitle = nil
+        denied()
 
         // Non-denied OS apps are NOT hardcoded-blocked
         c.title = "Control Center"

@@ -2078,10 +2078,11 @@ struct DogfoodFixesTests {
 
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SecurityAgent") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: ComputerProtocol.bundleID) == true)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == false)
-        // System Settings window titles (localized, sometimes empty) never gate policy.
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") == false)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") == false)
+        // System Settings windows are excluded from display capture fail-closed: the
+        // window-level check has no verified pane identifier, so titles never allow capture.
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.1password.1password") == false)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.user-blocked") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.coreservices.uiagent", windowTitle: "Enter your password") == true)

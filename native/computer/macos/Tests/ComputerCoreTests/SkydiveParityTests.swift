@@ -9,7 +9,7 @@ import Testing
 struct SkydiveParityTests {
     // MARK: - 1. System Settings & Collateral Window-Title Policy
 
-    @Test("System Settings panes are gated only by locale-independent AX pane identifiers, never by localized titles")
+    @Test("System Settings panes are gated fail-closed by locale-independent AX pane identifiers, never by localized titles")
     func systemSettingsPaneBoundaryPolicy() {
         let policy = PolicyEngine()
 
@@ -19,29 +19,41 @@ struct SkydiveParityTests {
                 policy.evaluateAppAccess(bundleId: bundleId) == .allow,
                 "Expected bundle-level app access allow for \(bundleId)"
             )
-            // Window titles are localized (and may be momentarily empty) and never gate policy:
-            // ordinary and sensitive-looking titles alike are allowed without a pane identifier.
+            // Fail-closed: without a positively identified ordinary pane identifier, every
+            // System Settings observation/input/capture is denied regardless of localized
+            // (or empty) window titles. Titles never allow OR deny on their own.
             for title in [nil, "", "   ", "Displays", "Privacy & Security", "Touch ID & Password", "Passwords", "Dateisystem"] as [String?] {
                 #expect(
-                    policy.isSensitiveSystemSettingsPane(bundleId: bundleId, paneIdentifier: nil) == false,
-                    "Expected no title-based pane block for \(bundleId) title '\(title ?? "nil")'"
+                    policy.isSensitiveSystemSettingsPane(bundleId: bundleId, paneIdentifier: nil) == true,
+                    "Expected fail-closed deny with no pane identifier for \(bundleId)"
                 )
                 #expect(
-                    policy.evaluateObservation(bundleId: bundleId, windowTitle: title) == .allow,
-                    "Expected observation allow for \(bundleId) title '\(title ?? "nil")'"
+                    policy.evaluateObservation(bundleId: bundleId, windowTitle: title) != .allow,
+                    "Expected observation deny without a verified pane for \(bundleId) title '\(title ?? "nil")'"
                 )
                 #expect(
-                    policy.evaluateInput(bundleId: bundleId, windowTitle: title) == .allow,
-                    "Expected input allow for \(bundleId) title '\(title ?? "nil")'"
+                    policy.evaluateInput(bundleId: bundleId, windowTitle: title) != .allow,
+                    "Expected input deny without a verified pane for \(bundleId) title '\(title ?? "nil")'"
                 )
                 #expect(
-                    policy.shouldExcludeFromDisplayCapture(bundleId: bundleId, windowTitle: title) == false,
-                    "Expected display capture allow for \(bundleId) title '\(title ?? "nil")'"
+                    policy.shouldExcludeFromDisplayCapture(bundleId: bundleId, windowTitle: title) == true,
+                    "Expected display capture exclusion without a verified pane for \(bundleId) title '\(title ?? "nil")'"
                 )
             }
 
-            // Sensitive panes are recognized by AX identifier (pane extension bundle id or
-            // sidebar slug) regardless of the UI language.
+            // Unknown or generic identifiers (the macOS 27 window root AXIdentifier is the
+            // generic "Main") are not positively identified ordinary panes: deny.
+            for unknownId in ["", "   ", "Main", "Main, SidebarNavigationSplitView", "com.apple.settings.unknownPane"] {
+                #expect(
+                    policy.isSensitiveSystemSettingsPane(bundleId: bundleId, paneIdentifier: unknownId) == true,
+                    "Expected fail-closed deny for unknown pane identifier '\(unknownId)'"
+                )
+                #expect(policy.evaluateObservation(bundleId: bundleId, paneIdentifier: unknownId) != .allow)
+                #expect(policy.evaluateInput(bundleId: bundleId, paneIdentifier: unknownId) != .allow)
+            }
+
+            // Sensitive panes are recognized by AX identifier regardless of the UI language:
+            // pane extension bundle ids, legacy slugs and the macOS 27 sidebar slugs.
             for sensitiveId in [
                 "com.apple.settings.PrivacySecurity.extension",
                 "com.apple.Accessibility-Settings.extension",
@@ -49,6 +61,11 @@ struct SkydiveParityTests {
                 "com.apple.Touch-ID-Settings.extension",
                 "com.apple.Users-Groups-Settings.extension",
                 "com.apple.Passwords-Settings.extension",
+                "com.apple.settings.privacyAndSecurity",
+                "com.apple.settings.accessibility",
+                "com.apple.settings.passcodeAndBiometrics",
+                "com.apple.settings.lockScreen",
+                "com.apple.settings.usersAndGroups",
                 "PrivacySecurity",
                 "com.apple.settings.Pane.ScreenRecording",
                 "com.example.FullDiskAccess-Pane",
@@ -67,17 +84,30 @@ struct SkydiveParityTests {
                 )
             }
 
-            // Ordinary panes and empty identifiers stay allowed.
-            for ordinaryId in ["com.apple.Displays-Settings.extension", "com.apple.Appearance-Settings.extension", "", "   "] {
+            // Positively identified ordinary panes (real macOS 27.3 sidebar slugs) stay
+            // allowed for observation and input, regardless of localized titles.
+            for ordinaryId in [
+                "com.apple.settings.appearance",
+                "com.apple.settings.displayAndBrightness",
+                "com.apple.settings.general",
+                "com.apple.settings.wifi",
+                "com.apple.settings.desktopAndDock",
+                "com.apple.systempreferences.AppleIDSettings*AppleIDSettings",
+            ] {
                 #expect(policy.isSensitiveSystemSettingsPane(bundleId: bundleId, paneIdentifier: ordinaryId) == false)
-                #expect(policy.evaluateObservation(bundleId: bundleId, paneIdentifier: ordinaryId) == .allow)
-                #expect(policy.evaluateInput(bundleId: bundleId, paneIdentifier: ordinaryId) == .allow)
+                for title in [nil, "Displays", "Privacy & Security", "Dateisystem"] as [String?] {
+                    #expect(policy.evaluateObservation(bundleId: bundleId, windowTitle: title, paneIdentifier: ordinaryId) == .allow)
+                    #expect(policy.evaluateInput(bundleId: bundleId, windowTitle: title, paneIdentifier: ordinaryId) == .allow)
+                }
             }
         }
 
         // Pane identifiers only matter for System Settings itself.
         #expect(
             policy.evaluateObservation(bundleId: "com.apple.TextEdit", paneIdentifier: "com.apple.settings.PrivacySecurity.extension") == .allow
+        )
+        #expect(
+            policy.evaluateObservation(bundleId: "com.apple.TextEdit", paneIdentifier: nil) == .allow
         )
 
         // System Settings stays user-blockable via blocked_apps (including bundle-level preflight).
@@ -352,8 +382,8 @@ struct SkydiveParityTests {
         )
         if case .failed = secRes { } else { Issue.record("SecurityAgent must NEVER be allowed") }
 
-        // Localized System Settings window titles are never a policy input: the pane is
-        // allowed here and sensitive panes are gated by AX pane identifiers in observation.
+        // Fail-closed: a System Settings window is denied here because this cursor path has
+        // no verified pane identifier; localized titles never allow or deny it.
         let titledSettings = CursorWindow(pid: 600, id: "601", bounds: mainBounds, layer: 0, isAXWindow: true, title: "Privacy & Security", ownerName: "System Settings", ownerBundleId: "com.apple.systempreferences")
         let settingsRes = CursorAnchor.diagnose(
             pid: 600,
@@ -368,8 +398,10 @@ struct SkydiveParityTests {
             targetBundleId: "com.apple.systempreferences",
             onDisplay: { _ in true }
         )
-        if case .anchored = settingsRes { } else {
-            Issue.record("Expected localized System Settings window title to be allowed (pane policy is identifier-based)")
+        if case let .failed(failure) = settingsRes {
+            #expect(failure.reason == "policy_denied")
+        } else {
+            Issue.record("Expected unverified System Settings window to be denied fail-closed")
         }
     }
 
@@ -390,20 +422,32 @@ struct SkydiveParityTests {
             CursorAnchor.diagnoseDisplayPoint(point: CGPoint(x: 100, y: 100), windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy)
                 == .anchored(CursorAnchor(point: CGPoint(x: 100, y: 100), window: capcut))
         )
+        // System Settings fails closed without a resolved pane identifier; with a positively
+        // identified ordinary sidebar slug the same window is allowed.
+        if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(point: CGPoint(x: 600, y: 750), windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy) {
+            // pass
+        } else {
+            Issue.record("Expected fail-closed policyDenied for unverified System Settings pane")
+        }
         #expect(
-            CursorAnchor.diagnoseDisplayPoint(point: CGPoint(x: 600, y: 750), windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy)
-                == .anchored(CursorAnchor(point: CGPoint(x: 600, y: 750), window: settingsDisplay))
+            CursorAnchor.diagnoseDisplayPoint(
+                point: CGPoint(x: 600, y: 750), windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy,
+                paneIdentifier: { _, window in window.id == "4" ? "com.apple.settings.displayAndBrightness" : nil }
+            ) == .anchored(CursorAnchor(point: CGPoint(x: 600, y: 750), window: settingsDisplay))
         )
-        // Password managers and System Settings windows (whatever their localized title) are
-        // ordinary surfaces now; only the user-blocked app is denied.
+        // Password managers are ordinary surfaces; sensitive or unverified System Settings panes deny.
         #expect(
             CursorAnchor.diagnoseDisplayPoint(point: CGPoint(x: 800, y: 100), windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy)
                 == .anchored(CursorAnchor(point: CGPoint(x: 800, y: 100), window: onePass))
         )
-        #expect(
-            CursorAnchor.diagnoseDisplayPoint(point: CGPoint(x: 100, y: 750), windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy)
-                == .anchored(CursorAnchor(point: CGPoint(x: 100, y: 750), window: settingsPrivacy))
-        )
+        if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(
+            point: CGPoint(x: 100, y: 750), windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy,
+            paneIdentifier: { _, window in window.id == "3" ? "com.apple.settings.privacyAndSecurity" : nil }
+        ) {
+            // pass
+        } else {
+            Issue.record("Expected policyDenied for the Privacy & Security pane even with a localized title")
+        }
         if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(point: CGPoint(x: 1050, y: 750), windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy) {
             // pass
         } else {
@@ -1122,23 +1166,24 @@ struct SkydiveParityTests {
         )
         let pt = CGPoint(x: 300, y: 300)
 
-        // 1. Unreadable AX title (nil) is NOT a policy denial: an empty localized title must
-        //    never block a System Settings window (sensitive panes are gated by pane identifiers).
+        // 1. Fail-closed: title enrichment never grants allow on its own. Without a verified
+        //    pane identifier, unreadable or localized titles alike are denied.
         let axUnreadable = AccessibilityEngine(
             policy: policy,
             diffEngine: AXDiffEngine(),
             axWindowTitleResolver: { _, _ in nil }
         )
         let unreadableStack = axUnreadable.enrichSystemSettingsWindowTitles(in: [settingsWinNoCGName])
-        if case .anchored = CursorAnchor.diagnoseDisplayPoint(
+        if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(
             point: pt, windows: unreadableStack, displayBounds: [screen], onDisplay: screen.contains, policy: policy
         ) {
             // pass
         } else {
-            Issue.record("Expected anchored allow when System Settings window title is unreadable (nil)")
+            Issue.record("Expected fail-closed policyDenied for unverified System Settings window")
         }
 
-        // 2. Live AX titles for ordinary panes allow input.
+        // 2. Live AX titles still enrich the window metadata, but titles are not a policy input:
+        //    the pane is allowed only through a positively identified ordinary identifier.
         for safeTitle in ["Desktop & Dock", "Displays"] {
             let axSafe = AccessibilityEngine(
                 policy: policy,
@@ -1147,17 +1192,25 @@ struct SkydiveParityTests {
             )
             let safeStack = axSafe.enrichSystemSettingsWindowTitles(in: [settingsWinNoCGName])
             #expect(safeStack.first?.title == safeTitle)
-            if case let .anchored(anchor) = CursorAnchor.diagnoseDisplayPoint(
+            if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(
                 point: pt, windows: safeStack, displayBounds: [screen], onDisplay: screen.contains, policy: policy
             ) {
-                #expect(anchor.window.title == safeTitle)
+                // pass
             } else {
-                Issue.record("Expected anchored allow for live AX System Settings pane '\(safeTitle)'")
+                Issue.record("Expected fail-closed policyDenied without a pane identifier for '\(safeTitle)'")
+            }
+            if case .anchored = CursorAnchor.diagnoseDisplayPoint(
+                point: pt, windows: safeStack, displayBounds: [screen], onDisplay: screen.contains, policy: policy,
+                paneIdentifier: { _, _ in "com.apple.settings.appearance" }
+            ) {
+                // pass
+            } else {
+                Issue.record("Expected anchored allow for a positively identified ordinary pane")
             }
         }
 
-        // 3. Live AX titles resolve for any pane (even localized sensitive names) and never
-        //    deny display-point policy, even when kCGWindowName was nil or stale.
+        // 3. Sensitive-looking localized titles never allow on their own, and a sensitive slug
+        //    denies even when the window title looks ordinary.
         let staleCGNameWin = CursorWindow(
             pid: 600,
             id: "601",
@@ -1178,12 +1231,20 @@ struct SkydiveParityTests {
             for win in [settingsWinNoCGName, staleCGNameWin] {
                 let stack = axSensitive.enrichSystemSettingsWindowTitles(in: [win])
                 #expect(stack.first?.title == sensitiveTitle)
-                if case .anchored = CursorAnchor.diagnoseDisplayPoint(
+                if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(
                     point: pt, windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy
                 ) {
                     // pass
                 } else {
-                    Issue.record("Expected localized title '\(sensitiveTitle)' to be allowed (titles never gate)")
+                    Issue.record("Expected fail-closed policyDenied for unverified pane titled '\(sensitiveTitle)'")
+                }
+                if case .policyDenied = CursorAnchor.diagnoseDisplayPoint(
+                    point: pt, windows: stack, displayBounds: [screen], onDisplay: screen.contains, policy: policy,
+                    paneIdentifier: { _, _ in "com.apple.settings.privacyAndSecurity" }
+                ) {
+                    // pass
+                } else {
+                    Issue.record("Expected policyDenied for sensitive slug '\(sensitiveTitle)'")
                 }
             }
         }

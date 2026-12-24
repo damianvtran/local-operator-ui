@@ -366,20 +366,33 @@ struct ComputerV2HotPathTests {
     func policyTrimContract() {
         let policy = PolicyEngine()
 
-        // Locale-independent System Settings pane detection; localized/empty titles never gate.
+        // Locale-independent System Settings pane detection, fail-closed: a sensitive pane,
+        // an unknown pane or no identifier at all denies; a positively identified ordinary
+        // sidebar slug (macOS 27.3) allows observation and input regardless of titles.
         #expect(policy.isSensitiveSystemSettingsPane(
             bundleId: "com.apple.SystemSettings",
-            paneIdentifier: "com.apple.settings.PrivacySecurity.extension"
+            paneIdentifier: "com.apple.settings.privacyAndSecurity"
         ))
-        #expect(!policy.isSensitiveSystemSettingsPane(bundleId: "com.apple.SystemSettings", paneIdentifier: nil))
-        #expect(!policy.isSensitiveSystemSettingsPane(bundleId: "com.apple.SystemSettings", paneIdentifier: ""))
-        #expect(policy.evaluateObservation(bundleId: "com.apple.SystemSettings", windowTitle: nil) == .allow)
-        #expect(policy.evaluateInput(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") == .allow)
+        #expect(policy.isSensitiveSystemSettingsPane(bundleId: "com.apple.SystemSettings", paneIdentifier: nil))
+        #expect(policy.isSensitiveSystemSettingsPane(bundleId: "com.apple.SystemSettings", paneIdentifier: ""))
+        #expect(policy.evaluateObservation(bundleId: "com.apple.SystemSettings", windowTitle: nil) != .allow)
+        #expect(policy.evaluateInput(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") != .allow)
         if case .deny = policy.evaluateObservation(
             bundleId: "com.apple.SystemSettings",
             paneIdentifier: "com.apple.settings.PrivacySecurity.extension"
         ) {} else {
             Issue.record("Expected sensitive pane identifier to deny observation")
+        }
+        // Positively identified ordinary pane works; unknown pane fails closed.
+        #expect(policy.evaluateObservation(
+            bundleId: "com.apple.SystemSettings",
+            paneIdentifier: "com.apple.settings.appearance"
+        ) == .allow)
+        if case .deny = policy.evaluateObservation(
+            bundleId: "com.apple.SystemSettings",
+            paneIdentifier: "Main"
+        ) {} else {
+            Issue.record("Expected unverified System Settings pane to deny observation")
         }
 
         // Secure Input blocks typing/AX input into secure fields, never observation or screenshots.
@@ -420,5 +433,313 @@ struct ComputerV2HotPathTests {
             actions: ["AXPress"]
         )
         #expect(node.redacted && node.value == nil && node.actions.isEmpty)
+    }
+
+    // MARK: - Remediation round 1: System Settings real identifiers, direct_actions, watcher lifecycle
+
+    @Test("Real macOS 27.3 System Settings sidebar slugs gate fail-closed while ordinary panes stay usable")
+    func systemSettingsRealSidebarSlugPolicy() {
+        let policy = PolicyEngine()
+        for bundleId in ["com.apple.systempreferences", "com.apple.SystemSettings"] {
+            // Observed on macOS 27.3: the selected sidebar row's AXButton carries
+            // com.apple.settings.<pane>; the window root only carries the generic "Main".
+            let sensitive = ["com.apple.settings.privacyAndSecurity", "com.apple.settings.accessibility",
+                             "com.apple.settings.lockScreen", "com.apple.settings.passcodeAndBiometrics",
+                             "com.apple.settings.usersAndGroups"]
+            for slug in sensitive {
+                #expect(policy.isSensitiveSystemSettingsPane(bundleId: bundleId, paneIdentifier: slug))
+                #expect(policy.evaluateObservation(bundleId: bundleId, paneIdentifier: slug) != .allow)
+                #expect(policy.evaluateInput(bundleId: bundleId, paneIdentifier: slug) != .allow)
+            }
+            let ordinary = ["com.apple.settings.appearance", "com.apple.settings.displayAndBrightness",
+                            "com.apple.settings.general", "com.apple.settings.wifi"]
+            for slug in ordinary {
+                #expect(!policy.isSensitiveSystemSettingsPane(bundleId: bundleId, paneIdentifier: slug))
+                #expect(policy.evaluateObservation(bundleId: bundleId, paneIdentifier: slug) == .allow)
+                #expect(policy.evaluateInput(bundleId: bundleId, paneIdentifier: slug) == .allow)
+            }
+            // Unknown pane or the generic window identifier fails closed.
+            for unknown in ["Main", "Main, SidebarNavigationSplitView", "com.apple.settings.newPane", ""] {
+                #expect(policy.isSensitiveSystemSettingsPane(bundleId: bundleId, paneIdentifier: unknown))
+                #expect(policy.evaluateObservation(bundleId: bundleId, paneIdentifier: unknown) != .allow)
+            }
+        }
+    }
+
+    @Test("direct_actions: observation_id optional for pointer/keyboard/wait, frame_id optional for screen-point pointers, strict elsewhere")
+    func directActionDecodeContract() throws {
+        func decode(_ json: String) throws -> ComputerAction {
+            try JSONDecoder().decode(ComputerAction.self, from: Data(json.utf8))
+        }
+
+        // Frame-less pointer actions: top-left screen coordinates, no observation/frame.
+        let click = try decode(#"{"kind":"click","x":120,"y":240}"#)
+        #expect(click == .click(observationId: nil, frameId: nil, x: 120, y: 240, button: .left, modifiers: []))
+        #expect(click.isDirectPointerAction)
+        #expect(click.pointerFrameId == nil)
+        #expect(try decode(#"{"kind":"double_click","x":1,"y":2}"#).isDirectPointerAction)
+        #expect(try decode(#"{"kind":"triple_click","x":1,"y":2}"#).isDirectPointerAction)
+        #expect(try decode(#"{"kind":"hover","x":1,"y":2}"#).isDirectPointerAction)
+        #expect(try decode(#"{"kind":"mouse_down","x":1,"y":2}"#).isDirectPointerAction)
+        #expect(try decode(#"{"kind":"mouse_up","x":1,"y":2}"#).isDirectPointerAction)
+        let scroll = try decode(#"{"kind":"scroll","x":5,"y":6,"delta_x":1,"delta_y":0}"#)
+        #expect(scroll.isDirectPointerAction)
+        let drag = try decode(#"{"kind":"drag","start_x":1,"start_y":2,"end_x":30,"end_y":40,"duration_ms":10}"#)
+        if case let .drag(obs, fid, sx, sy, ex, ey, _, _, _, _) = drag {
+            #expect(obs == nil && fid == nil && sx == 1 && sy == 2 && ex == 30 && ey == 40)
+        } else {
+            Issue.record("Expected drag to decode")
+        }
+        #expect(drag.isDirectPointerAction)
+
+        // Frame-relative pointer still works and requires both ids.
+        let framed = try decode(#"{"kind":"click","observation_id":"obs_1","frame_id":"f_1","x":10,"y":20}"#)
+        #expect(framed.pointerFrameId == "f_1")
+        #expect(!framed.isDirectPointerAction)
+        #expect(throws: RequestValidationError.self) {
+            _ = try decode(#"{"kind":"click","frame_id":"f_1","x":10,"y":20}"#)
+        }
+        #expect(throws: RequestValidationError.self) {
+            _ = try decode(#"{"kind":"click","observation_id":"","x":10,"y":20}"#)
+        }
+
+        // Keyboard and wait actions accept observation_id-less requests.
+        let typed = try decode(#"{"kind":"type","text":"hello"}"#)
+        #expect(typed == .type(observationId: nil, text: "hello"))
+        let keyed = try decode(#"{"kind":"key","keys":["meta","c"]}"#)
+        #expect(keyed.observationId == nil)
+        let waited = try decode(#"{"kind":"wait","duration_ms":5}"#)
+        #expect(waited == .wait(observationId: nil, durationMs: 5))
+
+        // Anything needing an observation stays strict.
+        #expect(throws: RequestValidationError.self) {
+            _ = try decode(#"{"kind":"ax_action","ref":"e1","ax_op":"press"}"#)
+        }
+        #expect(throws: RequestValidationError.self) {
+            _ = try decode(#"{"kind":"wait_until","until":"visual_change","timeout_ms":100}"#)
+        }
+        #expect(throws: RequestValidationError.self) {
+            _ = try decode(#"{"kind":"paste_text","text":"x","keys":["meta","v"],"clipboard_policy":"overwrite"}"#)
+        }
+
+        // Direct screen-point mapping stays inside an active display and applies display scale.
+        let main = CGMainDisplayID()
+        let bounds = CGDisplayBounds(main)
+        let sampleX = Int(bounds.minX + bounds.width * 0.5)
+        let sampleY = Int(bounds.minY + bounds.height * 0.5)
+        let mapped = try #require(InputEngine.directScreenPoint(x: sampleX, y: sampleY))
+        #expect(mapped.desktop == CGPoint(x: sampleX, y: sampleY))
+        let scale = Double(CGDisplayPixelsWide(main)) / Double(bounds.width)
+        #expect(abs(Double(mapped.native.x) - Double(sampleX - Int(bounds.minX)) * scale) <= 2.0)
+    }
+
+    @Test("default capabilities and discovery/status records advertise direct_actions")
+    func directActionsCapabilityAdvertised() throws {
+        #expect(ComputerProtocol.defaultCapabilities.contains("direct_actions"))
+        let record = DiscoveryRecord(
+            instanceId: "inst-cap",
+            pid: 1,
+            port: 1,
+            sessionKey: String(repeating: "a", count: 64),
+            startedAt: 0,
+            heartbeatAt: 0
+        )
+        #expect(record.capabilities.contains("direct_actions"))
+        let status = StatusResult(permissions: PermissionsStatus(
+            accessibility: .granted, screenRecording: .granted, microphone: .granted, input: .granted
+        ), frontmostAppId: nil, displays: [], activeLease: nil, listening: false, captureTier: 0)
+        #expect(status.capabilities.contains("direct_actions"))
+        let recordObject = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(record)) as? [String: Any]
+        )
+        let recordCaps = try #require(recordObject["capabilities"] as? [String])
+        #expect(recordCaps.contains("direct_actions"))
+        let statusObject = try #require(
+            JSONSerialization.jsonObject(with: JSONEncoder().encode(status)) as? [String: Any]
+        )
+        let statusCaps = try #require(statusObject["capabilities"] as? [String])
+        #expect(statusCaps.contains("direct_actions"))
+    }
+
+    @Test("Fast-failing watched request ends inflight and a pipelined request is drained without waiting for a receive event")
+    func watcherHandoffLifecycle() async throws {
+        let handler = WatcherLifecycleHandler()
+        let server = ComputerHTTPServer(
+            instanceId: "inst-watcher",
+            sessionKey: "k-watcher-session",
+            controlKey: "c-watcher",
+            handler: handler
+        )
+        let port = try await server.start()
+        defer { server.stop() }
+
+        func openSocket() throws -> Int32 {
+            let fd = socket(AF_INET, SOCK_STREAM, 0)
+            #expect(fd >= 0)
+            var timeout = timeval(tv_sec: 6, tv_usec: 0)
+            setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            inet_pton(AF_INET, "127.0.0.1", &addr.sin_addr)
+            let res = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sockPtr in
+                    Darwin.connect(fd, sockPtr, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            #expect(res == 0)
+            return fd
+        }
+        func requestBytes(path: String, requestId: String, connection: String = "keep-alive") -> Data {
+            let params = path == "/observe" ? #"{"mode":"ax","target":{"app_id":"com.apple.finder"}}"# : "{}"
+            let body = "{\"proto\":1,\"request_id\":\"\(requestId)\",\"invocation_source\":\"agent_tool\",\"session_id\":\"sess-watcher\",\"turn_id\":null,\"worker_id\":null,\"lease_id\":null,\"params\":\(params)}"
+            let raw = [
+                "POST \(path) HTTP/1.1",
+                "Host: 127.0.0.1:\(port)",
+                "Content-Type: application/json",
+                "Content-Length: \(body.utf8.count)",
+                "\(ComputerProtocol.keyHeader): k-watcher-session",
+                "\(ComputerProtocol.instanceHeader): inst-watcher",
+                "Connection: \(connection)",
+                "",
+                body,
+            ].joined(separator: "\r\n")
+            return Data(raw.utf8)
+        }
+        func readResponse(fd: Int32, carry: inout Data) throws -> String {
+            let delim = Data([0x0D, 0x0A, 0x0D, 0x0A])
+            var buf = [UInt8](repeating: 0, count: 8192)
+            while carry.range(of: delim) == nil {
+                let n = Darwin.read(fd, &buf, buf.count)
+                if n <= 0 { break }
+                carry.append(contentsOf: buf[0..<n])
+            }
+            let range = try #require(carry.range(of: delim), "server stalled before sending response headers")
+            let headerStr = try #require(String(data: carry[..<range.lowerBound], encoding: .utf8))
+            var contentLen = 0
+            for line in headerStr.components(separatedBy: "\r\n") where line.lowercased().hasPrefix("content-length:") {
+                contentLen = Int(line.split(separator: ":")[1].trimmingCharacters(in: .whitespaces)) ?? 0
+            }
+            let total = range.upperBound + contentLen
+            while carry.count < total {
+                let n = Darwin.read(fd, &buf, buf.count)
+                if n <= 0 { break }
+                carry.append(contentsOf: buf[0..<n])
+            }
+            #expect(carry.count >= total, "server stalled before sending response body")
+            let body = Data(carry[range.upperBound..<min(total, carry.count)])
+            carry = total <= carry.count ? Data(carry[total...]) : Data()
+            return headerStr + "\r\n" + String(decoding: body, as: UTF8.self)
+        }
+
+        // 1. Fast-failing watched request, then a second request on the same keep-alive socket.
+        do {
+            let fd = try openSocket()
+            defer { close(fd) }
+            var carry = Data()
+            handler.mode.withLock { $0 = .fastFail }
+            let first = requestBytes(path: "/observe", requestId: "fast-fail-1")
+            _ = first.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, first.count) }
+            let resp1 = try readResponse(fd: fd, carry: &carry)
+            #expect(resp1.contains("fast-fail-1") || resp1.contains("HTTP/1.1 501"))
+
+            let second = requestBytes(path: "/status", requestId: "after-fast-fail")
+            _ = second.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, second.count) }
+            let resp2 = try readResponse(fd: fd, carry: &carry)
+            #expect(resp2.contains("after-fast-fail"), "keep-alive request stalled behind a stale inflight watcher")
+        }
+
+        // 2. Bytes arriving while a watched request is in flight are drained at response time.
+        do {
+            let fd = try openSocket()
+            defer { close(fd) }
+            var carry = Data()
+            handler.mode.withLock { $0 = .slow(delayMs: 250) }
+            let slow = requestBytes(path: "/observe", requestId: "slow-watch-1")
+            _ = slow.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, slow.count) }
+            let startedDeadline = Date().addingTimeInterval(4)
+            while !handler.observeStarted.withLock({ $0 }) && Date() < startedDeadline {
+                try await Task.sleep(nanoseconds: 5_000_000)
+            }
+            #expect(handler.observeStarted.withLock { $0 }, "slow observe never started")
+            // Pipeline the next request while the watched dispatch is still running.
+            let second = requestBytes(path: "/status", requestId: "prefetched-2")
+            _ = second.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, second.count) }
+            let resp1 = try readResponse(fd: fd, carry: &carry)
+            #expect(resp1.contains("slow-watch-1") || resp1.contains("HTTP/1.1 500"))
+            let resp2 = try readResponse(fd: fd, carry: &carry)
+            #expect(resp2.contains("prefetched-2"), "prefetched bytes were not drained after the response")
+        }
+    }
+}
+
+/// Minimal handler for the HTTPServer watcher lifecycle regression tests.
+private final class WatcherLifecycleHandler: ComputerHostHandler, @unchecked Sendable {
+    enum Mode {
+        case fastFail
+        case slow(delayMs: Int)
+    }
+    let mode = OSAllocatedUnfairLock(initialState: Mode.fastFail)
+    let observeStarted = OSAllocatedUnfairLock(initialState: false)
+
+    func isReady() async -> Bool { true }
+
+    func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
+        let current = mode.withLock { $0 }
+        switch current {
+        case .fastFail:
+            throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "fast-fail watch")
+        case let .slow(delayMs):
+            observeStarted.withLock { $0 = true }
+            try await Task.sleep(nanoseconds: UInt64(max(0, delayMs)) * 1_000_000)
+            throw ComputerAPIError(httpStatus: 500, code: "slow_done", message: "slow watch finished")
+        }
+    }
+
+    func handleStatus(context: AuthenticatedRequestContext, params: StatusParams) async throws -> StatusResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "status stub")
+    }
+    func handleApps(context: AuthenticatedRequestContext, params: AppsParams) async throws -> AppsResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleBatch(context: AuthenticatedRequestContext, params: BatchParams) async throws -> BatchResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleLease(context: AuthenticatedRequestContext, params: LeaseParams) async throws -> LeaseResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handlePermissionsGuide(context: AuthenticatedRequestContext, params: PermissionsGuideParams) async throws -> PermissionsGuideResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleHUDShow(context: AuthenticatedRequestContext, params: HUDShowParams) async throws -> HUDVisibilityResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleHUDHide(context: AuthenticatedRequestContext, params: HUDHideParams) async throws -> HUDVisibilityResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleHUDDisplay(context: AuthenticatedRequestContext, params: HUDDisplayParams) async throws -> HUDDisplayResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleShortcutConfigure(context: AuthenticatedRequestContext, params: ShortcutConfigureParams) async throws -> ShortcutConfigureResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleShortcutTest(context: AuthenticatedRequestContext, params: ShortcutTestParams) async throws -> ShortcutTestResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleDirectEvents(context: AuthenticatedRequestContext, params: DirectEventsParams) async throws -> DirectEventsResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleDirectAck(context: AuthenticatedRequestContext, params: DirectAckParams) async throws -> DirectAckResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
+    }
+    func handleRestart(context: AuthenticatedRequestContext, params: RestartParams) async throws -> RestartResult {
+        throw ComputerAPIError(httpStatus: 501, code: "unsupported", message: "unused")
     }
 }

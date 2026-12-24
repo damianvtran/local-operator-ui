@@ -93,9 +93,11 @@ public struct UserPolicyConfig: Codable, Equatable, Sendable {
 ///    automation, regardless of user policy configuration. Other apps (including
 ///    password vaults) are ordinary apps governed by the user's `blocked_apps`.
 /// 2. System Settings panes are gated ONLY by locale-independent AX pane identifiers
-///    (pane extension bundle ids / sidebar slugs): localized or momentarily empty
-///    window titles never block. System permission/consent sheets owned by the actual
-///    security agent processes stay blocked.
+///    (pane extension bundle ids / sidebar slugs), never by localized window titles,
+///    and fail CLOSED: a pane is allowed only when it is positively identified as an
+///    ordinary pane. Missing, empty or unrecognized identifiers (including the generic
+///    `Main` window identifier) deny. System permission/consent sheets owned by the
+///    actual security agent processes stay blocked.
 /// 3. Password / secure text fields (`AXSecureTextField`, `AXSubrole == AXSecureTextField`)
 ///    are strictly redacted during AX observation and refused for all keyboard/AX input.
 ///    Secure Event Input scopes to typing/set_value; it is not a global observation or
@@ -148,8 +150,9 @@ public final class PolicyEngine: @unchecked Sendable {
     ]
 
     /// Locale-independent identifiers of System Settings panes that expose TCC, credential,
-    /// encryption or account-lock controls (the pane extensions' bundle identifiers plus the
-    /// sidebar slugs older releases expose as `AXIdentifier`). Matched case-insensitively
+    /// encryption or account-lock controls: the pane extensions' bundle identifiers plus the
+    /// sidebar slug `AXIdentifier`s that macOS 15+/27 exposes on the selected sidebar row
+    /// (`com.apple.settings.<pane>`, verified on macOS 27.3). Matched case-insensitively
     /// as substrings of an AX identifier; localized window titles are never consulted.
     public static let sensitiveSystemSettingsPaneIdentifiers: [String] = [
         "com.apple.settings.PrivacySecurity.extension",
@@ -158,9 +161,16 @@ public final class PolicyEngine: @unchecked Sendable {
         "com.apple.Touch-ID-Settings.extension",
         "com.apple.Users-Groups-Settings.extension",
         "com.apple.Passwords-Settings.extension",
+        "com.apple.settings.privacyAndSecurity",
+        "com.apple.settings.accessibility",
+        "com.apple.settings.passcodeAndBiometrics",
+        "com.apple.settings.lockScreen",
+        "com.apple.settings.usersAndGroups",
+        "com.apple.settings.passwords",
         "com.apple.security-privacy",
         "com.apple.privacy-security",
         "privacysecurity",
+        "privacyandsecurity",
         "screenrecording",
         "inputmonitoring",
         "fulldiskaccess",
@@ -169,6 +179,39 @@ public final class PolicyEngine: @unchecked Sendable {
         "lockscreen",
         "usersandgroups",
         "loginpassword",
+    ]
+
+    /// Locale-independent sidebar slug identifiers of positively identified ORDINARY System
+    /// Settings panes (the AXIdentifier of the AXButton inside the selected sidebar row on
+    /// macOS 27.3). Exact case-insensitive match after lowercasing. Anything not listed here
+    /// and not sensitive is unverified and fails closed.
+    public static let ordinarySystemSettingsPaneIdentifiers: Set<String> = [
+        "com.apple.settings.appearance",
+        "com.apple.settings.battery",
+        "com.apple.settings.bluetooth",
+        "com.apple.settings.controlcenter",
+        "com.apple.settings.desktopanddock",
+        "com.apple.settings.displayandbrightness",
+        "com.apple.settings.focus",
+        "com.apple.settings.gamecenter",
+        "com.apple.settings.general",
+        "com.apple.settings.icloud",
+        "com.apple.settings.internetaccounts",
+        "com.apple.settings.keyboard",
+        "com.apple.settings.mouse",
+        "com.apple.settings.network",
+        "com.apple.settings.notifications",
+        "com.apple.settings.printerandscanner",
+        "com.apple.settings.screentime",
+        "com.apple.settings.search",
+        "com.apple.settings.siri",
+        "com.apple.settings.sounds",
+        "com.apple.settings.trackpad",
+        "com.apple.settings.vpn",
+        "com.apple.settings.walletandapplepay",
+        "com.apple.settings.wallpaper",
+        "com.apple.settings.wifi",
+        "com.apple.systempreferences.appleidsettings*appleidsettings",
     ]
 
     /// macOS system dialog / consent agent bundle IDs eligible for consent-sheet title matching.
@@ -331,7 +374,7 @@ public final class PolicyEngine: @unchecked Sendable {
         if isSensitiveSystemSettingsPane(bundleId: normalized, paneIdentifier: paneIdentifier) {
             return .deny(
                 code: "policy_denied",
-                message: "Observation of a sensitive System Settings security, privacy, or credential pane is prohibited."
+                message: "Observation of a sensitive or unverified System Settings security, privacy, or credential pane is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -385,14 +428,16 @@ public final class PolicyEngine: @unchecked Sendable {
         bundleId: String,
         windowTitle: String? = nil,
         isSecureInputEnabled: Bool,
-        isFocusedFieldSecure: Bool = false
+        isFocusedFieldSecure: Bool = false,
+        paneIdentifier: String? = nil
     ) -> PolicyDecision {
         evaluateInput(
             bundleId: bundleId,
             windowTitle: windowTitle,
             focusedRole: isFocusedFieldSecure ? "AXSecureTextField" : nil,
             focusedSubrole: nil,
-            secureInputActive: isSecureInputEnabled
+            secureInputActive: isSecureInputEnabled,
+            paneIdentifier: paneIdentifier
         )
     }
 
@@ -497,7 +542,7 @@ public final class PolicyEngine: @unchecked Sendable {
         if isSensitiveSystemSettingsPane(bundleId: normalized, paneIdentifier: paneIdentifier) {
             return .deny(
                 code: "policy_denied",
-                message: "Automated input to a sensitive System Settings security, privacy, or credential pane is prohibited."
+                message: "Automated input to a sensitive or unverified System Settings security, privacy, or credential pane is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -567,16 +612,19 @@ public final class PolicyEngine: @unchecked Sendable {
         return false
     }
 
-    /// Returns true when `bundleId` is System Settings AND the locale-independent AX pane
-    /// identifier names a sensitive security/TCC/credential pane. A missing or empty pane
-    /// identifier (e.g. a momentarily title-less window, or a localized UI) never blocks:
-    /// ordinary panes and localized titles are allowed, while OS consent prompts are still
-    /// denied through their owning security processes.
+    /// Returns true when `bundleId` is System Settings AND the active pane must be denied:
+    /// it names a sensitive security/TCC/credential pane OR it cannot be positively
+    /// identified as an ordinary pane. Missing, empty or unknown identifiers (for example
+    /// the generic `Main` window AXIdentifier) fail closed, so a sensitive pane can never
+    /// slip through when the identifier is unavailable. Localized window titles are never
+    /// consulted.
     public func isSensitiveSystemSettingsPane(bundleId: String, paneIdentifier: String?) -> Bool {
         let normalized = normalizeBundleId(bundleId)
         guard isSystemSettings(bundleId: normalized) else { return false }
-        guard let paneIdentifier else { return false }
-        return isSensitiveSystemSettingsPaneIdentifier(paneIdentifier)
+        guard let identifier = paneIdentifier?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !identifier.isEmpty else { return true }
+        if isSensitiveSystemSettingsPaneIdentifier(identifier) { return true }
+        return !isOrdinarySystemSettingsPaneIdentifier(identifier)
     }
 
     /// Returns true when an AX identifier (window root, pane root or selected sidebar row)
@@ -585,6 +633,14 @@ public final class PolicyEngine: @unchecked Sendable {
         let lower = identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         guard !lower.isEmpty else { return false }
         return Self.sensitiveSystemSettingsPaneIdentifiers.contains { lower.contains($0.lowercased()) }
+    }
+
+    /// Returns true when an identifier is a positively identified ordinary System Settings
+    /// pane (exact sidebar slug, case-insensitive).
+    public func isOrdinarySystemSettingsPaneIdentifier(_ identifier: String) -> Bool {
+        let lower = identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        return Self.ordinarySystemSettingsPaneIdentifiers.contains(lower)
     }
 
     /// Checks whether a window title indicates an OS consent/TCC/auth sheet.

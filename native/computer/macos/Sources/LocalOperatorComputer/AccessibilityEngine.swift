@@ -795,6 +795,21 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let target: Target
         let policy: PolicyEngine
         let checkLease: @Sendable () throws -> Void
+        /// Resolves the active System Settings pane identifier for this target. Defaults to
+        /// nil (unverified), which PolicyEngine denies fail-closed for System Settings.
+        let paneIdentifier: @Sendable () -> String?
+
+        init(
+            target: Target,
+            policy: PolicyEngine,
+            checkLease: @escaping @Sendable () throws -> Void,
+            paneIdentifier: @escaping @Sendable () -> String? = { nil }
+        ) {
+            self.target = target
+            self.policy = policy
+            self.checkLease = checkLease
+            self.paneIdentifier = paneIdentifier
+        }
 
         func authorize(
             bundleId: String? = nil,
@@ -820,7 +835,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             // and Secure Input always apply; localized/empty window titles never gate.
             _ = allowPendingWindow
             let decision = policy.evaluateInput(
-                target: effectiveTarget, windowTitle: title, isSecureEventInputEnabled: secureInput
+                target: effectiveTarget, windowTitle: title, isSecureEventInputEnabled: secureInput,
+                paneIdentifier: effectiveTarget.appId == target.appId ? paneIdentifier() : nil
             )
             if case let .deny(code, message) = decision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -857,7 +873,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if matchesSource {
                 if case let .deny(code, message) = policy.evaluateInput(
                     bundleId: source.bundleId, windowTitle: sourceTitle,
-                    isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure
+                    isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure,
+                    paneIdentifier: source.bundleId == target.appId ? paneIdentifier() : nil
                 ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
             } else if focusedSecure {
                 throw ComputerAPIError(
@@ -1169,7 +1186,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         checkLease: @escaping @Sendable () throws -> Void = {},
         onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
     ) async throws -> AppsResult {
-        let activation = Activation(target: target, policy: policy, checkLease: checkLease)
+        let activation = Activation(
+            target: target, policy: policy, checkLease: checkLease,
+            paneIdentifier: { [weak self] in self?.systemSettingsPaneIdentifier(target: target) }
+        )
         try activation.authorize(allowPendingWindow: true)
         guard let source = Activation.Foreground.current else { throw Activation.stale }
         let app = try resolveRunningApp(target: target)
@@ -1304,7 +1324,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         checkLease: @escaping @Sendable () throws -> Void = {},
         onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
     ) async throws -> AppsResult {
-        let activation = Activation(target: target, policy: policy, checkLease: checkLease)
+        let activation = Activation(
+            target: target, policy: policy, checkLease: checkLease,
+            paneIdentifier: { [weak self] in self?.systemSettingsPaneIdentifier(target: target) }
+        )
         try activation.authorize(allowPendingWindow: true)
         guard target.windowId == nil, let source = Activation.Foreground.current else { throw Activation.stale }
         try authorizeActivation(activation, from: source, title: nil, allowPendingTargetWindow: true, focusedSecure: false)
@@ -1810,7 +1833,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if case let .deny(code, message) = self.policy.evaluateInput(
                 bundleId: target.appId,
                 windowTitle: liveTitle,
-                isSecureInputEnabled: IsSecureEventInputEnabled()
+                isSecureInputEnabled: IsSecureEventInputEnabled(),
+                paneIdentifier: self.systemSettingsPaneIdentifier(window: window)
             ) {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
@@ -2193,7 +2217,11 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let resolvedBudget = budget ?? (probe ? TraversalBudget.probe() : TraversalBudget.fullObservation(maxNodes: Self.clampedNodeCap(maxNodes)))
         // Check policy first (hard deny-list).
         let windowMeta = findWindowMetadata(target: target, cache: windowCache)
-        if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: windowMeta?.title) {
+        if case let .deny(code, msg) = policy.evaluateObservation(
+            target: target,
+            windowTitle: windowMeta?.title,
+            paneIdentifier: systemSettingsPaneIdentifier(target: target, windowCache: windowCache)
+        ) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
         guard AXIsProcessTrusted() else {
@@ -2515,7 +2543,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         if case let .deny(code, msg) = policy.evaluateInput(
             target: target,
             windowTitle: windowMeta?.title,
-            isSecureEventInputEnabled: (background || operation == .setValue) ? secureEnabled : false
+            isSecureEventInputEnabled: (background || operation == .setValue) ? secureEnabled : false,
+            paneIdentifier: systemSettingsPaneIdentifier(target: target)
         ) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
@@ -3570,13 +3599,25 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
     }
 
-    /// Locale-independent System Settings pane identifier. Collects AX identifiers of the
-    /// window root, the focused element and the focused window (joined) so a sensitive pane
-    /// is recognized without reading any localized window title. Returns nil when nothing
-    /// exposes an identifier (ordinary panes and title-less windows are never blocked).
+    /// Locale-independent System Settings pane identifier.
+    ///
+    /// On macOS 27.3 the System Settings window root only exposes the generic `Main`
+    /// AXIdentifier and the focused element never names the pane. The stable,
+    /// locale-independent pane signal lives on the sidebar: the outline with AXIdentifier
+    /// `com.apple.settings.sidebar.collectionView` exposes the selected row through
+    /// `AXSelectedRows`, and that row's AXButton carries the pane slug
+    /// (`com.apple.settings.privacyAndSecurity`, `com.apple.settings.appearance`, ...).
+    /// Falls back to identifiers on the window root / focused element / focused window for
+    /// older releases; returns nil when nothing identifies the pane so PolicyEngine fails
+    /// closed for System Settings.
     private func systemSettingsPaneIdentifier(axApp: AXUIElement, root: AXUIElement) -> String? {
+        if let slug = systemSettingsSelectedSidebarSlug(in: root) { return slug }
         var identifiers: [String] = []
         func add(_ element: AXUIElement) {
+            if let slug = systemSettingsSelectedSidebarSlug(in: element) {
+                identifiers.insert(slug, at: 0)
+                return
+            }
             if let identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString),
                !identifier.isEmpty, !identifiers.contains(identifier) {
                 identifiers.append(identifier)
@@ -3594,9 +3635,99 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     /// Pane identifier for an already-resolved AX window element (input paths).
     private func systemSettingsPaneIdentifier(window: AXUIElement) -> String? {
+        if let slug = systemSettingsSelectedSidebarSlug(in: window) { return slug }
         guard let identifier = copyStringAttribute(window, attribute: kAXIdentifierAttribute as CFString),
               !identifier.isEmpty else { return nil }
         return identifier
+    }
+
+    /// Pane lookup for policy gates that lack a live AX window handle (activation, lease
+    /// acquire, pointer input, AX action preflight). Returns nil for non-System-Settings
+    /// targets or when no live window exists, which PolicyEngine treats as unverified and
+    /// denies (fail closed).
+    public func systemSettingsPaneIdentifier(target: Target, windowCache: WindowListCache? = nil) -> String? {
+        guard policy.isSystemSettings(bundleId: target.appId) else { return nil }
+        guard let pid = runningAppPID(target: target, windowCache: windowCache), pid > 0 else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+        let window: AXUIElement?
+        if let rawWinId = target.windowId, !rawWinId.isEmpty {
+            window = findAXWindow(pid: pid, windowId: rawWinId, cache: windowCache)
+        } else {
+            window = focusedOrMainAXWindow(axApp: axApp)
+        }
+        guard let window else { return nil }
+        return systemSettingsPaneIdentifier(window: window)
+    }
+
+    private static let systemSettingsSidebarIdentifier = "com.apple.settings.sidebar.collectionView"
+
+    /// Bounded search for the System Settings sidebar outline and its selected row's pane
+    /// slug. Only used for System Settings, so the extra IPC cost stays off every other app.
+    private func systemSettingsSelectedSidebarSlug(in root: AXUIElement) -> String? {
+        var budget = 256
+        var stack: [(AXUIElement, Int)] = [(root, 0)]
+        while let (element, depth) = stack.popLast() {
+            if budget <= 0 { break }
+            if depth > 8 { continue }
+            budget -= 1
+            if copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString) == Self.systemSettingsSidebarIdentifier {
+                if let slug = selectedSidebarPaneSlug(inSidebarOutline: element) { return slug }
+                continue
+            }
+            let children = copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString)
+            for child in children.reversed() where stack.count < 512 {
+                stack.append((child, depth + 1))
+            }
+        }
+        return nil
+    }
+
+    private func selectedSidebarPaneSlug(inSidebarOutline outline: AXUIElement) -> String? {
+        let selectedRows = copyElementArrayAttribute(outline, attribute: "AXSelectedRows" as CFString)
+        for row in selectedRows {
+            if let slug = sidebarPaneSlug(inSidebarRow: row) { return slug }
+        }
+        // Releases without AXSelectedRows on the outline: bounded walk for AXSelected rows.
+        var budget = 400
+        var stack: [(AXUIElement, Bool, Int)] = [(outline, false, 0)]
+        while let (element, selected, depth) = stack.popLast() {
+            if budget <= 0 { break }
+            if depth > 4 { continue }
+            budget -= 1
+            let isSelected = selected || copyBoolAttribute(element, attribute: kAXSelectedAttribute as CFString) == true
+            if isSelected, let slug = sidebarPaneIdentifier(of: element) { return slug }
+            for child in copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString).reversed() {
+                stack.append((child, isSelected, depth + 1))
+            }
+        }
+        return nil
+    }
+
+    private func sidebarPaneSlug(inSidebarRow row: AXUIElement) -> String? {
+        var budget = 24
+        var stack: [(AXUIElement, Int)] = [(row, 0)]
+        while let (element, depth) = stack.popLast() {
+            if budget <= 0 { break }
+            if depth > 3 { continue }
+            budget -= 1
+            if let slug = sidebarPaneIdentifier(of: element) { return slug }
+            for child in copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString).reversed() {
+                stack.append((child, depth + 1))
+            }
+        }
+        return nil
+    }
+
+    private func sidebarPaneIdentifier(of element: AXUIElement) -> String? {
+        guard let identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString),
+              !identifier.isEmpty else { return nil }
+        let lower = identifier.lowercased()
+        guard lower != Self.systemSettingsSidebarIdentifier.lowercased() else { return nil }
+        if lower.hasPrefix("com.apple.settings.") || lower.hasPrefix("com.apple.systempreferences.") {
+            return identifier
+        }
+        return nil
     }
 
     private func assertEnhancedAccessibility(on element: AXUIElement) {
@@ -3847,7 +3978,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
             onDisplay: Self.onDisplay,
             policy: policy,
             secureInputActive: IsSecureEventInputEnabled(),
-            frontmostBundleId: frontmostAppId()
+            frontmostBundleId: frontmostAppId(),
+            paneIdentifier: { [weak self] bundleId, window in
+                self?.systemSettingsPaneIdentifier(target: Target(appId: bundleId, windowId: window.id))
+            }
         ) {
         case let .anchored(anchor):
             let b = anchor.window.bounds
@@ -3895,7 +4029,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     allowInteractiveOverlays: true,
                     policy: policy,
                     targetBundleId: target.appId,
-                    onDisplay: Self.onDisplay
+                    onDisplay: Self.onDisplay,
+                    paneIdentifier: { [weak self] bundleId, window in
+                        self?.systemSettingsPaneIdentifier(target: Target(appId: bundleId, windowId: window.id))
+                    }
                 )
                 switch diag {
                 case let .anchored(anchor) where anchor.window.isInteractiveOSChrome:
@@ -4006,7 +4143,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 allowInteractiveOverlays: true,
                 policy: policy,
                 targetBundleId: target.appId,
-                onDisplay: Self.onDisplay
+                onDisplay: Self.onDisplay,
+                paneIdentifier: { [weak self] bundleId, window in
+                    self?.systemSettingsPaneIdentifier(target: Target(appId: bundleId, windowId: window.id))
+                }
             ) {
             case let .anchored(anchor):
                 let b = anchor.window.bounds

@@ -1656,7 +1656,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             if case let .deny(code, message) = policyEngine.evaluateInput(
                 bundleId: target.appId,
                 windowTitle: metadata?.title,
-                isSecureInputEnabled: IsSecureEventInputEnabled()
+                isSecureInputEnabled: IsSecureEventInputEnabled(),
+                paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: target)
             ) {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
@@ -2130,20 +2131,24 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
              let .mouseDown(obsId, frameId, x, y, _, _),
              let .mouseUp(obsId, frameId, x, y, _, _),
              let .scroll(obsId, frameId, x, y, _, _, _):
-            if let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
+            if let frameId, let obsId, let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
                 resolvedAppId = resolvedAppId ?? meta.target?.appId
                 resolvedWindowId = resolvedWindowId ?? meta.target?.windowId
                 if let pt = try? meta.geometry.modelToDesktopLogical(x: x, y: y, captureBounds: meta.captureBounds) {
                     desktopPoint = CGPoint(x: pt.x, y: pt.y)
                 }
+            } else if frameId == nil {
+                desktopPoint = CGPoint(x: x, y: y)
             }
         case let .drag(obsId, frameId, _, _, endX, endY, _, _, _, _):
-            if let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
+            if let frameId, let obsId, let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
                 resolvedAppId = resolvedAppId ?? meta.target?.appId
                 resolvedWindowId = resolvedWindowId ?? meta.target?.windowId
                 if let pt = try? meta.geometry.modelToDesktopLogical(x: endX, y: endY, captureBounds: meta.captureBounds) {
                     desktopPoint = CGPoint(x: pt.x, y: pt.y)
                 }
+            } else if frameId == nil {
+                desktopPoint = CGPoint(x: endX, y: endY)
             }
         default:
             break
@@ -2339,7 +2344,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 }
                 backgroundPID = pid
                 if case let .deny(code, message) = policyEngine.evaluateInput(
-                    target: target, windowTitle: window.title, isSecureEventInputEnabled: IsSecureEventInputEnabled()
+                    target: target, windowTitle: window.title,
+                    isSecureEventInputEnabled: IsSecureEventInputEnabled(),
+                    paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: target)
                 ) {
                     throw ComputerAPIError(httpStatus: 403, code: code, message: message)
                 }

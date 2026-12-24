@@ -345,46 +345,106 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         // Single-flight dispatch task + optional disconnect watcher that owns the receive
         // slot while a long request is in flight on this connection.
         private var inflightTask: Task<Void, Never>?
+        private var inflightRunning = false
+        private var inflightGeneration: UInt64 = 0
         private var watcherArmed = false
+        private var watcherGeneration: UInt64 = 0
         private var watcherResumeReady = false
+        private var watcherPaused = false
         private var prefetched = Data()
         private var deferred = Data()
 
-        func beginInflight(_ task: Task<Void, Never>) {
-            lock.lock()
-            inflightTask = task
-            lock.unlock()
-        }
-
-        /// Arms the single receive slot for the disconnect watcher. Returns false when the
-        /// connection is already closed or no dispatch is in flight.
-        func armDisconnectWatcher() -> Bool {
+        /// Marks a dispatch in flight BEFORE its Task is created. The Task cannot finish
+        /// before the connection knows it started, which used to leave a stale inflight
+        /// pointer (and stall the next keep-alive request).
+        func beginInflight() -> UInt64 {
             lock.lock()
             defer { lock.unlock() }
-            guard !closed, inflightTask != nil else { return false }
+            inflightGeneration &+= 1
+            inflightRunning = true
+            inflightTask = nil
+            return inflightGeneration
+        }
+
+        /// Attaches the dispatch Task to the generation that started it. A connection that
+        /// closed in between cancels the task; a task that already finished is never revived.
+        func attachInflightTask(_ task: Task<Void, Never>, generation: UInt64) {
+            lock.lock()
+            if inflightRunning, inflightGeneration == generation, !closed {
+                inflightTask = task
+                lock.unlock()
+                return
+            }
+            let shouldCancel = closed
+            lock.unlock()
+            if shouldCancel { task.cancel() }
+        }
+
+        /// Arms the single receive slot for the disconnect watcher. Returns nil when the
+        /// connection is already closed or no dispatch is in flight.
+        func armDisconnectWatcher() -> UInt64? {
+            lock.lock()
+            defer { lock.unlock() }
+            guard !closed, inflightRunning else { return nil }
             watcherArmed = true
+            watcherGeneration &+= 1
             watcherResumeReady = false
+            watcherPaused = false
             prefetched = Data()
             deferred = Data()
-            return true
+            return watcherGeneration
         }
 
         var inflightActive: Bool {
             lock.lock()
             defer { lock.unlock() }
-            return inflightTask != nil
+            return inflightRunning
         }
 
-        func finishInflight() {
+        func finishInflight(_ generation: UInt64) {
             lock.lock()
+            guard inflightGeneration == generation else {
+                lock.unlock()
+                return
+            }
+            inflightRunning = false
             inflightTask = nil
             lock.unlock()
         }
 
-        func appendPrefetched(_ data: Data) {
+        /// Records bytes arriving on the watcher's receive slot. Returns false when the
+        /// callback belongs to a disarmed watcher generation.
+        @discardableResult
+        func appendPrefetched(_ data: Data, generation: UInt64) -> Bool {
             lock.lock()
+            defer { lock.unlock() }
+            guard watcherArmed, watcherGeneration == generation else { return false }
             prefetched.append(data)
+            return true
+        }
+
+        /// True while the current watcher generation still owns the receive slot.
+        func isWatcherCurrent(_ generation: UInt64) -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return watcherArmed && watcherGeneration == generation && !closed
+        }
+
+        /// Releases the receive slot after buffering bytes that arrived during dispatch.
+        /// The response completion drains them immediately; leaving a receive pending here
+        /// would park a pipelined request until the next receive event (or idle timeout).
+        func markWatcherPaused(generation: UInt64) {
+            lock.lock()
+            if watcherArmed, watcherGeneration == generation {
+                watcherPaused = true
+            }
             lock.unlock()
+        }
+
+        var watcherIsPaused: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return watcherPaused
         }
 
         /// Response finished sending. If the disconnect watcher still owns the receive slot,
@@ -411,6 +471,8 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             defer { lock.unlock() }
             watcherArmed = false
             watcherResumeReady = false
+            watcherPaused = false
+            watcherGeneration &+= 1
             var out = deferred
             out.append(prefetched)
             deferred = Data()
@@ -471,8 +533,12 @@ public final class ComputerHTTPServer: @unchecked Sendable {
             closeHandler = nil
             let inflight = inflightTask
             inflightTask = nil
+            inflightRunning = false
+            inflightGeneration &+= 1
             watcherArmed = false
             watcherResumeReady = false
+            watcherPaused = false
+            watcherGeneration &+= 1
             lock.unlock()
             // A closed connection (client gone, server stopping) cancels the in-flight
             // handler so long traversals stop instead of running to their own deadline.
@@ -663,10 +729,21 @@ public final class ComputerHTTPServer: @unchecked Sendable {
         on wrapper: KeepAliveConnection
     ) {
         let watchDisconnect = leftover.isEmpty && !isComplete && Self.disconnectWatchedPaths.contains(request.path)
+        // Mark the dispatch in flight and arm the disconnect watcher BEFORE the Task can
+        // run. A fast-failing request can no longer finish before beginInflight, which
+        // previously left a stale inflight flag and stalled the next keep-alive request.
+        let generation = wrapper.beginInflight()
+        if watchDisconnect, let watcherGeneration = wrapper.armDisconnectWatcher() {
+            watchInflightDisconnect(on: wrapper, generation: watcherGeneration)
+        }
         let task = Task { [weak self, weak wrapper] in
-            guard let self, let wrapper else { return }
+            guard let wrapper else { return }
+            guard let self else {
+                wrapper.finishInflight(generation)
+                return
+            }
             let outcome = await self.dispatch(request: request)
-            wrapper.finishInflight()
+            wrapper.finishInflight(generation)
             if Task.isCancelled {
                 self.releaseConnection(wrapper)
                 return
@@ -683,10 +760,7 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 )
             }
         }
-        wrapper.beginInflight(task)
-        if watchDisconnect, wrapper.armDisconnectWatcher() {
-            watchInflightDisconnect(on: wrapper)
-        }
+        wrapper.attachInflightTask(task, generation: generation)
     }
 
     /// Endpoints long enough (AX traversals, settles, batches) that a client disconnect
@@ -695,22 +769,32 @@ public final class ComputerHTTPServer: @unchecked Sendable {
     /// Sentinel for the buffered-parse path, which has no `isComplete` socket signal.
     private static let outcomeKeepAliveDefault = true
 
-    private func watchInflightDisconnect(on wrapper: KeepAliveConnection) {
+    private func watchInflightDisconnect(on wrapper: KeepAliveConnection, generation: UInt64) {
         wrapper.nwConnection.receive(minimumIncompleteLength: 1, maximumLength: 65536) { [weak self, weak wrapper] data, _, isComplete, error in
             guard let self, let wrapper else { return }
             if error != nil || isComplete || wrapper.isClosed {
                 self.releaseConnection(wrapper)
                 return
             }
-            if let data, !data.isEmpty { wrapper.appendPrefetched(data) }
-            if wrapper.inflightActive || !wrapper.watcherReadyToResume {
-                // Dispatch still running (or the response is not on the wire yet): keep
-                // owning the receive slot; pipelined bytes stay buffered in order.
-                self.watchInflightDisconnect(on: wrapper)
+            guard wrapper.isWatcherCurrent(generation) else { return }
+            let received = data ?? Data()
+            if !received.isEmpty { wrapper.appendPrefetched(received, generation: generation) }
+            if !wrapper.inflightActive && wrapper.watcherReadyToResume {
+                let buffered = wrapper.disarmWatcherAndTakeBuffers()
+                self.processConnectionBuffer(wrapper, buffer: buffered)
                 return
             }
-            let buffered = wrapper.disarmWatcherAndTakeBuffers()
-            self.processConnectionBuffer(wrapper, buffer: buffered)
+            if !received.isEmpty {
+                // Bytes arrived while the handler is still running (or the response is not
+                // on the wire yet). Park them and release the receive slot; the response
+                // completion resumes parsing immediately instead of waiting for another
+                // receive event that may never arrive.
+                wrapper.markWatcherPaused(generation: generation)
+                return
+            }
+            // No data yet: keep owning the receive slot to notice a client disconnect;
+            // pipelined bytes stay buffered in order.
+            self.watchInflightDisconnect(on: wrapper, generation: generation)
         }
     }
 
@@ -731,6 +815,14 @@ public final class ComputerHTTPServer: @unchecked Sendable {
                 return
             }
             if wrapper.handoffToWatcherIfArmed(leftover: leftover) {
+                if wrapper.watcherIsPaused {
+                    // The watcher released the receive slot after buffering bytes during
+                    // dispatch: drain them now so a pipelined request never waits for a
+                    // receive event (or the idle timeout) that will not come.
+                    let buffered = wrapper.disarmWatcherAndTakeBuffers()
+                    self.processConnectionBuffer(wrapper, buffer: buffered)
+                    return
+                }
                 // The disconnect watcher still owns the receive slot; it resumes the
                 // parser with the parked bytes on its next event. Keep the idle timeout.
                 wrapper.armIdleTimer(queue: self.listenerQueue, timeout: Self.idleTimeoutSeconds) { [weak self, weak wrapper] in

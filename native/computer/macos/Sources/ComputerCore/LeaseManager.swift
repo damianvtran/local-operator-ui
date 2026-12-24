@@ -127,7 +127,8 @@ extension LeaseInfo {
                     details: details
                 )
             }
-            guard let snapshot = observations?.backgroundSnapshot(target: target, observationId: action.observationId) else {
+            guard let observationId = action.observationId,
+                  let snapshot = observations?.backgroundSnapshot(target: target, observationId: observationId) else {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
                                        message: "Observe the leased window with AX first.", details: details)
             }

@@ -530,25 +530,31 @@ struct ComputerCoreTests {
         }
 
         // System Settings panes are gated by locale-independent AX pane identifiers only:
-        // localized window titles (even momentarily empty ones) never allow or deny.
-        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == .allow)
-        #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Desktop & Dock") == .allow)
-        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "") == .allow)
-        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") == .allow)
-        #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") == .allow)
-        #expect(policy.evaluateInput(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") == .allow)
+        // localized window titles (even momentarily empty ones) never allow or deny; a
+        // System Settings pane is allowed only when positively identified as ordinary.
+        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Displays") != .allow)
+        #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Desktop & Dock") != .allow)
+        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "") != .allow)
+        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") != .allow)
+        #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") != .allow)
+        #expect(policy.evaluateInput(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") != .allow)
         #expect(policy.evaluateObservation(
             bundleId: "com.apple.systempreferences",
             windowTitle: "Datenschutz & Sicherheit",
-            paneIdentifier: "com.apple.settings.PrivacySecurity.extension"
+            paneIdentifier: "com.apple.settings.privacyAndSecurity"
         ) != .allow)
         #expect(policy.evaluateInput(
             bundleId: "com.apple.SystemSettings",
-            paneIdentifier: "com.apple.Accessibility-Settings.extension"
+            paneIdentifier: "com.apple.settings.accessibility"
         ) != .allow)
         #expect(policy.evaluateInput(
             bundleId: "com.apple.systempreferences",
-            paneIdentifier: "com.apple.Displays-Settings.extension"
+            paneIdentifier: "com.apple.settings.displayAndBrightness"
+        ) == .allow)
+        #expect(policy.evaluateObservation(
+            bundleId: "com.apple.systempreferences",
+            windowTitle: "Privacy & Security",
+            paneIdentifier: "com.apple.settings.appearance"
         ) == .allow)
 
         // Password vaults are ordinary apps now; users block them via blocked_apps.
