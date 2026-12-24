@@ -131,5 +131,16 @@ export function parseModelRecents(raw: unknown): ModelRecent[] {
 			bySelector.set(selector, { selector, count, lastUsedAt });
 		}
 	}
-	return [...bySelector.values()].slice(0, MODEL_RECENTS_STORED);
+	return (
+		[...bySelector.values()]
+			/* Strength order before the cap, so a corrupted array whose best entries
+			 * happen to sit at the end cannot lose them to the slice (review nit). */
+			.sort(
+				(a, b) =>
+					b.count - a.count ||
+					b.lastUsedAt - a.lastUsedAt ||
+					(a.selector < b.selector ? -1 : a.selector > b.selector ? 1 : 0),
+			)
+			.slice(0, MODEL_RECENTS_STORED)
+	);
 }

@@ -179,7 +179,12 @@ import {
 	writeModelDefaultSettings,
 } from "./model-default-settings";
 import { matchModelPickerOptions } from "./model-picker-match";
-import { parseModelRecents, rankRecentModels } from "./model-recents";
+import {
+	MODEL_RECENTS_SHOWN,
+	MODEL_RECENTS_STORED,
+	parseModelRecents,
+	rankRecentModels,
+} from "./model-recents";
 import {
 	PickerCheck,
 	PickerField,
@@ -477,6 +482,11 @@ export function modelPickerOptions(
 	const promoted: PickerOption[] = [];
 	const promotedValues = new Set<string>();
 	for (const selector of recentSelectors) {
+		/* Only `MODEL_RECENTS_SHOWN` ELIGIBLE rows are promoted: stale and
+		 * needs-sign-in selectors are skipped without consuming a Recents slot
+		 * (design round 1, D2). The caller ranks the whole stored ring so the
+		 * first five that still resolve win. */
+		if (promoted.length >= MODEL_RECENTS_SHOWN) break;
 		if (promotedValues.has(selector)) continue;
 		const match = all.find(
 			(option) =>
@@ -982,12 +992,18 @@ export const ModelPicker: FC<PickerContext> = ({
 	/*
 	 * The model picker's Recents order, read from the persisted store. Ranking
 	 * happens once per dialog open (and when the ring changes) rather than per
-	 * render; stale entries for retired models simply match no row and are
-	 * skipped by `modelPickerOptions`.
+	 * render, over the WHOLE stored ring: `modelPickerOptions` skips stale and
+	 * needs-sign-in selectors and promotes at most `MODEL_RECENTS_SHOWN` of the
+	 * ones that still resolve, so those skipped entries cannot consume a slot.
 	 */
 	const modelRecents = useUiPreferencesStore((state) => state.modelRecents);
 	const recentSelectors = useMemo(
-		() => rankRecentModels(parseModelRecents(modelRecents), Date.now()),
+		() =>
+			rankRecentModels(
+				parseModelRecents(modelRecents),
+				Date.now(),
+				MODEL_RECENTS_STORED,
+			),
 		[modelRecents],
 	);
 	/*

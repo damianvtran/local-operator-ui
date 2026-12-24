@@ -122,7 +122,7 @@ const { act, createElement } = await import("react");
 const bundled = await build({
 	stdin: {
 		contents: `
-			export { PickerHost } from "./src/renderer/src/features/chat/pickers/picker-host";
+			export { PICKER_PAGE_ROWS_FALLBACK, PickerHost, pickerPageStep, pickerRevealScrollTop } from "./src/renderer/src/features/chat/pickers/picker-host";
 			export { matchModelPickerOptions } from "./src/renderer/src/features/chat/pickers/model-picker-match";
 		`,
 		resolveDir: ROOT,
@@ -143,9 +143,26 @@ const bundled = await build({
 mkdirSync(CACHE, { recursive: true });
 const bundlePath = join(CACHE, `picker-host-${process.pid}.mjs`);
 writeFileSync(bundlePath, bundled.outputFiles[0].text);
-const { PickerHost, matchModelPickerOptions } = await import(
-	pathToFileURL(bundlePath).href
-);
+const {
+	PICKER_PAGE_ROWS_FALLBACK,
+	PickerHost,
+	pickerPageStep,
+	pickerRevealScrollTop,
+	matchModelPickerOptions,
+} = await import(pathToFileURL(bundlePath).href);
+
+/** A jsdom DOMRect stand-in: only the edges the reveal and paging read. */
+const box = (top, height) => ({
+	top,
+	bottom: top + height,
+	height,
+	width: 0,
+	left: 0,
+	right: 0,
+	x: 0,
+	y: top,
+	toJSON: () => ({}),
+});
 
 /*
  * `git blame`-free guard on the fixture below: the option shape this file builds
@@ -1414,6 +1431,249 @@ test("PageDown/PageUp move ten rows clamped, Home/End jump to the ends", async (
 			labelOf(marked()),
 			"Model 0",
 			"PageUp clamps at the first row",
+		);
+	} finally {
+		view.unmount();
+	}
+});
+
+test("pickerRevealScrollTop and pickerPageStep pure rules", () => {
+	const base = { scrollTop: 50, listTop: 100, listHeight: 256 };
+	// Heading + row fit and the block sits below the fold: align the heading top.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 320,
+			rowBottom: 370,
+			headingTop: 290,
+		}),
+		50 + (290 - 100),
+	);
+	// Heading included and already fully visible: no movement.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 150,
+			rowBottom: 200,
+			headingTop: 126,
+		}),
+		50,
+	);
+	// Heading + row taller than the listbox: keep the old row-only reveal.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 400,
+			rowBottom: 460,
+			headingTop: 50,
+		}),
+		50 + (460 - (100 + 256)),
+	);
+	// No heading: row-only rule unchanged.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 90,
+			rowBottom: 140,
+			headingTop: null,
+		}),
+		50 - 10,
+	);
+	assert.equal(pickerPageStep(256, 51.8), 5);
+	assert.equal(pickerPageStep(20, 50), 1);
+	assert.equal(pickerPageStep(0, 50), PICKER_PAGE_ROWS_FALLBACK);
+	assert.equal(pickerPageStep(256, 0), PICKER_PAGE_ROWS_FALLBACK);
+});
+
+test("revealing the active row brings its group heading into view when both fit", () => {
+	const options = [
+		{ value: "r/one", label: "Recent One", group: "Recents" },
+		{ value: "r/two", label: "Recent Two", group: "Recents" },
+		{
+			value: "s/three",
+			label: "Signed In Three",
+			group: "Signed in",
+			current: true,
+		},
+		{ value: "s/four", label: "Signed In Four", group: "Signed in" },
+	];
+	const view = mount({
+		open: true,
+		onClose: () => {},
+		title: "Model",
+		quick: { kind: "model" },
+		options,
+		onPick: () => {},
+	});
+	try {
+		const list = document.querySelector('[role="listbox"]');
+		const input = document.querySelector("input");
+		assert.ok(list, "model listbox mounted");
+		assert.equal(labelOf(marked()), "Signed In Three");
+		const headings = [...list.children].map((group) => group.firstElementChild);
+		assert.equal(headings.length, 2);
+		assert.ok(headings.every((node) => node?.tagName === "P"));
+		const rows = [...list.querySelectorAll('[role="option"]')];
+		assert.equal(rows.length, 4);
+		const listTop = 100;
+		// Content layout (px offset from list top): heading 0-24, row0 24-76,
+		// row1 78-130, heading 140-164, row2 164-216, row3 218-270.
+		const layout = [
+			[headings[0], 0, 24],
+			[rows[0], 24, 52],
+			[rows[1], 78, 52],
+			[headings[1], 140, 24],
+			[rows[2], 164, 52],
+			[rows[3], 218, 52],
+		];
+		Object.defineProperty(list, "clientHeight", {
+			value: 256,
+			configurable: true,
+		});
+		list.getBoundingClientRect = () => box(listTop, list.clientHeight);
+		for (const [element, offset, height] of layout) {
+			element.getBoundingClientRect = () =>
+				box(listTop + offset - list.scrollTop, height);
+		}
+		// Home while the list is scrolled 26px leaves the row at the fold with its
+		// heading above the viewport; the heading must come back with the row.
+		list.scrollTop = 26;
+		key(input, "Home");
+		assert.equal(labelOf(marked()), "Recent One");
+		assert.equal(
+			list.scrollTop,
+			0,
+			"Home aligns the first group heading with the list top, not its row",
+		);
+		// End reveals a row below the fold: block heading 140..270 (height 130)
+		// fits the 256px listbox, so the heading top meets the list top.
+		key(input, "End");
+		assert.equal(labelOf(marked()), "Signed In Four");
+		assert.equal(
+			list.scrollTop,
+			140,
+			"a below-the-fold row reveals with its group heading at the list top",
+		);
+		assert.equal(
+			headings[1].getBoundingClientRect().top,
+			listTop,
+			"heading top meets the list top",
+		);
+	} finally {
+		view.unmount();
+	}
+});
+
+test("PageDown/PageUp travel one rendered page of rows", () => {
+	const options = Array.from({ length: 14 }, (_, index) => ({
+		value: `p/model-${index}`,
+		label: `Model ${index}`,
+		group: "Signed in",
+	}));
+	const view = mount({
+		open: true,
+		onClose: () => {},
+		title: "Model",
+		options,
+	});
+	try {
+		const list = document.querySelector('[role="listbox"]');
+		const input = document.querySelector("input");
+		const rows = [...list.querySelectorAll('[role="option"]')];
+		assert.equal(rows.length, 14);
+		Object.defineProperty(list, "clientHeight", {
+			value: 260,
+			configurable: true,
+		});
+		list.getBoundingClientRect = () => box(100, 260);
+		const heading = list.children[0].firstElementChild;
+		heading.getBoundingClientRect = () => box(100 - list.scrollTop, 24);
+		rows.forEach((row, index) => {
+			row.getBoundingClientRect = () =>
+				box(100 + 24 + index * 52 - list.scrollTop, 50);
+		});
+		key(input, "PageDown");
+		assert.equal(
+			labelOf(marked()),
+			"Model 5",
+			"a 260px listbox with a 52px row pitch moves round(5 rows)",
+		);
+		assert.equal(announced(input)?.id, marked()?.id);
+		key(input, "PageDown");
+		assert.equal(labelOf(marked()), "Model 10");
+		key(input, "PageUp");
+		assert.equal(labelOf(marked()), "Model 5");
+	} finally {
+		view.unmount();
+	}
+});
+
+test("Home/End stay native with a query or modifiers, and modifier paging is ignored", async () => {
+	const options = Array.from({ length: 8 }, (_, index) => ({
+		value: `p/model-${index}`,
+		label: `Model ${index}`,
+		group: "Signed in",
+	}));
+	const view = mount({
+		open: true,
+		onClose: () => {},
+		title: "Model",
+		options,
+	});
+	try {
+		const input = document.querySelector("input");
+		const press = (name, init = {}) => {
+			const event = new dom.window.KeyboardEvent("keydown", {
+				key: name,
+				bubbles: true,
+				cancelable: true,
+				...init,
+			});
+			act(() => {
+				input.dispatchEvent(event);
+			});
+			return event;
+		};
+		for (const [name, init] of [
+			["PageDown", { ctrlKey: true }],
+			["PageDown", { shiftKey: true }],
+			["PageUp", { altKey: true }],
+			["Home", { shiftKey: true }],
+			["End", { metaKey: true }],
+		]) {
+			const event = press(name, init);
+			assert.equal(
+				event.defaultPrevented,
+				false,
+				`${name} with a modifier stays native`,
+			);
+			assert.equal(
+				labelOf(marked()),
+				"Model 0",
+				`${name} with a modifier does not move the highlight`,
+			);
+		}
+		await type(input, "Model");
+		key(input, "ArrowDown");
+		assert.equal(labelOf(marked()), "Model 1");
+		for (const name of ["Home", "End"]) {
+			const event = press(name);
+			assert.equal(
+				event.defaultPrevented,
+				false,
+				`${name} with a query stays native for the caret`,
+			);
+			assert.equal(
+				labelOf(marked()),
+				"Model 1",
+				`${name} with a query does not move the highlight`,
+			);
+		}
+		key(input, "PageDown");
+		assert.equal(
+			labelOf(marked()),
+			"Model 7",
+			"PageDown still pages the narrowed list",
 		);
 	} finally {
 		view.unmount();

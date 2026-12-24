@@ -33,8 +33,9 @@ globalThis.localStorage = {
 
 /*
  * A blob written by a build before `modelRecents` existed, at the version the
- * store ships today: no key, so zustand's default merge must leave the initial
- * `[]` in place with no migration step of its own.
+ * store ships today: no key, so the store's custom merge (which spreads the
+ * current state first) must leave the initial `[]` in place with no migration
+ * step of its own.
  */
 memory.set(
 	"ui-preferences-storage",
@@ -316,6 +317,50 @@ test("parseModelRecents caps the ring at MODEL_RECENTS_STORED", () => {
 	assert.equal(parsed[0].selector, "m/0");
 });
 
+test("parseModelRecents keeps the strongest entries when an oversized blob is capped", () => {
+	const weak = Array.from({ length: MODEL_RECENTS_STORED }, (_, index) => ({
+		selector: `weak/${index}`,
+		count: 1,
+		lastUsedAt: NOW - index * 1000,
+	}));
+	const strong = [
+		{ selector: "strong/most", count: 9, lastUsedAt: NOW - DAY_MS },
+		{ selector: "strong/recent", count: 2, lastUsedAt: NOW },
+	];
+	// Strongest entries sit LAST in the corrupted array, and the oldest of the
+	// weak tail would have been kept by an order-only slice.
+	const parsed = parseModelRecents([...weak, ...strong]);
+	assert.equal(parsed.length, MODEL_RECENTS_STORED);
+	assert.equal(parsed[0].selector, "strong/most");
+	assert.equal(parsed[1].selector, "strong/recent");
+	assert.equal(
+		parsed.some((entry) => entry.selector === "weak/23"),
+		false,
+		"the oldest weak entries are the ones dropped",
+	);
+	assert.equal(
+		parsed.some((entry) => entry.selector === "weak/0"),
+		true,
+		"the newest weak entries still fill the remaining slots",
+	);
+});
+
+test("a corrupted persisted modelRecents hydrates to a sanitised [] through the merge", async () => {
+	const before = memory.get("ui-preferences-storage");
+	const persisted = persistedUiPreferences(store.getState());
+	memory.set(
+		"ui-preferences-storage",
+		JSON.stringify({
+			state: { ...persisted, modelRecents: "garbage" },
+			version: UI_PREFERENCES_VERSION,
+		}),
+	);
+	await store.persist.rehydrate();
+	assert.deepEqual(store.getState().modelRecents, []);
+	memory.set("ui-preferences-storage", before);
+	await store.persist.rehydrate();
+});
+
 test("a persisted blob without modelRecents hydrates to [] with no migration step", () => {
 	// Read before any test writes: the state a real upgrade boots in.
 	assert.deepEqual(store.getState().modelRecents, []);
@@ -464,6 +509,107 @@ test("modelPickerOptions does not promote a needs-sign-in connect row", () => {
 	);
 });
 
+test("needs-sign-in and stale selectors do not consume a Recents slot", () => {
+	const rows = [
+		row({ selector: "a/one", model_id: "one", label: "One" }),
+		row({ selector: "b/two", model_id: "two", label: "Two", provider: "b" }),
+		row({
+			selector: "c/three",
+			model_id: "three",
+			label: "Three",
+			provider: "c",
+		}),
+		row({ selector: "d/four", model_id: "four", label: "Four", provider: "d" }),
+		row({ selector: "e/five", model_id: "five", label: "Five", provider: "e" }),
+		row({ selector: "f/six", model_id: "six", label: "Six", provider: "f" }),
+		row({
+			selector: "zai/glm-5",
+			model_id: "glm-5",
+			label: "GLM-5",
+			provider: "zai",
+			connected: false,
+		}),
+	];
+	const options = modelPickerOptions(rows, {
+		credentialsKnown: true,
+		recentSelectors: [
+			"zai/glm-5",
+			"retired/model",
+			"a/one",
+			"b/two",
+			"c/three",
+			"d/four",
+			"e/five",
+			"f/six",
+		],
+	});
+	const recents = options.filter((option) => option.group === "Recents");
+	assert.deepEqual(
+		recents.map((option) => option.value),
+		["a/one", "b/two", "c/three", "d/four", "e/five"],
+		"five eligible rows are promoted in order despite two ineligible ones first",
+	);
+	assert.equal(recents.length, MODEL_RECENTS_SHOWN);
+	assert.equal(
+		options.find((option) => option.value === "zai/glm-5")?.group,
+		"Needs sign-in",
+	);
+});
+
+test("promoted options preserve current, description and meta from their row", () => {
+	const rows = [
+		row({
+			selector: "anthropic/claude-opus-5",
+			model_id: "claude-opus-5",
+			label: "Claude Opus 5",
+			context_window: 200_000,
+			input_price: 15,
+			output_price: 75,
+		}),
+		row({
+			selector: "openai/gpt-6-luna",
+			model_id: "gpt-6-luna",
+			label: "GPT-6 Luna",
+			provider: "openai",
+			context_window: 400_000,
+			input_price: 1.25,
+			output_price: 10,
+		}),
+	];
+	const plain = modelPickerOptions(rows, {
+		credentialsKnown: true,
+		shownSelector: "anthropic/claude-opus-5",
+	});
+	const promoted = modelPickerOptions(rows, {
+		credentialsKnown: true,
+		shownSelector: "anthropic/claude-opus-5",
+		recentSelectors: ["openai/gpt-6-luna", "anthropic/claude-opus-5"],
+	});
+	const base = new Map(plain.map((option) => [option.value, option]));
+	const recents = promoted.filter((option) => option.group === "Recents");
+	assert.deepEqual(
+		recents.map((option) => option.value),
+		["openai/gpt-6-luna", "anthropic/claude-opus-5"],
+	);
+	for (const option of recents) {
+		const original = base.get(option.value);
+		assert.ok(original, `${option.value} has an unpromoted original`);
+		assert.equal(option.label, original.label);
+		assert.equal(option.description, original.description);
+		assert.equal(option.meta, original.meta);
+		assert.equal(option.current, original.current);
+	}
+	const currentRecent = recents.find(
+		(option) => option.value === "anthropic/claude-opus-5",
+	);
+	assert.equal(currentRecent?.current, true, "current survives promotion");
+	assert.ok(currentRecent?.meta, "meta still carries the context window");
+	assert.ok(
+		currentRecent?.description.includes("15"),
+		"description still carries the price pair",
+	);
+});
+
 const PICKERS_SOURCE = readFileSync(
 	join(ROOT, "src/renderer/src/features/chat/pickers/destination-pickers.tsx"),
 	"utf8",
@@ -476,7 +622,7 @@ test("ModelPicker passes ranked recentSelectors into modelPickerOptions", () => 
 	);
 	assert.match(
 		PICKERS_SOURCE,
-		/const recentSelectors = useMemo\(\s*\(\) => rankRecentModels\(parseModelRecents\(modelRecents\), Date\.now\(\)\),\s*\[modelRecents\],\s*\);/,
+		/const recentSelectors = useMemo\(\s*\(\) =>\s*rankRecentModels\(\s*parseModelRecents\(modelRecents\),\s*Date\.now\(\),\s*MODEL_RECENTS_STORED,\s*\),\s*\[modelRecents\],\s*\);/,
 	);
 	assert.match(
 		PICKERS_SOURCE,

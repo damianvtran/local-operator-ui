@@ -1163,9 +1163,10 @@ type UiPreferencesState = {
 	 * fact about the person, not about any one session, and it is most useful
 	 * exactly when the window has just been reopened, so the ring rides this
 	 * store's persistence like `profileRecents` does. A fresh install, and a blob
-	 * written before this key existed, both read `[]` - zustand's default merge
-	 * keeps the initial value for a key the persisted blob lacks, so this key
-	 * needs no step of its own in the migration, and the version the file ships
+	 * written before this key existed, both read `[]` - the custom `merge`
+	 * (`mergePersistedUiPreferences`) spreads the current state first, so a key
+	 * the persisted blob lacks keeps its initial value, and this key needs no
+	 * step of its own in the migration, and the version the file ships
 	 * is not its either: `UI_PREFERENCES_VERSION` moved once, to retire
 	 * `chatMeasureWidth`, a different key (whose note carries the story). A v1
 	 * blob carrying BOTH keys is pinned by `scripts/palette-recents.test.mjs`, which proves the step
@@ -1193,8 +1194,10 @@ type UiPreferencesState = {
 	 * WHY GLOBAL AND PERSISTED. The catalogue is the same in every conversation
 	 * and the user's habits outlive one window, so the ring rides this store's
 	 * persistence like `profileRecents` does. A fresh install and a blob written
-	 * before this key existed both read `[]` - zustand's default merge keeps the
-	 * initial value for a key the persisted blob lacks, so no migration step is
+	 * before this key existed both read `[]` - this store uses a custom `merge`
+	 * (`mergePersistedUiPreferences`) that spreads the current state first, so a
+	 * key the blob lacks keeps its initial value, and a value the blob DOES
+	 * carry is re-sanitised through `parseModelRecents`. No migration step is
 	 * needed here.
 	 */
 	modelRecents: ModelRecent[];
@@ -3111,6 +3114,14 @@ export function mergePersistedUiPreferences(
 		 * Keeping them here also keeps unrelated writes/migrations non-destructive.
 		 */
 		shortcutBindings: sanitizeShortcutBindings(blob.shortcutBindings),
+		/*
+		 * The model picker's Recents ring is re-sanitised for the same reason as
+		 * the shortcut overrides: a hand-edited or half-written blob reaches the
+		 * picker through `...rest`, and this store's custom `merge` runs where the
+		 * setters do not, so `parseModelRecents` is the only door that validates
+		 * shape, count and timestamps.
+		 */
+		modelRecents: parseModelRecents(blob.modelRecents),
 		/*
 		 * The palette's order is re-validated here as well as in the v7 step, because
 		 * this is the door a blob with a hand-edited `paletteSort` reaches the state
