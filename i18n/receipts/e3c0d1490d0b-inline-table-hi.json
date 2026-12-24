@@ -1,0 +1,26 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "e3c0d1490d0b-inline-table-hi",
+  "date": "2026-12-24",
+  "locale": "hi",
+  "namespace": "ui.chat.canonical",
+  "independence": "Independent i18n auditor; read-only in ~/local-operator-ui/.worktrees/inline-ui-ergonomics @ b72b3ae8e0; wrote no translation, catalogue or code change and patched nothing. Not the translator (i18n-translator).",
+  "scope": "Delta audit of the 7 added ui.chat.canonical.inline_ui.table.* keys at b72b3ae8e0 for hi: English catalogue + context sidecars, core glossary, hi style guide, sibling inline_ui copy idioms and ICU render at sample counts. Existing 646 keys byte-identical to base dcf61b5274; no key added, removed or changed outside the 7.",
+  "status": "passed",
+  "sha256": {
+    "hi": "1b8e790af621f7ad03b30da2644d15ca080f1f9636f0b7969cedb804226c6ed1",
+    "en": "9e08ef977b1a8d3796fbd6d14e64fa716f61f87abf42f8e4c7facc6fc9340527"
+  },
+  "checks": {
+    "key_set": "the 7 added keys (copy_csv, copy_json, copy_markdown, no_matches, rows_shown, search, sort_column) sit at the English key positions; JSON parses; 646 existing keys unchanged against base dcf61b5274",
+    "placeholders_and_icu": "rows_shown keeps {shown, number} and {total, number} and sort_column keeps {column}, names byte-identical to English; plural categories: hi one (0 and 1) / other, per the hi guide; rendered through intl-messageformat at shown/total 0/0, 1/1, 1/3, 2/5, 3/9, 21/21, 22/22, 11/1000000, 0/1",
+    "markup_tokens": "plain UI strings; CSV, JSON and Markdown kept as technology names; no backticks, commands or identifiers to preserve",
+    "length": "context sidecars declare no maxCells/maxChars for this namespace; 2-3 word tooltips/accessible names and a short count line match the English budget",
+    "idiom_and_precedent": "copy_csv/json/markdown use the shipped X के रूप में कॉपी करें idiom (ui.chat.transcript_copy.menu.copy_markdown is byte-identical); no_matches follows कोई मेल खाती ... नहीं; search follows एजेंट खोजें; sort_column is byte-identical to ui.projects.project_filters_panel.sort_by_key; rows_shown uses the existing {total} में से {shown} order and renders 9 में से 3 पंक्तियाँ, 3 में से 1 पंक्ति",
+    "rtl": "not applicable (LTR locale)",
+    "findings": "no BLOCKER, MAJOR, MINOR or NIT",
+    "validators": "generate --check, check-duplicates, check-strings, context-parity, check-coverage (--allowance-base dcf61b5274), check-added-strings (--base dcf61b5274) and ledger-check green at the recorded bytes"
+  },
+  "findings": []
+}

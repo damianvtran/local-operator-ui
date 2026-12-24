@@ -4837,8 +4837,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
-			"target_sha256": "2fbbc2d4d97f3f28cea191637d3f2c96b0632e41221459bc26726c42ae6779d7",
+			"source_sha256": "9e08ef977b1a8d3796fbd6d14e64fa716f61f87abf42f8e4c7facc6fc9340527",
+			"target_sha256": "a22a6c1c8e6d53e6cf5b433edfc1470e1f04b63812f939ec0ab7759069292773",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-6",
@@ -4848,37 +4848,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-6",
-					"date": "2026-12-23",
-					"result": "clean-with-findings",
-					"instance": "791ddab1baaa-access-ended-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/791ddab1baaa-access-ended-es.json",
-					"receipt_sha256": "3ea185ff99a6aaf319623b59e396ea468e8d62877b8ca9f84abdfb51e3d3b4e2",
-					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
-					"note": "First audit of the access_ended copy; findings: ES-1 NIT. Same model as the translator, different session."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-					"date": "2026-12-23",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "ede9ace1e5a7-access-ended2-es",
+					"instance": "e3c0d1490d0b-inline-table-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-es.json",
-					"receipt_sha256": "b10ecbc1cf262c01f8963ba69756e581a882a1afe99507e977f019691f5ce76d",
-					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
-					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-table-es.json",
+					"receipt_sha256": "835759b345898f1c0dd024c3e7f759d1324fcedfcd1da2c8bd9bd8df82475d64",
+					"scope": "Delta audit of the 7 added ui.chat.canonical.inline_ui.table.* keys at b72b3ae8e0 (es); English source + context sidecars, glossary, es style guide, shipped precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -6187,6 +6170,47 @@
 							"receipt_sha256": "a7de722d26692d8ab0bfcd92a011e1b12e49c91e55388a691c687281af180c22",
 							"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
 							"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+					"target_sha256": "2fbbc2d4d97f3f28cea191637d3f2c96b0632e41221459bc26726c42ae6779d7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-6",
+							"date": "2026-12-23",
+							"result": "clean-with-findings",
+							"instance": "791ddab1baaa-access-ended-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/791ddab1baaa-access-ended-es.json",
+							"receipt_sha256": "3ea185ff99a6aaf319623b59e396ea468e8d62877b8ca9f84abdfb51e3d3b4e2",
+							"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+							"note": "First audit of the access_ended copy; findings: ES-1 NIT. Same model as the translator, different session."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "ede9ace1e5a7-access-ended2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-es.json",
+							"receipt_sha256": "b10ecbc1cf262c01f8963ba69756e581a882a1afe99507e977f019691f5ce76d",
+							"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
+							"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
 						}
 					],
 					"status": "audited"
@@ -7816,8 +7840,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
-			"target_sha256": "969d79de5143df36f7a05ded4c5c30e856ddba51e3ea23978f11f7b62dd756f0",
+			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+			"target_sha256": "7d6dffb2c00b1a6cbeae766d1052651261c5a87254b86d4894f669b66bccd5f2",
 			"translator": {
 				"agent": "coder",
 				"model": "openai/gpt-6.2-sol",
@@ -7826,20 +7850,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "3502a24913f3",
+					"instance": "e3c0d1490d0b-inline-chart-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3502a24913f3.json",
-					"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
-					"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-es.json",
+					"receipt_sha256": "dc0ae78db2dc8427b0e70bb06fb1211588f8be1bee71ba6e77cec673e2e01946",
+					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (es); English source + context sidecars, glossary, es style guide, shipped chart and image-action precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -7864,6 +7889,29 @@
 							"receipt_sha256": "78b3c0787f5961e3103420bbd86786c17341c3c6df4acd40860ccd773d483795",
 							"scope": "PR #2137 round 1 @ 865f4cd",
 							"note": "Auditor (reviewer 4294254e545e) and translator (desktop coder) share served model anthropic/claude-opus-5-5: disclosed. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
+					"target_sha256": "969d79de5143df36f7a05ded4c5c30e856ddba51e3ea23978f11f7b62dd756f0",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "3502a24913f3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3502a24913f3.json",
+							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
+							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
 						}
 					],
 					"status": "audited"
@@ -27994,8 +28042,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
-			"target_sha256": "e70faef990221acbc1e9358830ede1619084e5d5eefe112aa13e7880dfb13f48",
+			"source_sha256": "9e08ef977b1a8d3796fbd6d14e64fa716f61f87abf42f8e4c7facc6fc9340527",
+			"target_sha256": "9507ef7335fc14c422593368b094156fd0b5fe58cd5d6fff305ee36001b466b0",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-6",
@@ -28005,37 +28053,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-					"date": "2026-12-23",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "ede9ace1e5a7-access-ended2-fr",
+					"instance": "e3c0d1490d0b-inline-table-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-fr.json",
-					"receipt_sha256": "5aa413ed7c53b79ef71dcf0e88410bddab404258107bc9544702b8ea16481c16",
-					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
-					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-6",
-					"date": "2026-12-23",
-					"result": "clean-with-findings",
-					"instance": "fdfd7e275f45-access-ended-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/fdfd7e275f45-access-ended-fr.json",
-					"receipt_sha256": "58b434b29817c9c47071ce18a26fceb15a88d14dfb958219ef2365277a336579",
-					"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
-					"note": "Fresh second audit of the current access_ended copy; findings: FR-B1 NIT, open. Same model as the authors, different session."
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-table-fr.json",
+					"receipt_sha256": "66cf0cbe390f08cb3eb0530fde9b8bbd74faa2dcd075682f944d8d681db2cff7",
+					"scope": "Delta audit of the 7 added ui.chat.canonical.inline_ui.table.* keys at b72b3ae8e0 (fr); English source + context sidecars, glossary, fr style guide, shipped precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -29422,6 +29453,47 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+					"target_sha256": "e70faef990221acbc1e9358830ede1619084e5d5eefe112aa13e7880dfb13f48",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "ede9ace1e5a7-access-ended2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-fr.json",
+							"receipt_sha256": "5aa413ed7c53b79ef71dcf0e88410bddab404258107bc9544702b8ea16481c16",
+							"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
+							"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-6",
+							"date": "2026-12-23",
+							"result": "clean-with-findings",
+							"instance": "fdfd7e275f45-access-ended-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/fdfd7e275f45-access-ended-fr.json",
+							"receipt_sha256": "58b434b29817c9c47071ce18a26fceb15a88d14dfb958219ef2365277a336579",
+							"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
+							"note": "Fresh second audit of the current access_ended copy; findings: FR-B1 NIT, open. Same model as the authors, different session."
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},
@@ -31103,8 +31175,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
-			"target_sha256": "493a83cdfd3d824758542416354a2ab660d845fa1a544925ba8d9a08e2be187f",
+			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+			"target_sha256": "4fcd59bf6205c6f45f4c85d6a4942a39e4288278ed5d5cc71894286f0ee46893",
 			"translator": {
 				"agent": "coder",
 				"model": "openai/gpt-6.2-sol",
@@ -31113,20 +31185,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "3502a24913f3",
+					"instance": "e3c0d1490d0b-inline-chart-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3502a24913f3.json",
-					"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
-					"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-fr.json",
+					"receipt_sha256": "529e2081d30a899bdc2b89ff3f43f3a91c77ccc8e3c5dd8f780700d4fd0a75ed",
+					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (fr); English source + context sidecars, glossary, fr style guide, shipped chart and image-action precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -31151,6 +31224,29 @@
 							"receipt_sha256": "11fa343c262ce0fad9e2e83e46533a4f7c7161431d91c7c8708e8072c4769253",
 							"scope": "PR #2137 round 1 @ 865f4cd",
 							"note": "Auditor (reviewer 4294254e545e) and translator (desktop coder) share served model anthropic/claude-opus-5-5: disclosed. Findings deferred in receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
+					"target_sha256": "493a83cdfd3d824758542416354a2ab660d845fa1a544925ba8d9a08e2be187f",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "3502a24913f3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3502a24913f3.json",
+							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
+							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
 						}
 					],
 					"status": "audited"
@@ -51701,8 +51797,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
-			"target_sha256": "ef64a61d97375978d0af9d020fbb8b2a5d0db7d49c1ef73d5427b15075a2b437",
+			"source_sha256": "9e08ef977b1a8d3796fbd6d14e64fa716f61f87abf42f8e4c7facc6fc9340527",
+			"target_sha256": "1b8e790af621f7ad03b30da2644d15ca080f1f9636f0b7969cedb804226c6ed1",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-6",
@@ -51712,37 +51808,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-					"date": "2026-12-23",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "ede9ace1e5a7-access-ended2-hi",
+					"instance": "e3c0d1490d0b-inline-table-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-hi.json",
-					"receipt_sha256": "62469febc9c31a6ae5753e25f0ec463d79d1ccde719713c9aa980b9dc9be531a",
-					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
-					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-6",
-					"date": "2026-12-23",
-					"result": "clean",
-					"instance": "fdfd7e275f45-access-ended-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/fdfd7e275f45-access-ended-hi.json",
-					"receipt_sha256": "89611c0f39f81458284491b0b45cba62156e36b4fc6898cb4b73dc2197675103",
-					"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
-					"note": "Fresh second audit of the current access_ended copy; findings: none. Same model as the translator, different session."
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-table-hi.json",
+					"receipt_sha256": "2b775ab55439e6d344cb6f1251915685ad02651138e09016cf4b1bd60e14dfec",
+					"scope": "Delta audit of the 7 added ui.chat.canonical.inline_ui.table.* keys at b72b3ae8e0 (hi); English source + context sidecars, glossary, hi style guide, shipped precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -53102,6 +53181,47 @@
 							"receipt_sha256": "9b4c8bab467e2d8898d6459c5d5a324dbf36ef93f6a0438997fccb95bc55084f",
 							"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
 							"note": "First audit of the access_ended copy; findings: HI-1 MINOR. Same model as the translator, different session."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+					"target_sha256": "ef64a61d97375978d0af9d020fbb8b2a5d0db7d49c1ef73d5427b15075a2b437",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "ede9ace1e5a7-access-ended2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-hi.json",
+							"receipt_sha256": "62469febc9c31a6ae5753e25f0ec463d79d1ccde719713c9aa980b9dc9be531a",
+							"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
+							"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-6",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "fdfd7e275f45-access-ended-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/fdfd7e275f45-access-ended-hi.json",
+							"receipt_sha256": "89611c0f39f81458284491b0b45cba62156e36b4fc6898cb4b73dc2197675103",
+							"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
+							"note": "Fresh second audit of the current access_ended copy; findings: none. Same model as the translator, different session."
 						}
 					],
 					"status": "audited"
@@ -54727,8 +54847,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
-			"target_sha256": "7d0032af6814eb669d7f1996a2ffe95daf1957f6e10caec6e103b4b2ff96163c",
+			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+			"target_sha256": "7c090ca5a4fe8f2aa911a7757648afec2cbe37c98f1b9eb41260a5f06005328c",
 			"translator": {
 				"agent": "coder",
 				"model": "openai/gpt-6.2-sol",
@@ -54737,20 +54857,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "3502a24913f3",
+					"instance": "e3c0d1490d0b-inline-chart-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3502a24913f3.json",
-					"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
-					"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-hi.json",
+					"receipt_sha256": "c565df2d39061dd00fdff23b9ecd108b88059fb7eefbb79709301850bef7b2f3",
+					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (hi); English source + context sidecars, glossary, hi style guide, shipped chart and image-action precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -54775,6 +54896,29 @@
 							"receipt_sha256": "75271cfa82640d965da69befb19db5143d92571ff5d243338534f1a7064e0adc",
 							"scope": "PR #2137 round 2 (hi data_toggle fix) on 865f4cd",
 							"note": "Auditor (reviewer 4294254e545e) and translator (desktop coder) share served model anthropic/claude-opus-5-5: disclosed. Round-1 hi-M1 resolved."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
+					"target_sha256": "7d0032af6814eb669d7f1996a2ffe95daf1957f6e10caec6e103b4b2ff96163c",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "3502a24913f3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3502a24913f3.json",
+							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
+							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
 						}
 					],
 					"status": "audited"
@@ -74937,8 +75081,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
-			"target_sha256": "5301bc67deb233066e49f95c69f4bbd73e0d7ae932776ff7dc8846025a987512",
+			"source_sha256": "9e08ef977b1a8d3796fbd6d14e64fa716f61f87abf42f8e4c7facc6fc9340527",
+			"target_sha256": "f4dc9b4f46b674c71a283165cc375a7bc720635b68d19274749d4ac38b1d421e",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-6",
@@ -74948,37 +75092,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-6",
-					"date": "2026-12-23",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "791ddab1baaa-access-ended-ru",
+					"instance": "e3c0d1490d0b-inline-table-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/791ddab1baaa-access-ended-ru.json",
-					"receipt_sha256": "bfd70e234b02ac236bde85865be0cffe3ec7b531dee95f717318289d84061b95",
-					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
-					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-					"date": "2026-12-23",
-					"result": "clean",
-					"instance": "ede9ace1e5a7-access-ended2-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-ru.json",
-					"receipt_sha256": "ccebd49c45353f0019bd7ba2202ef75b3198e759d6c8ab09af0d32e7cf206b32",
-					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
-					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-table-ru.json",
+					"receipt_sha256": "f908732e8f4eebb98a947297ebbea46e3f2148db62ba9ae395cef1b77637aed2",
+					"scope": "Delta audit of the 7 added ui.chat.canonical.inline_ui.table.* keys at b72b3ae8e0 (ru); English source + context sidecars, glossary, ru style guide, shipped precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -76290,6 +76417,47 @@
 							"receipt_sha256": "e8a7659b4ac677910a2b4b656c76b1d3cb677e367b6693cffdc6decfd8b171fc",
 							"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
 							"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+					"target_sha256": "5301bc67deb233066e49f95c69f4bbd73e0d7ae932776ff7dc8846025a987512",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-6",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "791ddab1baaa-access-ended-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/791ddab1baaa-access-ended-ru.json",
+							"receipt_sha256": "bfd70e234b02ac236bde85865be0cffe3ec7b531dee95f717318289d84061b95",
+							"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+							"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "ede9ace1e5a7-access-ended2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-ru.json",
+							"receipt_sha256": "ccebd49c45353f0019bd7ba2202ef75b3198e759d6c8ab09af0d32e7cf206b32",
+							"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
+							"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
 						}
 					],
 					"status": "audited"
@@ -77946,8 +78114,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
-			"target_sha256": "8f483b29fe862f9719493f088bb9e1e1c5c2360ad2818a915e6ad4f7dcf44d19",
+			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+			"target_sha256": "37121967494bb0515b936681aadadda77ebaede31145e7d4eadcb8795cd3d653",
 			"translator": {
 				"agent": "coder",
 				"model": "openai/gpt-6.2-sol",
@@ -77956,20 +78124,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "3502a24913f3",
+					"instance": "e3c0d1490d0b-inline-chart-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3502a24913f3.json",
-					"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
-					"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ru.json",
+					"receipt_sha256": "0a9c05739692436d721ce8fd788abc2946d857574036d8b2ac4ce37b10a18c82",
+					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ru); English source + context sidecars, glossary, ru style guide, shipped chart and image-action precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -77994,6 +78163,29 @@
 							"receipt_sha256": "99f1a22a252eba023d6b65c538f3acff1e68a5991694a908c532a5c6dbbe4d39",
 							"scope": "PR #2137 round 1 @ 865f4cd",
 							"note": "Auditor (reviewer 4294254e545e) and translator (desktop coder) share served model anthropic/claude-opus-5-5: disclosed. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
+					"target_sha256": "8f483b29fe862f9719493f088bb9e1e1c5c2360ad2818a915e6ad4f7dcf44d19",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "3502a24913f3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3502a24913f3.json",
+							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
+							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
 						}
 					],
 					"status": "audited"
@@ -98217,8 +98409,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
-			"target_sha256": "032bb2ec20aab39b7326d6eb3edc90cf8271f2c082eccb418c8612e2d46b2a35",
+			"source_sha256": "9e08ef977b1a8d3796fbd6d14e64fa716f61f87abf42f8e4c7facc6fc9340527",
+			"target_sha256": "e0189d658e3cff0e776798f9c8b32b54359e56f3ff66603dd9b226fb53e0a574",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-6",
@@ -98228,37 +98420,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-6",
-					"date": "2026-12-23",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "791ddab1baaa-access-ended-ur",
+					"instance": "e3c0d1490d0b-inline-table-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/791ddab1baaa-access-ended-ur.json",
-					"receipt_sha256": "0465aa968702eb776cb49568e0a36c162418606af9c3ad7677a9af2cc6d9b961",
-					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
-					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-					"date": "2026-12-23",
-					"result": "clean",
-					"instance": "ede9ace1e5a7-access-ended2-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-ur.json",
-					"receipt_sha256": "0ba979f71e83f3ceb5fc39a0d261de4da3088a7f8efd3ece579cd3edc4318667",
-					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
-					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-table-ur.json",
+					"receipt_sha256": "5728678ef04e77cfcf17197899f2bed16c109d62f608fb1bebd9ea49c69fcbeb",
+					"scope": "Delta audit of the 7 added ui.chat.canonical.inline_ui.table.* keys at b72b3ae8e0 (ur); English source + context sidecars, glossary, ur style guide, shipped precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -99638,6 +99813,47 @@
 							"receipt_sha256": "d46b78d0a1010ef99cc54a9d609304289c56bb0206672c7867736e784a63fa06",
 							"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
 							"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+					"target_sha256": "032bb2ec20aab39b7326d6eb3edc90cf8271f2c082eccb418c8612e2d46b2a35",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-6",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "791ddab1baaa-access-ended-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/791ddab1baaa-access-ended-ur.json",
+							"receipt_sha256": "0465aa968702eb776cb49568e0a36c162418606af9c3ad7677a9af2cc6d9b961",
+							"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+							"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "ede9ace1e5a7-access-ended2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-ur.json",
+							"receipt_sha256": "0ba979f71e83f3ceb5fc39a0d261de4da3088a7f8efd3ece579cd3edc4318667",
+							"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
+							"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
 						}
 					],
 					"status": "audited"
@@ -101269,8 +101485,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
-			"target_sha256": "44d75714850f88d1d608aa02b71f40c3d24b553a8f3966b0ef56fee3744e6124",
+			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+			"target_sha256": "80ae4651d6ab92e8a0c8729b344a298200b372b11c822821f3713af48f42a0c4",
 			"translator": {
 				"agent": "coder",
 				"model": "openai/gpt-6.2-sol",
@@ -101279,20 +101495,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "3502a24913f3",
+					"instance": "e3c0d1490d0b-inline-chart-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3502a24913f3.json",
-					"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
-					"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ur.json",
+					"receipt_sha256": "b0ff930e6884398574a1742089c4deb5e4e5c38aae56941540e8c3412ab6216b",
+					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ur); English source + context sidecars, glossary, ur style guide, shipped chart and image-action precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -101317,6 +101534,29 @@
 							"receipt_sha256": "df0004bc16d5ca8e1025174767daf4536e34e87eb46ca57f57dd005bffa08f65",
 							"scope": "PR #2137 round 1 @ 865f4cd",
 							"note": "Auditor (reviewer 4294254e545e) and translator (desktop coder) share served model anthropic/claude-opus-5-5: disclosed. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
+					"target_sha256": "44d75714850f88d1d608aa02b71f40c3d24b553a8f3966b0ef56fee3744e6124",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "3502a24913f3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3502a24913f3.json",
+							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
+							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
 						}
 					],
 					"status": "audited"
@@ -121457,8 +121697,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
-			"target_sha256": "7a024a46cd04465c922baa7039c21ba66db6d59a6aeeb6504862813300b76f90",
+			"source_sha256": "9e08ef977b1a8d3796fbd6d14e64fa716f61f87abf42f8e4c7facc6fc9340527",
+			"target_sha256": "7fb1b4df6ecb46f88eec75024545ef2fcc3d43450709474adbe89f268a05ccfd",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-6",
@@ -121468,37 +121708,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-6",
-					"date": "2026-12-23",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "791ddab1baaa-access-ended-vi",
+					"instance": "e3c0d1490d0b-inline-table-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/791ddab1baaa-access-ended-vi.json",
-					"receipt_sha256": "53f02e784ca08acbddc708ae450f4e0d9ac7224de7c960482cc2efd53eea4dd4",
-					"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
-					"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-					"date": "2026-12-23",
-					"result": "clean",
-					"instance": "ede9ace1e5a7-access-ended2-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-vi.json",
-					"receipt_sha256": "7ed72eafee3add5d8fe5e92c0cae58f703be98b659d713e6b3b08799380ddd30",
-					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
-					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-table-vi.json",
+					"receipt_sha256": "9d3a6f3ac660866c3beb81e69de0c81889f3f63821ec0cec9e5d2107840d0ce8",
+					"scope": "Delta audit of the 7 added ui.chat.canonical.inline_ui.table.* keys at b72b3ae8e0 (vi); English source + context sidecars, glossary, vi style guide, shipped precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -122846,6 +123069,47 @@
 							"receipt_sha256": "e82c88e06632dfe5c55b6cbef22c547a6b49c6551be52f7509fcd2cf305fae86",
 							"scope": "Context-only delta 4034bfd446..fbec257a0235d3146b387377742cbaa5060adf1e within full PR a0c297cbeb34b37f73152beca06563e8fa348f18..fbec257a0235d3146b387377742cbaa5060adf1e: revised English context for subscription_limit and subscription_limit_reset; 5 provider-limit keys re-audited; targets and English catalogue byte-identical since r3.",
 							"note": "R4 delta re-audit (revised context e9dda148): 5 provider-limit keys across 7 locales; 0 findings. r3 retained; r4 binds current English, context and target bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+					"target_sha256": "7a024a46cd04465c922baa7039c21ba66db6d59a6aeeb6504862813300b76f90",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-6",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "791ddab1baaa-access-ended-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/791ddab1baaa-access-ended-vi.json",
+							"receipt_sha256": "53f02e784ca08acbddc708ae450f4e0d9ac7224de7c960482cc2efd53eea4dd4",
+							"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
+							"note": "First audit of the access_ended copy; findings: none. Same model as the translator, different session."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "ede9ace1e5a7-access-ended2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-vi.json",
+							"receipt_sha256": "7ed72eafee3add5d8fe5e92c0cae58f703be98b659d713e6b3b08799380ddd30",
+							"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
+							"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
 						}
 					],
 					"status": "audited"
@@ -124512,8 +124776,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
-			"target_sha256": "a3e4d5855e666328beaeffba315b2da4ab3c4ff9f06ff7669b6b753aa8ec5370",
+			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+			"target_sha256": "b363029a4d98e917da743a15fbe614af58ac4098a5aed0da258c7272fd9fbd81",
 			"translator": {
 				"agent": "coder",
 				"model": "openai/gpt-6.2-sol",
@@ -124522,20 +124786,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "3502a24913f3",
+					"instance": "e3c0d1490d0b-inline-chart-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3502a24913f3.json",
-					"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
-					"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-vi.json",
+					"receipt_sha256": "1dea558e55e4ffa5e80f4078de4d5660a034a31dfbe53c0079faf0bb7f51fcf6",
+					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (vi); English source + context sidecars, glossary, vi style guide, shipped chart and image-action precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -124560,6 +124825,29 @@
 							"receipt_sha256": "b5a309b9084e7322c9ad712a468451d23ae50c8114ba2bd603ad7f5ed93e2fc7",
 							"scope": "PR #2137 round 1 @ 865f4cd",
 							"note": "Auditor (reviewer 4294254e545e) and translator (desktop coder) share served model anthropic/claude-opus-5-5: disclosed. Findings deferred in receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
+					"target_sha256": "a3e4d5855e666328beaeffba315b2da4ab3c4ff9f06ff7669b6b753aa8ec5370",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "3502a24913f3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3502a24913f3.json",
+							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
+							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
 						}
 					],
 					"status": "audited"
@@ -145453,8 +145741,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.canonical",
-			"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
-			"target_sha256": "72eeebf5d385c865b83b15dfe0d6d973e75bee0bfe2b248332fa630d833547d8",
+			"source_sha256": "9e08ef977b1a8d3796fbd6d14e64fa716f61f87abf42f8e4c7facc6fc9340527",
+			"target_sha256": "cd7dfd84ae6c1fffc21dc233283acd9bb32dc34b9a7ddc85eaf5b5cb73eda16b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "anthropic/claude-opus-5-6",
@@ -145464,37 +145752,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
-					"date": "2026-12-23",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "ede9ace1e5a7-access-ended2-zh-cn",
+					"instance": "e3c0d1490d0b-inline-table-zh-cn",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-zh-cn.json",
-					"receipt_sha256": "eeaab5b76eeefd28b99d28165ab656425cdebab41deafccb90c8a38b495e29bd",
-					"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
-					"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-6",
-					"date": "2026-12-23",
-					"result": "clean",
-					"instance": "fdfd7e275f45-access-ended-zh-cn",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/fdfd7e275f45-access-ended-zh-cn.json",
-					"receipt_sha256": "76a8a6fe03924ebcd8ca47b767c135a36d38d32a6e20547c0b11e5e9e2f0d03b",
-					"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
-					"note": "Fresh second audit of the current access_ended copy; findings: none. Same model as the translator, different session."
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-table-zh-cn.json",
+					"receipt_sha256": "9bef291a4f2f146940183bac7d965ef93e890b1bb9cec90944f242e0555d76e3",
+					"scope": "Delta audit of the 7 added ui.chat.canonical.inline_ui.table.* keys at b72b3ae8e0 (zh-CN); English source + context sidecars, glossary, zh-CN style guide, shipped precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -146842,6 +147113,47 @@
 							"receipt_sha256": "e576eefd5909de28c7a5d4abaaa77fa25a3d97859f199e194bf6905aee5f270a",
 							"scope": "Delta audit of 4 new keys at fad9dd3fa5: ui.chat.canonical.access_ended.{title,detail_device,detail} and ui.chat.composer.placeholder.access_ended; all other keys unchanged against c442c621c5.",
 							"note": "First audit of the access_ended copy; findings: ZH-1 MINOR. Same model as the translator, different session."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "bb65a1cbe2034f0afc902ef90d18c8c605f4fb8e174927bc2f7804077c35e251",
+					"target_sha256": "72eeebf5d385c865b83b15dfe0d6d973e75bee0bfe2b248332fa630d833547d8",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "ede9ace1e5a7-access-ended2-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/ede9ace1e5a7-access-ended2-zh-cn.json",
+							"receipt_sha256": "eeaab5b76eeefd28b99d28165ab656425cdebab41deafccb90c8a38b495e29bd",
+							"scope": "Second independent audit of all four access_ended strings (7 locales) at 655c7dc8a7; read with en context sidecars, core glossary and locale style guide at core origin/main. Static audit; no rendered evidence.",
+							"note": "Second independent audit; no findings. Ran on provider fallback openrouter/deepseek/deepseek-v4.1-flash-1214. Byte-verified 655c7dc8a7."
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-6",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "fdfd7e275f45-access-ended-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/fdfd7e275f45-access-ended-zh-cn.json",
+							"receipt_sha256": "76a8a6fe03924ebcd8ca47b767c135a36d38d32a6e20547c0b11e5e9e2f0d03b",
+							"scope": "ui.chat.canonical.access_ended.{title,detail_device,detail} at 655c7dc8a7; all other keys unchanged against c442c621c5.",
+							"note": "Fresh second audit of the current access_ended copy; findings: none. Same model as the translator, different session."
 						}
 					],
 					"status": "audited"
@@ -148503,8 +148815,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
-			"target_sha256": "24efbd7da6cbf864088c6593e6e7086cf069d0b18803f47c3415b01d8bac2bb9",
+			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+			"target_sha256": "0e7399b9d48308ebd866e7ab26547d3a29ec11e98703b9e70fb4e8a40f28b152",
 			"translator": {
 				"agent": "coder",
 				"model": "openai/gpt-6.2-sol",
@@ -148513,20 +148825,21 @@
 			},
 			"auditors": [
 				{
-					"agent": "reviewer",
-					"model": "openai/gpt-6.2-sol",
-					"date": "2026-11-30",
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-24",
 					"result": "clean",
-					"instance": "3502a24913f3",
+					"instance": "e3c0d1490d0b-inline-chart-zh-cn",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/3502a24913f3.json",
-					"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
-					"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-zh-cn.json",
+					"receipt_sha256": "7b049e17269edfac1a95e57ad07784223eff5d4ddee5a262d83a7cb745d16ce0",
+					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (zh-CN); English source + context sidecars, glossary, zh-CN style guide, shipped chart and image-action precedents; zero findings.",
+					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 				}
 			],
 			"status": "audited",
@@ -148551,6 +148864,29 @@
 							"receipt_sha256": "350f84265e5bc9a0de3ed09b93a86deeb2fd9f92030ce158ab42ceb49390f5c8",
 							"scope": "PR #2137 round 1 @ 865f4cd",
 							"note": "Auditor (reviewer 4294254e545e) and translator (desktop coder) share served model anthropic/claude-opus-5-5: disclosed. Findings deferred in receipt."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8f992b83ce3c2791dff51476484dd0bbe8a8c359b5806f7bd2ae995f4e7a4a20",
+					"target_sha256": "24efbd7da6cbf864088c6593e6e7086cf069d0b18803f47c3415b01d8bac2bb9",
+					"auditors": [
+						{
+							"agent": "reviewer",
+							"model": "openai/gpt-6.2-sol",
+							"date": "2026-11-30",
+							"result": "clean",
+							"instance": "3502a24913f3",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3502a24913f3.json",
+							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
+							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
 						}
 					],
 					"status": "audited"

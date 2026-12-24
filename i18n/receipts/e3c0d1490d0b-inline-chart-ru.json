@@ -1,0 +1,26 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "e3c0d1490d0b-inline-chart-ru",
+  "date": "2026-12-24",
+  "locale": "ru",
+  "namespace": "ui.chat.inline_chart",
+  "independence": "Independent i18n auditor; read-only in ~/local-operator-ui/.worktrees/inline-ui-ergonomics @ b72b3ae8e0; wrote no translation, catalogue or code change and patched nothing. Not the translator (i18n-translator).",
+  "scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 for ru: copy_data, copy_image, copy_image_failed, highlighted, highlighted_mark; English catalogue + context sidecars, core glossary, ru style guide, sibling chart and image-action copy. Existing 14 keys byte-identical to base dcf61b5274.",
+  "status": "passed",
+  "sha256": {
+    "ru": "37121967494bb0515b936681aadadda77ebaede31145e7d4eadcb8795cd3d653",
+    "en": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45"
+  },
+  "checks": {
+    "key_set": "the 5 added keys sit at the English key positions in the alphabetical namespace; JSON parses; 14 existing keys unchanged against base dcf61b5274",
+    "placeholders_and_icu": "highlighted keeps the single {labels} argument byte-identical; highlighted_mark has no arguments; rendered through intl-messageformat; highlighted_mark fits the Intl.ListFormat unit announcement after the value (existing composite)",
+    "markup_tokens": "plain UI strings; no markup, backticks, commands or identifiers to preserve",
+    "length": "context sidecars declare no maxCells/maxChars; 2-word tooltips, one short sentence, one word",
+    "idiom_and_precedent": "copy_image is byte-identical to the shipped ui.chat.image_actions.copy_image; copy_image_failed follows the shipped copy-failure wording (es No se pudo copiar, fr Impossible de copier, hi कॉपी नहीं हो सकी, ru Не удалось скопировать, ur نقل نہیں ہو سکی, vi Không thể sao chép, zh-CN 无法复制) and keeps the namespace role word; copy_data uses the namespace data noun; highlighted and highlighted_mark match ui.library.card.highlighted and ui.library.status.highlighted terminology for ru, chart emphasis sense not selection",
+    "rtl": "not applicable (LTR locale)",
+    "findings": "no BLOCKER, MAJOR, MINOR or NIT",
+    "validators": "generate --check, check-duplicates, check-strings, context-parity, check-coverage (--allowance-base dcf61b5274), check-added-strings (--base dcf61b5274) and ledger-check green at the recorded bytes"
+  },
+  "findings": []
+}
