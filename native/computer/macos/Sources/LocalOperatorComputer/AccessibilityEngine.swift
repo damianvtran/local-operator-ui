@@ -30,35 +30,57 @@ public final class AccessibilityEngine: @unchecked Sendable {
     public static let probeMessagingTimeoutSeconds: Float = 0.15
     public static let probeDeadlineSeconds: TimeInterval = 0.15
     public static let defaultMaxDepth: Int = 12
-    public static let maxNodeTraversalCap: Int = 2500
+    /// Default node cap for a full `observe(ax)` capture. Visible-first children plus the
+    /// wall-clock deadline keep a typical native window well under this; the cap is the
+    /// deterministic bound for huge Electron/Chromium trees (override with `max_nodes`).
+    public static let maxNodeTraversalCap: Int = 600
+    /// Upper bound accepted from the additive `max_nodes` observe parameter.
+    public static let hardMaxNodeTraversalCap: Int = 5000
+    /// Wall-clock ceiling for one full observation traversal. Whatever was collected is
+    /// returned with `truncated: true` when it fires, so a hung or slow app can never hold
+    /// the request open past this bound.
+    public static let fullObservationDeadlineSeconds: TimeInterval = 2.5
+    /// Total budget for the cold-web-shell settle loop (every retry combined).
+    public static let settleDeadlineSeconds: TimeInterval = 1.2
     public static let probeNodeTraversalCap: Int = 400
 
     /// Generic node-count and monotonic wall-clock budget for AX tree traversals.
     ///
-    /// Full `observe(ax)` captures (`probe == false`) keep `maxNodeTraversalCap` (2500) and
-    /// no wall-clock cutoff so deep semantic trees remain complete. Lightweight `captureAXProbe`
-    /// reads (`probe == true`, used by `settle: .change` / `wait_until`) bound both node count
-    /// (`400`, matching `AXDiffEngine.probe`) and monotonic uptime (`0.15 s`) with a `0.15 s`
-    /// AX messaging timeout so large Electron/Chromium trees stay inside the settle budget.
+    /// Full `observe(ax)` captures (`probe == false`) are bounded by `maxNodeTraversalCap`
+    /// (600 by default, or the additive `max_nodes` request value) AND a `2.5 s` wall-clock
+    /// deadline, so a hung or pathological tree returns whatever was collected with
+    /// `truncated: true` instead of running to a per-node timeout. Lightweight `captureAXProbe`
+    /// reads (`probe == true`, used by `settle: .change` / `wait_until`) keep their tighter
+    /// `400` node / `0.15 s` budget and set a `0.15 s` AX messaging timeout per element.
     package struct TraversalBudget: Sendable, Equatable {
         package let maxNodes: Int
         package let deadlineUptime: TimeInterval?
         package let messagingTimeoutSeconds: Float
+        /// Probe-only: set the messaging timeout on every visited element (one extra IPC per
+        /// node). Full observations set it once on the application element, whose derived
+        /// elements inherit it, so the healthy path stays one IPC per node.
+        package let perNodeMessagingTimeout: Bool
 
         package init(
             maxNodes: Int,
             deadlineUptime: TimeInterval?,
-            messagingTimeoutSeconds: Float
+            messagingTimeoutSeconds: Float,
+            perNodeMessagingTimeout: Bool = false
         ) {
             self.maxNodes = max(1, maxNodes)
             self.deadlineUptime = deadlineUptime
             self.messagingTimeoutSeconds = messagingTimeoutSeconds
+            self.perNodeMessagingTimeout = perNodeMessagingTimeout
         }
 
-        package static func fullObservation() -> TraversalBudget {
+        package static func fullObservation(
+            nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime,
+            maxNodes: Int = AccessibilityEngine.maxNodeTraversalCap,
+            deadlineSeconds: TimeInterval = AccessibilityEngine.fullObservationDeadlineSeconds
+        ) -> TraversalBudget {
             TraversalBudget(
-                maxNodes: AccessibilityEngine.maxNodeTraversalCap,
-                deadlineUptime: nil,
+                maxNodes: maxNodes,
+                deadlineUptime: nowUptime + deadlineSeconds,
                 messagingTimeoutSeconds: AccessibilityEngine.messagingTimeoutSeconds
             )
         }
@@ -69,7 +91,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             TraversalBudget(
                 maxNodes: AccessibilityEngine.probeNodeTraversalCap,
                 deadlineUptime: nowUptime + AccessibilityEngine.probeDeadlineSeconds,
-                messagingTimeoutSeconds: AccessibilityEngine.probeMessagingTimeoutSeconds
+                messagingTimeoutSeconds: AccessibilityEngine.probeMessagingTimeoutSeconds,
+                perNodeMessagingTimeout: true
             )
         }
 
@@ -87,7 +110,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
     }
 
-    private static let batchedAttributes: [String] = [
+    /// Core attributes fetched in the single healthy-path batch IPC per node.
+    static let coreBatchedAttributes: [String] = [
         kAXRoleAttribute,
         kAXSubroleAttribute,
         kAXTitleAttribute,
@@ -98,9 +122,106 @@ public final class AccessibilityEngine: @unchecked Sendable {
         kAXPositionAttribute,
         kAXSizeAttribute,
         kAXChildrenAttribute,
+    ]
+
+    /// Optional attributes merged into the same batch. When an app rejects one of these the
+    /// node degrades to a core-only retry instead of failing the whole read.
+    static let optionalBatchedAttributes: [String] = [
         kAXIdentifierAttribute,
         kAXPlaceholderValueAttribute,
     ]
+
+    static let batchedAttributes: [String] = coreBatchedAttributes + optionalBatchedAttributes
+
+    /// Roles whose AX action names are published at observation time. Reading action names
+    /// costs one Mach IPC per node and only interactive controls expose meaningful actions;
+    /// every other node reports `actions: []` and `performAXAction` validates live on demand.
+    static let interactiveActionRoles: Set<String> = [
+        kAXButtonRole,
+        kAXCheckBoxRole,
+        kAXRadioButtonRole,
+        kAXRadioGroupRole,
+        kAXTabGroupRole,
+        "AXLink",
+        kAXMenuItemRole,
+        kAXMenuBarItemRole,
+        kAXMenuButtonRole,
+        kAXPopUpButtonRole,
+        kAXDisclosureTriangleRole,
+        kAXTextFieldRole,
+        kAXTextAreaRole,
+        "AXSearchField",
+        kAXComboBoxRole,
+        kAXSliderRole,
+        kAXIncrementorRole,
+        kAXRowRole,
+        "AXSwitch",
+    ]
+
+    /// Cooperative cancellation shared between an awaiting request task and the synchronous
+    /// AX traversal running on the worker queue (GCD blocks do not inherit task cancellation).
+    package final class CancellationFlag: @unchecked Sendable {
+        private let lock = NSLock()
+        private var cancelled = false
+
+        package init() {}
+
+        package func cancel() {
+            lock.lock()
+            cancelled = true
+            lock.unlock()
+        }
+
+        package var isCancelled: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return cancelled
+        }
+    }
+
+    /// Per-request cache of WindowServer window lists. One observe request otherwise repeats
+    /// the same multi-millisecond `CGWindowListCopyWindowInfo` scans for pid resolution,
+    /// window metadata, AX window matching and cursor anchors.
+    public final class WindowListCache: @unchecked Sendable {
+        private let lock = NSLock()
+        private var onScreenRaw: [[String: Any]]?
+        private var allRaw: [[String: Any]]?
+
+        public init() {}
+
+        /// Same options as `findWindowMetadata`: `[.optionOnScreenOnly, .excludeDesktopElements]`.
+        func onScreenWindows() -> [[String: Any]] {
+            lock.lock()
+            defer { lock.unlock() }
+            if let onScreenRaw { return onScreenRaw }
+            let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+            onScreenRaw = list
+            return list
+        }
+
+        /// Same options as `windowOwnerPIDMap`: `.optionAll` across every Space and state.
+        func allWindows() -> [[String: Any]] {
+            lock.lock()
+            defer { lock.unlock() }
+            if let allRaw { return allRaw }
+            let list = (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) ?? []
+            allRaw = list
+            return list
+        }
+
+        private var cursorWindowsComputed = false
+        private var cursorWindowsRaw: [CursorWindow]?
+
+        func cursorWindows() -> [CursorWindow]? {
+            lock.lock()
+            defer { lock.unlock() }
+            if !cursorWindowsComputed {
+                cursorWindowsRaw = AccessibilityEngine.cursorWindows()
+                cursorWindowsComputed = true
+            }
+            return cursorWindowsRaw
+        }
+    }
 
     public enum InputDestinationResolution: Sendable {
         case valid(anchor: CursorAnchor?, windowBounds: Rect?)
@@ -302,27 +423,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
         "AXSplitGroup",
     ]
 
-    private static let knownWebCapableBundlePrefixes: [String] = [
-        "com.google.Chrome",
-        "org.chromium.Chromium",
-        "com.brave.Browser",
-        "company.thebrowser.Browser",
-        "com.microsoft.edgemac",
-        "com.operasoftware.Opera",
-        "com.vivaldi.Vivaldi",
-        "com.github.Electron",
-        "com.microsoft.VSCode",
-        "com.todesktop.",
-        "com.tinyspeck.slackmacgap",
-        "com.hnc.Discord",
-        "notion.id",
-        "com.figma.Desktop",
-        "com.linear",
-        "com.local-operator",
-        "com.apple.Safari",
-        "org.mozilla.firefox",
-    ]
-
     private let policy: PolicyEngine
     private let diffEngine: AXDiffEngine
     private let focusEpoch: FocusEpochTracker
@@ -336,6 +436,11 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// Tracks PIDs where `AXManualAccessibility` / `AXEnhancedUserInterface` has already
     /// been asserted so cold Chromium/Electron windows get a bounded settle only once.
     private var enhancedAXEnabledPIDs: Set<pid_t> = []
+
+    /// Single-flight observation registry: concurrent observes of the same target share one
+    /// traversal instead of stacking identical multi-hundred-IPC walks.
+    private let flightLock = NSLock()
+    private var captureFlights: [CaptureFlightKey: CaptureFlight] = [:]
 
     public init(
         policy: PolicyEngine,
@@ -690,6 +795,21 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let target: Target
         let policy: PolicyEngine
         let checkLease: @Sendable () throws -> Void
+        /// Resolves the active System Settings pane identifier for this target. Defaults to
+        /// nil (unverified), which PolicyEngine denies fail-closed for System Settings.
+        let paneIdentifier: @Sendable () -> String?
+
+        init(
+            target: Target,
+            policy: PolicyEngine,
+            checkLease: @escaping @Sendable () throws -> Void,
+            paneIdentifier: @escaping @Sendable () -> String? = { nil }
+        ) {
+            self.target = target
+            self.policy = policy
+            self.checkLease = checkLease
+            self.paneIdentifier = paneIdentifier
+        }
 
         func authorize(
             bundleId: String? = nil,
@@ -711,14 +831,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
             let effectiveTarget = effectiveBundleId == target.appId
                 ? target
                 : Target(appId: effectiveBundleId, windowId: nil)
-            let decision: PolicyDecision
-            if allowPendingWindow && AccessibilityEngine.nonEmptyTitle(title) == nil {
-                decision = policy.evaluateAppAccess(bundleId: effectiveBundleId, secureInputActive: secureInput)
-            } else {
-                decision = policy.evaluateInput(
-                    target: effectiveTarget, windowTitle: title, isSecureEventInputEnabled: secureInput
-                )
-            }
+            // One input-policy evaluation for every activation: hard deny-list, user blocklist
+            // and Secure Input always apply; localized/empty window titles never gate.
+            _ = allowPendingWindow
+            let decision = policy.evaluateInput(
+                target: effectiveTarget, windowTitle: title, isSecureEventInputEnabled: secureInput,
+                paneIdentifier: effectiveTarget.appId == target.appId ? paneIdentifier() : nil
+            )
             if case let .deny(code, message) = decision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
@@ -754,7 +873,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if matchesSource {
                 if case let .deny(code, message) = policy.evaluateInput(
                     bundleId: source.bundleId, windowTitle: sourceTitle,
-                    isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure
+                    isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure,
+                    paneIdentifier: source.bundleId == target.appId ? paneIdentifier() : nil
                 ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
             } else if focusedSecure {
                 throw ComputerAPIError(
@@ -1066,7 +1186,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         checkLease: @escaping @Sendable () throws -> Void = {},
         onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
     ) async throws -> AppsResult {
-        let activation = Activation(target: target, policy: policy, checkLease: checkLease)
+        let activation = Activation(
+            target: target, policy: policy, checkLease: checkLease,
+            paneIdentifier: { [weak self] in self?.systemSettingsPaneIdentifier(target: target) }
+        )
         try activation.authorize(allowPendingWindow: true)
         guard let source = Activation.Foreground.current else { throw Activation.stale }
         let app = try resolveRunningApp(target: target)
@@ -1201,7 +1324,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         checkLease: @escaping @Sendable () throws -> Void = {},
         onActivated: @Sendable (CursorAnchor?) async -> Void = { _ in }
     ) async throws -> AppsResult {
-        let activation = Activation(target: target, policy: policy, checkLease: checkLease)
+        let activation = Activation(
+            target: target, policy: policy, checkLease: checkLease,
+            paneIdentifier: { [weak self] in self?.systemSettingsPaneIdentifier(target: target) }
+        )
         try activation.authorize(allowPendingWindow: true)
         guard target.windowId == nil, let source = Activation.Foreground.current else { throw Activation.stale }
         try authorizeActivation(activation, from: source, title: nil, allowPendingTargetWindow: true, focusedSecure: false)
@@ -1707,7 +1833,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if case let .deny(code, message) = self.policy.evaluateInput(
                 bundleId: target.appId,
                 windowTitle: liveTitle,
-                isSecureInputEnabled: IsSecureEventInputEnabled()
+                isSecureInputEnabled: IsSecureEventInputEnabled(),
+                paneIdentifier: self.systemSettingsPaneIdentifier(window: window)
             ) {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
@@ -1780,6 +1907,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// Captures a semantic AX tree (`mode: "ax"` or `"ax_diff"`) with zero Screen Recording calls,
     /// running AX Mach IPC traversals on the dedicated AX GCD queue and yielding cleanly via
     /// `Task.sleep` during cold Chromium/Electron shell settle so Swift's cooperative pool is never blocked.
+    ///
+    /// Bounded by a wall-clock deadline and a node cap (`maxNodes`, clamped to
+    /// `hardMaxNodeTraversalCap`); task cancellation (client abort) stops the traversal.
     public func observeAX(
         target: Target,
         observationId: String,
@@ -1787,9 +1917,17 @@ public final class AccessibilityEngine: @unchecked Sendable {
         baseObservationId: String?,
         maxDepth: Int?,
         lineBudget: Int?,
-        includeMenus: Bool = false
+        includeMenus: Bool = false,
+        maxNodes: Int? = nil,
+        windowCache: WindowListCache? = nil
     ) async throws -> (tree: AXTree, windowTitle: String?, windowBounds: Rect?) {
-        let capture = try await captureAXAsync(target: target, maxDepth: maxDepth, includeMenus: includeMenus)
+        let capture = try await captureAXAsync(
+            target: target,
+            maxDepth: maxDepth,
+            includeMenus: includeMenus,
+            maxNodes: maxNodes,
+            windowCache: windowCache
+        )
         let (tree, _) = diffEngine.buildTree(
             target: target, observationId: observationId, rawNodes: capture.nodes,
             requestedDiff: mode == .axDiff, baseObservationId: mode == .axDiff ? baseObservationId : nil,
@@ -1824,9 +1962,140 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let truncated: Bool
     }
 
-    private func captureAXAsync(target: Target, maxDepth: Int?, includeMenus: Bool) async throws -> Capture {
+    private struct CaptureFlightKey: Hashable {
+        let target: Target
+        let maxDepth: Int?
+        let maxNodes: Int
+        let includeMenus: Bool
+    }
+
+    /// Single-flight capture shared by concurrent requests for the same target: one traversal
+    /// runs and every waiter receives the same result. The traversal is only cancelled once
+    /// every waiter has been cancelled, so one aborted client never breaks a peer's observe.
+    private final class CaptureFlight: @unchecked Sendable {
+        let flag = CancellationFlag()
+        private let lock = NSLock()
+        private var waiters = 0
+        private var cancelledWaiters = 0
+        private var finished = false
+        private var outcome: Result<Capture, Error>?
+        private var continuations: [CheckedContinuation<Capture, Error>] = []
+
+        var isDoomed: Bool { flag.isCancelled }
+
+        func begin() {
+            lock.lock()
+            waiters += 1
+            lock.unlock()
+        }
+
+        func cancellationRequested() {
+            lock.lock()
+            cancelledWaiters += 1
+            let allCancelled = cancelledWaiters >= waiters
+            lock.unlock()
+            if allCancelled { flag.cancel() }
+        }
+
+        func finish(_ result: Result<Capture, Error>) {
+            lock.lock()
+            guard !finished else {
+                lock.unlock()
+                return
+            }
+            finished = true
+            outcome = result
+            let pending = continuations
+            continuations.removeAll()
+            lock.unlock()
+            for continuation in pending { continuation.resume(with: result) }
+        }
+
+        func wait() async throws -> Capture {
+            try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Capture, Error>) in
+                lock.lock()
+                if let outcome {
+                    lock.unlock()
+                    continuation.resume(with: outcome)
+                    return
+                }
+                continuations.append(continuation)
+                lock.unlock()
+            }
+        }
+    }
+
+    /// Clamps the additive `max_nodes` observe parameter to `[1, hardMaxNodeTraversalCap]`.
+    static func clampedNodeCap(_ requested: Int?) -> Int {
+        guard let requested else { return maxNodeTraversalCap }
+        return max(1, min(requested, hardMaxNodeTraversalCap))
+    }
+
+    private func captureAXAsync(
+        target: Target,
+        maxDepth: Int?,
+        includeMenus: Bool,
+        maxNodes: Int? = nil,
+        windowCache: WindowListCache? = nil
+    ) async throws -> Capture {
+        let nodeCap = Self.clampedNodeCap(maxNodes)
+        let key = CaptureFlightKey(target: target, maxDepth: maxDepth, maxNodes: nodeCap, includeMenus: includeMenus)
+        let (flight, isOwner): (CaptureFlight, Bool) = flightLock.withLock {
+            if let existing = captureFlights[key], !existing.isDoomed {
+                return (existing, false)
+            }
+            let created = CaptureFlight()
+            captureFlights[key] = created
+            return (created, true)
+        }
+
+        flight.begin()
+        return try await withTaskCancellationHandler {
+            if isOwner {
+                let result: Result<Capture, Error>
+                do {
+                    let capture = try await self.performCapture(
+                        target: target,
+                        maxDepth: maxDepth,
+                        includeMenus: includeMenus,
+                        maxNodes: nodeCap,
+                        cancellation: flight.flag,
+                        windowCache: windowCache
+                    )
+                    result = .success(capture)
+                } catch {
+                    result = .failure(error)
+                }
+                self.flightLock.withLock {
+                    if self.captureFlights[key] === flight {
+                        self.captureFlights.removeValue(forKey: key)
+                    }
+                }
+                flight.finish(result)
+            }
+            return try await flight.wait()
+        } onCancel: {
+            flight.cancellationRequested()
+        }
+    }
+
+    private func performCapture(
+        target: Target,
+        maxDepth: Int?,
+        includeMenus: Bool,
+        maxNodes: Int,
+        cancellation: CancellationFlag,
+        windowCache: WindowListCache?
+    ) async throws -> Capture {
         let initial = try await Self.runOnAXQueue { [self] () throws -> InitialAXPass in
-            try self.prepareAndRunInitialAXPass(target: target, maxDepth: maxDepth, probe: false)
+            try self.prepareAndRunInitialAXPass(
+                target: target,
+                maxDepth: maxDepth,
+                probe: false,
+                maxNodes: maxNodes,
+                cancellation: cancellation,
+                windowCache: windowCache
+            )
         }
 
         var rawNodes = initial.nodes
@@ -1834,23 +2103,27 @@ public final class AccessibilityEngine: @unchecked Sendable {
         var truncated = initial.truncated
 
         // Bounded non-blocking settle ONLY when the traversal looks like a cold Chromium/Electron
-        // shell (or a known web-capable/Electron PID just enabled for the first time with no AXWebArea).
-        // Non-Chromium native apps incur zero wait.
-        if initial.needsSettle {
+        // shell (or a web-capable PID just enabled for the first time with no AXWebArea).
+        // Non-Chromium native apps incur zero wait; the whole loop is capped by
+        // `settleDeadlineSeconds` and stops at the first retry that shows no growth.
+        if initial.needsSettle, !cancellation.isCancelled {
+            let settleDeadline = ProcessInfo.processInfo.systemUptime + Self.settleDeadlineSeconds
+            let settleBudget = TraversalBudget(
+                maxNodes: maxNodes,
+                deadlineUptime: settleDeadline,
+                messagingTimeoutSeconds: Self.messagingTimeoutSeconds
+            )
             let initialCount = rawNodes.count
             let materialGrowthTarget = initialCount + max(10, initialCount / 2)
             let axAppBox = UncheckedBox(value: initial.axApp)
             let rootBox = UncheckedBox(value: initial.rootElement)
             let depthLimit = initial.depthLimit
             for _ in 0..<9 {
-                try await Task.sleep(nanoseconds: 50_000_000)
+                if cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= settleDeadline { break }
+                try? await Task.sleep(nanoseconds: 50_000_000)
+                if cancellation.isCancelled || ProcessInfo.processInfo.systemUptime >= settleDeadline { break }
                 let retry = await Self.runOnAXQueue { [self] () -> RetryAXPass in
-                    let axApp = axAppBox.value
                     let rootElement = rootBox.value
-                    self.assertEnhancedAccessibility(on: axApp)
-                    if !CFEqual(rootElement, axApp) {
-                        self.assertEnhancedAccessibility(on: rootElement)
-                    }
                     var retryNodes: [RawAXNode] = []
                     var retryControls: [String: AXControl] = [:]
                     var retryTruncated = false
@@ -1861,7 +2134,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
                         pathPrefix: "0",
                         depth: 0,
                         maxDepth: depthLimit,
-                        isApplicationRoot: CFEqual(rootElement, axApp),
+                        isApplicationRoot: CFEqual(rootElement, axAppBox.value),
+                        budget: settleBudget,
+                        cancellation: cancellation,
                         rawNodes: &retryNodes,
                         identityToElement: &retryControls,
                         truncated: &retryTruncated
@@ -1873,6 +2148,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     rawNodes = retry.nodes
                     identityToElement = retry.controls
                     truncated = retry.truncated
+                } else {
+                    // No growth: the shell is not waking up further; never re-traverse the tree.
+                    break
                 }
                 if retryHasWebArea || rawNodes.count >= materialGrowthTarget {
                     break
@@ -1931,12 +2209,19 @@ public final class AccessibilityEngine: @unchecked Sendable {
         target: Target,
         maxDepth: Int?,
         probe: Bool,
-        budget: TraversalBudget? = nil
+        budget: TraversalBudget? = nil,
+        maxNodes: Int? = nil,
+        cancellation: CancellationFlag? = nil,
+        windowCache: WindowListCache? = nil
     ) throws -> InitialAXPass {
-        let resolvedBudget = budget ?? (probe ? TraversalBudget.probe() : TraversalBudget.fullObservation())
+        let resolvedBudget = budget ?? (probe ? TraversalBudget.probe() : TraversalBudget.fullObservation(maxNodes: Self.clampedNodeCap(maxNodes)))
         // Check policy first (hard deny-list).
-        let windowMeta = findWindowMetadata(target: target)
-        if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: windowMeta?.title) {
+        let windowMeta = findWindowMetadata(target: target, cache: windowCache)
+        if case let .deny(code, msg) = policy.evaluateObservation(
+            target: target,
+            windowTitle: windowMeta?.title,
+            paneIdentifier: systemSettingsPaneIdentifier(target: target, windowCache: windowCache)
+        ) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
         guard AXIsProcessTrusted() else {
@@ -1951,23 +2236,26 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 ]
             )
         }
-        let runningApp = try resolveRunningApp(target: target)
+        let runningApp = try resolveRunningApp(target: target, cache: windowCache)
 
         let pid = runningApp.processIdentifier
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, resolvedBudget.messagingTimeoutSeconds)
 
-        // Assert Chromium/Electron accessibility enablement so full trees are exposed.
+        // Assert Chromium/Electron accessibility enablement ONCE per PID so full trees are
+        // exposed without writing two attributes on every observation.
         var justEnabled = false
         if !probe {
             justEnabled = markEnhancedAXEnabled(pid: pid)
-            assertEnhancedAccessibility(on: axApp)
+            if justEnabled {
+                assertEnhancedAccessibility(on: axApp)
+            }
             ensureObserverInstalled(pid: pid, target: target)
         }
 
         let rootElement: AXUIElement
         if let winId = target.windowId {
-            guard let found = findAXWindow(pid: pid, windowId: winId) else {
+            guard let found = findAXWindow(pid: pid, windowId: winId, cache: windowCache) else {
                 throw ComputerAPIError(
                     httpStatus: 404,
                     code: "window_not_found",
@@ -1983,14 +2271,22 @@ public final class AccessibilityEngine: @unchecked Sendable {
             AXUIElementSetMessagingTimeout(rootElement, resolvedBudget.messagingTimeoutSeconds)
         }
 
-        if !probe && !CFEqual(rootElement, axApp) {
+        if !probe && justEnabled && !CFEqual(rootElement, axApp) {
             assertEnhancedAccessibility(on: rootElement)
         }
 
-        // Check actual AX window title against consent/security sheet policy too.
+        // Check actual AX window title against consent/security sheet policy too, and
+        // recognize sensitive System Settings panes by locale-independent AX identifier.
         let resolvedTitle = Self.nonEmptyTitle(copyStringAttribute(rootElement, attribute: kAXTitleAttribute as CFString))
             ?? Self.nonEmptyTitle(windowMeta?.title)
-        if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: resolvedTitle) {
+        let paneIdentifier = policy.isSystemSettings(bundleId: target.appId)
+            ? systemSettingsPaneIdentifier(axApp: axApp, root: rootElement)
+            : nil
+        if case let .deny(code, msg) = policy.evaluateObservation(
+            target: target,
+            windowTitle: resolvedTitle,
+            paneIdentifier: paneIdentifier
+        ) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
 
@@ -2008,6 +2304,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             maxDepth: depthLimit,
             isApplicationRoot: CFEqual(rootElement, axApp),
             budget: resolvedBudget,
+            cancellation: cancellation,
             rawNodes: &rawNodes,
             identityToElement: &identityToElement,
             truncated: &truncated
@@ -2018,8 +2315,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
             needsSettle = false
         } else {
             let initialHasWebArea = rawNodes.contains { $0.role == "AXWebArea" }
-            needsSettle = AXDiffEngine.looksLikeSparseWebShell(nodes: rawNodes)
-                || (justEnabled && rawNodes.count <= 60 && !initialHasWebArea && Self.isWebCapableApp(runningApp))
+            needsSettle = !truncated && (AXDiffEngine.looksLikeSparseWebShell(nodes: rawNodes)
+                || (justEnabled && rawNodes.count <= 60 && !initialHasWebArea && Self.isWebCapableApp(runningApp)))
         }
 
         return InitialAXPass(
@@ -2246,7 +2543,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
         if case let .deny(code, msg) = policy.evaluateInput(
             target: target,
             windowTitle: windowMeta?.title,
-            isSecureEventInputEnabled: (background || operation == .setValue) ? secureEnabled : false
+            isSecureEventInputEnabled: (background || operation == .setValue) ? secureEnabled : false,
+            paneIdentifier: systemSettingsPaneIdentifier(target: target)
         ) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
         }
@@ -2306,19 +2604,27 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if case let .deny(code, message) = policy.evaluateInput(
                 target: target,
                 windowTitle: Self.nonEmptyTitle(copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)),
-                isSecureEventInputEnabled: IsSecureEventInputEnabled()
+                isSecureEventInputEnabled: IsSecureEventInputEnabled(),
+                paneIdentifier: policy.isSystemSettings(bundleId: target.appId)
+                    ? systemSettingsPaneIdentifier(window: window) : nil
             ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
         } else {
             // Re-verify the live owning AX window title immediately before foreground AX dispatch
             // so switching System Settings panes between pre-flight and action never fails open
             // (and works authoritatively even without Screen Recording where kCGWindowName is nil).
-            let owningTitle = owningWindow(element).flatMap {
+            let owning = owningWindow(element)
+            let owningTitle = owning.flatMap {
                 Self.nonEmptyTitle(copyStringAttribute($0, attribute: kAXTitleAttribute as CFString))
             } ?? Self.nonEmptyTitle(windowMeta?.title)
+            let paneIdentifier: String? = {
+                guard policy.isSystemSettings(bundleId: target.appId), let owning else { return nil }
+                return systemSettingsPaneIdentifier(window: owning)
+            }()
             if case let .deny(code, message) = policy.evaluateInput(
                 target: target,
                 windowTitle: owningTitle,
-                isSecureEventInputEnabled: operation == .setValue ? IsSecureEventInputEnabled() : false
+                isSecureEventInputEnabled: operation == .setValue ? IsSecureEventInputEnabled() : false,
+                paneIdentifier: paneIdentifier
             ) {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
@@ -2480,13 +2786,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     /// Resolves the PID of a running application matching `bundleId` (and optional `windowId`), if any.
-    public func runningAppPID(bundleId: String, windowId: String? = nil) -> pid_t? {
-        findRunningApp(bundleId: bundleId, windowId: windowId)?.processIdentifier
+    public func runningAppPID(bundleId: String, windowId: String? = nil, windowCache: WindowListCache? = nil) -> pid_t? {
+        findRunningApp(bundleId: bundleId, windowId: windowId, cache: windowCache)?.processIdentifier
     }
 
     /// Resolves the PID of a running application for `target`, honoring `target.windowId` when set.
-    public func runningAppPID(target: Target) -> pid_t? {
-        runningAppPID(bundleId: target.appId, windowId: target.windowId)
+    public func runningAppPID(target: Target, windowCache: WindowListCache? = nil) -> pid_t? {
+        runningAppPID(bundleId: target.appId, windowId: target.windowId, windowCache: windowCache)
     }
 
     /// Query only the target PID. A system-wide focused element may belong to the operator.
@@ -2961,14 +3267,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// Locates window metadata (title & bounds) from `CGWindowListCopyWindowInfo`, resolving the
     /// live AX window title as the authoritative primary source for System Settings so sensitive
     /// panes cannot fail open when `kCGWindowName` is omitted without Screen Recording.
-    public func findWindowMetadata(target: Target) -> (windowId: String, title: String, bounds: Rect?)? {
-        guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) else { return nil }
-        return findWindowMetadata(pid: app.processIdentifier, windowId: target.windowId, bundleId: target.appId)
+    public func findWindowMetadata(target: Target, cache: WindowListCache? = nil) -> (windowId: String, title: String, bounds: Rect?)? {
+        guard let app = findRunningApp(bundleId: target.appId, windowId: target.windowId, cache: cache) else { return nil }
+        return findWindowMetadata(pid: app.processIdentifier, windowId: target.windowId, bundleId: target.appId, cache: cache)
     }
 
-    private func findWindowMetadata(pid: pid_t, windowId: String?, bundleId: String? = nil) -> (windowId: String, title: String, bounds: Rect?)? {
+    private func findWindowMetadata(pid: pid_t, windowId: String?, bundleId: String? = nil, cache: WindowListCache? = nil) -> (windowId: String, title: String, bounds: Rect?)? {
         let isSettings = bundleId.map { policy.isSystemSettings(bundleId: $0) } ?? false
-        let list = (CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? []
+        let list = cache?.onScreenWindows()
+            ?? ((CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]) ?? [])
         for dict in list {
             guard let ownerPID = (dict[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
                   ownerPID == pid,
@@ -3019,6 +3326,135 @@ public final class AccessibilityEngine: @unchecked Sendable {
         isApplicationRoot && depth == 1 && (role == kAXMenuBarRole || role == kAXMenuBarItemRole)
     }
 
+    /// Parsed attributes for one AX node. Produced by `readNodeAttributes` in ONE Mach IPC on
+    /// the healthy path (batched read; action names are read lazily for interactive roles).
+    struct NodeAttributes {
+        var role = "AXUnknown"
+        var subrole: String?
+        var title: String?
+        var description: String?
+        var identifier: String?
+        var placeholder: String?
+        var value: String?
+        var enabled = true
+        var focused = false
+        var pos: CGPoint?
+        var size: CGSize?
+        var children: [AXUIElement] = []
+        var childrenResolved = false
+
+        var bounds: Rect? {
+            guard let pos, let size else { return nil }
+            return Rect(
+                finiteX: Double(pos.x),
+                y: Double(pos.y),
+                width: Double(size.width),
+                height: Double(size.height)
+            )
+        }
+    }
+
+    /// Fetches a node's attributes in ONE Mach IPC on the healthy path.
+    ///
+    /// Degradation ladder (only nodes whose healthy batch fails pay extra IPCs):
+    /// 1. one batch with core + optional attributes;
+    /// 2. optional attributes (`identifier`, `placeholder`) rejected → retry the core batch only;
+    /// 3. batch API unusable for the node → individual reads, as a last resort;
+    /// 4. terminal connection error (hung app / dead element) → empty node immediately so a
+    ///    wedged app can never cost a dozen sequential timed-out IPCs per node.
+    private func readNodeAttributes(element: AXUIElement) -> NodeAttributes {
+        var batchErr: AXError = .success
+        if let arr = Self.copyMultipleAttributeValues(element, attributes: Self.batchedAttributes, error: &batchErr) {
+            return Self.parseNodeAttributes(arr, optionalStartIndex: Self.coreBatchedAttributes.count)
+        }
+        if Self.isTerminalAXConnectionError(batchErr) { return NodeAttributes() }
+        if let arr = Self.copyMultipleAttributeValues(element, attributes: Self.coreBatchedAttributes, error: &batchErr) {
+            return Self.parseNodeAttributes(arr, optionalStartIndex: nil)
+        }
+        if Self.isTerminalAXConnectionError(batchErr) { return NodeAttributes() }
+        return readNodeAttributesIndividually(element)
+    }
+
+    private static func copyMultipleAttributeValues(
+        _ element: AXUIElement,
+        attributes: [String],
+        error: inout AXError
+    ) -> [Any]? {
+        var valuesRef: CFArray?
+        let err = AXUIElementCopyMultipleAttributeValues(element, attributes as CFArray, [], &valuesRef)
+        error = err
+        guard err == .success, let arr = valuesRef as? [Any], arr.count == attributes.count else {
+            return nil
+        }
+        return arr
+    }
+
+    static func parseNodeAttributes(_ arr: [Any], optionalStartIndex: Int?) -> NodeAttributes {
+        var attrs = NodeAttributes()
+        attrs.role = (arr[0] as? String) ?? "AXUnknown"
+        attrs.subrole = arr[1] as? String
+        attrs.title = arr[2] as? String
+        attrs.description = arr[3] as? String
+        attrs.value = stringifyAXValue(arr[4])
+        if let boolNum = arr[5] as? NSNumber, CFGetTypeID(boolNum) == CFBooleanGetTypeID() {
+            attrs.enabled = boolNum.boolValue
+        }
+        if let boolNum = arr[6] as? NSNumber, CFGetTypeID(boolNum) == CFBooleanGetTypeID() {
+            attrs.focused = boolNum.boolValue
+        }
+        if CFGetTypeID(arr[7] as CFTypeRef) == AXValueGetTypeID() {
+            let axVal = arr[7] as! AXValue
+            var pt = CGPoint.zero
+            if AXValueGetValue(axVal, .cgPoint, &pt), pt.x.isFinite, pt.y.isFinite { attrs.pos = pt }
+        }
+        if CFGetTypeID(arr[8] as CFTypeRef) == AXValueGetTypeID() {
+            let axVal = arr[8] as! AXValue
+            var sz = CGSize.zero
+            if AXValueGetValue(axVal, .cgSize, &sz), sz.width.isFinite, sz.height.isFinite, sz.width >= 0, sz.height >= 0 { attrs.size = sz }
+        }
+        if let childArray = arr[9] as? [AXUIElement] {
+            attrs.children = childArray
+            attrs.childrenResolved = true
+        } else if CFGetTypeID(arr[9] as CFTypeRef) == AXValueGetTypeID() {
+            let axVal = arr[9] as! AXValue
+            var attrErr: AXError = .success
+            if AXValueGetValue(axVal, .axError, &attrErr),
+               attrErr == .attributeUnsupported || attrErr == .noValue
+            {
+                // Element explicitly reported no AXChildren attribute/value in the batch;
+                // avoid firing a redundant Mach IPC on leaf nodes.
+                attrs.childrenResolved = true
+            }
+        }
+        if let optionalStartIndex {
+            attrs.identifier = arr[optionalStartIndex] as? String
+            attrs.placeholder = arr[optionalStartIndex + 1] as? String
+        }
+        return attrs
+    }
+
+    /// Last-resort individual reads when the batch API itself fails for a responsive node.
+    private func readNodeAttributesIndividually(_ element: AXUIElement) -> NodeAttributes {
+        var attrs = NodeAttributes()
+        var roleRef: CFTypeRef?
+        let roleErr = AXUIElementCopyAttributeValue(element, kAXRoleAttribute as CFString, &roleRef)
+        if Self.isTerminalAXConnectionError(roleErr) { return attrs }
+        attrs.role = (roleRef as? String) ?? "AXUnknown"
+        attrs.subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString)
+        attrs.title = copyStringAttribute(element, attribute: kAXTitleAttribute as CFString)
+        attrs.description = copyStringAttribute(element, attribute: kAXDescriptionAttribute as CFString)
+        attrs.identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString)
+        attrs.placeholder = copyStringAttribute(element, attribute: kAXPlaceholderValueAttribute as CFString)
+        attrs.value = copyRawAttribute(element, attribute: kAXValueAttribute as CFString).flatMap(Self.stringifyAXValue)
+        attrs.enabled = copyBoolAttribute(element, attribute: kAXEnabledAttribute as CFString) ?? true
+        attrs.focused = copyBoolAttribute(element, attribute: kAXFocusedAttribute as CFString) ?? false
+        attrs.pos = copyPointAttribute(element, attribute: kAXPositionAttribute as CFString)
+        attrs.size = copySizeAttribute(element, attribute: kAXSizeAttribute as CFString)
+        attrs.children = copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString)
+        attrs.childrenResolved = true
+        return attrs
+    }
+
     private func traverse(
         element: AXUIElement,
         parentIdentity: String?,
@@ -3028,97 +3464,27 @@ public final class AccessibilityEngine: @unchecked Sendable {
         maxDepth: Int,
         isApplicationRoot: Bool,
         budget: TraversalBudget = .fullObservation(),
+        cancellation: CancellationFlag? = nil,
         rawNodes: inout [RawAXNode],
         identityToElement: inout [String: AXControl],
         truncated: inout Bool
     ) {
-        if budget.isExhausted(nodeCount: rawNodes.count) {
+        if budget.isExhausted(nodeCount: rawNodes.count) || cancellation?.isCancelled == true {
             truncated = true
             return
         }
-        if budget.deadlineUptime != nil {
+        if budget.perNodeMessagingTimeout {
             AXUIElementSetMessagingTimeout(element, budget.messagingTimeoutSeconds)
         }
 
-        // Batch-fetch all attributes in one Mach IPC call.
-        var valuesRef: CFArray?
-        let batchErr = AXUIElementCopyMultipleAttributeValues(
-            element,
-            Self.batchedAttributes as CFArray,
-            [],
-            &valuesRef
-        )
-
-        var role = "AXUnknown"
-        var subrole: String?
-        var title: String?
-        var desc: String?
-        var identifier: String?
-        var placeholder: String?
-        var valueStr: String?
-        var enabled = true
-        var focused = false
-        var pos: CGPoint?
-        var size: CGSize?
-        var children: [AXUIElement] = []
-        var batchChildrenResolved = false
-
-        if batchErr == .success, let arr = valuesRef as? [Any], arr.count == Self.batchedAttributes.count {
-            role = (arr[0] as? String) ?? "AXUnknown"
-            subrole = arr[1] as? String
-            title = arr[2] as? String
-            desc = arr[3] as? String
-            valueStr = Self.stringifyAXValue(arr[4])
-            if let boolNum = arr[5] as? NSNumber, CFGetTypeID(boolNum) == CFBooleanGetTypeID() {
-                enabled = boolNum.boolValue
-            }
-            if let boolNum = arr[6] as? NSNumber, CFGetTypeID(boolNum) == CFBooleanGetTypeID() {
-                focused = boolNum.boolValue
-            }
-            if CFGetTypeID(arr[7] as CFTypeRef) == AXValueGetTypeID() {
-                let axVal = arr[7] as! AXValue
-                var pt = CGPoint.zero
-                if AXValueGetValue(axVal, .cgPoint, &pt), pt.x.isFinite, pt.y.isFinite { pos = pt }
-            }
-            if CFGetTypeID(arr[8] as CFTypeRef) == AXValueGetTypeID() {
-                let axVal = arr[8] as! AXValue
-                var sz = CGSize.zero
-                if AXValueGetValue(axVal, .cgSize, &sz), sz.width.isFinite, sz.height.isFinite, sz.width >= 0, sz.height >= 0 { size = sz }
-            }
-            if let childArray = arr[9] as? [AXUIElement] {
-                children = childArray
-                batchChildrenResolved = true
-            } else if CFGetTypeID(arr[9] as CFTypeRef) == AXValueGetTypeID() {
-                let axVal = arr[9] as! AXValue
-                var attrErr: AXError = .success
-                if AXValueGetValue(axVal, .axError, &attrErr),
-                   attrErr == .attributeUnsupported || attrErr == .noValue
-                {
-                    // Element explicitly reported no AXChildren attribute/value in the batch;
-                    // avoid firing a redundant Mach IPC on leaf nodes.
-                    batchChildrenResolved = true
-                }
-            }
-            identifier = arr[10] as? String
-            placeholder = arr[11] as? String
-        } else {
-            // Fallback when batched IPC fails (common on Chromium/Electron nodes rejecting one
-            // attribute in the batch): read EVERY attribute individually including children,
-            // position, size, value, enabled, and focused so subtrees are never silently dropped.
-            role = copyStringAttribute(element, attribute: kAXRoleAttribute as CFString) ?? "AXUnknown"
-            subrole = copyStringAttribute(element, attribute: kAXSubroleAttribute as CFString)
-            title = copyStringAttribute(element, attribute: kAXTitleAttribute as CFString)
-            desc = copyStringAttribute(element, attribute: kAXDescriptionAttribute as CFString)
-            identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString)
-            placeholder = copyStringAttribute(element, attribute: kAXPlaceholderValueAttribute as CFString)
-            valueStr = copyRawAttribute(element, attribute: kAXValueAttribute as CFString).flatMap(Self.stringifyAXValue)
-            enabled = copyBoolAttribute(element, attribute: kAXEnabledAttribute as CFString) ?? true
-            focused = copyBoolAttribute(element, attribute: kAXFocusedAttribute as CFString) ?? false
-            pos = copyPointAttribute(element, attribute: kAXPositionAttribute as CFString)
-            size = copySizeAttribute(element, attribute: kAXSizeAttribute as CFString)
-            children = copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString)
-            batchChildrenResolved = true
-        }
+        // One Mach IPC per node on the healthy path: batched attribute read, with action
+        // names fetched only for interactive roles below.
+        let attrs = readNodeAttributes(element: element)
+        let role = attrs.role
+        let subrole = attrs.subrole
+        let title = attrs.title
+        let desc = attrs.description
+        let valueStr = attrs.value
 
         // App fallback can contain the entire retained OS menu hierarchy at depth 1.
         // Only the scoped, hit-tested ApplicationMenu pass publishes system menus,
@@ -3126,28 +3492,18 @@ public final class AccessibilityEngine: @unchecked Sendable {
         if Self.shouldSkipSystemMenuBarNode(role: role, depth: depth, isApplicationRoot: isApplicationRoot) {
             return
         }
-        let actions = copyActionNames(element)
+        // AXUIElementCopyActionNames is a second synchronous IPC; only interactive controls
+        // expose meaningful actions. Every other node reports `actions: []` and
+        // `performAXAction` validates live action names on demand.
+        let actions = Self.interactiveActionRoles.contains(role) ? copyActionNames(element) : []
         let name = Self.nonEmpty(title) ?? Self.nonEmpty(desc)
-        let bounds: Rect?
-        if let pos, let size {
-            bounds = Rect(
-                finiteX: Double(pos.x),
-                y: Double(pos.y),
-                width: Double(size.width),
-                height: Double(size.height)
-            )
-        } else {
-            bounds = nil
-        }
 
-        // Resolve smart children (visible-only on large scroll/list/web containers +
-        // AXContents / AXChildrenInNavigationOrder fallback on large empty Chromium containers).
-        children = resolveChildren(
+        // Resolve smart children (visible-only on large scroll/list/web containers).
+        let children = resolveChildren(
             of: element,
             role: role,
-            bounds: bounds,
-            initialChildren: children,
-            childrenResolved: batchChildrenResolved
+            initialChildren: attrs.children,
+            childrenResolved: attrs.childrenResolved
         )
 
         let identityKey = "\(pathPrefix)#\(role)#\(subrole ?? "")"
@@ -3159,15 +3515,15 @@ public final class AccessibilityEngine: @unchecked Sendable {
             subrole: subrole,
             name: name,
             value: valueStr,
-            enabled: enabled,
-            focused: focused,
-            bounds: bounds,
+            enabled: attrs.enabled,
+            focused: attrs.focused,
+            bounds: attrs.bounds,
             actions: actions
         )
 
         rawNodes.append(node)
         identityToElement[identityKey] = AXControl(element: element, role: role, subrole: subrole, title: title,
-                                                   description: desc, identifier: identifier, placeholder: placeholder,
+                                                   description: desc, identifier: attrs.identifier, placeholder: attrs.placeholder,
                                                    buttonLabel: role == kAXButtonRole && name == nil ? node.value : nil)
 
         // Do not descend into redacted secure fields or beyond maxDepth.
@@ -3178,8 +3534,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
             return
         }
 
+        let firstChildNodeIndex = rawNodes.count
         for (childIdx, child) in children.enumerated() {
-            if budget.isExhausted(nodeCount: rawNodes.count) {
+            if budget.isExhausted(nodeCount: rawNodes.count) || cancellation?.isCancelled == true {
                 truncated = true
                 break
             }
@@ -3192,11 +3549,185 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 maxDepth: maxDepth,
                 isApplicationRoot: isApplicationRoot,
                 budget: budget,
+                cancellation: cancellation,
                 rawNodes: &rawNodes,
                 identityToElement: &identityToElement,
                 truncated: &truncated
             )
         }
+
+        // Chromium `ContentsContainerView` / `RenderWidgetHostViewCocoa` sometimes expose
+        // their web subtree via `AXContents` or `AXChildrenInNavigationOrder` while `AXChildren`
+        // is empty or holds only zero-size placeholders. Decide AFTER descending: each child's
+        // bounds come from its own batch read, so the healthy path performs zero size-probe IPCs.
+        if Self.fallbackContainerRoles.contains(role),
+           let b = attrs.bounds, b.width >= 200.0, b.height >= 200.0,
+           !budget.isExhausted(nodeCount: rawNodes.count), cancellation?.isCancelled != true,
+           firstChildNodeIndex <= rawNodes.count
+        {
+            let hasMeasuredChild = rawNodes[firstChildNodeIndex...].contains { candidate in
+                candidate.parentIdentityKey == identityKey
+                    && (candidate.bounds?.width ?? 0) > 0 && (candidate.bounds?.height ?? 0) > 0
+            }
+            if !hasMeasuredChild {
+                let extraContents = copyElementArrayAttribute(element, attribute: kAXContentsAttribute as CFString)
+                let extraNav = copyElementArrayAttribute(element, attribute: "AXChildrenInNavigationOrder" as CFString)
+                var nextIndex = children.count
+                for candidate in extraContents + extraNav {
+                    if children.contains(where: { CFEqual($0, candidate) }) { continue }
+                    if budget.isExhausted(nodeCount: rawNodes.count) || cancellation?.isCancelled == true {
+                        truncated = true
+                        break
+                    }
+                    traverse(
+                        element: candidate,
+                        parentIdentity: identityKey,
+                        indexInParent: nextIndex,
+                        pathPrefix: "\(pathPrefix).\(nextIndex)",
+                        depth: depth + 1,
+                        maxDepth: maxDepth,
+                        isApplicationRoot: isApplicationRoot,
+                        budget: budget,
+                        cancellation: cancellation,
+                        rawNodes: &rawNodes,
+                        identityToElement: &identityToElement,
+                        truncated: &truncated
+                    )
+                    nextIndex += 1
+                }
+            }
+        }
+    }
+
+    /// Locale-independent System Settings pane identifier.
+    ///
+    /// On macOS 27.3 the System Settings window root only exposes the generic `Main`
+    /// AXIdentifier and the focused element never names the pane. The stable,
+    /// locale-independent pane signal lives on the sidebar: the outline with AXIdentifier
+    /// `com.apple.settings.sidebar.collectionView` exposes the selected row through
+    /// `AXSelectedRows`, and that row's AXButton carries the pane slug
+    /// (`com.apple.settings.privacyAndSecurity`, `com.apple.settings.appearance`, ...).
+    /// Falls back to identifiers on the window root / focused element / focused window for
+    /// older releases; returns nil when nothing identifies the pane so PolicyEngine fails
+    /// closed for System Settings.
+    private func systemSettingsPaneIdentifier(axApp: AXUIElement, root: AXUIElement) -> String? {
+        if let slug = systemSettingsSelectedSidebarSlug(in: root) { return slug }
+        var identifiers: [String] = []
+        func add(_ element: AXUIElement) {
+            if let slug = systemSettingsSelectedSidebarSlug(in: element) {
+                identifiers.insert(slug, at: 0)
+                return
+            }
+            if let identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString),
+               !identifier.isEmpty, !identifiers.contains(identifier) {
+                identifiers.append(identifier)
+            }
+        }
+        add(root)
+        for key in [kAXFocusedUIElementAttribute, kAXFocusedWindowAttribute] {
+            if let raw = copyRawAttribute(axApp, attribute: key as CFString),
+               CFGetTypeID(raw as CFTypeRef) == AXUIElementGetTypeID() {
+                add(raw as! AXUIElement)
+            }
+        }
+        return identifiers.isEmpty ? nil : identifiers.joined(separator: " ")
+    }
+
+    /// Pane identifier for an already-resolved AX window element (input paths).
+    private func systemSettingsPaneIdentifier(window: AXUIElement) -> String? {
+        if let slug = systemSettingsSelectedSidebarSlug(in: window) { return slug }
+        guard let identifier = copyStringAttribute(window, attribute: kAXIdentifierAttribute as CFString),
+              !identifier.isEmpty else { return nil }
+        return identifier
+    }
+
+    /// Pane lookup for policy gates that lack a live AX window handle (activation, lease
+    /// acquire, pointer input, AX action preflight). Returns nil for non-System-Settings
+    /// targets or when no live window exists, which PolicyEngine treats as unverified and
+    /// denies (fail closed).
+    public func systemSettingsPaneIdentifier(target: Target, windowCache: WindowListCache? = nil) -> String? {
+        guard policy.isSystemSettings(bundleId: target.appId) else { return nil }
+        guard let pid = runningAppPID(target: target, windowCache: windowCache), pid > 0 else { return nil }
+        let axApp = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+        let window: AXUIElement?
+        if let rawWinId = target.windowId, !rawWinId.isEmpty {
+            window = findAXWindow(pid: pid, windowId: rawWinId, cache: windowCache)
+        } else {
+            window = focusedOrMainAXWindow(axApp: axApp)
+        }
+        guard let window else { return nil }
+        return systemSettingsPaneIdentifier(window: window)
+    }
+
+    private static let systemSettingsSidebarIdentifier = "com.apple.settings.sidebar.collectionView"
+
+    /// Bounded search for the System Settings sidebar outline and its selected row's pane
+    /// slug. Only used for System Settings, so the extra IPC cost stays off every other app.
+    private func systemSettingsSelectedSidebarSlug(in root: AXUIElement) -> String? {
+        var budget = 256
+        var stack: [(AXUIElement, Int)] = [(root, 0)]
+        while let (element, depth) = stack.popLast() {
+            if budget <= 0 { break }
+            if depth > 8 { continue }
+            budget -= 1
+            if copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString) == Self.systemSettingsSidebarIdentifier {
+                if let slug = selectedSidebarPaneSlug(inSidebarOutline: element) { return slug }
+                continue
+            }
+            let children = copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString)
+            for child in children.reversed() where stack.count < 512 {
+                stack.append((child, depth + 1))
+            }
+        }
+        return nil
+    }
+
+    private func selectedSidebarPaneSlug(inSidebarOutline outline: AXUIElement) -> String? {
+        let selectedRows = copyElementArrayAttribute(outline, attribute: "AXSelectedRows" as CFString)
+        for row in selectedRows {
+            if let slug = sidebarPaneSlug(inSidebarRow: row) { return slug }
+        }
+        // Releases without AXSelectedRows on the outline: bounded walk for AXSelected rows.
+        var budget = 400
+        var stack: [(AXUIElement, Bool, Int)] = [(outline, false, 0)]
+        while let (element, selected, depth) = stack.popLast() {
+            if budget <= 0 { break }
+            if depth > 4 { continue }
+            budget -= 1
+            let isSelected = selected || copyBoolAttribute(element, attribute: kAXSelectedAttribute as CFString) == true
+            if isSelected, let slug = sidebarPaneIdentifier(of: element) { return slug }
+            for child in copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString).reversed() {
+                stack.append((child, isSelected, depth + 1))
+            }
+        }
+        return nil
+    }
+
+    private func sidebarPaneSlug(inSidebarRow row: AXUIElement) -> String? {
+        var budget = 24
+        var stack: [(AXUIElement, Int)] = [(row, 0)]
+        while let (element, depth) = stack.popLast() {
+            if budget <= 0 { break }
+            if depth > 3 { continue }
+            budget -= 1
+            if let slug = sidebarPaneIdentifier(of: element) { return slug }
+            for child in copyElementArrayAttribute(element, attribute: kAXChildrenAttribute as CFString).reversed() {
+                stack.append((child, depth + 1))
+            }
+        }
+        return nil
+    }
+
+    private func sidebarPaneIdentifier(of element: AXUIElement) -> String? {
+        guard let identifier = copyStringAttribute(element, attribute: kAXIdentifierAttribute as CFString),
+              !identifier.isEmpty else { return nil }
+        let lower = identifier.lowercased()
+        guard lower != Self.systemSettingsSidebarIdentifier.lowercased() else { return nil }
+        if lower.hasPrefix("com.apple.settings.") || lower.hasPrefix("com.apple.systempreferences.") {
+            return identifier
+        }
+        return nil
     }
 
     private func assertEnhancedAccessibility(on element: AXUIElement) {
@@ -3216,12 +3747,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return enhancedAXEnabledPIDs.insert(pid).inserted
     }
 
+    /// Generic web-capable detection (used only to decide whether a just-enabled PID gets
+    /// a bounded cold-shell settle). Content-based: any app bundling an Electron/Chromium
+    /// Framework, instead of a closed list of application bundle identifiers.
     private static func isWebCapableApp(_ app: NSRunningApplication) -> Bool {
-        if let bundleId = app.bundleIdentifier {
-            for prefix in knownWebCapableBundlePrefixes where bundleId == prefix || bundleId.hasPrefix(prefix) {
-                return true
-            }
-        }
         if let bundleURL = app.bundleURL {
             let frameworksDir = bundleURL.appendingPathComponent("Contents/Frameworks")
             let fm = FileManager.default
@@ -3237,7 +3766,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
     private func resolveChildren(
         of element: AXUIElement,
         role: String,
-        bounds: Rect?,
         initialChildren: [AXUIElement],
         childrenResolved: Bool
     ) -> [AXUIElement] {
@@ -3263,29 +3791,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
             }
         }
 
-        // Chromium `ContentsContainerView` / `RenderWidgetHostViewCocoa` sometimes expose
-        // their web subtree via `AXContents` or `AXChildrenInNavigationOrder` when `AXChildren`
-        // is empty or contains only zero-size placeholders.
-        if Self.fallbackContainerRoles.contains(role),
-           let b = bounds, b.width >= 200.0, b.height >= 200.0
-        {
-            let needsFallback = resolved.isEmpty || resolved.allSatisfy { child in
-                guard let sz = copySizeAttribute(child, attribute: kAXSizeAttribute as CFString) else {
-                    return true
-                }
-                return sz.width <= 0 || sz.height <= 0
-            }
-            if needsFallback {
-                let extraContents = copyElementArrayAttribute(element, attribute: kAXContentsAttribute as CFString)
-                let extraNav = copyElementArrayAttribute(element, attribute: "AXChildrenInNavigationOrder" as CFString)
-                for candidate in extraContents + extraNav {
-                    if !resolved.contains(where: { CFEqual($0, candidate) }) {
-                        resolved.append(candidate)
-                    }
-                }
-            }
-        }
-
+        // Chromium `AXContents` / `AXChildrenInNavigationOrder` fallback is decided in
+        // `traverse` AFTER descending, using the children's own batch bounds, so no
+        // per-child size-probe IPC is needed on the healthy path.
         return resolved
     }
 
@@ -3346,8 +3854,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     /// Resolves the `NSRunningApplication` for `target`, distinguishing an unresolvable
     /// explicit `windowId` (`window_not_found`) from a bundle that is not running at all.
-    private func resolveRunningApp(target: Target) throws -> NSRunningApplication {
-        if let app = findRunningApp(bundleId: target.appId, windowId: target.windowId) {
+    private func resolveRunningApp(target: Target, cache: WindowListCache? = nil) throws -> NSRunningApplication {
+        if let app = findRunningApp(bundleId: target.appId, windowId: target.windowId, cache: cache) {
             return app
         }
         if let winId = target.windowId, !winId.isEmpty, hasRunningApp(bundleId: target.appId) {
@@ -3370,7 +3878,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
     }
 
-    private func findRunningApp(bundleId: String, windowId: String? = nil) -> NSRunningApplication? {
+    private func findRunningApp(bundleId: String, windowId: String? = nil, cache: WindowListCache? = nil) -> NSRunningApplication? {
         let running = NSWorkspace.shared.runningApplications
         let frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         let candidates: [(pid: pid_t, bundleId: String, isActive: Bool)] = running.compactMap { app in
@@ -3385,7 +3893,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         // `.optionAll` covers hidden, minimized, and off-Space windows as well as on-screen ones.
         let windowOwners: [String: pid_t]
         if let windowId, !windowId.isEmpty {
-            windowOwners = Self.windowOwnerPIDMap()
+            windowOwners = Self.windowOwnerPIDMap(cache: cache)
         } else {
             windowOwners = [:]
         }
@@ -3403,8 +3911,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
     }
 
     /// Maps Layer 0..3 `CGWindowID` strings to their owning PID across all Spaces and states.
-    private static func windowOwnerPIDMap() -> [String: pid_t] {
-        guard let list = CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]] else {
+    private static func windowOwnerPIDMap(cache: WindowListCache? = nil) -> [String: pid_t] {
+        guard let list = cache?.allWindows() ?? (CGWindowListCopyWindowInfo([.optionAll], kCGNullWindowID) as? [[String: Any]]) else {
             return [:]
         }
         var owners: [String: pid_t] = [:]
@@ -3470,7 +3978,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
             onDisplay: Self.onDisplay,
             policy: policy,
             secureInputActive: IsSecureEventInputEnabled(),
-            frontmostBundleId: frontmostAppId()
+            frontmostBundleId: frontmostAppId(),
+            paneIdentifier: { [weak self] bundleId, window in
+                self?.systemSettingsPaneIdentifier(target: Target(appId: bundleId, windowId: window.id))
+            }
         ) {
         case let .anchored(anchor):
             let b = anchor.window.bounds
@@ -3518,7 +4029,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     allowInteractiveOverlays: true,
                     policy: policy,
                     targetBundleId: target.appId,
-                    onDisplay: Self.onDisplay
+                    onDisplay: Self.onDisplay,
+                    paneIdentifier: { [weak self] bundleId, window in
+                        self?.systemSettingsPaneIdentifier(target: Target(appId: bundleId, windowId: window.id))
+                    }
                 )
                 switch diag {
                 case let .anchored(anchor) where anchor.window.isInteractiveOSChrome:
@@ -3629,7 +4143,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 allowInteractiveOverlays: true,
                 policy: policy,
                 targetBundleId: target.appId,
-                onDisplay: Self.onDisplay
+                onDisplay: Self.onDisplay,
+                paneIdentifier: { [weak self] bundleId, window in
+                    self?.systemSettingsPaneIdentifier(target: Target(appId: bundleId, windowId: window.id))
+                }
             ) {
             case let .anchored(anchor):
                 let b = anchor.window.bounds
@@ -3748,48 +4265,108 @@ public final class AccessibilityEngine: @unchecked Sendable {
         return false
     }
 
-    private func findAXWindow(pid: pid_t, windowId: String) -> AXUIElement? {
+    /// Resolves the AX element for a reported `windowId`. `kAXWindows` alone misses
+    /// attached sheets (e.g. a TextEdit save sheet reported by `apps(list)` as its own
+    /// CGWindowID), so attached sheets plus the focused and main windows are appended
+    /// as candidates before falling back to bounds matching.
+    private func findAXWindow(pid: pid_t, windowId: String, cache: WindowListCache? = nil) -> AXUIElement? {
         let axApp = AXUIElementCreateApplication(pid)
         AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
         var obj: CFTypeRef?
-        guard AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &obj) == .success,
-              let windows = obj as? [AXUIElement], !windows.isEmpty
-        else { return nil }
+        var windows: [AXUIElement] = []
+        if AXUIElementCopyAttributeValue(axApp, kAXWindowsAttribute as CFString, &obj) == .success,
+           let list = obj as? [AXUIElement] {
+            windows = list
+        }
+        var candidates = windows
+        let wantedNum = CGWindowID(windowId).flatMap { $0 == kCGNullWindowID ? nil : $0 }
+        func matchByCGWindowID(_ list: [AXUIElement]) -> AXUIElement? {
+            guard let wantedNum else { return nil }
+            return list.first { Self.cgWindowID(for: $0) == wantedNum }
+        }
 
         // 1. Exact CGWindowID match via lazy `_AXUIElementGetWindow` (works even with
         //    Electron child overlays, identical-bounds windows, and off-Space windows).
-        if let wantedNum = CGWindowID(windowId), wantedNum != kCGNullWindowID {
-            for win in windows {
-                if Self.cgWindowID(for: win) == wantedNum {
-                    return win
-                }
-            }
-        }
+        if let hit = matchByCGWindowID(windows) { return hit }
+
+        // 1b. Attached sheets / focused / main windows are separate CG windows that the
+        //     application's `kAXWindows` array does not always contain.
+        let attached = attachedWindowCandidates(axApp: axApp, windows: windows)
+            .filter { candidate in !candidates.contains { CFEqual($0, candidate) } }
+        candidates.append(contentsOf: attached)
+        if let hit = matchByCGWindowID(attached) { return hit }
+        guard !candidates.isEmpty else { return nil }
 
         // 2. Fallback: 1-to-1 bounds matching ignoring confirmed same-PID non-AX overlays.
-        guard let rawStack = Self.cursorWindows(),
+        guard let rawStack = cache?.cursorWindows() ?? Self.cursorWindows(),
               let candidate = rawStack.first(where: { $0.pid == pid && $0.id == windowId })
         else { return nil }
-        let stack = annotateAXWindowMembership(in: rawStack, forPID: pid, axWindows: windows)
+        let stack = annotateAXWindowMembership(in: rawStack, forPID: pid, axWindows: candidates)
         guard CursorWindow.matchingAXWindow(pid: pid, id: windowId, bounds: candidate.bounds, windows: stack) != nil else {
             return nil
         }
+        let ids = candidates.map { Self.cgWindowID(for: $0).map(String.init) }
+        let bounds = candidates.map { copyBounds($0)?.cgRect }
+        guard let index = Self.matchWindowCandidateIndex(
+            windowId: windowId,
+            candidateWindowIds: ids,
+            candidateBounds: bounds,
+            targetBounds: candidate.bounds
+        ) else { return nil }
+        return candidates[index]
+    }
 
-        // Prefer exact integral bounds match; fall back to 1pt tolerance if still unique.
-        let exactMatches = windows.filter { copyBounds($0)?.cgRect.integral == candidate.bounds.integral }
-        if exactMatches.count == 1 {
-            return exactMatches[0]
+    /// Window-like AX elements beyond `kAXWindows`: attached sheets (`AXSheets` on the
+    /// application and on each window, plus `AXSheet` children), the focused window and
+    /// the main window. Sheets are real CG windows with their own `window_id`.
+    private func attachedWindowCandidates(axApp: AXUIElement, windows: [AXUIElement]) -> [AXUIElement] {
+        var result: [AXUIElement] = []
+        func append(_ element: AXUIElement) {
+            if !result.contains(where: { CFEqual($0, element) }) { result.append(element) }
         }
-        if exactMatches.isEmpty {
-            let approxMatches = windows.filter { win in
-                guard let rect = copyBounds(win)?.cgRect else { return false }
-                return Self.rectsMatchWithinTolerance(rect, candidate.bounds, tolerance: 1.0)
-            }
-            if approxMatches.count == 1 {
-                return approxMatches[0]
+        func appendAll(_ element: AXUIElement, _ attribute: String) {
+            for child in copyElementArrayAttribute(element, attribute: attribute as CFString) { append(child) }
+        }
+        appendAll(axApp, "AXSheets")
+        for key in [kAXFocusedWindowAttribute, kAXMainWindowAttribute] {
+            var ref: CFTypeRef?
+            if AXUIElementCopyAttributeValue(axApp, key as CFString, &ref) == .success,
+               let ref, CFGetTypeID(ref) == AXUIElementGetTypeID() {
+                append(ref as! AXUIElement)
             }
         }
-        return nil
+        for win in windows {
+            appendAll(win, "AXSheets")
+            for child in copyElementArrayAttribute(win, attribute: kAXChildrenAttribute as CFString) {
+                if copyStringAttribute(child, attribute: kAXRoleAttribute as CFString) == kAXSheetRole {
+                    append(child)
+                }
+            }
+        }
+        return result
+    }
+
+    /// Pure selection policy for a reported window id among AX window candidates:
+    /// exact CGWindowID match first, then a unique integral bounds match, then a unique
+    /// 1pt-tolerance bounds match. Ambiguous bounds never select. Exposed for unit tests.
+    static func matchWindowCandidateIndex(
+        windowId: String,
+        candidateWindowIds: [String?],
+        candidateBounds: [CGRect?],
+        targetBounds: CGRect?
+    ) -> Int? {
+        if let exactId = candidateWindowIds.firstIndex(where: { $0 == windowId }) {
+            return exactId
+        }
+        guard let targetBounds else { return nil }
+        let exact = candidateBounds.indices.filter { candidateBounds[$0]?.integral == targetBounds.integral }
+        if exact.count == 1 { return exact[0] }
+        guard exact.isEmpty else { return nil }
+        let approx = candidateBounds.indices.filter { index in
+            guard let rect = candidateBounds[index] else { return false }
+            return rectsMatchWithinTolerance(rect, targetBounds, tolerance: 1.0)
+        }
+        return approx.count == 1 ? approx[0] : nil
     }
 
     package struct AXWindowSnapshot: Sendable {

@@ -300,7 +300,7 @@ struct BackgroundDispatchTests {
                                                 target: target, ttlSeconds: 5)
                 let context = request(lease)
                 func stop() {
-                    if takeover { manager.interruptByUser(reason: "operator") } else { clock.expire() }
+                    if takeover { manager.interruptByUser(reason: "operator", scope: .global) } else { clock.expire() }
                 }
                 let action = ComputerAction.axAction(observationId: "o", ref: "e1", axOp: .press, value: nil)
                 var events: [String] = []
@@ -347,7 +347,7 @@ struct BackgroundDispatchTests {
                     try manager.postGlobalInput(lease: lease, post: { events.append("down") }, release: { events.append("up") })
                 }
             }
-            manager.interruptByUser(reason: "stop")
+            manager.interruptByUser(reason: "stop", scope: .global)
             #expect(throws: LeaseError.userInterrupted(reason: "stop")) { try manager.validateRequest(request(lease)) }
             #expect(throws: LeaseError.userInterrupted(reason: "stop")) { try manager.renew(leaseId: lease.leaseId, sessionId: "s", ttlSeconds: nil) }
             #expect(events.isEmpty)

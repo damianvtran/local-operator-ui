@@ -80,9 +80,12 @@ struct AppActivationTests {
         } catch let error as ComputerAPIError {
             #expect(error.code == "secure_input_active")
         }
-        // Sensitive System Settings panes and OS consent agent sheets MUST refuse activation,
-        // while normal apps viewing documents titled "Enter your password" are NOT falsely blocked.
+        // OS consent agent sheets MUST refuse activation, while normal apps viewing documents
+        // titled "Enter your password" and localized System Settings window titles are NOT
+        // falsely blocked (sensitive panes are gated by AX pane identifiers, not titles).
         try activation.authorize(title: "Enter your password", secureInput: false)
+        // System Settings fails closed without a positively identified ordinary pane;
+        // localized titles never allow or deny on their own.
         let settingsActivation = AccessibilityEngine.Activation(
             target: Target(appId: "com.apple.systempreferences"),
             policy: PolicyEngine(),
@@ -90,6 +93,22 @@ struct AppActivationTests {
         )
         #expect(throws: ComputerAPIError.self) {
             try settingsActivation.authorize(title: "Privacy & Security", secureInput: false)
+        }
+        let ordinarySettingsActivation = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(),
+            checkLease: {},
+            paneIdentifier: { "com.apple.settings.appearance" }
+        )
+        try ordinarySettingsActivation.authorize(title: "Privacy & Security", secureInput: false)
+        let sensitiveSettingsActivation = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(),
+            checkLease: {},
+            paneIdentifier: { "com.apple.settings.privacyAndSecurity" }
+        )
+        #expect(throws: ComputerAPIError.self) {
+            try sensitiveSettingsActivation.authorize(title: "Appearance", secureInput: false)
         }
         let consentAgentActivation = AccessibilityEngine.Activation(
             target: Target(appId: "com.apple.coreservices.uiagent"),
@@ -131,6 +150,7 @@ struct AppActivationTests {
         let consentAgent = Source(pid: 14, bundleId: "com.apple.coreservices.uiagent")
         let sensitiveSettings = Source(pid: 15, bundleId: "com.apple.systempreferences")
         #expect(throws: ComputerAPIError.self) { try authorize(consentAgent, consentAgent, title: "Enter your password") }
+        // System Settings as the source surface fails closed without a verified pane; consent agents still deny.
         #expect(throws: ComputerAPIError.self) { try authorize(sensitiveSettings, sensitiveSettings, title: "Privacy & Security") }
         #expect(throws: ComputerAPIError.self) { try authorize(from, from, secure: true) }
         #expect(throws: ComputerAPIError.self) { try authorize(from, from, focused: true) }
@@ -176,7 +196,7 @@ struct AppActivationTests {
         for (mode, scope) in [(LeaseMode.input, CursorScope.app), (.background, .desktop), (.stream, .desktop)] {
             let lease = try start(mode, scope)
             #expect(show(lease) == nil && !overlay.snapshot.visible)
-            _ = manager.interruptByUser(reason: "yield")
+            _ = manager.interruptByUser(reason: "yield", scope: .global)
         }
         let lease = try start(.input, .desktop)
         let failed = try #require(show(lease))
@@ -413,47 +433,58 @@ struct AppActivationTests {
         #expect(decCode == "invalid_params")
     }
 
-    @Test("System Settings existing untitled window (meta != nil, title == nil/empty) and AX window with nil title fail closed with policy_denied")
-    func systemSettingsUntitledExistingWindowFailsClosed() throws {
-        let settingsActivation = AccessibilityEngine.Activation(
+    @Test("System Settings activation fails closed unless the pane is positively identified as ordinary")
+    func systemSettingsUntitledExistingWindowIsAllowed() throws {
+        // No pane identifier: denied for every localized/empty title (fail closed).
+        let unverified = AccessibilityEngine.Activation(
             target: Target(appId: "com.apple.systempreferences"),
             policy: PolicyEngine(),
             checkLease: {}
         )
-
-        // 1. Existing untitled window (`meta != nil`, so `allowPendingWindow == false`) MUST fail closed
-        //    with `policy_denied` for both `nil` and empty `""` titles (never bypassing pane guard).
-        for untitled in [nil, "", "   "] as [String?] {
-            do {
-                try settingsActivation.authorize(title: untitled, allowPendingWindow: false, secureInput: false)
-                Issue.record("Expected System Settings existing untitled window (\(String(describing: untitled))) to fail closed")
-            } catch let err as ComputerAPIError {
-                #expect(err.code == "policy_denied")
-                #expect(err.httpStatus == 403)
+        for title in [nil, "", "   ", "Displays", "Privacy & Security", "Sicherheit & Datenschutz"] as [String?] {
+            #expect(throws: ComputerAPIError.self) {
+                try unverified.authorize(title: title, allowPendingWindow: false, secureInput: false)
             }
         }
 
-        // 2. Existing AXUIElement window mutation (`try activation.authorize(title: winTitle)`, default
-        //    `allowPendingWindow == false`) with `winTitle == nil` MUST fail closed with `policy_denied`.
-        do {
-            try settingsActivation.authorize(title: nil, secureInput: false)
-            Issue.record("Expected existing AX window with nil title to fail closed for System Settings")
-        } catch let err as ComputerAPIError {
-            #expect(err.code == "policy_denied")
-            #expect(err.httpStatus == 403)
+        // Positively identified ordinary pane: localized/empty titles never gate, with or
+        // without pending-window state.
+        let ordinary = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(),
+            checkLease: {},
+            paneIdentifier: { "com.apple.settings.appearance" }
+        )
+        for title in [nil, "", "   ", "Privacy & Security", "Sicherheit & Datenschutz"] as [String?] {
+            try ordinary.authorize(title: title, allowPendingWindow: true, secureInput: false)
+            try ordinary.authorize(title: title, allowPendingWindow: false, secureInput: false)
         }
 
-        // 3. Genuine windowless state (`meta == nil`, so `allowPendingWindow == true` and `title == nil`)
-        //    permits bundle-level access, while non-empty sensitive pane titles still fail closed even when
-        //    `allowPendingWindow == true`.
-        try settingsActivation.authorize(title: nil, allowPendingWindow: true, secureInput: false)
-        do {
-            try settingsActivation.authorize(title: "Privacy & Security", allowPendingWindow: true, secureInput: false)
-            Issue.record("Expected sensitive System Settings pane title to fail closed even with allowPendingWindow=true")
-        } catch let err as ComputerAPIError {
-            #expect(err.code == "policy_denied")
-            #expect(err.httpStatus == 403)
-        }
+        // Sensitive or unverified pane identifiers deny regardless of title.
+        let sensitive = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(),
+            checkLease: {},
+            paneIdentifier: { "com.apple.settings.privacyAndSecurity" }
+        )
+        #expect(throws: ComputerAPIError.self) { try sensitive.authorize(title: "Appearance", secureInput: false) }
+        let genericWindowId = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(),
+            checkLease: {},
+            paneIdentifier: { "Main" }
+        )
+        #expect(throws: ComputerAPIError.self) { try genericWindowId.authorize(title: "Displays", secureInput: false) }
+
+        // The real boundaries still hold: user blocklist and Secure Input refuse activation.
+        let blocked = AccessibilityEngine.Activation(
+            target: Target(appId: "com.apple.systempreferences"),
+            policy: PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.apple.systempreferences"])),
+            checkLease: {},
+            paneIdentifier: { "com.apple.settings.appearance" }
+        )
+        #expect(throws: ComputerAPIError.self) { try blocked.authorize(title: "Displays", secureInput: false) }
+        #expect(throws: ComputerAPIError.self) { try ordinary.authorize(title: "Displays", secureInput: true) }
     }
 
     @Test("HTTPServer delivers X-Lop-Cursor-Intent on POST /lease ONLY for acquire + input and strips it otherwise")

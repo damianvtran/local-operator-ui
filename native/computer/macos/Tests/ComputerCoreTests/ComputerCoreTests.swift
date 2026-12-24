@@ -529,20 +529,42 @@ struct ComputerCoreTests {
             #expect(inputDecision != .allow, "Expected input denial for \(blocked)")
         }
 
-        // System Settings ordinary panes are allowed, while sensitive security/TCC/credential
-        // panes are ALWAYS denied (agents must never toggle TCC consent or credential switches).
-        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == .allow)
-        #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Desktop & Dock") == .allow)
+        // System Settings panes are gated by locale-independent AX pane identifiers only:
+        // localized window titles (even momentarily empty ones) never allow or deny; a
+        // System Settings pane is allowed only when positively identified as ordinary.
+        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Displays") != .allow)
+        #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Desktop & Dock") != .allow)
+        #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "") != .allow)
         #expect(policy.evaluateObservation(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") != .allow)
         #expect(policy.evaluateInput(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") != .allow)
         #expect(policy.evaluateInput(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") != .allow)
+        #expect(policy.evaluateObservation(
+            bundleId: "com.apple.systempreferences",
+            windowTitle: "Datenschutz & Sicherheit",
+            paneIdentifier: "com.apple.settings.privacyAndSecurity"
+        ) != .allow)
+        #expect(policy.evaluateInput(
+            bundleId: "com.apple.SystemSettings",
+            paneIdentifier: "com.apple.settings.accessibility"
+        ) != .allow)
+        #expect(policy.evaluateInput(
+            bundleId: "com.apple.systempreferences",
+            paneIdentifier: "com.apple.settings.displayAndBrightness"
+        ) == .allow)
+        #expect(policy.evaluateObservation(
+            bundleId: "com.apple.systempreferences",
+            windowTitle: "Privacy & Security",
+            paneIdentifier: "com.apple.settings.appearance"
+        ) == .allow)
 
-        // Password managers are unconditionally hard-denied (no allow_sensitive_apps override).
-        #expect(policy.evaluateObservation(bundleId: "com.1password.1password", windowTitle: "Vault") != .allow)
-        #expect(policy.evaluateInput(bundleId: "com.1password.1password", windowTitle: "Vault") != .allow)
-        #expect(policy.evaluateInput(bundleId: "com.bitwarden.desktop", windowTitle: "Vault") != .allow)
+        // Password vaults are ordinary apps now; users block them via blocked_apps.
+        #expect(policy.evaluateObservation(bundleId: "com.1password.1password", windowTitle: "Vault") == .allow)
+        let blockedVault = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.1password.1password"]))
+        #expect(blockedVault.evaluateObservation(bundleId: "com.1password.1password", windowTitle: "Vault") != .allow)
+        #expect(blockedVault.evaluateInput(bundleId: "com.1password.1password", windowTitle: "Vault") != .allow)
 
-        // Secure Input active refuses keyboard injection.
+        // Secure Input active refuses keyboard injection, but never blocks observation or
+        // screenshots globally (a focused password field elsewhere must not stop an observe).
         #expect(
             policy.evaluateInput(
                 bundleId: "com.google.Chrome",
@@ -552,6 +574,10 @@ struct ComputerCoreTests {
                 secureInputActive: true
             ) != .allow
         )
+        #expect(policy.evaluateObservation(bundleId: "com.google.Chrome", windowTitle: "Login", secureInputActive: true) == .allow)
+        #expect(policy.evaluateVisualObservation(bundleId: "com.google.Chrome", windowTitle: "Login", secureInputActive: true) == .allow)
+        #expect(policy.evaluateDisplayVisualObservation(secureInputActive: true) == .allow)
+        #expect(policy.evaluateAppAccess(bundleId: "com.google.Chrome", secureInputActive: true) == .allow)
 
         // AXSecureTextField refuses keyboard injection and redacts value/actions in AX node.
         #expect(
@@ -675,12 +701,11 @@ struct ComputerCoreTests {
         } else {
             Issue.record("Expected legacy denied_apps to be enforced")
         }
-        // allow_sensitive_apps MUST NOT override password manager hard deny.
-        if case let .deny(code, _) = engine.evaluateInput(bundleId: "com.1password.1password") {
-            #expect(code == "policy_denied")
-        } else {
-            Issue.record("Expected 1Password to stay unconditionally denied")
-        }
+        // Password managers are ordinary apps now: allowed by default (no closed credential
+        // list), denied through blocked_apps like any other application, and OS security
+        // agents remain hard-denied regardless of configuration.
+        #expect(engine.evaluateInput(bundleId: "com.1password.1password") == .allow)
+        #expect(engine.evaluateInput(bundleId: "com.apple.SecurityAgent") != .allow)
 
         // 4. Corrupt JSON => fail closed (`policy_denied`) for all targets!
         try "{not-valid-json".data(using: .utf8)!.write(to: policyURL, options: .atomic)
@@ -3508,10 +3533,11 @@ struct ComputerCoreTests {
                 windowScoped: true,
                 scale: nil
             )
-            Issue.record("Expected captureSingleFrame to refuse while Secure Input is active")
         } catch let err as ComputerAPIError {
-            #expect(err.httpStatus == 403)
-            #expect(err.code == "secure_input_active")
+            // Secure Input no longer blocks screenshots globally: only the OS Screen
+            // Recording permission check (or a missing window) may refuse here.
+            #expect(err.code != "secure_input_active")
+            #expect(err.code != "policy_denied")
         }
 
         // 2. Mid-stream Secure Input activation wipes ring buffer, increments droppedSecureInput, and triggers stop.

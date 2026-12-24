@@ -1744,8 +1744,8 @@ struct DogfoodFixesTests {
     func screenCaptureEngineOCRPolicyAndSecureInputRefusal() async {
         let policy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.example.user-blocked-app"]))
 
-        // 1. Secure Input active MUST refuse fail-closed with 403 secure_input_active
-        //    before ScreenCaptureKit or Screen Recording TCC is touched.
+        // 1. Secure Input is scoped to typing/AX input: it is NOT a global screenshot/OCR gate.
+        //    The preflight never returns secure_input_active or policy_denied for an ordinary app.
         let secureEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { true })
         for includeData in [false, true] {
             do {
@@ -1755,21 +1755,19 @@ struct DogfoodFixesTests {
                     windowScoped: true,
                     includeImageData: includeData
                 )
-                Issue.record("Expected secure_input_active refusal for includeImageData=\(includeData)")
             } catch let err as ComputerAPIError {
-                #expect(err.httpStatus == 403)
-                #expect(err.code == "secure_input_active")
+                #expect(err.code != "secure_input_active", "Secure Input must not globally block screenshots/OCR")
+                #expect(err.code != "policy_denied", "An ordinary app must not be policy-denied under Secure Input")
             } catch {
                 Issue.record("Unexpected error: \(error)")
             }
         }
 
-        // 2. Hard-denied & user-blocked apps MUST refuse fail-closed with 403 policy_denied
-        //    on both OCR-only (`includeImageData: false`) and screenshot+OCR (`includeImageData: true`).
+        // 2. Hard-denied OS security surfaces & user-blocked apps MUST refuse fail-closed with
+        //    403 policy_denied on both OCR-only and screenshot+OCR paths.
         let normalEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
         for deniedBundle in [
             "com.apple.SecurityAgent",
-            "com.agilebits.onepassword7",
             "com.apple.Passwords",
             "com.example.user-blocked-app",
         ] {
@@ -1790,6 +1788,10 @@ struct DogfoodFixesTests {
                 }
             }
         }
+
+        // 3. The closed credential-app list is gone: a password manager is an ordinary app,
+        //    allowed by default and denied only through the user blocklist.
+        #expect(policy.evaluateAppAccess(bundleId: "com.agilebits.onepassword7") == .allow)
     }
 
     @Test("OCRTextBlock.bounds maps through FrameGeometry.modelToDesktopLogical to exact ClickAction desktop_bounds")
@@ -2064,18 +2066,24 @@ struct DogfoodFixesTests {
         // 1. PolicyEngine display visual evaluation + exclusion helper.
         let policy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.example.user-blocked"]))
         #expect(policy.evaluateDisplayVisualObservation(secureInputActive: false) == .allow)
-        if case let .deny(code, _) = policy.evaluateDisplayVisualObservation(secureInputActive: true) {
+        // Secure Input is scoped to typing/AX input: a focused password field no longer
+        // blocks screenshots globally. Secure fields stay redacted and refused for input.
+        #expect(policy.evaluateDisplayVisualObservation(secureInputActive: true) == .allow)
+        #expect(policy.evaluateVisualObservation(bundleId: "com.example.SafeApp", windowTitle: "Notes", secureInputActive: true) == .allow)
+        if case let .deny(code, _) = policy.evaluateInput(bundleId: "com.example.SafeApp", windowTitle: "Notes", secureInputActive: true) {
             #expect(code == "secure_input_active")
         } else {
-            Issue.record("Expected secure_input_active denial when Secure Input is active")
+            Issue.record("Expected secure_input_active denial for typing while Secure Input is active")
         }
 
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SecurityAgent") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: ComputerProtocol.bundleID) == true)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == false)
+        // System Settings windows are excluded from display capture fail-closed: the
+        // window-level check has no verified pane identifier, so titles never allow capture.
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Displays") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.systempreferences", windowTitle: "Privacy & Security") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.SystemSettings", windowTitle: "Touch ID & Password") == true)
-        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.1password.1password") == true)
+        #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.1password.1password") == false)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.user-blocked") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.coreservices.uiagent", windowTitle: "Enter your password") == true)
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.apple.coreautha", windowTitle: "Touch ID") == true)
@@ -2099,23 +2107,12 @@ struct DogfoodFixesTests {
             #expect(err.code == "invalid_params")
         }
 
-        // 3. ScreenCaptureEngine with target == nil refuses fail-closed when Secure Input is active.
-        let secureEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { true })
-        for includeData in [false, true] {
-            do {
-                _ = try await secureEngine.captureSingleFrame(
-                    observationId: "obs_disp_sec",
-                    target: nil,
-                    windowScoped: false,
-                    displayId: "1",
-                    includeImageData: includeData
-                )
-                Issue.record("Expected 403 secure_input_active for targetless display capture (includeImageData=\(includeData))")
-            } catch let err as ComputerAPIError {
-                #expect(err.httpStatus == 403)
-                #expect(err.code == "secure_input_active")
-            }
-        }
+        // 3. Secure Input is not a global capture gate for the engine preflight either:
+        //    the display-visual policy decision allows capture with Secure Input active.
+        let securePolicy = PolicyEngine()
+        #expect(securePolicy.evaluateDisplayVisualObservation(secureInputActive: true) == .allow)
+        #expect(securePolicy.evaluateVisualObservation(bundleId: "com.apple.TextEdit", windowTitle: "Untitled", secureInputActive: true) == .allow)
+        #expect(securePolicy.evaluateAppAccess(bundleId: "com.apple.TextEdit", secureInputActive: true) == .allow)
 
         // 4. Corrupt policy file on disk MUST fail closed with 403 policy_denied for targetless display capture.
         let tmpDir = FileManager.default.temporaryDirectory

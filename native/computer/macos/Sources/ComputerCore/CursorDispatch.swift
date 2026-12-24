@@ -465,7 +465,8 @@ public struct CursorAnchor: Equatable, Sendable {
         policy: PolicyEngine,
         secureInputActive: Bool = false,
         frontmostBundleId: String? = nil,
-        ownPID: Int32 = getpid()
+        ownPID: Int32 = getpid(),
+        paneIdentifier: ((String, CursorWindow) -> String?)? = nil
     ) -> DisplayPointResolution {
         guard point.x.isFinite, point.y.isFinite, onDisplay(point) else {
             return .offDisplay
@@ -536,7 +537,8 @@ public struct CursorAnchor: Equatable, Sendable {
             bundleId: effectiveBundleId,
             windowTitle: topHit.title,
             isSecureInputEnabled: secureInputActive,
-            isFocusedFieldSecure: false
+            isFocusedFieldSecure: false,
+            paneIdentifier: paneIdentifier?(effectiveBundleId, topHit)
         ) {
             return .policyDenied(code: code, message: message)
         }
@@ -578,7 +580,8 @@ public struct CursorAnchor: Equatable, Sendable {
         allowInteractiveOverlays: Bool = false,
         policy: PolicyEngine? = nil,
         targetBundleId: String? = nil,
-        onDisplay: (CGPoint) -> Bool
+        onDisplay: (CGPoint) -> Bool,
+        paneIdentifier: ((String, CursorWindow) -> String?)? = nil
     ) -> CursorAnchorResolution {
         // Cache the system-wide AX hit-test result per `diagnose` call so multiple full-display
         // shell canvases above `window` (e.g. `Notification Centre` at layer 23 and `Dock` at
@@ -632,12 +635,16 @@ public struct CursorAnchor: Equatable, Sendable {
                 }
                 return true
             }) {
-                let policyAllows: (String?, String?) -> Bool = { bid, title in
+                let policyAllows: (String?, String?, CursorWindow?) -> Bool = { bid, title, window in
                     guard let policy else { return true }
                     guard let bid, !bid.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                         return false
                     }
-                    return policy.evaluateInput(bundleId: bid, windowTitle: title) == .allow
+                    return policy.evaluateInput(
+                        bundleId: bid,
+                        windowTitle: title,
+                        paneIdentifier: window.flatMap { paneIdentifier?(bid, $0) }
+                    ) == .allow
                 }
                 let isTargetFrontmost = (frontmostPID == pid)
 
@@ -646,7 +653,7 @@ public struct CursorAnchor: Equatable, Sendable {
                 if topHit.isPopupMenuWindow && (scope == .app || isTargetFrontmost) {
                     if topHit.pid == pid {
                         let bid = topHit.ownerBundleId ?? targetBundleId
-                        guard policy == nil || policyAllows(bid, topHit.title) else {
+                        guard policy == nil || policyAllows(bid, topHit.title, topHit) else {
                             return .failed(CursorAnchorFailure(
                                 reason: "policy_denied",
                                 targetPID: pid,
@@ -662,7 +669,7 @@ public struct CursorAnchor: Equatable, Sendable {
                         return .anchored(CursorAnchor(point: point, window: topHit))
                     } else if isTargetFrontmost && topHit.isMenuServerOwner {
                         let bid = targetBundleId ?? topHit.ownerBundleId ?? "com.apple.SystemUIServer"
-                        guard policy == nil || policyAllows(bid, topHit.title) else {
+                        guard policy == nil || policyAllows(bid, topHit.title, topHit) else {
                             return .failed(CursorAnchorFailure(
                                 reason: "policy_denied",
                                 targetPID: pid,
@@ -689,7 +696,7 @@ public struct CursorAnchor: Equatable, Sendable {
                     || (topHit.layer > 0 || topHit.isAXWindow == false)
                 if topHit.pid == pid && topHit.isStandardOrModalLayer && allowedPinnedSamePIDOverlay && (scope == .app || isTargetFrontmost) {
                     let bid = topHit.ownerBundleId ?? targetBundleId
-                    guard policy == nil || policyAllows(bid, topHit.title) else {
+                    guard policy == nil || policyAllows(bid, topHit.title, topHit) else {
                         return .failed(CursorAnchorFailure(
                             reason: "policy_denied",
                             targetPID: pid,
@@ -708,7 +715,7 @@ public struct CursorAnchor: Equatable, Sendable {
                 // 3. Sandboxed macOS Open/Save file pickers (`com.apple.appkit.xpc.openAndSavePanelService`)
                 //    while the leased target application is frontmost.
                 if isTargetFrontmost && topHit.isSandboxedFilePanel && (topHit.isStandardOrModalLayer || topHit.isPopupMenuWindow) {
-                    guard policy == nil || policyAllows(topHit.ownerBundleId, topHit.title) else {
+                    guard policy == nil || policyAllows(topHit.ownerBundleId, topHit.title, topHit) else {
                         return .failed(CursorAnchorFailure(
                             reason: "policy_denied",
                             targetPID: pid,
@@ -726,7 +733,7 @@ public struct CursorAnchor: Equatable, Sendable {
 
                 // 4. Desktop-scope OS chrome (Dock, Spotlight, Control Center, SystemUIServer menu bar).
                 if scope == .desktop && topHit.isInteractiveOSChrome {
-                    guard policy == nil || policyAllows(topHit.ownerBundleId, topHit.title) else {
+                    guard policy == nil || policyAllows(topHit.ownerBundleId, topHit.title, topHit) else {
                         return .failed(CursorAnchorFailure(
                             reason: "policy_denied",
                             targetPID: pid,

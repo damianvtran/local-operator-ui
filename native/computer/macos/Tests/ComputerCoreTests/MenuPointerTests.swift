@@ -347,9 +347,8 @@ struct MenuPointerTests {
         c.hasWindow = false; denied(); c.hasWindow = true
         c.secure = true; denied(); c.secure = false
 
-        // Hard-denied password vaults & security agents -> denied
+        // Hard-denied OS security agents -> denied
         for id in [
-            "com.1password.1password",
             "com.apple.SecurityAgent",
             "com.apple.LocalAuthenticationRemoteService",
             "com.apple.UserNotificationCenter",
@@ -358,18 +357,21 @@ struct MenuPointerTests {
             denied()
         }
 
-        // System Settings: sensitive panes & nil/unverified title -> denied; ordinary pane -> allowed!
+        // System Settings menu surface fails closed: the menu check has no verified pane
+        // identifier, so localized/empty titles never allow it. Sensitive or unverified
+        // panes are denied in observation/input; positively identified ordinary panes are
+        // covered by PolicyEngine's identifier tests.
         c.app = "com.apple.SystemSettings"
         c.title = nil
         c.windowCGTitle = nil
         denied()
-        for sensitivePane in ["Privacy & Security", "Touch ID & Password", "Passwords", "FileVault"] {
-            c.title = sensitivePane
+        for paneTitle in ["Privacy & Security", "Touch ID & Password", "Passwords", "FileVault"] {
+            c.title = paneTitle
             denied()
         }
         c.title = "Appearance"
-        c.windowCGTitle = nil // works even when Screen Recording isn't granted
-        allowed()
+        c.windowCGTitle = nil
+        denied()
 
         // Non-denied OS apps are NOT hardcoded-blocked
         c.title = "Control Center"

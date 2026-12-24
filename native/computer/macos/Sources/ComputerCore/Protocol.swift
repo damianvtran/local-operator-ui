@@ -50,6 +50,10 @@ public enum ComputerProtocol {
         "visual_triggers",
         "lease_update",
         "vision_ocr",
+        // Direct (frame-less) actions: `observation_id` optional for pointer/keyboard/wait
+        // actions and `frame_id` optional for pointer actions, where x/y are top-left screen
+        // coordinates in display points. Clients gate frame-less calls on this exact string.
+        "direct_actions",
     ]
 }
 
@@ -1232,15 +1236,18 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         self = try Self.decode(from: value)
     }
 
-    case click(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
-    case doubleClick(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
-    case tripleClick(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
-    case hover(observationId: String, frameId: String, x: Int, y: Int)
-    case mouseDown(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
-    case mouseUp(observationId: String, frameId: String, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    // Pointer cases: `frameId` nil means x/y (and drag start/end) are top-left screen
+    // coordinates in display points; when `frameId` is present `observationId` is required
+    // and coordinates are model-space pixels within that cached frame.
+    case click(observationId: String?, frameId: String?, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case doubleClick(observationId: String?, frameId: String?, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case tripleClick(observationId: String?, frameId: String?, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case hover(observationId: String?, frameId: String?, x: Int, y: Int)
+    case mouseDown(observationId: String?, frameId: String?, x: Int, y: Int, button: MouseButton, modifiers: [String])
+    case mouseUp(observationId: String?, frameId: String?, x: Int, y: Int, button: MouseButton, modifiers: [String])
     case drag(
-        observationId: String,
-        frameId: String,
+        observationId: String?,
+        frameId: String?,
         startX: Int,
         startY: Int,
         endX: Int,
@@ -1251,18 +1258,18 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         waypoints: [PixelPoint] = []
     )
     case scroll(
-        observationId: String,
-        frameId: String,
+        observationId: String?,
+        frameId: String?,
         x: Int,
         y: Int,
         deltaX: Int,
         deltaY: Int,
         modifiers: [String]
     )
-    case type(observationId: String, text: String)
-    case key(observationId: String, keys: [String], phase: KeyPhase = .press)
+    case type(observationId: String?, text: String)
+    case key(observationId: String?, keys: [String], phase: KeyPhase = .press)
     case pasteText(observationId: String, text: String, keys: [String], clipboardPolicy: String)
-    case wait(observationId: String, durationMs: Int)
+    case wait(observationId: String?, durationMs: Int)
     case axAction(observationId: String, ref: String, axOp: AXOperation, value: String?)
     case waitUntil(
         observationId: String,
@@ -1292,7 +1299,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         }
     }
 
-    public var observationId: String {
+    public var observationId: String? {
         switch self {
         case let .click(obs, _, _, _, _, _),
              let .doubleClick(obs, _, _, _, _, _),
@@ -1304,11 +1311,40 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
              let .scroll(obs, _, _, _, _, _, _),
              let .type(obs, _),
              let .key(obs, _, _),
-             let .pasteText(obs, _, _, _),
-             let .wait(obs, _),
+             let .wait(obs, _):
+            return obs
+        case let .pasteText(obs, _, _, _),
              let .axAction(obs, _, _, _),
              let .waitUntil(obs, _, _, _, _, _):
             return obs
+        }
+    }
+
+    /// Pointer actions with an explicit frame must resolve through a cached observation;
+    /// frame-less pointer actions carry top-left screen coordinates in display points.
+    public var pointerFrameId: String? {
+        switch self {
+        case let .click(_, fid, _, _, _, _),
+             let .doubleClick(_, fid, _, _, _, _),
+             let .tripleClick(_, fid, _, _, _, _),
+             let .hover(_, fid, _, _),
+             let .mouseDown(_, fid, _, _, _, _),
+             let .mouseUp(_, fid, _, _, _, _),
+             let .drag(_, fid, _, _, _, _, _, _, _, _),
+             let .scroll(_, fid, _, _, _, _, _):
+            return fid
+        default:
+            return nil
+        }
+    }
+
+    /// True for pointer actions without a `frame_id` (direct screen-point coordinates).
+    public var isDirectPointerAction: Bool {
+        switch self {
+        case .click, .doubleClick, .tripleClick, .hover, .mouseDown, .mouseUp, .drag, .scroll:
+            return pointerFrameId == nil
+        default:
+            return false
         }
     }
 
@@ -1328,15 +1364,34 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         guard case let .string(kind) = dict["kind"] else {
             throw RequestValidationError.invalidParams("Action missing string 'kind'.")
         }
-        guard case let .string(observationId) = dict["observation_id"], !observationId.isEmpty else {
-            throw RequestValidationError.invalidParams("Action '\(kind)' missing non-empty 'observation_id'.")
+
+        func optionalObservationId() throws -> String? {
+            guard let raw = dict["observation_id"], raw != .null else { return nil }
+            guard case let .string(observationId) = raw, !observationId.isEmpty else {
+                throw RequestValidationError.invalidParams("Action '\(kind)' field 'observation_id' must be a non-empty string.")
+            }
+            return observationId
         }
 
-        func requireFrameId() throws -> String {
-            guard case let .string(fid) = dict["frame_id"], !fid.isEmpty else {
-                throw RequestValidationError.invalidParams("Pointer action '\(kind)' requires non-empty 'frame_id'.")
+        func requireObservationId() throws -> String {
+            guard let observationId = try optionalObservationId() else {
+                throw RequestValidationError.invalidParams("Action '\(kind)' missing non-empty 'observation_id'.")
             }
-            return fid
+            return observationId
+        }
+
+        /// Pointer actions accept `frame_id` only together with an `observation_id`; omitting
+        /// both selects direct screen-point coordinates.
+        func optionalPointerFrame() throws -> (observationId: String?, frameId: String?) {
+            let observationId = try optionalObservationId()
+            guard let raw = dict["frame_id"], raw != .null else { return (observationId, nil) }
+            guard case let .string(fid) = raw, !fid.isEmpty else {
+                throw RequestValidationError.invalidParams("Pointer action '\(kind)' field 'frame_id' must be a non-empty string.")
+            }
+            guard observationId != nil else {
+                throw RequestValidationError.invalidParams("Pointer action '\(kind)' with 'frame_id' requires non-empty 'observation_id'.")
+            }
+            return (observationId, fid)
         }
 
         func requireInt(_ key: String) throws -> Int {
@@ -1386,9 +1441,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         switch kind {
         case "click":
             try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            let pointer = try optionalPointerFrame()
             return .click(
-                observationId: observationId,
-                frameId: try requireFrameId(),
+                observationId: pointer.observationId,
+                frameId: pointer.frameId,
                 x: try requireInt("x"),
                 y: try requireInt("y"),
                 button: try optionalButton(),
@@ -1396,9 +1452,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             )
         case "double_click":
             try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            let pointer = try optionalPointerFrame()
             return .doubleClick(
-                observationId: observationId,
-                frameId: try requireFrameId(),
+                observationId: pointer.observationId,
+                frameId: pointer.frameId,
                 x: try requireInt("x"),
                 y: try requireInt("y"),
                 button: try optionalButton(default: .left, allowed: [.left]),
@@ -1406,9 +1463,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             )
         case "triple_click":
             try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            let pointer = try optionalPointerFrame()
             return .tripleClick(
-                observationId: observationId,
-                frameId: try requireFrameId(),
+                observationId: pointer.observationId,
+                frameId: pointer.frameId,
                 x: try requireInt("x"),
                 y: try requireInt("y"),
                 button: try optionalButton(),
@@ -1416,17 +1474,19 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             )
         case "hover":
             try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y"])
+            let pointer = try optionalPointerFrame()
             return .hover(
-                observationId: observationId,
-                frameId: try requireFrameId(),
+                observationId: pointer.observationId,
+                frameId: pointer.frameId,
                 x: try requireInt("x"),
                 y: try requireInt("y")
             )
         case "mouse_down":
             try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            let pointer = try optionalPointerFrame()
             return .mouseDown(
-                observationId: observationId,
-                frameId: try requireFrameId(),
+                observationId: pointer.observationId,
+                frameId: pointer.frameId,
                 x: try requireInt("x"),
                 y: try requireInt("y"),
                 button: try optionalButton(),
@@ -1434,9 +1494,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             )
         case "mouse_up":
             try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            let pointer = try optionalPointerFrame()
             return .mouseUp(
-                observationId: observationId,
-                frameId: try requireFrameId(),
+                observationId: pointer.observationId,
+                frameId: pointer.frameId,
                 x: try requireInt("x"),
                 y: try requireInt("y"),
                 button: try optionalButton(),
@@ -1464,9 +1525,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                     waypoints.append(PixelPoint(x: Int(px), y: Int(py)))
                 }
             }
+            let pointer = try optionalPointerFrame()
             return .drag(
-                observationId: observationId,
-                frameId: try requireFrameId(),
+                observationId: pointer.observationId,
+                frameId: pointer.frameId,
                 startX: try requireInt("start_x"),
                 startY: try requireInt("start_y"),
                 endX: try requireInt("end_x"),
@@ -1483,9 +1545,10 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             guard dx != 0 || dy != 0 else {
                 throw RequestValidationError.invalidParams("Scroll requires non-zero 'delta_x' or 'delta_y'.")
             }
+            let pointer = try optionalPointerFrame()
             return .scroll(
-                observationId: observationId,
-                frameId: try requireFrameId(),
+                observationId: pointer.observationId,
+                frameId: pointer.frameId,
                 x: try requireInt("x"),
                 y: try requireInt("y"),
                 deltaX: dx,
@@ -1497,7 +1560,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             guard case let .string(text) = dict["text"], !text.isEmpty, text.count <= ComputerProtocol.maxTextLength else {
                 throw RequestValidationError.invalidParams("Type action requires non-empty 'text' <= \(ComputerProtocol.maxTextLength) chars.")
             }
-            return .type(observationId: observationId, text: text)
+            return .type(observationId: try optionalObservationId(), text: text)
         case "key":
             try checkAllowedKeys(["kind", "observation_id", "keys", "phase"])
             guard case let .array(arr) = dict["keys"] else {
@@ -1518,7 +1581,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             } else {
                 phase = .press
             }
-            return .key(observationId: observationId, keys: try CanonicalKeys.normalizeChord(rawKeys), phase: phase)
+            return .key(observationId: try optionalObservationId(), keys: try CanonicalKeys.normalizeChord(rawKeys), phase: phase)
         case "paste_text":
             try checkAllowedKeys(["kind", "observation_id", "text", "keys", "clipboard_policy"])
             guard case let .string(text) = dict["text"], !text.isEmpty, text.count <= ComputerProtocol.maxTextLength else {
@@ -1537,7 +1600,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 return s
             }
             return .pasteText(
-                observationId: observationId,
+                observationId: try requireObservationId(),
                 text: text,
                 keys: try CanonicalKeys.normalizeChord(rawKeys),
                 clipboardPolicy: policy
@@ -1548,7 +1611,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             guard ms >= 0 else {
                 throw RequestValidationError.invalidParams("Wait 'duration_ms' must be >= 0.")
             }
-            return .wait(observationId: observationId, durationMs: ms)
+            return .wait(observationId: try optionalObservationId(), durationMs: ms)
         case "ax_action":
             try checkAllowedKeys(["kind", "observation_id", "ref", "ax_op", "value"])
             guard case let .string(ref) = dict["ref"], Self.isValidAXRef(ref) else {
@@ -1569,7 +1632,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             if op == .setValue && val == nil {
                 throw RequestValidationError.invalidParams("ax_action 'set_value' requires 'value'.")
             }
-            return .axAction(observationId: observationId, ref: ref, axOp: op, value: val)
+            return .axAction(observationId: try requireObservationId(), ref: ref, axOp: op, value: val)
         case "wait_until":
             try checkAllowedKeys(["kind", "observation_id", "until", "match", "timeout_ms", "region", "threshold"])
             guard case let .string(untilRaw) = dict["until"], let until = WaitUntilCondition(rawValue: untilRaw) else {
@@ -1615,7 +1678,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 threshold = nil
             }
             return .waitUntil(
-                observationId: observationId,
+                observationId: try requireObservationId(),
                 until: until,
                 match: matchStr,
                 timeoutMs: timeoutMs,
@@ -2013,6 +2076,8 @@ public struct ObserveParams: Codable, Equatable, Sendable {
     public let mode: ObserveMode
     public let baseObservationId: String?
     public let maxDepth: Int?
+    /// Additive node cap for `ax`/`ax_diff` observations (omitted by older clients).
+    public let maxNodes: Int?
     public let lineBudget: Int?
     public let scale: Double?
     public let displayId: String?
@@ -2030,6 +2095,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         case mode
         case baseObservationId = "base_observation_id"
         case maxDepth = "max_depth"
+        case maxNodes = "max_nodes"
         case lineBudget = "line_budget"
         case scale
         case displayId = "display_id"
@@ -2048,6 +2114,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         mode: ObserveMode,
         baseObservationId: String? = nil,
         maxDepth: Int? = nil,
+        maxNodes: Int? = nil,
         lineBudget: Int? = nil,
         scale: Double? = nil,
         displayId: String? = nil,
@@ -2064,6 +2131,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         self.mode = mode
         self.baseObservationId = baseObservationId
         self.maxDepth = maxDepth
+        self.maxNodes = maxNodes
         self.lineBudget = lineBudget
         self.scale = scale
         self.displayId = displayId
@@ -2410,7 +2478,9 @@ public final class InlineScreenshotDeduplicator: @unchecked Sendable {
 
 public struct Receipt: Codable, Equatable, Sendable {
     public let actionKind: String
-    public let observationId: String
+    /// Source observation id. Nil for `direct_actions` frame-less requests; the key is
+    /// always emitted (null) so the wire shape stays stable for older clients.
+    public let observationId: String?
     public let ok: Bool
     public let elapsedMs: Double
     public let settled: Bool
@@ -2437,7 +2507,7 @@ public struct Receipt: Codable, Equatable, Sendable {
 
     public init(
         actionKind: String,
-        observationId: String,
+        observationId: String?,
         ok: Bool = true,
         elapsedMs: Double = 0.0,
         settled: Bool = false,
@@ -2463,7 +2533,7 @@ public struct Receipt: Codable, Equatable, Sendable {
 
     public init(
         actionKind: String,
-        observationId: String,
+        observationId: String?,
         ok: Bool = true,
         elapsedMs: Double = 0.0,
         executedAt: Double? = nil,

@@ -10,7 +10,7 @@ struct ScopedComputerTests {
     @Test("Distinct clients can hold independent background windows without gaining desktop scope")
     func backgroundWindows() throws {
         let leases = LeaseManager()
-        defer { leases.interruptByUser() }
+        defer { leases.interruptByUser(scope: .global) }
         let first = try leases.acquire(
             sessionId: "a", turnId: nil, workerId: nil, mode: .background,
             target: Target(appId: "org.example.A", windowId: "11"), ttlSeconds: nil,
@@ -68,7 +68,7 @@ struct ScopedComputerTests {
     @Test("App, window, PID, client and global conflicts are symmetric; status never leaks another holder")
     func conflictsAndStatus() throws {
         let leases = LeaseManager()
-        defer { leases.interruptByUser() }
+        defer { leases.interruptByUser(scope: .global) }
         let a = try acquire(leases, "one", "test.one", 11, worker: "a")
         let b = try acquire(leases, "one", "test.two", 22, worker: "b")
         // Same app (case-insensitive)
@@ -83,8 +83,12 @@ struct ScopedComputerTests {
                 backgroundPID: 11
             )
         }
-        // Same (sessionId, workerId)
-        #expect(throws: LeaseError.self) { try acquire(leases, "one", "test.three", 33, worker: "a") }
+        // The same session/worker may hold background leases on distinct targets, while
+        // the same application still conflicts.
+        let extra = try acquire(leases, "one", "test.three", 33, worker: "a")
+        #expect(extra.target.appId == "test.three")
+        #expect(throws: LeaseError.self) { try acquire(leases, "one", "TEST.TWO", 44, worker: "a") }
+        _ = try leases.release(leaseId: extra.leaseId, sessionId: "one")
         #expect(throws: ComputerAPIError.self) { try leases.validateRequest(context(b, worker: "a")) }
         #expect(try leases.validateRequest(context(a, worker: "a")) == a)
         #expect(leases.statusLease(for: context(b, worker: "b")) == b)
@@ -98,7 +102,7 @@ struct ScopedComputerTests {
         for mode in [LeaseMode.stream, .input] {
             #expect(throws: LeaseError.self) { try acquire(leases, "three", "test.three", 33, mode: mode) }
         }
-        leases.interruptByUser(reason: "physical")
+        leases.interruptByUser(reason: "physical", scope: .global)
         for lease in [a, b] {
             #expect(throws: LeaseError.userInterrupted(reason: "physical")) {
                 try leases.validate(leaseId: lease.leaseId, sessionId: lease.sessionId)
@@ -108,7 +112,7 @@ struct ScopedComputerTests {
         for mode in [LeaseMode.stream, .input] {
             _ = try acquire(leases, "three", "test.three", 33, mode: mode)
             #expect(throws: LeaseError.self) { try acquire(leases, "one", "test.one", 11) }
-            leases.interruptByUser()
+            leases.interruptByUser()  // bare stop still yields foreground ownership
         }
     }
 
@@ -173,7 +177,7 @@ struct ScopedComputerTests {
         manager.setRevocationHandler { lease, reason in
             clients.revoke(lease, reason: reason) { changes.withLock { $0.append(false) } }
         }
-        defer { manager.interruptByUser() }
+        defer { manager.interruptByUser(scope: .global) }
         func create(_ id: Int32, _ origin: InvocationSource) throws -> LeaseInfo {
             let lease = try acquire(manager, "s\(id)", "test.app\(id)", id)
             try clients.register(lease, origin: origin, manager: manager) { changes.withLock { $0.append(true) } }
@@ -197,7 +201,7 @@ struct ScopedComputerTests {
         #expect(!ticket.isCurrent(epoch: peer.readEpoch, generation: peer.overlay.stateGeneration))
         #expect(clients.client(for: third.leaseId) != nil)
         #expect(changes.withLock { $0 } == [true])
-        manager.interruptByUser(reason: "physical")
+        manager.interruptByUser(reason: "physical", scope: .global)
         #expect(clients.client(for: third.leaseId) == nil)
         #expect(changes.withLock { $0 } == [true, false])
     }
@@ -205,7 +209,7 @@ struct ScopedComputerTests {
     @Test("A new desktop writer supersedes a released receipt and must arm even while a prior stop drains")
     func reentry() throws {
         let manager = LeaseManager()
-        defer { manager.interruptByUser() }
+        defer { manager.interruptByUser(scope: .global) }
         let clients = LeaseClients(headless: true)
         var arms = 0
         let old = try acquire(manager, "old", "test.old", 11)
@@ -233,7 +237,7 @@ struct ScopedComputerTests {
     @Test("Racing clients admit one writer per app and physical stop revokes all & drains held inputs in LIFO order")
     func parallelAcquireAndHeldInputDrain() async throws {
         let leases = LeaseManager()
-        defer { leases.interruptByUser() }
+        defer { leases.interruptByUser(scope: .global) }
         // Deliberately race two different sessions and windows per application.
         let grants = await withTaskGroup(of: LeaseInfo?.self, returning: [LeaseInfo].self) { group in
             for (index, app) in ["one", "two", "one", "two"].enumerated() {
@@ -255,7 +259,7 @@ struct ScopedComputerTests {
             #expect(reason == "user_interrupted" && lease.interrupted)
             revoked.withLock { $0.append(lease.leaseId) }
         }
-        leases.interruptByUser(reason: "physical")
+        leases.interruptByUser(reason: "physical", scope: .global)
         #expect(revoked.withLock { $0.sorted() } == grants.map(\.leaseId).sorted())
         let clients = LeaseClients(headless: true)
         for lease in grants {
@@ -299,7 +303,7 @@ struct ScopedComputerTests {
         let manager = LeaseManager()
         let clients = LeaseClients(headless: true)
         manager.setRevocationHandler { lease, reason in clients.revoke(lease, reason: reason) {} }
-        defer { manager.interruptByUser() }
+        defer { manager.interruptByUser(scope: .global) }
         var cursors: [AgentCursorOverlay] = []
         for id: Int32 in [11, 22] {
             let lease = try acquire(manager, "s\(id)", "test.app\(id)", id)
@@ -320,7 +324,7 @@ struct ScopedComputerTests {
         #expect(!clients.directIntentVisible)
         cursors[0].showAction(mode: .click, at: nil, scope: .app, target: Target(appId: "test.app11"))
         #expect(!cursors[0].snapshot.visible && cursors[1].snapshot.visible)
-        manager.interruptByUser()
+        manager.interruptByUser(scope: .global)
         #expect(!cursors[1].snapshot.visible)
     }
 
@@ -332,7 +336,7 @@ struct ScopedComputerTests {
         manager.setRevocationHandler { lease, reason in
             clients.revoke(lease, reason: reason) { events.withLock { $0.append("disarm") } }
         }
-        defer { manager.interruptByUser() }
+        defer { manager.interruptByUser(scope: .global) }
 
         // 1. Read-only .stream lease MUST NOT call arm (would throw 503 if invoked) or disarm.
         let streamLease = try manager.acquire(
@@ -379,7 +383,7 @@ struct ScopedComputerTests {
         manager.setRevocationHandler { lease, reason in
             clients.revoke(lease, reason: reason) {}
         }
-        defer { manager.interruptByUser() }
+        defer { manager.interruptByUser(scope: .global) }
 
         // Acquire + explicitly release (finish == true while logically hidden) from a background queue.
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in

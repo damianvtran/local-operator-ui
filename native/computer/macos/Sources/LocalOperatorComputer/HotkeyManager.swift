@@ -477,9 +477,24 @@ public final class HotkeyManager: @unchecked Sendable {
         return snap
     }
 
+    /// Best-effort arming for the lease acquire path: attempts command-period registration
+    /// and reports the outcome, but never throws when Carbon refuses the chord
+    /// (`eventHotKeyExistsErr`). Other stop paths (HUD stop, Esc, lease-scoped interrupt)
+    /// remain available, so emergency-stop registration is never an acquire gate.
+    @discardableResult
+    public func armEmergencyStopBestEffort() -> HotkeyValidationOutcome {
+        let outcome = setEmergencyStopActive(true)
+        if outcome.status != .registered {
+            fputs("LocalOperatorComputer warning: emergency stop unavailable: \(outcome.message)\n", stderr)
+        }
+        return outcome
+    }
+
     /// Registers `⌘.` ONLY while desktop control is active; unregisters immediately when idle
-    /// so there is zero app-wide interception at rest. Fails closed on registration failure (U2):
-    /// marks emergency stop unavailable, logs clearly, and returns an error outcome instead of swallowing it.
+    /// so there is zero app-wide interception at rest. Registration failure (for example
+    /// Carbon `eventHotKeyExistsErr` when another app owns the chord) is reported and recorded
+    /// as unavailable, but is best-effort: callers never fail lease acquisition on it because
+    /// the HUD stop, Esc and lease-scoped interrupt paths remain available.
     @discardableResult
     public func setEmergencyStopActive(_ active: Bool) -> HotkeyValidationOutcome {
         if disabledByLaunchFlag {
