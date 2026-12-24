@@ -1373,6 +1373,53 @@ test("effort cold-load retires open-focus suppression when user moves focus off 
 	}
 });
 
+test("PageDown/PageUp move ten rows clamped, Home/End jump to the ends", async () => {
+	const options = Array.from({ length: 14 }, (_, index) => ({
+		value: `p/model-${index}`,
+		label: `Model ${index}`,
+		group: "Signed in",
+	}));
+	const view = mount({
+		open: true,
+		onClose: () => {},
+		title: "Model",
+		options,
+	});
+	try {
+		const input = document.querySelector("input");
+		assert.equal(labelOf(marked()), "Model 0");
+		key(input, "PageDown");
+		assert.equal(labelOf(marked()), "Model 10");
+		assert.equal(
+			announced(input)?.id,
+			marked()?.id,
+			"aria-activedescendant follows the paged row",
+		);
+		key(input, "PageDown");
+		assert.equal(
+			labelOf(marked()),
+			"Model 13",
+			"PageDown clamps at the last row",
+		);
+		key(input, "PageUp");
+		assert.equal(labelOf(marked()), "Model 3");
+		key(input, "Home");
+		assert.equal(labelOf(marked()), "Model 0", "Home jumps to the first row");
+		key(input, "End");
+		assert.equal(labelOf(marked()), "Model 13", "End jumps to the last row");
+		key(input, "PageUp");
+		assert.equal(labelOf(marked()), "Model 3");
+		key(input, "PageUp");
+		assert.equal(
+			labelOf(marked()),
+			"Model 0",
+			"PageUp clamps at the first row",
+		);
+	} finally {
+		view.unmount();
+	}
+});
+
 test("the bundled component was built from this tree", () => {
 	const tracked = execFileSync("git", ["status", "--short", "--", "scripts/"], {
 		encoding: "utf8",

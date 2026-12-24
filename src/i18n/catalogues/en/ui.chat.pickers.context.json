@@ -278,6 +278,11 @@
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
 		"note": "Shown in destination-pickers.tsx; interface copy in the destination pickers surface."
 	},
+	"ui.chat.pickers.destination_pickers.recents": {
+		"role": "interface copy",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Shown in destination-pickers.tsx; interface copy in the destination pickers surface."
+	},
 	"ui.chat.pickers.destination_pickers.the_default_was_not_saved": {
 		"role": "interface copy",
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",

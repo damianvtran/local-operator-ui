@@ -30,6 +30,11 @@ import {
 	sanitizeFinderPreferences,
 } from "@features/chat/components/canvas/finder-layout";
 import {
+	type ModelRecent,
+	parseModelRecents,
+	recordModelUse,
+} from "@features/chat/pickers/model-recents";
+import {
 	DEFAULT_SIDEBAR_REGIONS,
 	type SidebarOrder,
 	type SidebarRegions,
@@ -1180,6 +1185,26 @@ type UiPreferencesState = {
 	 * `use-conversation-recents.ts`, off the app shell's displayed-session value.
 	 */
 	rememberConversation: (sessionId: string) => void;
+
+	/**
+	 * The models the user has switched to, as a frecency ring (see
+	 * `model-recents.ts`): the data behind the model picker's Recents section.
+	 *
+	 * WHY GLOBAL AND PERSISTED. The catalogue is the same in every conversation
+	 * and the user's habits outlive one window, so the ring rides this store's
+	 * persistence like `profileRecents` does. A fresh install and a blob written
+	 * before this key existed both read `[]` - zustand's default merge keeps the
+	 * initial value for a key the persisted blob lacks, so no migration step is
+	 * needed here.
+	 */
+	modelRecents: ModelRecent[];
+
+	/**
+	 * Record one model the owner accepted a switch to. The read goes through
+	 * `parseModelRecents` first because zustand rehydrates past the setters, and
+	 * `recordModelUse` owns the dedupe/rank/trim rule.
+	 */
+	rememberModel: (selector: string) => void;
 };
 
 /**
@@ -2247,6 +2272,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			/* Empty on a fresh install: the palette then draws no Recents section and
 			 * no heading, so the switcher's browse list is the one it always was. */
 			conversationRecents: [],
+			/* Empty on a fresh install: the model picker then adds no Recents group. */
+			modelRecents: [],
 			/* No overrides on a fresh install, and none for a user who never rebound
 			 * anything: every action dispatches on its registry default. */
 			shortcutBindings: {},
@@ -2709,6 +2736,16 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 						? state
 						: { conversationRecents: next };
 				});
+			},
+
+			rememberModel: (selector) => {
+				set((state) => ({
+					modelRecents: recordModelUse(
+						parseModelRecents(state.modelRecents),
+						selector,
+						Date.now(),
+					),
+				}));
 			},
 		}),
 		{

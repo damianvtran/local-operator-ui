@@ -1472,6 +1472,32 @@ export const PickerHost: FC<PickerHostProps> = ({
 				steeredRef.current = true;
 				setRetargeted(null);
 				setActive(next);
+			} else if (
+				(event.key === "PageDown" ||
+					event.key === "PageUp" ||
+					event.key === "Home" ||
+					event.key === "End") &&
+				ordered.length > 0
+			) {
+				/*
+				 * Coarse travel through a long model catalogue: PageDown/PageUp move
+				 * ten rows (clamped at the ends), Home/End jump to the first/last row.
+				 * Same state updates as the arrows so the mark and Enter agree.
+				 */
+				event.preventDefault();
+				const current = Math.max(0, Math.min(ordered.length - 1, active));
+				const next =
+					event.key === "Home"
+						? 0
+						: event.key === "End"
+							? ordered.length - 1
+							: event.key === "PageDown"
+								? Math.min(ordered.length - 1, current + 10)
+								: Math.max(0, current - 10);
+				activeValueRef.current = ordered[next]?.value ?? null;
+				steeredRef.current = true;
+				setRetargeted(null);
+				setActive(next);
 			} else if (event.key === "Enter") {
 				event.preventDefault();
 				if (hasList && ordered.length > 0 && onPick) {
