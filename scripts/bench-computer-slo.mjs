@@ -846,6 +846,7 @@ async function main() {
 				"hfr_stream",
 				"visual_triggers",
 				"lease_update",
+				"user_pointer",
 			],
 		};
 

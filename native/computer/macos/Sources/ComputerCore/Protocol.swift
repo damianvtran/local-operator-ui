@@ -54,7 +54,14 @@ public enum ComputerProtocol {
         // actions and `frame_id` optional for pointer actions, where x/y are top-left screen
         // coordinates in display points. Clients gate frame-less calls on this exact string.
         "direct_actions",
+        // Passive user pointer context: `status`/`observe` carry `user_pointer` (position,
+        // display, AX element under the pointer) and `observe` accepts `pointer_history_s` to
+        // return the bounded passive `pointer_trail` ring buffer.
+        "user_pointer",
     ]
+
+    /// Upper bound for `observe.pointer_history_s` (the trail buffer's maximum span).
+    public static let maxPointerHistorySeconds: Double = PointerTrailConfiguration.maxSpanSeconds
 }
 
 // MARK: - Strict RFC 8259 JSON Validator
@@ -1851,6 +1858,208 @@ public struct BatchParams: Decodable, Equatable, Sendable {
     }
 }
 
+// MARK: - User Pointer (display points + passive trail)
+
+/// Accessibility element under the physical pointer at snapshot time.
+public struct UserPointerElement: Codable, Equatable, Sendable {
+    public let appId: String
+    public let role: String?
+    public let name: String?
+
+    enum CodingKeys: String, CodingKey {
+        case appId = "app_id"
+        case role
+        case name
+    }
+
+    public init(appId: String, role: String?, name: String?) {
+        self.appId = appId
+        self.role = role
+        self.name = name
+    }
+
+    /// Explicit `null` for unknown `role`/`name` keeps the wire shape stable (`{app_id, role, name}`).
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(appId, forKey: .appId)
+        try c.encode(role, forKey: .role)
+        try c.encode(name, forKey: .name)
+    }
+}
+
+/// The user's physical pointer at snapshot time: position in global top-left display points,
+/// the display it is on, and the AX element under it (hit-test; `null` when unavailable).
+public struct UserPointerContext: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let displayId: String?
+    public let element: UserPointerElement?
+
+    enum CodingKeys: String, CodingKey {
+        case x
+        case y
+        case displayId = "display_id"
+        case element
+    }
+
+    public init(x: Double, y: Double, displayId: String?, element: UserPointerElement?) {
+        self.x = x
+        self.y = y
+        self.displayId = displayId
+        self.element = element
+    }
+
+    /// `display_id` and `element` are always emitted (explicit `null` when unknown).
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(x, forKey: .x)
+        try c.encode(y, forKey: .y)
+        try c.encode(displayId, forKey: .displayId)
+        try c.encode(element, forKey: .element)
+    }
+}
+
+/// One pointer-trail waypoint / click marker on the wire.
+/// `t_ms` is the age in milliseconds before the snapshot instant (0 = at snapshot, larger = older).
+public struct PointerTrailWaypoint: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let tMs: Int
+
+    enum CodingKeys: String, CodingKey {
+        case x
+        case y
+        case tMs = "t_ms"
+    }
+
+    public init(x: Double, y: Double, tMs: Int) {
+        self.x = x
+        self.y = y
+        self.tMs = tMs
+    }
+}
+
+/// One dwell anchor on the wire: the pointer rested within the anchor radius of `(x, y)` from
+/// `start_ms` ago until `end_ms` ago (`t_ms` convention: age in milliseconds before the
+/// snapshot instant, so `start_ms - end_ms == duration_ms`).
+public struct PointerTrailDwellWaypoint: Codable, Equatable, Sendable {
+    public let x: Double
+    public let y: Double
+    public let startMs: Int
+    public let endMs: Int
+    public let durationMs: Int
+
+    enum CodingKeys: String, CodingKey {
+        case x
+        case y
+        case startMs = "start_ms"
+        case endMs = "end_ms"
+        case durationMs = "duration_ms"
+    }
+
+    public init(x: Double, y: Double, startMs: Int, endMs: Int, durationMs: Int) {
+        self.x = x
+        self.y = y
+        self.startMs = startMs
+        self.endMs = endMs
+        self.durationMs = durationMs
+    }
+}
+
+/// Wire payload for `observe.pointer_trail`: the bounded passive pointer trail clipped to
+/// `span_s`. `bbox` is the bounding box of `points` in display points, `null` when empty.
+/// `dwells` lists the same window's stop anchors and is omitted when there are none.
+public struct PointerTrailPayload: Codable, Equatable, Sendable {
+    public let spanS: Double
+    public let points: [PointerTrailWaypoint]
+    public let clicks: [PointerTrailWaypoint]
+    public let bbox: Rect?
+    public let dwells: [PointerTrailDwellWaypoint]?
+
+    enum CodingKeys: String, CodingKey {
+        case spanS = "span_s"
+        case points
+        case clicks
+        case bbox
+        case dwells
+    }
+
+    public init(
+        spanS: Double,
+        points: [PointerTrailWaypoint],
+        clicks: [PointerTrailWaypoint],
+        bbox: Rect?,
+        dwells: [PointerTrailDwellWaypoint]? = nil
+    ) {
+        self.spanS = spanS
+        self.points = points
+        self.clicks = clicks
+        self.bbox = bbox
+        self.dwells = (dwells?.isEmpty ?? true) ? nil : dwells
+    }
+
+    public func encode(to encoder: Encoder) throws {
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(spanS, forKey: .spanS)
+        try c.encode(points, forKey: .points)
+        try c.encode(clicks, forKey: .clicks)
+        try c.encode(bbox, forKey: .bbox)
+        try c.encodeIfPresent(dwells, forKey: .dwells)
+    }
+}
+
+/// Pure composition helpers shared by the companion's `status`/`observe` handlers so the
+/// pointer context and trail payload can be unit-tested without a live AX hit-test.
+public enum UserPointerComposer {
+    /// Display whose bounds contain `point` (top-left display points), first match wins.
+    public static func displayID(for point: CGPoint, displays: [DisplayInfo]) -> String? {
+        displays.first { display in
+            let b = display.bounds
+            return point.x >= b.x && point.x < b.x + b.width && point.y >= b.y && point.y < b.y + b.height
+        }?.displayId
+    }
+
+    /// Builds `user_pointer`, or `nil` when no finite pointer position is available.
+    public static func context(
+        point: CGPoint?,
+        displays: [DisplayInfo],
+        element: UserPointerElement?
+    ) -> UserPointerContext? {
+        guard let point, point.x.isFinite, point.y.isFinite else { return nil }
+        return UserPointerContext(
+            x: Double(point.x),
+            y: Double(point.y),
+            displayId: displayID(for: point, displays: displays),
+            element: element
+        )
+    }
+
+    /// Converts a trail snapshot to the wire payload. Returns `nil` when `spanSeconds <= 0`
+    /// (no history was requested).
+    public static func trailPayload(from snapshot: PointerTrailSnapshot, spanSeconds: TimeInterval) -> PointerTrailPayload? {
+        guard spanSeconds.isFinite, spanSeconds > 0 else { return nil }
+        let now = snapshot.generatedAt
+        func ageMs(_ t: TimeInterval) -> Int {
+            max(0, Int(((now - t) * 1000).rounded()))
+        }
+        let points = snapshot.points.map { PointerTrailWaypoint(x: $0.x, y: $0.y, tMs: ageMs($0.t)) }
+        let clicks = snapshot.clicks.map { PointerTrailWaypoint(x: $0.x, y: $0.y, tMs: ageMs($0.t)) }
+        let bbox = snapshot.bbox.map {
+            Rect(x: Double($0.minX), y: Double($0.minY), width: Double($0.width), height: Double($0.height))
+        }
+        let dwells = snapshot.dwells.map { dwell -> PointerTrailDwellWaypoint in
+            let startMs = ageMs(dwell.start)
+            let endMs = ageMs(dwell.end ?? now)
+            return PointerTrailDwellWaypoint(
+                x: dwell.x, y: dwell.y, startMs: startMs, endMs: endMs, durationMs: max(0, startMs - endMs)
+            )
+        }
+        return PointerTrailPayload(
+            spanS: snapshot.spanSeconds, points: points, clicks: clicks, bbox: bbox, dwells: dwells
+        )
+    }
+}
+
 public struct StatusResult: Codable, Equatable, Sendable {
     public let platform: String
     public let arch: String
@@ -1864,6 +2073,8 @@ public struct StatusResult: Codable, Equatable, Sendable {
     public let activeLease: LeaseInfo?
     public let listening: Bool
     public let captureTier: Int
+    /// Additive pointer context: current physical pointer position, display and element under it.
+    public let userPointer: UserPointerContext?
 
     enum CodingKeys: String, CodingKey {
         case platform
@@ -1877,6 +2088,7 @@ public struct StatusResult: Codable, Equatable, Sendable {
         case activeLease = "active_lease"
         case listening
         case captureTier = "capture_tier"
+        case userPointer = "user_pointer"
     }
 
     public init(
@@ -1890,7 +2102,8 @@ public struct StatusResult: Codable, Equatable, Sendable {
         displays: [DisplayInfo],
         activeLease: LeaseInfo?,
         listening: Bool,
-        captureTier: Int
+        captureTier: Int,
+        userPointer: UserPointerContext? = nil
     ) {
         self.platform = platform
         self.arch = arch
@@ -1903,6 +2116,7 @@ public struct StatusResult: Codable, Equatable, Sendable {
         self.activeLease = activeLease
         self.listening = listening
         self.captureTier = captureTier
+        self.userPointer = userPointer
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -1918,6 +2132,7 @@ public struct StatusResult: Codable, Equatable, Sendable {
         try c.encode(activeLease, forKey: .activeLease)
         try c.encode(listening, forKey: .listening)
         try c.encode(captureTier, forKey: .captureTier)
+        try c.encodeIfPresent(userPointer, forKey: .userPointer)
     }
 }
 
@@ -2089,6 +2304,9 @@ public struct ObserveParams: Codable, Equatable, Sendable {
     public let waitMs: Int?
     public let maxFrames: Int?
     public let includeOcr: Bool?
+    /// Additive pointer-history request: return `pointer_trail` for the last N seconds
+    /// (0 or absent = no trail; protocol range `0...ComputerProtocol.maxPointerHistorySeconds`).
+    public let pointerHistoryS: Double?
 
     enum CodingKeys: String, CodingKey {
         case target
@@ -2107,6 +2325,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         case waitMs = "wait_ms"
         case maxFrames = "max_frames"
         case includeOcr = "include_ocr"
+        case pointerHistoryS = "pointer_history_s"
     }
 
     public init(
@@ -2125,7 +2344,8 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         afterSeq: UInt64? = nil,
         waitMs: Int? = nil,
         maxFrames: Int? = nil,
-        includeOcr: Bool? = nil
+        includeOcr: Bool? = nil,
+        pointerHistoryS: Double? = nil
     ) {
         self.target = target
         self.mode = mode
@@ -2143,6 +2363,20 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         self.waitMs = waitMs
         self.maxFrames = maxFrames
         self.includeOcr = includeOcr
+        self.pointerHistoryS = pointerHistoryS
+    }
+
+    /// Rejects a `pointer_history_s` outside the protocol range (`0...max span`). Values inside
+    /// the protocol range but beyond the buffer's configured span are clipped at snapshot time.
+    public func validatePointerHistory() throws {
+        guard let requested = pointerHistoryS else { return }
+        guard requested.isFinite, requested >= 0, requested <= ComputerProtocol.maxPointerHistorySeconds else {
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "'pointer_history_s' must be between 0 and \(ComputerProtocol.maxPointerHistorySeconds) seconds."
+            )
+        }
     }
 
     /// Validates whether `target` may be omitted for the requested observation `mode`.
@@ -2265,6 +2499,10 @@ public struct ObservationResult: Codable, Equatable, Sendable {
     public let streamTelemetry: StreamTelemetry?
     public let ocrBlocks: [OCRTextBlock]?
     public let ocrLatencyMs: Double?
+    /// Additive pointer context captured at observation time (omitted when unavailable).
+    public let userPointer: UserPointerContext?
+    /// Additive passive pointer trail, present only when `observe.pointer_history_s > 0`.
+    public let pointerTrail: PointerTrailPayload?
 
     enum CodingKeys: String, CodingKey {
         case observationId = "observation_id"
@@ -2279,6 +2517,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         case streamTelemetry = "stream_telemetry"
         case ocrBlocks = "ocr_blocks"
         case ocrLatencyMs = "ocr_latency_ms"
+        case userPointer = "user_pointer"
+        case pointerTrail = "pointer_trail"
     }
 
     public init(
@@ -2293,7 +2533,9 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         frames: [StreamFrameItem]? = nil,
         streamTelemetry: StreamTelemetry? = nil,
         ocrBlocks: [OCRTextBlock]? = nil,
-        ocrLatencyMs: Double? = nil
+        ocrLatencyMs: Double? = nil,
+        userPointer: UserPointerContext? = nil,
+        pointerTrail: PointerTrailPayload? = nil
     ) {
         self.observationId = observationId
         self.target = target
@@ -2307,6 +2549,31 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         self.streamTelemetry = streamTelemetry
         self.ocrBlocks = ocrBlocks
         self.ocrLatencyMs = ocrLatencyMs
+        self.userPointer = userPointer
+        self.pointerTrail = pointerTrail
+    }
+
+    /// Returns a copy carrying pointer context (existing fields win when the new value is nil).
+    public func withPointerContext(
+        userPointer: UserPointerContext?,
+        pointerTrail: PointerTrailPayload?
+    ) -> ObservationResult {
+        ObservationResult(
+            observationId: observationId,
+            target: target,
+            capturedAt: capturedAt,
+            mode: mode,
+            tree: tree,
+            frame: frame,
+            windowTitle: windowTitle,
+            secureInput: secureInput,
+            frames: frames,
+            streamTelemetry: streamTelemetry,
+            ocrBlocks: ocrBlocks,
+            ocrLatencyMs: ocrLatencyMs,
+            userPointer: userPointer ?? self.userPointer,
+            pointerTrail: pointerTrail ?? self.pointerTrail
+        )
     }
 
     public func encode(to encoder: Encoder) throws {
@@ -2323,6 +2590,8 @@ public struct ObservationResult: Codable, Equatable, Sendable {
         try c.encodeIfPresent(streamTelemetry, forKey: .streamTelemetry)
         try c.encodeIfPresent(ocrBlocks, forKey: .ocrBlocks)
         try c.encodeIfPresent(ocrLatencyMs, forKey: .ocrLatencyMs)
+        try c.encodeIfPresent(userPointer, forKey: .userPointer)
+        try c.encodeIfPresent(pointerTrail, forKey: .pointerTrail)
     }
 }
 
