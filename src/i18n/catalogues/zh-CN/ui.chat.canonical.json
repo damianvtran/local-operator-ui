@@ -485,6 +485,7 @@
 	"ui.chat.canonical.working_line.composing": "{count, plural, other {正在编写{count_display}个工具调用}}",
 	"ui.chat.canonical.working_line.queued": "{count, plural, other {等待运行{count_display}个工具调用}}",
 	"ui.chat.canonical.link_actions.quote": "引用",
+	"ui.chat.canonical.link_actions.edit_link": "编辑链接",
 	"ui.chat.canonical.link_actions.copy_link": "复制链接",
 	"ui.chat.canonical.link_actions.open_in_browser": "在浏览器中打开",
 	"ui.chat.canonical.link_actions.copy_path": "复制路径",

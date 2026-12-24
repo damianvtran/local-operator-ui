@@ -485,6 +485,7 @@
 	"ui.chat.canonical.working_line.composing": "{count, plural, other {đang soạn {count_display} lượt gọi}}",
 	"ui.chat.canonical.working_line.queued": "{count, plural, other {đang chờ chạy {count_display} lượt gọi}}",
 	"ui.chat.canonical.link_actions.quote": "Trích dẫn",
+	"ui.chat.canonical.link_actions.edit_link": "Sửa liên kết",
 	"ui.chat.canonical.link_actions.copy_link": "Sao chép liên kết",
 	"ui.chat.canonical.link_actions.open_in_browser": "Mở trong trình duyệt",
 	"ui.chat.canonical.link_actions.copy_path": "Sao chép đường dẫn",

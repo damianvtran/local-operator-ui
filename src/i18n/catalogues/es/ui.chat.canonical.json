@@ -485,6 +485,7 @@
 	"ui.chat.canonical.working_line.composing": "{count, plural, one {redactando una llamada} many {redactando {count_display} de llamadas} other {redactando {count_display} llamadas}}",
 	"ui.chat.canonical.working_line.queued": "{count, plural, one {esperando para ejecutar una llamada} many {esperando para ejecutar {count_display} de llamadas} other {esperando para ejecutar {count_display} llamadas}}",
 	"ui.chat.canonical.link_actions.quote": "Citar",
+	"ui.chat.canonical.link_actions.edit_link": "Editar enlace",
 	"ui.chat.canonical.link_actions.copy_link": "Copiar enlace",
 	"ui.chat.canonical.link_actions.open_in_browser": "Abrir en el navegador",
 	"ui.chat.canonical.link_actions.copy_path": "Copiar ruta",
