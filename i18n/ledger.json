@@ -8159,8 +8159,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
-			"target_sha256": "b4ab1468d98e5b8afc5f1e45cac89e9fc8356c52961252d2e9a10ae423b5be14",
+			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+			"target_sha256": "5a7bf0a8611bc0c2a832274fc2ab9ac5cf8fb9332628ac3cc5653183ac9ef557",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -8170,19 +8170,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "11c6e018ae76-ultra-es",
+					"instance": "de70da59e3cb-r1-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-es.json",
-					"receipt_sha256": "6f98f48534ddc684bca9c6add39553759278fe3f14f34b9ada76ea022043cbc2",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/de70da59e3cb-r1-es.json",
+					"receipt_sha256": "82bde7a354a7d635bef38475dc1ce6b79635f89aa7aa41071ff2f461ed5ceb44",
+					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 				}
 			],
 			"status": "audited",
@@ -8366,6 +8366,29 @@
 							"receipt_sha256": "18cb3169c02a8a6d7d70ae4c3f80078cebb031f1100ffc5986fa844a523dbb91",
 							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
 							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+					"target_sha256": "b4ab1468d98e5b8afc5f1e45cac89e9fc8356c52961252d2e9a10ae423b5be14",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-es.json",
+							"receipt_sha256": "6f98f48534ddc684bca9c6add39553759278fe3f14f34b9ada76ea022043cbc2",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -31376,8 +31399,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
-			"target_sha256": "56866ce0123f19c2c711a73c0eff275d8c03fbe464ff09f310b88f204cc97a17",
+			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+			"target_sha256": "47ba0b8da40af43389f82a68b3beddf93c90ade24781583809c15fee80227786",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -31387,19 +31410,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "11c6e018ae76-ultra-fr",
+					"instance": "de70da59e3cb-r1-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-fr.json",
-					"receipt_sha256": "b0a775bc8f5b462e8aedb556e4849365e145af4b8adf9db2ad62c335c0c4d316",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/de70da59e3cb-r1-fr.json",
+					"receipt_sha256": "74e3877914266202c590cb61958794f4e7e2328a81c4e84fd8db5cfc64be5f38",
+					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 				}
 			],
 			"status": "audited",
@@ -31678,6 +31701,29 @@
 							"receipt_sha256": "dbba9f7e272d1dada9d85e237540c295e3459292655e2ea3eb4bd5f6f20fb691",
 							"scope": "i18n-catalogue-residual-5: values still identical to English on 6323d5f7d505",
 							"note": "i18n-auditor session 3fa87ceefd4f; assigned openai/gpt-6.2-sol, quota failure, all verdicts from anthropic/claude-opus-5-5"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+					"target_sha256": "56866ce0123f19c2c711a73c0eff275d8c03fbe464ff09f310b88f204cc97a17",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-fr.json",
+							"receipt_sha256": "b0a775bc8f5b462e8aedb556e4849365e145af4b8adf9db2ad62c335c0c4d316",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -54930,8 +54976,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
-			"target_sha256": "7f710bb16a03790a94419dd762206046b9f003c861f20fc6575d8571ea38f6a2",
+			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+			"target_sha256": "40b1eda387f88e1a4898cf74e22b1097225230f4f6781ec6e3f8f85b3e940630",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -54941,19 +54987,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "11c6e018ae76-ultra-hi",
+					"instance": "de70da59e3cb-r1-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-hi.json",
-					"receipt_sha256": "45462553094a852afc0656ef119b7da737ce18e55e1ced42783a978bb63ddd9f",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/de70da59e3cb-r1-hi.json",
+					"receipt_sha256": "df789f3ab647f64b701cb8d4ac2871c5db01bc03b344c2fba0b9327797a666fa",
+					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 				}
 			],
 			"status": "audited",
@@ -55208,6 +55254,29 @@
 							"receipt_sha256": "2e140f685e9a147aceb472be77294577a1336adf8b65d80e867cb4710e9b4775",
 							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
 							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+					"target_sha256": "7f710bb16a03790a94419dd762206046b9f003c861f20fc6575d8571ea38f6a2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-hi.json",
+							"receipt_sha256": "45462553094a852afc0656ef119b7da737ce18e55e1ced42783a978bb63ddd9f",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -78079,8 +78148,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
-			"target_sha256": "43e50a68965d94380da13ed455b4bfdb1289c682065b36a3b703bf118996d2f2",
+			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+			"target_sha256": "4e5bef46cb65aaff7b65bb6b9da809efd111de9252035b5c0ccf60bd5e9896e7",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -78090,19 +78159,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "11c6e018ae76-ultra-ru",
+					"instance": "de70da59e3cb-r1-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-ru.json",
-					"receipt_sha256": "6c1518c29f9dbafb401ad2789c882d2ec894fde97c990154ade378c32ea630c6",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/de70da59e3cb-r1-ru.json",
+					"receipt_sha256": "0b9a612569a887ce5ac7dc9f04337d1c2b464fba1832fbffc7dade69b345fe71",
+					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 				}
 			],
 			"status": "audited",
@@ -78359,6 +78428,29 @@
 							"receipt_sha256": "ec04548218150371863adc9922ded3953b91d16ccf9a8a8a460cfc00538a732a",
 							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
 							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+					"target_sha256": "43e50a68965d94380da13ed455b4bfdb1289c682065b36a3b703bf118996d2f2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-ru.json",
+							"receipt_sha256": "6c1518c29f9dbafb401ad2789c882d2ec894fde97c990154ade378c32ea630c6",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -101332,8 +101424,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
-			"target_sha256": "ce72bb99a346158f175e34408acf7c024c7d33841928b768c52d53a936a1fbc2",
+			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+			"target_sha256": "828fe4fa2357cef4d5a91e3b3b89ae284a59279ccfe7d515282c9a4898505ab4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -101343,19 +101435,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "11c6e018ae76-ultra-ur",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "de70da59e3cb-r1-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-ur.json",
-					"receipt_sha256": "e71062f3e6266affe80493266aa313353ea483553f9cc558e9df98f09003c311",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/de70da59e3cb-r1-ur.json",
+					"receipt_sha256": "32cdf217e05eb4580cbe3bfd9758f4a88f6524494ca98a9e29ff9093f4771d09",
+					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 				}
 			],
 			"status": "audited",
@@ -101612,6 +101704,29 @@
 							"receipt_sha256": "6a201068e55667716093e6d48ad24439a3ddff6945641f0dbb06ece7c0203240",
 							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
 							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+					"target_sha256": "ce72bb99a346158f175e34408acf7c024c7d33841928b768c52d53a936a1fbc2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "11c6e018ae76-ultra-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-ur.json",
+							"receipt_sha256": "e71062f3e6266affe80493266aa313353ea483553f9cc558e9df98f09003c311",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -124505,8 +124620,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
-			"target_sha256": "0d080e60fe47a9432da672d6f22da569ac53b226704ee437c26abc9eb386ed39",
+			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+			"target_sha256": "5fd611587f3ff20487973ee99b106bd2f9ede1f3c3919470ee6ee1f60f74d0a0",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -124516,19 +124631,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
-					"result": "clean-with-findings",
-					"instance": "11c6e018ae76-ultra-vi",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-23",
+					"result": "clean",
+					"instance": "de70da59e3cb-r1-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-vi.json",
-					"receipt_sha256": "9828e6127f5fdd4ac9af7d2732b2a8283e55bcb30fc74ffc9d6d778ea4358db8",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/de70da59e3cb-r1-vi.json",
+					"receipt_sha256": "4a3a64b7989266b9765538a8cb99b0a6eedaa8ae65519ae58d5658c160b6317c",
+					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 				}
 			],
 			"status": "audited",
@@ -124801,6 +124916,29 @@
 							"receipt_sha256": "2610b82de42cf1e20231b2fffb3035497cbe6f19b70864b19e41b5f328c61243",
 							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
 							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+					"target_sha256": "0d080e60fe47a9432da672d6f22da569ac53b226704ee437c26abc9eb386ed39",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean-with-findings",
+							"instance": "11c6e018ae76-ultra-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-vi.json",
+							"receipt_sha256": "9828e6127f5fdd4ac9af7d2732b2a8283e55bcb30fc74ffc9d6d778ea4358db8",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
@@ -148426,8 +148564,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
-			"target_sha256": "35ddb30b5061adbea94f6744a46417cad7852c497efec7c936e4c3966db312d2",
+			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+			"target_sha256": "f83f9cf5ae8447ad9ef9d7e79da2a1cf358270910d9481c2e5eac9d373a9ebb5",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "google-vertex/gemini-4-neon",
@@ -148437,19 +148575,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "anthropic/claude-opus-5-5",
-					"date": "2026-12-08",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "11c6e018ae76-ultra-zh-CN",
+					"instance": "de70da59e3cb-r1-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/11c6e018ae76-ultra-zh-CN.json",
-					"receipt_sha256": "cb55a8761d5d710f75c310feed2ee60dc4e2d8fd6989e4a85b4d1dd5eff8de7c",
-					"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+					"receipt": "i18n/receipts/de70da59e3cb-r1-zh-CN.json",
+					"receipt_sha256": "df0018315e69410c5d3757fb53fc0b38eaaaf5b22c62fffaabbbdadf39b33d48",
+					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 				}
 			],
 			"status": "audited",
@@ -148722,6 +148860,29 @@
 							"receipt_sha256": "df3f3c8c1341cf428d1882f755e48af66db7ed7852b1c47574ea6674ea69c371",
 							"scope": "the 8 keys this PR added to ui.chat.pickers (ui1753, commit 874446c2c80), not the whole namespace; final audit at the committed bytes",
 							"note": "Final audit of the keys PR #1753 added; a round-1 audit and a delta re-audit preceded it (relayed by the manager)."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "908625586ff565fe724878fd3d9ebcbcba4a71d1d3277945d5a385a256ba3f8e",
+					"target_sha256": "35ddb30b5061adbea94f6744a46417cad7852c497efec7c936e4c3966db312d2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "anthropic/claude-opus-5-5",
+							"date": "2026-12-08",
+							"result": "clean",
+							"instance": "11c6e018ae76-ultra-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/11c6e018ae76-ultra-zh-CN.json",
+							"receipt_sha256": "cb55a8761d5d710f75c310feed2ee60dc4e2d8fd6989e4a85b4d1dd5eff8de7c",
+							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
 						}
 					],
 					"status": "audited"
