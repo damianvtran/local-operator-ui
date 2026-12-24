@@ -80,33 +80,23 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
+	HOVER_DWELL_MS,
 	LINK_TARGET_SELECTOR,
+	LINK_TOOLBAR_ATTR,
 	hasHighlight,
 	selectionLinkIn,
 } from "../utils/link-actions";
 import { QUOTE_CONTROL_GAP } from "./quote-anchor";
 import { QUOTE_TOOLKIT_ATTR } from "./quote-model";
 
-/**
- * The toolbar's own marker, on top of the `QUOTE_TOOLKIT_ATTR` its shell shares.
- *
- * Shared with the quote control's attr because that attribute is what keeps a
- * dragged-over control out of a quote (`quote-model.ts`) - one attribute, one
- * meaning, and a toolbar that joined a quote would be the defect that comment
- * describes. This second name is what the keyboard path uses to find the
- * toolbar's own buttons, which the shared attribute cannot express.
+/*
+ * Both constants live in `link-actions.ts` now: the canvas editor's hover strip
+ * (`canvas-link-toolbar.tsx`) raises on the same dwell and carries the same
+ * marker, and a second surface reading them must not have to import a
+ * transcript hook module to get the numbers. Re-exported here so this module's
+ * existing importers (`link-toolkit.tsx`) keep their one specifier.
  */
-export const LINK_TOOLBAR_ATTR = "data-lo-link-toolbar";
-
-/**
- * How long the pointer must rest on a link before its toolbar is raised.
- *
- * 120ms: long enough that a sweep across a paragraph does not raise a strip per
- * path it crosses, short enough to read as the same gesture as the pointer
- * arriving. It is deliberately NOT the tooltip's 400-700ms - a tooltip explains, a
- * toolbar acts, and the reader who has rested on a link wants the buttons.
- */
-export const HOVER_DWELL_MS = 120;
+export { HOVER_DWELL_MS, LINK_TOOLBAR_ATTR };
 
 /**
  * How far outside the anchor's and the toolbar's own boxes a pointer may stray

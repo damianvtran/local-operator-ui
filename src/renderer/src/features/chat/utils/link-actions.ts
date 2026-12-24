@@ -101,7 +101,7 @@ const FILE_HREF = /^file:\/\//i;
  * `%20` (a space), `%25` (a literal `%`), `%C3%A9` (a non-ASCII name) and a
  * malformed `%2` (left verbatim).
  */
-const decodeHrefPath = (href: string): string => {
+export const decodeHrefPath = (href: string): string => {
 	try {
 		return decodeURIComponent(href);
 	} catch {
@@ -629,6 +629,35 @@ export const LINK_TARGET_PATH_ATTR = "data-lo-target";
 
 export const LINK_TARGET_SELECTOR = `[${LINK_TARGET_ATTR}]`;
 
+/**
+ * The link toolbar's own marker, on top of the `QUOTE_TOOLKIT_ATTR` its shell
+ * shares on the transcript.
+ *
+ * Shared with the quote control's attr because that attribute is what keeps a
+ * dragged-over control out of a quote (`quote-model.ts`) - one attribute, one
+ * meaning, and a toolbar that joined a quote would be the defect that comment
+ * describes. This second name is what the keyboard path uses to find the
+ * toolbar's own buttons, which the shared attribute cannot express - and it is
+ * the hook both strips hang their subject logic on (the transcript's
+ * `use-link-subject.ts` and the canvas editor's `canvas-link-toolbar.tsx`), so
+ * it lives here rather than in either surface's own module.
+ */
+export const LINK_TOOLBAR_ATTR = "data-lo-link-toolbar";
+
+/**
+ * How long the pointer must rest on a link before its toolbar is raised.
+ *
+ * 120ms: long enough that a sweep across a paragraph does not raise a strip per
+ * path it crosses, short enough to read as the same gesture as the pointer
+ * arriving. It is deliberately NOT the tooltip's 400-700ms - a tooltip explains, a
+ * toolbar acts, and the reader who has rested on a link wants the buttons.
+ *
+ * One constant for both strips: the transcript's link toolbar and the canvas
+ * editor's hover strip raise on the same gesture, and two timings for one
+ * gesture would be a difference a reader could feel but not attribute.
+ */
+export const HOVER_DWELL_MS = 120;
+
 /** The link an endpoint of the reader's highlight sits in, if any. */
 const linkAncestorOf = (node: Node): Element | null => {
 	const host =
@@ -855,6 +884,11 @@ export function missingNote(target: string): { note: string; title: string } {
  * asks, and it is the caller's for the same reason: whether a pane is in reach
  * and whether the type has a viewer are facts about the surface, not about the
  * target.
+ *
+ * `omitQuote` is for a surface that is not a transcript: the canvas's WYSIWYG
+ * editor has no quote to stage and no composer to stage it into, so its strip
+ * offers the link's own actions and nothing else. It defaults to `false`, which
+ * is exactly the matrix above - the transcript's strip never loses Quote.
  */
 export function linkToolbarModel(input: {
 	kind: LinkKind;
@@ -862,12 +896,22 @@ export function linkToolbarModel(input: {
 	probe: ProbedTarget;
 	quotable: boolean;
 	canOpenInCanvas: boolean;
+	omitQuote?: boolean;
 }): LinkToolbarModel | null {
-	const { kind, target, probe, quotable, canOpenInCanvas } = input;
+	const {
+		kind,
+		target,
+		probe,
+		quotable,
+		canOpenInCanvas,
+		omitQuote = false,
+	} = input;
 	if (kind === "other") return null;
-	const quote = t("ui.chat.canonical.link_actions.quote");
-	const leading = quotable ? [action("quote", quote)] : [];
-	const trailing = quotable ? [] : [action("quote", quote)];
+	const quoteAction = omitQuote
+		? null
+		: action("quote", t("ui.chat.canonical.link_actions.quote"));
+	const leading = quotable && quoteAction ? [quoteAction] : [];
+	const trailing = !quotable && quoteAction ? [quoteAction] : [];
 	const name = baseName(target) || target;
 
 	if (kind === "url") {
