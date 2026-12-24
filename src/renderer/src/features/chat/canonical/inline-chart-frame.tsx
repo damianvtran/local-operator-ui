@@ -52,11 +52,31 @@ export const OTHER_INK = "text-ink-dim";
 
 /** Non-active marks recede to this opacity while one is active (spec section 5). */
 export const DIM = 0.35;
+/**
+ * Highlighted marks take the theme's accent-contrast ink (`chartBarHover`: a
+ * step away from slot 1's accent, >= 3:1 on the plot ground in every palette),
+ * so emphasis never relies on colour alone: highlighted labels are also bold.
+ */
+export const HIGHLIGHT_INK = "text-chart-bar-hover";
+/** Non-highlighted marks step back to this opacity when a highlight is set. */
+export const HIGHLIGHT_DIM = 0.5;
 /** 120ms opacity step; instant under reduced motion. */
 export const DIM_TRANSITION =
 	"transition-opacity duration-[120ms] motion-reduce:transition-none";
 /** One 180ms fade on mount (`.lo-chart-enter` in markdown.css), never again. */
 export const ENTER = "lo-chart-enter";
+
+/** Trimmed label lookup used to match `highlight` entries against axis labels. */
+export function highlightSet(labels?: readonly string[]): Set<string> {
+	return new Set((labels ?? []).map((label) => label.trim()));
+}
+/** True when `label` (a category, slice, row or series name) is highlighted. */
+export function isHighlighted(
+	set: ReadonlySet<string>,
+	label: string | undefined,
+): boolean {
+	return label !== undefined && set.has(label.trim());
+}
 
 /**
  * The chart's content-box width, measured BEFORE the first paint (layout
@@ -818,10 +838,13 @@ export type DataColumn = { label: string; numeric?: boolean };
 function DataTable({
 	columns,
 	rows,
+	emphasisRows,
 }: {
 	columns: DataColumn[];
 	rows: string[][];
+	emphasisRows?: readonly number[];
 }) {
+	const emphasised = new Set(emphasisRows ?? []);
 	return (
 		<table className="w-full min-w-max text-meta tabular-nums">
 			<thead>
@@ -844,6 +867,9 @@ function DataTable({
 				{rows.map((row, rowIndex) => (
 					<tr
 						key={`${rowIndex}-${row[0]}`}
+						data-lo-chart-highlight-row={
+							emphasised.has(rowIndex) ? "true" : undefined
+						}
 						className="h-7 border-hairline border-t"
 					>
 						{row.map((cell, index) =>
@@ -851,7 +877,12 @@ function DataTable({
 								<th
 									key={`${index}-${cell}`}
 									scope="row"
-									className="whitespace-nowrap pe-2 text-start font-normal text-ink-muted"
+									className={cn(
+										"whitespace-nowrap pe-2 text-start",
+										emphasised.has(rowIndex)
+											? "font-semibold text-ink"
+											: "font-normal text-ink-muted",
+									)}
 								>
 									<bdi>{cell}</bdi>
 								</th>
@@ -860,6 +891,7 @@ function DataTable({
 									key={`${index}-${cell}`}
 									className={cn(
 										"whitespace-nowrap px-2 text-ink",
+										emphasised.has(rowIndex) && "font-semibold",
 										columns[index]?.numeric ? "text-end" : "text-start",
 									)}
 								>
@@ -893,10 +925,13 @@ export const ChartData = memo(function ChartData({
 	describedById,
 	columns,
 	rows,
+	emphasisRows,
 }: {
 	describedById: string;
 	columns: DataColumn[];
 	rows: string[][];
+	/** Row indices emphasised (bold) because the chart highlights them. */
+	emphasisRows?: readonly number[];
 }) {
 	return (
 		<div className="mt-3" data-lo-chart-data="">
@@ -906,15 +941,40 @@ export const ChartData = memo(function ChartData({
 				summary={t("ui.chat.inline_chart.data_toggle")}
 			>
 				<div className="max-w-full overflow-x-auto">
-					<DataTable columns={columns} rows={rows} />
+					<DataTable
+						columns={columns}
+						rows={rows}
+						emphasisRows={emphasisRows}
+					/>
 				</div>
 			</Disclosure>
 			<div id={describedById} hidden>
-				<DataTable columns={columns} rows={rows} />
+				<DataTable columns={columns} rows={rows} emphasisRows={emphasisRows} />
 			</div>
 		</div>
 	);
 });
+
+/**
+ * Visually hidden sentence naming highlighted labels, referenced by the
+ * chart's `aria-describedby` so emphasis is never conveyed by colour alone.
+ */
+export function ChartHighlights({
+	id,
+	labels,
+}: {
+	id: string;
+	labels?: readonly string[];
+}) {
+	const locale = useI18nLocale();
+	if (!labels || labels.length === 0) return null;
+	const list = new Intl.ListFormat(locale, { type: "unit", style: "short" });
+	return (
+		<p id={id} hidden>
+			{t("ui.chat.inline_chart.highlighted", { labels: list.format(labels) })}
+		</p>
+	);
+}
 
 /** Title, then the 16px unit/legend row (spec section 1, block rhythm). */
 export function ChartHeader({
@@ -930,7 +990,12 @@ export function ChartHeader({
 }) {
 	return (
 		<>
-			<figcaption id={titleId} className="wrap-anywhere font-semibold text-ink">
+			{/* `pe-24` reserves the trailing hover-toolbar strip so a long title
+			    never sits under the export controls. */}
+			<figcaption
+				id={titleId}
+				className="wrap-anywhere pe-24 font-semibold text-ink"
+			>
 				{title}
 			</figcaption>
 			{(start || end) && (
@@ -953,6 +1018,7 @@ export function LegendItem({
 	label,
 	dashed,
 	dim,
+	emphasised,
 	onEnter,
 	onLeave,
 }: {
@@ -960,6 +1026,8 @@ export function LegendItem({
 	label: string;
 	dashed?: boolean;
 	dim?: boolean;
+	/** Bold label for a highlighted series (never colour alone). */
+	emphasised?: boolean;
 	onEnter?: () => void;
 	onLeave?: () => void;
 }) {
@@ -988,7 +1056,14 @@ export function LegendItem({
 					<rect x="4" width="8" height="8" rx="2" fill="currentColor" />
 				)}
 			</svg>
-			<bdi className="min-w-0 truncate">{label}</bdi>
+			<bdi
+				className={cn(
+					"min-w-0 truncate",
+					emphasised && "font-semibold text-accent",
+				)}
+			>
+				{label}
+			</bdi>
 		</span>
 	);
 }

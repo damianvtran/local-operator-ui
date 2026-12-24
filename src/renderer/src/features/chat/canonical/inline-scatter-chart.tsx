@@ -7,16 +7,25 @@
  */
 import { t } from "@shared/i18n";
 import { cn } from "@shared/lib/utils";
-import { type PointerEvent as ReactPointerEvent, useId, useMemo } from "react";
+import { FileText, Image } from "lucide-react";
+import {
+	type PointerEvent as ReactPointerEvent,
+	useId,
+	useMemo,
+	useRef,
+} from "react";
 import {
 	ChartData,
 	ChartHeader,
+	ChartHighlights,
 	ChartRangeNote,
 	ChartRoot,
 	ChartTooltip,
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
+	HIGHLIGHT_DIM,
+	HIGHLIGHT_INK,
 	LiveRegion,
 	shownRangeNote,
 	textWidth,
@@ -34,7 +43,13 @@ import {
 	project,
 	snap,
 } from "./inline-chart-model";
+import {
+	copySvgAsPng,
+	copyTextToClipboard,
+	tableToMarkdown,
+} from "./inline-ui-export";
 import type { Scatter } from "./inline-ui-parts";
+import { InlineVisualToolbar } from "./inline-visual-toolbar";
 
 /* Pointer reach for the nearest point (web; RN uses 32dp). */
 const REACH = 24;
@@ -44,6 +59,8 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 	const titleId = `${id}-title`; // i18n: ignore DOM id, never shown
 	const dataId = `${id}-data`; // i18n: ignore DOM id, never shown
 	const rangeId = `${id}-range`; // i18n: ignore DOM id, never shown
+	const highlightId = `${id}-highlight`; // i18n: ignore DOM id, never shown
+	const svgRef = useRef<SVGSVGElement>(null);
 	const numbers = useChartNumbers();
 	const announce = useAnnounce();
 	const [measureRef, width, font, fontEpoch] =
@@ -63,6 +80,19 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 	const marks = useActiveMark({ categories: order.length, series: 1 });
 	const rootRef = useMergedRef(measureRef, marks.rootRef);
 	const activePoint = marks.active ? order[marks.active.category] : null;
+	const highlightKeys = useMemo(
+		() => new Set((value.highlight ?? []).map(([x, y]) => `${x},${y}`)),
+		[value.highlight],
+	);
+	const hasHighlight = highlightKeys.size > 0;
+	const pointHighlighted = (index: number) => {
+		const point = value.data[index];
+		return (
+			hasHighlight &&
+			point !== undefined &&
+			highlightKeys.has(`${point[0]},${point[1]}`)
+		);
+	};
 
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `fontEpoch` invalidates cached canvas label measurements when font family/scale or loaded webfont faces change.
 	const layout = useMemo(() => {
@@ -180,6 +210,9 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 				[
 					t("ui.chat.inline_chart.pair", { label: value.xLabel, value: xText }),
 					t("ui.chat.inline_chart.pair", { label: value.yLabel, value: yText }),
+					pointHighlighted(activePoint)
+						? t("ui.chat.inline_chart.highlighted_mark")
+						: undefined,
 				],
 				marks.active.category,
 				order.length,
@@ -187,23 +220,87 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 		};
 	})();
 
+	const emphasisRows = useMemo(
+		() =>
+			value.data
+				.map((point, index) =>
+					highlightKeys.has(`${point[0]},${point[1]}`) ? index : -1,
+				)
+				.filter((index) => index >= 0),
+		[value.data, highlightKeys],
+	);
+	const highlightLabels = useMemo(
+		() =>
+			(value.highlight ?? []).flatMap(([x, y]) => [
+				t("ui.chat.inline_chart.pair", {
+					label: value.xLabel,
+					value: numbers.exact(x),
+				}),
+				t("ui.chat.inline_chart.pair", {
+					label: value.yLabel,
+					value: numbers.exact(y),
+				}),
+			]),
+		[value.highlight, value.xLabel, value.yLabel, numbers],
+	);
+	const exportActions = useMemo(
+		() => [
+			{
+				id: "copy-image",
+				label: t("ui.chat.inline_chart.copy_image"),
+				icon: Image,
+				failureMessage: t("ui.chat.inline_chart.copy_image_failed"),
+				run: async () => {
+					const svg = svgRef.current;
+					if (!svg) throw new Error("svg-unavailable");
+					await copySvgAsPng(svg);
+				},
+			},
+			{
+				id: "copy-data",
+				label: t("ui.chat.inline_chart.copy_data"),
+				icon: FileText,
+				run: () =>
+					copyTextToClipboard(
+						tableToMarkdown(
+							dataColumns.map((column) => column.label),
+							dataRows,
+							dataColumns.map((column) => Boolean(column.numeric)),
+						),
+					),
+			},
+		],
+		[dataColumns, dataRows],
+	);
+
 	return (
-		<figure className="@container/chart min-w-0" data-lo-inline-ui="scatter">
+		<figure
+			className="@container/chart group/inline relative min-w-0"
+			data-lo-inline-ui="scatter"
+		>
 			<ChartHeader
 				title={value.title}
 				titleId={titleId}
 				start={<bdi>{value.yLabel}</bdi>}
 			/>
+			<InlineVisualToolbar actions={exportActions} />
 			<ChartRoot
 				rootRef={rootRef}
 				titleId={titleId}
-				describedById={layout?.note ? `${rangeId} ${dataId}` : dataId}
+				describedById={[
+					layout?.note ? rangeId : null,
+					highlightLabels.length > 0 ? highlightId : null,
+					dataId,
+				]
+					.filter(Boolean)
+					.join(" ")}
 				keys={marks.rootProps}
 				className={cn(!layout && "h-[calc(clamp(180px,34cqw,240px)+36px)]")}
 				style={layout ? { height: layout.svgHeight } : undefined}
 			>
 				{layout && (
 					<svg
+						ref={svgRef}
 						aria-hidden="true"
 						width={width}
 						height={layout.svgHeight}
@@ -271,20 +368,30 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 							</text>
 						))}
 						<g className={cn(ENTER, "text-chart-1")}>
-							{layout.points.map(({ x, y }, index) => (
-								<circle
-									key={`point-${index}-${x}-${y}`}
-									cx={x}
-									cy={y}
-									r={activePoint === index ? 6 : 4}
-									fill="currentColor"
-									fillOpacity={0.85}
-									className={DIM_TRANSITION}
-									opacity={
-										activePoint !== null && activePoint !== index ? DIM : 1
-									}
-								/>
-							))}
+							{layout.points.map(({ x, y }, index) => {
+								const highlighted = pointHighlighted(index);
+								return (
+									<circle
+										key={`point-${index}-${x}-${y}`}
+										data-lo-chart-highlight={highlighted ? "true" : undefined}
+										cx={x}
+										cy={y}
+										r={activePoint === index ? 6 : highlighted ? 5.5 : 4}
+										fill="currentColor"
+										fillOpacity={highlighted ? 1 : 0.85}
+										className={cn(DIM_TRANSITION, highlighted && HIGHLIGHT_INK)}
+										opacity={
+											activePoint !== null
+												? activePoint !== index
+													? DIM
+													: 1
+												: hasHighlight && !highlighted
+													? HIGHLIGHT_DIM
+													: 1
+										}
+									/>
+								);
+							})}
 						</g>
 					</svg>
 				)}
@@ -302,7 +409,13 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 				<bdi>{value.xLabel}</bdi>
 			</div>
 			{layout?.note && <ChartRangeNote id={rangeId} text={layout.note} />}
-			<ChartData describedById={dataId} columns={dataColumns} rows={dataRows} />
+			<ChartHighlights id={highlightId} labels={highlightLabels} />
+			<ChartData
+				describedById={dataId}
+				columns={dataColumns}
+				rows={dataRows}
+				emphasisRows={emphasisRows}
+			/>
 		</figure>
 	);
 }
