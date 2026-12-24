@@ -280,7 +280,7 @@ export function runInOwnProcessGroup(input: {
 
 		let child: ReturnType<typeof spawn> | null = null;
 		try {
-			child = spawnImpl(input.command, input.args, {
+			const spawnOptions: Parameters<typeof spawn>[2] = {
 				/*
 				 * POSIX: its own group leader, whose negative pid addresses the whole
 				 * tree. Windows has no negative-pid group: `taskkill /T` walks the tree
@@ -294,7 +294,17 @@ export function runInOwnProcessGroup(input: {
 				// No inherited stdin: the front end is non-interactive, and an
 				// inherited terminal on a GUI process is a handle to nothing.
 				stdio: ["ignore", "pipe", "pipe"],
-			});
+			};
+			/*
+			 * THE DEFAULT BRANCH CALLS THE IMPORTED `spawn` DIRECTLY, on purpose. The
+			 * bytecode-cache guard enumerates this file's child-process sites by scanning
+			 * the imported binding's call text, so routing the production path through an
+			 * alias (`spawnImpl(...)`) would take the updater spawn out of that table;
+			 * the injected runner is for tests on other platforms only.
+			 */
+			child = input.spawnImpl
+				? input.spawnImpl(input.command, input.args, spawnOptions)
+				: spawn(input.command, input.args, spawnOptions);
 		} catch (error) {
 			log(
 				`Could not start ${input.command}: ${(error as Error).message}`,

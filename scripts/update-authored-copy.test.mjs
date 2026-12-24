@@ -224,6 +224,21 @@ const MESSAGES = [
 		`fleet ${label}`,
 		() => fleetDrainRefusalSentence({ kind: "refused", ...outcome }),
 	]),
+	[
+		"rollback restored",
+		() =>
+			t("ui.updates.service.rollback.restored.message", {
+				target: "0.54.44",
+				version: "0.54.44",
+			}),
+	],
+	[
+		"rollback failed",
+		() =>
+			t("ui.updates.service.rollback.failed.message", {
+				target: "0.54.44",
+			}),
+	],
 	...[true, false].flatMap((rebuildRoute) =>
 		[
 			{ ran: false, exitCode: null },
@@ -521,6 +536,7 @@ test("static guard: every message key the service sends is in the enumeration", 
 	for (const key of keys) {
 		const sentinel = t(key, {
 			version: "0.54.44",
+			target: "0.54.44",
 			group: "4242",
 			minutes: 7,
 			needed: 450,

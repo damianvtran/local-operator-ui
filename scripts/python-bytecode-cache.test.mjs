@@ -2308,6 +2308,13 @@ const SPAWN_SITES = [
 		/"ps"/,
 		"reads the group leader's start stamp, so a recycled pid cannot be mistaken for the installer this app started; `ps` is a system tool, not an interpreter",
 	),
+	runsCommand(
+		"src/main/install-group-run.ts",
+		"spawnSync",
+		2,
+		/invocation\.command/,
+		"stops the updater's Windows process tree; invocation.command is taskkill with hidden window options, a system tool, not an interpreter",
+	),
 	passThrough(
 		"src/main/install-group-run.ts",
 		"spawn",
