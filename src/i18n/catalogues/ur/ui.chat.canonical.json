@@ -644,5 +644,12 @@
 	"ui.chat.canonical.inline_ui.reply.unanswered": "بے جواب کارڈز",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "پچھلا بے جواب کارڈ",
 	"ui.chat.canonical.inline_ui.reply.next_card": "اگلا بے جواب کارڈ",
-	"ui.chat.canonical.inline_ui.reply.dismiss_all": "تمام بے جواب کارڈز چھپائیں"
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "تمام بے جواب کارڈز چھپائیں",
+	"ui.chat.canonical.inline_ui.table.copy_csv": "CSV کے طور پر نقل کریں",
+	"ui.chat.canonical.inline_ui.table.copy_json": "JSON کے طور پر نقل کریں",
+	"ui.chat.canonical.inline_ui.table.copy_markdown": "Markdown کے طور پر نقل کریں",
+	"ui.chat.canonical.inline_ui.table.no_matches": "کوئی مماثل قطار نہیں",
+	"ui.chat.canonical.inline_ui.table.rows_shown": "{shown, plural, one {{total, number} میں سے {shown, number} قطار} other {{total, number} میں سے {shown, number} قطاریں}}",
+	"ui.chat.canonical.inline_ui.table.search": "قطاریں تلاش کریں",
+	"ui.chat.canonical.inline_ui.table.sort_column": "{column} کے لحاظ سے ترتیب دیں"
 }

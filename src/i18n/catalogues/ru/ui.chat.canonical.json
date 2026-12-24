@@ -644,5 +644,12 @@
 	"ui.chat.canonical.inline_ui.reply.unanswered": "Карточки без ответа",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "Предыдущая карточка без ответа",
 	"ui.chat.canonical.inline_ui.reply.next_card": "Следующая карточка без ответа",
-	"ui.chat.canonical.inline_ui.reply.dismiss_all": "Свернуть все карточки без ответа"
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "Свернуть все карточки без ответа",
+	"ui.chat.canonical.inline_ui.table.copy_csv": "Копировать как CSV",
+	"ui.chat.canonical.inline_ui.table.copy_json": "Копировать как JSON",
+	"ui.chat.canonical.inline_ui.table.copy_markdown": "Копировать как Markdown",
+	"ui.chat.canonical.inline_ui.table.no_matches": "Нет подходящих строк",
+	"ui.chat.canonical.inline_ui.table.rows_shown": "{shown, number} из {total, plural, one {{total, number} строки} few {{total, number} строк} many {{total, number} строк} other {{total, number} строки}}",
+	"ui.chat.canonical.inline_ui.table.search": "Поиск строк",
+	"ui.chat.canonical.inline_ui.table.sort_column": "Сортировать по {column}"
 }

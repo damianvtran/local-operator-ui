@@ -644,5 +644,12 @@
 	"ui.chat.canonical.inline_ui.reply.unanswered": "बिना जवाब वाले कार्ड",
 	"ui.chat.canonical.inline_ui.reply.previous_card": "बिना जवाब वाला पिछला कार्ड",
 	"ui.chat.canonical.inline_ui.reply.next_card": "बिना जवाब वाला अगला कार्ड",
-	"ui.chat.canonical.inline_ui.reply.dismiss_all": "बिना जवाब वाले सभी कार्ड छिपाएँ"
+	"ui.chat.canonical.inline_ui.reply.dismiss_all": "बिना जवाब वाले सभी कार्ड छिपाएँ",
+	"ui.chat.canonical.inline_ui.table.copy_csv": "CSV के रूप में कॉपी करें",
+	"ui.chat.canonical.inline_ui.table.copy_json": "JSON के रूप में कॉपी करें",
+	"ui.chat.canonical.inline_ui.table.copy_markdown": "Markdown के रूप में कॉपी करें",
+	"ui.chat.canonical.inline_ui.table.no_matches": "कोई मेल खाती पंक्ति नहीं",
+	"ui.chat.canonical.inline_ui.table.rows_shown": "{shown, plural, one {{total, number} में से {shown, number} पंक्ति} other {{total, number} में से {shown, number} पंक्तियाँ}}",
+	"ui.chat.canonical.inline_ui.table.search": "पंक्तियाँ खोजें",
+	"ui.chat.canonical.inline_ui.table.sort_column": "{column} के अनुसार क्रम दें"
 }
