@@ -26,6 +26,27 @@ function markdownCell(cell: ExportCell): string {
 }
 
 /**
+ * Columns whose every non-blank cell is a number are right-aligned in the
+ * rendered grid, its headers and exported Markdown. One inference keeps the
+ * three in agreement.
+ */
+export function inferNumericColumns(
+	columns: readonly string[],
+	rows: readonly (readonly ExportCell[])[],
+): boolean[] {
+	return columns.map((_, index) => {
+		let seen = false;
+		for (const row of rows) {
+			const cell = row[index];
+			if (isBlank(cell)) continue;
+			if (typeof cell !== "number") return false;
+			seen = true;
+		}
+		return seen;
+	});
+}
+
+/**
  * A GFM table with a header row, alignment row and escaped pipes. Columns
  * whose cells are all numbers (or explicitly flagged `numericColumns`) are
  * right-aligned; everything else is left-aligned.
@@ -35,18 +56,7 @@ export function tableToMarkdown(
 	rows: readonly (readonly ExportCell[])[],
 	numericColumns?: readonly boolean[],
 ): string {
-	const numeric =
-		numericColumns ??
-		columns.map((_, index) => {
-			let seen = false;
-			for (const row of rows) {
-				const cell = row[index];
-				if (isBlank(cell)) continue;
-				if (typeof cell !== "number") return false;
-				seen = true;
-			}
-			return seen;
-		});
+	const numeric = numericColumns ?? inferNumericColumns(columns, rows);
 	const line = (cells: readonly string[]) =>
 		`| ${cells.map(markdownCell).join(" | ")} |`;
 	const alignment = numeric.map((right) => (right ? "---:" : "---"));

@@ -56,7 +56,10 @@ export function InlineVisualToolbar({
 				const Icon = action.icon;
 				const isCopied = copied === action.id;
 				return (
-					<Tooltip key={action.id} content={action.label}>
+					<Tooltip
+						key={action.id}
+						content={isCopied ? t("ui.common.actions.copied") : action.label}
+					>
 						<Button
 							type="button"
 							variant="ghost"

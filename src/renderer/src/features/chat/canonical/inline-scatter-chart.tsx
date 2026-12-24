@@ -24,7 +24,6 @@ import {
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
-	HIGHLIGHT_DIM,
 	HIGHLIGHT_INK,
 	LiveRegion,
 	shownRangeNote,
@@ -381,13 +380,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 										fillOpacity={highlighted ? 1 : 0.85}
 										className={cn(DIM_TRANSITION, highlighted && HIGHLIGHT_INK)}
 										opacity={
-											activePoint !== null
-												? activePoint !== index
-													? DIM
-													: 1
-												: hasHighlight && !highlighted
-													? HIGHLIGHT_DIM
-													: 1
+											activePoint !== null && activePoint !== index ? DIM : 1
 										}
 									/>
 								);

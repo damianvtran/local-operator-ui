@@ -492,7 +492,7 @@ test("highlighted bar: accent-contrast ink, bold accent label, band, description
 	assert.match(cls(highlighted[0]), /text-chart-bar-hover/);
 	assert.equal(highlighted[0].getAttribute("opacity"), "1");
 	for (const bar of bars.filter((b) => b !== highlighted[0]))
-		assert.equal(bar.getAttribute("opacity"), "0.5");
+		assert.equal(bar.getAttribute("opacity"), "1");
 	const label = svg.querySelector('[data-lo-chart-highlight="true"]');
 	assert.equal(label.textContent, "Europe");
 	assert.match(cls(label), /fill-accent/);
@@ -673,8 +673,13 @@ test("tables render at the answer body size with sortable headers and a labelled
 	assert.ok(search);
 	assert.equal(search.getAttribute("placeholder"), "Search rows");
 	assert.equal(search.getAttribute("aria-label"), "Search rows");
-	const live = container.querySelector('[aria-live="polite"]');
-	assert.equal(live.textContent, "3 of 3 rows");
+	assert.equal(container.querySelector('[aria-live="polite"]'), null);
+	const revenueHeader = [...container.querySelectorAll("th[scope=col]")].find(
+		(header) => /Revenue/.test(header.textContent),
+	);
+	assert.match(cls(revenueHeader), /text-end/);
+	assert.match(cls(revenueHeader.querySelector("button")), /justify-end/);
+	assert.match(cls(revenueHeader.querySelector("button")), /min-h-6/);
 });
 
 test("header clicks sort ascending, then descending, with aria-sort and stable nulls last", async () => {
@@ -735,7 +740,7 @@ test("search filters case-insensitively across columns, announces counts and sho
 	assert.equal(live(), "0 of 3 rows");
 	await setSearch(search, "");
 	assert.equal(rows().length, 3);
-	assert.equal(live(), "3 of 3 rows");
+	assert.equal(container.querySelector('[aria-live="polite"]'), null);
 });
 
 test("table copy actions copy the visible rows in sorted/filtered order", async () => {

@@ -58,8 +58,6 @@ export const DIM = 0.35;
  * so emphasis never relies on colour alone: highlighted labels are also bold.
  */
 export const HIGHLIGHT_INK = "text-chart-bar-hover";
-/** Non-highlighted marks step back to this opacity when a highlight is set. */
-export const HIGHLIGHT_DIM = 0.5;
 /** 120ms opacity step; instant under reduced motion. */
 export const DIM_TRANSITION =
 	"transition-opacity duration-[120ms] motion-reduce:transition-none";
@@ -998,8 +996,10 @@ export function ChartHeader({
 			>
 				{title}
 			</figcaption>
+			{/* mt-2.5 keeps this row below the 32px trailing export strip so the
+			    always-visible touch toolbar never overlaps the legend. */}
 			{(start || end) && (
-				<div className="mt-1 flex min-h-4 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-ink-muted text-meta">
+				<div className="mt-2.5 flex min-h-4 flex-wrap items-center justify-between gap-x-4 gap-y-1 text-ink-muted text-meta">
 					<div className="min-w-0 wrap-anywhere">{start}</div>
 					{end && (
 						<div className="flex min-w-0 flex-wrap justify-end gap-x-3 gap-y-1">

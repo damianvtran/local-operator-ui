@@ -27,7 +27,6 @@ import {
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
-	HIGHLIGHT_DIM,
 	LiveRegion,
 	highlightSet,
 	isHighlighted,
@@ -371,15 +370,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 											: "fill-ink-muted",
 										DIM_TRANSITION,
 									)}
-									opacity={
-										active
-											? active.series !== row
-												? DIM
-												: 1
-											: hasHighlight && !highlighted
-												? HIGHLIGHT_DIM
-												: 1
-									}
+									opacity={active && active.series !== row ? DIM : 1}
 								>
 									{label}
 								</text>
@@ -419,15 +410,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 													? { fill: heatFill(domain.fraction(cell)) }
 													: undefined
 											}
-											opacity={
-												active
-													? !isActive
-														? DIM
-														: 1
-													: hasHighlight && !rowHighlighted(row)
-														? HIGHLIGHT_DIM
-														: 1
-											}
+											opacity={active && !isActive ? DIM : 1}
 										/>
 									);
 								}),

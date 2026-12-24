@@ -30,7 +30,6 @@ import {
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
-	HIGHLIGHT_DIM,
 	HIGHLIGHT_INK,
 	LegendItem,
 	LiveRegion,
@@ -1126,15 +1125,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 													: "fill-ink-muted",
 												DIM_TRANSITION,
 											)}
-											opacity={
-												active
-													? active.category !== category
-														? DIM
-														: 1
-													: hasHighlight && !highlighted
-														? HIGHLIGHT_DIM
-														: 1
-											}
+											opacity={active && active.category !== category ? DIM : 1}
 										>
 											{text}
 										</text>
@@ -1158,15 +1149,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 													: "fill-ink-muted",
 												DIM_TRANSITION,
 											)}
-											opacity={
-												active
-													? active.category !== category
-														? DIM
-														: 1
-													: hasHighlight && !highlighted
-														? HIGHLIGHT_DIM
-														: 1
-											}
+											opacity={active && active.category !== category ? DIM : 1}
 										>
 											{text}
 										</text>
@@ -1217,38 +1200,20 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 												? HIGHLIGHT_INK
 												: SLOT_INK[bar.series],
 										)}
-										opacity={
-											active
-												? !isActive
-													? DIM
-													: 1
-												: (hasHighlight &&
-															!categoryHighlighted(bar.category)) ||
-														(hasHighlightSeries &&
-															!isHighlighted(
-																highlightedSeries,
-																series[bar.series]?.label,
-															))
-													? HIGHLIGHT_DIM
-													: 1
-										}
+										opacity={active && !isActive ? DIM : 1}
 									/>
 								);
 							})}
 							{layout.lines.map((points, index) => (
 								<g
 									key={`line-${series[index].label}-${index}`}
-									className={cn(SLOT_INK[index], DIM_TRANSITION)}
-									opacity={
-										active
-											? dimSeries(index)
-												? DIM
-												: 1
-											: hasHighlightSeries &&
-													!isHighlighted(highlightedSeries, series[index].label)
-												? HIGHLIGHT_DIM
-												: 1
-									}
+									className={cn(
+										isHighlighted(highlightedSeries, series[index].label)
+											? HIGHLIGHT_INK
+											: SLOT_INK[index],
+										DIM_TRANSITION,
+									)}
+									opacity={active && dimSeries(index) ? DIM : 1}
 								>
 									<polyline
 										points={points.map(({ x, y }) => `${x},${y}`).join(" ")}

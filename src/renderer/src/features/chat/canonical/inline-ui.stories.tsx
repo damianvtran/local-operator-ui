@@ -895,6 +895,13 @@ export const Highlighted: Story = { args: { scenario: "highlighted" } };
 export const HighlightedDark: Story = {
 	args: { scenario: "highlighted", theme: "localOperatorDark", glass: "on" },
 };
+export const HighlightedLight: Story = {
+	args: {
+		scenario: "highlighted",
+		theme: "localOperatorLight",
+		glass: "off",
+	},
+};
 export const InteractiveTable: Story = {
 	args: { scenario: "interactiveTable" },
 };

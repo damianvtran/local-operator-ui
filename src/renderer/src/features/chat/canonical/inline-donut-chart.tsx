@@ -22,7 +22,6 @@ import {
 	DIM,
 	DIM_TRANSITION,
 	ENTER,
-	HIGHLIGHT_DIM,
 	HIGHLIGHT_INK,
 	LiveRegion,
 	OTHER_INK,
@@ -442,15 +441,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 											highlighted ? HIGHLIGHT_INK : inkOf(index),
 											DIM_TRANSITION,
 										)}
-										opacity={
-											active !== null
-												? active !== index
-													? DIM
-													: 1
-												: hasHighlight && !highlighted
-													? HIGHLIGHT_DIM
-													: 1
-										}
+										opacity={active !== null && active !== index ? DIM : 1}
 										{...markHandlers(index)}
 									/>
 								);
@@ -497,15 +488,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 									key={`label-${label.index}`}
 									data-lo-chart-highlight={highlighted ? "true" : undefined}
 									className={DIM_TRANSITION}
-									opacity={
-										active !== null
-											? active !== label.index
-												? DIM
-												: 1
-											: hasHighlight && !highlighted
-												? HIGHLIGHT_DIM
-												: 1
-									}
+									opacity={active !== null && active !== label.index ? DIM : 1}
 									{...markHandlers(label.index)}
 								>
 									<polyline
@@ -588,14 +571,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 								sliceHighlighted(index) ? "true" : undefined
 							}
 							style={{
-								opacity:
-									active !== null
-										? active !== index
-											? DIM
-											: 1
-										: hasHighlight && !sliceHighlighted(index)
-											? HIGHLIGHT_DIM
-											: 1,
+								opacity: active !== null && active !== index ? DIM : 1,
 							}}
 							{...markHandlers(index)}
 						>

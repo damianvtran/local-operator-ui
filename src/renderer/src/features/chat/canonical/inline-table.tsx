@@ -1,5 +1,6 @@
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import { cn } from "@shared/lib/utils";
 /**
  * `table` and `spreadsheet`: exact values, so a grid rather than a chart.
  * Heatmaps moved to their own cell renderer (`inline-heatmap-chart.tsx`).
@@ -23,6 +24,7 @@ import {
 	type SortDirection,
 	copyTextToClipboard,
 	filterTableRows,
+	inferNumericColumns,
 	sortTableRows,
 	tableToCsv,
 	tableToJson,
@@ -52,6 +54,7 @@ function InlineDataGrid({
 	titleId,
 	columns,
 	rows,
+	numeric,
 	total,
 	query,
 	onQueryChange,
@@ -62,6 +65,7 @@ function InlineDataGrid({
 	titleId: string;
 	columns: string[];
 	rows: (string | number | null)[][];
+	numeric: readonly boolean[];
 	total: number;
 	query: string;
 	onQueryChange: (query: string) => void;
@@ -75,16 +79,23 @@ function InlineDataGrid({
 	const searching = query.trim().length > 0;
 	return (
 		<section aria-labelledby={titleId} className="min-w-0">
-			<div className="mb-1.5 flex flex-wrap items-center justify-between gap-2">
-				<span
-					aria-live="polite"
-					className="text-ink-muted text-meta tabular-nums"
-				>
-					{t("ui.chat.canonical.inline_ui.table.rows_shown", {
-						shown: rows.length,
-						total,
-					})}
-				</span>
+			<div
+				className={cn(
+					"mb-1.5 flex flex-wrap items-center gap-2",
+					searching ? "justify-between" : "justify-end",
+				)}
+			>
+				{searching && (
+					<span
+						aria-live="polite"
+						className="text-ink-muted text-meta tabular-nums"
+					>
+						{t("ui.chat.canonical.inline_ui.table.rows_shown", {
+							shown: rows.length,
+							total,
+						})}
+					</span>
+				)}
 				<input
 					type="search"
 					value={query}
@@ -117,7 +128,10 @@ function InlineDataGrid({
 													? "descending"
 													: "none"
 										}
-										className="min-w-16 whitespace-nowrap px-2 py-1.5 text-start font-medium"
+										className={cn(
+											"min-w-16 whitespace-nowrap px-2 text-start font-medium",
+											numeric[index] && "text-end",
+										)}
 									>
 										<button
 											type="button"
@@ -126,17 +140,20 @@ function InlineDataGrid({
 												{ column },
 											)}
 											onClick={() => onSort(index)}
-											className="inline-flex items-center gap-1 rounded-sm font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2"
+											className={cn(
+												"flex min-h-6 w-full items-center gap-1 rounded-sm px-1 py-1.5 font-medium text-ink-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2",
+												numeric[index] ? "justify-end" : "justify-start",
+											)}
 										>
 											{column}
 											{sorted === "asc" ? (
-												<ArrowUp aria-hidden="true" className="size-3" />
+												<ArrowUp aria-hidden="true" className="size-3.5" />
 											) : sorted === "desc" ? (
-												<ArrowDown aria-hidden="true" className="size-3" />
+												<ArrowDown aria-hidden="true" className="size-3.5" />
 											) : (
 												<ArrowUpDown
 													aria-hidden="true"
-													className="size-3 text-ink-dim"
+													className="size-3.5 text-ink-dim"
 												/>
 											)}
 										</button>
@@ -171,21 +188,20 @@ function InlineDataGrid({
 											{number.format(index + 1)}
 										</th>
 									)}
-									{Array.from(row.entries(), ([position, cell]) => {
-										const numeric = typeof cell === "number";
-										return (
-											<td
-												key={`cell-${position}`}
-												className={
-													numeric
-														? "whitespace-nowrap px-2 py-1.5 text-end align-top tabular-nums"
-														: "min-w-16 wrap-anywhere whitespace-pre-wrap px-2 py-1.5 align-top"
-												}
-											>
-												{numeric ? number.format(cell) : (cell ?? "—")}
-											</td>
-										);
-									})}
+									{Array.from(row.entries(), ([position, cell]) => (
+										<td
+											key={`cell-${position}`}
+											className={
+												numeric[position]
+													? "whitespace-nowrap px-2 py-1.5 text-end align-top tabular-nums"
+													: "min-w-16 wrap-anywhere whitespace-pre-wrap px-2 py-1.5 align-top"
+											}
+										>
+											{typeof cell === "number"
+												? number.format(cell)
+												: (cell ?? "—")}
+										</td>
+									))}
 								</tr>
 							))
 						)}
@@ -211,6 +227,10 @@ export function InlineTable({ value }: { value: Table }) {
 				? sortTableRows(filtered, sort.column, sort.direction, locale)
 				: filtered,
 		[filtered, sort, locale],
+	);
+	const numeric = useMemo(
+		() => inferNumericColumns(value.columns, value.rows),
+		[value.columns, value.rows],
 	);
 	const onSort = (column: number) =>
 		setSort((previous) =>
@@ -255,7 +275,7 @@ export function InlineTable({ value }: { value: Table }) {
 		>
 			<figcaption
 				id={titleId}
-				className="mb-2 wrap-anywhere pe-24 font-semibold text-ink"
+				className="mb-3 wrap-anywhere pe-24 font-semibold text-ink"
 			>
 				{value.title}
 			</figcaption>
@@ -264,6 +284,7 @@ export function InlineTable({ value }: { value: Table }) {
 				titleId={titleId}
 				columns={value.columns}
 				rows={visibleRows}
+				numeric={numeric}
 				total={value.rows.length}
 				query={query}
 				onQueryChange={setQuery}
