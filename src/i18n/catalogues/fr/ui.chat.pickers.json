@@ -40,6 +40,7 @@
 	"ui.chat.pickers.destination_pickers.sign_in_state_unknown": "État de connexion inconnu",
 	"ui.chat.pickers.destination_pickers.signed_in": "Connecté",
 	"ui.chat.pickers.destination_pickers.needs_sign_in660cb8": "Connexion requise",
+	"ui.chat.pickers.destination_pickers.recents": "Récents",
 	"ui.chat.pickers.destination_pickers.the_default_was_not_saved": "La valeur par défaut n’a pas été enregistrée",
 	"ui.chat.pickers.destination_pickers.this_pane_has_not_resolved_a_model_to_change": "{refused} Ce panneau n’a pas résolu de modèle à modifier.",
 	"ui.chat.pickers.destination_pickers.show_all_supported_models": "Afficher tous les modèles pris en charge",

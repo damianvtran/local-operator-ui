@@ -40,6 +40,7 @@
 	"ui.chat.pickers.destination_pickers.sign_in_state_unknown": "Không rõ trạng thái đăng nhập",
 	"ui.chat.pickers.destination_pickers.signed_in": "Đã đăng nhập",
 	"ui.chat.pickers.destination_pickers.needs_sign_in660cb8": "Cần đăng nhập",
+	"ui.chat.pickers.destination_pickers.recents": "Gần đây",
 	"ui.chat.pickers.destination_pickers.the_default_was_not_saved": "Giá trị mặc định chưa được lưu",
 	"ui.chat.pickers.destination_pickers.this_pane_has_not_resolved_a_model_to_change": "{refused} Khung này chưa phân giải được mô hình để thay đổi.",
 	"ui.chat.pickers.destination_pickers.show_all_supported_models": "Hiện mọi mô hình được hỗ trợ",

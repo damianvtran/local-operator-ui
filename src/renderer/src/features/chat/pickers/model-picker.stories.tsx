@@ -92,6 +92,7 @@ import {
 	useSessionSettingsIntents,
 } from "@shared/hooks/use-settings-intents";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
+import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
 import type {
 	DesktopResponse,
 	SettingsIntent,
@@ -108,6 +109,7 @@ import {
 	ModelPicker,
 	type PickerContext,
 } from "./destination-pickers";
+import type { ModelRecent } from "./model-recents";
 
 // Story matchers are shared constants: the changed-file pre-push lint gate
 // covers legacy stories too, without changing any matching semantics.
@@ -615,6 +617,56 @@ const Frame: FC<FrameProps> = ({
 };
 
 /**
+ * Seed the persisted Recents ring for one story frame and restore the ring it
+ * replaced on unmount, so no later frame inherits the seeded entries.
+ */
+const SeededRecents: FC<{ recents: ModelRecent[]; children: ReactNode }> = ({
+	recents,
+	children,
+}) => {
+	const previous = useRef<ModelRecent[]>([]);
+	useLayoutEffect(() => {
+		previous.current = useUiPreferencesStore.getState().modelRecents;
+		useUiPreferencesStore.setState({ modelRecents: recents });
+		return () => {
+			useUiPreferencesStore.setState({ modelRecents: previous.current });
+		};
+	}, [recents]);
+	return <>{children}</>;
+};
+
+/**
+ * The Recents ring the stories below seed: five rows that resolve in the
+ * fixture catalogue, strongest first. `zai/glm-5.2` needs sign-in and
+ * `retired/model` matches no row — neither may consume a Recents slot.
+ */
+const STORY_RECENTS: ModelRecent[] = [
+	{ selector: "openai/gpt-5.4", count: 8, lastUsedAt: Date.now() - 60_000 },
+	{
+		selector: "anthropic/claude-sonnet-5",
+		count: 5,
+		lastUsedAt: Date.now() - 120_000,
+	},
+	{
+		selector: "anthropic/claude-haiku-4-5",
+		count: 3,
+		lastUsedAt: Date.now() - 180_000,
+	},
+	{
+		selector: "openrouter/anthropic/claude-haiku-4-5",
+		count: 2,
+		lastUsedAt: Date.now() - 240_000,
+	},
+	{ selector: "ollama/qwen3:8b", count: 1, lastUsedAt: Date.now() - 300_000 },
+];
+
+const STORY_RECENTS_WITH_INELIGIBLE: ModelRecent[] = [
+	{ selector: "zai/glm-5.2", count: 9, lastUsedAt: Date.now() - 30_000 },
+	{ selector: "retired/model", count: 7, lastUsedAt: Date.now() - 45_000 },
+	...STORY_RECENTS,
+];
+
+/**
  * A bridge that answers the catalogue and refuses everything else.
  *
  * The LIVE half answers with `data` by default, and that default is the change
@@ -841,6 +893,51 @@ export const Loading: Story = {
  */
 export const Populated: Story = {
 	render: () => <Frame bridge={catalogueOnly(catalogue())} />,
+};
+
+/**
+ * Populated with a seeded Recents ring: the five most-used models lead under
+ * their own heading, and the in-force model stays in its Signed in group.
+ */
+export const RecentsPopulated: Story = {
+	render: () => (
+		<SeededRecents recents={STORY_RECENTS}>
+			<Frame bridge={catalogueOnly(catalogue())} />
+		</SeededRecents>
+	),
+	play: async () => {
+		await screen.findAllByRole("option");
+		const groups = [...document.querySelectorAll('[role="listbox"] > div')];
+		expect(groups[0]?.querySelector("p")?.textContent).toBe("Recents");
+		const promoted = [
+			...(groups[0]?.querySelectorAll('[role="option"]') ?? []),
+		];
+		expect(promoted.length).toBe(5);
+		expect(promoted[0]?.textContent).toContain("GPT-5.4");
+	},
+};
+
+/**
+ * The ineligible-edge frame: a needs-sign-in row and a retired selector rank
+ * FIRST in the ring, yet neither consumes a Recents slot — five eligible rows
+ * still fill the group, and the needs-sign-in row stays out of it (the
+ * resting usable-only view hides it; Show all reveals it under Needs sign-in).
+ */
+export const RecentsSkipsIneligible: Story = {
+	render: () => (
+		<SeededRecents recents={STORY_RECENTS_WITH_INELIGIBLE}>
+			<Frame bridge={catalogueOnly(catalogue())} />
+		</SeededRecents>
+	),
+	play: async () => {
+		await screen.findAllByRole("option");
+		const groups = [...document.querySelectorAll('[role="listbox"] > div')];
+		expect(groups[0]?.querySelector("p")?.textContent).toBe("Recents");
+		expect(groups[0]?.querySelectorAll('[role="option"]').length).toBe(5);
+		const recentsText = groups[0]?.textContent ?? "";
+		expect(recentsText).not.toContain("GLM-5.2");
+		expect(recentsText).not.toContain("retired/model");
+	},
 };
 
 /**

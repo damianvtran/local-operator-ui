@@ -30,6 +30,11 @@ import {
 	sanitizeFinderPreferences,
 } from "@features/chat/components/canvas/finder-layout";
 import {
+	type ModelRecent,
+	parseModelRecents,
+	recordModelUse,
+} from "@features/chat/pickers/model-recents";
+import {
 	DEFAULT_SIDEBAR_REGIONS,
 	type SidebarOrder,
 	type SidebarRegions,
@@ -1158,9 +1163,10 @@ type UiPreferencesState = {
 	 * fact about the person, not about any one session, and it is most useful
 	 * exactly when the window has just been reopened, so the ring rides this
 	 * store's persistence like `profileRecents` does. A fresh install, and a blob
-	 * written before this key existed, both read `[]` - zustand's default merge
-	 * keeps the initial value for a key the persisted blob lacks, so this key
-	 * needs no step of its own in the migration, and the version the file ships
+	 * written before this key existed, both read `[]` - the custom `merge`
+	 * (`mergePersistedUiPreferences`) spreads the current state first, so a key
+	 * the persisted blob lacks keeps its initial value, and this key needs no
+	 * step of its own in the migration, and the version the file ships
 	 * is not its either: `UI_PREFERENCES_VERSION` moved once, to retire
 	 * `chatMeasureWidth`, a different key (whose note carries the story). A v1
 	 * blob carrying BOTH keys is pinned by `scripts/palette-recents.test.mjs`, which proves the step
@@ -1180,6 +1186,28 @@ type UiPreferencesState = {
 	 * `use-conversation-recents.ts`, off the app shell's displayed-session value.
 	 */
 	rememberConversation: (sessionId: string) => void;
+
+	/**
+	 * The models the user has switched to, as a frecency ring (see
+	 * `model-recents.ts`): the data behind the model picker's Recents section.
+	 *
+	 * WHY GLOBAL AND PERSISTED. The catalogue is the same in every conversation
+	 * and the user's habits outlive one window, so the ring rides this store's
+	 * persistence like `profileRecents` does. A fresh install and a blob written
+	 * before this key existed both read `[]` - this store uses a custom `merge`
+	 * (`mergePersistedUiPreferences`) that spreads the current state first, so a
+	 * key the blob lacks keeps its initial value, and a value the blob DOES
+	 * carry is re-sanitised through `parseModelRecents`. No migration step is
+	 * needed here.
+	 */
+	modelRecents: ModelRecent[];
+
+	/**
+	 * Record one model the owner accepted a switch to. The read goes through
+	 * `parseModelRecents` first because zustand rehydrates past the setters, and
+	 * `recordModelUse` owns the dedupe/rank/trim rule.
+	 */
+	rememberModel: (selector: string) => void;
 };
 
 /**
@@ -2247,6 +2275,8 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 			/* Empty on a fresh install: the palette then draws no Recents section and
 			 * no heading, so the switcher's browse list is the one it always was. */
 			conversationRecents: [],
+			/* Empty on a fresh install: the model picker then adds no Recents group. */
+			modelRecents: [],
 			/* No overrides on a fresh install, and none for a user who never rebound
 			 * anything: every action dispatches on its registry default. */
 			shortcutBindings: {},
@@ -2710,6 +2740,16 @@ export const useUiPreferencesStore = create<UiPreferencesState>()(
 						: { conversationRecents: next };
 				});
 			},
+
+			rememberModel: (selector) => {
+				set((state) => ({
+					modelRecents: recordModelUse(
+						parseModelRecents(state.modelRecents),
+						selector,
+						Date.now(),
+					),
+				}));
+			},
 		}),
 		{
 			name: "ui-preferences-storage",
@@ -3074,6 +3114,14 @@ export function mergePersistedUiPreferences(
 		 * Keeping them here also keeps unrelated writes/migrations non-destructive.
 		 */
 		shortcutBindings: sanitizeShortcutBindings(blob.shortcutBindings),
+		/*
+		 * The model picker's Recents ring is re-sanitised for the same reason as
+		 * the shortcut overrides: a hand-edited or half-written blob reaches the
+		 * picker through `...rest`, and this store's custom `merge` runs where the
+		 * setters do not, so `parseModelRecents` is the only door that validates
+		 * shape, count and timestamps.
+		 */
+		modelRecents: parseModelRecents(blob.modelRecents),
 		/*
 		 * The palette's order is re-validated here as well as in the v7 step, because
 		 * this is the door a blob with a hand-edited `paletteSort` reaches the state

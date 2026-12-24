@@ -403,6 +403,52 @@ export function filterPickerOptions(
 	);
 }
 
+/**
+ * The scroll offset that reveals a row — including its group heading when the
+ * heading and the row fit in the listbox together (design round 1, D1).
+ *
+ * WHY THE HEADING IS PART OF THE TARGET. Revealing the row by its own rect
+ * alone aligned the row's bottom to the list bottom on open, which parked an
+ * arbitrary boundary mid-row above and scrolled the group's heading off the
+ * top. The block a user reads is "heading + its row": when both fit in the
+ * viewport the reveal aligns the heading's top with the list's top, and when
+ * they cannot fit together the row alone is revealed the old way. Pure so the
+ * arithmetic is testable without a layout engine.
+ */
+export function pickerRevealScrollTop(input: {
+	scrollTop: number;
+	listTop: number;
+	listHeight: number;
+	rowTop: number;
+	rowBottom: number;
+	headingTop: number | null;
+}): number {
+	const { scrollTop, listTop, listHeight, rowTop, rowBottom, headingTop } =
+		input;
+	const listBottom = listTop + listHeight;
+	if (
+		headingTop !== null &&
+		listHeight > 0 &&
+		rowBottom - headingTop <= listHeight
+	) {
+		if (headingTop >= listTop && rowBottom <= listBottom) return scrollTop;
+		return scrollTop + (headingTop - listTop);
+	}
+	if (rowTop < listTop) return scrollTop + (rowTop - listTop);
+	if (rowBottom > listBottom) return scrollTop + (rowBottom - listBottom);
+	return scrollTop;
+}
+
+/** The group heading above a row, when its group renders one. */
+function groupHeadingOf(row: HTMLElement): HTMLElement | null {
+	const parent = row.parentElement;
+	if (!parent) return null;
+	const first = parent.firstElementChild;
+	if (!(first instanceof HTMLElement) || first === row) return null;
+	if (first.getAttribute("role") === "option") return null;
+	return first;
+}
+
 /** Unlike scrollIntoView, this can never move a composer, portal or page ancestor. */
 function revealQuickRow(
 	list: HTMLDivElement | null,
@@ -415,10 +461,50 @@ function revealQuickRow(
 	if (!row) return;
 	const listTop = list.getBoundingClientRect().top + list.clientTop;
 	const rowRect = row.getBoundingClientRect();
-	if (rowRect.top < listTop) list.scrollTop += rowRect.top - listTop;
-	else if (rowRect.bottom > listTop + list.clientHeight) {
-		list.scrollTop += rowRect.bottom - (listTop + list.clientHeight);
+	const heading = groupHeadingOf(row);
+	list.scrollTop = pickerRevealScrollTop({
+		scrollTop: list.scrollTop,
+		listTop,
+		listHeight: list.clientHeight,
+		rowTop: rowRect.top,
+		rowBottom: rowRect.bottom,
+		headingTop: heading ? heading.getBoundingClientRect().top : null,
+	});
+}
+
+/**
+ * Rows one PageUp/PageDown press travels: what the rendered listbox actually
+ * shows, not a fixed ten (design round 1, D3). A 256px listbox with a ~52px row
+ * pitch shows ~4.94 rows while the old constant stepped ten. Falls back to ten
+ * when the list has no measurable layout (hidden host, jsdom).
+ */
+export const PICKER_PAGE_ROWS_FALLBACK = 10;
+
+export function pickerPageStep(listHeight: number, rowPitch: number): number {
+	if (!(listHeight > 0) || !(rowPitch > 0)) return PICKER_PAGE_ROWS_FALLBACK;
+	return Math.max(1, Math.round(listHeight / rowPitch));
+}
+
+/**
+ * The rendered row pitch: the distance between two adjacent rows in the same
+ * group (which includes the gap), or one row's height when there is no pair.
+ */
+function measurePickerRowPitch(list: HTMLDivElement | null): number {
+	if (!list) return 0;
+	const rows = Array.from(
+		list.querySelectorAll<HTMLElement>('[role="option"]'),
+	);
+	for (let index = 0; index + 1 < rows.length; index += 1) {
+		const first = rows[index];
+		const second = rows[index + 1];
+		if (!first || !second || first.parentElement !== second.parentElement)
+			continue;
+		const pitch =
+			second.getBoundingClientRect().top - first.getBoundingClientRect().top;
+		if (pitch > 0) return pitch;
 	}
+	const height = rows[0]?.getBoundingClientRect().height ?? 0;
+	return height > 0 ? height : 0;
 }
 
 /**
@@ -1472,6 +1558,44 @@ export const PickerHost: FC<PickerHostProps> = ({
 				steeredRef.current = true;
 				setRetargeted(null);
 				setActive(next);
+			} else if (
+				(event.key === "PageDown" ||
+					event.key === "PageUp" ||
+					event.key === "Home" ||
+					event.key === "End") &&
+				ordered.length > 0 &&
+				!event.shiftKey &&
+				!event.ctrlKey &&
+				!event.metaKey &&
+				!event.altKey &&
+				((event.key !== "Home" && event.key !== "End") || query === "")
+			) {
+				/*
+				 * Coarse travel through a long model catalogue: PageDown/PageUp move
+				 * one rendered page (clamped at the ends), Home/End jump to the
+				 * first/last row. Home/End stay native while a query is typed (they
+				 * belong to the search input's caret) and no key here fires with a
+				 * modifier held, so Shift+Home still selects text. Same state updates
+				 * as the arrows so the mark and Enter agree.
+				 */
+				event.preventDefault();
+				const current = Math.max(0, Math.min(ordered.length - 1, active));
+				const step = pickerPageStep(
+					listRef.current?.clientHeight ?? 0,
+					measurePickerRowPitch(listRef.current),
+				);
+				const next =
+					event.key === "Home"
+						? 0
+						: event.key === "End"
+							? ordered.length - 1
+							: event.key === "PageDown"
+								? Math.min(ordered.length - 1, current + step)
+								: Math.max(0, current - step);
+				activeValueRef.current = ordered[next]?.value ?? null;
+				steeredRef.current = true;
+				setRetargeted(null);
+				setActive(next);
 			} else if (event.key === "Enter") {
 				event.preventDefault();
 				if (hasList && ordered.length > 0 && onPick) {
@@ -1484,6 +1608,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 		[
 			ordered,
 			active,
+			query,
 			hasList,
 			onPick,
 			onSubmit,

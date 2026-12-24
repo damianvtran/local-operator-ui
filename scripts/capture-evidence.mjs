@@ -6187,6 +6187,8 @@ export const STORIES = [
 	["chat-goalpicker--goal-picker-no-goal", 900, 760],
 	["chat-goalpicker--goal-picker-legacy-backend", 900, 760],
 	["chat-model-picker--populated", 900, 760],
+	["chat-model-picker--recents-populated", 900, 760],
+	["chat-model-picker--recents-skips-ineligible", 900, 760],
 	["chat-model-picker--hovered", 900, 760],
 	["chat-model-picker--keyboard-highlight", 900, 760],
 	["chat-model-picker--busy", 900, 780],

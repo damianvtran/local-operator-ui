@@ -7703,6 +7703,7 @@ export type MessageParams = {
 	"ui.chat.pickers.destination_pickers.reason": undefined;
 	"ui.chat.pickers.destination_pickers.reasoning": undefined;
 	"ui.chat.pickers.destination_pickers.reattached_to_the_running_session": undefined;
+	"ui.chat.pickers.destination_pickers.recents": undefined;
 	"ui.chat.pickers.destination_pickers.refresh_from_providers": undefined;
 	"ui.chat.pickers.destination_pickers.refreshing": undefined;
 	"ui.chat.pickers.destination_pickers.released": undefined;

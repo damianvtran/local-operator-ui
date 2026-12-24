@@ -1,0 +1,25 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "de70da59e3cb-r1-ru",
+  "date": "2026-12-23",
+  "locale": "ru",
+  "namespace": "ui.chat.pickers",
+  "independence": "Independent i18n auditor; read-only in ~/local-operator-ui/.worktrees/model-picker-recents @ 948e58dd1c; did not write or edit any translation, catalogue or code change. Not the translator (i18n-translator).",
+  "scope": "Independent single-key audit of ui.chat.pickers.destination_pickers.recents at 948e58dd1c (the model picker's Recents group heading): English source + context sidecar, glossary, locale style guide, sibling picker group headings and the identical-string precedent ui.command_palette.palette_search.recents. Read-only; no translation edited.",
+  "status": "passed",
+  "sha256": {
+    "ru": "4e5bef46cb65aaff7b65bb6b9da809efd111de9252035b5c0ccf60bd5e9896e7",
+    "en": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013"
+  },
+  "checks": {
+    "key_set": "the one added key ui.chat.pickers.destination_pickers.recents is present in all seven target catalogues at the English key position; JSON parses",
+    "placeholders_and_icu": "none in the English source; no placeholders or ICU structures introduced",
+    "markup_tokens": "plain text; no markup, backticks, commands or identifiers to preserve",
+    "length": "context sidecar declares no maxCells/maxChars/length hint for this key; heading length matches sibling picker group headings",
+    "precedent": "each target value is byte-identical to the existing rendering of the same English string at ui.command_palette.palette_search.recents in the same locale",
+    "rtl": "ur value is a single RTL word with no bidi controls, arrows or mirrored punctuation needed",
+    "validators": "check-coverage.mjs, context-parity.mjs, locale-parity.test.mjs (45 pass), generate.mjs --check all green at 948e58dd1c"
+  },
+  "findings": []
+}

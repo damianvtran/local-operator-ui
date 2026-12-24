@@ -180,6 +180,12 @@ import {
 } from "./model-default-settings";
 import { matchModelPickerOptions } from "./model-picker-match";
 import {
+	MODEL_RECENTS_SHOWN,
+	MODEL_RECENTS_STORED,
+	parseModelRecents,
+	rankRecentModels,
+} from "./model-recents";
+import {
 	PickerCheck,
 	PickerField,
 	PickerHost,
@@ -373,10 +379,20 @@ function pricePair(row: CatalogueRow): string {
  */
 export function modelPickerOptions(
 	rows: CatalogueRow[],
-	options: { credentialsKnown: boolean; shownSelector?: string | null },
+	options: {
+		credentialsKnown: boolean;
+		shownSelector?: string | null;
+		/**
+		 * The user's most used/recent model selectors, best first (see
+		 * `model-recents.ts`). Matching rows are promoted to the front under their
+		 * own Recents group; connect-only rows stay where their auth state put
+		 * them, since picking them opens sign-in rather than switching.
+		 */
+		recentSelectors?: readonly string[];
+	},
 ): PickerOption[] {
 	const known = options.credentialsKnown;
-	return rows.map((row) => ({
+	const all = rows.map((row) => ({
 		value: selectorOf(row),
 		label: row.label || row.model_id,
 		/*
@@ -453,6 +469,41 @@ export function modelPickerOptions(
 					typeof term === "string" && term.trim() !== "",
 			),
 	}));
+	const recentSelectors = options.recentSelectors ?? [];
+	if (recentSelectors.length === 0) return all;
+	/*
+	 * Promotion moves the row rather than duplicating it: `PickerHost` keys by
+	 * `option.value` and `pickerPlacement` finds the active row by value, so a
+	 * second copy would make ids, the mark and Enter disagree. A row that needs
+	 * sign-in is not promoted — its pick opens Connect, so floating it into a
+	 * "Recents" section would put a row that never switches under a heading that
+	 * claims the user switched to it.
+	 */
+	const promoted: PickerOption[] = [];
+	const promotedValues = new Set<string>();
+	for (const selector of recentSelectors) {
+		/* Only `MODEL_RECENTS_SHOWN` ELIGIBLE rows are promoted: stale and
+		 * needs-sign-in selectors are skipped without consuming a Recents slot
+		 * (design round 1, D2). The caller ranks the whole stored ring so the
+		 * first five that still resolve win. */
+		if (promoted.length >= MODEL_RECENTS_SHOWN) break;
+		if (promotedValues.has(selector)) continue;
+		const match = all.find(
+			(option) =>
+				option.value === selector && option.action?.kind !== "connect",
+		);
+		if (!match) continue;
+		promotedValues.add(selector);
+		promoted.push({
+			...match,
+			group: t("ui.chat.pickers.destination_pickers.recents"),
+		});
+	}
+	if (promoted.length === 0) return all;
+	return [
+		...promoted,
+		...all.filter((option) => !promotedValues.has(option.value)),
+	];
 }
 
 /**
@@ -938,6 +989,23 @@ export const ModelPicker: FC<PickerContext> = ({
 	draft,
 }) => {
 	const locale = useI18nLocale();
+	/*
+	 * The model picker's Recents order, read from the persisted store. Ranking
+	 * happens once per dialog open (and when the ring changes) rather than per
+	 * render, over the WHOLE stored ring: `modelPickerOptions` skips stale and
+	 * needs-sign-in selectors and promotes at most `MODEL_RECENTS_SHOWN` of the
+	 * ones that still resolve, so those skipped entries cannot consume a slot.
+	 */
+	const modelRecents = useUiPreferencesStore((state) => state.modelRecents);
+	const recentSelectors = useMemo(
+		() =>
+			rankRecentModels(
+				parseModelRecents(modelRecents),
+				Date.now(),
+				MODEL_RECENTS_STORED,
+			),
+		[modelRecents],
+	);
 	/*
 	 * `false` is the shipped registry's own document; the live listing is a
 	 * SEPARATE key (see the promotion beside the query, and why it is the second
@@ -1437,8 +1505,9 @@ export const ModelPicker: FC<PickerContext> = ({
 		return modelPickerOptions(scoped.rows as CatalogueRow[], {
 			credentialsKnown: known,
 			shownSelector,
+			recentSelectors,
 		});
-	}, [catalogueDocument, scoped, shownSelector, locale]);
+	}, [catalogueDocument, scoped, shownSelector, recentSelectors, locale]);
 
 	/*
 	 * The listing call takes the provenance `drawnCatalogue` decided above — one
@@ -1715,6 +1784,9 @@ export const ModelPicker: FC<PickerContext> = ({
 				// The confirmed selection is already visible on the composer chip.
 				// Only extra details that the chip cannot explain need another surface.
 				if (receipt) {
+					/* Recorded only here, once the backend accepted the draft pick; a
+					 * refusal returns no receipt and must not count as a use. */
+					useUiPreferencesStore.getState().rememberModel(value);
 					if (onDraftModelCommitted) onDraftModelCommitted(receipt.details);
 					else {
 						if (receipt.details) note(receipt.details);
@@ -1968,6 +2040,11 @@ export const ModelPicker: FC<PickerContext> = ({
 			// The switch landed: mark the picked row in force at once rather than
 			// waiting out the owner's next frame (QA Q2).
 			setPickedCurrent(value);
+			/* Recency counts accepted switches only: refusals returned above, the
+			 * needs-sign-in path returned at the top, the intents branch submits a
+			 * deferred intent that may never land, and the draft branch records its
+			 * own confirmed receipt. */
+			useUiPreferencesStore.getState().rememberModel(value);
 			if (persistDefaultRef.current) {
 				// Explicit default scope: the session change above is the owner's;
 				// the default is the typed settings key, written only on request.

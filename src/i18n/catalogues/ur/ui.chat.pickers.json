@@ -40,6 +40,7 @@
 	"ui.chat.pickers.destination_pickers.sign_in_state_unknown": "سائن ان کی حالت نامعلوم",
 	"ui.chat.pickers.destination_pickers.signed_in": "سائن ان ہے",
 	"ui.chat.pickers.destination_pickers.needs_sign_in660cb8": "سائن ان درکار",
+	"ui.chat.pickers.destination_pickers.recents": "حالیہ",
 	"ui.chat.pickers.destination_pickers.the_default_was_not_saved": "ڈیفالٹ ترتیب محفوظ نہیں ہو سکی",
 	"ui.chat.pickers.destination_pickers.this_pane_has_not_resolved_a_model_to_change": "{refused} اس پین میں تبدیل کرنے کے لیے کسی ماڈل کا تعین نہیں ہوا۔",
 	"ui.chat.pickers.destination_pickers.show_all_supported_models": "تمام سپورٹ شدہ ماڈل دکھائیں",
