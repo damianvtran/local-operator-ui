@@ -58,7 +58,6 @@ import {
 	answerQueuedAsk,
 	answerValue,
 	approvalAnswerValue,
-	confirmQueuedAsk,
 	createSendLock,
 	declineQueuedAsk,
 	gateIsSecret,
@@ -790,14 +789,6 @@ function SideSession({
 							void answer(() =>
 								declineQueuedAsk({ taskId, sessionId, lock }, (request) =>
 									desktopResult(request),
-								),
-							)
-						}
-						onConfirm={(taskId, answers, revise) =>
-							void answer(() =>
-								confirmQueuedAsk(
-									{ taskId, answers, revise, sessionId, lock },
-									(request) => desktopResult(request),
 								),
 							)
 						}

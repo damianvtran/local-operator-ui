@@ -924,14 +924,17 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			{ loader: "ts" },
 		)
 	).code;
-	for (const outcome of ["ok", "failed", "stuck", "preview"]) {
+	for (const outcome of ["ok", "failed", "stuck", "preview", "answer"]) {
 		const app = new EventEmitter();
 		let quit = 0;
 		let exit = null;
 		let resolve;
 		let reject;
-		let done = outcome === "preview";
+		// Nothing owned to stop: only the preview, or the ask answer, holds the quit.
+		const heldByOther = outcome === "preview" || outcome === "answer";
+		let done = heldByOther;
 		let previewPending = outcome === "preview";
+		let answerPending = outcome === "answer";
 		const hooks = () => {};
 		app.on("before-quit", hooks);
 		app.on("will-quit", hooks);
@@ -1021,6 +1024,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			viewerRecord: viewerRecordStub,
 			qwenVoice: qwenVoiceStub,
 			stopHeifPreviews: () => (previewPending ? pending : null),
+			askAnswers: { leaving: () => (answerPending ? pending : null) },
 			activeUpdateService: null,
 			relaunchPending: relaunchPendingStub,
 			logger: { error: (message) => errors.push(String(message)) },
@@ -1090,12 +1094,12 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 		// Once per pass, not once per quit: the handler is re-entered by design and
 		// `stopNow` is idempotent, so the second pass stops it again.
 		assert.equal(qwenVoiceStub.stops, 2);
-		assert.equal(stops, outcome === "preview" ? 0 : 1);
+		assert.equal(stops, heldByOther ? 0 : 1);
 		assert.equal(quit, 0);
 		assert.equal(
 			exit,
 			null,
-			"the quit is held while preview cleanup is pending",
+			"the quit is held while the cleanup, preview or answer is pending",
 		);
 		assert.equal(prevented, 2);
 		assert.ok(app.listeners("before-quit").includes(hooks));
@@ -1151,6 +1155,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 		 */
 		done = true;
 		previewPending = false;
+		answerPending = false;
 		const stoppedBeforeEarlyReturn = viewerRecordStub.stopped;
 		const preventedBeforeEarlyReturn = prevented;
 		app.emit("will-quit", {
@@ -1196,7 +1201,7 @@ test("index quit preserves listeners, waits cleanup, bounds itself and exits non
 			`bound ${timers[0].ms} ms must stay within its margin of ${derived} ms`,
 		);
 		if (outcome === "failed") reject(Error("cleanup"));
-		else if (outcome === "ok" || outcome === "preview") {
+		else if (outcome === "ok" || heldByOther) {
 			done = true;
 			resolve();
 		}
@@ -1302,6 +1307,7 @@ test("index will-quit hands off a pre-staged stay-closed update only at clean ex
 			viewerRecord: { stop() {} },
 			qwenVoice: { stopNow() {} },
 			stopHeifPreviews: () => (previewPending ? pending : null),
+			askAnswers: { leaving: () => null },
 			activeUpdateService,
 			relaunchPending: relaunchPendingStub,
 			logger: {

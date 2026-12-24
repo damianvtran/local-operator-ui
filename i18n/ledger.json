@@ -3794,8 +3794,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
-			"target_sha256": "653a10b65e5da74a951bcab2fb73fd8f6170113adbbcb87fd7bf2ddfcd01630c",
+			"source_sha256": "dbb25b98d56f287b5aeb235f14a6a88d42871d2037edaa9beb9dc0501e4bf3b5",
+			"target_sha256": "fb08fcb7b0ecbf69035da7fcfe9a49efc143c212a3a0f80e168e221f0c64bfb4",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/mistralai/mistral-5-flash",
@@ -3805,35 +3805,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "9a5a7a3cb4ff-es",
+					"instance": "22a4b6f12df1-askattest-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9a5a7a3cb4ff-es.json",
-					"receipt_sha256": "9394f580ec69f5c196cdaafa5421a5be4bb9741920ba1c8731274fae075d79d5",
-					"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "799057bd551f-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/799057bd551f-es.json",
-					"receipt_sha256": "f5db412d7e258232e2cfd2816b856c034d361eb052051c527cc5fa1a6148f83b",
-					"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+					"receipt": "i18n/receipts/22a4b6f12df1-askattest-es.json",
+					"receipt_sha256": "0487ec68b30c825a9a39523277de5816e3ae9f5998b4a26d46ea5a9cabff7d23",
+					"scope": "Deletion-only audit at 22a4b6f12df1: 28 unread keys removed; the 5 kept values unchanged from 2cbf9bff50",
+					"note": "Deletion of dead ui.chat.ask_attest keys after the signing controls were removed (PR #2653 round 1, MAJOR 3)."
 				}
 			],
 			"status": "audited",
@@ -3927,6 +3912,45 @@
 							"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
 							"scope": "Remote reply disclosure wording and English translator context only",
 							"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+					"target_sha256": "653a10b65e5da74a951bcab2fb73fd8f6170113adbbcb87fd7bf2ddfcd01630c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "9a5a7a3cb4ff-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9a5a7a3cb4ff-es.json",
+							"receipt_sha256": "9394f580ec69f5c196cdaafa5421a5be4bb9741920ba1c8731274fae075d79d5",
+							"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "799057bd551f-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/799057bd551f-es.json",
+							"receipt_sha256": "f5db412d7e258232e2cfd2816b856c034d361eb052051c527cc5fa1a6148f83b",
+							"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
 						}
 					],
 					"status": "audited"
@@ -26792,8 +26816,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
-			"target_sha256": "7f2c08f6492a7c7665562cce5137a7dc77413f6b1116461c3419a46a67b6d65f",
+			"source_sha256": "dbb25b98d56f287b5aeb235f14a6a88d42871d2037edaa9beb9dc0501e4bf3b5",
+			"target_sha256": "58ed20766cd4c391cf9e535e1f37e43420bbcbd28bb0e47cdbbf8ab76165c7fc",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/mistralai/mistral-5-flash",
@@ -26803,35 +26827,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "9a5a7a3cb4ff-fr",
+					"instance": "22a4b6f12df1-askattest-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9a5a7a3cb4ff-fr.json",
-					"receipt_sha256": "fbfbfa13ead60517f31c6570fa000186a40ee317c50ed5dc3e369e9cc1ce67ba",
-					"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "799057bd551f-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/799057bd551f-fr.json",
-					"receipt_sha256": "4e74f93c1fb5c32611f9d4d98c800e45208b81664472a00d72a3b545fbbcaf79",
-					"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+					"receipt": "i18n/receipts/22a4b6f12df1-askattest-fr.json",
+					"receipt_sha256": "9fbe98eceffd91c8e44e60857cce4b679a2790f533cdd6127f8186cfe0e13bae",
+					"scope": "Deletion-only audit at 22a4b6f12df1: 28 unread keys removed; the 5 kept values unchanged from 2cbf9bff50",
+					"note": "Deletion of dead ui.chat.ask_attest keys after the signing controls were removed (PR #2653 round 1, MAJOR 3)."
 				}
 			],
 			"status": "audited",
@@ -26925,6 +26934,45 @@
 							"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
 							"scope": "Remote reply disclosure wording and English translator context only",
 							"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+					"target_sha256": "7f2c08f6492a7c7665562cce5137a7dc77413f6b1116461c3419a46a67b6d65f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "9a5a7a3cb4ff-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9a5a7a3cb4ff-fr.json",
+							"receipt_sha256": "fbfbfa13ead60517f31c6570fa000186a40ee317c50ed5dc3e369e9cc1ce67ba",
+							"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "799057bd551f-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/799057bd551f-fr.json",
+							"receipt_sha256": "4e74f93c1fb5c32611f9d4d98c800e45208b81664472a00d72a3b545fbbcaf79",
+							"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
 						}
 					],
 					"status": "audited"
@@ -50405,8 +50453,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
-			"target_sha256": "e226d138c5555723a124143fd8f14cd2f3fa53bc169f15f00670e3c32eba84e7",
+			"source_sha256": "dbb25b98d56f287b5aeb235f14a6a88d42871d2037edaa9beb9dc0501e4bf3b5",
+			"target_sha256": "44fd51878d7989e966f65ff1f2e391541db25f8d99cd8f7d1326e429d9a13362",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/mistralai/mistral-5-flash",
@@ -50416,35 +50464,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "9a5a7a3cb4ff-hi",
+					"instance": "22a4b6f12df1-askattest-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9a5a7a3cb4ff-hi.json",
-					"receipt_sha256": "7c79e76d873cd3b1133fdd12d570e5fee0e20e9696903f1821068681f3778f70",
-					"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "799057bd551f-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/799057bd551f-hi.json",
-					"receipt_sha256": "9e5c6ba80c110170719d960297e588121b6e1e980cce53da6f3dc80ff3a2345d",
-					"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+					"receipt": "i18n/receipts/22a4b6f12df1-askattest-hi.json",
+					"receipt_sha256": "804a8b5e672a5da74554b93d218a6d8337c63e0f7c0da7e962a26884fe3689a3",
+					"scope": "Deletion-only audit at 22a4b6f12df1: 28 unread keys removed; the 5 kept values unchanged from 2cbf9bff50",
+					"note": "Deletion of dead ui.chat.ask_attest keys after the signing controls were removed (PR #2653 round 1, MAJOR 3)."
 				}
 			],
 			"status": "audited",
@@ -50538,6 +50571,45 @@
 							"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
 							"scope": "Remote reply disclosure wording and English translator context only",
 							"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+					"target_sha256": "e226d138c5555723a124143fd8f14cd2f3fa53bc169f15f00670e3c32eba84e7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "9a5a7a3cb4ff-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9a5a7a3cb4ff-hi.json",
+							"receipt_sha256": "7c79e76d873cd3b1133fdd12d570e5fee0e20e9696903f1821068681f3778f70",
+							"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "799057bd551f-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/799057bd551f-hi.json",
+							"receipt_sha256": "9e5c6ba80c110170719d960297e588121b6e1e980cce53da6f3dc80ff3a2345d",
+							"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
 						}
 					],
 					"status": "audited"
@@ -73635,8 +73707,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
-			"target_sha256": "99de565956aa858455f8d31df821ee4cb107899c4be9236f8e2599b56e068f21",
+			"source_sha256": "dbb25b98d56f287b5aeb235f14a6a88d42871d2037edaa9beb9dc0501e4bf3b5",
+			"target_sha256": "9014f3563dcecfbd84f772fdd806ee7c9cce177b098a6500dc75ff629d984882",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/mistralai/mistral-5-flash",
@@ -73646,35 +73718,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "9a5a7a3cb4ff-ru",
+					"instance": "22a4b6f12df1-askattest-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9a5a7a3cb4ff-ru.json",
-					"receipt_sha256": "e13f8ab53500e3dfe816d52b2318eecf3d8e871b7079527b473722fce9792c8d",
-					"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "799057bd551f-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/799057bd551f-ru.json",
-					"receipt_sha256": "6ce1587dc212555e7ce67c13c1b0418c18c9247d586086eb08ba113398f51537",
-					"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+					"receipt": "i18n/receipts/22a4b6f12df1-askattest-ru.json",
+					"receipt_sha256": "c19948f317e7e335045f7e2de89ed6a173d89c9a0f1a323dc39f435895feda67",
+					"scope": "Deletion-only audit at 22a4b6f12df1: 28 unread keys removed; the 5 kept values unchanged from 2cbf9bff50",
+					"note": "Deletion of dead ui.chat.ask_attest keys after the signing controls were removed (PR #2653 round 1, MAJOR 3)."
 				}
 			],
 			"status": "audited",
@@ -73768,6 +73825,45 @@
 							"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
 							"scope": "Remote reply disclosure wording and English translator context only",
 							"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+					"target_sha256": "99de565956aa858455f8d31df821ee4cb107899c4be9236f8e2599b56e068f21",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "9a5a7a3cb4ff-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9a5a7a3cb4ff-ru.json",
+							"receipt_sha256": "e13f8ab53500e3dfe816d52b2318eecf3d8e871b7079527b473722fce9792c8d",
+							"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "799057bd551f-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/799057bd551f-ru.json",
+							"receipt_sha256": "6ce1587dc212555e7ce67c13c1b0418c18c9247d586086eb08ba113398f51537",
+							"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
 						}
 					],
 					"status": "audited"
@@ -96749,8 +96845,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
-			"target_sha256": "14dddd2d36d4485d2f14ce3dc8fbcb8dab301159e95afa30c8c673ee7b816304",
+			"source_sha256": "dbb25b98d56f287b5aeb235f14a6a88d42871d2037edaa9beb9dc0501e4bf3b5",
+			"target_sha256": "1f780257830ab9ed9640808d0dc499a5d39ab34bb3a6db1385c7ec427ff65e2b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/mistralai/mistral-5-flash",
@@ -96760,35 +96856,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "9a5a7a3cb4ff-ur",
+					"instance": "22a4b6f12df1-askattest-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9a5a7a3cb4ff-ur.json",
-					"receipt_sha256": "ad113f877d75a904906b9c76c2147beb9bfc3156c41a6ddd3a8d264eff87be01",
-					"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "799057bd551f-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/799057bd551f-ur.json",
-					"receipt_sha256": "76013a715ad8b0fdea7c2022be71a28019a8413be25bb0c3077e82cb1077832d",
-					"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+					"receipt": "i18n/receipts/22a4b6f12df1-askattest-ur.json",
+					"receipt_sha256": "9e9b9663b65a0c09b313261fb8bed293fb824152a5bd63c23aa21d4d3f2e4428",
+					"scope": "Deletion-only audit at 22a4b6f12df1: 28 unread keys removed; the 5 kept values unchanged from 2cbf9bff50",
+					"note": "Deletion of dead ui.chat.ask_attest keys after the signing controls were removed (PR #2653 round 1, MAJOR 3)."
 				}
 			],
 			"status": "audited",
@@ -96882,6 +96963,45 @@
 							"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
 							"scope": "Remote reply disclosure wording and English translator context only",
 							"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+					"target_sha256": "14dddd2d36d4485d2f14ce3dc8fbcb8dab301159e95afa30c8c673ee7b816304",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "9a5a7a3cb4ff-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9a5a7a3cb4ff-ur.json",
+							"receipt_sha256": "ad113f877d75a904906b9c76c2147beb9bfc3156c41a6ddd3a8d264eff87be01",
+							"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "799057bd551f-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/799057bd551f-ur.json",
+							"receipt_sha256": "76013a715ad8b0fdea7c2022be71a28019a8413be25bb0c3077e82cb1077832d",
+							"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
 						}
 					],
 					"status": "audited"
@@ -119933,8 +120053,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
-			"target_sha256": "34c35573066459b488e9eae5d76948f320eda687d11dd10ab12895b922994658",
+			"source_sha256": "dbb25b98d56f287b5aeb235f14a6a88d42871d2037edaa9beb9dc0501e4bf3b5",
+			"target_sha256": "d6c18c13e1de89992fd3a59b49f3d23c80b870f0362c91665c0ab4e3daf48723",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/mistralai/mistral-5-flash",
@@ -119944,35 +120064,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "9a5a7a3cb4ff-vi",
+					"instance": "22a4b6f12df1-askattest-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9a5a7a3cb4ff-vi.json",
-					"receipt_sha256": "b5595dc6465da7d37256d985cd4a7ffd55d01d1055690ec276bf58beb2aaec41",
-					"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "799057bd551f-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/799057bd551f-vi.json",
-					"receipt_sha256": "0b23a4d871fdcf4c2ccd7888fb3654bb37406f527b65d8d3e0bd7a611f75d71c",
-					"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+					"receipt": "i18n/receipts/22a4b6f12df1-askattest-vi.json",
+					"receipt_sha256": "68ff6dd1fecc19ccd7d8bb8ab613ed7f3e95f8033e72a7f65723a7d45d67bfad",
+					"scope": "Deletion-only audit at 22a4b6f12df1: 28 unread keys removed; the 5 kept values unchanged from 2cbf9bff50",
+					"note": "Deletion of dead ui.chat.ask_attest keys after the signing controls were removed (PR #2653 round 1, MAJOR 3)."
 				}
 			],
 			"status": "audited",
@@ -120066,6 +120171,45 @@
 							"receipt_sha256": "2ee302dfa0e8c0e1e042f54ca2a00fc74535866c5acb40021e728d3b25efba71",
 							"scope": "Remote reply disclosure wording and English translator context only",
 							"note": "Revised targets by architect session 0e5e189143fe (anthropic/claude-opus-5-5), translator job c24e7829e71a; coder applied exact bytes."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+					"target_sha256": "34c35573066459b488e9eae5d76948f320eda687d11dd10ab12895b922994658",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "9a5a7a3cb4ff-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9a5a7a3cb4ff-vi.json",
+							"receipt_sha256": "b5595dc6465da7d37256d985cd4a7ffd55d01d1055690ec276bf58beb2aaec41",
+							"scope": "Wave 1 independent audit A: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "799057bd551f-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/799057bd551f-vi.json",
+							"receipt_sha256": "0b23a4d871fdcf4c2ccd7888fb3654bb37406f527b65d8d3e0bd7a611f75d71c",
+							"scope": "Wave 1 independent audit B: three changed keys at 0d6e59d6eb23506ad4318eb405623bf1a73011a2"
 						}
 					],
 					"status": "audited"
@@ -143796,8 +143940,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.ask_attest",
-			"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
-			"target_sha256": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a",
+			"source_sha256": "dbb25b98d56f287b5aeb235f14a6a88d42871d2037edaa9beb9dc0501e4bf3b5",
+			"target_sha256": "7715dfcfc67fb542b1d05e27a39d05f849885d700e6ee4067e1e170ec651e2c7",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/mistralai/mistral-5-flash",
@@ -143807,35 +143951,20 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-23",
 					"result": "clean",
-					"instance": "9a5a7a3cb4ff-zh-CN-r2",
+					"instance": "22a4b6f12df1-askattest-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/9a5a7a3cb4ff-zh-CN-r2.json",
-					"receipt_sha256": "8e4e74139cc43b4a63fcea0ec6fb8016cc9a921504c8a8a22c66289cd8f843ab",
-					"scope": "Wave 2 independent audit A: zh-CN remediation delta 0d6e59d6..c6285fb0; other locales retained"
-				},
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/mistralai/mistral-5-flash",
-					"date": "2026-12-17",
-					"result": "clean",
-					"instance": "799057bd551f-zh-CN-r2",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/799057bd551f-zh-CN-r2.json",
-					"receipt_sha256": "49c35330ebbb4be7468173b96cb6c9fec5c5f7a29953eb402a56f6ccffee358f",
-					"scope": "Wave 2 independent audit B: zh-CN remediation delta 0d6e59d6..c6285fb0; other locales retained"
+					"receipt": "i18n/receipts/22a4b6f12df1-askattest-zh-CN.json",
+					"receipt_sha256": "955099f405a570d62125230aeb5f4f7589222cf3998f51c6b4285e80183661ba",
+					"scope": "Deletion-only audit at 22a4b6f12df1: 28 unread keys removed; the 5 kept values unchanged from 2cbf9bff50",
+					"note": "Deletion of dead ui.chat.ask_attest keys after the signing controls were removed (PR #2653 round 1, MAJOR 3)."
 				}
 			],
 			"status": "audited",
@@ -143971,6 +144100,45 @@
 						}
 					],
 					"status": "changes_requested"
+				},
+				{
+					"source_sha256": "e7fe55268103a25a975b02b5bcfae1e77567446e99fd0132444d95f266721489",
+					"target_sha256": "69ca018d9401182a2041b7316de6b7e8a56d62eff7eae484fbd1b04b0d5a937a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "9a5a7a3cb4ff-zh-CN-r2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/9a5a7a3cb4ff-zh-CN-r2.json",
+							"receipt_sha256": "8e4e74139cc43b4a63fcea0ec6fb8016cc9a921504c8a8a22c66289cd8f843ab",
+							"scope": "Wave 2 independent audit A: zh-CN remediation delta 0d6e59d6..c6285fb0; other locales retained"
+						},
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/mistralai/mistral-5-flash",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "799057bd551f-zh-CN-r2",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/799057bd551f-zh-CN-r2.json",
+							"receipt_sha256": "49c35330ebbb4be7468173b96cb6c9fec5c5f7a29953eb402a56f6ccffee358f",
+							"scope": "Wave 2 independent audit B: zh-CN remediation delta 0d6e59d6..c6285fb0; other locales retained"
+						}
+					],
+					"status": "audited"
 				}
 			]
 		},

@@ -2902,9 +2902,7 @@ test("Fleet Ask browser handoff waits for exact Canvas geometry and drafts follo
 			},
 		);
 		assert.ok(
-			reads.every(
-				([op]) => op !== "sessions.answer" && op !== "asks.attestedAnswer",
-			),
+			reads.every(([op]) => op !== "sessions.answer"),
 			"neither staging, typing nor cancellation sent an answer",
 		);
 		assert.deepEqual(pageTraffic, [
