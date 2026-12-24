@@ -426,6 +426,10 @@ public final class ResponseCardController {
         panel?.frame
     }
 
+    package var panelForPassThrough: NSPanel? {
+        panel
+    }
+
     public init() {}
 
     deinit {

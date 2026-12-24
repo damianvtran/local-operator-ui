@@ -19157,3 +19157,462 @@ test("D1 & R-MINOR-4: ComputerTurnDispatcher keeps live active-worker HUD progre
 
 	dispatcher.abortAll();
 });
+
+test("crash auto-recovery: unexpected companion death without restart-intent.json self-heals with bounded backoff", async () => {
+	const { host, cleanup } = await loadModules();
+	let manager = null;
+	try {
+		assert.deepEqual(
+			host.CRASH_RECOVERY_BACKOFF_MS,
+			[500, 1_500, 3_000],
+			"Production default backoff must be 500ms -> 1500ms -> 3000ms",
+		);
+		assert.equal(
+			host.CRASH_RECOVERY_WINDOW_MS,
+			60_000,
+			"Production default sliding crash window must be 60s",
+		);
+
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const logFile = join(dir, "crash-recovery-boots.ndjson");
+			const counterFile = join(dir, "boot-count.txt");
+			const warnLogs = [];
+
+			const fakeCompPath = join(dir, "fake-crash-once-companion.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { appendFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+const configDir = process.env.LOCAL_OPERATOR_CONFIG_DIR;
+const runDir = join(configDir, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+const controlKey = process.env.LOCAL_OPERATOR_COMPUTER_CONTROL_KEY || "";
+const instanceId = randomUUID();
+const sessionKey = "e".repeat(64);
+const logFile = ${JSON.stringify(logFile)};
+const counterFile = ${JSON.stringify(counterFile)};
+const bootNum = (existsSync(counterFile) ? Number(readFileSync(counterFile, "utf8")) : 0) + 1;
+writeFileSync(counterFile, String(bootNum), "utf8");
+appendFileSync(logFile, JSON.stringify({ bootNum, instanceId, controlKey, ts: Date.now() }) + "\\n");
+
+let crashArmed = false;
+function scheduleSimulatedCrash() {
+  if (crashArmed || bootNum !== 1) return;
+  crashArmed = true;
+  setTimeout(() => {
+    try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+    process.exit(133);
+  }, 40);
+}
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const env = raw ? JSON.parse(raw) : {};
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, ready: true, proto: 1, instance_id: instanceId, platform: process.platform, arch: process.arch, app_version: "0.80.7", capabilities: ["ax", "hud", "voice"] }));
+      return;
+    }
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true,
+        result: {
+          platform: process.platform, arch: process.arch, app_version: "0.80.7",
+          capabilities: ["ax", "hud", "voice"],
+          permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" },
+          frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0,
+        },
+      }));
+      return;
+    }
+    if (req.url === "/direct/events") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { events: [], latest_seq: 0 } }));
+      // Trigger unexpected crash after startup finishes (no restart-intent.json!).
+      scheduleSimulatedCrash();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { ok: true } }));
+  });
+});
+
+process.on("SIGTERM", () => {
+  server.closeAllConnections?.();
+  server.close(() => process.exit(0));
+  setTimeout(() => process.exit(0), 50).unref();
+});
+
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(join(runDir, "host.json"), JSON.stringify({
+    host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+    port: server.address().port, session_key: sessionKey,
+    platform: process.platform, arch: process.arch, app_version: "0.80.7",
+    bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+    heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+  }));
+});
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.80.7",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				crashRecoveryBackoffMs: [80, 160, 240],
+				log: {
+					info: () => {},
+					warn: (msg) => warnLogs.push(msg),
+					error: () => {},
+				},
+			});
+
+			assert.equal(await manager.start(), true);
+			const firstInstanceId = manager.getStatusSnapshot().instanceId;
+
+			await waitUntil(
+				() => {
+					const snap = manager.getStatusSnapshot();
+					return Boolean(
+						snap.running &&
+							snap.instanceId &&
+							snap.instanceId !== firstInstanceId,
+					);
+				},
+				5_000,
+				"unexpected crash auto-recovery respawn",
+			);
+
+			const boots = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			assert.equal(
+				boots.length,
+				2,
+				"Must auto-recover with exactly one respawn",
+			);
+			assert.equal(
+				boots[0].controlKey,
+				boots[1].controlKey,
+				"Auto-recovered companion must preserve private controlKey",
+			);
+			assert.ok(
+				warnLogs.some((msg) => msg.includes("auto-recovery 1/3 in 80ms")),
+				`Expected backoff recovery log, got: ${JSON.stringify(warnLogs)}`,
+			);
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		cleanup();
+	}
+});
+
+test("crash auto-recovery: crash loop caps at 3 attempts within 60s window and stops respawning", async () => {
+	const { host, cleanup } = await loadModules();
+	let manager = null;
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const logFile = join(dir, "crash-loop-boots.ndjson");
+			const warnLogs = [];
+
+			const fakeCompPath = join(dir, "fake-crash-loop-companion.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+const configDir = process.env.LOCAL_OPERATOR_CONFIG_DIR;
+const runDir = join(configDir, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+const instanceId = randomUUID();
+const sessionKey = "f".repeat(64);
+const logFile = ${JSON.stringify(logFile)};
+appendFileSync(logFile, JSON.stringify({ instanceId, ts: Date.now() }) + "\\n");
+
+let crashArmed = false;
+function scheduleSimulatedCrash() {
+  if (crashArmed) return;
+  crashArmed = true;
+  setTimeout(() => {
+    try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+    process.exit(133);
+  }, 40);
+}
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const env = raw ? JSON.parse(raw) : {};
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, ready: true, proto: 1, instance_id: instanceId, platform: process.platform, arch: process.arch, app_version: "0.80.7", capabilities: ["ax", "hud", "voice"] }));
+      return;
+    }
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true,
+        result: {
+          platform: process.platform, arch: process.arch, app_version: "0.80.7",
+          capabilities: ["ax", "hud", "voice"],
+          permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" },
+          frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0,
+        },
+      }));
+      return;
+    }
+    if (req.url === "/direct/events") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { events: [], latest_seq: 0 } }));
+      // Crash deterministically once startup has reached direct event polling.
+      scheduleSimulatedCrash();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { ok: true } }));
+  });
+});
+
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(join(runDir, "host.json"), JSON.stringify({
+    host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+    port: server.address().port, session_key: sessionKey,
+    platform: process.platform, arch: process.arch, app_version: "0.80.7",
+    bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+    heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+  }));
+});
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.80.7",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				crashRecoveryBackoffMs: [30, 60, 90],
+				crashRecoveryWindowMs: 60_000,
+				log: {
+					info: () => {},
+					warn: (msg) => warnLogs.push(msg),
+					error: () => {},
+				},
+			});
+
+			assert.equal(await manager.start(), true);
+
+			await waitUntil(
+				() => warnLogs.some((msg) => msg.includes("stopping auto-recovery")),
+				20_000,
+				"crash loop hits 3-attempt cap and stops respawning",
+			);
+
+			// Grace period proving no 5th spawn fires after the cap is hit.
+			await new Promise((r) => setTimeout(r, 250));
+
+			const boots = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			assert.equal(
+				boots.length,
+				4,
+				"Initial boot + max 3 recovery respawns = 4 total boots",
+			);
+			assert.equal(manager.getStatusSnapshot().running, false);
+			assert.ok(
+				warnLogs.some((msg) => msg.includes("auto-recovery 1/3 in 30ms")),
+			);
+			assert.ok(
+				warnLogs.some((msg) => msg.includes("auto-recovery 2/3 in 60ms")),
+			);
+			assert.ok(
+				warnLogs.some((msg) => msg.includes("auto-recovery 3/3 in 90ms")),
+			);
+			assert.ok(
+				warnLogs.some((msg) => msg.includes("3/3 restarts within 60s")),
+				`Expected cap warning, got: ${JSON.stringify(warnLogs)}`,
+			);
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		cleanup();
+	}
+});
+
+test("crash auto-recovery: stop() cancels pending auto-restart timer cleanly", async () => {
+	const { host, cleanup } = await loadModules();
+	let manager = null;
+	try {
+		await withTempDir(async (dir) => {
+			const configDir = join(dir, "config");
+			const runDir = join(configDir, "run", "computer-use");
+			mkdirSync(runDir, { recursive: true });
+			const logFile = join(dir, "cancel-recovery-boots.ndjson");
+			const warnLogs = [];
+
+			const fakeCompPath = join(dir, "fake-cancel-recovery-companion.mjs");
+			writeFileSync(
+				fakeCompPath,
+				`#!${process.execPath}
+import { appendFileSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:http";
+import { randomUUID } from "node:crypto";
+import { join } from "node:path";
+
+const configDir = process.env.LOCAL_OPERATOR_CONFIG_DIR;
+const runDir = join(configDir, "run", "computer-use");
+mkdirSync(runDir, { recursive: true });
+const instanceId = randomUUID();
+const sessionKey = "a".repeat(64);
+const logFile = ${JSON.stringify(logFile)};
+appendFileSync(logFile, JSON.stringify({ instanceId, ts: Date.now() }) + "\\n");
+
+let crashArmed = false;
+function scheduleSimulatedCrash() {
+  if (crashArmed) return;
+  crashArmed = true;
+  setTimeout(() => {
+    try { rmSync(join(runDir, "host.json"), { force: true }); } catch {}
+    process.exit(133);
+  }, 40);
+}
+
+const server = createServer((req, res) => {
+  const chunks = [];
+  req.on("data", (c) => chunks.push(c));
+  req.on("end", () => {
+    const raw = Buffer.concat(chunks).toString("utf8");
+    const env = raw ? JSON.parse(raw) : {};
+    if (req.url === "/health") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, ready: true, proto: 1, instance_id: instanceId, platform: process.platform, arch: process.arch, app_version: "0.80.7", capabilities: ["ax", "hud", "voice"] }));
+      return;
+    }
+    if (req.url === "/status") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({
+        proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true,
+        result: {
+          platform: process.platform, arch: process.arch, app_version: "0.80.7",
+          capabilities: ["ax", "hud", "voice"],
+          permissions: { accessibility: "granted", screen_recording: "granted", microphone: "granted", input: "granted" },
+          frontmost_app_id: "com.example.app", displays: [], active_lease: null, listening: false, capture_tier: 0,
+        },
+      }));
+      return;
+    }
+    if (req.url === "/direct/events") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { events: [], latest_seq: 0 } }));
+      scheduleSimulatedCrash();
+      return;
+    }
+    res.writeHead(200, { "content-type": "application/json" });
+    res.end(JSON.stringify({ proto: 1, instance_id: instanceId, request_id: env.request_id || "r", ok: true, result: { ok: true } }));
+  });
+});
+
+server.listen(0, "127.0.0.1", () => {
+  writeFileSync(join(runDir, "host.json"), JSON.stringify({
+    host: "computer", proto: 1, instance_id: instanceId, pid: process.pid,
+    port: server.address().port, session_key: sessionKey,
+    platform: process.platform, arch: process.arch, app_version: "0.80.7",
+    bundle_id: "com.local-operator.computer", started_at: Date.now() / 1000,
+    heartbeat_at: Date.now() / 1000, capabilities: ["ax", "hud", "voice"],
+  }));
+});
+`,
+				"utf8",
+			);
+			chmodSync(fakeCompPath, 0o755);
+
+			manager = new host.ComputerHostManager({
+				isPackaged: false,
+				platform: "linux",
+				arch: process.arch,
+				appRoot: REPO_ROOT,
+				resourcesPath: join(REPO_ROOT, "resources"),
+				appVersion: "0.80.7",
+				home: dir,
+				env: {
+					LOCAL_OPERATOR_CONFIG_DIR: configDir,
+					LOCAL_OPERATOR_COMPUTER_BIN: fakeCompPath,
+				},
+				crashRecoveryBackoffMs: [400, 1_500, 3_000],
+				log: {
+					info: () => {},
+					warn: (msg) => warnLogs.push(msg),
+					error: () => {},
+				},
+			});
+
+			assert.equal(await manager.start(), true);
+
+			await waitUntil(
+				() =>
+					warnLogs.some((msg) => msg.includes("auto-recovery 1/3 in 400ms")),
+				5_000,
+				"pending crash auto-recovery timer armed",
+			);
+
+			await manager.stop({ force: true });
+
+			// Wait well past the 400ms scheduled timer to confirm zero respawn occurs.
+			await new Promise((r) => setTimeout(r, 650));
+
+			const boots = readFileSync(logFile, "utf8")
+				.trim()
+				.split("\n")
+				.map((line) => JSON.parse(line));
+			assert.equal(
+				boots.length,
+				1,
+				"stop() must cancel pending crash auto-recovery timer with zero respawn",
+			);
+			assert.equal(manager.getStatusSnapshot().running, false);
+		});
+	} finally {
+		if (manager) await manager.stop({ force: true });
+		cleanup();
+	}
+});

@@ -22,6 +22,11 @@ public final class UserCursorMirrorPanel: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
+    // Click-through cursor mirror must never answer Accessibility hit-testing or shadow
+    // underlying Notification Centre banners, Dock strips, or target application controls.
+    public override func isAccessibilityElement() -> Bool { false }
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? { nil }
+
     public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
         frameRect
     }

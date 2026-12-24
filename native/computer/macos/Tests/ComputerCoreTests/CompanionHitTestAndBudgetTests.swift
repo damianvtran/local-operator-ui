@@ -1,0 +1,619 @@
+import AppKit
+import ApplicationServices
+import CoreGraphics
+import Foundation
+import os
+import QuartzCore
+import Testing
+@testable import ComputerCore
+@testable import LocalOperatorComputer
+
+@Suite("Companion off-main AX hit-test safety, HUD pass-through, and probe budget", .serialized)
+struct CompanionHitTestAndBudgetTests {
+
+    // MARK: - Fix 1: Off-main AX hit-test crash regression & cursor panel AX invariants
+
+    @MainActor
+    @Test("Off-main systemWideHitTestPID over visible PillPanel, ResponseCardPanel, and AgentCursorPanel never crashes with SIGTRAP")
+    func offMainSystemWideHitTestOverVisibleHUDPanelsDoesNotCrash() async throws {
+        // Use `.accessory` (matching production `LocalOperatorComputer`) rather than `.prohibited`
+        // so WindowServer actually registers the test panels in `CGWindowListCopyWindowInfo`.
+        NSApplication.shared.setActivationPolicy(.accessory)
+
+        guard let screen = NSScreen.screens.first else {
+            // Headless CI without displays: still verify finite/non-finite guard off-main.
+            let invalid = await Task.detached(priority: .userInitiated) {
+                #expect(pthread_main_np() == 0)
+                return AccessibilityEngine.systemWideHitTestPID(at: CGPoint(x: CGFloat.nan, y: 0))
+            }.value
+            #expect(invalid == nil)
+            return
+        }
+
+        let primaryHeight = screen.frame.height
+        let visible = screen.visibleFrame
+
+        // 1. PillPanel with real Swift 6 @MainActor PillRowView content (exact crash repro surface).
+        let pillFrame = NSRect(
+            x: round(visible.midX - 176),
+            y: round(visible.maxY - 56),
+            width: 352,
+            height: 40
+        )
+        let pill = PillPanel(contentRect: pillFrame)
+        let pillRow = PillRowView(frame: NSRect(origin: .zero, size: pillFrame.size))
+        pillRow.update(micState: .off, taskState: .idle)
+        pill.contentView = pillRow
+
+        // 2. ResponseCardPanel with real Swift 6 @MainActor ResponseCardContentView content.
+        let cardFrame = NSRect(
+            x: pillFrame.origin.x,
+            y: pillFrame.origin.y - 8 - 44,
+            width: 352,
+            height: 44
+        )
+        let card = ResponseCardPanel(contentRect: cardFrame)
+        let cardView = ResponseCardContentView(frame: NSRect(origin: .zero, size: cardFrame.size))
+        cardView.configure(text: "Checking Slack quick switcher", step: nil, speaking: false)
+        card.contentView = cardView
+
+        // 3. AgentCursorPanel with real Swift 6 @MainActor AgentCursorView content.
+        let cursorFrame = NSRect(
+            x: pillFrame.origin.x,
+            y: cardFrame.origin.y - 8 - 120,
+            width: 312,
+            height: 120
+        )
+        let cursorPanel = AgentCursorPanel(contentRect: cursorFrame)
+        let cursorView = AgentCursorView(frame: NSRect(origin: .zero, size: cursorFrame.size))
+        cursorView.configure(mode: .pointer, label: "Click", animationProgress: 0.25)
+        cursorPanel.contentView = cursorView
+
+        defer {
+            pill.orderOut(nil)
+            pill.close()
+            card.orderOut(nil)
+            card.close()
+            cursorPanel.orderOut(nil)
+            cursorPanel.close()
+        }
+
+        // Order all three panels without activating or stealing operator focus, and flush
+        // WindowServer transactions so `CGWindowListCopyWindowInfo(.optionOnScreenOnly)` sees them.
+        pill.orderFrontRegardless()
+        card.orderFrontRegardless()
+        cursorPanel.orderFrontRegardless()
+        CATransaction.flush()
+        try await Task.sleep(for: .milliseconds(50))
+
+        let pillCenter = CGPoint(
+            x: HUDPointerPassThrough.quartzRect(fromAppKitFrame: pill.frame, primaryDisplayHeight: primaryHeight).midX,
+            y: HUDPointerPassThrough.quartzRect(fromAppKitFrame: pill.frame, primaryDisplayHeight: primaryHeight).midY
+        )
+        let cardCenter = CGPoint(
+            x: HUDPointerPassThrough.quartzRect(fromAppKitFrame: card.frame, primaryDisplayHeight: primaryHeight).midX,
+            y: HUDPointerPassThrough.quartzRect(fromAppKitFrame: card.frame, primaryDisplayHeight: primaryHeight).midY
+        )
+        let cursorCenter = CGPoint(
+            x: HUDPointerPassThrough.quartzRect(fromAppKitFrame: cursorPanel.frame, primaryDisplayHeight: primaryHeight).midX,
+            y: HUDPointerPassThrough.quartzRect(fromAppKitFrame: cursorPanel.frame, primaryDisplayHeight: primaryHeight).midY
+        )
+
+        // CoreGraphics must detect our own visible on-screen panels before AX hit-test dispatches.
+        #expect(AccessibilityEngine.pointOverlapsOwnVisibleWindow(pillCenter))
+        #expect(AccessibilityEngine.pointOverlapsOwnVisibleWindow(cardCenter))
+        #expect(AccessibilityEngine.pointOverlapsOwnVisibleWindow(cursorCenter))
+
+        // Execute off-main on Swift's cooperative pool (the exact thread class that SIGTRAP'd in
+        // LocalOperatorComputer-2026-12-23-164002.ips). Because this test is `@MainActor async`,
+        // awaiting `Task.detached` keeps the Main Thread free to serve `DispatchQueue.main.sync`.
+        let results = await Task.detached(priority: .userInitiated) { () -> (Bool, pid_t?, pid_t?, pid_t?, Bool) in
+            let ranOffMain = (pthread_main_np() == 0)
+            let pillHit = AccessibilityEngine.systemWideHitTestPID(at: pillCenter)
+            let cardHit = AccessibilityEngine.systemWideHitTestPID(at: cardCenter)
+            let cursorHit = AccessibilityEngine.systemWideHitTestPID(at: cursorCenter)
+            let directEl = AccessibilityEngine.systemWideAXElement(at: pillCenter, timeout: 0.20)
+            return (ranOffMain, pillHit, cardHit, cursorHit, directEl != nil)
+        }.value
+
+        #expect(results.0, "Hit-test probe must execute off the Main Thread to exercise the crash path")
+        if AXIsProcessTrusted() {
+            // When Accessibility permission is granted on the host, the Pill/Card hit-tests
+            // succeed cleanly on Main Thread instead of aborting with SIGTRAP.
+            #expect(results.1 != nil || results.4 == false)
+            _ = results.2
+            _ = results.3
+        }
+
+        // Ordering out / closing removes our windows from the own-window overlap check.
+        pill.orderOut(nil)
+        pill.close()
+        card.orderOut(nil)
+        card.close()
+        cursorPanel.orderOut(nil)
+        cursorPanel.close()
+        CATransaction.flush()
+        for _ in 0..<10 {
+            if !AccessibilityEngine.pointOverlapsOwnVisibleWindow(pillCenter)
+                && !AccessibilityEngine.pointOverlapsOwnVisibleWindow(cardCenter)
+            {
+                break
+            }
+            try await Task.sleep(for: .milliseconds(30))
+        }
+        #expect(!AccessibilityEngine.pointOverlapsOwnVisibleWindow(pillCenter))
+        #expect(!AccessibilityEngine.pointOverlapsOwnVisibleWindow(cardCenter))
+    }
+
+    @MainActor
+    @Test("AgentCursorPanel and UserCursorMirrorPanel are click-through and return nil for accessibilityHitTest")
+    func cursorOverlayPanelsIgnoreAccessibilityHitTest() {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+
+        let agentPanel = AgentCursorPanel(contentRect: NSRect(x: 100, y: 100, width: 312, height: 120))
+        defer { agentPanel.close() }
+        #expect(agentPanel.ignoresMouseEvents == true)
+        #expect(agentPanel.isAccessibilityElement() == false)
+        #expect(agentPanel.accessibilityHitTest(NSPoint(x: 150, y: 150)) == nil)
+
+        let mirrorPanel = UserCursorMirrorPanel(contentRect: NSRect(x: 100, y: 100, width: 32, height: 32))
+        defer { mirrorPanel.close() }
+        #expect(mirrorPanel.ignoresMouseEvents == true)
+        #expect(mirrorPanel.isAccessibilityElement() == false)
+        #expect(mirrorPanel.accessibilityHitTest(NSPoint(x: 116, y: 116)) == nil)
+    }
+
+    // MARK: - Fix 1B: AppKit <-> Quartz coordinate conversion & HUD pass-through
+
+    @Test("HUDPointerPassThrough converts AppKit bottom-left frames to Quartz top-left across primary and secondary displays")
+    func hudPointerPassThroughCoordinateConversion() {
+        let primaryHeight: CGFloat = 900
+
+        // Primary display top-center Pill: AppKit y = 827..867 -> Quartz y = 33..73.
+        let primaryPillAppKit = NSRect(x: 544, y: 827, width: 352, height: 40)
+        let primaryPillQuartz = HUDPointerPassThrough.quartzRect(
+            fromAppKitFrame: primaryPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        )
+        #expect(primaryPillQuartz == CGRect(x: 544, y: 33, width: 352, height: 40))
+        #expect(
+            HUDPointerPassThrough.appKitFrame(fromQuartzRect: primaryPillQuartz, primaryDisplayHeight: primaryHeight)
+                == primaryPillAppKit
+        )
+
+        // Inside Quartz pill frame (Slack Quick Switcher at center-x, y=60) overlaps; outside does not.
+        #expect(HUDPointerPassThrough.anyPoint(
+            [CGPoint(x: 720, y: 60)],
+            overlapsAppKitFrame: primaryPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        ))
+        #expect(!HUDPointerPassThrough.anyPoint(
+            [CGPoint(x: 720, y: 200)],
+            overlapsAppKitFrame: primaryPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        ))
+
+        // Secondary display placed ABOVE primary (AppKit y = 900..1980, Quartz y = -1080..0).
+        let upperDisplayPillAppKit = NSRect(x: 784, y: 1900, width: 352, height: 40)
+        let upperDisplayPillQuartz = HUDPointerPassThrough.quartzRect(
+            fromAppKitFrame: upperDisplayPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        )
+        #expect(upperDisplayPillQuartz == CGRect(x: 784, y: -1040, width: 352, height: 40))
+        #expect(HUDPointerPassThrough.anyPoint(
+            [CGPoint(x: 900, y: -1020)],
+            overlapsAppKitFrame: upperDisplayPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        ))
+        #expect(!HUDPointerPassThrough.anyPoint(
+            [CGPoint(x: 900, y: 50)],
+            overlapsAppKitFrame: upperDisplayPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        ))
+
+        // Secondary display placed BELOW primary (AppKit y = -1080..0, Quartz y = 900..1980).
+        let lowerDisplayPillAppKit = NSRect(x: 544, y: -73, width: 352, height: 40)
+        let lowerDisplayPillQuartz = HUDPointerPassThrough.quartzRect(
+            fromAppKitFrame: lowerDisplayPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        )
+        #expect(lowerDisplayPillQuartz == CGRect(x: 544, y: 933, width: 352, height: 40))
+        #expect(HUDPointerPassThrough.anyPoint(
+            [CGPoint(x: 700, y: 950)],
+            overlapsAppKitFrame: lowerDisplayPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        ))
+
+        // Non-finite inputs never falsely overlap.
+        #expect(!HUDPointerPassThrough.anyPoint(
+            [CGPoint(x: CGFloat.nan, y: 60), CGPoint(x: 720, y: CGFloat.infinity)],
+            overlapsAppKitFrame: primaryPillAppKit,
+            primaryDisplayHeight: primaryHeight
+        ))
+    }
+
+    @MainActor
+    @Test("HUDPointerPassThroughState temporarily toggles ignoresMouseEvents ONLY on overlapping visible panels and restores cleanly")
+    func hudPointerPassThroughStateTogglesAndRestores() {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+
+        guard let screen = NSScreen.screens.first else { return }
+        let primaryHeight = screen.frame.height
+        let visible = screen.visibleFrame
+
+        let pillFrame = NSRect(x: round(visible.midX - 176), y: round(visible.maxY - 56), width: 352, height: 40)
+        let cardFrame = NSRect(x: pillFrame.origin.x, y: pillFrame.origin.y - 8 - 44, width: 352, height: 44)
+        let pill = PillPanel(contentRect: pillFrame)
+        let card = ResponseCardPanel(contentRect: cardFrame)
+        defer {
+            pill.orderOut(nil); pill.close()
+            card.orderOut(nil); card.close()
+        }
+
+        let state = HUDPointerPassThroughState()
+        let pillQuartz = HUDPointerPassThrough.quartzRect(fromAppKitFrame: pill.frame, primaryDisplayHeight: primaryHeight)
+        let cardQuartz = HUDPointerPassThrough.quartzRect(fromAppKitFrame: card.frame, primaryDisplayHeight: primaryHeight)
+
+        // Hidden panels are never touched.
+        let hiddenAcquired = state.begin(
+            forQuartzPoints: [CGPoint(x: pillQuartz.midX, y: pillQuartz.midY)],
+            panels: [pill, card],
+            primaryDisplayHeight: primaryHeight
+        )
+        #expect(hiddenAcquired.isEmpty)
+        #expect(pill.ignoresMouseEvents == false)
+
+        // Order both visible (without taking focus).
+        pill.orderFrontRegardless()
+        card.orderFrontRegardless()
+        #expect(pill.isVisible)
+        #expect(card.isVisible)
+        #expect(pill.ignoresMouseEvents == false)
+        #expect(card.ignoresMouseEvents == false)
+
+        // Point far away touches neither panel.
+        let missAcquired = state.begin(
+            forQuartzPoints: [CGPoint(x: pillQuartz.minX - 100, y: cardQuartz.maxY + 200)],
+            panels: [pill, card],
+            primaryDisplayHeight: primaryHeight
+        )
+        #expect(missAcquired.isEmpty)
+        #expect(pill.ignoresMouseEvents == false)
+        #expect(card.ignoresMouseEvents == false)
+
+        // Point inside Pill toggles ONLY Pill while keeping it visually visible.
+        let pillAcquired = state.begin(
+            forQuartzPoints: [CGPoint(x: pillQuartz.midX, y: pillQuartz.midY)],
+            panels: [pill, card],
+            primaryDisplayHeight: primaryHeight
+        )
+        #expect(pillAcquired.count == 1)
+        #expect(pill.ignoresMouseEvents == true)
+        #expect(pill.isVisible == true, "HUD must remain visually visible (no flicker)")
+        #expect(card.ignoresMouseEvents == false)
+
+        // Nested acquisition keeps pass-through active until BOTH tokens release.
+        let nestedAcquired = state.begin(
+            forQuartzPoints: [CGPoint(x: pillQuartz.midX, y: pillQuartz.midY), CGPoint(x: cardQuartz.midX, y: cardQuartz.midY)],
+            panels: [pill, card],
+            primaryDisplayHeight: primaryHeight
+        )
+        #expect(nestedAcquired.count == 2)
+        #expect(pill.ignoresMouseEvents == true)
+        #expect(card.ignoresMouseEvents == true)
+
+        state.end(ids: nestedAcquired)
+        #expect(pill.ignoresMouseEvents == true, "Outer token still holds Pill pass-through")
+        #expect(card.ignoresMouseEvents == false, "Card had depth 1 and must restore immediately")
+
+        state.end(ids: pillAcquired)
+        #expect(pill.ignoresMouseEvents == false, "Pill must restore original ignoresMouseEvents=false")
+        #expect(state.activePanelCountForTesting == 0)
+
+        // A panel whose original ignoresMouseEvents was already `true` restores back to `true`.
+        card.ignoresMouseEvents = true
+        let presetAcquired = state.begin(
+            forQuartzPoints: [CGPoint(x: cardQuartz.midX, y: cardQuartz.midY)],
+            panels: [card],
+            primaryDisplayHeight: primaryHeight
+        )
+        #expect(presetAcquired.count == 1)
+        #expect(card.ignoresMouseEvents == true)
+        state.end(ids: presetAcquired)
+        #expect(card.ignoresMouseEvents == true, "Original ignoresMouseEvents=true must be preserved")
+    }
+
+    @Test("InputEngine invokes HUD pass-through hook around click, drag, scroll, mouseDown, mouseUp, and restores on failure")
+    func inputEngineInvokesAndRestoresHUDPassThroughHook() async throws {
+        let policy = PolicyEngine()
+        let leaseMgr = LeaseManager()
+        let focusEpoch = FocusEpochTracker()
+        let monitor = PhysicalInputMonitor()
+        let target = Target(appId: "com.tinyspeck.slackmacgap", windowId: "101")
+        let lease = try leaseMgr.acquire(
+            sessionId: "sess_hud_passthrough",
+            turnId: "turn_1",
+            workerId: nil,
+            mode: .input,
+            target: target,
+            ttlSeconds: 10,
+            cursorScope: .desktop
+        )
+        let allowedBounds = Rect(x: 0, y: 0, width: 1440, height: 900)
+        let dest = InputEngine.InputDestination(lease: lease, target: target)
+
+        struct PassThroughTrace: Sendable {
+            var activePassThrough = false
+            var activeWhenEventPosted: [Bool] = []
+            var capturedPointBatches: [[CGPoint]] = []
+            var restoreCount = 0
+        }
+        let trace = OSAllocatedUnfairLock(initialState: PassThroughTrace())
+
+        let input = InputEngine(
+            policy: policy,
+            leaseManager: leaseMgr,
+            axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch),
+            captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false }),
+            physicalMonitor: monitor,
+            sharedPointer: SharedPointerCoordinator(physicalMonitor: monitor, driver: NoOpSharedPointerDriver()),
+            focusEpoch: focusEpoch,
+            destinationDiagnoser: { _, _ in .valid(anchor: nil, windowBounds: allowedBounds) },
+            eventPoster: { _ in
+                trace.withLock { state in
+                    state.activeWhenEventPosted.append(state.activePassThrough)
+                }
+            },
+            hudPassThrough: { points in
+                trace.withLock { state in
+                    state.capturedPointBatches.append(points)
+                    state.activePassThrough = true
+                }
+                return {
+                    trace.withLock { state in
+                        state.activePassThrough = false
+                        state.restoreCount += 1
+                    }
+                }
+            }
+        )
+
+        let hudPoint = CGPoint(x: 720, y: 60)
+
+        // 1. Click (single, double, triple)
+        try await input.performClick(input: dest, at: hudPoint, button: .left, clickCount: 1, modifiers: [])
+        #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == 1 })
+        try await input.performClick(input: dest, at: hudPoint, button: .left, clickCount: 2, modifiers: [])
+        #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == 2 })
+        try await input.performClick(input: dest, at: hudPoint, button: .left, clickCount: 3, modifiers: [])
+        #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == 3 })
+
+        // 2. Scroll
+        try input.performScroll(input: dest, at: hudPoint, deltaX: 0, deltaY: -3, modifiers: [])
+        #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == 4 })
+
+        // 3. mouseDown + mouseUp
+        try input.performMouseDown(input: dest, at: hudPoint, button: .left, modifiers: [])
+        #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == 5 })
+        try input.performMouseUp(input: dest, at: hudPoint, button: .left, modifiers: [])
+        #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == 6 })
+
+        // 4. Drag crossing from below HUD through HUD to above HUD
+        try await input.performDrag(
+            input: dest,
+            label: "Drag",
+            from: CGPoint(x: 720, y: 200),
+            waypoints: [hudPoint],
+            to: CGPoint(x: 720, y: 20),
+            button: .left,
+            durationMs: 20,
+            modifiers: []
+        )
+        #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == 7 })
+        let dragBatch = trace.withLock { $0.capturedPointBatches.last ?? [] }
+        #expect(dragBatch.contains(hudPoint), "Drag pass-through check must include intermediate polyline points")
+
+        // Every synthetic CGEvent posted across all actions ran while HUD pass-through was active!
+        let postedFlags = trace.withLock { $0.activeWhenEventPosted }
+        #expect(!postedFlags.isEmpty)
+        #expect(postedFlags.allSatisfy { $0 }, "HUD pass-through must be active during every posted synthetic pointer event")
+
+        // 5. Cancellation/error mid-click still executes defer restoration deterministically.
+        _ = leaseMgr.interruptByUser(reason: "test_cancel")
+        let countBeforeFail = trace.withLock { $0.restoreCount }
+        do {
+            try await input.performClick(input: dest, at: hudPoint, button: .left, clickCount: 1, modifiers: [])
+            Issue.record("Expected revoked lease to throw")
+        } catch {
+            // validateDestination fails before acquiring pass-through, so activePassThrough remains false.
+            #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == countBeforeFail })
+        }
+
+        // Now test a failure AFTER pass-through is acquired (destination becomes stale mid-click
+        // on the 3rd validation, after mouseMoved + mouseDown already ran under pass-through).
+        let lease2 = try leaseMgr.acquire(
+            sessionId: "sess_hud_passthrough_2",
+            turnId: "turn_2",
+            workerId: nil,
+            mode: .input,
+            target: target,
+            ttlSeconds: 10,
+            cursorScope: .desktop
+        )
+        let dest2 = InputEngine.InputDestination(lease: lease2, target: target)
+        struct CancelState: Sendable {
+            var active = false
+            var restored = false
+            var diagnoseCalls = 0
+        }
+        let cancelTrace = OSAllocatedUnfairLock(initialState: CancelState())
+        let input2 = InputEngine(
+            policy: policy,
+            leaseManager: leaseMgr,
+            axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch),
+            captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false }),
+            physicalMonitor: monitor,
+            sharedPointer: SharedPointerCoordinator(physicalMonitor: monitor, driver: NoOpSharedPointerDriver()),
+            focusEpoch: focusEpoch,
+            destinationDiagnoser: { _, _ in
+                let call = cancelTrace.withLock { state -> Int in
+                    state.diagnoseCalls += 1
+                    return state.diagnoseCalls
+                }
+                if call >= 2 {
+                    return .stale(message: "mid-burst occlusion", details: ["reason": .string("occluded")])
+                }
+                return .valid(anchor: nil, windowBounds: allowedBounds)
+            },
+            eventPoster: { ev in
+                // Invalidate focusEpoch (separate lock from LeaseManager) after mouseDown so
+                // the subsequent mouseUp must re-run destinationDiagnoser and throw mid-burst.
+                if ev.type == .leftMouseDown {
+                    _ = focusEpoch.invalidate()
+                }
+            },
+            hudPassThrough: { _ in
+                cancelTrace.withLock { $0.active = true }
+                return {
+                    cancelTrace.withLock { state in
+                        state.active = false
+                        state.restored = true
+                    }
+                }
+            }
+        )
+        do {
+            try await input2.performClick(input: dest2, at: hudPoint, button: .left, clickCount: 2, modifiers: [])
+            Issue.record("Expected mid-burst stale destination to throw before completing double-click")
+        } catch {
+            // Expected error mid-burst after pass-through was acquired.
+        }
+        #expect(cancelTrace.withLock { !$0.active && $0.restored }, "defer MUST restore HUD pass-through on mid-burst error")
+    }
+
+    // MARK: - Fix 2: Probe traversal budget bounds
+
+    @Test("TraversalBudget bounds probes to 400 nodes and 150 ms while keeping full observe(ax) at 2500 nodes")
+    func traversalBudgetBoundsProbesWithoutShrinkingFullObserve() {
+        let full = AccessibilityEngine.TraversalBudget.fullObservation()
+        #expect(full.maxNodes == AccessibilityEngine.maxNodeTraversalCap)
+        #expect(full.maxNodes == 2500)
+        #expect(full.deadlineUptime == nil)
+        #expect(full.messagingTimeoutSeconds == 1.0)
+        #expect(!full.isExhausted(nodeCount: 400, nowUptime: 10_000))
+        #expect(!full.isExhausted(nodeCount: 2499, nowUptime: 10_000))
+        #expect(full.isExhausted(nodeCount: 2500, nowUptime: 10_000))
+
+        let startUptime: TimeInterval = 500.0
+        let probe = AccessibilityEngine.TraversalBudget.probe(nowUptime: startUptime)
+        #expect(probe.maxNodes == AccessibilityEngine.probeNodeTraversalCap)
+        #expect(probe.maxNodes == 400)
+        #expect(probe.messagingTimeoutSeconds == 0.15)
+        #expect(probe.deadlineUptime == startUptime + 0.15)
+
+        // Within both node and time budget -> not exhausted.
+        #expect(!probe.isExhausted(nodeCount: 0, nowUptime: startUptime + 0.05))
+        #expect(!probe.isExhausted(nodeCount: 399, nowUptime: startUptime + 0.149))
+
+        // Exhausted on node cap even with plenty of time left.
+        #expect(probe.isExhausted(nodeCount: 400, nowUptime: startUptime + 0.01))
+
+        // Exhausted on monotonic deadline even with only 5 nodes visited (slow Electron tree).
+        #expect(probe.isExhausted(nodeCount: 5, nowUptime: startUptime + 0.15))
+        #expect(probe.isExhausted(nodeCount: 5, nowUptime: startUptime + 0.25))
+    }
+
+    @Test("ApplicationMenu.rows enforces probe node cap and monotonic deadline while full observation walks beyond 400 items")
+    func applicationMenuRowsRespectsProbeNodeCapAndDeadline() {
+        let pid: pid_t = 4242
+        let target = Target(appId: "com.example.heavy", windowId: "77")
+        let window = CursorWindow(pid: pid, id: "77", bounds: CGRect(x: 0, y: 24, width: 1200, height: 800))
+        let menuBarWin = CursorWindow(
+            pid: 1, id: "10", bounds: CGRect(x: 0, y: 0, width: 1200, height: 24),
+            layer: Int(CGWindowLevelForKey(.mainMenuWindow)), ownerName: "Window Server"
+        )
+        let popupWin = CursorWindow(
+            pid: pid, id: "11", bounds: CGRect(x: 100, y: 24, width: 300, height: 700),
+            layer: Int(CGWindowLevelForKey(.popUpMenuWindow))
+        )
+
+        let barEl = AXUIElementCreateApplication(90_000)
+        let appleEl = AXUIElementCreateApplication(90_001)
+        let headingEl = AXUIElementCreateApplication(90_002)
+        let submenuEl = AXUIElementCreateApplication(90_003)
+        let itemCount = 600
+        let itemEls = (0..<itemCount).map { AXUIElementCreateApplication(pid_t(91_000 + $0)) }
+
+        var byPid: [pid_t: ApplicationMenu.Item] = [
+            90_000: ApplicationMenu.Item(
+                pid: pid, role: kAXMenuBarRole, title: nil, enabled: true, hidden: false,
+                bounds: Rect(x: 0, y: 0, width: 1200, height: 24),
+                children: [appleEl, headingEl]
+            ),
+            90_002: ApplicationMenu.Item(
+                pid: pid, role: kAXMenuBarItemRole, title: "Channels", enabled: true, hidden: false,
+                selected: true, bounds: Rect(x: 100, y: 0, width: 80, height: 24),
+                children: [submenuEl]
+            ),
+            90_003: ApplicationMenu.Item(
+                pid: pid, role: kAXMenuRole, title: nil, enabled: true, hidden: false,
+                bounds: Rect(x: 100, y: 24, width: 300, height: 700),
+                children: itemEls
+            ),
+        ]
+        for (idx, _) in itemEls.enumerated() {
+            byPid[pid_t(91_000 + idx)] = ApplicationMenu.Item(
+                pid: pid, role: kAXMenuItemRole, title: "Item \(idx)", enabled: true, hidden: false,
+                bounds: Rect(x: 110, y: 30 + Double(idx % 600), width: 200, height: 20),
+                children: []
+            )
+        }
+
+        let menu = ApplicationMenu(
+            target: target,
+            policy: PolicyEngine(),
+            pid: pid,
+            frontmost: pid,
+            focusedWindow: "77",
+            title: "Heavy Workspace",
+            secure: false,
+            windows: [popupWin, menuBarWin, window],
+            displays: [CGRect(x: 0, y: 0, width: 1200, height: 900)],
+            bar: barEl,
+            read: { el in
+                var key: pid_t = 0
+                guard AXUIElementGetPid(el, &key) == .success else { return nil }
+                return byPid[key]
+            },
+            hitTest: { point in
+                if point.y < 24 { return headingEl }
+                let rowIdx = max(0, min(itemCount - 1, Int(point.y - 40)))
+                return itemEls[rowIdx]
+            }
+        )
+
+        // 1. Full observation (default maxNodes = 2500, no deadline) enumerates all 1 + 600 items.
+        let fullRows = menu.rows(maxDepth: 4)
+        #expect(fullRows.count == itemCount + 1)
+
+        // 2. Probe node cap (400) bounds enumeration cleanly to 400 rows.
+        let cappedRows = menu.rows(maxDepth: 4, maxNodes: AccessibilityEngine.probeNodeTraversalCap)
+        #expect(cappedRows.count == AccessibilityEngine.probeNodeTraversalCap)
+
+        // 3. Monotonic deadline stops traversal promptly when simulated time advances past 150 ms.
+        var fakeClock: TimeInterval = 100.0
+        let deadline = fakeClock + AccessibilityEngine.probeDeadlineSeconds
+        let timedRows = menu.rows(
+            maxDepth: 4,
+            maxNodes: AccessibilityEngine.probeNodeTraversalCap,
+            deadlineUptime: deadline,
+            nowUptime: {
+                let current = fakeClock
+                fakeClock += 0.01 // 10 ms per check -> trips 0.15 s deadline after ~15 items
+                return current
+            }
+        )
+        #expect(timedRows.count > 0)
+        #expect(timedRows.count < 30, "Deadline must halt slow traversal well before the 400-node cap")
+    }
+}

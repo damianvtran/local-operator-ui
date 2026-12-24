@@ -27,8 +27,65 @@ extension Rect {
 ///   security/TCC/Keychain/self surfaces unconditionally.
 public final class AccessibilityEngine: @unchecked Sendable {
     public static let messagingTimeoutSeconds: Float = 1.0
+    public static let probeMessagingTimeoutSeconds: Float = 0.15
+    public static let probeDeadlineSeconds: TimeInterval = 0.15
     public static let defaultMaxDepth: Int = 12
     public static let maxNodeTraversalCap: Int = 2500
+    public static let probeNodeTraversalCap: Int = 400
+
+    /// Generic node-count and monotonic wall-clock budget for AX tree traversals.
+    ///
+    /// Full `observe(ax)` captures (`probe == false`) keep `maxNodeTraversalCap` (2500) and
+    /// no wall-clock cutoff so deep semantic trees remain complete. Lightweight `captureAXProbe`
+    /// reads (`probe == true`, used by `settle: .change` / `wait_until`) bound both node count
+    /// (`400`, matching `AXDiffEngine.probe`) and monotonic uptime (`0.15 s`) with a `0.15 s`
+    /// AX messaging timeout so large Electron/Chromium trees stay inside the settle budget.
+    package struct TraversalBudget: Sendable, Equatable {
+        package let maxNodes: Int
+        package let deadlineUptime: TimeInterval?
+        package let messagingTimeoutSeconds: Float
+
+        package init(
+            maxNodes: Int,
+            deadlineUptime: TimeInterval?,
+            messagingTimeoutSeconds: Float
+        ) {
+            self.maxNodes = max(1, maxNodes)
+            self.deadlineUptime = deadlineUptime
+            self.messagingTimeoutSeconds = messagingTimeoutSeconds
+        }
+
+        package static func fullObservation() -> TraversalBudget {
+            TraversalBudget(
+                maxNodes: AccessibilityEngine.maxNodeTraversalCap,
+                deadlineUptime: nil,
+                messagingTimeoutSeconds: AccessibilityEngine.messagingTimeoutSeconds
+            )
+        }
+
+        package static func probe(
+            nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+        ) -> TraversalBudget {
+            TraversalBudget(
+                maxNodes: AccessibilityEngine.probeNodeTraversalCap,
+                deadlineUptime: nowUptime + AccessibilityEngine.probeDeadlineSeconds,
+                messagingTimeoutSeconds: AccessibilityEngine.probeMessagingTimeoutSeconds
+            )
+        }
+
+        package func isExhausted(
+            nodeCount: Int,
+            nowUptime: TimeInterval = ProcessInfo.processInfo.systemUptime
+        ) -> Bool {
+            if nodeCount >= maxNodes {
+                return true
+            }
+            if let deadlineUptime, nowUptime >= deadlineUptime {
+                return true
+            }
+            return false
+        }
+    }
 
     private static let batchedAttributes: [String] = [
         kAXRoleAttribute,
@@ -1845,7 +1902,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
     // Polling is a private read: synchronous single-pass with zero sleeps, no public observation,
     // new ref, cache replacement, observer registration or AX-enablement write.
     private func captureAXProbe(target: Target, maxDepth: Int?, includeMenus: Bool) throws -> Capture {
-        let pass = try prepareAndRunInitialAXPass(target: target, maxDepth: maxDepth, probe: true)
+        let budget = TraversalBudget.probe()
+        let pass = try prepareAndRunInitialAXPass(
+            target: target,
+            maxDepth: maxDepth,
+            probe: true,
+            budget: budget
+        )
         let capture = Capture(
             nodes: pass.nodes,
             controls: pass.controls,
@@ -1853,10 +1916,24 @@ public final class AccessibilityEngine: @unchecked Sendable {
             title: pass.resolvedTitle,
             bounds: nil
         )
-        return includeMenus ? addingMenus(to: capture, target: target, root: pass.rootElement, depth: pass.depthLimit) : capture
+        return includeMenus
+            ? addingMenus(
+                to: capture,
+                target: target,
+                root: pass.rootElement,
+                depth: pass.depthLimit,
+                budget: budget
+            )
+            : capture
     }
 
-    private func prepareAndRunInitialAXPass(target: Target, maxDepth: Int?, probe: Bool) throws -> InitialAXPass {
+    private func prepareAndRunInitialAXPass(
+        target: Target,
+        maxDepth: Int?,
+        probe: Bool,
+        budget: TraversalBudget? = nil
+    ) throws -> InitialAXPass {
+        let resolvedBudget = budget ?? (probe ? TraversalBudget.probe() : TraversalBudget.fullObservation())
         // Check policy first (hard deny-list).
         let windowMeta = findWindowMetadata(target: target)
         if case let .deny(code, msg) = policy.evaluateObservation(target: target, windowTitle: windowMeta?.title) {
@@ -1878,7 +1955,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         let pid = runningApp.processIdentifier
         let axApp = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+        AXUIElementSetMessagingTimeout(axApp, resolvedBudget.messagingTimeoutSeconds)
 
         // Assert Chromium/Electron accessibility enablement so full trees are exposed.
         var justEnabled = false
@@ -1900,6 +1977,10 @@ public final class AccessibilityEngine: @unchecked Sendable {
             rootElement = found
         } else {
             rootElement = focusedOrMainAXWindow(axApp: axApp) ?? axApp
+        }
+
+        if probe && !CFEqual(rootElement, axApp) {
+            AXUIElementSetMessagingTimeout(rootElement, resolvedBudget.messagingTimeoutSeconds)
         }
 
         if !probe && !CFEqual(rootElement, axApp) {
@@ -1926,6 +2007,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             depth: 0,
             maxDepth: depthLimit,
             isApplicationRoot: CFEqual(rootElement, axApp),
+            budget: resolvedBudget,
             rawNodes: &rawNodes,
             identityToElement: &identityToElement,
             truncated: &truncated
@@ -1974,13 +2056,18 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     /// An application's `AXMenuBar` is separate from its focused window. Never
     /// fall back to the first/main window for this window-external surface.
-    private func applicationMenu(target: Target, expectedWindow: AXUIElement? = nil) -> ApplicationMenu? {
+    private func applicationMenu(
+        target: Target,
+        expectedWindow: AXUIElement? = nil,
+        messagingTimeout: Float = AccessibilityEngine.messagingTimeoutSeconds
+    ) -> ApplicationMenu? {
         guard AXIsProcessTrusted(), let app = findRunningApp(bundleId: target.appId, windowId: target.windowId),
               app.activationPolicy == .regular, !app.isHidden, Self.effectiveBundleId(for: app) == target.appId,
               NSWorkspace.shared.frontmostApplication?.processIdentifier == app.processIdentifier else { return nil }
         let pid = app.processIdentifier
+        guard pid != getpid() else { return nil }
         let axApp = AXUIElementCreateApplication(pid)
-        AXUIElementSetMessagingTimeout(axApp, Self.messagingTimeoutSeconds)
+        AXUIElementSetMessagingTimeout(axApp, messagingTimeout)
         func handle(_ key: String) -> AXUIElement? {
             var value: CFTypeRef?
             guard AXUIElementCopyAttributeValue(axApp, key as CFString, &value) == .success,
@@ -1997,8 +2084,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
               }),
               let bar = handle(kAXMenuBarAttribute), let rawWindows = Self.cursorWindows() else { return nil }
         let windows = enrichSystemSettingsWindowTitles(in: rawWindows)
-        let system = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(system, Self.messagingTimeoutSeconds)
         return ApplicationMenu(
             target: target,
             policy: policy,
@@ -2012,10 +2097,11 @@ public final class AccessibilityEngine: @unchecked Sendable {
             bar: bar,
             read: Self.readMenuItem,
             hitTest: { point in
-                var hit: AXUIElement?
+                guard let hit = Self.systemWideAXElement(at: point, timeout: messagingTimeout) else {
+                    return nil
+                }
                 var owner: pid_t = 0
-                guard AXUIElementCopyElementAtPosition(system, Float(point.x), Float(point.y), &hit) == .success,
-                      let hit, AXUIElementGetPid(hit, &owner) == .success, owner == pid else { return nil }
+                guard AXUIElementGetPid(hit, &owner) == .success, owner == pid else { return nil }
                 return hit
             },
             parentOf: { hit in
@@ -2083,9 +2169,28 @@ public final class AccessibilityEngine: @unchecked Sendable {
         )
     }
 
-    private func addingMenus(to capture: Capture, target: Target, root: AXUIElement, depth: Int) -> Capture {
-        guard let menu = applicationMenu(target: target, expectedWindow: root) else { return capture }
-        let rows = menu.rows(maxDepth: depth)
+    private func addingMenus(
+        to capture: Capture,
+        target: Target,
+        root: AXUIElement,
+        depth: Int,
+        budget: TraversalBudget = .fullObservation()
+    ) -> Capture {
+        if let deadlineUptime = budget.deadlineUptime,
+           ProcessInfo.processInfo.systemUptime >= deadlineUptime
+        {
+            return capture
+        }
+        guard let menu = applicationMenu(
+            target: target,
+            expectedWindow: root,
+            messagingTimeout: budget.messagingTimeoutSeconds
+        ) else { return capture }
+        let rows = menu.rows(
+            maxDepth: depth,
+            maxNodes: budget.maxNodes,
+            deadlineUptime: budget.deadlineUptime
+        )
         guard !rows.isEmpty, isFocusedInputWindow(target: target), !IsSecureEventInputEnabled() else { return capture }
         var nodes = capture.nodes
         var controls = capture.controls
@@ -2094,9 +2199,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         nodes.insert(contentsOf: rows.map(\.node), at: min(nodes.count, 1))
         for row in rows { controls[row.node.identityKey] = row.control }
         return Capture(
-            nodes: Array(nodes.prefix(Self.maxNodeTraversalCap)),
+            nodes: Array(nodes.prefix(budget.maxNodes)),
             controls: controls,
-            truncated: capture.truncated || nodes.count > Self.maxNodeTraversalCap,
+            truncated: capture.truncated || nodes.count > budget.maxNodes,
             title: capture.title,
             bounds: capture.bounds
         )
@@ -2469,7 +2574,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     private func cursorAnchor(target: Target, element: AXUIElement, caret: Bool, scope: CursorScope) -> CursorAnchor? {
         var pid: pid_t = 0
-        guard AXUIElementGetPid(element, &pid) == .success, findBundleId(pid: pid) == target.appId,
+        guard AXUIElementGetPid(element, &pid) == .success, pid != getpid(), findBundleId(pid: pid) == target.appId,
               let window = owningWindow(element), let bounds = copyBounds(window)?.cgRect else { return nil }
         let point = caret ? resolveInsertionPoint(forFocusedElement: element)
             : CursorCaretGeometry.resolveInsertionPoint(caretBounds: nil, elementBounds: copyBounds(element)?.cgRect)
@@ -2480,6 +2585,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
         // A control can be clipped or covered even *inside* its window. Check the handle
         // (or a child label/icon), rather than just the window enclosing its bounds.
         if !caret && !CFEqual(window, element) {
+            // Never run per-app AX hit-testing against our own PID off-main: HIServices
+            // dispatches `-[NSApplication accessibilityHitTest:]` synchronously in-process.
+            guard pid != getpid() else { return nil }
             let app = AXUIElementCreateApplication(pid)
             AXUIElementSetMessagingTimeout(app, Self.messagingTimeoutSeconds)
             var hit: AXUIElement?
@@ -2528,6 +2636,103 @@ public final class AccessibilityEngine: @unchecked Sendable {
         )
     }
 
+    /// Thread-safe pure CoreGraphics check returning `true` when any finite Quartz-space point
+    /// in `points` falls inside (within a 1 pt rounding margin) an on-screen visible (`alpha > 0`)
+    /// window owned by `ownPID` (defaults to `getpid()`).
+    ///
+    /// Fails safe to `true` if `CGWindowListCopyWindowInfo` returns `nil` so callers never invoke
+    /// `AXUIElementCopyElementAtPosition` off-main when own-window overlap cannot be ruled out.
+    package static func anyPointOverlapsOwnVisibleWindow(
+        _ points: [CGPoint],
+        ownPID: pid_t = getpid()
+    ) -> Bool {
+        let validPoints = points.filter { $0.x.isFinite && $0.y.isFinite }
+        guard !validPoints.isEmpty else { return false }
+        guard let list = CGWindowListCopyWindowInfo(
+            [.optionOnScreenOnly, .excludeDesktopElements],
+            kCGNullWindowID
+        ) as? [NSDictionary] else {
+            return true
+        }
+        for row in list {
+            guard let pid = (row[kCGWindowOwnerPID as String] as? NSNumber)?.int32Value,
+                  pid == ownPID,
+                  let alpha = (row[kCGWindowAlpha as String] as? NSNumber)?.doubleValue,
+                  alpha > 0,
+                  let rawBounds = row[kCGWindowBounds as String] as? NSDictionary
+            else {
+                continue
+            }
+            var rect = CGRect.zero
+            guard CGRectMakeWithDictionaryRepresentation(rawBounds, &rect),
+                  CursorCaretGeometry.isValidElementRect(rect)
+            else {
+                continue
+            }
+            let padded = rect.insetBy(dx: -1.0, dy: -1.0)
+            if validPoints.contains(where: { padded.contains($0) }) {
+                return true
+            }
+        }
+        return false
+    }
+
+    package static func pointOverlapsOwnVisibleWindow(
+        _ point: CGPoint,
+        ownPID: pid_t = getpid()
+    ) -> Bool {
+        anyPointOverlapsOwnVisibleWindow([point], ownPID: ownPID)
+    }
+
+    /// Thread-safe wrapper around system-wide `AXUIElementCopyElementAtPosition`.
+    ///
+    /// On macOS, calling `AXUIElementCopyElementAtPosition(systemWide, x, y, &hit)` off the Main
+    /// Thread is safe ONLY when WindowServer resolves `(x, y)` to an external PID. Whenever `(x, y)`
+    /// lands on a visible window owned by `getpid()` (`PillPanel`, `ResponseCardPanel`, permission
+    /// windows, etc.), `HIServices` calls `-[NSApplication accessibilityHitTest:]` -> `_NSViewHitTest`
+    /// synchronously in-process on the calling thread, violating Swift 6 `@MainActor` isolation on
+    /// our `NSView` subclasses and terminating the companion with `SIGTRAP`.
+    ///
+    /// - Fast path (no overlap with any own on-screen window): executes directly on the calling
+    ///   thread with zero main-thread hop or UI latency.
+    /// - Own-window overlap path: runs synchronously on `DispatchQueue.main` with a tight messaging
+    ///   timeout (`min(timeout, 0.20)`), so AppKit's in-process `accessibilityHitTest:` executes
+    ///   strictly on `@MainActor`.
+    ///
+    /// **Deadlock invariant (audited across all callers):** every call chain reaching
+    /// `systemWideAXElement(at:)` (via `systemWideHitTestPID(at:)` or `applicationMenu(...)`)
+    /// holds ZERO locks (`NSLock` / `NSCondition` / `OSAllocatedUnfairLock`) that the Main Thread
+    /// can wait on.
+    package static func systemWideAXElement(
+        at point: CGPoint,
+        timeout: Float = 0.25
+    ) -> AXUIElement? {
+        guard AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite else {
+            return nil
+        }
+        func performHitTest(messagingTimeout: Float) -> AXUIElement? {
+            let systemWide = AXUIElementCreateSystemWide()
+            AXUIElementSetMessagingTimeout(systemWide, messagingTimeout)
+            var hitRef: AXUIElement?
+            guard AXUIElementCopyElementAtPosition(
+                systemWide,
+                Float(point.x),
+                Float(point.y),
+                &hitRef
+            ) == .success else {
+                return nil
+            }
+            return hitRef
+        }
+        if Thread.isMainThread || !pointOverlapsOwnVisibleWindow(point) {
+            return performHitTest(messagingTimeout: timeout)
+        }
+        let mainTimeout = min(timeout, 0.20)
+        return DispatchQueue.main.sync {
+            performHitTest(messagingTimeout: mainTimeout)
+        }
+    }
+
     /// Queries macOS's system-wide Accessibility hit-test at global top-left Quartz `point`
     /// and returns the PID of the interactive element that would actually receive a click
     /// there, or `nil` on any failure / untrusted state (strict fail-closed).
@@ -2536,16 +2741,8 @@ public final class AccessibilityEngine: @unchecked Sendable {
     /// shell canvas is transparent pass-through at the hotspot rather than hosting a painted
     /// Notification Centre banner, visible Dock icon strip, or Mission Control overlay.
     /// Never invoke this inside the 60 Hz `AgentCursorOverlay` visual paint tick.
-    private static func systemWideHitTestPID(at point: CGPoint) -> pid_t? {
-        guard AXIsProcessTrusted(), point.x.isFinite, point.y.isFinite else {
-            return nil
-        }
-        let systemWide = AXUIElementCreateSystemWide()
-        AXUIElementSetMessagingTimeout(systemWide, 0.25)
-        var hitRef: AXUIElement?
-        guard AXUIElementCopyElementAtPosition(systemWide, Float(point.x), Float(point.y), &hitRef) == .success,
-              let hitEl = hitRef
-        else {
+    package static func systemWideHitTestPID(at point: CGPoint) -> pid_t? {
+        guard let hitEl = systemWideAXElement(at: point, timeout: 0.25) else {
             return nil
         }
         var hitPid: pid_t = 0
@@ -2824,13 +3021,17 @@ public final class AccessibilityEngine: @unchecked Sendable {
         depth: Int,
         maxDepth: Int,
         isApplicationRoot: Bool,
+        budget: TraversalBudget = .fullObservation(),
         rawNodes: inout [RawAXNode],
         identityToElement: inout [String: AXControl],
         truncated: inout Bool
     ) {
-        if rawNodes.count >= Self.maxNodeTraversalCap {
+        if budget.isExhausted(nodeCount: rawNodes.count) {
             truncated = true
             return
+        }
+        if budget.deadlineUptime != nil {
+            AXUIElementSetMessagingTimeout(element, budget.messagingTimeoutSeconds)
         }
 
         // Batch-fetch all attributes in one Mach IPC call.
@@ -2972,7 +3173,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         }
 
         for (childIdx, child) in children.enumerated() {
-            if rawNodes.count >= Self.maxNodeTraversalCap {
+            if budget.isExhausted(nodeCount: rawNodes.count) {
                 truncated = true
                 break
             }
@@ -2984,6 +3185,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 depth: depth + 1,
                 maxDepth: maxDepth,
                 isApplicationRoot: isApplicationRoot,
+                budget: budget,
                 rawNodes: &rawNodes,
                 identityToElement: &identityToElement,
                 truncated: &truncated
