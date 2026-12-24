@@ -3,6 +3,8 @@ import Carbon
 import CoreGraphics
 import Darwin
 import Foundation
+import os
+import QuartzCore
 import ComputerCore
 
 /// Launch configuration parsed from CLI flags before NSApplication starts.
@@ -95,6 +97,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     // Lazily instantiated on MainActor ONLY on first authorized direct_ui HUD/wizard request!
     private var pillController: PillWindowController?
     private var cardController: ResponseCardController?
+    @MainActor private var hudPassThroughState: HUDPointerPassThroughState?
     private var permissionCoordinator: PermissionCoordinator?
     private var signalSources: [DispatchSourceSignal] = []
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -246,7 +249,77 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         self.directEventQueue = DirectEventQueue()
 
         super.init()
+        if !options.isHeadless {
+            inputEngine.setHUDPassThroughHook { [weak self] points in
+                self?.beginHUDPointerPassThrough(for: points)
+            }
+        }
         wireVoiceCallbacks()
+    }
+
+    /// Temporarily passes synthetic pointer injection bursts through visible `PillPanel` and
+    /// `ResponseCardPanel` windows when one or more Quartz target coordinates land underneath them.
+    ///
+    /// Fast path: skips CoreGraphics window enumeration and any Main Thread hop unless AppKit is
+    /// running AND the floating HUD (`hudVisible`) is actually displayed, avoiding unnecessary
+    /// main-thread hops on every `agent_tool` or off-HUD click where only `AgentCursorPanel` sits
+    /// under the pointer.
+    /// Deadlock invariant: invoked by `InputEngine` strictly outside all locks (`LeaseManager.lock`,
+    /// `SharedPointerCoordinator.coordinatorLock`, `stateLock`, `cursorMemoryLock`).
+    private func beginHUDPointerPassThrough(for points: [CGPoint]) -> (@Sendable () -> Void)? {
+        guard !points.isEmpty else { return nil }
+        let hasVisibleHUD = stateLock.withLock { appKitStarted && hudVisible }
+        guard hasVisibleHUD, AccessibilityEngine.anyPointOverlapsOwnVisibleWindow(points) else {
+            return nil
+        }
+        let acquireOnMain: () -> [ObjectIdentifier] = {
+            MainActor.assumeIsolated {
+                var panels: [NSPanel] = []
+                if let pillPanel = self.pillController?.panelForPassThrough {
+                    panels.append(pillPanel)
+                }
+                if let cardPanel = self.cardController?.panelForPassThrough {
+                    panels.append(cardPanel)
+                }
+                guard !panels.isEmpty else { return [] }
+                let state = self.hudPassThroughState ?? {
+                    let created = HUDPointerPassThroughState()
+                    self.hudPassThroughState = created
+                    return created
+                }()
+                let primaryHeight = NSScreen.screens.first?.frame.height
+                    ?? CGDisplayBounds(CGMainDisplayID()).height
+                let ids = state.begin(
+                    forQuartzPoints: points,
+                    panels: panels,
+                    primaryDisplayHeight: primaryHeight
+                )
+                if !ids.isEmpty {
+                    CATransaction.flush()
+                }
+                return ids
+            }
+        }
+        let acquired = Thread.isMainThread ? acquireOnMain() : DispatchQueue.main.sync(execute: acquireOnMain)
+        guard !acquired.isEmpty else { return nil }
+        let restored = OSAllocatedUnfairLock(initialState: false)
+        return { [weak self] in
+            let shouldRestore = restored.withLock { alreadyRestored -> Bool in
+                guard !alreadyRestored else { return false }
+                alreadyRestored = true
+                return true
+            }
+            guard shouldRestore, let self else { return }
+            // `CGEvent.post(tap: .cghidEventTap)` delivers asynchronously through WindowServer;
+            // hold pass-through briefly (25 ms) so the trailing mouseUp/scroll event finishes
+            // routing to the target app before re-enabling hit-testing on the floating HUD.
+            // `HUDPointerPassThroughState` reference-counts overlapping bursts safely.
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
+                MainActor.assumeIsolated {
+                    self?.hudPassThroughState?.end(ids: acquired)
+                }
+            }
+        }
     }
 
     // MARK: - Lazy AppKit Daemon Lifecycle (M2)

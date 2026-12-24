@@ -272,6 +272,9 @@ const POLICY_VERSION = 2;
 const INSTALLED_APPS_CACHE_TTL_MS = 30_000;
 const RESTART_INTENT_FILENAME = "restart-intent.json";
 const RESTART_INTENT_MAX_AGE_S = 60;
+/** Bounded unexpected-crash auto-recovery policy: max 3 respawns inside a 60 s sliding window. */
+export const CRASH_RECOVERY_BACKOFF_MS: readonly number[] = [500, 1_500, 3_000];
+export const CRASH_RECOVERY_WINDOW_MS = 60_000;
 const MACOS_APP_EXECUTABLE_RE = /\.app[/\\]Contents[/\\]MacOS[/\\][^/\\]+$/;
 const LAUNCH_SERVICES_HEALTH_TIMEOUT_MS = 8_000;
 const DIRECT_SPAWN_HEALTH_TIMEOUT_MS = 5_000;
@@ -2295,6 +2298,10 @@ export interface ComputerHostManagerOptions {
 	thinkingFallbackDelayMs?: number;
 	/** Optional override for bounded session ensure retry backoffs (used in tests). */
 	sessionRetryDelaysMs?: readonly number[];
+	/** Optional override for unexpected-crash auto-recovery backoff delays (used in tests; default [500, 1500, 3000]). */
+	crashRecoveryBackoffMs?: readonly number[];
+	/** Optional override for the unexpected-crash auto-recovery sliding window in ms (used in tests; default 60000). */
+	crashRecoveryWindowMs?: number;
 	/** Optional override for the 15 s companion health monitor cadence (used in tests). */
 	healthMonitorIntervalMs?: number;
 	/** Optional override for resident session lease TTL in seconds (default 90 s). */
@@ -2565,6 +2572,15 @@ export class ComputerHostManager {
 	private readonly sessionStream: ComputerSessionStreamManager;
 	private readonly turnDispatcher: ComputerTurnDispatcher;
 	private restartInFlight: Promise<ComputerRestartResponse> | null = null;
+	private startInFlight: Promise<boolean> | null = null;
+	private lastStartDeferredForExternalLease = false;
+	private readonly crashRecoveryBackoffMs: readonly number[];
+	private readonly crashRecoveryWindowMs: number;
+	private crashRecoveryTimer: ReturnType<typeof setTimeout> | null = null;
+	private crashRecoveryTimestampsMs: number[] = [];
+	private crashRecoveryInFlight = false;
+	private crashRecoveryChildExited = false;
+	private lifecycleEpoch = 0;
 	private shortcutState: ComputerShortcutState;
 	private pendingShortcutTestResolve: ((verified: boolean) => void) | null =
 		null;
@@ -2637,6 +2653,10 @@ export class ComputerHostManager {
 		this.lastStatus = this.buildOfflineStatus();
 
 		this.sessionRetryDelaysMs = options.sessionRetryDelaysMs;
+		this.crashRecoveryBackoffMs =
+			options.crashRecoveryBackoffMs ?? CRASH_RECOVERY_BACKOFF_MS;
+		this.crashRecoveryWindowMs =
+			options.crashRecoveryWindowMs ?? CRASH_RECOVERY_WINDOW_MS;
 		this.sessionStream = new ComputerSessionStreamManager({
 			getFetch: () => this.fetchImpl,
 			onSessionDeleted: (lease) => {
@@ -2987,10 +3007,135 @@ export class ComputerHostManager {
 		this.updateStatus(this.buildOfflineStatus(error));
 	}
 
+	private isStartCancelled(startEpoch: number): boolean {
+		return this.stopping || this.lifecycleEpoch !== startEpoch;
+	}
+
+	/** Best-effort teardown of any child/LaunchServices process created by a start() canceled mid-flight. */
+	private async cleanupAbortedStart(
+		launched:
+			| {
+					mode: "launchservices";
+					previousInstanceId: string | null;
+					launchStartedAtS: number;
+					tokenPath: string;
+			  }
+			| { mode: "direct" },
+	): Promise<void> {
+		this.cleanupPendingControlToken();
+		this.started = false;
+		if (this.healthTimer) {
+			clearInterval(this.healthTimer);
+			this.healthTimer = null;
+		}
+		this.stopPidWatch();
+		this.stopDirectEventPoller();
+
+		const child = this.child;
+		let targetPid = this.ownedPid ?? child?.pid ?? null;
+		if (targetPid === null && launched.mode === "launchservices") {
+			const record = this.getDiscoveryRecord({ forceReload: true });
+			if (
+				record !== null &&
+				record.instance_id !== launched.previousInstanceId &&
+				record.started_at >= launched.launchStartedAtS - 2 &&
+				Number.isInteger(record.pid) &&
+				record.pid > 0 &&
+				record.pid !== process.pid
+			) {
+				targetPid = record.pid;
+			}
+		}
+
+		this.child = null;
+		this.ownedPid = null;
+		this.ownedInstanceId = null;
+		this.legacyDirectEventsNoWaitMs = false;
+		this.legacyDirectEventsInstanceId = null;
+
+		if (child) {
+			const alreadyExited =
+				child.exitCode !== null || child.signalCode !== null;
+			if (!alreadyExited) {
+				try {
+					child.kill("SIGTERM");
+				} catch {
+					// Already exited.
+				}
+				await new Promise<void>((resolvePromise) => {
+					const timer = setTimeout(() => {
+						try {
+							child.kill("SIGKILL");
+						} catch {
+							// Already gone.
+						}
+						resolvePromise();
+					}, 1_000);
+					timer.unref?.();
+					child.once("exit", () => {
+						clearTimeout(timer);
+						resolvePromise();
+					});
+				});
+			}
+			return;
+		}
+
+		if (targetPid !== null && targetPid !== process.pid) {
+			const alive = this.isProcessAliveImpl ?? isProcessAlive;
+			const sendKill =
+				this.killProcess ??
+				((pid: number, signal: NodeJS.Signals) => {
+					process.kill(pid, signal);
+				});
+			if (!alive(targetPid)) return;
+			try {
+				sendKill(targetPid, "SIGTERM");
+			} catch {
+				// Already exited.
+			}
+			const deadline = Date.now() + 1_000;
+			while (Date.now() < deadline && alive(targetPid)) {
+				await new Promise((r) => setTimeout(r, 50));
+			}
+			if (alive(targetPid)) {
+				try {
+					sendKill(targetPid, "SIGKILL");
+				} catch {
+					// Already gone.
+				}
+			}
+		}
+	}
+
 	/** Locate and (on macOS) atomically stage the companion, then spawn it. */
 	async start(
 		options: { afterTccRestart?: boolean; noHotkey?: boolean } = {},
 	): Promise<boolean> {
+		this.cancelPendingCrashRecovery();
+		if (this.stopping) {
+			return false;
+		}
+		const startEpoch = this.lifecycleEpoch;
+		this.lastStartDeferredForExternalLease = false;
+		const run = this.startInternal(options, startEpoch);
+		this.startInFlight = run;
+		try {
+			return await run;
+		} finally {
+			if (this.startInFlight === run) {
+				this.startInFlight = null;
+			}
+		}
+	}
+
+	private async startInternal(
+		options: { afterTccRestart?: boolean; noHotkey?: boolean },
+		startEpoch: number,
+	): Promise<boolean> {
+		if (this.isStartCancelled(startEpoch)) {
+			return false;
+		}
 		if (isComputerHostDisabled(this.env)) {
 			this.log.info(
 				`[computer] disabled via ${COMPUTER_DISABLE_ENV}; staying inert`,
@@ -3045,7 +3190,11 @@ export class ComputerHostManager {
 			isAlive: this.isProcessAliveImpl,
 			log: this.log,
 		});
+		if (this.isStartCancelled(startEpoch)) {
+			return false;
+		}
 		if (staleCleanup.skippedLeasePids.length > 0) {
+			this.lastStartDeferredForExternalLease = true;
 			this.ownedInstanceId = null;
 			this.ownedPid = null;
 			this.log.info(
@@ -3085,8 +3234,16 @@ export class ComputerHostManager {
 			return false;
 		}
 
+		if (this.isStartCancelled(startEpoch)) {
+			return false;
+		}
+
 		const launched = await this.spawnCompanion(options);
 		if (!launched.ok) {
+			return false;
+		}
+		if (this.isStartCancelled(startEpoch)) {
+			await this.cleanupAbortedStart(launched);
 			return false;
 		}
 
@@ -3097,11 +3254,17 @@ export class ComputerHostManager {
 					? LAUNCH_SERVICES_HEALTH_TIMEOUT_MS
 					: DIRECT_SPAWN_HEALTH_TIMEOUT_MS,
 				launched,
+				startEpoch,
 			);
 		} finally {
 			// Best-effort cleanup of one-shot control token file if the companion
 			// never started or failed before consuming it.
 			this.cleanupPendingControlToken();
+		}
+
+		if (this.isStartCancelled(startEpoch)) {
+			await this.cleanupAbortedStart(launched);
+			return false;
 		}
 
 		if (ready) {
@@ -3115,9 +3278,21 @@ export class ComputerHostManager {
 				this.startPidWatch();
 			}
 			await this.syncShortcutToCompanion();
+			if (this.isStartCancelled(startEpoch)) {
+				await this.cleanupAbortedStart(launched);
+				return false;
+			}
 			this.startDirectEventPoller();
 			await this.refreshStatus();
+			if (this.isStartCancelled(startEpoch)) {
+				await this.cleanupAbortedStart(launched);
+				return false;
+			}
 			await this.resetVoiceStateAfterRestart();
+			if (this.isStartCancelled(startEpoch)) {
+				await this.cleanupAbortedStart(launched);
+				return false;
+			}
 			// Background, non-blocking to hotkey readiness: eagerly attach the resident session
 			// so persistent SSE opens before the first hotkey press (graceful 404 fallback).
 			void this.ensureResidentSession().catch((error) => {
@@ -3371,6 +3546,7 @@ export class ComputerHostManager {
 		exitedInstanceId: string | null,
 		detail: string,
 	): void {
+		const wasRunning = this.started || exitedInstanceId !== null;
 		this.log.info(`[computer] companion exited (${detail})`);
 		this.started = false;
 		this.child = null;
@@ -3390,21 +3566,87 @@ export class ComputerHostManager {
 		// U4 durable OS-quit restart handoff: if macOS TCC terminated our owned
 		// companion after it persisted `restart-intent.json`, atomically claim &
 		// consume the intent once and spawn ONE replacement with preserved controlKey.
-		if (!this.stopping && !this.restartInFlight && exitedInstanceId) {
-			const intent = consumeRestartIntent(
-				exitedInstanceId,
-				this.env,
-				Date.now() / 1000,
-				this.home,
-			);
+		// Otherwise, if a running owned companion died unexpectedly, schedule bounded
+		// crash auto-recovery so the user is not permanently stranded offline.
+		if (!this.stopping && !this.restartInFlight) {
+			const intent = exitedInstanceId
+				? consumeRestartIntent(
+						exitedInstanceId,
+						this.env,
+						Date.now() / 1000,
+						this.home,
+					)
+				: null;
 			if (intent) {
 				void this.respawnFromIntent(intent).catch((error) => {
 					this.log.warn(
 						`[computer] durable restart-intent respawn failed: ${String(error)}`,
 					);
 				});
+			} else if (wasRunning) {
+				this.scheduleCrashRecovery(detail);
 			}
+		} else if (!this.stopping && this.crashRecoveryInFlight) {
+			this.crashRecoveryChildExited = true;
 		}
+	}
+
+	private cancelPendingCrashRecovery(): void {
+		if (this.crashRecoveryTimer) {
+			clearTimeout(this.crashRecoveryTimer);
+			this.crashRecoveryTimer = null;
+		}
+	}
+
+	private scheduleCrashRecovery(detail: string): void {
+		if (this.stopping || this.restartInFlight || this.crashRecoveryTimer) {
+			return;
+		}
+		if (isComputerHostDisabled(this.env)) {
+			return;
+		}
+		const maxRestarts = this.crashRecoveryBackoffMs.length;
+		if (maxRestarts <= 0) {
+			return;
+		}
+		const nowMs = this.now();
+		const cutoffMs = nowMs - this.crashRecoveryWindowMs;
+		this.crashRecoveryTimestampsMs = this.crashRecoveryTimestampsMs.filter(
+			(ts) => ts >= cutoffMs,
+		);
+		const attemptIndex = this.crashRecoveryTimestampsMs.length;
+		if (attemptIndex >= maxRestarts) {
+			this.log.warn(
+				`[computer] companion crashed repeatedly (${attemptIndex}/${maxRestarts} restarts within ${Math.round(this.crashRecoveryWindowMs / 1000)}s; ${detail}); stopping auto-recovery`,
+			);
+			return;
+		}
+		const delayMs =
+			this.crashRecoveryBackoffMs[attemptIndex] ??
+			this.crashRecoveryBackoffMs[maxRestarts - 1] ??
+			3_000;
+		this.crashRecoveryTimestampsMs.push(nowMs);
+		const scheduledEpoch = this.lifecycleEpoch;
+		this.log.warn(
+			`[computer] scheduling unexpected-crash auto-recovery ${attemptIndex + 1}/${maxRestarts} in ${delayMs}ms (${detail})`,
+		);
+		this.crashRecoveryTimer = setTimeout(() => {
+			this.crashRecoveryTimer = null;
+			if (
+				this.stopping ||
+				this.lifecycleEpoch !== scheduledEpoch ||
+				this.restartInFlight ||
+				this.started
+			) {
+				return;
+			}
+			void this.respawnAfterCrash(scheduledEpoch).catch((error) => {
+				this.log.warn(
+					`[computer] unexpected-crash auto-recovery respawn failed: ${String(error)}`,
+				);
+			});
+		}, delayMs);
+		this.crashRecoveryTimer.unref?.();
 	}
 
 	/**
@@ -3437,9 +3679,13 @@ export class ComputerHostManager {
 					tokenPath: string;
 			  }
 			| { mode: "direct" },
+		startEpoch?: number,
 	): Promise<boolean> {
 		const deadline = Date.now() + timeoutMs;
 		while (Date.now() < deadline) {
+			if (startEpoch !== undefined && this.isStartCancelled(startEpoch)) {
+				return false;
+			}
 			if (launch.mode === "direct" && this.child === null) {
 				return false;
 			}
@@ -3465,6 +3711,9 @@ export class ComputerHostManager {
 							signal: AbortSignal.timeout(1_500),
 						},
 					);
+					if (startEpoch !== undefined && this.isStartCancelled(startEpoch)) {
+						return false;
+					}
 					if (res.ok) {
 						const body = (await res.json()) as {
 							ok?: boolean;
@@ -3472,6 +3721,9 @@ export class ComputerHostManager {
 							instance_id?: string;
 							ready?: boolean;
 						};
+						if (startEpoch !== undefined && this.isStartCancelled(startEpoch)) {
+							return false;
+						}
 						if (
 							body.ok === true &&
 							body.proto === COMPUTER_PROTO_VERSION &&
@@ -6822,6 +7074,7 @@ export class ComputerHostManager {
 	async restartCompanion(
 		reason = "after_tcc_restart",
 	): Promise<ComputerRestartResponse> {
+		this.cancelPendingCrashRecovery();
 		if (this.restartInFlight) {
 			return await this.restartInFlight;
 		}
@@ -6855,6 +7108,7 @@ export class ComputerHostManager {
 	private async respawnFromIntent(
 		intent: RestartIntentRecord,
 	): Promise<ComputerRestartResponse> {
+		this.cancelPendingCrashRecovery();
 		if (this.restartInFlight) {
 			return await this.restartInFlight;
 		}
@@ -6870,6 +7124,55 @@ export class ComputerHostManager {
 		} finally {
 			if (this.restartInFlight === run) {
 				this.restartInFlight = null;
+			}
+		}
+	}
+
+	/** Single-owner respawn driven by bounded unexpected-crash auto-recovery. */
+	private async respawnAfterCrash(
+		scheduledEpoch: number,
+	): Promise<ComputerRestartResponse> {
+		if (
+			this.restartInFlight ||
+			this.stopping ||
+			this.lifecycleEpoch !== scheduledEpoch
+		) {
+			return { accepted: false, old_instance_id: null };
+		}
+		this.crashRecoveryInFlight = true;
+		this.crashRecoveryChildExited = false;
+		let started = false;
+		const run = (async (): Promise<ComputerRestartResponse> => {
+			started = await this.start();
+			return { accepted: started, old_instance_id: null };
+		})();
+		this.restartInFlight = run;
+		try {
+			return await run;
+		} finally {
+			const childExitedDuringRecovery = this.crashRecoveryChildExited;
+			const deferredForExternalLease = this.lastStartDeferredForExternalLease;
+			this.crashRecoveryInFlight = false;
+			this.crashRecoveryChildExited = false;
+			if (this.restartInFlight === run) {
+				this.restartInFlight = null;
+			}
+			// Re-schedule bounded retries whenever a recovery attempt fails before becoming
+			// healthy (covers both direct-spawn early exits and macOS LaunchServices pre-ready
+			// `/usr/bin/open` or `/health` failures where `child` and `ownedPid` remain null).
+			if (
+				!started &&
+				!this.started &&
+				!this.stopping &&
+				this.lifecycleEpoch === scheduledEpoch &&
+				!deferredForExternalLease &&
+				!isComputerHostDisabled(this.env)
+			) {
+				this.scheduleCrashRecovery(
+					childExitedDuringRecovery
+						? "recovery launch exited before ready"
+						: "recovery launch did not become healthy",
+				);
 			}
 		}
 	}
@@ -7945,8 +8248,19 @@ export class ComputerHostManager {
 	 */
 	async stop(options: { force?: boolean } = {}): Promise<void> {
 		this.stopping = true;
+		this.lifecycleEpoch += 1;
+		this.cancelPendingCrashRecovery();
 		this.started = false;
 		try {
+			// Drain any in-flight `start()` (e.g. an active `respawnAfterCrash()` attempt) after
+			// bumping `lifecycleEpoch` and setting `stopping = true` so it aborts and cleans up
+			// any spawned child before `stop()` finishes — never leaking an orphan companion or
+			// timers after shutdown. Safe when called from `restartCompanion()` because
+			// `restartCompanion()` calls `stop()` before `start()`.
+			const pendingStart = this.startInFlight;
+			if (pendingStart) {
+				await pendingStart.catch(() => {});
+			}
 			if (this.healthTimer) {
 				clearInterval(this.healthTimer);
 				this.healthTimer = null;
@@ -8047,6 +8361,8 @@ export class ComputerHostManager {
 
 	/** Synchronous emergency cleanup for `process.on("exit")`. */
 	stopNow(): void {
+		this.lifecycleEpoch += 1;
+		this.cancelPendingCrashRecovery();
 		this.started = false;
 		if (this.healthTimer) {
 			clearInterval(this.healthTimer);

@@ -95,6 +95,10 @@ public final class PillWindowController {
         panel?.frame
     }
 
+    package var panelForPassThrough: NSPanel? {
+        panel
+    }
+
     public var inputField: PillTextField? {
         rowView?.inputField
     }

@@ -75,7 +75,14 @@ struct ApplicationMenu {
     /// Actual submenu children often remain installed when closed, sometimes with
     /// their previous frame. Require a currently displayed menu plane *and* an exact
     /// system-wide AX hit on each exposed row.
-    func rows(maxDepth: Int, path: [Int]? = nil) -> [Row] {
+    func rows(
+        maxDepth: Int,
+        path: [Int]? = nil,
+        maxNodes: Int = AccessibilityEngine.maxNodeTraversalCap,
+        deadlineUptime: TimeInterval? = nil,
+        nowUptime: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime }
+    ) -> [Row] {
+        if let deadlineUptime, nowUptime() >= deadlineUptime { return [] }
         let resolvedTitle = Self.nonEmpty(title)
         guard pid > 0, pid == frontmost, let focusedWindow,
               target.windowId == nil || target.windowId == focusedWindow,
@@ -91,7 +98,7 @@ struct ApplicationMenu {
 
         let mainMenuLevel = Int(CGWindowLevelForKey(.mainMenuWindow))
         var result: [Row] = []
-        var remaining = AccessibilityEngine.maxNodeTraversalCap
+        var remaining = max(1, maxNodes)
 
         func walk(_ menu: Item, indices: [Int], titles: [String], parent: String?) {
             let top = indices.isEmpty
@@ -101,6 +108,7 @@ struct ApplicationMenu {
                 // Index 0 of AXMenuBar is always macOS's system Apple menu regardless of locale.
                 if top && index == 0 { continue }
                 if let path, path[depth] != index { continue }
+                if let deadlineUptime, nowUptime() >= deadlineUptime { return }
                 guard remaining > 0 else { return }
                 remaining -= 1
                 guard let item = read(element), item.role == (top ? kAXMenuBarItemRole : kAXMenuItemRole),

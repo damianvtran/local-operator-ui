@@ -31,8 +31,16 @@ public final class InputEngine: @unchecked Sendable {
     public static let inlineScreenshotMaxEdge: Int = 1_280
     public static let inlineScreenshotJpegQuality: Double = 0.78
 
+    /// Optional hook invoked right before a synthetic pointer injection burst with its Quartz
+    /// global target point(s). Returns a deterministic restore closure when one or more visible
+    /// floating HUD panels (`PillPanel`, `ResponseCardPanel`) were temporarily set to
+    /// `ignoresMouseEvents = true`, or `nil` on the fast path when no HUD panel overlaps.
+    /// The returned closure is ALWAYS executed in `defer` (even on error or task cancellation).
+    public typealias HUDPassThroughHook = @Sendable ([CGPoint]) -> (@Sendable () -> Void)?
+
     private let cursorMemoryLock = NSLock()
     private var lastCursorPointByLease: [String: (point: CGPoint, anchor: CursorAnchor?)] = [:]
+    private var hudPassThroughHook: HUDPassThroughHook?
     private let screenshotDeduplicator = InlineScreenshotDeduplicator()
 
     /// Canonical key -> macOS virtual key code table.
@@ -118,7 +126,8 @@ public final class InputEngine: @unchecked Sendable {
         cursorOverlay: AgentCursorOverlay? = nil,
         cursorForLease: (@Sendable (LeaseInfo) -> AgentCursorOverlay?)? = nil,
         observations: AXDiffEngine? = nil,
-        focusEpoch: FocusEpochTracker = FocusEpochTracker()
+        focusEpoch: FocusEpochTracker = FocusEpochTracker(),
+        hudPassThrough: HUDPassThroughHook? = nil
     ) {
         self.policy = policy
         self.leaseManager = leaseManager
@@ -135,6 +144,7 @@ public final class InputEngine: @unchecked Sendable {
         self.focusEpoch = focusEpoch
         self.destinationDiagnoser = nil
         self.eventPoster = Self.tagAndPost
+        self.hudPassThroughHook = hudPassThrough
     }
 
     package init(
@@ -149,7 +159,8 @@ public final class InputEngine: @unchecked Sendable {
         observations: AXDiffEngine? = nil,
         focusEpoch: FocusEpochTracker = FocusEpochTracker(),
         destinationDiagnoser: (@Sendable (InputDestination, CGPoint?) -> AccessibilityEngine.InputDestinationResolution)?,
-        eventPoster: @escaping @Sendable (CGEvent) -> Void
+        eventPoster: @escaping @Sendable (CGEvent) -> Void,
+        hudPassThrough: HUDPassThroughHook? = nil
     ) {
         self.policy = policy
         self.leaseManager = leaseManager
@@ -166,6 +177,18 @@ public final class InputEngine: @unchecked Sendable {
         self.focusEpoch = focusEpoch
         self.destinationDiagnoser = destinationDiagnoser
         self.eventPoster = eventPoster
+        self.hudPassThroughHook = hudPassThrough
+    }
+
+    package func setHUDPassThroughHook(_ hook: HUDPassThroughHook?) {
+        cursorMemoryLock.withLock {
+            hudPassThroughHook = hook
+        }
+    }
+
+    private func acquireHUDPassThrough(for points: [CGPoint]) -> (@Sendable () -> Void)? {
+        let hook = cursorMemoryLock.withLock { hudPassThroughHook }
+        return hook?(points)
     }
 
     deinit {
@@ -941,10 +964,12 @@ public final class InputEngine: @unchecked Sendable {
                observations?.menuControl(target: target, observationId: observationId, ref: ref) != nil
             {
                 let menuInput = InputDestination(lease: lease, target: target)
+                let menuHUDHook = cursorMemoryLock.withLock { hudPassThroughHook }
                 axAnchor = try await Self.pressMenu(
                     lease: lease,
                     manager: leaseManager,
                     sharedPointer: sharedPointer,
+                    hudPassThrough: menuHUDHook,
                     resolve: {
                         try revalidate()
                         // Still validate the focused document; only a proven menu can
@@ -1263,6 +1288,7 @@ public final class InputEngine: @unchecked Sendable {
         lease: LeaseInfo,
         manager: LeaseManager,
         sharedPointer: SharedPointerCoordinator? = nil,
+        hudPassThrough: HUDPassThroughHook? = nil,
         isolation: isolated (any Actor)? = #isolation,
         resolve: () throws -> CursorAnchor,
         hover: (CursorAnchor) async throws -> Void,
@@ -1299,6 +1325,8 @@ public final class InputEngine: @unchecked Sendable {
         let down = try event(.leftMouseDown)
         let up = try event(.leftMouseUp)
         try Task.checkCancellation()
+        let restoreHUD = hudPassThrough?([anchor.point])
+        defer { restoreHUD?() }
         let injectionToken = sharedPointer?.beginInjection(forLease: lease.leaseId)
         defer {
             if let injectionToken {
@@ -1325,6 +1353,8 @@ public final class InputEngine: @unchecked Sendable {
         guard let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
             throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize hover event.")
         }
+        let restoreHUD = acquireHUDPassThrough(for: [point])
+        defer { restoreHUD?() }
         try sharedPointer.withInjection(forLease: input.lease.leaseId) {
             try post(moveEv, input: input, at: point, allowEpochCache: true)
         }
@@ -1342,6 +1372,8 @@ public final class InputEngine: @unchecked Sendable {
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
         let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
         var pushedMods: [UUID] = []
+        let restoreHUD = acquireHUDPassThrough(for: [point])
+        defer { restoreHUD?() }
         let injectionToken = sharedPointer.beginInjection(forLease: input.lease.leaseId)
         var transferredToHeld = false
         defer {
@@ -1407,6 +1439,8 @@ public final class InputEngine: @unchecked Sendable {
         let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let (_, upType, cgBtn) = mouseEventTypes(for: button)
+        let restoreHUD = acquireHUDPassThrough(for: [point])
+        defer { restoreHUD?() }
         try sharedPointer.withInjection(forLease: input.lease.leaseId) {
             if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
                 moveEv.flags = modFlags
@@ -1453,6 +1487,8 @@ public final class InputEngine: @unchecked Sendable {
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
         let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
 
+        let restoreHUD = acquireHUDPassThrough(for: [point])
+        defer { restoreHUD?() }
         try await sharedPointer.withInjection(forLease: input.lease.leaseId) {
             let held = try pressModifiers(modEntries, source: source, input: input, at: point)
             defer { held.reversed().forEach { leaseManager.finishInput($0) } }
@@ -1628,6 +1664,8 @@ public final class InputEngine: @unchecked Sendable {
         try Task.checkCancellation()
         _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
 
+        let restoreHUD = acquireHUDPassThrough(for: [start] + samples)
+        defer { restoreHUD?() }
         return try await sharedPointer.withInjection(forLease: lease.leaseId) {
             let held = try pressModifiers(modEntries, source: source, input: input, at: start)
             defer { held.reversed().forEach { leaseManager.finishInput($0) } }
@@ -1849,6 +1887,8 @@ public final class InputEngine: @unchecked Sendable {
         let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
+        let restoreHUD = acquireHUDPassThrough(for: [point])
+        defer { restoreHUD?() }
         try sharedPointer.withInjection(forLease: input.lease.leaseId) {
             let held = try pressModifiers(modEntries, source: source, input: input, at: point)
             defer { held.reversed().forEach { leaseManager.finishInput($0) } }
@@ -2277,6 +2317,7 @@ public final class InputEngine: @unchecked Sendable {
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
                 let current = axEngine.currentTreeSignature(for: target, includeMenus: includeMenus)
                 if let current, current != priorSignature { return true }
+                guard Date() < deadline else { break }
                 let remainingMs = max(1, Int(deadline.timeIntervalSinceNow * 1000.0))
                 let sliceMs = min(50, remainingMs)
                 // Wake in <5 ms when AXObserver notifies a tree mutation on the target app,

@@ -23,6 +23,11 @@ public final class AgentCursorPanel: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
+    // Click-through cursor overlay must never answer Accessibility hit-testing or shadow
+    // underlying Notification Centre banners, Dock strips, or target application controls.
+    public override func isAccessibilityElement() -> Bool { false }
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? { nil }
+
     // The transparent margin deliberately extends off-screen. AppKit's default
     // menu-bar constraint would push the *tip* down from the actual control.
     public override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect {
