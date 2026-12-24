@@ -663,6 +663,283 @@ test("highlighted line, pie, series, scatter and heatmap render emphasis", async
 	assert.ok(heatmap.querySelector('[data-lo-chart-highlight-row="true"]'));
 });
 
+test("scatter point names label highlighted callouts and name highlights resolve to points", async () => {
+	const payload = {
+		type: "scatter",
+		title: "Models",
+		xLabel: "Speed",
+		yLabel: "Quality",
+		// The rightmost point sits close enough to the plot's right edge that its
+		// callout has to flip to end-anchored (gap 57.6px at 760, name ~86px).
+		labels: [
+			"Alpha",
+			"Bravo",
+			"Charlie",
+			"Delta",
+			"Echo",
+			"Foxtrot",
+			"Batch scoring",
+		],
+		data: [
+			[0, 2],
+			[6, 6],
+			[12, 4],
+			[18, 7],
+			[24, 5],
+			[30, 9],
+			[36, 4],
+		],
+		highlight: ["Alpha", " Batch scoring "],
+	};
+	const value = read(payload);
+	assert.deepEqual(value?.labels, payload.labels);
+	assert.deepEqual(value?.highlight, [
+		[0, 2],
+		[36, 4],
+	]);
+	const container = await mount(value);
+	const callouts = [...container.querySelectorAll("[data-lo-scatter-callout]")];
+	assert.deepEqual(
+		callouts.map((node) => node.getAttribute("data-lo-scatter-callout")),
+		["Alpha", "Batch scoring"],
+	);
+	assert.deepEqual(
+		callouts.map((node) => node.textContent),
+		["Alpha", "Batch scoring"],
+	);
+	// The right-edge point's callout flips to end-anchored so its name stays
+	// inside the plot; the left-edge one reads outward.
+	assert.equal(callouts[0].getAttribute("text-anchor"), "start");
+	assert.equal(callouts[1].getAttribute("text-anchor"), "end");
+	assert.match(
+		describedText(container)
+			.map((node) => node.textContent)
+			.join(" "),
+		/Highlighted: Alpha, Batch scoring/,
+	);
+	// The point-name column is headed generically, never with the chart title.
+	const headers = [
+		...container.querySelectorAll("[data-lo-chart-data] th"),
+	].map((node) => node.textContent);
+	assert.ok(headers.includes("Name"), `headers: ${headers.join(" | ")}`);
+	assert.ok(!headers.includes("Models"));
+});
+
+test("scatter highlight names that resolve to no point are skipped, not fatal", () => {
+	const base = {
+		type: "scatter",
+		title: "Cloud",
+		xLabel: "X",
+		yLabel: "Y",
+		data: [[1, 2]],
+	};
+	// No labels to resolve against: the chart survives without any highlight.
+	assert.deepEqual(read({ ...base, highlight: ["Alpha"] }), base);
+	// A name that matches no point (or is blank / over-long) is skipped too.
+	for (const name of ["nope", "", "   ", "a".repeat(65)]) {
+		assert.deepEqual(
+			read({ ...base, labels: ["Alpha"], highlight: [name] }),
+			{ ...base, labels: ["Alpha"] },
+			JSON.stringify(name),
+		);
+	}
+	// Resolvable names still highlight; a malformed non-name entry still rejects.
+	assert.deepEqual(
+		read({ ...base, labels: ["Alpha"], highlight: ["alpha", "Alpha", [1, 2]] }),
+		{ ...base, labels: ["Alpha"], highlight: [[1, 2]] },
+	);
+	assert.equal(
+		read({ ...base, labels: ["Alpha"], highlight: ["Alpha", 7] }),
+		undefined,
+	);
+});
+
+test("heatmap highlightColumns outlines the named columns and announces only matched labels", async () => {
+	const grid = {
+		type: "heatmap",
+		title: "Grid",
+		columns: ["Mon", "Tue", "Wed"],
+		rowLabels: ["Alpha", "Beta"],
+		rows: [
+			[1, 2, 3],
+			[4, 5, 6],
+		],
+	};
+	const value = read({ ...grid, highlightColumns: ["Tue"] });
+	assert.deepEqual(value?.highlightColumns, ["Tue"]);
+	const container = await mount(value);
+	const outlines = [
+		...container.querySelectorAll("[data-lo-chart-highlight-col]"),
+	];
+	assert.equal(outlines.length, 1);
+	assert.match(cls(outlines[0]), /stroke-accent/);
+	const label = [...container.querySelectorAll("[data-lo-chart-xlabel]")].find(
+		(node) => node.textContent === "Tue",
+	);
+	assert.ok(label);
+	assert.equal(label.getAttribute("data-lo-chart-highlight"), "true");
+	assert.match(cls(label), /font-semibold/);
+	assert.match(
+		describedText(container)
+			.map((node) => node.textContent)
+			.join(" "),
+		/Highlighted: Tue/,
+	);
+	// A requested column the grid does not have draws nothing AND leaves no
+	// dangling aria-describedby id behind (review r3).
+	const unmatched = await mount(read({ ...grid, highlightColumns: ["Nope"] }));
+	assert.equal(unmatched.querySelector("[data-lo-chart-highlight-col]"), null);
+	const root = unmatched.querySelector('[role="group"]');
+	for (const id of root.getAttribute("aria-describedby").split(" ")) {
+		assert.ok(document.getElementById(id), `dangling describedby id: ${id}`);
+	}
+});
+
+test("table and spreadsheet row highlights mark the matching first-column row", async () => {
+	const container = await mount(read({ ...TABLE, highlight: ["Europe"] }));
+	const highlighted = [
+		...container.querySelectorAll('tr[data-lo-table-highlight="true"]'),
+	];
+	assert.equal(highlighted.length, 1);
+	assert.match(highlighted[0].textContent, /^Europe/);
+	assert.match(cls(highlighted[0]), /bg-accent\/10/);
+	assert.match(cls(highlighted[0]), /font-semibold/);
+	assert.equal(
+		container.querySelectorAll("tbody tr").length,
+		3,
+		"the highlight never filters rows",
+	);
+	const sheet = await mount(
+		read({
+			type: "spreadsheet",
+			title: "Sheet",
+			columns: ["Name", "Score"],
+			rows: [
+				["B", 2],
+				["A", null],
+			],
+			highlight: ["A"],
+		}),
+	);
+	const sheetRow = sheet.querySelector('tr[data-lo-table-highlight="true"]');
+	assert.ok(sheetRow);
+	// Row 2 (a spreadsheet numbers its rows from 1), whose first cell is "A".
+	assert.match(sheetRow.textContent, /^2A—/);
+});
+
+test("series line mode draws one polyline per series and its highlighted series takes highlight ink everywhere", async () => {
+	const container = await mount(
+		read({
+			type: "series",
+			title: "Sales",
+			mode: "line",
+			labels: ["Jan", "Feb", "Mar"],
+			series: [
+				{ label: "Direct", values: [1, 2, 3] },
+				{ label: "Partners", values: [3, 2, 1] },
+			],
+			highlightSeries: ["Partners"],
+		}),
+	);
+	const figure = container.querySelector("figure");
+	assert.equal(figure.getAttribute("data-series-mode"), "line");
+	const lines = [
+		...container.querySelectorAll("svg g[data-lo-chart-highlight]"),
+	].filter((node) => node.querySelector("polyline"));
+	assert.equal(lines.length, 1, "only the highlighted series' line is flagged");
+	assert.equal(lines[0].getAttribute("data-lo-chart-highlight"), "true");
+	assert.match(cls(lines[0]), /text-chart-bar-hover/);
+	assert.equal(
+		lines[0].querySelector("polyline").getAttribute("stroke-width"),
+		"3",
+	);
+	const all = [...container.querySelectorAll("svg polyline")].map(
+		(node) => node.parentElement,
+	);
+	assert.equal(all.length, 2);
+	const other = all.find((node) => node !== lines[0]);
+	assert.doesNotMatch(cls(other), /text-chart-bar-hover/);
+	assert.equal(
+		other.getAttribute("opacity"),
+		"0.35",
+		"the other series recedes",
+	);
+	// The legend swatch of the highlighted series draws in the same ink as its
+	// line, and its label is bold (design review D2).
+	const swatches = [
+		...container.querySelectorAll('svg[width="16"][height="8"]'),
+	];
+	assert.equal(swatches.length, 2);
+	const inkSwatches = swatches.filter((node) =>
+		/text-chart-bar-hover/.test(cls(node)),
+	);
+	assert.equal(inkSwatches.length, 1);
+	assert.equal(
+		inkSwatches[0].parentElement.querySelector("bdi").textContent,
+		"Partners",
+	);
+});
+
+test("Escape in the revealed search row closes it, returns focus to the toggle and leaves a composing Escape to the IME", async () => {
+	const container = await mount(TABLE);
+	const toggle = container.querySelector('[data-lo-visual-toggle="search"]');
+	await click(toggle);
+	const search = container.querySelector('input[type="search"]');
+	assert.equal(document.activeElement, search, "opening focuses the field");
+	// A composing Escape belongs to the IME candidate window, not the table.
+	await act(async () => {
+		search.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+				isComposing: true,
+			}),
+		);
+	});
+	assert.ok(
+		container.querySelector('input[type="search"]'),
+		"an IME Escape leaves the search row open",
+	);
+	await act(async () => {
+		search.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	assert.equal(container.querySelector('input[type="search"]'), null);
+	assert.equal(toggle.getAttribute("aria-pressed"), "false");
+	// Focus lands back on the toggle that owns the row, never on <body> (r1).
+	assert.equal(document.activeElement, toggle);
+});
+
+test("figure captions reserve the hover toolbar's real width (D6)", async () => {
+	const table = await mount(TABLE);
+	const caption = table.querySelector("figcaption");
+	// Toggle + Markdown/CSV/JSON: 4 controls = 4 x 28 + 3 x 2 + 4 = 122px.
+	assert.match(
+		caption.getAttribute("style"),
+		/padding-inline-end: 122px/,
+		caption.getAttribute("style"),
+	);
+	await click(table.querySelector('[data-lo-visual-toggle="search"]'));
+	await setSearch(table.querySelector('input[type="search"]'), "e");
+	// Clear filters joins the strip: 5 controls = 152px.
+	assert.match(
+		table.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 152px/,
+	);
+	// A chart carries its two export actions: 2 x 28 + 2 + 4 = 62px.
+	const bar = await mount(BAR);
+	assert.match(
+		bar.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 62px/,
+	);
+});
+
 // ---- interactive table -------------------------------------------------------
 
 const TABLE = {
@@ -687,12 +964,28 @@ test("tables render at the answer body size with sortable headers and a search t
 		assert.equal(header.getAttribute("aria-sort"), "none");
 		assert.ok(header.querySelector("button"));
 	}
+	// Numeric columns keep their trailing alignment and the header buttons keep
+	// their full-height hit target (restored: these three assertions were
+	// dropped when the search row moved behind the toolbar toggle).
+	const revenueHeader = [...container.querySelectorAll("th[scope=col]")].find(
+		(header) => /Revenue/.test(header.textContent),
+	);
+	assert.ok(revenueHeader, "the Revenue column header renders");
+	assert.match(cls(revenueHeader), /text-end/);
+	assert.match(cls(revenueHeader.querySelector("button")), /justify-end/);
+	assert.match(cls(revenueHeader.querySelector("button")), /min-h-6/);
 	// The search box is not always present: the toolbar's search toggle opens it.
 	assert.equal(container.querySelector('input[type="search"]'), null);
 	const toggle = container.querySelector('[data-lo-visual-toggle="search"]');
 	assert.ok(toggle);
 	assert.equal(toggle.getAttribute("aria-label"), "Search rows");
 	assert.equal(toggle.getAttribute("aria-pressed"), "false");
+	// Pressed takes the measured pressed fill, not a plain accent-wash that
+	// measured ~1.0:1 against the canvas and matched the ghost hover (D4).
+	assert.match(
+		cls(toggle),
+		/aria-pressed:bg-\[color-mix\(in_oklab,var\(--color-accent-wash\)_80%,var\(--color-accent\)\)\]/,
+	);
 	await click(toggle);
 	assert.equal(toggle.getAttribute("aria-pressed"), "true");
 	const search = container.querySelector('input[type="search"]');
@@ -704,6 +997,8 @@ test("tables render at the answer body size with sortable headers and a search t
 			search.className.includes("border-0"),
 		true,
 	);
+	// Chromium's native search cancel × is hidden inside the borderless field (D5).
+	assert.match(cls(search), /webkit-search-cancel-button\]:hidden/);
 	assert.equal(container.querySelector('[aria-live="polite"]'), null);
 	await click(toggle);
 	assert.equal(container.querySelector('input[type="search"]'), null);

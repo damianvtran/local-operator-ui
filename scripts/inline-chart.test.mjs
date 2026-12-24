@@ -1528,6 +1528,56 @@ test("label widths come from a real canvas measureText once mounted", async () =
 	}
 });
 
+test("a highlighted heatmap row label sizes the gutter for its bold weight, so it never clips (design review D1)", async () => {
+	const original = window.HTMLCanvasElement.prototype.getContext;
+	const fake = {
+		font: "",
+		measureText(text) {
+			// Highlighted labels are semibold, and semibold is wider; model that
+			// face the way a real canvas reports it.
+			const weight = this.font.startsWith("600 ") ? 1.25 : 1;
+			return { width: Array.from(text).length * 12 * weight };
+		},
+	};
+	window.HTMLCanvasElement.prototype.getContext = () => fake;
+	chart.resetTextMeasurer();
+	try {
+		const container = await mount(
+			{
+				type: "heatmap",
+				title: "Queue",
+				columns: ["Mon", "Tue"],
+				rowLabels: ["Monday", "Wednesday"],
+				rows: [
+					[1, 2],
+					[3, 4],
+				],
+				highlight: ["Wednesday"],
+			},
+			760,
+		);
+		const label = [...svgOf(container).querySelectorAll("text")].find(
+			(node) => node.textContent === "Wednesday",
+		);
+		assert.ok(label, "the highlighted label survives truncation in full");
+		const x = Number(label.getAttribute("x"));
+		const boldWidth = "Wednesday".length * 12 * 1.25;
+		// End-anchored at x0 - 8: its left edge must sit inside the SVG. Sized
+		// from the regular face (108px) this label started 27px off-canvas.
+		assert.ok(
+			x - boldWidth >= -0.5,
+			`bold label starts at ${x - boldWidth} (anchor x ${x}, width ${boldWidth})`,
+		);
+		const regular = [...svgOf(container).querySelectorAll("text")].find(
+			(node) => node.textContent === "Monday",
+		);
+		assert.ok(Number(regular.getAttribute("x")) - "Monday".length * 12 >= -0.5);
+	} finally {
+		window.HTMLCanvasElement.prototype.getContext = original;
+		chart.resetTextMeasurer();
+	}
+});
+
 test("tooltip placement: clamped inside the plot; the donut's sits beside the ring", () => {
 	// QA Q3: flipped below a stacked segment it used to run 48px past the plot.
 	const flipped = chart.placeTooltip({

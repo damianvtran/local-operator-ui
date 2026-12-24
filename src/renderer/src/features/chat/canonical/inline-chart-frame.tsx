@@ -28,6 +28,7 @@ import {
 } from "react";
 import { isolateValue } from "../../../../../i18n/bidi";
 import { type Ticks, compactTicks, withUnit } from "./inline-chart-model";
+import { inlineToolbarWidth } from "./inline-visual-toolbar";
 
 /* Server rendering (the transcript tests render static markup) has no layout;
    React 18 warns for a layout effect there, and nothing needs measuring. */
@@ -152,7 +153,11 @@ let measuringContext: CanvasRenderingContext2D | null | undefined;
  * silently falling back to the estimate. Every label width (x-label thinning,
  * y gutter, donut labels) goes through here, as do the tests' box checks.
  */
-export function textWidth(text: string, fontFamily: string): number {
+export function textWidth(
+	text: string,
+	fontFamily: string,
+	weight?: number,
+): number {
 	if (measuringContext === undefined && typeof document !== "undefined") {
 		try {
 			measuringContext = document.createElement("canvas").getContext("2d");
@@ -161,7 +166,10 @@ export function textWidth(text: string, fontFamily: string): number {
 		}
 	}
 	if (!measuringContext) return Array.from(text).length * 6.6;
-	measuringContext.font = `12px ${fontFamily || "sans-serif"}`;
+	// `weight` is only passed when a label is drawn in a non-regular face
+	// (highlighted labels are semibold, and wider), so callers can reserve the
+	// extra room instead of letting the bold text clip at the plot edge.
+	measuringContext.font = `${weight ? `${weight} ` : ""}12px ${fontFamily || "sans-serif"}`;
 	return measuringContext.measureText(text).width;
 }
 
@@ -980,19 +988,30 @@ export function ChartHeader({
 	titleId,
 	start,
 	end,
+	reserveEnd,
 }: {
 	title: string;
 	titleId: string;
 	start?: ReactNode;
 	end?: ReactNode;
+	/**
+	 * Trailing px the hover toolbar covers on the title line (see
+	 * `inlineToolbarWidth`). Callers pass the width of the controls they render;
+	 * the default covers the two export actions every chart carries.
+	 */
+	reserveEnd?: number;
 }) {
 	return (
 		<>
-			{/* `pe-24` reserves the trailing hover-toolbar strip so a long title
-			    never sits under the export controls. */}
+			{/* The trailing pad reserves the hover-toolbar strip so a long title
+			    never sits under the export controls (design review D6: a fixed
+			    `pe-24` was narrower than a 4-5 control toolbar). */}
 			<figcaption
 				id={titleId}
-				className="wrap-anywhere pe-24 font-semibold text-ink"
+				className="wrap-anywhere font-semibold text-ink"
+				style={{
+					paddingInlineEnd: reserveEnd ?? inlineToolbarWidth(2),
+				}}
 			>
 				{title}
 			</figcaption>

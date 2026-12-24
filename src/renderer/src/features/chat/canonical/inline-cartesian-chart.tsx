@@ -930,29 +930,34 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		);
 	};
 	const legend = multi
-		? series.map((entry, index) => (
-				<LegendItem
-					key={`${index}-${entry.label}`}
-					ink={SLOT_INK[index]}
-					dashed={dual && entry.axis === "right"}
-					label={
-						dual && entry.axis === "right"
-							? t("ui.chat.inline_chart.right_axis", { label: entry.label })
-							: entry.label
-					}
-					dim={dimSeries(index)}
-					emphasised={
-						hasHighlightSeries && isHighlighted(highlightedSeries, entry.label)
-					}
-					onEnter={() =>
-						marks.point(
-							{ category: active?.category ?? 0, series: index },
-							"mouse",
-						)
-					}
-					onLeave={marks.leave}
-				/>
-			))
+		? series.map((entry, index) => {
+				const emphasised =
+					hasHighlightSeries && isHighlighted(highlightedSeries, entry.label);
+				return (
+					<LegendItem
+						key={`${index}-${entry.label}`}
+						// The swatch must be the ink the series' own marks draw in:
+						// a highlighted series' bars and line take HIGHLIGHT_INK, so
+						// its legend entry does too (design review D2).
+						ink={emphasised ? HIGHLIGHT_INK : SLOT_INK[index]}
+						dashed={dual && entry.axis === "right"}
+						label={
+							dual && entry.axis === "right"
+								? t("ui.chat.inline_chart.right_axis", { label: entry.label })
+								: entry.label
+						}
+						dim={dimSeries(index)}
+						emphasised={emphasised}
+						onEnter={() =>
+							marks.point(
+								{ category: active?.category ?? 0, series: index },
+								"mouse",
+							)
+						}
+						onLeave={marks.leave}
+					/>
+				);
+			})
 		: null;
 
 	const horizontal = kind === "horizontal";

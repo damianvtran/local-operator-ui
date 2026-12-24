@@ -155,6 +155,53 @@ const highlightedSeries = {
 	highlight: ["March"],
 	highlightSeries: ["Partners"],
 };
+/* Designer review D3: the highlight surfaces added with scatter point names,
+   heatmap column emphasis, table row emphasis and line-mode series had no
+   fixture, so design could not review them rendered. One story scenario
+   carries all four. */
+const highlightedScatterNames = {
+	type: "scatter",
+	title: "Response time by workload (named points highlighted)",
+	xLabel: "Requests per second",
+	yLabel: "Response time (ms)",
+	labels: [
+		"Search",
+		"Indexing",
+		"Ranking",
+		"Chat",
+		"Summaries",
+		"Exports",
+		"Batch scoring",
+	],
+	// Name-based highlights. "Batch scoring" is the rightmost point and sits
+	// close to the plot's right edge, so its callout must flip to end-anchored.
+	data: [
+		[0, 29],
+		[6, 41],
+		[12, 55],
+		[18, 45],
+		[24, 72],
+		[30, 60],
+		[36, 95],
+	],
+	highlight: ["Indexing", "Batch scoring"],
+};
+const highlightedHeatmapColumns = {
+	...heatmap,
+	title: "Support queue by shift (Evening column highlighted)",
+	highlightColumns: ["Evening"],
+};
+const highlightedTableRows = {
+	...table,
+	title: "Regional breakdown (Europe highlighted)",
+	highlight: ["Europe"],
+};
+const highlightedSeriesLines = {
+	...series,
+	title: "Sales by channel (line, Online highlighted)",
+	mode: "line",
+	highlightSeries: ["Online"],
+};
 // Synthetic reproduction: all 26 grouped values are close together, but the
 // same axis must still show where zero is and disclose the omitted interval.
 const clustered = {
@@ -527,6 +574,12 @@ const scenarios = {
 		highlightedSeries,
 		highlightedScatter,
 		highlightedHeatmap,
+	],
+	highlightSurfaces: [
+		highlightedScatterNames,
+		highlightedHeatmapColumns,
+		highlightedTableRows,
+		highlightedSeriesLines,
 	],
 	interactiveTable: [sample, table, followup],
 	zeroBaselines: [grouped, histogram, stacked, percent, line],
@@ -901,6 +954,23 @@ export const HighlightedLight: Story = {
 		theme: "localOperatorLight",
 		glass: "off",
 	},
+};
+export const HighlightSurfacesDark: Story = {
+	args: {
+		scenario: "highlightSurfaces",
+		theme: "localOperatorDark",
+		glass: "on",
+	},
+};
+export const HighlightSurfacesLight: Story = {
+	args: {
+		scenario: "highlightSurfaces",
+		theme: "localOperatorLight",
+		glass: "off",
+	},
+};
+export const HighlightSurfacesNarrow: Story = {
+	args: { ...HighlightSurfacesLight.args, width: 360 },
 };
 export const InteractiveTable: Story = {
 	args: { scenario: "interactiveTable" },

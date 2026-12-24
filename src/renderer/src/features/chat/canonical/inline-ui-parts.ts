@@ -558,27 +558,30 @@ function decodeScatterHighlight(
 	if (value === undefined) return undefined;
 	if (!Array.isArray(value) || value.length > MAX_HIGHLIGHT_ITEMS) return null;
 	const pairs: [number, number][] = [];
+	const add = (x: number, y: number) => {
+		if (!pairs.some(([px, py]) => px === x && py === y)) pairs.push([x, y]);
+	};
 	for (const entry of value) {
-		let pair: [number, number] | null = null;
-		if (Array.isArray(entry) && entry.length === 2 && entry.every(isNumber)) {
-			pair = [entry[0], entry[1]];
-		} else if (
-			typeof entry === "string" &&
-			isHighlightLabel(entry) &&
-			labels &&
-			data
-		) {
-			const index = labels.indexOf(entry);
-			if (index >= 0 && data[index]) pair = [data[index][0], data[index][1]];
-			else continue;
-		} else {
-			return null;
+		/* A NAME that resolves to no point is skipped, never fatal: the chart
+		   still renders, just without that emphasis - the same tolerance the
+		   server has (review r2). A malformed entry of any other shape still
+		   rejects the widget (closed schema). */
+		if (typeof entry === "string") {
+			if (!isHighlightLabel(entry) || !labels || !data) continue;
+			// The server resolves names trimmed on both sides; mirror it.
+			const name = entry.trim();
+			const index = labels.findIndex((label) => label.trim() === name);
+			const point = index >= 0 ? data[index] : undefined;
+			if (point) add(point[0], point[1]);
+			continue;
 		}
-		if (!pair) return null;
-		if (!pairs.some(([x, y]) => x === pair[0] && y === pair[1]))
-			pairs.push(pair);
+		if (!Array.isArray(entry) || entry.length !== 2 || !entry.every(isNumber))
+			return null;
+		add(entry[0], entry[1]);
 	}
-	return pairs;
+	// Nothing resolved: omit the field entirely, the way the server drops an
+	// empty highlight rather than sending an empty list (review r2).
+	return pairs.length > 0 ? pairs : undefined;
 }
 
 const decodeScatterPointLabels = (

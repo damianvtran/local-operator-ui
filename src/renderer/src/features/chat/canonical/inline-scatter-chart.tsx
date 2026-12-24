@@ -187,11 +187,17 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 		hasPointNames ? value.labels?.[index] : undefined;
 	const dataColumns = useMemo(
 		() => [
-			...(hasPointNames ? [{ label: value.title, numeric: false }] : []),
+			// The point-name column is headed "Name", never the chart's own title:
+			// the harness terminal lists these under a generic "Label" heading, and
+			// no such message exists in the catalogues yet (adding keys is out of
+			// scope), so the existing generic Name column header is reused (r5).
+			...(hasPointNames
+				? [{ label: t("ui.canvas.files.name"), numeric: false }]
+				: []),
 			{ label: value.xLabel, numeric: true },
 			{ label: value.yLabel, numeric: true },
 		],
-		[hasPointNames, value.title, value.xLabel, value.yLabel],
+		[hasPointNames, value.xLabel, value.yLabel],
 	);
 	const dataRows = useMemo(
 		() =>

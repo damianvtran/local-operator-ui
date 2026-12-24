@@ -102,12 +102,22 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		() => highlightSet(value.highlightColumns),
 		[value.highlightColumns],
 	);
-	const hasHighlight = highlights.size > 0 || highlightCols.size > 0;
 	const rowHighlighted = (row: number) =>
 		highlights.size > 0 && isHighlighted(highlights, value.rowLabels[row]);
 	const colHighlighted = (column: number) =>
 		highlightCols.size > 0 &&
 		isHighlighted(highlightCols, value.columns[column]);
+	/* Only labels that actually match a mark are announced: a highlight name
+	   the grid has no row or column for renders nothing, so it must not leave
+	   a dangling `aria-describedby` id behind (review r3). */
+	const highlightLabels = useMemo(
+		() => [
+			...value.rowLabels.filter((label) => isHighlighted(highlights, label)),
+			...value.columns.filter((label) => isHighlighted(highlightCols, label)),
+		],
+		[value.rowLabels, value.columns, highlights, highlightCols],
+	);
+	const hasHighlight = highlightLabels.length > 0;
 
 	const domain = useMemo(() => {
 		const cells = value.rows.flat().filter((cell) => cell !== null);
@@ -130,7 +140,12 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
 		const pitch = heatmapRowHeight(width);
-		const measure = (text: string) => textWidth(text, font);
+		/* Row and column labels turn semibold when highlighted, and semibold is
+		   wider: measure BOTH weights and take the wider one, so neither the
+		   gutter (`x0`) nor a column slot can clip the bold text at the SVG
+		   edge and truncation is honest in either weight (design review D1). */
+		const measure = (text: string) =>
+			Math.max(textWidth(text, font, 400), textWidth(text, font, 600));
 		const cap = Math.max(48, Math.floor(width * 0.3));
 		const widest = Math.max(0, ...value.rowLabels.map(measure));
 		const x0 = Math.min(cap, Math.ceil(widest)) + 8;
@@ -477,13 +492,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 				)}
 				<LiveRegion text={readout?.text ?? ""} />
 			</ChartRoot>
-			<ChartHighlights
-				id={highlightId}
-				labels={[
-					...value.rowLabels.filter((_, row) => rowHighlighted(row)),
-					...value.columns.filter((_, column) => colHighlighted(column)),
-				]}
-			/>
+			<ChartHighlights id={highlightId} labels={highlightLabels} />
 			<ChartData
 				describedById={dataId}
 				columns={dataColumns}

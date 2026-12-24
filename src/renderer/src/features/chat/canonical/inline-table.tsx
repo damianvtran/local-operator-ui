@@ -34,7 +34,10 @@ import {
 	tableToMarkdown,
 } from "./inline-ui-export";
 import type { InlineUi } from "./inline-ui-parts";
-import { InlineVisualToolbar } from "./inline-visual-toolbar";
+import {
+	InlineVisualToolbar,
+	inlineToolbarWidth,
+} from "./inline-visual-toolbar";
 
 type Table = Extract<InlineUi, { type: "table" | "spreadsheet" }>;
 
@@ -111,14 +114,18 @@ function InlineDataGrid({
 							value={query}
 							onChange={(event) => onQueryChange(event.target.value)}
 							onKeyDown={(event) => {
-								if (event.key === "Escape") {
-									event.preventDefault();
-									onCloseSearch();
-								}
+								// An IME candidate window owns Escape while composing.
+								if (event.key !== "Escape" || event.nativeEvent.isComposing)
+									return;
+								event.preventDefault();
+								onCloseSearch();
 							}}
 							placeholder={t("ui.chat.canonical.inline_ui.table.search")}
 							aria-label={t("ui.chat.canonical.inline_ui.table.search")}
-							className="h-8 min-w-0 flex-1 border-0 bg-transparent p-0 text-body-sm text-ink outline-none placeholder:text-ink-dim"
+							/* The field is borderless; Chromium's native cancel × would draw
+							   a second, unstyled clear inside it. Other app search fields
+							   hide it the same way (design review D5). */
+							className="h-8 min-w-0 flex-1 border-0 bg-transparent p-0 text-body-sm text-ink outline-none placeholder:text-ink-dim [&::-webkit-search-cancel-button]:hidden"
 						/>
 					</div>
 					{searching && (
@@ -256,6 +263,7 @@ export function InlineTable({ value }: { value: Table }) {
 	const [query, setQuery] = useState("");
 	const [sort, setSort] = useState<TableSort | null>(null);
 	const [searchOpen, setSearchOpen] = useState(false);
+	const searchToggleRef = useRef<HTMLButtonElement>(null);
 	const filtered = useMemo(
 		() => filterTableRows(value.rows, query),
 		[value.rows, query],
@@ -286,6 +294,12 @@ export function InlineTable({ value }: { value: Table }) {
 	const closeSearch = () => {
 		setSearchOpen(false);
 		setQuery("");
+	};
+	/* Escape closes the search row from inside it: hand focus back to the
+	   toggle that owns it instead of letting it fall to <body> (review r1). */
+	const dismissSearch = () => {
+		closeSearch();
+		searchToggleRef.current?.focus();
 	};
 	const toggleSearch = () => {
 		if (searchOpen) closeSearch();
@@ -340,7 +354,13 @@ export function InlineTable({ value }: { value: Table }) {
 		>
 			<figcaption
 				id={titleId}
-				className="mb-3 wrap-anywhere pe-24 font-semibold text-ink"
+				className="mb-3 wrap-anywhere font-semibold text-ink"
+				style={{
+					// The hover toolbar covers the title's trailing end: reserve its
+					// real width (toggle + export actions, plus Clear filters while
+					// a view is active) so it never overlaps the caption (D6).
+					paddingInlineEnd: inlineToolbarWidth(1 + actions.length),
+				}}
 			>
 				{value.title}
 			</figcaption>
@@ -353,6 +373,7 @@ export function InlineTable({ value }: { value: Table }) {
 						icon: Search,
 						pressed: searchOpen,
 						onToggle: toggleSearch,
+						buttonRef: searchToggleRef,
 					},
 				]}
 			/>
@@ -369,7 +390,7 @@ export function InlineTable({ value }: { value: Table }) {
 				sheet={value.type === "spreadsheet"}
 				highlightSet={highlightRows}
 				searchOpen={searchOpen}
-				onCloseSearch={closeSearch}
+				onCloseSearch={dismissSearch}
 			/>
 		</figure>
 	);

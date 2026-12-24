@@ -16,7 +16,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { showErrorToast } from "@shared/utils/toast-manager";
 import { Check, type LucideIcon } from "lucide-react";
-import { useEffect, useState } from "react";
+import { type Ref, useEffect, useState } from "react";
 
 export type InlineVisualAction = {
 	id: string;
@@ -37,7 +37,24 @@ export type InlineVisualToggle = {
 	icon: LucideIcon;
 	pressed: boolean;
 	onToggle: () => void;
+	/** Optional handle for callers that restore focus to the toggle (r1). */
+	buttonRef?: Ref<HTMLButtonElement>;
 };
+
+/* `icon-sm` buttons are 28px square; the strip adds 2px padding and a 2px gap
+   between controls. Captions reserve this width so a long title never sits
+   under the hover toolbar (design review D6). */
+const TOOLBAR_CONTROL = 28;
+const TOOLBAR_GAP = 2;
+const TOOLBAR_PADDING = 2;
+
+/** Width in px the toolbar strip covers for `count` controls (0 when empty). */
+export function inlineToolbarWidth(count: number): number {
+	if (count <= 0) return 0;
+	return (
+		count * TOOLBAR_CONTROL + (count - 1) * TOOLBAR_GAP + TOOLBAR_PADDING * 2
+	);
+}
 
 export function InlineVisualToolbar({
 	actions,
@@ -67,16 +84,27 @@ export function InlineVisualToolbar({
 		>
 			{toggles.map((toggle) => {
 				const Icon = toggle.icon;
+				/* Pressed takes the SAME measured mix as the session voice toggle
+				   (`MIXED_FILLS` "voice toggle (pressed)"): a plain accent-wash fill
+				   measured 1.06:1 (dark) / 1.01:1 (light) against the canvas and is
+				   also the ghost variant's hover, so pressed and hovered-off looked
+				   alike (design review D4). The accent glyph on the mix holds the 3:1
+				   non-text floor in every palette; the hovered-pressed rung steps
+				   further toward accent with `ink`. */
 				return (
 					<Tooltip key={toggle.id} content={toggle.label}>
 						<Button
+							ref={toggle.buttonRef}
 							type="button"
 							variant="ghost"
 							size="icon-sm"
 							data-lo-visual-toggle={toggle.id}
 							aria-label={toggle.label}
 							aria-pressed={toggle.pressed}
-							className={toggle.pressed ? "bg-accent-wash text-ink" : undefined}
+							className={cn(
+								"aria-pressed:bg-[color-mix(in_oklab,var(--color-accent-wash)_80%,var(--color-accent))] aria-pressed:text-accent",
+								"aria-pressed:hover:bg-[color-mix(in_oklab,var(--color-accent-wash)_70%,var(--color-accent))] aria-pressed:hover:text-ink",
+							)}
 							onClick={toggle.onToggle}
 						>
 							<Icon aria-hidden="true" />
