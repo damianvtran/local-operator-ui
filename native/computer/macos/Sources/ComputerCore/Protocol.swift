@@ -2013,6 +2013,8 @@ public struct ObserveParams: Codable, Equatable, Sendable {
     public let mode: ObserveMode
     public let baseObservationId: String?
     public let maxDepth: Int?
+    /// Additive node cap for `ax`/`ax_diff` observations (omitted by older clients).
+    public let maxNodes: Int?
     public let lineBudget: Int?
     public let scale: Double?
     public let displayId: String?
@@ -2030,6 +2032,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         case mode
         case baseObservationId = "base_observation_id"
         case maxDepth = "max_depth"
+        case maxNodes = "max_nodes"
         case lineBudget = "line_budget"
         case scale
         case displayId = "display_id"
@@ -2048,6 +2051,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         mode: ObserveMode,
         baseObservationId: String? = nil,
         maxDepth: Int? = nil,
+        maxNodes: Int? = nil,
         lineBudget: Int? = nil,
         scale: Double? = nil,
         displayId: String? = nil,
@@ -2064,6 +2068,7 @@ public struct ObserveParams: Codable, Equatable, Sendable {
         self.mode = mode
         self.baseObservationId = baseObservationId
         self.maxDepth = maxDepth
+        self.maxNodes = maxNodes
         self.lineBudget = lineBudget
         self.scale = scale
         self.displayId = displayId

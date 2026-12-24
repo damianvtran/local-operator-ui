@@ -493,23 +493,34 @@ struct CompanionHitTestAndBudgetTests {
 
     // MARK: - Fix 2: Probe traversal budget bounds
 
-    @Test("TraversalBudget bounds probes to 400 nodes and 150 ms while keeping full observe(ax) at 2500 nodes")
+    @Test("TraversalBudget bounds probes to 400 nodes and 150 ms while full observe(ax) is capped at 600 nodes and a 2.5 s deadline")
     func traversalBudgetBoundsProbesWithoutShrinkingFullObserve() {
-        let full = AccessibilityEngine.TraversalBudget.fullObservation()
-        #expect(full.maxNodes == AccessibilityEngine.maxNodeTraversalCap)
-        #expect(full.maxNodes == 2500)
-        #expect(full.deadlineUptime == nil)
-        #expect(full.messagingTimeoutSeconds == 1.0)
-        #expect(!full.isExhausted(nodeCount: 400, nowUptime: 10_000))
-        #expect(!full.isExhausted(nodeCount: 2499, nowUptime: 10_000))
-        #expect(full.isExhausted(nodeCount: 2500, nowUptime: 10_000))
-
         let startUptime: TimeInterval = 500.0
+        let full = AccessibilityEngine.TraversalBudget.fullObservation(nowUptime: startUptime)
+        #expect(full.maxNodes == AccessibilityEngine.maxNodeTraversalCap)
+        #expect(full.maxNodes == 600)
+        #expect(full.deadlineUptime == startUptime + AccessibilityEngine.fullObservationDeadlineSeconds)
+        #expect(full.deadlineUptime == startUptime + 2.5)
+        #expect(full.messagingTimeoutSeconds == 1.0)
+        #expect(full.perNodeMessagingTimeout == false)
+        #expect(!full.isExhausted(nodeCount: 400, nowUptime: startUptime))
+        #expect(!full.isExhausted(nodeCount: 599, nowUptime: startUptime))
+        #expect(full.isExhausted(nodeCount: 600, nowUptime: startUptime))
+        // Wall-clock deadline fires with few nodes visited (hung/slow app): partial tree, truncated.
+        #expect(!full.isExhausted(nodeCount: 5, nowUptime: startUptime + 2.49))
+        #expect(full.isExhausted(nodeCount: 5, nowUptime: startUptime + 2.5))
+        // Additive max_nodes clamping keeps explicit request values inside [1, hardMax].
+        #expect(AccessibilityEngine.clampedNodeCap(nil) == 600)
+        #expect(AccessibilityEngine.clampedNodeCap(250) == 250)
+        #expect(AccessibilityEngine.clampedNodeCap(0) == 1)
+        #expect(AccessibilityEngine.clampedNodeCap(1_000_000) == AccessibilityEngine.hardMaxNodeTraversalCap)
+
         let probe = AccessibilityEngine.TraversalBudget.probe(nowUptime: startUptime)
         #expect(probe.maxNodes == AccessibilityEngine.probeNodeTraversalCap)
         #expect(probe.maxNodes == 400)
         #expect(probe.messagingTimeoutSeconds == 0.15)
         #expect(probe.deadlineUptime == startUptime + 0.15)
+        #expect(probe.perNodeMessagingTimeout == true)
 
         // Within both node and time budget -> not exhausted.
         #expect(!probe.isExhausted(nodeCount: 0, nowUptime: startUptime + 0.05))
@@ -523,7 +534,7 @@ struct CompanionHitTestAndBudgetTests {
         #expect(probe.isExhausted(nodeCount: 5, nowUptime: startUptime + 0.25))
     }
 
-    @Test("ApplicationMenu.rows enforces probe node cap and monotonic deadline while full observation walks beyond 400 items")
+    @Test("ApplicationMenu.rows enforces probe node cap and monotonic deadline while a larger explicit cap walks beyond 400 items")
     func applicationMenuRowsRespectsProbeNodeCapAndDeadline() {
         let pid: pid_t = 4242
         let target = Target(appId: "com.example.heavy", windowId: "77")
@@ -592,8 +603,11 @@ struct CompanionHitTestAndBudgetTests {
             }
         )
 
-        // 1. Full observation (default maxNodes = 2500, no deadline) enumerates all 1 + 600 items.
-        let fullRows = menu.rows(maxDepth: 4)
+        // 1. The default full-observation cap (600) bounds the walk, while an explicit larger
+        //    cap (additive max_nodes) still enumerates all 1 + 600 items.
+        let defaultRows = menu.rows(maxDepth: 4)
+        #expect(defaultRows.count == AccessibilityEngine.maxNodeTraversalCap)
+        let fullRows = menu.rows(maxDepth: 4, maxNodes: 2500)
         #expect(fullRows.count == itemCount + 1)
 
         // 2. Probe node cap (400) bounds enumeration cleanly to 400 rows.

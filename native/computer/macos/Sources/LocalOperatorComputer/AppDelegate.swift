@@ -1158,7 +1158,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         // Invalidate outstanding input guards before removing the last visual. A queued
         // drag or slow launch must not repopulate the panel during shutdown.
-        leaseManager.interruptByUser(reason: "Computer service shutting down.")
+        leaseManager.interruptByUser(reason: "Computer service shutting down.", scope: .global)
         inputEngine.releaseAllHeldInputs(leaseId: nil)
         sharedPointer.shutdown()
         leaseClients.hidePassiveCues()
@@ -1441,8 +1441,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         // 2. Yield any active desktop lease & tear down capture/held inputs + agent cursor.
         // Revoke before touching presentation. The scoped callbacks disarm the
-        // last client; a later acquisition must keep its own stop hotkey.
-        leaseManager.interruptByUser(reason: reason)
+        // last client; a later acquisition must keep its own stop hotkey. The explicit
+        // command-period emergency stop is the one global stop; HUD/Esc and lease-scoped
+        // stops go through `stopDirectHUD` / `matchingLeaseId` so peer background leases survive.
+        leaseManager.interruptByUser(reason: reason, scope: .global)
         leaseClients.hidePassiveCues()
 
         // 3. Emit direct_cancel for active/pending request so Electron stops the turn cleanly.
@@ -1780,6 +1782,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let normalizedDisplayId = (trimmedDisplayId?.isEmpty == false) ? trimmedDisplayId : nil
 
         let started = ProcessInfo.processInfo.systemUptime
+        // One WindowServer scan per request: pid resolution, window metadata, AX window
+        // matching and lease owner checks all share this snapshot.
+        let windowCache = AccessibilityEngine.WindowListCache()
         // A lease-free desktop observation may precede input acquisition. Once
         // leased, the bound scope wins over any later request header.
         var includeMenus = context.cursorScope == .desktop
@@ -1797,8 +1802,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                                            message: "Observation must stay within the leased target.")
                 }
                 if lease.mode == .background {
-                    try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: reqTarget),
-                                                      window: axEngine.findWindowMetadata(target: reqTarget)?.windowId)
+                    try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: reqTarget, windowCache: windowCache),
+                                                      window: axEngine.findWindowMetadata(target: reqTarget, cache: windowCache)?.windowId)
                 }
             } else {
                 // Targetless display capture under an active lease is permitted ONLY when the lease
@@ -1838,7 +1843,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 baseObservationId: params.baseObservationId,
                 maxDepth: params.maxDepth,
                 lineBudget: params.lineBudget,
-                includeMenus: includeMenus
+                includeMenus: includeMenus,
+                maxNodes: params.maxNodes,
+                windowCache: windowCache
             )
             await showReadingCue(context: context, target: target, bounds: axRes.windowBounds, ticket: ticket)
             return ObservationResult(
@@ -1864,7 +1871,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             // Reject a vanished or replaced window even when capture spanned a move,
             // surfacing off-Space windows as structured 409 `window_off_space`.
             let pinnedTarget: Target? = if windowScoped, let t = params.target, t.windowId != nil { t } else { nil }
-            if let pinned = pinnedTarget, axEngine.findWindowMetadata(target: pinned) == nil {
+            if let pinned = pinnedTarget, axEngine.findWindowMetadata(target: pinned, cache: windowCache) == nil {
                 if axEngine.windowPresence(target: pinned) == .offSpace {
                     throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
                         appId: pinned.appId,
@@ -1887,7 +1894,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 includeImageData: true
             )
             if let pinned = pinnedTarget, params.crop == nil,
-               axEngine.findWindowMetadata(target: pinned)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
+               axEngine.findWindowMetadata(target: pinned, cache: windowCache)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
             {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
             }
@@ -1932,7 +1939,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 )
             }
             let pinnedTarget: Target? = if windowScoped, let t = params.target, t.windowId != nil { t } else { nil }
-            if let pinned = pinnedTarget, axEngine.findWindowMetadata(target: pinned) == nil {
+            if let pinned = pinnedTarget, axEngine.findWindowMetadata(target: pinned, cache: windowCache) == nil {
                 if axEngine.windowPresence(target: pinned) == .offSpace {
                     throw ScreenCaptureErrorClassifier.makeWindowOffSpaceError(
                         appId: pinned.appId,
@@ -1957,7 +1964,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 includeImageData: false
             )
             if let pinned = pinnedTarget, params.crop == nil,
-               axEngine.findWindowMetadata(target: pinned)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
+               axEngine.findWindowMetadata(target: pinned, cache: windowCache)?.bounds?.cgRect.integral != captured.windowBounds.cgRect.integral
             {
                 throw ComputerAPIError(httpStatus: 409, code: "stale_observation", message: "Window changed during capture.")
             }
@@ -2351,15 +2358,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 try leaseClients.register(lease, origin: context.invocationSource, manager: leaseManager) {
                     physicalMonitor.setLeaseActive(true)
                     if !options.disableHotkey {
-                        let outcome = hotkeyManager.setEmergencyStopActive(true)
-                        guard outcome.status == .registered else {
-                            physicalMonitor.setLeaseActive(false)
-                            throw ComputerAPIError(
-                                httpStatus: 503,
-                                code: "emergency_stop_unavailable",
-                                message: outcome.message
-                            )
-                        }
+                        // Emergency-stop (Cmd-.) registration is best-effort, never an acquire
+                        // gate: Carbon may refuse the chord (eventHotKeyExistsErr) while the
+                        // HUD stop button, Esc and lease-scoped interrupt remain available.
+                        hotkeyManager.armEmergencyStopBestEffort()
                     }
                 }
                 // An explicit stop (`⌘.` / Stop button) can arrive while ScreenCaptureKit starts.

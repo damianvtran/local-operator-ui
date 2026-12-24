@@ -11,12 +11,12 @@ public enum LeaseError: Error, Equatable, Sendable {
 }
 
 extension LeaseInfo {
-    /// A client may only write one application at a time. Also reject aliases
-    /// of the same process/window; different bundle strings alone aren't proof.
+    /// Background leases conflict only on the same application, the same pinned window,
+    /// or the same resolved process. One session/worker may hold several background leases
+    /// on distinct targets, and app-level leases on distinct apps coexist.
     /// Never treat two `nil` window IDs as a collision across distinct apps.
     package func conflicts(with other: LeaseInfo) -> Bool {
         mode != .background || other.mode != .background ||
-        (other.sessionId == sessionId && other.workerId == workerId) ||
         other.target.appId.caseInsensitiveCompare(target.appId) == .orderedSame ||
         (target.windowId != nil && other.target.windowId == target.windowId) ||
         (backgroundPID != nil && other.backgroundPID == backgroundPID)
@@ -569,18 +569,47 @@ public final class LeaseManager: @unchecked Sendable {
         }
     }
 
-    /// Immediately yields desktop control upon physical user mouse/keyboard input or emergency stop.
-    /// Revokes every matching lease and drains held inputs under lock before firing teardown callbacks.
+    /// Which leases a user stop revokes.
+    ///
+    /// Only `.global` - the explicit command-period emergency hotkey and service shutdown -
+    /// may revoke every session's leases. A default stop yields foreground desktop ownership
+    /// (`.foreground`) or one session's / one lease's grants; another session's background
+    /// semantic lease is neither revoked nor recorded as interrupted, so its lease id stays usable.
+    public enum InterruptScope: Sendable, Equatable {
+        case global
+        case session(String)
+        case lease(String)
+        case foreground
+    }
+
+    /// Immediately yields desktop control for the stop's scope and drains held inputs under
+    /// lock before firing teardown callbacks. Scope resolution: explicit `scope`, else the
+    /// `matchingLeaseId`, else the caller's `sessionId`, else foreground-only (input/stream)
+    /// so a bare default stop never touches another session's background lease.
     @discardableResult
     public func interruptByUser(
         reason: String = "Physical user input detected; desktop control yielded.",
-        matchingLeaseId: String? = nil
+        matchingLeaseId: String? = nil,
+        sessionId: String? = nil,
+        scope: InterruptScope? = nil
     ) -> LeaseInfo? {
+        let resolvedScope: InterruptScope = scope ?? {
+            if let matchingLeaseId { return .lease(matchingLeaseId) }
+            if let sessionId { return .session(sessionId) }
+            return .foreground
+        }()
         lock.lock()
         // Remove every matching grant and release its held inputs before the first
-        // callback: a physical interruption is a single barrier even if stream teardown takes time.
+        // callback: a user stop is a single barrier even if stream teardown takes time.
         let callback = onRevoke
-        let matches = active.values.filter { matchingLeaseId == nil || $0.leaseId == matchingLeaseId }
+        let matches = active.values.filter { existing in
+            switch resolvedScope {
+            case .global: return true
+            case .lease(let id): return existing.leaseId == id
+            case .session(let session): return existing.sessionId == session
+            case .foreground: return existing.mode != .background
+            }
+        }
         let revoked = matches.map { existing in
             removeLocked(existing)
             interruptedLeaseIDs[existing.leaseId] = reason

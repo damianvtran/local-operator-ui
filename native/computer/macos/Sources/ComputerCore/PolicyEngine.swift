@@ -88,19 +88,18 @@ public struct UserPolicyConfig: Codable, Equatable, Sendable {
 /// Fail-closed policy and sensitive-surface gate enforced inside the native daemon.
 ///
 /// Hard invariants:
-/// 1. Hard-blocked OS security/auth/TCC/consent surfaces, credential/password
-///    managers, and the companion's own bundle (`com.local-operator.computer`)
-///    can NEVER be observed or controlled by automation, regardless of user
-///    policy configuration.
-/// 2. Ordinary System Settings panes (Displays, Desktop & Dock, Sound, Wi-Fi,
-///    Appearance, etc.) are permitted for observation and input, while sensitive
-///    security/TCC/credential panes (Privacy & Security, Accessibility, Screen
-///    Recording, Input Monitoring, Full Disk Access, Touch ID & Password,
-///    Passwords, FileVault, Lock Screen, Login Password, Users & Groups) and
-///    system permission/consent sheets are unconditionally blocked.
-/// 3. Password / secure text fields (`AXSecureTextField`, `AXSubrole == AXSecureTextField`,
-///    or `IsSecureEventInputEnabled()`) are strictly redacted during AX observation
-///    and refused for all keyboard injection.
+/// 1. Hard-blocked OS security/auth/TCC/consent agent surfaces and the companion's own
+///    bundle (`com.local-operator.computer`) can NEVER be observed or controlled by
+///    automation, regardless of user policy configuration. Other apps (including
+///    password vaults) are ordinary apps governed by the user's `blocked_apps`.
+/// 2. System Settings panes are gated ONLY by locale-independent AX pane identifiers
+///    (pane extension bundle ids / sidebar slugs): localized or momentarily empty
+///    window titles never block. System permission/consent sheets owned by the actual
+///    security agent processes stay blocked.
+/// 3. Password / secure text fields (`AXSecureTextField`, `AXSubrole == AXSecureTextField`)
+///    are strictly redacted during AX observation and refused for all keyboard/AX input.
+///    Secure Event Input scopes to typing/set_value; it is not a global observation or
+///    screenshot gate.
 /// 4. Blanket access with user blocklist: missing `computer-use-policy.json`
 ///    means an empty user blocklist (all non-hard-denied apps allowed, and
 ///    `com.apple.systempreferences` remains user-blockable via `blocked_apps`). An
@@ -140,48 +139,36 @@ public final class PolicyEngine: @unchecked Sendable {
         "com.apple.CoreAuthUI.",
     ]
 
-    /// Unconditionally denied credential/password manager and authenticator apps.
-    public static let defaultDeniedSensitivePrefixes: [String] = [
-        "com.1password.",
-        "com.agilebits.onepassword",
-        "com.bitwarden.",
-        "org.keepassxc.",
-        "com.lastpass.",
-        "com.dashlane.",
-        "com.authy.",
-        "com.yubico.",
-        "com.nordpass.",
-        "me.proton.pass.",
-        "ch.protonmail.pass.",
-        "ch.proton.pass.",
-    ]
-
-    /// System Settings bundle IDs where ordinary panes are allowed while sensitive
-    /// security/TCC/credential panes are blocked at the pane/window-title boundary.
+    /// System Settings bundle IDs. Ordinary panes are treated like any other app; sensitive
+    /// panes are recognized by their locale-independent AX pane identifier, never by the
+    /// (localized, sometimes momentarily empty) window title.
     public static let systemSettingsBundleIDs: Set<String> = [
         "com.apple.systempreferences",
         "com.apple.SystemSettings",
     ]
 
-    /// Sensitive System Settings panes containing TCC, credential, encryption, or account-lock
-    /// controls that automation must never observe or manipulate.
-    public static let sensitiveSystemSettingsPaneKeywords: [String] = [
-        "privacy & security",
-        "privacy and security",
-        "security & privacy",
-        "accessibility",
-        "screen & system audio recording",
-        "screen recording",
-        "input monitoring",
-        "full disk access",
-        "touch id & password",
-        "touch id",
-        "passwords",
+    /// Locale-independent identifiers of System Settings panes that expose TCC, credential,
+    /// encryption or account-lock controls (the pane extensions' bundle identifiers plus the
+    /// sidebar slugs older releases expose as `AXIdentifier`). Matched case-insensitively
+    /// as substrings of an AX identifier; localized window titles are never consulted.
+    public static let sensitiveSystemSettingsPaneIdentifiers: [String] = [
+        "com.apple.settings.PrivacySecurity.extension",
+        "com.apple.Accessibility-Settings.extension",
+        "com.apple.Lock-Screen-Settings.extension",
+        "com.apple.Touch-ID-Settings.extension",
+        "com.apple.Users-Groups-Settings.extension",
+        "com.apple.Passwords-Settings.extension",
+        "com.apple.security-privacy",
+        "com.apple.privacy-security",
+        "privacysecurity",
+        "screenrecording",
+        "inputmonitoring",
+        "fulldiskaccess",
         "filevault",
-        "lock screen",
-        "login password",
-        "users & groups",
-        "users and groups",
+        "touchidandpassword",
+        "lockscreen",
+        "usersandgroups",
+        "loginpassword",
     ]
 
     /// macOS system dialog / consent agent bundle IDs eligible for consent-sheet title matching.
@@ -189,8 +176,6 @@ public final class PolicyEngine: @unchecked Sendable {
     /// NOT in this set so viewing documents or web pages about "Accessibility" or "Authentication"
     /// is never falsely blocked.
     public static let systemConsentProcessBundleIDs: Set<String> = [
-        "com.apple.systempreferences",
-        "com.apple.systemsettings",
         "com.apple.coreautha",
         "com.apple.coreservices.uiagent",
         "com.apple.coreservicesuiagent",
@@ -310,7 +295,7 @@ public final class PolicyEngine: @unchecked Sendable {
             return true
         }
         let normalized = normalizeBundleId(bundleId)
-        if isHardDenied(bundleId: normalized) || isSensitiveCredentialApp(normalized: normalized) {
+        if isHardDenied(bundleId: normalized) {
             return true
         }
         switch currentLoadState() {
@@ -322,10 +307,16 @@ public final class PolicyEngine: @unchecked Sendable {
     }
 
     /// Evaluates whether a target application/window may be observed.
+    ///
+    /// `paneIdentifier` is the locale-independent AX identifier of the active System Settings
+    /// pane (window root / selected sidebar row). Titles are never used for pane policy, and
+    /// Secure Input no longer blocks observation: secure fields stay redacted node-by-node
+    /// while the rest of the window remains observable.
     public func evaluateObservation(
         bundleId: String,
         windowTitle: String? = nil,
-        secureInputActive: Bool = false
+        secureInputActive: Bool = false,
+        paneIdentifier: String? = nil
     ) -> PolicyDecision {
         if let invalid = validateBundleId(bundleId) {
             return invalid
@@ -337,10 +328,10 @@ public final class PolicyEngine: @unchecked Sendable {
                 message: "Observation of protected security surface '\(bundleId)' is prohibited."
             )
         }
-        if isSensitiveSystemSettingsPane(bundleId: normalized, windowTitle: windowTitle) {
+        if isSensitiveSystemSettingsPane(bundleId: normalized, paneIdentifier: paneIdentifier) {
             return .deny(
                 code: "policy_denied",
-                message: "Observation of sensitive or unverified System Settings security, privacy, or credential panes is prohibited."
+                message: "Observation of a sensitive System Settings security, privacy, or credential pane is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -348,12 +339,6 @@ public final class PolicyEngine: @unchecked Sendable {
                 code: "policy_denied",
                 message: "Observation of system permission or consent dialogs is prohibited."
             )
-        }
-        if secureInputActive {
-            // Note: AX observation redacts individual secure fields, but if macOS Secure Event Input
-            // is globally active on a protected password dialog we refuse full-screen visual capture
-            // when called via evaluateVisualObservation. For AX observation we still allow non-secret nodes
-            // unless the bundle itself is denied.
         }
         if let denial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
             return denial
@@ -365,9 +350,15 @@ public final class PolicyEngine: @unchecked Sendable {
     public func evaluateObservation(
         target: Target,
         windowTitle: String? = nil,
-        secureInputActive: Bool = false
+        secureInputActive: Bool = false,
+        paneIdentifier: String? = nil
     ) -> PolicyDecision {
-        evaluateObservation(bundleId: target.appId, windowTitle: windowTitle, secureInputActive: secureInputActive)
+        evaluateObservation(
+            bundleId: target.appId,
+            windowTitle: windowTitle,
+            secureInputActive: secureInputActive,
+            paneIdentifier: paneIdentifier
+        )
     }
 
     /// Convenience overload accepting a `Target` and explicit secure-input flag.
@@ -376,14 +367,16 @@ public final class PolicyEngine: @unchecked Sendable {
         windowTitle: String? = nil,
         focusedRole: String? = nil,
         focusedSubrole: String? = nil,
-        isSecureEventInputEnabled: Bool = false
+        isSecureEventInputEnabled: Bool = false,
+        paneIdentifier: String? = nil
     ) -> PolicyDecision {
         evaluateInput(
             bundleId: target.appId,
             windowTitle: windowTitle,
             focusedRole: focusedRole,
             focusedSubrole: focusedSubrole,
-            secureInputActive: isSecureEventInputEnabled
+            secureInputActive: isSecureEventInputEnabled,
+            paneIdentifier: paneIdentifier
         )
     }
 
@@ -404,30 +397,26 @@ public final class PolicyEngine: @unchecked Sendable {
     }
 
     /// Evaluates whether a visual screenshot/stream may be taken of a target.
+    ///
+    /// Secure Input is intentionally not a global capture gate: a focused password field
+    /// elsewhere on the desktop must not block observing an unrelated window. Secret
+    /// fields remain redacted in AX output and refused for typing/AX input, and OS
+    /// consent/security agents stay hard-denied.
     public func evaluateVisualObservation(
         bundleId: String,
         windowTitle: String? = nil,
         secureInputActive: Bool = false
     ) -> PolicyDecision {
-        let base = evaluateObservation(
+        evaluateObservation(
             bundleId: bundleId,
             windowTitle: windowTitle,
             secureInputActive: secureInputActive
         )
-        if case .deny = base {
-            return base
-        }
-        if secureInputActive {
-            return .deny(
-                code: "secure_input_active",
-                message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
-            )
-        }
-        return .allow
     }
 
     /// Evaluates whether a targetless display-scoped visual screenshot/OCR may be taken.
-    /// Fails closed if the disk-backed policy file is corrupt/unreadable or if macOS Secure Event Input is active.
+    /// Fails closed if the disk-backed policy file is corrupt/unreadable. Secure Input is
+    /// not a global capture gate (see `evaluateVisualObservation`).
     public func evaluateDisplayVisualObservation(
         secureInputActive: Bool = false
     ) -> PolicyDecision {
@@ -435,12 +424,6 @@ public final class PolicyEngine: @unchecked Sendable {
             return .deny(
                 code: "policy_denied",
                 message: "Computer-use policy failed closed: \(reason)"
-            )
-        }
-        if secureInputActive {
-            return .deny(
-                code: "secure_input_active",
-                message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
             )
         }
         return .allow
@@ -466,9 +449,10 @@ public final class PolicyEngine: @unchecked Sendable {
     /// (e.g., `/lease acquire`, `apps(launch)` when not yet running, or preflight checks
     /// immediately followed by per-window title verification).
     ///
-    /// Enforces malformed bundle ID validation, hard-denied bundles, credential/password managers,
-    /// user blocklist, fail-closed policy state, and Secure Input; defers only per-pane System
-    /// Settings title enforcement to window-level `evaluateObservation` / `evaluateInput`.
+    /// Enforces malformed bundle ID validation, hard-denied bundles, user blocklist and
+    /// fail-closed policy state. This is bundle-level eligibility (e.g. `/lease acquire`,
+    /// screenshot preflight), so Secure Input is not a gate here: typing and AX input are
+    /// refused by `evaluateInput` at the action boundary, and secure fields stay redacted.
     public func evaluateAppAccess(
         bundleId: String,
         secureInputActive: Bool = false
@@ -483,12 +467,6 @@ public final class PolicyEngine: @unchecked Sendable {
                 message: "Access to protected security surface '\(bundleId)' is prohibited."
             )
         }
-        if secureInputActive {
-            return .deny(
-                code: "secure_input_active",
-                message: "Action refused because macOS Secure Event Input is active (password or secure field focused)."
-            )
-        }
         if let denial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
             return denial
         }
@@ -501,7 +479,8 @@ public final class PolicyEngine: @unchecked Sendable {
         windowTitle: String? = nil,
         focusedRole: String? = nil,
         focusedSubrole: String? = nil,
-        secureInputActive: Bool = false
+        secureInputActive: Bool = false,
+        paneIdentifier: String? = nil
     ) -> PolicyDecision {
         if let invalid = validateBundleId(bundleId) {
             return invalid
@@ -513,13 +492,12 @@ public final class PolicyEngine: @unchecked Sendable {
                 message: "Input to protected security surface '\(bundleId)' is prohibited."
             )
         }
-        // Sensitive System Settings panes (Privacy & Security, TCC, Touch ID, Passwords,
-        // FileVault, Lock Screen, Users & Groups) are blocked from automated input while
-        // ordinary preference panes (Displays, Sound, Desktop & Dock, etc.) remain accessible.
-        if isSensitiveSystemSettingsPane(bundleId: normalized, windowTitle: windowTitle) {
+        // Sensitive System Settings panes are blocked from automated input based on the
+        // locale-independent AX pane identifier; ordinary panes remain accessible.
+        if isSensitiveSystemSettingsPane(bundleId: normalized, paneIdentifier: paneIdentifier) {
             return .deny(
                 code: "policy_denied",
-                message: "Automated input to sensitive or unverified System Settings security, privacy, or credential panes is prohibited."
+                message: "Automated input to a sensitive System Settings security, privacy, or credential pane is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
@@ -589,18 +567,24 @@ public final class PolicyEngine: @unchecked Sendable {
         return false
     }
 
-    /// Returns true when `bundleId` is System Settings AND either `windowTitle` is missing/empty
-    /// (fail closed: active pane could not be verified when `kCGWindowName` is unavailable and live
-    /// AX title could not be read) OR `windowTitle` matches a sensitive security, TCC, credential,
-    /// encryption, or account-lock pane.
-    public func isSensitiveSystemSettingsPane(bundleId: String, windowTitle: String?) -> Bool {
+    /// Returns true when `bundleId` is System Settings AND the locale-independent AX pane
+    /// identifier names a sensitive security/TCC/credential pane. A missing or empty pane
+    /// identifier (e.g. a momentarily title-less window, or a localized UI) never blocks:
+    /// ordinary panes and localized titles are allowed, while OS consent prompts are still
+    /// denied through their owning security processes.
+    public func isSensitiveSystemSettingsPane(bundleId: String, paneIdentifier: String?) -> Bool {
         let normalized = normalizeBundleId(bundleId)
         guard isSystemSettings(bundleId: normalized) else { return false }
-        guard let title = windowTitle?.trimmingCharacters(in: .whitespacesAndNewlines), !title.isEmpty else {
-            return true
-        }
-        let lower = title.lowercased()
-        return Self.sensitiveSystemSettingsPaneKeywords.contains { lower.contains($0) }
+        guard let paneIdentifier else { return false }
+        return isSensitiveSystemSettingsPaneIdentifier(paneIdentifier)
+    }
+
+    /// Returns true when an AX identifier (window root, pane root or selected sidebar row)
+    /// names a sensitive System Settings pane.
+    public func isSensitiveSystemSettingsPaneIdentifier(_ identifier: String) -> Bool {
+        let lower = identifier.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !lower.isEmpty else { return false }
+        return Self.sensitiveSystemSettingsPaneIdentifiers.contains { lower.contains($0.lowercased()) }
     }
 
     /// Checks whether a window title indicates an OS consent/TCC/auth sheet.
@@ -617,9 +601,6 @@ public final class PolicyEngine: @unchecked Sendable {
         let lowerTitle = title.lowercased()
         let lowerBundle = normalized.lowercased()
 
-        if isSensitiveSystemSettingsPane(bundleId: normalized, windowTitle: title) {
-            return true
-        }
         if isSystemConsentProcess(lowerBundleId: lowerBundle) {
             return Self.sensitiveSheetKeywords.contains { lowerTitle.contains($0) }
         }
@@ -699,21 +680,7 @@ public final class PolicyEngine: @unchecked Sendable {
         return Self.systemConsentProcessPrefixes.contains { lowerBundleId.hasPrefix($0) }
     }
 
-    private func isSensitiveCredentialApp(normalized: String) -> Bool {
-        let lower = normalized.lowercased()
-        return Self.defaultDeniedSensitivePrefixes.contains { prefix in
-            let lowerPrefix = prefix.lowercased()
-            return lower.hasPrefix(lowerPrefix) || lower == lowerPrefix.trimmingCharacters(in: CharacterSet(charactersIn: "."))
-        }
-    }
-
     private func checkUserAndSensitivePolicy(normalized: String, original: String) -> PolicyDecision? {
-        if isSensitiveCredentialApp(normalized: normalized) {
-            return .deny(
-                code: "policy_denied",
-                message: "Target '\(original)' is a protected credential/authenticator app."
-            )
-        }
         switch currentLoadState() {
         case let .failClosed(reason):
             return .deny(

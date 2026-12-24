@@ -22,7 +22,7 @@ public enum WindowPIDResolver {
     /// Exact (lowercased or compact alphanumeric) executable names that MUST fail closed
     /// when a process has no macOS bundle identifier. Covers OS authentication prompts,
     /// TCC/credential/password managers, and our own companion binaries — aligned with
-    /// `PolicyEngine.hardDeniedBundleIDs` and `PolicyEngine.defaultDeniedSensitivePrefixes`.
+    /// `PolicyEngine.hardDeniedBundleIDs` (unbundled security/credential binaries fail closed).
     private static let deniedUnbundledExactNames: Set<String> = [
         "securityagent",
         "coreautha",
