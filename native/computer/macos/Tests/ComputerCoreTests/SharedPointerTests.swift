@@ -225,50 +225,154 @@ struct SharedPointerAndLiveFixesTests {
         #expect(e3.shouldShowHardwareCursor == true)
     }
 
-    @Test("Fix 1c: PhysicalInputMonitor allows independent passive .mouseMoved while immediately yielding on click/scroll/key")
-    func physicalInputMonitorPassiveMoveVsIntentionalYield() {
+    @Test("Fix 1c: Cooperative PhysicalInputMonitor tracks moves/drags/clicks without interrupting leases, ignores scroll/key/synthetic, and explicit interruptByUser still revokes cleanly")
+    func physicalInputMonitorCooperativeTrackingAndExplicitInterrupt() throws {
         let screen = [CGRect(x: 0, y: 0, width: 1440, height: 900)]
+
+        // 1. Verify CGEventTap & AppKit fallback masks track pointer moves/drags/clicks
+        //    and NEVER intercept `.scrollWheel` or `.keyDown`.
+        let trackedCGTypes: [CGEventType] = [
+            .mouseMoved,
+            .leftMouseDragged, .rightMouseDragged, .otherMouseDragged,
+            .leftMouseDown, .rightMouseDown, .otherMouseDown,
+        ]
+        for evType in trackedCGTypes {
+            #expect(
+                (PhysicalInputMonitor.monitoredCGEventMask & (1 << evType.rawValue)) != 0,
+                "Expected CGEventMask to track pointer event \(evType.rawValue)"
+            )
+            #expect(PhysicalInputMonitor.isTrackedPointerEvent(evType) == true)
+        }
+        for excludedType: CGEventType in [.scrollWheel, .keyDown] {
+            #expect(
+                (PhysicalInputMonitor.monitoredCGEventMask & (1 << excludedType.rawValue)) == 0,
+                "Expected CGEventMask to exclude \(excludedType.rawValue)"
+            )
+            #expect(PhysicalInputMonitor.isTrackedPointerEvent(excludedType) == false)
+        }
+        #expect(PhysicalInputMonitor.monitoredNSEventMask.contains(.mouseMoved))
+        #expect(PhysicalInputMonitor.monitoredNSEventMask.contains(.leftMouseDragged))
+        #expect(PhysicalInputMonitor.monitoredNSEventMask.contains(.rightMouseDragged))
+        #expect(PhysicalInputMonitor.monitoredNSEventMask.contains(.otherMouseDragged))
+        #expect(PhysicalInputMonitor.monitoredNSEventMask.contains(.leftMouseDown))
+        #expect(PhysicalInputMonitor.monitoredNSEventMask.contains(.rightMouseDown))
+        #expect(PhysicalInputMonitor.monitoredNSEventMask.contains(.otherMouseDown))
+        #expect(!PhysicalInputMonitor.monitoredNSEventMask.contains(.scrollWheel))
+        #expect(!PhysicalInputMonitor.monitoredNSEventMask.contains(.keyDown))
+
+        // 2. Active lease + armed monitor + shared pointer coordinator.
+        let leaseMgr = LeaseManager()
+        let lease = try leaseMgr.acquire(
+            sessionId: "s_coop", turnId: nil, workerId: nil,
+            mode: .input, target: Target(appId: "com.example.App"), ttlSeconds: 30, cursorScope: .desktop
+        )
         let monitor = PhysicalInputMonitor()
+        let driver = MockSharedPointerDriver(initialPointer: CGPoint(x: 100, y: 100), displays: screen)
+        let coordinator = SharedPointerCoordinator(physicalMonitor: monitor, driver: driver)
         let lock = NSLock()
         nonisolated(unsafe) var interruptReasons: [String] = []
-        nonisolated(unsafe) var mirrorUpdates: [CGPoint] = []
-        monitor.setInterruptHandler { reason in lock.withLock { interruptReasons.append(reason) } }
-        monitor.setUserPointerUpdateHandler { pt in lock.withLock { mirrorUpdates.append(pt) } }
+        nonisolated(unsafe) var revokedReasons: [String] = []
+        leaseMgr.setRevocationHandler { revokedLease, reason in
+            lock.withLock { revokedReasons.append(reason) }
+            coordinator.releaseAll(forLease: revokedLease.leaseId)
+        }
+        monitor.setInterruptHandler { reason in
+            lock.withLock { interruptReasons.append(reason) }
+            _ = leaseMgr.interruptByUser(reason: reason)
+        }
         monitor.armForTesting(initialPointerLocation: CGPoint(x: 100, y: 100), displayBounds: screen)
 
-        // Passive physical mouse moves while idle NEVER trip user_interrupted.
-        monitor.processCGEvent(type: .mouseMoved, location: CGPoint(x: 420, y: 510), deltaX: 320, deltaY: 410, userData: 0, displayBounds: screen)
-        #expect(monitor.isArmed == true)
-        #expect(lock.withLock { interruptReasons.isEmpty })
-        #expect(monitor.userPointerLocation == CGPoint(x: 420, y: 510))
-        #expect(lock.withLock { mirrorUpdates.isEmpty })
-
-        // Synthetic events (even mouseDown/keyDown) with syntheticEventTag are ignored completely.
-        monitor.processCGEvent(type: .leftMouseDown, location: CGPoint(x: 900, y: 900), deltaX: 0, deltaY: 0, userData: PhysicalInputMonitor.syntheticEventTag, displayBounds: screen)
-        monitor.processCGEvent(type: .mouseMoved, location: CGPoint(x: 900, y: 900), deltaX: 50, deltaY: 50, userData: PhysicalInputMonitor.syntheticEventTag, displayBounds: screen)
-        #expect(monitor.isArmed == true)
-        #expect(monitor.userPointerLocation == CGPoint(x: 420, y: 510))
-
-        // During an active synthetic burst, physical .mouseMoved accumulates deltas and updates mirror without tripping.
-        let burst = monitor.beginSyntheticPointerBurst(leaseId: "l1", currentCursorLocation: { nil }, displayBounds: screen)
-        monitor.processCGEvent(type: .mouseMoved, location: CGPoint(x: 999, y: 888), deltaX: 30, deltaY: -20, userData: 0, displayBounds: screen)
-        #expect(monitor.isArmed == true)
-        #expect(lock.withLock { interruptReasons.isEmpty })
-        #expect(lock.withLock { mirrorUpdates } == [CGPoint(x: 450, y: 490)])
-        let end = monitor.endSyntheticPointerBurst(tokenId: burst.tokenId)
-        #expect(end.restorePosition == CGPoint(x: 450, y: 490))
-
-        // Every intentional physical human input MUST still trip user_interrupted immediately!
-        for intentional: CGEventType in [.leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown] {
-            let m = PhysicalInputMonitor()
-            let tripLock = NSLock()
-            nonisolated(unsafe) var tripped = false
-            m.setInterruptHandler { _ in tripLock.withLock { tripped = true } }
-            m.armForTesting(initialPointerLocation: CGPoint(x: 100, y: 100), displayBounds: screen)
-            m.processCGEvent(type: intentional, location: CGPoint(x: 100, y: 100), deltaX: 0, deltaY: 0, userData: 0, displayBounds: screen)
-            #expect(tripLock.withLock { tripped } == true, "Expected \(intentional.rawValue) to immediately trip user_interrupted")
-            #expect(m.isArmed == false)
+        // 3. NO physical user desktop event EVER fires onInterrupt, disarms monitor, or revokes the lease!
+        //    Moves, drags, and clicks continuously update userPointerLocation while idle.
+        let idlePointerEvents: [(CGEventType, CGPoint)] = [
+            (.mouseMoved, CGPoint(x: 420, y: 510)),
+            (.leftMouseDown, CGPoint(x: 425, y: 515)),
+            (.leftMouseDragged, CGPoint(x: 460, y: 530)),
+            (.rightMouseDown, CGPoint(x: 500, y: 540)),
+            (.rightMouseDragged, CGPoint(x: 520, y: 560)),
+            (.otherMouseDown, CGPoint(x: 550, y: 580)),
+            (.otherMouseDragged, CGPoint(x: 575, y: 600)),
+        ]
+        for (evType, pt) in idlePointerEvents {
+            monitor.processCGEvent(type: evType, location: pt, deltaX: 5, deltaY: 5, userData: 0, displayBounds: screen)
+            #expect(monitor.isArmed == true, "Expected monitor to stay armed on \(evType.rawValue)")
+            #expect(lock.withLock { interruptReasons.isEmpty }, "Expected zero interrupts on \(evType.rawValue)")
+            #expect(monitor.userPointerLocation == pt, "Expected pointer location update on \(evType.rawValue)")
+            #expect(leaseMgr.isLeaseCurrentlyValid(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input))
         }
+        // Physical scrollWheel and keyDown NEVER interrupt or mutate pointer location either.
+        for nonPointer: CGEventType in [.scrollWheel, .keyDown] {
+            monitor.processCGEvent(type: nonPointer, location: CGPoint(x: 999, y: 888), deltaX: 10, deltaY: 10, userData: 0, displayBounds: screen)
+            #expect(monitor.isArmed == true)
+            #expect(lock.withLock { interruptReasons.isEmpty })
+            #expect(monitor.userPointerLocation == CGPoint(x: 575, y: 600))
+            #expect(leaseMgr.isLeaseCurrentlyValid(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input))
+        }
+
+        // 4. Synthetic tagged events are completely ignored across every event type.
+        for synthType: CGEventType in [.mouseMoved, .leftMouseDragged, .rightMouseDragged, .otherMouseDragged, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel, .keyDown] {
+            monitor.processCGEvent(type: synthType, location: CGPoint(x: 900, y: 900), deltaX: 50, deltaY: 50, userData: PhysicalInputMonitor.syntheticEventTag, displayBounds: screen)
+        }
+        #expect(monitor.isArmed == true)
+        #expect(monitor.userPointerLocation == CGPoint(x: 575, y: 600))
+
+        // 5. During an active synthetic pointer burst, physical moves, clicks, and drags accumulate
+        //    real HID deltas (ignoring agent-warped `location`), smoothly update the mirror, and
+        //    NEVER interrupt the lease!
+        let burstToken = coordinator.beginInjection(forLease: lease.leaseId)
+        #expect(driver.snapshot().hides == 1 && driver.snapshot().shows == 0)
+
+        monitor.processCGEvent(type: .mouseMoved, location: CGPoint(x: 999, y: 888), deltaX: 25, deltaY: -20, userData: 0, displayBounds: screen)
+        #expect(monitor.userPointerLocation == CGPoint(x: 600, y: 580))
+
+        monitor.processCGEvent(type: .leftMouseDown, location: CGPoint(x: 999, y: 888), deltaX: 0, deltaY: 0, userData: 0, displayBounds: screen)
+        #expect(monitor.userPointerLocation == CGPoint(x: 600, y: 580))
+
+        monitor.processCGEvent(type: .leftMouseDragged, location: CGPoint(x: 999, y: 888), deltaX: 15, deltaY: 10, userData: 0, displayBounds: screen)
+        #expect(monitor.userPointerLocation == CGPoint(x: 615, y: 590))
+
+        monitor.processCGEvent(type: .rightMouseDragged, location: CGPoint(x: 999, y: 888), deltaX: -5, deltaY: 10, userData: 0, displayBounds: screen)
+        #expect(monitor.userPointerLocation == CGPoint(x: 610, y: 600))
+
+        monitor.processCGEvent(type: .scrollWheel, location: CGPoint(x: 999, y: 888), deltaX: 0, deltaY: -3, userData: 0, displayBounds: screen)
+        monitor.processCGEvent(type: .keyDown, location: CGPoint(x: 999, y: 888), deltaX: 0, deltaY: 0, userData: 0, displayBounds: screen)
+
+        #expect(monitor.isArmed == true)
+        #expect(lock.withLock { interruptReasons.isEmpty })
+        #expect(leaseMgr.isLeaseCurrentlyValid(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input))
+        #expect(driver.snapshot().mirrors.contains(CGPoint(x: 600, y: 580)))
+        #expect(driver.snapshot().mirrors.contains(CGPoint(x: 615, y: 590)))
+        #expect(driver.snapshot().mirrors.contains(CGPoint(x: 610, y: 600)))
+
+        coordinator.endInjection(burstToken)
+        #expect(driver.snapshot().hides == 1 && driver.snapshot().shows == 1)
+        #expect(driver.snapshot().restores.last == CGPoint(x: 610, y: 600))
+
+        // Confirm the lease survived every physical move/drag/click/scroll/key intact, then release cleanly.
+        _ = try leaseMgr.release(leaseId: lease.leaseId, sessionId: lease.sessionId)
+        #expect(lock.withLock { revokedReasons } == ["released"])
+        lock.withLock { revokedReasons.removeAll() }
+
+        // 6. Explicit stop controls (`⌘.` emergency_stop, HUD stop_button, /interrupt) STILL
+        //    revoke active leases immediately and balance CGDisplayHideCursor/ShowCursor cleanly!
+        for explicitReason in ["emergency_stop", "stop_button", "explicit_interrupt"] {
+            let activeLease = try leaseMgr.acquire(
+                sessionId: "s_\(explicitReason)", turnId: nil, workerId: nil,
+                mode: .input, target: Target(appId: "com.example.App"), ttlSeconds: 30, cursorScope: .desktop
+            )
+            _ = coordinator.beginInjection(forLease: activeLease.leaseId)
+            #expect(coordinator.activeDepth == 1)
+            let beforeSnap = driver.snapshot()
+            #expect(beforeSnap.hides == beforeSnap.shows + 1)
+
+            let revoked = leaseMgr.interruptByUser(reason: explicitReason)
+            #expect(revoked?.leaseId == activeLease.leaseId)
+            #expect(!leaseMgr.isLeaseCurrentlyValid(leaseId: activeLease.leaseId, sessionId: activeLease.sessionId, requiredMode: .input))
+            #expect(coordinator.activeDepth == 0)
+            let afterSnap = driver.snapshot()
+            #expect(afterSnap.hides == afterSnap.shows, "Explicit \(explicitReason) must balance hide/show cleanly")
+        }
+        #expect(lock.withLock { revokedReasons } == ["user_interrupted", "user_interrupted", "user_interrupted"])
     }
 
     @Test("Fix 1d: InputEngine preserves user cursor across hover, click, scroll, drag, mouse_down->mouse_up, pressMenu, and revocations")
