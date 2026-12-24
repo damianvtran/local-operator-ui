@@ -56,6 +56,7 @@ import {
 import type { HubReceipt } from "../components/trace/receipt-row-model";
 import {
 	type ActiveToolFacts,
+	type BrowsingTargetFacts,
 	dedupeIntents,
 	latestToolIntent,
 } from "../components/trace/tool-group-header-model";
@@ -113,6 +114,46 @@ import {
 } from "./turn-segments";
 
 const BROWSER_TAB_ID_RE = /^#?(\d+)$/;
+
+/**
+ * How many of the newest tool rows may still count as "recently browsing".
+ * A browser call anchors the header's site favicon while it is among the last
+ * three tool rows, so one or two interleaved non-browser calls (`read`, `edit`,
+ * a thinking gap) cannot make the icon collapse and re-enter between browser
+ * steps. Beyond that the group is doing non-browsing work and the icon leaves.
+ */
+export const BROWSING_ANCHOR_RECENT_TOOL_WINDOW = 3;
+
+/**
+ * Extracts the site a `browser` call drives from its tool args: the URL for
+ * `open`/`goto` and an explicit positive numeric `tab` (or `#N` string).
+ * URL-less actions (`click`, `snapshot`, ...) return an empty target; the
+ * favicon selector resolves those against the session's held tab.
+ */
+function browsingTargetFromArgs(args: unknown): BrowsingTargetFacts {
+	const target: BrowsingTargetFacts = {};
+	if (!args || typeof args !== "object" || Array.isArray(args)) return target;
+	const record = args as Record<string, unknown>;
+	if (typeof record.url === "string" && record.url.trim().length > 0) {
+		target.browsingUrl = record.url.trim();
+	}
+	if (
+		typeof record.tab === "number" &&
+		Number.isInteger(record.tab) &&
+		record.tab > 0
+	) {
+		target.browsingTabId = record.tab;
+	} else if (typeof record.tab === "string") {
+		const tabMatch = BROWSER_TAB_ID_RE.exec(record.tab.trim());
+		if (tabMatch) {
+			const parsedTab = Number.parseInt(tabMatch[1], 10);
+			if (Number.isSafeInteger(parsedTab) && parsedTab > 0) {
+				target.browsingTabId = parsedTab;
+			}
+		}
+	}
+	return target;
+}
 
 /**
  * Whether a record stays on screen while its run is collapsed.
@@ -1148,6 +1189,14 @@ export type TurnSummaryFacts = {
 	 * `queued`), or null when no tool is currently in flight.
 	 */
 	activeTool: ActiveToolFacts | null;
+	/**
+	 * The site of the newest `browser` call while a browser call is still among
+	 * the last {@link BROWSING_ANCHOR_RECENT_TOOL_WINDOW} tool rows of this span,
+	 * else null. Anchors the leading site favicon across interleaved non-browser
+	 * calls and thinking gaps between browser steps so it cannot flicker off and
+	 * back on; null once browsing is no longer recent.
+	 */
+	recentBrowsing: BrowsingTargetFacts | null;
 	/** Number of in-flight `composing` tools in this span (for plural fallback). */
 	inFlightComposingCount: number;
 	/**
@@ -3054,6 +3103,7 @@ function factsOfCollapsedSegment(
 		intents: dedupeIntents(placeholder.intents ?? []),
 		latestIntent: latestToolIntent(placeholder.intents ?? []),
 		activeTool: null,
+		recentBrowsing: null,
 		inFlightComposingCount: 0,
 		proseSummary,
 		receiptSender:
@@ -3177,6 +3227,9 @@ function factsOf(
 	let latestComposing: Extract<TranscriptRecord, { kind: "tool" }> | null =
 		null;
 	let latestQueued: Extract<TranscriptRecord, { kind: "tool" }> | null = null;
+	let lastBrowsingTarget: BrowsingTargetFacts | null = null;
+	let lastBrowsingToolOrdinal: number | null = null;
+	let toolRowOrdinal = 0;
 	let inFlightComposingCount = 0;
 	let extraActionCount = 0;
 	let failed = 0;
@@ -3211,6 +3264,12 @@ function factsOf(
 		if (row.record.kind === "collapsed_segment") {
 			const hideCross = options.hideCrossSession === true;
 			const segFacts = collectCollapsedActions(row.record, hideCross, summary);
+			// An opaque collapsed span cannot say which of its actions was a browser
+			// call or which site it drove, so it ends any open anchor and counts its
+			// actions against the recency window.
+			lastBrowsingTarget = null;
+			lastBrowsingToolOrdinal = null;
+			toolRowOrdinal += Math.max(0, segFacts.actions);
 			for (const intent of row.record.intents ?? []) {
 				rawIntents.push(intent);
 				if (inTail) tailIntents.push(intent);
@@ -3236,6 +3295,11 @@ function factsOf(
 			continue;
 		}
 		if (row.record.kind !== "tool") continue;
+		toolRowOrdinal += 1;
+		if (row.record.toolName.trim().toLowerCase() === "browser") {
+			lastBrowsingTarget = browsingTargetFromArgs(row.record.args);
+			lastBrowsingToolOrdinal = toolRowOrdinal;
+		}
 		/*
 		 * Compute ONE earliest tool start across every non-quiet tool row via
 		 * `Math.min` so Tool #2's live `startedAt` never shadows Tool #1's
@@ -3323,49 +3387,29 @@ function factsOf(
 		summarySpec.units.length === 1
 			? summarySpec.units[0]
 			: null;
+	const recentBrowsing: BrowsingTargetFacts | null =
+		lastBrowsingTarget !== null &&
+		lastBrowsingToolOrdinal !== null &&
+		toolRowOrdinal - lastBrowsingToolOrdinal <
+			BROWSING_ANCHOR_RECENT_TOOL_WINDOW
+			? lastBrowsingTarget
+			: null;
 	const chosenActive = latestRunning ?? latestComposing ?? latestQueued;
 	const activeTool: ActiveToolFacts | null =
 		chosenActive !== null && isInFlightToolPhase(chosenActive.phase)
-			? (() => {
-					const base: ActiveToolFacts = {
-						toolName: chosenActive.toolName,
-						intent: chosenActive.intent ?? null,
-						phase: chosenActive.phase,
-						summary:
-							chosenActive.phase === "running"
-								? summaryFromArgs(chosenActive.toolName, chosenActive.args)
-								: "",
-						op: toolOp(chosenActive.args),
-					};
-					if (chosenActive.toolName.trim().toLowerCase() === "browser") {
-						const args = chosenActive.args;
-						if (args && typeof args === "object" && !Array.isArray(args)) {
-							const record = args as Record<string, unknown>;
-							if (
-								typeof record.url === "string" &&
-								record.url.trim().length > 0
-							) {
-								base.browsingUrl = record.url.trim();
-							}
-							if (
-								typeof record.tab === "number" &&
-								Number.isInteger(record.tab) &&
-								record.tab > 0
-							) {
-								base.browsingTabId = record.tab;
-							} else if (typeof record.tab === "string") {
-								const tabMatch = BROWSER_TAB_ID_RE.exec(record.tab.trim());
-								if (tabMatch) {
-									const parsedTab = Number.parseInt(tabMatch[1], 10);
-									if (Number.isSafeInteger(parsedTab) && parsedTab > 0) {
-										base.browsingTabId = parsedTab;
-									}
-								}
-							}
-						}
-					}
-					return base;
-				})()
+			? {
+					toolName: chosenActive.toolName,
+					intent: chosenActive.intent ?? null,
+					phase: chosenActive.phase,
+					summary:
+						chosenActive.phase === "running"
+							? summaryFromArgs(chosenActive.toolName, chosenActive.args)
+							: "",
+					op: toolOp(chosenActive.args),
+					...(chosenActive.toolName.trim().toLowerCase() === "browser"
+						? browsingTargetFromArgs(chosenActive.args)
+						: {}),
+				}
 			: null;
 	return {
 		/*
@@ -3396,6 +3440,7 @@ function factsOf(
 				? latestToolIntent(tailIntents)
 				: latestToolIntent(rawIntents),
 		activeTool,
+		recentBrowsing,
 		inFlightComposingCount,
 		proseSummary,
 		receiptSender:

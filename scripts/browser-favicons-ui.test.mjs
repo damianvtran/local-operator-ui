@@ -467,7 +467,7 @@ test("selectActiveBrowsingFavicon resolves by tabId, exact/origin URL, and sessi
 	);
 });
 
-test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400ms thinking-gap hold, and 200ms settle exit", async () => {
+test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, anchored recent-browsing continuity, and 200ms settle exit", async () => {
 	let subscribeCalls = 0;
 	window.api = {
 		browser: {
@@ -507,7 +507,6 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			createElement(ActiveBrowserFavicon, {
 				active: false,
 				isBrowsing: false,
-				thinkingGap: false,
 				sessionId: "sess-live",
 			}),
 		);
@@ -515,13 +514,13 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 	assert.equal(container.innerHTML, "");
 	assert.equal(subscribeCalls, 0);
 
-	// Active non-browsing: zero favicon and zero subscription
+	// Active non-browsing without a recent-browsing anchor: zero favicon and zero subscription
 	await act(async () => {
 		root.render(
 			createElement(ActiveBrowserFavicon, {
 				active: true,
 				isBrowsing: false,
-				thinkingGap: false,
+				anchored: false,
 				sessionId: "sess-live",
 			}),
 		);
@@ -561,7 +560,6 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			createElement(ActiveBrowserFavicon, {
 				active: true,
 				isBrowsing: true,
-				thinkingGap: false,
 				sessionId: "sess-live",
 				browsingUrl: "https://site-a.example/",
 			}),
@@ -583,7 +581,6 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			createElement(ActiveBrowserFavicon, {
 				active: true,
 				isBrowsing: true,
-				thinkingGap: false,
 				sessionId: "sess-live",
 				browsingUrl: "https://site-b.example/",
 			}),
@@ -599,16 +596,17 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 	await act(async () => {
 		await new Promise((r) => setTimeout(r, 220));
 	});
-	assert.equal(container.querySelectorAll("img").length, 1);
 
-	// Thinking gap holds favicon for 400ms, then collapses cleanly
+	// A non-browser tool step inside the same active group: the recent-browsing
+	// anchor keeps the last site icon steady (no collapse/re-enter flicker).
 	await act(async () => {
 		root.render(
 			createElement(ActiveBrowserFavicon, {
 				active: true,
 				isBrowsing: false,
-				thinkingGap: true,
+				anchored: true,
 				sessionId: "sess-live",
+				browsingUrl: "https://site-b.example/",
 			}),
 		);
 	});
@@ -617,32 +615,31 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			.querySelector(".lo-activity-site-icon")
 			?.getAttribute("data-shown"),
 		"true",
-		"thinking gap must hold site favicon across brief inter-tool pauses",
+		"anchored non-browser step keeps the site icon shown",
 	);
 	await act(async () => {
-		await new Promise((r) => setTimeout(r, 440));
+		await new Promise((r) => setTimeout(r, 240));
 	});
 	assert.equal(
 		container
 			.querySelector(".lo-activity-site-icon")
 			?.getAttribute("data-shown"),
-		null,
-		"thinking gap must collapse after 400ms",
+		"true",
+		"anchored non-browser step must not collapse after the exit fade delay",
 	);
-	await act(async () => {
-		await new Promise((r) => setTimeout(r, 240));
-	});
-	assert.equal(container.querySelector("img"), null);
+	assert.equal(
+		container
+			.querySelector('[data-tour-tag="activity-site-favicon"]')
+			?.getAttribute("src"),
+		FAVICON_B,
+	);
 
-	// Regression m4: entering an active browsing call with validLiveSrc === null
-	// (including URL-less calls or tabs without a favicon) must clear heldSrc so
-	// a prior site's icon cannot flash back during a subsequent 400ms thinking gap.
+	// Returning to a browser call keeps the same slot and crossfades sites
 	await act(async () => {
 		root.render(
 			createElement(ActiveBrowserFavicon, {
 				active: true,
 				isBrowsing: true,
-				thinkingGap: false,
 				sessionId: "sess-live",
 				browsingUrl: "https://site-a.example/",
 			}),
@@ -654,12 +651,73 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			?.getAttribute("data-shown"),
 		"true",
 	);
+	assert.equal(
+		container
+			.querySelector('[data-tour-tag="activity-site-favicon"]')
+			?.getAttribute("src"),
+		FAVICON_A,
+	);
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 220));
+	});
+
+	// Anchor expires once browsing is no longer recent: hide immediately,
+	// unsubscribe, and drop the image after the 200ms exit fade.
+	const subscribedBeforeExpire = subscribeCalls;
+	await act(async () => {
+		root.render(
+			createElement(ActiveBrowserFavicon, {
+				active: true,
+				isBrowsing: false,
+				anchored: false,
+				sessionId: "sess-live",
+			}),
+		);
+	});
+	assert.equal(
+		container
+			.querySelector(".lo-activity-site-icon")
+			?.getAttribute("data-shown"),
+		null,
+		"expired anchor collapses the icon",
+	);
+	assert.equal(
+		subscribeCalls,
+		subscribedBeforeExpire,
+		"expired anchor stops subscribing to the projection",
+	);
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 240));
+	});
+	assert.equal(container.querySelector("img"), null);
+
+	// Regression m4: entering an active browsing call with no valid favicon
+	// (tabId with no matching tab) clears the prior site, and a following
+	// anchored step for that same target must NOT flash the prior site back.
 	await act(async () => {
 		root.render(
 			createElement(ActiveBrowserFavicon, {
 				active: true,
 				isBrowsing: true,
-				thinkingGap: false,
+				sessionId: "sess-live",
+				browsingUrl: "https://site-a.example/",
+			}),
+		);
+	});
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 20));
+	});
+	assert.equal(
+		container
+			.querySelector(".lo-activity-site-icon")
+			?.getAttribute("data-shown"),
+		"true",
+	);
+	await act(async () => {
+		root.render(
+			createElement(ActiveBrowserFavicon, {
+				active: true,
+				isBrowsing: true,
 				sessionId: "sess-live",
 				browsingUrl: null,
 				browsingTabId: 999,
@@ -678,8 +736,10 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			createElement(ActiveBrowserFavicon, {
 				active: true,
 				isBrowsing: false,
-				thinkingGap: true,
+				anchored: true,
 				sessionId: "sess-live",
+				browsingUrl: null,
+				browsingTabId: 999,
 			}),
 		);
 	});
@@ -688,7 +748,7 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			.querySelector(".lo-activity-site-icon")
 			?.getAttribute("data-shown"),
 		null,
-		"subsequent thinking gap must NOT flash back prior site's favicon (m4)",
+		"anchored step for the same unstyled target must NOT flash back the prior site favicon (m4)",
 	);
 	await act(async () => {
 		await new Promise((r) => setTimeout(r, 240));
@@ -700,11 +760,13 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			createElement(ActiveBrowserFavicon, {
 				active: true,
 				isBrowsing: true,
-				thinkingGap: false,
 				sessionId: "sess-live",
 				browsingUrl: "https://site-a.example/",
 			}),
 		);
+	});
+	await act(async () => {
+		await new Promise((r) => setTimeout(r, 20));
 	});
 	assert.equal(
 		container
@@ -717,7 +779,6 @@ test("ActiveBrowserFavicon handles zero-cost idle, enter, site-to-site swap, 400
 			createElement(ActiveBrowserFavicon, {
 				active: false,
 				isBrowsing: false,
-				thinkingGap: false,
 				sessionId: "sess-live",
 			}),
 		);
@@ -830,6 +891,95 @@ test("TurnSummary mounts ActiveBrowserFavicon as a sibling before IntentShimmer 
 		await new Promise((r) => setTimeout(r, 240));
 	});
 	assert.equal(container.querySelector(".lo-activity-site-icon"), null);
+
+	await unmount();
+});
+
+test("TurnSummary anchors the site favicon across a non-browser active tool while recentBrowsing is set", async () => {
+	publishStagedProjection({
+		tabs: [
+			makeTab({
+				tabId: 16,
+				url: "https://docs.example/api",
+				sessionId: "sess-anchor",
+				owner: "agent",
+				active: true,
+				favicon: FAVICON_A,
+			}),
+		],
+		pendingConsent: [],
+		approvedOrigins: [],
+	});
+
+	const nonBrowserTool = {
+		toolName: "read",
+		intent: "Reading API docs",
+		phase: "running",
+		summary: "docs.example/api",
+		op: "read",
+	};
+
+	await act(async () => {
+		root.render(
+			createElement(TurnSummary, {
+				recordIds: ["r1"],
+				anchorRecordId: "r1",
+				durationS: null,
+				actionCount: 2,
+				title: null,
+				active: true,
+				turnActive: true,
+				sessionId: "sess-anchor",
+				intents: ["Reading API docs"],
+				latestIntent: "Reading API docs",
+				activeTool: nonBrowserTool,
+				recentBrowsing: { browsingUrl: "https://docs.example/api" },
+				open: false,
+				onOpenChange: () => {},
+			}),
+		);
+	});
+
+	const slot = container.querySelector(".lo-activity-site-icon");
+	assert.equal(
+		slot?.getAttribute("data-shown"),
+		"true",
+		"recentBrowsing anchors the favicon during a non-browser active tool",
+	);
+	assert.equal(
+		container
+			.querySelector('[data-tour-tag="activity-site-favicon"]')
+			?.getAttribute("src"),
+		FAVICON_A,
+	);
+
+	// Without recentBrowsing the same non-browser active tool carries no icon.
+	await act(async () => {
+		root.render(
+			createElement(TurnSummary, {
+				recordIds: ["r1"],
+				anchorRecordId: "r1",
+				durationS: null,
+				actionCount: 2,
+				title: null,
+				active: true,
+				turnActive: true,
+				sessionId: "sess-anchor",
+				intents: ["Reading API docs"],
+				latestIntent: "Reading API docs",
+				activeTool: nonBrowserTool,
+				recentBrowsing: null,
+				open: false,
+				onOpenChange: () => {},
+			}),
+		);
+	});
+	assert.equal(
+		container
+			.querySelector(".lo-activity-site-icon")
+			?.getAttribute("data-shown"),
+		null,
+	);
 
 	await unmount();
 });

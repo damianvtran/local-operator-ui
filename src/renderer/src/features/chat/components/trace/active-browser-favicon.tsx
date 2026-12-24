@@ -1,18 +1,26 @@
 /**
  * Leading website favicon for the collapsed active tool-group header
- * (`TurnSummary` + `IntentShimmer`) while the agent is actively browsing.
+ * (`TurnSummary` + `IntentShimmer`) while the agent is browsing.
+ *
+ * WHY IT STAYS ANCHORED: a browsing run is rarely one uninterrupted `browser`
+ * call. Between two browser steps the group can run a `read`, an `edit`, or a
+ * thinking gap; deriving the icon from only the in-flight tool made it collapse
+ * and re-enter on every such step, so the header flickered. The anchor comes
+ * from the turn model's `recentBrowsing` (a browser call still among the last
+ * few tool rows): the last site icon stays put across those interleaved steps
+ * and only leaves once browsing is no longer recent or the group settles.
  *
  * DESIGN & PERFORMANCE CONTRACT:
  * - Zero subscription when idle or non-browsing: switches `useSyncExternalStore`
- *   to a no-op subscribe outside active browser calls (and their 400ms
- *   inter-tool thinking-gap hold) so settled/non-browsing rows pay zero store
- *   cost and never re-render on browser tab updates.
+ *   to a no-op subscribe outside active browser calls and their anchored
+ *   recent-browsing steps so settled/non-browsing rows pay zero store cost and
+ *   never re-render on browser tab updates.
  * - Mounted as a flex sibling BEFORE `<IntentShimmer>` so `.lo-intent-shimmer-wave`'s
  *   `background-clip: text` never clips or tints the full-color favicon.
  * - Smooth enter (180ms `inline-size` + `opacity`), site-to-site crossfade
- *   inside a fixed 16x16 grid cell, 400ms thinking-gap hold matching
- *   `IntentShimmer`, 200ms exit collapse/fade, and complete unmount once
- *   settled so settled tool groups carry zero leading icon or DOM nodes.
+ *   inside a fixed 16x16 grid cell, 200ms exit collapse/fade, and complete
+ *   unmount once settled so settled tool groups carry zero leading icon or DOM
+ *   nodes.
  */
 
 import type { BrowserTabView } from "@features/browser/hooks/use-browser-chrome";
@@ -24,7 +32,7 @@ import {
 import { cn } from "@shared/lib/utils";
 import { type FC, useEffect, useState, useSyncExternalStore } from "react";
 import { isSafeFaviconSrc } from "../../../../../../shared/favicon-url";
-import { EXIT_FADE_MS, THINKING_GAP_GRACE_MS } from "./intent-shimmer";
+import { EXIT_FADE_MS } from "./intent-shimmer";
 
 const CROSSFADE_MS = 180;
 const EMPTY_TABS: readonly BrowserTabView[] = [];
@@ -148,7 +156,13 @@ export function selectActiveBrowsingFavicon(
 export interface ActiveBrowserFaviconProps {
 	active: boolean;
 	isBrowsing: boolean;
-	thinkingGap: boolean;
+	/**
+	 * True while a recent tool in the active group was a browser call even though
+	 * the currently running tool is not. Anchors the last site favicon across
+	 * interleaved non-browser tool calls and thinking gaps so the header does not
+	 * flicker off and back on between browser steps.
+	 */
+	anchored?: boolean;
 	sessionId?: string | null;
 	browsingUrl?: string | null;
 	browsingTabId?: number | null;
@@ -157,62 +171,33 @@ export interface ActiveBrowserFaviconProps {
 export const ActiveBrowserFavicon: FC<ActiveBrowserFaviconProps> = ({
 	active,
 	isBrowsing,
-	thinkingGap,
+	anchored = false,
 	sessionId = null,
 	browsingUrl = null,
 	browsingTabId = null,
 }) => {
-	const [heldSrc, setHeldSrc] = useState<string | null>(null);
-	const [thinkingExpired, setThinkingExpired] = useState(false);
 	const [currentSrc, setCurrentSrc] = useState<string | null>(null);
 	const [outgoingSrc, setOutgoingSrc] = useState<string | null>(null);
 	const [failedSrc, setFailedSrc] = useState<string | null>(null);
 
-	// Subscribe ONLY while actively browsing or holding across an inter-tool
-	// thinking gap so settled/non-browsing rows pay zero projection overhead.
-	const shouldSubscribe =
-		active &&
-		(isBrowsing || (thinkingGap && heldSrc !== null && !thinkingExpired));
+	// Show while the active group is in a browser call OR still anchored to a
+	// recent one. Subscribe ONLY then so settled/non-browsing rows pay zero
+	// projection overhead.
+	const wantsIcon = active && (isBrowsing || anchored);
 	const { state } = useSyncExternalStore(
-		shouldSubscribe ? subscribeBrowserProjection : NOOP_SUBSCRIBE,
-		shouldSubscribe ? readBrowserProjection : READ_EMPTY,
-		shouldSubscribe ? readBrowserProjection : READ_EMPTY,
+		wantsIcon ? subscribeBrowserProjection : NOOP_SUBSCRIBE,
+		wantsIcon ? readBrowserProjection : READ_EMPTY,
+		wantsIcon ? readBrowserProjection : READ_EMPTY,
 	);
-
-	const resolvedLiveSrc =
-		active && isBrowsing
-			? selectActiveBrowsingFavicon(state?.tabs ?? EMPTY_TABS, {
-					sessionId,
-					browsingUrl,
-					browsingTabId,
-				})
-			: null;
-	const validLiveSrc =
-		resolvedLiveSrc !== null && resolvedLiveSrc !== failedSrc
-			? resolvedLiveSrc
-			: null;
-
-	// Synchronize render-time state transitions without a 1-frame stale flash:
-	// - Entering a non-browsing tool or settling immediately clears the hold.
-	// - Returning to a browser call clears any expired thinking-gap latch.
-	if (!active || (!isBrowsing && !thinkingGap)) {
-		if (heldSrc !== null) setHeldSrc(null);
-		if (thinkingExpired) setThinkingExpired(false);
-	} else if (isBrowsing) {
-		if (thinkingExpired) setThinkingExpired(false);
-		if (validLiveSrc !== null) {
-			if (heldSrc !== validLiveSrc) setHeldSrc(validLiveSrc);
-		} else if (heldSrc !== null) {
-			setHeldSrc(null);
-		}
-	}
-
+	const resolvedSrc = wantsIcon
+		? selectActiveBrowsingFavicon(state?.tabs ?? EMPTY_TABS, {
+				sessionId,
+				browsingUrl,
+				browsingTabId,
+			})
+		: null;
 	const desiredSrc =
-		active && isBrowsing
-			? validLiveSrc
-			: active && thinkingGap && !thinkingExpired && heldSrc !== failedSrc
-				? heldSrc
-				: null;
+		resolvedSrc !== null && resolvedSrc !== failedSrc ? resolvedSrc : null;
 
 	if (desiredSrc !== null && currentSrc !== desiredSrc) {
 		if (currentSrc !== null) {
@@ -220,26 +205,6 @@ export const ActiveBrowserFavicon: FC<ActiveBrowserFaviconProps> = ({
 		}
 		setCurrentSrc(desiredSrc);
 	}
-
-	// Hold the last site favicon for 400ms across brief inter-tool thinking gaps
-	// (matching `IntentShimmer`'s `THINKING_GAP_GRACE_MS`) so consecutive browser
-	// tool calls stay visually steady without stutter.
-	useEffect(() => {
-		if (
-			!active ||
-			isBrowsing ||
-			!thinkingGap ||
-			heldSrc === null ||
-			thinkingExpired
-		) {
-			return;
-		}
-		const timer = setTimeout(() => {
-			setThinkingExpired(true);
-			setHeldSrc(null);
-		}, THINKING_GAP_GRACE_MS);
-		return () => clearTimeout(timer);
-	}, [active, isBrowsing, thinkingGap, heldSrc, thinkingExpired]);
 
 	// Keep the outgoing image mounted during the 200ms exit collapse/fade, then
 	// unmount completely so settled tool bars carry zero leading DOM nodes.
@@ -292,7 +257,6 @@ export const ActiveBrowserFavicon: FC<ActiveBrowserFaviconProps> = ({
 						data-tour-tag="activity-site-favicon"
 						onError={() => {
 							setFailedSrc(currentSrc);
-							if (heldSrc === currentSrc) setHeldSrc(null);
 						}}
 						className={cn(
 							"col-start-1 row-start-1 size-4 rounded-xs object-contain",
