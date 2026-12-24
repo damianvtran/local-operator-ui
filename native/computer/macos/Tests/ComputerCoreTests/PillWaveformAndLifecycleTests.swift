@@ -185,13 +185,13 @@ struct PillWaveformAndLifecycleTests {
             #expect(result.applied)
         }
         try await cue(.listening, "try_again") // passive filter from an older host
-        #expect(row.showsWaveform)
+        #expect(row.showsWaveform && !row.waveformView.isProcessing)
         try await cue(.verifying)
-        #expect(!row.showsWaveform)
+        #expect(row.showsWaveform && row.waveformView.isProcessing)
         try await cue(.listening, "try_again") // Verification alone does not imply an attempted command either.
-        #expect(row.showsWaveform)
+        #expect(row.showsWaveform && !row.waveformView.isProcessing)
         try await cue(.listening)
-        #expect(row.showsWaveform)
+        #expect(row.showsWaveform && !row.waveformView.isProcessing)
     }
 
     @Test("Only the current Stage A utterance can become an editable, unsent draft",
@@ -2115,12 +2115,437 @@ struct PillWaveformAndLifecycleTests {
             context: context,
             params: VoiceCueParams(bindingId: nextId.bindingId, cue: .verifying, voiceCapture: nextId)
         )
-        #expect(verifying.applied && row.currentLiveCueForTesting == .verifying && !row.showsWaveform)
+        #expect(verifying.applied && row.currentLiveCueForTesting == .verifying && row.showsWaveform && row.waveformView.isProcessing)
         let disableToggle = try await app.handleVoiceToggle(
             context: context,
             params: VoiceToggleParams(enabled: false, bindingId: nextId.bindingId, voiceCapture: nextId)
         )
-        #expect(disableToggle.enabled == false && row.currentLiveCueForTesting == nil)
+        #expect(disableToggle.enabled == false && row.currentLiveCueForTesting == nil && !row.waveformView.isProcessing)
+    }
+
+    @Test("PillWaveformEngine processing waveform sweeps smoothly, mirrors RTL, respects Reduce Motion, and blends parallel speech")
+    func processingWaveformMath() {
+        let count = PillWaveformEngine.defaultBarCount
+        // 1. Quiet processing baseline stays strictly above idle 3pt dot and within [4pt, 13pt].
+        for phase in [0.0, 0.2, 0.35, 0.72, 1.0] {
+            for idx in 0..<count {
+                let h = PillWaveformEngine.processingBarHeight(
+                    at: idx,
+                    level: 0.0,
+                    phaseSeconds: phase,
+                    reducedMotion: false
+                )
+                let blend = PillWaveformEngine.processingAccentBlend(
+                    at: idx,
+                    level: 0.0,
+                    phaseSeconds: phase,
+                    reducedMotion: false
+                )
+                #expect(h >= PillWaveformEngine.processingBaselineHeight - 0.001)
+                #expect(h <= PillWaveformEngine.processingPeakHeight + 0.001)
+                #expect(h > PillWaveformGeometry.minBarHeight)
+                #expect(blend >= PillWaveformEngine.processingBaseAccent - 0.001 && blend <= 1.0001)
+            }
+        }
+
+        // 2. Traveling crest moves monotonically from leading half (t=0.35) to trailing half (t=0.72).
+        let heightsF1 = (0..<count).map {
+            PillWaveformEngine.processingBarHeight(at: $0, level: 0.0, phaseSeconds: 0.35, reducedMotion: false)
+        }
+        let heightsF2 = (0..<count).map {
+            PillWaveformEngine.processingBarHeight(at: $0, level: 0.0, phaseSeconds: 0.72, reducedMotion: false)
+        }
+        let peakIdxF1 = heightsF1.enumerated().max(by: { $0.element < $1.element })?.offset ?? -1
+        let peakIdxF2 = heightsF2.enumerated().max(by: { $0.element < $1.element })?.offset ?? -1
+        #expect(peakIdxF1 >= 0 && peakIdxF1 < count / 2)
+        #expect(peakIdxF2 > count / 2 && peakIdxF2 < count)
+        #expect(heightsF1[peakIdxF1] > 12.0 && heightsF2[peakIdxF2] > 12.0)
+
+        // 3. Exact RTL mirror symmetry for both height and accent blend.
+        for idx in 0..<count {
+            let mirror = count - 1 - idx
+            let hLTR = PillWaveformEngine.processingBarHeight(
+                at: idx, level: 0.0, phaseSeconds: 0.35, reducedMotion: false, isRTL: false
+            )
+            let hRTL = PillWaveformEngine.processingBarHeight(
+                at: mirror, level: 0.0, phaseSeconds: 0.35, reducedMotion: false, isRTL: true
+            )
+            let bLTR = PillWaveformEngine.processingAccentBlend(
+                at: idx, level: 0.0, phaseSeconds: 0.35, reducedMotion: false, isRTL: false
+            )
+            let bRTL = PillWaveformEngine.processingAccentBlend(
+                at: mirror, level: 0.0, phaseSeconds: 0.35, reducedMotion: false, isRTL: true
+            )
+            #expect(abs(hLTR - hRTL) < 0.0001)
+            #expect(abs(bLTR - bRTL) < 0.0001)
+        }
+
+        // 4. Reduce Motion renders a phase-invariant, symmetric center-weighted arch.
+        let center = count / 2
+        for idx in 0..<count {
+            let hA = PillWaveformEngine.processingBarHeight(
+                at: idx, level: 0.0, phaseSeconds: 0.15, reducedMotion: true
+            )
+            let hB = PillWaveformEngine.processingBarHeight(
+                at: idx, level: 0.0, phaseSeconds: 0.85, reducedMotion: true
+            )
+            #expect(abs(hA - hB) < 0.0001)
+            #expect(hA > PillWaveformGeometry.minBarHeight)
+        }
+        let rmCenter = PillWaveformEngine.processingBarHeight(at: center, level: 0.0, phaseSeconds: 0.0, reducedMotion: true)
+        let rmEdge = PillWaveformEngine.processingBarHeight(at: 0, level: 0.0, phaseSeconds: 0.0, reducedMotion: true)
+        let rmOtherEdge = PillWaveformEngine.processingBarHeight(at: count - 1, level: 0.0, phaseSeconds: 0.0, reducedMotion: true)
+        #expect(rmCenter > rmEdge && abs(rmEdge - rmOtherEdge) < 0.0001)
+
+        // 5. Parallel follow-up speech (level=0.65) takes max(processing, live) and boosts accent blend immediately.
+        let geom = PillWaveformGeometry(laneWidth: 232.0)
+        #expect(geom.capsuleCount == count)
+        for idx in 0..<count {
+            let quietProc = geom.processingBarHeight(at: idx, level: 0.0, phaseSeconds: 0.35, reducedMotion: false)
+            let liveProc = geom.processingBarHeight(at: idx, level: 0.65, phaseSeconds: 0.35, reducedMotion: false)
+            let pureLive = geom.barHeight(at: idx, level: 0.65, phaseSeconds: 0.35, reducedMotion: false)
+            let liveBlend = geom.processingAccentBlend(at: idx, level: 0.65, phaseSeconds: 0.35, reducedMotion: false)
+            #expect(liveProc >= quietProc - 0.001)
+            #expect(liveProc >= pureLive - 0.001)
+            #expect(liveBlend >= min(1.0, CGFloat(0.65) * 1.15) - 0.001)
+        }
+        // Center capsule rises above processingPeakHeight when speaking loudly mid-processing.
+        let centerParallel = geom.processingBarHeight(at: center, level: 0.85, phaseSeconds: 0.35, reducedMotion: true)
+        #expect(centerParallel > PillWaveformEngine.processingPeakHeight)
+    }
+
+    @Test("PillRowView in verifying shows processing waveform without literal checking text while reconnecting and retry keep text cues")
+    @MainActor
+    func pillRowVerifyingWaveformContract() {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let row = PillRowView(frame: NSRect(x: 0, y: 0, width: 352, height: 40))
+        row.layoutSubtreeIfNeeded()
+
+        row.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .verifying)
+        #expect(row.showsWaveform)
+        #expect(!row.waveformView.isHidden)
+        #expect(row.waveformView.isProcessing)
+        #expect(row.inputField.placeholderAttributedString == nil)
+        #expect((row.micButton.accessibilityValue() as? String) == L10n.t("pill.mic.a11y_verifying"))
+
+        // Parallel follow-up speech keeps processing waveform mounted with verifiedSpeech + processing both active.
+        row.update(micState: .speechDetected, taskState: .idle, partialSpeech: nil, liveCue: .verifying)
+        #expect(row.showsWaveform && row.waveformView.isProcessing && row.waveformView.isVerifiedSpeech)
+
+        // Working turn never displays literal checking text even if verifying is passed.
+        row.update(micState: .listening, taskState: .thinking(step: "Working"), partialSpeech: nil, liveCue: .verifying)
+        #expect(!row.showsWaveform && !row.waveformView.isProcessing)
+        #expect(row.inputField.placeholderAttributedString?.string == L10n.t("pill.placeholder.steer"))
+
+        // Reconnecting and retry continue to display their explicit status text cues.
+        row.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .reconnecting)
+        #expect(!row.showsWaveform && row.waveformView.isHidden && !row.waveformView.isProcessing)
+        #expect(row.inputField.placeholderAttributedString?.string == L10n.t("pill.placeholder.reconnecting"))
+
+        row.update(micState: .listening, taskState: .idle, partialSpeech: nil, liveCue: .retry)
+        #expect(!row.showsWaveform && row.waveformView.isHidden && !row.waveformView.isProcessing)
+        #expect(row.inputField.placeholderAttributedString?.string == L10n.t("pill.placeholder.retry"))
+    }
+
+    @Test("handleVoiceCue(.settled) and handleVoiceCue(.listening) always clear verifying even if applyVerifiedSpeech returns false")
+    @MainActor
+    func handleVoiceCueSettledAndListeningClearVerifying() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: try #require(id.requestId), accepted: true, voiceCapture: id)
+        )
+        _ = try await app.handleVoiceStream(
+            context: context,
+            params: VoiceStreamParams(bindingId: id.bindingId, streamMode: true, voiceCapture: id)
+        )
+
+        // 1. Enter verifying -> transition to working -> settled MUST clear verifying cleanly when returning to idle.
+        let v1 = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .verifying, voiceCapture: id)
+        )
+        #expect(v1.applied && row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
+
+        let reqId = "11111111-1111-4111-8111-111111111111"
+        let w1 = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .working, requestId: reqId, voiceCapture: id, userText: "Open Mail")
+        )
+        #expect(w1.applied && row.currentLiveCueForTesting == nil)
+
+        let settled = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .settled, requestId: reqId, voiceCapture: id)
+        )
+        #expect(settled.applied && row.currentLiveCueForTesting == nil && row.showsWaveform && !row.waveformView.isProcessing)
+
+        // 2. Enter verifying, then disable voiceManager capture directly so `applyVerifiedSpeech` returns false:
+        //    `handleVoiceCue(.listening)` MUST still clear `currentLiveCue` and `pillController` verifying state!
+        let v2 = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .verifying, voiceCapture: id)
+        )
+        #expect(v2.applied && row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
+
+        coordinator.disable(discardStream: true)
+        let listeningRes = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .listening, voiceCapture: id)
+        )
+        #expect(listeningRes.applied == false)
+        #expect(row.currentLiveCueForTesting == nil && !row.waveformView.isProcessing)
+    }
+
+    @Test("Swift verifying watchdog self-heals stuck verifying cue and cancels cleanly when superseded")
+    @MainActor
+    func swiftVerifyingWatchdogRecoveryAndCancel() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator),
+            verifyingWatchdogTimeoutSeconds: 0.12
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: try #require(id.requestId), accepted: true, voiceCapture: id)
+        )
+        _ = try await app.handleVoiceStream(
+            context: context,
+            params: VoiceStreamParams(bindingId: id.bindingId, streamMode: true, voiceCapture: id)
+        )
+
+        // 1. Stuck .verifying auto-clears once the watchdog expires.
+        let v1 = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .verifying, voiceCapture: id)
+        )
+        #expect(v1.applied && row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
+
+        try await Task.sleep(nanoseconds: 250_000_000)
+        #expect(row.currentLiveCueForTesting == nil)
+        #expect(row.showsWaveform && !row.waveformView.isProcessing)
+
+        // 2. Superseded watchdog (verifying -> reconnecting -> verifying) cancels cleanly without cutting off newer cue.
+        _ = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .verifying, voiceCapture: id)
+        )
+        try await Task.sleep(nanoseconds: 70_000_000)
+        _ = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: id.bindingId, cue: .reconnecting, voiceCapture: id)
+        )
+        try await Task.sleep(nanoseconds: 90_000_000)
+        #expect(row.currentLiveCueForTesting == .reconnecting, "Cancelled verifying watchdog must not clear .reconnecting")
+    }
+
+    @Test("Stage A back-to-back utterances keep processing waveform active in parallel until all acks drain")
+    @MainActor
+    func stageAParallelUtterancesKeepProcessingWaveform() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: false)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        #expect(row.showsWaveform && !row.waveformView.isProcessing)
+
+        let phrase = (0..<3_200).map { Int16(6500 * sin(Double($0) * 0.137)) } + [Int16](repeating: 0, count: 6_400)
+        backend.pushPCM(phrase)
+        #expect(app.pendingStageAUtteranceCountForTesting == 1)
+        #expect(row.showsWaveform && row.waveformView.isProcessing && row.currentLiveCueForTesting == .verifying)
+
+        // Speak a second phrase while phrase #1 is still awaiting /direct/ack.
+        backend.pushPCM(phrase)
+        #expect(app.pendingStageAUtteranceCountForTesting == 2)
+        #expect(row.showsWaveform && row.waveformView.isProcessing)
+
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let utterances = events.events.filter { $0.kind == .voiceUtterance }
+        #expect(utterances.count == 2)
+        let req1 = try #require(utterances[0].requestId)
+        let req2 = try #require(utterances[1].requestId)
+
+        // Phrase #1 filtered (empty): phrase #2 is still pending so processing waveform MUST stay active!
+        _ = try await app.handleDirectAck(context: context, params: DirectAckParams(requestId: req1, accepted: true))
+        #expect(app.pendingStageAUtteranceCountForTesting == 1)
+        #expect(row.showsWaveform && row.waveformView.isProcessing)
+
+        // Phrase #2 filtered (empty): queue drains to 0 so processing waveform returns cleanly to idle listening!
+        _ = try await app.handleDirectAck(context: context, params: DirectAckParams(requestId: req2, accepted: true))
+        #expect(app.pendingStageAUtteranceCountForTesting == 0)
+        #expect(row.showsWaveform && !row.waveformView.isProcessing && row.currentLiveCueForTesting == nil)
+    }
+
+    @Test("Stage A utterance emitted while working arms verifying watchdog when working turn settles to idle")
+    @MainActor
+    func stageAUtteranceWhileWorkingArmsWatchdogOnSettle() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator),
+            verifyingWatchdogTimeoutSeconds: 0.14
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: false)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+
+        let phrase = (0..<3_200).map { Int16(6500 * sin(Double($0) * 0.137)) } + [Int16](repeating: 0, count: 6_400)
+        backend.pushPCM(phrase)
+        let ev1 = try await app.handleDirectEvents(context: context, params: poll)
+        let req1 = try #require(ev1.events.last(where: { $0.kind == .voiceUtterance })?.requestId)
+        let bindingId = try #require(ev1.events.last(where: { $0.kind == .voiceUtterance })?.bindingId)
+
+        // Admit phrase #1 so Turn 1 enters `.thinking` (cancelling the watchdog).
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: req1, accepted: true, partialTranscript: "Open Mail")
+        )
+        #expect(!app.isVerifyingWatchdogArmedForTesting)
+
+        // Speak phrase #2 while Turn 1 is still working: queued in pendingStageARequestIds, but
+        // effectiveCue is nil while working so watchdog stays disarmed until Turn 1 settles.
+        backend.pushPCM(phrase)
+        #expect(app.pendingStageAUtteranceCountForTesting == 1)
+        #expect(!app.isVerifyingWatchdogArmedForTesting)
+
+        // Turn 1 settles via `.settled` while phrase #2 is still unacked:
+        // effectiveCue transitions nil -> .verifying AND syncVerifyingWatchdog MUST arm the watchdog!
+        let settled = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: bindingId, cue: .settled, requestId: req1)
+        )
+        #expect(settled.applied)
+        #expect(row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
+        #expect(app.isVerifyingWatchdogArmedForTesting)
+
+        // Wait for the armed watchdog to expire and auto-recover Swift out of stuck `.verifying`.
+        try await Task.sleep(nanoseconds: 280_000_000)
+        #expect(app.pendingStageAUtteranceCountForTesting == 0)
+        #expect(row.currentLiveCueForTesting == nil && !row.waveformView.isProcessing)
+    }
+
+    @Test("Queued Stage A phrase #2 receiving accepted: false after phrase #1 settled surfaces rejection cleanly")
+    @MainActor
+    func queuedStageAPhrase2RejectionSurfacesAfterPhrase1Settled() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let context = AuthenticatedRequestContext(
+            requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true
+        )
+        let poll = DirectEventsParams(hostVoiceRouting: false)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        defer { pill.onEscape?() }
+
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+
+        let phrase = (0..<3_200).map { Int16(6500 * sin(Double($0) * 0.137)) } + [Int16](repeating: 0, count: 6_400)
+        backend.pushPCM(phrase)
+        backend.pushPCM(phrase)
+
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let utterances = events.events.filter { $0.kind == .voiceUtterance }
+        #expect(utterances.count == 2)
+        let req1 = try #require(utterances[0].requestId)
+        let req2 = try #require(utterances[1].requestId)
+        let bindingId = try #require(utterances[0].bindingId)
+
+        // Phrase #1 is admitted, runs, and settles back to idle while phrase #2 is still pending.
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: req1, accepted: true, partialTranscript: "Open Notes")
+        )
+        let settled = try await app.handleVoiceCue(
+            context: context,
+            params: VoiceCueParams(bindingId: bindingId, cue: .settled, requestId: req1)
+        )
+        #expect(settled.applied)
+        #expect(app.pendingStageAUtteranceCountForTesting == 1)
+        #expect(row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
+
+        // Phrase #2 is then rejected (`accepted: false`): MUST surface the rejection error instead of swallowing it!
+        _ = try await app.handleDirectAck(
+            context: context,
+            params: DirectAckParams(requestId: req2, accepted: false, error: "Could not process voice request")
+        )
+        #expect(app.lastDirectAckRejectionForTesting == "Could not process voice request")
+        #expect(app.pendingStageAUtteranceCountForTesting == 0)
+        #expect(row.currentLiveCueForTesting == nil && !row.waveformView.isProcessing)
     }
 }
 

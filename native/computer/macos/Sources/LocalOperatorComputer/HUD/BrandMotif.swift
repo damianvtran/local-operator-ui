@@ -91,8 +91,9 @@ public enum MicCaptureState: Equatable, Sendable {
 }
 
 /// Voice Lock live states that sit between "listening" and "speech" and have no capture meaning
-/// of their own: the microphone is on. They only change the hint text and how lit the
-/// microphone looks, reusing the Pill's existing glyphs and inks (no new artwork, no animation).
+/// of their own: the microphone is on. `.verifying` renders the animated processing waveform motif
+/// in the input lane (static center-weighted arch under Reduce Motion), while `.retry` and
+/// `.reconnecting` display neutral status hint text using the Pill's existing glyphs and inks.
 public enum PillLiveCue: Equatable, Sendable {
     /// The user stopped speaking and the hub is deciding whether it was them.
     case verifying
