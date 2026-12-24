@@ -2445,12 +2445,21 @@ export type DesktopChildInputAck = {
  * One child's live readings for the reader's composer strip (§ 3.5).
  *
  * Read on demand rather than carried on every `JobState` row because the
- * effort rungs are per-model and the frame has a byte budget. `model` is the
- * child's own spec in the shape the parent's strip already reads
- * (`CanonicalModel`'s `provider`/`model_id`/`display_name`). The runtime's
- * `label` remains the selector; `effort_choices` are the rungs `/effort`
- * accepts on this child. Every field is optional on the read side because the
- * frame is wire data: a missing or malformed field is "unknown", never a crash.
+ * effort rungs are per-model and the frame has a byte budget.
+ *
+ * `model` is the EFFECTIVE (serving) spec, fallback-aware: the model actually
+ * answering the child, in the shape the parent's strip already reads
+ * (`CanonicalModel`'s `provider`/`model_id`/`display_name`). `effort`,
+ * `effort_choices` and `audio_capable` describe that effective spec too — the
+ * strip names the level in force on the model that is answering. The runtime's
+ * `label` remains the selector and `requested_label` the job's launch pin.
+ *
+ * `selected_model` is the child's SELECTED spec — what `/model` changes —
+ * beside the effective one above. It is additive on the wire, so an older
+ * backend omits it; for a settled child (no live child) it mirrors `model`.
+ *
+ * Every field is optional on the read side because the frame is wire data: a
+ * missing or malformed field is "unknown", never a crash.
  */
 export type DesktopChildStatus = {
 	job_id?: string;
@@ -2466,6 +2475,17 @@ export type DesktopChildStatus = {
 		model_id?: string | null;
 		label?: string | null;
 		requested_label?: string | null;
+		display_name?: string | null;
+	} | null;
+	/**
+	 * The child's SELECTED spec (what `/model` changes), beside the effective
+	 * `model` above. Absent on an older backend; mirrors `model` for a settled
+	 * child.
+	 */
+	selected_model?: {
+		provider?: string | null;
+		model_id?: string | null;
+		label?: string | null;
 		display_name?: string | null;
 	} | null;
 	effort?: string | null;
