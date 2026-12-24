@@ -181,16 +181,26 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 	};
 
 	// Memoised so a hover does not re-render the (memo) tables; review R5.
+	const hasPointNames =
+		Array.isArray(value.labels) && value.labels.length === value.data.length;
+	const pointName = (index: number) =>
+		hasPointNames ? value.labels?.[index] : undefined;
 	const dataColumns = useMemo(
 		() => [
+			...(hasPointNames ? [{ label: value.title, numeric: false }] : []),
 			{ label: value.xLabel, numeric: true },
 			{ label: value.yLabel, numeric: true },
 		],
-		[value.xLabel, value.yLabel],
+		[hasPointNames, value.title, value.xLabel, value.yLabel],
 	);
 	const dataRows = useMemo(
-		() => value.data.map(([x, y]) => [numbers.exact(x), numbers.exact(y)]),
-		[value.data, numbers],
+		() =>
+			value.data.map(([x, y], index) => [
+				...(hasPointNames ? [value.labels?.[index] ?? ""] : []),
+				numbers.exact(x),
+				numbers.exact(y),
+			]),
+		[hasPointNames, value.data, value.labels, numbers],
 	);
 
 	const readout = (() => {
@@ -199,7 +209,9 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 		const point = layout.points[activePoint];
 		const xText = numbers.exact(x);
 		const yText = numbers.exact(y);
+		const activeName = pointName(activePoint);
 		return {
+			heading: activeName,
 			anchor: { x: point.x, y: point.y - 6, below: point.y + 6 },
 			rows: [
 				{ label: value.xLabel, value: xText },
@@ -207,6 +219,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 			],
 			text: announce(
 				[
+					...(activeName ? [activeName] : []),
 					t("ui.chat.inline_chart.pair", { label: value.xLabel, value: xText }),
 					t("ui.chat.inline_chart.pair", { label: value.yLabel, value: yText }),
 					pointHighlighted(activePoint)
@@ -230,17 +243,33 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 	);
 	const highlightLabels = useMemo(
 		() =>
-			(value.highlight ?? []).flatMap(([x, y]) => [
-				t("ui.chat.inline_chart.pair", {
-					label: value.xLabel,
-					value: numbers.exact(x),
-				}),
-				t("ui.chat.inline_chart.pair", {
-					label: value.yLabel,
-					value: numbers.exact(y),
-				}),
-			]),
-		[value.highlight, value.xLabel, value.yLabel, numbers],
+			(value.highlight ?? []).flatMap(([x, y]) => {
+				const idx = value.data.findIndex(([px, py]) => px === x && py === y);
+				const names = value.labels;
+				const named =
+					idx >= 0 && names && names.length === value.data.length
+						? names[idx]
+						: undefined;
+				if (named) return [named];
+				return [
+					t("ui.chat.inline_chart.pair", {
+						label: value.xLabel,
+						value: numbers.exact(x),
+					}),
+					t("ui.chat.inline_chart.pair", {
+						label: value.yLabel,
+						value: numbers.exact(y),
+					}),
+				];
+			}),
+		[
+			value.highlight,
+			value.data,
+			value.labels,
+			value.xLabel,
+			value.yLabel,
+			numbers,
+		],
 	);
 	const exportActions = useMemo(
 		() => [
@@ -380,17 +409,69 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 										fillOpacity={highlighted ? 1 : 0.85}
 										className={cn(DIM_TRANSITION, highlighted && HIGHLIGHT_INK)}
 										opacity={
-											activePoint !== null && activePoint !== index ? DIM : 1
+											activePoint !== null
+												? activePoint !== index
+													? DIM
+													: 1
+												: hasHighlight && !highlighted
+													? 0.5
+													: 1
 										}
 									/>
 								);
 							})}
 						</g>
+						{(() => {
+							// On-plot names for highlighted points (Pareto frontier,
+							// outliers): ink emphasis + bold, never colour alone.
+							const placed: { x: number; y: number; w: number }[] = [];
+							const callouts: {
+								text: string;
+								x: number;
+								y: number;
+								anchor: "start" | "end";
+							}[] = [];
+							layout.points.forEach(({ x, y }, index) => {
+								const name = pointName(index);
+								if (!name || !pointHighlighted(index)) return;
+								const w = textWidth(name, font);
+								const anchor: "start" | "end" =
+									x + 9 + w > layout.x1 ? "end" : "start";
+								const tx = anchor === "end" ? x - 8 : x + 8;
+								let ty = y - 9;
+								for (let attempt = 0; attempt < 8; attempt++) {
+									const overlap = placed.find(
+										(p) =>
+											Math.abs(p.y - ty) < 14 &&
+											tx - (anchor === "end" ? w : 0) < p.x + p.w &&
+											tx + (anchor === "end" ? 0 : w) > p.x,
+									);
+									if (!overlap) break;
+									ty = overlap.y + 15;
+								}
+								ty = Math.max(layout.y0 + 11, Math.min(layout.y1 - 4, ty));
+								placed.push({ x: anchor === "end" ? tx - w : tx, y: ty, w });
+								callouts.push({ text: name, x: tx, y: ty, anchor });
+							});
+							return callouts.map((callout) => (
+								<text
+									key={`callout-${callout.text}`}
+									data-lo-scatter-callout={callout.text}
+									x={callout.x}
+									y={callout.y}
+									textAnchor={callout.anchor}
+									className="pointer-events-none fill-ink text-meta font-semibold"
+								>
+									{callout.text}
+								</text>
+							));
+						})()}
 					</svg>
 				)}
 				{readout && (
 					<ChartTooltip
 						anchor={readout.anchor}
+						heading={readout.heading}
 						width={width}
 						bottom={layout?.y1 ?? 0}
 						rows={readout.rows}

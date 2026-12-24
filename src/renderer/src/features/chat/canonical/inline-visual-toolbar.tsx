@@ -26,13 +26,26 @@ export type InlineVisualAction = {
 	run: () => Promise<void> | void;
 	/** Toast text when `run` rejects; falls back to the shared copy failure. */
 	failureMessage?: string;
+	/** "none" skips the success check (for state-changing controls, not copies). */
+	feedback?: "check" | "none";
+};
+
+/** A stateful toolbar control (e.g. the table search toggle), not a copy action. */
+export type InlineVisualToggle = {
+	id: string;
+	label: string;
+	icon: LucideIcon;
+	pressed: boolean;
+	onToggle: () => void;
 };
 
 export function InlineVisualToolbar({
 	actions,
+	toggles = [],
 	className,
 }: {
 	actions: readonly InlineVisualAction[];
+	toggles?: readonly InlineVisualToggle[];
 	className?: string;
 }) {
 	useI18nLocale();
@@ -52,6 +65,25 @@ export function InlineVisualToolbar({
 				className,
 			)}
 		>
+			{toggles.map((toggle) => {
+				const Icon = toggle.icon;
+				return (
+					<Tooltip key={toggle.id} content={toggle.label}>
+						<Button
+							type="button"
+							variant="ghost"
+							size="icon-sm"
+							data-lo-visual-toggle={toggle.id}
+							aria-label={toggle.label}
+							aria-pressed={toggle.pressed}
+							className={toggle.pressed ? "bg-accent-wash text-ink" : undefined}
+							onClick={toggle.onToggle}
+						>
+							<Icon aria-hidden="true" />
+						</Button>
+					</Tooltip>
+				);
+			})}
 			{actions.map((action) => {
 				const Icon = action.icon;
 				const isCopied = copied === action.id;
@@ -71,7 +103,7 @@ export function InlineVisualToolbar({
 							onClick={async () => {
 								try {
 									await action.run();
-									setCopied(action.id);
+									if (action.feedback !== "none") setCopied(action.id);
 								} catch {
 									showErrorToast(
 										action.failureMessage ?? t("ui.common.actions.copy_failed"),

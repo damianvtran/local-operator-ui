@@ -98,9 +98,16 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		() => highlightSet(value.highlight),
 		[value.highlight],
 	);
-	const hasHighlight = highlights.size > 0;
+	const highlightCols = useMemo(
+		() => highlightSet(value.highlightColumns),
+		[value.highlightColumns],
+	);
+	const hasHighlight = highlights.size > 0 || highlightCols.size > 0;
 	const rowHighlighted = (row: number) =>
-		hasHighlight && isHighlighted(highlights, value.rowLabels[row]);
+		highlights.size > 0 && isHighlighted(highlights, value.rowLabels[row]);
+	const colHighlighted = (column: number) =>
+		highlightCols.size > 0 &&
+		isHighlighted(highlightCols, value.columns[column]);
 
 	const domain = useMemo(() => {
 		const cells = value.rows.flat().filter((cell) => cell !== null);
@@ -250,10 +257,6 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 				.filter((row) => row >= 0),
 		[value.rowLabels, highlights],
 	);
-	const highlightLabels = useMemo(
-		() => value.highlight ?? [],
-		[value.highlight],
-	);
 	const exportActions = useMemo(
 		() => [
 			{
@@ -312,7 +315,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 			<ChartRoot
 				rootRef={rootRef}
 				titleId={titleId}
-				describedById={[highlightLabels.length > 0 ? highlightId : null, dataId]
+				describedById={[hasHighlight ? highlightId : null, dataId]
 					.filter(Boolean)
 					.join(" ")}
 				keys={marks.rootProps}
@@ -380,10 +383,19 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 							<text
 								key={`column-${column}`}
 								data-lo-chart-xlabel={column}
+								data-lo-chart-highlight={
+									colHighlighted(column) ? "true" : undefined
+								}
 								x={x}
 								y={layout.plotHeight + 16}
 								textAnchor={anchor}
-								className={cn("fill-ink-muted text-meta", DIM_TRANSITION)}
+								className={cn(
+									"text-meta",
+									colHighlighted(column)
+										? "fill-accent font-semibold"
+										: "fill-ink-muted",
+									DIM_TRANSITION,
+								)}
 								opacity={active && active.category !== column ? DIM : 1}
 							>
 								{text}
@@ -433,6 +445,24 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 										/>
 									) : null,
 								)}
+							{layout &&
+								value.columns.map((_, column) =>
+									colHighlighted(column) ? (
+										<rect
+											// biome-ignore lint/suspicious/noArrayIndexKey: columns are positional.
+											key={`highlight-col-${column}`}
+											data-lo-chart-highlight-col=""
+											x={layout.x0 + column * layout.slot + CELL_GAP / 2}
+											y={0}
+											width={Math.max(0, layout.slot - CELL_GAP)}
+											height={Math.max(0, layout.plotHeight - CELL_GAP / 2)}
+											rx={CELL_RADIUS}
+											fill="none"
+											strokeWidth={1.5}
+											className="stroke-accent"
+										/>
+									) : null,
+								)}
 						</g>
 					</svg>
 				)}
@@ -447,7 +477,13 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 				)}
 				<LiveRegion text={readout?.text ?? ""} />
 			</ChartRoot>
-			<ChartHighlights id={highlightId} labels={highlightLabels} />
+			<ChartHighlights
+				id={highlightId}
+				labels={[
+					...value.rowLabels.filter((_, row) => rowHighlighted(row)),
+					...value.columns.filter((_, column) => colHighlighted(column)),
+				]}
+			/>
 			<ChartData
 				describedById={dataId}
 				columns={dataColumns}

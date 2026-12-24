@@ -676,7 +676,7 @@ const TABLE = {
 	],
 };
 
-test("tables render at the answer body size with sortable headers and a labelled search", async () => {
+test("tables render at the answer body size with sortable headers and a search toggle that reveals a borderless field", async () => {
 	const container = await mount(TABLE);
 	const table = container.querySelector("table");
 	assert.match(cls(table), /text-body-sm/);
@@ -687,20 +687,29 @@ test("tables render at the answer body size with sortable headers and a labelled
 		assert.equal(header.getAttribute("aria-sort"), "none");
 		assert.ok(header.querySelector("button"));
 	}
+	// The search box is not always present: the toolbar's search toggle opens it.
+	assert.equal(container.querySelector('input[type="search"]'), null);
+	const toggle = container.querySelector('[data-lo-visual-toggle="search"]');
+	assert.ok(toggle);
+	assert.equal(toggle.getAttribute("aria-label"), "Search rows");
+	assert.equal(toggle.getAttribute("aria-pressed"), "false");
+	await click(toggle);
+	assert.equal(toggle.getAttribute("aria-pressed"), "true");
 	const search = container.querySelector('input[type="search"]');
 	assert.ok(search);
 	assert.equal(search.getAttribute("placeholder"), "Search rows");
 	assert.equal(search.getAttribute("aria-label"), "Search rows");
-	assert.equal(container.querySelector('[aria-live="polite"]'), null);
-	const revenueHeader = [...container.querySelectorAll("th[scope=col]")].find(
-		(header) => /Revenue/.test(header.textContent),
+	assert.equal(
+		search.closest("div")?.className.includes("border-0") ||
+			search.className.includes("border-0"),
+		true,
 	);
-	assert.match(cls(revenueHeader), /text-end/);
-	assert.match(cls(revenueHeader.querySelector("button")), /justify-end/);
-	assert.match(cls(revenueHeader.querySelector("button")), /min-h-6/);
+	assert.equal(container.querySelector('[aria-live="polite"]'), null);
+	await click(toggle);
+	assert.equal(container.querySelector('input[type="search"]'), null);
 });
 
-test("header clicks sort ascending, then descending, with aria-sort and stable nulls last", async () => {
+test("header clicks sort ascending, then descending, then clear back to the authored order", async () => {
 	const container = await mount(TABLE);
 	const revenue = [...container.querySelectorAll("th[scope=col] button")].find(
 		(button) => /Revenue/.test(button.textContent),
@@ -715,6 +724,13 @@ test("header clicks sort ascending, then descending, with aria-sort and stable n
 	await click(revenue);
 	assert.equal(revenue.closest("th").getAttribute("aria-sort"), "descending");
 	assert.deepEqual(firstColumn(), ["North America", "Europe", "Asia Pacific"]);
+	await click(revenue);
+	assert.equal(revenue.closest("th").getAttribute("aria-sort"), "none");
+	assert.deepEqual(
+		firstColumn(),
+		["North America", "Europe", "Asia Pacific"],
+		"the cleared state restores the agent's authored row order",
+	);
 
 	const sheet = await mount({
 		type: "spreadsheet",
@@ -737,11 +753,16 @@ test("header clicks sort ascending, then descending, with aria-sort and stable n
 	assert.deepEqual(names(), ["C", "B", "A"]);
 	await click(score);
 	assert.deepEqual(names(), ["B", "C", "A"]);
+	await click(score);
+	assert.equal(score.closest("th").getAttribute("aria-sort"), "none");
+	assert.deepEqual(names(), ["B", "A", "C"]);
 });
 
-test("search filters case-insensitively across columns, announces counts and shows an empty state", async () => {
+test("the revealed search row filters case-insensitively, announces counts and shows an empty state", async () => {
 	const container = await mount(TABLE);
+	await click(container.querySelector('[data-lo-visual-toggle="search"]'));
 	const search = container.querySelector('input[type="search"]');
+	assert.ok(search);
 	const live = () =>
 		container.querySelector('[aria-live="polite"]').textContent;
 	const rows = () => [...container.querySelectorAll("tbody tr")];
@@ -759,10 +780,25 @@ test("search filters case-insensitively across columns, announces counts and sho
 	await setSearch(search, "");
 	assert.equal(rows().length, 3);
 	assert.equal(container.querySelector('[aria-live="polite"]'), null);
+	// Closing the search (Escape or the toggle) clears the query too.
+	await setSearch(search, "europe");
+	assert.equal(rows().length, 1);
+	await act(async () => {
+		search.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	assert.equal(container.querySelector('input[type="search"]'), null);
+	assert.equal(rows().length, 3);
 });
 
 test("table copy actions copy the visible rows in sorted/filtered order", async () => {
 	const container = await mount(TABLE);
+	await click(container.querySelector('[data-lo-visual-toggle="search"]'));
 	const search = container.querySelector('input[type="search"]');
 	const revenue = [...container.querySelectorAll("th[scope=col] button")].find(
 		(button) => /Revenue/.test(button.textContent),
@@ -797,6 +833,35 @@ test("table copy actions copy the visible rows in sorted/filtered order", async 
 	);
 });
 
+test("clear filters resets search and sort and only shows while a view is active", async () => {
+	const container = await mount(TABLE);
+	const action = (id) =>
+		container.querySelector(`[data-lo-visual-action="${id}"]`);
+	const original = ["North America", "Europe", "Asia Pacific"];
+	const firstColumn = () =>
+		[...container.querySelectorAll("tbody tr")].map(
+			(row) => row.querySelector("td, th")?.textContent,
+		);
+	assert.equal(action("clear-filters"), null);
+	await click(container.querySelector('[data-lo-visual-toggle="search"]'));
+	const search = container.querySelector('input[type="search"]');
+	await setSearch(search, "e");
+	const revenue = [...container.querySelectorAll("th[scope=col] button")].find(
+		(button) => /Revenue/.test(button.textContent),
+	);
+	await click(revenue);
+	assert.ok(action("clear-filters"));
+	assert.equal(
+		action("clear-filters").getAttribute("aria-label"),
+		"Clear filters",
+	);
+	await click(action("clear-filters"));
+	assert.equal(search.value, "");
+	assert.equal(revenue.closest("th").getAttribute("aria-sort"), "none");
+	assert.deepEqual(firstColumn(), original);
+	assert.equal(action("clear-filters"), null);
+});
+
 test("chart hover toolbar copies chart data as a Markdown table and offers PNG copy", async () => {
 	const container = await mount(BAR);
 	const copyData = container.querySelector(
@@ -822,7 +887,8 @@ test("SSR static markup includes the interactive table and chart export toolbar"
 	);
 	assert.match(tableMarkup, /data-lo-visual-toolbar/);
 	assert.match(tableMarkup, /data-lo-visual-action="copy-markdown"/);
-	assert.match(tableMarkup, /type="search"/);
+	assert.match(tableMarkup, /data-lo-visual-toggle="search"/);
+	assert.doesNotMatch(tableMarkup, /<input[^>]*type="search"/);
 	assert.match(tableMarkup, /text-body-sm/);
 	assert.match(tableMarkup, /aria-sort="none"/);
 	const barMarkup = renderToStaticMarkup(

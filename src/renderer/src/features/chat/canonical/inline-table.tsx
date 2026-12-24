@@ -6,10 +6,11 @@ import { cn } from "@shared/lib/utils";
  * Heatmaps moved to their own cell renderer (`inline-heatmap-chart.tsx`).
  *
  * Tables read at the answer body step (`text-body-sm`, matching prose) and
- * are interactive: sortable column headers (numeric-aware, nulls last,
- * stable), a case-insensitive row search with a live filtered count, and a
- * hover/focus export toolbar that copies the visible rows as Markdown, CSV or
- * JSON.
+ * are interactive: sortable column headers cycle ascending → descending →
+ * original order (numeric-aware, nulls last, stable); the hover/focus toolbar
+ * carries a search toggle that reveals a borderless row filter, a
+ * clear-filters action while any view is active, and Markdown/CSV/JSON export
+ * of the visible rows.
  */
 import {
 	ArrowDown,
@@ -18,8 +19,10 @@ import {
 	Braces,
 	FileSpreadsheet,
 	FileText,
+	ListX,
+	Search,
 } from "lucide-react";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
 	type SortDirection,
 	copyTextToClipboard,
@@ -61,6 +64,9 @@ function InlineDataGrid({
 	sort,
 	onSort,
 	sheet,
+	highlightSet,
+	searchOpen,
+	onCloseSearch,
 }: {
 	titleId: string;
 	columns: string[];
@@ -72,39 +78,62 @@ function InlineDataGrid({
 	sort: TableSort | null;
 	onSort: (column: number) => void;
 	sheet?: boolean;
+	highlightSet?: ReadonlySet<string>;
+	searchOpen: boolean;
+	onCloseSearch: () => void;
 }) {
 	const locale = useI18nLocale();
 	const number = getGridNumberFormat(locale);
 	const hasRowHeader = Boolean(sheet);
 	const searching = query.trim().length > 0;
+	const searchRef = useRef<HTMLInputElement>(null);
+	useEffect(() => {
+		if (searchOpen) searchRef.current?.focus();
+	}, [searchOpen]);
 	return (
 		<section aria-labelledby={titleId} className="min-w-0">
-			<div
-				className={cn(
-					"mb-1.5 flex flex-wrap items-center gap-2",
-					searching ? "justify-between" : "justify-end",
-				)}
-			>
-				{searching && (
-					<span
-						aria-live="polite"
-						className="text-ink-muted text-meta tabular-nums"
+			{searchOpen && (
+				<div className="mb-1.5 flex flex-wrap items-center gap-2">
+					<div
+						className={cn(
+							"flex min-w-0 flex-1 items-center gap-2 rounded-sm px-1",
+							"has-[:focus-visible]:outline-solid has-[:focus-visible]:outline-2",
+							"has-[:focus-visible]:outline-accent has-[:focus-visible]:outline-offset-2",
+						)}
 					>
-						{t("ui.chat.canonical.inline_ui.table.rows_shown", {
-							shown: rows.length,
-							total,
-						})}
-					</span>
-				)}
-				<input
-					type="search"
-					value={query}
-					onChange={(event) => onQueryChange(event.target.value)}
-					placeholder={t("ui.chat.canonical.inline_ui.table.search")}
-					aria-label={t("ui.chat.canonical.inline_ui.table.search")}
-					className="h-7 w-44 rounded-sm border border-control bg-surface px-2 text-body-sm text-ink placeholder:text-ink-muted focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2"
-				/>
-			</div>
+						<Search
+							aria-hidden="true"
+							className="size-3.5 shrink-0 text-ink-dim"
+						/>
+						<input
+							ref={searchRef}
+							type="search"
+							value={query}
+							onChange={(event) => onQueryChange(event.target.value)}
+							onKeyDown={(event) => {
+								if (event.key === "Escape") {
+									event.preventDefault();
+									onCloseSearch();
+								}
+							}}
+							placeholder={t("ui.chat.canonical.inline_ui.table.search")}
+							aria-label={t("ui.chat.canonical.inline_ui.table.search")}
+							className="h-8 min-w-0 flex-1 border-0 bg-transparent p-0 text-body-sm text-ink outline-none placeholder:text-ink-dim"
+						/>
+					</div>
+					{searching && (
+						<span
+							aria-live="polite"
+							className="text-ink-muted text-meta tabular-nums"
+						>
+							{t("ui.chat.canonical.inline_ui.table.rows_shown", {
+								shown: rows.length,
+								total,
+							})}
+						</span>
+					)}
+				</div>
+			)}
 			{/* As with MarkdownTable, Chromium adds a keyboard stop only when
 			    this box actually scrolls. Fitting grids stay out of the tab order. */}
 			<div className="max-w-full overflow-x-auto focus-visible:outline-2 focus-visible:outline-accent focus-visible:-outline-offset-2">
@@ -173,37 +202,46 @@ function InlineDataGrid({
 								</td>
 							</tr>
 						) : (
-							Array.from(rows.entries(), ([index, row]) => (
-								<tr
-									key={`row-${index}`}
-									className={
-										hasRowHeader ? "divide-x divide-hairline" : undefined
-									}
-								>
-									{hasRowHeader && (
-										<th
-											scope="row"
-											className="whitespace-nowrap px-2 py-1.5 text-start font-medium text-ink-muted"
-										>
-											{number.format(index + 1)}
-										</th>
-									)}
-									{Array.from(row.entries(), ([position, cell]) => (
-										<td
-											key={`cell-${position}`}
-											className={
-												numeric[position]
-													? "whitespace-nowrap px-2 py-1.5 text-end align-top tabular-nums"
-													: "min-w-16 wrap-anywhere whitespace-pre-wrap px-2 py-1.5 align-top"
-											}
-										>
-											{typeof cell === "number"
-												? number.format(cell)
-												: (cell ?? "—")}
-										</td>
-									))}
-								</tr>
-							))
+							Array.from(rows.entries(), ([index, row]) => {
+								const highlighted =
+									highlightSet !== undefined &&
+									row[0] !== null &&
+									row[0] !== undefined &&
+									highlightSet.has(String(row[0]));
+								return (
+									<tr
+										key={`row-${index}`}
+										data-lo-table-highlight={highlighted ? "true" : undefined}
+										className={cn(
+											hasRowHeader && "divide-x divide-hairline",
+											highlighted && "bg-accent/10 font-semibold text-ink",
+										)}
+									>
+										{hasRowHeader && (
+											<th
+												scope="row"
+												className="whitespace-nowrap px-2 py-1.5 text-start font-medium text-ink-muted"
+											>
+												{number.format(index + 1)}
+											</th>
+										)}
+										{Array.from(row.entries(), ([position, cell]) => (
+											<td
+												key={`cell-${position}`}
+												className={
+													numeric[position]
+														? "whitespace-nowrap px-2 py-1.5 text-end align-top tabular-nums"
+														: "min-w-16 wrap-anywhere whitespace-pre-wrap px-2 py-1.5 align-top"
+												}
+											>
+												{typeof cell === "number"
+													? number.format(cell)
+													: (cell ?? "—")}
+											</td>
+										))}
+									</tr>
+								);
+							})
 						)}
 					</tbody>
 				</table>
@@ -217,6 +255,7 @@ export function InlineTable({ value }: { value: Table }) {
 	const locale = useI18nLocale();
 	const [query, setQuery] = useState("");
 	const [sort, setSort] = useState<TableSort | null>(null);
+	const [searchOpen, setSearchOpen] = useState(false);
 	const filtered = useMemo(
 		() => filterTableRows(value.rows, query),
 		[value.rows, query],
@@ -228,24 +267,50 @@ export function InlineTable({ value }: { value: Table }) {
 				: filtered,
 		[filtered, sort, locale],
 	);
+	const highlightRows = useMemo(
+		() => new Set(value.highlight ?? []),
+		[value.highlight],
+	);
 	const numeric = useMemo(
 		() => inferNumericColumns(value.columns, value.rows),
 		[value.columns, value.rows],
 	);
+	// Ascending → descending → cleared: the third click restores the authored
+	// (agent-generated) order instead of trapping the column in a toggle.
 	const onSort = (column: number) =>
-		setSort((previous) =>
-			previous?.column === column
-				? {
-						column,
-						direction: previous.direction === "asc" ? "desc" : "asc",
-					}
-				: { column, direction: "asc" },
-		);
+		setSort((previous) => {
+			if (previous?.column !== column) return { column, direction: "asc" };
+			if (previous.direction === "asc") return { column, direction: "desc" };
+			return null;
+		});
+	const closeSearch = () => {
+		setSearchOpen(false);
+		setQuery("");
+	};
+	const toggleSearch = () => {
+		if (searchOpen) closeSearch();
+		else setSearchOpen(true);
+	};
+	const hasActiveFilters = query.trim().length > 0 || sort !== null;
 	/* Copy actions take the CURRENT visible rows in their sorted/filtered
 	   order; with no search and no sort that is the full table in authored
 	   order. */
 	const actions = useMemo(
 		() => [
+			...(hasActiveFilters
+				? [
+						{
+							id: "clear-filters",
+							label: t("ui.library.filter.clear_filters"),
+							icon: ListX,
+							feedback: "none" as const,
+							run: () => {
+								setQuery("");
+								setSort(null);
+							},
+						},
+					]
+				: []),
 			{
 				id: "copy-markdown",
 				label: t("ui.chat.canonical.inline_ui.table.copy_markdown"),
@@ -266,7 +331,7 @@ export function InlineTable({ value }: { value: Table }) {
 				run: () => copyTextToClipboard(tableToJson(value.columns, visibleRows)),
 			},
 		],
-		[value.columns, visibleRows],
+		[value.columns, visibleRows, hasActiveFilters],
 	);
 	return (
 		<figure
@@ -279,7 +344,18 @@ export function InlineTable({ value }: { value: Table }) {
 			>
 				{value.title}
 			</figcaption>
-			<InlineVisualToolbar actions={actions} />
+			<InlineVisualToolbar
+				actions={actions}
+				toggles={[
+					{
+						id: "search",
+						label: t("ui.chat.canonical.inline_ui.table.search"),
+						icon: Search,
+						pressed: searchOpen,
+						onToggle: toggleSearch,
+					},
+				]}
+			/>
 			<InlineDataGrid
 				titleId={titleId}
 				columns={value.columns}
@@ -291,6 +367,9 @@ export function InlineTable({ value }: { value: Table }) {
 				sort={sort}
 				onSort={onSort}
 				sheet={value.type === "spreadsheet"}
+				highlightSet={highlightRows}
+				searchOpen={searchOpen}
+				onCloseSearch={closeSearch}
 			/>
 		</figure>
 	);
