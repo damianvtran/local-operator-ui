@@ -63,6 +63,10 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
     public typealias UserPointerUpdateHandler = @Sendable (CGPoint) -> Void
 
     public let pointerState: SharedPointerState
+    /// Memory-only, bounded passive trail of the operator's physical pointer (samples, click
+    /// markers, dwell anchors). Fed from `processCGEvent` only while the monitor is armed;
+    /// synthetic agent events never reach it; cleared on stop and lease disarm.
+    public let pointerTrail: PointerTrail
 
     private let lock = NSLock()
     private var monitoringLeaseActive = false
@@ -75,8 +79,12 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
     private var displayBoundsCachedAt: TimeInterval = -1
     private static let displayBoundsCacheTTLSeconds: TimeInterval = 1.0
 
-    public init(pointerState: SharedPointerState = SharedPointerState()) {
+    public init(
+        pointerState: SharedPointerState = SharedPointerState(),
+        pointerTrail: PointerTrail = PointerTrail()
+    ) {
         self.pointerState = pointerState
+        self.pointerTrail = pointerTrail
     }
 
     deinit {
@@ -120,6 +128,7 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
             )
         } else {
             pointerState.clearUserPointerLocationWhenIdle()
+            pointerTrail.clear()
         }
 
         if changed {
@@ -265,6 +274,7 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
         lock.unlock()
 
         pointerState.clearUserPointerLocationWhenIdle()
+        pointerTrail.clear()
 
         if let tap {
             CGEvent.tapEnable(tap: tap, enable: false)
@@ -344,6 +354,7 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
         guard Self.isTrackedPointerEvent(type) else {
             return
         }
+        let trackedLocation: CGPoint
         if let moved = pointerState.recordPhysicalMouseMoved(
             location: location,
             deltaX: deltaX,
@@ -351,9 +362,38 @@ public final class PhysicalInputMonitor: @unchecked Sendable {
             displayBounds: displayBounds,
             eventTimestampNs: eventTimestampNs,
             nowUptime: nowUptime
-        ), moved.mirrorShouldUpdate {
-            pointerHandler?(moved.location)
+        ) {
+            trackedLocation = moved.location
+            if moved.mirrorShouldUpdate {
+                pointerHandler?(moved.location)
+            }
+        } else {
+            trackedLocation = location
         }
+        // Passive pointer trail: physical events only (synthetic events returned above), recorded
+        // on the event-tap thread into a lock-guarded, memory-only ring buffer. No polling.
+        switch type {
+        case .leftMouseDown:
+            pointerTrail.recordClick(at: trackedLocation, t: nowUptime, button: .left)
+        case .rightMouseDown:
+            pointerTrail.recordClick(at: trackedLocation, t: nowUptime, button: .right)
+        case .otherMouseDown:
+            pointerTrail.recordClick(at: trackedLocation, t: nowUptime, button: .other)
+        default:
+            pointerTrail.recordPointer(at: trackedLocation, t: nowUptime)
+        }
+    }
+
+    /// Clears the passive pointer trail unconditionally (explicit stop paths).
+    public func clearPointerTrail() {
+        pointerTrail.clear()
+    }
+
+    /// Clears the passive pointer trail only when no lease is holding the monitor armed, so a
+    /// companion hide never discards context that an active computer session still owns.
+    public func clearPointerTrailIfIdle() {
+        let armed = lock.withLock { monitoringLeaseActive }
+        if !armed { pointerTrail.clear() }
     }
 
     /// Test helper enabling `monitoringLeaseActive` without registering a live macOS CGEventTap.

@@ -1708,6 +1708,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         } else {
             pillController?.hide(source: .directUI)
         }
+        // Companion hide: drop the passive pointer trail unless an active lease still owns it.
+        if !keepEditing {
+            physicalMonitor.clearPointerTrailIfIdle()
+        }
 
         guard stop else { return }
         if userInitiated {
@@ -1760,6 +1764,20 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         if context.invocationSource == .directUI, await supportsAccessibilityRepair.value {
             capabilities.append("accessibility_repair")
         }
+        // Passive user pointer context: physical pointer position (independent of synthetic
+        // injection), the display it is on, and the AX element under it (bounded hit-test,
+        // cached briefly so frequent status polls do not repeat AX IPC).
+        let pointerPoint = physicalMonitor.userPointerLocation ?? CGEvent(source: nil)?.location
+        let pointerElement: UserPointerElement? = if let pointerPoint {
+            await UserPointerProbe.elementUnderPointer(at: pointerPoint)
+        } else {
+            nil
+        }
+        let userPointer = UserPointerComposer.context(
+            point: pointerPoint,
+            displays: displays,
+            element: pointerElement
+        )
         return StatusResult(
             platform: "darwin",
             arch: arch,
@@ -1771,7 +1789,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             displays: displays,
             activeLease: leaseManager.statusLease(for: context),
             listening: voiceManager.isListening,
-            captureTier: captureEngine.currentCaptureTier
+            captureTier: captureEngine.currentCaptureTier,
+            userPointer: userPointer
         )
     }
 
@@ -1917,7 +1936,45 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     }
 
     public func handleObserve(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
+        let result = try await observeCore(context: context, params: params)
+        return await attachingPointerContext(to: result, params: params)
+    }
+
+    /// Captures `user_pointer` (and, when `pointer_history_s > 0`, the bounded passive
+    /// `pointer_trail`) at response time and attaches it to the observation. Bounded: the AX
+    /// element hit-test gives up after its budget and `nil` is returned for missing pieces.
+    private func attachingPointerContext(
+        to result: ObservationResult,
+        params: ObserveParams
+    ) async -> ObservationResult {
+        let requestedHistory = params.pointerHistoryS ?? 0
+        let point = physicalMonitor.userPointerLocation ?? CGEvent(source: nil)?.location
+        let element: UserPointerElement? = if let point {
+            await UserPointerProbe.elementUnderPointer(at: point)
+        } else {
+            nil
+        }
+        let displays: [Display]
+        if let cached = statusCacheLock.withLock({ cachedDisplays }) {
+            displays = cached
+        } else {
+            let queried = Self.queryDisplaysViaCoreGraphics()
+            statusCacheLock.withLock { cachedDisplays = queried }
+            displays = queried
+        }
+        let userPointer = UserPointerComposer.context(point: point, displays: displays, element: element)
+        guard requestedHistory > 0 else {
+            return result.withPointerContext(userPointer: userPointer, pointerTrail: nil)
+        }
+        let now = ProcessInfo.processInfo.systemUptime
+        let snapshot = physicalMonitor.pointerTrail.snapshot(spanSeconds: requestedHistory, now: now)
+        let trail = UserPointerComposer.trailPayload(from: snapshot, spanSeconds: requestedHistory)
+        return result.withPointerContext(userPointer: userPointer, pointerTrail: trail)
+    }
+
+    private func observeCore(context: AuthenticatedRequestContext, params: ObserveParams) async throws -> ObservationResult {
         try params.validateTargetRequirement()
+        try params.validatePointerHistory()
         let trimmedDisplayId = params.displayId?.trimmingCharacters(in: .whitespacesAndNewlines)
         let normalizedDisplayId = (trimmedDisplayId?.isEmpty == false) ? trimmedDisplayId : nil
 
