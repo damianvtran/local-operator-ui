@@ -1173,13 +1173,11 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 										? active.series === bar.series
 										: true);
 								const single = series.length === 1;
+								const seriesHighlighted =
+									hasHighlightSeries &&
+									isHighlighted(highlightedSeries, series[bar.series]?.label);
 								const highlighted =
-									categoryHighlighted(bar.category) ||
-									(hasHighlightSeries &&
-										isHighlighted(
-											highlightedSeries,
-											series[bar.series]?.label,
-										));
+									categoryHighlighted(bar.category) || seriesHighlighted;
 								return (
 									<path
 										key={`bar-${bar.category}-${bar.series}`}
@@ -1196,7 +1194,9 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 										fill="currentColor"
 										className={cn(
 											DIM_TRANSITION,
-											(single && isActive) || highlighted
+											(single &&
+												(isActive || categoryHighlighted(bar.category))) ||
+												seriesHighlighted
 												? HIGHLIGHT_INK
 												: SLOT_INK[bar.series],
 										)}

@@ -589,12 +589,23 @@ test("highlighted line, pie, series, scatter and heatmap render emphasis", async
 	assert.ok(legendBold, "highlightSeries bolds its legend entry");
 	assert.ok(series.querySelector("[data-lo-chart-highlight-band]"));
 	const seriesBars = [...series.querySelectorAll("path[fill=currentColor]")];
+	assert.equal(seriesBars.length, 6);
 	const highlightedBars = seriesBars.filter(
 		(bar) => bar.getAttribute("data-lo-chart-highlight") === "true",
 	);
-	assert.ok(highlightedBars.length >= 3, "highlightSeries bars are marked");
-	for (const bar of highlightedBars)
-		assert.match(cls(bar), /text-chart-bar-hover/);
+	// March (all series) plus the three Partners bars.
+	assert.equal(highlightedBars.length, 4);
+	// Only the highlighted series takes highlight ink; the category highlight
+	// on March must leave the other series readable in their slot inks.
+	assert.equal(
+		seriesBars.filter((bar) => /text-chart-bar-hover/.test(cls(bar))).length,
+		3,
+	);
+	assert.equal(
+		highlightedBars.filter((bar) => /text-chart-bar-hover/.test(cls(bar)))
+			.length,
+		3,
+	);
 	const seriesDesc = describedText(series)
 		.map((node) => node.textContent)
 		.join(" ");
