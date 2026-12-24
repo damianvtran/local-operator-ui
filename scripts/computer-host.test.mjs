@@ -6528,6 +6528,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 	];
 	const h = {
 		liveSupported: options.liveSupported ?? true,
+		noRelay: options.noRelay ?? false,
 		upgradeHoldGate: null,
 		warns: [],
 		info: [],
@@ -6937,6 +6938,7 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		},
 		onVoiceLockNotice: (notice) => h.notices.push(notice),
 		liveFlushDrainMs: options.liveFlushDrainMs ?? 600,
+		...(options.now ? { now: options.now } : {}),
 		log: {
 			info: (line) => h.info.push(line),
 			warn: (line) => h.warns.push(String(line)),
@@ -8315,6 +8317,315 @@ test("Stage B D1: live probe outage or unsupported fails open to Stage A, while 
 		h.noRelay = false;
 		h.noSession = false;
 	});
+});
+
+test("Stage B D1: single transient 503 or socket reset on live probe retries once and opens Live instead of downgrading to Stage A", async () => {
+	await withRoutedMic(async (h, press) => {
+		for (const failure of ["503", "reset"]) {
+			h.reset();
+			h.wsConnections.length = 0;
+			let probeAttempts = 0;
+			h.probe = (res) => {
+				probeAttempts += 1;
+				if (probeAttempts === 1) {
+					if (failure === "reset") return res.destroy();
+					res.writeHead(503, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						result: { voice_lock_live_supported: true },
+					}),
+				);
+			};
+
+			const event = press();
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "live" &&
+					h.wsConnections.length === 1 &&
+					h.streamRequests.length === 1,
+				5_000,
+				`Live recovery after single transient ${failure}`,
+			);
+			assert.equal(probeAttempts, 2, `retried once on transient ${failure}`);
+			assert.equal(
+				h.voiceToggleCalls.length,
+				0,
+				`no Stage A downgrade on ${failure}`,
+			);
+			assert.equal(h.streamRequests[0]?.stream_mode, true, failure);
+			assert.deepEqual(h.notices, [], failure);
+
+			// Cleanly stop live capture before the next iteration.
+			await h.manager.toggleVoice({
+				enabled: false,
+				bindingId: event.binding_id,
+			});
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().mode === "idle",
+				3_000,
+				`idle after stopping ${failure} live session`,
+			);
+		}
+
+		// Non-transient 4xx and 200 unsupported must NOT retry.
+		for (const nonRetryable of ["404", "unsupported"]) {
+			h.reset();
+			h.wsConnections.length = 0;
+			let probeAttempts = 0;
+			h.probe = (res) => {
+				probeAttempts += 1;
+				if (nonRetryable === "404") {
+					res.writeHead(404, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "not_found" }));
+					return;
+				}
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						result: { voice_lock_live_supported: false },
+					}),
+				);
+			};
+
+			const event = press();
+			await waitUntil(
+				() =>
+					h.voiceToggleCalls.some(
+						(p) => p.enabled === true && p.stream_mode === false,
+					),
+				5_000,
+				`Stage A fallback without retry for ${nonRetryable}`,
+			);
+			assert.equal(probeAttempts, 1, `must not retry on ${nonRetryable}`);
+			assert.equal(h.wsConnections.length, 0, nonRetryable);
+
+			await h.manager.toggleVoice({
+				enabled: false,
+				bindingId: event.binding_id,
+			});
+			assert.equal(
+				h.manager.getVoiceLockLiveState().mode,
+				"idle",
+				nonRetryable,
+			);
+		}
+		h.probe = null;
+	});
+});
+
+test("Stage B D1: caller cancel/revoke during live probe or retry backoff aborts immediately without a second request or opening Stage A/Live", async () => {
+	await withRoutedMic(async (h, press) => {
+		// 1. Cancel while attempt 1 is in flight (even if the server resets the socket): no retry, no Stage A/Live.
+		h.reset();
+		h.wsConnections.length = 0;
+		let inFlightAttempts = 0;
+		let held = null;
+		h.probe = (res) => {
+			inFlightAttempts += 1;
+			held = res;
+		};
+		const event = press();
+		await waitUntil(() => Boolean(held), 3_000, "attempt 1 held");
+		h.pushEvent({
+			kind: "direct_cancel",
+			binding_id: event.binding_id,
+			voice_capture: event.voice_capture,
+			reason: "stop_button",
+		});
+		await waitUntil(
+			() =>
+				h.cancelPlaybackCalls >= 1 &&
+				h.ackCalls.some(
+					(a) => a.request_id === event.request_id && !a.accepted,
+				),
+			3_000,
+			"revoked press cancelled",
+		);
+		held.destroy();
+		await new Promise((r) => setTimeout(r, 180));
+		assert.equal(inFlightAttempts, 1, "must not retry after caller cancel");
+		assert.equal(h.voiceSlotCalls.length, 0);
+		assert.equal(h.voiceToggleCalls.length, 0);
+		assert.equal(h.streamRequests.length, 0);
+		assert.equal(h.wsConnections.length, 0);
+
+		// 2. Abort during the retry backoff after a transient 503: returns immediately without attempt 2.
+		let backoffAttempts = 0;
+		const controller = new AbortController();
+		let abortTimer = null;
+		let abortedAt = 0;
+		h.probe = (res) => {
+			backoffAttempts += 1;
+			res.writeHead(503, { "content-type": "application/json" });
+			res.on("finish", () => {
+				if (backoffAttempts === 1) {
+					abortTimer = setTimeout(() => {
+						abortedAt = performance.now();
+						controller.abort();
+					}, 15);
+				}
+			});
+			res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+		};
+		try {
+			const relay = h.manager.getBackendRelay();
+			const result = await h.manager.fetchVoiceLiveSupport(
+				relay,
+				controller.signal,
+			);
+			const abortReturnMs = performance.now() - abortedAt;
+			assert.deepEqual(result, {
+				liveSupported: null,
+				activeSlotSessionId: null,
+			});
+			assert.ok(
+				abortedAt > 0 && abortReturnMs < 80,
+				`expected immediate abort during backoff, took ${abortReturnMs.toFixed(1)} ms`,
+			);
+			await new Promise((r) => setTimeout(r, 180));
+			assert.equal(
+				backoffAttempts,
+				1,
+				"must not fire attempt 2 when aborted during backoff",
+			);
+		} finally {
+			if (abortTimer) clearTimeout(abortTimer);
+			h.probe = null;
+		}
+	});
+});
+
+test("Stage B D1: refreshVoiceLiveSupport and enableVoice use short retry backoff instead of 60s TTL on missing relay or transient 503", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			let nowMs = 1_000_000;
+			let probeCalls = 0;
+			let probeMode = "503";
+			const h = await startLiveRound2Harness(host, dir, "probe-backoff", {
+				noRelay: true,
+				now: () => nowMs,
+			});
+			try {
+				h.probe = (res) => {
+					probeCalls += 1;
+					if (probeMode === "503") {
+						res.writeHead(503, { "content-type": "application/json" });
+						res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							result: { voice_lock_live_supported: true },
+						}),
+					);
+				};
+
+				// 1. Boot with missing relay: must not lock out background probe for 60s.
+				assert.equal(await h.manager.start(), true);
+				await waitUntil(
+					() => h.eventPolls.some((p) => p.host_voice_routing === false),
+					2_000,
+					"initial host_voice_routing: false declaration",
+				);
+				assert.equal(probeCalls, 0);
+				assert.equal(h.eventPolls.at(-1).host_voice_routing, false);
+
+				// Relay becomes available; still suppressed inside the 3s retry backoff.
+				h.noRelay = false;
+				nowMs += 2_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, 0);
+
+				// At +3s (well before 60s TTL), probe retries and gets 503 x2 -> liveSupported: null.
+				nowMs += 1;
+				h.manager.refreshVoiceLiveSupport();
+				assert.ok(h.manager.voiceLiveProbeInFlight);
+				await waitUntil(
+					() => !h.manager.voiceLiveProbeInFlight,
+					2_000,
+					"503 background probe completes",
+				);
+				assert.equal(probeCalls, 2, "single transient retry on 503");
+				assert.equal(h.eventPolls.at(-1).host_voice_routing, false);
+
+				// 2. After null probe result (503 x2), backoff is still 3s rather than 60s.
+				probeMode = "live";
+				nowMs += 2_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, 2);
+
+				nowMs += 1;
+				const pollsBeforeRecovery = h.eventPolls.length;
+				h.manager.refreshVoiceLiveSupport();
+				await waitUntil(
+					() =>
+						!h.manager.voiceLiveProbeInFlight &&
+						h.eventPolls
+							.slice(pollsBeforeRecovery)
+							.some((p) => p.host_voice_routing === true),
+					2_000,
+					"host_voice_routing flips to true promptly on recovery",
+				);
+				assert.equal(probeCalls, 3);
+
+				// 3. Definite boolean reading (true) is trusted for the full 60s TTL.
+				nowMs += 59_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, 3);
+
+				nowMs += 1;
+				h.manager.refreshVoiceLiveSupport();
+				await waitUntil(
+					() => !h.manager.voiceLiveProbeInFlight && probeCalls === 4,
+					2_000,
+					"probe re-runs after full 60s TTL",
+				);
+
+				// 4. enableVoice() with null probe result (503 x2) also uses 3s retry backoff, not 60s.
+				probeMode = "503";
+				const callsBeforeEnable = probeCalls;
+				const res = await h.manager.toggleVoice({
+					enabled: true,
+					bindingId: "backoff-enable-voice",
+				});
+				assert.equal(res.enabled, true);
+				assert.equal(probeCalls, callsBeforeEnable + 2);
+				await h.manager.toggleVoice({
+					enabled: false,
+					bindingId: "backoff-enable-voice",
+				});
+
+				probeMode = "live";
+				nowMs += 2_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, callsBeforeEnable + 2);
+
+				nowMs += 1;
+				h.manager.refreshVoiceLiveSupport();
+				await waitUntil(
+					() =>
+						!h.manager.voiceLiveProbeInFlight &&
+						probeCalls === callsBeforeEnable + 3,
+					2_000,
+					"background recovery runs 3s after enableVoice null probe",
+				);
+			} finally {
+				await h.close();
+			}
+		});
+	} finally {
+		cleanup();
+	}
 });
 
 const transientLiveClose = {

@@ -1492,6 +1492,12 @@ test("leaving a streaming tail by 1..24px releases the pin at once and is never 
 				// The compositor has already moved; a token wraps the reply
 				// below in the same frame, so the tail is now 22px further.
 				hook.setScrollTop(left);
+				// A reader's travel moves the row on screen by the same delta:
+				// this is what tells it apart from scroll anchoring, where the
+				// offset drops because layout moved content above the viewport
+				// while the row itself stays put (the hook samples the row at
+				// its last tail write for exactly that comparison).
+				hook.setRowTop(120 + departure);
 				hook.setScrollHeight(6022);
 				if (first === "scroll") hook.scrollEvent();
 				if (first === "resize") hook.triggerResize();
@@ -1516,6 +1522,104 @@ test("leaving a streaming tail by 1..24px releases the pin at once and is never 
 			});
 		}
 	}
+});
+
+/*
+ * THE OTHER SHAPE A LAYOUT DROP TAKES: the range GROWS while the offset falls.
+ *
+ * Scroll anchoring absorbs a reflow above the viewport by lowering scrollTop,
+ * and in the same frame a streamed chunk can grow the tail by more than the
+ * reflow removed. `departedTail`'s shorter-range guard therefore misses it: the
+ * offset is lower and not on the range, exactly what a departing reader
+ * presents. What separates them is the held top row: anchoring keeps its
+ * viewport offset, a reader's travel moves it by the same delta. Measured on
+ * the streaming-replay-bench before this test existed: a 6px drop inside a
+ * +124px chunk lost the pin after the first streamed chunk, and every commit
+ * afterwards paid a zero-drift anchor read.
+ */
+test("a scroll-anchored drop with a longer range keeps the pin; a moved row still releases it", (t) => {
+	const hook = mountHook({ ...START_OPTIONS, scrollHeight: 6000, fromTail: 0 });
+	t.after(hook.close);
+	assert.equal(hook.following, true);
+	// A first tail write records the top visible row as the comparison sample.
+	hook.setScrollHeight(6020);
+	hook.triggerResize();
+	assert.equal(hook.scrollTop, hook.range, "the streamed token is followed");
+	const tail = hook.scrollTop;
+	// A reflow above the viewport is absorbed by scroll anchoring: offset down 6
+	// with the row where it was, while 124px of reply streams in below.
+	hook.setScrollHeight(6020 + 124);
+	hook.setScrollTop(tail - 6);
+	hook.triggerResize();
+	assert.equal(
+		hook.following,
+		true,
+		"the held row did not move: layout, not reader",
+	);
+	assert.equal(
+		hook.scrollTop,
+		hook.range,
+		"the follower is carried to the new tail",
+	);
+	// The same offset drop with the row moved by the travel is the reader.
+	const written = hook.scrollTop;
+	hook.setScrollHeight(6020 + 124 + 124);
+	hook.setScrollTop(written - 6);
+	hook.setRowTop(120 + 6);
+	hook.triggerResize();
+	assert.equal(
+		hook.following,
+		false,
+		"the row moved: the reader left the tail",
+	);
+	assert.equal(
+		hook.scrollTop,
+		written - 6,
+		"no tail write against a departed reader",
+	);
+});
+
+/*
+ * A PIN RE-TAKEN IS A NEW VIEWPORT. The row sample must come from the pin's
+ * own viewport, not from the one before the reader left or before a
+ * scroll-to-tail flight landed. Each pin-take path seeds `tailAnchor` for that
+ * reason; without it the first anchoring drop after any re-pin reads the old
+ * row at a different offset as reader travel and releases the pin again.
+ */
+test("a pin re-taken by a scroll-to-tail landing seeds the anchor sample", (t) => {
+	const hook = mountHook({ ...START_OPTIONS, scrollHeight: 6000, fromTail: 0 });
+	t.after(hook.close);
+	hook.setScrollHeight(6020);
+	hook.triggerResize(); // a normal tail write seeds the sample in THIS viewport
+	const tail = hook.scrollTop;
+	// The flight lands lower in the conversation: the top row is now elsewhere
+	// on screen (the old sample measured it at offset 20, this viewport at 60).
+	hook.setRowTop(160);
+	hook.pinToTail();
+	// Then the same anchoring shape: offset down 6, row unmoved, 124px streamed.
+	hook.setScrollHeight(6020 + 124);
+	hook.setScrollTop(tail - 6);
+	hook.triggerResize();
+	assert.equal(hook.following, true, "the re-taken pin compared its own row");
+	assert.equal(hook.scrollTop, hook.range, "carried to the new tail");
+});
+
+test("scrolling back down to the tail seeds the anchor sample", (t) => {
+	const hook = mountHook({
+		...START_OPTIONS,
+		scrollHeight: 6000,
+		fromTail: 50,
+	});
+	t.after(hook.close);
+	assert.equal(hook.following, false);
+	const tail = hook.range;
+	reach(hook, tail); // the reader arrives at the tail: the pin is taken
+	assert.equal(hook.following, true, "arrived and re-pinned");
+	hook.setScrollHeight(6000 + 124);
+	hook.setScrollTop(tail - 6);
+	hook.triggerResize();
+	assert.equal(hook.following, true, "the re-pin compared its own row");
+	assert.equal(hook.scrollTop, hook.range, "carried to the new tail");
 });
 
 test("a close at the tail cannot grant a pin it does not own", async (t) => {

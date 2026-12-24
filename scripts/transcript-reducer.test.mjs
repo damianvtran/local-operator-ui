@@ -9866,3 +9866,84 @@ test("durable ask_timeout parses details.questions and lapsed_while_stopped and 
 	assert.deepEqual(legacy.questions, []);
 	assert.equal(legacy.lapsedWhileStopped, undefined);
 });
+
+test("subagent_end for an unannounced harness-internal child paints no notice", () => {
+	const event = {
+		type: "subagent_end",
+		job_id: "internal-h1",
+		label: "Contract verification (H1)",
+		status: "completed",
+		announced: false,
+	};
+	// Declared: the reducer must leave the very same state object untouched.
+	const fromEmpty = applyEvent(EMPTY_TRANSCRIPT, event, 10);
+	assert.equal(fromEmpty, EMPTY_TRANSCRIPT);
+	assert.equal(
+		fromEmpty.records.some((r) => r.id === "subagent:internal-h1"),
+		false,
+	);
+	assert.equal(
+		fromEmpty.records.some((r) => r.kind === "notice"),
+		false,
+		"no notice painted for the internal child",
+	);
+
+	// With conversation already on screen: the existing records are untouched
+	// and no completion notice is appended.
+	let state = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{ type: "message_start", message: user("u1", "hi") },
+		1,
+	);
+	state = applyEvent(
+		state,
+		{ type: "message_start", message: assistant("a1", "hello") },
+		2,
+	);
+	const withConversation = applyEvent(state, event, 11);
+	assert.equal(withConversation, state, "state unchanged on unannounced end");
+	assert.equal(withConversation.records.length, 2);
+	assert.equal(
+		withConversation.records.some(
+			(r) => r.kind === "notice" || r.id === "subagent:internal-h1",
+		),
+		false,
+	);
+});
+
+test("subagent_end paints `label status` notice when announced or field absent", () => {
+	for (const announced of [true, undefined]) {
+		const event = {
+			type: "subagent_end",
+			job_id: "task-1",
+			label: "Contract verification (H1)",
+			status: "completed",
+			...(announced === undefined ? {} : { announced }),
+		};
+		const state = applyEvent(EMPTY_TRANSCRIPT, event, 10);
+		const notice = state.records.find((r) => r.id === "subagent:task-1");
+		assert.equal(
+			notice?.kind,
+			"notice",
+			`announced=${String(announced)} creates the notice`,
+		);
+		assert.equal(notice?.text, "Contract verification (H1) completed");
+		assert.equal(notice?.level, "info");
+	}
+	// Failed status maps to an error notice for a user-facing child.
+	const failed = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "subagent_end",
+			job_id: "task-2",
+			label: "Researcher",
+			status: "failed",
+			announced: true,
+		},
+		10,
+	);
+	const error = failed.records.find((r) => r.id === "subagent:task-2");
+	assert.equal(error?.kind, "notice");
+	assert.equal(error?.text, "Researcher failed");
+	assert.equal(error?.level, "error");
+});

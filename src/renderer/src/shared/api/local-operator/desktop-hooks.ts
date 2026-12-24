@@ -212,6 +212,16 @@ export function useDesktopCapabilities() {
 			staleTime: 60_000,
 			retry: false,
 			/*
+			 * A RETURN TO THE WINDOW RETRIES A FAILED GATE READ AT ONCE. A failed
+			 * refetch keeps the previous `data` (the rows the UI is still showing), so
+			 * the ordinary stale check reads that data as fresh for `staleTime` and a
+			 * focus pass would leave the timeout banner up until the next 30 s poll -
+			 * the window the operator sees after switching back. `"always"` applies only
+			 * to the error arm; a healthy answer still follows the default stale rule.
+			 */
+			refetchOnWindowFocus: (query) =>
+				query.state.status === "error" ? "always" : true,
+			/*
 			 * The re-negotiation, and both of its cadences. While the plane is SHUT the
 			 * interval is `CAPABILITY_RENEGOTIATE_MS`, the operator's own wait, and it ends
 			 * the moment an answer opens the plane. While it is OPEN the interval is the

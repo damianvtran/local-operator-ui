@@ -292,6 +292,14 @@ const VOICE_DISCARD_LIVE_PREFIX_CAPABILITY = "voice_discard_live_prefix";
 const LOCAL_VOICE_GENERATION_RE = /^\d+$/;
 /** How long one `voice_lock_live_supported` reading is trusted before it is re-read. */
 const VOICE_LIVE_PROBE_TTL_MS = 60_000;
+/** Short retry backoff for background live-support probes after a missing relay or failed/unknown reading. */
+const VOICE_LIVE_PROBE_RETRY_MS = 3_000;
+/** Per-attempt timeout for `GET /v1/desktop/voice`. */
+const VOICE_LIVE_PROBE_TIMEOUT_MS = 3_000;
+/** Short abortable delay before retrying one transient `GET /v1/desktop/voice` failure (e.g. macOS loopback peer-uid 503 or socket reset). */
+const VOICE_LIVE_PROBE_TRANSIENT_RETRY_DELAY_MS = 120;
+/** Maximum attempts per `fetchVoiceLiveSupport` call (initial request + at most one transient retry). */
+const VOICE_LIVE_PROBE_MAX_ATTEMPTS = 2;
 /**
  * After the hub answers `4501` (live transcription is off for this account), stop routing
  * Pill mic presses through main for this long. A dark hub then costs the user nothing: the
@@ -2291,6 +2299,8 @@ export interface ComputerHostManagerOptions {
 	healthMonitorIntervalMs?: number;
 	/** Optional override for resident session lease TTL in seconds (default 90 s). */
 	residentLeaseTtlS?: number;
+	/** Optional clock override for deterministic TTL/backoff tests (defaults to `Date.now`). */
+	now?: () => number;
 	/** Optional predicate reporting whether desktop voice output is currently enabled (V8). */
 	isVoiceOutputEnabled?: () => boolean;
 	/** Optional server-verified voice speech hook (`voice.text` -> `qwenVoice.speak`, V8). */
@@ -2538,9 +2548,11 @@ export class ComputerHostManager {
 		| "reconnecting" = "idle";
 	/** Last `voice_lock_live_supported` reading from `GET /v1/desktop/voice`. */
 	private voiceLiveSupported = false;
-	private voiceLiveProbeAtMs = 0;
+	private voiceLiveProbeNextAllowedAtMs = 0;
+	private voiceLiveProbeEpoch = 0;
 	private voiceLiveProbeInFlight: Promise<void> | null = null;
 	private voiceLiveDarkUntilMs = 0;
+	private readonly now: () => number;
 	/** What the companion was last told on `/direct/events`; `null` before the first poll. */
 	private declaredHostVoiceRouting: boolean | null = null;
 	/** Last live cue relayed to the HUD, so a repeat costs no request. */
@@ -2572,6 +2584,7 @@ export class ComputerHostManager {
 		this.onCancelPlayback = options.onCancelPlayback;
 		this.onCompanionVoiceActiveChange = options.onCompanionVoiceActiveChange;
 		this.onVoiceMetrics = options.onVoiceMetrics;
+		this.now = options.now ?? Date.now;
 		this.log = options.log ?? {
 			info: () => {},
 			warn: () => {},
@@ -5338,8 +5351,8 @@ export class ComputerHostManager {
 		});
 	}
 
-	private sleepAbortable(ms: number, signal: AbortSignal): Promise<boolean> {
-		if (signal.aborted) return Promise.resolve(false);
+	private sleepAbortable(ms: number, signal?: AbortSignal): Promise<boolean> {
+		if (signal?.aborted) return Promise.resolve(false);
 		if (ms <= 0) return Promise.resolve(true);
 		return new Promise<boolean>((resolve) => {
 			const onAbort = () => {
@@ -5347,11 +5360,11 @@ export class ComputerHostManager {
 				resolve(false);
 			};
 			const timer = setTimeout(() => {
-				signal.removeEventListener("abort", onAbort);
+				signal?.removeEventListener("abort", onAbort);
 				resolve(true);
 			}, ms);
 			timer.unref?.();
-			signal.addEventListener("abort", onAbort, { once: true });
+			signal?.addEventListener("abort", onAbort, { once: true });
 		});
 	}
 
@@ -5467,7 +5480,12 @@ export class ComputerHostManager {
 			)
 				return off;
 			if (info) {
-				this.voiceLiveProbeAtMs = Date.now();
+				this.voiceLiveProbeEpoch += 1;
+				this.voiceLiveProbeNextAllowedAtMs =
+					this.now() +
+					(info.liveSupported !== null
+						? VOICE_LIVE_PROBE_TTL_MS
+						: VOICE_LIVE_PROBE_RETRY_MS);
 				if (info.liveSupported !== null) {
 					this.applyVoiceLiveSupported(info.liveSupported);
 				}
@@ -5636,36 +5654,54 @@ export class ComputerHostManager {
 
 	/**
 	 * Re-reads `voice_lock_live_supported` in the background. Runs when the poll loop starts,
-	 * when the HUD is summoned (`force`), and otherwise at most once per TTL. Skipped entirely
-	 * for a companion that cannot route, so nothing changes for it, not even one extra request.
+	 * when the HUD is summoned (`force`), and otherwise at most once per TTL (or short retry
+	 * backoff after a missing relay or failed/unknown reading). Skipped entirely for a companion
+	 * that cannot route, so nothing changes for it, not even one extra request.
 	 */
 	private refreshVoiceLiveSupport(force = false): void {
 		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
 			return;
 		}
 		if (this.voiceLiveProbeInFlight) return;
-		const now = Date.now();
-		if (!force && now - this.voiceLiveProbeAtMs < VOICE_LIVE_PROBE_TTL_MS) {
+		const now = this.now();
+		if (!force && now < this.voiceLiveProbeNextAllowedAtMs) {
 			return;
 		}
-		this.voiceLiveProbeAtMs = now;
 		const relay = this.getBackendRelay?.();
 		if (!relay?.url || !relay.token) {
-			// An unavailable relay says nothing about support. Preserve the last declaration.
+			// An unavailable relay says nothing about support. Preserve the last declaration,
+			// and retry after the short backoff instead of locking out for the full TTL.
+			this.voiceLiveProbeNextAllowedAtMs = now + VOICE_LIVE_PROBE_RETRY_MS;
 			return;
 		}
+		// Reserve the short retry window while in flight; only a definite boolean reading
+		// extends the cooldown to the full TTL.
+		this.voiceLiveProbeNextAllowedAtMs = now + VOICE_LIVE_PROBE_RETRY_MS;
 		const owner = this.voiceOwner;
+		const probeEpoch = ++this.voiceLiveProbeEpoch;
 		this.voiceLiveProbeInFlight = this.fetchVoiceLiveSupport({
 			url: relay.url,
 			token: relay.token,
 		})
 			.then((info) => {
-				if (owner === this.voiceOwner && info.liveSupported !== null)
+				if (probeEpoch !== this.voiceLiveProbeEpoch) return;
+				const finishedAt = this.now();
+				if (owner === this.voiceOwner && info.liveSupported !== null) {
+					this.voiceLiveProbeNextAllowedAtMs =
+						finishedAt + VOICE_LIVE_PROBE_TTL_MS;
 					this.applyVoiceLiveSupported(info.liveSupported);
+				} else {
+					this.voiceLiveProbeNextAllowedAtMs =
+						finishedAt + VOICE_LIVE_PROBE_RETRY_MS;
+				}
 			})
 			.catch(() => {
 				// `fetchVoiceLiveSupport` resolves on every failure; this only guarantees a
 				// background probe can never surface as an unhandled rejection.
+				if (probeEpoch === this.voiceLiveProbeEpoch) {
+					this.voiceLiveProbeNextAllowedAtMs =
+						this.now() + VOICE_LIVE_PROBE_RETRY_MS;
+				}
 			})
 			.finally(() => {
 				this.voiceLiveProbeInFlight = null;
@@ -5679,43 +5715,75 @@ export class ComputerHostManager {
 		liveSupported: boolean | null;
 		activeSlotSessionId: string | null;
 	}> {
-		try {
-			const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
-			const res = await this.fetchImpl(endpoint, {
-				method: "GET",
-				headers: {
-					Authorization: `Bearer ${relay.token}`,
-				},
-				signal: signal
-					? AbortSignal.any([signal, AbortSignal.timeout(3_000)])
-					: AbortSignal.timeout(3_000),
-			});
-			if (!res.ok) {
-				return { liveSupported: null, activeSlotSessionId: null };
+		const empty = { liveSupported: null, activeSlotSessionId: null };
+		if (signal?.aborted) return empty;
+		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
+		for (
+			let attempt = 0;
+			attempt < VOICE_LIVE_PROBE_MAX_ATTEMPTS;
+			attempt += 1
+		) {
+			if (attempt > 0) {
+				const slept = await this.sleepAbortable(
+					VOICE_LIVE_PROBE_TRANSIENT_RETRY_DELAY_MS,
+					signal,
+				);
+				if (!slept || signal?.aborted) return empty;
 			}
-			const body = (await res.json().catch(() => ({}))) as {
-				result?: {
+			const hasAnotherAttempt = attempt + 1 < VOICE_LIVE_PROBE_MAX_ATTEMPTS;
+			try {
+				const res = await this.fetchImpl(endpoint, {
+					method: "GET",
+					headers: {
+						Authorization: `Bearer ${relay.token}`,
+					},
+					signal: signal
+						? AbortSignal.any([
+								signal,
+								AbortSignal.timeout(VOICE_LIVE_PROBE_TIMEOUT_MS),
+							])
+						: AbortSignal.timeout(VOICE_LIVE_PROBE_TIMEOUT_MS),
+				});
+				if (!res.ok) {
+					void res.body?.cancel?.()?.catch?.(() => {});
+					// macOS shared-host CPU load can briefly cause the backend's loopback
+					// peer-uid check to time out with HTTP 503. Retry once on 503; never
+					// retry 4xx/other non-503 statuses or an aborted caller.
+					if (res.status === 503 && hasAnotherAttempt && !signal?.aborted) {
+						continue;
+					}
+					return empty;
+				}
+				const body = (await res.json().catch(() => ({}))) as {
+					result?: {
+						voice_lock_live_supported?: unknown;
+						active?: { session_id?: unknown } | null;
+					};
 					voice_lock_live_supported?: unknown;
 					active?: { session_id?: unknown } | null;
 				};
-				voice_lock_live_supported?: unknown;
-				active?: { session_id?: unknown } | null;
-			};
-			const data =
-				body.result && typeof body.result === "object" ? body.result : body;
-			const liveSupported =
-				typeof data.voice_lock_live_supported === "boolean"
-					? data.voice_lock_live_supported
-					: null;
-			const activeSlotSessionId =
-				typeof data.active?.session_id === "string" &&
-				data.active.session_id.trim().length > 0
-					? data.active.session_id.trim()
-					: null;
-			return { liveSupported, activeSlotSessionId };
-		} catch {
-			return { liveSupported: null, activeSlotSessionId: null };
+				const data =
+					body.result && typeof body.result === "object" ? body.result : body;
+				const liveSupported =
+					typeof data.voice_lock_live_supported === "boolean"
+						? data.voice_lock_live_supported
+						: null;
+				const activeSlotSessionId =
+					typeof data.active?.session_id === "string" &&
+					data.active.session_id.trim().length > 0
+						? data.active.session_id.trim()
+						: null;
+				return { liveSupported, activeSlotSessionId };
+			} catch {
+				// Retry once on transient network/socket/per-attempt timeout errors,
+				// never when the caller's own signal aborted the probe.
+				if (hasAnotherAttempt && !signal?.aborted) {
+					continue;
+				}
+				return empty;
+			}
 		}
+		return empty;
 	}
 
 	/**
