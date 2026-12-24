@@ -180,14 +180,17 @@ export type AskAttestMiss =
 
 /**
  * Core's `asks.surfaces.GUARD_TRUSTED_SURFACES`: the stamps the dangerous-delete
- * guard counts as the operator's. Mirrored, not owned: main reads it only to
- * skip a revise that core's weakest-surface fold could never honour.
+ * guard counts as the operator's — terminal, tui, desktop, mirror, phone.
+ * Mirrored, not owned: main reads it only to skip a revise that core's
+ * weakest-surface fold could never honour. Update this set whenever core's
+ * changes (`scripts/ask-attest.test.mjs` pins it).
  */
 export const GUARD_TRUSTED_SURFACES: ReadonlySet<string> = new Set([
 	"terminal",
 	"tui",
 	"desktop",
 	"mirror",
+	"phone",
 ]);
 
 /** The ordinary answer op, whichever of its shapes it carries. */
