@@ -4,9 +4,9 @@
 # model, and the maintenance notes. The short version of the choices here:
 #
 # * The bot DEFERS: it engages a pull request only when the PR is due, and the
-#   sweep decides what is due. A `schedule: */15` reconciler (the `reconcile`
+#   sweep decides what is due. An hourly `schedule` reconciler (the `reconcile`
 #   job) enumerates open PRs and DISPATCHES this same workflow once per
-#   engagement (`workflow_dispatch` with `-f pr=… -f mode=review|verdict -f
+#   engagement (`workflow_dispatch` with `-f pr=… -f mode=review|verdict|triage -f
 #   source=sweep`), so every engagement keeps ONE execution path — its own
 #   run, log and timeout. `pull_request` is no longer a trigger at all: a
 #   push, a reopen or a draft flip never starts the model; the sweep is the
@@ -20,12 +20,21 @@
 #   verdict once the contributor's own rounds have settled and read terminal —
 #   one verdict per head, and NOTHING is posted while a thread is still
 #   moving. Both briefs live in `.github/helpdesk/prompts/`.
+# * `triage` mode is the narrow promotional screen (`prompts/pr-triage.md`):
+#   the sweep dispatches it ONLY for young (created within WINDOW_DAYS),
+#   non-draft, non-bot FORK PRs. It runs ONLY in the `triage-pr` job (`review`
+#   excludes `inputs.mode == 'triage'`), checks out ONLY the default branch,
+#   and reads PR facts through the GitHub API. It closes (after one comment)
+#   ONLY an unambiguous vendor/promotional listing without independent user
+#   demand, and otherwise leaves the PR open and posts NOTHING. Issue triage
+#   also carries a narrow prompt-gated promotional close (closing only, never
+#   reopening).
 # * Sweep-dispatched runs re-check that the engagement is still due
 #   (`reconcile.sh check`) before checking anything out — it can become moot
 #   between the decision and the run. The recovery paths are unchanged
 #   mechanics: a write-access mention (`@sir-knight…` / legacy `@aida`) runs a
 #   review pass regardless of the sweep's gates, and a manual
-#   `workflow_dispatch` runs either mode (`-f mode=verdict`); manual runs pass
+#   `workflow_dispatch` runs any mode (`-f mode=verdict` or `-f mode=triage`); manual runs pass
 #   an empty `source`, which is what bypasses the already-engaged gate. Issue
 #   triage stays immediate on `issues [opened]` for any non-bot author:
 #   issues do not wait.
@@ -34,12 +43,15 @@
 #   out only the default branch, and its one write is `gh workflow run
 #   helpdesk.yml` with fixed inputs. The model never holds that token.
 # * There is no `pull_request`/`pull_request_target` trigger: a fork PR never
-#   gets repository secrets on its own events, and fork PRs are excluded on
-#   EVERY path — the sweep skips them (head owner/name mismatch), and
-#   comment/dispatch runs resolve the head repo (and the PR's state) through
-#   the API before anything is checked out, because a mention comment or a
-#   dispatch is NOT a fork event and would otherwise run with secrets while
-#   the fork's code sits in the workspace.
+#   gets repository secrets on its own events, and FORK CODE IS NEVER CHECKED
+#   OUT OR EXECUTED BY ANY JOB. `review` (review/verdict) skips fork PRs on
+#   every path — the sweep routes forks only to `triage`, and `review`'s guard
+#   checks the head repo through the API before checkout (so a mention comment
+#   or manual dispatch on a fork is skipped before any PR ref is materialized,
+#   because those events are not fork events and do carry secrets). `triage-pr`
+#   checks out ONLY the default branch and reads PR metadata, comments and
+#   bounded patch text through the GitHub API — never fork commits. `triage-pr`
+#   triggers ONLY on `workflow_dispatch` with `mode == 'triage'` (never `issue_comment`).
 # * The bot's own comments must not re-trigger it: Bot actors (and
 #   bot-authored content) never start runs — keep that invariant on every
 #   path, now that comments are posted with the app token (app-token events
@@ -86,7 +98,7 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: Pull request number to review
+        description: Pull request number to review or triage
         required: false
         type: string
       issue:
@@ -94,12 +106,13 @@ on:
         required: false
         type: string
       mode:
-        description: Engagement mode for a PR — review (default) or verdict
+        description: Engagement mode for a PR — review (default), verdict, or triage (promotional screen)
         required: false
         type: choice
         options:
           - review
           - verdict
+          - triage
         default: review
       source:
         description: 'Internal: the sweep sets "sweep" so the run re-checks the already-engaged gate; leave empty for a manual run.'
@@ -124,7 +137,7 @@ permissions:
 jobs:
   reconcile:
     name: Sweep open PRs
-    # The sweep: scheduled every 15 minutes, it decides which open PRs are due
+    # The sweep: scheduled hourly (cron '17 * * * *'), it decides which open PRs are due
     # an engagement (`.github/helpdesk/reconcile.sh sweep`) and dispatches this
     # workflow once per engagement. `schedule` runs always use the default
     # branch's copy, so this job never executes PR code; it runs no model and
@@ -198,8 +211,8 @@ jobs:
         id: sweep
         if: steps.key.outputs.enabled == 'true'
         run: |
-          # stdout from the sweep is exactly one `review <n>` / `verdict <n>`
-          # line per due engagement; the decision detail goes to the run log
+          # stdout from the sweep is exactly one `review <n>` / `verdict <n>` /
+          # `triage <n>` line per due engagement; the decision detail goes to the run log
           # (stderr) and the step summary.
           actions="$(bash .github/helpdesk/reconcile.sh sweep)"
           echo "${actions}"
@@ -224,7 +237,7 @@ jobs:
   review:
     name: Review pull request
     # Runs for: a mention comment on a PR by someone with write access; a
-    # manual dispatch carrying a PR number; a sweep dispatch (the automatic
+    # manual dispatch carrying a PR number (excluding mode=triage); a sweep dispatch (the automatic
     # path — `workflow_dispatch` with `-f pr=… -f mode=… -f source=sweep`). There is no
     # `pull_request` trigger, so pushes, reopens and draft flips never start a
     # run: the sweep is the only automatic path, and each engagement costs
@@ -246,7 +259,7 @@ jobs:
           || contains(github.event.comment.body, '@Aida'))
         && github.event.comment.user.type != 'Bot'
         && contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.comment.author_association))
-      || (github.event_name == 'workflow_dispatch' && inputs.pr != '')
+      || (github.event_name == 'workflow_dispatch' && inputs.pr != '' && inputs.mode != 'triage')
     runs-on: ubuntu-latest
     timeout-minutes: 45
     concurrency:
@@ -432,8 +445,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the pinned harness
+        id: install
         if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true' && steps.engaged.outputs.skip != 'true'
-        run: python -m pip install --disable-pip-version-check "local-operator==0.94.22"
+        run: python -m pip install --disable-pip-version-check "local-operator==0.132.39"
       - name: Install the helpdesk team and roles into the runner's lop config
         if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true' && steps.engaged.outputs.skip != 'true'
         run: bash "$RUNNER_TEMP/surface/.github/helpdesk/setup.sh"
@@ -460,7 +474,7 @@ jobs:
             fi
           } > "$RUNNER_TEMP/helpdesk-prompt.txt"
           lop exec \
-            --hosting radient --model auto \
+            --hosting radient --model deepseek/deepseek-v4.1-flash-1214 \
             --team helpdesk \
             --tools bash,read,write,glob,grep,eval,todo,web_search,web_read,web_fetch,task,wait,jobs,hub,list_variables,read_variable \
             --name "Sir Knight Lop the Second ${MODE}: PR #${PR_NUMBER}" \
@@ -735,8 +749,9 @@ jobs:
         with:
           python-version: "3.12"
       - name: Install the pinned harness
+        id: install
         if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true'
-        run: python -m pip install --disable-pip-version-check "local-operator==0.94.22"
+        run: python -m pip install --disable-pip-version-check "local-operator==0.132.39"
       - name: Install the helpdesk team and roles into the runner's lop config
         if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true'
         run: bash .github/helpdesk/setup.sh
@@ -755,7 +770,7 @@ jobs:
             fi
           } > "$RUNNER_TEMP/helpdesk-prompt.txt"
           lop exec \
-            --hosting radient --model auto \
+            --hosting radient --model deepseek/deepseek-v4.1-flash-1214 \
             --team helpdesk \
             --tools bash,read,write,glob,grep,eval,todo,web_search,web_read,web_fetch,task,wait,jobs,hub,list_variables,read_variable \
             --name "Sir Knight Lop the Second triage: issue #${ISSUE_NUMBER}" \
@@ -771,6 +786,202 @@ jobs:
           num="${ISSUE_NUMBER}"
           heading="### Sir Knight Lop the Second — triage run failed"
           sentence="Sir Knight Lop the Second's triage run failed on the bot side — the issue is unaffected."
+          # One notice per thread, updated in place. A failing run repeats (the
+          # sweep retries a failed attempt after FAILED_ATTEMPT_BACKOFF_MINUTES,
+          # mentions re-trigger it), and posting afresh each time buried PRs
+          # under dozens of identical notices (an unpublished harness pin). So:
+          # find this workflow token's earlier notice whose FIRST line is this
+          # exact heading, and PATCH it with the
+          # latest run link, a UTC timestamp and a running count; post only
+          # when none exists. Matching the author too means a human quoting
+          # the heading is never edited (the token could not edit it anyway).
+          # Kept inline and self-contained — no checkout dependency — because
+          # the failure may precede the checkout; reconcile.test.sh runs this
+          # block against a stubbed gh.
+          run_url="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
+          # The lookup only decides PATCH vs POST, so it must never cost the
+          # notice: steps run under `bash -eo pipefail`, where a failed list
+          # call (e.g. a 502 mid-pagination on a long thread) or jq choking on
+          # a non-JSON error body would abort the step before anything is
+          # written. Either failure degrades to "no earlier notice" -> POST.
+          existing="$( { gh api "repos/${GITHUB_REPOSITORY}/issues/${num}/comments" --paginate || echo '[]'; } \
+            | jq -sc --arg h "$heading" '[add // [] | .[] | select(.user.login == "github-actions[bot]") | select((.body // "" | split("\n")[0] | rtrimstr("\r")) == $h)] | last // empty' \
+            || true)"
+          count=1
+          if [ -n "$existing" ]; then
+            prev="$(jq -r '.body' <<<"$existing" | sed -n 's/^Last failure: .* — \([0-9][0-9]*\) failures\{0,1\} so far.*/\1/p' | tail -n 1)"
+            # A notice from before this format carries no count: it was one.
+            count=$(( ${prev:-1} + 1 ))
+          fi
+          noun="failures"
+          [ "$count" -eq 1 ] && noun="failure"
+          # Heading + sentences, through a body file so the blank lines are
+          # real (`--body` would collapse them).
+          printf '%s\n\n%s\n\nLast failure: %s — %s %s so far (this notice is updated in place, not reposted).\n' \
+            "$heading" "$sentence Latest run log: ${run_url}" \
+            "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$count" "$noun" \
+            > "$RUNNER_TEMP/helpdesk-notice.md"
+          post_notice() {
+            gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${num}/comments" \
+              -F body=@"$RUNNER_TEMP/helpdesk-notice.md" > /dev/null
+          }
+          if [ -n "$existing" ]; then
+            # A failed edit (transient API error, notice deleted meanwhile)
+            # falls back to a fresh notice, as lop's reconcile script does: a
+            # duplicate is cheaper than a thread left showing a stale run.
+            gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/comments/$(jq -r '.id' <<<"$existing")" \
+              -F body=@"$RUNNER_TEMP/helpdesk-notice.md" > /dev/null \
+              || { echo "::warning::could not update the earlier failure notice; posting a new one"; post_notice; }
+          else
+            post_notice
+          fi
+
+  triage-pr:
+    name: Triage pull request (promotional screen)
+    # Narrow promotional screen for fork PRs — NEVER a code review. Runs ONLY
+    # on workflow_dispatch with mode=triage (dispatched by the sweep for young
+    # non-draft non-bot fork PRs, or manually). No issue_comment or pull_request
+    # trigger and no mention pattern: a comment can never launch this job.
+    # The already-engaged gate inside runs reconcile.sh check --mode triage
+    # from this run's ref (same pattern as the review job).
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.pr != '' && inputs.mode == 'triage')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    concurrency:
+      group: helpdesk-pr-triage-${{ inputs.pr }}
+      cancel-in-progress: false
+    env:
+      PR_NUMBER: ${{ inputs.pr }}
+      MODE: triage
+      SOURCE: ${{ inputs.source }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RADIENT_API_KEY: ${{ secrets.RADIENT_API_KEY }}
+      NO_COLOR: "1"
+    steps:
+      - name: Check the provider key (skip with a warning when unset)
+        id: key
+        run: |
+          if [ -z "${RADIENT_API_KEY:-}" ]; then
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::RADIENT_API_KEY is not set; Sir Knight Lop the Second is disabled for this repository until it is. Add it under Settings -> Secrets and variables -> Actions (see .github/helpdesk/README.md, setup item 1)."
+            {
+              echo "## Sir Knight Lop the Second is disabled"
+              echo
+              echo "RADIENT_API_KEY is not set for ${GITHUB_REPOSITORY}, so this run did nothing. Add the secret under Settings -> Secrets and variables -> Actions to enable Sir Knight Lop the Second (see \`.github/helpdesk/README.md\`)."
+            } >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Mint the bot token (posts as the app)
+        id: bot-token
+        if: steps.key.outputs.enabled == 'true'
+        continue-on-error: true
+        uses: actions/create-github-app-token@v3
+        with:
+          client-id: ${{ secrets.BOT_APP_ID }}
+          private-key: ${{ secrets.BOT_APP_PRIVATE_KEY }}
+          permission-contents: read
+          permission-issues: write
+          permission-pull-requests: write
+      - name: Prefer the bot token for gh
+        if: steps.key.outputs.enabled == 'true' && steps.bot-token.outputs.token != ''
+        run: |
+          echo "::add-mask::${{ steps.bot-token.outputs.token }}"
+          echo "GH_TOKEN=${{ steps.bot-token.outputs.token }}" >> "$GITHUB_ENV"
+      - name: Warn when posting as github-actions[bot]
+        if: steps.key.outputs.enabled == 'true' && steps.bot-token.outputs.token == ''
+        run: echo "::warning::No app token was minted (BOT_APP_ID/BOT_APP_PRIVATE_KEY missing or stale, or the app is not installed) — this run posts as github-actions[bot]. See .github/helpdesk/README.md, setup item 2."
+      # Unlike code review, fork PRs ARE in scope here — fork code is simply
+      # never checked out or executed. Only open, non-draft, non-Bot PRs proceed.
+      - name: Guard the target (open, non-draft, non-bot PR — forks allowed)
+        if: steps.key.outputs.enabled == 'true'
+        id: guard
+        run: |
+          case "${PR_NUMBER}" in
+            ''|*[!0-9]*)
+              echo "::error::PR_NUMBER must be a positive integer, got '${PR_NUMBER}' (pass -f pr=<number>)."
+              exit 1
+              ;;
+          esac
+          if [ "${PR_NUMBER}" -lt 1 ]; then
+            echo "::error::PR_NUMBER must be a positive integer, got '${PR_NUMBER}' (pass -f pr=<number>)."
+            exit 1
+          fi
+          state=""; draft=""; user_type=""
+          read -r state draft user_type < <(gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR_NUMBER}" --jq '[.state, (.draft|tostring), (.user.type // "")] | @tsv') || true
+          if [ -z "$state" ] || [ -z "$draft" ]; then
+            echo "::error::could not resolve pull request #${PR_NUMBER} through the API"
+            exit 1
+          fi
+          if [ "$state" != "open" ] || [ "$draft" = "true" ] || [ "$user_type" = "Bot" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "::notice::Sir Knight Lop the Second skips PR #${PR_NUMBER} promotional triage: state='${state}', draft='${draft}', author_type='${user_type}'."
+          fi
+      - name: Already engaged? (sweep-dispatched runs only)
+        id: engaged
+        if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true' && inputs.source == 'sweep'
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/contents/.github/helpdesk/reconcile.sh?ref=${GITHUB_SHA}" --jq '.content' | tr -d '\n' | base64 -d > "$RUNNER_TEMP/reconcile.sh"
+          if ! result="$(bash "$RUNNER_TEMP/reconcile.sh" check --pr "$PR_NUMBER" --mode "$MODE" 2>&1)"; then
+            echo "::error::reconcile.sh check failed for PR #${PR_NUMBER} (${MODE}): ${result}"
+            exit 1
+          fi
+          echo "${result}"
+          case "$result" in
+            skip*)
+              echo "skip=true" >> "$GITHUB_OUTPUT"
+              echo "::notice::Sir Knight Lop the Second skips PR #${PR_NUMBER} (${MODE}): ${result}"
+              ;;
+          esac
+      - name: Check out the default branch
+        if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true' && steps.engaged.outputs.skip != 'true'
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 1
+          # Default branch only: fork or PR head commits NEVER touch the
+          # workspace, and no PR merge/head commit is fetched. Only
+          # .github/helpdesk is needed (setup.sh and the prompt live there).
+          sparse-checkout: .github/helpdesk
+      - name: Set up Python
+        if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true' && steps.engaged.outputs.skip != 'true'
+        uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - name: Install the pinned harness
+        id: install
+        if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true' && steps.engaged.outputs.skip != 'true'
+        run: python -m pip install --disable-pip-version-check "local-operator==0.132.39"
+      - name: Install the helpdesk team and roles into the runner's lop config
+        if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true' && steps.engaged.outputs.skip != 'true'
+        run: bash .github/helpdesk/setup.sh
+      - name: Run the PR triage
+        if: steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true' && steps.engaged.outputs.skip != 'true'
+        timeout-minutes: 15
+        run: |
+          {
+            cat .github/helpdesk/prompts/pr-triage.md
+            printf '\n\n## This run\n- Repository: %s\n- PR: #%s\n- Trigger: %s\n- Run log: %s/%s/actions/runs/%s\n' \
+              "$GITHUB_REPOSITORY" "$PR_NUMBER" "$GITHUB_EVENT_NAME" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID"
+          } > "$RUNNER_TEMP/helpdesk-pr-triage-prompt.txt"
+          lop exec \
+            --hosting radient --model deepseek/deepseek-v4.1-flash-1214 \
+            --team helpdesk \
+            --tools bash,read,write,glob,grep,eval,todo,web_search,web_read,web_fetch,task,wait,jobs,hub,list_variables,read_variable \
+            --name "Sir Knight Lop the Second triage: PR #${PR_NUMBER}" \
+            "$(cat "$RUNNER_TEMP/helpdesk-pr-triage-prompt.txt")"
+      - name: Report a failed run
+        if: failure() && steps.key.outputs.enabled == 'true' && steps.guard.outputs.skip != 'true'
+        env:
+          # Step env is merged after the $GITHUB_ENV write the prefer step made
+          # (@actions/runner applies step env last), so the notice still posts
+          # when the app token is what failed.
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          num="${PR_NUMBER}"
+          heading="### Sir Knight Lop the Second — triage PR run failed"
+          sentence="Sir Knight Lop the Second's PR triage run failed on the bot side — the pull request is unaffected."
           # One notice per thread, updated in place. A failing run repeats (the
           # sweep retries a failed attempt after FAILED_ATTEMPT_BACKOFF_MINUTES,
           # mentions re-trigger it), and posting afresh each time buried PRs

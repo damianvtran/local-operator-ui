@@ -14,8 +14,9 @@
 # terminal-ish prefilter, per-head verdict dedup, the head-freshness gate for
 # a push after the latest family comment), the per-state attempt dedupe
 # (pending / successful / failed / backoff / older attempts, PR- and
-# mode-boundary titles, and both modes), the sweep-level skips (draft, fork,
-# conflict, window, bot author including `author.is_bot`), the dispatch cost
+# mode-boundary titles, and both modes), the sweep-level skips (draft, same-repo conflict, window, bot author) and the
+# fork `triage` promotional-screen routing (young forks only, conflicts included,
+# never review/verdict, deduped by triage run title) plus `check --mode triage`, the dispatch cost
 # bounds (per-sweep ceiling, rolling daily budget), the age gate including the
 # ready_for_review transition, the `check` subcommand including `--pr`
 # validation, and the step-summary table with its dispatch lead line and
@@ -188,6 +189,12 @@ timeline_push() {
 
 # pulls <pr> <head-sha>
 pulls() { jq -n --arg sha "$2" '{head: {sha: $sha}}' > "$FIX/pulls_$1.json"; }
+
+# pull_state <pr> <state> <draft:true|false> <user_type> — PR state shape for `check --mode triage`.
+pull_state() {
+  jq -n --arg state "$2" --arg draft "$3" --arg ut "$4"     '{state: $state, draft: ($draft == "true"), user: {type: $ut}, head: {sha: "1111111111111111111111111111111111111111"}}' \
+    > "$FIX/pulls_$1.json"
+}
 
 # runs [run-object ...] — the dispatch-run list the attempt dedupe reads.
 runs() {
@@ -671,11 +678,11 @@ check "sweep: the [bot] login suffix still protects (belt-and-braces)" "" "$(swe
 
 reset
 pr_add "$(pr_obj 131 alice false false MERGEABLE 2700 300 somebody else)"
-check "sweep: fork heads are skipped" "" "$(sweep_out)"
+check "sweep: a young fork PR gets triage (never review/verdict)" "triage 131" "$(sweep_out)"
 
 reset
 pr_add "$(pr_obj 132 alice false false CONFLICTING 2700 300)"
-check "sweep: conflicting PRs are skipped" "" "$(sweep_out)"
+check "sweep: conflicting same-repo PRs are skipped for review/verdict" "" "$(sweep_out)"
 
 reset
 pr_add "$(pr_obj 133 alice false false MERGEABLE 2700000 691200)"
@@ -740,6 +747,172 @@ rc=$?
 set -e
 check "check: a non-numeric --pr fails with rc 2" "2" "$rc"
 contains "check: the failure message names the value" "$out" "positive integer"
+
+# ---------------------------------------------------------------------------
+# Promotional `triage` of young fork PRs (sweep + check).
+# ---------------------------------------------------------------------------
+
+reset
+pr_add "$(pr_obj 401 alice false false MERGEABLE 3600 300 somebody else)"
+check "sweep: young non-draft non-bot fork PR emits triage, not review/verdict" \
+  "triage 401" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 402 alice false false CONFLICTING 3600 300 somebody else)"
+check "sweep: merge-conflicting young fork PR still gets triage (no merge ref needed)" \
+  "triage 402" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 403 alice false false MERGEABLE 3600 300 somebody else)"
+comments 403 "$(comment_obj bob $'### Agent review — round 1\n\napproved, clean' 1200)"
+check "sweep: fork PR with review rounds gets triage and NEVER verdict/review" \
+  "triage 403" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 404 alice false true MERGEABLE 3600 300 somebody else)"
+check "sweep: draft fork PR is skipped without triage" "" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 405 dependabot true false MERGEABLE 3600 300 somebody else)"
+check "sweep: bot-author fork PR (author.is_bot) is skipped without triage" "" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 406 'renovate[bot]' false false MERGEABLE 3600 300 somebody else)"
+check "sweep: [bot]-login fork PR is skipped without triage" "" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 407 alice false false MERGEABLE 691200 300 somebody else)"
+summary_f="$tmp/summary-fork-old.md"
+rm -f "$summary_f"
+err="$tmp/err-fork-old.txt"
+out="$(GITHUB_STEP_SUMMARY="$summary_f" bash "$reconcile" sweep 2>"$err")"
+check "sweep: fork older than WINDOW_DAYS since createdAt emits nothing" "" "$out"
+contains "sweep: old fork skip names the promotional-screen window and head" \
+  "$(cat "$summary_f")" "| #407 | skip | fork (head somebody/else); outside the 7-day promotional-screen window |"
+
+reset
+pr_add "$(pr_obj 407 alice false false MERGEABLE 691200 300 somebody else)"
+runs "$(run_obj 'Sir Knight Lop the Second — triage PR #407 (sweep)' completed failure 60)"
+err="$tmp/err-fork-old-failed.txt"
+out="$(bash "$reconcile" sweep 2>"$err")"
+check "sweep: failed screen does NOT bypass the fork createdAt window (forks never fall through)" \
+  "" "$out"
+not_contains "sweep: no review/verdict leaks from a failed fork triage attempt" "$out" "review"
+not_contains "sweep: no verdict leaks from a failed fork triage attempt" "$out" "verdict"
+
+# Same-repo PRs never get `triage` from the sweep (even young and unreviewed).
+reset
+pr_add "$(pr_obj 408 alice false false MERGEABLE 600 300)"
+comments 408
+timeline 408
+out="$(sweep_out)"
+check "sweep: young same-repo PR emits nothing (never triage)" "" "$out"
+
+# Attempt dedupe for `triage` on a young fork (by run title, per (PR, mode)).
+reset
+pr_add "$(pr_obj 410 alice false false MERGEABLE 3600 300 somebody else)"
+runs "$(run_obj 'Sir Knight Lop the Second — triage PR #410 (sweep)' in_progress '' 300)"
+err="$tmp/err-triage-pending.txt"
+out="$(bash "$reconcile" sweep 2>"$err")"
+check "sweep: pending triage attempt dedups (nothing emitted)" "" "$out"
+contains "sweep: pending triage skip names the attempt and promotional screen" \
+  "$(cat "$err")" "fork: a triage attempt for this exact state is already on record (promotional screen)"
+
+reset
+pr_add "$(pr_obj 411 alice false false MERGEABLE 3600 300 somebody else)"
+runs "$(run_obj 'Sir Knight Lop the Second — triage PR #411 (sweep)' completed success 600)"
+check "sweep: successful triage attempt (non-closing screen posts no comment) dedups" \
+  "" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 412 alice false false MERGEABLE 3600 300 somebody else)"
+runs "$(run_obj 'Sir Knight Lop the Second — triage PR #412' completed success 600)"
+check "sweep: successful manual-mode triage title (no (sweep) suffix) also dedups" \
+  "" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 413 alice false false MERGEABLE 3600 300 somebody else)"
+runs "$(run_obj 'Sir Knight Lop the Second — triage issue #413' completed success 600)"
+check "sweep: issue-triage run title does NOT dedupe PR triage for the same number" \
+  "triage 413" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 414 alice false false MERGEABLE 3600 300 somebody else)"
+runs "$(run_obj 'Sir Knight Lop the Second — review PR #414 (sweep)' in_progress '' 300)" \
+     "$(run_obj 'Sir Knight Lop the Second — verdict PR #414' completed success 300)"
+check "sweep: review/verdict attempts do not block promotional triage (mode-bound)" \
+  "triage 414" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 415 alice false false MERGEABLE 3600 300 somebody else)"
+runs "$(run_obj 'Sir Knight Lop the Second — triage PR #415 (sweep)' completed failure 300)"
+err="$tmp/err-triage-backoff.txt"
+out="$(bash "$reconcile" sweep 2>"$err")"
+check "sweep: young failed triage attempt backs off (nothing emitted)" "" "$out"
+contains "sweep: triage backoff reason names the failure and promotional screen" \
+  "$(cat "$err")" "fork: a recent triage attempt failed "
+
+reset
+pr_add "$(pr_obj 416 alice false false MERGEABLE 3600 300 somebody else)"
+runs "$(run_obj 'Sir Knight Lop the Second — triage PR #416 (sweep)' completed failure 7200)"
+check "sweep: failed triage attempt past backoff window retries" \
+  "triage 416" "$(sweep_out)"
+
+reset
+pr_add "$(pr_obj 417 alice false false MERGEABLE 3600 100 somebody else)"
+pr_add "$(pr_obj 418 alice false false MERGEABLE 3600 200 somebody else)"
+check "sweep: SWEEP_MAX_DISPATCH bounds promotional triage dispatches" \
+  "triage 418" "$(SWEEP_MAX_DISPATCH=1 bash "$reconcile" sweep 2>/dev/null)"
+
+# `check --mode triage`: open non-draft non-bot PR engages (forks welcome);
+# closed / draft / bot / failed lookup skip; invalid --pr and --mode rejected.
+reset
+pull_state 420 open false User
+check "check triage: open non-draft human PR engages (no comment fixture needed)" \
+  "engage" "$(check_out 420 triage)"
+
+reset
+pull_state 420 closed false User
+check "check triage: closed PR skips" "skip PR is not open" "$(check_out 420 triage)"
+
+reset
+pull_state 420 open true User
+check "check triage: draft PR skips" "skip PR is a draft" "$(check_out 420 triage)"
+
+reset
+pull_state 420 open false Bot
+check "check triage: Bot author skips" "skip bot author" "$(check_out 420 triage)"
+
+reset
+# No pulls_420.json fixture: stubbed gh exits 1 -> fail-closed skip.
+check "check triage: failed PR API lookup skips (could not verify PR state)" \
+  "skip could not verify PR state" "$(check_out 420 triage)"
+
+reset
+pull_state 420 merged false User
+check "check triage: non-open state (merged/closed) skips" \
+  "skip PR is not open" "$(check_out 420 triage)"
+
+set +e
+out="$(bash "$reconcile" check --pr abc --mode triage 2>&1)"
+rc=$?
+set -e
+check "check triage: non-numeric --pr rejected with rc 2" "2" "$rc"
+contains "check triage: non-numeric --pr names positive integer requirement" "$out" "positive integer"
+
+set +e
+out="$(bash "$reconcile" check --pr 0 --mode triage 2>&1)"
+rc=$?
+set -e
+check "check triage: zero --pr rejected with rc 2" "2" "$rc"
+
+set +e
+comments 420
+out="$(bash "$reconcile" check --pr 420 --mode bogus 2>&1)"
+rc=$?
+set -e
+check "check: unknown --mode rejected with rc 2" "2" "$rc"
+contains "check: unknown --mode error lists review|verdict|triage" "$out" "review|verdict|triage"
 
 # ---------------------------------------------------------------------------
 # Step summary + stderr detail; empty list.
@@ -1212,6 +1385,189 @@ for spec in \
   check "mention guard: ${want}s '${text}'" "$want" "$got"
 done
 
+# ---------------------------------------------------------------------------
+# The workflow guard, part 4: model/harness pins and `triage` / `triage-pr` wiring.
+# ---------------------------------------------------------------------------
+# Textual scans of this repo's committed workflow style (same trade-off as the
+# guards above): they prove the wiring stays inside its narrow envelope without
+# needing PyYAML or a runner.
+
+job_if_block() { # <job-key>: prints the job-level `if:` clause lines
+  awk -v want="$1" '
+    /^  [A-Za-z0-9_-]+:/ { k = $1; sub(":", "", k); cur_job = k }
+    /^    if:/ { in_if = (cur_job == want) ? 1 : 0 }
+    in_if {
+      if ($0 !~ /^    if:/ && $0 ~ /^    [A-Za-z0-9_-]+:/) { in_if = 0; next }
+      print
+    }
+  ' "$workflow_file"
+}
+
+job_block() { # <job-key>: prints all lines belonging to that job key
+  awk -v want="$1" '
+    /^  [A-Za-z0-9_-]+:/ { k = $1; sub(":", "", k); cur_job = k }
+    cur_job == want { print }
+  ' "$workflow_file"
+}
+
+job_checkout_block() { # <job-key>: prints the step block running actions/checkout
+  awk -v want="$1" '
+    /^  [A-Za-z0-9_-]+:/ { k = $1; sub(":", "", k); cur_job = k; in_step = 0; printing = 0; next }
+    printing && /^      - / { printing = 0; in_step = 0 }
+    in_step && /^      - / { stepbuf = $0 "\n"; next }
+    printing { print; next }
+    cur_job == want && /^      - / { in_step = 1; stepbuf = $0 "\n"; next }
+    in_step {
+      if ($0 ~ /uses: actions\/checkout@/) { printf "%s", stepbuf; print; printing = 1; in_step = 0 }
+      else stepbuf = stepbuf $0 "\n"
+    }
+  ' "$workflow_file"
+}
+
+job_step_block() { # <job-key> <step-name-prefix>
+  awk -v want="$1" -v sname="$2" '
+    /^  [A-Za-z0-9_-]+:/ { k = $1; sub(":", "", k); cur_job = k; in_step = 0; printing = 0; next }
+    printing && /^      - / { printing = 0; in_step = 0 }
+    in_step && /^      - / { stepbuf = $0 "\n"; next }
+    printing { print; next }
+    cur_job == want && /^      - / { in_step = 1; stepbuf = $0 "\n"; next }
+    in_step {
+      if (index(stepbuf, "name: " sname) > 0) { printf "%s", stepbuf; print; printing = 1; in_step = 0 }
+      else stepbuf = stepbuf $0 "\n"
+    }
+  ' "$workflow_file"
+}
+
+mode_block="$(
+  awk '
+    /^      mode:/ { in_mode = 1; next }
+    in_mode && /^      [A-Za-z0-9_-]+:/ { in_mode = 0 }
+    in_mode { print }
+  ' "$workflow_file"
+)"
+contains "workflow wiring: mode input keeps review option" "$mode_block" "- review"
+contains "workflow wiring: mode input keeps verdict option" "$mode_block" "- verdict"
+contains "workflow wiring: mode input adds triage option" "$mode_block" "- triage"
+contains "workflow wiring: mode input defaults to review" "$mode_block" "default: review"
+
+review_if="$(job_if_block review)"
+contains "workflow wiring: review if still allows PR dispatch/mentions" "$review_if" "inputs.pr != ''"
+contains "workflow wiring: review if excludes mode=triage dispatches" "$review_if" "inputs.mode != 'triage'"
+not_contains "workflow wiring: review if does NOT exclude mention runs via triage mode" \
+  "$review_if" "issue_comment && inputs.mode"
+
+tp_job="$(job_block triage-pr)"
+tp_if="$(job_if_block triage-pr)"
+tp_co="$(job_checkout_block triage-pr)"
+wd_name='workflow_dispatch'
+
+check "workflow wiring: triage-pr job exists in the workflow" "yes" \
+  "$([ -n "$tp_job" ] && echo yes || echo no)"
+contains "workflow wiring: triage-pr if requires workflow_dispatch" "$tp_if" "github.event_name == '$wd_name'"
+contains "workflow wiring: triage-pr if requires inputs.pr" "$tp_if" "inputs.pr != ''"
+contains "workflow wiring: triage-pr if requires inputs.mode == 'triage'" "$tp_if" "inputs.mode == 'triage'"
+not_contains "workflow wiring: triage-pr if never triggers on issue_comment" "$tp_if" "issue_comment"
+not_contains "workflow wiring: triage-pr if never triggers on pull_request" "$tp_if" "pull_request"
+not_contains "workflow wiring: triage-pr job has NO mention_re block (no mention trigger)" "$tp_job" "mention_re"
+not_contains "workflow wiring: triage-pr never references refs/pull anywhere in the job" "$tp_job" "refs/pull"
+
+check "workflow wiring: triage-pr checkout step is extractable" "yes" \
+  "$([ -n "$tp_co" ] && echo yes || echo no)"
+contains "workflow wiring: triage-pr checks out with actions/checkout@v7" "$tp_co" "uses: actions/checkout@v7"
+contains "workflow wiring: triage-pr checkout uses fetch-depth 1" "$tp_co" "fetch-depth: 1"
+not_contains "workflow wiring: triage-pr checkout has NO ref: key" "$tp_co" " ref:"
+not_contains "workflow wiring: triage-pr checkout block has no refs/pull string" "$tp_co" "refs/pull"
+
+contains "workflow wiring: triage-pr sets concurrency per PR without cancel-in-progress" \
+  "$tp_job" "group: helpdesk-pr-triage-\${{ inputs.pr }}"
+contains "workflow wiring: triage-pr cancel-in-progress is false" "$tp_job" "cancel-in-progress: false"
+contains "workflow wiring: triage-pr timeout-minutes is 20" "$tp_job" "timeout-minutes: 20"
+contains "workflow wiring: triage-pr env MODE is triage" "$tp_job" "MODE: triage"
+contains "workflow wiring: triage-pr guard checks state/draft/user.type via gh api" \
+  "$tp_job" "[.state, (.draft|tostring), (.user.type // \"\")]"
+guard_block="$(job_step_block triage-pr 'Guard the target')"
+not_contains "workflow wiring: triage-pr guard does NOT skip merge conflicts" "$guard_block" "mergeable"
+not_contains "workflow wiring: triage-pr guard does NOT reject forks by head repo" "$guard_block" "head.repo"
+contains "workflow wiring: triage-pr engaged gate runs reconcile.sh check from GITHUB_SHA" \
+  "$tp_job" "reconcile.sh?ref=\${GITHUB_SHA}"
+contains "workflow wiring: triage-pr runs pr-triage.md prompt from default-branch checkout" \
+  "$tp_job" "cat .github/helpdesk/prompts/pr-triage.md"
+contains "workflow wiring: triage-pr lop exec session name matches triage run naming" \
+  "$tp_job" "--name \"Sir Knight Lop the Second triage: PR #\${PR_NUMBER}\""
+
+run_name_block="$(
+  awk '/^run-name:/ { in_rn = 1 } /^on:/ { in_rn = 0 } in_rn { print }' "$workflow_file"
+)"
+contains "workflow wiring: run-name formats PR runs with inputs.mode (covers triage)" \
+  "$run_name_block" "inputs.mode || 'review'"
+contains "workflow wiring: run-name appends (sweep) for sweep dispatches (matches attempt_skip_reason)" \
+  "$run_name_block" "inputs.source == 'sweep' && ' (sweep)'"
+
+# Harness pin: every local-operator== pin in the workflow must be the SAME single
+# version, never a pruned PyPI release (0.62.38 or 0.94.22 both 404 on PyPI).
+pin_count="$(grep -c 'local-operator==' "$workflow_file" || true)"
+unique_pins="$(grep -oE 'local-operator==[0-9]+\.[0-9]+\.[0-9]+' "$workflow_file" | sort -u)"
+check "harness pin: all three model jobs install local-operator (3 pins present)" "3" "$pin_count"
+check "harness pin: every pin resolves to the single live version 0.132.39" \
+  "local-operator==0.132.39" "$unique_pins"
+not_contains "harness pin: pruned 0.62.38 is absent" "$unique_pins" "0.62.38"
+not_contains "harness pin: pruned 0.94.22 is absent" "$unique_pins" "0.94.22"
+
+# Model pin: every lop exec call must pass deepseek/deepseek-v4.1-flash-1214 and
+# never `--model auto` (and no --effort flag, which the run rejects on auto).
+model_flag_count="$(grep -o -- '--model ' "$workflow_file" | wc -l | tr -d ' ')"
+unique_models="$(grep -oE -- '--model [^ \\]+' "$workflow_file" | sort -u)"
+check "model pin: every lop exec in workflow (3 jobs) passes a --model flag" "3" "$model_flag_count"
+check "model pin: all --model flags equal deepseek/deepseek-v4.1-flash-1214" \
+  "--model deepseek/deepseek-v4.1-flash-1214" "$unique_models"
+not_contains "model pin: --model auto never appears in workflow" "$unique_models" "--model auto"
+
+# Prompt contract guards: close authority exists ONLY in issue-triage and pr-triage
+# and stays inside its strict bar; pr-review and pr-verdict remain advisory-only.
+issue_prompt="$here/../prompts/issue-triage.md"
+pr_triage_prompt="$here/../prompts/pr-triage.md"
+pr_review_prompt="$here/../prompts/pr-review.md"
+pr_verdict_prompt="$here/../prompts/pr-verdict.md"
+
+check "prompts: pr-triage.md exists" "yes" "$([ -f "$pr_triage_prompt" ] && echo yes || echo no)"
+contains "issue-triage prompt: promotional Assessment line present" \
+  "$(cat "$issue_prompt")" "**Assessment:** Promotional / vendor-requested (closing as not planned)"
+contains "issue-triage prompt: closes only with --reason not planned" \
+  "$(cat "$issue_prompt")" "gh issue close \"\$ISSUE_NUMBER\" --reason \"not planned\""
+contains "issue-triage prompt: checks authorAssociation" \
+  "$(cat "$issue_prompt")" "authorAssociation"
+contains "issue-triage prompt: documents custom MCP self-serve alternative" \
+  "$(cat "$issue_prompt")" 'lop mcp add <name> --url <url> [--oauth]'
+not_contains "issue-triage prompt: blanket never-close advisory rule removed" \
+  "$(cat "$issue_prompt")" "Never close or reopen the issue"
+
+contains "pr-triage prompt: exact heading present" \
+  "$(cat "$pr_triage_prompt")" "### Sir Knight Lop the Second — triage"
+contains "pr-triage prompt: closing Assessment line present" \
+  "$(cat "$pr_triage_prompt")" "**Assessment:** Promotional / vendor-requested (closing)"
+contains "pr-triage prompt: posts one comment via body file before closing" \
+  "$(cat "$pr_triage_prompt")" "gh pr comment \"\$PR_NUMBER\" --body-file \"\$RUNNER_TEMP/helpdesk-pr-triage.md\""
+contains "pr-triage prompt: closes via gh pr close" \
+  "$(cat "$pr_triage_prompt")" "gh pr close \"\$PR_NUMBER\""
+contains "pr-triage prompt: forbids --delete-branch" \
+  "$(cat "$pr_triage_prompt")" "NEVER pass \`--delete-branch\` to \`gh pr close\`"
+contains "pr-triage prompt: forbids checking out PR code" \
+  "$(cat "$pr_triage_prompt")" "NEVER check out PR code"
+contains "pr-triage prompt: forbids delegation and code review" \
+  "$(cat "$pr_triage_prompt")" "this is not a code review"
+contains "pr-triage prompt: documents custom MCP self-serve alternative" \
+  "$(cat "$pr_triage_prompt")" 'lop mcp add <name> --url <url> [--oauth]'
+
+not_contains "pr-review prompt stays advisory-only (never closes PRs)" \
+  "$(cat "$pr_review_prompt")" "gh pr close"
+not_contains "pr-verdict prompt stays advisory-only (never closes PRs)" \
+  "$(cat "$pr_verdict_prompt")" "gh pr close"
+contains "pr-verdict prompt keeps advisory-only rule" \
+  "$(cat "$pr_verdict_prompt")" "**Advisory only.** Never push commits, never merge"
+
+check "mention guard: triage-pr job carries no mention pattern (exact job extraction)" \
+  "" "$(workflow_mention_pattern "$workflow_file" triage-pr)"
+
 # --- failure notices: one comment per thread, updated in place -------------
 #
 # Both `Report a failed run` steps (review job, triage job) must find their
@@ -1298,15 +1654,18 @@ run_notice() {
 bot='github-actions[bot]'
 review_h='### Sir Knight Lop the Second — verdict run failed'
 triage_h='### Sir Knight Lop the Second — triage run failed'
+pr_triage_h='### Sir Knight Lop the Second — triage PR run failed'
 
-for job in review triage; do
+for job in review triage triage-pr; do
   check "failure notice ($job): the step script is extractable from the workflow" "yes" \
     "$([ -n "$(notice_step_script "$workflow_file" "$job")" ] && echo yes || echo no)"
 done
 
-num_for() { [ "$1" = review ] && echo 7 || echo 9; }
-for job in review triage; do
-  h="$review_h"; [ "$job" = triage ] && h="$triage_h"
+num_for() { [ "$1" = triage ] && echo 9 || echo 7; }
+for job in review triage triage-pr; do
+  h="$review_h"
+  [ "$job" = triage ] && h="$triage_h"
+  [ "$job" = triage-pr ] && h="$pr_triage_h"
   n="$(num_for "$job")"
 
   check "failure notice ($job): no earlier notice -> POST one" \
