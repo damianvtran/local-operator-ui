@@ -37,6 +37,12 @@ import { STAGED_IMAGE_REF_PREFIX } from "./utils/staged-image-meta";
 /** The four image types the wire accepts (`IMAGE_MIME_BY_EXT`). */
 const IMAGE_EXTENSIONS = new Set(["png", "jpg", "jpeg", "gif", "webp"]);
 
+/**
+ * The four image data URLs `encodeAttachments` carries inline (`IMAGE_DATA_URL`)
+ * - matched as narrowly as that regex, so the alignment below is the encoder's
+ * own classification and not a second, wider guess.
+ */
+const IMAGE_DATA_URL = /^data:image\/(?:png|jpeg|gif|webp);base64,/;
 /** A URL that only exists in this window: revoked on settle, gone on reload. */
 const EPHEMERAL_IMAGE = /^(blob:|data:image\/(?:png|jpeg|gif|webp);base64,)/;
 
@@ -44,7 +50,7 @@ const EPHEMERAL_IMAGE = /^(blob:|data:image\/(?:png|jpeg|gif|webp);base64,)/;
 function isImageAttachment(attachment: string): boolean {
 	if (
 		attachment.startsWith("blob:") ||
-		attachment.startsWith("data:image/") ||
+		IMAGE_DATA_URL.test(attachment) ||
 		attachment.startsWith(STAGED_IMAGE_REF_PREFIX)
 	)
 		return true;
