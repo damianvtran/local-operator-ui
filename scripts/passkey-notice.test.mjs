@@ -45,6 +45,7 @@ const {
 	openPasskeyNoticeInSystemBrowser,
 	parsePasskeySignal,
 	passkeyShimSource,
+	shouldInjectPasskeyShim,
 } = mod;
 
 /** A page: a CredentialsContainer with controllable promises, a console that
@@ -868,4 +869,34 @@ test("continue-in-your-own-tab refusals are localized full sentences, not Englis
 		ownerOf: () => "user",
 	});
 	assert.equal(handedBack.reason, "An agent is no longer driving that tab.");
+});
+
+test("shouldInjectPasskeyShim skips Google auth hosts so native WebAuthn stays untouched there and keeps non-Google sites", () => {
+	assert.equal(
+		shouldInjectPasskeyShim("https://accounts.google.com/v3/signin/identifier"),
+		false,
+	);
+	assert.equal(
+		shouldInjectPasskeyShim(
+			"https://accounts.google.com/v3/signin/challenge/pwd",
+		),
+		false,
+	);
+	assert.equal(
+		shouldInjectPasskeyShim("https://accounts.youtube.com/signin"),
+		false,
+	);
+	assert.equal(
+		shouldInjectPasskeyShim("https://www.google.com/accounts/"),
+		true,
+		"non-auth Google product hosts still get recovery notice",
+	);
+	assert.equal(shouldInjectPasskeyShim("https://example.com/login"), true);
+	assert.equal(shouldInjectPasskeyShim("about:blank"), false);
+	assert.equal(
+		shouldInjectPasskeyShim("chrome-extension://abcdefgh/page.html"),
+		false,
+	);
+	assert.equal(shouldInjectPasskeyShim(null), false);
+	assert.equal(typeof passkeyShimSource, "function");
 });

@@ -217,3 +217,189 @@ test("real registry presentation controls parent membership across tabs, overlay
 	registry.destroyAll();
 	assert.deepEqual(parent.children, []);
 });
+
+// ---------------------------------------------------------------------------
+// BackgroundThrottleKeeper (unpresented rAF/transition liveness; presentation
+// itself stays hidden + detached via setBrowserViewPresented above).
+// ---------------------------------------------------------------------------
+
+const throttleKeeperBundle = await build({
+	stdin: {
+		contents:
+			'export { BackgroundThrottleKeeper } from "./src/main/browser/view-presentation";',
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	platform: "node",
+	format: "esm",
+	write: false,
+});
+const { BackgroundThrottleKeeper } = await import(
+	`data:text/javascript;base64,${Buffer.from(throttleKeeperBundle.outputFiles[0].text).toString("base64")}`
+);
+const { EventEmitter } = await import("node:events");
+
+class FakeThrottleContents extends EventEmitter {
+	constructor() {
+		super();
+		this.destroyed = false;
+		this.throttlingCalls = [];
+	}
+
+	isDestroyed() {
+		return this.destroyed;
+	}
+
+	setBackgroundThrottling(throttling) {
+		this.throttlingCalls.push(throttling);
+	}
+
+	destroy() {
+		this.destroyed = true;
+		this.emit("destroyed");
+	}
+}
+
+test("BackgroundThrottleKeeper disables throttling while unpresented and re-applies after load and navigation", () => {
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+	});
+	const contents = new FakeThrottleContents();
+	keeper.attach(contents);
+
+	keeper.setPresented(contents, false);
+	assert.deepEqual(contents.throttlingCalls, [false]);
+
+	contents.throttlingCalls.length = 0;
+	contents.emit("did-finish-load");
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[false],
+		"did-finish-load re-applies non-throttling while unpresented",
+	);
+
+	contents.throttlingCalls.length = 0;
+	contents.emit("did-navigate");
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[false],
+		"did-navigate re-applies non-throttling after Chromium resets it",
+	);
+	keeper.dispose();
+});
+
+test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when presented and never forces false on presented navigation", () => {
+	for (const defaultBackgroundThrottling of [true, false]) {
+		const keeper = new BackgroundThrottleKeeper({
+			defaultBackgroundThrottling,
+		});
+		const contents = new FakeThrottleContents();
+		keeper.attach(contents);
+
+		keeper.setPresented(contents, false);
+		contents.throttlingCalls.length = 0;
+		keeper.setPresented(contents, true);
+		assert.deepEqual(
+			contents.throttlingCalls,
+			[defaultBackgroundThrottling],
+			`presenting restores configured default (${defaultBackgroundThrottling})`,
+		);
+
+		contents.throttlingCalls.length = 0;
+		contents.emit("did-finish-load");
+		contents.emit("did-navigate");
+		assert.deepEqual(
+			contents.throttlingCalls,
+			[],
+			"navigation/load while presented never forces setBackgroundThrottling(false)",
+		);
+		keeper.dispose();
+	}
+});
+
+test("BackgroundThrottleKeeper attach is idempotent per contents (one listener per event)", () => {
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+	});
+	const contents = new FakeThrottleContents();
+	keeper.attach(contents);
+	keeper.attach(contents);
+	keeper.attach(contents);
+
+	assert.equal(contents.listenerCount("did-finish-load"), 1);
+	assert.equal(contents.listenerCount("did-navigate"), 1);
+
+	keeper.setPresented(contents, false);
+	contents.throttlingCalls.length = 0;
+	contents.emit("did-finish-load");
+	contents.emit("did-navigate");
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[false, false],
+		"one callback per event, not one per attach() call",
+	);
+	keeper.dispose();
+});
+
+test("BackgroundThrottleKeeper never calls setBackgroundThrottling on destroyed contents", () => {
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+	});
+	const contents = new FakeThrottleContents();
+	keeper.attach(contents);
+	keeper.setPresented(contents, false);
+	assert.deepEqual(contents.throttlingCalls, [false]);
+
+	contents.throttlingCalls.length = 0;
+	contents.destroy();
+	keeper.setPresented(contents, false);
+	keeper.setPresented(contents, true);
+	contents.emit("did-finish-load");
+	contents.emit("did-navigate");
+	assert.deepEqual(contents.throttlingCalls, []);
+	// Teardown after destruction must also be safe and non-throwing.
+	assert.doesNotThrow(() => keeper.forget(contents));
+});
+
+test("BackgroundThrottleKeeper forget and dispose remove listeners so later load events are no-ops", () => {
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+	});
+	const first = new FakeThrottleContents();
+	keeper.attach(first);
+	keeper.setPresented(first, false);
+	keeper.forget(first);
+	keeper.forget(first); // idempotent
+
+	assert.equal(first.listenerCount("did-finish-load"), 0);
+	assert.equal(first.listenerCount("did-navigate"), 0);
+	first.throttlingCalls.length = 0;
+	first.emit("did-finish-load");
+	first.emit("did-navigate");
+	assert.deepEqual(first.throttlingCalls, []);
+
+	// A second contents remains tracked until dispose(), which clears all of them.
+	const second = new FakeThrottleContents();
+	keeper.attach(second);
+	keeper.setPresented(second, false);
+	keeper.dispose();
+	keeper.dispose(); // idempotent
+
+	assert.equal(second.listenerCount("did-finish-load"), 0);
+	assert.equal(second.listenerCount("did-navigate"), 0);
+	second.throttlingCalls.length = 0;
+	second.emit("did-finish-load");
+	second.emit("did-navigate");
+	assert.deepEqual(second.throttlingCalls, []);
+
+	// Even if an emitter cannot removeListener, the internal membership guard
+	// keeps forgotten/disposed contents inert.
+	const noRemove = new FakeThrottleContents();
+	noRemove.removeListener = undefined;
+	keeper.attach(noRemove);
+	keeper.setPresented(noRemove, false);
+	keeper.forget(noRemove);
+	noRemove.throttlingCalls.length = 0;
+	noRemove.emit("did-finish-load");
+	assert.deepEqual(noRemove.throttlingCalls, []);
+});

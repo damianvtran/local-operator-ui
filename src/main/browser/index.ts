@@ -74,6 +74,7 @@ import {
 } from "./browser-chord";
 import { observeBrowserLocale } from "./browser-locale";
 import { CdpPool } from "./cdp";
+import chromeSurfacePreload from "./chrome-surface.preload.js?asset";
 import { CompositeBridge, type CompositeSource } from "./composite-bridge";
 import {
 	type ConsentAttentionPayload,
@@ -104,6 +105,7 @@ import {
 	WEB_STORE_PRELOAD_ID,
 	registerWebStoreBridge,
 } from "./extensions/webstore";
+import { applyGoogleAuthUserAgent } from "./google-auth-identity";
 import {
 	BrowserHost,
 	isReportableLoadFailure,
@@ -152,6 +154,7 @@ import {
 	continuePasskeyNoticeInUserTab,
 	openPasskeyNoticeInSystemBrowser,
 	passkeyShimSource,
+	shouldInjectPasskeyShim,
 } from "./passkey-notice";
 import {
 	type PopupOpenerOwner,
@@ -215,7 +218,18 @@ import {
 	domainScopeAvailable,
 } from "./vendor/driver/origin-policy";
 import { PSL_RULES } from "./vendor/driver/psl.gen";
-import { setBrowserViewPresented } from "./view-presentation";
+import {
+	BackgroundThrottleKeeper,
+	setBrowserViewPresented,
+} from "./view-presentation";
+
+// Unpresented tabs stay hidden (`setVisible(false)`) and detached from
+// `window.contentView` exactly as on main: this switch stops macOS window
+// occlusion from zeroing BeginFrames for those unpresented views, and combined
+// with `BackgroundThrottleKeeper` (non-throttled unpresented `webContents`,
+// re-applied after navigation) keeps rAF and CSS transitions live in background
+// tabs without painting pixels or changing native z-order.
+app.commandLine?.appendSwitch("disable-backgrounding-occluded-windows");
 
 /**
  * The browser host: wiring, lifecycle, and the per-view security handlers.
@@ -440,11 +454,11 @@ export function getActiveBrowserFaviconStore() {
 
 /** Explicit menu clicks use the same owner decision as keys. Outside the browser
  * the caller retains its original app-window action, never a global tab binding. */
-/** A frame URL the passkey shim may be injected into. */
-const HTTP_URL = /^https?:/i;
-
 /** Cap per-tab passkey frame tracking so pages creating iframes stay bounded. */
 const MAX_PASSKEY_FRAME_STATE = 128;
+
+/** Session frame preload id supplying Chrome's `window.chrome` surface on http(s). */
+const CHROME_SURFACE_PRELOAD_ID = "local-operator-chrome-surface";
 
 /** The pre-existing app zoom listener is registered before the browser hook.
  * Route its browser-owned zoom keys here FIRST, including rejected repeats/IME,
@@ -780,6 +794,30 @@ async function initializeBrowserHost(
 				type: "frame",
 				filePath: webStorePreload,
 			});
+		// `window.chrome` (`loadTimes`, `csi`, `app`) installed at document start in
+		// main world via `contextBridge.executeInMainWorld` inside the preload.
+		// Scoped by `matches` to http(s) frames only: never `chrome-extension:`,
+		// `about:` or `file:`. Exposes no bridge to the page; `sandbox` and
+		// `contextIsolation` on views are untouched.
+		const unregisterChromeSurfacePreload = () => {
+			try {
+				browserSession.unregisterPreloadScript(CHROME_SURFACE_PRELOAD_ID);
+			} catch {
+				// Already unregistered or session gone.
+			}
+		};
+		if (
+			!browserSession
+				.getPreloadScripts()
+				.some((script) => script.id === CHROME_SURFACE_PRELOAD_ID)
+		)
+			browserSession.registerPreloadScript({
+				id: CHROME_SURFACE_PRELOAD_ID,
+				type: "frame",
+				filePath: chromeSurfacePreload,
+				matches: ["http://*/*", "https://*/*"],
+			});
+		rollback.add(unregisterChromeSurfacePreload);
 		/**
 		 * The per-tab download arm (§8), created BEFORE the session handlers because the
 		 * `will-download` hook installed with them must have somewhere to ask from the
@@ -1034,18 +1072,23 @@ async function initializeBrowserHost(
 		 * card is still never recorded or projected: no notice, no WAITING row.
 		 */
 		let authSweepTimer: ReturnType<typeof setInterval> | null = null;
-		const syncAuthSweep = (): void => {
-			if (authRequests.hasRequests()) {
-				authSweepTimer ??= setInterval(() => authRequests.sweepAll(), 1_000);
-				return;
-			}
+		const stopAuthSweep = (): void => {
 			if (authSweepTimer) clearInterval(authSweepTimer);
 			authSweepTimer = null;
 		};
-		rollback.add(() => {
-			if (authSweepTimer) clearInterval(authSweepTimer);
-			authSweepTimer = null;
-		});
+		const syncAuthSweep = (): void => {
+			if (authRequests.hasRequests()) {
+				if (!authSweepTimer) {
+					authSweepTimer = setInterval(() => authRequests.sweepAll(), 1_000);
+					// Never let a pending passkey sweep keep the Node/Electron event loop
+					// (or a test runner) alive on its own; lifecycle stop clears it.
+					authSweepTimer.unref?.();
+				}
+				return;
+			}
+			stopAuthSweep();
+		};
+		rollback.add(stopAuthSweep);
 		const authRequests = new AuthRequests({
 			log,
 			onBegin: () => {
@@ -1056,6 +1099,33 @@ async function initializeBrowserHost(
 			onEnd: () => {
 				syncAuthSweep();
 				notifyChanged();
+			},
+			// Ends a native record's underlying chooser requests when the record
+			// expires by age, document commit or forget, so Electron's callback
+			// settles exactly once instead of leaving a dangling promise.
+			onSettleNative: (requestIds) => {
+				for (const id of requestIds) webauthn.cancelRequest(id);
+			},
+			// Ceremony liveness is scoped to THIS provider's passkey-prompt document
+			// class in the committed tree: an inline autofill `menu.html`, a passive
+			// card of another origin, or an unrelated extension's iframe never keeps
+			// a ceremony's close/navigate refusal alive.
+			hasCeremonyFrame: (webContentsId, providerId) => {
+				const record = registry.byWebContentsId(webContentsId);
+				const contents = record?.view.webContents as unknown as
+					| Electron.WebContents
+					| undefined;
+				if (!contents || contents.isDestroyed()) return false;
+				const frame = contents.mainFrame;
+				return frame.framesInSubtree.some((child) => {
+					if (child === frame) return false;
+					const info = providerDocumentInfo(child.url);
+					return (
+						info !== null &&
+						info.docClass === "passkey" &&
+						(providerId === null || info.providerId === providerId)
+					);
+				});
 			},
 			// The committed frame tree of the view still holds an extension document.
 			// A view that is gone holds nothing.
@@ -1540,6 +1610,10 @@ async function initializeBrowserHost(
 		let forgetOpenedTabs: (tabId: number) => void = () => {};
 		let invalidateHandoff: (tabId: number) => void = () => {};
 		let lastLayoutActiveTabId: number | null = null;
+		const throttleKeeper = new BackgroundThrottleKeeper({
+			defaultBackgroundThrottling: options.backgroundThrottling,
+		});
+		rollback.add(() => throttleKeeper.dispose());
 		const registry = new TabRegistry(
 			(_createOptions, tabId) => {
 				const view = buildView(options.window);
@@ -1684,11 +1758,17 @@ async function initializeBrowserHost(
 					);
 			},
 			(view, presented) => {
+				const nativeView = view as unknown as WebContentsView;
+				// `typeof` guard: scripts/browser-view-presentation.test.mjs evaluates
+				// this exact callback in an isolated scope bound only to `(options,
+				// setBrowserViewPresented)`; production always closes over the keeper.
+				if (typeof throttleKeeper !== "undefined") {
+					throttleKeeper.setPresented(nativeView.webContents, presented);
+				}
 				// Closing a window can start host teardown after its native object is
 				// gone. Skip only parenting: every remaining tab must still be released.
 				if (options.window.isDestroyed()) return false;
 				const parent = options.window.contentView;
-				const nativeView = view as unknown as WebContentsView;
 				setBrowserViewPresented(parent, nativeView, presented);
 				return presented && parent.children.includes(nativeView);
 			},
@@ -2784,6 +2864,8 @@ async function initializeBrowserHost(
 				// Before the views: ends the frame subscription, drops every buffered
 				// frame and tells the shell to clear its canvas.
 				disposeComposite();
+				stopAuthSweep();
+				throttleKeeper.dispose();
 				registry.destroyAll();
 				await Promise.allSettled([...releases]);
 				await cdp.close();
@@ -2800,6 +2882,7 @@ async function initializeBrowserHost(
 				// Answers every held camera/microphone callback and drops the notices on
 				// the normal stop too, not only on a failed start (review R2).
 				mediaPermissions.dispose();
+				unregisterChromeSurfacePreload();
 				// Before the views go: a pending chooser's callback is the page's promise,
 				// and the page is about to stop existing. The listener goes with it, so a
 				// second host start in this process cannot find two of them.
@@ -2882,6 +2965,10 @@ async function initializeBrowserHost(
 			// alone still lets a navigation commit take native input from any UI
 			// field; only an explicitly presented page belongs in this window.
 			setBrowserViewPresented(window.contentView, view, false);
+			// A freshly built view is unpresented (hidden + detached): keep its rAF
+			// and transitions live until the registry presents or updates it.
+			throttleKeeper.attach(view.webContents);
+			throttleKeeper.setPresented(view.webContents, false);
 			return view;
 		}
 
@@ -2889,6 +2976,9 @@ async function initializeBrowserHost(
 		 * above; these are per view because that is where Electron puts them. */
 		function wireView(view: WebContentsView, tabId: number): void {
 			const contents = view.webContents;
+			contents.once("destroyed", () => {
+				throttleKeeper.forget(contents);
+			});
 			// The view's own focus is the native fact the menu/accelerator route needs:
 			// `getFocusedWebContents()` can stay null while a WebContentsView holds focus
 			// (measured on Electron 44.3.0), and a menu click may arrive with no callback
@@ -2904,6 +2994,19 @@ async function initializeBrowserHost(
 				host.setPageFocused(tabId, false);
 				humanClipboardActivations.clear(contents.id);
 			});
+			/*
+			 * Google sign-in trust identity: switch `webContents` userAgent (which
+			 * drives BOTH `navigator.userAgent` and request `User-Agent`) to native
+			 * Electron UA as early as navigation start for Google auth URLs, and
+			 * reset to session default Chrome UA on non-Google destinations. Also
+			 * applied on commit so back/forward and same-tab navigations converge.
+			 */
+			contents.on(
+				"did-start-navigation",
+				(_event, url, _isInPlace, isMainFrame) => {
+					if (isMainFrame) applyGoogleAuthUserAgent(contents, url);
+				},
+			);
 			/*
 			 * THE PASSKEY SHIM'S ONE-WAY SIGNAL (see `passkey-notice.ts`). The frame comes
 			 * from Electron's event, not from the message, so the origin the user is shown
@@ -2945,7 +3048,11 @@ async function initializeBrowserHost(
 			) => {
 				// http(s) documents only: `about:blank`, `file:` and extension pages have
 				// no origin the notice could name, and nothing there needs a notice.
-				if (!frame || frame.isDestroyed() || !HTTP_URL.test(frame.url)) {
+				if (
+					!frame ||
+					frame.isDestroyed() ||
+					!shouldInjectPasskeyShim(frame.url)
+				) {
 					const current = passkeyFrameState.get(frameKey);
 					if (current && current.generation === generation) {
 						current.state = "failed";
@@ -3641,6 +3748,7 @@ async function initializeBrowserHost(
 				// admitted without a handle; nothing else ends such a request (review
 				// R10/Q5: no production caller reached `committed` before).
 				authRequests.committed(contents.id);
+				applyGoogleAuthUserAgent(contents, url);
 				// Clear any human clipboard activation, agent click arm, or lingering
 				// post-click file-chooser intercept on navigation so the new document
 				// never inherits the prior document's gesture.
@@ -3688,9 +3796,9 @@ async function initializeBrowserHost(
 					if (token) approvals.forgetDocument(token);
 					registry.forget(tabId);
 				}
-				passkeyFrameState.clear();
 				humanClipboardActivations.clear(contents.id);
 				clearHostClipboardArm(contents.id);
+				passkeyFrameState.clear();
 				passkeyNotices.forget(tabId);
 				mediaPermissions.forget(tabId);
 				host.tabFavicons.forget(tabId);

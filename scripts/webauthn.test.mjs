@@ -1115,3 +1115,44 @@ test("an inbound chooser payload is validated once, for both channels", () => {
 		assert.equal(parseWebauthnRequest(bad), null, JSON.stringify(bad));
 	}
 });
+
+test("cancelRequest settles one targeted chooser callback exactly once with NotAllowed (null) and leaves siblings", () => {
+	const outcomes = [];
+	const { chooser } = makeChooser({
+		onSettled: (requestId, outcome) => outcomes.push([requestId, outcome]),
+	});
+	const answers = [];
+	chooser.handle(
+		{ relyingPartyId: "a.test", accounts: ACCOUNTS, frame: null },
+		(value) => answers.push(["req-1", value]),
+	);
+	chooser.handle(
+		{ relyingPartyId: "b.test", accounts: ACCOUNTS, frame: null },
+		(value) => answers.push(["req-2", value]),
+	);
+	assert.equal(chooser.timeoutBudgetMs(), WEBAUTHN_CHOOSER_TIMEOUT_MS);
+	assert.equal(chooser.cancelRequest("req-2"), true);
+	assert.deepEqual(answers, [["req-2", undefined]]);
+	assert.deepEqual(outcomes, [["req-2", "dismissed"]]);
+	assert.deepEqual(chooser.pendingRequestIds(), ["req-1"]);
+	// Second cancel is a no-op: callback is never answered twice.
+	assert.equal(chooser.cancelRequest("req-2"), false);
+	assert.deepEqual(answers, [["req-2", undefined]]);
+	assert.equal(chooser.cancelRequest("unknown-id"), false);
+	// Sibling still answers normally through its chooser choice.
+	assert.equal(chooser.respond("req-1", ACCOUNTS[0].credentialId), true);
+	assert.deepEqual(answers, [
+		["req-2", undefined],
+		["req-1", ACCOUNTS[0].credentialId],
+	]);
+	assert.deepEqual(outcomes, [
+		["req-2", "dismissed"],
+		["req-1", "chosen"],
+	]);
+});
+
+test("timeoutBudgetMs reflects a configured timeoutMs override", () => {
+	const { chooser } = makeChooser({ timeoutMs: 1_234 });
+	assert.equal(chooser.timeoutBudgetMs(), 1_234);
+	chooser.dispose();
+});

@@ -1,4 +1,5 @@
 import type { Session } from "electron";
+import { withGoogleAuthUserAgent } from "./google-auth-identity";
 
 /**
  * The browser tab's User-Agent Client Hints — the `Sec-CH-UA*` request headers —
@@ -872,6 +873,7 @@ export function installClientHints(
 	browserSession: Session,
 	facts: ClientHintFacts,
 	log?: (line: string) => void,
+	options?: { googleAuthUserAgent?: string },
 ): ClientHintsHandle {
 	const hints = composeClientHints(facts);
 	if (!hints) {
@@ -966,12 +968,24 @@ export function installClientHints(
 				: undefined;
 		const docPolicy =
 			docEntry && docEntry.topOrigin === top ? docEntry.policy : undefined;
+		const withHints = withClientHints(
+			details.url,
+			details.requestHeaders,
+			hints,
+			delegatedHintsFor(origin, top, optedIn, docPolicy),
+		);
+		// Google auth requests get the native Electron UA on the wire to match the
+		// `navigator.userAgent` `applyGoogleAuthUserAgent` sets on those documents;
+		// Chromium's own `Chromium` `Sec-CH-UA*` brands stay untouched because they
+		// agree with Electron's UA. This stays inside the ONE `onBeforeSendHeaders`
+		// listener this session allows.
 		callback({
-			requestHeaders: withClientHints(
+			requestHeaders: withGoogleAuthUserAgent(
 				details.url,
-				details.requestHeaders,
-				hints,
-				delegatedHintsFor(origin, top, optedIn, docPolicy),
+				(details as { referrer?: string }).referrer,
+				details.resourceType,
+				withHints,
+				options?.googleAuthUserAgent,
 			),
 		});
 	});

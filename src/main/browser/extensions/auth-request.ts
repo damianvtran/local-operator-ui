@@ -99,6 +99,7 @@
  */
 
 import type { PendingAuthRequestView } from "../../../shared/browser-passkey-notice";
+import { WEBAUTHN_CHOOSER_TIMEOUT_MS } from "../../webauthn-timeout";
 import { BrowserHostError } from "../errors";
 
 /* The view the chrome paints is the SHARED wire type (`src/shared/
@@ -291,15 +292,28 @@ interface Request extends PendingAuthRequestView {
 	frames: AdmittedFrame[];
 	/**
 	 * A native/host request (`beginNative`): it has no provider frame by
-	 * construction, so frame liveness can never say it is over. It ends only
-	 * when the chooser settles (`settleByRequestId`), the document it was
-	 * started from is replaced (`committed`), or the tab goes (`forget`) —
-	 * review B6: the sweep used to expire it within a second because
-	 * `hasProviderFrame` was false, dropping the close/navigate refusal while
-	 * the system sheet was still up.
+	 * construction, so frame liveness can never say it is over. Within its
+	 * bounded maximum lifetime it ends when every tracked chooser request
+	 * settles (`settleByRequestId`), the document it was started from is
+	 * replaced (`committed`), the tab goes (`forget`), or its maximum lifetime
+	 * elapses (`sweep`). Tracking ALL overlapping chooser `requestId`s on the
+	 * view keeps one tab's single projection from being cleared by an older
+	 * request's settle while a newer one is still open.
 	 */
 	native: boolean;
+	/** Active chooser `requestId`s behind a native record (empty once all settled). */
+	nativeRequestIds?: Set<string>;
 }
+
+/**
+ * Maximum lifetime of ANY ceremony record in `AuthRequests`, measured from
+ * `record.at` against the injected `now()`. Derived from `WebauthnChooser`'s
+ * default `WEBAUTHN_CHOOSER_TIMEOUT_MS` (60 s budget) plus a 5 s settlement
+ * grace so the two bounds cannot drift apart. Without an age bound, an aborted
+ * native chooser or one surviving extension iframe held `close`, `navigate` and
+ * session `closeOwnedSurface` open forever.
+ */
+export const AUTH_REQUEST_MAX_AGE_MS = WEBAUTHN_CHOOSER_TIMEOUT_MS + 5_000;
 
 export interface AuthRequestOptions {
 	/** A ceremony began. Called after the request is recorded, never before. */
@@ -316,6 +330,28 @@ export interface AuthRequestOptions {
 	 * unreadable case and counts as present).
 	 */
 	hasProviderFrame?: (webContentsId: number) => boolean;
+	/**
+	 * Committed-tree liveness for CEREMONY `sweep` only, scoped to passkey-prompt
+	 * documents of `providerId` (never inline autofill `menu.html`, never an
+	 * unrelated extension's iframe, never a passive card). Falls back to
+	 * `hasProviderFrame` when a test host omits it. Unlike presence quarantine,
+	 * a throw here still loses to the maximum-age TTL so nothing strands a tab.
+	 */
+	hasCeremonyFrame?: (
+		webContentsId: number,
+		providerId: string | null,
+	) => boolean;
+	/**
+	 * Native chooser `requestId`s still outstanding when a native record ends for
+	 * a reason other than their own settle (TTL expiry, document commit, tab
+	 * forget). The host cancels each in `WebauthnChooser` so Electron's
+	 * `select-webauthn-account` callback settles exactly once and the page sees
+	 * `NotAllowedError` rather than a dangling promise. Never called on the pure
+	 * `settleByRequestId` path (those ids have already been removed).
+	 */
+	onSettleNative?: (requestIds: readonly string[]) => void;
+	/** Maximum record age in ms (defaults to `AUTH_REQUEST_MAX_AGE_MS`). */
+	maxAgeMs?: number;
 	/**
 	 * Whether this view's COMMITTED frame tree still holds an inline autofill
 	 * menu frame (`menu.html`). Read by `inlineMenuPresent` as the committed-tree
@@ -712,7 +748,21 @@ export class AuthRequests {
 		engaged: boolean;
 	}): PendingAuthRequestView | null {
 		if (!request.engaged) return null;
-		if (this.requests.has(request.webContentsId)) return null;
+		if (this.requests.has(request.webContentsId)) {
+			// A stale/expired record is swept first so a genuinely new ceremony is
+			// not refused behind a dead one.
+			this.sweep(request.webContentsId);
+		}
+		const existing = this.requests.get(request.webContentsId);
+		if (existing) {
+			// Track an overlapping native request id on the live record so its own
+			// chooser settle — not an older sibling's — ends the record. Idempotent
+			// for the same `requestId` (`Set`), and never projects a second notice.
+			if (existing.native && existing.nativeRequestIds) {
+				existing.nativeRequestIds.add(request.requestId);
+			}
+			return null;
+		}
 		const record: Request = {
 			webContentsId: request.webContentsId,
 			tabId: request.tabId,
@@ -723,6 +773,7 @@ export class AuthRequests {
 			providerId: null,
 			frames: [],
 			native: true,
+			nativeRequestIds: new Set([request.requestId]),
 		};
 		this.requests.set(request.webContentsId, record);
 		this.project(() => this.options.onBegin?.(viewOf(record)), request.tabId);
@@ -736,6 +787,23 @@ export class AuthRequests {
 	 */
 	settleByRequestId(requestId: string): boolean {
 		for (const record of this.requests.values()) {
+			if (record.native && record.nativeRequestIds) {
+				if (!record.nativeRequestIds.has(requestId)) continue;
+				record.nativeRequestIds.delete(requestId);
+				if (record.nativeRequestIds.size === 0) {
+					this.end(record, "the request was answered or expired");
+				} else {
+					if (record.requestId === requestId) {
+						const next = record.nativeRequestIds.values().next().value;
+						if (next !== undefined) record.requestId = next;
+					}
+					this.project(
+						() => this.options.onChange?.(viewOf(record)),
+						record.tabId,
+					);
+				}
+				return true;
+			}
 			if (record.requestId !== requestId) continue;
 			this.end(record, "the request was answered or expired");
 			return true;
@@ -767,14 +835,25 @@ export class AuthRequests {
 	sweep(webContentsId: number): boolean {
 		const record = this.requests.get(webContentsId);
 		if (!record) return false;
-		// A native request has no frame to watch; only its own settle or teardown
-		// ends it (review B6).
+		// The age bound runs BEFORE any fail-closed liveness read: an unreadable
+		// tree, a stuck native chooser or a non-destroyed orphaned frame may keep a
+		// record inside its window, never past it.
+		const now = (this.options.now ?? Date.now)();
+		const maxAge = this.options.maxAgeMs ?? AUTH_REQUEST_MAX_AGE_MS;
+		if (now - record.at >= maxAge) {
+			this.end(record, "the request reached its maximum bounded lifetime");
+			return false;
+		}
+		// A native request has no frame to watch; inside its age bound only its
+		// own settle, document replacement or teardown ends it (review B6).
 		if (record.native) return true;
 		let present = true;
 		try {
 			present =
 				record.frames.some(isAlive) ||
-				(this.options.hasProviderFrame?.(webContentsId) ?? true);
+				(this.options.hasCeremonyFrame
+					? this.options.hasCeremonyFrame(webContentsId, record.providerId)
+					: (this.options.hasProviderFrame?.(webContentsId) ?? true));
 		} catch {
 			present = true;
 		}
@@ -884,11 +963,26 @@ export class AuthRequests {
 	}
 
 	private end(record: Request, why: string): void {
-		this.requests.delete(record.webContentsId);
+		const outstandingNative =
+			record.native && record.nativeRequestIds
+				? [...record.nativeRequestIds]
+				: [];
+		record.nativeRequestIds?.clear();
+		if (this.requests.get(record.webContentsId) === record)
+			this.requests.delete(record.webContentsId);
 		this.options.log?.(
 			`[browser] tab ${record.tabId}: the passkey request ended (${why})`,
 		);
 		this.project(() => this.options.onEnd?.(viewOf(record)), record.tabId);
+		if (outstandingNative.length > 0 && this.options.onSettleNative) {
+			try {
+				this.options.onSettleNative(outstandingNative);
+			} catch (error) {
+				this.options.log?.(
+					`[browser] tab ${record.tabId}: could not cancel settled passkey chooser requests: ${String(error)}`,
+				);
+			}
+		}
 	}
 }
 

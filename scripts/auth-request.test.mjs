@@ -352,7 +352,7 @@ test("the provider's own prompt document is never an agent target, whatever the 
 	assert.doesNotThrow(() => assertNotExtensionFrame(undefined));
 });
 
-test("a native request (Apple platform passkeys) is the same typed, tab-scoped state", () => {
+test("a native request is tab-scoped state, and overlapping native ids each need their own settle", () => {
 	const { requests, events } = rig();
 	const view = requests.beginNative({
 		engaged: true,
@@ -370,15 +370,24 @@ test("a native request (Apple platform passkeys) is the same typed, tab-scoped s
 			requestId: "webauthn-2",
 		}),
 		null,
-		"one request per tab: a second begin is the same projection",
+		"one projected notice per tab: an overlapping request never projects twice",
 	);
-	// The host settles it (`WebauthnChooser.onSettled`) and the refusal goes away.
+	assert.deepEqual(events, [["begin", 1]], "still only one begin projection");
 	assert.equal(requests.settleByRequestId("webauthn-9"), false, "not this one");
 	assert.ok(requests.conflict(10, "navigate"));
+	// Settling the OLDER request must NOT clear protection while `webauthn-2` is open.
 	assert.equal(requests.settleByRequestId("webauthn-1"), true);
+	assert.ok(
+		requests.conflict(10, "navigate"),
+		"the overlapping native request is still pending, so close/navigate stay protected",
+	);
+	assert.equal(requests.viewForTab(1)?.requestId, "webauthn-2");
+	// Once every tracked chooser id settles, the refusal and projection clear.
+	assert.equal(requests.settleByRequestId("webauthn-2"), true);
 	assert.equal(requests.conflict(10, "navigate"), null);
 	assert.deepEqual(events, [
 		["begin", 1],
+		["change", 1, false],
 		["end", 1],
 	]);
 });
@@ -2915,4 +2924,165 @@ test("D4: index.ts wires two-tier engagement, inline menu backstop, popup regist
 		index,
 		/mayInstallFrom:[\s\S]{0,160}record\?\.owner === "user" && userTabFocused\(contents\)/,
 	);
+});
+
+test("native ceremony records stay protected inside maxAgeMs and conflict keys close and navigate", () => {
+	let clock = 10_000;
+	const { requests } = rig({ now: () => clock, maxAgeMs: 65_000 });
+	requests.beginNative({
+		engaged: true,
+		webContentsId: 10,
+		tabId: 1,
+		requestId: "n-fresh",
+	});
+	clock += 60_000;
+	assert.ok(
+		requests.conflict(10, "close"),
+		"fresh native request refuses close",
+	);
+	assert.ok(
+		requests.conflict(10, "navigate"),
+		"fresh native request refuses navigate",
+	);
+	clock += 5_000;
+	assert.equal(requests.conflict(10, "close"), null, "expires at 65s maxAge");
+});
+
+test("TTL bounds native and non-native records even when liveness hooks throw or stay true", () => {
+	let clock = 100_000;
+	const settled = [];
+	const { requests: nativeReqs } = rig({
+		now: () => clock,
+		maxAgeMs: 65_000,
+		onSettleNative: (ids) => settled.push(ids.join(",")),
+	});
+	nativeReqs.beginNative({
+		engaged: true,
+		webContentsId: 10,
+		tabId: 1,
+		requestId: "n-1",
+	});
+	clock += 64_999;
+	assert.ok(nativeReqs.conflict(10, "close"), "inside window: refuses close");
+	assert.deepEqual(settled, [], "normal live window does not cancel chooser");
+	clock += 1;
+	assert.equal(
+		nativeReqs.conflict(10, "close"),
+		null,
+		"at maxAge: close is no longer refused",
+	);
+	assert.deepEqual(
+		settled,
+		["n-1"],
+		"TTL expiry cancels the still-outstanding native chooser request",
+	);
+	assert.equal(nativeReqs.hasRequests(), false);
+
+	// Non-native: frames never destroyed + hasCeremonyFrame throws -> still bounded by TTL.
+	let c2 = 500_000;
+	const { requests: provReqs } = rig({
+		now: () => c2,
+		maxAgeMs: 65_000,
+		hasCeremonyFrame: () => {
+			throw new Error("unreadable frame tree");
+		},
+	});
+	provReqs.admit(ceremony(undefined, { frame: LIVE }));
+	c2 += 64_999;
+	assert.ok(provReqs.conflict(10, "close"));
+	c2 += 1;
+	assert.equal(
+		provReqs.conflict(10, "close"),
+		null,
+		"non-native TTL beats fail-closed liveness",
+	);
+});
+
+test("non-native sweep keys on hasCeremonyFrame(providerId), not arbitrary extension iframes", () => {
+	let seenArgs = null;
+	const { requests } = rig({
+		// hasProviderFrame says ANY extension frame exists, yet ceremony check says none:
+		hasProviderFrame: () => true,
+		hasCeremonyFrame: (wc, pid) => {
+			seenArgs = [wc, pid];
+			return false;
+		},
+	});
+	requests.admit(ceremony(undefined, { frame: GONE }));
+	assert.equal(
+		requests.sweep(10),
+		false,
+		"no ceremony-class frame in tree -> request ends despite generic extension iframes",
+	);
+	assert.deepEqual(seenArgs, [10, "aeblfdkhhhdcdjpifhhbdiojplfjncoa"]);
+});
+
+test("normal chooser settle of all native ids never calls onSettleNative (no double settle)", () => {
+	const settled = [];
+	const { requests } = rig({
+		onSettleNative: (ids) => settled.push([...ids]),
+	});
+	requests.beginNative({
+		engaged: true,
+		webContentsId: 10,
+		tabId: 1,
+		requestId: "n-only",
+	});
+	assert.equal(requests.settleByRequestId("n-only"), true);
+	assert.deepEqual(
+		settled,
+		[],
+		"chooser already settled it, so AuthRequests asks nothing to cancel",
+	);
+});
+
+test("default AuthRequests max age bounds native and live-frame records without explicit maxAgeMs", () => {
+	let clock = 10_000;
+	const settledNative = [];
+	const ended = [];
+	const store = new AuthRequests({
+		now: () => clock,
+		log: () => {},
+		hasProviderFrame: () => true,
+		hasCeremonyFrame: () => true,
+		onBegin: () => {},
+		onChange: () => {},
+		onEnd: (v) => ended.push(v.tabId),
+		onSettleNative: (ids) => settledNative.push(...ids),
+	});
+	store.beginNative({
+		engaged: true,
+		webContentsId: 77,
+		tabId: 7,
+		requestId: "native-ttl-1",
+	});
+	assert.equal(
+		store.sweep(77),
+		true,
+		"fresh native request survives before default max age",
+	);
+	clock += 65_001; // default AUTH_REQUEST_MAX_AGE_MS (65s)
+	assert.equal(
+		store.sweep(77),
+		false,
+		"stale native request expires by default max age",
+	);
+	assert.deepEqual(
+		settledNative,
+		["native-ttl-1"],
+		"expired native request settles its chooser id once",
+	);
+	assert.equal(store.viewForTab(7), null);
+
+	clock = 100_000;
+	const c = ceremony({ webContentsId: 78, tabId: 8 }, {});
+	store.admit(c);
+	assert.equal(store.sweep(78), true);
+	clock = 100_000 + 65_001;
+	assert.equal(
+		store.sweep(78),
+		false,
+		"even a permanently live provider iframe cannot pin a request past default max age",
+	);
+	assert.ok(ended.includes(8));
 });

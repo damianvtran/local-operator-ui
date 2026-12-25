@@ -1,5 +1,8 @@
 import { execFile } from "node:child_process";
 import { type Session, app } from "electron";
+import { WEBAUTHN_CHOOSER_TIMEOUT_MS } from "./webauthn-timeout";
+
+export { WEBAUTHN_CHOOSER_TIMEOUT_MS };
 
 /**
  * The platform authenticator (Touch ID) for WebAuthn, the gate that decides
@@ -85,13 +88,6 @@ export const WEBAUTHN_GROUP_SUFFIX = ".webauthn";
 
 /** The prompt macOS renders as `"<App Name>" is trying to <promptReason>`. */
 export const WEBAUTHN_PROMPT_REASON = "use a passkey for $1";
-
-/** How long a surfaced chooser may stay unanswered before the request is
- * cancelled. Bounded rather than indefinite: an unanswered
- * `select-webauthn-account` keeps the page's `credentials.get()` pending, and a
- * promise nobody can settle is exactly the dead end this module exists to
- * avoid. Sixty seconds matches the browser session's own origin-prompt TTL. */
-export const WEBAUTHN_CHOOSER_TIMEOUT_MS = 60_000;
 
 /** How long `codesign` is given before the probe gives up. Both calls are local
  * and answer in milliseconds; the bound exists so a wedged codesign cannot hold
@@ -781,6 +777,24 @@ export class WebauthnChooser {
 	/** Ids still waiting for an answer. Read by tests and by nothing else. */
 	pendingRequestIds(): string[] {
 		return [...this.pending.keys()];
+	}
+
+	/** The chooser's per-request timeout budget in ms (matches `AuthRequests` TTL). */
+	timeoutBudgetMs(): number {
+		return this.options.timeoutMs ?? WEBAUTHN_CHOOSER_TIMEOUT_MS;
+	}
+
+	/**
+	 * Cancel one specific pending request by its chooser `requestId`, settling
+	 * Electron's callback exactly once (`settle` deletes from `pending` first and
+	 * `onceAnswer` guards the Electron callback itself) and firing `onSettled` so
+	 * every projection clears. Returns false when already settled or unknown.
+	 */
+	cancelRequest(requestId: string): boolean {
+		const entry = this.pending.get(requestId);
+		if (!entry) return false;
+		this.settle(entry, null, "dismissed");
+		return true;
 	}
 
 	/**
