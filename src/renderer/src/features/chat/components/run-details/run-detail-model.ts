@@ -264,26 +264,16 @@ const stateTally = (count: number, word: string, kind: RunRowKind): string =>
 export const CANCELLED_BEFORE_START = "cancelled before it started";
 
 /**
- * The rank the overflow slice evicts by (`subagent_panel._EVICTION_RANK:256-262`).
+ * How long a failed subagent keeps attention-window prominence after it settles.
  *
- * Running and queued share the top rank — a child behind the capacity gate is
- * still work the user is waiting on — then failure, then the two states that end
- * without settling, `interrupted` and `paused` (the TUI ranks both at 2), then
- * everything settled quietly, which is where `cancelled`, `gone` and an
- * unrecognised word sit: the TUI gives them its default 3, and `done` is the
- * one state that means the child finished.
+ * 15 minutes: long enough that a failure the user has not looked at yet still
+ * surfaces beside live work, short enough that a session with dozens of old
+ * failures does not pin red rows above running children forever. Mirrored from
+ * `local_operator/harness/jobs.py:SUBAGENT_FAILURE_ATTENTION_S` and shared with
+ * the TUI (`subagent_panel.py`) and mobile daemon projection — change all four
+ * surfaces together.
  */
-const EVICTION_RANK: Record<ChildStatus, number> = {
-	running: 0,
-	queued: 0,
-	failed: 1,
-	interrupted: 2,
-	paused: 2,
-	done: 3,
-	cancelled: 3,
-	gone: 3,
-	unknown: 3,
-};
+export const SUBAGENT_FAILURE_ATTENTION_S = 15 * 60;
 
 /** Rows the subagents section shows before it starts disclosing (`§6.3`). */
 export const SUBAGENT_ROW_CAP = 6;
@@ -419,10 +409,12 @@ export type SubagentRow = {
 	elapsedLabel: string | null;
 	/**
 	 * The clock `elapsedLabel` was measured from, kept so the label can be
-	 * re-measured at a later instant without re-reading the wire; `null` on both
-	 * when the job has no launch time at all.
+	 * re-measured at a later instant without re-reading the wire. `null` when the
+	 * job has no launch time at all; `settledSeconds` is read independently, so a
+	 * row settled on the wire keeps its settle stamp even without `start_time`.
 	 */
 	startSeconds: number | null;
+	/** Settle instant in epoch seconds (`settled_at > 0`), else `null`. */
 	settledSeconds: number | null;
 	/** The child's point-in-time occupancy, not the accumulated input-token bill. */
 	contextTokens: number | null;
@@ -1412,15 +1404,19 @@ type JobClock = {
  */
 const readClock = (job: Record<string, unknown>): JobClock => {
 	const start = wireNumber(job.start_time);
-	// `job_elapsed:414-417`: epoch zero is not a launch time, and "0s" would
-	// invent a duration for a row that has no clock at all.
-	if (start === null || start <= 0) {
-		return { startSeconds: null, settledSeconds: null };
-	}
 	const settled = wireNumber(job.settled_at);
+	const settledSeconds = settled !== null && settled > 0 ? settled : null;
+	// `job_elapsed:414-417`: epoch zero is not a launch time, and "0s" would
+	// invent a duration for a row that has no clock at all. The settle stamp is
+	// read independently of launch: a row that settled without a usable launch
+	// clock still has a real `settled_at`, which both the failure attention
+	// window and recency tie-breaking need.
+	if (start === null || start <= 0) {
+		return { startSeconds: null, settledSeconds };
+	}
 	return {
 		startSeconds: start,
-		settledSeconds: settled !== null && settled > 0 ? settled : null,
+		settledSeconds,
 	};
 };
 
@@ -3926,83 +3922,104 @@ const byRecency = (a: SubagentRow, b: SubagentRow): number => {
 	return at === null ? 1 : -1;
 };
 
-/** Rank, then recency. Stable, so equal rows keep the order they arrived in. */
-const byPriority = (a: SubagentRow, b: SubagentRow): number =>
-	EVICTION_RANK[a.status] - EVICTION_RANK[b.status] || byRecency(a, b);
+/**
+ * Whether a failed row is still inside its attention window at `nowSeconds`.
+ *
+ * Only `failed` rows are in the failure attention window (`false` for any other
+ * status). A failed row with no usable `settledSeconds` stamp stays in the
+ * window as a safe fallback — without a settle clock we cannot prove it has
+ * aged out — and a future stamp (`age < 0`) likewise counts as fresh. The
+ * boundary is INCLUSIVE at exactly `SUBAGENT_FAILURE_ATTENTION_S`.
+ */
+export function isFailureInAttentionWindow(
+	row: SubagentRow,
+	nowSeconds: number,
+): boolean {
+	if (row.status !== "failed") return false;
+	if (row.settledSeconds === null || row.settledSeconds <= 0) return true;
+	return nowSeconds - row.settledSeconds <= SUBAGENT_FAILURE_ATTENTION_S;
+}
+
+/**
+ * The shared cross-surface priority ladder, evaluated at `nowSeconds` (epoch s):
+ *
+ * - `0`: `running`, `queued` — live work always outranks failures;
+ * - `1`: `failed` still inside `SUBAGENT_FAILURE_ATTENTION_S` of settling;
+ * - `2`: `interrupted`, `paused` — open/parked work that is not live-running;
+ * - `3`: `done`, `cancelled`, `gone`, `unknown` — quietly settled / default;
+ * - `4`: `failed` past its attention window — floats to the bottom.
+ *
+ * Mirrors the TUI's time-windowed priority rank (`subagent_panel.py`) and the
+ * daemon projection's `SUBAGENT_FAILURE_ATTENTION_S` ordering in
+ * `local_operator/harness/jobs.py`.
+ */
+export function subagentPriorityRank(
+	row: SubagentRow,
+	nowSeconds: number,
+): number {
+	switch (row.status) {
+		case "running":
+		case "queued":
+			return 0;
+		case "failed":
+			return isFailureInAttentionWindow(row, nowSeconds) ? 1 : 4;
+		case "interrupted":
+		case "paused":
+			return 2;
+		default:
+			return 3;
+	}
+}
+
+/** Rank at `nowSeconds`, then recency. Stable, so equal rows keep input order. */
+export const compareSubagentsByPriority = (
+	a: SubagentRow,
+	b: SubagentRow,
+	nowSeconds: number,
+): number =>
+	subagentPriorityRank(a, nowSeconds) - subagentPriorityRank(b, nowSeconds) ||
+	byRecency(a, b);
 
 /**
  * The rows the roster shows, and how many it had to hide.
  *
- * Ordering is the priority slice's own (`§6.3`): running/queued, then failed,
- * then interrupted, then settled, ties to the NEWEST by the child's own clock.
- * It is applied to the WHOLE roster rather than only to the overflowing one,
- * because a list that reordered the moment a seventh child arrived would reflow
- * under the reader — a defect the design names in the very paragraph that
- * removes the TUI's other reflow (`§2.2`). The TUI itself keeps start order
- * because its DOM is `_sync_rows`'s and reordering it would thrash; a keyed
- * React list has no such constraint, so the rule the slice picks by is the rule
- * the list shows.
+ * Ordering is `compareSubagentsByPriority` at `nowMs`: running/queued first,
+ * then recent failures (inside `SUBAGENT_FAILURE_ATTENTION_S`), then
+ * interrupted/paused, then quietly settled, and finally aged-out failures,
+ * ties to the NEWEST by the child's own clock. It is applied to the WHOLE
+ * roster rather than only to the overflowing one, so the slice simply takes the
+ * first `cap` rows of that order.
  *
- * **A failed row is never shed WHILE THE FAILURES FIT THE CAP.** Rank alone
- * does not guarantee even that: six running children is ordinary
- * (`DEFAULT_MAX_RUNNING_JOBS` is 15), and at a cap of six the failed row — which
- * ranks BELOW running — was the one pushed out. The `danger` dot then promised
- * "a child failed and you have not looked" while the panel it opened could not
- * show which child failed or print its exception, and opening the panel cleared
- * the dot. So failures are reserved first: the quietest visible rows are
- * evicted to make room, one per dropped failure, and the disclosure count
- * reports what is actually hidden rather than what the cap arithmetic would
- * have said. Reserving first rather than appending keeps the displayed order the
- * rank order `§6.3` describes.
- *
- * The reservation is bounded by the cap like everything else on this list, and
- * the bound is stated rather than left to be found: once EVERY kept row is
- * already a failure the walk has no victim left (`victim === -1`, below) and it
- * stops, so eight failures at a cap of six show six of them and hide the two
- * oldest behind `+N more` like any other over-cap rows. That is the arithmetic
- * maximum a six-row cap allows and the disclosure still counts them, but it is
- * not the absolute the earlier wording of this comment claimed — and the dot's
- * promise, once the reader has closed the panel, is redeemed only for the
- * failures the slice showed (`visibleFailures`).
+ * There is deliberately NO failure-reservation swap. The old backward walk
+ * swapped dropped failures into `kept` over any `status !== "failed"` row —
+ * which could evict a RUNNING child to pin an arbitrarily old failure on screen
+ * forever. Under the time-windowed ladder a recent failure beyond `cap` already
+ * sits behind only running/queued or other recent failures, so plain slicing
+ * can never put a quiet settled row ahead of a recent failure while old
+ * failures drop out first.
  */
 export function visibleSubagents(
-	rows: SubagentRow[],
+	rows: readonly SubagentRow[],
 	/**
 	 * How many rows fit. The collapsed roster's cap by default, and the `+N more`
 	 * disclosure's own bound when the reader expands it (`§ 4`, item 3) — a bound
 	 * the reader asked for rather than one the surface decided.
 	 */
 	cap: number = SUBAGENT_ROW_CAP,
+	/** Epoch milliseconds the attention window is evaluated at. */
+	nowMs: number = Date.now(),
 ): {
 	rows: SubagentRow[];
 	hidden: number;
 } {
-	const ordered = [...rows].sort(byPriority);
-	if (ordered.length <= cap) {
-		return { rows: ordered, hidden: 0 };
-	}
-	const kept = ordered.slice(0, cap);
-	/*
-	 * Every settled row keeps a slot only if nothing failed needs one. `kept` is
-	 * in rank order, so the LAST non-failed row is the quietest thing on screen
-	 * — the one the reader loses least by — and evicting from the tail is what
-	 * leaves the order above it untouched. Written as a backward walk rather than
-	 * `findLastIndex` because the renderer's `lib` predates it.
-	 */
-	for (const failed of ordered.slice(cap)) {
-		if (failed.status !== "failed") continue;
-		let victim = -1;
-		for (let index = kept.length - 1; index >= 0; index--) {
-			if (kept[index].status !== "failed") {
-				victim = index;
-				break;
-			}
-		}
-		if (victim === -1) break;
-		kept[victim] = failed;
-	}
-	kept.sort(byPriority);
-	return { rows: kept, hidden: ordered.length - kept.length };
+	const nowSeconds = nowMs / 1000;
+	const ordered = [...rows].sort((a, b) =>
+		compareSubagentsByPriority(a, b, nowSeconds),
+	);
+	return {
+		rows: ordered.slice(0, cap),
+		hidden: Math.max(0, ordered.length - cap),
+	};
 }
 
 /**
@@ -4019,9 +4036,8 @@ export function visibleSubagents(
  * source text, because a model test cannot see which slice a component renders.
  *
  * A renamed or re-tuned slice still has to come through here, which is the point:
- * the cap, the failure reservation and the rank order all live in
- * `visibleSubagents`, and nothing but the panel's own rendering may narrow them
- * further.
+ * the cap and the time-windowed priority order all live in `visibleSubagents`,
+ * and nothing but the panel's own rendering may narrow them further.
  */
 export function panelSlice(
 	rows: readonly SubagentRow[],
@@ -4034,11 +4050,87 @@ export function panelSlice(
 	 * definition of "the rendered slice" rather than an oversight here.
 	 */
 	cap: number = SUBAGENT_ROW_CAP,
+	/** Epoch milliseconds the attention window is evaluated at. */
+	nowMs: number = Date.now(),
 ): {
 	rows: SubagentRow[];
 	hidden: number;
 } {
-	return visibleSubagents([...rows], cap);
+	return visibleSubagents(rows, cap, nowMs);
+}
+
+/**
+ * `<OverviewCard>`'s subagent partition at `nowSeconds` (epoch seconds).
+ *
+ * - `activeRows`: open rows (`running`, `queued`, `paused` — `isOpenRow`) plus
+ *   failures still inside the attention window, ordered by
+ *   `compareSubagentsByPriority`: live work first, then recent failures, then
+ *   `paused`. Old failures can never crowd running sessions out of the active
+ *   list or its `OVERVIEW_SECTION_ROW_CAP` preview.
+ * - `settledRows`: everything else — quietly settled rows (`done`, `cancelled`,
+ *   `interrupted`, `gone`, `unknown`) PLUS aged-out failed rows — in their
+ *   existing input order so settled history does not churn. Aged-out failures
+ *   fold behind the existing `Show {count} finished` disclosure.
+ */
+export function overviewSubagentSlices(
+	rows: readonly SubagentRow[],
+	nowSeconds: number,
+): {
+	activeRows: SubagentRow[];
+	settledRows: SubagentRow[];
+} {
+	const activeRows: SubagentRow[] = [];
+	const settledRows: SubagentRow[] = [];
+	for (const row of rows) {
+		if (
+			isOpenRow(row) ||
+			(row.status === "failed" && isFailureInAttentionWindow(row, nowSeconds))
+		) {
+			activeRows.push(row);
+		} else {
+			settledRows.push(row);
+		}
+	}
+	activeRows.sort((a, b) => compareSubagentsByPriority(a, b, nowSeconds));
+	return { activeRows, settledRows };
+}
+
+/** Cushion past the inclusive expiry instant before re-reading the clock. */
+const FAILURE_EXPIRY_CUSHION_MS = 25;
+
+/**
+ * Model-clock epoch milliseconds of the next upcoming failure-window expiry
+ * among `rows`, or `null` when no row has a finite one ahead.
+ *
+ * Used to schedule a SINGLE one-shot timer at the exact boundary rather than a
+ * 1Hz interval: the inclusive boundary (`age <= 900`) leaves the window just
+ * after `settled_at + SUBAGENT_FAILURE_ATTENTION_S`, so the returned instant
+ * includes a small cushion past the exact edge (also absorbing float rounding
+ * when epoch ms is divided back to seconds). Failed rows without a positive
+ * `settledSeconds` never expire on a clock and therefore schedule nothing —
+ * they must not spin an immediate timer loop.
+ */
+export function nextSubagentFailureExpiryMs(
+	rows: readonly SubagentRow[],
+	nowMs: number,
+): number | null {
+	const nowSeconds = nowMs / 1000;
+	let soonestMs: number | null = null;
+	for (const row of rows) {
+		if (
+			row.status !== "failed" ||
+			!isFailureInAttentionWindow(row, nowSeconds)
+		) {
+			continue;
+		}
+		if (row.settledSeconds === null || row.settledSeconds <= 0) continue;
+		const expiryMs =
+			row.settledSeconds * 1000 +
+			SUBAGENT_FAILURE_ATTENTION_S * 1000 +
+			FAILURE_EXPIRY_CUSHION_MS;
+		if (soonestMs === null || expiryMs < soonestMs) soonestMs = expiryMs;
+	}
+	return soonestMs;
 }
 
 /**
@@ -4048,11 +4140,14 @@ export function panelSlice(
  * here rather than a few lines in the trigger: "a child failed and you have not
  * looked" is answered by which rows the reader could actually see, and the
  * slice that decides that is the same one the panel renders (`panelSlice`) —
- * the cap, the reservation and the rank order all apply, so a failure behind
- * `+N more` is not in this list and keeps its dot.
+ * the cap and the time-windowed rank order both apply at `nowMs`, so a failure
+ * behind `+N more` is not in this list and keeps its dot.
  */
-export function visibleFailures(rows: readonly SubagentRow[]): string[] {
-	return panelSlice(rows)
+export function visibleFailures(
+	rows: readonly SubagentRow[],
+	nowMs: number = Date.now(),
+): string[] {
+	return panelSlice(rows, undefined, nowMs)
 		.rows.filter((row) => row.status === "failed")
 		.map((row) => row.id);
 }
@@ -4076,8 +4171,9 @@ export function visibleFailures(rows: readonly SubagentRow[]): string[] {
  */
 export function onScreenFailures(
 	details: RunDetails | null | undefined,
+	nowMs: number = Date.now(),
 ): string[] {
-	return visibleFailures(details?.subagents ?? []);
+	return visibleFailures(details?.subagents ?? [], nowMs);
 }
 
 /**

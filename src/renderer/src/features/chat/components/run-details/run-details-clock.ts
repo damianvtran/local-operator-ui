@@ -31,12 +31,20 @@ import {
 	type RunDetails,
 	type SubagentRow,
 	hasLiveChildClock,
+	nextSubagentFailureExpiryMs,
 	retimeChildRow,
 	retimeRunDetails,
 } from "./run-detail-model";
 
 /** 1Hz: the label it moves carries whole seconds, so a faster clock is churn. */
 const CLOCK_MS = 1000;
+
+/**
+ * Largest delay an engine's 32-bit timer holds without overflowing (`2^31 - 1`,
+ * about 24.86 days). Above this — or for a non-finite delay — Node clamps to 1 ms
+ * (`TimeoutOverflowWarning`) and Chromium wraps signed 32-bit to <= 0 ms.
+ */
+const MAX_TIMEOUT_DELAY_MS = 2_147_483_647;
 
 /**
  * The interval BOTH clocks share: one 1Hz tick, alive only while the figure it
@@ -102,6 +110,74 @@ export function useRunDetailsClock(details: RunDetails): RunDetails {
 		details,
 		details.measuredAtMs + (tickMs - details.measuredAtRealMs),
 	);
+}
+
+/**
+ * The failure attention-window clock: re-renders at the exact instant a recent
+ * failure's attention window expires, and otherwise holds NO timer at all.
+ *
+ * Returns the current instant on the MODEL's clock (`measuredAtMs` plus real
+ * elapsed since `measuredAtRealMs`) so a story pinning `nowMs` measures its
+ * windows from the fixture's instant while a live session tracks wall time.
+ *
+ * Deliberately never a 1Hz `setInterval`: Overview's unhovered subagent list is
+ * contractually free of 1Hz ticks, and a roster with failures but nothing
+ * running has no live elapsed clock at all. Instead a single one-shot
+ * `setTimeout` is aimed at the soonest upcoming expiry boundary of a failure
+ * still in the window, provided that delay fits the 32-bit timer range; when it
+ * fires, the state bump re-renders (picking up the new clock time and recomputing
+ * the caller's slice) and the effect re-arms for the NEXT boundary, if any.
+ * Failed rows without a positive `settledSeconds` stay in-window by fallback
+ * and have no finite expiry, so they schedule nothing (`nextSubagentFailureExpiryMs`
+ * skips them), and a corrupt far-future boundary past `MAX_TIMEOUT_DELAY_MS`
+ * (or non-finite) schedules nothing until a later `details` frame.
+ */
+export function useFailureAttentionClock(details: RunDetails): number {
+	const [tick, setTick] = useState(() => ({ realMs: Date.now() }));
+	// Never read an instant older than the frame's own measurement: a fresh
+	// backend frame re-anchors the clock even before this hook's next timer.
+	const realNowMs = Math.max(tick.realMs, details.measuredAtRealMs);
+	const modelNowMs =
+		details.measuredAtMs + (realNowMs - details.measuredAtRealMs);
+
+	useEffect(() => {
+		const expiryModelMs = nextSubagentFailureExpiryMs(
+			details.subagents,
+			modelNowMs,
+		);
+		if (expiryModelMs === null) return;
+		const expiryRealMs =
+			details.measuredAtRealMs + (expiryModelMs - details.measuredAtMs);
+		const delayMs = expiryRealMs - Date.now();
+		/*
+		 * Never hand a non-finite or >32-bit delay to `setTimeout`: both overflow to
+		 * an immediate (0-1 ms) fire, and a far-future boundary is still in-window
+		 * when that fire re-renders, so the effect re-arms an immediate timer forever.
+		 *
+		 * Skipping loses NO earlier expiry: `nextSubagentFailureExpiryMs` returns
+		 * the SOONEST expiry across all rows, so when even that soonest boundary is
+		 * past `MAX_TIMEOUT_DELAY_MS` no other row can age out within that interval
+		 * anyway. A later `details` frame re-evaluates the roster and schedules the
+		 * timer once a boundary falls inside the timer range. Non-positive finite
+		 * delays (only reachable via a wall-clock step past a due boundary) clamp
+		 * to 1 ms rather than 0 so they fire once and land past the expiry cushion.
+		 */
+		if (!Number.isFinite(delayMs) || delayMs > MAX_TIMEOUT_DELAY_MS) return;
+		const timer = setTimeout(
+			() => {
+				setTick({ realMs: Date.now() });
+			},
+			Math.max(1, delayMs),
+		);
+		return () => clearTimeout(timer);
+	}, [
+		details.subagents,
+		details.measuredAtMs,
+		details.measuredAtRealMs,
+		modelNowMs,
+	]);
+
+	return modelNowMs;
 }
 
 /**

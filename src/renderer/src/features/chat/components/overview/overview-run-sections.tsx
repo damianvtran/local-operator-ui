@@ -62,6 +62,7 @@ import {
 	childStateLabel,
 	isOpenRow,
 	mcpProblemNames,
+	overviewSubagentSlices,
 } from "../run-details/run-detail-model";
 import { MonitorRowView } from "../run-details/run-detail-monitors";
 import {
@@ -72,6 +73,7 @@ import {
 import { RunDetailWakes } from "../run-details/run-detail-wakes";
 import {
 	useChildRowClock,
+	useFailureAttentionClock,
 	useRunDetailsClock,
 } from "../run-details/run-details-clock";
 import { useJobCancel } from "../run-details/use-job-cancel";
@@ -549,21 +551,20 @@ const OverviewSubagentsBody: FC<{
 		setShowAllSettled(false);
 	}
 
-	const { activeRows, settledRows } = useMemo(() => {
-		const active: SubagentRow[] = [];
-		const settled: SubagentRow[] = [];
-		for (const row of details.subagents) {
-			if (isOpenRow(row) || row.status === "failed") {
-				active.push(row);
-			} else {
-				settled.push(row);
-			}
-		}
-		return { activeRows: active, settledRows: settled };
-	}, [details.subagents]);
+	/*
+	 * Recomputed on every render against the model-clock `nowSeconds` from the
+	 * boundary-only failure clock (never memoised on `details.subagents` alone):
+	 * a failure crossing 15 minutes in an idle session with no new backend frame
+	 * must still float into `settledRows` when the expiry timer fires.
+	 */
+	const modelNowMs = useFailureAttentionClock(details);
+	const { activeRows, settledRows } = overviewSubagentSlices(
+		details.subagents,
+		modelNowMs / 1000,
+	);
 
 	// Auto-expand ONLY while subagents are actively running; settled runs
-	// (including settled failures, still signaled via `countTone="danger"`)
+	// (including aged-out failures, still signaled via `countTone="danger"`)
 	// collapse to one compact header row.
 	const { expanded, toggle } = useSectionAutoExpand(
 		details.openChildren,

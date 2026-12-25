@@ -93,10 +93,15 @@ const {
 	formatWakeDue,
 	formatWakeDuration,
 	monitorClause,
+	nextSubagentFailureExpiryMs,
+	overviewSubagentSlices,
+	panelSlice,
 	wakeClause,
 	visibleMonitors,
 	visibleWakes,
 	MONITOR_ROW_CAP,
+	SUBAGENT_FAILURE_ATTENTION_S,
+	SUBAGENT_ROW_CAP,
 	WAKE_ROW_CAP,
 	launchRecordFrom,
 	reconcileLaunchTurns,
@@ -115,6 +120,9 @@ const {
 	visibleFailures,
 	visibleSubagents,
 	visibleTodoPhases,
+	compareSubagentsByPriority,
+	isFailureInAttentionWindow,
+	subagentPriorityRank,
 	fixtures,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
@@ -514,7 +522,7 @@ test("the roster orders by what needs attention, ties to the newest", () => {
 	]).subagents;
 	// running/queued, failed, interrupted, then settled — and within the last rank
 	// the newest settled child, not the last one in the array.
-	const visible = visibleSubagents(rows);
+	const visible = visibleSubagents(rows, undefined, NOW_MS);
 	assert.deepEqual(
 		visible.rows.map((row) => row.id),
 		["running", "queued", "failed", "interrupted", "done-3", "cancelled"],
@@ -539,7 +547,9 @@ test("a rank's ties fall to the child's own clock, not to its array index", () =
 	const settled = (id, start, settledAt) =>
 		job({ id, status: "done", start_time: start, settled_at: settledAt });
 	const ids = (jobs) =>
-		visibleSubagents(derive(jobs).subagents).rows.map((row) => row.id);
+		visibleSubagents(derive(jobs).subagents, undefined, NOW_MS).rows.map(
+			(row) => row.id,
+		);
 
 	// Chronological, which the index rule happens to get right.
 	assert.deepEqual(
@@ -591,8 +601,9 @@ test("the crowded frame's slice follows the clocks, not the array's order", () =
 	// index tie-break the visible set is `job-b, job-a, job-c, job-d, job-f,
 	// job-h`, which is a different six rows: a done child is shown and the newest
 	// settled child is not.
-	const { subagents } = deriveRunDetails(fixtures.crowded());
-	const visible = visibleSubagents(subagents);
+	const input = fixtures.crowded();
+	const { subagents } = deriveRunDetails(input);
+	const visible = visibleSubagents(subagents, undefined, input.nowMs);
 	assert.deepEqual(
 		visible.rows.map((row) => row.id),
 		["job-c", "job-b", "job-a", "job-d", "job-f", "job-e"],
@@ -600,16 +611,21 @@ test("the crowded frame's slice follows the clocks, not the array's order", () =
 	assert.equal(visible.hidden, 3);
 });
 
-test("a failed child is never shed, however many are running", () => {
+test("running children are NEVER evicted to pin a failure", () => {
 	/*
-	 * Six concurrent children is ordinary (`DEFAULT_MAX_RUNNING_JOBS` is 15), and
-	 * failure ranks BELOW running: at a cap of six the ranked slice pushed the
-	 * failed row out, so the `danger` dot said “a child failed and you have not
-	 * looked” while the panel it opened could not show which child or print its
-	 * exception — and opening the panel cleared the dot.
+	 * The regression this pins: the old failure-reservation walk swapped dropped
+	 * failures over any `status !== "failed"` row — which evicted RUNNING children
+	 * to keep failures on screen. Even a RECENT failure ranks below live work, so
+	 * at a six-row cap six running children keep all six slots and the failure
+	 * goes behind `+1 more` rather than replacing a running row.
 	 */
 	const rows = derive([
-		job({ id: "failed", status: "failed", start_time: 100, settled_at: 200 }),
+		job({
+			id: "failed",
+			status: "failed",
+			start_time: 1_000,
+			settled_at: 1_050,
+		}),
 		...Array.from({ length: 6 }, (_, index) =>
 			job({
 				id: `running-${index}`,
@@ -618,87 +634,206 @@ test("a failed child is never shed, however many are running", () => {
 			}),
 		),
 	]).subagents;
-	const visible = visibleSubagents(rows);
+	const visible = visibleSubagents(rows, undefined, NOW_MS);
 	assert.equal(rows.length, 7);
 	assert.equal(visible.rows.length, 6);
-	assert.ok(visible.rows.some((row) => row.id === "failed"));
-	// The reservation evicts the QUIETEST visible row — the oldest running child
-	// — and the disclosure count reports that, so `+1 more` is one child and not
-	// the failure the dot promised.
-	assert.equal(visible.hidden, 1);
-	assert.ok(!visible.rows.some((row) => row.id === "running-0"));
-	// The displayed order is still the rank order: the failure did not jump to
-	// the top of the list to be reserved.
+	assert.equal(
+		visible.rows.filter((row) => row.status === "running").length,
+		6,
+	);
 	assert.deepEqual(
 		visible.rows.map((row) => row.id),
-		["running-5", "running-4", "running-3", "running-2", "running-1", "failed"],
+		[
+			"running-5",
+			"running-4",
+			"running-3",
+			"running-2",
+			"running-1",
+			"running-0",
+		],
+	);
+	assert.equal(visible.hidden, 1);
+});
+
+const LIVE_NOW_S = 1_800_000_000;
+const LIVE_NOW_MS = LIVE_NOW_S * 1000;
+const deriveLive = (jobs) =>
+	deriveRunDetails({ jobs, todos: [], nowMs: LIVE_NOW_MS });
+
+test("seven old failures never crowd five running children out of a cap of 5 or 6", () => {
+	// The operator's screenshot shape at roster scale: failures settled 45
+	// minutes ago (> 900s) sit BELOW running children and quietly settled work,
+	// and are shed first when the cap cuts. Old code kept all 5 cap slots on old
+	// failures and evicted running rows; this fails on that code.
+	const rows = deriveLive([
+		...Array.from({ length: 7 }, (_, index) =>
+			job({
+				id: `old-fail-${index}`,
+				status: "failed",
+				start_time: LIVE_NOW_S - 3_000 - index,
+				settled_at: LIVE_NOW_S - 45 * 60 - index,
+			}),
+		),
+		...Array.from({ length: 5 }, (_, index) =>
+			job({
+				id: `run-${index}`,
+				status: "running",
+				start_time: LIVE_NOW_S - 100 + index * 5,
+			}),
+		),
+	]).subagents;
+	assert.ok(
+		rows
+			.filter((row) => row.status === "failed")
+			.every((row) => row.settledSeconds !== null),
+		"every old failure carries a real settle stamp (not the null-clock fallback)",
+	);
+
+	const cap5 = visibleSubagents(rows, 5, LIVE_NOW_MS);
+	assert.deepEqual(
+		cap5.rows.map((row) => row.id),
+		["run-4", "run-3", "run-2", "run-1", "run-0"],
+	);
+	assert.equal(cap5.hidden, 7);
+
+	const cap6 = visibleSubagents(rows, 6, LIVE_NOW_MS);
+	assert.deepEqual(
+		cap6.rows.slice(0, 5).map((row) => row.id),
+		["run-4", "run-3", "run-2", "run-1", "run-0"],
+	);
+	assert.equal(cap6.rows[5].id, "old-fail-0"); // newest aged failure at the tail
+	assert.equal(cap6.hidden, 6);
+
+	// Quiet settled rows ALSO outrank aged-out failures: put 3 done rows in and
+	// aged failures sink below them too.
+	const withDone = deriveLive([
+		...Array.from({ length: 3 }, (_, i) =>
+			job({
+				id: `done-${i}`,
+				status: "done",
+				start_time: LIVE_NOW_S - 500,
+				settled_at: LIVE_NOW_S - 200 - i,
+			}),
+		),
+		job({
+			id: "aged-f",
+			status: "failed",
+			start_time: LIVE_NOW_S - 3_000,
+			settled_at: LIVE_NOW_S - 2_000,
+		}),
+		job({
+			id: "recent-f",
+			status: "failed",
+			start_time: LIVE_NOW_S - 200,
+			settled_at: LIVE_NOW_S - 60,
+		}),
+	]).subagents;
+	// Rank order: recent-f (1), done-0/done-1/done-2 (3, newest settled first), aged-f (4).
+	assert.deepEqual(
+		visibleSubagents(withDone, undefined, LIVE_NOW_MS).rows.map(
+			(row) => row.id,
+		),
+		["recent-f", "done-0", "done-1", "done-2", "aged-f"],
 	);
 });
 
-test("more failures than the cap keep the failures, and say what they cost", () => {
-	// The extreme of the reservation rule, stated rather than left to be
-	// discovered: a failure outranks a running child for a slot, because the dot's
-	// promise is about failure specifically. The count stays honest either way.
-	const rows = derive([
-		...Array.from({ length: 6 }, (_, index) =>
+test("recent failures fill slots after running children and never evict them", () => {
+	// Fewer running than the cap: recent failures ARE shown right below running.
+	const roomy = deriveLive([
+		...Array.from({ length: 3 }, (_, index) =>
 			job({
-				id: `failed-${index}`,
-				status: "failed",
-				start_time: 100,
-				settled_at: 200 + index,
+				id: `run-${index}`,
+				status: "running",
+				start_time: LIVE_NOW_S - 30 + index,
 			}),
 		),
-		...Array.from({ length: 3 }, (_, index) =>
-			job({ id: `running-${index}`, status: "running", start_time: 900 }),
+		...Array.from({ length: 4 }, (_, index) =>
+			job({
+				id: `recent-fail-${index}`,
+				status: "failed",
+				start_time: LIVE_NOW_S - 200,
+				settled_at: LIVE_NOW_S - 100 + index * 10,
+			}),
+		),
+		job({
+			id: "done-old",
+			status: "done",
+			start_time: LIVE_NOW_S - 50,
+			settled_at: LIVE_NOW_S - 20,
+		}),
+	]).subagents;
+	const roomySlice = visibleSubagents(roomy, undefined, LIVE_NOW_MS);
+	assert.deepEqual(
+		roomySlice.rows.map((row) => row.id),
+		[
+			"run-2",
+			"run-1",
+			"run-0",
+			"recent-fail-3",
+			"recent-fail-2",
+			"recent-fail-1",
+		],
+	);
+	assert.equal(roomySlice.hidden, 2);
+
+	// Over the cap with BOTH running and recent failures: running rows are all
+	// kept first and only the excess recent failures sit behind the disclosure.
+	const tight = deriveLive([
+		...Array.from({ length: 4 }, (_, index) =>
+			job({
+				id: `t-run-${index}`,
+				status: "running",
+				start_time: LIVE_NOW_S - 30 + index,
+			}),
+		),
+		...Array.from({ length: 5 }, (_, index) =>
+			job({
+				id: `t-fail-${index}`,
+				status: "failed",
+				start_time: LIVE_NOW_S - 200,
+				settled_at: LIVE_NOW_S - 100 + index,
+			}),
 		),
 	]).subagents;
-	const visible = visibleSubagents(rows);
-	assert.equal(visible.rows.length, 6);
-	assert.equal(visible.rows.filter((row) => row.status === "failed").length, 6);
-	assert.equal(visible.hidden, 3);
+	const tightSlice = visibleSubagents(tight, undefined, LIVE_NOW_MS);
+	assert.deepEqual(
+		tightSlice.rows.map((row) => row.id),
+		["t-run-3", "t-run-2", "t-run-1", "t-run-0", "t-fail-4", "t-fail-3"],
+	);
+	assert.equal(tightSlice.hidden, 3);
 });
 
-test("failures BEYOND the cap are shed like anything else, and the panel says so", () => {
+test("failures beyond the cap are shed oldest-first, and the dot's slice agrees", () => {
 	/*
-	 * The reservation's own limit, and the reason its wording is "while the
-	 * failures fit the cap" rather than "never": once every kept row is already
-	 * a failure the walk has no victim left, so it stops. Eight failures at a cap
-	 * of six show six and hide the two OLDEST behind `+N more` — the arithmetic
-	 * maximum a six-row cap allows, and the same rule that sheds any other
-	 * over-cap row.
-	 *
-	 * Live QA reproduced this on the real panel (eight failing children, a trigger
-	 * reading `7 subagents failed`, and one announced failure behind the
-	 * disclosure), so the assertion is pinned at the same size rather than one
-	 * short of it.
+	 * Eight recent failures at a cap of six show the six newest settlements and
+	 * hide the two oldest behind `+N more`. `visibleFailures` / `onScreenFailures`
+	 * count failures out of that SAME `panelSlice` so the two oldest keep their
+	 * unseen dot when the collapsed roster is opened.
 	 */
-	const rows = derive([
-		...Array.from({ length: 8 }, (_, index) =>
+	const details = deriveLive(
+		Array.from({ length: 8 }, (_, index) =>
 			job({
 				id: `failed-${index}`,
 				status: "failed",
-				start_time: 100,
-				settled_at: 200 + index,
+				start_time: LIVE_NOW_S - 200,
+				settled_at: LIVE_NOW_S - 100 + index,
 			}),
 		),
-		...Array.from({ length: 3 }, (_, index) =>
-			job({ id: `running-${index}`, status: "running", start_time: 900 }),
-		),
-	]).subagents;
-	const visible = visibleSubagents(rows);
+	);
+	const rows = details.subagents;
+	const visible = visibleSubagents(rows, undefined, LIVE_NOW_MS);
 	assert.equal(visible.rows.length, 6);
 	assert.equal(visible.rows.filter((row) => row.status === "failed").length, 6);
-	// The two oldest failures are the ones behind the disclosure — the same
-	// "oldest goes" rule every other over-cap row follows.
 	assert.deepEqual(
 		visible.rows.map((row) => row.id),
 		["failed-7", "failed-6", "failed-5", "failed-4", "failed-3", "failed-2"],
 	);
-	// The disclosure count stays honest: eleven rows, six shown, five hidden.
-	assert.equal(visible.hidden, 5);
-	// And the dot's own ledger agrees with what the slice showed: the two rows the
-	// panel could NOT display are not acknowledged by opening or closing it.
-	assert.deepEqual(visibleFailures(rows), [
+	assert.equal(visible.hidden, 2);
+	assert.deepEqual(
+		visibleSubagents(rows, undefined, LIVE_NOW_MS).rows.map((row) => row.id),
+		panelSlice(rows, undefined, LIVE_NOW_MS).rows.map((row) => row.id),
+	);
+	assert.deepEqual(visibleFailures(rows, LIVE_NOW_MS), [
 		"failed-7",
 		"failed-6",
 		"failed-5",
@@ -706,7 +841,445 @@ test("failures BEYOND the cap are shed like anything else, and the panel says so
 		"failed-3",
 		"failed-2",
 	]);
-	assert.equal(visibleFailures(rows).includes("failed-0"), false);
+	assert.deepEqual(
+		onScreenFailures(details, LIVE_NOW_MS),
+		visibleFailures(rows, LIVE_NOW_MS),
+	);
+	assert.equal(visibleFailures(rows, LIVE_NOW_MS).includes("failed-0"), false);
+});
+
+test("an aged failure behind the collapsed slice is not acknowledged while a recent visible one is", () => {
+	const details = deriveLive([
+		...Array.from({ length: 4 }, (_, index) =>
+			job({
+				id: `run-${index}`,
+				status: "running",
+				start_time: LIVE_NOW_S - 50 + index,
+			}),
+		),
+		...Array.from({ length: 2 }, (_, index) =>
+			job({
+				id: `recent-fail-${index}`,
+				status: "failed",
+				start_time: LIVE_NOW_S - 120,
+				settled_at: LIVE_NOW_S - 60 - index * 10,
+			}),
+		),
+		...Array.from({ length: 3 }, (_, index) =>
+			job({
+				id: `aged-fail-${index}`,
+				status: "failed",
+				start_time: LIVE_NOW_S - 3_000,
+				settled_at: LIVE_NOW_S - 2_700 - index * 30,
+			}),
+		),
+	]);
+	const { rows, hidden } = panelSlice(
+		details.subagents,
+		undefined,
+		LIVE_NOW_MS,
+	);
+	assert.equal(rows.length, 6);
+	assert.equal(hidden, 3);
+	assert.ok(
+		rows.every(
+			(row) =>
+				row.status !== "failed" || isFailureInAttentionWindow(row, LIVE_NOW_S),
+		),
+	);
+
+	const collapsedFailures = panelSlice(
+		details.subagents,
+		SUBAGENT_ROW_CAP,
+		LIVE_NOW_MS,
+	)
+		.rows.filter((row) => row.status === "failed")
+		.map((row) => row.id);
+	assert.deepEqual(
+		visibleFailures(details.subagents, LIVE_NOW_MS),
+		collapsedFailures,
+	);
+	assert.deepEqual(onScreenFailures(details, LIVE_NOW_MS), collapsedFailures);
+	assert.deepEqual([...collapsedFailures].sort(), [
+		"recent-fail-0",
+		"recent-fail-1",
+	]);
+
+	// Opening the collapsed panel acknowledges the two recent failures on screen
+	// and NEVER marks the three aged failures behind `+3 more` as read.
+	const seen = acknowledgeWhileOpen(
+		onScreenFailures(details, LIVE_NOW_MS),
+		NOTHING_SEEN,
+	);
+	assert.deepEqual(unseenFailures(details, seen).sort(), [
+		"aged-fail-0",
+		"aged-fail-1",
+		"aged-fail-2",
+	]);
+	assert.equal(hasUnseenFailure(details, seen), true);
+
+	// Once time advances past every recent failure's window with NO new rows,
+	// the slice reorders to keep running work on top, and BOTH recent and aged
+	// failures sit below running in rank order (recent before aged).
+	const laterMs = LIVE_NOW_MS + 20 * 60 * 1000; // +20 minutes
+	const laterSlice = panelSlice(details.subagents, undefined, laterMs);
+	assert.ok(
+		laterSlice.rows.slice(0, 4).every((row) => row.status === "running"),
+	);
+	assert.ok(laterSlice.rows.slice(4).every((row) => row.status === "failed"));
+});
+
+test("SUBAGENT_FAILURE_ATTENTION_S is 900 seconds and its window is inclusive", () => {
+	assert.equal(SUBAGENT_FAILURE_ATTENTION_S, 900);
+	assert.equal(SUBAGENT_FAILURE_ATTENTION_S, 15 * 60);
+	const nowSeconds = 1_800_000_000;
+	const failedAt = (settledSeconds) => ({
+		...deriveLive([job({ id: "f", status: "failed" })]).subagents[0],
+		status: "failed",
+		settledSeconds,
+	});
+
+	// 900s exactly is still inside the window; 900.001s has aged out.
+	assert.equal(
+		isFailureInAttentionWindow(failedAt(nowSeconds - 900), nowSeconds),
+		true,
+	);
+	assert.equal(
+		isFailureInAttentionWindow(failedAt(nowSeconds - 899.999), nowSeconds),
+		true,
+	);
+	assert.equal(
+		isFailureInAttentionWindow(failedAt(nowSeconds - 900.001), nowSeconds),
+		false,
+	);
+	// Missing / non-positive settle stamp falls back to in-window; future stamp too.
+	assert.equal(isFailureInAttentionWindow(failedAt(null), nowSeconds), true);
+	assert.equal(isFailureInAttentionWindow(failedAt(0), nowSeconds), true);
+	assert.equal(
+		isFailureInAttentionWindow(failedAt(nowSeconds + 120), nowSeconds),
+		true,
+	);
+	// Non-failed statuses are never in the failure window.
+	const running = deriveLive([job({ id: "r", status: "running" })])
+		.subagents[0];
+	assert.equal(isFailureInAttentionWindow(running, nowSeconds), false);
+});
+
+test("subagentPriorityRank and compareSubagentsByPriority implement the five-rung ladder with recency ties", () => {
+	const nowSeconds = 1_800_000_000;
+	const make = (id, status, settledSeconds, startSeconds = settledSeconds) => ({
+		...deriveLive([
+			job({
+				id,
+				status: status === "unknown" ? "weird" : status,
+				start_time: startSeconds,
+				settled_at: settledSeconds,
+			}),
+		]).subagents[0],
+		status,
+		startSeconds,
+		settledSeconds,
+	});
+	const running = make("running", "running", null, nowSeconds - 50);
+	const queued = make("queued", "queued", null, nowSeconds - 20); // newer start than running
+	const recentFailed = make("recent-failed", "failed", nowSeconds - 100);
+	const paused = make("paused", "paused", null, nowSeconds - 30);
+	const interrupted = make("interrupted", "interrupted", nowSeconds - 10);
+	const done = make("done", "done", nowSeconds - 5);
+	const cancelled = make("cancelled", "cancelled", nowSeconds - 15);
+	const gone = make("gone", "gone", nowSeconds - 1);
+	const unknown = make("unknown", "unknown", null, null);
+	const agedFailed = make("aged-failed", "failed", nowSeconds - 900.001);
+
+	assert.equal(subagentPriorityRank(running, nowSeconds), 0);
+	assert.equal(subagentPriorityRank(queued, nowSeconds), 0);
+	assert.equal(subagentPriorityRank(recentFailed, nowSeconds), 1);
+	assert.equal(subagentPriorityRank(paused, nowSeconds), 2);
+	assert.equal(subagentPriorityRank(interrupted, nowSeconds), 2);
+	assert.equal(subagentPriorityRank(done, nowSeconds), 3);
+	assert.equal(subagentPriorityRank(cancelled, nowSeconds), 3);
+	assert.equal(subagentPriorityRank(gone, nowSeconds), 3);
+	assert.equal(subagentPriorityRank(unknown, nowSeconds), 3);
+	assert.equal(subagentPriorityRank(agedFailed, nowSeconds), 4);
+
+	const shuffled = [
+		agedFailed,
+		unknown,
+		done,
+		paused,
+		recentFailed,
+		gone,
+		queued,
+		interrupted,
+		cancelled,
+		running,
+	];
+	const ordered = [...shuffled].sort((a, b) =>
+		compareSubagentsByPriority(a, b, nowSeconds),
+	);
+	assert.deepEqual(
+		ordered.map((row) => row.id),
+		[
+			"queued", // rank 0, newest start (nowSeconds - 20)
+			"running", // rank 0, start nowSeconds - 50
+			"recent-failed", // rank 1, recent failure
+			"interrupted", // rank 2, recency key settled nowSeconds - 10
+			"paused", // rank 2, recency key start nowSeconds - 30
+			"gone", // rank 3, settled nowSeconds - 1
+			"done", // rank 3, settled nowSeconds - 5
+			"cancelled", // rank 3, settled nowSeconds - 15
+			"unknown", // rank 3, no clock at all -> last of rank 3
+			"aged-failed", // rank 4 -> dead last
+		],
+	);
+
+	// Null recency clock sorts after rows with a clock inside the same rank, and
+	// stable ties keep input order.
+	const failedNoClock = make("failed-no-clock", "failed", null, null);
+	const failedOlder = make("failed-older", "failed", nowSeconds - 500); // 500s ago (still < 900s), older than recent-failed (100s ago)
+	assert.deepEqual(
+		[failedNoClock, failedOlder, recentFailed]
+			.sort((a, b) => compareSubagentsByPriority(a, b, nowSeconds))
+			.map((row) => row.id),
+		["recent-failed", "failed-older", "failed-no-clock"],
+	);
+	assert.equal(
+		compareSubagentsByPriority(recentFailed, failedOlder, nowSeconds) < 0,
+		true,
+	);
+	const twinA = make("twin-a", "done", nowSeconds - 5);
+	const twinB = make("twin-b", "done", nowSeconds - 5);
+	assert.deepEqual(
+		[twinA, twinB]
+			.sort((a, b) => compareSubagentsByPriority(a, b, nowSeconds))
+			.map((row) => row.id),
+		["twin-a", "twin-b"],
+	);
+});
+
+test("overviewSubagentSlices separates open/recent-failed active rows from settled+aged rows", () => {
+	const nowSeconds = 1_800_000_000;
+	const at = (id, status, opts = {}) =>
+		job({ id, status, start_time: nowSeconds - 300, ...opts });
+	// Deliberately interleaved input so settled input-order preservation is tested.
+	const input = [
+		at("done-1", "done", {
+			start_time: nowSeconds - 500,
+			settled_at: nowSeconds - 400,
+		}),
+		at("aged-1", "failed", {
+			start_time: nowSeconds - 3_000,
+			settled_at: nowSeconds - 2_700,
+		}),
+		at("run-1", "running", { start_time: nowSeconds - 90 }),
+		at("recent-fail", "failed", {
+			start_time: nowSeconds - 120,
+			settled_at: nowSeconds - 60,
+		}),
+		at("paused-1", "paused", { start_time: nowSeconds - 40 }),
+		at("aged-2", "failed", {
+			start_time: nowSeconds - 2_000,
+			settled_at: nowSeconds - 1_500,
+		}),
+		at("run-2", "running", { start_time: nowSeconds - 30 }),
+		at("interrupted-1", "interrupted", {
+			start_time: nowSeconds - 60,
+			settled_at: nowSeconds - 50,
+		}),
+		at("done-2", "cancelled", {
+			start_time: nowSeconds - 80,
+			settled_at: nowSeconds - 70,
+		}),
+	];
+	const rows = deriveRunDetails({
+		jobs: input,
+		todos: [],
+		nowMs: nowSeconds * 1000,
+	}).subagents;
+	assert.ok(
+		rows
+			.filter((r) => r.id.startsWith("aged-"))
+			.every((r) => r.settledSeconds !== null),
+	);
+	const { activeRows, settledRows } = overviewSubagentSlices(rows, nowSeconds);
+	assert.deepEqual(
+		activeRows.map((row) => row.id),
+		[
+			"run-2", // running, newer start (nowSeconds - 30)
+			"run-1", // running, start nowSeconds - 90
+			"recent-fail", // recent failure
+			"paused-1", // open paused -> active rank 2, after recent failures
+		],
+	);
+	assert.deepEqual(
+		settledRows.map((row) => row.id),
+		["done-1", "aged-1", "aged-2", "interrupted-1", "done-2"],
+		"settledRows preserves input relative order, including aged failures in place",
+	);
+
+	// Only aged failures + quiet settled rows -> empty activeRows, all settled.
+	const idle = deriveRunDetails({
+		jobs: [
+			at("done-a", "done", { settled_at: nowSeconds - 100 }),
+			at("aged-a", "failed", { settled_at: nowSeconds - 950 }),
+		],
+		todos: [],
+		nowMs: nowSeconds * 1000,
+	}).subagents;
+	const idleSlices = overviewSubagentSlices(idle, nowSeconds);
+	assert.deepEqual(idleSlices.activeRows, []);
+	assert.deepEqual(
+		idleSlices.settledRows.map((row) => row.id),
+		["done-a", "aged-a"],
+	);
+
+	// A missing settle clock keeps a failure in activeRows via safe fallback.
+	const noStamp = deriveRunDetails({
+		jobs: [
+			job({
+				id: "no-stamp-fail",
+				status: "failed",
+				start_time: nowSeconds - 50,
+				settled_at: null,
+			}),
+		],
+		todos: [],
+		nowMs: nowSeconds * 1000,
+	}).subagents;
+	assert.deepEqual(
+		overviewSubagentSlices(noStamp, nowSeconds).activeRows.map((row) => row.id),
+		["no-stamp-fail"],
+	);
+});
+
+test("nextSubagentFailureExpiryMs targets only the soonest finite in-window failure boundary", () => {
+	const nowMs = 1_800_000_000_000;
+	const nowSeconds = nowMs / 1000;
+	const failAt = (id, settledSeconds) => ({
+		...deriveLive([job({ id, status: "failed" })]).subagents[0],
+		status: "failed",
+		settledSeconds,
+	});
+	const soon = failAt("soon", nowSeconds - 895); // expires in ~5s
+	const later = failAt("later", nowSeconds - 60); // expires in ~840s
+	const aged = failAt("aged", nowSeconds - 1_200);
+	const noClock = failAt("no-clock", null);
+	const running = deriveLive([job({ id: "run", status: "running" })])
+		.subagents[0];
+
+	const expiry = nextSubagentFailureExpiryMs(
+		[aged, later, noClock, running, soon],
+		nowMs,
+	);
+	assert.equal(
+		expiry,
+		soon.settledSeconds * 1000 + SUBAGENT_FAILURE_ATTENTION_S * 1000 + 25,
+	);
+	// Just before the cushion end (the exact 900s mark) the row is still in-window;
+	// AT the returned expiry instant it has aged out — so one timer fire lands
+	// on the aged side without a zero-delay retry.
+	assert.equal(isFailureInAttentionWindow(soon, (expiry - 25) / 1000), true);
+	assert.equal(isFailureInAttentionWindow(soon, expiry / 1000), false);
+
+	// Once `soon` ages out, the next boundary is `later`'s; with neither, null.
+	const laterExpiry = nextSubagentFailureExpiryMs(
+		[aged, later, noClock, soon],
+		expiry,
+	);
+	assert.equal(
+		laterExpiry,
+		later.settledSeconds * 1000 + SUBAGENT_FAILURE_ATTENTION_S * 1000 + 25,
+	);
+	// Only fallback/no-clock or aged failures -> NO timer (never an instant loop).
+	assert.equal(
+		nextSubagentFailureExpiryMs([aged, noClock, running], nowMs),
+		null,
+	);
+	assert.equal(nextSubagentFailureExpiryMs([], nowMs), null);
+});
+
+test("nextSubagentFailureExpiryMs stays the soonest expiry across corrupt far-future stamps", () => {
+	const nowMs = 1_800_000_000_000;
+	const nowSeconds = nowMs / 1000;
+	const failAt = (id, settledSeconds) => ({
+		...deriveLive([job({ id, status: "failed" })]).subagents[0],
+		status: "failed",
+		settledSeconds,
+	});
+	const soon = failAt("soon", nowSeconds - 895);
+	const soonBoundary =
+		soon.settledSeconds * 1000 + SUBAGENT_FAILURE_ATTENTION_S * 1000 + 25;
+	const epochMsInSeconds = failAt("ms-in-s", 1_800_000_000_000);
+	const ninetyDaysOut = failAt("90d", nowSeconds + 60 * 60 * 24 * 90);
+	// `Number.MAX_VALUE` passes the finite wire-number check yet overflows
+	// `settledSeconds * 1000` to `Infinity`, exercising non-finite expiries too.
+	const nonFiniteExpiry = failAt("max-value", Number.MAX_VALUE);
+
+	// Why the hook's skip-if-overflow guard cannot starve another row: whenever
+	// `nextSubagentFailureExpiryMs` reports a boundary beyond the 32-bit timer
+	// horizon (or non-finite), NO row has an earlier expiry. Equivalently, one
+	// soon in-window failure always wins over every far-future/non-finite row
+	// regardless of roster order.
+	for (const rows of [
+		[nonFiniteExpiry, epochMsInSeconds, ninetyDaysOut, soon],
+		[soon, ninetyDaysOut, epochMsInSeconds, nonFiniteExpiry],
+		[nonFiniteExpiry, soon],
+	]) {
+		assert.equal(nextSubagentFailureExpiryMs(rows, nowMs), soonBoundary);
+	}
+
+	const soonestFar = nextSubagentFailureExpiryMs(
+		[epochMsInSeconds, ninetyDaysOut],
+		nowMs,
+	);
+	assert.equal(
+		soonestFar,
+		ninetyDaysOut.settledSeconds * 1000 +
+			SUBAGENT_FAILURE_ATTENTION_S * 1000 +
+			25,
+	);
+	assert.ok(
+		soonestFar - nowMs > 2_147_483_647 &&
+			nextSubagentFailureExpiryMs([nonFiniteExpiry], nowMs) ===
+				Number.POSITIVE_INFINITY,
+		"overflow-only rosters report only out-of-range boundaries for the hook to skip",
+	);
+});
+
+test("readClock keeps settled_at when start_time is missing or non-positive", () => {
+	for (const startTime of [null, 0, -5, undefined]) {
+		const [row] = deriveLive([
+			job({
+				id: `settled-${startTime}`,
+				status: "failed",
+				start_time: startTime,
+				settled_at: LIVE_NOW_S - 30,
+			}),
+		]).subagents;
+		assert.equal(row.startSeconds, null);
+		assert.equal(
+			row.elapsedLabel,
+			null,
+			"no launch clock still means no duration label",
+		);
+		assert.equal(
+			row.settledSeconds,
+			LIVE_NOW_S - 30,
+			"settled_at read independently of start_time",
+		);
+		assert.equal(isFailureInAttentionWindow(row, LIVE_NOW_S), true);
+	}
+	// Non-positive or null settled_at still normalises to null.
+	const [openRow] = deriveLive([
+		job({
+			id: "running-zero-settle",
+			status: "running",
+			start_time: 1_000,
+			settled_at: 0,
+		}),
+	]).subagents;
+	assert.equal(openRow.startSeconds, 1_000);
+	assert.equal(openRow.settledSeconds, null);
 });
 
 test("six rows are shown and the rest are disclosed, never dropped", () => {
@@ -1410,7 +1983,10 @@ test("the panel's OPEN STATE is the whole acknowledgement rule, continuously", (
 	const first = derive([
 		job({ id: "failed-1", status: "failed", start_time: 100, settled_at: 200 }),
 	]);
-	const opened = acknowledgeWhileOpen(onScreenFailures(first), NOTHING_SEEN);
+	const opened = acknowledgeWhileOpen(
+		onScreenFailures(first, NOW_MS),
+		NOTHING_SEEN,
+	);
 	assert.deepEqual([...opened], ["failed-1"]);
 
 	// A second failure arriving while the panel is open, IN the slice, is
@@ -1419,14 +1995,17 @@ test("the panel's OPEN STATE is the whole acknowledgement rule, continuously", (
 		job({ id: "failed-1", status: "failed", start_time: 100, settled_at: 200 }),
 		job({ id: "failed-2", status: "failed", start_time: 100, settled_at: 300 }),
 	]);
-	const grown = acknowledgeWhileOpen(onScreenFailures(both), opened);
+	const grown = acknowledgeWhileOpen(onScreenFailures(both, NOW_MS), opened);
 	assert.deepEqual([...grown].sort(), ["failed-1", "failed-2"]);
 	assert.equal(hasUnseenFailure(both, grown), false);
 
 	// A re-evaluation that adds nothing hands back the SAME set, so the ordinary
 	// render — no new failures, panel open — does not churn the trigger's state and
 	// does not re-render the header.
-	assert.equal(acknowledgeWhileOpen(onScreenFailures(both), grown), grown);
+	assert.equal(
+		acknowledgeWhileOpen(onScreenFailures(both, NOW_MS), grown),
+		grown,
+	);
 	assert.equal(acknowledgeWhileOpen([], NOTHING_SEEN), NOTHING_SEEN);
 
 	// And nothing is acknowledged while the panel is CLOSED: the rule is stated by
@@ -1454,8 +2033,8 @@ test("a failure behind the disclosure keeps its dot, and a displaced row keeps i
 			}),
 		),
 	);
-	const shown = onScreenFailures(many);
-	assert.deepEqual(shown, visibleFailures(many.subagents));
+	const shown = onScreenFailures(many, NOW_MS);
+	assert.deepEqual(shown, visibleFailures(many.subagents, NOW_MS));
 	assert.equal(shown.length, 6);
 	assert.equal(many.failedChildIds.length, 8);
 
@@ -1485,7 +2064,10 @@ test("a failure behind the disclosure keeps its dot, and a displaced row keeps i
 	const first = derive([
 		job({ id: "in-view", status: "failed", start_time: 100, settled_at: 200 }),
 	]);
-	const seenOnce = acknowledgeWhileOpen(onScreenFailures(first), NOTHING_SEEN);
+	const seenOnce = acknowledgeWhileOpen(
+		onScreenFailures(first, NOW_MS),
+		NOTHING_SEEN,
+	);
 	assert.deepEqual([...seenOnce], ["in-view"]);
 	const grownRoster = derive([
 		job({ id: "in-view", status: "failed", start_time: 100, settled_at: 200 }),
@@ -1498,7 +2080,7 @@ test("a failure behind the disclosure keeps its dot, and a displaced row keeps i
 			}),
 		),
 	]);
-	const displaced = onScreenFailures(grownRoster);
+	const displaced = onScreenFailures(grownRoster, NOW_MS);
 	assert.equal(
 		displaced.includes("in-view"),
 		false,
@@ -1661,8 +2243,13 @@ test("the panel renders the slice the acknowledgement predicates count", () => {
 	);
 	assert.match(
 		panel,
-		/const \{ rows, hidden \} = panelSlice\(\s*details\.subagents,\s*expanded \? details\.subagents\.length : undefined,\s*\)/,
-		"the section must render the model's own slice, not one it narrows itself",
+		/const \{ rows, hidden \} = panelSlice\(\s*details\.subagents,\s*expanded \? details\.subagents\.length : undefined,\s*modelNowMs,\s*\)/,
+		"the section must render the model's own slice at its clock, not one it narrows itself",
+	);
+	assert.match(
+		panel,
+		/const modelNowMs = useFailureAttentionClock\(details\);/,
+		"the slice clock must be the model-clock boundary timer hook, not a frozen or unbound value",
 	);
 	assert.doesNotMatch(
 		panel,
@@ -2491,7 +3078,10 @@ test("the MCP ledger prunes to what is still broken, so a healed server can spea
 	// The child ledger deliberately has NO such rule: a job id names one episode, so
 	// a set that never subtracts is exactly right for it.
 	const child = derive([job({ id: "job-x", status: "failed" })]);
-	const childSeen = acknowledgeWhileOpen(onScreenFailures(child), NOTHING_SEEN);
+	const childSeen = acknowledgeWhileOpen(
+		onScreenFailures(child, NOW_MS),
+		NOTHING_SEEN,
+	);
 	assert.equal(hasUnseenFailure(child, childSeen), false);
 });
 
@@ -2659,7 +3249,10 @@ test("the fixtures cover the flat plan, the failure line and both overflows", ()
 	// plan starts below a six-row roster and its disclosure falls past the panel's
 	// own ceiling.
 	const crowded = deriveRunDetails(fixtures.crowded());
-	assert.equal(visibleSubagents(crowded.subagents).hidden, 3);
+	assert.equal(
+		visibleSubagents(crowded.subagents, undefined, crowded.measuredAtMs).hidden,
+		3,
+	);
 	assert.equal(visibleTodoPhases(crowded.todos).hidden, 5);
 	assert.equal(
 		visibleTodoPhases(deriveRunDetails(fixtures.todosOnly()).todos).hidden,

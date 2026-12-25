@@ -16,6 +16,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
@@ -142,6 +143,14 @@ const bundle = await build({
 				OverviewSubagentsSection,
 				OverviewTodosSection,
 			} from "./src/renderer/src/features/chat/components/overview/overview-run-sections";
+			export { RunDetailSubagents } from "./src/renderer/src/features/chat/components/run-details/run-detail-subagents";
+			export {
+				SUBAGENT_FAILURE_ATTENTION_S,
+				onScreenFailures,
+				overviewSubagentSlices,
+				panelSlice,
+				visibleFailures,
+			} from "./src/renderer/src/features/chat/components/run-details/run-detail-model";
 			export { shouldRestoreComposerFocus } from "./src/renderer/src/features/chat/components/composer-focus";
 			export { deriveRunDetails } from "./src/renderer/src/features/chat/components/run-details/run-detail-model";
 			export { clearWakeLanding } from "./src/renderer/src/features/chat/components/run-details/use-wake-cancel";
@@ -2482,42 +2491,40 @@ test("Overview subagent rows render single-line calm rows with zero unhovered cl
 	const prevLocale = mod.currentLocale();
 	try {
 		const nowMs = 1_700_000_060_000;
-		const details = mod.deriveRunDetails(
-			{
-				todos: [],
-				jobs: [
-					{
-						id: "sub-live",
-						type: "task",
-						status: "running",
-						label: "Investigate flaky build pipeline",
-						agent_role: "reviewer",
-						model_label: "claude-sonnet-4-5",
-						session_id: "child-session-live",
-						start_time: 1_700_000_000,
-						usage: { context_tokens: 42_000 },
-						context_window: 100_000,
-						direct_cost: 0.12,
-						latest_details: { progress: "running bash" },
-					},
-					{
-						id: "sub-fail",
-						type: "task",
-						status: "failed",
-						label: "Broken migration check",
-						agent_role: "coder",
-						model_label: "gpt-5.4",
-						session_id: "child-session-fail",
-						start_time: 1_700_000_000,
-						settled_at: 1_700_000_018,
-						error_text: "AssertionError: migration checksum mismatch",
-					},
-				],
-				wakes: [],
-				monitors: [],
-			},
+		const details = mod.deriveRunDetails({
+			todos: [],
+			jobs: [
+				{
+					id: "sub-live",
+					type: "task",
+					status: "running",
+					label: "Investigate flaky build pipeline",
+					agent_role: "reviewer",
+					model_label: "claude-sonnet-4-5",
+					session_id: "child-session-live",
+					start_time: 1_700_000_000,
+					usage: { context_tokens: 42_000 },
+					context_window: 100_000,
+					direct_cost: 0.12,
+					latest_details: { progress: "running bash" },
+				},
+				{
+					id: "sub-fail",
+					type: "task",
+					status: "failed",
+					label: "Broken migration check",
+					agent_role: "coder",
+					model_label: "gpt-5.4",
+					session_id: "child-session-fail",
+					start_time: 1_700_000_000,
+					settled_at: 1_700_000_018,
+					error_text: "AssertionError: migration checksum mismatch",
+				},
+			],
+			wakes: [],
+			monitors: [],
 			nowMs,
-		);
+		});
 
 		let openedId = null;
 		const { host } = await mountOverview(
@@ -2812,4 +2819,778 @@ test("Overview MCP issues badge uses aria-hidden visual pill + sr-only summary a
 		/<FileText[\s\S]*?\/>\s*<span dir="auto" className="min-w-0 flex-1 truncate">/,
 		"D3: Overview file name span must carry dir='auto'",
 	);
+});
+
+/* ------------------------------------------------------------------ */
+/* Failure attention age-out (15-minute window)                         */
+/* ------------------------------------------------------------------ */
+
+const subagentRowIds = (host) =>
+	Array.from(host.querySelectorAll("[data-overview-subagent-row]")).map((el) =>
+		el.getAttribute("data-overview-subagent-row"),
+	);
+
+const panelRowIds = (host) =>
+	Array.from(host.querySelectorAll("[data-run-panel-row]")).map((el) =>
+		el.getAttribute("data-run-panel-row"),
+	);
+
+const buttonByText = (host, predicate) =>
+	Array.from(host.querySelectorAll("button")).find((btn) =>
+		predicate((btn.textContent ?? "").trim()),
+	);
+
+async function mountIsolated(element) {
+	const host = document.createElement("div");
+	document.body.append(host);
+	const root = createRoot(host);
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { gcTime: 0 },
+		},
+	});
+	await act(async () => {
+		root.render(createElement(QueryClientProvider, { client }, element));
+	});
+	return {
+		host,
+		render: async (next) => {
+			await act(async () => {
+				root.render(createElement(QueryClientProvider, { client }, next));
+			});
+		},
+		unmount: async () => {
+			await act(async () => root.unmount());
+			client.clear();
+			host.remove();
+		},
+	};
+}
+
+test("Overview subagents put running first, fold aged failures under Show N finished, and keep count badge tone", async (t) => {
+	const nowMs = 1_800_000_000_000;
+	const nowS = nowMs / 1000;
+	// Wire order deliberately puts failed and paused AHEAD of running, matching
+	// the shape that used to pin red-X rows above live spinners.
+	const jobs = [
+		...Array.from({ length: 7 }, (_, i) => ({
+			id: `aged-fail-${i}`,
+			type: "task",
+			status: "failed",
+			label: `Old failure ${i + 1}`,
+			session_id: `sess-old-fail-${i}`,
+			start_time: nowS - 3_000 - i * 10,
+			settled_at: nowS - 45 * 60 - i,
+			error_text: "RuntimeError: old failure",
+		})),
+		...Array.from({ length: 3 }, (_, i) => ({
+			id: `paused-${i}`,
+			type: "task",
+			status: "paused",
+			label: `Paused child ${i + 1}`,
+			session_id: `sess-paused-${i}`,
+			start_time: nowS - 600 + i * 10,
+			settled_at: null,
+		})),
+		...Array.from({ length: 3 }, (_, i) => ({
+			id: `run-${i}`,
+			type: "task",
+			status: "running",
+			label: `Running child ${i + 1}`,
+			session_id: `sess-run-${i}`,
+			start_time: nowS - 120 + i * 10,
+		})),
+		...Array.from({ length: 206 }, (_, i) => ({
+			id: `done-${i}`,
+			type: "task",
+			status: i % 7 === 0 ? "cancelled" : "completed",
+			label: `Finished child ${i + 1}`,
+			session_id: `sess-done-${i}`,
+			start_time: nowS - 10_000 + i * 20,
+			settled_at: nowS - 9_000 + i * 20,
+		})),
+	];
+	assert.equal(jobs.length, 219);
+	const details = mod.deriveRunDetails({ jobs, todos: [], nowMs });
+	const slices = mod.overviewSubagentSlices(details.subagents, nowS);
+	assert.equal(slices.activeRows.length, 6); // 3 running + 3 paused
+	assert.equal(slices.settledRows.length, 213); // 206 finished + 7 aged failed
+
+	const mount = await mountIsolated(
+		createElement(mod.OverviewSubagentsSection, {
+			details,
+			sessionId: "s-age-out",
+			childrenOpenable: true,
+			onOpenSubagent: () => {},
+		}),
+	);
+	try {
+		const { host } = mount;
+		const header = host.querySelector("button[aria-expanded]");
+		assert.ok(header);
+		assert.equal(header.getAttribute("aria-expanded"), "true");
+		assert.ok(
+			header.innerHTML.includes("bg-danger-wash"),
+			"count badge keeps danger tone",
+		);
+		assert.ok(
+			(header.textContent ?? "").includes("219"),
+			"header badge counts all 219",
+		);
+
+		const initialIds = subagentRowIds(host);
+		assert.equal(initialIds.length, 5, "active cap shows 5 rows");
+		assert.deepEqual(initialIds.slice(0, 3), ["run-2", "run-1", "run-0"]);
+		assert.ok(initialIds.every((id) => !id.startsWith("aged-fail-")));
+		const finishedBtn = buttonByText(
+			host,
+			(text) => text === "Show 213 finished",
+		);
+		assert.ok(finishedBtn, "aged failures fold under Show 213 finished");
+		assert.ok(
+			buttonByText(host, (text) => text === "See all"),
+			"active See all shown for 6 active rows",
+		);
+
+		// Disclose finished: aged failures reachable there; Show less folds them again.
+		await act(async () => finishedBtn.click());
+		assert.equal(
+			subagentRowIds(host).filter((id) => id.startsWith("aged-fail-")).length,
+			7,
+		);
+		const showLessFinished = buttonByText(
+			host,
+			(text) => text === "Show less" && true,
+		);
+		// There are now potentially two Show less buttons if active also expanded (not expanded yet).
+		assert.ok(showLessFinished);
+		await act(async () => showLessFinished.click());
+		assert.equal(
+			subagentRowIds(host).filter((id) => id.startsWith("aged-fail-")).length,
+			0,
+		);
+
+		// Active See all reveals all 6 active rows (3 running then 3 paused), still zero failures.
+		await act(async () =>
+			buttonByText(host, (text) => text === "See all").click(),
+		);
+		const allActive = subagentRowIds(host);
+		assert.equal(allActive.length, 6);
+		assert.deepEqual(allActive, [
+			"run-2",
+			"run-1",
+			"run-0",
+			"paused-2",
+			"paused-1",
+			"paused-0",
+		]);
+	} finally {
+		await mount.unmount();
+	}
+});
+
+test("failure ages out of Overview active slice and RunDetailSubagents slice when clock advances with no new props", async (t) => {
+	const realStartMs = 1_800_000_000_000;
+	const nowS = realStartMs / 1000;
+	let intervalStarts = 0;
+	const origSetInterval = globalThis.setInterval;
+	const origWindowSetInterval = window.setInterval;
+	const fakeInterval = () => {
+		intervalStarts += 1;
+		return 999_001;
+	};
+	globalThis.setInterval = fakeInterval;
+	window.setInterval = fakeInterval;
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: realStartMs });
+
+	const jobs = [
+		{
+			id: "expiring-fail",
+			type: "task",
+			status: "failed",
+			label: "Expiring failure",
+			session_id: "sess-exp",
+			start_time: nowS - 900,
+			settled_at: nowS - 880, // 20s left in the 900s attention window
+			error_text: "RuntimeError: expiring",
+		},
+		...Array.from({ length: 2 }, (_, i) => ({
+			id: `aged-fail-${i}`,
+			type: "task",
+			status: "failed",
+			label: `Old failure ${i}`,
+			session_id: `sess-old-${i}`,
+			start_time: nowS - 3_000,
+			settled_at: nowS - 2_700 - i,
+		})),
+		...Array.from({ length: 3 }, (_, i) => ({
+			id: `run-${i}`,
+			type: "task",
+			status: "running",
+			label: `Running ${i}`,
+			session_id: `sess-run-${i}`,
+			start_time: nowS - 90 + i * 10,
+		})),
+		...Array.from({ length: 4 }, (_, i) => ({
+			id: `done-${i}`,
+			type: "task",
+			status: "done",
+			label: `Done ${i}`,
+			session_id: `sess-done-${i}`,
+			start_time: nowS - 300,
+			settled_at: nowS - 100 - i * 10,
+		})),
+	];
+	// Derived while Date.now() is pinned, so measuredAtRealMs === measuredAtMs.
+	const details = mod.deriveRunDetails({ jobs, todos: [], nowMs: realStartMs });
+
+	let overviewMount = null;
+	let panelMount = null;
+	try {
+		overviewMount = await mountIsolated(
+			createElement(mod.OverviewSubagentsSection, {
+				details,
+				sessionId: "s-time-advance",
+				childrenOpenable: true,
+				onOpenSubagent: () => {},
+			}),
+		);
+		panelMount = await mountIsolated(
+			createElement(mod.RunDetailSubagents, {
+				details,
+				expanded: false,
+				onToggleExpanded: () => {},
+				onOpenChild: () => {},
+				interactive: true,
+				paneWidth: 420,
+			}),
+		);
+
+		assert.deepEqual(subagentRowIds(overviewMount.host), [
+			"run-2",
+			"run-1",
+			"run-0",
+			"expiring-fail",
+		]);
+		assert.ok(
+			buttonByText(overviewMount.host, (text) => text === "Show 6 finished"),
+		);
+		const initialPanelIds = panelRowIds(panelMount.host);
+		assert.equal(
+			initialPanelIds.length,
+			6,
+			"collapsed roster renders its full six-row slice",
+		);
+		assert.ok(initialPanelIds.includes("expiring-fail"));
+		assert.ok(!initialPanelIds.some((id) => id.startsWith("aged-fail-")));
+		assert.deepEqual(mod.onScreenFailures(details, realStartMs), [
+			"expiring-fail",
+		]);
+		assert.equal(
+			intervalStarts,
+			0,
+			"boundary-only clock starts ZERO setInterval timers",
+		);
+
+		// Advance 21s past the +20s expiry with NO prop updates and no parent render.
+		await act(async () => {
+			t.mock.timers.tick(21_000);
+		});
+
+		const activeList = overviewMount.host.querySelector("ul");
+		const afterActiveIds = Array.from(
+			activeList.querySelectorAll("[data-overview-subagent-row]"),
+		).map((el) => el.getAttribute("data-overview-subagent-row"));
+		assert.deepEqual(
+			afterActiveIds,
+			["run-2", "run-1", "run-0"],
+			"expired failure floated out of Overview active slice with no new props",
+		);
+		assert.ok(
+			buttonByText(overviewMount.host, (text) => text === "Show 7 finished"),
+		);
+
+		const afterPanelIds = panelRowIds(panelMount.host);
+		assert.equal(afterPanelIds.length, 6);
+		assert.ok(
+			!afterPanelIds.includes("expiring-fail"),
+			"expired failure dropped out of collapsed run-details panelSlice too",
+		);
+		assert.ok(afterPanelIds.slice(0, 3).every((id) => id.startsWith("run-")));
+		assert.deepEqual(mod.onScreenFailures(details, Date.now()), []);
+		assert.equal(
+			intervalStarts,
+			0,
+			"still zero setInterval timers after boundary fire",
+		);
+
+		// Aged-out failure is still reachable behind Show N finished.
+		await act(async () => {
+			buttonByText(
+				overviewMount.host,
+				(text) => text === "Show 7 finished",
+			).click();
+		});
+		assert.ok(subagentRowIds(overviewMount.host).includes("expiring-fail"));
+	} finally {
+		if (overviewMount) await overviewMount.unmount();
+		if (panelMount) await panelMount.unmount();
+		t.mock.timers.reset();
+		globalThis.setInterval = origSetInterval;
+		window.setInterval = origWindowSetInterval;
+	}
+});
+
+test("Overview shows a recent failure beside running work and below the spinners", async (t) => {
+	const nowMs = 1_800_000_000_000;
+	const nowS = nowMs / 1000;
+	const details = mod.deriveRunDetails({
+		todos: [],
+		nowMs,
+		jobs: [
+			{
+				id: "recent-fail",
+				type: "task",
+				status: "failed",
+				label: "Recent failure",
+				session_id: "sess-rf",
+				start_time: nowS - 120,
+				settled_at: nowS - 60,
+				error_text: "ValueError: recent boom",
+			},
+			...Array.from({ length: 5 }, (_, i) => ({
+				id: `aged-fail-${i}`,
+				type: "task",
+				status: "failed",
+				label: `Old failure ${i}`,
+				session_id: `sess-af-${i}`,
+				start_time: nowS - 3_000,
+				settled_at: nowS - 2_000 - i,
+			})),
+			...Array.from({ length: 2 }, (_, i) => ({
+				id: `run-${i}`,
+				type: "task",
+				status: "running",
+				label: `Running ${i}`,
+				session_id: `sess-r-${i}`,
+				start_time: nowS - 50 + i * 10,
+			})),
+			...Array.from({ length: 4 }, (_, i) => ({
+				id: `done-${i}`,
+				type: "task",
+				status: "done",
+				label: `Done ${i}`,
+				session_id: `sess-d-${i}`,
+				start_time: nowS - 500,
+				settled_at: nowS - 400 - i,
+			})),
+		],
+	});
+	const mount = await mountIsolated(
+		createElement(mod.OverviewSubagentsSection, {
+			details,
+			sessionId: "s-recent-fail",
+			childrenOpenable: true,
+			onOpenSubagent: () => {},
+		}),
+	);
+	try {
+		assert.deepEqual(subagentRowIds(mount.host), [
+			"run-1",
+			"run-0",
+			"recent-fail",
+		]);
+		assert.ok(buttonByText(mount.host, (text) => text === "Show 9 finished"));
+	} finally {
+		await mount.unmount();
+	}
+});
+
+test("failure with no settle clock stays in Overview active fallback and schedules no expiry loop", async (t) => {
+	const startMs = 1_800_000_000_000;
+	const nowS = startMs / 1000;
+	let boundaryTimers = 0;
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: startMs });
+	const details = mod.deriveRunDetails({
+		todos: [],
+		nowMs: startMs,
+		jobs: [
+			{
+				id: "no-clock-fail",
+				type: "task",
+				status: "failed",
+				label: "Clockless failure",
+				session_id: "sess-nc",
+				start_time: 0,
+				settled_at: null,
+				error_text: "clockless",
+			},
+			{
+				id: "live-1",
+				type: "task",
+				status: "running",
+				label: "Live child",
+				session_id: "sess-l1",
+				start_time: nowS - 10,
+			},
+		],
+	});
+	// Track timeouts of multi-second scale (the 15-minute boundary timer); Radix
+	// hover cards use sub-second delays and are not mounted while unhovered.
+	const origWindowSetTimeout = window.setTimeout;
+	window.setTimeout = (fn, ms, ...rest) => {
+		if (typeof ms === "number" && ms >= 100_000) boundaryTimers += 1;
+		return origWindowSetTimeout(fn, ms, ...rest);
+	};
+	let mount = null;
+	try {
+		mount = await mountIsolated(
+			createElement(mod.OverviewSubagentsSection, {
+				details,
+				sessionId: "s-noclock",
+				childrenOpenable: true,
+				onOpenSubagent: () => {},
+			}),
+		);
+		assert.deepEqual(subagentRowIds(mount.host), ["live-1", "no-clock-fail"]);
+		await act(async () => {
+			t.mock.timers.tick(60 * 60 * 1000); // one full hour with no settle clock
+		});
+		assert.deepEqual(subagentRowIds(mount.host), ["live-1", "no-clock-fail"]);
+		assert.equal(
+			boundaryTimers,
+			0,
+			"fallback failure with no settle clock schedules no expiry timer",
+		);
+	} finally {
+		if (mount) await mount.unmount();
+		t.mock.timers.reset();
+		window.setTimeout = origWindowSetTimeout;
+	}
+});
+
+/*
+ * M1 regression: `setTimeout` delays are 32-bit in both Node and Chromium, so a
+ * corrupt far-future `settled_at` (epoch milliseconds written into the seconds
+ * field, a stamp 90 days out, or `Number.MAX_VALUE` whose `* 1000` overflows to
+ * `Infinity`) used to arm ~1.8e15 ms timers that engines clamp/wrap to 0-1 ms.
+ * Each immediate fire bumped `tick`, recomputed the same still-future expiry and
+ * re-armed forever. These pin the `useFailureAttentionClock` guard through BOTH
+ * real consumers (`OverviewSubagentsSection` and `RunDetailSubagents`).
+ */
+const MAX_TIMEOUT_DELAY_MS = 2_147_483_647;
+
+function trackTimers() {
+	const delays = [];
+	let intervalStarts = 0;
+	const origSetTimeout = globalThis.setTimeout;
+	const origSetInterval = globalThis.setInterval;
+	const origWindowSetInterval = window.setInterval;
+	globalThis.setTimeout = (fn, ms, ...rest) => {
+		delays.push(ms);
+		return origSetTimeout(fn, ms, ...rest);
+	};
+	const countingInterval = (...args) => {
+		intervalStarts += 1;
+		return origSetInterval(...args);
+	};
+	globalThis.setInterval = countingInterval;
+	window.setInterval = countingInterval;
+	return {
+		delays,
+		get intervalStarts() {
+			return intervalStarts;
+		},
+		restore: () => {
+			globalThis.setTimeout = origSetTimeout;
+			globalThis.setInterval = origSetInterval;
+			window.setInterval = origWindowSetInterval;
+		},
+	};
+}
+
+const mountFailureClockConsumers = async (details, sessionId) => {
+	const overview = await mountIsolated(
+		createElement(mod.OverviewSubagentsSection, {
+			details,
+			sessionId,
+			childrenOpenable: true,
+			onOpenSubagent: () => {},
+		}),
+	);
+	let panel = null;
+	try {
+		panel = await mountIsolated(
+			createElement(mod.RunDetailSubagents, {
+				details,
+				expanded: false,
+				onToggleExpanded: () => {},
+				onOpenChild: () => {},
+				interactive: true,
+				paneWidth: 420,
+			}),
+		);
+	} catch (err) {
+		await overview.unmount();
+		throw err;
+	}
+	return {
+		overviewHost: overview.host,
+		unmount: async () => {
+			await overview.unmount();
+			await panel.unmount();
+		},
+	};
+};
+
+test("failure attention clock skips far-future and non-finite expiry timers under simulated time passage", async (t) => {
+	const startMs = 1_800_000_000_000;
+	const nowS = startMs / 1000;
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: startMs });
+	const tracker = trackTimers();
+	let mounted = null;
+	try {
+		const details = mod.deriveRunDetails({
+			nowMs: startMs,
+			todos: [],
+			jobs: [
+				{
+					id: "ms-in-s",
+					type: "task",
+					status: "failed",
+					label: "Epoch ms in seconds field",
+					session_id: "sess-ms-in-s",
+					start_time: nowS - 1_000,
+					settled_at: 1_800_000_000_000,
+					error_text: "corrupt stamp",
+				},
+				{
+					id: "ninety-days",
+					type: "task",
+					status: "failed",
+					label: "Ninety days out",
+					session_id: "sess-90d",
+					start_time: nowS - 1_000,
+					settled_at: nowS + 60 * 60 * 24 * 90,
+					error_text: "far future",
+				},
+				{
+					id: "twenty-five-days",
+					label: "Just past the 32-bit timer horizon (25 days)",
+					status: "failed",
+					type: "task",
+					session_id: "sess-25d",
+					start_time: nowS - 1_000,
+					settled_at: nowS + 25 * 24 * 60 * 60,
+					error_text: "~2.16e9 ms out, just above 2^31 - 1",
+				},
+				{
+					id: "inf-expiry",
+					type: "task",
+					status: "failed",
+					label: "Non-finite expiry",
+					session_id: "sess-inf",
+					start_time: nowS - 1_000,
+					settled_at: Number.MAX_VALUE,
+					error_text: "overflows *1000 to Infinity",
+				},
+				{
+					id: "run-live",
+					type: "task",
+					status: "running",
+					label: "Live child",
+					session_id: "sess-live",
+					start_time: nowS - 30,
+				},
+			],
+		});
+		assert.ok(
+			mod.overviewSubagentSlices(details.subagents, nowS).activeRows.length >=
+				3,
+			"corrupt future stamps fall inside the fallback attention window",
+		);
+
+		mounted = await mountFailureClockConsumers(details, "s-overflow-timers");
+		assert.deepEqual(
+			tracker.delays,
+			[],
+			"zero setTimeout calls for overflow-only and non-finite expiry boundaries",
+		);
+
+		for (let step = 0; step < 6; step++) {
+			await act(async () => {
+				t.mock.timers.tick(30 * 60 * 1000);
+			});
+		}
+		assert.deepEqual(
+			tracker.delays,
+			[],
+			"three simulated hours create no timer and no re-arm chain",
+		);
+		assert.equal(tracker.intervalStarts, 0, "never falls back to setInterval");
+		assert.ok(
+			subagentRowIds(mounted.overviewHost).includes("run-live"),
+			"running child stays rendered while corrupt timers are skipped",
+		);
+	} finally {
+		if (mounted) await mounted.unmount();
+		tracker.restore();
+		t.mock.timers.reset();
+	}
+});
+
+test("failure attention clock holds zero re-arms for corrupt stamps over a real-timer wait", async () => {
+	const nowMs = Date.now();
+	const nowS = nowMs / 1000;
+	const details = mod.deriveRunDetails({
+		nowMs,
+		todos: [],
+		jobs: [
+			{
+				id: "ms-in-s-real",
+				type: "task",
+				status: "failed",
+				label: "Reviewer repro stamp",
+				session_id: "sess-ms-real",
+				start_time: nowS - 1_000,
+				settled_at: 1_800_000_000_000,
+				error_text: "epoch ms in seconds",
+			},
+			{
+				id: "ninety-days-real",
+				type: "task",
+				status: "failed",
+				label: "Ninety days out",
+				session_id: "sess-90d-real",
+				start_time: nowS - 1_000,
+				settled_at: nowS + 60 * 60 * 24 * 90,
+				error_text: "90 days out",
+			},
+			{
+				id: "run-live-real",
+				type: "task",
+				status: "running",
+				label: "Live child",
+				session_id: "sess-live-real",
+				start_time: nowS - 30,
+			},
+		],
+	});
+	const tracker = trackTimers();
+	let mounted = null;
+	try {
+		mounted = await mountFailureClockConsumers(details, "s-real-overflow");
+		await act(async () => {
+			await sleep(80);
+		});
+		assert.deepEqual(
+			tracker.delays,
+			[],
+			"80ms of real timers schedules zero overflowing timeouts and zero re-arms",
+		);
+		assert.equal(tracker.intervalStarts, 0);
+	} finally {
+		if (mounted) await mounted.unmount();
+		tracker.restore();
+	}
+});
+
+test("failure attention clock still times a normal expiry beside corrupt far-future stamps", async (t) => {
+	const startMs = 1_800_000_000_000;
+	const nowS = startMs / 1000;
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: startMs });
+	const origSetTimeout = globalThis.setTimeout;
+	const delays = [];
+	globalThis.setTimeout = (fn, ms, ...rest) => {
+		delays.push(ms);
+		return origSetTimeout(fn, ms, ...rest);
+	};
+	let mount = null;
+	try {
+		const details = mod.deriveRunDetails({
+			nowMs: startMs,
+			todos: [],
+			jobs: [
+				{
+					id: "ms-in-s-beside",
+					type: "task",
+					status: "failed",
+					label: "Corrupt far-future",
+					session_id: "sess-beside-c",
+					start_time: nowS - 1_000,
+					settled_at: 1_800_000_000_000,
+					error_text: "corrupt",
+				},
+				{
+					id: "normal-expiring",
+					type: "task",
+					status: "failed",
+					label: "Normal in-window failure",
+					session_id: "sess-beside-n",
+					start_time: nowS - 900,
+					settled_at: nowS - 880,
+					error_text: "boom",
+				},
+				{
+					id: "run-beside",
+					type: "task",
+					status: "running",
+					label: "Live child",
+					session_id: "sess-beside-r",
+					start_time: nowS - 30,
+				},
+			],
+		});
+		mount = await mountIsolated(
+			createElement(mod.OverviewSubagentsSection, {
+				details,
+				sessionId: "s-normal-beside-overflow",
+				childrenOpenable: true,
+				onOpenSubagent: () => {},
+			}),
+		);
+		assert.deepEqual(
+			delays,
+			[20_025],
+			"exactly one one-shot timer at the normal expiry plus the existing 25ms cushion",
+		);
+		assert.ok(
+			delays.every(
+				(d) =>
+					typeof d === "number" &&
+					Number.isFinite(d) &&
+					d > 0 &&
+					d <= MAX_TIMEOUT_DELAY_MS,
+			),
+			"every scheduled delay is finite and inside (0, 2^31-1]",
+		);
+		assert.ok(subagentRowIds(mount.host).includes("normal-expiring"));
+
+		// At 20s the inclusive 900s edge has not crossed yet (cushion is 25ms).
+		await act(async () => {
+			t.mock.timers.tick(20_000);
+		});
+		assert.ok(subagentRowIds(mount.host).includes("normal-expiring"));
+
+		// Crossing the 25ms cushion fires the timer once; the corrupt boundary
+		// left behind overflows the 32-bit horizon and must NOT re-arm.
+		await act(async () => {
+			t.mock.timers.tick(26);
+		});
+		assert.ok(!subagentRowIds(mount.host).includes("normal-expiring"));
+		assert.ok(
+			subagentRowIds(mount.host).includes("run-beside"),
+			"live row is untouched by failure ageing",
+		);
+		assert.deepEqual(
+			delays,
+			[20_025],
+			"no re-arm chain after the normal failure ages out beside a corrupt stamp",
+		);
+	} finally {
+		if (mount) await mount.unmount();
+		globalThis.setTimeout = origSetTimeout;
+		t.mock.timers.reset();
+	}
 });
