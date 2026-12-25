@@ -1198,6 +1198,54 @@ test("nextSubagentFailureExpiryMs targets only the soonest finite in-window fail
 	assert.equal(nextSubagentFailureExpiryMs([], nowMs), null);
 });
 
+test("nextSubagentFailureExpiryMs stays the soonest expiry across corrupt far-future stamps", () => {
+	const nowMs = 1_800_000_000_000;
+	const nowSeconds = nowMs / 1000;
+	const failAt = (id, settledSeconds) => ({
+		...deriveLive([job({ id, status: "failed" })]).subagents[0],
+		status: "failed",
+		settledSeconds,
+	});
+	const soon = failAt("soon", nowSeconds - 895);
+	const soonBoundary =
+		soon.settledSeconds * 1000 + SUBAGENT_FAILURE_ATTENTION_S * 1000 + 25;
+	const epochMsInSeconds = failAt("ms-in-s", 1_800_000_000_000);
+	const ninetyDaysOut = failAt("90d", nowSeconds + 60 * 60 * 24 * 90);
+	// `Number.MAX_VALUE` passes the finite wire-number check yet overflows
+	// `settledSeconds * 1000` to `Infinity`, exercising non-finite expiries too.
+	const nonFiniteExpiry = failAt("max-value", Number.MAX_VALUE);
+
+	// Why the hook's skip-if-overflow guard cannot starve another row: whenever
+	// `nextSubagentFailureExpiryMs` reports a boundary beyond the 32-bit timer
+	// horizon (or non-finite), NO row has an earlier expiry. Equivalently, one
+	// soon in-window failure always wins over every far-future/non-finite row
+	// regardless of roster order.
+	for (const rows of [
+		[nonFiniteExpiry, epochMsInSeconds, ninetyDaysOut, soon],
+		[soon, ninetyDaysOut, epochMsInSeconds, nonFiniteExpiry],
+		[nonFiniteExpiry, soon],
+	]) {
+		assert.equal(nextSubagentFailureExpiryMs(rows, nowMs), soonBoundary);
+	}
+
+	const soonestFar = nextSubagentFailureExpiryMs(
+		[epochMsInSeconds, ninetyDaysOut],
+		nowMs,
+	);
+	assert.equal(
+		soonestFar,
+		ninetyDaysOut.settledSeconds * 1000 +
+			SUBAGENT_FAILURE_ATTENTION_S * 1000 +
+			25,
+	);
+	assert.ok(
+		soonestFar - nowMs > 2_147_483_647 &&
+			nextSubagentFailureExpiryMs([nonFiniteExpiry], nowMs) ===
+				Number.POSITIVE_INFINITY,
+		"overflow-only rosters report only out-of-range boundaries for the hook to skip",
+	);
+});
+
 test("readClock keeps settled_at when start_time is missing or non-positive", () => {
 	for (const startTime of [null, 0, -5, undefined]) {
 		const [row] = deriveLive([

@@ -221,8 +221,8 @@ export const RunDetailSubagents = ({
 	 *
 	 * The cap is the only thing the disclosure changes: the priority rule and
 	 * the tie-break are untouched, and the expanded list is rendered in the same
-	 * order (`§ 4`, item 3). `modelNowMs` advances on existing clock re-renders,
-	 * new `details` frames, and the one-shot attention-expiry timer so aged-out
+	 * order (`§ 4`, item 3). `modelNowMs` advances on a failure-expiry timer
+	 * fire or a new `details` frame (not on unrelated re-renders), so aged-out
 	 * failures drop to the tail even when the roster is otherwise idle.
 	 */
 	const modelNowMs = useFailureAttentionClock(details);

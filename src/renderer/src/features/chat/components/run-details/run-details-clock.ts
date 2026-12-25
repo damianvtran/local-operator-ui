@@ -40,6 +40,13 @@ import {
 const CLOCK_MS = 1000;
 
 /**
+ * Largest delay an engine's 32-bit timer holds without overflowing (`2^31 - 1`,
+ * about 24.86 days). Above this — or for a non-finite delay — Node clamps to 1 ms
+ * (`TimeoutOverflowWarning`) and Chromium wraps signed 32-bit to <= 0 ms.
+ */
+const MAX_TIMEOUT_DELAY_MS = 2_147_483_647;
+
+/**
  * The interval BOTH clocks share: one 1Hz tick, alive only while the figure it
  * moves is on screen.
  *
@@ -106,24 +113,6 @@ export function useRunDetailsClock(details: RunDetails): RunDetails {
 }
 
 /**
- * The READER's clock: the same tick, for the one row a reader's header draws.
- *
- * The reader is mounted by the pane rather than by the roster's body, so it is
- * not on `useRunDetailsClock`'s path — and a running child's header sat on the
- * label the wire last published for it while the roster beside it ticked (round
- * 1, Q3: six samples of `running 3s` over 20 s, and `2m3s` only once the child
- * settled). It reuses the same model rule and the same interval rather than a
- * second clock of its own: `retimeChildRow` is the one-row half of
- * `retimeRunDetails`, and the predicate below is the row-level form of
- * `hasLiveChildClock`.
- *
- * ONE ticker is alive at a time in practice, which is why this is not the
- * "ticker in a parent" this file's docstring refuses: the pane renders the
- * reader OR the roster, never both, so the two hooks never run together.
- * Rendering the reader from a retimed list up at the pane would instead repaint
- * the child's whole transcript once a second to move one number.
- */
-/**
  * The failure attention-window clock: re-renders at the exact instant a recent
  * failure's attention window expires, and otherwise holds NO timer at all.
  *
@@ -135,11 +124,13 @@ export function useRunDetailsClock(details: RunDetails): RunDetails {
  * contractually free of 1Hz ticks, and a roster with failures but nothing
  * running has no live elapsed clock at all. Instead a single one-shot
  * `setTimeout` is aimed at the soonest upcoming expiry boundary of a failure
- * still in the window; when it fires, the state bump re-renders (picking up the
- * new clock time and recomputing the caller's slice) and the effect re-arms for
- * the NEXT boundary, if any. Failed rows without a positive `settledSeconds`
- * stay in-window by fallback and have no finite expiry, so they schedule
- * nothing (`nextSubagentFailureExpiryMs` skips them).
+ * still in the window, provided that delay fits the 32-bit timer range; when it
+ * fires, the state bump re-renders (picking up the new clock time and recomputing
+ * the caller's slice) and the effect re-arms for the NEXT boundary, if any.
+ * Failed rows without a positive `settledSeconds` stay in-window by fallback
+ * and have no finite expiry, so they schedule nothing (`nextSubagentFailureExpiryMs`
+ * skips them), and a corrupt far-future boundary past `MAX_TIMEOUT_DELAY_MS`
+ * (or non-finite) schedules nothing until a later `details` frame.
  */
 export function useFailureAttentionClock(details: RunDetails): number {
 	const [tick, setTick] = useState(() => ({ realMs: Date.now() }));
@@ -157,10 +148,27 @@ export function useFailureAttentionClock(details: RunDetails): number {
 		if (expiryModelMs === null) return;
 		const expiryRealMs =
 			details.measuredAtRealMs + (expiryModelMs - details.measuredAtMs);
-		const delayMs = Math.max(0, expiryRealMs - Date.now());
-		const timer = setTimeout(() => {
-			setTick({ realMs: Date.now() });
-		}, delayMs);
+		const delayMs = expiryRealMs - Date.now();
+		/*
+		 * Never hand a non-finite or >32-bit delay to `setTimeout`: both overflow to
+		 * an immediate (0-1 ms) fire, and a far-future boundary is still in-window
+		 * when that fire re-renders, so the effect re-arms an immediate timer forever.
+		 *
+		 * Skipping loses NO earlier expiry: `nextSubagentFailureExpiryMs` returns
+		 * the SOONEST expiry across all rows, so when even that soonest boundary is
+		 * past `MAX_TIMEOUT_DELAY_MS` no other row can age out within that interval
+		 * anyway. A later `details` frame re-evaluates the roster and schedules the
+		 * timer once a boundary falls inside the timer range. Non-positive finite
+		 * delays (only reachable via a wall-clock step past a due boundary) clamp
+		 * to 1 ms rather than 0 so they fire once and land past the expiry cushion.
+		 */
+		if (!Number.isFinite(delayMs) || delayMs > MAX_TIMEOUT_DELAY_MS) return;
+		const timer = setTimeout(
+			() => {
+				setTick({ realMs: Date.now() });
+			},
+			Math.max(1, delayMs),
+		);
 		return () => clearTimeout(timer);
 	}, [
 		details.subagents,
@@ -172,6 +180,24 @@ export function useFailureAttentionClock(details: RunDetails): number {
 	return modelNowMs;
 }
 
+/**
+ * The READER's clock: the same tick, for the one row a reader's header draws.
+ *
+ * The reader is mounted by the pane rather than by the roster's body, so it is
+ * not on `useRunDetailsClock`'s path — and a running child's header sat on the
+ * label the wire last published for it while the roster beside it ticked (round
+ * 1, Q3: six samples of `running 3s` over 20 s, and `2m3s` only once the child
+ * settled). It reuses the same model rule and the same interval rather than a
+ * second clock of its own: `retimeChildRow` is the one-row half of
+ * `retimeRunDetails`, and the predicate below is the row-level form of
+ * `hasLiveChildClock`.
+ *
+ * ONE ticker is alive at a time in practice, which is why this is not the
+ * "ticker in a parent" this file's docstring refuses: the pane renders the
+ * reader OR the roster, never both, so the two hooks never run together.
+ * Rendering the reader from a retimed list up at the pane would instead repaint
+ * the child's whole transcript once a second to move one number.
+ */
 export function useChildRowClock(
 	row: SubagentRow,
 	/**
