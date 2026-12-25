@@ -241,6 +241,8 @@ import {
 	setDictatedSendNavigate,
 	useDictatedSendStore,
 } from "../dictated-send";
+import { clearMayDiscardDraft } from "../draft-claim-media";
+import { draftRowLabel, draftRowTitle } from "../draft-rows";
 import {
 	type DraftResolution,
 	type DraftSelectionTarget,
@@ -275,6 +277,7 @@ import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
 import {
 	encodeAttachments,
+	rememberPersistedImageRefMeta,
 	setImageRefsSupported,
 } from "../utils/attachment-encode";
 import {
@@ -2773,6 +2776,22 @@ function SessionPanel({
 				panelCapabilities.data,
 				"image_refs",
 			);
+			/*
+			 * A FAILED CLAIM'S IMAGES SURVIVE A RELOAD AS `artifact:<digest>`
+			 * (`draft-claim-media.ts`), and the encoder needs their MIME/byte facts to
+			 * rebuild the wire reference after the preview registry is gone. The
+			 * claim's pinned `submittedImages` is that record; seeding the encoder's
+			 * small metadata registry from it here keeps a retried or edited draft's
+			 * reference byte-identical to what the first attempt uploaded.
+			 */
+			for (const image of previous?.submittedImages ?? []) {
+				if ("digest" in image)
+					rememberPersistedImageRefMeta(
+						image.digest,
+						image.mime_type,
+						image.bytes,
+					);
+			}
 			const {
 				images,
 				files,
@@ -4702,6 +4721,26 @@ function SessionPanel({
 	const firstSend = useCanonicalSessionsStore((state) =>
 		sessionStart(state.firstSends, sessionId, draft),
 	);
+	/*
+	 * A FAILED FIRST SEND HAS A CONVERSATION BUT NO TITLE. Its claim still holds
+	 * the sentence that failed to go, so the header states it in the same
+	 * `Draft: <first line>` form the sidebar row wears - instead of "Untitled
+	 * chat" over the operator's own words (reported 2026-12-25). Only while the
+	 * claim is unsent: a live send is described by `firstSendTitle`, and a real
+	 * title (live or catalogue) still wins above it.
+	 */
+	const unsentDraftText =
+		draft?.submittedText ?? draft?.undelivered?.text ?? "";
+	const hasUnsentClaim =
+		draft?.submittedText !== undefined || draft?.undelivered !== undefined;
+	const draftClaimTitle =
+		draft &&
+		draft.pending !== true &&
+		draft.earlyAdmitted !== true &&
+		hasUnsentClaim &&
+		unsentDraftText.trim().length > 0
+			? draftRowLabel(draftRowTitle(unsentDraftText))
+			: undefined;
 	const title = resolveChatTitle({
 		draftKey,
 		/*
@@ -4726,6 +4765,7 @@ function SessionPanel({
 			boundRow?.title ??
 			forgottenTitle ??
 			canonical.cachedFrontend?.conversation_title,
+		draftClaimTitle,
 		firstSendTitle: firstSendTitle(firstSend, boundRow),
 	});
 	const view = useMemo(
@@ -5515,7 +5555,26 @@ function SessionPanel({
 							if (identity)
 								useConversationInputStore.getState().clearComposer(identity);
 							clearError();
-							if (draftIdentity)
+							/*
+							 * CLEAR EMPTIES THE COMPOSER; IT DOES NOT THROW AWAY A FAILED
+							 * SEND'S DRAFT (operator report, 2026-12-25).
+							 *
+							 * This used to call `discardDraft` unconditionally. After a failed
+							 * send, that deleted the claim - the only copy of the message and
+							 * its retained attachment - and left `activeDraftKey` null, so the
+							 * view fell back to whatever conversation was selected before:
+							 * "the clear button seems to delete the draft, and then you just
+							 * lose the whole thing, and then you get sent to another
+							 * conversation."
+							 *
+							 * A draft that still holds a submission claim has a FAILED ROW with
+							 * its own Send again / Edit controls; Clear must not destroy that
+							 * row's only copy. It clears the box and the notice, and the row
+							 * stays (the pane stays on the draft too - no navigation). Dropping
+							 * a draft is the sidebar row's own explicit Discard, which carries
+							 * the undo offer.
+							 */
+							if (draftIdentity && clearMayDiscardDraft(draft))
 								useCanonicalSessionsStore
 									.getState()
 									.discardDraft(draftIdentity);

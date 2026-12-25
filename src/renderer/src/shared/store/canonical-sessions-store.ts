@@ -89,6 +89,10 @@ import {
 import { pageFrontierMs } from "../../features/chat/chat-sidebar-view";
 import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
 import { findQuoteSpans } from "../../features/chat/components/quote-composer";
+import {
+	claimAttachmentPaths,
+	durableClaimAttachments,
+} from "../../features/chat/draft-claim-media";
 import { draftModelForWire } from "../../features/chat/draft-selection";
 import {
 	sameDraftTarget,
@@ -119,6 +123,7 @@ import {
 	type AdmissionSeam,
 	MESSAGE_BUDGET_CODE,
 } from "../../features/chat/utils/message-budget";
+import { releaseStagedImagePreview } from "../../features/chat/utils/staged-image-meta";
 import {
 	type PeerDeviceFact,
 	applyPeerDeviceFact,
@@ -2556,6 +2561,24 @@ function settleSendComposerRecords(key: string, sessionId: string): void {
 }
 
 /**
+ * Release the staged image previews a draft claim still pins.
+ *
+ * A failed send keeps its `blob:` previews registered so `Send again` and
+ * `Edit` can read the picture again (`draft-claim-media.ts`). A landed retry
+ * (`finishDraft`) ends the claim for good and releases them. A discard does
+ * NOT call this: its undo offer can put the failed claim back within its
+ * window, and a restored claim whose preview had been revoked would be the
+ * "could not be read" bug again. A no-op for disk paths and durable
+ * `artifact:` references, neither of which has a preview to revoke.
+ */
+function releaseClaimAttachmentPreviews(
+	draft: Pick<ChatDraft, "submittedAttachments" | "undelivered"> | undefined,
+): void {
+	for (const path of claimAttachmentPaths(draft))
+		if (path.startsWith("blob:")) releaseStagedImagePreview(path);
+}
+
+/**
  * Move a message the PREVIOUS release held outside the composer back into it.
  *
  * The released app kept an unconfirmed message in a separate claim on the draft
@@ -4460,7 +4483,19 @@ export async function admitChatDraft(
 			paintIdentity && paintIdentity !== composerTo
 				? [paintIdentity, composerTo]
 				: [composerTo];
-		useConversationInputStore.getState().settleInFlight(settleIds);
+		/*
+		 * A FAILED CLAIM KEEPS ITS PICTURES (operator report, 2026-12-25). The
+		 * in-flight record is still settled - the box must not get a second copy and
+		 * a reload must not fold it - but the staged `blob:` previews this payload
+		 * pointed at stay registered: the draft's `submittedAttachments` still holds
+		 * those URLs, and the row's `Send again` / `Edit` re-encode from them.
+		 * Releasing here is what made a retry report "Pasted image could not be read
+		 * (it may have been moved or deleted)" and forced a re-paste. A landed retry
+		 * (`finishDraft`) and a discard release them instead.
+		 */
+		useConversationInputStore
+			.getState()
+			.settleInFlight(settleIds, input.attachments);
 		if (paintIdentity && paintIdentity !== composerTo)
 			useConversationInputStore
 				.getState()
@@ -7405,6 +7440,16 @@ function partializeCanonicalSessions(
 					// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
 					// before `quotaSafePersistStorage` calls `JSON.stringify`, while
 					// preserving lightweight `digest` image refs and disk file paths.
+					//
+					// A FAILED CLAIM'S STAGED IMAGES ARE REWRITTEN, NOT DROPPED (operator
+					// report, 2026-12-25): `blob:` previews do not survive a reload, so the
+					// old filter left `submittedAttachments: []` while `submittedImages`
+					// kept its digest refs - and `Edit` then returned a screenshot-less
+					// message. `durableClaimAttachments` maps each staged URL to the
+					// `artifact:<digest>` spelling the composer already uses for persisted
+					// image chips, so retry and Edit still carry the picture after a
+					// reload. Only when no digest exists (inline-only uploads) does the
+					// data:/blob: strip of old still apply.
 					...(draft.submittedImages
 						? {
 								submittedImages: draft.submittedImages.filter(isChatImageRef),
@@ -7412,7 +7457,10 @@ function partializeCanonicalSessions(
 						: {}),
 					...(draft.submittedAttachments
 						? {
-								submittedAttachments: draft.submittedAttachments.filter(
+								submittedAttachments: durableClaimAttachments(
+									draft.submittedAttachments,
+									draft.submittedImages,
+								).filter(
 									(item) =>
 										!(
 											typeof item === "string" &&
@@ -10143,7 +10191,13 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						// instead of leaking a draft.
 					});
 			},
-			finishDraft: (key, sessionId) =>
+			finishDraft: (key, sessionId) => {
+				/*
+				 * The claim is ending because its message landed - so the staged
+				 * previews a failed attempt kept alive are done, and the retry's own
+				 * settle below has no `inFlight` record left to find them by.
+				 */
+				releaseClaimAttachmentPreviews(get().drafts[key]);
 				set((state) => {
 					/*
 					 * The remembered seam goes with the row it belonged to (see
@@ -10175,7 +10229,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							? { activeDraftKey: null, activeSessionId: sessionId }
 							: {}),
 					};
-				}),
+				});
+			},
 			/*
 			 * THE POINTER'S OWN RETIREMENT (see `unboundDraftRow` for the defect this
 			 * closes). Both forms read the row from the LIVE map rather than from the
@@ -10612,7 +10667,17 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 											undelivered: {
 												recordId,
 												text: _text ?? "",
-												attachments: _attachments ?? [],
+												/*
+												 * The claim is now a resolved record rather than a live
+												 * one, so its attachment list is persisted too: the
+												 * durable spelling keeps Edit able to carry a staged
+												 * image across a reload after the server's verdict
+												 * (see `draft-claim-media.ts`).
+												 */
+												attachments: durableClaimAttachments(
+													_attachments ?? [],
+													_images,
+												),
 											},
 										}),
 								/*

@@ -772,8 +772,18 @@ type ConversationInputStoreState = {
 		record?: boolean,
 	) => void;
 
-	/** The send landed: nothing is in flight or waiting to be reconciled. */
-	settleInFlight: (conversationIds: readonly string[]) => void;
+	/**
+	 * The send landed: nothing is in flight or waiting to be reconciled.
+	 *
+	 * `retain` names staged image preview URLs the caller still owns after this
+	 * settle - a FAILED draft's claim keeps its pictures (`draft-claim-media.ts`
+	 * states the 2026-12-25 report). They stay registered so `Edit` and a retry
+	 * can read them; a landed send or a discard omits the argument and releases.
+	 */
+	settleInFlight: (
+		conversationIds: readonly string[],
+		retain?: readonly string[],
+	) => void;
 
 	/**
 	 * Hand an unconfirmed message back to its composer.
@@ -1819,16 +1829,21 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 				});
 			},
 
-			settleInFlight: (conversationIds) => {
+			settleInFlight: (conversationIds, retain) => {
 				const rows = { ...get().inputByConversation };
 				const toRelease: string[] = [];
+				const retained = retain ? new Set(retain) : null;
 				let changed = false;
 				for (const id of conversationIds) {
 					const row = rows[id];
 					if (!row || (!row.inFlight && !row.returned)) continue;
 					const activePaths = new Set(row.attachments.map((a) => a.path));
 					for (const path of row.inFlight?.attachments ?? []) {
-						if (path.startsWith("blob:") && !activePaths.has(path)) {
+						if (
+							path.startsWith("blob:") &&
+							!activePaths.has(path) &&
+							!retained?.has(path)
+						) {
 							toRelease.push(path);
 						}
 					}
