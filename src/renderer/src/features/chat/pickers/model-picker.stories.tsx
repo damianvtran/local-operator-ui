@@ -825,28 +825,49 @@ const hoverRow = async (name: RegExp) => {
  * `fireEvent.keyDown` rather than `userEvent.keyboard`: the handler is the
  * component's own `onKeyDown`, and driving it directly is deterministic.
  *
- * The settle before the presses is load-bearing, and it is a finding rather than
- * a test artefact. `PickerHost` re-places the active row on the current model in
- * an effect keyed on the FILTERED OPTION LIST — a derived value whose identity
- * changes whenever the catalogue is re-derived. So that effect runs a second
- * time when the catalogue answer lands, and a keypress delivered before that run
- * is silently undone: probed on this story, four ArrowDowns left `aria-selected`
- * back on row 0, and sampling `aria-selected` every 200ms showed index 4 never
- * survived. The pair of assertions below (before and after a beat) is what makes
- * the frame trustworthy — a highlight that moves after the shutter is not
- * evidence of anything.
+ * Two reasons the naive loop lied about which row was selected:
+ * 1. `PickerHost` places the initial active row on the in-force model, whose DOM
+ *    index is NOT fixed at 0 — Recents promotion or provider grouping can put
+ *    rows above it — so measure the live `aria-selected="true"` index after the
+ *    catalogue-settle beat.
+ * 2. `onKeyDown` computes `active + 1` from the rendered `active` closure: N
+ *    synchronous `fireEvent.keyDown` calls share one uncommitted render and all
+ *    write the SAME next index (N presses collapse to 1 step). Await each press
+ *    landing before sending the next so N ArrowDowns really move N rows.
+ * The two `aria-selected` beats around the final sleep still prove the landing
+ * survives a later re-render (`placeActive` holds a steered row by value).
  */
 const arrowTo = async (index: number) => {
 	await screen.findAllByRole("option");
 	const input = screen.getByRole("combobox");
 	await sleep(600); // let the catalogue-arrival pass of that effect settle
+	const rendered = [...document.querySelectorAll('[role="option"]')];
+	const initialIdx = rendered.findIndex(
+		(option) => option.getAttribute("aria-selected") === "true",
+	);
+	if (initialIdx < 0) {
+		throw new Error("arrowTo found no initially selected option");
+	}
+	if (initialIdx + index >= rendered.length) {
+		throw new Error(
+			`arrowTo(${index}) from initial index ${initialIdx} exceeds ${rendered.length} options`,
+		);
+	}
 	for (let step = 0; step < index; step += 1) {
 		fireEvent.keyDown(input, { key: "ArrowDown" });
+		const stepTarget = initialIdx + step + 1;
+		await waitFor(() =>
+			expect(
+				[...document.querySelectorAll('[role="option"]')][
+					stepTarget
+				]?.getAttribute("aria-selected"),
+			).toBe("true"),
+		);
 	}
 	const selected = () =>
-		[...document.querySelectorAll('[role="option"]')][index]?.getAttribute(
-			"aria-selected",
-		);
+		[...document.querySelectorAll('[role="option"]')][
+			initialIdx + index
+		]?.getAttribute("aria-selected");
 	await waitFor(() => expect(selected()).toBe("true"));
 	await sleep(600);
 	await waitFor(() => expect(selected()).toBe("true"));
@@ -1615,7 +1636,14 @@ export const EffortDisplacedChangeAndReadBack: Story = {
 				"Selected: High; in force: High",
 			),
 		);
-		await userEvent.click(screen.getAllByRole("button", { name: "Close" })[0]);
+		const effortDialog = screen.getByRole("dialog", {
+			name: /Reasoning effort/,
+		});
+		const closeButton = effortDialog.querySelector<HTMLElement>(
+			"[data-picker-close]",
+		);
+		if (!closeButton) throw new Error("missing effort dialog close button");
+		await userEvent.click(closeButton);
 		await userEvent.click(
 			screen.getByRole("button", { name: "Reopen effort picker" }),
 		);
@@ -1818,13 +1846,26 @@ export const SetCurrentAsDefaultRefused: Story = {
 		expect(checkbox).toHaveAccessibleName(
 			"Also make this the default for new sessions",
 		);
+		// `writeModelDefaultSettings` writes hosting then model_name sequentially
+		// and stops on the first refusal, so one refused save sends ONE write.
 		const writesBeforeRetry = page.__pickerSettingsWrites?.length ?? 0;
-		expect(writesBeforeRetry).toBe(2);
+		expect(writesBeforeRetry).toBe(1);
+		expect(page.__pickerSettingsWrites).toEqual([
+			{ key: "hosting", value: CURRENT.provider },
+		]);
 		// The retry is the same control, not a deleted button.
 		await userEvent.click(checkbox);
-		await waitFor(() => expect(page.__pickerSettingsWrites?.length).toBe(4));
+		await waitFor(() => expect(page.__pickerSettingsWrites?.length).toBe(2));
+		expect(page.__pickerSettingsWrites).toEqual([
+			{ key: "hosting", value: CURRENT.provider },
+			{ key: "hosting", value: CURRENT.provider },
+		]);
 		await waitFor(() =>
 			expect(checkbox.getAttribute("data-state")).toBe("unchecked"),
+		);
+		expect(screen.getByText(SAVE_DEFAULT_FAILED)).toBeTruthy();
+		expect(checkbox).toHaveAccessibleName(
+			"Also make this the default for new sessions",
 		);
 	},
 };
@@ -1890,7 +1931,7 @@ export const RefreshPending: Story = {
 			button,
 		);
 		expect(button.textContent ?? "").toBe("");
-		expect(button.querySelector("svg.animate-spin")).not.toBeNull();
+		expect(button.querySelector(".animate-spin")).not.toBeNull();
 		// The tooltip carries what the old label swap used to print.
 		await waitFor(() =>
 			expect(
@@ -1973,25 +2014,41 @@ export const ProviderListingOpus: Story = {
 	play: async () => {
 		await typeQuerySlowly("opus");
 		/*
-		 * The arrival itself: a row that is in Anthropic's listing and NOT in the
-		 * registry, with nothing clicked. The ORDER of the two paints - registry
-		 * rows first, live rows replacing them - is not asserted here, because the
-		 * stub answers the live read immediately and the in-between state lasts a
-		 * microtask; it is asserted by the sibling frame, `after-registry-only-opus`,
-		 * where the live answer is withheld and the frame is the registry paint with
-		 * the listing out.
+		 * The arrival itself: BOTH Opus 5.5 rows from the provider listing
+		 * (anthropic's `claude-opus-5-5` and openrouter's `anthropic/claude-opus-5.5`,
+		 * neither in `REGISTRY_ROWS`) alongside the registry's `claude-opus-5`, with
+		 * nothing clicked. Both 5.5 rows lead with the same human label, so query by
+		 * route-qualified accessible name and assert the exact option values.
+		 * The ORDER of the two paints - registry rows first, live rows replacing
+		 * them - is not asserted here, because the stub answers the live read
+		 * immediately and the in-between state lasts a microtask; it is asserted by
+		 * the sibling frame, `after-registry-only-opus`, where the live answer is
+		 * withheld and the frame is the registry paint with the listing out.
 		 */
-		await waitFor(
-			() =>
-				expect(
-					screen.getByRole("option", { name: MATCH_CLAUDE_OPUS_5_5 }),
-				).toBeTruthy(),
-			SLOW,
+		await waitFor(() => {
+			const options = screen.getAllByRole("option");
+			expect(
+				options.map((option) => option.getAttribute("data-option-value")),
+			).toEqual([
+				"anthropic/claude-opus-5",
+				"anthropic/claude-opus-5-5",
+				"openrouter/anthropic/claude-opus-5.5",
+			]);
+			const labels55 = options.filter((option) =>
+				MATCH_CLAUDE_OPUS_5_5.test(option.textContent ?? ""),
+			);
+			expect(labels55).toHaveLength(2);
+		}, SLOW);
+		expect(
+			screen.getByRole("option", { name: /Claude Opus 5\.5 anthropic ·/ }),
+		).toHaveAttribute("data-option-value", "anthropic/claude-opus-5-5");
+		expect(
+			screen.getByRole("option", { name: /Claude Opus 5\.5 openrouter ·/ }),
+		).toHaveAttribute(
+			"data-option-value",
+			"openrouter/anthropic/claude-opus-5.5",
 		);
-		await waitFor(
-			() => expect(screen.getAllByRole("option").length).toBe(3),
-			SLOW,
-		);
+		expect(screen.getAllByRole("option")).toHaveLength(3);
 		/*
 		 * An EXACT equality, which is the assertion's own intent: the two reads are
 		 * one per key and there is no third, so a change that re-listed on a render,
@@ -2276,7 +2333,12 @@ export const PartialError: Story = {
 	render: () => (
 		<Frame
 			bridge={catalogueOnly(
-				catalogue({ errors: { openrouter: "no credential for the listing" } }),
+				catalogue({
+					errors: {
+						openrouter: "no credential for the listing",
+						zai: "no credential for the listing",
+					},
+				}),
 			)}
 		/>
 	),
@@ -2445,14 +2507,16 @@ export const ProviderStickyHeaders: Story = {
 		for (const heading of headings) {
 			expect(Math.round(heading.getBoundingClientRect().height)).toBe(28);
 		}
+		// Non-duplicating promotion moves 5 rows into Recents: `claude-opus-5` leaves
+		// anthropic's 13 seeded rows (12 left), openai/google/mistral/xai each lose
+		// their `model-1` row (12 - 1 = 11 left), and zai promotes none (12 left).
 		expect(
-			headings[0].querySelector("[data-picker-group-count]")?.textContent,
-		).toBe("5");
-		for (const heading of headings.slice(1)) {
-			expect(
-				heading.querySelector("[data-picker-group-count]")?.textContent,
-			).toBe("12");
-		}
+			headings.map(
+				(node) =>
+					node.querySelector("[data-picker-group-count]")?.textContent ?? "",
+			),
+		).toEqual(["5", "12", "11", "11", "11", "11", "12"]);
+		expect(screen.getAllByRole("option")).toHaveLength(73);
 		/*
 		 * Walk the keyboard from the in-force row across the anthropic/openai
 		 * boundary: after every move the active row sits inside the listbox AND

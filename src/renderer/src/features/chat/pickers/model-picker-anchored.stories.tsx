@@ -395,8 +395,14 @@ export const AnchoredModel: Story = {
 		expect(dialog).toHaveAttribute("data-picker-placement", "anchored");
 		expect(anchorGap(chip, dialog)).toBeCloseTo(6, 0);
 		expectComposerPickerPaint(dialog, list);
-		const checks = within(dialog).getAllByRole<HTMLButtonElement>("checkbox");
-		const [persistBox, showAllBox] = checks;
+		// Scope sits in the filter bar above the listbox and persist in the toolbar
+		// below it, so select by accessible name rather than DOM order.
+		const persistBox = within(dialog).getByRole<HTMLButtonElement>("checkbox", {
+			name: MODEL_DEFAULT,
+		});
+		const showAllBox = within(dialog).getByRole<HTMLButtonElement>("checkbox", {
+			name: SHOW_ALL,
+		});
 		const persistLabel = persistBox?.labels?.[0];
 		const showAllLabel = showAllBox?.labels?.[0];
 		expect(persistBox).toBeDefined();

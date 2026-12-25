@@ -2153,9 +2153,9 @@ export const ModelPicker: FC<PickerContext> = ({
 	 * Settings.
 	 */
 	/*
-	 * The model in force, as the row marked current names it. The tick AND "Set
-	 * current model as default" save this one value, so the two controls cannot
-	 * save different models right after a pick (review round 1, n1; UX U8).
+	 * The model in force, as the row marked current names it: the persist
+	 * checkbox's tick saves this one value right after a pick as well as on an
+	 * idle open (review round 1, n1; UX U8).
 	 */
 	const [shownProvider, ...shownRest] = (shownSelector ?? "").split("/");
 	const modelInForce = activeModelForDefault({
@@ -2241,10 +2241,9 @@ export const ModelPicker: FC<PickerContext> = ({
 			open
 			onClose={onClose}
 			/*
-			 * The scope this pick applies to, and it has to be visible: the checkbox
-			 * changes what the pick DOES, and a label identical in both states only
-			 * told the user that after the fact (design D7). Ticked, the label states
-			 * the consequence for THIS pick rather than describing a general option.
+			 * The model picker title; the default scope is carried by the persist
+			 * checkbox's one fixed label below the list, and what was saved is named
+			 * in the result strip receipt rather than by swapping the label.
 			 */
 			title={t("ui.chat.pickers.models.title")}
 			quick={{
@@ -2314,7 +2313,9 @@ export const ModelPicker: FC<PickerContext> = ({
 			 */
 			filterBar={
 				<div className="flex min-w-0 items-center justify-between gap-2">
-					<div className="min-w-0">{scopeControl}</div>
+					<div className="min-w-0 [&_[data-picker-check]]:items-center [&_[data-picker-check]>button]:mt-0 [&_label]:min-h-6 [&_label]:leading-6 [&_label]:truncate">
+						{scopeControl}
+					</div>
 					<Button
 						data-picker-action=""
 						variant="ghost"
@@ -2536,7 +2537,7 @@ export const ModelPicker: FC<PickerContext> = ({
 						 * checkbox onto the same left edge as the search input and the scope
 						 * control. The fixed sentence truncates on one line with its title.
 						 */
-						className="-mx-1.5 min-w-0 [&_label]:block [&_label]:min-w-0 [&_label]:flex-1 [&_label]:truncate [&_label]:text-meta"
+						className="-mx-1.5 min-w-0 [&_[data-picker-check]]:items-center [&_[data-picker-check]>button]:mt-0 [&_label]:block [&_label]:min-h-6 [&_label]:min-w-0 [&_label]:flex-1 [&_label]:truncate [&_label]:leading-6"
 					>
 						<PickerCheck
 							checked={persistDefault}
