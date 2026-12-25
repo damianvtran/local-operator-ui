@@ -151,8 +151,38 @@ const MATCH_FAST_ON_ROW = /^On/;
 const MATCH_ENTER_CONNECTS_ZAI = /Enter connects zai/;
 
 const noop = () => {};
-/** An opaque computed background serializes as `rgb(...)`; a translucent one as `rgba(...)`. */
-const OPAQUE_RGB = /^rgb\(/;
+const OPAQUE_BG_FUNCTION = /^(rgb|rgba|color)\(([^()]*)\)$/;
+const BG_SPACE_SPLIT = /\s+/;
+/**
+ * Opaque computed grounds serialize in CSS Color 4 as `color(srgb r g b)` or
+ * `rgb(r g b)` as well as legacy `rgb(r, g, b)`, while alpha rides either in
+ * `rgba(...)`'s fourth comma argument or after `/` in modern `rgb`/`color`
+ * syntax. Check the parsed alpha channel (exactly `1` or `100%`) rather than
+ * the function-name prefix so opaque `color(...)` passes and alpha < 1 fails.
+ */
+const isOpaqueBackgroundColor = (bg: string): boolean => {
+	const match = OPAQUE_BG_FUNCTION.exec(bg.trim());
+	if (!match) return false;
+	const [, fn, rawBody] = match;
+	const alphaIsOpaque = (token: string) => {
+		const value = token.trim();
+		return value === "1" || value === "100%";
+	};
+	const slash = rawBody.trim().split("/");
+	if (slash.length > 2) return false;
+	if (slash.length === 2 && !alphaIsOpaque(slash[1])) return false;
+	const channels = slash[0].trim();
+	if (channels.includes(",")) {
+		if (slash.length === 2 || fn === "color") return false;
+		const parts = channels.split(",").map((part) => part.trim());
+		if (parts.some((part) => part === "")) return false;
+		if (parts.length === 3) return true;
+		return parts.length === 4 && alphaIsOpaque(parts[3]);
+	}
+	// Space syntax: `rgb` carries 3 channels; `color` adds a leading colorspace id.
+	const tokens = channels.split(BG_SPACE_SPLIT).filter(Boolean);
+	return tokens.length === (fn === "color" ? 4 : 3);
+};
 
 /**
  * Hold the shutter until the story's play has driven the scope control.
@@ -2575,8 +2605,9 @@ export const ProviderStickyHeaders: Story = {
 		expect(
 			thirdHeading.querySelector("[data-picker-group-name]")?.textContent,
 		).toBe("google");
-		// An opaque background serializes as `rgb(...)`; a translucent one as `rgba(...)`.
-		expect(getComputedStyle(thirdHeading).backgroundColor).toMatch(OPAQUE_RGB);
+		// An opaque ground keeps alpha = 1 across rgb()/rgba()/color() forms.
+		const thirdBg = getComputedStyle(thirdHeading).backgroundColor;
+		expect(isOpaqueBackgroundColor(thirdBg), thirdBg).toBe(true);
 		const historyGlyph = headings[0].querySelector("svg");
 		expect(historyGlyph).not.toBeNull();
 		expect(headings[1].querySelector("svg")).toBeNull();

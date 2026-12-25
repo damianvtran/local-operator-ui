@@ -54,7 +54,6 @@ type QuickStoryKind = "model" | "effort";
 
 const SESSION = "11111111-1111-4111-8111-111111111111";
 const noop = () => {};
-const HAIKU_LABEL = "Anthropic: Claude Haiku 4.5";
 const DIRECT_HAIKU = "anthropic/claude-haiku-4-5";
 const ROUTED_HAIKU = `openrouter/${DIRECT_HAIKU}`;
 const MODEL_DEFAULT = /default for new sessions/i;
@@ -502,13 +501,21 @@ export const AnchoredModelRetarget: Story = {
 		});
 		expect(initiallyActive).toHaveTextContent(EXTENDED_MODEL.label);
 		const y = box(chip).top;
+		await userEvent.click(input);
 		await userEvent.keyboard(EXACT_MODEL);
+		await waitFor(() => {
+			expect(input).toHaveValue(EXACT_MODEL);
+			const sel = within(list).getByRole("option", { selected: true });
+			expect(sel.getAttribute("data-option-value")).toBe(CATALOGUE[0].selector);
+		});
 		const next = within(list).getByRole("option", { selected: true });
-		expect(next).not.toHaveTextContent(EXTENDED_MODEL.label);
-		expect(next).toHaveTextContent(EXACT_MODEL);
-		expect(box(next).top).toBeGreaterThanOrEqual(box(list).top);
-		expect(box(next).bottom).toBeLessThanOrEqual(box(list).bottom);
-		expect(box(chip).top).toBe(y);
+		await waitFor(() => {
+			expect(next).not.toHaveTextContent(EXTENDED_MODEL.label);
+			expect(next).toHaveTextContent(EXACT_MODEL);
+			expect(box(next).top).toBeGreaterThanOrEqual(box(list).top);
+			expect(box(next).bottom).toBeLessThanOrEqual(box(list).bottom);
+			expect(box(chip).top).toBe(y);
+		});
 		expect(input).toHaveFocus();
 		await userEvent.keyboard("{Enter}");
 		await assertWrites(CATALOGUE[0].selector, "medium", [
@@ -525,21 +532,49 @@ export const AnchoredModelExactProvider: Story = {
 	play: async () => {
 		const { dialog, input } = await openFromChip("model");
 		const list = await within(dialog).findByRole("listbox");
-		await userEvent.keyboard(HAIKU_LABEL);
-		expect(within(list).getAllByRole("option")).toHaveLength(2);
-		expect(
-			within(list).getByRole("option", { selected: true }),
-		).toHaveTextContent(HAIKU_LABEL);
+		await userEvent.click(input);
+		await userEvent.keyboard("haiku");
+		await waitFor(() => {
+			const values = within(list)
+				.getAllByRole("option")
+				.map((r) => r.getAttribute("data-option-value"))
+				.sort();
+			expect(values).toEqual([DIRECT_HAIKU, ROUTED_HAIKU].sort());
+		});
+		// Two Haiku routes share the human name: steer to the router row by value
+		// (at most one ArrowDown in a two-row list) rather than an assumed index.
+		await waitFor(async () => {
+			if (
+				within(list)
+					.getByRole("option", { selected: true })
+					.getAttribute("data-option-value") !== ROUTED_HAIKU
+			) {
+				await userEvent.keyboard("{ArrowDown}");
+			}
+		});
+		await waitFor(() =>
+			expect(
+				within(list)
+					.getByRole("option", { selected: true })
+					.getAttribute("data-option-value"),
+			).toBe(ROUTED_HAIKU),
+		);
 		await userEvent.keyboard("{Enter}");
 		await assertWrites(ROUTED_HAIKU, "medium", [`model ${ROUTED_HAIKU}`]);
 		await within(dialog).findByText(
 			receipt(CATALOGUE[0].selector, ROUTED_HAIKU).text,
 		);
+		await userEvent.click(input);
 		await userEvent.clear(input);
+		await waitFor(() => expect(input).toHaveValue(""));
 		await userEvent.keyboard(DIRECT_HAIKU);
-		expect(
-			within(list).getByRole("option", { selected: true }),
-		).not.toHaveTextContent(HAIKU_LABEL);
+		await waitFor(() =>
+			expect(
+				within(list)
+					.getByRole("option", { selected: true })
+					.getAttribute("data-option-value"),
+			).toBe(DIRECT_HAIKU),
+		);
 		await userEvent.keyboard("{Enter}");
 		await assertWrites(DIRECT_HAIKU, "medium", [
 			`model ${ROUTED_HAIKU}`,
@@ -762,7 +797,9 @@ export const AnchoredModelCatalogueRecovery: Story = {
 			name: "Refresh from providers",
 		});
 		await waitFor(() => expect(refresh).toBeEnabled());
+		await userEvent.click(input);
 		await userEvent.keyboard("haiku");
+		await waitFor(() => expect(input).toHaveValue("haiku"));
 		expect(picker.queryByRole("listbox")).toBeNull();
 		await userEvent.click(refresh);
 		await picker.findByText(PARTIAL_CATALOGUE);
