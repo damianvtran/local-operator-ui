@@ -22,6 +22,7 @@
  * `response`-typed record.
  */
 
+import { openUrlTarget } from "@features/chat/utils/link-open";
 import type { AgentExecutionRecord } from "@shared/api/local-operator";
 import {
 	// Its RETURN TYPE is what `UnavailableMedia`'s prop is; the function itself is
@@ -315,14 +316,15 @@ export const MessageItem: FC<MessageItemProps> = memo(
 		 */
 
 		/**
-		 * Handles clicking on a file attachment: web URLs open in the default
-		 * browser, local files in their default application.
+		 * Handles clicking on a file attachment: web URLs open in the app's own
+		 * browser when they name a local host, else in the default browser; local
+		 * files in their default application.
 		 * @param filePath - The path or URL of the file to open
 		 */
 		const handleFileClick = useCallback(async (filePath: string) => {
 			try {
 				if (isWebUrl(filePath)) {
-					await window.api.openExternal(filePath);
+					await openUrlTarget(filePath);
 				} else {
 					const normalizedPath = filePath.startsWith("file://")
 						? filePath.substring(7)

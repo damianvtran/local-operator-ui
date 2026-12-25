@@ -25,6 +25,24 @@ import { build } from "esbuild";
 
 const ROOT = resolve(import.meta.dirname, "..");
 
+/*
+ * Node has no `localStorage`, and the bundle now reaches the persisted stores
+ * through `link-open` -> `local-web-link` (the local-link router). The three
+ * methods zustand's persist middleware uses are enough, as in
+ * `browser-chrome.test.mjs`.
+ */
+const memory = new Map();
+globalThis.localStorage = {
+	getItem: (key) => (memory.has(key) ? memory.get(key) : null),
+	setItem: (key, value) => void memory.set(key, String(value)),
+	removeItem: (key) => void memory.delete(key),
+	clear: () => memory.clear(),
+	key: (index) => [...memory.keys()][index] ?? null,
+	get length() {
+		return memory.size;
+	},
+};
+
 /* The toast stub's matchers, hoisted for `useTopLevelRegex`. */
 const TOAST_MANAGER = /@shared\/utils\/toast-manager/;
 const ANY_MODULE = /.*/;
@@ -118,7 +136,7 @@ test("the toolbar half: openUrlTarget answers the door's outcome and shows the r
 	const calls = [];
 	toasts.length = 0;
 	const reasons = {
-		"http://localhost:3000/": {
+		"https://refused.example/": {
 			ok: false,
 			reason: "URL names a loopback or private-network host",
 		},
@@ -132,8 +150,18 @@ test("the toolbar half: openUrlTarget answers the door's outcome and shows the r
 		},
 	};
 
-	assert.equal(await openUrlTarget("http://localhost:3000/"), false);
-	assert.deepEqual(calls, ["http://localhost:3000/"]);
+	// A LOCAL web link is no longer sent to the OS door at all (`link-open`
+	// routes it into the in-app browser; `local-web-link.test.mjs` drives that
+	// path). With no browser bridge in this stub it succeeds as a no-op and the
+	// OS door records nothing.
+	assert.equal(await openUrlTarget("http://localhost:3000/"), true);
+	assert.deepEqual(calls, [], "a local link never reaches openExternal");
+	assert.deepEqual(toasts, []);
+
+	// Every other refusal class still reaches the same sentence through the OS
+	// door's answer.
+	assert.equal(await openUrlTarget("https://refused.example/"), false);
+	assert.deepEqual(calls, ["https://refused.example/"]);
 	assert.deepEqual(toasts, [LOOPBACK_COPY]);
 
 	toasts.length = 0;

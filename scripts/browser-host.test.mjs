@@ -2219,6 +2219,88 @@ test("a tab the user opens in a conversation belongs to it, and still gives no a
 	);
 });
 
+test("openUserUrl: a local web link opens in a new user tab, attributed, with no agent capability", async () => {
+	const { host, registry } = makeHost();
+	const state = await host.openUserUrl(
+		"http://localhost:3000/preview?x=1",
+		"alice",
+	);
+	const opened = state.tabs.at(-1);
+	assert.equal(opened.url, "http://localhost:3000/preview?x=1");
+	assert.equal(
+		opened.owner,
+		"user",
+		"a link the user clicked is the user's tab",
+	);
+	assert.equal(
+		opened.sessionId,
+		"alice",
+		"attributed to the conversation it was clicked in, which is the scope filter's field",
+	);
+	assert.equal(opened.active, true, "the new tab is active");
+	assert.equal(
+		state.tabs.filter((tab) => tab.active).length,
+		1,
+		"and is the only active tab",
+	);
+	// THE CAPABILITY CLAIM: same as `newTab` - the session id is attribution, not
+	// authority. A user tab has no nonce, so the conversation's agent cannot drive it.
+	const record = registry.get(opened.tabId);
+	assert.ok(record);
+	assert.equal(
+		registry.mayDrive(record, "alice"),
+		false,
+		"having the session is not having the capability",
+	);
+	assert.equal(surfaceToken(record), null, "there is no token to present");
+	assert.equal(registry.agentTabCount(), 0, "and no agent tab was counted");
+
+	// No conversation on the view: the tab belongs to none.
+	const unattributed = await host.openUserUrl("http://127.0.0.1:8080/");
+	assert.equal(unattributed.tabs.at(-1).sessionId, null);
+});
+
+test("openUserUrl: only http(s) URLs; everything else is refused as nav_failed", async () => {
+	const { host, registry } = makeHost();
+	const before = registry.snapshot().length;
+	for (const raw of [
+		"javascript:alert(1)",
+		"file:///etc/hosts",
+		"about:blank",
+		"not a url",
+	]) {
+		await assert.rejects(
+			() => host.openUserUrl(raw, "alice"),
+			(error) => error.code === "nav_failed",
+			`${raw} is refused`,
+		);
+	}
+	assert.equal(
+		registry.snapshot().length,
+		before,
+		"a refused URL creates no tab",
+	);
+});
+
+test("openUserUrl: a dead preview port keeps the tab open on its failure state", async () => {
+	const { host, registry } = makeHost();
+	const original = FakeWebContents.prototype.loadURL;
+	FakeWebContents.prototype.loadURL = async () => {
+		throw new Error("ERR_CONNECTION_REFUSED");
+	};
+	let state;
+	try {
+		state = await host.openUserUrl("http://localhost:3000/", "alice");
+	} finally {
+		FakeWebContents.prototype.loadURL = original;
+	}
+	const opened = state.tabs.at(-1);
+	assert.equal(opened.owner, "user");
+	assert.equal(opened.active, true, "the tab stays open and active");
+	assert.equal(opened.sessionId, "alice");
+	assert.ok(registry.get(opened.tabId), "the tab is a live record");
+});
+
 test("hand-over and revoke settle only departing chooser generations", (t) => {
 	const { host, registry } = makeHost();
 	const tab = registry.create({ owner: "user", sessionId: "synthetic-home" });

@@ -291,6 +291,9 @@ declare global {
 					sessionId?: string | null,
 					presentation?: BrowserPresentationIdentity,
 				) => Promise<unknown>;
+				/** A local web link the user clicked: main opens it in a new user tab
+				 * already loading `url`, attributed to `sessionId` (null when absent). */
+				openUrl: (url: string, sessionId?: string | null) => Promise<unknown>;
 				closeTab: (
 					tabId: number,
 					presentation?: BrowserPresentationIdentity,

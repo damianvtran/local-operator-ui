@@ -16,8 +16,10 @@
  */
 
 import { showExternalOpenRefusal } from "@shared/lib/external-open-refusal";
+import { openLocalWebLink } from "@shared/lib/local-web-link";
 import { showErrorToast } from "@shared/utils/toast-manager";
 import { t } from "../../../../../i18n";
+import { localWebUrl } from "../../../../../shared/local-host";
 import { getFileName } from "./get-file-name";
 import { type LinkKind, forgetProbe } from "./link-actions";
 
@@ -80,18 +82,24 @@ export async function revealLocalTarget(target: string): Promise<boolean> {
 /**
  * Open a URL in the reader's browser.
  *
- * The `http(s)` path the anchor's own `target="_blank"` already takes, wired here
- * so the toolbar's Open does the same thing from the same place. The scheme is
- * NOT re-checked: `classifyHref` is what decided this is a URL, and a second
- * check here would be a second answer to one question.
+ * A LOCAL WEB LINK - http(s) on the user's own machine or network - opens in
+ * the app's OWN browser instead (`openLocalWebLink`), side by side with the
+ * chat: the OS door still refuses those hosts, and that is the boundary this
+ * keeps. Every other URL keeps the `http(s)` path the anchor's own
+ * `target="_blank"` already takes, wired here so the toolbar's Open does the
+ * same thing from the same place. The scheme is NOT re-checked:
+ * `classifyHref` is what decided this is a URL, and a second check here would
+ * be a second answer to one question.
  *
  * Answers whether the door took it, like `openLocalTarget`: the bridge returns
- * the main process's verdict, and a refusal - a loopback address, a scheme the
- * app does not hand out - is shown rather than swallowed (round-2 R-4), so a
- * press cannot look broken. `undefined` from the bridge is treated as success:
- * outside Electron there is nothing to open with.
+ * the main process's verdict, and a refusal - a scheme the app does not hand
+ * out - is shown rather than swallowed (round-2 R-4), so a press cannot look
+ * broken. `undefined` from the bridge is treated as success: outside Electron
+ * there is nothing to open with.
  */
 export async function openUrlTarget(target: string): Promise<boolean> {
+	const local = localWebUrl(target);
+	if (local !== null) return openLocalWebLink(local);
 	const open = window.api?.openExternal;
 	if (typeof open !== "function") return true;
 	const outcome = await open(target);

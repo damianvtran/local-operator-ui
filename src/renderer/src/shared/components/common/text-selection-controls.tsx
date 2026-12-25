@@ -1,5 +1,6 @@
 import { placeSharedStrip } from "@features/chat/canonical/quote-anchor";
 import { insertQuoteIntoComposer } from "@features/chat/composer-field";
+import { openUrlTarget } from "@features/chat/utils/link-open";
 import { FloatingToolbar } from "@shared/components/common/floating-toolbar";
 import {
 	SpeakButton,
@@ -323,7 +324,9 @@ export const TextSelectionControls: FC<TextSelectionControlsProps> = ({
 
 	const handleOpenInBrowser = () => {
 		if (linkUrl) {
-			window.open(linkUrl, "_blank", "noopener,noreferrer");
+			// Through the one link opener: a local web link opens in the app's own
+			// browser (the OS door refuses those hosts), the rest in the OS browser.
+			void openUrlTarget(linkUrl);
 			setSelection({ text: "", html: "", rect: null, range: null });
 		}
 	};

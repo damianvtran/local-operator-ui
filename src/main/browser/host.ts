@@ -2020,6 +2020,62 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	/**
+	 * The door for a WEB LINK THE USER CLICKED IN THE APP - a preview on
+	 * `http://localhost:3000`, say - opened in the app's own browser, side by
+	 * side with the chat. The renderer routes local/private http(s) links here
+	 * (`localWebUrl`); the OS door keeps refusing those hosts.
+	 *
+	 * ATTRIBUTED TO THE CONVERSATION IT WAS CLICKED IN (`sessionId`), which is
+	 * the one field the conversation pane's "This conversation" scope filter
+	 * reads - only the renderer knows which conversation is on screen. The tab
+	 * itself is an ordinary user tab: `owner: "user"`, NO nonce and no
+	 * capability, exactly like `newTab` (see its note), so no agent can drive it
+	 * until the user hands it over. It is created ACTIVE and already loading the
+	 * URL.
+	 *
+	 * HTTP(S) ONLY, the typed-navigation rule (`permittedScheme`): anything else
+	 * (`javascript:`, `file:`, `about:`) is refused with `nav_failed` - the
+	 * browser's own tab is a page surface, not a protocol door.
+	 *
+	 * A LOAD FAILURE DOES NOT FAIL THE CALL. A dead preview port rejects
+	 * `loadURL`, and the view's own `did-fail-load` hook (browser/index.ts)
+	 * records the failure for the chrome: the tab stays open on its failure
+	 * state, the same end state as typing a dead address in the URL bar, and the
+	 * renderer still reveals the browser surface where the user reads it. Like
+	 * `createUserTab`, the tab is NOT attached to CDP: user tabs stay free of
+	 * debugger attachments until handed over and driven by an agent.
+	 */
+	async openUserUrl(
+		rawUrl: string,
+		sessionId?: string | null,
+	): Promise<Record<string, unknown>> {
+		let url: URL;
+		try {
+			url = new URL(rawUrl);
+		} catch {
+			throw new BrowserHostError("nav_failed", "that is not a URL");
+		}
+		if (!permittedScheme(url)) {
+			throw new BrowserHostError(
+				"nav_failed",
+				"only http:// and https:// can be opened",
+			);
+		}
+		const record = this.registry.create({
+			owner: "user",
+			sessionId: sessionId ?? null,
+		});
+		try {
+			await record.view.webContents.loadURL(url.href);
+		} catch {
+			// The failure is the page's to show: `did-fail-load` has recorded it
+			// for the chrome and the tab stays open on that state.
+		}
+		this.onChanged();
+		return this.chromeState();
+	}
+
+	/**
 	 * The passkey notice's "Continue in your own tab": a NEW user tab, active, at
 	 * the agent tab's current top-level URL. The agent's tab is left exactly as it
 	 * is (no navigation, no ownership change), so the agent's work survives.
