@@ -13,13 +13,18 @@ motion there is no intro. Then up to four numbered steps
 (`onboarding-sequence.ts` derives them):
 
 1. **Build your base of agent operations** (`steps/connect-provider-step.tsx`): Radient as the
-   one primary in a glass panel that lists what it adds, ChatGPT and Claude as
-   "Log in with ..." buttons (subscription sign-ins, not API keys), and "Other
-   ways to connect · API keys, local models" folding away the rest of the
-   registry (`ProviderGrid restOnly`). Each button starts its browser sign-in in a
-   well beneath it (`ProviderDetail autoStart`); several sources can be
-   connected. While only subscriptions are connected, the Radient panel stays
-   first with a nudge. Continue appears only once a provider is connected.
+   one primary in a glass panel that lists what it adds, then a Settings-style
+   provider list with 32px brand logo tiles for OpenRouter, ChatGPT, Claude and
+   Kimi Code (OpenRouter's and Kimi's supporting lines name both account sign-in
+   and API key routes), and "Other ways to connect · Accounts, API keys, local
+   models" folding away the remaining registry rows (`ProviderGrid restOnly`,
+   excluding `STAGE_PROVIDER_IDS` so no row renders twice). Radient, ChatGPT and
+   Claude start their sign-in in a well beneath their row (`ProviderDetail
+   autoStart`); OpenRouter and Kimi open the well on the method chooser without
+   `autoStart` so the reader picks OAuth or API key first. Several sources can be
+   connected. While only ChatGPT/Claude subscriptions are connected, the Radient
+   panel stays first with a nudge. Continue appears only once a provider is
+   connected.
 2. **Pick your default model** (`steps/default-model-step.tsx`).
 3. **Web search** (`steps/search-api-step.tsx`) - ONLY when Radient is not
    connected, decided when the user leaves step 2 and kept while they are on it:

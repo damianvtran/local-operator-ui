@@ -63,6 +63,11 @@ const bundle = await build({
 			export {
 				connectedSubscriptionBrands,
 				STAGE_PROVIDER_IDS,
+				STAGE_ROW_PROVIDER_IDS,
+				stageAutoStarts,
+				stageRowMeta,
+				stageRowTitle,
+				stageConnected,
 			} from "./src/renderer/src/features/onboarding/components/steps/connect-provider-step";
 			export { t, setLocale } from "./src/i18n";
 			import { Dialog } from "./src/renderer/src/shared/components/ui/dialog";
@@ -164,9 +169,40 @@ const row = (id, name, kind, connected = false) => ({
 	stored_credentials: connected ? 1 : 0,
 	base_url: null,
 });
-/** The three rows the stage draws itself, plus one the disclosure holds. */
+/** A row offering both an account sign-in and an API key, as the current backend serves. */
+const dualRow = (id, name, signInKind, connected = false) => ({
+	...row(id, name, signInKind, connected),
+	brand: id === "kimi" ? "Kimi" : name,
+	search_aliases: id === "kimi" ? ["moonshot"] : ["or", "router"],
+	auth_methods: [
+		{
+			id,
+			method_id: id,
+			label: name,
+			kind: signInKind,
+			requires_secret_input: false,
+			paste_fallback: false,
+		},
+		{
+			id: `${id}-key`,
+			method_id: `${id === "kimi" ? "kimi:api-key" : `${id}-key`}`,
+			label: `${name} (API key)`,
+			kind: "api_key",
+			requires_secret_input: true,
+			paste_fallback: false,
+		},
+	],
+});
+
+/** The five rows the stage draws itself, plus one the disclosure holds. */
 const census = (connected = []) => [
 	row("radient", "Radient", "browser", connected.includes("radient")),
+	dualRow(
+		"openrouter",
+		"OpenRouter",
+		"browser",
+		connected.includes("openrouter"),
+	),
 	row(
 		"openai",
 		"OpenAI (ChatGPT Plus/Pro)",
@@ -179,6 +215,7 @@ const census = (connected = []) => [
 		"browser",
 		connected.includes("anthropic"),
 	),
+	dualRow("kimi", "Kimi (Moonshot)", "device", connected.includes("kimi")),
 	row("google", "Google", "api_key", connected.includes("google")),
 ];
 
@@ -312,20 +349,52 @@ test("S-3 a Radient connected on the step is its satisfied state; the others ste
 
 /* ------------------------------------------------------------------ S-4 */
 
-test("S-4 nothing connected: one Radient primary, and subscriptions are log-ins, not keys", () => {
+test("S-4 nothing connected: Radient primary plus logo rows for OpenRouter, ChatGPT, Claude, Kimi Code", () => {
 	const html = m.renderConnect(client(census()), census());
 	const plain = text(html);
 	assert.ok(plain.includes(m.t("ui.onboarding.signin.radient.action")));
-	assert.ok(plain.includes(m.t("ui.onboarding.signin.chatgpt.action")));
-	assert.ok(plain.includes(m.t("ui.onboarding.signin.claude.action")));
 	assert.ok(plain.includes(m.t("ui.onboarding.signin.divider")));
-	// The operator's complaint: subscription sign-ins said "use your own API
-	// keys". Outside the "Other ways" summary, no "API key" anywhere.
-	const outsideDisclosure = plain.replace(
-		m.t("ui.onboarding.signin.more_detail"),
-		"",
+	// OpenRouter (both paths) and Kimi Code (sign-in + key) are one click away,
+	// never buried behind the closed disclosure.
+	assert.ok(plain.includes(m.t("ui.onboarding.signin.openrouter.meta")));
+	assert.ok(plain.includes(m.t("ui.onboarding.signin.kimi.meta")));
+	assert.ok(plain.includes(m.t("ui.onboarding.signin.kimi.title")));
+	for (const brand of ["OpenRouter", "ChatGPT", "Claude"]) {
+		assert.ok(plain.includes(brand), brand);
+	}
+	// The original complaint (D2) still holds for the flat-plan rows: ChatGPT
+	// and Claude rows never frame their sign-in as "API key".
+	const liOf = (id) =>
+		html.match(
+			new RegExp(`<li data-provider-id="${id}"[\\s\\S]*?<\\/li>`),
+		)?.[0] ?? "";
+	for (const id of ["openai", "anthropic"]) {
+		assert.ok(liOf(id), `${id} row rendered`);
+		assert.doesNotMatch(text(liOf(id)), /API key/i, id);
+	}
+	// Every stage row carries its real brand artwork, never a bare monogram.
+	const expectedPng = {
+		openrouter: "openrouter.png",
+		openai: "openai.png",
+		anthropic: "anthropic.png",
+		kimi: "kimi.png",
+	};
+	for (const [id, png] of Object.entries(expectedPng)) {
+		assert.ok(liOf(id).includes(png), `${id} renders ${png}`);
+	}
+	assert.match(
+		html,
+		/data-stage-radient[\s\S]*?<svg/,
+		"Radient primary keeps its RadientMark SVG",
 	);
-	assert.doesNotMatch(outsideDisclosure, /API key/i);
+	const radOnHtml = m.renderConnect(
+		client(census(["radient"])),
+		census(["radient"]),
+	);
+	assert.ok(
+		radOnHtml.includes("radient.png"),
+		"connected Radient row renders radient.png logo",
+	);
 	assert.equal((html.match(/onboarding-luminous/g) ?? []).length, 1);
 });
 
@@ -361,10 +430,63 @@ test("S-4 several sources connected: each its own row, no nudge", () => {
 		plain.includes(m.t("ui.onboarding.signin.radient.eyebrow_signed_in")),
 	);
 	assert.ok(!plain.includes("add Radient too"));
-	// The stage draws these three itself; the disclosure must exclude them.
+	// The stage draws these five itself; the disclosure must exclude them.
 	assert.deepEqual(
 		[...m.STAGE_PROVIDER_IDS],
-		["radient", "openai", "anthropic"],
+		["radient", "openrouter", "openai", "anthropic", "kimi"],
+	);
+});
+
+test("S-4 OpenRouter and Kimi connected states replace their own slots and stay excluded below", () => {
+	const rows = census(["openrouter", "kimi"]);
+	const html = m.renderConnect(client(rows), rows);
+	assert.match(html, /data-stage-connected="OpenRouter"/);
+	assert.match(
+		html,
+		new RegExp(
+			`data-stage-connected="${m.t("ui.onboarding.signin.kimi.title")}"`,
+		),
+	);
+	assert.ok(
+		!html.includes(m.t("ui.onboarding.signin.openrouter.meta")),
+		"connected row replaces the sign-in prompt",
+	);
+	const kimi = rows.find((r) => r.id === "kimi");
+	const or = rows.find((r) => r.id === "openrouter");
+	assert.equal(m.stageConnected(kimi), true);
+	assert.equal(m.stageConnected(or), true);
+	assert.equal(m.stageAutoStarts(or), false);
+	assert.equal(m.stageAutoStarts(kimi), false);
+	assert.equal(
+		m.stageAutoStarts(rows[0]),
+		true,
+		"Radient keeps one-press autoStart",
+	);
+	for (const id of ["openai", "anthropic"]) {
+		assert.equal(m.stageAutoStarts(rows.find((r) => r.id === id)), true);
+	}
+});
+
+test("S-4 stageRowMeta claims only methods the census row really offers", () => {
+	const orDual = dualRow("openrouter", "OpenRouter", "browser");
+	assert.equal(
+		m.stageRowMeta(orDual),
+		m.t("ui.onboarding.signin.openrouter.meta"),
+	);
+	const orKeyOnly = {
+		...orDual,
+		auth_methods: orDual.auth_methods.filter((x) => x.kind === "api_key"),
+	};
+	assert.equal(m.stageRowMeta(orKeyOnly), "Paste an API key");
+	const kimiDual = dualRow("kimi", "Kimi (Moonshot)", "device");
+	assert.equal(m.stageRowMeta(kimiDual), m.t("ui.onboarding.signin.kimi.meta"));
+	assert.equal(
+		m.stageRowTitle(kimiDual),
+		m.t("ui.onboarding.signin.kimi.title"),
+	);
+	assert.equal(
+		m.STAGE_ROW_PROVIDER_IDS.length,
+		new Set(m.STAGE_ROW_PROVIDER_IDS).size,
 	);
 });
 

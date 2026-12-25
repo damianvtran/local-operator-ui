@@ -9,11 +9,12 @@
  *    rows made every option look equal. Now there is ONE luminous primary
  *    (Continue with Radient) in a glass panel that says why, a quieter pair for
  *    the subscriptions people already pay for, and everything else folded away.
- * 2. "It still says use your own API keys for signing in with other providers,
- *    but those are not API keys, they are signing in with subscriptions." The
- *    ChatGPT / Claude buttons say "Log in with ...", the divider says "or log in
- *    with your subscription", and API keys live only behind "Other ways to
- *    connect", under their own "Paste an API key" heading.
+ * 2. "Signing in with OpenRouter, either OAuth or API key, and Kimi Code must
+ *    be part of onboarding, easy to find." Below the Radient recommendation
+ *    sits one Settings-style provider list (brand logo tile, plain-language
+ *    account title, meta line naming both routes, and one row action) for
+ *    OpenRouter, ChatGPT, Claude and Kimi Code. Only the remaining registry
+ *    rows fold behind "Other ways to connect".
  * 3. "Sign in to multiple or continue, with a recommendation to still sign up
  *    with Radient in addition." Every source can be connected in turn; each
  *    becomes a connected row in its own slot, and while only subscriptions are
@@ -21,12 +22,15 @@
  *
  * ## How a sign-in runs
  *
- * Pressing a button opens the existing `ProviderDetail` for that provider in a
- * well directly under it, with `autoStart`, so the one press starts the browser
- * sign-in and the well carries the waiting copy, "Open again", the link and
- * Cancel. One sign-in at a time: starting another closes the first well (the
- * backend supersedes the operation, `SUPERSEDED_MESSAGE`). Nothing here owns a
- * flow; the per-provider sessions in `sign-in-sessions.ts` do.
+ * Pressing a row action opens the existing `ProviderDetail` for that provider
+ * in a well directly beneath its own row. Radient, ChatGPT and Claude start
+ * with `autoStart` (their press IS the sign-in press, as before); OpenRouter
+ * and Kimi open on the method chooser WITHOUT `autoStart` so the reader sees
+ * "Browser sign-in" / "Sign in with a code" beside "API key" and picks one
+ * with a single press rather than having a browser window launch first. One
+ * sign-in at a time: starting another closes the first well (the backend
+ * supersedes the operation, `SUPERSEDED_MESSAGE`). Nothing here owns a flow;
+ * the per-provider sessions in `sign-in-sessions.ts` do.
  *
  * The step never lets a user continue into nothing: the modal's footer shows
  * Continue only once the census reports a connected provider.
@@ -35,11 +39,19 @@
 import {
 	RECOMMENDED_PROVIDER_ID,
 	accountNameOf,
+	addRowMeta,
 	isConnectedRow,
+	methodBlurb,
+	rowActionLabel,
 } from "@features/providers/provider-catalog";
 import { ProviderDetail } from "@features/providers/provider-detail";
 import { ProviderGrid } from "@features/providers/provider-grid";
 import { providerLoadErrorMessage } from "@features/providers/provider-labels";
+import {
+	ProviderMark,
+	ProviderRowHeader,
+	RowList,
+} from "@features/providers/provider-row";
 import type { DesktopProvider } from "@shared/api/local-operator/desktop-api";
 import { RadientMark } from "@shared/components/common/radient-mark";
 import { Spinner } from "@shared/components/common/spinner";
@@ -50,19 +62,77 @@ import { cn } from "@shared/lib/utils";
 import { Brain, CircleCheck, LifeBuoy, Search, Sparkles } from "lucide-react";
 import type { FC, ReactNode } from "react";
 import { useEffect, useRef, useState } from "react";
-import { ChatGPTMark, ClaudeMark } from "./brand-marks";
 
-/** The two subscriptions the stage offers as buttons, in display order. */
+/** The two flat-plan subscriptions in the stage's account list. */
 export const SUBSCRIPTION_PROVIDER_IDS = ["openai", "anthropic"] as const;
 
 /**
+ * The provider rows the stage draws itself below Radient, in display order.
+ * OpenRouter leads the list (the operator's discovery priority for users with
+ * an existing OpenRouter account and credits balance); Kimi Code follows the
+ * two flat-plan subscriptions. Each title and meta names what lives inside.
+ */
+export const STAGE_ROW_PROVIDER_IDS = [
+	"openrouter",
+	"openai",
+	"anthropic",
+	"kimi",
+] as const;
+
+/**
  * Everything the stage draws itself; the "Other ways" grid excludes these, so
- * no row appears twice and Google lands in the API-key group (spec § 5.1).
+ * no row appears twice and Google lands in its own group (spec § 5.1, D6).
  */
 export const STAGE_PROVIDER_IDS = [
 	RECOMMENDED_PROVIDER_ID,
-	...SUBSCRIPTION_PROVIDER_IDS,
+	...STAGE_ROW_PROVIDER_IDS,
 ] as const;
+
+/**
+ * Rows whose well opens on the method chooser rather than auto-starting.
+ * Radient, ChatGPT and Claude are single-intent sign-in buttons; OpenRouter
+ * (OAuth + API key) and Kimi Code (Kimi OAuth + WeChat + API key) offer routes
+ * with different billing/inputs, so choosing happens before any flow starts.
+ */
+export const CHOOSER_FIRST_PROVIDER_IDS = ["openrouter", "kimi"] as const;
+
+/** Whether opening this row's well should immediately start its primary flow. */
+export function stageAutoStarts(provider: DesktopProvider): boolean {
+	return !(CHOOSER_FIRST_PROVIDER_IDS as readonly string[]).includes(
+		provider.id,
+	);
+}
+
+/** The row's product/account title ("OpenRouter", "ChatGPT", "Kimi Code"). */
+export function stageRowTitle(provider: DesktopProvider): string {
+	if (provider.id === "kimi") return t("ui.onboarding.signin.kimi.title");
+	return accountNameOf(provider);
+}
+
+/**
+ * The supporting line under the title. Names BOTH sign-in and API-key routes
+ * only when the census row actually offers both (an older runtime that serves
+ * OpenRouter as API-key-only gets `addRowMeta`'s "Paste an API key", never a
+ * promise of an OAuth tab that is not there).
+ */
+export function stageRowMeta(provider: DesktopProvider): string {
+	const hasSignIn = provider.auth_methods.some(
+		(method) => method.kind === "browser" || method.kind === "device",
+	);
+	const hasKey = provider.auth_methods.some(
+		(method) => method.kind === "api_key",
+	);
+	if (hasSignIn && hasKey) {
+		if (provider.id === "openrouter")
+			return t("ui.onboarding.signin.openrouter.meta");
+		if (provider.id === "kimi") return t("ui.onboarding.signin.kimi.meta");
+	}
+	const signInMethod = provider.auth_methods.find(
+		(method) => method.kind === "browser" || method.kind === "device",
+	);
+	if (signInMethod) return methodBlurb(signInMethod, provider);
+	return addRowMeta(provider);
+}
 
 /** Whether a census row counts as connected on this step. */
 export const stageConnected = (provider: DesktopProvider | undefined) =>
@@ -99,24 +169,31 @@ type ConnectProviderStepProps = {
 	listFormat: (items: string[]) => string;
 };
 
-/** A source that is connected: same slot and height as the button it replaces. */
-const ConnectedRow: FC<{ brand: string; animate: boolean }> = ({
-	brand,
-	animate,
-}) => (
+/**
+ * A source that is connected: keeps its slot in the list with its 32px brand
+ * logo beside the name and the check + "Connected" receipt on the right.
+ */
+const ConnectedRow: FC<{
+	brand: string;
+	animate: boolean;
+	markId?: string;
+	compact?: boolean;
+}> = ({ brand, animate, markId, compact = false }) => (
 	<div
 		className={cn(
-			"flex h-10 items-center gap-2 rounded-sm px-3 text-body text-ink",
+			"flex items-center gap-3 text-body text-ink",
+			compact ? "min-h-10 rounded-sm px-3 py-1.5" : "min-h-14 px-4 py-2",
 			animate && "onboarding-connected",
 		)}
 		data-stage-connected={brand}
 	>
+		{markId ? <ProviderMark id={markId} brand={brand} /> : null}
+		<span className="min-w-0 flex-1 truncate">{brand}</span>
 		<CircleCheck
 			size={18}
 			className="onboarding-check shrink-0 text-accent"
 			aria-hidden="true"
 		/>
-		<span className="min-w-0 flex-1 truncate">{brand}</span>
 		<span className="text-ink-dim text-meta">
 			{t("ui.onboarding.signin.connected")}
 		</span>
@@ -132,20 +209,6 @@ const Well: FC<{ children: ReactNode }> = ({ children }) => (
 		{children}
 	</div>
 );
-
-/**
- * The product's own mark on a subscription button (ledger L15). The two-letter
- * monogram it replaces read as a placeholder beside the Radient mark; the
- * provider grid keeps its monograms.
- */
-const SubscriptionMark: FC<{
-	id: (typeof SUBSCRIPTION_PROVIDER_IDS)[number];
-}> = ({ id }) =>
-	id === "openai" ? (
-		<ChatGPTMark size={18} className="shrink-0" />
-	) : (
-		<ClaudeMark size={18} className="shrink-0" />
-	);
 
 const BENEFITS = [
 	{ key: "ui.onboarding.signin.radient.benefit.skills", icon: Sparkles },
@@ -309,13 +372,15 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 			<ProviderDetail
 				provider={provider}
 				context="dialog"
-				autoStart
+				autoStart={stageAutoStarts(provider)}
 				onDone={onContinue}
 				onChangeModel={onContinue}
-				onFlowPhase={(phase) => {
+				onFlowPhase={(phase, _succeeded, cause) => {
 					setWaiting(phase === "starting" || phase === "active");
 					// Cancel inside the panel returns the flow to idle: close the well.
-					if (phase === "idle") setActive(null);
+					// A method-tab switch also resets the flow to idle (`chooseMethod`)
+					// but the reader is still choosing inside THIS well - keep it open.
+					if (phase === "idle" && cause !== "method-change") setActive(null);
 				}}
 			/>
 		</Well>
@@ -378,6 +443,8 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 						{radientOn ? (
 							<ConnectedRow
 								brand={accountNameOf(radient)}
+								markId={radient.id}
+								compact
 								animate={justConnected.has(radient.id)}
 							/>
 						) : (
@@ -455,55 +522,67 @@ export const ConnectProviderStep: FC<ConnectProviderStepProps> = ({
 				<span className="h-px flex-1 bg-hairline" />
 			</div>
 
-			<div className="mt-3 grid grid-cols-[repeat(auto-fit,minmax(13rem,1fr))] gap-2">
-				{SUBSCRIPTION_PROVIDER_IDS.map((id) => {
-					const row = byId(id);
-					if (!row) return null;
-					const brand = accountNameOf(row);
-					if (stageConnected(row)) {
+			<div className="mt-3">
+				<RowList>
+					{STAGE_ROW_PROVIDER_IDS.map((id) => {
+						const row = byId(id);
+						if (!row) return null;
+						if (stageConnected(row)) {
+							return (
+								<li key={id} data-provider-id={row.id}>
+									<ConnectedRow
+										brand={stageRowTitle(row)}
+										markId={row.id}
+										animate={justConnected.has(id)}
+									/>
+								</li>
+							);
+						}
+						const open = active === id;
+						const rowWaiting = open && waiting;
+						const title = stageRowTitle(row);
+						const actionLabel = open
+							? t("ui.providers.provider_grid.close")
+							: rowActionLabel(row);
 						return (
-							<ConnectedRow
-								key={id}
-								brand={brand}
-								animate={justConnected.has(id)}
-							/>
+							<li key={id} data-provider-id={row.id}>
+								<ProviderRowHeader
+									id={row.id}
+									brand={title}
+									identity={
+										<>
+											<span className="text-body text-ink">{title}</span>
+											<span className="text-ink-muted text-meta">
+												{stageRowMeta(row)}
+											</span>
+										</>
+									}
+								>
+									<Button
+										variant="secondary"
+										size="sm"
+										className="shrink-0"
+										disabled={isLoading}
+										aria-busy={isLoading || rowWaiting || undefined}
+										aria-expanded={open}
+										aria-label={t("ui.providers.provider_grid.row_action", {
+											action: actionLabel,
+											brand: title,
+										})}
+										onClick={() => start(id)}
+									>
+										{rowWaiting ? <Spinner size="sm" /> : null}
+										{rowWaiting
+											? t("ui.onboarding.signin.waiting")
+											: actionLabel}
+									</Button>
+								</ProviderRowHeader>
+								{open ? <div className="px-4 pb-3">{panelFor(row)}</div> : null}
+							</li>
 						);
-					}
-					const rowWaiting = active === id && waiting;
-					return (
-						<Button
-							key={id}
-							variant="secondary"
-							size="lg"
-							className="onboarding-secondary h-10 w-full justify-start"
-							disabled={isLoading}
-							aria-busy={isLoading || rowWaiting || undefined}
-							aria-expanded={active === id}
-							onClick={() => start(id)}
-						>
-							{rowWaiting ? (
-								<Spinner size="sm" />
-							) : (
-								<SubscriptionMark id={id} />
-							)}
-							{rowWaiting
-								? t("ui.onboarding.signin.waiting")
-								: id === "openai"
-									? t("ui.onboarding.signin.chatgpt.action")
-									: t("ui.onboarding.signin.claude.action")}
-						</Button>
-					);
-				})}
+					})}
+				</RowList>
 			</div>
-			{SUBSCRIPTION_PROVIDER_IDS.map((id) => {
-				const row = byId(id);
-				return row && active === id && !stageConnected(row) ? (
-					<div key={id}>{panelFor(row)}</div>
-				) : null;
-			})}
-			<p className="mt-2 text-center text-ink-dim text-meta">
-				{t("ui.onboarding.signin.subscriptions_note")}
-			</p>
 
 			<div
 				ref={moreRef}

@@ -102,7 +102,7 @@
 	"ui.onboarding.signin.divider": {
 		"role": "Label in the middle of a horizontal divider above the ChatGPT and Claude buttons",
 		"tone": "Short, lowercase in English",
-		"note": "These are subscription LOG-INS, not API keys. Never say 'API key' here."
+		"note": "Short divider phrase between the recommended Radient option and the account sign-in rows below it (OpenRouter, ChatGPT, Claude, Kimi Code). These are accounts, not only flat subscriptions: OpenRouter bills from prepaid credits, so do not translate as 'subscription' only."
 	},
 	"ui.onboarding.signin.error.detail": {
 		"role": "Detail under the server-unreachable message on the sign-in step",
@@ -127,7 +127,7 @@
 	"ui.onboarding.signin.more_detail": {
 		"role": "Muted detail after 'Other ways to connect' on a disclosure button",
 		"tone": "Terse list",
-		"note": "Names what the disclosure holds."
+		"note": "Second half of the 'Other ways to connect' disclosure summary after a middot separator. Names what is actually behind the disclosure now that OpenRouter and Kimi Code have rows above it: more provider accounts (e.g. xAI, Google), API keys and local models."
 	},
 	"ui.onboarding.signin.radient.action": {
 		"role": "Primary button that starts a Radient browser sign-in",
@@ -299,5 +299,20 @@
 		"placeholders": {
 			"name": "The chief of staff display name, usually Aida"
 		}
+	},
+	"ui.onboarding.signin.kimi.meta": {
+		"role": "Supporting line under the Kimi Code row on onboarding Step 1",
+		"tone": "Plain, clear, invitational",
+		"note": "Tells a first-time user both ways in live on this row: signing in with a Kimi account (Kimi Code subscription OAuth) or pasting an API key. Keep 'Kimi' untranslated and 'API key' consistent with the glossary."
+	},
+	"ui.onboarding.signin.kimi.title": {
+		"role": "Title of the Kimi provider row on onboarding Step 1",
+		"tone": "Product name",
+		"note": "Brand product name for Kimi's coding-plan sign-in: keep 'Kimi Code' untranslated."
+	},
+	"ui.onboarding.signin.openrouter.meta": {
+		"role": "Supporting line under the OpenRouter row on onboarding Step 1",
+		"tone": "Plain, clear, invitational",
+		"note": "Tells a first-time user both ways in live on this row: OpenRouter account sign-in (OAuth) or adding an OpenRouter API key. Keep 'OpenRouter' untranslated and 'API key' consistent with the glossary. Single compact line where possible."
 	}
 }

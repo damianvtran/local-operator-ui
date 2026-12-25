@@ -324,7 +324,17 @@ type ProviderDetailProps = {
 	 * button outside this panel can label it ("Waiting for browser") from the same
 	 * state the panel renders, rather than from a second guess.
 	 */
-	onFlowPhase?: (phase: SignInState["phase"], succeeded: boolean) => void;
+	/**
+	 * `cause === "method-change"` marks the `idle` transition produced by
+	 * switching method tabs (`chooseMethod` resets the local flow view without
+	 * cancelling at the backend). Hosts that close their well when the user
+	 * cancels a sign-in can keep it open across a method-tab switch.
+	 */
+	onFlowPhase?: (
+		phase: SignInState["phase"],
+		succeeded: boolean,
+		cause?: "method-change",
+	) => void;
 };
 
 /**
@@ -1375,10 +1385,14 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 		succeeded: boolean;
 	}>({ phase: "idle", succeeded: false });
 	useEffect(() => {
+		// Read and clear on every run (even a no-change early return) so a tab
+		// click that started from `idle` cannot tag a later real transition.
+		const cause = methodChangeRef.current ? "method-change" : undefined;
+		methodChangeRef.current = false;
 		const last = reportedPhase.current;
 		if (last.phase === flow.phase && last.succeeded === flowSucceeded) return;
 		reportedPhase.current = { phase: flow.phase, succeeded: flowSucceeded };
-		onFlowPhaseRef.current?.(flow.phase, flowSucceeded);
+		onFlowPhaseRef.current?.(flow.phase, flowSucceeded, cause);
 	}, [flow.phase, flowSucceeded]);
 
 	/*
@@ -1408,7 +1422,9 @@ export const ProviderDetail: FC<ProviderDetailProps> = ({
 		setKeySaved(peekKeyOutcome(provider.id).saved);
 	}, [provider.id]);
 
+	const methodChangeRef = useRef(false);
 	const chooseMethod = (next: string) => {
+		methodChangeRef.current = true;
 		setMethodId(next);
 		rememberKey({ error: null });
 		setKeySaved(null);

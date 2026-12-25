@@ -76,6 +76,9 @@ export function providerLogo(id: string): string | undefined {
 		case "moonshot":
 		case "k2":
 		case "k3":
+		case "kimi-code":
+		case "kimi-key":
+		case "kimi-api-key":
 		case "kimi-wechat":
 		case "kimi-cn":
 		case "moonshot-cn":
@@ -121,6 +124,8 @@ export function providerLogo(id: string): string | undefined {
 		case "openai-tts":
 			return new URL("./openai.png", import.meta.url).href;
 		case "openrouter":
+		case "openrouter-key":
+		case "openrouter-api-key":
 		case "or":
 		case "router":
 			return new URL("./openrouter.png", import.meta.url).href;

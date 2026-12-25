@@ -12789,9 +12789,12 @@ export type MessageParams = {
 	"ui.onboarding.signin.error.detail": undefined;
 	"ui.onboarding.signin.error.retry": undefined;
 	"ui.onboarding.signin.error.title": undefined;
+	"ui.onboarding.signin.kimi.meta": undefined;
+	"ui.onboarding.signin.kimi.title": undefined;
 	"ui.onboarding.signin.loading": undefined;
 	"ui.onboarding.signin.more": undefined;
 	"ui.onboarding.signin.more_detail": undefined;
+	"ui.onboarding.signin.openrouter.meta": undefined;
 	"ui.onboarding.signin.radient.action": undefined;
 	"ui.onboarding.signin.radient.action_add": undefined;
 	"ui.onboarding.signin.radient.benefit.fallbacks": undefined;
@@ -13779,6 +13782,7 @@ export type MessageParams = {
 	"ui.providers.provider_catalog.chatgpt_with_a_code": undefined;
 	"ui.providers.provider_catalog.claude_subscription": undefined;
 	"ui.providers.provider_catalog.didn_t_confirm_the_sign_in": { brand: string };
+	"ui.providers.provider_catalog.kimi_blurb": undefined;
 	"ui.providers.provider_catalog.local_models": undefined;
 	"ui.providers.provider_catalog.moonshot_account": undefined;
 	"ui.providers.provider_catalog.more_providers": undefined;
@@ -13796,6 +13800,7 @@ export type MessageParams = {
 	"ui.providers.provider_catalog.needs_running": { brand: string };
 	"ui.providers.provider_catalog.on_this_computer": undefined;
 	"ui.providers.provider_catalog.one_browser_sign_in_nothing_to_paste": undefined;
+	"ui.providers.provider_catalog.openrouter_blurb": undefined;
 	"ui.providers.provider_catalog.paste_an_api_key": undefined;
 	"ui.providers.provider_catalog.run_models_on_this_computer": undefined;
 	"ui.providers.provider_catalog.set_up": undefined;

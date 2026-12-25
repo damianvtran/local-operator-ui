@@ -221,5 +221,7 @@
 	"ui.providers.google_ai_ultra.use_account": "Use account",
 	"ui.providers.google_ai_ultra.selected_account": "Selected account",
 	"ui.providers.google_ai_ultra.switch_failed": "Could not switch accounts.",
-	"ui.providers.sign_in.expired_gone": "This sign-in is no longer available. Start again."
+	"ui.providers.sign_in.expired_gone": "This sign-in is no longer available. Start again.",
+	"ui.providers.provider_catalog.kimi_blurb": "Use your Kimi Code plan through your Kimi account.",
+	"ui.providers.provider_catalog.openrouter_blurb": "Pay-as-you-go from your OpenRouter credits balance, not a flat subscription."
 }

@@ -227,7 +227,14 @@ const methodNames = (): Record<string, string> => ({
 	openai: t("ui.providers.provider_catalog.chatgpt_subscription"),
 	"openai-device": t("ui.providers.provider_catalog.chatgpt_with_a_code"),
 	radient: t("ui.providers.provider_catalog.browser_sign_in"),
-	kimi: t("ui.providers.provider_catalog.moonshot_account"),
+	// OpenRouter's account sign-in is a browser OAuth flow (credits balance, not
+	// a flat plan), named by its mechanism like Radient and Z.AI so the tab never
+	// repeats the row's brand (D4) or collides with the primary action.
+	openrouter: t("ui.providers.provider_catalog.browser_sign_in"),
+	// Kimi's default sign-in is an RFC 8628 code flow (`kind: "device"`), beside
+	// WeChat sign-in and API key: name the mechanism, not the retired "Moonshot
+	// account" label that contradicted a row titled "Kimi".
+	kimi: t("ui.providers.provider_catalog.sign_in_with_a_code"),
 	"xai-oauth": t("ui.providers.provider_catalog.supergrok_account"),
 	"zai-oauth": t("ui.providers.provider_catalog.browser_sign_in"),
 	"alibaba-token-plan-oauth": t(
@@ -275,12 +282,24 @@ const methodBlurbs = (): Record<string, string> => ({
 	radient: t(
 		"ui.providers.provider_catalog.one_browser_sign_in_nothing_to_paste",
 	),
+	// OpenRouter bills against prepaid credits per model use; say so before the
+	// reader commits, so a gateway balance is never mistaken for a flat plan (U8).
+	openrouter: t("ui.providers.provider_catalog.openrouter_blurb"),
+	kimi: t("ui.providers.provider_catalog.kimi_blurb"),
 });
 
 export function methodBlurb(
 	method: ProviderMethod,
-	provider: { name: string },
+	provider: { name: string; brand?: string; id?: string },
 ): string {
+	// API keys never "sign in with your account": name key storage and per-use
+	// billing, the same sentence the key form's own help line states.
+	if (method.kind === "api_key") {
+		return t(
+			"ui.providers.provider_detail.stored_encrypted_on_this_computer_billed_per",
+			{ brand: brandOf(provider) },
+		);
+	}
 	const blurb = methodBlurbs()[method.method_id];
 	if (blurb) return blurb;
 	if (method.kind === "aws") return t("ui.providers.bedrock.method_aws_blurb");
@@ -368,7 +387,10 @@ export function addRowMeta(provider: DesktopProvider): string {
 const ACCOUNT_NAMES: Record<string, string> = {
 	anthropic: "Claude",
 	openai: "ChatGPT",
-	kimi: "Moonshot",
+	// The product name on the row and the account the reader owns is Kimi (the
+	// coding-plan host), not the company name "Moonshot" left from an old label.
+	kimi: "Kimi",
+	openrouter: "OpenRouter",
 	xai: "SuperGrok",
 	"xai-oauth": "SuperGrok",
 	zai: "Z.AI",
@@ -430,6 +452,34 @@ export function connectedRows(
 		});
 }
 
+/**
+ * Product names and spellings a reader searches for that an older backend's
+ * `search_aliases` may not carry yet (`kimi code` landed in the registry after
+ * the first Kimi OAuth census shipped). Unioned with the wire aliases, never a
+ * replacement, and never passed to `providerLogo`.
+ */
+const EXTRA_SEARCH_TERMS: Record<string, readonly string[]> = {
+	kimi: ["kimi code", "kimi-code"],
+	openrouter: ["open router"],
+};
+
+/** Whether a provider matches an already-normalised (trimmed, lower-case) query. */
+export function matchesProviderSearch(
+	provider: Pick<DesktopProvider, "id" | "name" | "search_aliases">,
+	needle: string,
+): boolean {
+	if (!needle) return true;
+	return [
+		provider.name,
+		provider.id,
+		...provider.search_aliases,
+		...(EXTRA_SEARCH_TERMS[provider.id] ?? []),
+	]
+		.join(" ")
+		.toLowerCase()
+		.includes(needle);
+}
+
 /** Rows not yet connected, grouped; the recommendation leads its group. */
 export function addRowsByGroup(
 	rows: DesktopProvider[],
@@ -444,14 +494,7 @@ export function addRowsByGroup(
 	};
 	for (const provider of rows) {
 		if (isConnectedRow(provider, defaultHosting)) continue;
-		if (
-			needle &&
-			![provider.name, provider.id, ...provider.search_aliases]
-				.join(" ")
-				.toLowerCase()
-				.includes(needle)
-		)
-			continue;
+		if (needle && !matchesProviderSearch(provider, needle)) continue;
 		groups[providerGroup(provider)].push(provider);
 	}
 	const lead = groups.subscription.findIndex(

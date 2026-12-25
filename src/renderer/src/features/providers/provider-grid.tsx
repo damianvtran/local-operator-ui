@@ -85,6 +85,7 @@ import {
 	connectedRowMeta,
 	connectedRows,
 	featuredRowTitle,
+	matchesProviderSearch,
 	modelDisplayName,
 	moreProvidersSummary,
 	providerGroup,
@@ -223,12 +224,7 @@ export function visibleProviders(
 ): DesktopProvider[] {
 	const needle = query.trim().toLowerCase();
 	if (needle) {
-		return rows.filter((provider) =>
-			[provider.name, provider.id, ...provider.search_aliases]
-				.join(" ")
-				.toLowerCase()
-				.includes(needle),
-		);
+		return rows.filter((provider) => matchesProviderSearch(provider, needle));
 	}
 	// Nothing to promote when it is already first, when the census does not carry
 	// it, or when it is already signed in (`recommendedId` is null then).

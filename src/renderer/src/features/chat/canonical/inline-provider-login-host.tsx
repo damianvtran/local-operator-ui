@@ -14,6 +14,7 @@ import {
 } from "@features/providers/provider-catalog";
 import { ProviderDetail } from "@features/providers/provider-detail";
 import { loginClaim } from "@features/providers/provider-labels";
+import { ProviderMark } from "@features/providers/provider-row";
 import { useSignInSession } from "@features/providers/sign-in-sessions";
 import {
 	type IntegrationRow,
@@ -370,11 +371,10 @@ function ModelProviderLoginAdapter({ value }: { value: InlineProviderLogin }) {
 				view={{
 					name,
 					description,
-					icon: (
-						<span className="flex size-8 items-center justify-center rounded-md bg-elevated text-body-sm font-medium text-ink">
-							{monogramOf(name)}
-						</span>
-					),
+					// Real brand artwork (OpenRouter, Kimi, OpenAI, Anthropic, ...) in
+					// the same 32px tile as the provider lists; `ProviderMark` keeps
+					// the two-letter monogram only for providers without artwork.
+					icon: <ProviderMark id={resolution.row.id} brand={name} />,
 					status: resolution.status,
 					statusLabel,
 					actionLabel,

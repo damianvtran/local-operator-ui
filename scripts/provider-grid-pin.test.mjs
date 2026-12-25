@@ -46,6 +46,7 @@ const bundle = await build({
 			export { OnboardingStep } from "./src/renderer/src/shared/store/onboarding-store";
 			export { recommendedProvider, showsRecommendedCue, visibleProviders };
 			export { moreProvidersSummary } from "./src/renderer/src/features/providers/provider-catalog";
+			export { STAGE_PROVIDER_IDS } from "./src/renderer/src/features/onboarding/components/steps/connect-provider-step";
 			export { PROVIDER_DIALOG_GROUP_ORDER, methodName, GROUP_HEADINGS } from "./src/renderer/src/features/providers/provider-catalog";
 			export { t, setLocale, registerCatalogue, clearRegisteredCatalogues, currentLocale } from "./src/i18n";
 
@@ -74,6 +75,20 @@ const bundle = await build({
 						createElement(ProviderGrid, {
 							featuredOnly: true,
 							focusGroup: "local",
+						}),
+					),
+				);
+
+			export const renderProviderGridStageRest = (client, exclude) =>
+				renderToStaticMarkup(
+					createElement(
+						QueryClientProvider,
+						{ client },
+						createElement(ProviderGrid, {
+							context: "dialog",
+							featuredOnly: true,
+							restOnly: true,
+							exclude,
 						}),
 					),
 				);
@@ -145,6 +160,7 @@ const {
 	desktopKeys,
 	renderProviderGrid,
 	renderProviderGridFeatured,
+	renderProviderGridStageRest,
 	recommendedProvider,
 	showsRecommendedCue,
 	visibleProviders,
@@ -404,6 +420,23 @@ test("the shipped model census, its aliases and search services resolve to local
 		assert.equal(checkLogo(id), new URL(`${id}.png`, directory).href);
 	}
 	assert.equal(providerLogo("my-private-provider"), undefined);
+	const orMark = checkLogo("openrouter");
+	for (const alias of [
+		"openrouter-key",
+		"openrouter:api-key",
+		"openrouter-api-key",
+	]) {
+		assert.equal(checkLogo(alias), orMark, alias);
+	}
+	const kimiMark = checkLogo("kimi");
+	for (const alias of [
+		"kimi-wechat",
+		"kimi:api-key",
+		"kimi-key",
+		"kimi-code",
+	]) {
+		assert.equal(checkLogo(alias), kimiMark, alias);
+	}
 });
 
 test("connected and available providers use decorative local logos, including onboarding", () => {
@@ -1020,4 +1053,90 @@ test("provider labels refresh and missing namespaces keep English counts", () =>
 		clearRegisteredCatalogues();
 		restoreLocale();
 	}
+});
+
+test("onboarding stage restOnly grid honours STAGE_PROVIDER_IDS so OpenRouter and Kimi never render twice", () => {
+	const orRow = {
+		...row(
+			"openrouter",
+			"OpenRouter",
+			["or", "router"],
+			[
+				method("openrouter", "openrouter", "OpenRouter", "browser"),
+				method(
+					"openrouter-key",
+					"openrouter-key",
+					"OpenRouter (API key)",
+					"api_key",
+				),
+			],
+		),
+		brand: "OpenRouter",
+	};
+	const kimiRow = {
+		...row(
+			"kimi",
+			"Kimi (Moonshot)",
+			["moonshot"],
+			[
+				method("kimi", "kimi", "Kimi (Moonshot)", "device"),
+				method("kimi", "kimi:api-key", "API key", "api_key"),
+			],
+		),
+		brand: "Kimi",
+	};
+	const dsRow = row(
+		"deepseek",
+		"DeepSeek",
+		["ds"],
+		[method("deepseek", "deepseek:api-key", "API key", "api_key")],
+	);
+	const localRow = {
+		...row("ollama", "Ollama", ["local"], []),
+		local: true,
+		credential_optional: true,
+	};
+	const rows = [...census(), orRow, kimiRow, dsRow, localRow];
+	const exclude = ["radient", "openrouter", "openai", "anthropic", "kimi"];
+	const html = paint(rows, (client) =>
+		renderProviderGridStageRest(client, exclude),
+	);
+	for (const id of exclude) {
+		assert.equal(rowCount(html, id), 0, `${id} excluded from stage rest grid`);
+	}
+	// Negative control: without OpenRouter/Kimi in `exclude`, this same grid paints them.
+	const control = paint(rows, (client) =>
+		renderProviderGridStageRest(client, ["radient"]),
+	);
+	assert.equal(rowCount(control, "openrouter"), 1, "control paints OpenRouter");
+	assert.equal(rowCount(control, "kimi"), 1, "control paints Kimi");
+	// Unexcluded providers still render once, with their real brand logos.
+	assert.equal(rowCount(html, "deepseek"), 1);
+	assert.equal(rowCount(html, "ollama"), 1);
+	for (const png of ["deepseek.png", "ollama.png"]) {
+		assert.ok(html.includes(png), `rest grid renders ${png}`);
+	}
+	// Search finds OpenRouter and Kimi Code even when search_aliases are sparse.
+	assert.deepEqual(
+		visibleProviders(rows, "kimi code", null).map((r) => r.id),
+		["kimi"],
+	);
+	assert.deepEqual(
+		visibleProviders(rows, "open router", null).map((r) => r.id),
+		["openrouter"],
+	);
+
+	// Settings Add rows for OpenRouter (not excluded): real logo, meta and action.
+	const settingsHtml = paint(rows, (client) => renderProviderGrid(client));
+	const orStart = settingsHtml.indexOf('data-provider-id="openrouter"');
+	assert.ok(orStart >= 0, "OpenRouter present in settings add list");
+	const orSlice = settingsHtml.slice(orStart, orStart + 2000);
+	assert.ok(
+		orSlice.includes("openrouter.png"),
+		"OpenRouter logo PNG on Add row",
+	);
+	assert.ok(
+		orSlice.includes("Sign in with your OpenRouter account"),
+		"OpenRouter Add row names the OpenRouter account",
+	);
 });

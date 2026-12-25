@@ -382,7 +382,7 @@ const CONTRACT = [
 	],
 	[
 		"ui.onboarding.signin.divider",
-		"or log in with your subscription",
+		"or sign in with an account",
 		"steps/connect-provider-step.tsx",
 	],
 	[
@@ -401,6 +401,16 @@ const CONTRACT = [
 		"steps/connect-provider-step.tsx",
 	],
 	[
+		"ui.onboarding.signin.kimi.meta",
+		"Sign in with your Kimi account or add an API key",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.kimi.title",
+		"Kimi Code",
+		"steps/connect-provider-step.tsx",
+	],
+	[
 		"ui.onboarding.signin.loading",
 		"Loading sign-in options…",
 		"steps/connect-provider-step.tsx",
@@ -412,7 +422,12 @@ const CONTRACT = [
 	],
 	[
 		"ui.onboarding.signin.more_detail",
-		"API keys, local models",
+		"Accounts, API keys, local models",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.openrouter.meta",
+		"Sign in with OpenRouter or add an API key",
 		"steps/connect-provider-step.tsx",
 	],
 	[
@@ -1348,22 +1363,62 @@ function findP(markup, prefix) {
 	return null;
 }
 
-test("the sign-in step renders its divider and subscription note as full committed sentences", () => {
+test("the sign-in step renders its divider and both-route row lines as full committed sentences", () => {
+	const dualRow = (id, name, kind) => ({
+		id,
+		name,
+		brand: name,
+		storage_id: id,
+		search_aliases: [],
+		auth_methods: [
+			{
+				id,
+				method_id: id,
+				label: name,
+				kind,
+				requires_secret_input: false,
+				paste_fallback: false,
+			},
+			{
+				id: `${id}-key`,
+				method_id: `${id}-key`,
+				label: `${name} (API key)`,
+				kind: "api_key",
+				requires_secret_input: true,
+				paste_fallback: false,
+			},
+		],
+		local: false,
+		credential_optional: false,
+		has_credential: false,
+		configured: false,
+		stored_credentials: 0,
+		base_url: null,
+	});
 	const markup = render(
 		React.createElement(mod.ConnectProviderStep, {
-			providers: [],
+			providers: [
+				dualRow("openrouter", "OpenRouter", "browser"),
+				dualRow("kimi", "Kimi", "device"),
+			],
 			isLoading: false,
 			isError: false,
 			onRetry: () => {},
 			listFormat: (items) => items.join(" and "),
 		}),
 	);
-	const note = findP(markup, "Uses your ChatGPT Plus");
-	assert.ok(note, "the subscriptions note is missing from the render");
-	assert.equal(note.text, value("ui.onboarding.signin.subscriptions_note"));
+	const orMeta = findP(markup, "Sign in with OpenRouter");
+	assert.ok(
+		orMeta,
+		"the OpenRouter both-routes line is missing from the render",
+	);
+	assert.equal(orMeta.text, value("ui.onboarding.signin.openrouter.meta"));
+	const kimiMeta = findP(markup, "Sign in with your Kimi account");
+	assert.ok(kimiMeta, "the Kimi both-routes line is missing from the render");
+	assert.equal(kimiMeta.text, value("ui.onboarding.signin.kimi.meta"));
 	assert.ok(
 		strip(markup).includes(value("ui.onboarding.signin.divider")),
-		"the divider names subscription LOG-INS",
+		"the divider names account sign-in",
 	);
 });
 
