@@ -1495,6 +1495,17 @@ test("control catalogues, lifecycle, MCP and Radient use closed main-owned trans
 			`/v1/desktop/analytics?days=7&session_id=${sessionId}`,
 			"GET",
 		],
+		[
+			{ op: "analytics.models", days: 7, sessionId },
+			`/v1/desktop/analytics/models?days=7&session_id=${sessionId}`,
+			"GET",
+		],
+		// `/session`'s Model speed omits `days` so no 30-day cutoff hides older calls.
+		[
+			{ op: "analytics.models", sessionId },
+			`/v1/desktop/analytics/models?session_id=${sessionId}`,
+			"GET",
+		],
 		/*
 		 * The two diagnostics reads, and the reason they are here rather than in a
 		 * test of their own: the map is one switch, and an op that reaches the

@@ -4034,9 +4034,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	 * own and its wait is bounded and stated on its own section.
 	 *
 	 * Same arguments as `analytics.get`, same `.strict()` door, same window
-	 * bounds: the two ops are windowed by the same `since_ms`/`until_ms`, which
-	 * is the one property that lets a reader hold a row here against the
-	 * headline Total above it.
+	 * bounds: when `days` is given the two ops are windowed by the same
+	 * `since_ms`/`until_ms`, which is the one property that lets a reader
+	 * hold a row here against the headline Total above it. Omitting `days`
+	 * sends no time bound at all (the backend's `days` default is `None`),
+	 * which is how `/session` reads a whole session's own calls regardless
+	 * of age.
 	 */
 	z
 		.object({
@@ -13781,18 +13784,29 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 * The path segment is what keeps the two reads separable at the
 		 * transport: `desktopRequestDeadlineMs` sizes a wait from the op, and an
 		 * op that sometimes means "the cheap rollup" and sometimes "a 1.95 M-row
-		 * ledger scan" cannot have one honest budget. The two spellings of the
-		 * query string below are deliberately identical to `analytics.get`'s, so
-		 * the server resolves one window from either.
+		 * ledger scan" cannot have one honest budget.
+		 *
+		 * `days` rides the query ONLY when the caller names it. `/analytics`
+		 * passes an explicit `days`, so its query string keeps the exact param
+		 * order `analytics.get` resolves from (`days`, `session_id`, `since_ms`,
+		 * `until_ms`). `/session`'s Model speed section deliberately omits it:
+		 * the backend's `days` default is `None`, and injecting `days=30` here
+		 * would silently cut off the older calls of a resumed session even
+		 * though `session_id` is indexed (`idx_calls_session`).
 		 */
 		case "analytics.models": {
-			const query = new URLSearchParams({ days: String(request.days ?? 30) });
+			const query = new URLSearchParams();
+			if (request.days !== undefined) query.set("days", String(request.days));
 			if (request.sessionId) query.set("session_id", request.sessionId);
 			if (request.sinceMs !== undefined)
 				query.set("since_ms", String(request.sinceMs));
 			if (request.untilMs !== undefined)
 				query.set("until_ms", String(request.untilMs));
-			return { path: `/v1/desktop/analytics/models?${query}`, method: "GET" };
+			const encoded = query.toString();
+			return {
+				path: `/v1/desktop/analytics/models${encoded ? `?${encoded}` : ""}`,
+				method: "GET",
+			};
 		}
 		case "info.get":
 			/* No parameters: `/info` has exactly one answer per host. */

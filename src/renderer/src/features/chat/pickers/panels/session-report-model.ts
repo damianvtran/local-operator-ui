@@ -6,6 +6,8 @@ import type {
 } from "../../../../../../shared/desktop-contract";
 import { channelBasisWords } from "../../session-status/session-cost";
 import {
+	UNKNOWN,
+	formatCount,
 	formatDayBucket,
 	formatMicroUsd,
 	formatMs,
@@ -15,11 +17,13 @@ import {
 /**
  * `/session` — the pure decisions.
  *
- * The panel reads ONE op (`sessions.report`) because every number on it comes
- * from one pinned read transaction; a second aggregate computed by a different
- * query path is exactly what that op exists to avoid. What this file owns is
- * therefore not fetching but arithmetic: the two rates the wire does not
- * compute, the subtree sums, and the ordering of every table.
+ * Apart from the Model speed section (which reads `analytics.models` on its
+ * own query for decode and wall rates), the panel reads ONE op
+ * (`sessions.report`) because its aggregate numbers come from one pinned read
+ * transaction; a second aggregate computed by a different query path is
+ * exactly what that op exists to avoid. What this file owns is therefore not
+ * fetching but arithmetic: the rates the wire does not compute, the subtree
+ * sums, and the ordering of every table.
  */
 
 /** Tokens the panel counts as "billed": what went in plus what came out. */
@@ -73,6 +77,53 @@ export function totalsMeta(report: DesktopSessionReport): string {
 		calls: aggregate.calls,
 		failed: aggregate.calls - aggregate.ok_calls,
 		scope: hasDescendants(report) ? "descendants" : "own",
+	});
+}
+
+/**
+ * Model speed's meta line: session scope (own calls only, never subagents) and
+ * the ledger source. One complete ICU message per branch via `select` so no
+ * translated fragments are concatenated.
+ */
+export function modelSpeedMeta(report: DesktopSessionReport): string {
+	return t("ui.chat.pickers.session_panel.model_speed_meta", {
+		scope: hasDescendants(report) ? "descendants" : "own",
+	});
+}
+
+/**
+ * What the two `tok/s` columns mean — ALWAYS shown under the table, even at
+ * full decode coverage, because two side-by-side rates sharing `tok/s` are only
+ * self-explanatory if the difference between them is stated on the screen.
+ */
+export const modelSpeedDefinition = (): string =>
+	t("ui.chat.pickers.session_panel.model_speed_legend");
+
+/**
+ * The decode coverage caveat for Model speed, or `null` when there is nothing
+ * to warn about.
+ *
+ * Silent on FULL decode coverage (and when there are no calls): "measured for
+ * 42 of 42 calls" is noise beside the table. It speaks in the two states a
+ * reader could otherwise misread — partial coverage, where a model's decode
+ * figure speaks for only part of its calls, and zero coverage, where every
+ * decode cell reads `—` rather than `0 tok/s`. (`modelCoverage` in
+ * `analytics-model.ts` computes `coverage.decode` from the wire rows.)
+ */
+export function modelSpeedCoverageLegend(coverage: {
+	calls: number;
+	covered: number;
+}): string | null {
+	if (coverage.calls <= 0 || coverage.covered >= coverage.calls) return null;
+	if (coverage.covered <= 0) {
+		return t("ui.chat.pickers.session_panel.model_speed_no_decode_windows", {
+			unknown: UNKNOWN,
+		});
+	}
+	return t("ui.chat.pickers.session_panel.model_speed_partial_coverage", {
+		covered: formatCount(coverage.covered),
+		calls: formatCount(coverage.calls),
+		unknown: UNKNOWN,
 	});
 }
 

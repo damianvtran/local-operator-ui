@@ -9,19 +9,33 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useQuery } from "@tanstack/react-query";
 import { type FC, useState } from "react";
-import type { DesktopSessionReport } from "../../../../../../shared/desktop-contract";
+import type {
+	DesktopModelRate,
+	DesktopSessionReport,
+} from "../../../../../../shared/desktop-contract";
 import type { PickerContext } from "../destination-pickers";
 import { PickerHost, PickerSegment } from "../picker-host";
 import { errorText } from "../use-picker-backend";
+import {
+	type ModelRow,
+	TOK_PER_SECOND_LABEL,
+	WALL_TOK_PER_SECOND_LABEL,
+	modelCoverage,
+	modelRows as modelRateRows,
+} from "./analytics-model";
 import {
 	formatContextTokens,
 	formatCount,
 	formatPercent,
 	formatTokens,
+	formatTokensPerSecond,
 	formatWindow,
 } from "./formatters";
 import { PanelSection, PanelStack } from "./panel-frame";
-import { sessionReportQueryOptions } from "./panel-queries";
+import {
+	sessionModelRatesQueryOptions,
+	sessionReportQueryOptions,
+} from "./panel-queries";
 import { PanelNotice, PanelSkeleton } from "./panel-states";
 import { type Column, DataTable } from "./primitives/data-table";
 import { ProportionBar } from "./primitives/proportion-bar";
@@ -37,6 +51,9 @@ import {
 	faultRows,
 	hasDescendants,
 	modelRows,
+	modelSpeedCoverageLegend,
+	modelSpeedDefinition,
+	modelSpeedMeta,
 	purposeRows,
 	reportShapeProblem,
 	requestRows,
@@ -52,16 +69,20 @@ import {
 /**
  * `/session` as a panel: one session's diagnostics, from one ledger read.
  *
- * Everything below the identity block comes from `sessions.report`, which is a
- * single explicit read transaction. That property is the reason the panel does
- * not ask `analytics.get` a second time, and it is why section 2 says out loud
- * that it is the ONE section which is not from the ledger: the live context
- * gauge is runtime state, and a fresh session with an empty ledger still has a
- * true one — it is the one honest visual of a session that has spent nothing.
+ * Everything below the identity block except Model speed comes from
+ * `sessions.report`, which is a single explicit read transaction. That property
+ * is the reason the panel does not ask `analytics.get` a second time, and it is
+ * why section 2 says out loud that it is the ONE section which is not from the
+ * ledger: the live context gauge is runtime state, and a fresh session with an
+ * empty ledger still has a true one — it is the one honest visual of a session
+ * that has spent nothing. Model speed reads `analytics.models` for this
+ * session's own `session_id` on its own query, so its decode and wall rates can
+ * never be computed from a rollup, and its scan never blocks the report.
  *
- * The single metric control reaches the three proportional sections and nothing
- * else, because the panel must not show two metric toggles on one screen; the
- * component split is a token partition and says so in its own meta.
+ * The single metric control reaches the proportional sections and nothing
+ * else — including Model speed, which ranks by output tokens — because the
+ * panel must not show two metric toggles on one screen; the component split is
+ * a token partition and says so in its own meta.
  */
 
 export type SessionFrontend = {
@@ -81,6 +102,10 @@ export type SessionPanelProps = {
 	frontend: SessionFrontend | null;
 	sessionId: string;
 	metric: SessionMetric;
+	/** This session's own per-model rate rows; `null` until the read answers. */
+	modelRates?: DesktopModelRate[] | null;
+	modelRatesLoading?: boolean;
+	modelRatesError?: string | null;
 	onMetricChange: (metric: SessionMetric) => void;
 	onClose: () => void;
 };
@@ -276,6 +301,100 @@ const ToolCallsSection: FC<{ report: DesktopSessionReport }> = ({ report }) => {
 	);
 };
 
+/**
+ * Model speed — generation (decode) and wall tokens/sec side by side.
+ *
+ * Independent of the report's own query state: a slow grouped ledger scan here
+ * shows a table skeleton in THIS section only, a failure replaces only this
+ * section's body (and drops its meta, per `panel-states.tsx`), and an empty
+ * answer says so rather than reading as `0 tok/s`.
+ *
+ * No `ProportionBar` and no metric control: share of output tokens is already
+ * drawn by `By model` directly above, and a speed wearing a volume bar would
+ * invite the reader to compare two unrelated quantities by bar length.
+ */
+const ModelSpeedTable: FC<{
+	rows: DesktopModelRate[] | null;
+	loading: boolean;
+	error: string | null;
+}> = ({ rows, loading, error }) => {
+	useI18nLocale();
+	if (error) return <PanelNotice kind="unavailable" text={error} />;
+	if (loading || rows === null) {
+		return <PanelSkeleton shape="table" rows={3} />;
+	}
+	if (rows.length === 0) {
+		return (
+			<PanelNotice
+				kind="empty"
+				text={t("ui.chat.pickers.session_panel.model_speed_empty")}
+			/>
+		);
+	}
+	const tableRows = modelRateRows(rows);
+	const coverageLegend = modelSpeedCoverageLegend(modelCoverage(rows).decode);
+	const columns: Column<ModelRow>[] = [
+		{
+			key: "model",
+			header: t("ui.chat.pickers.session_panel.model"),
+			cell: (row) => row.label,
+		},
+		{
+			key: "calls",
+			header: t("ui.chat.pickers.session_panel.calls"),
+			numeric: true,
+			cell: (row) => formatCount(row.calls),
+		},
+		{
+			key: "output",
+			header: t("ui.chat.pickers.session_panel.output"),
+			numeric: true,
+			cell: (row) => formatTokens(row.outputTokens),
+		},
+		{
+			key: "decode",
+			header: TOK_PER_SECOND_LABEL(),
+			numeric: true,
+			cell: (row) => formatTokensPerSecond(row.decodeRate),
+		},
+		{
+			key: "wall",
+			header: WALL_TOK_PER_SECOND_LABEL(),
+			numeric: true,
+			/*
+			 * Secondary ink on the secondary measure: decode is the figure a reader
+			 * came for (how fast the model writes once it starts), while wall is the
+			 * diagnostic beside it for how much of the call was spent waiting.
+			 */
+			cell: (row) => (
+				<span className={cn("text-ink-muted")}>
+					{formatTokensPerSecond(row.wallRate)}
+				</span>
+			),
+		},
+	];
+	return (
+		<>
+			<DataTable<ModelRow>
+				label={t("ui.chat.pickers.session_panel.model_speed_table")}
+				columns={columns}
+				rows={tableRows}
+				rowKey={(row) => row.key}
+			/>
+			<div className={cn("flex flex-col gap-1 pt-2")}>
+				<p className={cn("text-balance text-meta text-ink-muted")}>
+					{modelSpeedDefinition()}
+				</p>
+				{coverageLegend ? (
+					<p className={cn("text-balance text-meta text-ink-muted")}>
+						{coverageLegend}
+					</p>
+				) : null}
+			</div>
+		</>
+	);
+};
+
 export const SessionPanel: FC<SessionPanelProps> = ({
 	report,
 	loading,
@@ -284,6 +403,9 @@ export const SessionPanel: FC<SessionPanelProps> = ({
 	frontend,
 	sessionId,
 	metric,
+	modelRates = null,
+	modelRatesLoading = false,
+	modelRatesError = null,
 	onMetricChange,
 	onClose,
 }) => {
@@ -524,6 +646,16 @@ export const SessionPanel: FC<SessionPanelProps> = ({
 									/>
 								</PanelSection>
 								<PanelSection
+									title={t("ui.chat.pickers.session_panel.model_speed")}
+									meta={modelRatesError ? undefined : modelSpeedMeta(report)}
+								>
+									<ModelSpeedTable
+										rows={modelRates}
+										loading={modelRatesLoading}
+										error={modelRatesError}
+									/>
+								</PanelSection>
+								<PanelSection
 									title={t("ui.chat.pickers.session_panel.by_purpose")}
 								>
 									{shapeProblem ? (
@@ -713,6 +845,10 @@ export const SessionView: FC<PickerContext> = ({
 		// something is broken rather than that something is older.
 		enabled: !gated,
 	});
+	const ratesQuery = useQuery({
+		...sessionModelRatesQueryOptions(sessionId),
+		enabled: !gated,
+	});
 	return (
 		<SessionPanel
 			report={query.data?.data ?? null}
@@ -722,6 +858,9 @@ export const SessionView: FC<PickerContext> = ({
 			frontend={canonical.frontend ?? null}
 			sessionId={sessionId}
 			metric={metric}
+			modelRates={ratesQuery.data?.data.rows ?? null}
+			modelRatesLoading={!gated && ratesQuery.isLoading}
+			modelRatesError={ratesQuery.isError ? errorText(ratesQuery.error) : null}
 			onMetricChange={setMetric}
 			onClose={onClose}
 		/>
