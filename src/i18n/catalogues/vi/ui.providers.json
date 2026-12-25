@@ -221,5 +221,7 @@
 	"ui.providers.google_ai_ultra.use_account": "Dùng tài khoản này",
 	"ui.providers.google_ai_ultra.selected_account": "Tài khoản đã chọn",
 	"ui.providers.google_ai_ultra.switch_failed": "Không thể đổi tài khoản.",
-	"ui.providers.sign_in.expired_gone": "Lượt đăng nhập này không còn khả dụng nữa. Hãy bắt đầu lại."
+	"ui.providers.sign_in.expired_gone": "Lượt đăng nhập này không còn khả dụng nữa. Hãy bắt đầu lại.",
+	"ui.providers.provider_catalog.kimi_blurb": "Dùng gói Kimi Code qua tài khoản Kimi.",
+	"ui.providers.provider_catalog.openrouter_blurb": "Dùng bao nhiêu trả bấy nhiêu từ số dư tín dụng OpenRouter, không phải gói đăng ký cố định."
 }

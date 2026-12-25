@@ -56,12 +56,12 @@
 	"ui.onboarding.signin.chatgpt.action": "Se connecter avec ChatGPT",
 	"ui.onboarding.signin.claude.action": "Se connecter avec Claude",
 	"ui.onboarding.signin.connected": "Connecté",
-	"ui.onboarding.signin.divider": "ou connectez-vous avec votre abonnement",
+	"ui.onboarding.signin.divider": "ou connectez-vous avec un compte",
 	"ui.onboarding.signin.error.detail": "La configuration en a besoin pour vous connecter. Il démarre généralement en quelques secondes.",
 	"ui.onboarding.signin.error.retry": "Réessayer",
 	"ui.onboarding.signin.error.title": "Impossible de joindre le serveur de Local Operator.",
 	"ui.onboarding.signin.more": "Autres moyens de se connecter",
-	"ui.onboarding.signin.more_detail": "Clés API, modèles locaux",
+	"ui.onboarding.signin.more_detail": "Comptes, clés API, modèles locaux",
 	"ui.onboarding.signin.radient.action": "Continuer avec Radient",
 	"ui.onboarding.signin.radient.action_add": "Ajouter Radient",
 	"ui.onboarding.signin.radient.benefit.fallbacks": "Bascule automatique entre modèles",
@@ -96,5 +96,8 @@
 	"ui.onboarding.meet.error.status_failed": "Impossible de vérifier le statut de {name}. Vous pouvez réessayer de le vérifier ou essayer de la rencontrer maintenant.",
 	"ui.onboarding.meet.error.retry_status": "Réessayer",
 	"ui.onboarding.meet.error.try_again": "Réessayer",
-	"ui.onboarding.meet.action.opening": "Ouverture de {name}…"
+	"ui.onboarding.meet.action.opening": "Ouverture de {name}…",
+	"ui.onboarding.signin.kimi.meta": "Connectez-vous avec votre compte Kimi ou ajoutez une clé API",
+	"ui.onboarding.signin.kimi.title": "Kimi Code",
+	"ui.onboarding.signin.openrouter.meta": "Connectez-vous avec OpenRouter ou ajoutez une clé API"
 }

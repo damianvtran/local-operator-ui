@@ -124,7 +124,7 @@ const bundle = await build({
 			export { ConnectProviderStep } from "./src/renderer/src/features/onboarding/components/steps/connect-provider-step";
 			export { SearchApiStep } from "./src/renderer/src/features/onboarding/components/steps/search-api-step";
 			export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
-			export { setLocale } from "./src/i18n";
+			export { setLocale, t } from "./src/i18n";
 			export { createElement };
 		`,
 		resolveDir: process.cwd(),
@@ -189,10 +189,56 @@ const row = (id, name) => ({
 	stored_credentials: 0,
 	base_url: null,
 });
+const openrouterRow = {
+	...row("openrouter", "OpenRouter"),
+	brand: "OpenRouter",
+	auth_methods: [
+		{
+			id: "openrouter",
+			method_id: "openrouter",
+			label: "OpenRouter",
+			kind: "browser",
+			requires_secret_input: false,
+			paste_fallback: false,
+		},
+		{
+			id: "openrouter-key",
+			method_id: "openrouter-key",
+			label: "OpenRouter (API key)",
+			kind: "api_key",
+			requires_secret_input: true,
+			paste_fallback: false,
+		},
+	],
+};
+const kimiRow = {
+	...row("kimi", "Kimi (Moonshot)"),
+	brand: "Kimi",
+	auth_methods: [
+		{
+			id: "kimi",
+			method_id: "kimi",
+			label: "Kimi (Moonshot)",
+			kind: "device",
+			requires_secret_input: false,
+			paste_fallback: false,
+		},
+		{
+			id: "kimi",
+			method_id: "kimi:api-key",
+			label: "API key",
+			kind: "api_key",
+			requires_secret_input: true,
+			paste_fallback: false,
+		},
+	],
+};
 const rows = [
 	row("radient", "Radient"),
 	row("openai", "OpenAI (ChatGPT Plus/Pro)"),
 	row("anthropic", "Anthropic (Claude)"),
+	openrouterRow,
+	kimiRow,
 ];
 
 const clients = [];
@@ -230,6 +276,14 @@ const mount = async (element) => {
 	});
 	return {
 		host,
+		client,
+		rerender: async (nextElement) => {
+			await act(async () => {
+				root.render(
+					React.createElement(m.QueryClientProvider, { client }, nextElement),
+				);
+			});
+		},
 		unmount: async () => {
 			await act(async () => root.unmount());
 			host.remove();
@@ -265,13 +319,16 @@ const connectStep = () =>
 		listFormat: (items) => items.join(", "),
 	});
 
-for (const [label, pattern] of [
-	["Continue with Radient", /Continue with Radient/],
-	["Log in with Claude", /Log in with Claude/],
+for (const [label, pick] of [
+	["Continue with Radient", (h) => buttonByText(h, /Continue with Radient/)],
+	[
+		"the Claude row action",
+		(h) => h.querySelector('[data-provider-id="anthropic"] button'),
+	],
 ]) {
 	test(`W-1 one press of "${label}" opens a well that stays, says it is waiting, and keeps polling`, async () => {
 		const { host, unmount } = await mount(connectStep());
-		await click(buttonByText(host, pattern));
+		await click(pick(host));
 		// The poll reads at once, then every AUTH_OPERATION_POLL_MS (1.5 s): two
 		// reads prove it was not paused by an unmount after its first.
 		await settle(1800);
@@ -332,6 +389,168 @@ test("W-3 the search step's Radient sign-in keeps its well on the first press", 
 			count("auth.status") >= 2,
 			`the poll keeps reading (auth.status x${count("auth.status")}; ops ${ops.join(",")})`,
 		);
+	} finally {
+		await unmount();
+	}
+});
+
+const tabsIn = (host) =>
+	[...host.querySelectorAll('[role="tab"]')].map((el) =>
+		el.textContent?.trim(),
+	);
+const tabByText = (host, label) =>
+	[...host.querySelectorAll('[role="tab"]')].find(
+		(el) => el.textContent?.trim() === label,
+	);
+// Radix TabsTrigger activates on mousedown (primary button), not a synthetic click.
+const pressTab = async (el) => {
+	assert.ok(el, "the tab to press must exist");
+	await act(async () => {
+		el.dispatchEvent(
+			new bootstrapDOM.window.MouseEvent("mousedown", {
+				bubbles: true,
+				cancelable: true,
+				button: 0,
+			}),
+		);
+		el.dispatchEvent(
+			new bootstrapDOM.window.MouseEvent("mouseup", {
+				bubbles: true,
+				button: 0,
+			}),
+		);
+		el.dispatchEvent(
+			new bootstrapDOM.window.MouseEvent("click", { bubbles: true, button: 0 }),
+		);
+	});
+};
+
+test("W-4 OpenRouter opens on the method chooser without auto-start; API key and OAuth both work and tab switches keep the well open", async () => {
+	const { host, unmount } = await mount(connectStep());
+	try {
+		const li = () => host.querySelector('[data-provider-id="openrouter"]');
+		const rowButton = () => li().querySelector("button");
+		// Meta line names BOTH routes before opening anything.
+		assert.ok(
+			li().textContent.includes(m.t("ui.onboarding.signin.openrouter.meta")),
+		);
+
+		await click(rowButton());
+		await settle(60);
+		assert.equal(count("auth.start"), 0, "no surprise OAuth launch on open");
+		assert.deepEqual(tabsIn(li()), ["Browser sign-in", "API key"]);
+		assert.ok(
+			li().textContent.includes("OpenRouter credits"),
+			"OpenRouter blurb names credits billing",
+		);
+		assert.equal(rowButton().getAttribute("aria-expanded"), "true");
+
+		// Switch to API key while idle: key form renders, well stays open, nothing started.
+		await pressTab(tabByText(li(), "API key"));
+		await settle(60);
+		assert.ok(
+			li().querySelector('[data-sign-in-state="api-key"]'),
+			"API key form shown",
+		);
+		assert.ok(li().querySelector("input"), "key input present");
+		assert.equal(count("auth.start"), 0, "API key tab never calls auth.start");
+		assert.equal(rowButton().getAttribute("aria-expanded"), "true");
+
+		// Switch back to Browser sign-in and start OAuth from the panel's own button.
+		await pressTab(tabByText(li(), "Browser sign-in"));
+		await settle(60);
+		await click(buttonByText(li(), /Continue in browser/));
+		await settle(150);
+		assert.equal(count("auth.start"), 1, "one browser flow started");
+		assert.equal(count("auth.status") >= 1, true, "polling active");
+		assert.ok(
+			rowButton().textContent.includes(m.t("ui.onboarding.signin.waiting")),
+		);
+
+		// THE REGRESSION PIN: switching to API key from an ACTIVE flow must not
+		// close the well via `chooseMethod` -> reset -> idle.
+		await pressTab(tabByText(li(), "API key"));
+		await settle(100);
+		assert.ok(
+			li().querySelector('[data-sign-in-state="api-key"]'),
+			"well stayed open after switching away from active OAuth to API key",
+		);
+		assert.equal(rowButton().getAttribute("aria-expanded"), "true");
+		assert.ok(
+			!rowButton().textContent.includes(m.t("ui.onboarding.signin.waiting")),
+			"waiting cleared on method switch",
+		);
+
+		// One sign-in at a time: opening Kimi closes OpenRouter's well.
+		await click(host.querySelector('[data-provider-id="kimi"] button'));
+		await settle(60);
+		assert.equal(
+			li().querySelector('[role="tab"]'),
+			null,
+			"OpenRouter well closed",
+		);
+		assert.ok(
+			host.querySelector('[data-provider-id="kimi"] [role="tab"]'),
+			"Kimi well open",
+		);
+	} finally {
+		await unmount();
+	}
+});
+
+test("W-5 Kimi Code opens on chooser with Kimi Code copy and API key tab; connecting via key lands on the connected row", async () => {
+	const { host, rerender, unmount } = await mount(connectStep());
+	try {
+		const li = () => host.querySelector('[data-provider-id="kimi"]');
+		await click(li().querySelector("button"));
+		await settle(60);
+		assert.equal(
+			count("auth.start"),
+			0,
+			"Kimi does not auto-start a flow on open",
+		);
+		assert.deepEqual(tabsIn(li()), ["Sign in with a code", "API key"]);
+		assert.ok(
+			li().textContent.includes("Kimi Code"),
+			"Kimi blurb names Kimi Code",
+		);
+
+		await pressTab(tabByText(li(), "API key"));
+		await settle(60);
+		assert.ok(li().querySelector('[data-sign-in-state="api-key"]'));
+
+		// Save key -> backend census reports the canonical `kimi` row connected.
+		const connectedRows = rows.map((r) =>
+			r.id === "kimi"
+				? {
+						...r,
+						has_credential: true,
+						configured: true,
+						stored_credentials: 1,
+					}
+				: r,
+		);
+		await rerender(
+			React.createElement(m.ConnectProviderStep, {
+				providers: connectedRows,
+				isLoading: false,
+				isError: false,
+				onRetry() {},
+				listFormat: (items) => items.join(", "),
+			}),
+		);
+		await settle(60);
+		assert.ok(
+			li().hasAttribute("data-stage-connected") ||
+				li().querySelector("[data-stage-connected]"),
+			"Kimi slot became connected row",
+		);
+		assert.equal(
+			li().querySelector('[role="tab"]'),
+			null,
+			"well closed on connect",
+		);
+		assert.ok(li().textContent.includes(m.t("ui.onboarding.signin.connected")));
 	} finally {
 		await unmount();
 	}

@@ -56,12 +56,12 @@
 	"ui.onboarding.signin.chatgpt.action": "Log in with ChatGPT",
 	"ui.onboarding.signin.claude.action": "Log in with Claude",
 	"ui.onboarding.signin.connected": "Connected",
-	"ui.onboarding.signin.divider": "or log in with your subscription",
+	"ui.onboarding.signin.divider": "or sign in with an account",
 	"ui.onboarding.signin.error.detail": "Setup needs it to sign you in. It usually starts within a few seconds.",
 	"ui.onboarding.signin.error.retry": "Retry",
 	"ui.onboarding.signin.error.title": "Couldn't reach Local Operator's server.",
 	"ui.onboarding.signin.more": "Other ways to connect",
-	"ui.onboarding.signin.more_detail": "API keys, local models",
+	"ui.onboarding.signin.more_detail": "Accounts, API keys, local models",
 	"ui.onboarding.signin.radient.action": "Continue with Radient",
 	"ui.onboarding.signin.radient.action_add": "Add Radient",
 	"ui.onboarding.signin.radient.benefit.fallbacks": "Automatic model fallbacks",
@@ -96,5 +96,8 @@
 	"ui.onboarding.meet.error.status_failed": "Couldn't check {name}'s status. You can retry checking or try meeting her now.",
 	"ui.onboarding.meet.error.retry_status": "Retry",
 	"ui.onboarding.meet.error.try_again": "Try again",
-	"ui.onboarding.meet.action.opening": "Opening {name}…"
+	"ui.onboarding.meet.action.opening": "Opening {name}…",
+	"ui.onboarding.signin.kimi.meta": "Sign in with your Kimi account or add an API key",
+	"ui.onboarding.signin.kimi.title": "Kimi Code",
+	"ui.onboarding.signin.openrouter.meta": "Sign in with OpenRouter or add an API key"
 }

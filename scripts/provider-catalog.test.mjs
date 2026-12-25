@@ -58,6 +58,8 @@ const {
 	chooseDefaultModel,
 	featuredRowTitle,
 	FEATURED_PROVIDER_IDS,
+	accountNameOf,
+	matchesProviderSearch,
 } = catalog;
 
 const census = JSON.parse(
@@ -459,4 +461,169 @@ test("a connected Bedrock row names its AWS connection, not an API key", () => {
 		],
 	};
 	assert.equal(connectedRowMeta(keyOnly, null), "API key saved");
+});
+
+const { providerLogo } = await import(
+	"../src/renderer/src/assets/provider-logos/index.ts"
+);
+
+const method = (id, methodId, label, kind) => ({
+	id,
+	method_id: methodId,
+	label,
+	kind,
+	requires_secret_input: kind === "api_key",
+	paste_fallback: false,
+});
+
+const openrouterRow = {
+	id: "openrouter",
+	name: "OpenRouter",
+	brand: "OpenRouter",
+	storage_id: "openrouter",
+	search_aliases: ["or", "router"],
+	auth_methods: [
+		method("openrouter", "openrouter", "OpenRouter", "browser"),
+		method(
+			"openrouter-key",
+			"openrouter-key",
+			"OpenRouter (API key)",
+			"api_key",
+		),
+	],
+	local: false,
+	credential_optional: false,
+	has_credential: false,
+	configured: false,
+	stored_credentials: 0,
+	suggested_model: { id: "openai/gpt-5.2", name: "GPT-5.2" },
+};
+
+const kimiDualRow = {
+	id: "kimi",
+	name: "Kimi (Moonshot)",
+	brand: "Kimi",
+	storage_id: "kimi",
+	search_aliases: ["moonshot"],
+	auth_methods: [
+		method("kimi", "kimi", "Kimi (Moonshot)", "device"),
+		method("kimi-wechat", "kimi-wechat", "Kimi (WeChat sign-in)", "device"),
+		method("kimi", "kimi:api-key", "API key", "api_key"),
+	],
+	local: false,
+	credential_optional: false,
+	has_credential: false,
+	configured: false,
+	stored_credentials: 0,
+};
+
+test("OpenRouter account sign-in and API key share one row with clean tabs and honest billing copy", () => {
+	assert.equal(providerGroup(openrouterRow), "subscription");
+	assert.equal(rowActionLabel(openrouterRow), "Sign in");
+	assert.equal(accountNameOf(openrouterRow), "OpenRouter");
+	assert.equal(
+		addRowMeta(openrouterRow),
+		"Sign in with your OpenRouter account",
+	);
+
+	const browser = openrouterRow.auth_methods[0];
+	const keyMethod = openrouterRow.auth_methods[1];
+	const legacyKey = {
+		...keyMethod,
+		id: "openrouter",
+		method_id: "openrouter:api-key",
+		label: "API key",
+	};
+	const names = [browser, keyMethod].map(methodName);
+	assert.deepEqual(names, ["Browser sign-in", "API key"]);
+	assert.equal(new Set(names).size, 2);
+
+	const blurb = methodBlurb(browser, openrouterRow);
+	assert.match(blurb, /OpenRouter credits balance/);
+	assert.match(blurb, /not a flat subscription/i);
+
+	for (const m of [keyMethod, legacyKey]) {
+		assert.equal(methodName(m), "API key");
+		const keyBlurb = methodBlurb(m, openrouterRow);
+		assert.match(keyBlurb, /Billed per use by OpenRouter/);
+		assert.doesNotMatch(keyBlurb, /sign in with your/i);
+	}
+
+	// Older runtime without OpenRouter OAuth: stays in the API-key group, never promises sign-in.
+	const keyOnly = { ...openrouterRow, auth_methods: [keyMethod] };
+	assert.equal(providerGroup(keyOnly), "key");
+	assert.equal(rowActionLabel(keyOnly), "Add key");
+	assert.equal(addRowMeta(keyOnly), "Paste an API key");
+});
+
+test("Kimi rows, account names, tabs and blurbs say Kimi (Kimi Code plan), never Moonshot contradictions", () => {
+	assert.equal(providerGroup(kimiDualRow), "subscription");
+	assert.equal(accountNameOf(kimiDualRow), "Kimi");
+	assert.equal(addRowMeta(kimiDualRow), "Sign in with your Kimi account");
+	assert.doesNotMatch(addRowMeta(kimiDualRow), /Moonshot/);
+
+	const names = kimiDualRow.auth_methods.map(methodName);
+	assert.deepEqual(names, ["Sign in with a code", "WeChat sign-in", "API key"]);
+	assert.equal(new Set(names).size, names.length);
+	for (const name of names) assert.ok(!name.includes("Kimi"), name);
+
+	const kimiBlurb = methodBlurb(kimiDualRow.auth_methods[0], kimiDualRow);
+	assert.match(kimiBlurb, /Kimi Code/);
+	const keyBlurb = methodBlurb(kimiDualRow.auth_methods[2], kimiDualRow);
+	assert.match(keyBlurb, /Billed per use by Kimi/);
+	assert.doesNotMatch(keyBlurb, /sign in with your/i);
+
+	// Fixture row from an older backend also names Kimi consistently.
+	const fixtureKimi = census.find((row) => row.id === "kimi");
+	assert.equal(addRowMeta(fixtureKimi), "Sign in with your Kimi account");
+});
+
+test("providerLogo resolves OpenRouter and Kimi canonical, flavour and API-key IDs", () => {
+	const orLogo = providerLogo("openrouter");
+	assert.ok(orLogo?.endsWith("openrouter.png"), orLogo);
+	for (const id of [
+		"openrouter",
+		"openrouter-key",
+		"openrouter:api-key",
+		"openrouter-api-key",
+		"or",
+		"router",
+	]) {
+		assert.equal(providerLogo(id), orLogo, id);
+	}
+	const kimiLogo = providerLogo("kimi");
+	assert.ok(kimiLogo?.endsWith("kimi.png"), kimiLogo);
+	for (const id of [
+		"kimi",
+		"kimi-wechat",
+		"kimi:api-key",
+		"kimi-key",
+		"kimi-code",
+		"moonshot",
+	]) {
+		assert.equal(providerLogo(id), kimiLogo, id);
+	}
+});
+
+test("provider search finds OpenRouter and 'kimi code' even when backend search_aliases are sparse", () => {
+	assert.ok(matchesProviderSearch(openrouterRow, "openrouter"));
+	assert.ok(matchesProviderSearch(openrouterRow, "open router"));
+	assert.ok(matchesProviderSearch(kimiDualRow, "kimi"));
+	assert.ok(matchesProviderSearch(kimiDualRow, "kimi code"));
+	assert.ok(matchesProviderSearch(kimiDualRow, "kimi-code"));
+	assert.ok(!matchesProviderSearch(openrouterRow, "ollama"));
+
+	const groups = addRowsByGroup(
+		[openrouterRow, kimiDualRow],
+		null,
+		"kimi code",
+	);
+	assert.deepEqual(groups.subscription, [kimiDualRow]);
+	assert.deepEqual(groups.key, []);
+	const orGroups = addRowsByGroup(
+		[openrouterRow, kimiDualRow],
+		null,
+		"openrouter",
+	);
+	assert.deepEqual(orGroups.subscription, [openrouterRow]);
 });

@@ -62,6 +62,10 @@ const IDENTICAL_OK = new Map([
 		"Product feature name (Voice Lock), kept untranslated as the brand in every locale per ui.settings.speech.context.json; Settings → Speech voicing card title (local-operator-ui #2501).",
 	],
 	[
+		"ui.onboarding.signin.kimi.title",
+		"Product name (Kimi Code), kept as the brand in every locale per ui.onboarding.signin.kimi.title context note (brand product name for Kimi's coding-plan sign-in, kept untranslated in all 7 locales).",
+	],
+	[
 		"fr:ui.teamBridge.edit.topic",
 		"French cognate « Description », the native label, not an English stub; independently audited in i18n/receipts/d76a8497b66e-tb-edit-fr.json (all 70 target values read across seven locales). Scoped to this locale/key only.",
 	],

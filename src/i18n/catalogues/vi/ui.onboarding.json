@@ -56,12 +56,12 @@
 	"ui.onboarding.signin.chatgpt.action": "Đăng nhập bằng ChatGPT",
 	"ui.onboarding.signin.claude.action": "Đăng nhập bằng Claude",
 	"ui.onboarding.signin.connected": "Đã kết nối",
-	"ui.onboarding.signin.divider": "hoặc đăng nhập bằng gói đăng ký của bạn",
+	"ui.onboarding.signin.divider": "hoặc đăng nhập bằng tài khoản",
 	"ui.onboarding.signin.error.detail": "Phần thiết lập cần máy chủ này để đăng nhập cho bạn. Máy chủ thường khởi động trong vài giây.",
 	"ui.onboarding.signin.error.retry": "Thử lại",
 	"ui.onboarding.signin.error.title": "Không kết nối được tới máy chủ của Local Operator.",
 	"ui.onboarding.signin.more": "Cách kết nối khác",
-	"ui.onboarding.signin.more_detail": "Khóa API, mô hình cục bộ",
+	"ui.onboarding.signin.more_detail": "Tài khoản, khóa API, mô hình cục bộ",
 	"ui.onboarding.signin.radient.action": "Tiếp tục với Radient",
 	"ui.onboarding.signin.radient.action_add": "Thêm Radient",
 	"ui.onboarding.signin.radient.benefit.fallbacks": "Tự động chuyển sang mô hình dự phòng",
@@ -96,5 +96,8 @@
 	"ui.onboarding.meet.error.status_failed": "Không kiểm tra được trạng thái của {name}. Bạn có thể thử kiểm tra lại hoặc thử gặp cô ấy ngay.",
 	"ui.onboarding.meet.error.retry_status": "Thử lại",
 	"ui.onboarding.meet.error.try_again": "Thử lại",
-	"ui.onboarding.meet.action.opening": "Đang mở {name}…"
+	"ui.onboarding.meet.action.opening": "Đang mở {name}…",
+	"ui.onboarding.signin.kimi.meta": "Đăng nhập bằng tài khoản Kimi hoặc thêm khóa API",
+	"ui.onboarding.signin.kimi.title": "Kimi Code",
+	"ui.onboarding.signin.openrouter.meta": "Đăng nhập bằng OpenRouter hoặc thêm khóa API"
 }

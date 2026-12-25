@@ -221,5 +221,7 @@
 	"ui.providers.google_ai_ultra.use_account": "खाते का उपयोग करें",
 	"ui.providers.google_ai_ultra.selected_account": "चयनित खाता",
 	"ui.providers.google_ai_ultra.switch_failed": "खाता बदला नहीं जा सका।",
-	"ui.providers.sign_in.expired_gone": "यह साइन इन अब उपलब्ध नहीं है। फिर से शुरू करें।"
+	"ui.providers.sign_in.expired_gone": "यह साइन इन अब उपलब्ध नहीं है। फिर से शुरू करें।",
+	"ui.providers.provider_catalog.kimi_blurb": "अपने Kimi खाते से अपना Kimi Code प्लान इस्तेमाल करें।",
+	"ui.providers.provider_catalog.openrouter_blurb": "OpenRouter के क्रेडिट बैलेंस से जितना इस्तेमाल उतना भुगतान, निश्चित सब्सक्रिप्शन नहीं।"
 }

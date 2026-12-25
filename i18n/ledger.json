@@ -16119,30 +16119,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.onboarding",
-			"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
-			"target_sha256": "68d2745a1d06b6d04386cc2e2a9628760b5a1d94fab665eefabcf628a8c2b362",
+			"source_sha256": "875eab1a6b94c0922b9a3c90ba383342ec160b8f4e39e1ea224ea3b8d580bfb4",
+			"target_sha256": "2af3a21597a642256167a2ff4962ccd1fd3d05997ed23c37b481c63ef1210cda",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-es",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
+					"result": "clean",
+					"instance": "2eef68c94801",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
-						"nit": 1
+						"minor": 0,
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-es.json",
-					"receipt_sha256": "1b30d14bdd1ad785da5bee3dc5582c7b637ac567cc5bf8a2866256eb90c4a9cf",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/2eef68c94801.json",
+					"receipt_sha256": "d44ff870f2482e8e17cf4128a23bc1fbe4cd2100b6797d211fcfbbdb99f47c76",
+					"scope": "OpenRouter/Kimi onboarding delta (5 keys: added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta; changed signin.divider, signin.more_detail)"
 				}
 			],
 			"status": "audited",
@@ -16288,6 +16288,29 @@
 							"receipt_sha256": "bc92d0ecba8d74d908aa09e2ada68e6161d9e711b709af852e89bbd372ed8efd",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+					"target_sha256": "68d2745a1d06b6d04386cc2e2a9628760b5a1d94fab665eefabcf628a8c2b362",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-es.json",
+							"receipt_sha256": "1b30d14bdd1ad785da5bee3dc5582c7b637ac567cc5bf8a2866256eb90c4a9cf",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -17099,30 +17122,30 @@
 		{
 			"locale": "es",
 			"namespace": "ui.providers",
-			"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
-			"target_sha256": "d1bfaf3dbfbc712401f6b3d810f423b6936164a1f671d5c61364cd1371c655e1",
+			"source_sha256": "c5fb5ba60e69b9c103f929997c5d3e9ec806aff996b416fa266fd8c1a1e6e065",
+			"target_sha256": "ef635c4769af4e79b691ad28efad518d49cee3e12e5e760ce05230b0cfd3098d",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-es",
+					"instance": "928ccd844727",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-es.json",
-					"receipt_sha256": "1b30d14bdd1ad785da5bee3dc5582c7b637ac567cc5bf8a2866256eb90c4a9cf",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/928ccd844727.json",
+					"receipt_sha256": "efc324cdf47837506637ec155c6d5cdd6848ed61e47f9a23cdf38bb8cc747b7d",
+					"scope": "OpenRouter/Kimi provider catalog delta (2 keys: added provider_catalog.openrouter_blurb and provider_catalog.kimi_blurb)"
 				}
 			],
 			"status": "audited",
@@ -17350,6 +17373,29 @@
 							"receipt": "i18n/receipts/191667bbff6a-es.json",
 							"receipt_sha256": "62756b04c8a3074957f2657f0476b5d46b73d82471bc62c028a80ed204ab8c94",
 							"scope": "App-first phone access: 8 new and 4 revised strings"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+					"target_sha256": "d1bfaf3dbfbc712401f6b3d810f423b6936164a1f671d5c61364cd1371c655e1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-es.json",
+							"receipt_sha256": "1b30d14bdd1ad785da5bee3dc5582c7b637ac567cc5bf8a2866256eb90c4a9cf",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -39706,30 +39752,30 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.onboarding",
-			"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
-			"target_sha256": "68452d39e47a35809512be981e165a09115b10b1bf5909acbb11a43d04c05001",
+			"source_sha256": "875eab1a6b94c0922b9a3c90ba383342ec160b8f4e39e1ea224ea3b8d580bfb4",
+			"target_sha256": "d73576ec4bf85defd61c920214480993ba19fc550f8eeb8a8bebeeebed1fe299",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-fr",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
+					"result": "clean",
+					"instance": "522970cadff6",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-fr.json",
-					"receipt_sha256": "d00ab717c618cf32c09876f8539586ba8b30345cf568b3a91eaf95f17b0bdd4b",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/522970cadff6.json",
+					"receipt_sha256": "f8a4e38a1b30f4447e11998d37603827c6ab5564d2857beaef2d217ac3fc0f6c",
+					"scope": "OpenRouter/Kimi onboarding delta (5 keys: added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta; changed signin.divider, signin.more_detail)"
 				}
 			],
 			"status": "audited",
@@ -39913,6 +39959,29 @@
 							"receipt_sha256": "5cb72ec63e8bebf12d615d939c8fc18d538ac3864f933b3f4d6a6b69ac6b1d28",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+					"target_sha256": "68452d39e47a35809512be981e165a09115b10b1bf5909acbb11a43d04c05001",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-fr.json",
+							"receipt_sha256": "d00ab717c618cf32c09876f8539586ba8b30345cf568b3a91eaf95f17b0bdd4b",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -40724,31 +40793,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.providers",
-			"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
-			"target_sha256": "ab598d1828f034b84f082430df81d76a4fa6ec7441bf4e4d4d1e093d91ee872b",
+			"source_sha256": "c5fb5ba60e69b9c103f929997c5d3e9ec806aff996b416fa266fd8c1a1e6e065",
+			"target_sha256": "3d6c3e02c93ef840fca5d6e5c72b8d7d176f09060b0f33fa14241777440df474",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"status": "audited",
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-fr",
+					"instance": "314f1665fc58",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-fr.json",
-					"receipt_sha256": "d00ab717c618cf32c09876f8539586ba8b30345cf568b3a91eaf95f17b0bdd4b",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/314f1665fc58.json",
+					"receipt_sha256": "0de7c8c09782d4addee43f21e1ea8f478cb79401dd73255d054ed1621750f325",
+					"scope": "OpenRouter/Kimi provider catalog delta (2 keys: added provider_catalog.openrouter_blurb and provider_catalog.kimi_blurb)"
 				}
 			],
 			"superseded": [
@@ -40975,6 +41044,29 @@
 							"receipt": "i18n/receipts/191667bbff6a-fr.json",
 							"receipt_sha256": "52a63cfeac7ac3ba33ed6bdec615032b4d7c231fa405914086881ea158a0262b",
 							"scope": "App-first phone access: 8 new and 4 revised strings"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+					"target_sha256": "ab598d1828f034b84f082430df81d76a4fa6ec7441bf4e4d4d1e093d91ee872b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-fr.json",
+							"receipt_sha256": "d00ab717c618cf32c09876f8539586ba8b30345cf568b3a91eaf95f17b0bdd4b",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -63419,30 +63511,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.onboarding",
-			"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
-			"target_sha256": "58c1ff37ede0c3d9896e859de2064472b2fd48f51369696eb2c9f21104c28c2b",
+			"source_sha256": "875eab1a6b94c0922b9a3c90ba383342ec160b8f4e39e1ea224ea3b8d580bfb4",
+			"target_sha256": "a74a82d1d54e09a228fd30c05246ea0973c2f2bf077cdca13c566382a61df906",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-hi",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
+					"result": "clean",
+					"instance": "72655f781e4f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-hi.json",
-					"receipt_sha256": "1cd6044b255b0dad8a28657369a784cc08fda6c141f31a863403232d2f236416",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/72655f781e4f.json",
+					"receipt_sha256": "81cc567151bdfa442bbc77ec0576ffc34cb9af293cb1b1e81afce499d34f3aca",
+					"scope": "OpenRouter/Kimi onboarding delta (5 keys: added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta; changed signin.divider, signin.more_detail)"
 				}
 			],
 			"status": "audited",
@@ -63586,6 +63678,29 @@
 							"receipt_sha256": "5a170ac09c88ecedae7023595c2329ca779af0c6182e2b37d0b5c867507635e9",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+					"target_sha256": "58c1ff37ede0c3d9896e859de2064472b2fd48f51369696eb2c9f21104c28c2b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-hi.json",
+							"receipt_sha256": "1cd6044b255b0dad8a28657369a784cc08fda6c141f31a863403232d2f236416",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -64390,30 +64505,30 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.providers",
-			"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
-			"target_sha256": "2d87571e8199c454c414025ddf09ded9317eb87b7b1582a775def9949dd9ce6c",
+			"source_sha256": "c5fb5ba60e69b9c103f929997c5d3e9ec806aff996b416fa266fd8c1a1e6e065",
+			"target_sha256": "3050673bf09810de78e67b6892595a37d289fd1732613bf1c104dc6cbfc451dd",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-hi",
+					"instance": "b711395d4169",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-hi.json",
-					"receipt_sha256": "1cd6044b255b0dad8a28657369a784cc08fda6c141f31a863403232d2f236416",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/b711395d4169.json",
+					"receipt_sha256": "c6c8bb4b01ea647884fc4a93ea1c6fe4a57c8ffd2656e637b37b72298fbef797",
+					"scope": "OpenRouter/Kimi provider catalog delta (2 keys: added provider_catalog.openrouter_blurb and provider_catalog.kimi_blurb)"
 				}
 			],
 			"status": "audited",
@@ -64642,6 +64757,29 @@
 							"receipt": "i18n/receipts/191667bbff6a-hi.json",
 							"receipt_sha256": "fa7be024bf5af94fd3872f16e8d32c10657b8362e8d86841591defc617553336",
 							"scope": "App-first phone access: 8 new and 4 revised strings"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+					"target_sha256": "2d87571e8199c454c414025ddf09ded9317eb87b7b1582a775def9949dd9ce6c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-hi.json",
+							"receipt_sha256": "1cd6044b255b0dad8a28657369a784cc08fda6c141f31a863403232d2f236416",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -86656,30 +86794,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.onboarding",
-			"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
-			"target_sha256": "b29b5a2420fb4b5bbd05e883e8bd4592607082dc4014e762bd0c5390d383d4a4",
+			"source_sha256": "875eab1a6b94c0922b9a3c90ba383342ec160b8f4e39e1ea224ea3b8d580bfb4",
+			"target_sha256": "1f3205b64ef2ed92f8ef638209abf2698e44ef2b90b25b1187c74e5897d592ba",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
-					"result": "clean-with-findings",
-					"instance": "de7e209a2f07-ru",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
+					"result": "clean",
+					"instance": "4a9927b45448",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 2,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-ru.json",
-					"receipt_sha256": "ed679f3d6cddc24b73b051eef676a749b7dcd4d6de007b0d10e9227061f48c29",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/4a9927b45448.json",
+					"receipt_sha256": "a857552f50caadc69a71995fa1affd9d11e15a21eaf881cecd272ee1776d41e4",
+					"scope": "OpenRouter/Kimi onboarding delta (5 keys: added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta; changed signin.divider, signin.more_detail)"
 				}
 			],
 			"status": "audited",
@@ -86823,6 +86961,29 @@
 							"receipt_sha256": "3572cc8d5c885207cf06847b1cfc6d3544104aca046197275b18dc6f6d8bb922",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+					"target_sha256": "b29b5a2420fb4b5bbd05e883e8bd4592607082dc4014e762bd0c5390d383d4a4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean-with-findings",
+							"instance": "de7e209a2f07-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-ru.json",
+							"receipt_sha256": "ed679f3d6cddc24b73b051eef676a749b7dcd4d6de007b0d10e9227061f48c29",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -87628,30 +87789,30 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.providers",
-			"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
-			"target_sha256": "97dcc09850e42b4084afa8aaca238510ae4484667c08400793f4364af5fdce44",
+			"source_sha256": "c5fb5ba60e69b9c103f929997c5d3e9ec806aff996b416fa266fd8c1a1e6e065",
+			"target_sha256": "e0c27545384d71e0325e82b755b9915227c5f7b3e61399b613c0a2acd17a3cd2",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-ru",
+					"instance": "829a143a51b1",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-ru.json",
-					"receipt_sha256": "ed679f3d6cddc24b73b051eef676a749b7dcd4d6de007b0d10e9227061f48c29",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/829a143a51b1.json",
+					"receipt_sha256": "cca2baea300327850aed6e6e7afafca7638d527a71ddb059d98669440ce0899e",
+					"scope": "OpenRouter/Kimi provider catalog delta (2 keys: added provider_catalog.openrouter_blurb and provider_catalog.kimi_blurb)"
 				}
 			],
 			"status": "audited",
@@ -87879,6 +88040,29 @@
 							"receipt": "i18n/receipts/191667bbff6a-ru.json",
 							"receipt_sha256": "b8a73d7637b91ef037c0b4650496c9e2dd45cdbf2304932937bae1cdb540cc8c",
 							"scope": "App-first phone access: 8 new and 4 revised strings"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+					"target_sha256": "97dcc09850e42b4084afa8aaca238510ae4484667c08400793f4364af5fdce44",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-ru.json",
+							"receipt_sha256": "ed679f3d6cddc24b73b051eef676a749b7dcd4d6de007b0d10e9227061f48c29",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -110127,30 +110311,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.onboarding",
-			"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
-			"target_sha256": "7b3eb63e8a6f07f97384c9a7c544ff296c77f23ca4ad32ae621b253498246250",
+			"source_sha256": "875eab1a6b94c0922b9a3c90ba383342ec160b8f4e39e1ea224ea3b8d580bfb4",
+			"target_sha256": "7c48925cf85ed06aa64b646ba4ad03801d444d3b38e4f7e839fbc969378d56a7",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-ur",
+					"instance": "8721272a3901",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-ur.json",
-					"receipt_sha256": "eba72e20301ca972cb2c309b1fe9b7b5ed33c8bb3a03803fd9044b1448a9a5c6",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/8721272a3901.json",
+					"receipt_sha256": "adcc36a98c5fdc0c2bd001b3f55c4acc40dc1b0e047b7829a735fa2a4b7ac6e6",
+					"scope": "OpenRouter/Kimi onboarding delta (5 keys: added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta; changed signin.divider, signin.more_detail)"
 				}
 			],
 			"status": "audited",
@@ -110238,6 +110422,29 @@
 							"receipt_sha256": "27874eff8795d620cff6803830290d62abc6732d4bf974ee5af7d714777ce4fe",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+					"target_sha256": "7b3eb63e8a6f07f97384c9a7c544ff296c77f23ca4ad32ae621b253498246250",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-ur.json",
+							"receipt_sha256": "eba72e20301ca972cb2c309b1fe9b7b5ed33c8bb3a03803fd9044b1448a9a5c6",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -111043,30 +111250,30 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.providers",
-			"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
-			"target_sha256": "9387bad1e1f76fb624b641cb1aade966921d4e16a4d891cb329546c28941d491",
+			"source_sha256": "c5fb5ba60e69b9c103f929997c5d3e9ec806aff996b416fa266fd8c1a1e6e065",
+			"target_sha256": "3fa923eb84895d1a88d929f9eefbcaa4456f5ec4dbcc206a3240e3107cf6f071",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-ur",
+					"instance": "9642e7435f30",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-ur.json",
-					"receipt_sha256": "eba72e20301ca972cb2c309b1fe9b7b5ed33c8bb3a03803fd9044b1448a9a5c6",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/9642e7435f30.json",
+					"receipt_sha256": "c46380eb027ac237de02c10e465da45b655b127a0e8b634fa8c4257e2e072883",
+					"scope": "OpenRouter/Kimi provider catalog delta (2 keys: added provider_catalog.openrouter_blurb and provider_catalog.kimi_blurb)"
 				}
 			],
 			"status": "audited",
@@ -111295,6 +111502,29 @@
 							"receipt": "i18n/receipts/191667bbff6a-ur.json",
 							"receipt_sha256": "349860f0c3c743da0e7ce75187dc960ecbba93b7e74ddabee316fae3e58ea08d",
 							"scope": "App-first phone access: 8 new and 4 revised strings"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+					"target_sha256": "9387bad1e1f76fb624b641cb1aade966921d4e16a4d891cb329546c28941d491",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-ur.json",
+							"receipt_sha256": "eba72e20301ca972cb2c309b1fe9b7b5ed33c8bb3a03803fd9044b1448a9a5c6",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -133668,30 +133898,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.onboarding",
-			"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
-			"target_sha256": "ec4ac39f81fb01b3607359506708271c054cd03dbada67ba531b6aabcdbf8e27",
+			"source_sha256": "875eab1a6b94c0922b9a3c90ba383342ec160b8f4e39e1ea224ea3b8d580bfb4",
+			"target_sha256": "efe907d0d4caafa583bb1a9d5510991b743a6a4a65367f2e4a57f3fffb921f75",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-vi",
+					"instance": "6ce718704cbd",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-vi.json",
-					"receipt_sha256": "1023367be55e97703bd7c27a89bacf06e3f77dbc957efb7af096def278053c98",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/6ce718704cbd.json",
+					"receipt_sha256": "1a53313929b4c7788bf90301e8b9ef502471314b19d2ab8f10a3435ad7f6d9fe",
+					"scope": "OpenRouter/Kimi onboarding delta (5 keys: added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta; changed signin.divider, signin.more_detail)"
 				}
 			],
 			"status": "audited",
@@ -133835,6 +134065,29 @@
 							"receipt_sha256": "0ba4f883d13b68c99fc25b41a3c8510f6802569dd3c154a2c010d645be036c94",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+					"target_sha256": "ec4ac39f81fb01b3607359506708271c054cd03dbada67ba531b6aabcdbf8e27",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-vi.json",
+							"receipt_sha256": "1023367be55e97703bd7c27a89bacf06e3f77dbc957efb7af096def278053c98",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -134711,30 +134964,30 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.providers",
-			"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
-			"target_sha256": "35ca34002644fe0634570d8494c66aceefbe4da20002f99ca2ae54d1009adebe",
+			"source_sha256": "c5fb5ba60e69b9c103f929997c5d3e9ec806aff996b416fa266fd8c1a1e6e065",
+			"target_sha256": "b3c401936d058b681c22ca0e4cf6a4df9bf46252a694c735e9a3f74987c5431f",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-vi",
+					"instance": "e0fcfd5d939f",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-vi.json",
-					"receipt_sha256": "1023367be55e97703bd7c27a89bacf06e3f77dbc957efb7af096def278053c98",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/e0fcfd5d939f.json",
+					"receipt_sha256": "812b0f0301fb01d6a117b0e33d014e4a53e5a3d617944f3afcfe7a8d76cbb0d2",
+					"scope": "OpenRouter/Kimi provider catalog delta (2 keys: added provider_catalog.openrouter_blurb and provider_catalog.kimi_blurb)"
 				}
 			],
 			"status": "audited",
@@ -135021,6 +135274,29 @@
 							"receipt": "i18n/receipts/191667bbff6a-vi.json",
 							"receipt_sha256": "6f35f6063b0ffbf2264332e18867cdbf01483c6e739007cdcee728b8c9691702",
 							"scope": "App-first phone access: 8 new and 4 revised strings"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+					"target_sha256": "35ca34002644fe0634570d8494c66aceefbe4da20002f99ca2ae54d1009adebe",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-vi.json",
+							"receipt_sha256": "1023367be55e97703bd7c27a89bacf06e3f77dbc957efb7af096def278053c98",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -157854,30 +158130,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.onboarding",
-			"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
-			"target_sha256": "78b63ab27da7b6f7cef59df61757552bb29ac293cf4cab624caab35f0f1a3651",
+			"source_sha256": "875eab1a6b94c0922b9a3c90ba383342ec160b8f4e39e1ea224ea3b8d580bfb4",
+			"target_sha256": "335c3331b00a7ac63c8af2050ca2ee857d20ae0d0ccf37d08a0741196c96626c",
 			"translator": {
-				"agent": "lopdev coder",
-				"model": "anthropic/claude-opus-5-5",
-				"date": "2026-11-24",
-				"note": "Mixed provenance: PR #2090 keys by coders 40f82e5cce9f and 9e57a7032564 (round-1 remediation, incl. auditor 467ef008be89 fixes); other keys by coder 4d5802c5f0fc (2026-11-09)."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-zh-CN",
+					"instance": "98980fc9ccb5",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-zh-CN.json",
-					"receipt_sha256": "70b6bb835dc4d5122c1ac59b2d7f30ddd4315c0558e6811f95c35393b7eda39d",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/98980fc9ccb5.json",
+					"receipt_sha256": "30ac0f582b39f0985654f36eac66d379a4c4733a877201ad6550320a3c728cb6",
+					"scope": "OpenRouter/Kimi onboarding delta (5 keys: added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta; changed signin.divider, signin.more_detail)"
 				}
 			],
 			"status": "audited",
@@ -158062,6 +158338,29 @@
 							"receipt_sha256": "19a41bfbf45357a06ffa3df94231c49bd9c7c843d7f3efaa4a21e352e0b226fd",
 							"scope": "PR #2090 round 2: 10 delta keys audited in full; other PR keys re-read, byte-identical to round-1 auditor values; rest carried",
 							"note": "PR #2090 i18n audit round 2 (auditor 2958f40c0e94); translator and auditor same model (anthropic/claude-opus-5-5), session-independent only. Receipt lists findings and dispositions."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "483a58fc454f307141fa5c60b67386ffa93c84a5616aa00b944a8d6f8e804b08",
+					"target_sha256": "78b63ab27da7b6f7cef59df61757552bb29ac293cf4cab624caab35f0f1a3651",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-zh-CN.json",
+							"receipt_sha256": "70b6bb835dc4d5122c1ac59b2d7f30ddd4315c0558e6811f95c35393b7eda39d",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"
@@ -158921,30 +159220,30 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.providers",
-			"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
-			"target_sha256": "990d4cf78e419a0320754a44372b7227315f8a607b8e3794bda80ff5bfbf6690",
+			"source_sha256": "c5fb5ba60e69b9c103f929997c5d3e9ec806aff996b416fa266fd8c1a1e6e065",
+			"target_sha256": "0c642e24fc0ea6ae965707c57d741eaaab1d736b77938507ad5df960cb4263f9",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-12-10",
-				"note": "Phone onboarding delta translated in coder session 1aa2a73efcbe; existing unrelated strings unchanged."
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-25",
+				"note": "On feat/openrouter-provider-onboarding, translated 7 keys in all 7 locales: ui.onboarding added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta and updated signin.divider, signin.more_detail; ui.providers added provider_catalog.openrouter_blurb and kimi_blurb."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "google/gemini-3.1-pro",
-					"date": "2026-12-14",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de7e209a2f07-zh-CN",
+					"instance": "bd3100908fc0",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de7e209a2f07-zh-CN.json",
-					"receipt_sha256": "70b6bb835dc4d5122c1ac59b2d7f30ddd4315c0558e6811f95c35393b7eda39d",
-					"scope": "onboarding/Aida wake/inline-UI hardening delta"
+					"receipt": "i18n/receipts/bd3100908fc0.json",
+					"receipt_sha256": "7afefe4cdcef342b5fc6d1915c30726fd67f6778ac7e50e321e696cd2f6b0294",
+					"scope": "OpenRouter/Kimi provider catalog delta (2 keys: added provider_catalog.openrouter_blurb and provider_catalog.kimi_blurb)"
 				}
 			],
 			"status": "audited",
@@ -159197,6 +159496,29 @@
 							"receipt": "i18n/receipts/191667bbff6a-zh-CN.json",
 							"receipt_sha256": "3b4f68db850532d1526b41c1a12c6ded1d8e14a9502ee447222df04b2f17ba4b",
 							"scope": "App-first phone access: 8 new and 4 revised strings"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b01c5e5e0d10cd23c0b9aeb586430b8c53384989e15497d025c1c1a1eb960700",
+					"target_sha256": "990d4cf78e419a0320754a44372b7227315f8a607b8e3794bda80ff5bfbf6690",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "google/gemini-3.1-pro",
+							"date": "2026-12-14",
+							"result": "clean",
+							"instance": "de7e209a2f07-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de7e209a2f07-zh-CN.json",
+							"receipt_sha256": "70b6bb835dc4d5122c1ac59b2d7f30ddd4315c0558e6811f95c35393b7eda39d",
+							"scope": "onboarding/Aida wake/inline-UI hardening delta"
 						}
 					],
 					"status": "audited"

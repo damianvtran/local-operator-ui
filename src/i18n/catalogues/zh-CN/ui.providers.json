@@ -221,5 +221,7 @@
 	"ui.providers.google_ai_ultra.use_account": "使用此账户",
 	"ui.providers.google_ai_ultra.selected_account": "已选账户",
 	"ui.providers.google_ai_ultra.switch_failed": "无法切换账户。",
-	"ui.providers.sign_in.expired_gone": "此次登录已不再可用。重新开始。"
+	"ui.providers.sign_in.expired_gone": "此次登录已不再可用。重新开始。",
+	"ui.providers.provider_catalog.kimi_blurb": "通过Kimi账户使用Kimi Code订阅。",
+	"ui.providers.provider_catalog.openrouter_blurb": "按量付费，从OpenRouter额度余额扣除，而非固定订阅。"
 }

@@ -954,13 +954,18 @@ const BINDING = [
 		"steps/connect-provider-step.tsx",
 	],
 	[
-		"ui.onboarding.signin.chatgpt.action",
-		"Log in with ChatGPT",
+		"ui.onboarding.signin.auth_unavailable.detail",
+		"Restart or update Local Operator's backend, or skip setup and add API keys in Settings.",
 		"steps/connect-provider-step.tsx",
 	],
 	[
-		"ui.onboarding.signin.claude.action",
-		"Log in with Claude",
+		"ui.onboarding.signin.auth_unavailable.open_settings",
+		"Open Settings",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.auth_unavailable.title",
+		"In-app sign-in isn't available with this backend version.",
 		"steps/connect-provider-step.tsx",
 	],
 	[
@@ -968,10 +973,9 @@ const BINDING = [
 		"Connected",
 		"steps/connect-provider-step.tsx",
 	],
-	["ui.onboarding.signin.connected", "Connected", "steps/search-api-step.tsx"],
 	[
 		"ui.onboarding.signin.divider",
-		"or log in with your subscription",
+		"or sign in with an account",
 		"steps/connect-provider-step.tsx",
 	],
 	[
@@ -990,13 +994,33 @@ const BINDING = [
 		"steps/connect-provider-step.tsx",
 	],
 	[
+		"ui.onboarding.signin.kimi.meta",
+		"Sign in with your Kimi account or add an API key",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.kimi.title",
+		"Kimi Code",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.loading",
+		"Loading sign-in options…",
+		"steps/connect-provider-step.tsx",
+	],
+	[
 		"ui.onboarding.signin.more",
 		"Other ways to connect",
 		"steps/connect-provider-step.tsx",
 	],
 	[
 		"ui.onboarding.signin.more_detail",
-		"API keys, local models",
+		"Accounts, API keys, local models",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.onboarding.signin.openrouter.meta",
+		"Sign in with OpenRouter or add an API key",
 		"steps/connect-provider-step.tsx",
 	],
 	[
@@ -1035,10 +1059,21 @@ const BINDING = [
 		"steps/connect-provider-step.tsx",
 	],
 	[
-		"ui.onboarding.signin.subscriptions_note",
-		"Uses your ChatGPT Plus or Pro, or Claude Pro or Max plan. No extra charge.",
+		"ui.onboarding.signin.waiting",
+		"Waiting for browser",
 		"steps/connect-provider-step.tsx",
 	],
+	[
+		"ui.providers.provider_grid.close",
+		"Close",
+		"steps/connect-provider-step.tsx",
+	],
+	[
+		"ui.providers.provider_grid.row_action",
+		"{action}: {brand}",
+		"steps/connect-provider-step.tsx",
+	],
+	["ui.onboarding.signin.connected", "Connected", "steps/search-api-step.tsx"],
 	[
 		"ui.onboarding.signin.subtitle",
 		"Radient powers your agents with smarter tools, search and model fallbacks. Bring your ChatGPT or Claude plan along too.",
@@ -1067,32 +1102,7 @@ const BINDING = [
 	[
 		"ui.onboarding.signin.waiting",
 		"Waiting for browser",
-		"steps/connect-provider-step.tsx",
-	],
-	[
-		"ui.onboarding.signin.waiting",
-		"Waiting for browser",
 		"steps/search-api-step.tsx",
-	],
-	[
-		"ui.onboarding.signin.loading",
-		"Loading sign-in options…",
-		"steps/connect-provider-step.tsx",
-	],
-	[
-		"ui.onboarding.signin.auth_unavailable.title",
-		"In-app sign-in isn't available with this backend version.",
-		"steps/connect-provider-step.tsx",
-	],
-	[
-		"ui.onboarding.signin.auth_unavailable.detail",
-		"Restart or update Local Operator's backend, or skip setup and add API keys in Settings.",
-		"steps/connect-provider-step.tsx",
-	],
-	[
-		"ui.onboarding.signin.auth_unavailable.open_settings",
-		"Open Settings",
-		"steps/connect-provider-step.tsx",
 	],
 	[
 		"ui.onboarding.default_model.error.load_failed",
@@ -1206,6 +1216,14 @@ const PARAM_SITES = [
 	["ui.onboarding.search.row.not_saved", [["message", "message"]]],
 	["ui.onboarding.search.row.saving", [["name", "credential.name"]]],
 	["ui.onboarding.search.row.get_your", [["name", "credential.name"]]],
+	[
+		"ui.providers.provider_grid.row_action",
+		[
+			["action", "actionLabel"],
+			["brand", "title"],
+		],
+		"steps/connect-provider-step.tsx",
+	],
 ];
 
 /**

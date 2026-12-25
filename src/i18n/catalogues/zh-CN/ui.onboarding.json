@@ -56,12 +56,12 @@
 	"ui.onboarding.signin.chatgpt.action": "使用ChatGPT登录",
 	"ui.onboarding.signin.claude.action": "使用Claude登录",
 	"ui.onboarding.signin.connected": "已连接",
-	"ui.onboarding.signin.divider": "或使用你的订阅登录",
+	"ui.onboarding.signin.divider": "或使用账号登录",
 	"ui.onboarding.signin.error.detail": "设置需要它来为你登录。它通常几秒内就会启动。",
 	"ui.onboarding.signin.error.retry": "重试",
 	"ui.onboarding.signin.error.title": "无法连接Local Operator的服务器。",
 	"ui.onboarding.signin.more": "其他连接方式",
-	"ui.onboarding.signin.more_detail": "API密钥、本地模型",
+	"ui.onboarding.signin.more_detail": "账号、API密钥、本地模型",
 	"ui.onboarding.signin.radient.action": "使用Radient继续",
 	"ui.onboarding.signin.radient.action_add": "添加Radient",
 	"ui.onboarding.signin.radient.benefit.fallbacks": "自动切换备用模型",
@@ -96,5 +96,8 @@
 	"ui.onboarding.meet.error.status_failed": "无法检查{name}的状态。可以重新检查，或现在就去认识她。",
 	"ui.onboarding.meet.error.retry_status": "重试",
 	"ui.onboarding.meet.error.try_again": "重试",
-	"ui.onboarding.meet.action.opening": "正在打开{name}……"
+	"ui.onboarding.meet.action.opening": "正在打开{name}……",
+	"ui.onboarding.signin.kimi.meta": "使用Kimi账户登录，或添加API密钥",
+	"ui.onboarding.signin.kimi.title": "Kimi Code",
+	"ui.onboarding.signin.openrouter.meta": "使用OpenRouter登录，或添加API密钥"
 }

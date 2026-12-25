@@ -1119,5 +1119,15 @@
 	"ui.providers.sign_in.expired_gone": {
 		"role": "Status message when the backend no longer holds an in-flight OAuth sign-in operation",
 		"tone": "Factual, clear next step"
+	},
+	"ui.providers.provider_catalog.kimi_blurb": {
+		"role": "Method explanation under the Kimi sign-in action, and inline provider card description",
+		"tone": "Plain, factual, reassuring about billing",
+		"note": "Names the Kimi Code coding plan and the reader's Kimi account; no API key is required for this sign-in route. 'Kimi Code' and 'Kimi' are product names: keep them untranslated. Followed in the provider panel by a sentence saying the user will get a code to enter on the provider's page, so do not mention codes here."
+	},
+	"ui.providers.provider_catalog.openrouter_blurb": {
+		"role": "Method explanation under the OpenRouter browser sign-in action, and inline provider card description",
+		"tone": "Plain, factual, clear about pay-as-you-go billing",
+		"note": "OpenRouter is a pay-as-you-go model gateway billed from a prepaid credits balance, NOT a flat subscription plan; preserve that contrast ('not a flat subscription'). Keep 'OpenRouter' untranslated. In the provider panel a short sentence saying it opens in the reader's browser is appended after a space."
 	}
 }

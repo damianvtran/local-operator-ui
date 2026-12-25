@@ -1627,3 +1627,369 @@ export const ConnectDialog: Story = {
 		</Bridge>
 	),
 };
+
+/* --------------------------------- OpenRouter OAuth + key and Kimi Code (new) */
+
+/*
+ * The wire shape the OpenRouter OAuth runtime serves (companion backend PR):
+ * canonical `openrouter` row folds `openrouter-key` (store_credentials_as) into
+ * two methods, `openrouter` browser OAuth and `openrouter-key` API key, so the
+ * row belongs to `subscription` ("Log in with an account") with tabs
+ * "Browser sign-in" / "API key". `kimi` carries its device-code Kimi account
+ * OAuth (Kimi Code plan), `kimi-wechat` and the synthesized `kimi:api-key`.
+ */
+const OPENROUTER_OAUTH_ROW: DesktopProvider = {
+	id: "openrouter",
+	name: "OpenRouter",
+	brand: "OpenRouter",
+	storage_id: "openrouter",
+	search_aliases: ["or", "router", "open router"],
+	auth_methods: [
+		{
+			id: "openrouter",
+			method_id: "openrouter",
+			label: "OpenRouter",
+			kind: "browser",
+			requires_secret_input: false,
+			paste_fallback: false,
+			suggested_model: {
+				id: "anthropic/claude-opus-5.5",
+				name: "Claude Opus 5.5",
+			},
+		},
+		{
+			id: "openrouter-key",
+			method_id: "openrouter-key",
+			label: "OpenRouter (API key)",
+			kind: "api_key",
+			requires_secret_input: true,
+			paste_fallback: false,
+			suggested_model: {
+				id: "anthropic/claude-opus-5.5",
+				name: "Claude Opus 5.5",
+			},
+		},
+	],
+	local: false,
+	credential_optional: false,
+	has_credential: false,
+	configured: false,
+	stored_credentials: 0,
+	suggested_model: { id: "anthropic/claude-opus-5.5", name: "Claude Opus 5.5" },
+} as DesktopProvider;
+
+const KIMI_CODE_ROW: DesktopProvider = {
+	id: "kimi",
+	name: "Kimi (Moonshot)",
+	brand: "Kimi",
+	storage_id: "kimi",
+	search_aliases: ["moonshot", "k2", "k3", "kimi code", "kimi-code"],
+	auth_methods: [
+		{
+			id: "kimi",
+			method_id: "kimi",
+			label: "Kimi (Moonshot)",
+			kind: "device",
+			requires_secret_input: false,
+			paste_fallback: false,
+			suggested_model: { id: "k3.2-flash", name: "Kimi K3.2 Flash" },
+		},
+		{
+			id: "kimi-wechat",
+			method_id: "kimi-wechat",
+			label: "Kimi (WeChat sign-in)",
+			kind: "device",
+			requires_secret_input: false,
+			paste_fallback: false,
+			suggested_model: { id: "k3.2-flash", name: "Kimi K3.2 Flash" },
+		},
+		{
+			id: "kimi",
+			method_id: "kimi:api-key",
+			label: "API key",
+			kind: "api_key",
+			requires_secret_input: true,
+			paste_fallback: false,
+			suggested_model: {
+				id: "kimi-k3.1-pro",
+				name: "Kimi K3.1 Pro (Moonshot API)",
+			},
+		},
+	],
+	local: false,
+	credential_optional: false,
+	has_credential: false,
+	configured: false,
+	stored_credentials: 0,
+	suggested_model: {
+		id: "kimi-k3.1-pro",
+		name: "Kimi K3.1 Pro (Moonshot API)",
+	},
+} as DesktopProvider;
+
+const OAUTH_CENSUS: DesktopProvider[] = CENSUS.map((row) =>
+	row.id === "openrouter"
+		? OPENROUTER_OAUTH_ROW
+		: row.id === "kimi"
+			? KIMI_CODE_ROW
+			: row,
+);
+
+const oauthConnected = (
+	ids: string[],
+	extra: Record<string, Partial<DesktopProvider>> = {},
+): DesktopProvider[] =>
+	OAUTH_CENSUS.map((row) =>
+		ids.includes(row.id)
+			? {
+					...row,
+					has_credential: true,
+					configured: true,
+					stored_credentials: 1,
+					...extra[row.id],
+				}
+			: row,
+	);
+
+const OPTS_OPENROUTER_FIRST_RUN: BridgeOptions = { providers: OAUTH_CENSUS };
+const OPENROUTER_ROW_SIGN_IN = /Sign in: OpenRouter/;
+const KIMI_ROW_SIGN_IN = /Sign in: Kimi Code/;
+const TAB_BROWSER_SIGN_IN = "Browser sign-in";
+const TAB_API_KEY = "API key";
+const RX_OPENROUTER_CREDITS = /OpenRouter credits balance/;
+const RX_CONTINUE_IN_BROWSER = /Continue in browser/;
+const RX_OPENROUTER_API_KEY_LABEL = /OpenRouter API key/i;
+const RX_KIMI_CODE_BLURB = /Kimi Code plan through your Kimi account/;
+const RX_GET_A_SIGN_IN_CODE = /Get a sign-in code/;
+const RX_SIGN_IN_OPENROUTER_ANY = /Sign in: OpenRouter/;
+const RX_SIGN_IN_AGAIN = /Sign in again/;
+
+const assertBothTabs = async (first: string, second: string) => {
+	await waitFor(
+		() => {
+			const tabs = [...document.querySelectorAll('[role="tab"]')].map((el) =>
+				el.textContent?.trim(),
+			);
+			if (!tabs.includes(first) || !tabs.includes(second)) {
+				throw new Error(`expected tabs ${first} and ${second}, saw ${tabs}`);
+			}
+		},
+		{ timeout: 15000 },
+	);
+	if ((window.__openedAuth ?? []).length !== 0) {
+		throw new Error(
+			"opening a chooser-first well must not open a browser flow",
+		);
+	}
+};
+
+/** Step 1 fresh: OpenRouter and Kimi Code are visible logo rows, one click from sign-in or key. */
+export const OnboardingStep1OpenRouterKimi: Story = {
+	render: () => (
+		<Bridge options={OPTS_OPENROUTER_FIRST_RUN}>
+			<div className="h-screen bg-canvas">
+				<OnboardingAt step={OnboardingStep.CONNECT_PROVIDER} />
+			</div>
+		</Bridge>
+	),
+	play: async () => {
+		await screen.findByText("Sign in with OpenRouter or add an API key");
+		await screen.findByText("Sign in with your Kimi account or add an API key");
+		await screen.findByText("Kimi Code");
+		for (const [id, file] of [
+			["openrouter", "openrouter.png"],
+			["openai", "openai.png"],
+			["anthropic", "anthropic.png"],
+			["kimi", "kimi.png"],
+		] as const) {
+			const li = document.querySelector(`[data-provider-id="${id}"]`);
+			const img = li?.querySelector("img");
+			if (!img || !img.src.includes(file)) {
+				throw new Error(`${id} row must render its ${file} brand logo`);
+			}
+		}
+		if (screen.queryByRole("button", { name: "Continue" })) {
+			throw new Error("Continue must stay hidden until a provider connects");
+		}
+	},
+};
+
+/** Step 1 with OpenRouter's well open on the Browser sign-in tab (nothing auto-launched). */
+export const OnboardingStep1OpenRouterBrowserWell: Story = {
+	render: () => (
+		<Bridge options={OPTS_OPENROUTER_FIRST_RUN}>
+			<div className="h-screen bg-canvas">
+				<OnboardingAt step={OnboardingStep.CONNECT_PROVIDER} />
+			</div>
+		</Bridge>
+	),
+	play: async () => {
+		await userEvent.click(
+			await screen.findByRole("button", { name: OPENROUTER_ROW_SIGN_IN }),
+		);
+		await assertBothTabs(TAB_BROWSER_SIGN_IN, TAB_API_KEY);
+		await waitForState("idle");
+		await screen.findByText(RX_OPENROUTER_CREDITS);
+		await screen.findByRole("button", { name: RX_CONTINUE_IN_BROWSER });
+	},
+};
+
+/** Step 1 with OpenRouter's well open on the API-key tab, one click from Browser sign-in. */
+export const OnboardingStep1OpenRouterApiKeyTab: Story = {
+	render: () => (
+		<Bridge options={OPTS_OPENROUTER_FIRST_RUN}>
+			<div className="h-screen bg-canvas">
+				<OnboardingAt step={OnboardingStep.CONNECT_PROVIDER} />
+			</div>
+		</Bridge>
+	),
+	play: async () => {
+		await userEvent.click(
+			await screen.findByRole("button", { name: OPENROUTER_ROW_SIGN_IN }),
+		);
+		await assertBothTabs(TAB_BROWSER_SIGN_IN, TAB_API_KEY);
+		await userEvent.click(
+			await screen.findByRole("tab", { name: TAB_API_KEY }),
+		);
+		await waitForState("api-key");
+		await screen.findByLabelText(RX_OPENROUTER_API_KEY_LABEL);
+	},
+};
+
+/** Step 1 with Kimi Code's well open: code sign-in, WeChat and API key all explicit. */
+export const OnboardingStep1KimiCodeWell: Story = {
+	render: () => (
+		<Bridge options={OPTS_OPENROUTER_FIRST_RUN}>
+			<div className="h-screen bg-canvas">
+				<OnboardingAt step={OnboardingStep.CONNECT_PROVIDER} />
+			</div>
+		</Bridge>
+	),
+	play: async () => {
+		await userEvent.click(
+			await screen.findByRole("button", { name: KIMI_ROW_SIGN_IN }),
+		);
+		await assertBothTabs("Sign in with a code", TAB_API_KEY);
+		await screen.findByRole("tab", { name: "WeChat sign-in" });
+		await screen.findByText(RX_KIMI_CODE_BLURB);
+		await screen.findByRole("button", { name: RX_GET_A_SIGN_IN_CODE });
+	},
+};
+
+/** Step 1 after OpenRouter (OAuth) and Kimi (API key) connect: connected logo rows and footer Continue. */
+export const OnboardingStep1OpenRouterKimiConnected: Story = {
+	render: () => (
+		<Bridge
+			options={{
+				providers: oauthConnected(["openrouter", "kimi"], {
+					openrouter: { identity: "OpenRouter" },
+				}),
+			}}
+		>
+			<div className="h-screen bg-canvas">
+				<OnboardingAt step={OnboardingStep.CONNECT_PROVIDER} />
+			</div>
+		</Bridge>
+	),
+	play: async () => {
+		await waitFor(
+			() => {
+				if (!document.querySelector('[data-stage-connected="OpenRouter"]')) {
+					throw new Error("OpenRouter connected row not painted");
+				}
+				if (!document.querySelector('[data-stage-connected="Kimi Code"]')) {
+					throw new Error("Kimi Code connected row not painted");
+				}
+			},
+			{ timeout: 15000 },
+		);
+		await screen.findByRole("button", { name: "Continue" });
+		// Both connected rows keep their real brand logos in their own slots.
+		for (const [id, file] of [
+			["openrouter", "openrouter.png"],
+			["kimi", "kimi.png"],
+		] as const) {
+			const img = document
+				.querySelector(`[data-provider-id="${id}"]`)
+				?.querySelector("img");
+			if (!img || !img.src.includes(file)) {
+				throw new Error(`connected ${id} row must keep ${file}`);
+			}
+		}
+	},
+};
+
+/** Settings > Model providers: OpenRouter in "Log in with an account" with its real logo, Kimi with Kimi wording. */
+export const ProvidersOpenRouterAndKimi: Story = {
+	render: () => (
+		<Bridge options={OPTS_OPENROUTER_FIRST_RUN}>
+			<SettingsFrame>
+				<ProviderGrid />
+			</SettingsFrame>
+		</Bridge>
+	),
+	play: async () => {
+		await screen.findByText("Sign in with your OpenRouter account");
+		await screen.findByText("Sign in with your Kimi account");
+		await screen.findByText("Log in with an account");
+		for (const [id, file] of [
+			["openrouter", "openrouter.png"],
+			["kimi", "kimi.png"],
+			["openai", "openai.png"],
+			["anthropic", "anthropic.png"],
+			["radient", "radient.png"],
+		] as const) {
+			const item = document.querySelector(`[data-provider-id="${id}"]`);
+			const img = item?.querySelector("img");
+			if (!img || !img.src.includes(file)) {
+				throw new Error(`${id} Add row must render ${file}`);
+			}
+		}
+		// Settings multi-login on a row that ALREADY has an API key: its Connected
+		// row's manage menu still opens ProviderDetail with both methods.
+		const openRouterSignIn = screen.getByRole("button", {
+			name: RX_SIGN_IN_OPENROUTER_ANY,
+		});
+		await userEvent.click(openRouterSignIn);
+		await assertBothTabs(TAB_BROWSER_SIGN_IN, TAB_API_KEY);
+		// Close the inline panel again so the frame shows the clean Add list.
+		await userEvent.click(openRouterSignIn);
+		await waitFor(
+			() => {
+				if (document.querySelector('[role="tab"]')) {
+					throw new Error("OpenRouter panel did not collapse");
+				}
+			},
+			{ timeout: 10000 },
+		);
+	},
+};
+
+/** Settings Connected row with an existing OpenRouter API key can still sign in via OAuth (multi-login). */
+export const ProvidersOpenRouterKeyConnectedOAuth: Story = {
+	render: () => (
+		<Bridge
+			options={{
+				providers: oauthConnected(["openrouter"], {
+					openrouter: { identity: "API key · …abcd" },
+				}),
+			}}
+		>
+			<SettingsFrame>
+				<ProviderGrid />
+			</SettingsFrame>
+		</Bridge>
+	),
+	play: async () => {
+		const manage = await screen.findByRole("button", {
+			name: "Manage OpenRouter",
+		});
+		await userEvent.click(manage);
+		await userEvent.click(
+			await screen.findByRole("menuitem", { name: RX_SIGN_IN_AGAIN }),
+		);
+		await assertBothTabs(TAB_BROWSER_SIGN_IN, TAB_API_KEY);
+		await screen.findByRole("tab", { name: TAB_API_KEY });
+		await screen.findByRole("button", { name: RX_CONTINUE_IN_BROWSER });
+	},
+};

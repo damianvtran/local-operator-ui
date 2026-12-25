@@ -22,14 +22,14 @@ non-user-facing mock and shared `local` / `self-hosted` terms have no brand.
 | `google` | `google`, `google-ai-ultra` | [Google](https://partnermarketinghub.withgoogle.com/brands/google/branding-guidelines/how-to-show-googles-brand/) | `GoogleG_FullColor_RGB.png` |
 | `google-cloud` | `google-vertex`, `google-vertex-key`, `google-vertex-sa` | [Google Cloud](https://www.gstatic.com/cgc/super_cloud_gradient.png) | Cloud gradient for Vertex AI |
 | `keenable` | `keenable` | [Keenable](https://keenable.ai/brand) | Blue and black symbol |
-| `kimi` | `kimi`, `kimi-wechat` | [Kimi](https://www.kimi.com/favicon-light.ico) | Light-mode app icon |
+| `kimi` | `kimi`, `kimi-key`, `kimi-code`, `kimi-wechat` | [Kimi](https://www.kimi.com/favicon-light.ico) | Light-mode app icon |
 | `llamacpp` | `llamacpp` | [llama.cpp (ggml-org/llama-brand)](https://github.com/ggml-org/llama-brand/blob/master/logo/svg/icon/icon-light.svg) | [License](https://github.com/ggml-org/llama-brand/blob/master/LICENSE) and [software usage grant](https://github.com/ggml-org/llama-brand/blob/master/BRAND-USAGE.md) |
 | `lmstudio` | `lmstudio` | [LM Studio](https://lmstudio.ai/assets/marketing/logo-192x192.png) | App logo |
 | `meta` | `meta-muse`, `meta` | [Meta](https://www.meta.com/about/) | Blue loop |
 | `mistral` | `mistral` | [Mistral AI](https://mistral.ai/brand/) | Logos 2026, `Mistral-Icon-Gradient-RGB.svg` |
 | `ollama` | `ollama` | [Ollama](https://ollama.com/public/ollama.png) | Llama |
 | `openai` | `openai`, `openai-device`, `openai-api-key`, `openai-compatible`, `openai-key` | [OpenAI](https://openai.com/favicon.svg) | Light-mode Blossom; `openai-compatible` names the protocol, not the operator of the endpoint |
-| `openrouter` | `openrouter` | [OpenRouter](https://openrouter.ai/brand/logos/transparent/glyph/svg/glyph-grape.svg) | Grape glyph |
+| `openrouter` | `openrouter`, `openrouter-key` | [OpenRouter](https://openrouter.ai/brand/logos/transparent/glyph/svg/glyph-grape.svg) | Grape glyph |
 | `parallel` | `parallel` | [Parallel](https://parallel.ai/brand/parallel-ai-symbol-black.svg) | Black symbol |
 | `perplexity` | `perplexity` | [Perplexity](https://docs.perplexity.ai/docs/getting-started/overview) | API docs app icon, 192 px |
 | `qwencloud` | `alibaba-token-plan`, `alibaba-token-plan-oauth` | [QwenCloud](https://www.qwencloud.com/) | Header symbol |
