@@ -427,8 +427,19 @@ const row = (overrides) => ({
 });
 
 const ROWS = [
-	row({ selector: "anthropic/claude-opus-5", label: "Claude Opus 5" }),
-	row({ selector: "openai/gpt-6-luna", label: "GPT-6 Luna" }),
+	row({
+		selector: "anthropic/claude-opus-5",
+		label: "Claude Opus 5",
+		input_price: 15,
+		output_price: 75,
+	}),
+	row({
+		selector: "openai/gpt-6-luna",
+		label: "GPT-6 Luna",
+		// The selector's own provider: a section heading now reads `row.provider`.
+		provider: "openai",
+		model_id: "gpt-6-luna",
+	}),
 	row({
 		selector: "zai/glm-5",
 		label: "GLM-5",
@@ -439,17 +450,45 @@ const ROWS = [
 	row({ selector: "anthropic/claude-sonnet-5", label: "Claude Sonnet 5" }),
 ];
 
-test("modelPickerOptions leaves the output unchanged without recents", () => {
+test("modelPickerOptions groups rows by provider in first-seen order without recents", () => {
 	const plain = modelPickerOptions(ROWS, { credentialsKnown: true });
 	assert.deepEqual(
 		plain.map((option) => [option.value, option.group]),
 		[
-			["anthropic/claude-opus-5", "Signed in"],
-			["openai/gpt-6-luna", "Signed in"],
-			["zai/glm-5", "Needs sign-in"],
-			["anthropic/claude-sonnet-5", "Signed in"],
+			// First-seen provider order (`anthropic` leads `rows`), each provider's
+			// switchable rows in input order before its connect rows.
+			["anthropic/claude-opus-5", "anthropic"],
+			["anthropic/claude-sonnet-5", "anthropic"],
+			["openai/gpt-6-luna", "openai"],
+			["zai/glm-5", "zai"],
 		],
 	);
+	assert.deepEqual(
+		plain.map((option) => option.routeLabel),
+		plain.map((option) => option.group),
+		"every row names its provider route for the flat search list",
+	);
+	assert.deepEqual(
+		plain.map((option) => option.ariaContext),
+		plain.map((option) => option.group),
+		"every row carries its provider as aria-description context",
+	);
+	// Provider sections carry no provider slug, `aggregated` word or sign-in
+	// caveat on connected rows: only the sign-in caveat and the price pair.
+	const opus = plain.find(
+		(option) => option.value === "anthropic/claude-opus-5",
+	);
+	assert.equal(opus?.label, "Claude Opus 5");
+	assert.equal(opus?.description, "$15/75");
+	assert.equal(
+		opus?.meta,
+		"200k",
+		"context window uses the inline-list formatter",
+	);
+	const glm = plain.find((option) => option.value === "zai/glm-5");
+	assert.equal(glm?.description, "needs sign-in");
+	assert.equal(glm?.action?.kind, "connect");
+	assert.equal(glm?.groupKind, undefined);
 	assert.deepEqual(
 		modelPickerOptions(ROWS, {
 			credentialsKnown: true,
@@ -474,9 +513,19 @@ test("modelPickerOptions promotes recent rows to a Recents group with no duplica
 		[
 			["anthropic/claude-sonnet-5", "Recents"],
 			["openai/gpt-6-luna", "Recents"],
-			["anthropic/claude-opus-5", "Signed in"],
-			["zai/glm-5", "Needs sign-in"],
+			// Provider sections keep first-seen order; promoted rows leave their
+			// section rather than repeating in it.
+			["anthropic/claude-opus-5", "anthropic"],
+			["zai/glm-5", "zai"],
 		],
+	);
+	assert.deepEqual(
+		options.slice(0, 2).map((option) => option.groupKind),
+		["recents", "recents"],
+	);
+	assert.deepEqual(
+		options.slice(2).map((option) => option.groupKind),
+		[undefined, undefined],
 	);
 	assert.equal(
 		new Set(options.map((option) => option.value)).size,
@@ -484,7 +533,7 @@ test("modelPickerOptions promotes recent rows to a Recents group with no duplica
 		"a promoted value appears exactly once",
 	);
 	assert.equal(
-		options.filter((option) => option.group === "Recents").length,
+		options.filter((option) => option.groupKind === "recents").length,
 		2,
 	);
 });
@@ -498,14 +547,17 @@ test("modelPickerOptions does not promote a needs-sign-in connect row", () => {
 		options.map((option) => [option.value, option.group]),
 		[
 			["anthropic/claude-opus-5", "Recents"],
-			["openai/gpt-6-luna", "Signed in"],
-			["zai/glm-5", "Needs sign-in"],
-			["anthropic/claude-sonnet-5", "Signed in"],
+			["anthropic/claude-sonnet-5", "anthropic"],
+			["openai/gpt-6-luna", "openai"],
+			["zai/glm-5", "zai"],
 		],
 	);
+	const glm = options.find((option) => option.value === "zai/glm-5");
+	assert.equal(glm?.action?.kind, "connect");
 	assert.equal(
-		options.find((option) => option.value === "zai/glm-5")?.action?.kind,
-		"connect",
+		glm?.group,
+		"zai",
+		"needs-sign-in rows stay under their provider",
 	);
 });
 
@@ -552,7 +604,8 @@ test("needs-sign-in and stale selectors do not consume a Recents slot", () => {
 	assert.equal(recents.length, MODEL_RECENTS_SHOWN);
 	assert.equal(
 		options.find((option) => option.value === "zai/glm-5")?.group,
-		"Needs sign-in",
+		"zai",
+		"a connect row stays in its provider section, not Recents",
 	);
 });
 
@@ -595,15 +648,25 @@ test("promoted options preserve current, description and meta from their row", (
 		const original = base.get(option.value);
 		assert.ok(original, `${option.value} has an unpromoted original`);
 		assert.equal(option.label, original.label);
-		assert.equal(option.description, original.description);
 		assert.equal(option.meta, original.meta);
 		assert.equal(option.current, original.current);
+		// A promoted row leads with its provider route, then the section line.
+		assert.equal(
+			option.description,
+			[option.routeLabel, original.description].filter(Boolean).join(" · "),
+		);
+		assert.equal(option.groupKind, "recents");
 	}
 	const currentRecent = recents.find(
 		(option) => option.value === "anthropic/claude-opus-5",
 	);
 	assert.equal(currentRecent?.current, true, "current survives promotion");
 	assert.ok(currentRecent?.meta, "meta still carries the context window");
+	assert.equal(currentRecent?.meta, "200k");
+	assert.ok(
+		currentRecent?.description.startsWith("anthropic · "),
+		"the promoted description leads with the provider route",
+	);
 	assert.ok(
 		currentRecent?.description.includes("15"),
 		"description still carries the price pair",
@@ -636,7 +699,7 @@ test("ModelPicker passes ranked recentSelectors into modelPickerOptions", () => 
 
 test("ModelPicker records a model use only on an accepted switch", () => {
 	const start = PICKERS_SOURCE.indexOf("const onPick = useCallback(");
-	const end = PICKERS_SOURCE.indexOf("const persistWordings", start);
+	const end = PICKERS_SOURCE.indexOf("const persistLabel", start);
 	assert.ok(start > 0 && end > start, "onPick body found");
 	const onPick = PICKERS_SOURCE.slice(start, end);
 	const draftSuccess = onPick.indexOf("if (receipt) {");

@@ -4221,6 +4221,41 @@ html:not([data-glass]):has([data-workspace-inset])
 		light-dark(rgb(255 255 255 / 40%), rgb(255 255 255 / 6%));
 }
 
+/*
+ * OPAQUE GROUND FOR STICKY GROUP HEADINGS (the Model picker's provider
+ * sections and Recents). A stuck heading must never show the rows scrolling
+ * under it, so its fill is the well's own paper: `--lo-elevated` on the
+ * anchored shell, the fallback well's surface/elevated mix on the centered
+ * dialog. On Window glass the anchored well is translucent, so the heading
+ * gets the high-opacity glass fill plus the same 12px blur instead - safe
+ * here because the model listbox carries no `mask-image`.
+ */
+[data-quick-picker] {
+	--picker-header-ground: var(--lo-elevated);
+}
+
+[data-quick-picker][data-picker-placement="fallback"] {
+	--picker-header-ground: color-mix(
+		in srgb,
+		var(--lo-surface) 55%,
+		var(--lo-elevated)
+	);
+}
+
+.picker-sticky-heading {
+	background-color: var(--picker-header-ground);
+}
+
+html[data-glass]
+	[data-quick-picker][data-picker-placement="anchored"]
+	.picker-sticky-heading {
+	background-color: light-dark(
+		color-mix(in srgb, white 82%, transparent),
+		color-mix(in srgb, var(--lo-elevated) 88%, transparent)
+	);
+	backdrop-filter: blur(12px);
+}
+
 /* Window glass anchored overrides — scoped to `[data-quick-picker]` rather
  * than `[data-glass-overlay]` so `glass-overlay.test.mjs` O-3 keeps exactly
  * one canonical overlay rule. Translucent ink steps sit over the deepened/
@@ -4512,16 +4547,18 @@ html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
 	}
 }
 
-/* The model's two options share a column on every anchored width. Let each
- * associated label provide a full-height target without scaling the glyph. */
-[data-quick-picker="model"][data-picker-placement="anchored"]
-	[data-model-picker-checks] {
-	display: grid;
-	grid-template-columns: minmax(0, 1fr);
-	gap: 0.125rem;
+/* The model picker's scope (`filterBar`) and persist (`data-model-picker-checks`)
+ * labels share one 24px single-line target on every placement (anchored AND
+ * fallback dialog) without scaling or offsetting the checkbox glyph. Scoped to
+ * model only so effort and every other `PickerCheck` consumer keep default layout. */
+[data-quick-picker="model"] [data-picker-filter-bar],
+[data-quick-picker="model"] [data-model-picker-checks] {
+	[data-picker-check] {
+		align-items: center;
+	}
 
 	[data-picker-check] > [role="checkbox"] {
-		margin-block-start: 0.1875rem;
+		margin-block-start: 0;
 	}
 
 	[data-picker-check] > label {
@@ -4529,36 +4566,18 @@ html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
 		flex: 1;
 		min-inline-size: 0;
 		min-block-size: 1.5rem;
-		padding-block: 0.0625rem;
-		overflow-wrap: anywhere;
-	}
-
-	[data-picker-label-lines] {
-		min-block-size: 0;
-	}
-
-	[data-picker-label-reserve] {
-		display: block;
-	}
-
-	/* Clamp inside the grid cell without adding a second sentence to the label. */
-	[data-picker-label-reserve]::before {
-		content: attr(data-picker-label-reserve);
-		display: -webkit-box;
+		padding-block: 0;
+		line-height: 1.5rem;
 		overflow: hidden;
-		-webkit-box-orient: vertical;
-		-webkit-line-clamp: 3;
-	}
-
-	[data-picker-label-lines="2"] [data-picker-label-reserve]::before {
-		-webkit-line-clamp: 2;
+		text-overflow: ellipsis;
+		white-space: nowrap;
 	}
 }
 
-/* Quick picker toolbar action pills (`Set current model as default`, `Refresh
- * from providers`). Override `Button variant="tonal"`'s `bg-sunken` /
- * `hover:bg-surface` ramp because solid anchored shells paint `--lo-surface`
- * (where `hover:bg-surface` collapses to 1.00:1) and Window glass shells need
+/* Quick picker action icon button (`Refresh from providers`, carrying
+ * `[data-picker-action]`). Give the ghost icon button an ink-tinted rest/active
+ * fill because solid anchored shells paint `--lo-surface` (where
+ * `hover:bg-surface` collapses to 1.00:1) and Window glass shells need
  * translucent ink-tinted fills rather than opaque slabs. */
 html:not([data-glass])
 	[data-quick-picker][data-picker-placement="anchored"]

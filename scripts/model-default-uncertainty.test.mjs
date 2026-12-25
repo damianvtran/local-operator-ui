@@ -120,7 +120,7 @@ test("unconfirmed defaults never PATCH; live resolution restores intended saving
 			{ name: "live-authority-resolved", unconfirmed: false, switching: false },
 		]) {
 			requests.length = 0;
-			let saved = null;
+			const savedModelRef = { current: null };
 			let checked = false;
 			const intent = { current: false };
 			const live = cell.name === "live-authority-resolved";
@@ -145,10 +145,7 @@ test("unconfirmed defaults never PATCH; live resolution restores intended saving
 				setPersistDefault: (value) => {
 					checked = value;
 				},
-				savedModelRef: { current: null },
-				setSavedModel: (value) => {
-					saved = value;
-				},
+				savedModelRef,
 				switching: { current: cell.switching },
 				unconfirmedModel: cell.unconfirmed,
 				unconfirmedModelRef: { current: cell.lock ?? cell.unconfirmed },
@@ -172,10 +169,10 @@ test("unconfirmed defaults never PATCH; live resolution restores intended saving
 						body: { value: "gpt-6.1-sol" },
 					},
 				]);
-				assert.equal(saved, "openai/gpt-6.1-sol");
+				assert.equal(savedModelRef.current, "openai/gpt-6.1-sol");
 			} else {
 				assert.deepEqual(requests, []);
-				assert.equal(saved, null);
+				assert.equal(savedModelRef.current, null);
 			}
 			// The uncertainty guard precedes state/ref updates too: a callback
 			// cannot silently queue an intent for a future unrelated switch.
@@ -186,7 +183,7 @@ test("unconfirmed defaults never PATCH; live resolution restores intended saving
 				JSON.stringify({
 					cell: cell.name,
 					settingsWrites: requests.length,
-					saved,
+					saved: savedModelRef.current,
 				}),
 			);
 		}

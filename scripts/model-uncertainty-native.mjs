@@ -1552,7 +1552,7 @@ export const modelUncertaintyCase = {
 			await assertB(`${label}-after-frame`);
 		}
 		await cdp.evaluate(
-			`/* model-case: mark-save */ (()=>{const b=[...document.querySelectorAll('[role=dialog] button')].find(e=>/^set current model as default$/i.test(e.textContent.trim()));if(!b)throw Error('explicit default save missing');b.setAttribute('data-model-case-save','')})()`,
+			`/* model-case: mark-save */ (()=>{const c=[...document.querySelectorAll('[role=dialog] [role=checkbox]')].find(e=>/default/i.test(e.parentElement?.textContent||''));if(!c)throw Error('explicit default save control missing');c.setAttribute('data-model-case-save','')})()`,
 		);
 		await assertB("before-explicit-save");
 		const saveBarrierOrder = (await backend.state()).evidence_order;
