@@ -29,6 +29,7 @@ import {
 import { config } from "@shared/config";
 import { LocaleDirectionProvider } from "@shared/i18n/locale-direction";
 import { installExternalOpenRefusalToasts } from "@shared/lib/external-open-refusal";
+import { installLocalWebLinkRouter } from "@shared/lib/local-web-link";
 import { installNotificationSoundPlayer } from "@shared/lib/notification-sound-player";
 import { installScrollbarActivity } from "@shared/lib/scrollbar-activity";
 import App from "./app";
@@ -126,6 +127,8 @@ declare global {
 		__loExtRefusalUninstall?: () => void;
 		/** The same handle for the notification-sound player below. */
 		__loNotificationSoundUninstall?: () => void;
+		/** The same handle for the local-web-link click router below. */
+		__loLocalWebLinkUninstall?: () => void;
 	}
 }
 window.__loSbUninstall?.();
@@ -159,6 +162,19 @@ window.__loExtRefusalUninstall = installExternalOpenRefusalToasts();
  */
 window.__loNotificationSoundUninstall?.();
 window.__loNotificationSoundUninstall = installNotificationSoundPlayer();
+
+/*
+ * LOCAL WEB LINKS OPEN IN THE APP'S OWN BROWSER (operator report): the OS door
+ * keeps refusing loopback/private hosts, so a click on a local preview link is
+ * routed here into a user tab in the in-app browser, side by side with chat.
+ * ONE document-level listener covers every renderer (transcript anchors, project
+ * markdown, team-bridge markdown) without editing each one. Module scope for the
+ * refused-link listener's reasons - the listener must outlive every render and
+ * exist even if React fails to mount - and the uninstall handle is the
+ * scrollbar's (a hot reload must not stack a second router).
+ */
+window.__loLocalWebLinkUninstall?.();
+window.__loLocalWebLinkUninstall = installLocalWebLinkRouter();
 
 /*
  * THE RIGHT SLOT'S MEMORY IS PROJECTED BEFORE THE FIRST RENDER (issue #894).

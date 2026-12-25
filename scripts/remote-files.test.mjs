@@ -30,7 +30,31 @@ const CACHE = join(ROOT, "node_modules", ".cache", "remote-files");
 const stubs = {
 	"@shared/api/local-operator/desktop-api": `
 		export const desktopRequest = (r) => globalThis.__remote.request(r);
-		export const desktopMedia = (r) => globalThis.__remote.media(r);`,
+		export const desktopMedia = (r) => globalThis.__remote.media(r);
+		export const desktopResult = (r) => globalThis.__remote.request(r);
+		export class DesktopControlError extends Error {
+			constructor(status, message, cause, code, retryAfterMs, detail) {
+				super(message);
+				this.name = "DesktopControlError";
+				this.status = status;
+				this.cause = cause;
+				this.code = code;
+				this.retryAfterMs = retryAfterMs;
+				this.detail = detail;
+			}
+		}
+		export class UserFacingError extends Error {
+			constructor(message, code) {
+				super(message);
+				this.name = "UserFacingError";
+				this.code = code;
+			}
+		}
+		export const userFacingMessage = (error, fallback) =>
+			error instanceof DesktopControlError || error instanceof UserFacingError
+				? error.message
+				: fallback;
+		export const subscribeDesktopStream = () => () => {};`,
 	"@shared/utils/toast-manager": `
 		const note = (kind) => (message, options) => { globalThis.__remote.toasts.push({ kind, message, options }); return 1; };
 		export const showErrorToast = note("error");

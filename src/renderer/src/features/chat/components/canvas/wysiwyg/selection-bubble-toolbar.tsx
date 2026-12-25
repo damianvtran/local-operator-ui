@@ -1,5 +1,6 @@
 import { placeSharedStrip } from "@features/chat/canonical/quote-anchor";
 import { insertQuoteIntoComposer } from "@features/chat/composer-field";
+import { openUrlTarget } from "@features/chat/utils/link-open";
 import { FloatingToolbar } from "@shared/components/common/floating-toolbar";
 import {
 	SpeakButton,
@@ -334,7 +335,11 @@ export const SelectionBubbleToolbar: FC<SelectionBubbleToolbarProps> = ({
 
 	const handleOpenInBrowser = () => {
 		if (linkUrl) {
-			window.open(linkUrl, "_blank", "noopener,noreferrer");
+			// ONE DOOR FOR A LINK TARGET: a local web link opens in the app's own
+			// browser (`openUrlTarget`'s `localWebUrl` branch) and only a public URL
+			// reaches the OS browser. `isSafeExternalUrl` above already decided the
+			// scheme is one the app hands out.
+			void openUrlTarget(linkUrl);
 			clearSelection();
 		}
 	};

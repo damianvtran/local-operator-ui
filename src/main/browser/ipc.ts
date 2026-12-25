@@ -226,6 +226,7 @@ export const BROWSER_IPC_CHANNELS = [
 	"browser-approvals-card-close",
 	"browser-approvals-card-context",
 	"browser-new-tab",
+	"browser-open-url",
 	"browser-reorder-tabs",
 	"browser-tab-action",
 	"browser-tab-actions-menu",
@@ -342,6 +343,32 @@ export function registerBrowserIpc(options: RegisterBrowserIpcOptions): void {
 			const host = authorize(event);
 			if (!host.acceptsBrowserAction(presentation)) return false;
 			return host.newTab(optionalConversationOrThrow(sessionId));
+		},
+	);
+
+	/*
+	 * A web link the user clicked in the app and that points at their own machine
+	 * or local network: the renderer routes it here instead of the OS door, which
+	 * keeps refusing those hosts. The host backs the http(s)-only AND
+	 * local-address-only rules (`nav_failed`), and creates a plain user tab
+	 * attributed to `sessionId`; the renderer's `localWebUrl` already decided this
+	 * is a local web link.
+	 *
+	 * FENCED LIKE `browser-new-tab`: a browser hand-off in progress (or a
+	 * `presentation` stamp that no longer matches the surface the user is looking
+	 * at) answers `false` instead of opening a tab behind the reservation.
+	 */
+	ipcMain.handle(
+		"browser-open-url",
+		async (event, url: unknown, sessionId: unknown, presentation: unknown) => {
+			const host = authorize(event);
+			if (!host.acceptsBrowserAction(presentation)) return false;
+			if (typeof url !== "string" || !url.trim())
+				throw new Error("A URL is required.");
+			return host.openUserUrl(
+				url.trim(),
+				optionalConversationOrThrow(sessionId),
+			);
 		},
 	);
 
