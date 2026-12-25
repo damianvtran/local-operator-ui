@@ -179,6 +179,7 @@ import {
 	FAVICON_SCHEME_ENTRY,
 	installFaviconProtocol,
 } from "./favicon-protocol";
+import { GateAnnounceStore } from "./gate-announce-store";
 import {
 	readHeifPreview,
 	stopHeifPreviews,
@@ -3844,6 +3845,18 @@ app
 			// line is what tells that trigger apart from the other four.
 			reportRaise,
 			{ images: sessionNotificationAvatars },
+			/*
+			 * Which pending gates were already announced, in `userData`. One banner per
+			 * `(session, request_id)`: the gate's own identity, not the runtime epoch,
+			 * so opening a cold conversation cannot re-announce a pending ask, and the
+			 * file keeps an app restart from re-announcing a gate that is still
+			 * pending. Only ids are stored — no title, question or detail.
+			 */
+			new GateAnnounceStore(
+				join(app.getPath("userData"), "gate-notifications.json"),
+				(message, error) =>
+					logger.warn(`${message}: ${String(error)}`, LogFileType.BACKEND),
+			),
 		);
 		/*
 		 * Team Bridge message banners. A SEPARATE owner from the notifier above: its
