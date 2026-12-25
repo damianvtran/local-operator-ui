@@ -1,0 +1,37 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "b711395d4169",
+  "locale": "hi",
+  "namespace": "ui.providers",
+  "date": "2026-12-25",
+  "head": "55baa8243c717107af5af4a5a8ad7d241a692a58",
+  "base_head": "b00be737124ebd8d8c8d6f7ffcd6769869425816",
+  "status": "passed",
+  "independence": "Independent auditor; translations written by i18n-translator (commit 65a60934, openrouter/moonshotai/kimi-k3.2-flash). Auditor neither wrote nor edited any catalogue value; judged by native reasoning only, no MT service.",
+  "references": {
+    "repo": "local-operator",
+    "glossary": "i18n/glossary.md",
+    "glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+    "style_guide": "i18n/style-guides/hi.md",
+    "style_guide_sha256": "82292dc8d13fcc93dc752457719264aed3cc20bb65ecfaba0f0e5a31f4cb40d5"
+  },
+  "context_sha256": "003d1af2a83a5180cee237711394de16d6cf7db0e09867d5ffc4be6374a90dc2",
+  "scope": "OpenRouter/Kimi provider catalog delta (2 keys: added provider_catalog.openrouter_blurb and provider_catalog.kimi_blurb)",
+  "audited_keys": [
+    "ui.providers.provider_catalog.openrouter_blurb",
+    "ui.providers.provider_catalog.kimi_blurb"
+  ],
+  "sha256": {
+    "en": "c5fb5ba60e69b9c103f929997c5d3e9ec806aff996b416fa266fd8c1a1e6e065",
+    "hi": "3050673bf09810de78e67b6892595a37d289fd1732613bf1c104dc6cbfc451dd"
+  },
+  "checks": [
+    "Read both target values against en values, ui.providers.context.json role/tone/note, methodBlurb in provider-catalog.ts and concatenated panel rendering in provider-detail.tsx (blurb + space + browser/code sentence).",
+    "openrouter_blurb preserves pay-as-you-go credits-balance billing vs not-a-flat-subscription contrast using corpus credits term; kimi_blurb names Kimi Code plan via Kimi account with zero mention of codes or API key and no contradiction with openrouter_blurb.",
+    "Brand names OpenRouter, Kimi, Kimi Code kept untranslated per context notes; glossary and locale style-guide register/punctuation/danda/urdu punctuation rules followed; credits term matches existing corpus renderings.",
+    "Full namespace key-set parity with en, zero placeholders in EN and targets, zero bidi controls, NFC-clean, tabs and trailing newline unchanged, zero non-target key edits, no maxCells declared on these keys.",
+    "methodNames kimi -> ui.providers.provider_catalog.sign_in_with_a_code verified present, translated and sensible in all 7 locales (alongside browser_sign_in and sign_in_with_your_account)."
+  ],
+  "findings": []
+}

@@ -1,0 +1,39 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "2eef68c94801",
+  "locale": "es",
+  "namespace": "ui.onboarding",
+  "date": "2026-12-25",
+  "head": "55baa8243c717107af5af4a5a8ad7d241a692a58",
+  "base_head": "b00be737124ebd8d8c8d6f7ffcd6769869425816",
+  "status": "passed",
+  "independence": "Independent auditor; translations written by i18n-translator (commit 65a60934, openrouter/moonshotai/kimi-k3.2-flash). Auditor neither wrote nor edited any catalogue value; judged by native reasoning only, no MT service.",
+  "references": {
+    "repo": "local-operator",
+    "glossary": "i18n/glossary.md",
+    "glossary_sha256": "5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+    "style_guide": "i18n/style-guides/es.md",
+    "style_guide_sha256": "4a6f6270f028e5f5fbca7156a8f5099077f92585db94c14653482e9b188248a6"
+  },
+  "context_sha256": "8f81f2a7541d01c0f5a8b7a90bf8e818256e974d413df57e7d6fb63bc69a06c2",
+  "scope": "OpenRouter/Kimi onboarding delta (5 keys: added signin.openrouter.meta, signin.kimi.title, signin.kimi.meta; changed signin.divider, signin.more_detail)",
+  "audited_keys": [
+    "ui.onboarding.signin.divider",
+    "ui.onboarding.signin.more_detail",
+    "ui.onboarding.signin.openrouter.meta",
+    "ui.onboarding.signin.kimi.title",
+    "ui.onboarding.signin.kimi.meta"
+  ],
+  "sha256": {
+    "en": "875eab1a6b94c0922b9a3c90ba383342ec160b8f4e39e1ea224ea3b8d580bfb4",
+    "es": "2af3a21597a642256167a2ff4962ccd1fd3d05997ed23c37b481c63ef1210cda"
+  },
+  "checks": [
+    "Read all 5 target values against en values, ui.onboarding.context.json role/tone/note, and rendered connect-provider-step.tsx layout (divider between Radient and account rows, row meta under titles, disclosure after middot).",
+    "divider names account sign-in (not subscription-only); more_detail names accounts, API keys and local models behind disclosure without re-claiming OpenRouter/Kimi; openrouter.meta and kimi.meta each name BOTH account sign-in and API key routes.",
+    "Brand names OpenRouter, Kimi, Kimi Code kept untranslated per context notes (Kimi Code exact match mandated by context note); API key term matches locale api_key label; glossary and locale style-guide register/punctuation followed.",
+    "Full namespace key-set parity with en, zero placeholders in EN and targets, zero bidi controls, NFC-clean, tabs and trailing newline unchanged, zero non-target key edits, no maxCells declared on these keys."
+  ],
+  "findings": []
+}
