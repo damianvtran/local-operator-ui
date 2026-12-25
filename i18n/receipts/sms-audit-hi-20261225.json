@@ -1,0 +1,14 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "sms-audit-hi-20261225",
+  "locale": "hi",
+  "namespace": "ui.chat.pickers",
+  "status": "passed",
+  "date": "2026-12-25",
+  "sha256": {
+    "en": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+    "hi": "2ec2d9da64b4026c25f85f97fc99bff791227af1923727679d3c5715959784f0"
+  },
+  "findings": []
+}

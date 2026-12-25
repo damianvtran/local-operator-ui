@@ -1,0 +1,36 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "sms-audit-ur-20261225",
+  "locale": "ur",
+  "namespace": "ui.chat.pickers",
+  "status": "passed",
+  "date": "2026-12-25",
+  "sha256": {
+    "en": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+    "ur": "8295e453d78ae3a1b65f2367af5278abbca26bceff33bbe3b7dba700f6c3e3db"
+  },
+  "findings": [
+    {
+      "severity": "minor",
+      "key": "ui.chat.pickers.session_panel.model_speed_legend",
+      "current": "ڈیکوڈ (تخلیق) پہلے آؤٹ پٹ ٹوکن سے آخری تک فی سیکنڈ آؤٹ پٹ ٹوکنز ناپتا ہے؛ وال کلاک رفتار ان ٹوکنز کو پوری درخواست کے دوران ناپتی ہے، بشمول پہلے ٹوکن کا انتظار، قطار میں انتظار اور دوبارہ کوششیں۔",
+      "proposed": "ڈیکوڈ (تخلیق) پہلے آؤٹ پٹ ٹوکن سے آخری تک فی سیکنڈ آؤٹ پٹ ٹوکنز ناپتا ہے؛ وال کلاک کی رفتار ان ٹوکنز کو پوری درخواست کے دوران ناپتی ہے، بشمول پہلے ٹوکن کا انتظار، قطار میں انتظار اور دوبارہ کوششیں۔",
+      "reason": "In running prose the genitive linker is required: 'وال کلاک رفتار' is the citation-form fragment used for the tok/s column header; 'وال کلاک کی رفتار ... ناپتی ہے' is grammatical and matches 'ڈیکوڈ کی رفتار' in model_speed_no_decode_windows. Glossary allows natural inflection of citation forms."
+    },
+    {
+      "severity": "minor",
+      "key": "ui.chat.pickers.session_panel.model_speed_partial_coverage",
+      "current": "اس سیشن کی {calls} کالز میں سے {covered} پر تخلیق کی رفتار ناپی گئی؛ {unknown} کا مطلب ہے کہ کوئی تخلیقی ونڈو ناپی نہیں گئی۔",
+      "proposed": "اس سیشن کی {calls} کالز میں سے {covered} پر تخلیق کی رفتار ناپی گئی؛ {unknown} کا مطلب ہے کہ کوئی تخلیق کی ونڈو ناپی نہیں گئی۔",
+      "reason": "Namespace renders generation as تخلیق ('تخلیق کی رفتار' in this key and the shipped analytics_panel key, 'تخلیق کا وقت' in analytics_model); the adjectival 'تخلیقی ونڈو' gives generation a second form. Use 'تخلیق کی ونڈو' for the per-call generation window."
+    },
+    {
+      "severity": "minor",
+      "key": "ui.chat.pickers.session_panel.model_speed_no_decode_windows",
+      "current": "اس سیشن کی کسی کال کی تخلیقی ونڈو ابھی ناپی نہیں گئی، اس لیے ڈیکوڈ کی رفتار 0 tok/s کے بجائے {unknown} دکھائی جاتی ہے۔",
+      "proposed": "اس سیشن کی کسی کال کی تخلیق کی ونڈو ابھی ناپی نہیں گئی، اس لیے ڈیکوڈ کی رفتار 0 tok/s کے بجائے {unknown} دکھائی جاتی ہے۔",
+      "reason": "Same generation term as model_speed_partial_coverage: the namespace uses 'تخلیق' for generation (see 'تخلیق کی رفتار' in model_speed_partial_coverage), so 'تخلیق کی ونڈو' keeps one form for the per-call generation window."
+    }
+  ]
+}

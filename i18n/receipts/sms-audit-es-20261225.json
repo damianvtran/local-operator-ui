@@ -1,0 +1,29 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "deepseek/deepseek-flash",
+  "instance": "sms-audit-es-20261225",
+  "locale": "es",
+  "namespace": "ui.chat.pickers",
+  "status": "passed",
+  "date": "2026-12-25",
+  "sha256": {
+    "en": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+    "es": "4e8f90b5d0da51ed83bfd0bbb12e26a3625f18156f416dc2703b7efaaf1ac69c"
+  },
+  "findings": [
+    {
+      "severity": "minor",
+      "key": "ui.chat.pickers.session_panel.model_speed",
+      "current": "Velocidad de modelo",
+      "proposed": "Velocidad por modelo",
+      "reason": "'de' + bare countable noun reads as a calque of the English compound heading; 'Velocidad por modelo' follows the neighbouring heading 'Por modelo' and the table caption 'Tokens por segundo por modelo en esta sesión'."
+    },
+    {
+      "severity": "nit",
+      "key": "ui.chat.pickers.session_panel.model_speed_legend",
+      "current": "La decodificación (generación) mide los tokens de salida por segundo desde el primer token de salida hasta el último; la velocidad de tiempo real los mide durante toda la solicitud, incluyendo la espera del primer token, la cola de espera y los reintentos.",
+      "proposed": "La decodificación (generación) mide los tokens de salida por segundo desde el primer token de salida hasta el último; la velocidad de tiempo real los mide durante toda la solicitud, incluyendo la espera del primer token, la espera en cola y los reintentos.",
+      "reason": "English 'queueing' is the waiting activity, not the queue object; 'la espera en cola' mirrors the shipped 'en cola' wording (ui.chat.status 'en cola', ui.chat.remote_compute 'En cola') and parallels 'la espera del primer token'."
+    }
+  ]
+}
