@@ -221,5 +221,7 @@
 	"ui.providers.google_ai_ultra.use_account": "اکاؤنٹ استعمال کریں",
 	"ui.providers.google_ai_ultra.selected_account": "منتخب اکاؤنٹ",
 	"ui.providers.google_ai_ultra.switch_failed": "اکاؤنٹ تبدیل نہیں ہو سکا۔",
-	"ui.providers.sign_in.expired_gone": "یہ سائن ان اب دستیاب نہیں۔ دوبارہ شروع کریں۔"
+	"ui.providers.sign_in.expired_gone": "یہ سائن ان اب دستیاب نہیں۔ دوبارہ شروع کریں۔",
+	"ui.providers.provider_catalog.kimi_blurb": "اپنے Kimi اکاؤنٹ سے اپنا Kimi Code پلان استعمال کریں۔",
+	"ui.providers.provider_catalog.openrouter_blurb": "آپ کے OpenRouter کریڈٹ بیلنس سے جتنا استعمال اتنی ادائیگی، مقررہ سبسکرپشن نہیں۔"
 }

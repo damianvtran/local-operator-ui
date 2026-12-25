@@ -56,12 +56,12 @@
 	"ui.onboarding.signin.chatgpt.action": "ChatGPT से लॉग इन करें",
 	"ui.onboarding.signin.claude.action": "Claude से लॉग इन करें",
 	"ui.onboarding.signin.connected": "कनेक्ट है",
-	"ui.onboarding.signin.divider": "या अपने सब्सक्रिप्शन से लॉग इन करें",
+	"ui.onboarding.signin.divider": "या खाते से लॉग इन करें",
 	"ui.onboarding.signin.error.detail": "आपको साइन इन करने के लिए सेटअप को इसकी ज़रूरत है। यह आम तौर पर कुछ सेकंड में शुरू हो जाता है।",
 	"ui.onboarding.signin.error.retry": "फिर से कोशिश करें",
 	"ui.onboarding.signin.error.title": "Local Operator के सर्वर तक नहीं पहुँच सके।",
 	"ui.onboarding.signin.more": "कनेक्ट करने के दूसरे तरीके",
-	"ui.onboarding.signin.more_detail": "API कुंजियाँ, स्थानीय मॉडल",
+	"ui.onboarding.signin.more_detail": "खाते, API कुंजियाँ, स्थानीय मॉडल",
 	"ui.onboarding.signin.radient.action": "Radient के साथ जारी रखें",
 	"ui.onboarding.signin.radient.action_add": "Radient जोड़ें",
 	"ui.onboarding.signin.radient.benefit.fallbacks": "मॉडल का अपने-आप विकल्प",
@@ -96,5 +96,8 @@
 	"ui.onboarding.meet.error.status_failed": "{name} की स्थिति नहीं जाँची जा सकी। आप फिर से जाँच सकते हैं या उनसे अभी मिलने की कोशिश कर सकते हैं।",
 	"ui.onboarding.meet.error.retry_status": "फिर से कोशिश करें",
 	"ui.onboarding.meet.error.try_again": "फिर कोशिश करें",
-	"ui.onboarding.meet.action.opening": "{name} को खोला जा रहा है…"
+	"ui.onboarding.meet.action.opening": "{name} को खोला जा रहा है…",
+	"ui.onboarding.signin.kimi.meta": "अपने Kimi खाते से साइन इन करें या API कुंजी जोड़ें",
+	"ui.onboarding.signin.kimi.title": "Kimi Code",
+	"ui.onboarding.signin.openrouter.meta": "OpenRouter से साइन इन करें या API कुंजी जोड़ें"
 }

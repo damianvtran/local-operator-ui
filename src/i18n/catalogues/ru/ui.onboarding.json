@@ -56,12 +56,12 @@
 	"ui.onboarding.signin.chatgpt.action": "Войти через ChatGPT",
 	"ui.onboarding.signin.claude.action": "Войти через Claude",
 	"ui.onboarding.signin.connected": "Подключено",
-	"ui.onboarding.signin.divider": "или войдите через свою подписку",
+	"ui.onboarding.signin.divider": "или войдите через аккаунт",
 	"ui.onboarding.signin.error.detail": "Он нужен настройке, чтобы выполнить вход. Обычно он запускается за несколько секунд.",
 	"ui.onboarding.signin.error.retry": "Повторить",
 	"ui.onboarding.signin.error.title": "Не удалось связаться с сервером Local Operator.",
 	"ui.onboarding.signin.more": "Другие способы подключения",
-	"ui.onboarding.signin.more_detail": "API-ключи, локальные модели",
+	"ui.onboarding.signin.more_detail": "Аккаунты, API-ключи, локальные модели",
 	"ui.onboarding.signin.radient.action": "Продолжить с Radient",
 	"ui.onboarding.signin.radient.action_add": "Добавить Radient",
 	"ui.onboarding.signin.radient.benefit.fallbacks": "Автоматическая замена модели",
@@ -96,5 +96,8 @@
 	"ui.onboarding.meet.error.status_failed": "Не удалось проверить статус {name}. Можно повторить проверку или попробовать познакомиться с ней сейчас.",
 	"ui.onboarding.meet.error.retry_status": "Повторить",
 	"ui.onboarding.meet.error.try_again": "Попробовать снова",
-	"ui.onboarding.meet.action.opening": "Открытие {name}…"
+	"ui.onboarding.meet.action.opening": "Открытие {name}…",
+	"ui.onboarding.signin.kimi.meta": "Войдите через аккаунт Kimi или добавьте API-ключ",
+	"ui.onboarding.signin.kimi.title": "Kimi Code",
+	"ui.onboarding.signin.openrouter.meta": "Войдите через OpenRouter или добавьте API-ключ"
 }

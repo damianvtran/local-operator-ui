@@ -221,5 +221,7 @@
 	"ui.providers.provider_labels.this_app_could_not_confirm_the_sign": "Приложение не смогло подтвердить вход, сохранённый на этом компьютере",
 	"ui.providers.provider_labels.unavailable": "Недоступно",
 	"ui.providers.sign_in_flow.sign_in_could_not_start": "Не удалось начать вход.",
-	"ui.providers.sign_in.expired_gone": "Эта попытка входа больше недоступна. Начните заново."
+	"ui.providers.sign_in.expired_gone": "Эта попытка входа больше недоступна. Начните заново.",
+	"ui.providers.provider_catalog.kimi_blurb": "Используйте план Kimi Code через учётную запись Kimi.",
+	"ui.providers.provider_catalog.openrouter_blurb": "Оплата по факту использования с баланса кредитов OpenRouter, без фиксированной подписки."
 }

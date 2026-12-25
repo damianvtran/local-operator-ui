@@ -221,5 +221,7 @@
 	"ui.providers.google_ai_ultra.use_account": "Usar cuenta",
 	"ui.providers.google_ai_ultra.selected_account": "Cuenta seleccionada",
 	"ui.providers.google_ai_ultra.switch_failed": "No se pudo cambiar de cuenta.",
-	"ui.providers.sign_in.expired_gone": "Este inicio de sesión ya no está disponible. Empieza de nuevo."
+	"ui.providers.sign_in.expired_gone": "Este inicio de sesión ya no está disponible. Empieza de nuevo.",
+	"ui.providers.provider_catalog.kimi_blurb": "Usa tu plan Kimi Code con tu cuenta de Kimi.",
+	"ui.providers.provider_catalog.openrouter_blurb": "Pago por uso desde tu saldo de créditos de OpenRouter, sin suscripción fija."
 }
