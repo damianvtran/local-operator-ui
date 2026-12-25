@@ -15,9 +15,12 @@
  * land in `observe`, and the backend's own `dedupe_key` collapses a pair into
  * one banner. A `pending_gate` appearing in a snapshot or update raises a gate
  * notification, and a backend-composed `notification` frame raises a completion
- * or error one. Dedupe is by `session:epoch:request_id`
- * (gates) and by the backend-minted `dedupe_key` (composed notifications)
- * across every window, so two windows on one session yield one toast.
+ * or error one. Dedupe is by the gate's own identity `(session, request_id)`
+ * — NOT the runtime epoch, which is minted fresh per runtime — and that
+ * announced set is persisted (`gate-announce-store.ts`) so neither opening a
+ * cold conversation nor an app restart re-announces a pending gate; composed
+ * notifications dedupe by the backend-minted `dedupe_key`. Both hold across
+ * every window, so two windows on one session yield one toast.
  *
  * Which path raises a completion is decided by ONE fact, read from the
  * backend: `features.notification_contract`. The legacy `agent_end` toast is
@@ -62,6 +65,7 @@ import type {
 	PendingDesktopGate,
 } from "../shared/desktop-session-contract";
 import type { ConsoleCompletionNotice } from "./console/completion";
+import { GateAnnounceStore } from "./gate-announce-store";
 import { NotificationLifetime } from "./notification-lifetime";
 import { notificationSoundOptions } from "./notification-sound";
 import {
@@ -317,7 +321,10 @@ export class DesktopNotifier {
 	 * on click/close/failed plus a bound rather than on a TTL.
 	 */
 	private readonly lifetime = new NotificationLifetime();
-	/** Last known frontend epoch per session, to key dedupe on owner epoch. */
+	/**
+	 * Last known frontend epoch per session. Keys the LEGACY turn toast only —
+	 * gates dedupe on their own identity, not on the epoch (see `gate`).
+	 */
 	private readonly epochs = new Map<string, string>();
 	/** Window state per (window id) used to decide whether a toast is needed. */
 	private readonly windows = new Map<number, WatchState>();
@@ -415,6 +422,17 @@ export class DesktopNotifier {
 			setWaitTimer?: (callback: () => void, delay: number) => unknown;
 			clearWaitTimer?: (timer: unknown) => void;
 		} = {},
+		/**
+		 * Which pending gates have already been announced. Gates dedupe here rather
+		 * than in the TTL claim map: one banner per `(session, request_id)` for as
+		 * long as that gate exists, independent of the runtime epoch, and — when
+		 * `src/main/index.ts` passes a file-backed store — across app restarts.
+		 *
+		 * Omitted means a memory-only ledger: the same rule for this process with
+		 * nothing persisted, which is what a caller with no userData directory
+		 * (the test harness) wants.
+		 */
+		private readonly gateAnnounce: GateAnnounceStore = new GateAnnounceStore(),
 	) {}
 
 	get canNotify(): boolean {
@@ -1134,11 +1152,28 @@ export class DesktopNotifier {
 	 * that decision because only it can read the flag, so this app must never
 	 * resolve the name from a snapshot instead — doing so would leak a name the
 	 * user opted out of, on every gate, forever.
+	 *
+	 * ONE BANNER PER GATE IDENTITY — `(sessionId, request_id)` — FOR AS LONG AS
+	 * THAT GATE EXISTS. The key is the gate's own identity and NOT the frontend
+	 * epoch: `request_id` is `<ask_id>.<question_index>` for an ask and a stable
+	 * id for an approval, so it names the same pending gate across a runtime
+	 * restart, whereas the epoch is minted fresh per runtime. Including the epoch
+	 * made opening a cold conversation — which resumes the session under a new
+	 * epoch and receives a `snapshot` still carrying the same `pending_gate` —
+	 * read as a new gate and raise a second OS banner for an ask the user had
+	 * already been told about.
+	 *
+	 * The announced set is a LEDGER, not the TTL claim map: it does not expire,
+	 * and `gate-announce-store.ts` persists it so an app restart cannot re-toast a
+	 * still-pending gate either. Entries are kept when a gate leaves the wire and
+	 * bounded only by eviction; a new ask carries a new `ask_id` (and a
+	 * multi-question ask advances the index), so it is announced again.
+	 * `claim()` and its TTL are unchanged for composed notifications and the
+	 * legacy turn toast.
 	 */
 	private gate(sessionId: string, gate: PendingDesktopGate): void {
 		const { request_id: requestId, kind, title, detail } = gate;
-		const key = `gate:${sessionId}:${this.epochs.get(sessionId) ?? ""}:${requestId}`;
-		if (!this.claim(key)) return;
+		if (!this.gateAnnounce.announce(sessionId, requestId)) return;
 		// The fallback is kind-aware because an untitled `ask` used to announce
 		// "Approval needed" — the wrong promise entirely: the user goes looking
 		// for a yes/no button and finds a question. `kind` is already on the wire.

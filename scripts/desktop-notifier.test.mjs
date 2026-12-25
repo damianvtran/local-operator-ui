@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { beforeEach, test } from "node:test";
 import { build } from "esbuild";
 import { collectGarbage } from "./gc-probe.mjs";
@@ -73,6 +76,27 @@ const bundle = await build({
 });
 const { DesktopNotifier } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+);
+
+/**
+ * The persisted gate ledger, bundled the same way.
+ *
+ * A separate bundle because `DesktopNotifier` receives the instance rather than
+ * re-exporting it, and the ledger imports only `node:fs`/`node:path` so it needs
+ * no Electron fixture.
+ */
+const gateStoreBundle = await build({
+	stdin: {
+		contents: 'export * from "./src/main/gate-announce-store";',
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+});
+const { GateAnnounceStore } = await import(
+	`data:text/javascript;base64,${Buffer.from(gateStoreBundle.outputFiles[0].text).toString("base64")}`
 );
 
 const SESSION = "123456abcdef";
@@ -2255,4 +2279,219 @@ test("observe falls back to pending_gates[0] when pending_gate is null or absent
 	});
 	assert.equal(globalThis.__toasts.at(-1)?.title, "Update Queue");
 	assert.equal(globalThis.__toasts.at(-1)?.body, "write: save notes.md");
+});
+
+/**
+ * Gate dedupe is by the gate's own identity — `(session, request_id)` — not by
+ * a key that includes the runtime's frontend epoch, and the announced set is
+ * persisted rather than a TTL map.
+ *
+ * The reported defect: the first ask banner is wanted, but clicking into a
+ * conversation that still has an outstanding ask re-notified when the ask card
+ * came up. Opening a cold conversation resumes the session under a fresh epoch
+ * and its snapshot carries the same `pending_gate`, so an epoch-keyed claim
+ * fired a second OS banner for a gate the user had already been told about.
+ */
+
+/** A pending gate payload in the shape the wire carries. */
+function pendingGate(overrides = {}) {
+	return {
+		request_id: "ask-7.0",
+		kind: "ask",
+		title: "",
+		detail: "Which environment should this deploy to?",
+		options: [],
+		secret: false,
+		question_index: 0,
+		question_total: 1,
+		...overrides,
+	};
+}
+
+/** A `snapshot` frame for a runtime with frontend epoch `epoch`. */
+function snapshotWithGate(epoch, gate) {
+	return {
+		session_id: SESSION,
+		epoch,
+		seq: 1,
+		type: "snapshot",
+		payload: { frontend: { epoch, snapshot: { pending_gate: gate } } },
+	};
+}
+
+/** A `frontend.update` frame for a runtime with frontend epoch `epoch`. */
+function updateWithGate(epoch, gate) {
+	return {
+		session_id: SESSION,
+		epoch,
+		seq: 2,
+		type: "frontend.update",
+		payload: { epoch, sequence: 2, changes: { pending_gate: gate } },
+	};
+}
+
+/**
+ * A notifier wired to a gate ledger and nothing else: no window, no backend
+ * (gates never touch it), no images. `store` is the constructor's optional
+ * gate-ledger argument, exactly as `src/main/index.ts` passes it.
+ */
+function ledgerNotifier(store) {
+	return new DesktopNotifier(
+		() => null,
+		async () => ({ status: 503, body: null }),
+		"focus",
+		undefined,
+		undefined,
+		undefined,
+		store,
+	);
+}
+
+test("a gate announced once raises no second banner when a new runtime's snapshot carries it", () => {
+	const { notifier } = harness();
+	const gate = pendingGate({ request_id: "ask-7.0" });
+
+	notifier.observe(SESSION, gateFrame({ request_id: "ask-7.0" }));
+	assert.equal(globalThis.__toasts.length, 1, "the first announcement toasts");
+
+	// Opening a cold conversation resumes the session under a FRESH frontend
+	// epoch, and its snapshot still carries the same pending gate. The epoch is
+	// not part of the gate's identity, so this must not toast again.
+	notifier.observe(SESSION, snapshotWithGate("epoch-runtime-2", gate));
+	assert.equal(
+		globalThis.__toasts.length,
+		1,
+		"a new runtime epoch must not re-announce the same gate",
+	);
+
+	// Nor does a later update repeating it under a third epoch.
+	notifier.observe(SESSION, updateWithGate("epoch-runtime-3", gate));
+	assert.equal(
+		globalThis.__toasts.length,
+		1,
+		"repeated snapshots and updates stay silent",
+	);
+});
+
+test("a gate stays announced across an app restart through the persisted ledger", () => {
+	const dir = mkdtempSync(join(tmpdir(), "gate-announce-"));
+	try {
+		const file = join(dir, "gate-notifications.json");
+		const gate = pendingGate({ request_id: "ask-42.0" });
+
+		const first = ledgerNotifier(new GateAnnounceStore(file));
+		first.observe(SESSION, snapshotWithGate("runtime-a", gate));
+		assert.equal(
+			globalThis.__toasts.length,
+			1,
+			"the first sight of the gate toasts",
+		);
+
+		// Restart: a new notifier (empty in-memory claims, and no TTL involved)
+		// sharing the same file, with a new runtime epoch on the frame.
+		const restarted = ledgerNotifier(new GateAnnounceStore(file));
+		restarted.observe(SESSION, snapshotWithGate("runtime-b", gate));
+		assert.equal(
+			globalThis.__toasts.length,
+			1,
+			"the restarted app does not re-announce the still-pending gate",
+		);
+
+		// Control: an EMPTY ledger has nothing to remember, so a NEW gate identity
+		// does toast — exactly once, whichever epoch repeats it.
+		const fresh = ledgerNotifier(new GateAnnounceStore());
+		const nextAsk = pendingGate({ request_id: "ask-43.0" });
+		fresh.observe(SESSION, snapshotWithGate("runtime-b", nextAsk));
+		fresh.observe(SESSION, snapshotWithGate("runtime-c", nextAsk));
+		assert.equal(
+			globalThis.__toasts.length,
+			2,
+			"a new ask_id toasts once, not twice",
+		);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
+});
+
+test("a different gate identity still raises exactly one banner", () => {
+	const { notifier } = harness();
+	notifier.observe(
+		SESSION,
+		snapshotWithGate("e-1", pendingGate({ request_id: "ask-9.0" })),
+	);
+	assert.equal(globalThis.__toasts.length, 1);
+
+	// Same ask, next question: the request_id advances with the question index.
+	notifier.observe(
+		SESSION,
+		snapshotWithGate(
+			"e-1",
+			pendingGate({
+				request_id: "ask-9.1",
+				question_index: 1,
+				question_total: 2,
+			}),
+		),
+	);
+	assert.equal(
+		globalThis.__toasts.length,
+		2,
+		"a multi-question ask announces its next question once",
+	);
+
+	// A NEW ask has a new ask_id.
+	notifier.observe(
+		SESSION,
+		snapshotWithGate("e-1", pendingGate({ request_id: "ask-10.0" })),
+	);
+	assert.equal(globalThis.__toasts.length, 3, "a new ask_id is a new gate");
+
+	// Repeating any of them stays silent under a new epoch too.
+	notifier.observe(
+		SESSION,
+		snapshotWithGate(
+			"e-2",
+			pendingGate({
+				request_id: "ask-9.1",
+				question_index: 1,
+				question_total: 2,
+			}),
+		),
+	);
+	assert.equal(globalThis.__toasts.length, 3);
+
+	// The identity is (session, request_id): the same request_id in ANOTHER
+	// session is another gate.
+	notifier.observe(
+		"987654fedcba",
+		snapshotWithGate("e-2", pendingGate({ request_id: "ask-9.0" })),
+	);
+	assert.equal(
+		globalThis.__toasts.length,
+		4,
+		"the session is part of the gate identity",
+	);
+});
+
+test("an unreadable gate ledger fails open toward at most one duplicate banner", () => {
+	const dir = mkdtempSync(join(tmpdir(), "gate-announce-"));
+	try {
+		const file = join(dir, "gate-notifications.json");
+		writeFileSync(file, "{ not json");
+		const errors = [];
+		const notifier = ledgerNotifier(
+			new GateAnnounceStore(file, (message) => errors.push(message)),
+		);
+		const gate = pendingGate({ request_id: "ask-11.0" });
+		notifier.observe(SESSION, snapshotWithGate("e-1", gate));
+		notifier.observe(SESSION, snapshotWithGate("e-2", gate));
+		assert.equal(
+			globalThis.__toasts.length,
+			1,
+			"a corrupt ledger is empty, not a disabled gate",
+		);
+		assert.deepEqual(errors, ["gate announcement ledger is unreadable"]);
+	} finally {
+		rmSync(dir, { recursive: true, force: true });
+	}
 });
