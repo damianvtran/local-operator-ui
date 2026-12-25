@@ -174,12 +174,18 @@ test("the two budgets read as one table: three long ops, everything else short",
 			`${op}: the renderer must still be the later of the two`,
 		);
 	}
+	// A send waits for a cold conversation's runtime (30 s engage + 15 s
+	// welcome/sync in the backend's documented 60 s foreground envelope), so it
+	// shares the 90 s budget rather than timing out at 20 s mid-boot.
+	for (const op of ["sessions.message", "sessions.command"]) {
+		assert.equal(desktopRequestDeadlineMs(op), 90_000, op);
+		assert.equal(desktopRequestTimeoutMs(op), 95_000, op);
+	}
 	for (const op of [
 		"config.get",
 		"capabilities",
 		"info.get",
 		"sessions.failovers",
-		"sessions.message",
 	]) {
 		assert.equal(desktopRequestDeadlineMs(op), 20_000, op);
 		assert.equal(desktopRequestTimeoutMs(op), 25_000, op);

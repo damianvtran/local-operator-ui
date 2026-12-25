@@ -9411,8 +9411,32 @@ const BEDROCK_AWS_OPS: ReadonlySet<string> = new Set([
 	"auth.bedrock.check",
 ]);
 
+/*
+ * SUBMITTING A TURN TO A COLD CONVERSATION WAITS ON THE BACKEND'S COLD BIND.
+ *
+ * `sessions.message` and `sessions.command` enter the same pool door and, when
+ * the conversation has no live runtime, await a cold engage: spawn a runtime
+ * and sync its state. The backend's own foreground envelope is 30 s engage +
+ * 15 s welcome ack + 15 s sync (the documented 60 s worst path in
+ * `local_operator/session/attached.py`, `FRONTEND_SYNC_FOREGROUND_S` and
+ * `_FOREGROUND_BIND_BUDGET_S`). Measured on this host at load ~85: a new-chat
+ * send booted a runtime for 31.1 s, of which 30.9 s was CPU starvation. The
+ * old 20 s control budget (25 s in the renderer) gave up mid-boot, so the
+ * composer said "Couldn't confirm your message was sent" for an admission the
+ * server was still working on. 90 s sits above the backend's 60 s envelope with
+ * headroom, so the renderer sees the real admission (or the backend's own
+ * refusal) rather than a premature deadline. Not in `READ_ONLY_OPS`: both are
+ * writes, so a timeout keeps the "may or may not have reached" sentence rather
+ * than claiming nothing changed.
+ */
+const COLD_BIND_WRITE_OPS: ReadonlySet<string> = new Set([
+	"sessions.message",
+	"sessions.command",
+]);
+
 const LONG_CONTROL_OPS: ReadonlySet<string> = new Set([
 	...BEDROCK_AWS_OPS,
+	...COLD_BIND_WRITE_OPS,
 	...COMMUNITY_LONG_OPS,
 	...LEDGER_READ_OPS,
 	...PROVIDER_READ_OPS,

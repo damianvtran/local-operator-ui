@@ -3522,6 +3522,12 @@ test("long-budget reads get a budget sized for what makes them slow, and control
 	// it. On the control budget the app would abandon a request that was still
 	// spending a credit.
 	assert.equal(desktopRequestDeadlineMs("usage.reset"), 90000);
+	// A send is the one WRITE that legitimately waits: a cold conversation's
+	// runtime boot is the backend's own foreground envelope (30 s engage + 15 s
+	// welcome ack + 15 s sync, documented at 60 s worst); measured 31.1 s on this
+	// host at load ~85. Twenty seconds made the composer give up mid-boot.
+	assert.equal(desktopRequestDeadlineMs("sessions.message"), 90000);
+	assert.equal(desktopRequestDeadlineMs("sessions.command"), 90000);
 	// Everything else answers from state already in memory, so twenty seconds of
 	// silence is a failure and must stay one. `info.get` and `sessions.failovers`
 	// are deliberately NOT on the long budget: one is a host snapshot whose slow
@@ -3531,7 +3537,6 @@ test("long-budget reads get a budget sized for what makes them slow, and control
 		"capabilities",
 		"info.get",
 		"sessions.failovers",
-		"sessions.message",
 	])
 		assert.equal(desktopRequestDeadlineMs(op), 20000, op);
 	// The sentence names the budget it ran out of, and says what the read can be
@@ -3549,9 +3554,9 @@ test("long-budget reads get a budget sized for what makes them slow, and control
 	assert.doesNotMatch(ledger.message, /try again/);
 	// A WRITE gets no claim about what the server did with the request: the app
 	// aborted a fetch, it did not observe the outcome (design round 1, D1).
-	const write = desktopRequestDeadlineDetail("sessions.message", 20000);
+	const write = desktopRequestDeadlineDetail("sessions.message", 90000);
 	assert.equal(write.code, DESKTOP_DEADLINE_EXCEEDED_CODE);
-	assert.match(write.message, /20 seconds/);
+	assert.match(write.message, /90 seconds/);
 	assert.match(write.message, /may or may not have reached the server/);
 	assert.doesNotMatch(write.message, /Nothing was changed/);
 	// And a control READ keeps the flat assurance, which is knowable for it.
