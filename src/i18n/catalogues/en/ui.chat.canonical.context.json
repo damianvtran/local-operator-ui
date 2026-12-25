@@ -3468,6 +3468,13 @@
 		"note": "Appears first when the reader has highlighted text inside the link. Same meaning as the transcript selection menu's Quote. Shown as a one-line label in the link strip under a message; it is both the visible text and the tooltip and accessible name, so keep it short and sentence case.",
 		"placeholders": {}
 	},
+	"ui.chat.canonical.link_actions.edit_link": {
+		"role": "button that opens the link dialog to change a markdown link's destination and text in the document",
+		"tone": "verb phrase, sentence case, no trailing punctuation",
+		"length": "Short; a small button in the link strip under a message or over a canvas link.",
+		"note": "Only the canvas markdown editor offers this: a single click on a link there opens it, so this press is the visible way to edit the link instead. It leads the strip. It is both the tooltip and the accessible name, so keep it short and sentence case.",
+		"placeholders": {}
+	},
 	"ui.chat.canonical.link_actions.copy_link": {
 		"role": "button that copies a web link's address to the clipboard",
 		"tone": "verb phrase, sentence case, no trailing punctuation",

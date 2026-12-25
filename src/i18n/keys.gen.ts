@@ -5969,6 +5969,7 @@ export type MessageParams = {
 	"ui.chat.canonical.lightbox.show_image": { index: number; count: number };
 	"ui.chat.canonical.link_actions.copy_link": undefined;
 	"ui.chat.canonical.link_actions.copy_path": undefined;
+	"ui.chat.canonical.link_actions.edit_link": undefined;
 	"ui.chat.canonical.link_actions.missing_file": { path: string };
 	"ui.chat.canonical.link_actions.open": undefined;
 	"ui.chat.canonical.link_actions.open_folder": undefined;

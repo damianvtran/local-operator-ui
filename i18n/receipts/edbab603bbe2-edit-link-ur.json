@@ -1,0 +1,31 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+  "instance": "edbab603bbe2-edit-link-ur",
+  "date": "2026-12-24",
+  "locale": "ur",
+  "namespace": "ui.chat.canonical",
+  "independence": "Independent i18n auditor; read-only in ~/local-operator-ui/.worktrees/canvas-markdown-links @ 93acdbd671; wrote no translation, catalogue or code change and patched nothing. Not the translator (i18n-translator). Session selector radient/auto; the model above is this session's served_model in the local analytics record.",
+  "scope": "Delta audit of the one added ui.chat.canonical.link_actions.edit_link key at 93acdbd671 for ur: English catalogue + context sidecar, core glossary, ur style guide, sibling link_actions.* labels and shipped Edit precedents, tooltip/aria-label fit. The other 653 keys are byte-identical to base 0c0ad8bedf.",
+  "status": "passed",
+  "sha256": {
+    "ur": "13bf4be7904481b6250312a3b8a9f0457eef8292dfbe8a7b922fb9deecedd6b9",
+    "en": "3630941187a779f0d323f528a1bb274de8de82c4cc6f57509c4ab77deece602d"
+  },
+  "context_sha256": "aa5948035d7b550f9cc979ae9957b3e12f6626d94f1a235ced49fd4ee8985593",
+  "references": {
+    "glossary": "~/local-operator/i18n/glossary.md sha256 5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+    "style_guide": "~/local-operator/i18n/style-guides/ur.md sha256 7276e96210fe5f23fd82a39ae4cc0c88b2c1009d3a551d914efc3f61516eddc4"
+  },
+  "checks": {
+    "key_set": "the one added key sits at the English key position (after link_actions.quote, before link_actions.copy_link); JSON parses; 653 existing keys unchanged against base 0c0ad8bedf",
+    "placeholders_and_icu": "English 'Edit link' has no ICU argument, plural or select; the translation adds no brace, plural or select syntax and renders as one plain label",
+    "markup_tokens": "plain UI label: no backticks, commands, flags, identifiers, paths or markup to preserve",
+    "length": "no maxCells/maxChars declared for this key; the label is the Tooltip content and aria-label of an icon-sm Pencil button (canvas-link-toolbar.tsx), never laid out as visible text; 18 characters against sibling لنک نقل کریں (12); ur guide measures Arabic script at about one cell per character, so 18 cells; the tooltip panel is max-w-64 and wraps",
+    "idiom_and_precedent": "لنک میں ترمیم کریں follows the shipped Urdu edit idiom in this namespace and the wider catalogue (ترمیم کریں for Edit: شیڈول میں ترمیم کریں, پیغام میں ترمیم کریں), with لنک as the siblings' word for link (لنک نقل کریں); ur guide: respectful imperative with کریں, natural Urdu vocabulary. Meaning kept: opens the link dialog to change a link's destination and text.",
+    "rtl": "stored logical order; no manual bidi controls (RLM/LRM/FSI/PDI) and no zero-width joiner in the string (codepoint scan); no arrows or LTR islands to mirror; the render layer applies FSI/PDI isolation itself (ur guide, RTL & bidi)",
+    "findings": "no BLOCKER, MAJOR, MINOR or NIT",
+    "validators": "generate --check, check-duplicates, check-strings, context-parity, check-coverage (--allowance-base 2ec66db136) and check-added-strings (--base 2ec66db136) green on the audited bytes; ledger-check re-run green after ledger-assemble recorded this receipt"
+  },
+  "findings": []
+}
