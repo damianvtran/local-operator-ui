@@ -8,6 +8,10 @@ import {
 /**
  * `panels-session` — `/session` in every state it can be in.
  *
+ * `ModelSpeed` and its siblings cover the per-model speed section, which reads
+ * `analytics.models` for this session only and has its own loading, error,
+ * empty, partial-coverage and zero-coverage states independent of the report.
+ *
  * The production `SessionPanel` over real-shaped `sessions.report` fixtures.
  * The states that matter here are the ones an older or unluckier ledger
  * produces, because each is a different KIND of unknown:
@@ -27,9 +31,12 @@ import {
 import type { Meta, StoryObj } from "@storybook/react";
 import { expect, userEvent, within } from "@storybook/test";
 import { useState } from "react";
-import type {
-	DesktopSessionReport,
-	DesktopUsageAggregate,
+import {
+	type DesktopModelRate,
+	type DesktopSessionReport,
+	type DesktopUsageAggregate,
+	desktopRequestDeadlineDetail,
+	desktopRequestDeadlineMs,
 } from "../../../../../../shared/desktop-contract";
 import "../../../../styles/index.css";
 import { SessionPanel } from "./session-panel";
@@ -204,6 +211,115 @@ const frontend = {
 	context_is_estimate: false,
 };
 
+/**
+ * One `DesktopModelRate` row from target rates and call counts.
+ *
+ * Durations are derived from `tokens / rate` so `decode_tokens / decode_us` and
+ * `wall_tokens / wall_us` land on the requested rates, while `decode_calls` can
+ * be smaller than `calls` (partial generation-window coverage) or zero (no
+ * measured window, which must render `—` rather than `0 tok/s`).
+ */
+const speedRow = (
+	provider: string,
+	model_id: string,
+	spec: {
+		calls: number;
+		outputTokens: number;
+		decodeCalls: number;
+		decodeRate?: number;
+		wallRate?: number;
+		wallCalls?: number;
+	},
+): DesktopModelRate => {
+	const wallCalls = spec.wallCalls ?? spec.calls;
+	const decodeTokens =
+		spec.decodeCalls > 0 && spec.calls > 0
+			? Math.round((spec.outputTokens * spec.decodeCalls) / spec.calls)
+			: 0;
+	return {
+		provider,
+		model_id,
+		calls: spec.calls,
+		output_tokens: spec.outputTokens,
+		decode_us:
+			spec.decodeCalls > 0 && spec.decodeRate
+				? Math.round((decodeTokens / spec.decodeRate) * 1_000_000)
+				: 0,
+		decode_tokens: decodeTokens,
+		decode_calls: spec.decodeCalls,
+		wall_us:
+			wallCalls > 0 && spec.wallRate
+				? Math.round((spec.outputTokens / spec.wallRate) * 1_000_000)
+				: 0,
+		wall_tokens: wallCalls > 0 ? spec.outputTokens : 0,
+		wall_calls: wallCalls,
+	};
+};
+
+/** Speed rows matching the two models in the default `report()` fixture. */
+const BASE_SPEED_ROWS: DesktopModelRate[] = [
+	speedRow("anthropic", "claude-sonnet-4-5", {
+		calls: 34,
+		outputTokens: 74_000,
+		decodeCalls: 34,
+		decodeRate: 85,
+		wallRate: 74,
+	}),
+	speedRow("openai", "gpt-5-codex", {
+		calls: 8,
+		outputTokens: 18_400,
+		decodeCalls: 8,
+		decodeRate: 64,
+		wallRate: 29,
+	}),
+];
+
+/** Three-model speed readings: full decode coverage, distinct decode/wall gaps. */
+const POPULATED_SPEED_ROWS: DesktopModelRate[] = [
+	...BASE_SPEED_ROWS,
+	speedRow("google", "gemini-3-flash", {
+		calls: 3,
+		outputTokens: 6_000,
+		decodeCalls: 3,
+		decodeRate: 132,
+		wallRate: 116,
+	}),
+];
+
+/** A report whose `By model` rows are the same three models as `POPULATED_SPEED_ROWS`. */
+const threeModelReport = (over: Partial<DesktopSessionReport> = {}) =>
+	report({
+		aggregate: aggregate({
+			calls: 45,
+			ok_calls: 43,
+			input_tokens: 498_000,
+			output_tokens: 98_400,
+			cache_read_tokens: 318_000,
+			cache_write_tokens: 24_000,
+			reasoning_tokens: 19_200,
+			context_tokens: 590_400,
+			cost_micro: 8_650_000,
+			cost_known_calls: 45,
+			components: COMPONENTS,
+		}),
+		by_model: [
+			...report().by_model,
+			{
+				provider: "google",
+				model_id: "gemini-3-flash",
+				aggregate: aggregate({
+					calls: 3,
+					ok_calls: 3,
+					context_tokens: 12_000,
+					output_tokens: 6_000,
+					cost_micro: 526_000,
+					cost_known_calls: 3,
+				}),
+			},
+		],
+		...over,
+	});
+
 const base = {
 	loading: false,
 	error: null,
@@ -211,6 +327,9 @@ const base = {
 	frontend,
 	sessionId: "a1b2c3d4e5f6",
 	metric: "tokens" as const,
+	modelRates: BASE_SPEED_ROWS,
+	modelRatesLoading: false,
+	modelRatesError: null,
 	onMetricChange: noop,
 	onClose: noop,
 };
@@ -223,9 +342,126 @@ const meta: Meta<typeof SessionPanel> = {
 export default meta;
 type Story = StoryObj<typeof SessionPanel>;
 
-/** The default state: nine sections, one ledger snapshot. */
+/** The default state: all sections over one ledger snapshot, three model speeds. */
 export const Populated: Story = {
-	args: { ...base, report: report() },
+	args: {
+		...base,
+		report: threeModelReport(),
+		modelRates: POPULATED_SPEED_ROWS,
+	},
+};
+
+/**
+ * Model speed with realistic full-coverage rows, scrolled into view.
+ *
+ * Decode (`tok/s (decode)`) is primary ink; wall is secondary ink so the reader
+ * compares generation speed first and reads the decode/wall gap as queueing or
+ * time to first token (largest on `openai/gpt-5-codex`: 64 vs 29 tok/s).
+ */
+export const ModelSpeed: Story = {
+	args: {
+		...base,
+		report: threeModelReport(),
+		modelRates: POPULATED_SPEED_ROWS,
+	},
+	play: () => scrollPanelToSection("Model speed"),
+};
+
+/** Partial decode coverage: one `—` row, `0.4 tok/s` and `<0.1 tok/s` slow rates. */
+export const ModelSpeedPartialCoverage: Story = {
+	args: {
+		...base,
+		report: threeModelReport(),
+		modelRates: [
+			speedRow("anthropic", "claude-sonnet-4-5", {
+				calls: 34,
+				outputTokens: 74_000,
+				decodeCalls: 20,
+				decodeRate: 0.4,
+				wallRate: 28,
+			}),
+			speedRow("openai", "gpt-5-codex", {
+				calls: 8,
+				outputTokens: 18_400,
+				decodeCalls: 8,
+				decodeRate: 0.033,
+				wallRate: 12,
+			}),
+			speedRow("google", "gemini-3-flash", {
+				calls: 3,
+				outputTokens: 6_000,
+				decodeCalls: 0,
+				wallRate: 64,
+			}),
+		],
+	},
+	play: () => scrollPanelToSection("Model speed"),
+};
+
+/** No measured generation windows at all: every decode cell is `—`, wall real. */
+export const ModelSpeedNoDecodeWindows: Story = {
+	args: {
+		...base,
+		report: threeModelReport(),
+		modelRates: [
+			speedRow("anthropic", "claude-sonnet-4-5", {
+				calls: 34,
+				outputTokens: 74_000,
+				decodeCalls: 0,
+				wallRate: 74,
+			}),
+			speedRow("openai", "gpt-5-codex", {
+				calls: 8,
+				outputTokens: 18_400,
+				decodeCalls: 0,
+				wallRate: 29,
+			}),
+			speedRow("google", "gemini-3-flash", {
+				calls: 3,
+				outputTokens: 6_000,
+				decodeCalls: 0,
+				wallRate: 116,
+			}),
+		],
+	},
+	play: () => scrollPanelToSection("Model speed"),
+};
+
+/** The speed read is still scanning the ledger while `By model` is already drawn. */
+export const ModelSpeedLoading: Story = {
+	args: {
+		...base,
+		report: threeModelReport(),
+		modelRates: null,
+		modelRatesLoading: true,
+	},
+	play: () => scrollPanelToSection("Model speed"),
+};
+
+/** The speed read succeeded and returned no per-model rows. */
+export const ModelSpeedEmpty: Story = {
+	args: {
+		...base,
+		report: threeModelReport(),
+		modelRates: [],
+		modelRatesLoading: false,
+	},
+	play: () => scrollPanelToSection("Model speed"),
+};
+
+/** The speed read failed or ran out of its budget: only this section shows it. */
+export const ModelSpeedUnavailable: Story = {
+	args: {
+		...base,
+		report: threeModelReport(),
+		modelRates: null,
+		modelRatesLoading: false,
+		modelRatesError: desktopRequestDeadlineDetail(
+			"analytics.models",
+			desktopRequestDeadlineMs("analytics.models"),
+		).message,
+	},
+	play: () => scrollPanelToSection("Model speed"),
 };
 
 /** Shared model names must keep their providers' independent hit rates. */
@@ -390,6 +626,7 @@ export const Empty: Story = {
 			first_ts_ms: null,
 			last_ts_ms: null,
 		}),
+		modelRates: [],
 	},
 };
 
@@ -420,7 +657,13 @@ export const Unavailable: Story = {
 
 /** First paint: the stat grid's skeleton, so the body does not jump later. */
 export const Loading: Story = {
-	args: { ...base, report: null, loading: true },
+	args: {
+		...base,
+		report: null,
+		loading: true,
+		modelRates: null,
+		modelRatesLoading: true,
+	},
 };
 
 /** The backend predates the op: the update action, and no call to the route. */
@@ -469,11 +712,34 @@ export const Dense: Story = {
 				}),
 			})),
 		}),
+		modelRates: [
+			"anthropic/claude-sonnet-4-5",
+			"openai/gpt-5-codex",
+			"google/gemini-3-pro",
+			"xai/grok-4",
+			"groq/kimi-k2",
+		].map((spec, index) => {
+			const [provider, modelId] = spec.split("/");
+			const calls = 30 - index * 4;
+			return speedRow(provider, modelId, {
+				calls,
+				outputTokens: 80_000 - index * 12_000,
+				decodeCalls: calls,
+				decodeRate: 88 - index * 9,
+				wallRate: 72 - index * 8,
+			});
+		}),
 	},
 };
 
-/** 720px: the tables shed the Calls column last, the bars first. */
-export const Narrow: Story = { args: { ...base, report: report() } };
+/** 720px: five speed columns without bars beside By model's share-bar rows. */
+export const Narrow: Story = {
+	args: {
+		...base,
+		report: threeModelReport(),
+		modelRates: POPULATED_SPEED_ROWS,
+	},
+};
 
 /** Own inference uses both credentials in the mixed story, with one model row. */
 const paymentReport = (

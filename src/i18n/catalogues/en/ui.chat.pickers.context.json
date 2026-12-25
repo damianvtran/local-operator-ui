@@ -2684,6 +2684,63 @@
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
 		"note": "Shown in session-panel.tsx; interface copy in the session panel surface."
 	},
+	"ui.chat.pickers.session_panel.model_speed": {
+		"role": "section heading for per-model decode and wall speed in the session diagnostics panel",
+		"tone": "noun phrase, sentence case, no trailing punctuation",
+		"length": "Two words; keep compact beside a right-aligned meta line.",
+		"note": "Heads the table comparing model generation (decode) speed with whole-request wall speed in /session. Sits between By model and By purpose; distinct from By model, which compares usage volume and share rather than speed.",
+		"placeholders": {}
+	},
+	"ui.chat.pickers.session_panel.model_speed_meta": {
+		"role": "qualifier line beside the Model speed heading stating scope and data source",
+		"tone": "concise metadata clause, sentence case on the opening clause, no trailing punctuation",
+		"length": "One line, about 8 to 12 words depending on the scope arm.",
+		"note": "Rendered to the right of the Model speed heading. The ledger scan filters on this session's own session_id, so subagent calls are never included even when the Totals section above includes them; the descendants arm must make that exclusion explicit. The middle dot is a separator between the scope clause and the source clause.",
+		"placeholders": {
+			"scope": "select argument: 'descendants' when the session has subagent sessions (excluded from this table), 'own' otherwise"
+		}
+	},
+	"ui.chat.pickers.session_panel.model_speed_table": {
+		"role": "accessible name of the per-model tokens-per-second table",
+		"tone": "noun phrase, sentence case, no trailing punctuation",
+		"length": "One short phrase of about 8 words.",
+		"note": "Screen-reader label on the DataTable in the Model speed section. Names both the quantity (tokens per second) and the session scope; not visible on screen.",
+		"placeholders": {}
+	},
+	"ui.chat.pickers.session_panel.model_speed_empty": {
+		"role": "empty state notice inside the Model speed section",
+		"tone": "plain statement, sentence case, trailing period",
+		"length": "One short sentence of about 9 words.",
+		"note": "Shown only when analytics.models for this session succeeds and returns zero model rows. Distinct from an error or loading state: the read answered, and recorded no per-model speed rows.",
+		"placeholders": {}
+	},
+	"ui.chat.pickers.session_panel.model_speed_legend": {
+		"role": "definition legend below the Model speed table explaining the decode and wall columns",
+		"tone": "explanatory prose, sentence case, trailing period, precise rather than promotional",
+		"length": "One sentence of about 30 words; wraps to two lines on narrow panels.",
+		"note": "Always shown under the table so both tok/s columns are self-explanatory. Decode is the primary generation speed once output starts (first to last output token); wall covers the whole request including time to first token, provider queueing and retries. High decode with much lower wall therefore signals wait time, not slow generation. Keep the terms for decode/generation and wall recognisable against the column headers tok/s (decode) and tok/s (wall).",
+		"placeholders": {}
+	},
+	"ui.chat.pickers.session_panel.model_speed_partial_coverage": {
+		"role": "coverage note under the Model speed table when only some calls have a measured generation window",
+		"tone": "factual caveat, sentence case, trailing period",
+		"length": "One sentence of about 20 words plus numbers.",
+		"note": "Shown only when 0 < decode covered calls < total calls; full coverage omits this line entirely. Explains why decode rates reflect only the measured calls and why unmeasured decode cells show the em dash rather than zero. The em dash placeholder is the literal — symbol and must stay untranslated.",
+		"placeholders": {
+			"covered": "formatted count of calls with a measured decode window, formatted by formatCount (string, do not reformat)",
+			"calls": "formatted total count of calls in scope, formatted by formatCount (string, do not reformat)",
+			"unknown": "the unknown sentinel character — (em dash); retain verbatim"
+		}
+	},
+	"ui.chat.pickers.session_panel.model_speed_no_decode_windows": {
+		"role": "coverage note under the Model speed table when no call has a measured generation window",
+		"tone": "factual explanation, sentence case, trailing period, reassuring rather than alarmed",
+		"length": "One sentence of about 25 words.",
+		"note": "Shown when decode covered is 0 but calls > 0 (for example a ledger predating generation-window recording, or only single-chunk answers). States why the decode column reads — on every row and explicitly contrasts that with a measured 0 tok/s. Wall rates beside it may still be real numbers.",
+		"placeholders": {
+			"unknown": "the unknown sentinel character — (em dash); retain verbatim"
+		}
+	},
 	"ui.chat.pickers.session_panel.by_purpose": {
 		"role": "interface copy",
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",

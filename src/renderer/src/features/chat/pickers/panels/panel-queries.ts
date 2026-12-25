@@ -13,7 +13,7 @@ import type {
 } from "../../../../../../shared/desktop-contract";
 
 /**
- * The four panel reads, as react-query options.
+ * The panel reads, as react-query options.
  *
  * Exported as options rather than inlined into each panel for the reason
  * `usageQueryOptions` is: the wiring is what a test can drive, and the two
@@ -27,6 +27,7 @@ import type {
  * |---|---|---|
  * | `/info` | 15 s | a second open shows the skeleton, not a stale install block — no `keepPreviousData` |
  * | `/session` | 0 | a diagnostics panel is re-read on every open |
+ * | `/session` model rates | 0 | re-read on open beside the report; its own query so a slow ledger scan never blanks `/session` |
  * | `/analytics` | 15 s | with `keepPreviousData`, so toggling the window does not blank the chart it is changing |
  * | `/failovers` | 15 s | |
  *
@@ -63,7 +64,7 @@ export const PANEL_STALE_MS = 15_000;
  *   waiting would have been, on top of reporting the wait as a failure.
  * - `refetchOnWindowFocus: false` from `SNAPSHOT_READ_OPTIONS`, whose own
  *   comment carries the argument. The table above is the contract this would
- *   break: every panel is a snapshot the user opened; none of the four rows
+ *   break: every panel is a snapshot the user opened; none of these rows
  *   promises a re-read on focus, and `refetchOnMount` — left on deliberately —
  *   is what reopening the panel does.
  */
@@ -108,6 +109,33 @@ export const sessionReportQueryOptions = (
 			op: "sessions.report",
 			sessionId,
 			recentLimit,
+		}),
+	staleTime: 0,
+	...PANEL_READ_POLICY,
+});
+
+/**
+ * `analytics.models` scoped to ONE session, for `/session`'s Model speed section.
+ *
+ * Carries NO `days`, `sinceMs` or `untilMs`: the desktop URL builder omits
+ * `days` when the caller does not pass it, and the backend's default is `None`
+ * (`WHERE session_id = ?` on `idx_calls_session` alone). `/session` has no
+ * time-window control, so this keeps the same raw-ledger scope as
+ * `sessions.report` and `store.model_rates(session_id=...)` rather than adding
+ * a client-side time filter on top of the operator's configured ledger
+ * retention (`retention_days`, pruned on maintenance). It matches `sessionId`
+ * only — subagent sessions carry their own session ids and are not folded in.
+ *
+ * A SEPARATE key from `sessionReportQueryOptions` and `analyticsModelsQueryOptions`,
+ * and `staleTime: 0` like the report: the panel re-reads on open, and a slow
+ * ledger scan here never holds up or blanks the report's own sections.
+ */
+export const sessionModelRatesQueryOptions = (sessionId: string) => ({
+	queryKey: ["desktop", "session-model-rates", sessionId] as const,
+	queryFn: () =>
+		desktopResult<{ data: DesktopAnalyticsModelsData }>({
+			op: "analytics.models",
+			sessionId,
 		}),
 	staleTime: 0,
 	...PANEL_READ_POLICY,

@@ -8231,30 +8231,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
-			"target_sha256": "5a7bf0a8611bc0c2a832274fc2ab9ac5cf8fb9332628ac3cc5653183ac9ef557",
+			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+			"target_sha256": "4e8f90b5d0da51ed83bfd0bbb12e26a3625f18156f416dc2703b7efaaf1ac69c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "kimi/k3.2-flash",
+				"date": "2026-12-25",
+				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-23",
-					"result": "clean",
-					"instance": "de70da59e3cb-r1-es",
+					"date": "2026-12-25",
+					"result": "clean-with-findings",
+					"instance": "sms-audit-es-20261225",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
-						"nit": 0
+						"minor": 1,
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/de70da59e3cb-r1-es.json",
-					"receipt_sha256": "82bde7a354a7d635bef38475dc1ce6b79635f89aa7aa41071ff2f461ed5ceb44",
-					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+					"receipt": "i18n/receipts/sms-audit-es-20261225.json",
+					"receipt_sha256": "aee2042f538e37e2234ddacff724da84e13658ba651abd44b43fda3c52806642",
+					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 				}
 			],
 			"status": "audited",
@@ -8461,6 +8462,29 @@
 							"receipt": "i18n/receipts/11c6e018ae76-ultra-es.json",
 							"receipt_sha256": "6f98f48534ddc684bca9c6add39553759278fe3f14f34b9ada76ea022043cbc2",
 							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+					"target_sha256": "5a7bf0a8611bc0c2a832274fc2ab9ac5cf8fb9332628ac3cc5653183ac9ef557",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "de70da59e3cb-r1-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de70da59e3cb-r1-es.json",
+							"receipt_sha256": "82bde7a354a7d635bef38475dc1ce6b79635f89aa7aa41071ff2f461ed5ceb44",
+							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 						}
 					],
 					"status": "audited"
@@ -31590,30 +31614,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
-			"target_sha256": "47ba0b8da40af43389f82a68b3beddf93c90ade24781583809c15fee80227786",
+			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+			"target_sha256": "352b411cffd3af9070b9bb0e63b008dfea9ffd8ba66e3ee80b2f7fd362f9cc1e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "kimi/k3.2-flash",
+				"date": "2026-12-25",
+				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-23",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de70da59e3cb-r1-fr",
+					"instance": "sms-audit-fr-20261225",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de70da59e3cb-r1-fr.json",
-					"receipt_sha256": "74e3877914266202c590cb61958794f4e7e2328a81c4e84fd8db5cfc64be5f38",
-					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+					"receipt": "i18n/receipts/sms-audit-fr-20261225.json",
+					"receipt_sha256": "96e4f550661f392a42eee622855682b9836d33b86e54c0f1c74505f5c3c20542",
+					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 				}
 			],
 			"status": "audited",
@@ -31915,6 +31940,29 @@
 							"receipt": "i18n/receipts/11c6e018ae76-ultra-fr.json",
 							"receipt_sha256": "b0a775bc8f5b462e8aedb556e4849365e145af4b8adf9db2ad62c335c0c4d316",
 							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+					"target_sha256": "47ba0b8da40af43389f82a68b3beddf93c90ade24781583809c15fee80227786",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "de70da59e3cb-r1-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de70da59e3cb-r1-fr.json",
+							"receipt_sha256": "74e3877914266202c590cb61958794f4e7e2328a81c4e84fd8db5cfc64be5f38",
+							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 						}
 					],
 					"status": "audited"
@@ -55286,30 +55334,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
-			"target_sha256": "40b1eda387f88e1a4898cf74e22b1097225230f4f6781ec6e3f8f85b3e940630",
+			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+			"target_sha256": "2ec2d9da64b4026c25f85f97fc99bff791227af1923727679d3c5715959784f0",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "kimi/k3.2-flash",
+				"date": "2026-12-25",
+				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-23",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de70da59e3cb-r1-hi",
+					"instance": "sms-audit-hi-20261225",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de70da59e3cb-r1-hi.json",
-					"receipt_sha256": "df789f3ab647f64b701cb8d4ac2871c5db01bc03b344c2fba0b9327797a666fa",
-					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+					"receipt": "i18n/receipts/sms-audit-hi-20261225.json",
+					"receipt_sha256": "d3de49224e88be8290480d8c177d2f557e9121027624eaaa753f91f6b3236ef5",
+					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 				}
 			],
 			"status": "audited",
@@ -55587,6 +55636,29 @@
 							"receipt": "i18n/receipts/11c6e018ae76-ultra-hi.json",
 							"receipt_sha256": "45462553094a852afc0656ef119b7da737ce18e55e1ced42783a978bb63ddd9f",
 							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+					"target_sha256": "40b1eda387f88e1a4898cf74e22b1097225230f4f6781ec6e3f8f85b3e940630",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "de70da59e3cb-r1-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de70da59e3cb-r1-hi.json",
+							"receipt_sha256": "df789f3ab647f64b701cb8d4ac2871c5db01bc03b344c2fba0b9327797a666fa",
+							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 						}
 					],
 					"status": "audited"
@@ -78577,30 +78649,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
-			"target_sha256": "4e5bef46cb65aaff7b65bb6b9da809efd111de9252035b5c0ccf60bd5e9896e7",
+			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+			"target_sha256": "2af79fc6d8fb713450d5e1b9ddc30dfe0b1e5968fe1e61797a60cfa6e299fbf7",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "kimi/k3.2-flash",
+				"date": "2026-12-25",
+				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-23",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de70da59e3cb-r1-ru",
+					"instance": "sms-audit-ru-20261225",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de70da59e3cb-r1-ru.json",
-					"receipt_sha256": "0b9a612569a887ce5ac7dc9f04337d1c2b464fba1832fbffc7dade69b345fe71",
-					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+					"receipt": "i18n/receipts/sms-audit-ru-20261225.json",
+					"receipt_sha256": "b22d11c03a99f9aa158a483adfd8b29ba2a09fe5b430f4d2aad96c0d95eaac10",
+					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 				}
 			],
 			"status": "audited",
@@ -78880,6 +78953,29 @@
 							"receipt": "i18n/receipts/11c6e018ae76-ultra-ru.json",
 							"receipt_sha256": "6c1518c29f9dbafb401ad2789c882d2ec894fde97c990154ade378c32ea630c6",
 							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+					"target_sha256": "4e5bef46cb65aaff7b65bb6b9da809efd111de9252035b5c0ccf60bd5e9896e7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "de70da59e3cb-r1-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de70da59e3cb-r1-ru.json",
+							"receipt_sha256": "0b9a612569a887ce5ac7dc9f04337d1c2b464fba1832fbffc7dade69b345fe71",
+							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 						}
 					],
 					"status": "audited"
@@ -101972,30 +102068,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
-			"target_sha256": "828fe4fa2357cef4d5a91e3b3b89ae284a59279ccfe7d515282c9a4898505ab4",
+			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+			"target_sha256": "8295e453d78ae3a1b65f2367af5278abbca26bceff33bbe3b7dba700f6c3e3db",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "kimi/k3.2-flash",
+				"date": "2026-12-25",
+				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-23",
-					"result": "clean",
-					"instance": "de70da59e3cb-r1-ur",
+					"date": "2026-12-25",
+					"result": "clean-with-findings",
+					"instance": "sms-audit-ur-20261225",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 0,
+						"minor": 3,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de70da59e3cb-r1-ur.json",
-					"receipt_sha256": "32cdf217e05eb4580cbe3bfd9758f4a88f6524494ca98a9e29ff9093f4771d09",
-					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+					"receipt": "i18n/receipts/sms-audit-ur-20261225.json",
+					"receipt_sha256": "e6a72c281a9773f74694753fccf8328eb2371df577780bb6e442367634112073",
+					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 				}
 			],
 			"status": "audited",
@@ -102275,6 +102372,29 @@
 							"receipt": "i18n/receipts/11c6e018ae76-ultra-ur.json",
 							"receipt_sha256": "e71062f3e6266affe80493266aa313353ea483553f9cc558e9df98f09003c311",
 							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+					"target_sha256": "828fe4fa2357cef4d5a91e3b3b89ae284a59279ccfe7d515282c9a4898505ab4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "de70da59e3cb-r1-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de70da59e3cb-r1-ur.json",
+							"receipt_sha256": "32cdf217e05eb4580cbe3bfd9758f4a88f6524494ca98a9e29ff9093f4771d09",
+							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 						}
 					],
 					"status": "audited"
@@ -125287,30 +125407,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
-			"target_sha256": "5fd611587f3ff20487973ee99b106bd2f9ede1f3c3919470ee6ee1f60f74d0a0",
+			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+			"target_sha256": "beedcc9100dbe239b7355a893715a2430846b648178d7ae43a402a19f283790c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "kimi/k3.2-flash",
+				"date": "2026-12-25",
+				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-23",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de70da59e3cb-r1-vi",
+					"instance": "sms-audit-vi-20261225",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de70da59e3cb-r1-vi.json",
-					"receipt_sha256": "4a3a64b7989266b9765538a8cb99b0a6eedaa8ae65519ae58d5658c160b6317c",
-					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+					"receipt": "i18n/receipts/sms-audit-vi-20261225.json",
+					"receipt_sha256": "f8a068eabcb61751c46a8ec4225d96ff7e76ad414703e157689c676e8907b569",
+					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 				}
 			],
 			"status": "audited",
@@ -125606,6 +125727,29 @@
 							"receipt": "i18n/receipts/11c6e018ae76-ultra-vi.json",
 							"receipt_sha256": "9828e6127f5fdd4ac9af7d2732b2a8283e55bcb30fc74ffc9d6d778ea4358db8",
 							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+					"target_sha256": "5fd611587f3ff20487973ee99b106bd2f9ede1f3c3919470ee6ee1f60f74d0a0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "de70da59e3cb-r1-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de70da59e3cb-r1-vi.json",
+							"receipt_sha256": "4a3a64b7989266b9765538a8cb99b0a6eedaa8ae65519ae58d5658c160b6317c",
+							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 						}
 					],
 					"status": "audited"
@@ -149350,30 +149494,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
-			"target_sha256": "f83f9cf5ae8447ad9ef9d7e79da2a1cf358270910d9481c2e5eac9d373a9ebb5",
+			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+			"target_sha256": "438c0de50cd6fabf505670ee656dda4757bfe1d1e4be661d09b07b4ed6f84aaa",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "google-vertex/gemini-4-neon",
-				"date": "2026-12-08",
-				"note": "PR #2281 delta keys translated by i18n-translator (session 83af3ce5c738, google-vertex/gemini-4-neon); existing keys unchanged."
+				"model": "kimi/k3.2-flash",
+				"date": "2026-12-25",
+				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-23",
+					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "de70da59e3cb-r1-zh-CN",
+					"instance": "sms-audit-zh-CN-20261225",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/de70da59e3cb-r1-zh-CN.json",
-					"receipt_sha256": "df0018315e69410c5d3757fb53fc0b38eaaaf5b22c62fffaabbbdadf39b33d48",
-					"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+					"receipt": "i18n/receipts/sms-audit-zh-CN-20261225.json",
+					"receipt_sha256": "e8ef704894a0239e20cac03e66c7b418bcecd3a4adf6df3075588615287c24ee",
+					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 				}
 			],
 			"status": "audited",
@@ -149669,6 +149814,29 @@
 							"receipt": "i18n/receipts/11c6e018ae76-ultra-zh-CN.json",
 							"receipt_sha256": "cb55a8761d5d710f75c310feed2ee60dc4e2d8fd6989e4a85b4d1dd5eff8de7c",
 							"scope": "PR #2281 delta keys audited at 2d2479a455; existing keys unchanged"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "5547cbb7dda2d2772e2b2b74e736aec3f9566978297cff7496e930720e07a013",
+					"target_sha256": "f83f9cf5ae8447ad9ef9d7e79da2a1cf358270910d9481c2e5eac9d373a9ebb5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-23",
+							"result": "clean",
+							"instance": "de70da59e3cb-r1-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/de70da59e3cb-r1-zh-CN.json",
+							"receipt_sha256": "df0018315e69410c5d3757fb53fc0b38eaaaf5b22c62fffaabbbdadf39b33d48",
+							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
 						}
 					],
 					"status": "audited"

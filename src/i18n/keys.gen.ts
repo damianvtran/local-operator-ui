@@ -8165,6 +8165,19 @@ export type MessageParams = {
 	"ui.chat.pickers.session_panel.mean": undefined;
 	"ui.chat.pickers.session_panel.metric": undefined;
 	"ui.chat.pickers.session_panel.model": undefined;
+	"ui.chat.pickers.session_panel.model_speed": undefined;
+	"ui.chat.pickers.session_panel.model_speed_empty": undefined;
+	"ui.chat.pickers.session_panel.model_speed_legend": undefined;
+	"ui.chat.pickers.session_panel.model_speed_meta": { scope: string };
+	"ui.chat.pickers.session_panel.model_speed_no_decode_windows": {
+		unknown: string;
+	};
+	"ui.chat.pickers.session_panel.model_speed_partial_coverage": {
+		covered: string;
+		calls: string;
+		unknown: string;
+	};
+	"ui.chat.pickers.session_panel.model_speed_table": undefined;
 	"ui.chat.pickers.session_panel.nested_calls": undefined;
 	"ui.chat.pickers.session_panel.newest_first_shown": { formatcount: string };
 	"ui.chat.pickers.session_panel.no_component_split_recorded_for_this_session": undefined;
