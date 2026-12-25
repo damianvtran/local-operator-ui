@@ -6,7 +6,14 @@ import { MessageInput } from "@shared/components/composer/message-input";
 import type { CanonicalSessionHandle } from "@shared/hooks/use-canonical-session";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import type { Meta, StoryObj } from "@storybook/react";
-import { expect, screen, userEvent, waitFor, within } from "@storybook/test";
+import {
+	expect,
+	fireEvent,
+	screen,
+	userEvent,
+	waitFor,
+	within,
+} from "@storybook/test";
 import {
 	QueryClient,
 	QueryClientProvider,
@@ -491,6 +498,39 @@ export const AnchoredEffort: Story = {
 	},
 };
 
+/* fireEvent.input rather than userEvent.keyboard for search text: userEvent's
+ * setUIValue writes through React's wrapped value setter BEFORE dispatching
+ * `input`, advancing _valueTracker so React skips onChange when story play steps
+ * run outside act. fireEvent sets via the native prototype setter inside
+ * Storybook's act-wrapped instrumentation; keys go through fireEvent.keyDown
+ * (the component's own onKeyDown) with each arrow's commit awaited in turn. */
+const selectedOptionValue = (list: HTMLElement) =>
+	within(list)
+		.queryByRole("option", { selected: true })
+		?.getAttribute("data-option-value") ?? null;
+
+const steerToValue = async (
+	list: HTMLElement,
+	input: HTMLElement,
+	target: string,
+) => {
+	// ArrowDown wraps modulo the option count, so N presses from any index visit
+	// every row; each press awaits its committed selection before the next.
+	const maxSteps = within(list).getAllByRole("option").length;
+	for (
+		let step = 0;
+		step < maxSteps && selectedOptionValue(list) !== target;
+		step += 1
+	) {
+		const previous = selectedOptionValue(list);
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		if (maxSteps > 1) {
+			await waitFor(() => expect(selectedOptionValue(list)).not.toBe(previous));
+		}
+	}
+	await waitFor(() => expect(selectedOptionValue(list)).toBe(target));
+};
+
 export const AnchoredModelRetarget: Story = {
 	render: () => <AnchoredFrame scrolled />,
 	play: async () => {
@@ -501,12 +541,11 @@ export const AnchoredModelRetarget: Story = {
 		});
 		expect(initiallyActive).toHaveTextContent(EXTENDED_MODEL.label);
 		const y = box(chip).top;
-		await userEvent.click(input);
-		await userEvent.keyboard(EXACT_MODEL);
+		input.focus();
+		fireEvent.input(input, { target: { value: EXACT_MODEL } });
 		await waitFor(() => {
 			expect(input).toHaveValue(EXACT_MODEL);
-			const sel = within(list).getByRole("option", { selected: true });
-			expect(sel.getAttribute("data-option-value")).toBe(CATALOGUE[0].selector);
+			expect(selectedOptionValue(list)).toBe(CATALOGUE[0].selector);
 		});
 		const next = within(list).getByRole("option", { selected: true });
 		await waitFor(() => {
@@ -517,7 +556,7 @@ export const AnchoredModelRetarget: Story = {
 			expect(box(chip).top).toBe(y);
 		});
 		expect(input).toHaveFocus();
-		await userEvent.keyboard("{Enter}");
+		fireEvent.keyDown(input, { key: "Enter" });
 		await assertWrites(CATALOGUE[0].selector, "medium", [
 			`model ${CATALOGUE[0].selector}`,
 		]);
@@ -533,49 +572,32 @@ export const AnchoredModelExactProvider: Story = {
 		const { dialog, input } = await openFromChip("model");
 		const list = await within(dialog).findByRole("listbox");
 		await userEvent.click(input);
-		await userEvent.keyboard("haiku");
+		expect(input).toHaveFocus();
+		fireEvent.input(input, { target: { value: "haiku" } });
 		await waitFor(() => {
-			const values = within(list)
-				.getAllByRole("option")
+			expect(input).toHaveValue("haiku");
+			const rows = within(list).getAllByRole("option");
+			expect(rows).toHaveLength(2);
+			const values = rows
 				.map((r) => r.getAttribute("data-option-value"))
 				.sort();
 			expect(values).toEqual([DIRECT_HAIKU, ROUTED_HAIKU].sort());
 		});
 		// Two Haiku routes share the human name: steer to the router row by value
-		// (at most one ArrowDown in a two-row list) rather than an assumed index.
-		await waitFor(async () => {
-			if (
-				within(list)
-					.getByRole("option", { selected: true })
-					.getAttribute("data-option-value") !== ROUTED_HAIKU
-			) {
-				await userEvent.keyboard("{ArrowDown}");
-			}
-		});
-		await waitFor(() =>
-			expect(
-				within(list)
-					.getByRole("option", { selected: true })
-					.getAttribute("data-option-value"),
-			).toBe(ROUTED_HAIKU),
-		);
-		await userEvent.keyboard("{Enter}");
+		// rather than an assumed index.
+		await steerToValue(list, input, ROUTED_HAIKU);
+		fireEvent.keyDown(input, { key: "Enter" });
 		await assertWrites(ROUTED_HAIKU, "medium", [`model ${ROUTED_HAIKU}`]);
 		await within(dialog).findByText(
 			receipt(CATALOGUE[0].selector, ROUTED_HAIKU).text,
 		);
-		await userEvent.click(input);
-		await userEvent.clear(input);
+		input.focus();
+		expect(input).toHaveFocus();
+		fireEvent.input(input, { target: { value: "" } });
 		await waitFor(() => expect(input).toHaveValue(""));
-		await userEvent.keyboard(DIRECT_HAIKU);
-		await waitFor(() =>
-			expect(
-				within(list)
-					.getByRole("option", { selected: true })
-					.getAttribute("data-option-value"),
-			).toBe(DIRECT_HAIKU),
-		);
-		await userEvent.keyboard("{Enter}");
+		fireEvent.input(input, { target: { value: DIRECT_HAIKU } });
+		await waitFor(() => expect(selectedOptionValue(list)).toBe(DIRECT_HAIKU));
+		fireEvent.keyDown(input, { key: "Enter" });
 		await assertWrites(DIRECT_HAIKU, "medium", [
 			`model ${ROUTED_HAIKU}`,
 			`model ${DIRECT_HAIKU}`,
@@ -797,23 +819,25 @@ export const AnchoredModelCatalogueRecovery: Story = {
 			name: "Refresh from providers",
 		});
 		await waitFor(() => expect(refresh).toBeEnabled());
-		await userEvent.click(input);
-		await userEvent.keyboard("haiku");
+		input.focus();
+		fireEvent.input(input, { target: { value: "haiku" } });
 		await waitFor(() => expect(input).toHaveValue("haiku"));
 		expect(picker.queryByRole("listbox")).toBeNull();
 		await userEvent.click(refresh);
 		await picker.findByText(PARTIAL_CATALOGUE);
 		const list = await picker.findByRole("listbox");
+		await steerToValue(list, input, DIRECT_HAIKU);
 		await waitFor(() => {
 			const active = within(list).getByRole("option", { selected: true });
 			expect(input).toHaveValue("haiku");
 			expect(input).toHaveAttribute("aria-activedescendant", active.id);
+			expect(active.getAttribute("data-option-value")).toBe(DIRECT_HAIKU);
 			expect(active).toHaveTextContent("Claude Haiku 4.5");
 			expect(box(active).top).toBeGreaterThanOrEqual(box(list).top);
 			expect(box(active).bottom).toBeLessThanOrEqual(box(list).bottom);
 		});
 		await userEvent.click(input);
-		await userEvent.keyboard("{Enter}");
+		fireEvent.keyDown(input, { key: "Enter" });
 		await assertWrites(DIRECT_HAIKU, "medium", [`model ${DIRECT_HAIKU}`]);
 	},
 };
