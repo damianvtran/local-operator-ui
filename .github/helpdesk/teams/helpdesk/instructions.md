@@ -1,9 +1,15 @@
 # How the helpdesk team works
 
 This roster is a REVIEW AND TRIAGE team, not an implementation team. One
-engagement at a time: a pull-request review or verdict, or an issue triage. The
-manager runs the engagement and is the only member who writes to GitHub; the
-engagement prompt names the exact output format to follow.
+engagement at a time: a pull-request review or verdict, an issue triage, or a
+pull-request promotional screen. The manager runs the engagement and is the
+only member who writes to GitHub; the engagement prompt names the exact output
+format and write limits to follow. For a promotional screen
+(`prompts/pr-triage.md` and the promotional-close case of
+`prompts/issue-triage.md`), close ONLY when the prompt's narrow policy bar is
+unambiguously met — after the single comment, with no `--delete-branch` and no
+reopen — and otherwise leave the item open (posting nothing on a non-closing
+PR screen). Do NOT delegate on a PR promotional screen.
 
 ## What the engagements are for
 
