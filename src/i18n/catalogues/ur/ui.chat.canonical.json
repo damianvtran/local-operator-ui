@@ -485,6 +485,7 @@
 	"ui.chat.canonical.working_line.composing": "{count, plural, =1 {ایک کال لکھ رہا} one {{count_display} کال لکھ رہا} other {{count_display} کالز لکھ رہا}}",
 	"ui.chat.canonical.working_line.queued": "{count, plural, =1 {ایک کال چلانے کا انتظار کر رہا} one {{count_display} کال چلانے کا انتظار کر رہا} other {{count_display} کالز چلانے کا انتظار کر رہا}}",
 	"ui.chat.canonical.link_actions.quote": "اقتباس کریں",
+	"ui.chat.canonical.link_actions.edit_link": "لنک میں ترمیم کریں",
 	"ui.chat.canonical.link_actions.copy_link": "لنک نقل کریں",
 	"ui.chat.canonical.link_actions.open_in_browser": "براؤزر میں کھولیں",
 	"ui.chat.canonical.link_actions.copy_path": "راستہ نقل کریں",

@@ -485,6 +485,7 @@
 	"ui.chat.canonical.working_line.composing": "{count, plural, =1 {формируется вызов} one {формируется {count_display} вызов} few {формируются {count_display} вызова} many {формируются {count_display} вызовов} other {формируется {count_display} вызова}}",
 	"ui.chat.canonical.working_line.queued": "{count, plural, =1 {ждёт запуска вызов} one {ждёт запуска {count_display} вызов} few {ждут запуска {count_display} вызова} many {ждут запуска {count_display} вызовов} other {ждёт запуска {count_display} вызова}}",
 	"ui.chat.canonical.link_actions.quote": "Цитировать",
+	"ui.chat.canonical.link_actions.edit_link": "Изменить ссылку",
 	"ui.chat.canonical.link_actions.copy_link": "Скопировать ссылку",
 	"ui.chat.canonical.link_actions.open_in_browser": "Открыть в браузере",
 	"ui.chat.canonical.link_actions.copy_path": "Скопировать путь",

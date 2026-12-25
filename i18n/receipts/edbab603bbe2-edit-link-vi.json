@@ -1,0 +1,31 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "deepseek-ai/DeepSeek-V4.1-Flash-1214",
+  "instance": "edbab603bbe2-edit-link-vi",
+  "date": "2026-12-24",
+  "locale": "vi",
+  "namespace": "ui.chat.canonical",
+  "independence": "Independent i18n auditor; read-only in ~/local-operator-ui/.worktrees/canvas-markdown-links @ 93acdbd671; wrote no translation, catalogue or code change and patched nothing. Not the translator (i18n-translator). Session selector radient/auto; the model above is this session's served_model in the local analytics record.",
+  "scope": "Delta audit of the one added ui.chat.canonical.link_actions.edit_link key at 93acdbd671 for vi: English catalogue + context sidecar, core glossary, vi style guide, sibling link_actions.* labels and shipped Edit precedents, tooltip/aria-label fit. The other 653 keys are byte-identical to base 0c0ad8bedf.",
+  "status": "passed",
+  "sha256": {
+    "vi": "8db572b945c26f672e78585f3d6af7b3519286da3af4aca5492dcd403981c230",
+    "en": "3630941187a779f0d323f528a1bb274de8de82c4cc6f57509c4ab77deece602d"
+  },
+  "context_sha256": "aa5948035d7b550f9cc979ae9957b3e12f6626d94f1a235ced49fd4ee8985593",
+  "references": {
+    "glossary": "~/local-operator/i18n/glossary.md sha256 5de3929198c3f603ce14bf75fb992c0f5c7a1952c440b496386977f8c636fcc7",
+    "style_guide": "~/local-operator/i18n/style-guides/vi.md sha256 99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51"
+  },
+  "checks": {
+    "key_set": "the one added key sits at the English key position (after link_actions.quote, before link_actions.copy_link); JSON parses; 653 existing keys unchanged against base 0c0ad8bedf",
+    "placeholders_and_icu": "English 'Edit link' has no ICU argument, plural or select; the translation adds no brace, plural or select syntax and renders as one plain label",
+    "markup_tokens": "plain UI label: no backticks, commands, flags, identifiers, paths or markup to preserve",
+    "length": "no maxCells/maxChars declared for this key; the label is the Tooltip content and aria-label of an icon-sm Pencil button (canvas-link-toolbar.tsx), never laid out as visible text; 12 characters against sibling Sao chép liên kết (17); the tooltip panel is max-w-64 and wraps",
+    "idiom_and_precedent": "Sửa liên kết matches sibling Sao chép liên kết and the namespace's shipped Sửa (ui.chat.canonical.transcript.edit, Sửa và tạo lại); vi guide: verbs unconjugated for labels, sentence case; liên kết is the shipped word for link. Meaning kept: opens the link dialog to change a link's destination and text.",
+    "rtl": "not applicable (LTR locale)",
+    "findings": "no BLOCKER, MAJOR, MINOR or NIT",
+    "validators": "generate --check, check-duplicates, check-strings, context-parity, check-coverage (--allowance-base 2ec66db136) and check-added-strings (--base 2ec66db136) green on the audited bytes; ledger-check re-run green after ledger-assemble recorded this receipt"
+  },
+  "findings": []
+}

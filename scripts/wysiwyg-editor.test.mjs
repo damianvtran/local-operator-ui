@@ -69,7 +69,7 @@ window.document.execCommand = (command, _showUi, value) => {
 const { createRoot } = req("react-dom/client");
 
 const STUBS =
-	/shared\/components\/ui$|shared\/i18n$|use-locale$|find-replace-widget$|inline-edit$|insert-image-dialog$|insert-link-dialog$|insert-table-popover$|base-dialog$|speak-control$|speech-store$|speech-target$|conversation-input-store$|composer-field$|toast-manager$|document-buffers$|close-report$/;
+	/shared\/components\/ui$|\/i18n$|use-locale$|find-replace-widget$|inline-edit$|insert-image-dialog$|insert-link-dialog$|insert-table-popover$|base-dialog$|speak-control$|speech-store$|speech-target$|conversation-input-store$|composer-field$|toast-manager$|document-buffers$|close-report$|open-in-canvas$|i18n\/messages$/;
 const ALL = /.*/;
 
 const bundle = await build({
@@ -121,8 +121,9 @@ const bundle = await build({
 							export const SelectContent = ({ children }) => <div data-select-content="">{children}</div>;
 							export const SelectItem = ({ value, children }) => <div data-select-item={value}>{children}</div>;
 						`;
-					} else if (path.endsWith("shared/i18n")) {
-						contents = "export const t = (key) => key;";
+					} else if (path.endsWith("/i18n")) {
+						contents =
+							"export const t = (key) => key; export const isolateLtr = (value) => value; export const formatList = (items) => items.join(', ');";
 					} else if (path.endsWith("use-locale")) {
 						contents = 'export const useI18nLocale = () => "en";';
 					} else if (path.endsWith("find-replace-widget")) {
@@ -164,12 +165,19 @@ const bundle = await build({
 					} else if (path.endsWith("composer-field")) {
 						contents = "export const insertQuoteIntoComposer = () => {};";
 					} else if (path.endsWith("toast-manager")) {
-						contents = "export const showSuccessToast = () => {};";
+						contents =
+							"export const showSuccessToast = () => {}; export const showErrorToast = () => {};";
 					} else if (path.endsWith("document-buffers")) {
 						contents =
 							"export const adoptBuffer = () => {}; export const bufferText = () => null; export const commitCanvasDocument = () => {}; export const proposeBuffer = () => {}; export const saveBuffer = async () => ({ status: 'written', replaced: false });";
 					} else if (path.endsWith("close-report")) {
 						contents = "export const closeDocumentBuffer = () => {};";
+					} else if (path.endsWith("i18n/messages")) {
+						contents =
+							"export const t = (key) => key; export const translateRaw = (key) => key;";
+					} else if (path.endsWith("open-in-canvas")) {
+						contents =
+							"export const openPathInCanvas = async () => false; export const opensInCanvas = () => false;";
 					}
 					return { contents, loader: "tsx", resolveDir: process.cwd() };
 				});
