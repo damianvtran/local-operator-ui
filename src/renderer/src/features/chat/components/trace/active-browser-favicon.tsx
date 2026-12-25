@@ -33,6 +33,13 @@ import { cn } from "@shared/lib/utils";
 import { type FC, useEffect, useState, useSyncExternalStore } from "react";
 import { isSafeFaviconSrc } from "../../../../../../shared/favicon-url";
 import { EXIT_FADE_MS } from "./intent-shimmer";
+import { peekSiteFaviconSrc, requestSiteFavicon } from "./site-favicon-cache";
+import {
+	INITIAL_SITE_ICON_HOLD_STATE,
+	type SiteIconHoldState,
+	siteIconHoldStateEqual,
+	stepSiteIconHold,
+} from "./site-favicon-hold";
 
 const CROSSFADE_MS = 180;
 const EMPTY_TABS: readonly BrowserTabView[] = [];
@@ -165,7 +172,16 @@ export interface ActiveBrowserFaviconProps {
 	anchored?: boolean;
 	sessionId?: string | null;
 	browsingUrl?: string | null;
-	browsingTabId?: number | null;
+	browsingTabId?: number | null /**
+	 * Candidate target URLs for `web_search` / `web_fetch`. Never passed through
+	 * `selectActiveBrowsingFavicon` so a web query never borrows an unrelated
+	 * browser tab's favicon.
+	 */;
+	webTargetUrls?: readonly string[] | null;
+	webActivityAtMs?: number | null;
+	webActive?: boolean;
+	/** Optional clock override for deterministic stories/tests (ms epoch). */
+	nowMs?: number;
 }
 
 export const ActiveBrowserFavicon: FC<ActiveBrowserFaviconProps> = ({
@@ -175,6 +191,10 @@ export const ActiveBrowserFavicon: FC<ActiveBrowserFaviconProps> = ({
 	sessionId = null,
 	browsingUrl = null,
 	browsingTabId = null,
+	webTargetUrls = null,
+	webActivityAtMs = null,
+	webActive = false,
+	nowMs,
 }) => {
 	const [currentSrc, setCurrentSrc] = useState<string | null>(null);
 	const [outgoingSrc, setOutgoingSrc] = useState<string | null>(null);
@@ -189,13 +209,75 @@ export const ActiveBrowserFavicon: FC<ActiveBrowserFaviconProps> = ({
 		wantsIcon ? readBrowserProjection : READ_EMPTY,
 		wantsIcon ? readBrowserProjection : READ_EMPTY,
 	);
-	const resolvedSrc = wantsIcon
+	const browserResolvedSrc = wantsIcon
 		? selectActiveBrowsingFavicon(state?.tabs ?? EMPTY_TABS, {
 				sessionId,
 				browsingUrl,
 				browsingTabId,
 			})
 		: null;
+
+	// Web query hold/cooldown state machine (pure, timer-driven, local to this
+	// leaf component so TurnSummary never re-renders on hold ticks).
+	const [holdState, setHoldState] = useState<SiteIconHoldState>(
+		INITIAL_SITE_ICON_HOLD_STATE,
+	);
+	const [, setHoldTick] = useState(0);
+	const [webResolution, setWebResolution] = useState<{
+		origin: string;
+		src: string | null;
+	} | null>(null);
+	const [failedWebSrc, setFailedWebSrc] = useState<string | null>(null);
+	const holdEnabled = active && !wantsIcon;
+	const clockNow = nowMs ?? Date.now();
+	const holdResult = stepSiteIconHold(holdState, {
+		nowMs: clockNow,
+		active: holdEnabled,
+		targetUrls: holdEnabled ? (webTargetUrls ?? []) : [],
+		activityAtMs: holdEnabled ? webActivityAtMs : null,
+		webActive: holdEnabled && webActive,
+	});
+	if (!siteIconHoldStateEqual(holdState, holdResult.state)) {
+		setHoldState(holdResult.state);
+	}
+
+	const nextTimerAtMs = holdEnabled ? holdResult.nextTimerAtMs : null;
+	useEffect(() => {
+		if (nextTimerAtMs === null || nowMs !== undefined) return;
+		const delay = Math.max(0, nextTimerAtMs - Date.now()) + 20;
+		const timer = setTimeout(() => setHoldTick((t) => t + 1), delay);
+		return () => clearTimeout(timer);
+	}, [nextTimerAtMs, nowMs]);
+
+	const webOrigin = holdEnabled ? holdResult.visibleOrigin : null;
+	useEffect(() => {
+		if (webOrigin === null) return;
+		const cached = peekSiteFaviconSrc(webOrigin);
+		if (cached !== null) {
+			setWebResolution((prev) =>
+				prev?.origin === webOrigin && prev.src === cached
+					? prev
+					: { origin: webOrigin, src: cached },
+			);
+		}
+		let cancelled = false;
+		void requestSiteFavicon(webOrigin).then((src) => {
+			if (cancelled) return;
+			setWebResolution({ origin: webOrigin, src });
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [webOrigin]);
+
+	const webSrc =
+		webOrigin !== null
+			? ((webResolution?.origin === webOrigin ? webResolution.src : null) ??
+				peekSiteFaviconSrc(webOrigin))
+			: null;
+	const webDesiredSrc =
+		webSrc !== null && webSrc !== failedWebSrc ? webSrc : null;
+	const resolvedSrc = wantsIcon ? browserResolvedSrc : webDesiredSrc;
 	const desiredSrc =
 		resolvedSrc !== null && resolvedSrc !== failedSrc ? resolvedSrc : null;
 
@@ -257,6 +339,7 @@ export const ActiveBrowserFavicon: FC<ActiveBrowserFaviconProps> = ({
 						data-tour-tag="activity-site-favicon"
 						onError={() => {
 							setFailedSrc(currentSrc);
+							setFailedWebSrc(currentSrc);
 						}}
 						className={cn(
 							"col-start-1 row-start-1 size-4 rounded-xs object-contain",

@@ -19,6 +19,7 @@ import {
 	LINK_PREVIEW_ARTIFACT_CHANNEL,
 	LINK_PREVIEW_RESOLVE_CHANNEL,
 } from "../shared/link-preview";
+import { SITE_FAVICONS_RESOLVE_CHANNEL } from "../shared/site-favicon";
 import { stampSnapshotSend } from "../shared/snapshot-receipt";
 import { type QueuedAskAnswer, queuedAskAnswer } from "./ask-attest";
 import type { DesktopMediaResponse } from "./desktop-media";
@@ -32,6 +33,7 @@ import {
 	isMeshPairingMainOp,
 	pairingAttestRefusal,
 } from "./mesh-pairing-attest";
+import type { SiteFaviconService } from "./site-favicons";
 import type { SupplementFrameMounts } from "./supplement-mounts";
 import type { TeamBridgeNotifier } from "./team-bridge-notifier";
 
@@ -527,6 +529,12 @@ export function registerDesktopIPC(
 		answer: QueuedAskAnswer,
 		forward: () => Promise<DesktopResponse>,
 	) => Promise<DesktopResponse>,
+	/**
+	 * Non-tab favicon resolver for `web_search` / `web_fetch` tool header icons.
+	 * Appended last (positional callers unchanged); registered unconditionally
+	 * because web-query favicons do not depend on `linkPreview` pairing.
+	 */
+	siteFavicons?: SiteFaviconService,
 ): void {
 	const opened = new Map<string, string>();
 	const inFlight = new Map<
@@ -922,6 +930,12 @@ export function registerDesktopIPC(
 			return linkPreview.artifact(input);
 		});
 	}
+	// Outside `if (linkPreview)`: favicon lookup works before/unpaired to core.
+	ipcMain.handle(SITE_FAVICONS_RESOLVE_CHANNEL, (event, input: unknown) => {
+		authorize(event);
+		if (!siteFavicons) return Promise.resolve({ icons: {} });
+		return siteFavicons.resolve(input);
+	});
 	ipcMain.handle(
 		"desktop-open-authorization",
 		async (event, operationId: unknown, reopen: unknown = false) => {

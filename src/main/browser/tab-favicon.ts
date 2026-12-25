@@ -184,6 +184,15 @@ export interface TabFaviconStoreOptions {
 	log?: (message: string) => void;
 }
 
+/**
+ * Narrow fetch/decode slice needed to resolve an origin's favicon without a
+ * browser tab (no `isLive`/`currentUrl`/`onChange` per-tab callbacks).
+ */
+export type FaviconOriginFetchDeps = Pick<
+	TabFaviconHandleDeps,
+	"fetchBytes" | "decodeBuffer" | "decodeBitmap"
+>;
+
 type TabFaviconSource = "declared" | "fallback" | "cache";
 
 interface TabFaviconEntry {
@@ -1532,6 +1541,7 @@ export class TabFaviconStore {
 	private readonly bySourceUrl = new Map<string, string>();
 	private readonly byOrigin = new Map<string, string>();
 	private readonly inflightByUrl = new Map<string, InflightFetchSlot>();
+	private readonly inflightOrigin = new Map<string, Promise<string | null>>();
 	private readonly negativeByUrl = new Map<string, number>();
 
 	private readonly diskByOrigin = new Map<string, DiskOriginRecord>();
@@ -1915,7 +1925,7 @@ export class TabFaviconStore {
 		inflightKey: string,
 		pageOrigin: string | null,
 		callerSignal: AbortSignal,
-		deps: TabFaviconHandleDeps,
+		deps: FaviconOriginFetchDeps,
 	): Promise<InflightFetchOutcome> {
 		if (callerSignal.aborted) {
 			return Promise.resolve({ status: "aborted" });
@@ -2420,6 +2430,120 @@ export class TabFaviconStore {
 
 		this.writeDiskNow();
 		return liveChanged;
+	}
+
+	/**
+	 * Synchronously read an origin's cached `lo-favicon://` URL from the hot
+	 * origin cache or Tier 3 disk origin cache, with ZERO network access.
+	 * Used by `web_search` / `web_fetch` header favicons for frame-1 hits.
+	 */
+	peekOriginUrl(rawUrlOrOrigin: string): string | null {
+		const origin = originOf(rawUrlOrOrigin);
+		if (origin === null) return null;
+		const hotKey = this.byOrigin.get(origin);
+		if (hotKey && this.touchKey(hotKey)) {
+			return buildFaviconUrl(hotKey);
+		}
+		const diskRecord = this.diskByOrigin.get(origin);
+		if (diskRecord) {
+			const key = this.putSanitized(
+				{ contentType: diskRecord.contentType, bytes: diskRecord.bytes },
+				{ origin, persist: false },
+			);
+			return buildFaviconUrl(key);
+		}
+		return null;
+	}
+
+	/**
+	 * Resolve an origin's `/favicon.ico` for a NON-TAB caller (e.g. `web_fetch`
+	 * or `web_search` in the tool header) without touching any tab's entry,
+	 * generation counter, or `tabControllers`.
+	 *
+	 * SECURITY: unlike tab fallback fetches (where the user already navigated a
+	 * tab to `pageOrigin`, so same-origin localhost is intentional), a tool arg
+	 * URL can point anywhere. This path ALWAYS applies cross-origin policy
+	 * (`pageOrigin: null` to `faviconFetchPolicy`, `scopedUrlCacheKey`, and
+	 * `fetchBytes`): HTTPS-only, default port, `isBlockedCrossOriginHost`, and
+	 * per-hop resolved-IP DNS checks inside `makeFaviconFetch`. Plain `http:`
+	 * origins may still hit `peekOriginUrl` from cache, never the network here.
+	 */
+	resolveOriginUrl(
+		rawUrlOrOrigin: string,
+		deps: FaviconOriginFetchDeps,
+		callerSignal?: AbortSignal,
+	): Promise<string | null> {
+		const origin = originOf(rawUrlOrOrigin);
+		if (origin === null || callerSignal?.aborted) {
+			return Promise.resolve(null);
+		}
+		const cached = this.peekOriginUrl(origin);
+		if (cached !== null) return Promise.resolve(cached);
+
+		// Coalesce concurrent same-origin callers into one resolve loop so a
+		// parallel batch naming the same origin never races duplicate requests.
+		const existing = this.inflightOrigin.get(origin);
+		if (existing) return existing;
+
+		const run = (async (): Promise<string | null> => {
+			const fallbackUrl = `${origin}/favicon.ico`;
+			const policy = faviconFetchPolicy(fallbackUrl, null);
+			if (!policy.ok) return null;
+
+			const urlCacheKey = scopedUrlCacheKey(fallbackUrl, null, true);
+			const cachedSourceKey = this.bySourceUrl.get(urlCacheKey);
+			const cachedRecord = cachedSourceKey
+				? this.touchKey(cachedSourceKey)
+				: null;
+			if (cachedRecord) {
+				const key = this.putSanitized(
+					{
+						contentType: cachedRecord.contentType,
+						bytes: cachedRecord.bytes,
+					},
+					{ origin, sourceUrlKey: urlCacheKey, persist: true },
+				);
+				return buildFaviconUrl(key);
+			}
+			if (this.isNegativelyCached(urlCacheKey)) return null;
+
+			const controller = new AbortController();
+			const onCallerAbort = (): void => controller.abort();
+			if (callerSignal) {
+				if (callerSignal.aborted) controller.abort();
+				else {
+					callerSignal.addEventListener("abort", onCallerAbort, {
+						once: true,
+					});
+				}
+			}
+			try {
+				const outcome = await this.fetchRemoteDeduped(
+					fallbackUrl,
+					urlCacheKey,
+					null,
+					controller.signal,
+					deps,
+				);
+				if (outcome.status !== "ok" || controller.signal.aborted) {
+					return null;
+				}
+				const key = this.putSanitized(outcome.favicon, {
+					origin,
+					sourceUrlKey: urlCacheKey,
+					persist: true,
+				});
+				return buildFaviconUrl(key);
+			} finally {
+				callerSignal?.removeEventListener("abort", onCallerAbort);
+			}
+		})().finally(() => {
+			if (this.inflightOrigin.get(origin) === run) {
+				this.inflightOrigin.delete(origin);
+			}
+		});
+		this.inflightOrigin.set(origin, run);
+		return run;
 	}
 
 	/** Synchronously flush any pending debounced disk write (quit / host stop). */

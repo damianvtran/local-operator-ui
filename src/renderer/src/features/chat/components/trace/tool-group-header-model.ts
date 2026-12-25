@@ -68,12 +68,27 @@ export type BrowsingTargetFacts = {
 	browsingTabId?: number | null;
 };
 
+/**
+ * Target facts for `web_search` / `web_fetch` header favicons. Unlike browser
+ * favicons (ordinal-recency anchored), hold and fade-away are duration-based in
+ * the header icon controller (`site-favicon-hold.ts`), driven by
+ * `webActivityAtMs` and `webActive`.
+ */
+export type WebFaviconTargetFacts = {
+	/** Candidate target URLs in priority order (max ~8); never derived from titles. */
+	webTargetUrls: readonly string[];
+	/** Timestamp (ms epoch) of the most recent web tool row's activity. */
+	webActivityAtMs: number | null;
+};
+
 export type ActiveToolFacts = {
 	toolName: string;
 	intent: string | null;
 	phase: "composing" | "queued" | "running";
 	summary: string;
 	op: string;
+	/** Populated only for web query tools; absent on all other tools. */
+	webTargetUrls?: readonly string[];
 } & BrowsingTargetFacts;
 
 export type ToolGroupHeaderInput = {

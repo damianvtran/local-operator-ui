@@ -57,6 +57,7 @@ import type { HubReceipt } from "../components/trace/receipt-row-model";
 import {
 	type ActiveToolFacts,
 	type BrowsingTargetFacts,
+	type WebFaviconTargetFacts,
 	dedupeIntents,
 	latestToolIntent,
 } from "../components/trace/tool-group-header-model";
@@ -112,6 +113,12 @@ import {
 	segmentLabelKind,
 	triggerOf,
 } from "./turn-segments";
+import {
+	isWebQueryToolName,
+	webActivityMsFromRecord,
+	webTargetUrlsFromArgs,
+	webTargetUrlsFromSearchOutput,
+} from "./web-favicon-target";
 
 const BROWSER_TAB_ID_RE = /^#?(\d+)$/;
 
@@ -1197,6 +1204,14 @@ export type TurnSummaryFacts = {
 	 * back on; null once browsing is no longer recent.
 	 */
 	recentBrowsing: BrowsingTargetFacts | null;
+	/**
+	 * Recent web query/fetch target anchor within the ordinal recency window.
+	 * The icon's hold and fade-away are governed by duration in the component,
+	 * not by this ordinal window alone (a 30s `bash` must not cause a flip-flop).
+	 */
+	recentWebTarget: WebFaviconTargetFacts | null;
+	/** Latest web tool row activity timestamp (ms epoch), even after ordinal expiry. */
+	webActivityAtMs: number | null;
 	/** Number of in-flight `composing` tools in this span (for plural fallback). */
 	inFlightComposingCount: number;
 	/**
@@ -3104,6 +3119,8 @@ function factsOfCollapsedSegment(
 		latestIntent: latestToolIntent(placeholder.intents ?? []),
 		activeTool: null,
 		recentBrowsing: null,
+		recentWebTarget: null,
+		webActivityAtMs: null,
 		inFlightComposingCount: 0,
 		proseSummary,
 		receiptSender:
@@ -3229,6 +3246,9 @@ function factsOf(
 	let latestQueued: Extract<TranscriptRecord, { kind: "tool" }> | null = null;
 	let lastBrowsingTarget: BrowsingTargetFacts | null = null;
 	let lastBrowsingToolOrdinal: number | null = null;
+	let lastWebTarget: WebFaviconTargetFacts | null = null;
+	let lastWebToolOrdinal: number | null = null;
+	let lastWebActivityAtMs: number | null = null;
 	let toolRowOrdinal = 0;
 	let inFlightComposingCount = 0;
 	let extraActionCount = 0;
@@ -3269,6 +3289,11 @@ function factsOf(
 			// actions against the recency window.
 			lastBrowsingTarget = null;
 			lastBrowsingToolOrdinal = null;
+			// Same boundary for web anchors: an opaque collapsed span cannot vouch
+			// for which site (or when) a web call queried.
+			lastWebTarget = null;
+			lastWebToolOrdinal = null;
+			lastWebActivityAtMs = null;
 			toolRowOrdinal += Math.max(0, segFacts.actions);
 			for (const intent of row.record.intents ?? []) {
 				rawIntents.push(intent);
@@ -3299,6 +3324,30 @@ function factsOf(
 		if (row.record.toolName.trim().toLowerCase() === "browser") {
 			lastBrowsingTarget = browsingTargetFromArgs(row.record.args);
 			lastBrowsingToolOrdinal = toolRowOrdinal;
+		}
+		if (isWebQueryToolName(row.record.toolName)) {
+			const webRow = row.record;
+			const activityMs = webActivityMsFromRecord(webRow);
+			if (activityMs !== null) {
+				lastWebActivityAtMs =
+					lastWebActivityAtMs === null
+						? activityMs
+						: Math.max(lastWebActivityAtMs, activityMs);
+			}
+			let urls = webTargetUrlsFromArgs(webRow.toolName, webRow.args);
+			if (
+				urls.length === 0 &&
+				webRow.toolName.trim().toLowerCase() === "web_search" &&
+				webRow.phase === "done" &&
+				!webRow.isError
+			) {
+				urls = webTargetUrlsFromSearchOutput(webRow.output);
+			}
+			lastWebTarget = {
+				webTargetUrls: urls,
+				webActivityAtMs: activityMs ?? lastWebActivityAtMs,
+			};
+			lastWebToolOrdinal = toolRowOrdinal;
 		}
 		/*
 		 * Compute ONE earliest tool start across every non-quiet tool row via
@@ -3394,7 +3443,17 @@ function factsOf(
 			BROWSING_ANCHOR_RECENT_TOOL_WINDOW
 			? lastBrowsingTarget
 			: null;
+	const recentWebTarget: WebFaviconTargetFacts | null =
+		lastWebTarget !== null &&
+		lastWebToolOrdinal !== null &&
+		toolRowOrdinal - lastWebToolOrdinal < BROWSING_ANCHOR_RECENT_TOOL_WINDOW
+			? lastWebTarget
+			: null;
 	const chosenActive = latestRunning ?? latestComposing ?? latestQueued;
+	const chosenActiveWebUrls =
+		chosenActive !== null && isWebQueryToolName(chosenActive.toolName)
+			? webTargetUrlsFromArgs(chosenActive.toolName, chosenActive.args)
+			: [];
 	const activeTool: ActiveToolFacts | null =
 		chosenActive !== null && isInFlightToolPhase(chosenActive.phase)
 			? {
@@ -3408,6 +3467,9 @@ function factsOf(
 					op: toolOp(chosenActive.args),
 					...(chosenActive.toolName.trim().toLowerCase() === "browser"
 						? browsingTargetFromArgs(chosenActive.args)
+						: {}),
+					...(isWebQueryToolName(chosenActive.toolName)
+						? { webTargetUrls: chosenActiveWebUrls }
 						: {}),
 				}
 			: null;
@@ -3441,6 +3503,8 @@ function factsOf(
 				: latestToolIntent(rawIntents),
 		activeTool,
 		recentBrowsing,
+		recentWebTarget,
+		webActivityAtMs: lastWebActivityAtMs,
 		inFlightComposingCount,
 		proseSummary,
 		receiptSender:
