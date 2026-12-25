@@ -83,7 +83,7 @@ export type CartesianSeries = {
 
 export type CartesianInput = {
 	type: "bar" | "line" | "histogram" | "series";
-	mode?: "grouped" | "stacked" | "percent" | "dual";
+	mode?: "grouped" | "stacked" | "percent" | "dual" | "line";
 	title: string;
 	unit?: string;
 	rightUnit?: string;
@@ -282,7 +282,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	const stacked = mode === "stacked";
 	const dual = mode === "dual";
 	const kind: Kind =
-		value.type === "line" || dual
+		value.type === "line" || mode === "line" || dual
 			? "line"
 			: value.type === "bar" && width > 0 && barsHorizontal(labels, width)
 				? "horizontal"
@@ -919,32 +919,45 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	const activeSeries = active
 		? Math.min(active.series, series.length - 1)
 		: null;
-	const dimSeries = (index: number) =>
-		activeSeries !== null && multi && activeSeries !== index;
+	const dimSeries = (index: number) => {
+		if (activeSeries !== null) return multi && activeSeries !== index;
+		// When specific series are highlighted, dim the other series lines so
+		// the subject's trajectory stands out even without hover.
+		return (
+			kind === "line" &&
+			hasHighlightSeries &&
+			!isHighlighted(highlightedSeries, series[index].label)
+		);
+	};
 	const legend = multi
-		? series.map((entry, index) => (
-				<LegendItem
-					key={`${index}-${entry.label}`}
-					ink={SLOT_INK[index]}
-					dashed={dual && entry.axis === "right"}
-					label={
-						dual && entry.axis === "right"
-							? t("ui.chat.inline_chart.right_axis", { label: entry.label })
-							: entry.label
-					}
-					dim={dimSeries(index)}
-					emphasised={
-						hasHighlightSeries && isHighlighted(highlightedSeries, entry.label)
-					}
-					onEnter={() =>
-						marks.point(
-							{ category: active?.category ?? 0, series: index },
-							"mouse",
-						)
-					}
-					onLeave={marks.leave}
-				/>
-			))
+		? series.map((entry, index) => {
+				const emphasised =
+					hasHighlightSeries && isHighlighted(highlightedSeries, entry.label);
+				return (
+					<LegendItem
+						key={`${index}-${entry.label}`}
+						// The swatch must be the ink the series' own marks draw in:
+						// a highlighted series' bars and line take HIGHLIGHT_INK, so
+						// its legend entry does too (design review D2).
+						ink={emphasised ? HIGHLIGHT_INK : SLOT_INK[index]}
+						dashed={dual && entry.axis === "right"}
+						label={
+							dual && entry.axis === "right"
+								? t("ui.chat.inline_chart.right_axis", { label: entry.label })
+								: entry.label
+						}
+						dim={dimSeries(index)}
+						emphasised={emphasised}
+						onEnter={() =>
+							marks.point(
+								{ category: active?.category ?? 0, series: index },
+								"mouse",
+							)
+						}
+						onLeave={marks.leave}
+					/>
+				);
+			})
 		: null;
 
 	const horizontal = kind === "horizontal";
@@ -1204,50 +1217,63 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 									/>
 								);
 							})}
-							{layout.lines.map((points, index) => (
-								<g
-									key={`line-${series[index].label}-${index}`}
-									className={cn(
-										isHighlighted(highlightedSeries, series[index].label)
-											? HIGHLIGHT_INK
-											: SLOT_INK[index],
-										DIM_TRANSITION,
-									)}
-									opacity={active && dimSeries(index) ? DIM : 1}
-								>
-									<polyline
-										points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
-										fill="none"
-										stroke="currentColor"
-										strokeWidth="2"
-										strokeLinejoin="round"
-										strokeLinecap="round"
-										strokeDasharray={
-											dual && series[index].axis === "right" ? "6 4" : undefined
+							{layout.lines.map((points, index) => {
+								const seriesLineHighlighted = isHighlighted(
+									highlightedSeries,
+									series[index].label,
+								);
+								return (
+									<g
+										key={`line-${series[index].label}-${index}`}
+										data-lo-chart-highlight={
+											seriesLineHighlighted ? "true" : undefined
 										}
-									/>
-									{points.map(({ x, y }, category) => {
-										const highlighted = categoryHighlighted(category);
-										if (labels.length > 12 && !highlighted) return null;
-										return (
-											<circle
-												key={`dot-${labels[category]}-${x}`}
-												data-lo-chart-highlight={
-													highlighted ? "true" : undefined
-												}
-												cx={x}
-												cy={y}
-												r={highlighted ? 4 : 2.5}
-												fill="currentColor"
-												className={cn(
-													DIM_TRANSITION,
-													highlighted && HIGHLIGHT_INK,
-												)}
-											/>
-										);
-									})}
-								</g>
-							))}
+										className={cn(
+											seriesLineHighlighted ? HIGHLIGHT_INK : SLOT_INK[index],
+											DIM_TRANSITION,
+										)}
+										opacity={dimSeries(index) ? DIM : 1}
+									>
+										<polyline
+											points={points.map(({ x, y }) => `${x},${y}`).join(" ")}
+											fill="none"
+											stroke="currentColor"
+											strokeWidth={seriesLineHighlighted ? 3 : 2}
+											strokeLinejoin="round"
+											strokeLinecap="round"
+											strokeDasharray={
+												dual && series[index].axis === "right"
+													? "6 4"
+													: undefined
+											}
+										/>
+										{points.map(({ x, y }, category) => {
+											const highlighted = categoryHighlighted(category);
+											if (labels.length > 12 && !highlighted) return null;
+											return (
+												<circle
+													key={`dot-${labels[category]}-${x}`}
+													data-lo-chart-highlight={
+														highlighted ? "true" : undefined
+													}
+													cx={x}
+													cy={y}
+													r={highlighted ? 4 : 2.5}
+													fill="currentColor"
+													className={cn(
+														DIM_TRANSITION,
+														seriesLineHighlighted && !highlighted
+															? HIGHLIGHT_INK
+															: highlighted
+																? HIGHLIGHT_INK
+																: undefined,
+													)}
+												/>
+											);
+										})}
+									</g>
+								);
+							})}
 						</g>
 						{kind === "line" &&
 							active &&

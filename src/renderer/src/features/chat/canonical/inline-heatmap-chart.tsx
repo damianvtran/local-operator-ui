@@ -55,6 +55,10 @@ import { InlineVisualToolbar } from "./inline-visual-toolbar";
 const CELL_GAP = 2;
 const CELL_RADIUS = 3;
 const BOTTOM = 24;
+/* Trailing px kept between the last column label and the SVG's right edge:
+   end-anchored flush at `width` its ink touched the edge exactly and read as
+   clipped (design re-check D1). */
+const LABEL_TRAIL = 4;
 
 /**
  * The ramp's low end: the accent's share of the mix at the domain minimum.
@@ -98,9 +102,26 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		() => highlightSet(value.highlight),
 		[value.highlight],
 	);
-	const hasHighlight = highlights.size > 0;
+	const highlightCols = useMemo(
+		() => highlightSet(value.highlightColumns),
+		[value.highlightColumns],
+	);
 	const rowHighlighted = (row: number) =>
-		hasHighlight && isHighlighted(highlights, value.rowLabels[row]);
+		highlights.size > 0 && isHighlighted(highlights, value.rowLabels[row]);
+	const colHighlighted = (column: number) =>
+		highlightCols.size > 0 &&
+		isHighlighted(highlightCols, value.columns[column]);
+	/* Only labels that actually match a mark are announced: a highlight name
+	   the grid has no row or column for renders nothing, so it must not leave
+	   a dangling `aria-describedby` id behind (review r3). */
+	const highlightLabels = useMemo(
+		() => [
+			...value.rowLabels.filter((label) => isHighlighted(highlights, label)),
+			...value.columns.filter((label) => isHighlighted(highlightCols, label)),
+		],
+		[value.rowLabels, value.columns, highlights, highlightCols],
+	);
+	const hasHighlight = highlightLabels.length > 0;
 
 	const domain = useMemo(() => {
 		const cells = value.rows.flat().filter((cell) => cell !== null);
@@ -123,7 +144,13 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
 		const pitch = heatmapRowHeight(width);
-		const measure = (text: string) => textWidth(text, font);
+		/* Row and column labels turn semibold when highlighted, and semibold is
+		   wider: measure BOTH weights and take the wider one, so neither the
+		   gutter (`x0`) nor a column slot can clip the bold text at the SVG
+		   edge and truncation is honest in either weight (design review D1).
+		   `textWidth` measures at the rendered 13px meta size (re-check D1). */
+		const measure = (text: string) =>
+			Math.max(textWidth(text, font, 400), textWidth(text, font, 600));
 		const cap = Math.max(48, Math.floor(width * 0.3));
 		const widest = Math.max(0, ...value.rowLabels.map(measure));
 		const x0 = Math.min(cap, Math.ceil(widest)) + 8;
@@ -131,7 +158,9 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		const slot = plotWidth / Math.max(1, columns);
 		/* Column labels, planned on their real boxes (planXLabels). Inner
 		   columns centre on their cell; the first and last anchor at the plot's
-		   outer cell edges (start / end), the way line charts anchor theirs.
+		   outer cell edges (start / end), the way line charts anchor theirs,
+		   with the last held LABEL_TRAIL clear of the SVG edge so a bold label
+		   never ends flush against it.
 		   WHY: a centred edge label only has room for one slot inside the
 		   chart, so on a dense heatmap (24 hourly columns) the last label
 		   truncated to a bare `…` (code review R9, cross-surface C2). Anchored
@@ -144,7 +173,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 				last > 0 && column === 0
 					? x0
 					: last > 0 && column === last
-						? x0 + columns * slot
+						? x0 + columns * slot - LABEL_TRAIL
 						: x0 + (column + 0.5) * slot,
 			),
 			anchors: value.columns.map((_, column) =>
@@ -154,7 +183,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 						? ("end" as const)
 						: ("middle" as const),
 			),
-			bounds: [0, width],
+			bounds: [0, width - LABEL_TRAIL],
 			measure,
 		});
 		return {
@@ -250,10 +279,6 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 				.filter((row) => row >= 0),
 		[value.rowLabels, highlights],
 	);
-	const highlightLabels = useMemo(
-		() => value.highlight ?? [],
-		[value.highlight],
-	);
 	const exportActions = useMemo(
 		() => [
 			{
@@ -312,7 +337,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 			<ChartRoot
 				rootRef={rootRef}
 				titleId={titleId}
-				describedById={[highlightLabels.length > 0 ? highlightId : null, dataId]
+				describedById={[hasHighlight ? highlightId : null, dataId]
 					.filter(Boolean)
 					.join(" ")}
 				keys={marks.rootProps}
@@ -380,10 +405,19 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 							<text
 								key={`column-${column}`}
 								data-lo-chart-xlabel={column}
+								data-lo-chart-highlight={
+									colHighlighted(column) ? "true" : undefined
+								}
 								x={x}
 								y={layout.plotHeight + 16}
 								textAnchor={anchor}
-								className={cn("fill-ink-muted text-meta", DIM_TRANSITION)}
+								className={cn(
+									"text-meta",
+									colHighlighted(column)
+										? "fill-accent font-semibold"
+										: "fill-ink-muted",
+									DIM_TRANSITION,
+								)}
 								opacity={active && active.category !== column ? DIM : 1}
 							>
 								{text}
@@ -426,6 +460,24 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 											y={row * layout.pitch}
 											width={Math.max(0, layout.slot * columns)}
 											height={Math.max(0, layout.pitch - CELL_GAP)}
+											rx={CELL_RADIUS}
+											fill="none"
+											strokeWidth={1.5}
+											className="stroke-accent"
+										/>
+									) : null,
+								)}
+							{layout &&
+								value.columns.map((_, column) =>
+									colHighlighted(column) ? (
+										<rect
+											// biome-ignore lint/suspicious/noArrayIndexKey: columns are positional.
+											key={`highlight-col-${column}`}
+											data-lo-chart-highlight-col=""
+											x={layout.x0 + column * layout.slot + CELL_GAP / 2}
+											y={0}
+											width={Math.max(0, layout.slot - CELL_GAP)}
+											height={Math.max(0, layout.plotHeight - CELL_GAP / 2)}
 											rx={CELL_RADIUS}
 											fill="none"
 											strokeWidth={1.5}

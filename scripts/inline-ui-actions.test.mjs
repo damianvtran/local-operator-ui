@@ -663,6 +663,339 @@ test("highlighted line, pie, series, scatter and heatmap render emphasis", async
 	assert.ok(heatmap.querySelector('[data-lo-chart-highlight-row="true"]'));
 });
 
+test("scatter point names label highlighted callouts and name highlights resolve to points", async () => {
+	const payload = {
+		type: "scatter",
+		title: "Models",
+		xLabel: "Speed",
+		yLabel: "Quality",
+		// The rightmost point sits close enough to the plot's right edge that its
+		// callout has to flip to end-anchored (gap 57.6px at 760, name ~86px).
+		labels: [
+			"Alpha",
+			"Bravo",
+			"Charlie",
+			"Delta",
+			"Echo",
+			"Foxtrot",
+			"Batch scoring",
+		],
+		data: [
+			[0, 2],
+			[6, 6],
+			[12, 4],
+			[18, 7],
+			[24, 5],
+			[30, 9],
+			[36, 4],
+		],
+		highlight: ["Alpha", " Batch scoring "],
+	};
+	const value = read(payload);
+	assert.deepEqual(value?.labels, payload.labels);
+	assert.deepEqual(value?.highlight, [
+		[0, 2],
+		[36, 4],
+	]);
+	const container = await mount(value);
+	const callouts = [...container.querySelectorAll("[data-lo-scatter-callout]")];
+	assert.deepEqual(
+		callouts.map((node) => node.getAttribute("data-lo-scatter-callout")),
+		["Alpha", "Batch scoring"],
+	);
+	assert.deepEqual(
+		callouts.map((node) => node.textContent),
+		["Alpha", "Batch scoring"],
+	);
+	// The right-edge point's callout flips to end-anchored so its name stays
+	// inside the plot; the left-edge one reads outward.
+	assert.equal(callouts[0].getAttribute("text-anchor"), "start");
+	assert.equal(callouts[1].getAttribute("text-anchor"), "end");
+	assert.match(
+		describedText(container)
+			.map((node) => node.textContent)
+			.join(" "),
+		/Highlighted: Alpha, Batch scoring/,
+	);
+	// The point-name column is headed generically, never with the chart title.
+	const headers = [
+		...container.querySelectorAll("[data-lo-chart-data] th"),
+	].map((node) => node.textContent);
+	assert.ok(headers.includes("Name"), `headers: ${headers.join(" | ")}`);
+	assert.ok(!headers.includes("Models"));
+});
+
+test("scatter highlight names that resolve to no point are skipped, not fatal", () => {
+	const base = {
+		type: "scatter",
+		title: "Cloud",
+		xLabel: "X",
+		yLabel: "Y",
+		data: [[1, 2]],
+	};
+	// No labels to resolve against: the chart survives without any highlight.
+	assert.deepEqual(read({ ...base, highlight: ["Alpha"] }), base);
+	// A name that matches no point (or is blank / over-long) is skipped too.
+	for (const name of ["nope", "", "   ", "a".repeat(65)]) {
+		assert.deepEqual(
+			read({ ...base, labels: ["Alpha"], highlight: [name] }),
+			{ ...base, labels: ["Alpha"] },
+			JSON.stringify(name),
+		);
+	}
+	// Resolvable names still highlight; a malformed non-name entry still rejects.
+	assert.deepEqual(
+		read({ ...base, labels: ["Alpha"], highlight: ["alpha", "Alpha", [1, 2]] }),
+		{ ...base, labels: ["Alpha"], highlight: [[1, 2]] },
+	);
+	assert.equal(
+		read({ ...base, labels: ["Alpha"], highlight: ["Alpha", 7] }),
+		undefined,
+	);
+});
+
+test("heatmap highlightColumns outlines the named columns and announces only matched labels", async () => {
+	const grid = {
+		type: "heatmap",
+		title: "Grid",
+		columns: ["Mon", "Tue", "Wed"],
+		rowLabels: ["Alpha", "Beta"],
+		rows: [
+			[1, 2, 3],
+			[4, 5, 6],
+		],
+	};
+	const value = read({ ...grid, highlightColumns: ["Tue"] });
+	assert.deepEqual(value?.highlightColumns, ["Tue"]);
+	const container = await mount(value);
+	const outlines = [
+		...container.querySelectorAll("[data-lo-chart-highlight-col]"),
+	];
+	assert.equal(outlines.length, 1);
+	assert.match(cls(outlines[0]), /stroke-accent/);
+	const label = [...container.querySelectorAll("[data-lo-chart-xlabel]")].find(
+		(node) => node.textContent === "Tue",
+	);
+	assert.ok(label);
+	assert.equal(label.getAttribute("data-lo-chart-highlight"), "true");
+	assert.match(cls(label), /font-semibold/);
+	assert.match(
+		describedText(container)
+			.map((node) => node.textContent)
+			.join(" "),
+		/Highlighted: Tue/,
+	);
+	// A requested column the grid does not have draws nothing AND leaves no
+	// dangling aria-describedby id behind (review r3).
+	const unmatched = await mount(read({ ...grid, highlightColumns: ["Nope"] }));
+	assert.equal(unmatched.querySelector("[data-lo-chart-highlight-col]"), null);
+	const root = unmatched.querySelector('[role="group"]');
+	for (const id of root.getAttribute("aria-describedby").split(" ")) {
+		assert.ok(document.getElementById(id), `dangling describedby id: ${id}`);
+	}
+});
+
+test("table and spreadsheet row highlights mark the matching first-column row", async () => {
+	const container = await mount(read({ ...TABLE, highlight: ["Europe"] }));
+	const highlighted = [
+		...container.querySelectorAll('tr[data-lo-table-highlight="true"]'),
+	];
+	assert.equal(highlighted.length, 1);
+	assert.match(highlighted[0].textContent, /^Europe/);
+	assert.match(cls(highlighted[0]), /bg-accent\/10/);
+	assert.match(cls(highlighted[0]), /font-semibold/);
+	assert.equal(
+		container.querySelectorAll("tbody tr").length,
+		3,
+		"the highlight never filters rows",
+	);
+	const sheet = await mount(
+		read({
+			type: "spreadsheet",
+			title: "Sheet",
+			columns: ["Name", "Score"],
+			rows: [
+				["B", 2],
+				["A", null],
+			],
+			highlight: ["A"],
+		}),
+	);
+	const sheetRow = sheet.querySelector('tr[data-lo-table-highlight="true"]');
+	assert.ok(sheetRow);
+	// Row 2 (a spreadsheet numbers its rows from 1), whose first cell is "A".
+	assert.match(sheetRow.textContent, /^2A—/);
+});
+
+test("series line mode draws one polyline per series and its highlighted series takes highlight ink everywhere", async () => {
+	const container = await mount(
+		read({
+			type: "series",
+			title: "Sales",
+			mode: "line",
+			labels: ["Jan", "Feb", "Mar"],
+			series: [
+				{ label: "Direct", values: [1, 2, 3] },
+				{ label: "Partners", values: [3, 2, 1] },
+			],
+			highlightSeries: ["Partners"],
+		}),
+	);
+	const figure = container.querySelector("figure");
+	assert.equal(figure.getAttribute("data-series-mode"), "line");
+	const lines = [
+		...container.querySelectorAll("svg g[data-lo-chart-highlight]"),
+	].filter((node) => node.querySelector("polyline"));
+	assert.equal(lines.length, 1, "only the highlighted series' line is flagged");
+	assert.equal(lines[0].getAttribute("data-lo-chart-highlight"), "true");
+	assert.match(cls(lines[0]), /text-chart-bar-hover/);
+	assert.equal(
+		lines[0].querySelector("polyline").getAttribute("stroke-width"),
+		"3",
+	);
+	const all = [...container.querySelectorAll("svg polyline")].map(
+		(node) => node.parentElement,
+	);
+	assert.equal(all.length, 2);
+	const other = all.find((node) => node !== lines[0]);
+	assert.doesNotMatch(cls(other), /text-chart-bar-hover/);
+	assert.equal(
+		other.getAttribute("opacity"),
+		"0.35",
+		"the other series recedes",
+	);
+	// The legend swatch of the highlighted series draws in the same ink as its
+	// line, and its label is bold (design review D2).
+	const swatches = [
+		...container.querySelectorAll('svg[width="16"][height="8"]'),
+	];
+	assert.equal(swatches.length, 2);
+	const inkSwatches = swatches.filter((node) =>
+		/text-chart-bar-hover/.test(cls(node)),
+	);
+	assert.equal(inkSwatches.length, 1);
+	assert.equal(
+		inkSwatches[0].parentElement.querySelector("bdi").textContent,
+		"Partners",
+	);
+});
+
+test("Escape in the revealed search row closes it, returns focus to the toggle and leaves a composing Escape to the IME", async () => {
+	const container = await mount(TABLE);
+	const toggle = container.querySelector('[data-lo-visual-toggle="search"]');
+	await click(toggle);
+	const search = container.querySelector('input[type="search"]');
+	assert.equal(document.activeElement, search, "opening focuses the field");
+	// A composing Escape belongs to the IME candidate window, not the table.
+	await act(async () => {
+		search.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+				isComposing: true,
+			}),
+		);
+	});
+	assert.ok(
+		container.querySelector('input[type="search"]'),
+		"an IME Escape leaves the search row open",
+	);
+	await act(async () => {
+		search.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	assert.equal(container.querySelector('input[type="search"]'), null);
+	assert.equal(toggle.getAttribute("aria-pressed"), "false");
+	// Focus lands back on the toggle that owns the row, never on <body> (r1).
+	assert.equal(document.activeElement, toggle);
+});
+
+test("figure captions reserve the hover toolbar's real width (D6)", async () => {
+	const table = await mount(TABLE);
+	const caption = table.querySelector("figcaption");
+	// Toggle + Markdown/CSV/JSON: 4 controls = 4 x 28 + 3 x 2 + 4 = 122px.
+	assert.match(
+		caption.getAttribute("style"),
+		/padding-inline-end: 122px/,
+		caption.getAttribute("style"),
+	);
+	await click(table.querySelector('[data-lo-visual-toggle="search"]'));
+	await setSearch(table.querySelector('input[type="search"]'), "e");
+	// Clear filters joins the strip: 5 controls = 152px.
+	assert.match(
+		table.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 152px/,
+	);
+	// A chart carries its two export actions: 2 x 28 + 2 + 4 = 62px.
+	const bar = await mount(BAR);
+	assert.match(
+		bar.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 62px/,
+	);
+});
+
+test("a caption too narrow to keep a readable title beside the toolbar drops below it (D6 re-check)", async () => {
+	// The 172px Compact figure is ~122px wide: reserving the 122px strip inline
+	// left zero px for the title (one glyph per line, still under the strip).
+	const narrow = await mount(TABLE, 172);
+	const narrowCaption = narrow.querySelector("figcaption");
+	assert.match(
+		narrowCaption.getAttribute("style"),
+		/padding-block-start: 32px/,
+		narrowCaption.getAttribute("style"),
+	);
+	assert.doesNotMatch(
+		narrowCaption.getAttribute("style") ?? "",
+		/padding-inline-end/,
+	);
+	// Widths that fit title and strip together keep the inline reserve.
+	const wide = await mount(TABLE, 320);
+	assert.match(
+		wide.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 122px/,
+	);
+	// 320 - 152 (Clear filters joins) = 168px still holds the 128px minimum.
+	await click(wide.querySelector('[data-lo-visual-toggle="search"]'));
+	await setSearch(wide.querySelector('input[type="search"]'), "e");
+	assert.match(
+		wide.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 152px/,
+	);
+	// 260 - 152 = 108px does not: the caption steps below the strip instead.
+	const tight = await mount(TABLE, 260);
+	await click(tight.querySelector('[data-lo-visual-toggle="search"]'));
+	await setSearch(tight.querySelector('input[type="search"]'), "e");
+	const tightCaption = tight.querySelector("figcaption");
+	assert.match(
+		tightCaption.getAttribute("style"),
+		/padding-block-start: 32px/,
+		tightCaption.getAttribute("style"),
+	);
+	assert.doesNotMatch(
+		tightCaption.getAttribute("style") ?? "",
+		/padding-inline-end/,
+	);
+	// Chart captions (62px strip) keep the inline reserve at 360 and step
+	// below it at the narrow Compact width: 172 - 62 = 110px < 128px.
+	const chart360 = await mount(BAR, 360);
+	assert.match(
+		chart360.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 62px/,
+	);
+	const chartNarrow = await mount(BAR, 172);
+	assert.match(
+		chartNarrow.querySelector("figcaption").getAttribute("style"),
+		/padding-block-start: 32px/,
+		chartNarrow.querySelector("figcaption").getAttribute("style"),
+	);
+});
+
 // ---- interactive table -------------------------------------------------------
 
 const TABLE = {
@@ -676,7 +1009,7 @@ const TABLE = {
 	],
 };
 
-test("tables render at the answer body size with sortable headers and a labelled search", async () => {
+test("tables render at the answer body size with sortable headers and a search toggle that reveals a borderless field", async () => {
 	const container = await mount(TABLE);
 	const table = container.querySelector("table");
 	assert.match(cls(table), /text-body-sm/);
@@ -687,20 +1020,47 @@ test("tables render at the answer body size with sortable headers and a labelled
 		assert.equal(header.getAttribute("aria-sort"), "none");
 		assert.ok(header.querySelector("button"));
 	}
+	// Numeric columns keep their trailing alignment and the header buttons keep
+	// their full-height hit target (restored: these three assertions were
+	// dropped when the search row moved behind the toolbar toggle).
+	const revenueHeader = [...container.querySelectorAll("th[scope=col]")].find(
+		(header) => /Revenue/.test(header.textContent),
+	);
+	assert.ok(revenueHeader, "the Revenue column header renders");
+	assert.match(cls(revenueHeader), /text-end/);
+	assert.match(cls(revenueHeader.querySelector("button")), /justify-end/);
+	assert.match(cls(revenueHeader.querySelector("button")), /min-h-6/);
+	// The search box is not always present: the toolbar's search toggle opens it.
+	assert.equal(container.querySelector('input[type="search"]'), null);
+	const toggle = container.querySelector('[data-lo-visual-toggle="search"]');
+	assert.ok(toggle);
+	assert.equal(toggle.getAttribute("aria-label"), "Search rows");
+	assert.equal(toggle.getAttribute("aria-pressed"), "false");
+	// Pressed takes the measured pressed fill, not a plain accent-wash that
+	// measured ~1.0:1 against the canvas and matched the ghost hover (D4).
+	assert.match(
+		cls(toggle),
+		/aria-pressed:bg-\[color-mix\(in_oklab,var\(--color-accent-wash\)_80%,var\(--color-accent\)\)\]/,
+	);
+	await click(toggle);
+	assert.equal(toggle.getAttribute("aria-pressed"), "true");
 	const search = container.querySelector('input[type="search"]');
 	assert.ok(search);
 	assert.equal(search.getAttribute("placeholder"), "Search rows");
 	assert.equal(search.getAttribute("aria-label"), "Search rows");
-	assert.equal(container.querySelector('[aria-live="polite"]'), null);
-	const revenueHeader = [...container.querySelectorAll("th[scope=col]")].find(
-		(header) => /Revenue/.test(header.textContent),
+	assert.equal(
+		search.closest("div")?.className.includes("border-0") ||
+			search.className.includes("border-0"),
+		true,
 	);
-	assert.match(cls(revenueHeader), /text-end/);
-	assert.match(cls(revenueHeader.querySelector("button")), /justify-end/);
-	assert.match(cls(revenueHeader.querySelector("button")), /min-h-6/);
+	// Chromium's native search cancel × is hidden inside the borderless field (D5).
+	assert.match(cls(search), /webkit-search-cancel-button\]:hidden/);
+	assert.equal(container.querySelector('[aria-live="polite"]'), null);
+	await click(toggle);
+	assert.equal(container.querySelector('input[type="search"]'), null);
 });
 
-test("header clicks sort ascending, then descending, with aria-sort and stable nulls last", async () => {
+test("header clicks sort ascending, then descending, then clear back to the authored order", async () => {
 	const container = await mount(TABLE);
 	const revenue = [...container.querySelectorAll("th[scope=col] button")].find(
 		(button) => /Revenue/.test(button.textContent),
@@ -715,6 +1075,13 @@ test("header clicks sort ascending, then descending, with aria-sort and stable n
 	await click(revenue);
 	assert.equal(revenue.closest("th").getAttribute("aria-sort"), "descending");
 	assert.deepEqual(firstColumn(), ["North America", "Europe", "Asia Pacific"]);
+	await click(revenue);
+	assert.equal(revenue.closest("th").getAttribute("aria-sort"), "none");
+	assert.deepEqual(
+		firstColumn(),
+		["North America", "Europe", "Asia Pacific"],
+		"the cleared state restores the agent's authored row order",
+	);
 
 	const sheet = await mount({
 		type: "spreadsheet",
@@ -737,11 +1104,16 @@ test("header clicks sort ascending, then descending, with aria-sort and stable n
 	assert.deepEqual(names(), ["C", "B", "A"]);
 	await click(score);
 	assert.deepEqual(names(), ["B", "C", "A"]);
+	await click(score);
+	assert.equal(score.closest("th").getAttribute("aria-sort"), "none");
+	assert.deepEqual(names(), ["B", "A", "C"]);
 });
 
-test("search filters case-insensitively across columns, announces counts and shows an empty state", async () => {
+test("the revealed search row filters case-insensitively, announces counts and shows an empty state", async () => {
 	const container = await mount(TABLE);
+	await click(container.querySelector('[data-lo-visual-toggle="search"]'));
 	const search = container.querySelector('input[type="search"]');
+	assert.ok(search);
 	const live = () =>
 		container.querySelector('[aria-live="polite"]').textContent;
 	const rows = () => [...container.querySelectorAll("tbody tr")];
@@ -759,10 +1131,25 @@ test("search filters case-insensitively across columns, announces counts and sho
 	await setSearch(search, "");
 	assert.equal(rows().length, 3);
 	assert.equal(container.querySelector('[aria-live="polite"]'), null);
+	// Closing the search (Escape or the toggle) clears the query too.
+	await setSearch(search, "europe");
+	assert.equal(rows().length, 1);
+	await act(async () => {
+		search.dispatchEvent(
+			new window.KeyboardEvent("keydown", {
+				key: "Escape",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+	});
+	assert.equal(container.querySelector('input[type="search"]'), null);
+	assert.equal(rows().length, 3);
 });
 
 test("table copy actions copy the visible rows in sorted/filtered order", async () => {
 	const container = await mount(TABLE);
+	await click(container.querySelector('[data-lo-visual-toggle="search"]'));
 	const search = container.querySelector('input[type="search"]');
 	const revenue = [...container.querySelectorAll("th[scope=col] button")].find(
 		(button) => /Revenue/.test(button.textContent),
@@ -797,6 +1184,35 @@ test("table copy actions copy the visible rows in sorted/filtered order", async 
 	);
 });
 
+test("clear filters resets search and sort and only shows while a view is active", async () => {
+	const container = await mount(TABLE);
+	const action = (id) =>
+		container.querySelector(`[data-lo-visual-action="${id}"]`);
+	const original = ["North America", "Europe", "Asia Pacific"];
+	const firstColumn = () =>
+		[...container.querySelectorAll("tbody tr")].map(
+			(row) => row.querySelector("td, th")?.textContent,
+		);
+	assert.equal(action("clear-filters"), null);
+	await click(container.querySelector('[data-lo-visual-toggle="search"]'));
+	const search = container.querySelector('input[type="search"]');
+	await setSearch(search, "e");
+	const revenue = [...container.querySelectorAll("th[scope=col] button")].find(
+		(button) => /Revenue/.test(button.textContent),
+	);
+	await click(revenue);
+	assert.ok(action("clear-filters"));
+	assert.equal(
+		action("clear-filters").getAttribute("aria-label"),
+		"Clear filters",
+	);
+	await click(action("clear-filters"));
+	assert.equal(search.value, "");
+	assert.equal(revenue.closest("th").getAttribute("aria-sort"), "none");
+	assert.deepEqual(firstColumn(), original);
+	assert.equal(action("clear-filters"), null);
+});
+
 test("chart hover toolbar copies chart data as a Markdown table and offers PNG copy", async () => {
 	const container = await mount(BAR);
 	const copyData = container.querySelector(
@@ -822,7 +1238,8 @@ test("SSR static markup includes the interactive table and chart export toolbar"
 	);
 	assert.match(tableMarkup, /data-lo-visual-toolbar/);
 	assert.match(tableMarkup, /data-lo-visual-action="copy-markdown"/);
-	assert.match(tableMarkup, /type="search"/);
+	assert.match(tableMarkup, /data-lo-visual-toggle="search"/);
+	assert.doesNotMatch(tableMarkup, /<input[^>]*type="search"/);
 	assert.match(tableMarkup, /text-body-sm/);
 	assert.match(tableMarkup, /aria-sort="none"/);
 	const barMarkup = renderToStaticMarkup(
