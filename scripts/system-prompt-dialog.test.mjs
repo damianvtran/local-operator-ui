@@ -8,7 +8,7 @@ const React = req("react");
 const { act } = React;
 
 const BOUNDARIES =
-	/use-system-prompt$|use-update-system-prompt$|shared\/components\/ui$|shared\/i18n$|use-locale$|date-utils$|common\/spinner$|base-dialog$|find-replace-widget$|text-selection-controls$|selection-bubble-toolbar$|slash-command-menu$|inline-edit$|insert-image-dialog$|insert-link-dialog$|insert-table-popover$|text-style-dropdown$/;
+	/use-system-prompt$|use-update-system-prompt$|shared\/components\/ui$|shared\/i18n$|use-locale$|date-utils$|common\/spinner$|base-dialog$|find-replace-widget$|text-selection-controls$|selection-bubble-toolbar$|slash-command-menu$|inline-edit$|insert-image-dialog$|insert-link-dialog$|insert-table-popover$|text-style-dropdown$|open-in-canvas$/;
 const ANY_MODULE = /.*/;
 const PRESENTATION_HELPERS =
 	/find-replace-widget|text-selection-controls|selection-bubble-toolbar|slash-command-menu|inline-edit|insert-image-dialog|insert-link-dialog|insert-table-popover|text-style-dropdown/;
@@ -118,6 +118,27 @@ const bundle = await build({
 							} else {
 								contents = `export const ${name}=()=>null;`;
 							}
+						} else if (path.endsWith("shared/i18n")) {
+							// The editor's link graph now reaches link-actions, tool rows and
+							// session subagents; identity stubs for the shared formatters keep
+							// the bundle small without inventing catalogue text.
+							contents = [
+								"export const t = (key) => key;",
+								"export const translateRaw = (key) => key;",
+								'export const currentLocale = () => "en";',
+								"export const isolateLtr = (value) => value;",
+								"export const formatDateTime = (value) => String(value);",
+								"export const formatList = (items) => items.join(', ');",
+								"export const formatByteQuantity = (value) => String(value);",
+								"export const formatCompactDuration = (value) => String(value);",
+								"export const formatSettledDuration = (value) => String(value);",
+							].join(" ");
+						} else if (path.endsWith("open-in-canvas")) {
+							// The canvas opener pulls the UI-preferences store and, through
+							// the theme collection, the whole MUI runtime; the settings host
+							// never opens a pane.
+							contents =
+								"export const openPathInCanvas = async () => false; export const opensInCanvas = () => false;";
 						} else if (path.endsWith("use-locale"))
 							contents = 'export const useI18nLocale = () => "en";';
 						else if (path.endsWith("date-utils"))

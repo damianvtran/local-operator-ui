@@ -319,8 +319,16 @@ function stubApi(window) {
 		opened: [],
 		external: [],
 		revealed: [],
+		browserOpen: [],
 	};
 	window.api = {
+		browser: {
+			// The in-app browser door a LOCAL web link takes (`browser-open-url`).
+			openUrl: async (url, sessionId) => {
+				calls.browserOpen.push([url, sessionId]);
+				return {};
+			},
+		},
 		probeFiles: async (paths) => {
 			calls.probe.push([...paths]);
 			return paths.map((input) => ({
@@ -1237,16 +1245,58 @@ test("a host with no canvas pane keeps the double-click that follows a link", as
 		true,
 		"the host answers the double-click",
 	);
-	assert.equal(
-		windowOpened.length,
-		1,
-		"the Library viewer's link opens in the browser",
+	await settle();
+	assert.deepEqual(
+		windowOpened,
+		[],
+		"the double-click no longer calls window.open directly",
 	);
-	assert.equal(windowOpened[0][0], SITE);
+	assert.deepEqual(
+		calls.external,
+		[SITE],
+		"a public URL keeps the OS door through openUrlTarget",
+	);
+	assert.deepEqual(calls.browserOpen, [], "and never opens in the app browser");
+});
+
+test("a host with no canvas pane opens a LOCAL link in the app browser on double-click", async () => {
+	// The Library markdown viewer and the settings prompt render the editor with
+	// no canvas pane: their only way to follow a link is this double-click. It used
+	// to call `window.open`, which handed a localhost link to the main process's
+	// window guard - and that guard refuses loopback hosts, so a preview link
+	// dead-ended. It now routes through `openUrlTarget`: the local URL reaches
+	// `browser.openUrl` (the app's own browser) and never `openExternal`.
+	const calls = stubApi(frame.window);
+	const windowOpened = [];
+	frame.window.open = (...args) => {
+		windowOpened.push(args);
+		return null;
+	};
+	const LOCAL = "http://localhost:3000/preview";
+	const editor = await renderEditor({
+		content: "See [local preview](http://localhost:3000/preview).",
+	});
+	const local = anchorFor(editor, "local preview");
+	const event = await frame.dispatch(local, "dblclick", { detail: 2 });
+	assert.equal(event.defaultPrevented, true);
+	await settle();
+	await settle();
+	assert.deepEqual(windowOpened, [], "never the raw window.open door");
 	assert.deepEqual(
 		calls.external,
 		[],
-		"no renderer-side open on the no-pane host",
+		"a local web link never reaches the OS door",
+	);
+	assert.equal(
+		calls.browserOpen.length,
+		1,
+		"the app browser was asked to open it",
+	);
+	assert.equal(calls.browserOpen[0][0], LOCAL, "the normalized local URL");
+	assert.equal(
+		calls.browserOpen[0][1],
+		null,
+		"no conversation is displayed in this host, so the tab is attributed to none",
 	);
 });
 

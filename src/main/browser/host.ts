@@ -22,6 +22,7 @@ import type {
 	HumanTabActionOutcome,
 } from "../../shared/browser-tab-action";
 import { parseInternalUrl } from "../../shared/internal-pages";
+import { localWebUrl } from "../../shared/local-host";
 import type { ArmedWindows } from "./actions/armed-window";
 import type {
 	ActionPresence,
@@ -846,6 +847,18 @@ export class BrowserHost implements BrowserActionContext {
 	 * able to inherit it.
 	 */
 	private readonly loadFailures = new Map<number, LoadFailure>();
+
+	/**
+	 * The URL a user-link click asked a tab to load (`openUserUrl`), until that
+	 * load commits or fails.
+	 *
+	 * Keyed by `tabId` and DROPPED with the tab, like `loadFailures`: the note
+	 * describes a navigation this host started, so a recycled id or a closed tab
+	 * must not inherit it. It exists because the tab is created at `about:blank`
+	 * and Chromium reports that until the new document commits, while the renderer
+	 * has no URL-bar note for a load it did not submit (see `chromeState`).
+	 */
+	private readonly pendingUrls = new Map<number, string>();
 
 	/**
 	 * Active transient CDP read depth per `webContentsId` while a tab is under
@@ -1706,6 +1719,44 @@ export class BrowserHost implements BrowserActionContext {
 	}
 
 	/**
+	 * The tab's link-opened load has COMMITTED or FAILED, so the destination a
+	 * click asked for is no longer pending (`openUserUrl`).
+	 *
+	 * The view wiring in `browser/index.ts` calls this from `did-navigate` and
+	 * `did-fail-load` — the two events that end a pending navigation. It does NOT
+	 * broadcast: both callers already notify the renderer (and `did-fail-load`'s
+	 * `recordLoadFailure` broadcasts on its own), so a second event here would buy
+	 * nothing. NOT called from `did-start-loading`, which fires for the very load
+	 * this note was set for.
+	 */
+	clearPendingUrl(tabId: number): void {
+		this.pendingUrls.delete(tabId);
+	}
+
+	/**
+	 * The pending destination of the ACTIVE tab, or null.
+	 *
+	 * SELF-CLEARING: the note only means something while the tab is still on its
+	 * start state (`""` or `about:blank`). Once a document has committed, the
+	 * projection's own `url` is the truth, and a pending entry that survived
+	 * (a view wiring that never delivered `did-navigate`) must not keep
+	 * suppressing the start page over a page that is on screen.
+	 */
+	private activePendingUrl(
+		tabId: number | null,
+		committedUrl: string,
+	): string | null {
+		if (tabId === null) return null;
+		const pending = this.pendingUrls.get(tabId);
+		if (pending === undefined) return null;
+		if (committedUrl !== "" && committedUrl !== "about:blank") {
+			this.pendingUrls.delete(tabId);
+			return null;
+		}
+		return pending;
+	}
+
+	/**
 	 * The ids of tabs with a recorded load failure, for the session capture.
 	 *
 	 * A copy rather than a live view: `captureTabs` reads the set while it walks
@@ -1794,6 +1845,9 @@ export class BrowserHost implements BrowserActionContext {
 				: null;
 		const navigation = active?.view.webContents.navigationHistory;
 		const presentation = this.browserPresentation();
+		// Read once: the projection's `url` and the pending-URL note below are two
+		// statements about the same committed document.
+		const activeUrl = active ? displayUrlFor(active.view.webContents) : "";
 		// Audio tracking is pruned against the live set on every projection:
 		// the projection is the one enumeration of live tabs main already
 		// makes on each change, so a closed tab's listener cannot outlive it.
@@ -1931,7 +1985,16 @@ export class BrowserHost implements BrowserActionContext {
 						}
 					: null,
 			// Internal pages project their lop:// URL, never the nonce document.
-			url: active ? displayUrlFor(active.view.webContents) : "",
+			url: activeUrl,
+			// The URL a user-link click asked the ACTIVE tab to load, until it commits
+			// or fails (`openUserUrl`). WHY MAIN PROJECTS IT: the renderer's own
+			// pending note only exists for an address the user submitted in the URL
+			// bar; a link-opened tab arrives at `about:blank` with no note, so the
+			// chrome painted the New Tab start page over the in-flight load, hid the
+			// native view and focused an empty URL bar. Main started this load, so
+			// main is where its destination is known. Null for every other tab and
+			// once the committed URL left the start state.
+			pendingUrl: this.activePendingUrl(active?.tabId ?? null, activeUrl),
 			title: active
 				? internalPageOf(active.view.webContents)
 					? t("ui.browser.extensions.page_title")
@@ -2016,6 +2079,83 @@ export class BrowserHost implements BrowserActionContext {
 	 */
 	async newTab(sessionId?: string | null): Promise<Record<string, unknown>> {
 		await this.createUserTab(sessionId ?? null);
+		return this.chromeState();
+	}
+
+	/**
+	 * The door for a WEB LINK THE USER CLICKED IN THE APP - a preview on
+	 * `http://localhost:3000`, say - opened in the app's own browser, side by
+	 * side with the chat. The renderer routes local/private http(s) links here
+	 * (`localWebUrl`); the OS door keeps refusing those hosts.
+	 *
+	 * ATTRIBUTED TO THE CONVERSATION IT WAS CLICKED IN (`sessionId`), which is
+	 * the one field the conversation pane's "This conversation" scope filter
+	 * reads - only the renderer knows which conversation is on screen. The tab
+	 * itself is an ordinary user tab: `owner: "user"`, NO nonce and no
+	 * capability, exactly like `newTab` (see its note), so no agent can drive it
+	 * until the user hands it over. It is created ACTIVE and already loading the
+	 * URL.
+	 *
+	 * HTTP(S) ONLY, the typed-navigation rule (`permittedScheme`): anything else
+	 * (`javascript:`, `file:`, `about:`) is refused with `nav_failed` - the
+	 * browser's own tab is a page surface, not a protocol door.
+	 *
+	 * LOCAL WEB ADDRESSES ONLY, and main checks it rather than trusting the
+	 * renderer (defense in depth): the renderer filters with `localWebUrl` before
+	 * calling, and a public host or a credentialed URL
+	 * (`http://user:pass@localhost:3000/`) is refused here with the same
+	 * `nav_failed`. This door exists for the user's own machine and network; a
+	 * public link keeps its path to the OS browser.
+	 *
+	 * THE CALL DOES NOT WAIT FOR THE LOAD, and a load failure does not fail it. A
+	 * dead preview port rejects `loadURL`, and the view's own `did-fail-load` hook
+	 * (browser/index.ts) records the failure for the chrome: the tab stays open on
+	 * its failure state, the same end state as typing a dead address in the URL
+	 * bar, and the renderer still reveals the browser surface where the user reads
+	 * it. Returning once the load has STARTED is what lets the renderer reveal the
+	 * browser surface immediately rather than gating the reveal on load settle; the
+	 * rejection is swallowed (`.catch`) so a refused port is not an unhandled
+	 * rejection. Until the new document commits, the destination is projected as
+	 * `chromeState().pendingUrl` so the chrome does not paint the start page over
+	 * the in-flight load. Like `createUserTab`, the tab is NOT attached to CDP:
+	 * user tabs stay free of debugger attachments until handed over and driven by
+	 * an agent.
+	 */
+	async openUserUrl(
+		rawUrl: string,
+		sessionId?: string | null,
+	): Promise<Record<string, unknown>> {
+		let url: URL;
+		try {
+			url = new URL(rawUrl);
+		} catch {
+			throw new BrowserHostError("nav_failed", "that is not a URL");
+		}
+		if (!permittedScheme(url)) {
+			throw new BrowserHostError(
+				"nav_failed",
+				"only http:// and https:// can be opened",
+			);
+		}
+		if (localWebUrl(url.href) === null) {
+			throw new BrowserHostError(
+				"nav_failed",
+				"only a local web address can be opened here",
+			);
+		}
+		const record = this.registry.create({
+			owner: "user",
+			sessionId: sessionId ?? null,
+		});
+		// Recorded BEFORE the load starts: until the document commits the tab
+		// reports `about:blank`, and `chromeState().pendingUrl` is what holds the
+		// start page back over the load this click asked for.
+		this.pendingUrls.set(record.tabId, url.href);
+		// Started, not awaited: see the note above. The rejection is caught here,
+		// synchronously, so a refused port cannot surface as an unhandled one; the
+		// view's `did-fail-load` wiring records it for the chrome.
+		record.view.webContents.loadURL(url.href).catch(() => {});
+		this.onChanged();
 		return this.chromeState();
 	}
 
@@ -2391,6 +2531,7 @@ export class BrowserHost implements BrowserActionContext {
 		this.rememberClosed(tabId);
 		this.dropReceipt(tabId);
 		this.loadFailures.delete(tabId);
+		this.pendingUrls.delete(tabId);
 		this.registry.destroy(tabId);
 		this.onChanged();
 		return this.chromeState();
@@ -2436,6 +2577,7 @@ export class BrowserHost implements BrowserActionContext {
 			// failure are keyed by tab id, and both are stale the moment the tab is gone.
 			this.dropReceipt(tabId);
 			this.loadFailures.delete(tabId);
+			this.pendingUrls.delete(tabId);
 		}
 		/*
 		 * NO SECOND NOTIFICATION HERE, and the removal of one is the whole claim: the

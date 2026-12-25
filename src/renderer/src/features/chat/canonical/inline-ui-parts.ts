@@ -1,8 +1,10 @@
 import {
 	type InlineSeries,
 	MAX_HIGHLIGHT_ITEMS,
+	MAX_HIGHLIGHT_LABEL_LENGTH,
 	decodeHighlightLabels,
 	decodeInlineSeries,
+	isHighlightLabel,
 	isInlineNumber,
 } from "./inline-series";
 
@@ -19,6 +21,7 @@ type Table = {
 	title: string;
 	columns: string[];
 	rows: (string | number)[][];
+	highlight?: string[];
 };
 export type Scatter = {
 	type: "scatter";
@@ -26,6 +29,8 @@ export type Scatter = {
 	xLabel: string;
 	yLabel: string;
 	data: [number, number][];
+	/** Optional point names aligned 1:1 with `data` (shown on highlighted points). */
+	labels?: string[];
 	/** Exact (x, y) points emphasised as the chart's highlight. */
 	highlight?: [number, number][];
 };
@@ -38,12 +43,15 @@ export type Heatmap = {
 	rows: (number | null)[][];
 	/** Row labels emphasised as the chart's highlight. */
 	highlight?: string[];
+	/** Column names emphasised as the chart's highlight. */
+	highlightColumns?: string[];
 };
 type Spreadsheet = {
 	type: "spreadsheet";
 	title: string;
 	columns: string[];
 	rows: (string | number | null)[][];
+	highlight?: string[];
 };
 
 /** Closed allowlist of destinations an inline `actions` card may open. */
@@ -544,25 +552,73 @@ function decodeProviderLogin(
 /** Highlighted scatter points: at most 8 finite (x, y) pairs. */
 function decodeScatterHighlight(
 	value: unknown,
+	labels?: readonly string[],
+	data?: readonly [number, number][],
 ): [number, number][] | undefined | null {
 	if (value === undefined) return undefined;
 	if (!Array.isArray(value) || value.length > MAX_HIGHLIGHT_ITEMS) return null;
+	const pairs: [number, number][] = [];
+	const add = (x: number, y: number) => {
+		if (!pairs.some(([px, py]) => px === x && py === y)) pairs.push([x, y]);
+	};
+	for (const entry of value) {
+		/* A NAME that resolves to no point is skipped, never fatal: the chart
+		   still renders, just without that emphasis - the same tolerance the
+		   server has (review r2). A malformed entry of any other shape still
+		   rejects the widget (closed schema). */
+		if (typeof entry === "string") {
+			if (!isHighlightLabel(entry) || !labels || !data) continue;
+			// The server resolves names trimmed on both sides; mirror it.
+			const name = entry.trim();
+			const index = labels.findIndex((label) => label.trim() === name);
+			const point = index >= 0 ? data[index] : undefined;
+			if (point) add(point[0], point[1]);
+			continue;
+		}
+		if (!Array.isArray(entry) || entry.length !== 2 || !entry.every(isNumber))
+			return null;
+		add(entry[0], entry[1]);
+	}
+	// Nothing resolved: omit the field entirely, the way the server drops an
+	// empty highlight rather than sending an empty list (review r2).
+	return pairs.length > 0 ? pairs : undefined;
+}
+
+const decodeScatterPointLabels = (
+	value: unknown,
+	count: number,
+): string[] | undefined | null => {
+	if (value === undefined) return undefined;
 	if (
+		!Array.isArray(value) ||
+		value.length !== count ||
 		!value.every(
-			(point): point is [number, number] =>
-				Array.isArray(point) && point.length === 2 && point.every(isNumber),
+			(item) =>
+				typeof item === "string" &&
+				item.trim().length > 0 &&
+				item.length <= MAX_HIGHLIGHT_LABEL_LENGTH,
 		)
 	)
 		return null;
-	const pairs = value as [number, number][];
-	return pairs.map(([x, y]) => [x, y]);
-}
+	return value.map((item) => item as string);
+};
 
 function decode(value: unknown): InlineUi | null {
 	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 	const record = value as Record<string, unknown>;
-	const { type, title, unit, data, columns, rows, rowLabels, xLabel, yLabel } =
-		record;
+	const {
+		type,
+		title,
+		unit,
+		data,
+		columns,
+		rows,
+		rowLabels,
+		xLabel,
+		yLabel,
+		labels,
+		highlightColumns,
+	} = record;
 	if (type === "series") return decodeInlineSeries(record);
 	// This closed payload intentionally has no title; dispatch it before the
 	// title required by every pre-existing widget type.
@@ -616,7 +672,13 @@ function decode(value: unknown): InlineUi | null {
 			)
 		)
 			return null;
-		const highlight = decodeScatterHighlight(record.highlight);
+		const pointLabels = decodeScatterPointLabels(labels, data.length);
+		if (pointLabels === null) return null;
+		const highlight = decodeScatterHighlight(
+			record.highlight,
+			pointLabels,
+			data as [number, number][],
+		);
 		if (highlight === null) return null;
 		return {
 			type,
@@ -624,6 +686,7 @@ function decode(value: unknown): InlineUi | null {
 			xLabel,
 			yLabel,
 			data,
+			...(pointLabels === undefined ? {} : { labels: pointLabels }),
 			...(highlight === undefined ? {} : { highlight }),
 		};
 	}
@@ -651,6 +714,8 @@ function decode(value: unknown): InlineUi | null {
 				return null;
 			const highlight = decodeHighlightLabels(record.highlight);
 			if (highlight === null) return null;
+			const hColumns = decodeHighlightLabels(highlightColumns);
+			if (hColumns === null) return null;
 			return {
 				type,
 				title,
@@ -659,8 +724,12 @@ function decode(value: unknown): InlineUi | null {
 				rows,
 				...(unit === undefined ? {} : { unit }),
 				...(highlight === undefined ? {} : { highlight }),
+				...(hColumns === undefined ? {} : { highlightColumns: hColumns }),
 			};
 		}
+		const hRows = decodeHighlightLabels(record.highlight);
+		if (hRows === null) return null;
+		const tableHighlight = hRows === undefined ? {} : { highlight: hRows };
 		const isValue = (cell: unknown): cell is string | number =>
 			isText(cell) || isNumber(cell);
 		if (type === "spreadsheet") {
@@ -670,11 +739,11 @@ function decode(value: unknown): InlineUi | null {
 				)
 			)
 				return null;
-			return { type, title, columns, rows };
+			return { type, title, columns, rows, ...tableHighlight };
 		}
 		if (!rows.every((row): row is (string | number)[] => row.every(isValue)))
 			return null;
-		return { type, title, columns, rows };
+		return { type, title, columns, rows, ...tableHighlight };
 	}
 	return null;
 }

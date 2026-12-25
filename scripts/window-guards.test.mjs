@@ -44,6 +44,19 @@ const TRUSTED = [APP_FILE, MINI_FILE];
 
 // --- the door to the OS -----------------------------------------------------
 
+test("the shared local/private host predicate is still exported from window-guards", () => {
+	// It moved to `src/shared/local-host.ts` so the renderer's local-web-link
+	// router asks the same question; window-guards re-exports it for existing
+	// importers, and the three local rules (external door, preview CSP, frame
+	// containment) still call it through this module.
+	assert.equal(typeof guards.isLocalOrPrivateHost, "function");
+	assert.equal(guards.isLocalOrPrivateHost("localhost"), true);
+	assert.equal(guards.isLocalOrPrivateHost("localhost."), true);
+	assert.equal(guards.isLocalOrPrivateHost("127.0.0.1"), true);
+	assert.equal(guards.isLocalOrPrivateHost("[::1]"), true);
+	assert.equal(guards.isLocalOrPrivateHost("example.com"), false);
+});
+
 test("only http(s) and mailto: reach the OS, as the PARSED href", () => {
 	const ok = (raw, expected) => {
 		const v = guards.externalUrlVerdict(raw);

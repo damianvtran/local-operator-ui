@@ -122,8 +122,31 @@ const bundle = await build({
 							export const SelectItem = ({ value, children }) => <div data-select-item={value}>{children}</div>;
 						`;
 					} else if (path.endsWith("/i18n")) {
-						contents =
-							"export const t = (key) => key; export const isolateLtr = (value) => value; export const formatList = (items) => items.join(', ');";
+						// The graph now reaches link-open -> canonical-sessions-store and the
+						// canvas store, which use the formatters too; the identity stubs
+						// keep the bundle small without inventing catalogue text.
+						contents = [
+							"export const t = (key) => key;",
+							"export const translate = (key) => key;",
+							"export const translateRaw = (key) => key;",
+							"export const currentLocale = () => 'en';",
+							"export const isolateLtr = (value) => value;",
+							"export const formatList = (items) => items.join(', ');",
+							"export const formatByteQuantity = (value) => String(value);",
+							"export const formatBytes = (value) => String(value);",
+							"export const formatDate = (value) => String(value);",
+							"export const formatDateTime = (value) => String(value);",
+							"export const formatCompactDuration = (value) => String(value);",
+							"export const formatDuration = (value) => String(value);",
+							"export const formatDurationParts = (value) => [String(value)];",
+							"export const formatDurationUnit = (value) => String(value);",
+							"export const formatSettledDuration = (value) => String(value);",
+							"export const formatClauses = (items) => items.join(', ');",
+							"export const formatNumber = (value) => String(value);",
+							"export const formatRelativeTime = (value) => String(value);",
+							"export const formatTime = (value) => String(value);",
+							"export const listSeparator = () => ', ';",
+						].join(" ");
 					} else if (path.endsWith("use-locale")) {
 						contents = 'export const useI18nLocale = () => "en";';
 					} else if (path.endsWith("find-replace-widget")) {
@@ -161,7 +184,7 @@ const bundle = await build({
 						contents = "export const useSpeechBindingFor = () => null;";
 					} else if (path.endsWith("conversation-input-store")) {
 						contents =
-							"export const useConversationInputStore = (sel) => sel({ addAttachment: () => {} });";
+							"export const useConversationInputStore = (sel) => sel({ addAttachment: () => {} }); export const composerHasUnsentPayload = () => false; export const hasPendingAttachmentIntake = () => false;";
 					} else if (path.endsWith("composer-field")) {
 						contents = "export const insertQuoteIntoComposer = () => {};";
 					} else if (path.endsWith("toast-manager")) {
@@ -573,6 +596,84 @@ test("SelectionBubbleToolbar omits SpeakButton without speechScope and rejects u
 			"never exposes Open in browser for javascript: URLs",
 		);
 	} finally {
+		await unmount();
+	}
+});
+
+test("SelectionBubbleToolbar opens a local web link in the app browser, never window.open", async () => {
+	const calls = { browserOpen: [], external: [], windowOpen: [] };
+	dom.window.open = (...args) => {
+		calls.windowOpen.push(args);
+		return null;
+	};
+	dom.window.api = {
+		browser: {
+			openUrl: async (url, sessionId) => {
+				calls.browserOpen.push([url, sessionId]);
+				return {};
+			},
+		},
+		openExternal: async (url) => {
+			calls.external.push(url);
+			return { ok: true };
+		},
+	};
+	const { host, unmount } = await mountEditor({
+		document: { ...SAMPLE_DOC, id: "doc-bubble-local" },
+		chrome: "minimal",
+		surface: "transparent",
+		conversationId: "conv-1",
+	});
+	try {
+		const editor = host.querySelector("[data-wysiwyg-editor-root]");
+		editor.innerHTML =
+			'<p><a href="http://localhost:3000/preview">Local preview</a></p>';
+		const anchor = editor.querySelector("a");
+		const range = document.createRange();
+		range.selectNodeContents(anchor.firstChild);
+		range.getBoundingClientRect = () => ({
+			top: 120,
+			bottom: 140,
+			left: 40,
+			right: 120,
+			width: 80,
+			height: 20,
+			x: 40,
+			y: 120,
+			toJSON: () => ({}),
+		});
+		const sel = window.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(range);
+		await act(async () => {
+			document.dispatchEvent(new window.Event("selectionchange"));
+		});
+		const bubble = host.querySelector("[data-lo-selection-bubble]");
+		assert.ok(bubble);
+		const open = bubble.querySelector(
+			'[aria-label="ui.common.actions.text_selection_controls.open_in_browser"]',
+		);
+		assert.ok(open, "the bubble offers Open in browser for an http(s) link");
+		await act(async () => {
+			open.click();
+		});
+		await act(async () => {
+			await new Promise((resolve) => setImmediate(resolve));
+		});
+		await act(async () => {
+			await new Promise((resolve) => setImmediate(resolve));
+		});
+		assert.deepEqual(calls.windowOpen, [], "no raw window.open door");
+		assert.deepEqual(
+			calls.external,
+			[],
+			"a local web link never reaches the OS door",
+		);
+		assert.deepEqual(calls.browserOpen, [
+			["http://localhost:3000/preview", null],
+		]);
+	} finally {
+		dom.window.api = undefined;
 		await unmount();
 	}
 });
