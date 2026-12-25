@@ -1485,6 +1485,69 @@ test("pickerRevealScrollTop and pickerPageStep pure rules", () => {
 	assert.equal(pickerPageStep(256, 0), PICKER_PAGE_ROWS_FALLBACK);
 });
 
+test("pickerRevealScrollTop keeps a revealed row below the sticky header band", () => {
+	const base = {
+		scrollTop: 120,
+		listTop: 100,
+		listHeight: 256,
+		stickyHeaderHeight: 28,
+	};
+	// A row whose top sits inside the stuck-heading band (`listTop..listTop+28`)
+	// is under a heading even though it is inside the listbox: scroll down so its
+	// top meets the band's lower edge instead of treating it as visible.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 112,
+			rowBottom: 160,
+			headingTop: 100,
+		}),
+		120 + (112 - 128),
+	);
+	// A later group's heading sits clear of the band and the row is below the
+	// fold: the heading aligns to the list top and the row lands under the band.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 400,
+			rowBottom: 452,
+			headingTop: 372,
+		}),
+		120 + (372 - 100),
+	);
+	// Heading and row already clear of the band and inside the list: no move.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 160,
+			rowBottom: 210,
+			headingTop: 132,
+		}),
+		120,
+	);
+	// A block taller than the room below the band keeps the row-only reveal.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 380,
+			rowBottom: 420,
+			headingTop: 150,
+		}),
+		120 + (420 - (100 + 256)),
+	);
+	// A heading already pinned under the band is not aligned to the list top;
+	// a visible row below the band stays put rather than jumping to its heading.
+	assert.equal(
+		pickerRevealScrollTop({
+			...base,
+			rowTop: 300,
+			rowBottom: 348,
+			headingTop: 100,
+		}),
+		120,
+	);
+});
+
 test("revealing the active row brings its group heading into view when both fit", () => {
 	const options = [
 		{ value: "r/one", label: "Recent One", group: "Recents" },

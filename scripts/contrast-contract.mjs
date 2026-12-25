@@ -599,10 +599,22 @@ const STRUCTURAL_CALL_SITES = [
 		why: "anchored hover steps from the palette well toward theme ink without desaturating to flat grey or borrowing accent/perimeter noise",
 	},
 	{
-		what: "model quick picker toolbar action pills wear data-picker-action",
+		what: "model quick picker refresh control wears data-picker-action",
 		file: "src/renderer/src/features/chat/pickers/destination-pickers.tsx",
-		must: 'data-picker-action=""\n\t\t\t\t\t\t\tvariant="tonal"',
-		why: "the quick picker action pill rules in styles/index.css key on `[data-picker-action]` to prevent `tonal`'s `hover:bg-surface` from collapsing onto solid `--lo-surface` (1.00:1) and to paint translucent pills on Window glass",
+		must: 'data-picker-action=""\n\t\t\t\t\t\tvariant="ghost"',
+		why: "the refresh action is a compact ghost icon button in the filter bar; the `[data-picker-action]` rules in styles/index.css paint it a neutral ink-tinted ground on solid `--lo-surface` and a translucent fill on Window glass instead of ghost's accent wash",
+	},
+	{
+		what: "model picker sticky heading wears its measured ground",
+		file: "src/renderer/src/features/chat/pickers/picker-host.tsx",
+		must: 'className="sticky top-0 z-10 m-0 flex h-7 min-w-0 items-center justify-between gap-2 rounded-none px-2.5 picker-sticky-heading text-meta"',
+		why: "the CONTROLS rows `model picker sticky group heading` and `model picker sticky group heading count` assert the muted/dim ink floors; this pin proves the heading paints that opaque sticky ground",
+	},
+	{
+		what: "picker sticky heading ground",
+		file: "src/renderer/src/styles/index.css",
+		must: "background-color: var(--picker-header-ground);",
+		why: "a stuck provider heading must cover the rows scrolling under it, so its ground is the well's own paper (`--lo-elevated` anchored, the surface/elevated mix on the centered fallback); a transparent heading would let row text show through the pinned header",
 	},
 	{
 		/*

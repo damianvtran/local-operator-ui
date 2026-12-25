@@ -123,12 +123,17 @@ const {
  * module — the model picker is the only surface that opts into it, and the
  * default filter above is asserted in the same file to still be the default.
  */
-const { modelPickerMatchKey, matchModelPickerOptions } = await bundleInto(
+const {
+	modelPickerMatchKey,
+	matchModelPickerOptions,
+	matchModelPickerSearchFlat,
+} = await bundleInto(
 	"model-picker-match",
 	`
 	export {
 		modelPickerMatchKey,
 		matchModelPickerOptions,
+		matchModelPickerSearchFlat,
 	} from "./src/renderer/src/features/chat/pickers/model-picker-match";
 `,
 );
@@ -1278,16 +1283,24 @@ test("the adapter wires the decisions the tests above pin", () => {
 		"a settled label that names a fact rather than an action is what D13 filed",
 	);
 
-	// D7: the checkbox's label states the consequence while it is ticked - and,
-	// once a save landed, the default it saved, by the row's display name (PR
-	// #1108 UX round 1, U5; round 2, U10).
+	/*
+	 * D7/U9, superseded by the fixed-label persist control: the checkbox shows
+	 * ONE fixed sentence (never a swapped wording that needed a reserved
+	 * two-line cell), and a landed save's receipt is stated in the result strip
+	 * by the row's display name (PR #1108 UX round 1, U5; round 2, U10).
+	 */
 	assert.match(
 		picker,
-		/destination_pickers\.picks_here_also_set_the_default_for_new_sessions/,
+		/destination_pickers\.also_make_this_the_default_for_new_sessions/,
 	);
 	assert.equal(
-		t(`${PICKER_COPY}.picks_here_also_set_the_default_for_new_sessions`),
-		"Picks here also set the default for new sessions",
+		t(`${PICKER_COPY}.also_make_this_the_default_for_new_sessions`),
+		"Also make this the default for new sessions",
+	);
+	assert.doesNotMatch(
+		picker,
+		/destination_pickers\.picks_here_also_set_the_default_for_new_sessions/,
+		"the ticked label no longer swaps wording",
 	);
 	assert.match(
 		picker,
@@ -1404,10 +1417,17 @@ test("the round-1 remediation's decisions are pinned where they live", () => {
 		"No models are signed in yet.",
 	);
 	// D5/U3: one vocabulary for the withheld state on this surface — the row's
-	// caveat comes off the shared auth answer and says `needs sign-in`.
+	// caveat comes off the shared auth answer and says `needs sign-in`. The
+	// catalogue key is authored to follow a provider slug (`", needs sign-in"`),
+	// and provider sections no longer print that slug, so the caveat trims the
+	// leading separator rather than editing catalogue copy.
 	assert.match(
 		picker,
-		/rowAuthOf\(row, known\) === "needs-sign-in"\s*\?\s*t\("ui\.chat\.pickers\.destination_pickers\.needs_sign_in"\)/,
+		/const needsSignIn = rowAuthOf\(row, known\) === "needs-sign-in";/,
+	);
+	assert.match(
+		picker,
+		/const signInCaveat = \(\) =>\s*t\("ui\.chat\.pickers\.destination_pickers\.needs_sign_in"\)\.replace\(\s*\/\^\[,\\s\]\+\/,\s*"",?\s*\);/,
 	);
 	assert.equal(t(`${PICKER_COPY}.needs_sign_in`), ", needs sign-in");
 	assert.doesNotMatch(
@@ -1431,10 +1451,11 @@ test("the round-1 remediation's decisions are pinned where they live", () => {
 		/queryKey: \[\.\.\.desktopKeys\.catalogue, live, "usable"\]/,
 	);
 	assert.match(picker, /enabled: showAll/);
-	// D2/Q-1: the option carries what a pick does, read off the one auth answer.
+	// D2/Q-1: the option carries what a pick does, read off the one auth answer
+	// (`needsSignIn` is `rowAuthOf(row, known) === "needs-sign-in"`, pinned above).
 	assert.match(
 		picker,
-		/rowAuthOf\(row, known\) === "needs-sign-in"[\s\S]{0,60}?\{ kind: "connect" as const, provider: row\.provider \}/,
+		/action: needsSignIn\s*\?\s*\{ kind: "connect" as const, provider: row\.provider \}/,
 	);
 
 	// Q-1: a connect pick is never marked, so no spinner can hang on it.
@@ -1529,8 +1550,11 @@ test("the picker lists the providers by itself, on the backend's cadence", () =>
 	 *   4. the listing label stays gated on `live`, so the registry paint is never
 	 *      labelled as a listing at all (design D8), and the label distinguishes the
 	 *      AUTOMATIC pass from the user's own click (design D2, UX U4);
-	 *   5. the refresh control's slot is WIDTH-RESERVED, because the label swap is
-	 *      otherwise a layout change under a pointer that is not moving (design D1);
+	 *   5. the refresh control is a compact ghost icon button with a CONSTANT
+	 *      accessible name (never the checking/refreshing label) whose spinner
+	 *      states the read in flight and whose `title` carries the
+	 *      checking/refreshing distinction - which removes the width-reserved
+	 *      label slot and the label-swap reflow it existed to hide (design D1);
 	 *   6. a live read that fails still draws the REGISTRY document it fell back to,
 	 *      rather than a wall of error text where the rows were (review round 1, R1-1).
 	 */
@@ -1579,8 +1603,18 @@ test("the picker lists the providers by itself, on the backend's cadence", () =>
 	);
 	assert.match(
 		picker,
-		/className="[^"]*min-w-\[172px\][^"]*"/,
-		"the tonal refresh slot reserves the IDLE icon+label's own box (172px), so the narrower busy labels swap inside a slot whose edges do not move and the controls beside it do not slide (design D1: 38px, twice per open and again on every cadence tick)",
+		/aria-label=\{\s*t\(\s*"ui\.chat\.pickers\.destination_pickers\.refresh_from_providers",?\s*\)\s*\}/,
+		"the refresh button keeps one constant accessible name",
+	);
+	assert.match(
+		picker,
+		/title=\{\s*refreshing\s*\?\s*refreshingLabel\s*:\s*t\(\s*"ui\.chat\.pickers\.destination_pickers\.refresh_from_providers",?\s*\)\s*\}/,
+		"the tooltip carries the checking/refreshing distinction the button label used to print",
+	);
+	assert.doesNotMatch(
+		picker,
+		/min-w-\[172px\]/,
+		"the width-reserved tonal refresh slot is gone: an icon button has no label swap to absorb",
 	);
 	assert.match(
 		picker,
@@ -2835,7 +2869,7 @@ test("the default filter is untouched, so the commands picker still lists on `/`
 	const picker = source("features/chat/pickers/destination-pickers.tsx");
 	assert.match(
 		picker,
-		/matcher=\{matchModelPickerOptions\}/,
+		/matcher=\{matchModelPickerSearchFlat\}/,
 		"the model picker is the one surface that opts into its own rule",
 	);
 });
@@ -2849,14 +2883,80 @@ test("the default filter is untouched, so the commands picker still lists on `/`
  * independent, but NEVER across the connected tier, so an unconnected
  * radient/auto stays below a connected row.
  */
-test("radient/auto leads an `auto` search, within its own group", () => {
-	const SIGNED_IN = "Signed in";
-	const inGroup = (option, group) => ({ ...option, group });
+test("matchModelPickerSearchFlat keeps browse grouped and flattens a typed query", () => {
+	const openrouterRow = {
+		...OPENROUTER_AUTO,
+		group: "openrouter",
+		routeLabel: "openrouter",
+		ariaContext: "openrouter",
+		description: "$3/15",
+	};
+	// A promoted Recents row already leads with its provider.
+	const recentsRow = {
+		...RADIENT_AUTO,
+		group: "Recents",
+		groupKind: "recents",
+		routeLabel: "radient",
+		ariaContext: "radient",
+		description: "radient · $3/15",
+	};
+	const rows = [openrouterRow, recentsRow];
+	// Browse (empty or whitespace query): the provider sections and object
+	// identities are returned untouched so the grouped list stays grouped.
+	assert.equal(matchModelPickerSearchFlat(rows, ""), rows);
+	assert.equal(matchModelPickerSearchFlat(rows, "   "), rows);
+	// A typed query is ONE flat ranked list: groups cleared, route named once.
+	const flat = matchModelPickerSearchFlat(rows, "auto");
+	assert.deepEqual(valuesOf(flat), [
+		"radient/auto",
+		"openrouter/openrouter/auto",
+	]);
+	for (const option of flat) {
+		assert.equal(
+			option.group,
+			undefined,
+			"no heading interrupts ranked results",
+		);
+		assert.equal(option.groupKind, undefined);
+	}
+	assert.notEqual(flat[0], recentsRow, "flat rows are fresh identities");
+	assert.equal(
+		flat.find((option) => option.value === "radient/auto")?.description,
+		"radient · $3/15",
+		"a Recents row that already names its route is not prefixed twice",
+	);
+	assert.equal(
+		flat.find((option) => option.value === "openrouter/openrouter/auto")
+			?.description,
+		"openrouter · $3/15",
+		"a section row gains its provider ahead of the section line",
+	);
+	// A row with no second line gets the bare route; one whose second line IS
+	// the route keeps it once.
+	const bare = matchModelPickerSearchFlat(
+		[
+			{ ...openrouterRow, description: undefined },
+			{ ...recentsRow, description: "radient" },
+		],
+		"auto",
+	);
+	assert.deepEqual(
+		bare.map((option) => option.description),
+		["radient", "openrouter"],
+	);
+});
+
+test("radient/auto leads an `auto` search, within its own tier", () => {
+	const connect = (option) => ({
+		...option,
+		action: { kind: "connect", provider: option.value.split("/")[0] },
+	});
+	const inSection = (option, group) => ({ ...option, group });
 	for (const query of ["auto", "aut", "au"]) {
-		for (const group of [undefined, SIGNED_IN]) {
+		for (const group of [undefined, "openrouter"]) {
 			const rows = [
-				inGroup(OPENROUTER_AUTO, group),
-				inGroup(RADIENT_AUTO, group),
+				inSection(OPENROUTER_AUTO, group),
+				inSection(RADIENT_AUTO, group),
 			];
 			assert.equal(
 				matchModelPickerOptions(rows, query)[0].value,
@@ -2872,16 +2972,28 @@ test("radient/auto leads an `auto` search, within its own group", () => {
 		valuesOf(matchModelPickerOptions(CATALOGUE_OPTIONS, "auto")),
 		["radient/auto", "openrouter/openrouter/auto"],
 	);
-	// The connected tier still outranks the preference: a needs-sign-in
-	// radient/auto never displaces a connected openrouter/auto.
+	// The tier is read from `action`, not from the provider heading: a
+	// needs-sign-in radient/auto never displaces a connected openrouter/auto,
+	// whatever section each sits in.
 	const acrossTiers = [
-		inGroup(OPENROUTER_AUTO, SIGNED_IN),
-		inGroup(RADIENT_AUTO, "Needs sign-in"),
+		inSection(OPENROUTER_AUTO, "openrouter"),
+		inSection(connect(RADIENT_AUTO), "radient"),
 	];
 	assert.equal(
 		matchModelPickerOptions(acrossTiers, "auto")[0].value,
 		"openrouter/openrouter/auto",
 		"an unconnected radient/auto must not outrank a connected row",
+	);
+	// And the preferred router still leads its own tier when the row it would
+	// displace lives under a different provider heading: both connected.
+	const connectedRadient = [
+		inSection(OPENROUTER_AUTO, "openrouter"),
+		inSection(RADIENT_AUTO, "radient"),
+	];
+	assert.equal(
+		matchModelPickerOptions(connectedRadient, "auto")[0].value,
+		"radient/auto",
+		"provider headings are not tiers: a connected radient/auto still lifts over a connected openrouter/auto",
 	);
 });
 
@@ -2922,8 +3034,8 @@ test("the adapter feeds the human name into the haystack", () => {
 	);
 	assert.match(
 		builder,
-		/label:\s*row\.label \|\| row\.model_id/,
-		"the displayed label rule is unchanged by this fix",
+		/const humanLabel = \(row: CatalogueRow\) =>\s*row\.listing_name\?\.trim\(\) \|\| row\.label \|\| row\.model_id;/,
+		"the displayed label leads with the listing's human name, then the label, then the id",
 	);
 });
 

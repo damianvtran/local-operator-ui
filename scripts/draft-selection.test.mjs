@@ -977,8 +977,30 @@ test("each picker routes a draft's pick through one resolver, and never through 
 		"a draft has no owner to command: the pick must not call sessions.command",
 	);
 	// The machine's default is not this control's to change, so a draft has no
-	// checkbox to change it with.
-	assert.match(picker, /\{!draft && \(/);
+	// checkbox to change it with: the model persist checkbox sits in the toolbar
+	// behind a `!draft` guard (one fixed-label control, no separate button).
+	const persistChecks = picker.indexOf('data-model-picker-checks=""');
+	assert.ok(persistChecks > 0, "the model persist toolbar wrapper is present");
+	assert.match(
+		picker.slice(Math.max(0, persistChecks - 220), persistChecks),
+		/!draft \? \(/,
+		"a draft's model toolbar carries no persist-default checkbox",
+	);
+	const persistControl = picker.indexOf("<PickerCheck", persistChecks);
+	assert.ok(
+		persistControl > persistChecks && persistControl - persistChecks < 900,
+		"the guarded wrapper holds the persist checkbox",
+	);
+	assert.match(
+		picker.slice(persistControl, persistControl + 200),
+		/<PickerCheck\s+checked=\{persistDefault\}/,
+		"the guarded control is the persist checkbox",
+	);
+	assert.match(
+		picker,
+		/ui\.chat\.pickers\.destination_pickers\.also_make_this_the_default_for_new_sessions/,
+		"the model persist label is the one fixed catalogue sentence",
+	);
 	assert.match(
 		picker,
 		/ui\.chat\.pickers\.destination_pickers\.picks_here_also_set_the_default_(?:effort_)?for_new_sessions/,

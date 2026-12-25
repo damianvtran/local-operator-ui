@@ -77,13 +77,13 @@
  * was reverted in local-operator #1443 and must not reappear.
  *
  * THE EXCEPTION is the Radient auto-router: `radient/auto` leads whenever it
- * matches and shares a group with the row it would displace. This mirrors
- * `ranking.py`'s `_PREFERRED_ROUTER` rung, which sits directly above the score
- * rung in every branch (connected-tier first, then the preferred route,
- * query-independent). The catalogue is served in provider-grouped order
+ * matches and is in the same AUTH TIER as the row it would displace. This
+ * mirrors `ranking.py`'s `_PREFERRED_ROUTER` rung, which sits directly above
+ * the score rung in every branch (connected-tier first, then the preferred
+ * route, query-independent). The catalogue is served in provider-grouped order
  * (openrouter's rows before radient's), so for the query `auto` the
  * `openrouter/openrouter/auto` row rendered first — a different router a user
- * can select by accident. Lifting `radient/auto` within its own group stops
+ * can select by accident. Lifting `radient/auto` only within its own tier stops
  * that without ever promoting an unconnected row over a connected one, which
  * would be the worse accidental selection.
  *
@@ -189,16 +189,18 @@ const hasText = (text: string) => text.trim() !== "";
 const PREFERRED_ROUTER_VALUE = "radient/auto";
 
 /**
- * Lift `radient/auto` to the front when it shares a group with the first row.
+ * Lift `radient/auto` to the front when it is in the same auth TIER as the
+ * first row.
  *
- * `PickerOption` carries no machine-readable connected flag — only the
- * localized `group` string ("Signed in" / "Needs sign-in") — so group equality
- * is the tier proxy: a `radient/auto` in the needs-sign-in group never outranks
- * a connected row, because the first row's group differs and the order is left
- * alone. This mirrors the backend, where the connected tier outranks the
- * preferred-router rung, so a user signed in only to OpenRouter still leads
- * with the OpenRouter row. Every other row keeps its relative order: the lift
- * is a stable partition of one row to the front, nothing else moves.
+ * The tier is read from the machine-readable `action` (`kind: "connect"` marks
+ * a row whose pick opens sign-in rather than switching), NOT from `group`: a
+ * group is now the provider section's heading, not an auth state. A
+ * `radient/auto` that needs sign-in never outranks a switchable row, because
+ * the first row's `action` differs and the order is left alone. This mirrors
+ * the backend, where the connected tier outranks the preferred-router rung, so
+ * a user signed in only to OpenRouter still leads with the OpenRouter row.
+ * Every other row keeps its relative order: the lift is a stable partition of
+ * one row to the front, nothing else moves.
  */
 function liftPreferredRouter(options: PickerOption[]): PickerOption[] {
 	const index = options.findIndex(
@@ -206,7 +208,11 @@ function liftPreferredRouter(options: PickerOption[]): PickerOption[] {
 	);
 	if (index <= 0) return options;
 	const preferred = options[index];
-	if ((preferred.group ?? "") !== (options[0].group ?? "")) return options;
+	if (
+		(preferred.action?.kind === "connect") !==
+		(options[0].action?.kind === "connect")
+	)
+		return options;
 	return [preferred, ...options.slice(0, index), ...options.slice(index + 1)];
 }
 
@@ -325,4 +331,44 @@ export function matchModelPickerOptions(
 			),
 		),
 	);
+}
+
+/**
+ * `PickerHost`'s matcher for the model picker: grouped on browse, flat on search.
+ *
+ * Browsing carries `group` (provider slug, or Recents) so the host paints the
+ * sticky provider sections in the order `modelPickerOptions` returned them.
+ * Typing returns ONE flat ranked list: `group`/`groupKind` are cleared so no
+ * heading interrupts ranked results, and each row's description leads with its
+ * provider route so the result still says where the model lives. A promoted
+ * Recents row already leads with the provider, so the prefix is added only when
+ * the description does not already name the route once.
+ *
+ * Module-level and stable (no closure per render): `matcher` is a dependency of
+ * `PickerHost`'s `filtered` memo, so an inline function would re-filter on every
+ * render. The mapped objects are fresh identities, which also keeps the
+ * module's `INDEX` WeakMap from carrying a browse-row index onto a flat row.
+ */
+export function matchModelPickerSearchFlat(
+	options: PickerOption[],
+	query: string,
+): PickerOption[] {
+	const matched = matchModelPickerOptions(options, query);
+	if (query.trim() === "") return matched;
+	return matched.map((option) => {
+		const route = option.routeLabel;
+		const base = option.description;
+		const description =
+			route && base !== route && !base?.startsWith(`${route} · `)
+				? base
+					? `${route} · ${base}`
+					: route
+				: base;
+		return {
+			...option,
+			group: undefined,
+			groupKind: undefined,
+			description: description || undefined,
+		};
+	});
 }

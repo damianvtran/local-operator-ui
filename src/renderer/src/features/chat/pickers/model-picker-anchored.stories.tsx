@@ -58,6 +58,7 @@ const HAIKU_LABEL = "Anthropic: Claude Haiku 4.5";
 const DIRECT_HAIKU = "anthropic/claude-haiku-4-5";
 const ROUTED_HAIKU = `openrouter/${DIRECT_HAIKU}`;
 const MODEL_DEFAULT = /default for new sessions/i;
+/* Only asserted ABSENT now: the separate save button was removed. */
 const SET_DEFAULT = /Set current model as default/;
 const REFRESH_MODELS = /Refresh from providers/i;
 const DEFAULT_REFUSED = /The default was not saved: unexpected settings.edit/;
@@ -321,6 +322,10 @@ const box = (node: Element) => node.getBoundingClientRect();
 
 function expectComposerPickerPaint(dialog: HTMLElement, list: HTMLElement) {
 	const rows = within(list).getAllByRole("option");
+	// Model rows sit at a fixed 48px pitch with no gap inside a group; Effort
+	// keeps its 2px row gap.
+	const expectedGap =
+		dialog.getAttribute("data-quick-picker") === "model" ? 0 : 2;
 	const adjacent = rows.slice(1).flatMap((row, index) => {
 		const previous = rows[index];
 		return previous.parentElement === row.parentElement
@@ -328,7 +333,7 @@ function expectComposerPickerPaint(dialog: HTMLElement, list: HTMLElement) {
 			: [];
 	});
 	expect(adjacent.length).toBeGreaterThan(0);
-	for (const gap of adjacent) expect(gap).toBeCloseTo(2, 1);
+	for (const gap of adjacent) expect(gap).toBeCloseTo(expectedGap, 1);
 	const active = within(list).getByRole("option", { selected: true });
 	expect(getComputedStyle(active, "::before").content).toBe("none");
 	const current = list.querySelector('[data-current="true"]');
@@ -391,14 +396,29 @@ export const AnchoredModel: Story = {
 		expect(anchorGap(chip, dialog)).toBeCloseTo(6, 0);
 		expectComposerPickerPaint(dialog, list);
 		const checks = within(dialog).getAllByRole<HTMLButtonElement>("checkbox");
-		const [persist, showAll] = checks.map((check) => check.labels?.[0]);
-		expect(persist).toBeDefined();
-		expect(showAll).toBeDefined();
-		if (persist && showAll) {
-			expect(box(persist).height).toBeGreaterThanOrEqual(24);
-			expect(box(showAll).height).toBeGreaterThanOrEqual(24);
-			expect(box(showAll).left).toBeCloseTo(box(persist).left, 1);
-			expect(box(showAll).top - box(persist).bottom).toBeCloseTo(2, 1);
+		const [persistBox, showAllBox] = checks;
+		const persistLabel = persistBox?.labels?.[0];
+		const showAllLabel = showAllBox?.labels?.[0];
+		expect(persistBox).toBeDefined();
+		expect(showAllBox).toBeDefined();
+		if (persistBox && showAllBox && persistLabel && showAllLabel) {
+			expect(box(persistLabel).height).toBeGreaterThanOrEqual(24);
+			expect(box(showAllLabel).height).toBeGreaterThanOrEqual(24);
+			// Scope sits in the filter bar above the list; the persist checkbox
+			// is the toolbar control below it.
+			const filterBar = dialog.querySelector("[data-picker-filter-bar]");
+			const checksBar = dialog.querySelector("[data-model-picker-checks]");
+			expect(filterBar?.contains(showAllBox)).toBe(true);
+			expect(checksBar?.contains(persistBox)).toBe(true);
+			expect(box(showAllBox).bottom).toBeLessThanOrEqual(box(list).top + 1);
+			expect(box(persistBox).top).toBeGreaterThanOrEqual(box(list).bottom - 1);
+			// Scope's checkbox shares the search input's left edge.
+			expect(box(showAllBox).left).toBeCloseTo(box(input).left, 0);
+			// The fixed persist label is one line: no reserved second line.
+			const lineHeight = Number.parseFloat(
+				getComputedStyle(persistLabel).lineHeight,
+			);
+			expect(box(persistLabel).height).toBeLessThanOrEqual(lineHeight * 1.6);
 		}
 		const resting = [box(input).top, box(list).top];
 		for (const next of ["g", "p", "t", "-", "6", "-luna"]) {
@@ -527,6 +547,14 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 	const { chip, dialog, input } = await openFromChip("model");
 	const list = await within(dialog).findByRole("listbox");
 	await waitFor(() => expect(anchorGap(chip, dialog)).toBeCloseTo(6, 0));
+	/*
+	 * The one default control is the fixed-label persist checkbox: no separate
+	 * "Set current model as default" button, and no swapping label that needed a
+	 * reserved two-line cell.
+	 */
+	expect(
+		within(dialog).queryByRole("button", { name: SET_DEFAULT }),
+	).toBeNull();
 	const check = within(dialog).getByRole("checkbox", { name: MODEL_DEFAULT });
 	const scope = within(dialog).getByRole("checkbox", { name: SHOW_ALL });
 	const labelFor = (control: HTMLElement) => {
@@ -537,33 +565,39 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		return label;
 	};
 	const label = labelFor(check);
-	const scopeLabel = labelFor(scope);
-	const setDefault = within(dialog).getByRole("button", { name: SET_DEFAULT });
-	const refresh = within(dialog).getByRole("button", { name: REFRESH_MODELS });
-	const row = within(list).getAllByRole("option")[0];
-	// A wrapped toolbar can leave room for two lines of checkbox copy and one
-	// control gap, but must not put a third (empty) line between the controls.
-	const compactCheckboxes = () => {
-		const lineHeight = Number.parseFloat(getComputedStyle(label).lineHeight);
-		expect(box(scope).top - box(check).top).toBeLessThanOrEqual(
-			2 * lineHeight + 4.5,
-		);
+	const labelLineHeight = Number.parseFloat(getComputedStyle(label).lineHeight);
+	const FIXED_LABEL = "Also make this the default for new sessions";
+	// One fixed single line: no reserved blank band for a second wording.
+	const expectSingleLineLabel = () => {
+		expect(check).toHaveAccessibleName(FIXED_LABEL);
+		expect(box(label).height).toBeLessThanOrEqual(labelLineHeight * 1.6);
+		expect(label).toHaveAttribute("title", FIXED_LABEL);
 	};
-	compactCheckboxes();
+	expect(check).not.toBeChecked();
+	expectSingleLineLabel();
+	const refresh = within(dialog).getByRole("button", { name: REFRESH_MODELS });
+	// The compact refresh icon button carries no visible label; its accessible
+	// name is the constant verb and its tooltip carries the busy wording.
+	expect(refresh.textContent ?? "").toBe("");
+	const row = within(list).getAllByRole("option")[0];
 	const well = dialog.querySelector<HTMLElement>("[data-picker-well]");
 	if (!well) throw new Error("Missing [data-picker-well]");
-	const targets = [
-		dialog,
-		well,
-		input,
-		row,
-		check,
-		label,
-		scope,
-		scopeLabel,
-		setDefault,
-		refresh,
-	];
+	// Scope and refresh share the slim filter bar above the list, pinned with the
+	// search input and outside the height-locked list body.
+	const filterBar = dialog.querySelector<HTMLElement>(
+		"[data-picker-filter-bar]",
+	);
+	if (!filterBar) throw new Error("Missing [data-picker-filter-bar]");
+	expect(filterBar.contains(scope)).toBe(true);
+	expect(filterBar.contains(refresh)).toBe(true);
+	expect(box(scope).bottom).toBeLessThanOrEqual(box(list).top + 1);
+	expect(box(refresh).bottom).toBeLessThanOrEqual(box(list).top + 1);
+	// Scope sits at the left edge (aligned with the search input) and the refresh
+	// icon at the right; the two never overlap.
+	expect(Math.abs(box(scope).left - box(input).left)).toBeLessThanOrEqual(2);
+	expect(box(scope).right).toBeLessThanOrEqual(box(refresh).left);
+	expect(box(refresh).right).toBeLessThanOrEqual(box(well).right + 1);
+	const targets = [dialog, well, input, row, check, label, scope, refresh];
 	const listBefore = box(list);
 	const boxes = () =>
 		targets.map((element) => [
@@ -573,7 +607,14 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 			box(element).height,
 		]);
 	const before = boxes();
-	const expectUnmoved = (listHeightUnchanged = true) => {
+	/*
+	 * Every measured control holds its box. When an in-flow receipt appears the
+	 * LISTBOX shrinks cleanly inside the height-locked envelope
+	 * (`allowListShrink`), but its top, left and width hold, and the outer shell,
+	 * well, search input, filter bar controls, persist checkbox and first row do
+	 * not move by a pixel.
+	 */
+	const expectUnmoved = (allowListShrink = false) => {
 		const after = boxes();
 		for (const [i, target] of before.entries()) {
 			for (const [axis, value] of target.entries())
@@ -583,11 +624,10 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		expect(listAfter.x).toBeCloseTo(listBefore.x, 0);
 		expect(listAfter.y).toBeCloseTo(listBefore.y, 0);
 		expect(listAfter.width).toBeCloseTo(listBefore.width, 0);
-		if (listHeightUnchanged)
+		if (!allowListShrink)
 			expect(listAfter.height).toBeCloseTo(listBefore.height, 0);
-		compactCheckboxes();
+		expectSingleLineLabel();
 	};
-	expect(check).not.toBeChecked();
 	// The adjacent label is part of the effective hit target at this density.
 	await userEvent.click(label);
 	const release = await waitFor(() => {
@@ -598,27 +638,31 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 		return button;
 	});
 	expect(check).toBeChecked();
-	expect(check).toHaveAccessibleName(
-		"Picks here also set the default for new sessions",
-	);
-	expect(setDefault).toBeDisabled();
+	// The label stays its one fixed sentence while the write is pending.
+	expectSingleLineLabel();
 	expectUnmoved();
 	release.click();
 	if (accept) {
-		const saved = `Default for new sessions: ${LONG_LABEL}. Picks here update it too.`;
-		await waitFor(() => expect(check).toHaveAccessibleName(saved));
+		const saved = `Default for new sessions: ${LONG_LABEL}`;
+		// The fixed label cannot name the saved default: the result strip does.
+		await within(dialog).findByText(saved);
 		expect(check).toBeChecked();
-		// The hidden grid sizer repeats the receipt; only the painted copy has a title.
-		const receipt = within(label).getByTitle(saved);
-		expect(receipt).toHaveTextContent(saved);
-		expect(receipt).toBeVisible();
 		expectUnmoved(true);
+		const receiptBox = dialog.querySelector<HTMLElement>(
+			"[data-picker-receipt]",
+		);
+		expect(receiptBox).not.toBeNull();
+		if (receiptBox) {
+			expect(box(list).bottom).toBeLessThanOrEqual(box(receiptBox).top + 1);
+			expect(receiptBox.textContent ?? "").toContain(saved);
+		}
 	} else {
 		await within(dialog).findByText(DEFAULT_REFUSED);
 		expect(check).not.toBeChecked();
-		// Outer popover, well, search input, first row, checkboxes and actions stay
-		// fixed while `[role="listbox"]` shrinks cleanly above the in-flow receipt.
-		expectUnmoved(false);
+		// Outer popover, well, search input, filter bar controls and the persist
+		// checkbox stay fixed while `[role="listbox"]` shrinks cleanly above the
+		// in-flow receipt.
+		expectUnmoved(true);
 		const receiptBox = dialog.querySelector<HTMLElement>(
 			"[data-picker-receipt]",
 		);
@@ -641,12 +685,11 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 	if (untick) {
 		await userEvent.click(check);
 		expect(check).not.toBeChecked();
-		expect(check).toHaveAccessibleName(
-			"Also make this the default for new sessions",
-		);
-		expectUnmoved(accept);
+		// Unticking clears the receipt, so the list returns to its resting height
+		// and nothing has moved.
+		expectUnmoved(false);
 	}
-	for (const target of [check, scope, setDefault, refresh]) {
+	for (const target of [check, scope, refresh]) {
 		const rect = box(target);
 		const hit = document.elementFromPoint(
 			rect.x + rect.width / 2,

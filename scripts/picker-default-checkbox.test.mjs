@@ -767,7 +767,7 @@ test("model: tick then pick saves the picked model (the path that already worked
 		"hosting=anthropic",
 		"model_name=claude-sonnet-5-5",
 	]);
-	assert.ok(dialogSays("Default for new sessions: Claude Sonnet 5.5."));
+	assert.ok(dialogSays("Default for new sessions: Claude Sonnet 5.5"));
 	await run.unmount();
 });
 
@@ -780,7 +780,7 @@ test("model: pick then tick saves the model just picked", async () => {
 		"hosting=anthropic",
 		"model_name=claude-sonnet-5-5",
 	]);
-	assert.ok(dialogSays("Default for new sessions: Claude Sonnet 5.5."));
+	assert.ok(dialogSays("Default for new sessions: Claude Sonnet 5.5"));
 	await run.unmount();
 });
 
@@ -791,7 +791,7 @@ test("model: a tick with no pick in this open saves the session's current model"
 		"hosting=anthropic",
 		"model_name=claude-opus-5-5",
 	]);
-	assert.ok(dialogSays("Default for new sessions: Claude Opus 5.5."));
+	assert.ok(dialogSays("Default for new sessions: Claude Opus 5.5"));
 	await run.unmount();
 });
 
@@ -986,32 +986,40 @@ test("effort and model: the ticked label names the saved default after a tick-on
 	await effort.unmount();
 	const model = await mount(ModelPicker);
 	await tick();
-	assert.match(
+	assert.equal(
 		label(),
-		/Default for new sessions: Claude Opus 5\.5\. Picks here update it too\./,
+		"Also make this the default for new sessions",
+		"the model persist label is fixed and never swaps wording on tick",
+	);
+	assert.ok(
+		dialogSays("Default for new sessions: Claude Opus 5.5"),
+		"the tick-only save is named in the result strip",
 	);
 	await model.unmount();
 });
 
 /*
  * Review n1 / UX U8. Right after a pick, the owner's frame still names the old
- * model; the tick saved the picked one and the button saved the old one.
+ * model; the tick must save the picked one. The dialog offers ONE default
+ * control now - the fixed-label persist checkbox - and the old
+ * "Set current model as default" button is gone.
  */
-test("model: 'Set current model as default' saves the same model the tick would", async () => {
+test("model: no 'Set current model as default' button; the tick saves the picked model", async () => {
 	const run = await mount(ModelPicker);
 	await pick(SONNET_ROW);
-	const button = [...document.querySelectorAll('[role="dialog"] button')].find(
-		(candidate) => candidate.textContent === "Set current model as default",
+	assert.equal(
+		[...document.querySelectorAll('[role="dialog"] button')].filter(
+			(candidate) => candidate.textContent === "Set current model as default",
+		).length,
+		0,
+		"the deleted button is gone: one canonical default control",
 	);
-	assert.ok(button, "the dialog offers the button");
-	await act(async () => {
-		button.dispatchEvent(new DOM.window.MouseEvent("click", { bubbles: true }));
-	});
-	await settle();
+	await tick();
 	assert.deepEqual(writes(), [
 		"hosting=anthropic",
 		"model_name=claude-sonnet-5-5",
 	]);
+	assert.ok(dialogSays("Default for new sessions: Claude Sonnet 5.5"));
 	await run.unmount();
 });
 
@@ -1051,11 +1059,13 @@ test("model: a refused pick after a tick's save says the default stays", async (
 });
 
 /*
- * UX round 2, U11. While the box is ticked the label states the saved default,
- * so the strip does not repeat it; a save made with the box unticked (the
- * button) still reports in the strip, because no label states it then.
+ * UX round 2, U11, and its model-side supersession (fixed persist label): the
+ * effort box states its saved default in the ticked label, so the strip does
+ * not repeat it. The model box has ONE fixed label that cannot name a model,
+ * so the ticked save's receipt lives in the result strip instead - stated
+ * once, in the one place that can say the name.
  */
-test("effort and model: a ticked save is stated once, by the label", async () => {
+test("effort: a ticked save is stated once, by the label; model: the strip states it", async () => {
 	const effort = await mount(EffortPicker, { model: withRung("high") });
 	await tick();
 	assert.match(label(), /Default effort for new sessions: High\./);
@@ -1067,106 +1077,74 @@ test("effort and model: a ticked save is stated once, by the label", async () =>
 	await effort.unmount();
 	const model = await mount(ModelPicker);
 	await tick();
-	assert.match(label(), /Default for new sessions: Claude Opus 5\.5\./);
-	assert.equal(document.querySelector('[role="dialog"] output'), null);
-	await model.unmount();
-	const button = await mount(ModelPicker);
-	const setCurrent = [
-		...document.querySelectorAll('[role="dialog"] button'),
-	].find(
-		(candidate) => candidate.textContent === "Set current model as default",
-	);
-	await act(async () => {
-		setCurrent.dispatchEvent(
-			new DOM.window.MouseEvent("click", { bubbles: true }),
-		);
-	});
-	await settle();
-	// Named as the ticked label names it (QA round 3, Q4).
+	assert.equal(label(), "Also make this the default for new sessions");
 	assert.match(
 		document.querySelector('[role="dialog"] output')?.textContent ?? "",
 		/Default for new sessions: Claude Opus 5\.5/,
+		"the strip carries the ticked save's receipt, named as the row names it",
 	);
-	await button.unmount();
+	await model.unmount();
 });
 
 /*
- * UX round 2, U9. Ticking rewrote the label to a longer sentence and the rows
- * moved under the pointer. The label cell reserves the wordings a tick can
- * show, as generated content, from the first paint - and keeps them out of the
- * label's text, so its accessible name is the one sentence on screen.
+ * UX round 2, U9. Ticking rewrote the EFFORT label to a longer sentence and the
+ * rows moved under the pointer, so that label cell reserves the wordings a tick
+ * can show, as generated content, from the first paint - and keeps them out of
+ * the label's text, so its accessible name is the one sentence on screen. The
+ * MODEL box no longer swaps at all: one fixed sentence, no reserving cell.
  */
-test("effort and model: the label reserves every wording a tick can show", async () => {
-	for (const [Picker, options, visible, reserved] of [
+test("effort: the label reserves every wording a tick can show; model: no reserve cell", async () => {
+	const run = await mount(EffortPicker, { model: withRung("high") });
+	const cell = document.querySelector(
+		`label[for="${checkbox()?.id}"] [data-reserve-a]`,
+	);
+	assert.ok(cell, "the effort label's text sits in a reserving cell");
+	assert.deepEqual(
+		[cell.getAttribute("data-reserve-a"), cell.getAttribute("data-reserve-b")],
 		[
-			EffortPicker,
-			{ model: withRung("high") },
-			"Also make this the default effort for new sessions",
-			[
-				"Picks here also set the default effort for new sessions",
-				"Default effort for new sessions: High. Picks here update it too.",
-			],
+			"Picks here also set the default effort for new sessions",
+			"Default effort for new sessions: High. Picks here update it too.",
 		],
-		[
-			ModelPicker,
-			{},
-			"Also make this the default for new sessions",
-			/*
-			 * Capped (design round 3, D3): the two name-free wordings are reserved
-			 * whichever one is shown, and the named one is cut at a fixed height.
-			 */
-			[
-				"Also make this the default for new sessions",
-				"Picks here also set the default for new sessions",
-			],
-		],
-	]) {
-		const run = await mount(Picker, options);
-		const cell = document.querySelector(
-			`label[for="${checkbox()?.id}"] [data-reserve-a]`,
-		);
-		assert.ok(cell, "the label's text sits in a reserving cell");
-		assert.deepEqual(
-			[
-				cell.getAttribute("data-reserve-a"),
-				cell.getAttribute("data-reserve-b"),
-			],
-			reserved,
-		);
-		assert.equal(
-			label(),
-			visible,
-			"the reserve is not part of the label's text",
-		);
-		await run.unmount();
-	}
-});
-
-/*
- * Design round 3, D3 / review n2. The model label's reserve was the name IN
- * FORCE, so a ticked pick that saved a longer name grew it by a line. The
- * model label is now a fixed height: the cell holds three lines whatever is
- * shown, and only the named wording is cut, so a long name cannot grow it.
- */
-test("model: the ticked label is a fixed height, its name cut rather than grown", async () => {
-	const run = await mount(ModelPicker);
-	const cell = () =>
-		document.querySelector(`label[for="${checkbox()?.id}"] [data-reserve-a]`);
-	const shown = () => cell()?.querySelector("span");
-	assert.match(cell()?.className ?? "", /min-h-\[3lh\]/);
-	assert.doesNotMatch(shown()?.className ?? "", /line-clamp/);
-	await tick();
-	assert.match(label(), /Default for new sessions: Claude Opus 5\.5\./);
-	assert.match(cell()?.className ?? "", /min-h-\[3lh\]/);
-	assert.match(
-		shown()?.className ?? "",
-		/line-clamp-3/,
-		"the named wording is the one cut",
 	);
 	assert.equal(
 		label(),
-		"Default for new sessions: Claude Opus 5.5. Picks here update it too.",
-		"the cut is visual: the label's text keeps the whole sentence",
+		"Also make this the default effort for new sessions",
+		"the reserve is not part of the label's text",
+	);
+	await run.unmount();
+	const model = await mount(ModelPicker);
+	assert.equal(
+		document.querySelector(`label[for="${checkbox()?.id}"] [data-reserve-a]`),
+		null,
+		"the model label has no reserving cell: a fixed sentence has nothing to reserve",
+	);
+	assert.equal(label(), "Also make this the default for new sessions");
+	await model.unmount();
+});
+
+/*
+ * Design round 3, D3 / review n2, superseded on the model side by the fixed
+ * label: the label cannot grow on a tick because it never changes. The saved
+ * default is named in the strip inside the height-locked receipt envelope.
+ */
+test("model: the persist label is one fixed sentence; the saved default is named in the strip", async () => {
+	const run = await mount(ModelPicker);
+	assert.equal(label(), "Also make this the default for new sessions");
+	await tick();
+	assert.equal(
+		label(),
+		"Also make this the default for new sessions",
+		"the label is the same sentence before and after the tick",
+	);
+	assert.equal(
+		document.querySelector(`label[for="${checkbox()?.id}"] [data-reserve-a]`),
+		null,
+		"no reserved two-line cell remains",
+	);
+	assert.match(
+		document.querySelector('[role="dialog"] output')?.textContent ?? "",
+		/Default for new sessions: Claude Opus 5\.5/,
+		"the strip names the default that was saved",
 	);
 	await run.unmount();
 });

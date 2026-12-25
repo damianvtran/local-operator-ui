@@ -40,8 +40,9 @@
  *     being done to the session (`Switching the model…`, not "waiting for the
  *     backend"), and the right-hand control reads `Close` rather than `Cancel`.
  *   - `Result` — the command answered; the strip is up and the indicator moved.
- *   - `RefreshPending` — `Refresh from providers` clicked: the button says
- *     `Refreshing…` and the rows it already had stay painted.
+ *   - `RefreshPending` — `Refresh from providers` clicked: the icon button keeps
+ *     its constant accessible name, shows a spinner, and its tooltip reads
+ *     `Refreshing…` while the rows it already had stay painted.
  *   - `RegistryOnlyOpus` / `ProviderListingOpus` — the same state twice: open,
  *     `opus` typed, one row set from the shipped registry alone and one with the
  *     row the PROVIDER lists that the registry does not hold. The pair is the
@@ -50,7 +51,8 @@
  *     NOTE ABOVE rows that are still there, not a wall of error text where the
  *     list was (review round 1, R1-1 / UX U3).
  *   - `PersistChecked` — the checkbox ticked: it saved the model in force, and
- *     its label states the default it saved.
+ *     the result strip names the default it saved (the label is one fixed
+ *     sentence and never swaps).
  *   - `Empty` / `PartialError` — a query that matches nothing, and a catalogue
  *     that came back with a per-provider failure (which keeps its rows now).
  *   - `Narrow` — the toolbar at the width where its two controls compete.
@@ -73,15 +75,20 @@ import {
 	within,
 } from "@storybook/test";
 
-const DEFAULT_MODEL_LABEL = /Set current model as default/;
+/*
+ * There is no separate "Set current model as default" button any more: the one
+ * canonical default control is the fixed-label persist checkbox. The name is
+ * kept for the assertions that the deleted button is absent.
+ */
+const DEFAULT_MODEL_LABEL = /Also make this the default for new sessions/;
 const SAVE_DEFAULT_FAILED = /The default was not saved/;
 const EFFORT_DEFAULT_FAILED = /The effort default was not saved/;
 const EFFORT_DEFAULT_LABEL = /default effort for new sessions/i;
 const EFFORT_DEFAULT_SUCCESS = /Default effort for new sessions: High/;
 const EFFORT_DEFAULT_STAYS =
 	/Effort not changed\. Default for new sessions stays Low\./;
-/* Case-insensitive: ticked, the label opens with "Default for new sessions:". */
-const MODEL_DEFAULT_LABEL = /default for new sessions/i;
+/* The persist checkbox's ONE fixed label; it never swaps wording on tick. */
+const MODEL_DEFAULT_LABEL = /^Also make this the default for new sessions$/;
 import type { FC, ReactNode } from "react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import "../../../styles/index.css";
@@ -144,6 +151,8 @@ const MATCH_FAST_ON_ROW = /^On/;
 const MATCH_ENTER_CONNECTS_ZAI = /Enter connects zai/;
 
 const noop = () => {};
+/** An opaque computed background serializes as `rgb(...)`; a translucent one as `rgba(...)`. */
+const OPAQUE_RGB = /^rgb\(/;
 
 /**
  * Hold the shutter until the story's play has driven the scope control.
@@ -672,8 +681,8 @@ const STORY_RECENTS_WITH_INELIGIBLE: ModelRecent[] = [
  * The LIVE half answers with `data` by default, and that default is the change
  * the picker made: it now starts the provider listing by itself on open, so a
  * bridge that HELD the live answer pending would leave every story below
- * photographing a listing that is still in flight and a button reading
- * `Refreshing…`. A story that wants that state asks for it explicitly
+ * photographing a listing that is still in flight with a refresh button whose
+ * tooltip reads `Refreshing…`. A story that wants that state asks for it explicitly
  * (`RegistryOnlyOpus`, `RefreshPending`), which is also what keeps the two
  * frames of the opus pair a difference between listings rather than between
  * timings.
@@ -897,7 +906,9 @@ export const Populated: Story = {
 
 /**
  * Populated with a seeded Recents ring: the five most-used models lead under
- * their own heading, and the in-force model stays in its Signed in group.
+ * their own heading, and the in-force model stays in its provider section.
+ * Every section carries the same sticky heading: its name, an optional History
+ * glyph for Recents, and a plain numeral row count.
  */
 export const RecentsPopulated: Story = {
 	render: () => (
@@ -908,12 +919,26 @@ export const RecentsPopulated: Story = {
 	play: async () => {
 		await screen.findAllByRole("option");
 		const groups = [...document.querySelectorAll('[role="listbox"] > div')];
-		expect(groups[0]?.querySelector("p")?.textContent).toBe("Recents");
+		const first = groups[0];
+		expect(first?.getAttribute("role")).toBe("group");
+		const heading = first?.querySelector("p");
+		expect(heading?.getAttribute("id")).toBeTruthy();
+		expect(first?.getAttribute("aria-labelledby")).toBe(
+			heading?.getAttribute("id"),
+		);
+		expect(
+			heading?.querySelector("[data-picker-group-name]")?.textContent,
+		).toBe("Recents");
+		expect(
+			heading?.querySelector("[data-picker-group-count]")?.textContent,
+		).toBe("5");
 		const promoted = [
 			...(groups[0]?.querySelectorAll('[role="option"]') ?? []),
 		];
 		expect(promoted.length).toBe(5);
 		expect(promoted[0]?.textContent).toContain("GPT-5.4");
+		// A promoted row leads with its provider route, then the section line.
+		expect(promoted[0]?.textContent).toContain("openai · ");
 	},
 };
 
@@ -921,7 +946,8 @@ export const RecentsPopulated: Story = {
  * The ineligible-edge frame: a needs-sign-in row and a retired selector rank
  * FIRST in the ring, yet neither consumes a Recents slot — five eligible rows
  * still fill the group, and the needs-sign-in row stays out of it (the
- * resting usable-only view hides it; Show all reveals it under Needs sign-in).
+ * resting usable-only view hides it; Show all reveals it inside its own
+ * provider section with a `needs sign-in` caveat).
  */
 export const RecentsSkipsIneligible: Story = {
 	render: () => (
@@ -932,7 +958,9 @@ export const RecentsSkipsIneligible: Story = {
 	play: async () => {
 		await screen.findAllByRole("option");
 		const groups = [...document.querySelectorAll('[role="listbox"] > div')];
-		expect(groups[0]?.querySelector("p")?.textContent).toBe("Recents");
+		expect(
+			groups[0]?.querySelector("[data-picker-group-name]")?.textContent,
+		).toBe("Recents");
 		expect(groups[0]?.querySelectorAll('[role="option"]').length).toBe(5);
 		const recentsText = groups[0]?.textContent ?? "";
 		expect(recentsText).not.toContain("GLM-5.2");
@@ -1439,8 +1467,13 @@ export const SetCurrentAsDefault: Story = {
 			__pickerSettingsWrites?: { key: string; value: unknown }[];
 		};
 		page.__pickerSettingsWrites = [];
+		// The deleted "Set current model as default" button is gone: the ONE
+		// canonical default control is the fixed-label persist checkbox.
+		expect(
+			screen.queryByRole("button", { name: DEFAULT_MODEL_LABEL }),
+		).toBeNull();
 		await userEvent.click(
-			await screen.findByRole("button", { name: DEFAULT_MODEL_LABEL }),
+			await screen.findByRole("checkbox", { name: MODEL_DEFAULT_LABEL }),
 		);
 		await waitFor(() =>
 			expect(page.__pickerSettingsWrites).toEqual([
@@ -1448,12 +1481,18 @@ export const SetCurrentAsDefault: Story = {
 				{ key: "model_name", value: CURRENT.model_id },
 			]),
 		);
+		// The fixed label cannot name the saved model, so the receipt is stated in
+		// the result strip instead — ticked, inside the height-locked envelope.
 		await waitFor(() =>
 			expect(
-				// Named as the ticked label names it (QA round 3, Q4).
-				screen.getByText("Default for new sessions: Claude Opus 5"),
-			).toBeTruthy(),
+				document.querySelector('[role="dialog"] output')?.textContent ?? "",
+			).toContain("Default for new sessions: Claude Opus 5"),
 		);
+		expect(
+			screen
+				.getByRole("checkbox", { name: MODEL_DEFAULT_LABEL })
+				.getAttribute("data-state"),
+		).toBe("checked");
 	},
 };
 
@@ -1757,11 +1796,35 @@ export const SetCurrentAsDefaultRefused: Story = {
 		/>
 	),
 	play: async () => {
-		await userEvent.click(
-			await screen.findByRole("button", { name: DEFAULT_MODEL_LABEL }),
-		);
+		const page = window as unknown as {
+			__pickerSettingsWrites?: { key: string; value: unknown }[];
+		};
+		page.__pickerSettingsWrites = [];
+		expect(
+			screen.queryByRole("button", { name: DEFAULT_MODEL_LABEL }),
+		).toBeNull();
+		const checkbox = await screen.findByRole("checkbox", {
+			name: MODEL_DEFAULT_LABEL,
+		});
+		await userEvent.click(checkbox);
 		await waitFor(() =>
 			expect(screen.getByText(SAVE_DEFAULT_FAILED)).toBeTruthy(),
+		);
+		// A failed save unticks the box so ticking again is the retry (UX round
+		// 1, U3) — and the label stays its one fixed sentence through both.
+		await waitFor(() =>
+			expect(checkbox.getAttribute("data-state")).toBe("unchecked"),
+		);
+		expect(checkbox).toHaveAccessibleName(
+			"Also make this the default for new sessions",
+		);
+		const writesBeforeRetry = page.__pickerSettingsWrites?.length ?? 0;
+		expect(writesBeforeRetry).toBe(2);
+		// The retry is the same control, not a deleted button.
+		await userEvent.click(checkbox);
+		await waitFor(() => expect(page.__pickerSettingsWrites?.length).toBe(4));
+		await waitFor(() =>
+			expect(checkbox.getAttribute("data-state")).toBe("unchecked"),
 		);
 	},
 };
@@ -1796,10 +1859,10 @@ export const Result: Story = {
 
 /**
  * `Refresh from providers` clicked and the live listing still pending. The
- * button says so — `Refreshing…`, the state it is in, not `Refresh` the action
- * it is not currently offering — while the rows it already had stay painted
- * (`keepPreviousData`), because a 2.33 s re-list must not read as "the
- * catalogue disappeared".
+ * button keeps its constant accessible name and `title` — the icon button never
+ * renames itself — while its spinner states the read in flight and the rows it
+ * already had stay painted (`keepPreviousData`), because a 2.33 s re-list must
+ * not read as "the catalogue disappeared".
  */
 export const RefreshPending: Story = {
 	render: () => (
@@ -1815,18 +1878,26 @@ export const RefreshPending: Story = {
 		await waitFor(() =>
 			expect(screen.getAllByRole("option").length).toBeGreaterThan(0),
 		);
-		await userEvent.click(
-			await screen.findByRole("button", { name: "Refresh from providers" }),
+		const button = await screen.findByRole("button", {
+			name: "Refresh from providers",
+		});
+		expect(button.hasAttribute("disabled")).toBe(false);
+		await userEvent.click(button);
+		await waitFor(() => expect(button.hasAttribute("disabled")).toBe(true));
+		// The accessible name never becomes "Refreshing…" or "Checking…": the
+		// pending state is the spinner inside the same icon button.
+		expect(screen.getByRole("button", { name: "Refresh from providers" })).toBe(
+			button,
 		);
+		expect(button.textContent ?? "").toBe("");
+		expect(button.querySelector("svg.animate-spin")).not.toBeNull();
+		// The tooltip carries what the old label swap used to print.
 		await waitFor(() =>
-			expect(screen.getByRole("button", { name: "Refreshing…" })).toBeTruthy(),
+			expect(
+				button.getAttribute("title") ?? button.getAttribute("aria-label"),
+			).toBe("Refreshing…"),
 		);
 		// The pending button is disabled AND the list is still there.
-		expect(
-			screen
-				.getByRole("button", { name: "Refreshing…" })
-				.hasAttribute("disabled"),
-		).toBe(true);
 		await waitFor(() =>
 			expect(screen.getAllByRole("option").length).toBeGreaterThan(0),
 		);
@@ -2052,7 +2123,8 @@ export const RefetchFailedOverLiveRows: Story = {
 /**
  * The persist checkbox, checked. A tick saves the model in force at once, so
  * this frame's bridge ACCEPTS the write: the state the story names is the box
- * that stayed ticked, with the label stating the default it saved. (Under
+ * that stayed ticked, with the receipt naming the saved default in the result
+ * strip — the label is one fixed sentence and never swaps. (Under
  * `catalogueOnly`, which refuses `settings.edit`, the failed save unticks the
  * box - the retry rule - and the frame would show the unticked state.)
  */
@@ -2084,10 +2156,8 @@ export const PersistChecked: Story = {
 		);
 		await waitFor(() =>
 			expect(
-				screen.getByText(
-					"Default for new sessions: Claude Opus 5. Picks here update it too.",
-				),
-			).toBeTruthy(),
+				document.querySelector('[role="dialog"] output')?.textContent ?? "",
+			).toContain("Default for new sessions: Claude Opus 5"),
 		);
 		expect(
 			screen
@@ -2098,11 +2168,11 @@ export const PersistChecked: Story = {
 	},
 };
 
-/** The Grok row's accessible name: its displayed label is the degraded selector. */
-const GROK_OPTION_NAME = /x-ai\/grok-4\.7/;
+/** The Grok row's accessible name: the listing's human name now leads it. */
+const GROK_OPTION_NAME = /Grok 4\.7/;
 
 /** The name-only row's accessible name, for the same reason. */
-const NANO_OPTION_NAME = /gemini-2\.5-flash-image/;
+const NANO_OPTION_NAME = /Nano Banana/;
 
 /** A query that matches nothing: the list is replaced by one dim line. */
 export const Empty: Story = {
@@ -2220,9 +2290,233 @@ export const PartialError: Story = {
 	},
 };
 
-/** The same picker at the width where the toolbar's two controls compete. */
+/** The same picker at the narrow viewport (the frame's host sets the width). */
 export const Narrow: Story = {
 	render: () => <Frame bridge={catalogueOnly(catalogue())} />,
+};
+
+/**
+ * Enter's target and the in-force model are DIFFERENT rows.
+ *
+ * The ✓ marks the current model (`data-current`), and the band plus the medium
+ * label mark the keyboard's active row (`aria-selected`) — so the two read as
+ * independent states on one row. The check sits in the TRAILING slot beside the
+ * meta column (never inline beside the label), so the label column never
+ * shifts and the right-hand numerals stay aligned.
+ */
+export const ActiveDiffersFromCurrent: Story = {
+	render: () => <Frame bridge={catalogueOnly(catalogue())} />,
+	play: async () => {
+		await screen.findAllByRole("option");
+		const input = screen.getByRole("combobox");
+		await sleep(600);
+		fireEvent.keyDown(input, { key: "ArrowDown" });
+		const activeRow = () =>
+			document.querySelector('[role="option"][aria-selected="true"]');
+		await waitFor(() =>
+			expect(activeRow()?.getAttribute("data-option-value")).not.toBe(
+				CURRENT_SELECTOR,
+			),
+		);
+		const active = activeRow();
+		const current = document.querySelector(
+			'[role="option"][data-current="true"]',
+		);
+		expect(current?.getAttribute("data-option-value")).toBe(CURRENT_SELECTOR);
+		expect(active).not.toBe(current);
+		// Weight marks Enter's target without colour; the current row stays regular.
+		expect(
+			active?.querySelector("span.truncate.text-body-sm")?.className ?? "",
+		).toContain("font-medium");
+		expect(
+			current?.querySelector("span.truncate.text-body-sm")?.className ?? "",
+		).not.toContain("font-medium");
+		// The ✓ is the trailing slot's first child, immediately beside the meta.
+		const check = current?.querySelector("[data-picker-current-check]");
+		expect(check).not.toBeNull();
+		expect(check?.parentElement).toBe(current);
+		expect(check?.getAttribute("aria-label")).toBe("Current");
+		expect(check?.nextElementSibling).toBe(
+			current?.querySelector("span.font-mono"),
+		);
+		await sleep(600);
+		expect(activeRow()).toBe(active);
+	},
+};
+
+/**
+ * A catalogue deep enough to scroll: six providers x twelve models, plus a
+ * seeded Recents ring. The sticky headings are the frame's subject.
+ */
+const STICKY_PROVIDERS = [
+	"anthropic",
+	"openai",
+	"google",
+	"mistral",
+	"xai",
+	"zai",
+] as const;
+const STICKY_CATALOGUE = catalogue({
+	models: [
+		row({
+			provider: "anthropic",
+			model_id: "claude-opus-5",
+			label: "Claude Opus 5",
+			listing_name: "Claude Opus 5",
+			input_price: 15,
+			output_price: 75,
+		}),
+		...STICKY_PROVIDERS.flatMap((provider) =>
+			Array.from({ length: 12 }, (_, index) =>
+				row({
+					provider,
+					model_id: `${provider}-model-${index + 1}`,
+					label: `${provider} model ${index + 1}`,
+					listing_name: `${provider} model ${index + 1}`,
+					input_price: 1,
+					output_price: 5,
+				}),
+			),
+		),
+	],
+});
+const STICKY_RECENTS: ModelRecent[] = [
+	{ selector: CURRENT_SELECTOR, count: 6, lastUsedAt: Date.now() - 60_000 },
+	{
+		selector: "openai/openai-model-1",
+		count: 5,
+		lastUsedAt: Date.now() - 120_000,
+	},
+	{
+		selector: "google/google-model-1",
+		count: 4,
+		lastUsedAt: Date.now() - 180_000,
+	},
+	{
+		selector: "mistral/mistral-model-1",
+		count: 3,
+		lastUsedAt: Date.now() - 240_000,
+	},
+	{
+		selector: "xai/xai-model-1",
+		count: 2,
+		lastUsedAt: Date.now() - 300_000,
+	},
+];
+
+/**
+ * The provider sections with their sticky headings.
+ *
+ * Every heading has the same 28px height, the same type and a row count; the
+ * Recents heading is distinguished only by its top position and the History
+ * glyph. A scrolled-into section pins its heading to the listbox top on an
+ * opaque ground, and walking the keyboard across a group boundary keeps the
+ * active row BELOW the stuck heading band.
+ */
+export const ProviderStickyHeaders: Story = {
+	render: () => (
+		<SeededRecents recents={STICKY_RECENTS}>
+			<Frame bridge={catalogueOnly(STICKY_CATALOGUE)} />
+		</SeededRecents>
+	),
+	play: async () => {
+		await screen.findAllByRole("option", undefined, SLOW);
+		const list = screen.getByRole("listbox");
+		const groups = [...list.children];
+		const headings = [...list.querySelectorAll("[data-picker-group-name]")].map(
+			(node) => node.closest("p") as HTMLElement,
+		);
+		// Recents + six provider sections, each with one heading.
+		expect(headings).toHaveLength(7);
+		expect(
+			headings.map(
+				(node) =>
+					node.querySelector("[data-picker-group-name]")?.textContent ?? "",
+			),
+		).toEqual([
+			"Recents",
+			"anthropic",
+			"openai",
+			"google",
+			"mistral",
+			"xai",
+			"zai",
+		]);
+		for (const heading of headings) {
+			expect(Math.round(heading.getBoundingClientRect().height)).toBe(28);
+		}
+		expect(
+			headings[0].querySelector("[data-picker-group-count]")?.textContent,
+		).toBe("5");
+		for (const heading of headings.slice(1)) {
+			expect(
+				heading.querySelector("[data-picker-group-count]")?.textContent,
+			).toBe("12");
+		}
+		/*
+		 * Walk the keyboard from the in-force row across the anthropic/openai
+		 * boundary: after every move the active row sits inside the listbox AND
+		 * its top is at or below the 28px stuck-heading band.
+		 */
+		const input = screen.getByRole("combobox");
+		const activeRow = () =>
+			document.querySelector<HTMLElement>(
+				'[role="option"][aria-selected="true"]',
+			);
+		const activeValue = () =>
+			activeRow()?.getAttribute("data-option-value") ?? "";
+		// Promoted Recents rows KEEP their underlying selector as their value, so
+		// the section (the role=group wrapper) is what says which provider a row
+		// currently sits under.
+		const sectionOf = (element: Element | null) =>
+			element?.closest('[role="group"]') ?? null;
+		const openaiSection = groups[2];
+		expect(sectionOf(activeRow())).toBe(groups[0]);
+		await sleep(600);
+		let presses = 0;
+		while (sectionOf(activeRow()) !== openaiSection && presses < 40) {
+			fireEvent.keyDown(input, { key: "ArrowDown" });
+			presses += 1;
+			await waitFor(() => {
+				const active = activeRow();
+				if (!active) throw new Error("no active row");
+				const box = active.getBoundingClientRect();
+				const listBox = list.getBoundingClientRect();
+				expect(box.top).toBeGreaterThanOrEqual(listBox.top + 28 - 1);
+				expect(box.bottom).toBeLessThanOrEqual(listBox.bottom + 1);
+			});
+			await sleep(30);
+		}
+		expect(presses).toBeGreaterThan(0);
+		expect(sectionOf(activeRow())).toBe(openaiSection);
+		expect(activeValue().startsWith("openai/")).toBe(true);
+		/*
+		 * Scroll deep into the third provider (google): its heading pins to the
+		 * listbox top on an opaque ground, so scrolling rows cannot show through.
+		 */
+		const third = groups[3] as HTMLElement;
+		const thirdHeading = third.querySelector("p") as HTMLElement;
+		list.scrollTop +=
+			third.getBoundingClientRect().top -
+			list.getBoundingClientRect().top +
+			120;
+		await waitFor(() =>
+			expect(
+				Math.abs(
+					thirdHeading.getBoundingClientRect().top -
+						list.getBoundingClientRect().top,
+				),
+			).toBeLessThanOrEqual(1),
+		);
+		expect(
+			thirdHeading.querySelector("[data-picker-group-name]")?.textContent,
+		).toBe("google");
+		// An opaque background serializes as `rgb(...)`; a translucent one as `rgba(...)`.
+		expect(getComputedStyle(thirdHeading).backgroundColor).toMatch(OPAQUE_RGB);
+		const historyGlyph = headings[0].querySelector("svg");
+		expect(historyGlyph).not.toBeNull();
+		expect(headings[1].querySelector("svg")).toBeNull();
+	},
 };
 
 /* ------------------------------------------------------- access scope */
@@ -2305,17 +2599,28 @@ export const ShowAllWire: Story = {
 			SLOW,
 		);
 		await userEvent.click(control);
-		await waitFor(() => expect(screen.getByText("Needs sign-in")).toBeTruthy());
+		// The needs-sign-in rows appear inside their own provider sections with a
+		// `needs sign-in` caveat — there is no separate "Needs sign-in" heading.
 		await waitFor(() => expect(screen.getByText(MATCH_GLM_5_2)).toBeTruthy());
 		await waitFor(() =>
 			expect(screen.getByText(MATCH_MAGISTRAL_MEDIUM)).toBeTruthy(),
 		);
+		const glm = document.querySelector(
+			'[role="option"][data-option-value="zai/glm-5.2"]',
+		);
+		expect(glm?.textContent).toContain("needs sign-in");
+		expect(
+			[...document.querySelectorAll("[data-picker-group-name]")].map(
+				(node) => node.textContent,
+			),
+		).toEqual(expect.arrayContaining(["zai", "mistral"]));
+		expect(screen.queryByText("Needs sign-in")).toBeNull();
 		/*
-		 * Park the list on the rows the press just revealed. The group sits at the
-		 * END of a 12-row list, so at rest the frame would show the checked control
-		 * over a Signed-in group and the revealed rows would be below the fold -
-		 * the one thing this frame exists to show. The scroll is real element
-		 * state, awaited so the shutter cannot land mid-scroll.
+		 * Park the list on the rows the press just revealed. The revealed rows sit
+		 * at the END of a 12-row list, so at rest the frame would show the checked
+		 * control over the earlier provider sections and the revealed rows would be
+		 * below the fold - the one thing this frame exists to show. The scroll is
+		 * real element state, awaited so the shutter cannot land mid-scroll.
 		 */
 		const list = screen.getByRole("listbox");
 		list.scrollTop = list.scrollHeight;

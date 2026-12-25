@@ -1503,6 +1503,32 @@ export const CONTROLS = [
 	},
 	{
 		/*
+		 * The Model picker's sticky group headings: the section name (inkMuted)
+		 * and its row count (inkDim, beside the Recents History glyph) sit on the
+		 * well's opaque paper - `elevated` on the anchored shell and on the
+		 * centered dialog's fallback well, which mixes surface toward elevated.
+		 * The heading paints no fill or border of its own beyond that shared
+		 * ground, hence `edge: false`; what has to hold is the text floor. The
+		 * `on: ["surface", "elevated"]` pair covers the fallback mix from both
+		 * ends: an ink legible on both endpoints is legible on the ground between.
+		 */
+		name: "model picker sticky group heading",
+		on: ["surface", "elevated"],
+		fill: null,
+		border: null,
+		ink: "inkMuted",
+		edge: false,
+	},
+	{
+		name: "model picker sticky group heading count",
+		on: ["surface", "elevated"],
+		fill: null,
+		border: null,
+		ink: "inkDim",
+		edge: false,
+	},
+	{
+		/*
 		 * The searchable combobox's ACTIVE row — the same problem as the picker's
 		 * pointer mark above, on the same ground, and it arrived here for the same
 		 * reason: `bg-accent-wash` on `elevated` is dE00 0.77 in obsidian (1.014:1),

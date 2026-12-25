@@ -4221,6 +4221,41 @@ html:not([data-glass]):has([data-workspace-inset])
 		light-dark(rgb(255 255 255 / 40%), rgb(255 255 255 / 6%));
 }
 
+/*
+ * OPAQUE GROUND FOR STICKY GROUP HEADINGS (the Model picker's provider
+ * sections and Recents). A stuck heading must never show the rows scrolling
+ * under it, so its fill is the well's own paper: `--lo-elevated` on the
+ * anchored shell, the fallback well's surface/elevated mix on the centered
+ * dialog. On Window glass the anchored well is translucent, so the heading
+ * gets the high-opacity glass fill plus the same 12px blur instead - safe
+ * here because the model listbox carries no `mask-image`.
+ */
+[data-quick-picker] {
+	--picker-header-ground: var(--lo-elevated);
+}
+
+[data-quick-picker][data-picker-placement="fallback"] {
+	--picker-header-ground: color-mix(
+		in srgb,
+		var(--lo-surface) 55%,
+		var(--lo-elevated)
+	);
+}
+
+.picker-sticky-heading {
+	background-color: var(--picker-header-ground);
+}
+
+html[data-glass]
+	[data-quick-picker][data-picker-placement="anchored"]
+	.picker-sticky-heading {
+	background-color: light-dark(
+		color-mix(in srgb, white 82%, transparent),
+		color-mix(in srgb, var(--lo-elevated) 88%, transparent)
+	);
+	backdrop-filter: blur(12px);
+}
+
 /* Window glass anchored overrides — scoped to `[data-quick-picker]` rather
  * than `[data-glass-overlay]` so `glass-overlay.test.mjs` O-3 keeps exactly
  * one canonical overlay rule. Translucent ink steps sit over the deepened/

@@ -41,7 +41,7 @@ import {
 } from "@shared/components/ui/popover";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { cn } from "@shared/lib/utils";
-import { Check, Search, X } from "lucide-react";
+import { Check, History, Search, X } from "lucide-react";
 import {
 	type FC,
 	type FormEvent,
@@ -83,6 +83,24 @@ export type PickerOption = {
 	keywords?: string[];
 	/** Rows group under this heading when set. */
 	group?: string;
+	/**
+	 * Which KIND of section `group` names, when the section is not a data
+	 * category. `"recents"` marks the recently-used models section so a sticky
+	 * header can carry its own glyph without comparing against localized copy.
+	 */
+	groupKind?: "recents";
+	/**
+	 * The route this row lives under (the provider slug). A flat search result
+	 * list has no provider headers to say where a model comes from, so the
+	 * matcher reads this to name the route ahead of the row's own description.
+	 */
+	routeLabel?: string;
+	/**
+	 * Route context for assistive technology. Emitted as `aria-description` on
+	 * the option so the accessible NAME stays the model's own label, while the
+	 * active-descendant announcement still says which provider route it is.
+	 */
+	ariaContext?: string;
 	/**
 	 * What a pick on this row DOES, when it is not the ordinary switch.
 	 *
@@ -236,6 +254,18 @@ export type PickerHostProps = {
 	bodyLabel?: string;
 	/** Rendered above the list, below the search (a scope toggle, a filter). */
 	toolbar?: ReactNode;
+	/**
+	 * A slim control row between the search and the list, inside the content
+	 * well (Model's scope toggle and refresh action). It sits OUTSIDE the list
+	 * body so the model height envelope measures the same list it always did.
+	 */
+	filterBar?: ReactNode;
+	/**
+	 * Render group headings as sticky, count-bearing headers on an opaque
+	 * ground (Model's provider sections). Off by default so every other picker
+	 * keeps its plain headings byte for byte.
+	 */
+	stickyGroups?: boolean;
 	/** Rendered instead of the list when set (data views). */
 	body?: ReactNode;
 	/**
@@ -309,6 +339,12 @@ type PickerRowProps = {
 	quick?: boolean;
 	/** The composer paper uses local tones instead of the dialog's tinted roles. */
 	anchored?: boolean;
+	/**
+	 * The Model picker's fixed-pitch row: 48px tall, label over description,
+	 * the current check beside the meta column. Off for every other picker so
+	 * their rows render byte for byte.
+	 */
+	modelRow?: boolean;
 };
 
 /*
@@ -414,6 +450,14 @@ export function filterPickerOptions(
  * viewport the reveal aligns the heading's top with the list's top, and when
  * they cannot fit together the row alone is revealed the old way. Pure so the
  * arithmetic is testable without a layout engine.
+ *
+ * STICKY GROUP HEADINGS reserve a band at the top of the listbox
+ * (`stickyHeaderHeight`, `0` for every caller that has no sticky headings -
+ * whose results are unchanged). A row whose top sits inside
+ * `[listTop, listTop + stickyHeaderHeight)` is UNDER a stuck heading and is
+ * not "already visible": it must scroll down to clear the band, and the
+ * heading-alignment branch runs only when the heading itself sits at or below
+ * the band and aligning it still leaves the row below it.
  */
 export function pickerRevealScrollTop(input: {
 	scrollTop: number;
@@ -422,22 +466,43 @@ export function pickerRevealScrollTop(input: {
 	rowTop: number;
 	rowBottom: number;
 	headingTop: number | null;
+	/** Height of the stuck-heading band at the top of the listbox. */
+	stickyHeaderHeight?: number;
 }): number {
-	const { scrollTop, listTop, listHeight, rowTop, rowBottom, headingTop } =
-		input;
+	const {
+		scrollTop,
+		listTop,
+		listHeight,
+		rowTop,
+		rowBottom,
+		headingTop,
+		stickyHeaderHeight = 0,
+	} = input;
 	const listBottom = listTop + listHeight;
+	const topEdge = listTop + stickyHeaderHeight;
 	if (
 		headingTop !== null &&
 		listHeight > 0 &&
-		rowBottom - headingTop <= listHeight
+		// With sticky headings the heading must itself sit clear of the stuck band:
+		// a heading already scrolled past is pinned under the band, so the row is
+		// revealed alone instead of aligning a heading the user cannot see move.
+		// A zero sticky height is the pre-existing rule unchanged.
+		(stickyHeaderHeight === 0 || headingTop >= topEdge) &&
+		// A block aligned by its heading leaves `stickyHeaderHeight` of list for the
+		// stuck heading itself; the row must still fit below that band.
+		rowBottom - headingTop <= listHeight - stickyHeaderHeight
 	) {
-		if (headingTop >= listTop && rowBottom <= listBottom) return scrollTop;
+		if (headingTop >= topEdge && rowTop >= topEdge && rowBottom <= listBottom)
+			return scrollTop;
 		return scrollTop + (headingTop - listTop);
 	}
-	if (rowTop < listTop) return scrollTop + (rowTop - listTop);
+	if (rowTop < topEdge) return scrollTop + (rowTop - topEdge);
 	if (rowBottom > listBottom) return scrollTop + (rowBottom - listBottom);
 	return scrollTop;
 }
+
+/** Height of a sticky group heading (`h-7`, 28px) - the band a row must clear. */
+export const PICKER_STICKY_HEADER_HEIGHT = 28;
 
 /** The group heading above a row, when its group renders one. */
 function groupHeadingOf(row: HTMLElement): HTMLElement | null {
@@ -454,6 +519,7 @@ function revealQuickRow(
 	list: HTMLDivElement | null,
 	id: string,
 	reset: boolean,
+	stickyHeaderHeight = 0,
 ) {
 	if (!list) return;
 	if (reset) list.scrollTop = 0;
@@ -469,6 +535,7 @@ function revealQuickRow(
 		rowTop: rowRect.top,
 		rowBottom: rowRect.bottom,
 		headingTop: heading ? heading.getBoundingClientRect().top : null,
+		stickyHeaderHeight,
 	});
 }
 
@@ -857,10 +924,35 @@ export const PickerRow: FC<PickerRowProps> = memo(
 		onHover,
 		onPick,
 		busyLabel = t("ui.chat.pickers.picker_host.applying_the_changea9b670"),
+		modelRow = false,
 	}) => {
 		useI18nLocale();
+		/*
+		 * WARNING INK ON A REFUSED ROW (review round 1, D2): the accent check is
+		 * the mark that says "Enter picks this", and on a row the rule refuses
+		 * that reading is false - the mark stays (the row IS the current
+		 * identity) but wears the warning ink the header's own cue uses, so
+		 * accent green never sits on a row that cannot be picked.
+		 *
+		 * Quick pickers colour the enabled check through
+		 * `[data-picker-current-check]` in `index.css` so it wears the theme's
+		 * accent on solid paper and steps toward `ink` on translucent glass to
+		 * hold contrast at 100% clarity.
+		 */
+		const currentCheck = option.current && (
+			<Check
+				data-picker-current-check=""
+				data-disabled={option.disabled ? "" : undefined}
+				className={cn(
+					"size-3.5 shrink-0",
+					option.disabled ? "text-warning" : !quick && "text-accent",
+				)}
+				aria-label={t("ui.chat.pickers.picker_host.current")}
+			/>
+		);
 		return (
 			/* biome-ignore lint/a11y/useFocusableInteractive: focus stays in the search input; the active option is announced through aria-activedescendant. */
+			// biome-ignore lint/a11y/useValidAriaProps: `aria-description` is ARIA 1.3, supported by the Chromium this app ships on; it keeps route context out of the option's accessible name
 			<div
 				id={id}
 				// biome-ignore lint/a11y/useFocusableInteractive: focus stays in the search input; the active option is announced through aria-activedescendant.
@@ -868,6 +960,10 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				role="option"
 				aria-selected={isActive}
 				aria-disabled={option.disabled || undefined}
+				// The route context rides `aria-description`, not the label flow: the
+				// option's accessible NAME stays its own label + subtitle + meta, while
+				// the active-descendant announcement still names the provider route.
+				aria-description={option.ariaContext || undefined}
 				// `data-current` is a HOOK, not a style: it marks the row the owner
 				// reports as the model in force, for the a11y tree and for the harness's
 				// assertions. It is deliberately unstyled — the visible mark is the
@@ -898,6 +994,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				className={cn(
 					"flex items-start gap-3 rounded-sm py-1.5",
 					quick ? "min-h-8 items-center px-2.5" : "px-2",
+					modelRow && "h-12 items-center px-2.5 py-0 scroll-mt-8",
 					!anchored && isActive && "bg-sunken",
 					// Keep the keyboard target legible even if the selected theme's tint is subtle.
 					quick &&
@@ -929,41 +1026,37 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				<span
 					className={cn("flex min-w-0 flex-1 flex-col", quick && "gap-0.5")}
 				>
-					<span className="flex items-center gap-2">
+					{modelRow ? (
+						/*
+						 * Model rows stack label over description at a fixed 48px pitch,
+						 * and weight marks Enter's target on BOTH anchored and fallback
+						 * rows so the active row reads by weight, not only ground.
+						 * The current check moves to the trailing slot below.
+						 */
 						<span
 							className={cn(
-								"truncate text-body-sm",
-								// Mark Enter's target with weight so it reads without colour.
-								anchored && isActive && "font-medium",
+								"truncate text-body-sm leading-5",
+								isActive && "font-medium",
 								option.disabled ? "text-ink-disabled" : "text-ink",
 							)}
 						>
 							{option.label}
 						</span>
-						{option.current && (
-							/*
-							 * WARNING INK ON A REFUSED ROW (review round 1, D2): the accent check is
-							 * the mark that says "Enter picks this", and on a row the rule refuses
-							 * that reading is false - the mark stays (the row IS the current
-							 * identity) but wears the warning ink the header's own cue uses, so
-							 * accent green never sits on a row that cannot be picked.
-							 *
-							 * Quick pickers colour the enabled check through
-							 * `[data-picker-current-check]` in `index.css` so it wears the theme's
-							 * accent on solid paper and steps toward `ink` on translucent glass to
-							 * hold contrast at 100% clarity.
-							 */
-							<Check
-								data-picker-current-check=""
-								data-disabled={option.disabled ? "" : undefined}
+					) : (
+						<span className="flex items-center gap-2">
+							<span
 								className={cn(
-									"size-3.5 shrink-0",
-									option.disabled ? "text-warning" : !quick && "text-accent",
+									"truncate text-body-sm",
+									// Mark Enter's target with weight so it reads without colour.
+									anchored && isActive && "font-medium",
+									option.disabled ? "text-ink-disabled" : "text-ink",
 								)}
-								aria-label={t("ui.chat.pickers.picker_host.current")}
-							/>
-						)}
-					</span>
+							>
+								{option.label}
+							</span>
+							{currentCheck}
+						</span>
+					)}
 					{option.description && (
 						/*
 						 * `title` ON A `truncate` LINE, and only that combination needs it (review
@@ -982,7 +1075,8 @@ export const PickerRow: FC<PickerRowProps> = memo(
 						<span
 							className={cn(
 								"truncate text-meta",
-								quick && "tabular-nums",
+								quick && !modelRow && "tabular-nums",
+								modelRow && "leading-4",
 								/*
 								 * THE REASON STEPS DOWN ON A REFUSED ROW (review round 1, D5):
 								 * measured, the first draft made the explanation the loudest text on
@@ -1001,6 +1095,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 						</span>
 					)}
 				</span>
+				{modelRow && currentCheck}
 				{isPicked ? (
 					/* The picked row's mark, held until the operation settles (design D3).
 				   It replaces the meta slot rather than adding a second element, so the
@@ -1056,6 +1151,8 @@ export const PickerHost: FC<PickerHostProps> = ({
 	shell = "dialog",
 	bodyLabel,
 	toolbar,
+	filterBar,
+	stickyGroups = false,
 	body,
 	bodyScrolls = false,
 }) => {
@@ -1413,8 +1510,20 @@ export const PickerHost: FC<PickerHostProps> = ({
 				listRef.current,
 				`${listId}-${placed.index}`,
 				queryChanged,
+				stickyGroups && isModel ? PICKER_STICKY_HEADER_HEIGHT : 0,
 			);
-	}, [ordered, active, query, retargeted, quickTarget, isQuick, listId, open]);
+	}, [
+		ordered,
+		active,
+		query,
+		retargeted,
+		quickTarget,
+		isQuick,
+		listId,
+		open,
+		stickyGroups,
+		isModel,
+	]);
 	// Placement and reveal share the same index and commit before paint. A second
 	// effect using the previous index could scroll straight back to the stale row.
 	useLayoutEffect(() => {
@@ -1463,11 +1572,17 @@ export const PickerHost: FC<PickerHostProps> = ({
 		// Follow the committed target when that happens, not an old row index.
 		const observer = new ResizeObserver(() => {
 			const row = list.querySelector<HTMLElement>('[aria-selected="true"]');
-			if (row) revealQuickRow(list, row.id, false);
+			if (row)
+				revealQuickRow(
+					list,
+					row.id,
+					false,
+					stickyGroups && isModel ? PICKER_STICKY_HEADER_HEIGHT : 0,
+				);
 		});
 		observer.observe(list);
 		return () => observer.disconnect();
-	}, [anchor, hasVisibleRows, isQuick]);
+	}, [anchor, hasVisibleRows, isQuick, stickyGroups, isModel]);
 
 	const pick = useCallback(
 		async (option: PickerOption | undefined) => {
@@ -1747,12 +1862,15 @@ export const PickerHost: FC<PickerHostProps> = ({
 	// (`px-1.5`) rim -> 10px (`rounded-md`) inset well with 4px (`p-1`) padding
 	// -> 6px (`rounded-sm`) rows, search input and controls. Effort widens to
 	// 352px so both the default checkbox label and the footer hint fit cleanly
-	// on single lines without crowding.
+	// on single lines without crowding. Model takes 576px so a provider heading,
+	// a human model name and its trailing meta sit on one line.
 	const compactFrame = cn(
 		"flex flex-col gap-0 overflow-y-auto overscroll-contain rounded-frame p-0",
 		quick?.kind === "effort"
 			? "w-[min(22rem,calc(100vw-1rem))] max-w-[22rem]"
-			: "w-[min(28rem,calc(100vw-1rem))] max-w-[28rem]",
+			: quick?.kind === "model"
+				? "w-[min(36rem,calc(100vw-1rem))] max-w-[36rem]"
+				: "w-[min(28rem,calc(100vw-1rem))] max-w-[28rem]",
 	);
 	// A supplied empty context suppresses the line; effort still needs its
 	// actionable description when there is no ladder to offer.
@@ -1886,6 +2004,8 @@ export const PickerHost: FC<PickerHostProps> = ({
 					onMouseLeave={clearHovered}
 					// Let the native scrollbar signal overflow; a mask also dims the
 					// keyboard target when it lands at the bottom of the scrollport.
+					// The model listbox never takes a mask: its sticky provider headings
+					// and the active row must stay full contrast.
 					className={cn(
 						"overflow-y-auto",
 						isQuick
@@ -1893,53 +2013,96 @@ export const PickerHost: FC<PickerHostProps> = ({
 									"overscroll-contain [overflow-anchor:none]",
 									isEffort
 										? "min-h-8 max-h-48 rounded-sm"
-										: "min-h-0 max-h-64 flex-1",
+										: isModel
+											? "min-h-[120px] max-h-[min(52vh,420px)] flex-1 scroll-pt-8"
+											: "min-h-0 max-h-64 flex-1",
 								)
 							: "max-h-[min(50vh,420px)]",
 					)}
 				>
-					{grouped.map(([group, rows], groupIndex) => (
-						<div
-							key={group || "ungrouped"}
-							className={isQuick && anchor ? "space-y-0.5" : undefined}
-						>
-							{group && (
-								<p
-									className={cn(
-										"pb-1 text-ink-dim text-meta",
-										isQuick
-											? cn(
-													"px-2.5 font-medium",
-													groupIndex === 0 ? "pt-1" : "pt-2",
-												)
-											: "px-2 pt-2",
-									)}
-								>
-									{group}
-								</p>
-							)}
-							{rows.map((option) => {
-								flatIndex += 1;
-								const index = flatIndex;
-								return (
-									<PickerRow
-										key={option.value}
-										id={`${listId}-${index}`}
-										option={option}
-										index={index}
-										isActive={index === active}
-										isHovered={index === list.hovered}
-										isPicked={list.picked === option.value}
-										quick={isQuick}
-										anchored={isQuick && !!anchor}
-										onHover={setHoveredIndex}
-										onPick={pickRow}
-										busyLabel={busyLabel}
-									/>
-								);
-							})}
-						</div>
-					))}
+					{grouped.map(([group, rows], groupIndex) => {
+						const headingId = group
+							? `${listId}-group-${groupIndex}`
+							: undefined;
+						return (
+							<div
+								key={group || "ungrouped"}
+								role={stickyGroups && group ? "group" : undefined}
+								aria-labelledby={stickyGroups && group ? headingId : undefined}
+								className={
+									stickyGroups
+										? cn(groupIndex > 0 && "mt-1")
+										: isQuick && anchor
+											? "space-y-0.5"
+											: undefined
+								}
+							>
+								{group &&
+									(stickyGroups ? (
+										<p
+											id={headingId}
+											className="sticky top-0 z-10 m-0 flex h-7 min-w-0 items-center justify-between gap-2 rounded-none px-2.5 picker-sticky-heading text-meta"
+										>
+											<span className="flex min-w-0 items-center gap-1.5">
+												{rows[0]?.groupKind === "recents" && (
+													<History
+														aria-hidden="true"
+														className="size-3.5 shrink-0 text-ink-dim"
+													/>
+												)}
+												<span
+													data-picker-group-name=""
+													className="truncate font-medium text-ink-muted"
+												>
+													{group}
+												</span>
+											</span>
+											<span
+												data-picker-group-count=""
+												className="shrink-0 tabular-nums text-ink-dim"
+											>
+												{rows.length}
+											</span>
+										</p>
+									) : (
+										<p
+											className={cn(
+												"pb-1 text-ink-dim text-meta",
+												isQuick
+													? cn(
+															"px-2.5 font-medium",
+															groupIndex === 0 ? "pt-1" : "pt-2",
+														)
+													: "px-2 pt-2",
+											)}
+										>
+											{group}
+										</p>
+									))}
+								{rows.map((option) => {
+									flatIndex += 1;
+									const index = flatIndex;
+									return (
+										<PickerRow
+											key={option.value}
+											id={`${listId}-${index}`}
+											option={option}
+											index={index}
+											isActive={index === active}
+											isHovered={index === list.hovered}
+											isPicked={list.picked === option.value}
+											quick={isQuick}
+											anchored={isQuick && !!anchor}
+											modelRow={isModel}
+											onHover={setHoveredIndex}
+											onPick={pickRow}
+											busyLabel={busyLabel}
+										/>
+									);
+								})}
+							</div>
+						);
+					})}
 				</div>
 			)}
 		</>
@@ -2124,6 +2287,11 @@ export const PickerHost: FC<PickerHostProps> = ({
 										className="mx-1.5 my-1 h-px divider-inset"
 										aria-hidden="true"
 									/>
+									{filterBar && (
+										<div data-picker-filter-bar="" className="min-w-0 pb-1">
+											{filterBar}
+										</div>
+									)}
 								</div>
 							)}
 							<div
@@ -2432,12 +2600,15 @@ export const PickerCheck: FC<{
 	tone?: "muted" | "ink";
 	/** Keep a consent control inert while its authoritative target is unknown. */
 	disabled?: boolean;
+	/** Hover tooltip on the label, for a label that can truncate. */
+	labelTitle?: string;
 }> = ({
 	checked,
 	onCheckedChange,
 	children,
 	tone = "muted",
 	disabled = false,
+	labelTitle,
 }) => {
 	const id = useId();
 	return (
@@ -2451,6 +2622,7 @@ export const PickerCheck: FC<{
 			/>
 			<Label
 				htmlFor={id}
+				title={labelTitle}
 				className={cn(
 					"font-normal text-body-sm",
 					disabled

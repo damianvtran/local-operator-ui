@@ -955,8 +955,10 @@ test("native drive selectors exist in the source that renders them", () => {
 		en["ui.chat.pickers.slash.arguments_region_label"],
 		"Command arguments",
 	);
-	// The default checkbox is a real role=checkbox control in the picker toolbar
-	// (Radix Checkbox via PickerCheck), gated by `unconfirmedModel`.
+	// The default control is the fixed-label persist checkbox (Radix Checkbox via
+	// PickerCheck), gated by `unconfirmedModel`; the old separate "Set current
+	// model as default" button is gone, so the drive's explicit save gesture
+	// marks and presses that checkbox instead.
 	assert.match(
 		pickers,
 		/<PickerCheck\s+checked=\{persistDefault\}\s+disabled=\{unconfirmedModel\}/,
@@ -968,13 +970,26 @@ test("native drive selectors exist in the source that renders them", () => {
 			],
 		),
 	);
-	// The explicit save button's label, matched exactly by the drive.
-	assert.equal(
-		en["ui.chat.pickers.models.set_as_default"],
-		"Set current model as default",
+	assert(
+		!pickers.includes('t("ui.chat.pickers.models.set_as_default")'),
+		"the deleted Set-current-model-as-default button cannot come back",
 	);
-	assert(drive.includes("/^set current model as default$/i"));
-	assert(pickers.includes('t("ui.chat.pickers.models.set_as_default")'));
+	assert(
+		pickers.includes("saveModelDefault") &&
+			pickers.includes("writeModelDefaultSettings"),
+		"the default write still goes through the one authority path",
+	);
+	assert.match(
+		pickers,
+		/<PickerCheck\s+checked=\{persistDefault\}\s+disabled=\{unconfirmedModel\}\s+onCheckedChange=\{onPersistDefaultChange\}/,
+		"the persist checkbox is the control that invokes the default save",
+	);
+	assert(
+		drive.includes("mark-save") &&
+			drive.includes("[role=dialog] [role=checkbox]") &&
+			!/set current model as default/i.test(drive),
+		"the drive's explicit save gesture presses the persist checkbox, not the deleted button",
+	);
 	// Uncertainty copy the drive waits on, and its description sentence.
 	assert.match(
 		enProjects[
