@@ -48,6 +48,7 @@ import {
 	tallyFitsInline,
 } from "./run-detail-model";
 import { DetailLine, SubagentRowBody } from "./run-detail-row-parts";
+import { useFailureAttentionClock } from "./run-details-clock";
 
 /**
  * One row, as a control: the row's content from `run-detail-row-parts.tsx` plus
@@ -218,13 +219,17 @@ export const RunDetailSubagents = ({
 	 * this section does not render. The pairing is pinned by source text in
 	 * `scripts/run-detail-model.test.mjs` from both ends.
 	 *
-	 * The cap is the only thing the disclosure changes: the priority rule, the
-	 * failure reservation and the tie-break are untouched, and the expanded list
-	 * is rendered in the same order (`§ 4`, item 3).
+	 * The cap is the only thing the disclosure changes: the priority rule and
+	 * the tie-break are untouched, and the expanded list is rendered in the same
+	 * order (`§ 4`, item 3). `modelNowMs` advances on existing clock re-renders,
+	 * new `details` frames, and the one-shot attention-expiry timer so aged-out
+	 * failures drop to the tail even when the roster is otherwise idle.
 	 */
+	const modelNowMs = useFailureAttentionClock(details);
 	const { rows, hidden } = panelSlice(
 		details.subagents,
 		expanded ? details.subagents.length : undefined,
+		modelNowMs,
 	);
 	return (
 		<section ref={sectionRef} className={cn("flex flex-col pb-1.5")}>

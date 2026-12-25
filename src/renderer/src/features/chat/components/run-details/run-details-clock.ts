@@ -31,6 +31,7 @@ import {
 	type RunDetails,
 	type SubagentRow,
 	hasLiveChildClock,
+	nextSubagentFailureExpiryMs,
 	retimeChildRow,
 	retimeRunDetails,
 } from "./run-detail-model";
@@ -122,6 +123,55 @@ export function useRunDetailsClock(details: RunDetails): RunDetails {
  * Rendering the reader from a retimed list up at the pane would instead repaint
  * the child's whole transcript once a second to move one number.
  */
+/**
+ * The failure attention-window clock: re-renders at the exact instant a recent
+ * failure's attention window expires, and otherwise holds NO timer at all.
+ *
+ * Returns the current instant on the MODEL's clock (`measuredAtMs` plus real
+ * elapsed since `measuredAtRealMs`) so a story pinning `nowMs` measures its
+ * windows from the fixture's instant while a live session tracks wall time.
+ *
+ * Deliberately never a 1Hz `setInterval`: Overview's unhovered subagent list is
+ * contractually free of 1Hz ticks, and a roster with failures but nothing
+ * running has no live elapsed clock at all. Instead a single one-shot
+ * `setTimeout` is aimed at the soonest upcoming expiry boundary of a failure
+ * still in the window; when it fires, the state bump re-renders (picking up the
+ * new clock time and recomputing the caller's slice) and the effect re-arms for
+ * the NEXT boundary, if any. Failed rows without a positive `settledSeconds`
+ * stay in-window by fallback and have no finite expiry, so they schedule
+ * nothing (`nextSubagentFailureExpiryMs` skips them).
+ */
+export function useFailureAttentionClock(details: RunDetails): number {
+	const [tick, setTick] = useState(() => ({ realMs: Date.now() }));
+	// Never read an instant older than the frame's own measurement: a fresh
+	// backend frame re-anchors the clock even before this hook's next timer.
+	const realNowMs = Math.max(tick.realMs, details.measuredAtRealMs);
+	const modelNowMs =
+		details.measuredAtMs + (realNowMs - details.measuredAtRealMs);
+
+	useEffect(() => {
+		const expiryModelMs = nextSubagentFailureExpiryMs(
+			details.subagents,
+			modelNowMs,
+		);
+		if (expiryModelMs === null) return;
+		const expiryRealMs =
+			details.measuredAtRealMs + (expiryModelMs - details.measuredAtMs);
+		const delayMs = Math.max(0, expiryRealMs - Date.now());
+		const timer = setTimeout(() => {
+			setTick({ realMs: Date.now() });
+		}, delayMs);
+		return () => clearTimeout(timer);
+	}, [
+		details.subagents,
+		details.measuredAtMs,
+		details.measuredAtRealMs,
+		modelNowMs,
+	]);
+
+	return modelNowMs;
+}
+
 export function useChildRowClock(
 	row: SubagentRow,
 	/**
