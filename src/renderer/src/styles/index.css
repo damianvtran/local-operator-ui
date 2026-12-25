@@ -4246,26 +4246,6 @@ html:not([data-glass]):has([data-workspace-inset])
 	background-color: var(--picker-header-ground);
 }
 
-/* Out-of-flow dissolve band below a non-glass 28px heading: a two-line row
- * passing underneath can otherwise leave its price/context line half-sliced
- * against the header's hard bottom edge. Visually dissolves that slice into the
- * header ground without changing header box geometry, row pitch, or click
- * targets. Window glass already separates layers with backdrop blur on the
- * heading, so the fade is scoped to `html:not([data-glass])` and never runs there. */
-html:not([data-glass]) .picker-sticky-heading::after {
-	content: "";
-	position: absolute;
-	inset-inline: 0;
-	top: 100%;
-	height: 10px;
-	pointer-events: none;
-	background: linear-gradient(
-		to bottom,
-		var(--picker-header-ground),
-		color-mix(in srgb, var(--picker-header-ground) 0%, transparent)
-	);
-}
-
 html[data-glass]
 	[data-quick-picker][data-picker-placement="anchored"]
 	.picker-sticky-heading {
