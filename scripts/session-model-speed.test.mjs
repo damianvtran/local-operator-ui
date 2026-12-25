@@ -217,25 +217,60 @@ test("modelCoverage sums decode calls across rows for the legend", () => {
 });
 
 test("coverage legend is silent on full coverage, explicit on partial or zero", () => {
-	assert.equal(modelSpeedCoverageLegend({ calls: 45, covered: 45 }), null);
-	assert.equal(modelSpeedCoverageLegend({ calls: 0, covered: 0 }), null);
+	const full = { calls: 45, covered: 45 };
+	const none = { calls: 0, covered: 0 };
+	assert.equal(modelSpeedCoverageLegend(full, full), null);
+	assert.equal(modelSpeedCoverageLegend(none, none), null);
+	assert.equal(
+		modelSpeedCoverageLegend(none, { calls: 12, covered: 7 }),
+		"Wall rate over 7 of 12 calls.",
+	);
 
-	const partial = modelSpeedCoverageLegend({ calls: 1234, covered: 1000 });
+	const partial = modelSpeedCoverageLegend(
+		{ calls: 1234, covered: 1000 },
+		{ calls: 1234, covered: 1234 },
+	);
 	assert.equal(
 		partial,
 		"Generation rate measured for 1,000 of 1,234 calls in this session; — means no measured generation window.",
 	);
 	assert.equal(
-		modelSpeedCoverageLegend({ calls: 45, covered: 20 }),
+		modelSpeedCoverageLegend(
+			{ calls: 45, covered: 20 },
+			{ calls: 45, covered: 45 },
+		),
 		"Generation rate measured for 20 of 45 calls in this session; — means no measured generation window.",
 	);
 
-	const zero = modelSpeedCoverageLegend({ calls: 45, covered: 0 });
+	const zero = modelSpeedCoverageLegend(
+		{ calls: 45, covered: 0 },
+		{ calls: 45, covered: 45 },
+	);
 	assert.equal(
 		zero,
 		"No call in this session has a measured generation window yet, so the decode rate reads — rather than 0 tok/s.",
 	);
 	assert.ok(zero.includes(UNKNOWN));
+
+	// Full decode + partial wall: wall subset denominator must be stated too.
+	const wallOnly = modelSpeedCoverageLegend(
+		{ calls: 10, covered: 10 },
+		{ calls: 10, covered: 7 },
+	);
+	assert.equal(wallOnly, "Wall rate over 7 of 10 calls.");
+	assert.ok(wallOnly.includes("7") && wallOnly.includes("10"));
+
+	// Partial decode + partial wall: BOTH clauses in one legend string.
+	const both = modelSpeedCoverageLegend(
+		{ calls: 45, covered: 20 },
+		{ calls: 45, covered: 30 },
+	);
+	assert.ok(both.includes("Generation rate measured for 20 of 45 calls"));
+	assert.ok(both.includes("Wall rate over 30 of 45 calls."));
+	assert.equal(
+		both,
+		"Generation rate measured for 20 of 45 calls in this session; — means no measured generation window. Wall rate over 30 of 45 calls.",
+	);
 
 	// The definition line is separate from coverage so full coverage still
 	// explains BOTH columns at a glance.

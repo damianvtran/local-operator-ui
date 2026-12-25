@@ -13787,12 +13787,16 @@ export function desktopEndpoint(request: DesktopRequest): {
 		 * ledger scan" cannot have one honest budget.
 		 *
 		 * `days` rides the query ONLY when the caller names it. `/analytics`
-		 * passes an explicit `days`, so its query string keeps the exact param
-		 * order `analytics.get` resolves from (`days`, `session_id`, `since_ms`,
-		 * `until_ms`). `/session`'s Model speed section deliberately omits it:
-		 * the backend's `days` default is `None`, and injecting `days=30` here
-		 * would silently cut off the older calls of a resumed session even
-		 * though `session_id` is indexed (`idx_calls_session`).
+		 * passes explicit `days`/`since_ms`/`until_ms` bounds because its toolbar
+		 * is a time window, so its query string keeps the exact param order
+		 * `analytics.get` resolves from (`days`, `session_id`, `since_ms`,
+		 * `until_ms`). `/session` has no time-window control: its Model speed
+		 * section deliberately omits `days` so it states the same raw-ledger
+		 * scope as `sessions.report` (and `store.model_rates(session_id=...)`'s
+		 * own unbounded-by-client default), rather than stacking a second
+		 * client-side time filter on top of whatever ledger retention the
+		 * operator configured (default pruning keeps `DEFAULT_RETENTION_DAYS`
+		 * on hourly maintenance, and `retention_days` is configurable).
 		 */
 		case "analytics.models": {
 			const query = new URLSearchParams();

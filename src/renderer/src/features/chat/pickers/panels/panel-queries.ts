@@ -119,10 +119,12 @@ export const sessionReportQueryOptions = (
  *
  * Carries NO `days`, `sinceMs` or `untilMs`: the desktop URL builder omits
  * `days` when the caller does not pass it, and the backend's default is `None`
- * (`WHERE session_id = ?` on `idx_calls_session` alone). That covers every call
- * of a resumed session even when its first calls are older than 30 days, and
- * matches `sessionId` only — subagent sessions carry their own session ids and
- * are not folded in.
+ * (`WHERE session_id = ?` on `idx_calls_session` alone). `/session` has no
+ * time-window control, so this keeps the same raw-ledger scope as
+ * `sessions.report` and `store.model_rates(session_id=...)` rather than adding
+ * a client-side time filter on top of the operator's configured ledger
+ * retention (`retention_days`, pruned on maintenance). It matches `sessionId`
+ * only — subagent sessions carry their own session ids and are not folded in.
  *
  * A SEPARATE key from `sessionReportQueryOptions` and `analyticsModelsQueryOptions`,
  * and `staleTime: 0` like the report: the panel re-reads on open, and a slow

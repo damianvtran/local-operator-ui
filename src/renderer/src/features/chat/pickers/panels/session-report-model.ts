@@ -5,6 +5,7 @@ import type {
 	DesktopUsageAggregate,
 } from "../../../../../../shared/desktop-contract";
 import { channelBasisWords } from "../../session-status/session-cost";
+import type { RateCoverage } from "./analytics-model";
 import {
 	UNKNOWN,
 	formatCount,
@@ -100,31 +101,44 @@ export const modelSpeedDefinition = (): string =>
 	t("ui.chat.pickers.session_panel.model_speed_legend");
 
 /**
- * The decode coverage caveat for Model speed, or `null` when there is nothing
- * to warn about.
+ * The decode and wall coverage caveats for Model speed, or `null` when there
+ * is nothing to warn about.
  *
- * Silent on FULL decode coverage (and when there are no calls): "measured for
- * 42 of 42 calls" is noise beside the table. It speaks in the two states a
- * reader could otherwise misread — partial coverage, where a model's decode
- * figure speaks for only part of its calls, and zero coverage, where every
- * decode cell reads `—` rather than `0 tok/s`. (`modelCoverage` in
- * `analytics-model.ts` computes `coverage.decode` from the wire rows.)
+ * Silent on FULL coverage of a column (and when there are no calls): "measured
+ * for 42 of 42 calls" is noise beside the table. Each column speaks in the two
+ * states a reader could otherwise misread — partial coverage, where its rate
+ * speaks for only part of its calls, and zero coverage, where its cells read
+ * `—` rather than `0 tok/s` (wall states its covered/total count). (`modelCoverage`
+ * in `analytics-model.ts` computes `coverage.decode` and `coverage.wall` from
+ * the wire rows.)
  */
-export function modelSpeedCoverageLegend(coverage: {
-	calls: number;
-	covered: number;
-}): string | null {
-	if (coverage.calls <= 0 || coverage.covered >= coverage.calls) return null;
-	if (coverage.covered <= 0) {
-		return t("ui.chat.pickers.session_panel.model_speed_no_decode_windows", {
-			unknown: UNKNOWN,
-		});
+export function modelSpeedCoverageLegend(
+	decode: RateCoverage,
+	wall: RateCoverage,
+): string | null {
+	const parts: string[] = [];
+	if (decode.calls > 0 && decode.covered < decode.calls) {
+		parts.push(
+			decode.covered <= 0
+				? t("ui.chat.pickers.session_panel.model_speed_no_decode_windows", {
+						unknown: UNKNOWN,
+					})
+				: t("ui.chat.pickers.session_panel.model_speed_partial_coverage", {
+						covered: formatCount(decode.covered),
+						calls: formatCount(decode.calls),
+						unknown: UNKNOWN,
+					}),
+		);
 	}
-	return t("ui.chat.pickers.session_panel.model_speed_partial_coverage", {
-		covered: formatCount(coverage.covered),
-		calls: formatCount(coverage.calls),
-		unknown: UNKNOWN,
-	});
+	if (wall.calls > 0 && wall.covered < wall.calls) {
+		parts.push(
+			t("ui.chat.pickers.analytics_model.wall_rate_over_of_calls", {
+				formatcount: formatCount(wall.covered),
+				formatcount2: formatCount(wall.calls),
+			}),
+		);
+	}
+	return parts.length > 0 ? parts.join(" ") : null;
 }
 
 /**

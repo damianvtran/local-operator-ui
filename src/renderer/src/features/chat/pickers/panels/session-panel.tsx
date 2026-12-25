@@ -321,7 +321,14 @@ const ModelSpeedTable: FC<{
 	useI18nLocale();
 	if (error) return <PanelNotice kind="unavailable" text={error} />;
 	if (loading || rows === null) {
-		return <PanelSkeleton shape="table" rows={3} />;
+		// Reserve the measured populated body height (header + 3 rows + two-line
+		// legend ≈ 202px) so resolving rates do not push `By purpose` down (~76px
+		// CLS); `min-height` never clips a taller locale's content.
+		return (
+			<div className={cn("min-h-[202px]")}>
+				<PanelSkeleton shape="table" rows={3} />
+			</div>
+		);
 	}
 	if (rows.length === 0) {
 		return (
@@ -332,7 +339,11 @@ const ModelSpeedTable: FC<{
 		);
 	}
 	const tableRows = modelRateRows(rows);
-	const coverageLegend = modelSpeedCoverageLegend(modelCoverage(rows).decode);
+	const coverage = modelCoverage(rows);
+	const coverageLegend = modelSpeedCoverageLegend(
+		coverage.decode,
+		coverage.wall,
+	);
 	const columns: Column<ModelRow>[] = [
 		{
 			key: "model",
