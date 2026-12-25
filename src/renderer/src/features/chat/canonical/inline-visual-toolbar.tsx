@@ -16,7 +16,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { showErrorToast } from "@shared/utils/toast-manager";
 import { Check, type LucideIcon } from "lucide-react";
-import { type Ref, useEffect, useState } from "react";
+import { type CSSProperties, type Ref, useEffect, useState } from "react";
 
 export type InlineVisualAction = {
 	id: string;
@@ -47,6 +47,8 @@ export type InlineVisualToggle = {
 const TOOLBAR_CONTROL = 28;
 const TOOLBAR_GAP = 2;
 const TOOLBAR_PADDING = 2;
+/** The strip's own height: one 28px control row inside 2px of padding. */
+export const TOOLBAR_HEIGHT = TOOLBAR_CONTROL + TOOLBAR_PADDING * 2;
 
 /** Width in px the toolbar strip covers for `count` controls (0 when empty). */
 export function inlineToolbarWidth(count: number): number {
@@ -54,6 +56,36 @@ export function inlineToolbarWidth(count: number): number {
 	return (
 		count * TOOLBAR_CONTROL + (count - 1) * TOOLBAR_GAP + TOOLBAR_PADDING * 2
 	);
+}
+
+/**
+ * Narrowest caption text column (px) that still reads as a title beside the
+ * hover toolbar. Below it the caption leaves the toolbar's top line instead:
+ * in the 172px Compact view a 122px caption reserved all 122px for the strip,
+ * rendered its title one glyph per line and still sat under the controls
+ * (design re-check D6).
+ */
+export const CAPTION_MIN_TEXT = 128;
+
+/**
+ * How a figure caption clears the hover toolbar that shares its top line.
+ *
+ * A caption wide enough for both reserves the strip's real width inline-end,
+ * so no glyph ever sits under the controls. When that reserve would leave
+ * less than `CAPTION_MIN_TEXT` for the title, the inline reserve is dropped
+ * and the caption starts below `TOOLBAR_HEIGHT` instead: the title keeps the
+ * caption's full width and the strip keeps its own band. A caption not yet
+ * measured (`captionWidth` 0: server render, first paint) keeps the inline
+ * reserve, the layout every figure starts from.
+ */
+export function captionClearance(
+	reserve: number,
+	captionWidth: number,
+): CSSProperties {
+	if (reserve <= 0) return {};
+	if (captionWidth > 0 && captionWidth - reserve < CAPTION_MIN_TEXT)
+		return { paddingBlockStart: TOOLBAR_HEIGHT };
+	return { paddingInlineEnd: reserve };
 }
 
 export function InlineVisualToolbar({

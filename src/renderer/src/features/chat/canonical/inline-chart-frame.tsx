@@ -13,6 +13,7 @@ import { Disclosure } from "@shared/components/ui/disclosure";
 import { currentLocale, t, textDirectionFor } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
+import { readFontScaleFromDocument } from "@shared/themes/font-scale";
 import {
 	type CSSProperties,
 	type KeyboardEvent as ReactKeyboardEvent,
@@ -28,7 +29,7 @@ import {
 } from "react";
 import { isolateValue } from "../../../../../i18n/bidi";
 import { type Ticks, compactTicks, withUnit } from "./inline-chart-model";
-import { inlineToolbarWidth } from "./inline-visual-toolbar";
+import { captionClearance, inlineToolbarWidth } from "./inline-visual-toolbar";
 
 /* Server rendering (the transcript tests render static markup) has no layout;
    React 18 warns for a layout effect there, and nothing needs measuring. */
@@ -78,12 +79,13 @@ export function isHighlighted(
 }
 
 /**
- * The chart's content-box width, measured BEFORE the first paint (layout
+ * An element's content-box width, measured BEFORE the first paint (layout
  * effect) and kept current with a ResizeObserver, so the SVG is drawn at its
  * real pixel size rather than a fixed viewBox stretched flat. Also observes
  * root `data-font-family` / `data-font-scale` mutations and `document.fonts`
  * `loadingdone` so axis label measurements re-run after font switches or async
- * webfont decode.
+ * webfont decode. Figure captions use it too, to decide their toolbar
+ * clearance (`useCaptionClearance`).
  */
 export function useMeasuredWidth<T extends HTMLElement>() {
 	const ref = useRef<T>(null);
@@ -142,9 +144,19 @@ export function useMergedRef<T>(
 
 let measuringContext: CanvasRenderingContext2D | null | undefined;
 /**
- * Width of `text` at the 12px meta step in `fontFamily`, from a real canvas
- * `measureText` wherever a document exists; the spec's 6.6px-per-character
- * estimate only where there is no canvas at all (server render, jsdom).
+ * The size `text-meta` renders at: 0.8125rem = 13px against the 16px root,
+ * before `--lo-font-scale` (read at measure time). Every axis, row and column
+ * label these modules measure is drawn at `text-meta`, so this is the size it
+ * must be measured at: the old 12px step under-sized every label by ~8%, and
+ * a highlighted heatmap row label ("Wednesday", semibold, rendered 73.48px)
+ * began 4.48px past the SVG's left edge (design re-check D1).
+ */
+const META_FONT_PX = 13;
+/**
+ * Width of `text` at the rendered meta size in `fontFamily`, from a real
+ * canvas `measureText` wherever a document exists; the spec's 6.6px-per
+ * character estimate only where there is no canvas at all (server render,
+ * jsdom).
  *
  * Two traps this avoids (the relay shipped one of them): the canvas is built
  * lazily on the first measurement, which happens after mount, so a server
@@ -169,7 +181,8 @@ export function textWidth(
 	// `weight` is only passed when a label is drawn in a non-regular face
 	// (highlighted labels are semibold, and wider), so callers can reserve the
 	// extra room instead of letting the bold text clip at the plot edge.
-	measuringContext.font = `${weight ? `${weight} ` : ""}12px ${fontFamily || "sans-serif"}`;
+	const px = Math.round(META_FONT_PX * readFontScaleFromDocument() * 100) / 100;
+	measuringContext.font = `${weight ? `${weight} ` : ""}${px}px ${fontFamily || "sans-serif"}`;
 	return measuringContext.measureText(text).width;
 }
 
@@ -982,6 +995,17 @@ export function ChartHighlights({
 	);
 }
 
+/**
+ * How a figure caption clears the hover toolbar that shares its top line
+ * (`captionClearance`), from the caption's own measured width. The caption's
+ * box IS the figure's content width (padding sits inside `clientWidth`), so
+ * the measurement never feeds back on the reserve it decides.
+ */
+export function useCaptionClearance<T extends HTMLElement>(reserve: number) {
+	const [ref, width] = useMeasuredWidth<T>();
+	return [ref, captionClearance(reserve, width)] as const;
+}
+
 /** Title, then the 16px unit/legend row (spec section 1, block rhythm). */
 export function ChartHeader({
 	title,
@@ -1001,17 +1025,20 @@ export function ChartHeader({
 	 */
 	reserveEnd?: number;
 }) {
+	const reserve = reserveEnd ?? inlineToolbarWidth(2);
+	const [captionRef, captionStyle] = useCaptionClearance<HTMLElement>(reserve);
 	return (
 		<>
 			{/* The trailing pad reserves the hover-toolbar strip so a long title
 			    never sits under the export controls (design review D6: a fixed
-			    `pe-24` was narrower than a 4-5 control toolbar). */}
+			    `pe-24` was narrower than a 4-5 control toolbar); a caption too
+			    narrow to keep a readable title beside it starts below the strip
+			    instead (design re-check D6). */}
 			<figcaption
 				id={titleId}
+				ref={captionRef}
 				className="wrap-anywhere font-semibold text-ink"
-				style={{
-					paddingInlineEnd: reserveEnd ?? inlineToolbarWidth(2),
-				}}
+				style={captionStyle}
 			>
 				{title}
 			</figcaption>

@@ -1506,8 +1506,8 @@ test("label widths come from a real canvas measureText once mounted", async () =
 			"axis labels went through measureText",
 		);
 		assert.ok(
-			calls.every(([font]) => font.startsWith("12px ")),
-			"measured at the 12px meta step",
+			calls.every(([font]) => font.startsWith("13px ")),
+			"measured at the rendered 13px text-meta size",
 		);
 		// At 12px/char the shown boxes are disjoint; with the 6.6px estimate the
 		// planner would have packed in more labels than fit, so this discriminates.
@@ -1528,15 +1528,19 @@ test("label widths come from a real canvas measureText once mounted", async () =
 	}
 });
 
-test("a highlighted heatmap row label sizes the gutter for its bold weight, so it never clips (design review D1)", async () => {
+test("a highlighted heatmap row label sizes the gutter for its bold weight at the rendered 13px size, so it never clips (design review D1)", async () => {
 	const original = window.HTMLCanvasElement.prototype.getContext;
+	const fonts = [];
 	const fake = {
 		font: "",
 		measureText(text) {
+			fonts.push(this.font);
 			// Highlighted labels are semibold, and semibold is wider; model that
-			// face the way a real canvas reports it.
+			// face the way a real canvas reports it, at the px size the font
+			// string asks for (the label's rendered `text-meta` = 13px).
+			const px = Number(/(\d+(?:\.\d+)?)px/.exec(this.font)?.[1] ?? 12);
 			const weight = this.font.startsWith("600 ") ? 1.25 : 1;
-			return { width: Array.from(text).length * 12 * weight };
+			return { width: Array.from(text).length * px * weight };
 		},
 	};
 	window.HTMLCanvasElement.prototype.getContext = () => fake;
@@ -1556,14 +1560,20 @@ test("a highlighted heatmap row label sizes the gutter for its bold weight, so i
 			},
 			760,
 		);
+		assert.ok(
+			fonts.includes("600 13px sans-serif"),
+			`the bold face is measured at the rendered meta size: ${[...new Set(fonts)]}`,
+		);
 		const label = [...svgOf(container).querySelectorAll("text")].find(
 			(node) => node.textContent === "Wednesday",
 		);
 		assert.ok(label, "the highlighted label survives truncation in full");
 		const x = Number(label.getAttribute("x"));
-		const boldWidth = "Wednesday".length * 12 * 1.25;
-		// End-anchored at x0 - 8: its left edge must sit inside the SVG. Sized
-		// from the regular face (108px) this label started 27px off-canvas.
+		// Rendered semibold at 13px (the DOM's measured bbox was 73.48px).
+		const boldWidth = "Wednesday".length * 13 * 1.25;
+		// End-anchored at x0 - 8: its left edge must sit inside the SVG. Measured
+		// at the old 12px step (67.5px bold) the gutter was 7.5px short of the
+		// real face, and the label began past the SVG's left edge.
 		assert.ok(
 			x - boldWidth >= -0.5,
 			`bold label starts at ${x - boldWidth} (anchor x ${x}, width ${boldWidth})`,
@@ -1571,11 +1581,56 @@ test("a highlighted heatmap row label sizes the gutter for its bold weight, so i
 		const regular = [...svgOf(container).querySelectorAll("text")].find(
 			(node) => node.textContent === "Monday",
 		);
-		assert.ok(Number(regular.getAttribute("x")) - "Monday".length * 12 >= -0.5);
+		assert.ok(
+			Number(regular.getAttribute("x")) - "Monday".length * 13 * 1.25 >= -0.5,
+		);
 	} finally {
 		window.HTMLCanvasElement.prototype.getContext = original;
 		chart.resetTextMeasurer();
 	}
+});
+
+test("a highlighted heatmap column label keeps clear of the SVG's right edge (design re-check D1)", async () => {
+	const container = await mount(
+		{
+			type: "heatmap",
+			title: "Traffic",
+			columns: ["Morning", "Afternoon", "Evening"],
+			rowLabels: ["Mon", "Tue"],
+			rows: [
+				[1, 2, 3],
+				[4, 5, 6],
+			],
+			highlightColumns: ["Evening"],
+		},
+		760,
+	);
+	const width = 760;
+	const boxes = [
+		...svgOf(container).querySelectorAll("text[data-lo-chart-xlabel]"),
+	].map((node) => {
+		const w = chart.textWidth(node.textContent, "");
+		const [left, right] = chart.labelBox(
+			Number(node.getAttribute("x")),
+			w,
+			node.getAttribute("text-anchor"),
+		);
+		return {
+			text: node.textContent,
+			left,
+			right,
+			highlighted: node.getAttribute("data-lo-chart-highlight"),
+		};
+	});
+	const last = boxes.at(-1);
+	assert.equal(last.text, "Evening");
+	assert.equal(last.highlighted, "true");
+	// End-anchored: flush at the SVG width its ink touched the edge exactly.
+	assert.ok(
+		last.right <= width - 4 + 1e-9,
+		`last column label ends at ${last.right} of ${width}`,
+	);
+	assert.ok(last.left >= 0, `last column label starts at ${last.left}`);
 });
 
 test("tooltip placement: clamped inside the plot; the donut's sits beside the ring", () => {

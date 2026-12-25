@@ -940,6 +940,62 @@ test("figure captions reserve the hover toolbar's real width (D6)", async () => 
 	);
 });
 
+test("a caption too narrow to keep a readable title beside the toolbar drops below it (D6 re-check)", async () => {
+	// The 172px Compact figure is ~122px wide: reserving the 122px strip inline
+	// left zero px for the title (one glyph per line, still under the strip).
+	const narrow = await mount(TABLE, 172);
+	const narrowCaption = narrow.querySelector("figcaption");
+	assert.match(
+		narrowCaption.getAttribute("style"),
+		/padding-block-start: 32px/,
+		narrowCaption.getAttribute("style"),
+	);
+	assert.doesNotMatch(
+		narrowCaption.getAttribute("style") ?? "",
+		/padding-inline-end/,
+	);
+	// Widths that fit title and strip together keep the inline reserve.
+	const wide = await mount(TABLE, 320);
+	assert.match(
+		wide.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 122px/,
+	);
+	// 320 - 152 (Clear filters joins) = 168px still holds the 128px minimum.
+	await click(wide.querySelector('[data-lo-visual-toggle="search"]'));
+	await setSearch(wide.querySelector('input[type="search"]'), "e");
+	assert.match(
+		wide.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 152px/,
+	);
+	// 260 - 152 = 108px does not: the caption steps below the strip instead.
+	const tight = await mount(TABLE, 260);
+	await click(tight.querySelector('[data-lo-visual-toggle="search"]'));
+	await setSearch(tight.querySelector('input[type="search"]'), "e");
+	const tightCaption = tight.querySelector("figcaption");
+	assert.match(
+		tightCaption.getAttribute("style"),
+		/padding-block-start: 32px/,
+		tightCaption.getAttribute("style"),
+	);
+	assert.doesNotMatch(
+		tightCaption.getAttribute("style") ?? "",
+		/padding-inline-end/,
+	);
+	// Chart captions (62px strip) keep the inline reserve at 360 and step
+	// below it at the narrow Compact width: 172 - 62 = 110px < 128px.
+	const chart360 = await mount(BAR, 360);
+	assert.match(
+		chart360.querySelector("figcaption").getAttribute("style"),
+		/padding-inline-end: 62px/,
+	);
+	const chartNarrow = await mount(BAR, 172);
+	assert.match(
+		chartNarrow.querySelector("figcaption").getAttribute("style"),
+		/padding-block-start: 32px/,
+		chartNarrow.querySelector("figcaption").getAttribute("style"),
+	);
+});
+
 // ---- interactive table -------------------------------------------------------
 
 const TABLE = {

@@ -23,6 +23,7 @@ import {
 	Search,
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useCaptionClearance } from "./inline-chart-frame";
 import {
 	type SortDirection,
 	copyTextToClipboard,
@@ -347,6 +348,13 @@ export function InlineTable({ value }: { value: Table }) {
 		],
 		[value.columns, visibleRows, hasActiveFilters],
 	);
+	/* The hover toolbar shares the caption's top line: reserve its real width
+	   (search toggle + export actions, plus Clear filters while a view is
+	   active), or start below the strip when the caption is too narrow to
+	   keep a readable title beside it (D6, design re-check). */
+	const [captionRef, captionStyle] = useCaptionClearance<HTMLElement>(
+		inlineToolbarWidth(1 + actions.length),
+	);
 	return (
 		<figure
 			className="group/inline relative min-w-0"
@@ -354,13 +362,9 @@ export function InlineTable({ value }: { value: Table }) {
 		>
 			<figcaption
 				id={titleId}
+				ref={captionRef}
 				className="mb-3 wrap-anywhere font-semibold text-ink"
-				style={{
-					// The hover toolbar covers the title's trailing end: reserve its
-					// real width (toggle + export actions, plus Clear filters while
-					// a view is active) so it never overlaps the caption (D6).
-					paddingInlineEnd: inlineToolbarWidth(1 + actions.length),
-				}}
+				style={captionStyle}
 			>
 				{value.title}
 			</figcaption>

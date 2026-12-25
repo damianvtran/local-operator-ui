@@ -55,6 +55,10 @@ import { InlineVisualToolbar } from "./inline-visual-toolbar";
 const CELL_GAP = 2;
 const CELL_RADIUS = 3;
 const BOTTOM = 24;
+/* Trailing px kept between the last column label and the SVG's right edge:
+   end-anchored flush at `width` its ink touched the edge exactly and read as
+   clipped (design re-check D1). */
+const LABEL_TRAIL = 4;
 
 /**
  * The ramp's low end: the accent's share of the mix at the domain minimum.
@@ -143,7 +147,8 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		/* Row and column labels turn semibold when highlighted, and semibold is
 		   wider: measure BOTH weights and take the wider one, so neither the
 		   gutter (`x0`) nor a column slot can clip the bold text at the SVG
-		   edge and truncation is honest in either weight (design review D1). */
+		   edge and truncation is honest in either weight (design review D1).
+		   `textWidth` measures at the rendered 13px meta size (re-check D1). */
 		const measure = (text: string) =>
 			Math.max(textWidth(text, font, 400), textWidth(text, font, 600));
 		const cap = Math.max(48, Math.floor(width * 0.3));
@@ -153,7 +158,9 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		const slot = plotWidth / Math.max(1, columns);
 		/* Column labels, planned on their real boxes (planXLabels). Inner
 		   columns centre on their cell; the first and last anchor at the plot's
-		   outer cell edges (start / end), the way line charts anchor theirs.
+		   outer cell edges (start / end), the way line charts anchor theirs,
+		   with the last held LABEL_TRAIL clear of the SVG edge so a bold label
+		   never ends flush against it.
 		   WHY: a centred edge label only has room for one slot inside the
 		   chart, so on a dense heatmap (24 hourly columns) the last label
 		   truncated to a bare `…` (code review R9, cross-surface C2). Anchored
@@ -166,7 +173,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 				last > 0 && column === 0
 					? x0
 					: last > 0 && column === last
-						? x0 + columns * slot
+						? x0 + columns * slot - LABEL_TRAIL
 						: x0 + (column + 0.5) * slot,
 			),
 			anchors: value.columns.map((_, column) =>
@@ -176,7 +183,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 						? ("end" as const)
 						: ("middle" as const),
 			),
-			bounds: [0, width],
+			bounds: [0, width - LABEL_TRAIL],
 			measure,
 		});
 		return {

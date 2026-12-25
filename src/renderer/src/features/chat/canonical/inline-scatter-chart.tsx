@@ -440,7 +440,9 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 							layout.points.forEach(({ x, y }, index) => {
 								const name = pointName(index);
 								if (!name || !pointHighlighted(index)) return;
-								const w = textWidth(name, font);
+								// The callout draws in `font-semibold`, so it is
+								// measured in that face, not the regular one.
+								const w = textWidth(name, font, 600);
 								const anchor: "start" | "end" =
 									x + 9 + w > layout.x1 ? "end" : "start";
 								const tx = anchor === "end" ? x - 8 : x + 8;
