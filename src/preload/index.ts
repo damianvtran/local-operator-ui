@@ -1456,9 +1456,20 @@ const api = {
 			ipcRenderer.invoke("browser-new-tab", sessionId ?? null, presentation),
 		/** A local web link the user clicked (a preview on their own machine): main
 		 * opens it in a new user tab attributed to `sessionId` and already loading
-		 * the URL. The OS door keeps refusing these hosts. */
-		openUrl: (url: string, sessionId?: string | null): Promise<unknown> =>
-			ipcRenderer.invoke("browser-open-url", url, sessionId ?? null),
+		 * the URL. The OS door keeps refusing these hosts. `presentation` fences the
+		 * intent like `newTab`'s: a hand-off in progress (or a stale stamp) answers
+		 * `false` instead of opening a tab. */
+		openUrl: (
+			url: string,
+			sessionId?: string | null,
+			presentation?: BrowserPresentationIdentity,
+		): Promise<unknown> =>
+			ipcRenderer.invoke(
+				"browser-open-url",
+				url,
+				sessionId ?? null,
+				presentation,
+			),
 		/** The strip's actions menu: a native popup owned by main (LOH-13
 		 * operator report). The request is validated there; the answer is the
 		 * selected item id or null for a dismissal. */

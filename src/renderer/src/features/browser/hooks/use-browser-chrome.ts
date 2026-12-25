@@ -173,6 +173,13 @@ export interface BrowserChromeState {
 	tabs: BrowserTabView[];
 	activeTabId: number | null;
 	url: string;
+	/** The URL a user-link click asked the ACTIVE tab to load, until that load
+	 * commits or fails (main's `openUserUrl`, projected from `chromeState()`).
+	 * Null on every other tab and whenever the active tab is not on its start
+	 * state. A SECOND SOURCE for `BrowserChrome.pendingUrl` beside the renderer's
+	 * own note for a submitted address-bar navigation. Optional for a host that
+	 * predates it: the local note alone still works without it. */
+	pendingUrl?: string | null;
 	title: string;
 	loading: boolean;
 	canGoBack: boolean;
@@ -386,6 +393,16 @@ export interface BrowserChrome {
 	state: BrowserChromeState | null;
 	/**
 	 * Where the user asked to go, while the tab has not committed it.
+	 *
+	 * TWO SOURCES, one answer. The renderer's own note covers an address the user
+	 * submitted in the URL bar (the note below); main's `chromeState().pendingUrl`
+	 * covers a user-LINK click (`openUserUrl`), where the renderer never saw an
+	 * address bar and the tab arrives at `about:blank` with no local note at all -
+	 * without this the chrome painted the New Tab start page over the in-flight
+	 * load, hid the native view and focused an empty URL bar. The local note wins
+	 * when it belongs to the active tab; otherwise the projection's own note is
+	 * used as-is (main projects it for the active tab only and clears it when the
+	 * load commits or fails).
 	 *
 	 * STATE rather than a ref inside the URL bar, because the placeholder that
 	 * publishes it has to appear in the same render as the loading state — a ref
@@ -720,7 +737,9 @@ export function useBrowserChrome(): BrowserChrome {
 	 */
 	const activeTabId = state?.activeTabId ?? null;
 	const pendingUrl =
-		pending && pending.tabId === activeTabId ? pending.url : null;
+		pending && pending.tabId === activeTabId
+			? pending.url
+			: (state?.pendingUrl ?? null);
 	const refusedUrl =
 		refused && refused.tabId === activeTabId ? refused.url : null;
 	const available = browserBridgeAvailable();

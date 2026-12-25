@@ -83,6 +83,8 @@ const bundle = await build({
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { useCanvasStore } from "./src/renderer/src/shared/store/canvas-store";
 			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
+			export { refreshBrowserProjection, readBrowserProjection } from "./src/renderer/src/features/browser/model/browser-projection-store";
+			export { t as translate } from "./src/renderer/src/shared/i18n";
 		`,
 		resolveDir: ROOT,
 	},
@@ -140,6 +142,9 @@ const {
 	useCanonicalSessionsStore,
 	useCanvasStore,
 	useUiPreferencesStore,
+	refreshBrowserProjection,
+	readBrowserProjection,
+	translate,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
@@ -149,14 +154,36 @@ const { openLocalWebLink, installLocalWebLinkRouter, activeConversationId } =
 	localWebLink;
 const { openUrlTarget } = linkOpen;
 
-/** The stub bridge: records what each door was asked to open. */
-function stubBridge({ openUrl, openExternal } = {}) {
+/** A neutral projection: no hand-off in flight, nothing presented. */
+const NEUTRAL_PROJECTION = {
+	tabs: [],
+	activeTabId: null,
+	url: "",
+	title: "",
+	loading: false,
+	canGoBack: false,
+	canGoForward: false,
+	pendingConsent: [],
+	approvals: [],
+	navFailure: null,
+	handoffPending: false,
+	presentation: null,
+	pendingUrl: null,
+};
+
+/**
+ * The stub bridge: records what each door was asked to open. `state` answers the
+ * browser projection read (`refreshBrowserProjection` publishes it, the real
+ * read path), neutral unless the caller supplies one.
+ */
+function stubBridge({ openUrl, openExternal, state } = {}) {
 	const calls = { openUrl: [], openExternal: [] };
 	bootstrap.window.api = {
 		browser: {
-			openUrl: async (url, sessionId) => {
+			state: async () => state ?? { ...NEUTRAL_PROJECTION },
+			openUrl: async (url, sessionId, presentation) => {
 				calls.openUrl.push([url, sessionId]);
-				return openUrl ? openUrl(url, sessionId) : {};
+				return openUrl ? openUrl(url, sessionId, presentation) : {};
 			},
 		},
 		openExternal: async (url) => {
@@ -165,6 +192,12 @@ function stubBridge({ openUrl, openExternal } = {}) {
 		},
 	};
 	return calls;
+}
+
+/** Publish a projection through the renderer's own read (`browser.state()`). */
+async function publishProjection() {
+	await refreshBrowserProjection();
+	return readBrowserProjection().state;
 }
 
 /** Put the displayed conversation (and its right-slot key) on the view. */
@@ -501,4 +534,115 @@ test("click router: auxclick button 1 is intercepted, button 0 is not; uninstall
 test("openLocalWebLink: with no browser bridge it is a no-op that succeeds", async () => {
 	bootstrap.window.api = {};
 	assert.equal(await openLocalWebLink("http://localhost:3000/"), true);
+});
+
+test("openLocalWebLink: a pending browser hand-off refuses the link before anything is prepared", async () => {
+	const calls = stubBridge({
+		state: { ...NEUTRAL_PROJECTION, handoffPending: true },
+	});
+	showConversation("conv-1");
+	bootstrap.window.location.hash = "#/chat";
+	useCanvasStore.setState({ conversations: {} });
+	useUiPreferencesStore.setState({ isRightCanvasOpen: false });
+	toasts.length = 0;
+	const published = await publishProjection();
+	assert.equal(
+		published?.handoffPending,
+		true,
+		"the shared projection reports the hand-off in progress",
+	);
+
+	assert.equal(await openUrlTarget("http://localhost:3000/"), false);
+	assert.deepEqual(
+		calls.openUrl,
+		[],
+		"no browser intent is sent during a hand-off",
+	);
+	assert.deepEqual(calls.openExternal, []);
+	assert.deepEqual(toasts, [
+		{
+			kind: "error",
+			message: translate("ui.notices.links.open_failed"),
+		},
+	]);
+	assert.notEqual(
+		toasts[0].message,
+		"ui.notices.links.open_failed",
+		"the catalogue answered the key, not the raw key",
+	);
+	assert.equal(
+		useCanvasStore.getState().conversations["conv-1"],
+		undefined,
+		"no pending canvas tab was prepared",
+	);
+	assert.equal(
+		useUiPreferencesStore.getState().isRightCanvasOpen,
+		false,
+		"nothing was revealed",
+	);
+
+	// Reset for the tests after this one: a neutral bridge and a fresh read.
+	stubBridge();
+	await publishProjection();
+});
+
+test("openLocalWebLink: main answering false (fence flipped) toasts, does not reveal, returns false", async () => {
+	const calls = stubBridge({ openUrl: async () => false });
+	showConversation("conv-1");
+	bootstrap.window.location.hash = "#/settings";
+	toasts.length = 0;
+	await publishProjection();
+
+	assert.equal(await openUrlTarget("http://localhost:3000/"), false);
+	assert.deepEqual(
+		calls.openUrl,
+		[["http://localhost:3000/", "conv-1"]],
+		"the intent reached main",
+	);
+	assert.deepEqual(calls.openExternal, []);
+	assert.deepEqual(toasts, [
+		{
+			kind: "error",
+			message: translate("ui.notices.links.open_failed"),
+		},
+	]);
+	assert.equal(
+		bootstrap.window.location.hash,
+		"#/settings",
+		"a refused open does not navigate to the browser route",
+	);
+});
+
+test("click router: an anchor inside a shadow root is found through the event's composed path", async () => {
+	const calls = stubBridge();
+	showConversation("conv-1");
+	bootstrap.window.location.hash = "#/chat";
+	useCanvasStore.setState({ conversations: {} });
+	useUiPreferencesStore.setState({ isRightCanvasOpen: false });
+	toasts.length = 0;
+	await publishProjection();
+	const uninstall = installLocalWebLinkRouter();
+	try {
+		const host = bootstrap.window.document.createElement("div");
+		const root = host.attachShadow({ mode: "open" });
+		root.innerHTML = '<a href="http://localhost:3000/shadow">in shadow</a>';
+		bootstrap.window.document.body.innerHTML = "";
+		bootstrap.window.document.body.appendChild(host);
+		const anchor = root.querySelector("a");
+		const event = new bootstrap.window.MouseEvent("click", {
+			bubbles: true,
+			cancelable: true,
+			composed: true,
+			button: 0,
+		});
+		// jsdom retargets `event.target` to the shadow HOST here; only the composed
+		// path still names the anchor.
+		anchor.dispatchEvent(event);
+		assert.equal(event.defaultPrevented, true, "the click is taken over");
+		assert.deepEqual(calls.openUrl, [
+			["http://localhost:3000/shadow", "conv-1"],
+		]);
+	} finally {
+		uninstall();
+	}
 });

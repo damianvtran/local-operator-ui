@@ -2222,10 +2222,14 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 	 * The Library's markdown detail viewer renders this editor with no
 	 * `conversationId` and no pane, so it has neither the click handler below nor
 	 * the hover strip - this handler WAS its only way to follow an http(s) link,
-	 * and `window.open` reaches the system browser through the main process's own
-	 * window guard. It is scoped to those hosts (the canvas host renders no
-	 * `onDoubleClick` at all): there a plain click already opens the link, and a
-	 * second press of the double-click is held by the `detail` guard.
+	 * and `window.open` sent the link at the OS browser through the main
+	 * process's own window guard (which refuses loopback/private hosts, so a
+	 * local preview link simply dead-ended). It now goes through `openUrlTarget`:
+	 * a local web link opens in the app's own browser, and a public URL keeps the
+	 * OS door. It is scoped to those hosts (the canvas host renders no
+	 * `onDoubleClick` at all): there a plain click already opens the link through
+	 * the same `openUrlTarget`, and a second press of the double-click is held by
+	 * the `detail` guard.
 	 *
 	 * `codec` hosts were already a no-op here and stay one: a source-preserving
 	 * draft owns its own link handling.
@@ -2249,7 +2253,7 @@ const WysiwygMarkdownEditorComponent: FC<WysiwygMarkdownEditorProps> = ({
 
 			if (linkElement?.href) {
 				event.preventDefault();
-				window.open(linkElement.href, "_blank", "noopener,noreferrer");
+				void openUrlTarget(linkElement.href);
 			}
 		},
 		[codec],

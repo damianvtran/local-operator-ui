@@ -3590,6 +3590,12 @@ async function initializeBrowserHost(
 					// frame is a main-frame refusal, which is the one that changes the state the
 					// chrome shows.
 					if (!isMainFrame) return;
+					// A failed load ends the pending destination `openUserUrl` recorded: the
+					// load will not commit, so a lingering note would keep the start page
+					// suppressed over the failure panel. Unconditional for main-frame
+					// failures (not only reportable ones): an aborted navigation ends the
+					// attempt just as an ERR_CONNECTION_REFUSED does.
+					host.clearPendingUrl(tabId);
 					// The remote document CANNOT report this: a refused main-frame load leaves
 					// Chromium's own blank surface in the view, so the reason travels in the
 					// projection and the chrome paints it (design round 1, D1).
@@ -3625,6 +3631,9 @@ async function initializeBrowserHost(
 				// The tab is on a document now, so whatever the last navigation was refused
 				// for no longer describes what is on screen.
 				host.clearLoadFailure(tabId);
+				// The load this URL was pending for has committed; the projection's `url`
+				// (this very document) is the truth from here.
+				host.clearPendingUrl(tabId);
 				host.tabFavicons.onNavigate(tabId, url);
 				webauthn.cancelForTab(tabId);
 				nativePasskeyNotice.clearTab(tabId);
@@ -3689,6 +3698,8 @@ async function initializeBrowserHost(
 				host.setPageFocused(tabId, false);
 				// A failure recorded against a tab whose view died describes nothing.
 				host.clearLoadFailure(tabId);
+				// Nor does a destination a dead view will never commit.
+				host.clearPendingUrl(tabId);
 				// The same release the registry's own close performs. A view that is
 				// already destroyed makes the detach's own `try` a no-op and the child-view
 				// removal a no-op too, so this is safe to run on a death we did not ask for.

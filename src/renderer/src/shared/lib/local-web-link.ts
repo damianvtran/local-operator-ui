@@ -21,11 +21,14 @@
  * elsewhere. Only the renderer knows which conversation is displayed, which is
  * why the attribution is decided here.
  *
- * THREE CALLERS, ONE RULE: `openUrlTarget` (the link toolbar, canvas markdown
- * links), and the document-level click router installed from `main.tsx`, which
- * catches plain anchor clicks in every renderer (transcript anchors, project
- * markdown, team-bridge markdown) without editing each one.
+ * CALLERS, ONE RULE: `openUrlTarget` (the transcript link toolbar's Open, the
+ * canvas WYSIWYG editor's click handler, the no-canvas host's double-click,
+ * the selection bubble's and the text-selection control's Open, attachment
+ * web-URL clicks), and the document-level click router installed from `main.tsx`,
+ * which catches plain anchor clicks in every renderer (transcript anchors,
+ * project markdown, team-bridge markdown) without editing each one.
  */
+import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import { t } from "@shared/i18n";
 import {
 	panelIdentityOfView,
@@ -133,16 +136,40 @@ function prepareSurfaceReveal(): () => void {
 /**
  * Open a local web link in the app's own browser and reveal it.
  *
- * Answers whether the open succeeded; a refusal or failure is toasted with the
- * main process's own message (`unwrapIpcErrorMessage`) so the press cannot look
- * broken. `true` outside Electron (no bridge): there is nothing to open with.
+ * Answers whether the open succeeded; a refusal or failure is toasted so the
+ * press cannot look broken. The main process's own message is shown for a thrown
+ * invoke (`unwrapIpcErrorMessage`); a refusal main answered as `false` or a
+ * pending hand-off is toasted with the generic failure sentence. `true` outside
+ * Electron (no bridge): there is nothing to open with.
+ *
+ * THE HAND-OFF FENCE, twice. A browser hand-off in progress reserves the surface
+ * and refuses new browser intents, so the shared projection is read FIRST: while
+ * `handoffPending` is true nothing is prepared and nothing is opened. Main fences
+ * `browser-open-url` the same way (`acceptsBrowserAction`, with the projection's
+ * `presentation` stamp), and an invoke that answers exactly `false` is that
+ * refusal - toasted, no reveal. (The fence can still flip between the read and
+ * the invoke: main refuses, and the pending canvas tab prepared below stays as
+ * the browser's own unavailable state, the same end state a failed open leaves.)
  */
 export async function openLocalWebLink(url: string): Promise<boolean> {
 	const open = window.api?.browser?.openUrl;
 	if (typeof open !== "function") return true;
+	const projection = readBrowserProjection().state;
+	if (projection?.handoffPending === true) {
+		showErrorToast(t("ui.notices.links.open_failed"));
+		return false;
+	}
 	const reveal = prepareSurfaceReveal();
 	try {
-		await open(url, activeConversationId());
+		const outcome = await open(
+			url,
+			activeConversationId(),
+			projection?.presentation ?? undefined,
+		);
+		if (outcome === false) {
+			showErrorToast(t("ui.notices.links.open_failed"));
+			return false;
+		}
 	} catch (error) {
 		// The invoke envelope AND the caught error's own `Error: ` prefix are the
 		// wire's framing, not a sentence for a person (`ipc-error-message.ts`).
@@ -154,6 +181,24 @@ export async function openLocalWebLink(url: string): Promise<boolean> {
 	}
 	reveal();
 	return true;
+}
+
+/**
+ * The anchor a click landed on, or null.
+ *
+ * `composedPath()` FIRST, because `event.target` is retargeted to the shadow HOST
+ * for a click inside a shadow root: the anchor the person clicked is only named
+ * by the event's own path. `closest("a[href]")` on the target stays as the
+ * fallback for events without a composed path.
+ */
+function anchorOf(event: MouseEvent): HTMLAnchorElement | null {
+	for (const node of event.composedPath?.() ?? []) {
+		if (node instanceof HTMLAnchorElement && node.hasAttribute("href"))
+			return node;
+	}
+	const target = event.target;
+	const anchor = target instanceof Element ? target.closest("a[href]") : null;
+	return anchor instanceof HTMLAnchorElement ? anchor : null;
 }
 
 /**
@@ -169,10 +214,13 @@ export function installLocalWebLinkRouter(): () => void {
 	if (typeof document === "undefined") return () => {};
 	const route = (event: MouseEvent): void => {
 		if (event.defaultPrevented) return;
-		const target = event.target;
-		const anchor = target instanceof Element ? target.closest("a[href]") : null;
-		if (!(anchor instanceof HTMLAnchorElement)) return;
-		if (anchor.closest('[contenteditable="true"]')) return;
+		const anchor = anchorOf(event);
+		if (!anchor) return;
+		if (
+			anchor.closest('[contenteditable="true"]') ||
+			anchor.isContentEditable === true
+		)
+			return;
 		const local = localWebUrl(anchor.getAttribute("href"));
 		if (local === null) return;
 		event.preventDefault();

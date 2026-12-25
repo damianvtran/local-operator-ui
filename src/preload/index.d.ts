@@ -292,8 +292,14 @@ declare global {
 					presentation?: BrowserPresentationIdentity,
 				) => Promise<unknown>;
 				/** A local web link the user clicked: main opens it in a new user tab
-				 * already loading `url`, attributed to `sessionId` (null when absent). */
-				openUrl: (url: string, sessionId?: string | null) => Promise<unknown>;
+				 * already loading `url`, attributed to `sessionId` (null when absent).
+				 * `presentation` is the hand-off fence `newTab` carries; main answers
+				 * `false` for a refused intent. */
+				openUrl: (
+					url: string,
+					sessionId?: string | null,
+					presentation?: BrowserPresentationIdentity,
+				) => Promise<unknown>;
 				closeTab: (
 					tabId: number,
 					presentation?: BrowserPresentationIdentity,

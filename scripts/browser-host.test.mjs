@@ -2260,7 +2260,7 @@ test("openUserUrl: a local web link opens in a new user tab, attributed, with no
 	assert.equal(unattributed.tabs.at(-1).sessionId, null);
 });
 
-test("openUserUrl: only http(s) URLs; everything else is refused as nav_failed", async () => {
+test("openUserUrl: only local http(s) URLs; everything else is refused as nav_failed", async () => {
 	const { host, registry } = makeHost();
 	const before = registry.snapshot().length;
 	for (const raw of [
@@ -2268,6 +2268,12 @@ test("openUserUrl: only http(s) URLs; everything else is refused as nav_failed",
 		"file:///etc/hosts",
 		"about:blank",
 		"not a url",
+		// MAIN ENFORCES LOCALITY AND CREDENTIALS ITSELF (defense in depth): the
+		// renderer's `localWebUrl` already filters, and main refuses the same two
+		// classes rather than trusting it. A public link keeps its OS-browser path;
+		// an embedded credential is a different link from its spelling.
+		"https://example.com/",
+		"http://user:pass@localhost:3000/",
 	]) {
 		await assert.rejects(
 			() => host.openUserUrl(raw, "alice"),
@@ -2285,8 +2291,44 @@ test("openUserUrl: only http(s) URLs; everything else is refused as nav_failed",
 test("openUserUrl: a dead preview port keeps the tab open on its failure state", async () => {
 	const { host, registry } = makeHost();
 	const original = FakeWebContents.prototype.loadURL;
+	const unhandled = [];
+	const onUnhandled = (reason) => unhandled.push(reason);
+	process.on("unhandledRejection", onUnhandled);
 	FakeWebContents.prototype.loadURL = async () => {
 		throw new Error("ERR_CONNECTION_REFUSED");
+	};
+	let state;
+	try {
+		state = await host.openUserUrl("http://localhost:3000/", "alice");
+		// Let the swallowed rejection's handler run and one loop turn pass, so a
+		// missing `.catch` would have surfaced as an unhandled rejection by now.
+		await new Promise((resolve) => setImmediate(resolve));
+	} finally {
+		FakeWebContents.prototype.loadURL = original;
+		process.off("unhandledRejection", onUnhandled);
+	}
+	assert.deepEqual(
+		unhandled,
+		[],
+		"the refused load is swallowed, never an unhandled rejection",
+	);
+	const opened = state.tabs.at(-1);
+	assert.equal(opened.owner, "user");
+	assert.equal(opened.active, true, "the tab stays open and active");
+	assert.equal(opened.sessionId, "alice");
+	assert.ok(registry.get(opened.tabId), "the tab is a live record");
+});
+
+test("openUserUrl: resolves once the load has started, without waiting for it to settle", async () => {
+	const { host } = makeHost();
+	const original = FakeWebContents.prototype.loadURL;
+	const started = [];
+	// A load that NEVER settles (a slow or hanging server). If `openUserUrl`
+	// awaited `loadURL`, this call would never return and the test would time
+	// out: the reveal is no longer gated on load settle.
+	FakeWebContents.prototype.loadURL = (url) => {
+		started.push(url);
+		return new Promise(() => {});
 	};
 	let state;
 	try {
@@ -2294,11 +2336,84 @@ test("openUserUrl: a dead preview port keeps the tab open on its failure state",
 	} finally {
 		FakeWebContents.prototype.loadURL = original;
 	}
-	const opened = state.tabs.at(-1);
-	assert.equal(opened.owner, "user");
-	assert.equal(opened.active, true, "the tab stays open and active");
-	assert.equal(opened.sessionId, "alice");
-	assert.ok(registry.get(opened.tabId), "the tab is a live record");
+	assert.deepEqual(started, ["http://localhost:3000/"], "the load was started");
+	assert.equal(state.url, "about:blank", "the committed URL has not moved yet");
+	assert.equal(
+		state.pendingUrl,
+		"http://localhost:3000/",
+		"the projection names the destination the load is heading for",
+	);
+});
+
+test("openUserUrl: the pending destination is the active tab's and clears on commit, failure or close", async () => {
+	const { host, registry } = makeHost();
+	const original = FakeWebContents.prototype.loadURL;
+	// A provisional load for the WHOLE test: Chromium keeps reporting
+	// `about:blank` until the new document commits, which is the window the note
+	// covers.
+	FakeWebContents.prototype.loadURL = async function (url) {
+		this.loaded.push(url);
+	};
+	try {
+		const state = await host.openUserUrl("http://localhost:3000/", "alice");
+		const tabId = state.activeTabId;
+		assert.equal(state.url, "about:blank", "the tab has not committed yet");
+		assert.equal(
+			state.pendingUrl,
+			"http://localhost:3000/",
+			"the active tab projects the link-opened destination",
+		);
+
+		// ANOTHER TAB MADE ACTIVE: the note is the ACTIVE tab's only.
+		const other = await host.newTab("bob");
+		assert.equal(other.activeTabId, other.tabs.at(-1).tabId);
+		assert.equal(
+			other.pendingUrl,
+			null,
+			"another tab shows no pending destination",
+		);
+
+		// Back on the link-opened tab, `clearPendingUrl` (what `did-navigate` and
+		// `did-fail-load` call) drops it.
+		host.activateTab(tabId);
+		assert.equal(host.chromeState().pendingUrl, "http://localhost:3000/");
+		host.clearPendingUrl(tabId);
+		assert.equal(host.chromeState().pendingUrl, null);
+
+		// SELF-CLEARING: a pending note drops as soon as the tab's committed URL is
+		// no longer a start URL, even when no clear ever ran.
+		const reopened = await host.openUserUrl(
+			"http://localhost:3000/next",
+			"alice",
+		);
+		assert.equal(reopened.pendingUrl, "http://localhost:3000/next");
+		const record = registry.get(reopened.activeTabId);
+		assert.ok(record);
+		record.view.webContents.url = "http://localhost:3000/next";
+		assert.equal(
+			host.chromeState().pendingUrl,
+			null,
+			"a committed document is the truth, not a stale note",
+		);
+
+		// And closing the tab drops the entry with it (a fresh host, so the answer
+		// is about the closed tab's note and not whichever tab the registry
+		// activates next).
+		const second = makeHost();
+		const third = await second.host.openUserUrl(
+			"http://localhost:3000/third",
+			"alice",
+		);
+		assert.equal(third.pendingUrl, "http://localhost:3000/third");
+		second.host.closeTab(third.activeTabId);
+		assert.equal(
+			second.host.chromeState().pendingUrl,
+			null,
+			"a closed tab carries no pending destination",
+		);
+	} finally {
+		FakeWebContents.prototype.loadURL = original;
+	}
 });
 
 test("hand-over and revoke settle only departing chooser generations", (t) => {

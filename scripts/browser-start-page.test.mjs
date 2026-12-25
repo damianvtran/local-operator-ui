@@ -181,6 +181,9 @@ export function mount(container, options = {}) {
 		pendingConsent: [],
 		approvals: [],
 		navFailure: null,
+		// Main's projection of a link-opened tab's destination (chromeState()),
+		// null until a link click asks for one.
+		pendingUrl: null,
 	};
 	const refused = [];
 	/**
@@ -296,6 +299,15 @@ export function mount(container, options = {}) {
 			const current = state.tabs.find((tab) => tab.tabId === tabId);
 			state.url = current.url;
 			state.title = current.title;
+			notify();
+		},
+		/** A user-link click opened a tab: main created it at about:blank and
+		 * projects the destination it is loading as pendingUrl. The renderer's own
+		 * pending note never saw an address bar, so only main's projection says the
+		 * start page must not paint over the in-flight load. */
+		linkOpened: (url) => {
+			state.pendingUrl = url;
+			state.tabs[0].loading = true;
 			notify();
 		},
 	};
@@ -614,6 +626,40 @@ test("an ACCEPTED navigation does not linger under the start page (F4, round 3)"
 	assert.ok(
 		!after.startPage,
 		`an accepted submit does not leave the start page over the navigation (reading: ${JSON.stringify(after)})`,
+	);
+	await act(async () => {
+		handle.unmount();
+	});
+});
+
+test("main's pendingUrl for a link-opened tab holds the start page back", async () => {
+	// A user-link click opens a NEW tab in main, at about:blank, and the renderer
+	// never submitted an address: its own pending note is empty. Without main's
+	// projection (`chromeState().pendingUrl`) the surface painted the New Tab start
+	// page over the in-flight load and hid the native view. The hook falls back to
+	// the projection's note, so the start page stays away until the load lands.
+	const container = freshContainer();
+	const handle = mount(container);
+	await flush();
+	assert.ok(
+		reading(container).startPage,
+		"the fresh tab shows the start page first",
+	);
+
+	await act(async () => {
+		handle.linkOpened("http://localhost:3000/");
+	});
+	await flush();
+
+	const after = reading(container);
+	assert.ok(
+		!after.startPage,
+		`main's pending URL suppresses the start page (reading: ${JSON.stringify(after)})`,
+	);
+	assert.deepEqual(
+		handle.visibility().at(-1),
+		[true, false, false],
+		"the view is no longer suppressed as the surface's own start page",
 	);
 	await act(async () => {
 		handle.unmount();
