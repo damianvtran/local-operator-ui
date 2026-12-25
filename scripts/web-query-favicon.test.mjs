@@ -1043,3 +1043,144 @@ test("renderer site-favicon-cache batches concurrent origins into one IPC call, 
 		resetSiteFaviconCacheForTests();
 	}
 });
+
+test("turn-collapse-model keeps non-empty web target URLs across a parallel/running URL-less web_search and shows hold icon", () => {
+	nextTs = 40_000_000;
+	const fdicUrl = "https://www.fdic.gov/resources/deposit-insurance/";
+	const rows = [
+		userRow("u1"),
+		tRow("w1", "web_fetch", {
+			args: { url: fdicUrl, intent: "Reading FDIC FAQ" },
+			phase: "running",
+			endedAt: null,
+		}),
+		tRow("s1", "web_search", {
+			args: { query: "Wealthsimple CDIC insurance" },
+			phase: "running",
+			endedAt: null,
+		}),
+	];
+	const { segment } = factsFor(rows);
+	assert.ok(segment.recentWebTarget, "expected recentWebTarget");
+	assert.deepEqual(segment.recentWebTarget.webTargetUrls, [fdicUrl]);
+	assert.equal(segment.activeTool?.toolName, "web_search");
+	assert.deepEqual(segment.activeTool?.webTargetUrls, [fdicUrl]);
+
+	// Mirror TurnSummary's merged candidate list + hold controller input.
+	const merged = [
+		...new Set([
+			...(segment.activeTool?.webTargetUrls ?? []),
+			...(segment.recentWebTarget?.webTargetUrls ?? []),
+		]),
+	];
+	const hold = stepSiteIconHold(INITIAL_SITE_ICON_HOLD_STATE, {
+		nowMs: nextTs + 1_000,
+		active: true,
+		targetUrls: merged,
+		activityAtMs:
+			segment.webActivityAtMs ?? segment.recentWebTarget.webActivityAtMs,
+		webActive: true,
+	});
+	assert.equal(hold.visibleOrigin, "https://www.fdic.gov");
+
+	// Once the free-text search settles with output URLs, those feed webTargetUrls.
+	const settled = [
+		userRow("u1"),
+		tRow("s1", "web_search", {
+			args: { query: "Wealthsimple CDIC insurance" },
+			phase: "done",
+			output:
+				"Provider: x\n\nSources:\n1. CDIC\n   https://www.cdic.ca/en/protection\n   snippet",
+		}),
+	];
+	const settledFacts = factsFor(settled);
+	const settledTarget =
+		settledFacts.segment.recentWebTarget ?? settledFacts.turn.recentWebTarget;
+	assert.deepEqual(settledTarget?.webTargetUrls, [
+		"https://www.cdic.ca/en/protection",
+	]);
+
+	// A later running URL-less web_search inherits the settled search's origins.
+	const followUp = [
+		...settled,
+		tRow("s2", "web_search", {
+			args: { query: "CDIC coverage limits" },
+			phase: "running",
+			endedAt: null,
+		}),
+	];
+	const followFacts = factsFor(followUp);
+	assert.deepEqual(followFacts.segment.activeTool?.webTargetUrls, [
+		"https://www.cdic.ca/en/protection",
+	]);
+});
+
+test("turn-collapse-model running URL-less web_search with no prior web URL keeps webTargetUrls empty", () => {
+	nextTs = 50_000_000;
+	const { segment } = factsFor([
+		userRow("u1"),
+		tRow("s1", "web_search", {
+			args: { query: "Wealthsimple CDIC insurance" },
+			phase: "running",
+			endedAt: null,
+		}),
+	]);
+	assert.equal(segment.activeTool?.toolName, "web_search");
+	assert.deepEqual(segment.activeTool?.webTargetUrls, []);
+	assert.deepEqual(segment.recentWebTarget?.webTargetUrls, []);
+});
+
+test("renderer site-favicon-cache caps IPC batches at SITE_FAVICONS_MAX_URLS without negative-caching overflow origins", async () => {
+	resetSiteFaviconCacheForTests();
+	const calls = [];
+	setSiteFaviconBridgeForTests(async ({ urls }) => {
+		calls.push(urls);
+		// Mirror main's parseSiteFaviconsResolveRequest truncation behavior.
+		const icons = {};
+		for (const url of urls.slice(0, SITE_FAVICONS_MAX_URLS)) {
+			const origin = new URL(url).origin;
+			icons[origin] =
+				`lo-favicon://${origin.length.toString(16).padStart(32, "0")}/`;
+		}
+		return { icons };
+	});
+
+	try {
+		const origins = Array.from(
+			{ length: 15 },
+			(_, i) => `https://origin${i + 1}.example`,
+		);
+		const results = await Promise.all(
+			origins.map((origin) => requestSiteFavicon(origin)),
+		);
+
+		assert.ok(calls.length >= 2, "expected multiple batches for 15 origins");
+		for (const batch of calls) {
+			assert.ok(
+				batch.length > 0 && batch.length <= SITE_FAVICONS_MAX_URLS,
+				`batch size ${batch.length} exceeds cap ${SITE_FAVICONS_MAX_URLS}`,
+			);
+		}
+		assert.deepEqual(
+			calls.flat().sort(),
+			origins.slice().sort(),
+			"every origin was actually sent to the bridge",
+		);
+		for (let i = 0; i < origins.length; i += 1) {
+			assert.ok(results[i] !== null, `origin ${origins[i]} resolved non-null`);
+			assert.equal(peekSiteFaviconSrc(origins[i]), results[i]);
+		}
+
+		// Origin 14 (overflow in the old single-batch code) is positively cached.
+		const callsBefore = calls.length;
+		const again14 = await requestSiteFavicon(origins[13]);
+		assert.equal(again14, results[13]);
+		assert.equal(
+			calls.length,
+			callsBefore,
+			"cache hit does not re-query bridge",
+		);
+	} finally {
+		resetSiteFaviconCacheForTests();
+	}
+});

@@ -3247,6 +3247,7 @@ function factsOf(
 	let lastBrowsingTarget: BrowsingTargetFacts | null = null;
 	let lastBrowsingToolOrdinal: number | null = null;
 	let lastWebTarget: WebFaviconTargetFacts | null = null;
+	let lastNonEmptyWebUrls: string[] = [];
 	let lastWebToolOrdinal: number | null = null;
 	let lastWebActivityAtMs: number | null = null;
 	let toolRowOrdinal = 0;
@@ -3292,6 +3293,7 @@ function factsOf(
 			// Same boundary for web anchors: an opaque collapsed span cannot vouch
 			// for which site (or when) a web call queried.
 			lastWebTarget = null;
+			lastNonEmptyWebUrls = [];
 			lastWebToolOrdinal = null;
 			lastWebActivityAtMs = null;
 			toolRowOrdinal += Math.max(0, segFacts.actions);
@@ -3343,8 +3345,12 @@ function factsOf(
 			) {
 				urls = webTargetUrlsFromSearchOutput(webRow.output);
 			}
+			// A URL-less web row (free-text web_search without site:) must not
+			// erase a non-empty anchor from a parallel or prior web call, while
+			// webActivityAtMs above still refreshes on every web row.
+			if (urls.length > 0) lastNonEmptyWebUrls = urls;
 			lastWebTarget = {
-				webTargetUrls: urls,
+				webTargetUrls: lastNonEmptyWebUrls,
 				webActivityAtMs: activityMs ?? lastWebActivityAtMs,
 			};
 			lastWebToolOrdinal = toolRowOrdinal;
@@ -3452,7 +3458,13 @@ function factsOf(
 	const chosenActive = latestRunning ?? latestComposing ?? latestQueued;
 	const chosenActiveWebUrls =
 		chosenActive !== null && isWebQueryToolName(chosenActive.toolName)
-			? webTargetUrlsFromArgs(chosenActive.toolName, chosenActive.args)
+			? (() => {
+					const ownUrls = webTargetUrlsFromArgs(
+						chosenActive.toolName,
+						chosenActive.args,
+					);
+					return ownUrls.length > 0 ? ownUrls : lastNonEmptyWebUrls;
+				})()
 			: [];
 	const activeTool: ActiveToolFacts | null =
 		chosenActive !== null && isInFlightToolPhase(chosenActive.phase)

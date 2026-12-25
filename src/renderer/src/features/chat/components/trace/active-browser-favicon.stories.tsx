@@ -55,6 +55,10 @@ const RowShell: FC<{
 	</div>
 );
 
+// Fixed clock shared with webActivityAtMs so hold/cooldown states never drift
+// against wall time while a story stays open on screen.
+const STORY_NOW_MS = 1_800_000_000_000;
+
 /** Active `web_fetch` — resolved target site favicon in the leading slot. */
 export const WebQueryFaviconActive: Story = {
 	args: { active: true, isBrowsing: false },
@@ -67,7 +71,8 @@ export const WebQueryFaviconActive: Story = {
 				webTargetUrls={[
 					"https://www.cdic.ca/en/faq/failed-financial-institutions",
 				]}
-				webActivityAtMs={Date.now()}
+				webActivityAtMs={STORY_NOW_MS}
+				nowMs={STORY_NOW_MS}
 			/>
 		</RowShell>
 	),
@@ -83,7 +88,8 @@ export const WebQueryFaviconHoldAcrossTools: Story = {
 				isBrowsing={false}
 				webActive={false}
 				webTargetUrls={["https://www.wealthsimple.com/en-ca/cdic"]}
-				webActivityAtMs={Date.now() - 1_500}
+				webActivityAtMs={STORY_NOW_MS - 1_500}
+				nowMs={STORY_NOW_MS}
 			/>
 		</RowShell>
 	),
@@ -103,7 +109,8 @@ export const WebQueryFaviconCooldownExit: Story = {
 					isBrowsing={false}
 					webActive={false}
 					webTargetUrls={["https://www.cdic.ca/"]}
-					webActivityAtMs={Date.now() - 2_000}
+					webActivityAtMs={STORY_NOW_MS - 2_000}
+					nowMs={STORY_NOW_MS}
 				/>
 			</RowShell>
 			<RowShell label="After 12s cooldown (icon faded away)">
@@ -112,7 +119,8 @@ export const WebQueryFaviconCooldownExit: Story = {
 					isBrowsing={false}
 					webActive={false}
 					webTargetUrls={["https://www.cdic.ca/"]}
-					webActivityAtMs={Date.now() - 30_000}
+					webActivityAtMs={STORY_NOW_MS - 30_000}
+					nowMs={STORY_NOW_MS}
 				/>
 			</RowShell>
 		</div>

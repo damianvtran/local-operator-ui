@@ -5,14 +5,17 @@
  *   the same origin shows its icon synchronously on frame 1 with zero flicker.
  * - Negative cache holds `null` for 5 minutes (matching main's negative TTL)
  *   so a missing `/favicon.ico` is never re-queried on every render.
- * - Concurrent `requestSiteFavicon` calls coalesce all unique uncached origins
- *   requested within one microtask tick into ONE `resolve({ urls })` IPC call.
+ * - Concurrent `requestSiteFavicon` calls coalesce unique uncached origins
+ *   requested within one microtask tick into IPC calls capped to
+ *   `SITE_FAVICONS_MAX_URLS` per batch (matching main's request cap), with
+ *   leftover origins flushed in follow-up batches.
  * - Only `isSafeFaviconSrc` values (`lo-favicon://` or bounded inline PNG data
  *   URLs) are ever cached or returned; remote `https://` URLs are rejected.
  */
 
 import { isSafeFaviconSrc } from "../../../../../../shared/favicon-url";
 import {
+	SITE_FAVICONS_MAX_URLS,
 	type SiteFaviconsResolveResult,
 	originOfHttpUrl,
 } from "../../../../../../shared/site-favicon";
@@ -47,6 +50,7 @@ export function resetSiteFaviconCacheForTests(): void {
 	positiveCache.clear();
 	negativeCache.clear();
 	pendingOrigins = [];
+	scheduledFlush = false;
 	testBridgeOverride = null;
 }
 
@@ -77,10 +81,20 @@ export function peekSiteFaviconSrc(origin: string): string | null {
 	return positiveCache.get(origin) ?? null;
 }
 
+function scheduleFlush(): void {
+	if (scheduledFlush || pendingOrigins.length === 0) return;
+	scheduledFlush = true;
+	queueMicrotask(() => {
+		void flushBatch();
+	});
+}
+
 async function flushBatch(): Promise<void> {
 	scheduledFlush = false;
-	const batch = pendingOrigins;
-	pendingOrigins = [];
+	// Main truncates requests to SITE_FAVICONS_MAX_URLS, so send at most that
+	// many per IPC call and leave the rest queued rather than dropping (and
+	// wrongly negative-caching) origins main never saw.
+	const batch = pendingOrigins.splice(0, SITE_FAVICONS_MAX_URLS);
 	if (batch.length === 0) return;
 
 	const bridge = testBridgeOverride ?? defaultBridge();
@@ -110,6 +124,10 @@ async function flushBatch(): Promise<void> {
 			entry.resolve(src);
 		}
 	}
+
+	// Drain any origins beyond this batch's cap. Each pass removes at least
+	// `batch.length` entries and awaits the bridge, so it cannot spin on failure.
+	scheduleFlush();
 }
 
 /** Resolve one origin's icon, coalescing concurrent requests into batches. */
@@ -140,11 +158,6 @@ export function requestSiteFavicon(rawOrigin: string): Promise<string | null> {
 	});
 	inflight.set(origin, { promise, resolve: resolveFn });
 	pendingOrigins.push(origin);
-	if (!scheduledFlush) {
-		scheduledFlush = true;
-		queueMicrotask(() => {
-			void flushBatch();
-		});
-	}
+	scheduleFlush();
 	return promise;
 }
