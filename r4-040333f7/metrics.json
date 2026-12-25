@@ -1,0 +1,985 @@
+{
+  "populated-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 433,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 753,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 833,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "populated-light": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 433,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 753,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 833,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "recents-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 668,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "Recents5",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "anthropic2",
+        "position": "sticky",
+        "top": 481,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter5",
+        "position": "sticky",
+        "top": 609,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "GPT-5.4 | openai · $1.25/10 | 400k",
+      "Claude Sonnet 5 | anthropic · $3/15 | 200k",
+      "Claude Haiku 4.5 | anthropic · $1/5 | 200k",
+      "Anthropic: Claude Haiku 4.5 | openrouter · $3/15 | 200k",
+      "Qwen3 8B | ollama · free | 32k",
+      "Claude Opus 5 | $15/75 | 200k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nRecents\n5\n\nGPT-5.4\nopenai · $1.25/10\n400k\nClaude Sonnet 5\nanthropic · $3/15\n200k\nClaude Haiku 4.5\nanthropic · $1/5\n200k\nAnthropic: Claude Haiku 4.5\nopenrouter · $3/15\n200k\nQwen3 8B\nollama · free\n32k\n\nanthropic\n2\n\nClaude Opus 5\n$15/75\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n5\n\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "recents-light": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 668,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "Recents5",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "anthropic2",
+        "position": "sticky",
+        "top": 481,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter5",
+        "position": "sticky",
+        "top": 609,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "GPT-5.4 | openai · $1.25/10 | 400k",
+      "Claude Sonnet 5 | anthropic · $3/15 | 200k",
+      "Claude Haiku 4.5 | anthropic · $1/5 | 200k",
+      "Anthropic: Claude Haiku 4.5 | openrouter · $3/15 | 200k",
+      "Qwen3 8B | ollama · free | 32k",
+      "Claude Opus 5 | $15/75 | 200k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nRecents\n5\n\nGPT-5.4\nopenai · $1.25/10\n400k\nClaude Sonnet 5\nanthropic · $3/15\n200k\nClaude Haiku 4.5\nanthropic · $1/5\n200k\nAnthropic: Claude Haiku 4.5\nopenrouter · $3/15\n200k\nQwen3 8B\nollama · free\n32k\n\nanthropic\n2\n\nClaude Opus 5\n$15/75\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n5\n\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "recents-scrolled-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 668,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "Recents5",
+        "position": "sticky",
+        "top": 176,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "anthropic2",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter5",
+        "position": "sticky",
+        "top": 336,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "GPT-5.4 | openai · $1.25/10 | 400k",
+      "Claude Sonnet 5 | anthropic · $3/15 | 200k",
+      "Claude Haiku 4.5 | anthropic · $1/5 | 200k",
+      "Anthropic: Claude Haiku 4.5 | openrouter · $3/15 | 200k",
+      "Qwen3 8B | ollama · free | 32k",
+      "Claude Opus 5 | $15/75 | 200k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nRecents\n5\n\nGPT-5.4\nopenai · $1.25/10\n400k\nClaude Sonnet 5\nanthropic · $3/15\n200k\nClaude Haiku 4.5\nanthropic · $1/5\n200k\nAnthropic: Claude Haiku 4.5\nopenrouter · $3/15\n200k\nQwen3 8B\nollama · free\n32k\n\nanthropic\n2\n\nClaude Opus 5\n$15/75\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n5\n\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "keyboard-highlight-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 433,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 753,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 833,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Anthropic: Claude Haiku 4.5 · Esc closes"
+  },
+  "show-all-wire-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 764,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic3",
+        "position": "sticky",
+        "top": -16,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter5",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 288,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 368,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "zai1",
+        "position": "sticky",
+        "top": 448,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "mistral1",
+        "position": "sticky",
+        "top": 528,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k",
+      "Grok 4.7 | $3/15 | 256k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models (2 need sign-in)\n\nanthropic\n3\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\n\nopenrouter\n5\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\n\nzai\n1\n\nGLM-5.2\nneeds sign-in · $0.6/2.2\n200k\n\nmistral\n1\n\nMagistral Medium\nneeds sign-in · $2/5\n200k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "set-current-as-default-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 359,
+      "clientHeight": 359,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 433,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 753,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 833,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\n\nDefault for new sessions: Claude Opus 5\n\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "narrow-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 524,
+      "height": 420,
+      "clientHeight": 420,
+      "scrollHeight": 700,
+      "maxHeight": "420px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 227,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 451,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 771,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 851,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "narrow-light": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 524,
+      "height": 420,
+      "clientHeight": 420,
+      "scrollHeight": 700,
+      "maxHeight": "420px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 227,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 451,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 771,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 851,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "color(srgb 0.98098 0.974902 0.95451)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "human-name-search-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 395,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 1,
+    "headings": [],
+    "sampleRows": [
+      "Grok 4.7 | openrouter · $3/15 | 256k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\nGrok 4.7\nopenrouter · $3/15\n256k\nAlso make this the default for new sessions\nArrows move · Enter picks Grok 4.7 · Esc closes"
+  },
+  "anchored-model-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 220,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "rgb(47, 42, 31)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 444,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "rgb(47, 42, 31)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 764,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "rgb(47, 42, 31)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 844,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "rgb(47, 42, 31)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "anchored-model-light": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 220,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "rgb(254, 253, 250)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 444,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "rgb(254, 253, 250)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 764,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "rgb(254, 253, 250)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 844,
+        "fontSize": "13px",
+        "color": "rgb(33, 30, 24)",
+        "bg": "rgb(254, 253, 250)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "provider-sticky-headers-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 3724,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 73,
+    "headings": [
+      {
+        "text": "Recents5",
+        "position": "sticky",
+        "top": -1111,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "anthropic12",
+        "position": "sticky",
+        "top": -503,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai11",
+        "position": "sticky",
+        "top": 57,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "google11",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "mistral11",
+        "position": "sticky",
+        "top": 649,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "xai11",
+        "position": "sticky",
+        "top": 1209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "zai12",
+        "position": "sticky",
+        "top": 1769,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | anthropic · $15/75 | 200k",
+      "openai model 1 | openai · $1/5 | 200k",
+      "google model 1 | google · $1/5 | 200k",
+      "mistral model 1 | mistral · $1/5 | 200k",
+      "xai model 1 | xai · $1/5 | 200k",
+      "anthropic model 1 | $1/5 | 200k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nRecents\n5\n\nClaude Opus 5\nanthropic · $15/75\n200k\nopenai model 1\nopenai · $1/5\n200k\ngoogle model 1\ngoogle · $1/5\n200k\nmistral model 1\nmistral · $1/5\n200k\nxai model 1\nxai · $1/5\n200k\n\nanthropic\n12\n\nanthropic model 1\n$1/5\n200k\nanthropic model 2\n$1/5\n200k\nanthropic model 3\n$1/5\n200k\nanthropic model 4\n$1/5\n200k\nanthropic model 5\n$1/5\n200k\nanthropic model 6\n$1/5\n200k\nanthropic model 7\n$1/5\n200k\nanthropic model 8\n$1/5\n200k\nanthropic model 9\n$1/5\n200k\nanthropic model 10\n$1/5\n200k\nanthropic model 11\n$1/5\n200k\nanthropic model 12\n$1/5\n200k\n\nopenai\n11\n\nopenai model 2\n$1/5\n200k\nopenai model 3\n$1/5\n200k\nopenai model 4\n$1/5\n200k\nopenai model 5\n$1/5\n200k\nopenai model 6\n$1/5\n200k\nopenai model 7\n$1/5\n200k\nopenai model 8\n$1/5\n200k\nopenai model 9\n$1/5\n200k\nopenai model 10\n$1/5\n200k\nopenai model 11\n$1/5\n200k\nopenai model 12\n$1/5\n200k\n\ngoogle\n11\n\ngoogle model 2\n$1/5\n200k\ngoogle model 3\n$1/5\n200k\ngoogle model 4\n$1/5\n200k\ngoogle model 5\n$1/5\n200k\ngoogle model 6\n$1/5\n200k\ngoogle model 7\n$1/5\n200k\ngoogle model 8\n$1/5\n200k\ngoogle model 9\n$1/5\n200k\ngoogle model 10\n$1/5\n200k\ngoogle model 11\n$1/5\n200k\ngoogle model 12\n$1/5\n200k\n\nmistral\n11\n\nmistral model 2\n$1/5\n200k\nmistral model 3\n$1/5\n200k\nmistral model 4\n$1/5\n200k\nmistral model 5\n$1/5\n200k\nmistral model 6\n$1/5\n200k\nmistral model 7\n$1/5\n200k\nmistral model 8\n$1/5\n200k\nmistral model 9\n$1/5\n200k\nmistral model 10\n$1/5\n200k\nmistral model 11\n$1/5\n200k\nmistral model 12\n$1/5\n200k\n\nxai\n11\n\nxai model 2\n$1/5\n200k\nxai model 3\n$1/5\n200k\nxai model 4\n$1/5\n200k\nxai model 5\n$1/5\n200k\nxai model 6\n$1/5\n200k\nxai model 7\n$1/5\n200k\nxai model 8\n$1/5\n200k\nxai model 9\n$1/5\n200k\nxai model 10\n$1/5\n200k\nxai model 11\n$1/5\n200k\nx"
+  },
+  "active-differs-from-current-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 433,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 753,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 833,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Sonnet 5 · Esc closes"
+  },
+  "search-route-subtitle-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 395,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 6,
+    "headings": [],
+    "sampleRows": [
+      "Claude Opus 5 | anthropic · $15/75 | 200k",
+      "Claude Sonnet 5 | anthropic · $3/15 | 200k",
+      "Claude Haiku 4.5 | anthropic · $1/5 | 200k",
+      "Claude Opus 5.5 | anthropic · $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | openrouter · $3/15 | 200k",
+      "Claude Opus 5.5 | openrouter · $3/15 | 200k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\nClaude Opus 5\nanthropic · $15/75\n200k\nClaude Sonnet 5\nanthropic · $3/15\n200k\nClaude Haiku 4.5\nanthropic · $1/5\n200k\nClaude Opus 5.5\nanthropic · $15/75\n200k\nAnthropic: Claude Haiku 4.5\nopenrouter · $3/15\n200k\nClaude Opus 5.5\nopenrouter · $3/15\n200k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "refresh-pending-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 209,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 433,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 753,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 833,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.164902 0.147451 0.115098)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  },
+  "anchored-model-glass-dark": {
+    "hasListbox": true,
+    "listbox": {
+      "width": 556,
+      "height": 395,
+      "clientHeight": 395,
+      "scrollHeight": 700,
+      "maxHeight": "395.2px"
+    },
+    "optionCount": 12,
+    "headings": [
+      {
+        "text": "anthropic4",
+        "position": "sticky",
+        "top": 220,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.184314 0.164706 0.121569 / 0.88)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openrouter6",
+        "position": "sticky",
+        "top": 444,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.184314 0.164706 0.121569 / 0.88)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "openai1",
+        "position": "sticky",
+        "top": 764,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.184314 0.164706 0.121569 / 0.88)",
+        "fontWeight": "400"
+      },
+      {
+        "text": "ollama1",
+        "position": "sticky",
+        "top": 844,
+        "fontSize": "13px",
+        "color": "rgb(241, 238, 230)",
+        "bg": "color(srgb 0.184314 0.164706 0.121569 / 0.88)",
+        "fontWeight": "400"
+      }
+    ],
+    "sampleRows": [
+      "Claude Opus 5 | $15/75 | 200k",
+      "Claude Sonnet 5 | $3/15 | 200k",
+      "Claude Haiku 4.5 | $1/5 | 200k",
+      "Claude Opus 5.5 | $15/75 | 200k",
+      "Anthropic: Claude Haiku 4.5 | $3/15 | 200k",
+      "Google: Gemma 4 31B | free | 131k"
+    ],
+    "dialogText": "Model\n\nClaude Opus 5\n\nThis session runs anthropic/claude-opus-5. Choosing another applies to this session only unless you also set it as the default.\n\nShow all supported models\n\nanthropic\n4\n\nClaude Opus 5\n$15/75\n200k\nClaude Sonnet 5\n$3/15\n200k\nClaude Haiku 4.5\n$1/5\n200k\nClaude Opus 5.5\n$15/75\n200k\n\nopenrouter\n6\n\nAnthropic: Claude Haiku 4.5\n$3/15\n200k\nGoogle: Gemma 4 31B\nfree\n131k\nGrok 4.7\n$3/15\n256k\nGPT-6 Luna\n$3/15\n400k\nClaude Opus 5.5\n$3/15\n200k\nNano Banana\n$3/15\n32k\n\nopenai\n1\n\nGPT-5.4\n$1.25/10\n400k\n\nollama\n1\n\nQwen3 8B\nfree\n32k\nAlso make this the default for new sessions\nArrows move · Enter picks Claude Opus 5 · Esc closes"
+  }
+}

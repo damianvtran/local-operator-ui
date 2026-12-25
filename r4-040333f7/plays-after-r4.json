@@ -1,0 +1,369 @@
+{
+  "partial": false,
+  "total": 60,
+  "completed": 60,
+  "pass": 60,
+  "fail": 0,
+  "results": [
+    {
+      "id": "chat-model-picker--ack-timeout-confirmed-by-frame",
+      "status": "pass",
+      "ms": 1917,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--ack-timeout-not-applied",
+      "status": "pass",
+      "ms": 8189,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--active-differs-from-current",
+      "status": "pass",
+      "ms": 3269,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-effort",
+      "status": "pass",
+      "ms": 2104,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-effort-glass",
+      "status": "pass",
+      "ms": 2359,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model",
+      "status": "pass",
+      "ms": 2002,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model-catalogue-recovery",
+      "status": "pass",
+      "ms": 2107,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model-default-long-label",
+      "status": "pass",
+      "ms": 1656,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model-default-long-label-narrow",
+      "status": "pass",
+      "ms": 1817,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model-default-refusal",
+      "status": "pass",
+      "ms": 1923,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model-default-refusal-narrow",
+      "status": "pass",
+      "ms": 1762,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model-exact-provider",
+      "status": "pass",
+      "ms": 1939,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model-glass",
+      "status": "pass",
+      "ms": 2211,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--anchored-model-retarget",
+      "status": "pass",
+      "ms": 2115,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--busy",
+      "status": "pass",
+      "ms": 1830,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--busy-then-confirmed",
+      "status": "pass",
+      "ms": 3640,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--composer-slash-and-connect",
+      "status": "pass",
+      "ms": 2176,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--disconnected-owner-unconfirmed",
+      "status": "pass",
+      "ms": 1546,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--effort-displaced-change-and-read-back",
+      "status": "pass",
+      "ms": 1609,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--effort-displaced-marks-choice",
+      "status": "pass",
+      "ms": 1040,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--effort-refused-does-not-save-default",
+      "status": "pass",
+      "ms": 2411,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--effort-set-as-default",
+      "status": "pass",
+      "ms": 2156,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--empty",
+      "status": "pass",
+      "ms": 2152,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--hovered",
+      "status": "pass",
+      "ms": 2237,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--human-name-search",
+      "status": "pass",
+      "ms": 2459,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--intent-burst-across-sessions",
+      "status": "pass",
+      "ms": 2509,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--intent-failed-retry",
+      "status": "pass",
+      "ms": 2133,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--intent-fast-toggle",
+      "status": "pass",
+      "ms": 2056,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--intent-queued",
+      "status": "pass",
+      "ms": 2049,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--keyboard-highlight",
+      "status": "pass",
+      "ms": 3099,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--listing-name-only-search",
+      "status": "pass",
+      "ms": 2260,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--live-listing-failed",
+      "status": "pass",
+      "ms": 3231,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--loading",
+      "status": "pass",
+      "ms": 1389,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--model-resolution-refused",
+      "status": "pass",
+      "ms": 1392,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--narrow",
+      "status": "pass",
+      "ms": 1303,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--no-usable-models",
+      "status": "pass",
+      "ms": 1629,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--no-usable-wire",
+      "status": "pass",
+      "ms": 1292,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--opus-minor-search",
+      "status": "pass",
+      "ms": 1896,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--partial-error",
+      "status": "pass",
+      "ms": 1677,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--persist-checked",
+      "status": "pass",
+      "ms": 1784,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--populated",
+      "status": "pass",
+      "ms": 1044,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--provider-listing-opus",
+      "status": "pass",
+      "ms": 1532,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--provider-sticky-headers",
+      "status": "pass",
+      "ms": 2790,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--recents-populated",
+      "status": "pass",
+      "ms": 1629,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--recents-skips-ineligible",
+      "status": "pass",
+      "ms": 1645,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--refetch-failed-over-live-rows",
+      "status": "pass",
+      "ms": 2481,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--refresh-pending",
+      "status": "pass",
+      "ms": 1597,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--registry-only-opus",
+      "status": "pass",
+      "ms": 1583,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--result",
+      "status": "pass",
+      "ms": 2391,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--set-current-as-default",
+      "status": "pass",
+      "ms": 2860,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--set-current-as-default-refused",
+      "status": "pass",
+      "ms": 2519,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--show-all-connect-footer",
+      "status": "pass",
+      "ms": 2137,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--show-all-fallback",
+      "status": "pass",
+      "ms": 1969,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--show-all-wire",
+      "status": "pass",
+      "ms": 2157,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--superseded-model-receipt",
+      "status": "pass",
+      "ms": 1998,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--unconfirmed-default-cold",
+      "status": "pass",
+      "ms": 7464,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--unconfirmed-default-failed",
+      "status": "pass",
+      "ms": 7892,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--unconfirmed-default-pending",
+      "status": "pass",
+      "ms": 7293,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--unconfirmed-default-resolved",
+      "status": "pass",
+      "ms": 7422,
+      "reason": "storyFinished"
+    },
+    {
+      "id": "chat-model-picker--usable-only-wire",
+      "status": "pass",
+      "ms": 1396,
+      "reason": "storyFinished"
+    }
+  ]
+}
