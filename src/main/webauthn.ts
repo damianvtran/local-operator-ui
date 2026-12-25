@@ -779,11 +779,6 @@ export class WebauthnChooser {
 		return [...this.pending.keys()];
 	}
 
-	/** The chooser's per-request timeout budget in ms (matches `AuthRequests` TTL). */
-	timeoutBudgetMs(): number {
-		return this.options.timeoutMs ?? WEBAUTHN_CHOOSER_TIMEOUT_MS;
-	}
-
 	/**
 	 * Cancel one specific pending request by its chooser `requestId`, settling
 	 * Electron's callback exactly once (`settle` deletes from `pending` first and

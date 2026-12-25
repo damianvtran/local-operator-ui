@@ -1130,7 +1130,6 @@ test("cancelRequest settles one targeted chooser callback exactly once with NotA
 		{ relyingPartyId: "b.test", accounts: ACCOUNTS, frame: null },
 		(value) => answers.push(["req-2", value]),
 	);
-	assert.equal(chooser.timeoutBudgetMs(), WEBAUTHN_CHOOSER_TIMEOUT_MS);
 	assert.equal(chooser.cancelRequest("req-2"), true);
 	assert.deepEqual(answers, [["req-2", undefined]]);
 	assert.deepEqual(outcomes, [["req-2", "dismissed"]]);
@@ -1149,10 +1148,4 @@ test("cancelRequest settles one targeted chooser callback exactly once with NotA
 		["req-2", "dismissed"],
 		["req-1", "chosen"],
 	]);
-});
-
-test("timeoutBudgetMs reflects a configured timeoutMs override", () => {
-	const { chooser } = makeChooser({ timeoutMs: 1_234 });
-	assert.equal(chooser.timeoutBudgetMs(), 1_234);
-	chooser.dispose();
 });

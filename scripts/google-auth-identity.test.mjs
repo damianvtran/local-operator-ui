@@ -136,6 +136,7 @@ test("native Electron UA formula and header rewrite preserve casing and all othe
 		undefined,
 		"mainFrame",
 		headers,
+		undefined,
 		ua,
 	);
 	assert.equal(next["user-agent"], ua);
@@ -154,18 +155,13 @@ test("native Electron UA formula and header rewrite preserve casing and all othe
 			undefined,
 			"mainFrame",
 			nonGoogle,
-			ua,
 		),
 		nonGoogle,
-		"non-Google headers returned untouched by reference",
+		"non-Google headers returned untouched by reference when sessionUa omitted",
 	);
 });
 
 test("installClientHints keeps ONE session hook and aligns Google auth UA while leaving non-Google headers alone", () => {
-	const ua = composeElectronUserAgent({
-		chromeVersion: "156.0.8078.49",
-		electronVersion: "45.1.0",
-	});
 	const calls = {};
 	const fakeSession = {
 		webRequest: {
@@ -186,7 +182,6 @@ test("installClientHints keeps ONE session hook and aligns Google auth UA while 
 			platformVersion: "27.3.0",
 		},
 		undefined,
-		{ googleAuthUserAgent: ua },
 	);
 	const run = (details) => {
 		let out = null;
@@ -201,7 +196,7 @@ test("installClientHints keeps ONE session hook and aligns Google auth UA while 
 		referrer: "",
 		requestHeaders: { "User-Agent": "session-default-ua" },
 	});
-	assert.equal(g["User-Agent"], ua);
+	assert.equal(g["User-Agent"], nativeElectronUserAgent());
 	assert.equal(g["sec-ch-ua"], '"Not:A-Brand";v="8", "Chromium";v="156"');
 
 	const ng = run({
@@ -323,4 +318,208 @@ test("installChromeSurface provides Chrome loadTimes/csi/app with non-zero monot
 
 test("AuthRequests max age exceeds the WebAuthn chooser's 60s default budget", () => {
 	assert.ok(AUTH_REQUEST_MAX_AGE_MS > WEBAUTHN_CHOOSER_TIMEOUT_MS);
+});
+
+test("M2: subFrame User-Agent is never rewritten while Google mainFrame and Google subresources use Electron UA", () => {
+	const electronUa = "ELECTRON_UA_FOR_TEST";
+	const sessionUa = "SESSION_UA_FOR_TEST";
+	const headers = { "User-Agent": sessionUa, Accept: "*/*" };
+
+	for (const [url, referrer] of [
+		[
+			"https://accounts.google.com/gsi/button?type=standard",
+			"https://example.com/",
+		],
+		[
+			"https://accounts.google.com/v3/signin/identifier",
+			"https://accounts.google.com/",
+		],
+		[
+			"https://example.com/frame",
+			"https://accounts.google.com/v3/signin/identifier",
+		],
+	]) {
+		assert.equal(
+			shouldUseGoogleAuthIdentity(url, referrer, "subFrame"),
+			false,
+			`subFrame never takes Google auth identity: ${url}`,
+		);
+		assert.equal(
+			withGoogleAuthUserAgent(
+				url,
+				referrer,
+				"subFrame",
+				headers,
+				sessionUa,
+				electronUa,
+			),
+			headers,
+			`subFrame header untouched by reference: ${url}`,
+		);
+	}
+
+	// mainFrame on Google auth hosts -> Electron UA.
+	assert.equal(
+		withGoogleAuthUserAgent(
+			"https://accounts.google.com/v3/signin/identifier",
+			"",
+			"mainFrame",
+			headers,
+			sessionUa,
+			electronUa,
+		)["User-Agent"],
+		electronUa,
+	);
+
+	// Non-mainFrame, non-subFrame subresources from a Google auth referrer -> Electron UA.
+	for (const type of ["xhr", "script", "image", "stylesheet"]) {
+		assert.equal(
+			withGoogleAuthUserAgent(
+				"https://www.gstatic.com/recaptcha/api.js",
+				"https://accounts.google.com/v3/signin/identifier",
+				type,
+				headers,
+				sessionUa,
+				electronUa,
+			)["User-Agent"],
+			electronUa,
+			`${type} from Google auth referrer uses Electron UA`,
+		);
+	}
+
+	// mainFrame to non-Google URL from Google referrer -> session UA, never Electron UA.
+	assert.equal(
+		withGoogleAuthUserAgent(
+			"https://example.com/redirect",
+			"https://accounts.google.com/",
+			"mainFrame",
+			headers,
+			sessionUa,
+			electronUa,
+		)["User-Agent"],
+		sessionUa,
+	);
+});
+
+test("M1: non-Google mainFrame pins wire User-Agent to sessionUa and leaves other requests untouched", () => {
+	const sessionUa = "Mozilla/5.0 Chrome/156.0.0.0 Safari/537.36";
+	const staleElectron =
+		"Mozilla/5.0 Chrome/156.0.8078.49 Electron/45.1.0 Safari/537.36";
+
+	// Lowercase header key preserved; input object never mutated.
+	const lower = { "user-agent": staleElectron, Accept: "text/html" };
+	const lowerNext = withGoogleAuthUserAgent(
+		"http://127.0.0.1:1234/ua-page",
+		"https://accounts.google.com/",
+		"mainFrame",
+		lower,
+		sessionUa,
+	);
+	assert.equal(lowerNext["user-agent"], sessionUa);
+	assert.equal(lowerNext.Accept, "text/html");
+	assert.equal("User-Agent" in lowerNext, false);
+	assert.equal(lower["user-agent"], staleElectron, "input headers not mutated");
+
+	// Canonical header key preserved; no duplicate casing variant added.
+	const upperNext = withGoogleAuthUserAgent(
+		"https://example.com/",
+		undefined,
+		"mainFrame",
+		{ "User-Agent": staleElectron },
+		sessionUa,
+	);
+	assert.deepEqual(upperNext, { "User-Agent": sessionUa });
+
+	// Without sessionUa non-Google mainFrame is returned untouched by reference.
+	const noOpt = { "User-Agent": staleElectron };
+	assert.equal(
+		withGoogleAuthUserAgent(
+			"https://example.com/",
+			undefined,
+			"mainFrame",
+			noOpt,
+		),
+		noOpt,
+	);
+
+	// sessionUa never applies to subFrame or subresources.
+	const sub = { "User-Agent": "SUB_UA" };
+	assert.equal(
+		withGoogleAuthUserAgent(
+			"https://example.com/frame",
+			undefined,
+			"subFrame",
+			sub,
+			sessionUa,
+		),
+		sub,
+	);
+});
+
+test("M1/M2 through installClientHints single hook: wire UA matches navigator UA after leaving Google and in subFrames", () => {
+	const sessionUa = "Mozilla/5.0 Chrome/156.0.0.0 Safari/537.36";
+	const staleElectron =
+		"Mozilla/5.0 Chrome/156.0.8078.49 Electron/45.1.0 Safari/537.36";
+	const calls = {};
+	const fakeSession = {
+		webRequest: {
+			onHeadersReceived(fn) {
+				calls.headersReceived = fn;
+			},
+			onBeforeSendHeaders(fn) {
+				calls.beforeSendHeaders = fn;
+			},
+		},
+	};
+	const handle = installClientHints(
+		fakeSession,
+		{
+			chromeVersion: "156.0.8078.49",
+			platform: "darwin",
+			arch: "arm64",
+			platformVersion: "27.3.0",
+		},
+		undefined,
+		{ sessionUserAgent: sessionUa },
+	);
+	const run = (details) => {
+		let out = null;
+		calls.beforeSendHeaders(details, (r) => {
+			out = r;
+		});
+		return out?.requestHeaders ?? {};
+	};
+
+	// On Google: wire UA == Electron UA == navigator.userAgent on Google.
+	const onGoogle = run({
+		url: "https://accounts.google.com/AccountChooser",
+		resourceType: "mainFrame",
+		referrer: "",
+		requestHeaders: { "User-Agent": sessionUa },
+	});
+	assert.equal(onGoogle["User-Agent"], nativeElectronUserAgent());
+
+	// Leaving Google: Chromium snapshots stale Electron UA into details -> wire pinned to session UA.
+	const offGoogle = run({
+		url: "http://127.0.0.1:1234/ua-page",
+		resourceType: "mainFrame",
+		referrer: "https://accounts.google.com/",
+		requestHeaders: { "User-Agent": staleElectron, Accept: "text/html" },
+	});
+	assert.equal(offGoogle["User-Agent"], sessionUa);
+	assert.equal(offGoogle.Accept, "text/html");
+	assert.equal(
+		offGoogle["sec-ch-ua"],
+		'"Not:A-Brand";v="8", "Chromium";v="156"',
+	);
+
+	// Embedded GIS subFrame on non-Google page: header keeps session UA (matches iframe navigator.userAgent).
+	const gsiSub = run({
+		url: "https://accounts.google.com/gsi/button?type=standard",
+		resourceType: "subFrame",
+		referrer: "http://127.0.0.1:1234/gsi-host",
+		requestHeaders: { "User-Agent": sessionUa },
+	});
+	assert.equal(gsiSub["User-Agent"], sessionUa);
+	handle.detach();
 });

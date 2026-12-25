@@ -873,7 +873,7 @@ export function installClientHints(
 	browserSession: Session,
 	facts: ClientHintFacts,
 	log?: (line: string) => void,
-	options?: { googleAuthUserAgent?: string },
+	options?: { sessionUserAgent?: string },
 ): ClientHintsHandle {
 	const hints = composeClientHints(facts);
 	if (!hints) {
@@ -974,18 +974,19 @@ export function installClientHints(
 			hints,
 			delegatedHintsFor(origin, top, optedIn, docPolicy),
 		);
-		// Google auth requests get the native Electron UA on the wire to match the
-		// `navigator.userAgent` `applyGoogleAuthUserAgent` sets on those documents;
-		// Chromium's own `Chromium` `Sec-CH-UA*` brands stay untouched because they
-		// agree with Electron's UA. This stays inside the ONE `onBeforeSendHeaders`
-		// listener this session allows.
+		// Google auth documents/subresources get native Electron UA on the wire to
+		// match `navigator.userAgent` (`Chromium` `Sec-CH-UA*` brands agree with it);
+		// non-Google mainFrame requests are pinned to sessionUserAgent so Chromium's
+		// pre-navigation header snapshot cannot send a stale Electron UA on the
+		// first navigation leaving Google. SubFrame UA is never rewritten.
+		// This stays inside the ONE `onBeforeSendHeaders` listener this session allows.
 		callback({
 			requestHeaders: withGoogleAuthUserAgent(
 				details.url,
 				(details as { referrer?: string }).referrer,
 				details.resourceType,
 				withHints,
-				options?.googleAuthUserAgent,
+				options?.sessionUserAgent,
 			),
 		});
 	});

@@ -36,15 +36,23 @@ export function isGoogleAuthUrl(rawUrl: string | null | undefined): boolean {
 }
 
 /**
- * Whether a network request must present the native Electron UA so its header and
- * the page's `navigator.userAgent` agree: Google auth URLs themselves, plus
- * non-mainFrame subresources initiated by a Google auth document.
+ * Whether a network request must present the native Electron UA on the wire so
+ * its header and the requesting document's `navigator.userAgent` agree:
+ * - `mainFrame` documents on Google auth hosts (their `navigator.userAgent` is
+ *   switched by `applyGoogleAuthUserAgent`).
+ * - Non-frame subresources (`xhr`, `script`, etc.) initiated by a Google auth
+ *   document (which also runs with the Electron `navigator.userAgent`).
+ * `subFrame` requests NEVER get a header rewrite: `webContents` UA overrides are
+ * tab-scoped to the main document, so a subframe's `navigator.userAgent` stays the
+ * tab's session UA while a rewritten `subFrame` header would carry Electron UA
+ * (breaking embedded Google Identity Services iframes).
  */
 export function shouldUseGoogleAuthIdentity(
 	url: string,
 	referrer?: string | null,
 	resourceType?: string | null,
 ): boolean {
+	if (resourceType === "subFrame") return false;
 	if (isGoogleAuthUrl(url)) return true;
 	return (
 		resourceType !== "mainFrame" &&
@@ -85,24 +93,49 @@ export function nativeElectronUserAgent(): string {
 	});
 }
 
+function withUserAgentHeader(
+	headers: Record<string, string>,
+	userAgent: string,
+): Record<string, string> {
+	const next = { ...headers };
+	const key =
+		Object.keys(next).find((k) => k.toLowerCase() === "user-agent") ??
+		"User-Agent";
+	next[key] = userAgent;
+	return next;
+}
+
 /**
- * Rewrites only the `User-Agent` header on requests that take Google's auth
- * identity, preserving header casing and every other header untouched.
+ * Keeps the outgoing `User-Agent` header consistent with the document's
+ * `navigator.userAgent`, preserving header casing and every other header:
+ * - Google auth documents (`mainFrame`) and their non-frame subresources get
+ *   native Electron UA (`electronUa` override or lazily computed default — never
+ *   evaluated on non-matching requests).
+ * - Non-Google `mainFrame` requests get `sessionUa` when provided, because Chromium
+ *   snapshots outgoing main-frame headers BEFORE `did-start-navigation` clears a
+ *   prior Google `webContents` UA override (otherwise the first navigation off
+ *   Google sends a stale `Electron/` header next to a Chrome `navigator.userAgent`).
+ * - Subframes and all other requests are returned unchanged (same reference when
+ *   untouched, input object never mutated).
  */
 export function withGoogleAuthUserAgent(
 	url: string,
 	referrer: string | null | undefined,
 	resourceType: string | undefined,
 	headers: Record<string, string>,
-	electronUa: string = nativeElectronUserAgent(),
+	sessionUa?: string,
+	electronUa?: string,
 ): Record<string, string> {
-	if (!shouldUseGoogleAuthIdentity(url, referrer, resourceType)) return headers;
-	const next = { ...headers };
-	const key =
-		Object.keys(next).find((k) => k.toLowerCase() === "user-agent") ??
-		"User-Agent";
-	next[key] = electronUa;
-	return next;
+	if (shouldUseGoogleAuthIdentity(url, referrer, resourceType)) {
+		return withUserAgentHeader(
+			headers,
+			electronUa ?? nativeElectronUserAgent(),
+		);
+	}
+	if (resourceType === "mainFrame" && sessionUa !== undefined) {
+		return withUserAgentHeader(headers, sessionUa);
+	}
+	return headers;
 }
 
 /**

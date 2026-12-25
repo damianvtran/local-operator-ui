@@ -1350,6 +1350,10 @@ async function initializeBrowserHost(
 				return { origin: frame.origin, embedded: frame.parent !== null };
 			},
 		});
+		const throttleKeeper = new BackgroundThrottleKeeper({
+			defaultBackgroundThrottling: options.backgroundThrottling,
+		});
+		rollback.add(() => throttleKeeper.dispose());
 		const cdp = new CdpPool({
 			log,
 			isFocused: (webContentsId) => {
@@ -1362,6 +1366,19 @@ async function initializeBrowserHost(
 					registryForDownloads?.get(focusedTabId)?.view.webContents.id ===
 					webContentsId
 				);
+			},
+			// Default true for unknown webContents (popups etc.) keeps the transient
+			// focus toggle; unpresented registry tabs leave focus emulation on and
+			// poke the keeper after input so rAF never freezes (M3).
+			isPresented: (webContentsId) =>
+				registryForDownloads?.byWebContents(webContentsId)?.presented ?? true,
+			onUnpresentedActionEnd: (webContentsId) => {
+				const record = registryForDownloads?.byWebContents(webContentsId);
+				if (record) {
+					throttleKeeper.poke(
+						record.view.webContents as unknown as Electron.WebContents,
+					);
+				}
 			},
 		});
 		cdpForClipboard = cdp;
@@ -1610,10 +1627,6 @@ async function initializeBrowserHost(
 		let forgetOpenedTabs: (tabId: number) => void = () => {};
 		let invalidateHandoff: (tabId: number) => void = () => {};
 		let lastLayoutActiveTabId: number | null = null;
-		const throttleKeeper = new BackgroundThrottleKeeper({
-			defaultBackgroundThrottling: options.backgroundThrottling,
-		});
-		rollback.add(() => throttleKeeper.dispose());
 		const registry = new TabRegistry(
 			(_createOptions, tabId) => {
 				const view = buildView(options.window);
@@ -1759,12 +1772,13 @@ async function initializeBrowserHost(
 			},
 			(view, presented) => {
 				const nativeView = view as unknown as WebContentsView;
-				// `typeof` guard: scripts/browser-view-presentation.test.mjs evaluates
-				// this exact callback in an isolated scope bound only to `(options,
-				// setBrowserViewPresented)`; production always closes over the keeper.
-				if (typeof throttleKeeper !== "undefined") {
-					throttleKeeper.setPresented(nativeView.webContents, presented);
-				}
+				throttleKeeper.setPresented(nativeView.webContents, presented);
+				cdp.reconcileFocusEmulation(
+					nativeView.webContents as unknown as Parameters<
+						CdpPool["reconcileFocusEmulation"]
+					>[0],
+					presented,
+				);
 				// Closing a window can start host teardown after its native object is
 				// gone. Skip only parenting: every remaining tab must still be released.
 				if (options.window.isDestroyed()) return false;
@@ -3755,6 +3769,13 @@ async function initializeBrowserHost(
 				humanClipboardActivations.clear(contents.id);
 				clearHostClipboardArm(contents.id);
 				cdp.clearFileChooserIntercept(contents.id);
+				// Chromium resets renderer focus emulation on cross-document commit;
+				// re-assert before SPA timers/transitions can run on an unpresented tab.
+				cdp.refreshUnpresentedFocusEmulation(
+					contents as unknown as Parameters<
+						CdpPool["refreshUnpresentedFocusEmulation"]
+					>[0],
+				);
 				// Returning to an approved site must not expose logs buffered while
 				// an autonomous unapproved document occupied this same WebContents.
 				// Only agent-owned tabs retain a log capture ring across navigations.

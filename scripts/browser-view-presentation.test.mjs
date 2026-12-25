@@ -81,7 +81,7 @@ test("the shipped window callback cannot interrupt multi-tab teardown after wind
 	assert.equal(callback.at(-1), ",");
 	const binding = await build({
 		stdin: {
-			contents: `export const bind=(options,setBrowserViewPresented)=>(${callback.slice(0, -1)});`,
+			contents: `export const bind=(options,setBrowserViewPresented,throttleKeeper,cdp)=>(${callback.slice(0, -1)});`,
 			loader: "ts",
 			resolveDir: process.cwd(),
 		},
@@ -97,6 +97,15 @@ test("the shipped window callback cannot interrupt multi-tab teardown after wind
 	let destroyed = false;
 	let next = 1;
 	const released = [];
+	const keeperCalls = [];
+	const cdpCalls = [];
+	const throttleKeeper = {
+		setPresented: (wc, presented) => keeperCalls.push([wc.id, presented]),
+	};
+	const cdp = {
+		reconcileFocusEmulation: (wc, presented) =>
+			cdpCalls.push([wc.id, presented]),
+	};
 	const window = {
 		isDestroyed: () => destroyed,
 		get contentView() {
@@ -119,11 +128,26 @@ test("the shipped window callback cannot interrupt multi-tab teardown after wind
 		(_id, wc) => released.push(wc),
 		() => {},
 		() => {},
-		bind({ window }, setBrowserViewPresented),
+		bind({ window }, setBrowserViewPresented, throttleKeeper, cdp),
 	);
 	registry.create({ owner: "user" });
 	registry.create({ owner: "user" });
 	registry.setContentRect({ x: 0, y: 0, width: 800, height: 600 });
+	assert.ok(
+		keeperCalls.length > 0,
+		"callback calls throttleKeeper.setPresented",
+	);
+	assert.ok(cdpCalls.length > 0, "callback calls cdp.reconcileFocusEmulation");
+	assert.equal(
+		keeperCalls.length,
+		cdpCalls.length,
+		"keeper and focus-emulation reconciliation run on every presentation pass",
+	);
+	assert.ok(
+		keeperCalls.some(([, p]) => p === true) &&
+			cdpCalls.some(([, p]) => p === true),
+		"presented tab passes presented=true to both keeper and cdp",
+	);
 	destroyed = true;
 	assert.doesNotThrow(() => registry.destroyAll());
 	assert.equal(registry.count(), 0);
@@ -260,7 +284,9 @@ class FakeThrottleContents extends EventEmitter {
 	}
 }
 
-test("BackgroundThrottleKeeper disables throttling while unpresented and re-applies after load and navigation", () => {
+const tickMacrotask = () => new Promise((r) => setTimeout(r, 15));
+
+test("BackgroundThrottleKeeper disables throttling while unpresented and defers re-apply after load and navigation", async () => {
 	const keeper = new BackgroundThrottleKeeper({
 		defaultBackgroundThrottling: true,
 	});
@@ -270,25 +296,29 @@ test("BackgroundThrottleKeeper disables throttling while unpresented and re-appl
 	keeper.setPresented(contents, false);
 	assert.deepEqual(contents.throttlingCalls, [false]);
 
-	contents.throttlingCalls.length = 0;
-	contents.emit("did-finish-load");
-	assert.deepEqual(
-		contents.throttlingCalls,
-		[false],
-		"did-finish-load re-applies non-throttling while unpresented",
-	);
-
-	contents.throttlingCalls.length = 0;
-	contents.emit("did-navigate");
-	assert.deepEqual(
-		contents.throttlingCalls,
-		[false],
-		"did-navigate re-applies non-throttling after Chromium resets it",
-	);
+	for (const event of [
+		"did-finish-load",
+		"did-navigate",
+		"did-navigate-in-page",
+	]) {
+		contents.throttlingCalls.length = 0;
+		contents.emit(event);
+		assert.deepEqual(
+			contents.throttlingCalls,
+			[],
+			`${event} must defer past Chromium's throttle reset (not synchronous)`,
+		);
+		await tickMacrotask();
+		assert.deepEqual(
+			contents.throttlingCalls,
+			[false],
+			`${event} re-applies non-throttling in deferred macrotask while unpresented`,
+		);
+	}
 	keeper.dispose();
 });
 
-test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when presented and never forces false on presented navigation", () => {
+test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when presented and cancels pending pokes", async () => {
 	for (const defaultBackgroundThrottling of [true, false]) {
 		const keeper = new BackgroundThrottleKeeper({
 			defaultBackgroundThrottling,
@@ -299,25 +329,32 @@ test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when present
 		keeper.setPresented(contents, false);
 		contents.throttlingCalls.length = 0;
 		keeper.setPresented(contents, true);
-		assert.deepEqual(
-			contents.throttlingCalls,
-			[defaultBackgroundThrottling],
-			`presenting restores configured default (${defaultBackgroundThrottling})`,
-		);
+		assert.deepEqual(contents.throttlingCalls, [defaultBackgroundThrottling]);
 
 		contents.throttlingCalls.length = 0;
 		contents.emit("did-finish-load");
 		contents.emit("did-navigate");
+		contents.emit("did-navigate-in-page");
+		await tickMacrotask();
 		assert.deepEqual(
 			contents.throttlingCalls,
 			[],
 			"navigation/load while presented never forces setBackgroundThrottling(false)",
 		);
+
+		// Pending deferred poke scheduled just before presenting is cancelled, so a
+		// stray `false` never lands after the presented default was restored.
+		keeper.setPresented(contents, false);
+		contents.throttlingCalls.length = 0;
+		contents.emit("did-navigate-in-page");
+		keeper.setPresented(contents, true);
+		await tickMacrotask();
+		assert.deepEqual(contents.throttlingCalls, [defaultBackgroundThrottling]);
 		keeper.dispose();
 	}
 });
 
-test("BackgroundThrottleKeeper attach is idempotent per contents (one listener per event)", () => {
+test("BackgroundThrottleKeeper attach is idempotent and coalesces multiple events into one deferred poke", async () => {
 	const keeper = new BackgroundThrottleKeeper({
 		defaultBackgroundThrottling: true,
 	});
@@ -326,22 +363,29 @@ test("BackgroundThrottleKeeper attach is idempotent per contents (one listener p
 	keeper.attach(contents);
 	keeper.attach(contents);
 
-	assert.equal(contents.listenerCount("did-finish-load"), 1);
-	assert.equal(contents.listenerCount("did-navigate"), 1);
+	for (const ev of [
+		"did-finish-load",
+		"did-navigate",
+		"did-navigate-in-page",
+	]) {
+		assert.equal(contents.listenerCount(ev), 1, `${ev} listener count`);
+	}
 
 	keeper.setPresented(contents, false);
 	contents.throttlingCalls.length = 0;
 	contents.emit("did-finish-load");
 	contents.emit("did-navigate");
+	contents.emit("did-navigate-in-page");
+	await tickMacrotask();
 	assert.deepEqual(
 		contents.throttlingCalls,
-		[false, false],
-		"one callback per event, not one per attach() call",
+		[false],
+		"burst of navigation events coalesces into one non-throttling call",
 	);
 	keeper.dispose();
 });
 
-test("BackgroundThrottleKeeper never calls setBackgroundThrottling on destroyed contents", () => {
+test("BackgroundThrottleKeeper never calls setBackgroundThrottling on destroyed contents", async () => {
 	const keeper = new BackgroundThrottleKeeper({
 		defaultBackgroundThrottling: true,
 	});
@@ -355,51 +399,101 @@ test("BackgroundThrottleKeeper never calls setBackgroundThrottling on destroyed 
 	keeper.setPresented(contents, false);
 	keeper.setPresented(contents, true);
 	contents.emit("did-finish-load");
-	contents.emit("did-navigate");
+	contents.emit("did-navigate-in-page");
+	keeper.poke(contents);
+	await tickMacrotask();
 	assert.deepEqual(contents.throttlingCalls, []);
-	// Teardown after destruction must also be safe and non-throwing.
 	assert.doesNotThrow(() => keeper.forget(contents));
 });
 
-test("BackgroundThrottleKeeper forget and dispose remove listeners so later load events are no-ops", () => {
+test("BackgroundThrottleKeeper forget and dispose cancel pending timers and remove all three listeners", async () => {
 	const keeper = new BackgroundThrottleKeeper({
 		defaultBackgroundThrottling: true,
 	});
 	const first = new FakeThrottleContents();
 	keeper.attach(first);
 	keeper.setPresented(first, false);
+	first.emit("did-navigate-in-page"); // timer pending when forget runs
 	keeper.forget(first);
 	keeper.forget(first); // idempotent
 
-	assert.equal(first.listenerCount("did-finish-load"), 0);
-	assert.equal(first.listenerCount("did-navigate"), 0);
+	for (const ev of [
+		"did-finish-load",
+		"did-navigate",
+		"did-navigate-in-page",
+	]) {
+		assert.equal(first.listenerCount(ev), 0);
+	}
 	first.throttlingCalls.length = 0;
 	first.emit("did-finish-load");
-	first.emit("did-navigate");
+	first.emit("did-navigate-in-page");
+	await tickMacrotask();
 	assert.deepEqual(first.throttlingCalls, []);
 
-	// A second contents remains tracked until dispose(), which clears all of them.
 	const second = new FakeThrottleContents();
 	keeper.attach(second);
 	keeper.setPresented(second, false);
+	second.emit("did-finish-load");
 	keeper.dispose();
 	keeper.dispose(); // idempotent
-
-	assert.equal(second.listenerCount("did-finish-load"), 0);
-	assert.equal(second.listenerCount("did-navigate"), 0);
+	for (const ev of [
+		"did-finish-load",
+		"did-navigate",
+		"did-navigate-in-page",
+	]) {
+		assert.equal(second.listenerCount(ev), 0);
+	}
 	second.throttlingCalls.length = 0;
 	second.emit("did-finish-load");
-	second.emit("did-navigate");
+	await tickMacrotask();
 	assert.deepEqual(second.throttlingCalls, []);
 
-	// Even if an emitter cannot removeListener, the internal membership guard
-	// keeps forgotten/disposed contents inert.
+	// Even without removeListener, internal membership guard keeps it inert.
 	const noRemove = new FakeThrottleContents();
 	noRemove.removeListener = undefined;
 	keeper.attach(noRemove);
 	keeper.setPresented(noRemove, false);
+	keeper.poke(noRemove);
 	keeper.forget(noRemove);
 	noRemove.throttlingCalls.length = 0;
 	noRemove.emit("did-finish-load");
+	await tickMacrotask();
 	assert.deepEqual(noRemove.throttlingCalls, []);
+});
+
+test("BackgroundThrottleKeeper poke applies deferred non-throttling only while unpresented", async () => {
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+	});
+	const contents = new FakeThrottleContents();
+	keeper.attach(contents);
+
+	// Before any state set: not unpresented yet -> no-op.
+	keeper.poke(contents);
+	await tickMacrotask();
+	assert.deepEqual(contents.throttlingCalls, []);
+
+	keeper.setPresented(contents, false);
+	contents.throttlingCalls.length = 0;
+	keeper.poke(contents);
+	keeper.poke(contents);
+	keeper.poke(contents);
+	assert.deepEqual(contents.throttlingCalls, [], "poke is deferred, not sync");
+	await tickMacrotask();
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[false],
+		"coalesced post-input poke",
+	);
+
+	keeper.setPresented(contents, true);
+	contents.throttlingCalls.length = 0;
+	keeper.poke(contents);
+	await tickMacrotask();
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[],
+		"poke is no-op once presented",
+	);
+	keeper.dispose();
 });

@@ -154,7 +154,7 @@ test("a request gains only the hints it is missing, and only where Chrome sends 
 });
 
 /** A fake browser session with the two listeners captured. */
-function installed() {
+function installed(options) {
 	const calls = [];
 	const session = {
 		webRequest: {
@@ -163,7 +163,12 @@ function installed() {
 		},
 	};
 	const lines = [];
-	const handle = hints.installClientHints(session, MAC, (l) => lines.push(l));
+	const handle = hints.installClientHints(
+		session,
+		MAC,
+		(l) => lines.push(l),
+		options,
+	);
 	const recv = calls.find(([k]) => k === "recv")[1];
 	const sendFn = calls.find(([k]) => k === "send")[1];
 	const receive = (
@@ -706,4 +711,39 @@ test("R1-3 & S1-4: malformed inner-list recovery, unbalanced delimiters, mixed-c
 		{ webContentsId: 10 },
 	);
 	assert.equal(partnerAfterInline["sec-ch-ua-arch"], undefined);
+});
+
+test("M1: with sessionUserAgent option non-Google mainFrame never leaks stale Electron UA on first nav off Google", () => {
+	const sessionUa = "Mozilla/5.0 Chrome/156.0.0.0 Safari/537.36";
+	const stale =
+		"Mozilla/5.0 Chrome/156.0.8078.49 Electron/45.1.0 Safari/537.36";
+	const s = installed({ sessionUserAgent: sessionUa });
+	try {
+		const off = s.send(
+			"http://127.0.0.1:8080/landing",
+			"mainFrame",
+			undefined,
+			{ "User-Agent": stale, Accept: "text/html" },
+		);
+		assert.equal(off["User-Agent"], sessionUa);
+		assert.equal(off.Accept, "text/html");
+		assert.ok(!String(off["User-Agent"]).includes("Electron/"));
+
+		const onGoogle = s.send(GOOGLE, "mainFrame", undefined, {
+			"User-Agent": sessionUa,
+		});
+		assert.ok(String(onGoogle["User-Agent"]).includes("Electron/"));
+
+		// SubFrame UA is never rewritten by sessionUserAgent.
+		const sf = s.send(
+			"https://accounts.google.com/gsi/button",
+			"subFrame",
+			"http://127.0.0.1:8080/",
+			{ "User-Agent": sessionUa },
+			{ webContentsId: 11 },
+		);
+		assert.equal(sf["User-Agent"], sessionUa);
+	} finally {
+		s.handle.detach();
+	}
 });

@@ -18648,3 +18648,172 @@ test("restoreTabs seeds persistent origin favicons on Frame 1 and clearFavicons/
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+test("M3: CdpPool leaves focus emulation on while unpresented, pokes after action, and reconciles on presentation", async () => {
+	const { CdpPool } = mod;
+	let presented = false;
+	const focusCalls = [];
+	const pokes = [];
+	const pool = new CdpPool({
+		isPresented: () => presented,
+		onUnpresentedActionEnd: (id) => pokes.push(id),
+	});
+	const wc = new FakeWebContents(9301);
+	wc.url = "https://spa.example/";
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params, ...rest) => {
+		if (method === "Emulation.setFocusEmulationEnabled") {
+			focusCalls.push(params.enabled);
+		}
+		return origSend(method, params, ...rest);
+	};
+	await pool.attach(wc);
+	// Unpresented attach arms background focus emulation before attach resolves
+	// (`goto` awaits attach before loadURL, so the new document starts unthrottled).
+	assert.deepEqual(
+		focusCalls,
+		[true],
+		"unpresented attach arms background focus emulation",
+	);
+	focusCalls.length = 0;
+
+	try {
+		// Unpresented: enables focus emulation, never sends enabled:false on action end,
+		// calls onUnpresentedActionEnd, and survives action throw without disabling.
+		const r = await pool.withFocusEmulation(wc, async () => "done");
+		assert.equal(r, "done");
+		assert.deepEqual(
+			focusCalls,
+			[true],
+			"unpresented action never sends enabled:false",
+		);
+		assert.deepEqual(
+			pokes,
+			[wc.id],
+			"unpresented action end poked keeper once",
+		);
+
+		await assert.rejects(
+			pool.withFocusEmulation(wc, async () => {
+				throw new Error("input boom");
+			}),
+			/input boom/,
+		);
+		assert.deepEqual(focusCalls, [true, true]);
+		assert.deepEqual(pokes, [wc.id, wc.id]);
+
+		// Still unpresented: reconcileFocusEmulation(presented=false) does nothing.
+		pool.reconcileFocusEmulation(wc, false);
+		await new Promise((res) => setImmediate(res));
+		assert.deepEqual(
+			focusCalls,
+			[true, true],
+			"still-unpresented reconcile keeps focus emulation on",
+		);
+
+		// Becomes presented: reconcile disables once (async fire-and-forget), then no-ops.
+		presented = true;
+		pool.reconcileFocusEmulation(wc, true);
+		pool.reconcileFocusEmulation(wc, true);
+		await new Promise((res) => setImmediate(res));
+		assert.deepEqual(
+			focusCalls,
+			[true, true, false],
+			"presented reconcile disables left-on focus emulation once",
+		);
+
+		// Subsequent presented action restores transient toggle behavior and no poke.
+		const pokesBefore = pokes.length;
+		focusCalls.length = 0;
+		await pool.withFocusEmulation(wc, async () => "ok");
+		assert.deepEqual(
+			focusCalls,
+			[true, false],
+			"presented action toggles true then false",
+		);
+		assert.equal(
+			pokes.length,
+			pokesBefore,
+			"presented action does not invoke unpresented poke",
+		);
+	} finally {
+		await pool.close();
+	}
+});
+
+test("M3: CdpPool background focus emulation survives navigation and clears cleanly on detach without new attaches", async () => {
+	const { CdpPool } = mod;
+	let presented = true;
+	const toggles = [];
+	const pool = new CdpPool({ isPresented: () => presented });
+	const wc = new FakeWebContents(9303);
+	wc.url = "https://spa.example/";
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params, ...rest) => {
+		if (method === "Emulation.setFocusEmulationEnabled")
+			toggles.push(params.enabled);
+		return origSend(method, params, ...rest);
+	};
+
+	// Attached while presented: no background focus emulation armed.
+	await pool.attach(wc);
+	assert.deepEqual(toggles, []);
+
+	// Switches to background (unpresented): reconciling with presented=false arms it.
+	presented = false;
+	pool.reconcileFocusEmulation(wc, false);
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(toggles, [true]);
+
+	// Repeated reconcile while already armed dedups; navigation re-asserts after reset.
+	pool.reconcileFocusEmulation(wc, false);
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(toggles, [true]);
+	pool.refreshUnpresentedFocusEmulation(wc);
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(toggles, [true, true]);
+
+	// Presented reconciliation disables once and restores isEmulatingFocus=false at rest.
+	presented = true;
+	pool.reconcileFocusEmulation(wc, true);
+	pool.reconcileFocusEmulation(wc, true);
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(toggles, [true, true, false]);
+	assert.equal(pool.isEmulatingFocus(wc.id), false);
+
+	// Detach while background-armed clears bookkeeping so later present/refresh
+	// never sends commands to a detached debugger.
+	presented = false;
+	pool.reconcileFocusEmulation(wc, false);
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(toggles, [true, true, false, true]);
+	await pool.detach(wc.id);
+	assert.equal(wc.debugger.isAttached(), false);
+	presented = true;
+	pool.reconcileFocusEmulation(wc, true);
+	pool.refreshUnpresentedFocusEmulation(wc);
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(toggles, [true, true, false, true]);
+	await pool.close();
+});
+
+test("M3: CdpPool without isPresented option preserves origin/main transient toggle and never calls onUnpresentedActionEnd", async () => {
+	const { CdpPool } = mod;
+	const pool = new CdpPool();
+	const wc = new FakeWebContents(9302);
+	wc.url = "https://plain.example/";
+	const toggles = [];
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params, ...rest) => {
+		if (method === "Emulation.setFocusEmulationEnabled")
+			toggles.push(params.enabled);
+		return origSend(method, params, ...rest);
+	};
+	await pool.attach(wc);
+	try {
+		await pool.withFocusEmulation(wc, async () => {});
+		assert.deepEqual(toggles, [true, false]);
+	} finally {
+		await pool.close();
+	}
+});
