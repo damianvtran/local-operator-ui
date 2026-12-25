@@ -59,6 +59,7 @@ const bundle = await build({
 			'export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
 			'export { publishStagedProjection, refreshBrowserProjection } from "./src/renderer/src/features/browser/model/browser-projection-store";',
 			'export { buildFaviconUrl } from "./src/shared/favicon-url";',
+			'export { setSiteFaviconBridgeForTests, resetSiteFaviconCacheForTests } from "./src/renderer/src/features/chat/components/trace/site-favicon-cache";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 		loader: "tsx",
@@ -88,6 +89,8 @@ const {
 	buildFaviconUrl,
 	publishStagedProjection,
 	selectActiveBrowsingFavicon,
+	setSiteFaviconBridgeForTests,
+	resetSiteFaviconCacheForTests,
 } = mod;
 
 const FAVICON_A = buildFaviconUrl("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
@@ -990,4 +993,216 @@ test("TurnSummary anchors the site favicon across a non-browser active tool whil
 	);
 
 	await unmount();
+});
+
+test("TurnSummary renders web_fetch target favicon without borrowing an unrelated browser tab icon", async () => {
+	resetSiteFaviconCacheForTests();
+	// An unrelated open browser tab with its own favicon: web_fetch must NEVER
+	// pass through selectActiveBrowsingFavicon's session/held-tab fallback.
+	publishStagedProjection({
+		tabs: [
+			makeTab({
+				tabId: 99,
+				url: "https://unrelated-browser.example/home",
+				owner: "user",
+				active: true,
+				favicon: FAVICON_B,
+			}),
+		],
+		pendingConsent: [],
+		approvedOrigins: [],
+	});
+	const calls = [];
+	setSiteFaviconBridgeForTests(async ({ urls }) => {
+		calls.push(urls);
+		return {
+			icons: { "https://www.cdic.ca": FAVICON_A },
+		};
+	});
+
+	try {
+		await act(async () => {
+			root.render(
+				createElement(TurnSummary, {
+					recordIds: ["r1"],
+					anchorRecordId: "r1",
+					durationS: null,
+					actionCount: 1,
+					title: null,
+					active: true,
+					turnActive: true,
+					intents: ["Reading CDIC failure FAQ"],
+					latestIntent: "Reading CDIC failure FAQ",
+					activeTool: {
+						toolName: "web_fetch",
+						intent: "Reading CDIC failure FAQ",
+						phase: "running",
+						summary: "cdic.ca",
+						op: "fetch",
+						webTargetUrls: ["https://www.cdic.ca/en/faq"],
+					},
+					recentWebTarget: {
+						webTargetUrls: ["https://www.cdic.ca/en/faq"],
+						webActivityAtMs: Date.now(),
+					},
+					webActivityAtMs: Date.now(),
+					open: false,
+					onOpenChange: () => {},
+				}),
+			);
+		});
+		// Let microtask IPC + effect promise settle.
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 30));
+		});
+
+		const slot = container.querySelector(".lo-activity-site-icon");
+		assert.equal(slot?.getAttribute("data-shown"), "true");
+		const img = container.querySelector(
+			'[data-tour-tag="activity-site-favicon"]',
+		);
+		assert.equal(img?.getAttribute("src"), FAVICON_A);
+		assert.notEqual(img?.getAttribute("src"), FAVICON_B);
+		assert.deepEqual(calls, [["https://www.cdic.ca"]]);
+
+		// Interleaved non-web bash row with recentWebTarget inside cooldown: holds.
+		const recentTs = Date.now() - 1_000;
+		await act(async () => {
+			root.render(
+				createElement(TurnSummary, {
+					recordIds: ["r2"],
+					anchorRecordId: "r2",
+					durationS: null,
+					actionCount: 2,
+					title: null,
+					active: true,
+					turnActive: true,
+					intents: ["Running checks"],
+					latestIntent: "Running checks",
+					activeTool: {
+						toolName: "bash",
+						intent: "Running checks",
+						phase: "running",
+						summary: "",
+						op: "exec",
+					},
+					recentWebTarget: {
+						webTargetUrls: ["https://www.cdic.ca/en/faq"],
+						webActivityAtMs: recentTs,
+					},
+					webActivityAtMs: recentTs,
+					open: false,
+					onOpenChange: () => {},
+				}),
+			);
+		});
+		assert.equal(
+			container
+				.querySelector(".lo-activity-site-icon")
+				?.getAttribute("data-shown"),
+			"true",
+			"web favicon held across interleaved non-web tool within cooldown",
+		);
+		assert.equal(
+			container
+				.querySelector('[data-tour-tag="activity-site-favicon"]')
+				?.getAttribute("src"),
+			FAVICON_A,
+		);
+	} finally {
+		resetSiteFaviconCacheForTests();
+	}
+});
+
+test("ActiveBrowserFavicon web path ignores non-http URLs, never resolves browser fallback, and unmounts cleanly on settle", async () => {
+	resetSiteFaviconCacheForTests();
+	publishStagedProjection({
+		tabs: [
+			makeTab({
+				tabId: 100,
+				url: "https://unrelated-browser.example/home",
+				owner: "agent",
+				sessionId: "sess-web-test",
+				active: true,
+				favicon: FAVICON_B,
+			}),
+		],
+		pendingConsent: [],
+		approvedOrigins: [],
+	});
+	const calls = [];
+	setSiteFaviconBridgeForTests(async ({ urls }) => {
+		calls.push(urls);
+		return { icons: { "https://example.test": FAVICON_A } };
+	});
+
+	try {
+		await act(async () => {
+			root.render(
+				createElement(ActiveBrowserFavicon, {
+					active: true,
+					isBrowsing: false,
+					sessionId: "sess-web-test",
+					webActive: true,
+					webTargetUrls: ["spill://abc123", "file:///etc/passwd"],
+					webActivityAtMs: Date.now(),
+				}),
+			);
+		});
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 30));
+		});
+		assert.equal(calls.length, 0, "non-http URLs never hit favicon bridge");
+		assert.equal(
+			container.querySelector('[data-tour-tag="activity-site-favicon"]'),
+			null,
+			"non-http web targets never render an icon",
+		);
+
+		// Now a valid http target resolves and renders, then settles cleanly.
+		await act(async () => {
+			root.render(
+				createElement(ActiveBrowserFavicon, {
+					active: true,
+					isBrowsing: false,
+					sessionId: "sess-web-test",
+					webActive: true,
+					webTargetUrls: ["https://example.test/page"],
+					webActivityAtMs: Date.now(),
+				}),
+			);
+		});
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 30));
+		});
+		assert.equal(
+			container
+				.querySelector('[data-tour-tag="activity-site-favicon"]')
+				?.getAttribute("src"),
+			FAVICON_A,
+		);
+
+		await act(async () => {
+			root.render(
+				createElement(ActiveBrowserFavicon, {
+					active: false,
+					isBrowsing: false,
+					sessionId: "sess-web-test",
+					webActive: false,
+					webTargetUrls: ["https://example.test/page"],
+				}),
+			);
+		});
+		await act(async () => {
+			await new Promise((r) => setTimeout(r, 240));
+		});
+		assert.equal(
+			container.querySelector(".lo-activity-site-icon"),
+			null,
+			"settled group unmounts icon slot completely",
+		);
+	} finally {
+		resetSiteFaviconCacheForTests();
+		await unmount();
+	}
 });

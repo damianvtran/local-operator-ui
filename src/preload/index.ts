@@ -129,6 +129,10 @@ import {
 	NOTIFICATION_TEST_CHANNEL,
 } from "../shared/notification-sound";
 import { readLaunchTarget, readOpenSessionArgv } from "../shared/open-session";
+import {
+	SITE_FAVICONS_RESOLVE_CHANNEL,
+	type SiteFaviconsResolveResult,
+} from "../shared/site-favicon";
 import { receiptEpochMs } from "../shared/snapshot-receipt";
 import type {
 	TeamBridgeNotificationSender,
@@ -366,6 +370,12 @@ const api = {
 				request: LinkPreviewArtifactRequest,
 			): Promise<LinkPreviewArtifactResult> =>
 				ipcRenderer.invoke(LINK_PREVIEW_ARTIFACT_CHANNEL, request),
+		},
+		siteFavicons: {
+			resolve: (request: {
+				urls: string[];
+			}): Promise<SiteFaviconsResolveResult> =>
+				ipcRenderer.invoke(SITE_FAVICONS_RESOLVE_CHANNEL, request),
 		},
 		/**
 		 * The conversation main launched this window to show, read from THIS

@@ -114,7 +114,6 @@ import { engageSessionThroughStream } from "./backend/session-engage";
 import {
 	browserHostEnabled,
 	browserHostStopPending,
-	getActiveBrowserFaviconStore,
 	routeBrowserMenu,
 	routeBrowserZoomInput,
 	startBrowserHost,
@@ -238,6 +237,10 @@ import {
 	SHELL_PATH_TIMEOUT_MS,
 	createUserShellPath,
 } from "./shell-path";
+import {
+	getSiteFaviconProtocolStore,
+	getSiteFaviconResolver,
+} from "./site-favicons-electron";
 import { SupplementFrameMounts } from "./supplement-mounts";
 import {
 	SUPPLEMENT_SCHEME_ENTRY,
@@ -4604,7 +4607,7 @@ app
 		 * Frame 1. Resolves strictly against the active browser host's sanitized
 		 * `TabFaviconStore` (404 before startup or after teardown).
 		 */
-		installFaviconProtocol(getActiveBrowserFaviconStore);
+		installFaviconProtocol(() => getSiteFaviconProtocolStore());
 
 		const linkPreview = createLinkPreviewService({
 			transport: {
@@ -4964,6 +4967,8 @@ app
 				};
 				return askAnswers.send(answer, host, forward);
 			},
+			// Non-tab favicons for `web_search` / `web_fetch` header icons.
+			getSiteFaviconResolver(),
 		);
 		/*
 		 * THE USER'S TELEMETRY CONSENT (Settings → Privacy). Only the main window's

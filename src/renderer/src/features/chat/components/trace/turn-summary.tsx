@@ -51,6 +51,7 @@ import type {
 	QuietGroupFamily,
 	SegmentLabelKind,
 } from "../../canonical/turn-segments";
+import { isWebQueryToolName } from "../../canonical/web-favicon-target";
 import { ActiveBrowserFavicon } from "./active-browser-favicon";
 import {
 	ACTIVITY_ROW_HEIGHT,
@@ -60,6 +61,7 @@ import {
 import {
 	type ActiveToolFacts,
 	type BrowsingTargetFacts,
+	type WebFaviconTargetFacts,
 	buildToolGroupHeader,
 } from "./tool-group-header-model";
 import type { WorkingLineProps } from "./working-line";
@@ -131,6 +133,10 @@ export type TurnSummaryProps = {
 	 * thinking gaps instead of flickering off and back on between browser steps.
 	 */
 	recentBrowsing?: BrowsingTargetFacts | null;
+	/** Recent web query/fetch target anchor for duration-based favicon hold. */
+	recentWebTarget?: WebFaviconTargetFacts | null;
+	/** Latest web tool row activity timestamp (ms epoch), across the span. */
+	webActivityAtMs?: number | null;
 	/** Canonical session ID for scoping active browser-tool favicon matching. */
 	sessionId?: string | null;
 	/** Count of in-flight composing tools (for plural composing fallback). */
@@ -241,7 +247,20 @@ const activeToolEqual = (
 		a.summary === b.summary &&
 		a.op === b.op &&
 		a.browsingUrl === b.browsingUrl &&
-		a.browsingTabId === b.browsingTabId);
+		a.browsingTabId === b.browsingTabId &&
+		stringListEqual(a.webTargetUrls, b.webTargetUrls));
+
+const stringListEqual = (
+	a: readonly string[] | undefined | null,
+	b: readonly string[] | undefined | null,
+): boolean => {
+	if (a === b) return true;
+	if (!a || !b || a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i++) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+};
 
 const browsingTargetEqual = (
 	a: BrowsingTargetFacts | null | undefined,
@@ -252,6 +271,16 @@ const browsingTargetEqual = (
 		b != null &&
 		a.browsingUrl === b.browsingUrl &&
 		a.browsingTabId === b.browsingTabId);
+
+const webFaviconTargetEqual = (
+	a: WebFaviconTargetFacts | null | undefined,
+	b: WebFaviconTargetFacts | null | undefined,
+): boolean =>
+	a === b ||
+	(a != null &&
+		b != null &&
+		a.webActivityAtMs === b.webActivityAtMs &&
+		stringListEqual(a.webTargetUrls, b.webTargetUrls));
 
 const spanExpansionEqual = (
 	a: TurnSummaryProps["spanExpansion"],
@@ -306,6 +335,8 @@ const turnSummaryPropsEqual = (
 		!intentsEqual(prev.intents, next.intents) ||
 		!activeToolEqual(prev.activeTool, next.activeTool) ||
 		!browsingTargetEqual(prev.recentBrowsing, next.recentBrowsing) ||
+		!webFaviconTargetEqual(prev.recentWebTarget, next.recentWebTarget) ||
+		prev.webActivityAtMs !== next.webActivityAtMs ||
 		!groupEqual(prev.group, next.group) ||
 		!episodeEqual(prev.episode, next.episode) ||
 		!spanExpansionEqual(prev.spanExpansion, next.spanExpansion)
@@ -343,6 +374,8 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	activePhaseLabel,
 	activeTool = null,
 	recentBrowsing = null,
+	recentWebTarget = null,
+	webActivityAtMs = null,
 	sessionId = null,
 	inFlightComposingCount = 0,
 	proseSummary = null,
@@ -365,6 +398,23 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 	// or thinking step so the header does not flicker between browser steps.
 	const faviconTarget = isBrowsing ? activeTool : recentBrowsing;
 	const faviconAnchored = !isBrowsing && recentBrowsing !== null;
+	const webActive =
+		activeTool !== null && isWebQueryToolName(activeTool.toolName);
+	// Active web_fetch URLs lead; merge recent anchor URLs so a parallel or
+	// site-less web_search keeps the prior origin among candidates.
+	const mergedWebUrls = (() => {
+		if (!webActive && !recentWebTarget) return null;
+		const out: string[] = [];
+		for (const u of activeTool?.webTargetUrls ?? []) {
+			if (!out.includes(u)) out.push(u);
+		}
+		for (const u of recentWebTarget?.webTargetUrls ?? []) {
+			if (!out.includes(u)) out.push(u);
+		}
+		return out;
+	})();
+	const effectiveWebActivityAtMs =
+		webActivityAtMs ?? recentWebTarget?.webActivityAtMs ?? null;
 	const [nowMs, setNowMs] = useState<number>(() => Date.now());
 	const shouldTickElapsed = isActive && activeStartedAtMs != null;
 
@@ -613,6 +663,9 @@ export const TurnSummary: FC<TurnSummaryProps> = memo(function TurnSummary({
 							sessionId={sessionId}
 							browsingUrl={faviconTarget?.browsingUrl}
 							browsingTabId={faviconTarget?.browsingTabId}
+							webTargetUrls={mergedWebUrls}
+							webActivityAtMs={effectiveWebActivityAtMs}
+							webActive={webActive}
 						/>
 						<IntentShimmer
 							text={header.text}

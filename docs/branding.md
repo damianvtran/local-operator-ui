@@ -2003,7 +2003,9 @@ equally important**, and the interface must not present them as though they are.
   text (lifting to `ink-muted` on hover/focus) and an `ink-disabled` inline
   trailing chevron (`ChevronRight` ⇄ `ChevronDown` right beside the label/elapsed
   time, lifting to `ink-dim` on hover/focus, never pinned to the far edge) and no
-  bottom hairline rule, leading icon, or wall-clock timestamp. While active, the
+  bottom hairline rule, or wall-clock timestamp. The only leading icon is a small
+  site favicon when an active browser call or recent web target supplies one; the
+  bar otherwise has no leading icon. While active, the
   bar displays the
   current tool's intent or a concise running / composing / waiting phrase.
   Between tools it keeps the latest real intent from that span; `Thinking`

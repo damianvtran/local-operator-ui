@@ -383,6 +383,7 @@ export const PARITY_MODEL_SOURCES = new Set([
 	"src/renderer/src/features/chat/canonical/transcript-rows.ts",
 	"src/renderer/src/features/chat/canonical/turn-collapse-model.ts",
 	"src/renderer/src/features/chat/canonical/turn-segments.ts",
+	"src/renderer/src/features/chat/canonical/web-favicon-target.ts",
 	"src/renderer/src/features/chat/components/skill-invocation.ts",
 	"src/renderer/src/features/chat/components/slash-token.ts",
 	// Inbound Bridge card facts (sender, conversation, admitted body); transcript-reducer
@@ -406,6 +407,7 @@ export const PARITY_MODEL_SOURCES = new Set([
 	"src/shared/org-auto-sync.ts",
 	"src/shared/profile-consent.ts",
 	"src/shared/search-providers.ts",
+	"src/shared/site-favicon.ts",
 ]);
 
 /**

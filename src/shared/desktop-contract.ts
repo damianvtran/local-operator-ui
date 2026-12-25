@@ -34,6 +34,7 @@ import {
 } from "./link-preview";
 import { orgAutoSyncWriteSchema } from "./org-auto-sync";
 import { searchProviderControl } from "./search-providers";
+import type { SiteFaviconsBridge } from "./site-favicon";
 import type {
 	TeamBridgeNotificationSender,
 	TeamBridgeNotifyAuthority,
@@ -10992,6 +10993,12 @@ export type DesktopAPI = {
 	 * identity of its own to substitute.
 	 */
 	linkPreview?: LinkPreviewBridge;
+	/**
+	 * Batch favicon resolution for `web_search` / `web_fetch` header icons.
+	 * Returns `lo-favicon://` URLs keyed by canonical origin; lives on
+	 * `api.desktop.siteFavicons` (mirrors `linkPreview` above).
+	 */
+	siteFavicons?: SiteFaviconsBridge;
 	/** Notification click -> open this conversation. Never answers a gate. */
 	/**
 	 * A notification click, with the conversation it names and - when the banner was
