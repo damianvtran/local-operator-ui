@@ -35,7 +35,7 @@ const bundle = await build({
 			'export { t } from "./src/i18n";',
 			'export { chatStatusDisplay, chatStatusKey } from "./src/renderer/src/features/chat/chat-status";',
 			'export { ChatStatusStripView } from "./src/renderer/src/features/chat/components/chat-status-strip";',
-			'export { routeNoticeSentence, composerSendErrorWithheld, undeliveredSuppressedForUpdate, pageLocalUpdateAlertWithheld, isChatStripRoute, isUpdateEpisodeNotice } from "./src/renderer/src/features/chat/update-notice";',
+			'export { routeNoticeSentence, composerSendErrorWithheld, undeliveredSuppressedForUpdate, pageLocalUpdateAlertWithheld, sendErrorUpdatingFromOrigin, isChatStripRoute, isUpdateEpisodeNotice } from "./src/renderer/src/features/chat/update-notice";',
 			'export { composerNoticeFor } from "./src/renderer/src/features/chat/composer-notice";',
 			'export { bannerYieldsToStrip, compatibilityBannerMessageInput, BackendCompatibilityBannerView } from "./src/renderer/src/shared/components/common/backend-compatibility-banner";',
 			'export { Alert } from "./src/renderer/src/shared/components/ui/alert";',
@@ -79,6 +79,7 @@ const {
 	composerSendErrorWithheld,
 	undeliveredSuppressedForUpdate,
 	pageLocalUpdateAlertWithheld,
+	sendErrorUpdatingFromOrigin,
 	isChatStripRoute,
 	composerNoticeFor,
 	bannerYieldsToStrip,
@@ -813,5 +814,106 @@ test("BackendCompatibilityBannerView: inUpdate is polite role='status', non-upda
 			answered: true,
 		}),
 		false,
+	);
+});
+
+test("sendErrorUpdatingFromOrigin derives provenance purely from sentence identity (native dispatch safe)", () => {
+	assert.equal(sendErrorUpdatingFromOrigin("update copy", "update copy"), true);
+	// Native clearError sets sendError to null -> provenance immediately false.
+	assert.equal(sendErrorUpdatingFromOrigin(null, "update copy"), false);
+	assert.equal(sendErrorUpdatingFromOrigin(null, null), false);
+	// Any non-update caller replacing the sentence with different copy -> false.
+	assert.equal(
+		sendErrorUpdatingFromOrigin("422 invalid", "update copy"),
+		false,
+	);
+	// Same sentence rewritten by non-update path (provenance slot cleared) -> false.
+	assert.equal(sendErrorUpdatingFromOrigin("same copy", null), false);
+});
+
+test("update predicates import from server-updating-error (never bare desktop-api) and aside clear/busy callbacks keep [] deps", () => {
+	const { readFileSync: rf } = req("node:fs");
+	const boundNames = (block) =>
+		block
+			.split(",")
+			.map(
+				(s) =>
+					s
+						.trim()
+						.replace(/^type\s+/, "")
+						.split(/\s+as\s+/)[0],
+			)
+			.filter(Boolean);
+
+	const sidebarPath =
+		"src/renderer/src/features/chat/components/chat-sidebar.tsx";
+	const sidebarSrc = rf(sidebarPath, "utf8");
+	const sidebarBindings = [
+		...sidebarSrc.matchAll(/import\s*\{([^}]*)\}\s*from\s*"([^"]+)"/g),
+	].filter((m) =>
+		m[1]
+			.split(",")
+			.map(
+				(s) =>
+					s
+						.trim()
+						.replace(/^type\s+/, "")
+						.split(/\s+as\s+/)[0],
+			)
+			.includes("isServerUpdatingError"),
+	);
+	assert.equal(
+		sidebarBindings.length,
+		1,
+		"one isServerUpdatingError import in sidebar",
+	);
+	assert.equal(
+		sidebarBindings[0][2],
+		"@shared/api/local-operator/server-updating-error",
+		"sidebar must not bind isServerUpdatingError from desktop-api (fixture stubs)",
+	);
+
+	// Every file this PR touches that uses either update predicate must bind it
+	// from `server-updating-error`, never `desktop-api` (whose bare specifier the
+	// desktop suites stub wholesale). Scoped to this PR's files so pre-existing
+	// unrelated modules (`agent-detail.tsx`, `backend-error.ts` itself) stay out
+	// of scope.
+	const predicateFiles = [
+		sidebarPath,
+		"src/renderer/src/features/chat/components/chat-page.tsx",
+		"src/renderer/src/features/chat/update-notice.ts",
+		"src/renderer/src/shared/components/common/backend-compatibility-banner.tsx",
+		"src/renderer/src/shared/store/canonical-sessions-store.ts",
+	];
+	const offenders = [];
+	for (const full of predicateFiles) {
+		const src = rf(full, "utf8");
+		for (const m of src.matchAll(
+			/import\s*\{([^}]*)\}\s*from\s*"([^"]*desktop-api)"/g,
+		)) {
+			const names = boundNames(m[1]);
+			if (
+				names.includes("isServerUpdatingError") ||
+				names.includes("isServerUpdateStalledError")
+			) {
+				offenders.push(`${full} -> ${m[2]}`);
+			}
+		}
+	}
+	assert.deepEqual(offenders, []);
+
+	// Native `setSendError` dispatch + stable `[]` deps for clearError and
+	// noteAsideRefusal (contract also pinned by aside suites; not edited here).
+	const page = rf(
+		"src/renderer/src/features/chat/components/chat-page.tsx",
+		"utf8",
+	);
+	assert.match(
+		page,
+		/clearError = useCallback\(\(\) => \{\s*setSendError\(null\);\s*setSendErrorCode\(undefined\);\s*\}, \[\]\);/,
+	);
+	assert.match(
+		page,
+		/const noteAsideRefusal = useCallback\(\(sentence: string\) => \{\s*setSendError\(sentence\);\s*setSendErrorCode\(ASIDE_STILL_ANSWERING_CODE\);\s*\}, \[\]\);/,
 	);
 });

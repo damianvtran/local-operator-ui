@@ -284,6 +284,7 @@ import type { Message } from "../types/message";
 import {
 	composerSendErrorWithheld,
 	routeNoticeSentence,
+	sendErrorUpdatingFromOrigin,
 	undeliveredSuppressedForUpdate,
 } from "../update-notice";
 import {
@@ -1061,20 +1062,26 @@ function SessionPanel({
 		marker: string;
 		hydrated: boolean;
 	} | null>(null);
-	const [sendError, setSendErrorState] = useState<string | null>(null);
-	const [sendErrorUpdating, setSendErrorUpdating] = useState(false);
-	// Structured provenance for `sendError`: only `reportCaughtFailure` passes
-	// `updating: true`; every other `setSendError` call writes a non-update notice
-	// and clears the flag in the same transition so the two never drift.
-	const setSendError = useCallback(
-		(
-			next: string | null | ((prev: string | null) => string | null),
-			updating = false,
-		) => {
-			setSendErrorState(next);
-			setSendErrorUpdating(
-				typeof next === "function" ? false : next !== null && updating,
-			);
+	const [sendError, setSendError] = useState<string | null>(null);
+	// Provenance is held as the exact sentence tagged as update-caused rather than
+	// a separate boolean: `setSendError` stays React's native dispatch (so aside
+	// clear/busy callbacks keep stable `[]` deps and functional updates work), and
+	// deriving the boolean by sentence identity means clearing or replacing
+	// `sendError` from ANY caller immediately retires update provenance with it.
+	const [sendErrorUpdatingText, setSendErrorUpdatingText] = useState<
+		string | null
+	>(null);
+	const sendErrorUpdating = sendErrorUpdatingFromOrigin(
+		sendError,
+		sendErrorUpdatingText,
+	);
+	// The only provenance-aware write door (`reportCaughtFailure`): refreshes
+	// `sendErrorUpdatingText` on EVERY call, including `updating: false` for the
+	// identical sentence string (clears a prior update tag on the same copy).
+	const noteSendErrorWithOrigin = useCallback(
+		(next: string | null, updating: boolean) => {
+			setSendError(next);
+			setSendErrorUpdatingText(updating && next !== null ? next : null);
 		},
 		[],
 	);
@@ -2180,7 +2187,7 @@ function SessionPanel({
 		setSendErrorCode(FAST_UNAVAILABLE_CODE);
 		setSendErrorRetry(false);
 		setSendErrorMuted(true);
-	}, [draftFastDropped, setSendError]);
+	}, [draftFastDropped]);
 	const draftPickable =
 		!sessionId &&
 		desktopFeatureEnabled(capabilities.data, "draft_selection") &&
@@ -2226,7 +2233,7 @@ function SessionPanel({
 	const clearError = useCallback(() => {
 		setSendError(null);
 		setSendErrorCode(undefined);
-	}, [setSendError]);
+	}, []);
 
 	/*
 	 * Whether the box is refusing an aside follow-up RIGHT NOW, as the one predicate
@@ -2257,13 +2264,10 @@ function SessionPanel({
 	 * receipt for a state that lasts exactly as long as one answer, which is a record
 	 * of something that is about to stop being true (UX round 2, U13).
 	 */
-	const noteAsideRefusal = useCallback(
-		(sentence: string) => {
-			setSendError(sentence);
-			setSendErrorCode(ASIDE_STILL_ANSWERING_CODE);
-		},
-		[setSendError],
-	);
+	const noteAsideRefusal = useCallback((sentence: string) => {
+		setSendError(sentence);
+		setSendErrorCode(ASIDE_STILL_ANSWERING_CODE);
+	}, []);
 
 	/*
 	 * THE BUSY LINE IS RETIRED WITH THE MOMENT IT DESCRIBES.
@@ -2518,7 +2522,7 @@ function SessionPanel({
 			rowRetry: row?.errorRetry,
 			fallback: () => caughtFailureCopy(error),
 		});
-		setSendError(
+		noteSendErrorWithOrigin(
 			notice?.message ?? null,
 			row?.error !== undefined
 				? row.errorUpdating === true ||
@@ -4185,7 +4189,7 @@ function SessionPanel({
 		if (sentence === null) return;
 		stopAlertSentence.current = null;
 		setSendError((current) => (current === sentence ? null : current));
-	}, [setSendError]);
+	}, []);
 	/*
 	 * `useCallback` rather than a fresh closure per render (reviewer round 1, NIT
 	 * 2): this identity is an effect DEPENDENCY of the Escape hook, and the panel
@@ -4414,7 +4418,6 @@ function SessionPanel({
 		clearTurnStopped,
 		clearStopAlert,
 		canonical.retry,
-		setSendError,
 	]);
 	const runningSound = canonical.transcript.records.some(
 		(record) =>
@@ -5019,7 +5022,7 @@ function SessionPanel({
 				error: undefined,
 				errorCode: undefined,
 			});
-	}, [attachmentResolved, draftIdentity, setSendError]);
+	}, [attachmentResolved, draftIdentity]);
 	/*
 	 * The validation window, and the notice that explains it.
 	 *
@@ -5141,7 +5144,7 @@ function SessionPanel({
 		if (windowOpen || sendErrorCode !== SESSION_UNVALIDATED_CODE) return;
 		setSendError(null);
 		setSendErrorCode(undefined);
-	}, [windowOpen, sendErrorCode, setSendError]);
+	}, [windowOpen, sendErrorCode]);
 	/*
 	 * A MESSAGE THE PREVIOUS RELEASE HELD OUTSIDE THE COMPOSER COMES HOME.
 	 *
@@ -5235,7 +5238,6 @@ function SessionPanel({
 		draft?.sessionId,
 		sessionId,
 		identity,
-		setSendError,
 	]);
 
 	/*
@@ -5489,7 +5491,7 @@ function SessionPanel({
 			setSendErrorMuted(false);
 		}
 		heldClaimWasLive.current = heldClaimLive;
-	}, [heldClaimLive, setSendError]);
+	}, [heldClaimLive]);
 	/*
 	 * AND THE LOCK'S OWN ANSWER GOES WHEN THE FLIGHT DOES (review round 4, M2 - also
 	 * QA's Q4-1, the designer's D11 and UX's U16).
@@ -5533,14 +5535,7 @@ function SessionPanel({
 		setSendErrorCode(undefined);
 		setSendErrorRetry(false);
 		setSendErrorMuted(false);
-	}, [
-		draft?.pending,
-		admitting,
-		pendingGate,
-		sendErrorMuted,
-		sendErrorCode,
-		setSendError,
-	]);
+	}, [draft?.pending, admitting, pendingGate, sendErrorMuted, sendErrorCode]);
 	/*
 	 * MEMOISED FOR THE COMPOSER'S MEMO BOUNDARY (C1), with the registry read kept
 	 * OUTSIDE the memo: `retainsPendingSend` reads a non-reactive registry, and the

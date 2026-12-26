@@ -143,3 +143,16 @@ export function pageLocalUpdateAlertWithheld(input: {
 }): boolean {
 	return isServerUpdatingError(input.error);
 }
+
+/**
+ * Derive composer send-error update provenance from the two state slots rather
+ * than a boolean flag: native `setSendError` callers clear or replace `sendError`
+ * without touching provenance state, so identity match with the tagged sentence
+ * guarantees update provenance never outlives the error it belonged to.
+ */
+export function sendErrorUpdatingFromOrigin(
+	sendError: string | null,
+	sendErrorUpdatingText: string | null,
+): boolean {
+	return sendError !== null && sendErrorUpdatingText === sendError;
+}

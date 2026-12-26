@@ -45,7 +45,6 @@ import { USER_CONTENT_CLASS } from "@shared/analytics/autocapture-privacy";
 import { compatibilityBannerShown } from "@shared/api/local-operator/backend-error";
 import {
 	isRemoteReceiptDeferral,
-	isServerUpdatingError,
 	userFacingMessage,
 } from "@shared/api/local-operator/desktop-api";
 import {
@@ -84,6 +83,7 @@ import {
 	pendingProposalsByRecord,
 	proposalReviewPath,
 } from "@shared/api/local-operator/profile-proposals";
+import { isServerUpdatingError } from "@shared/api/local-operator/server-updating-error";
 import { useChatSearch } from "@shared/api/local-operator/session-search";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
 import { teamInitials } from "@shared/api/local-operator/team-initials";
