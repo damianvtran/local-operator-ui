@@ -33,6 +33,9 @@ const bundle = await build({
 		contents: `
 			export { admitChatDraft, paneDraftKey, panelIdentityFor, panelMountKeyFor, panelSessionIdOfView, useCanonicalSessionsStore, __setSendRetryTimingsForTests } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { __resetPendingSends, hasPendingSend, useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";
+			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { useDraftWarmIntent } from "./src/renderer/src/shared/hooks/use-draft-warm-intent";
+			export { useDraftWarmSession } from "./src/renderer/src/shared/hooks/use-warm-session";
 			export { __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";
 		`,
 		resolveDir: process.cwd(),
@@ -68,6 +71,9 @@ const {
 	panelSessionIdOfView,
 	useCanonicalSessionStream,
 	useCanonicalSessionsStore: store,
+	useConversationInputStore: input,
+	useDraftWarmIntent,
+	useDraftWarmSession,
 	__setSendRetryTimingsForTests,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
@@ -83,13 +89,19 @@ const WARM_ID = "bbbbbbbbbbbb";
 const CWD = "/fixture";
 const ok = (result = {}) => ({ status: 200, body: { result } });
 
-function Pane({ identity, sessionId, streamId }) {
-	const { transcript } = useCanonicalSessionStream(
+function Pane({ identity, sessionId, draft, cwd }) {
+	const streamId = sessionId ?? draft?.warmId;
+	const { transcript, subscriptionId } = useCanonicalSessionStream(
 		streamId,
 		Boolean(streamId),
 		Boolean(sessionId),
 		identity,
 	);
+	const warmDraftId = useDraftWarmIntent(draft, cwd);
+	useDraftWarmSession(warmDraftId, subscriptionId, {
+		desktop_available: true,
+		features: { session_draft_warm: 1 },
+	});
 	return h(
 		"ul",
 		{ "data-identity": identity },
@@ -106,7 +118,7 @@ function Pane({ identity, sessionId, streamId }) {
 }
 
 function Chat() {
-	const { activeDraftKey, activeSessionId, drafts } = store();
+	const { activeDraftKey, activeSessionId, drafts, cwd } = store();
 	const draft = activeDraftKey ? drafts[activeDraftKey] : undefined;
 	const sessionId = panelSessionIdOfView(
 		activeDraftKey,
@@ -128,15 +140,18 @@ function Chat() {
 				key,
 				identity,
 				sessionId,
-				streamId: sessionId ?? draft?.warmId,
+				draft,
+				cwd,
 			})
 		: null;
 }
 
-function mount(t) {
+function mount(t, warmReply = ok) {
 	__resetPaintCache();
 	__resetPendingSends();
 	const creates = [];
+	const mints = [];
+	const warms = [];
 	const messages = [];
 	const streams = new Map();
 	window.api = {
@@ -151,7 +166,16 @@ function mount(t) {
 						return gate.promise;
 					}
 					case "sessions.draft":
-						return ok({ draft_id: WARM_ID });
+						mints.push(request);
+						return ok({
+							draft_id:
+								mints.length === 1
+									? WARM_ID
+									: String(mints.length).padStart(12, "0"),
+						});
+					case "sessions.warm":
+						warms.push(request.sessionId);
+						return warmReply();
 					case "sessions.list":
 						return ok({ sessions: [] });
 					default:
@@ -170,6 +194,7 @@ function mount(t) {
 			},
 		},
 	};
+	input.setState({ inputByConversation: {} });
 	store.setState({
 		drafts: {},
 		sessions: [],
@@ -182,6 +207,27 @@ function mount(t) {
 	const root = createRoot(host);
 	t.after(() => act(async () => root.unmount()));
 	return {
+		mints,
+		warms,
+		streams,
+		open: (id) =>
+			act(async () => {
+				streams.get(id)({
+					kind: "data",
+					data: JSON.stringify({
+						session_id: id,
+						epoch: `epoch-${id}`,
+						seq: 1,
+						type: "open",
+						payload: {
+							subscription_id: "0123456789abcdef0123456789abcdef",
+							gap: false,
+							watch_ttl_seconds: 45,
+						},
+					}),
+				});
+				for (const flush of [...raf.values()]) flush();
+			}),
 		creates,
 		messages,
 		rows: () => [...host.querySelectorAll("li")].map((row) => row.textContent),
@@ -261,6 +307,149 @@ const finish = (app, index, id, admission) =>
 		app.messages[index].answer(ok());
 		assert.equal(await admission, id);
 	});
+
+test("a pasted image and dictation survive a team switch and send on the new warm stream without typing", async (t) => {
+	// Hold the speculative request past admission: Send cannot depend on it.
+	const warm = Promise.withResolvers();
+	t.after(() => warm.resolve(ok()));
+	const app = mount(t, () => warm.promise);
+	await stage(OTHER_TEAM);
+	await app.render();
+	const key = store.getState().activeDraftKey;
+	const chip = {
+		id: "paste",
+		path: "/fixture/paste.png",
+		digest: "a".repeat(64),
+		mimeType: "image/png",
+	};
+	await act(async () => {
+		input.getState().addAttachment(key, chip);
+		// A successful paste calls onComposerInput once, before the switch.
+		store.getState().ensureDraftWarm(key);
+	});
+	await app.open(WARM_ID);
+	assert.deepEqual(app.warms, [WARM_ID]);
+	await act(async () => store.getState().restageDraft(TEAM));
+	assert.equal(app.streams.has(WARM_ID), false);
+	const words = "Describe the diagram";
+	await act(async () => {
+		input.getState().setCurrentInput(key, words);
+		input.getState().setHasDictatedDraft(key, true);
+	});
+	assert.deepEqual(
+		app.mints.map((m) => m.target),
+		[OTHER_TEAM, TEAM],
+	);
+	assert.notEqual(app.mints[0].requestId, app.mints[1].requestId);
+	assert.deepEqual(app.warms, [WARM_ID]);
+	const id = store.getState().drafts[key].warmId;
+	assert.notEqual(id, WARM_ID);
+	await app.open(id);
+	assert.deepEqual(app.warms, [WARM_ID, id]);
+	const { currentInput, attachments, hasDictatedDraft } =
+		input.getState().inputByConversation[key];
+	const images = attachments.map(({ digest, mimeType }) => ({
+		digest,
+		mime_type: mimeType,
+	}));
+	let admission;
+	await act(async () => {
+		admission = admitChatDraft(
+			key,
+			{
+				text: currentInput,
+				cwd: CWD,
+				attachments: attachments.map((item) => item.path),
+				images,
+				mode: "prompt",
+				inputMode: hasDictatedDraft ? "dictated" : "typed",
+			},
+			undefined,
+			() =>
+				input
+					.getState()
+					.beginInFlight(key, { text: currentInput, attachments, replies: [] }),
+		);
+	});
+	assert.deepEqual(app.creates[0].request.target, TEAM);
+	assert.equal(app.creates[0].request.draftId, id);
+	await create(app, 0, id);
+	const sent = app.messages[0].request;
+	assert.equal(sent.inputMode, "dictated");
+	assert.deepEqual(
+		[sent.sessionId, sent.text, sent.images],
+		[id, words, [{ digest: chip.digest, mime_type: chip.mimeType }]],
+	);
+	await finish(app, 0, id, admission);
+	assert.equal(app.mints.length, 2);
+	assert.deepEqual(app.warms, [WARM_ID, id]);
+});
+
+test("dictation alone re-arms on model, folder and return from a peer, not 404s or blank selections", async (t) => {
+	const app = mount(t);
+	await stage();
+	await app.render();
+	const state = store.getState();
+	const key = state.activeDraftKey;
+	const model = {
+		provider: "openrouter",
+		model_id: "openai/gpt-5-mini",
+		reasoning_effort: null,
+	};
+	await act(async () => state.setDraftModel(key, model));
+	await act(async () => state.setCwd("/first"));
+	assert.equal(app.mints.length, 0);
+	await act(async () => input.getState().setCurrentInput(key, "From speech"));
+	assert.equal(app.mints.length, 1);
+	assert.deepEqual(app.mints[0].model, model);
+	await act(async () => state.setDraftModel(key, null));
+	assert.equal(app.mints.length, 2);
+	assert.equal(app.mints[1].model, undefined);
+	await act(async () => state.setCwd("/second"));
+	assert.equal(app.mints.length, 3);
+	assert.equal(app.mints[2].cwd, "/second");
+	const last = store.getState().drafts[key].warmId;
+	await act(async () => state.retireDraftWarm(last));
+	await act(async () => state.setCwd("/second"));
+	await act(async () => state.setDraftPeer(key, "d_build"));
+	await act(async () => state.setCwd("/peer-folder"));
+	assert.equal(app.mints.length, 3);
+	await act(async () => state.setDraftPeer(key, null));
+	assert.equal(app.mints.length, 4);
+	assert.equal(new Set(app.mints.map((m) => m.requestId)).size, 4);
+	assert.equal(app.mints[3].cwd, "/peer-folder");
+	assert.deepEqual(Object.keys(app.mints[3]).sort(), [
+		"cwd",
+		"op",
+		"requestId",
+		"target",
+	]);
+	await select(OTHER_SESSION);
+	await act(async () => state.setCwd("/inactive"));
+	assert.equal(app.mints.length, 4);
+});
+
+test("a late capability can warm a pasted chip, but a late stream open after Send cannot start a warm", async (t) => {
+	const app = mount(t);
+	await stage();
+	await app.render();
+	const state = store.getState();
+	const key = state.activeDraftKey;
+	await act(async () => {
+		state.setDraftWarmable(false);
+		input
+			.getState()
+			.addAttachment(key, { id: "chip", path: "/fixture/note.txt" });
+	});
+	assert.equal(app.mints.length, 0);
+	await act(async () => state.setDraftWarmable(true));
+	assert.equal(app.mints.length, 1);
+	const { admission } = await press(key, "Check the file");
+	await app.open(WARM_ID);
+	await create(app, 0, WARM_ID);
+	await finish(app, 0, WARM_ID, admission);
+	assert.deepEqual(app.warms, []);
+});
 
 test("three first sends and switches never leave rows in the next new chat for the same team", async (t) => {
 	const app = mount(t);

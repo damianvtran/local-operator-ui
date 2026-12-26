@@ -514,6 +514,8 @@ export type CanonicalSessionView = {
 	 */
 	attaching: boolean;
 	subscriptionId: string | null;
+	/** The bridge that published this lease, not the pane's stable draft key. */
+	subscriptionSessionId?: string;
 	/**
 	 * Whether this session's durable history has been PROVEN loaded.
 	 *
@@ -5821,6 +5823,7 @@ export function useCanonicalSessionStream(
 						next = {
 							...next,
 							subscriptionId: frame.payload.subscription_id,
+							subscriptionSessionId: sessionId,
 							historyReadPending: false,
 						};
 						if (frame.payload.gap) {
@@ -10285,6 +10288,12 @@ export function useCanonicalSessionStream(
 	return useMemo(
 		() => ({
 			...view,
+			// A retarget can replace the stream without remounting the pane. Never
+			// spend the new warm latch or watch lease on the previous stream's open.
+			subscriptionId:
+				enabled && view.subscriptionSessionId === sessionId
+					? view.subscriptionId
+					: null,
 			transcript: paintedTranscript,
 			frontend: turnReadingsForPaint(
 				view.frontend,

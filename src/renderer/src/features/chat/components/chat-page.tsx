@@ -76,6 +76,7 @@ const selectPagePairingCause = (signal: ServerHealthSignal | undefined) =>
 		: null;
 import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
 import { useDesktopWatchLease } from "@shared/hooks/use-desktop-watch-lease";
+import { useDraftWarmIntent } from "@shared/hooks/use-draft-warm-intent";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
 import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
 import { isDictationActive } from "@shared/hooks/use-speech-to-text-manager";
@@ -723,11 +724,6 @@ function SessionPanel({
 	 * against every daemon that predates the key.
 	 */
 	useEffect(() => {
-		useCanonicalSessionsStore
-			.getState()
-			.setDraftWarmable(
-				desktopFeatureEnabled(panelCapabilities.data, "session_draft_warm"),
-			);
 		setImageRefsSupported(
 			desktopFeatureEnabled(panelCapabilities.data, "image_refs"),
 		);
@@ -743,6 +739,12 @@ function SessionPanel({
 			.setDraftFastCarries(
 				desktopFeatureEnabled(panelCapabilities.data, "draft_fast"),
 			);
+		// Publish the dial first: enabling warm can mint an entered draft immediately.
+		useCanonicalSessionsStore
+			.getState()
+			.setDraftWarmable(
+				desktopFeatureEnabled(panelCapabilities.data, "session_draft_warm"),
+			);
 	}, [panelCapabilities.data]);
 	/*
 	 * The draft's warm, once its own subscription holds the bridge: the same
@@ -751,14 +753,16 @@ function SessionPanel({
 	 * before the stream opened (`subscriptionId`) — see the hook for why an
 	 * earlier warm would be cancelled without engaging anything.
 	 */
+	const cwd = useCanonicalSessionsStore((state) => state.cwd);
+	const warmDraftId = useDraftWarmIntent(draftKey ? draft : undefined, cwd);
 	useDraftWarmSession(
-		draft?.warmId,
+		warmDraftId,
 		canonical.subscriptionId,
 		panelCapabilities.data,
 	);
 	/*
-	 * The composer's empty-to-non-empty edge, which is the app's one statement
-	 * of intent to send: a session warms itself (`warm`), a draft MINTS the id
+	 * The composer's immediate edit signal also retries failed mints. A session
+	 * warms itself (`warm`), a draft MINTS the id
 	 * its runtime will be warmed on (`ensureDraftWarm` — the warm itself fires
 	 * from the hook above once the subscription is open). Both are
 	 * fire-and-forget, both no-op where they cannot act, and nothing on the
@@ -786,7 +790,6 @@ function SessionPanel({
 		}
 	}, [sessionId, draftKey]);
 	const container = useRef<HTMLDivElement>(null);
-	const cwd = useCanonicalSessionsStore((state) => state.cwd);
 	// Read here rather than threaded from the page, for the same reason as
 	// `panelCapabilities` above: the query is cached (`useServerHealth`'s staleTime),
 	// so this is a store read and not a second request.
