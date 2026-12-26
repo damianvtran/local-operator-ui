@@ -181,6 +181,11 @@ test("the two budgets read as one table: three long ops, everything else short",
 		assert.equal(desktopRequestDeadlineMs(op), 90_000, op);
 		assert.equal(desktopRequestTimeoutMs(op), 95_000, op);
 	}
+	// Create / draft / warm get a 60 s main fallback ceiling (65 s renderer).
+	for (const op of ["sessions.create", "sessions.draft", "sessions.warm"]) {
+		assert.equal(desktopRequestDeadlineMs(op), 60_000, op);
+		assert.equal(desktopRequestTimeoutMs(op), 65_000, op);
+	}
 	for (const op of [
 		"config.get",
 		"capabilities",

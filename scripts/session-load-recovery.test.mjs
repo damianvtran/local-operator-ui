@@ -1258,7 +1258,7 @@ for (const arm of ["says nothing", "opens but never snapshots"]) {
 			(entry) => entry.delay === STREAM_SNAPSHOT_DEADLINE_MS,
 		);
 		assert.equal(bound.length, 1, "one bound per connection");
-		assert.equal(STREAM_SNAPSHOT_DEADLINE_MS, 20_000);
+		assert.equal(STREAM_SNAPSHOT_DEADLINE_MS, 60_000);
 		await runTimers({ deadline: true });
 		assert.equal(mounted.view().status, "unavailable");
 		assert.deepEqual(

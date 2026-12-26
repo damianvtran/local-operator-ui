@@ -3528,6 +3528,10 @@ test("long-budget reads get a budget sized for what makes them slow, and control
 	// host at load ~85. Twenty seconds made the composer give up mid-boot.
 	assert.equal(desktopRequestDeadlineMs("sessions.message"), 90000);
 	assert.equal(desktopRequestDeadlineMs("sessions.command"), 90000);
+	// Create / draft mint / warm carry a 60 s fallback ceiling while a cold owner
+	// binds (65 s in the renderer via the +5 s margin); fast paths never wait on it.
+	for (const op of ["sessions.create", "sessions.draft", "sessions.warm"])
+		assert.equal(desktopRequestDeadlineMs(op), 60000, op);
 	// Everything else answers from state already in memory, so twenty seconds of
 	// silence is a failure and must stay one. `info.get` and `sessions.failovers`
 	// are deliberately NOT on the long budget: one is a host snapshot whose slow
