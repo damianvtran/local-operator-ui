@@ -35,7 +35,11 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import type { DesktopNotificationItem } from "../../../../../shared/desktop-control-contract";
-import { type InViewReader, createInViewReader } from "../in-view-read";
+import {
+	type InViewReader,
+	createInViewReader,
+	foreground as isWindowForeground,
+} from "../in-view-read";
 import {
 	applyConfirmedWrite,
 	postNotificationsSeen,
@@ -44,6 +48,7 @@ import {
 	useNotificationsWrite,
 	useSessionNotifications,
 } from "../notifications-api";
+import { createSessionReadSync } from "../session-read-sync";
 import { useStartNotificationChat } from "../use-start-notification-chat";
 import { PriorityBars } from "./priority-bars";
 
@@ -67,8 +72,12 @@ export const FlagLinesProvider: FC<{
 }> = ({ sessionId, children }) => {
 	const enabled = useNotificationsEnabled();
 	const items = useSessionNotifications(sessionId, enabled);
+	const write = useNotificationsWrite();
 	const { client } = useOptionalQueryClient();
 	const wrapperRef = useRef<HTMLDivElement>(null);
+	const writeAsyncRef = useRef(write.mutateAsync);
+	writeAsyncRef.current = write.mutateAsync;
+	const syncRef = useRef<ReturnType<typeof createSessionReadSync> | null>(null);
 	const [reader, setReader] = useState<InViewReader | null>(null);
 	const [owner, setOwner] = useState<HTMLElement | null>(null);
 	useEffect(() => {
@@ -125,6 +134,52 @@ export const FlagLinesProvider: FC<{
 			}
 		};
 	}, [enabled, sessionId, client]);
+	/*
+	 * SESSION NOTIFICATION READ SYNC (cross-device convergence).
+	 * Mobile's Inbox badge and sidebar attention read `notifications.db`, which
+	 * per-anchor `notifications.seen` only clears for visible input-edged rows.
+	 * While this conversation is actively viewed in a visible, focused window,
+	 * mark its observed unread non-ask rows read after a continuous 1 s dwell
+	 * using exact `{id, revision}` tokens through the shared write mutation.
+	 * Main's `guardForegroundReceipts` independently gates `notifications.read`
+	 * on native window foreground. Completion acks (`useCompletionView`) and
+	 * `FlagLine`'s evidence-bound `seen` reader are deliberately untouched.
+	 */
+	useEffect(() => {
+		if (!enabled || !sessionId) {
+			syncRef.current = null;
+			return;
+		}
+		const sync = createSessionReadSync({
+			post: (tokens) =>
+				writeAsyncRef.current({ verb: "read", target: { items: tokens } }),
+		});
+		syncRef.current = sync;
+		const onForegroundChange = () => sync.setForeground(isWindowForeground());
+		onForegroundChange();
+		document.addEventListener("visibilitychange", onForegroundChange);
+		window.addEventListener("focus", onForegroundChange);
+		window.addEventListener("blur", onForegroundChange);
+		return () => {
+			document.removeEventListener("visibilitychange", onForegroundChange);
+			window.removeEventListener("focus", onForegroundChange);
+			window.removeEventListener("blur", onForegroundChange);
+			if (syncRef.current === sync) syncRef.current = null;
+			sync.dispose();
+		};
+	}, [enabled, sessionId]);
+
+	// Push fresh observed items after every commit without restarting a running
+	// dwell: `useSessionNotifications` rebuilds `data` identity each render.
+	useEffect(() => {
+		syncRef.current?.update({
+			sessionId,
+			enabled,
+			loaded: !items.isLoading && Boolean(items.data),
+			items: items.data?.items,
+		});
+	});
+
 	const value = useMemo<FlagContext | null>(() => {
 		if (!enabled || !items.data) return null;
 		const byAnchor = new Map<string, DesktopNotificationItem>();
