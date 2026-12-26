@@ -2885,7 +2885,7 @@ export const ShowAllConnectFooter: Story = {
 
 /*
  * THE OPERATOR'S OWN CATALOGUE SHAPE, deterministic: the current model is an
- * OpenRouter Kimi listing; five eligible cross-provider recents lead; a direct
+ * OpenRouter Kimi listing; four eligible cross-provider recents lead; a direct
  * Kimi route serves the same family; DeepSeek holds two models (one recent,
  * one remaining); Kimi holds fifteen (one recent, fourteen remaining);
  * OpenRouter holds thirty; Radient holds `Automatic`; and the wire reports 228
@@ -2983,10 +2983,6 @@ const OPERATOR_RECENT_SELECTORS = [
 		provider: "openrouter",
 		model_id: slug("GPT-6 Luna"),
 	},
-	{
-		provider: "openrouter",
-		model_id: slug("Claude Haiku 4.5"),
-	},
 ];
 const OPERATOR_DIRECT_KIMI = row({
 	provider: "kimi",
@@ -3003,10 +2999,8 @@ const OPERATOR_OPENROUTER_ROWS = [
 		namedRow("openrouter", name, {
 			aggregated: true,
 			listing_name: name,
-			// The two recents live in the OpenRouter rows under these ids.
-			...(name === "GPT-6 Luna" || name === "Claude Haiku 4.5"
-				? { model_id: slug(name) }
-				: {}),
+			// The OpenRouter recent lives in its row under this slug id.
+			...(name === "GPT-6 Luna" ? { model_id: slug(name) } : {}),
 		}),
 	),
 ];
@@ -3067,7 +3061,7 @@ const OPERATOR_RECENTS: ModelRecent[] = OPERATOR_RECENT_SELECTORS.map(
 );
 
 /**
- * The round-2 acceptance frame: current OpenRouter Kimi listing, five
+ * The round-2 acceptance frame: current OpenRouter Kimi listing, four
  * cross-provider recents, the direct Kimi route of the same family, one
  * remaining DeepSeek + one DeepSeek recent, fourteen remaining Kimi + one Kimi
  * recent, thirty OpenRouter models, Radient Automatic, and a wire `hidden=228`.
@@ -3153,11 +3147,11 @@ export const OperatorCatalog: Story = {
 		);
 		const detail = () =>
 			document.querySelector("[data-picker-model-detail]")?.textContent ?? "";
-		// All view leads with five recents, one cue, one divider, no headings.
+		// All view leads with four recents, one cue, one divider, no headings.
 		const recentsGroup = document.querySelector(
 			'[role="listbox"] [role="group"][aria-label="Recents"]',
 		);
-		expect(recentsGroup?.querySelectorAll('[role="option"]').length).toBe(5);
+		expect(recentsGroup?.querySelectorAll('[role="option"]').length).toBe(4);
 		expect(document.querySelectorAll("[data-picker-recents-cue]").length).toBe(
 			1,
 		);
@@ -3235,8 +3229,19 @@ export const OperatorCatalog: Story = {
 				.querySelector('[data-picker-provider-nav] button[aria-pressed="true"]')
 				?.getAttribute("data-picker-provider"),
 		).toBe("kimi");
+		/*
+		 * The rail unmounts while a query is active, so the buttons captured
+		 * before the search are detached once it clears: re-read the restored
+		 * rail instead of clicking nodes the search threw away.
+		 */
+		const restored = [
+			...(document
+				.querySelector("[data-picker-provider-nav]")
+				?.querySelectorAll("button") ?? []),
+		];
+		expect(restored.map(labelOf)).toEqual(buttons.map(labelOf));
 		// Back to OpenRouter: the active row is the current model again.
-		await userEvent.click(buttons[1] as HTMLElement);
+		await userEvent.click(restored[1] as HTMLElement);
 		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(30));
 		expect(
 			document
@@ -3244,7 +3249,7 @@ export const OperatorCatalog: Story = {
 				?.getAttribute("data-option-value"),
 		).toBe(OPERATOR_CURRENT_SELECTOR);
 		// DeepSeek's two rows: the eligible recent leads, the remaining follows.
-		await userEvent.click(buttons[3] as HTMLElement);
+		await userEvent.click(restored[3] as HTMLElement);
 		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
 		expect(
 			screen
@@ -3252,7 +3257,7 @@ export const OperatorCatalog: Story = {
 				.map((element) => element.getAttribute("data-option-value")),
 		).toEqual(["deepseek/deepseek-v4-1-flash", "deepseek/deepseek-v4-pro"]);
 		// End on the All overview so the captured resting frame is the mixed list.
-		await userEvent.click(buttons[0] as HTMLElement);
+		await userEvent.click(restored[0] as HTMLElement);
 		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(48));
 		expect(
 			document
