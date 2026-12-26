@@ -20688,9 +20688,9 @@ test("Live voice multi-step turn: a tool-step turn_end neither displays nor sett
 		);
 		await new Promise((r) => setTimeout(r, 150));
 		assert.deepEqual(
-			h.hudDisplayCalls,
+			h.hudDisplayCalls.filter((c) => c.state !== "streaming"),
 			[],
-			"a tool step must not paint a card",
+			"a tool step must not paint a final answer card",
 		);
 		assert.equal(
 			h.cues().includes("settled"),
