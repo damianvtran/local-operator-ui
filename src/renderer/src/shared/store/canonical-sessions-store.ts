@@ -3572,15 +3572,17 @@ function isSendAbortError(error: unknown): boolean {
  * HTTP admission runner for `sessions.message`: fast `withBusyResends` loop
  * first, then bounded transient retries to `horizonMs` with exponential
  * backoff (`baseDelayMs` x 2^step, capped at `maxDelayMs`, `retryAfterMs`
- * respected and also capped at `maxDelayMs`). Stops immediately when `signal`
- * aborts or the admission is already durably confirmed.
+ * respected and also capped at `maxDelayMs`). The `horizonMs` window starts at
+ * the FIRST transient failure (not at request start), so an attempt 1 that
+ * already spent 95 s on a client timeout still gets automatic retries. Stops
+ * immediately when `signal` aborts or the admission is durably confirmed.
  */
 async function runMessageAdmissionHttp(
 	request: Extract<DesktopRequest, { op: "sessions.message" }>,
 	signal: AbortSignal,
 ): Promise<unknown> {
 	const timings = sendRetryTimings;
-	const deadlineAt = timings.now() + timings.horizonMs;
+	let deadlineAt: number | null = null;
 	let step = 0;
 	for (;;) {
 		if (signal.aborted || confirmedAdmissions.has(request.requestId)) {
@@ -3596,6 +3598,9 @@ async function runMessageAdmissionHttp(
 				throw sendAbortError();
 			}
 			if (!isRetryableSendError(error)) throw error;
+			if (deadlineAt === null) {
+				deadlineAt = timings.now() + timings.horizonMs;
+			}
 			const remainingMs = deadlineAt - timings.now();
 			if (remainingMs <= 0) throw error;
 			const expBackoff = Math.min(
@@ -3608,19 +3613,21 @@ async function runMessageAdmissionHttp(
 				Number.isFinite(error.retryAfterMs)
 					? Math.max(0, error.retryAfterMs)
 					: 0;
-			const delayMs = Math.min(
-				remainingMs,
-				timings.maxDelayMs,
-				Math.max(expBackoff, retryAfterMs),
+			const delayMs = Math.max(
+				0,
+				Math.min(
+					remainingMs,
+					timings.maxDelayMs,
+					Math.max(expBackoff, retryAfterMs),
+				),
 			);
 			await timings.sleep(delayMs, signal);
 			if (signal.aborted || confirmedAdmissions.has(request.requestId)) {
 				throw sendAbortError();
 			}
 			step += 1;
-			if (timings.now() >= deadlineAt && delayMs >= remainingMs) {
-				throw error;
-			}
+			// Never throw after sleeping without an attempt: loop back to try once
+			// more; the next failed attempt checks `remainingMs <= 0` and rejects.
 		}
 	}
 }
@@ -3696,8 +3703,6 @@ type BusyResendOutcome =
 async function messageWithBusyResend(
 	request: Extract<DesktopRequest, { op: "sessions.message" }>,
 ): Promise<BusyResendOutcome> {
-	const timings = sendRetryTimings;
-	const deadlineAt = timings.now() + timings.horizonMs;
 	const prior = earlyAdmissionVerdicts.get(request.requestId);
 	if (prior?.kind === "failed") {
 		earlyAdmissionVerdicts.delete(request.requestId);
@@ -3718,26 +3723,42 @@ async function messageWithBusyResend(
 	}
 	const retryAbort = new AbortController();
 	let keepBackgroundAlive = false;
+	let currentWaiter: { resolve: (verdict: AdmissionVerdict) => void } | null =
+		null;
 	// Arm the SSE waiter BEFORE `runMessageAdmissionHttp` starts: its first
 	// `desktopResult` call begins synchronously on invocation and can emit
 	// `admission.accepted` before the first `await` returns.
 	const armVerdictWaiter = (): Promise<AdmissionVerdict> =>
 		new Promise<AdmissionVerdict>((resolve) => {
-			admissionWaiters.set(request.requestId, { resolve });
+			const waiter = { resolve };
+			currentWaiter = waiter;
+			admissionWaiters.set(request.requestId, waiter);
 		});
 	let verdictPromise = armVerdictWaiter();
 	const httpPromise = runMessageAdmissionHttp(request, retryAbort.signal);
+	// Wrap HTTP settlement (BOTH outcomes) in a handled branch from the start:
+	// if an SSE retryable verdict re-arms the race while HTTP later rejects, the
+	// rejection is never unhandled and still surfaces immediately on the next
+	// race turn instead of being masked by the pending SSE waiter.
+	const httpOutcome = httpPromise.then(
+		(receipt) => ({ via: "http" as const, receipt }),
+		(error: unknown) => ({ via: "http-error" as const, error }),
+	);
 	try {
 		for (;;) {
 			const outcome = await Promise.race<
 				| { via: "http"; receipt: unknown }
+				| { via: "http-error"; error: unknown }
 				| { via: "sse"; verdict: AdmissionVerdict }
 			>([
-				httpPromise.then((receipt) => ({ via: "http" as const, receipt })),
+				httpOutcome,
 				verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
 			]);
 			if (outcome.via === "http") {
 				return { via: "http", queued: isQueuedSendReceipt(outcome.receipt) };
+			}
+			if (outcome.via === "http-error") {
+				throw outcome.error;
 			}
 			if (outcome.verdict.kind === "accepted") {
 				// Do NOT abort `retryAbort` or swallow `httpPromise` errors: the caller
@@ -3751,21 +3772,30 @@ async function messageWithBusyResend(
 				undefined,
 				outcome.verdict.code,
 			);
+			// Re-arm for as long as the module-owned HTTP runner can still retry
+			// (bounded by ITS post-failure horizon, not messageWithBusyResend entry
+			// time); if HTTP settles, `httpOutcome` wins the next race promptly.
 			if (
 				isRetryableSendError(verdictError) &&
 				!retryAbort.signal.aborted &&
-				timings.now() < deadlineAt
+				!confirmedAdmissions.has(request.requestId)
 			) {
 				verdictPromise = armVerdictWaiter();
-				continue; // re-arm admissionWaiters and keep awaiting httpPromise
+				continue;
 			}
 			retryAbort.abort();
-			httpPromise.catch(() => {});
 			throw verdictError;
 		}
 	} finally {
 		if (!keepBackgroundAlive) retryAbort.abort();
-		admissionWaiters.delete(request.requestId);
+		// Only clear the map slot if no newer re-arm (or concurrent invocation)
+		// replaced our handle.
+		if (
+			currentWaiter !== null &&
+			admissionWaiters.get(request.requestId) === currentWaiter
+		) {
+			admissionWaiters.delete(request.requestId);
+		}
 	}
 }
 

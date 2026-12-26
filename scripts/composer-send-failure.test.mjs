@@ -2983,3 +2983,189 @@ test("terminal SSE admission.failed aborts transient retries and stops further H
 		module.__setSendRetryTimingsForTests?.(null);
 	}
 });
+
+test("horizon starts at first transient failure: 95s slow first timeout still retries and succeeds", async () => {
+	reset();
+	const clock = makeFakeRetryClock(9_000_000);
+	module.__setSendRetryTimingsForTests?.({
+		now: clock.now,
+		sleep: clock.sleep,
+		horizonMs: 60_000,
+		baseDelayMs: 1_000,
+		maxDelayMs: 8_000,
+	});
+	const richInput = {
+		...input,
+		attachments: ["/tmp/slow.png"],
+		images: [
+			{
+				data_b64: "aGVsbG8=",
+				mime_type: "image/png",
+				origin_path: "/tmp/slow.png",
+			},
+		],
+		files: [
+			{
+				digest: "f".repeat(64),
+				mime_type: "image/png",
+				bytes: 5,
+				name: "slow.png",
+			},
+		],
+	};
+	let attempt = 0;
+	try {
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			attempt += 1;
+			if (attempt === 1) {
+				// Attempt 1 burns the full 95 s client deadline BEFORE failing.
+				clock.advance(95_000);
+				throw new DesktopControlError(
+					504,
+					"request timed out",
+					undefined,
+					DESKTOP_DEADLINE_EXCEEDED_CODE,
+				);
+			}
+			return { status: "admitted" };
+		};
+		const resolved = await admitChatDraft(key, richInput, SESSION);
+		assert.equal(
+			resolved,
+			SESSION,
+			"send still retries after a 95s first timeout",
+		);
+		const sent = messageRequests();
+		assert.equal(sent.length, 2, "attempt 2 dispatched after slow timeout");
+		assert.deepEqual(
+			sent[1],
+			sent[0],
+			"identical requestId and media body on retry",
+		);
+		assert.deepEqual(
+			clock.sleeps,
+			[1_000],
+			"one post-failure backoff sleep then retry",
+		);
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+	}
+});
+
+test("tiny horizonMs bounds attempts, never sleeps-then-throws without an attempt, rejects last error", async () => {
+	reset();
+	const clock = makeFakeRetryClock(9_500_000);
+	// horizonMs (50) > 0, first backoff (100) exceeds horizon -> delayMs clamps to 50,
+	// one retry MUST still happen after that sleep, and its failure is what rejects.
+	module.__setSendRetryTimingsForTests?.({
+		now: clock.now,
+		sleep: clock.sleep,
+		horizonMs: 50,
+		baseDelayMs: 100,
+		maxDelayMs: 200,
+	});
+	let attempts = 0;
+	try {
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			attempts += 1;
+			throw new DesktopControlError(
+				503,
+				`unreachable attempt ${attempts}`,
+				undefined,
+				"runtime_unreachable",
+			);
+		};
+		await assert.rejects(admitChatDraft(key, input, SESSION), (error) => {
+			assert.equal(
+				error.message,
+				`unreachable attempt ${attempts}`,
+				"rejects the LATEST attempt's error, not a stale pre-sleep one",
+			);
+			return true;
+		});
+		assert.equal(
+			attempts,
+			2,
+			"attempt 1 fails -> bounded sleep -> attempt 2 fails -> throw",
+		);
+		assert.deepEqual(
+			clock.sleeps,
+			[50],
+			"exactly one clamped backoff sleep for one retry",
+		);
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+	}
+});
+
+test("HTTP rejection after a retryable SSE admission.failed surfaces promptly with no unhandled rejection", async () => {
+	reset();
+	// horizonMs 0: HTTP runner makes one attempt and rejects without sleeping.
+	module.__setSendRetryTimingsForTests?.({ horizonMs: 0 });
+	const httpGate = Promise.withResolvers();
+	const unhandled = [];
+	const onUnhandled = (err) => unhandled.push(err);
+	process.on("unhandledRejection", onUnhandled);
+	let messageCount = 0;
+	try {
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			messageCount += 1;
+			// SSE retryable verdict arrives while HTTP is still in flight.
+			queueMicrotask(() =>
+				module.noteAdmissionFailed(
+					request.sessionId,
+					request.requestId,
+					"Runtime busy",
+					RUNTIME_BUSY_CODE,
+				),
+			);
+			return httpGate.promise;
+		};
+		const pendingSend = admitChatDraft(key, input, SESSION);
+		// Let the SSE verdict resolve the first race turn and re-arm the waiter.
+		await new Promise((resolve) => setTimeout(resolve, 20));
+		httpGate.reject(
+			new DesktopControlError(
+				500,
+				"http blew up after SSE",
+				undefined,
+				"internal_error",
+			),
+		);
+		await Promise.race([
+			assert.rejects(pendingSend, /http blew up after SSE/),
+			new Promise((_, reject) =>
+				setTimeout(
+					() =>
+						reject(new Error("timed out waiting for HTTP rejection after SSE")),
+					2_000,
+				).unref?.(),
+			),
+		]);
+		// Give the event loop a tick to surface any late unhandledRejection.
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(
+			messageCount,
+			1,
+			"HTTP failure was not re-sent after non-retryable rejection",
+		);
+		assert.deepEqual(unhandled, [], "no unhandled promise rejections");
+		assert.equal(
+			draftRow()?.pending,
+			false,
+			"draft is no longer stuck pending",
+		);
+	} finally {
+		process.off("unhandledRejection", onUnhandled);
+		module.__setSendRetryTimingsForTests?.(null);
+	}
+});

@@ -2660,12 +2660,14 @@ function SessionPanel({
 			sendLock.release();
 			return answerLockedSend();
 		}
-		setAdmitting(true);
-		setSendError(null);
-		setSendErrorCode(undefined);
-		setSendErrorRetry(false);
-		setSendErrorMuted(false);
+		// `try` opens IMMEDIATELY after the claim is acquired (no setter or other
+		// statement in between) so `finally` can never miss releasing a held claim.
 		try {
+			setAdmitting(true);
+			setSendError(null);
+			setSendErrorCode(undefined);
+			setSendErrorRetry(false);
+			setSendErrorMuted(false);
 			/*
 			 * No command check here, deliberately. The composer's planner already
 			 * decided what this draft submits — whole-draft command, spliced command,
