@@ -1,0 +1,12 @@
+{
+	"ui.chat.message_budget.bytes": "{count, plural, zero {# بايت} one {# بايت} two {# بايت} few {# بايتات} many {# بايت} other {# بايت}}",
+	"ui.chat.message_budget.command_chars": "هذا الأمر طويل جدًا ({count, plural, zero {# أحرف} one {حرف} two {حرفان} few {# أحرف} many {# حرفًا} other {# حرف}}): الحد الأقصى الذي يستوعبه أمر واحد هو {limit}. اختصره، أو ضع النص في رسالة بدلًا من ذلك.",
+	"ui.chat.message_budget.command_size": "حجم هذا الأمر {size}، وهو أكبر من الحد الذي يستوعبه أمر واحد ({limit}). اختصره، أو ضع النص في رسالة بدلًا من ذلك.",
+	"ui.chat.message_budget.fork_chars": "هذه الرسالة الأولى طويلة جدًا ({count, plural, zero {# أحرف} one {حرف} two {حرفان} few {# أحرف} many {# حرفًا} other {# حرف}}): الحد الأقصى الذي تستوعبه رسالة واحدة هو {limit}. اختصرها، أو أرسلها في المحادثة الجديدة بدلًا من ذلك.",
+	"ui.chat.message_budget.fork_size": "حجم هذه الرسالة الأولى {size}، وهو أكبر من الحد الذي تستوعبه رسالة واحدة ({limit}). اختصرها، أو أرسلها في المحادثة الجديدة بدلًا من ذلك.",
+	"ui.chat.message_budget.images_size": "إجمالي حجم هذه الصور {size}، وهو أكبر من الحد الذي تستوعبه رسالة واحدة ({limit}). أزل صورة، أو أرسلها في رسالة ثانية.",
+	"ui.chat.message_budget.message_chars": "هذه الرسالة طويلة جدًا ({count, plural, zero {# أحرف} one {حرف} two {حرفان} few {# أحرف} many {# حرفًا} other {# حرف}}): الحد الأقصى الذي تستوعبه رسالة واحدة هو {limit}. قسّمها على رسالتين.",
+	"ui.chat.message_budget.prompt_chars": "موجّه النظام هذا طويل جدًا ({count, plural, zero {# أحرف} one {حرف} two {حرفان} few {# أحرف} many {# حرفًا} other {# حرف}}): الحد الأقصى الذي يستوعبه وكيل واحد هو {limit}. اختصره.",
+	"ui.chat.message_budget.prompt_size": "حجم موجّه النظام هذا {size}، وهو أكبر من الحد الذي يستوعبه وكيل واحد ({limit}). اختصره.",
+	"ui.chat.message_budget.text_size": "حجم نص هذه الرسالة {size}، وهو أكبر من الحد الذي تستوعبه رسالة واحدة ({limit}). قسّمها على رسالتين."
+}

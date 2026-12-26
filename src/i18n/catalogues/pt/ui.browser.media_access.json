@@ -1,0 +1,11 @@
+{
+	"ui.browser.media_access.prompt_label": "{devices, select, audio {Solicitação de microfone} video {Solicitação de câmera} other {Solicitação de câmera e microfone}}",
+	"ui.browser.media_access.prompt_dismiss": "{devices, select, audio {Dispensar solicitação de microfone} video {Dispensar solicitação de câmera} other {Dispensar solicitação de câmera e microfone}}",
+	"ui.browser.media_access.blocked_label": "{devices, select, audio {Microfone bloqueado para este site} video {Câmera bloqueada para este site} other {Câmera e microfone bloqueados para este site}}",
+	"ui.browser.media_access.blocked": "{devices, select, audio {O microfone está bloqueado para {site}.} video {A câmera está bloqueada para {site}.} other {A câmera e o microfone estão bloqueados para {site}.}}",
+	"ui.browser.media_access.blocked_hint": "{devices, select, audio {Para usá-lo aqui, selecione Permitir e tente novamente na página.} video {Para usá-la aqui, selecione Permitir e tente novamente na página.} other {Para usá-los aqui, selecione Permitir e tente novamente na página.}}",
+	"ui.browser.media_access.system_blocked_label": "{devices, select, audio {Microfone desativado no macOS} video {Câmera desativada no macOS} other {Câmera e microfone desativados no macOS}}",
+	"ui.browser.media_access.system_blocked_hint": "Ative o acesso em Ajustes do Sistema › Privacidade e Segurança. Talvez seja necessário sair do Local Operator e abri-lo de novo para a mudança ter efeito.",
+	"ui.browser.media_access.open_system_settings": "Abrir Ajustes do Sistema",
+	"ui.browser.media_access.notice_dismiss": "Dispensar aviso"
+}

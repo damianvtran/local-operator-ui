@@ -1,0 +1,16 @@
+{
+	"ui.browser.chrome.approvals": "Aprovações e acesso a sites",
+	"ui.browser.chrome.error_title": "Falha ao carregar a página",
+	"ui.browser.chrome.move_left": "Mover aba para a esquerda",
+	"ui.browser.chrome.move_right": "Mover aba para a direita",
+	"ui.browser.chrome.duplicate": "Duplicar aba",
+	"ui.browser.chrome.reload": "Recarregar aba",
+	"ui.browser.chrome.scroll_left": "Rolar abas para a esquerda",
+	"ui.browser.chrome.scroll_right": "Rolar abas para a direita",
+	"ui.browser.chrome.accessible_tab": "{title}{loading, select, yes{, carregando} other{}}{failed, select, yes{, falha ao carregar} other{}}{owner, select, agent{, pertence ao agente} shared{, compartilhada com um agente} other{}}{waiting, select, none{} other{, solicitação {waiting} aguardando}}{restored, select, yes{, restaurada} other{}}",
+	"ui.browser.chrome.invalid_order": "Ordem de abas do navegador inválida.",
+	"ui.browser.chrome.duplicate_refused": "Somente páginas da web podem ser duplicadas.",
+	"ui.browser.chrome.invalid_action": "Ação de aba do navegador inválida.",
+	"ui.browser.chrome.tab_gone": "Essa aba do navegador não está mais aberta.",
+	"ui.browser.chrome.operation_failed": "{action, select, duplicate{Não foi possível duplicar a aba. Você pode tentar novamente pelo menu dela.} other{Não foi possível recarregar a aba. Você pode tentar novamente pelo menu dela.}}"
+}

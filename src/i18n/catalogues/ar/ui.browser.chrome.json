@@ -1,0 +1,16 @@
+{
+	"ui.browser.chrome.approvals": "الموافقات والوصول إلى المواقع",
+	"ui.browser.chrome.error_title": "تعذّر تحميل الصفحة",
+	"ui.browser.chrome.move_left": "نقل علامة التبويب لليسار",
+	"ui.browser.chrome.move_right": "نقل علامة التبويب لليمين",
+	"ui.browser.chrome.duplicate": "تكرار علامة التبويب",
+	"ui.browser.chrome.reload": "إعادة تحميل علامة التبويب",
+	"ui.browser.chrome.scroll_left": "تمرير علامات التبويب لليسار",
+	"ui.browser.chrome.scroll_right": "تمرير علامات التبويب لليمين",
+	"ui.browser.chrome.accessible_tab": "{title}{loading, select, yes{، جارٍ التحميل} other{}}{failed, select, yes{، تعذّر التحميل} other{}}{owner, select, agent{، مملوكة لوكيل} shared{، مشتركة مع وكيل} other{}}{waiting, select, none{} other{، طلبات بانتظار الرد: {waiting}}}{restored, select, yes{، مستعادة} other{}}",
+	"ui.browser.chrome.invalid_order": "ترتيب علامات تبويب المتصفح غير صالح.",
+	"ui.browser.chrome.duplicate_refused": "لا يمكن تكرار سوى صفحات الويب.",
+	"ui.browser.chrome.invalid_action": "إجراء علامة تبويب المتصفح غير صالح.",
+	"ui.browser.chrome.tab_gone": "علامة تبويب المتصفح هذه لم تعد مفتوحة.",
+	"ui.browser.chrome.operation_failed": "{action, select, duplicate{تعذّر تكرار علامة التبويب. يمكنك إعادة المحاولة من قائمتها.} other{تعذّرت إعادة تحميل علامة التبويب. يمكنك إعادة المحاولة من قائمتها.}}"
+}

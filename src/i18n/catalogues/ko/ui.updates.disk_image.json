@@ -1,0 +1,10 @@
+{
+	"ui.updates.disk_image.heading": "이 사본은 스스로 업데이트할 수 없어요",
+	"ui.updates.disk_image.message": "Local Operator 앱이 설치 디스크 이미지에서 실행 중이라 여기서는 업데이트를 설치할 수 없어요.",
+	"ui.updates.disk_image.message_version": "Local Operator 앱이 설치 디스크 이미지에서 실행 중이라 여기서는 버전 {version} 업데이트를 설치할 수 없어요.",
+	"ui.updates.disk_image.remedy": "Applications 폴더로 옮긴 다음 거기서 업데이트하세요.",
+	"ui.updates.disk_image.move_button": "Applications 폴더로 이동",
+	"ui.updates.disk_image.moving": "이동하는 중…",
+	"ui.updates.disk_image.move_exists": "Local Operator 앱이 이미 Applications 폴더에 있어서 이 사본은 이동하지 않았어요. 이 앱을 종료한 다음 Applications 폴더에서 앱을 여세요.",
+	"ui.updates.disk_image.move_failed": "Local Operator 앱을 Applications 폴더로 이동하지 못했어요. 앱을 종료하고 Finder에서 Applications 폴더로 끌어다 놓은 다음 거기서 여세요."
+}

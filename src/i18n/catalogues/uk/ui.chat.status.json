@@ -1,0 +1,8 @@
+{
+	"ui.chat.status.credential_refused": "Запущений сервер відхилив облікові дані цього застосунку, тож вхід, налаштування та слеш-команди недоступні.",
+	"ui.chat.status.degraded": "Сервер відповідає повільно. Ваші повідомлення в черзі.",
+	"ui.chat.status.internet_offline": "Цей комп’ютер не в мережі. Надсилання зачекає.",
+	"ui.chat.status.unreachable": "Не вдалося підключитися до сервера Local Operator. Надсилання зачекає.",
+	"ui.chat.status.updating": "Сервер Local Operator оновлюється. За мить він знову буде доступний.",
+	"ui.chat.status.pill_aria": "Стан підключення: {title}{hasOutcome, select, yes { {outcome}} other {}} Показати подробиці"
+}

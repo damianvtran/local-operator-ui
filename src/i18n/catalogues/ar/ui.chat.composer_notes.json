@@ -1,0 +1,16 @@
+{
+	"ui.chat.composer_notes.default_not_saved": "لم يُحفظ الإعداد الافتراضي: {reason}",
+	"ui.chat.composer_notes.default_not_saved_fallback": "رفضته الواجهة الخلفية",
+	"ui.chat.composer_notes.default_saved": "الافتراضي للجلسات الجديدة: {model}",
+	"ui.chat.composer_notes.goal.done_tag": "— مكتمل",
+	"ui.chat.composer_notes.goal.stalled.breaker": "تعثّر الهدف: تعذّر على المُقيِّم البتّ — أرسل رسالة للمتابعة",
+	"ui.chat.composer_notes.goal.stalled.cap": "تعثّر الهدف: توقف بعد {count, plural, zero {# عمليات استمرار} one {عملية استمرار} two {عمليتي استمرار} few {# عمليات استمرار} many {# عملية استمرار} other {# عملية استمرار}} — أرسل رسالة للمتابعة",
+	"ui.chat.composer_notes.goal.stalled.cap_fallback": "تعثّر الهدف: بلغ حدّ الاستمرار — أرسل رسالة للمتابعة",
+	"ui.chat.composer_notes.goal.stalled.unknown": "تعثّر الهدف: توقف الاستمرار التلقائي — أرسل رسالة للمتابعة",
+	"ui.chat.composer_notes.hint.choose_model": "اختر نموذجًا لهذه المحادثة قبل الإرسال.",
+	"ui.chat.composer_notes.hint.connect_provider": "اربط مزوّدًا لإتاحة الإرسال.",
+	"ui.chat.composer_notes.outside_mentions": "{count, plural, zero {# إشارات تشير إلى خارج مجلد العمل لهذه الجلسة؛ سيطلب الوكيل موافقتك قبل قراءتها.} one {إشارة تشير إلى خارج مجلد العمل لهذه الجلسة؛ سيطلب الوكيل موافقتك قبل قراءتها.} two {إشارتان تشيران إلى خارج مجلد العمل لهذه الجلسة؛ سيطلب الوكيل موافقتك قبل قراءتهما.} few {# إشارات تشير إلى خارج مجلد العمل لهذه الجلسة؛ سيطلب الوكيل موافقتك قبل قراءتها.} many {# إشارة تشير إلى خارج مجلد العمل لهذه الجلسة؛ سيطلب الوكيل موافقتك قبل قراءتها.} other {# إشارة تشير إلى خارج مجلد العمل لهذه الجلسة؛ سيطلب الوكيل موافقتك قبل قراءتها.}}",
+	"ui.chat.composer_notes.skill_empty_body": "المهارة `{name}` فارغة المحتوى — سيتم إرسال رسالتك كما هي",
+	"ui.chat.composer_notes.skill_load_failed": "تعذّر تحميل المهارة `{name}` — سيتم إرسال رسالتك كما هي",
+	"ui.chat.composer_notes.slash_needs_name": "اكتب اسمًا بعد /{command}، أو اختر واحدًا من القائمة."
+}

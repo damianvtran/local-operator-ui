@@ -31283,6 +31283,10 @@ async function sceneSettingsLanguage(cdp) {
 		"Tiếng Việt",
 		"اردو",
 		"हिन्दी",
+		"العربية",
+		"한국어",
+		"Português",
+		"Українська",
 	];
 	check(
 		"the list is the app's whole identifier table, in its own order",

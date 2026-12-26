@@ -21,6 +21,8 @@ import {
 	useServerHealth,
 } from "@shared/hooks/use-connectivity-status";
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
+import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
 	paneDraftKey,
 	remoteOwnedId,
@@ -306,6 +308,7 @@ export function useProviderSetup(
 	enabled: boolean,
 	controller: ProviderSetupController,
 ) {
+	const locale = useI18nLocale();
 	const status = useAidaTarget(enabled);
 	const available =
 		enabled && status.isSuccess && status.data?.enabled === true;
@@ -313,7 +316,8 @@ export function useProviderSetup(
 		available,
 		busy: controller.busy,
 		error: controller.error,
-		name: status.data?.name ?? "Aida",
+		// Display-only: consumed solely as {name} in ui.plugins.* button labels.
+		name: localizeAidaDefaultName(status.data?.name, locale),
 		start: (plugin: DesktopPlugin) => {
 			if (available) return controller.start(plugin, status.refetch);
 		},

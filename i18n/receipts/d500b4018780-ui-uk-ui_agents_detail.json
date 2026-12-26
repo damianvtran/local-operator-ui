@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-uk-ui_agents_detail",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "uk",
+  "namespace": "ui.agents.detail",
+  "status": "passed",
+  "sha256": {
+    "en": "6c57644117286a0662933b9354f9a8307a0091fe7ff0b12cb703f9505abcf5f8",
+    "uk": "2982feab0642179943f9b146fa707621d21a5541a619e2dc55c8f44813dc3052"
+  },
+  "en_sha256": "6c57644117286a0662933b9354f9a8307a0091fe7ff0b12cb703f9505abcf5f8",
+  "target_sha256": "2982feab0642179943f9b146fa707621d21a5541a619e2dc55c8f44813dc3052",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

@@ -1,0 +1,8 @@
+{
+	"ui.chat.sidebar.row.bg.subagents": "{count, plural, zero {{count, number, ::group-off} وكلاء فرعيين} one {وكيل فرعي} two {وكيلان فرعيان} few {{count, number, ::group-off} وكلاء فرعيين} many {{count, number, ::group-off} وكيلًا فرعيًا} other {{count, number, ::group-off} وكيل فرعي}}",
+	"ui.chat.sidebar.row.bg.jobs": "{count, plural, zero {{count, number, ::group-off} مهام} one {مهمة} two {مهمتان} few {{count, number, ::group-off} مهام} many {{count, number, ::group-off} مهمة} other {{count, number, ::group-off} مهمة}}",
+	"ui.chat.sidebar.row.bg.running": "{items} قيد التشغيل",
+	"ui.chat.sidebar.row.bg.queued": "{count, plural, zero {في قائمة الانتظار: {count, number, ::group-off}} one {في قائمة الانتظار: {count, number, ::group-off}} two {في قائمة الانتظار: {count, number, ::group-off}} few {في قائمة الانتظار: {count, number, ::group-off}} many {في قائمة الانتظار: {count, number, ::group-off}} other {في قائمة الانتظار: {count, number, ::group-off}}}",
+	"ui.chat.sidebar.row.bg.subagents_queued": "{count, plural, zero {{count, number, ::group-off} وكلاء فرعيين في قائمة الانتظار} one {وكيل فرعي في قائمة الانتظار} two {وكيلان فرعيان في قائمة الانتظار} few {{count, number, ::group-off} وكلاء فرعيين في قائمة الانتظار} many {{count, number, ::group-off} وكيلًا فرعيًا في قائمة الانتظار} other {{count, number, ::group-off} وكيل فرعي في قائمة الانتظار}}",
+	"ui.chat.sidebar.row.bg.waiting": "بانتظار عمل في الخلفية"
+}

@@ -1,0 +1,7 @@
+{
+	"ui.chat.ask_attest.action.remote_hint": "يمكنك إرسال ردّ إلى الوكيل من هذا الجهاز، لكنه لن يُحتسب موافقةً على حذف الملفات أو نقلها.",
+	"ui.chat.ask_attest.sheet.agent": "الوكيل السائل: {agent}",
+	"ui.chat.ask_attest.sheet.conversation": "المحادثة: {title} ({session})",
+	"ui.chat.ask_attest.sheet.conversation_untitled": "المحادثة: {session}",
+	"ui.chat.ask_attest.sheet.message_respond": "إرسال هذا الردّ باسمك؟"
+}

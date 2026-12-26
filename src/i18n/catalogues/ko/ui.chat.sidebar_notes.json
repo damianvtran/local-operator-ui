@@ -1,0 +1,19 @@
+{
+	"ui.chat.sidebar_notes.clear_all_why": "초안을 보내는 중 — 전송이 끝나면 지울 수 있어요",
+	"ui.chat.sidebar_notes.draft_sending_why": "보내는 중 — 전송이 끝나면 이 초안을 삭제할 수 있어요",
+	"ui.chat.sidebar_notes.loading_more": "채팅을 더 불러오는 중…",
+	"ui.chat.sidebar_notes.opened_by_anonymous": "에이전트가 연 채팅",
+	"ui.chat.sidebar_notes.opened_by_anonymous_in": "“{label}”에서 에이전트가 연 채팅",
+	"ui.chat.sidebar_notes.opened_by_named": "{agent} 에이전트가 연 채팅",
+	"ui.chat.sidebar_notes.opened_by_named_in": "“{label}”에서 {agent} 에이전트가 연 채팅",
+	"ui.chat.sidebar_notes.remote_another_device": "다른 기기",
+	"ui.chat.sidebar_notes.remote_on_device": "{device}에서 실행 중",
+	"ui.chat.sidebar_notes.remote_on_device_network": "{device}에서 실행 중 · {network}",
+	"ui.chat.sidebar_notes.remote_team_detached": "{device}에서 팀 미연결",
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": "{device}에서 팀 미연결(마지막 보고 기준)",
+	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "연결 불가 · 응답 없음",
+	"ui.chat.sidebar_notes.remote_unreachable_reason": "연결 불가 · {reason}",
+	"ui.chat.sidebar_notes.running_none": "지금 실행 중인 항목이 없어요.",
+	"ui.chat.sidebar_notes.running_unread": "데몬이 실행 중인 채팅을 읽지 못해서 이 목록이 불완전할 수 있어요.",
+	"ui.chat.sidebar_notes.stale_list": "{message} 마지막으로 불러온 채팅을 표시하고 있어요."
+}

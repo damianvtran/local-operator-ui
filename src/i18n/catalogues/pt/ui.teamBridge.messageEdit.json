@@ -1,0 +1,19 @@
+{
+	"ui.teamBridge.messageEdit.action": "Editar mensagem",
+	"ui.teamBridge.messageEdit.save": "Salvar",
+	"ui.teamBridge.messageEdit.cancel": "Cancelar",
+	"ui.teamBridge.messageEdit.edited": "(editada)",
+	"ui.teamBridge.messageEdit.edited_tooltip": "Editada: {time}",
+	"ui.teamBridge.messageEdit.no_notify_hint": "Edições não enviam novas notificações.",
+	"ui.teamBridge.messageEdit.error.window_closed": "Esta mensagem não pode mais ser editada. O prazo para editá-la acabou.",
+	"ui.teamBridge.messageEdit.error.conflict": "Esta mensagem foi alterada em outro lugar. A versão mais recente aparece abaixo e seu texto foi mantido. Salve novamente para substituí-la pelo seu texto.",
+	"ui.teamBridge.messageEdit.error.not_permitted": "Você não pode editar esta mensagem.",
+	"ui.teamBridge.messageEdit.error.failed": "Não foi possível salvar sua edição. Tente novamente.",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "Editada",
+	"ui.teamBridge.messageEdit.holds.superseded": "O remetente editou esta mensagem depois que ela foi retida. Revise a versão editada em vez dela.",
+	"ui.teamBridge.messageEdit.latest_label": "Versão mais recente",
+	"ui.teamBridge.messageEdit.saving": "Salvando…",
+	"ui.teamBridge.messageEdit.key_hint": "Enter para salvar, Shift+Enter para uma nova linha, Esc para cancelar.",
+	"ui.teamBridge.messageEdit.action_named": "Editar mensagem de {author} (envio: {time})",
+	"ui.teamBridge.messageEdit.field_label": "Editando mensagem de {author} (envio: {time})"
+}

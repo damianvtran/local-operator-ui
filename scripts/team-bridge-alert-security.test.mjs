@@ -478,8 +478,21 @@ test("a hub-shaped clipped summary keeps the body's longer summary when the bloc
 	assert.match(withoutBlock.fullSummary, /MIRRORED/);
 });
 
-test("every claimed count renders its digits in all eight locales", () => {
-	const locales = ["en", "fr", "es", "zh-CN", "ru", "vi", "ur", "hi"];
+test("every claimed count renders its digits in every shipped locale", () => {
+	const locales = [
+		"en",
+		"fr",
+		"es",
+		"zh-CN",
+		"ru",
+		"vi",
+		"ur",
+		"hi",
+		"ar",
+		"ko",
+		"pt",
+		"uk",
+	];
 	const counts = [28, 19, 2, 26, 7];
 	try {
 		for (const locale of locales) {

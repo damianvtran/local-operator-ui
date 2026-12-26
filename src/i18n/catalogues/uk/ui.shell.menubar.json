@@ -1,0 +1,15 @@
+{
+	"ui.shell.menubar.file": "Файл",
+	"ui.shell.menubar.edit": "Редагування",
+	"ui.shell.menubar.view": "Вигляд",
+	"ui.shell.menubar.window": "Вікно",
+	"ui.shell.menubar.new_browser_tab": "Нова вкладка браузера",
+	"ui.shell.menubar.reload": "Перезавантажити",
+	"ui.shell.menubar.force_reload": "Примусово перезавантажити",
+	"ui.shell.menubar.actual_size": "Фактичний розмір",
+	"ui.shell.menubar.zoom_in": "Збільшити",
+	"ui.shell.menubar.zoom_out": "Зменшити",
+	"ui.shell.menubar.close_tab_or_window": "Закрити вкладку або вікно",
+	"ui.shell.menubar.learn_more": "Докладніше",
+	"ui.shell.menubar.about": "Про {name}"
+}

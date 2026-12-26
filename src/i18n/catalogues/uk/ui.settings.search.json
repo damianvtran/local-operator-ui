@@ -1,0 +1,20 @@
+{
+	"ui.settings.search.field.label": "Пошук налаштувань",
+	"ui.settings.search.field.placeholder": "Пошук налаштувань",
+	"ui.settings.search.empty.summary": "Шукає серед усіх налаштувань на цій сторінці та в реєстрі підключеної служби.",
+	"ui.settings.search.empty.shortcut": "Натисніть {shortcut}, щоб шукати з будь-якого місця цієї сторінки.",
+	"ui.settings.search.no_results.title": "Нічого не знайдено за запитом «{query}».",
+	"ui.settings.search.no_results.hint": "Спробуйте інше слово або очистіть поле, щоб і далі переглядати сторінку.",
+	"ui.settings.search.no_results.clear": "Очистити пошук",
+	"ui.settings.search.results.count": "{count, plural, one {# результат} few {# результати} many {# результатів} other {# результату}}",
+	"ui.settings.search.results.more": "{count, plural, one {Ще # результат не показано} few {Ще # результати не показано} many {Ще # результатів не показано} other {Ще # результату не показано}}",
+	"ui.settings.search.panel.label": "Результати пошуку налаштувань",
+	"ui.settings.search.reason.label": "збіг за назвою",
+	"ui.settings.search.reason.synonym": "збіг за спорідненим терміном",
+	"ui.settings.search.reason.key": "збіг за ключем налаштування",
+	"ui.settings.search.reason.choice": "збіг за варіантом",
+	"ui.settings.search.reason.section": "збіг за розділом",
+	"ui.settings.search.reason.description": "збіг за описом",
+	"ui.settings.search.jump.missing": "Цього налаштування зараз немає на екрані.",
+	"ui.settings.search.row.section_hint": "Розділ: {section}"
+}

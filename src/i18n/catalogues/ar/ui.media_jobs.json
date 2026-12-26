@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "الفيديو في قائمة الانتظار",
+	"ui.media_jobs.video.unavailable": "حالة الفيديو غير متاحة",
+	"ui.media_jobs.video.stop_requested": "تم طلب إيقاف الفيديو. قد يكتمل مع ذلك وقد تُفرض رسوم عليه.",
+	"ui.media_jobs.music.partial": "{total, plural, zero {المقاطع الجاهزة: {ready, number} من #} one {المقاطع الجاهزة: {ready, number} من #} two {المقاطع الجاهزة: {ready, number} من #} few {المقاطع الجاهزة: {ready, number} من #} many {المقاطع الجاهزة: {ready, number} من #} other {المقاطع الجاهزة: {ready, number} من #}}",
+	"ui.media_jobs.music.save_failed": "تعذّر حفظ الصوت. افحص حالة الموسيقى لاسترجاعه دون شرائه مرة أخرى.",
+	"ui.media_jobs.stop_requested": "تم طلب الإيقاف. قد يواصل المزوّد تنفيذ هذا الطلب ويحتسب رسومه."
+}

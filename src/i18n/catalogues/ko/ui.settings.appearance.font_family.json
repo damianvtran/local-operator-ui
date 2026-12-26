@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "글꼴",
+	"ui.settings.appearance.font_family.description": "앱 전체의 읽기와 인터페이스 글꼴을 설정해요. 코드와 터미널 출력은 고정폭 글꼴을 유지해요.",
+	"ui.settings.appearance.font_family.reset": "기본값으로 재설정",
+	"ui.settings.appearance.font_family.system_label": "시스템",
+	"ui.settings.appearance.font_family.system_description": "기기 기본값",
+	"ui.settings.appearance.font_family.inter_description": "균형 잡힌 화면용 산세리프",
+	"ui.settings.appearance.font_family.geist_description": "코드 글꼴과 어울림",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "따뜻한 느낌의 기술용 산세리프",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "구별이 쉬운 글자 모양",
+	"ui.settings.appearance.font_family.literata_description": "읽기용 세리프",
+	"ui.settings.appearance.font_family.announced": "{font} 글꼴 선택됨"
+}

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-w1ref-pt-ui_teamBridge",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "pt",
+  "namespace": "ui.teamBridge",
+  "status": "passed",
+  "sha256": {
+    "en": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+    "pt": "dafee1eb346c66e910b6534c246b19a6f494265c1ba3316b8e607ec116fa374c"
+  },
+  "en_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+  "target_sha256": "dafee1eb346c66e910b6534c246b19a6f494265c1ba3316b8e607ec116fa374c",
+  "findings": [],
+  "method": "Independent native post-fix i18n-auditor review (job 494b10ed5974, model openrouter/openai/gpt-6.1-sol) on remediated Wave 1 strings (period sentence break in delivery.refused for recipient-cause structure; proposer job dc56e0632700 (claude-sonnet-4.6), confirmed job 494b10ed5974). 0 blocker and 0 major open findings; receipt binds exact Biome-formatted target bytes."
+}

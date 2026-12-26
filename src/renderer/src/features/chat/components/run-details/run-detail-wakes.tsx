@@ -250,21 +250,25 @@ export const WakeRowView = ({
  * words are short (a state word, not a sentence) and the whole sentence rides
  * `title` and its `sr-only` twin.
  */
-export const WakeManagedState = ({ name }: { name: string }) => (
-	/*
-	 * The state word in the control column, with the full sentence on `title`
-	 * only: the sentence itself is rendered VISIBLY as the row's note
-	 * (`WakeManagedNote`, below — design round 1's D2), so the sr-only twin this
-	 * span used to carry would have been the same sentence twice.
-	 */
-	<span
-		data-wake-managed=""
-		className={cn("min-w-0 truncate text-meta text-ink-dim")}
-		title={managedWakeNote(name)}
-	>
-		{managedWakeShortLabel(name)}
-	</span>
-);
+export const WakeManagedState = ({ name }: { name: string }) => {
+	// Subscribe directly: also mounted by Schedules outside `RunDetailWakes`.
+	useI18nLocale();
+	return (
+		/*
+		 * The state word in the control column, with the full sentence on `title`
+		 * only: the sentence itself is rendered VISIBLY as the row's note
+		 * (`WakeManagedNote`, below — design round 1's D2), so the sr-only twin this
+		 * span used to carry would have been the same sentence twice.
+		 */
+		<span
+			data-wake-managed=""
+			className={cn("min-w-0 truncate text-meta text-ink-dim")}
+			title={managedWakeNote(name)}
+		>
+			{managedWakeShortLabel(name)}
+		</span>
+	);
+};
 
 /**
  * The managed row's sentence, visible: why there is no cancel, and the lever
@@ -276,14 +280,18 @@ export const WakeManagedState = ({ name }: { name: string }) => (
  * round 1, D2: a sighted keyboard or touch reader never saw it). Dim ink: it is
  * an explanation, not an alarm.
  */
-export const WakeManagedNote = ({ name }: { name: string }) => (
-	<span
-		data-wake-managed-note=""
-		className={cn("text-meta text-ink-dim text-pretty")}
-	>
-		{managedWakeNote(name)}
-	</span>
-);
+export const WakeManagedNote = ({ name }: { name: string }) => {
+	// Subscribe directly: also mounted by Schedules outside `RunDetailWakes`.
+	useI18nLocale();
+	return (
+		<span
+			data-wake-managed-note=""
+			className={cn("text-meta text-ink-dim text-pretty")}
+		>
+			{managedWakeNote(name)}
+		</span>
+	);
+};
 
 /**
  * The control's accessible name: the row's own words, or its firing instant.

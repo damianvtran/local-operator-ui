@@ -1,0 +1,8 @@
+{
+	"ui.settings.privacy.title": "Privacidade",
+	"ui.settings.privacy.description": "O que o Local Operator pode compartilhar sobre como é usado. Nada é compartilhado, a menos que você ative.",
+	"ui.settings.privacy.usage_label": "Compartilhar estatísticas de uso anônimas",
+	"ui.settings.privacy.usage_explanation": "Usado apenas para contar quantas pessoas usam ativamente o Local Operator. A privacidade total continua ativa: nenhuma conversa, prompt, arquivo ou detalhe de sessão é coletado, armazenado ou usado. Você pode desativar isto a qualquer momento.",
+	"ui.settings.privacy.save_failed": "Não foi possível salvar sua escolha de privacidade. Nada mudou.",
+	"ui.settings.privacy.launch_off": "As estatísticas de uso estão desativadas nesta inicialização, então nada é enviado, independentemente desta configuração."
+}

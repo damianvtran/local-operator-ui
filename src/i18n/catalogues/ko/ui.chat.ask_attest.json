@@ -1,0 +1,7 @@
+{
+	"ui.chat.ask_attest.action.remote_hint": "이 기기에서 에이전트에 답장을 보낼 수 있지만, 파일 삭제나 이동에 대한 승인으로는 인정되지 않아요.",
+	"ui.chat.ask_attest.sheet.agent": "질문한 에이전트: {agent}",
+	"ui.chat.ask_attest.sheet.conversation": "대화: {title}({session})",
+	"ui.chat.ask_attest.sheet.conversation_untitled": "대화: {session}",
+	"ui.chat.ask_attest.sheet.message_respond": "이 답변을 내 답변으로 보낼까요?"
+}

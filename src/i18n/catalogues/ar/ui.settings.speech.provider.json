@@ -1,0 +1,14 @@
+{
+	"ui.settings.speech.provider.label": "مزوّد الصوت",
+	"ui.settings.speech.provider.description": "المزوّد الذي يستمع ويتحدث في وضع الصوت دون استخدام اليدين وعند استخدام زر النطق على الرسائل. يُستخدم المزوّد الذي يقع عليه اختيارك فقط؛ ولا يُلجأ إلى الآخر.",
+	"ui.settings.speech.provider.radient.label": "Radient السحابي",
+	"ui.settings.speech.provider.radient.description": "تُحتسب التكلفة على رصيدك في Radient.",
+	"ui.settings.speech.provider.elevenlabs.label": "مفتاح ElevenLabs الخاص بي",
+	"ui.settings.speech.provider.elevenlabs.description": "يستخدم حسابك الخاص في ElevenLabs، وتتولى ElevenLabs محاسبته.",
+	"ui.settings.speech.provider.ready": "جاهز",
+	"ui.settings.speech.provider.not_ready": "غير جاهز بعد.",
+	"ui.settings.speech.provider.setup": "الإعداد في «المزوّدون»",
+	"ui.settings.speech.provider.none_chosen": "لم يتم اختيار مزوّد بعد. يبقى الصوت دون استخدام اليدين متوقفًا إلى حين اختيارك أحدهما.",
+	"ui.settings.speech.provider.none_ready": "لا أحد من المزوّدين جاهز بعد. أعدّ أحدهما في «المزوّدون»، ثم اختره هنا.",
+	"ui.settings.speech.provider.save_failed": "تعذّر حفظ الاختيار."
+}

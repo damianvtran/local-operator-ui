@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-w1pend-ko-ui_teamBridge",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ko",
+  "namespace": "ui.teamBridge",
+  "status": "passed",
+  "sha256": {
+    "en": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+    "ko": "bb0112bbfe6d0dae396188b747a1526613468efc4bee7764a3f21d84e1fbfd79"
+  },
+  "en_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+  "target_sha256": "bb0112bbfe6d0dae396188b747a1526613468efc4bee7764a3f21d84e1fbfd79",
+  "findings": [],
+  "method": "Independent native post-fix i18n-auditor review (job c037601f1b17, model openrouter/openai/gpt-6.1-sol) on remediated Wave 1 strings (replacing em dash in delivery.pending with 해요체 two-clause phrasing; proposer job ecb8a3cec756 (claude-sonnet-4.6), confirmed job c037601f1b17). 0 blocker and 0 major open findings; receipt binds exact Biome-formatted target bytes."
+}

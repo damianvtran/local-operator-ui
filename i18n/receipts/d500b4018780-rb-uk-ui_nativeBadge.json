@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-rb-uk-ui_nativeBadge",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "uk",
+  "namespace": "ui.nativeBadge",
+  "status": "passed",
+  "sha256": {
+    "en": "e0c32081675d7666443fb3ee6a8523af32b46681019547ee7a92f836764aa03a",
+    "uk": "447676c43320c2122c8582853b758c1df4eb2ece227debd61824fca7ca95cec6"
+  },
+  "en_sha256": "e0c32081675d7666443fb3ee6a8523af32b46681019547ee7a92f836764aa03a",
+  "target_sha256": "447676c43320c2122c8582853b758c1df4eb2ece227debd61824fca7ca95cec6",
+  "findings": [],
+  "method": "Provenance-bound re-issue after repo-required Biome JSON indentation formatting (2-space -> tab) on new uk catalogues. Programmatic check confirmed json.loads deep equality (identical keys and string values, zero string edits) with the prior audited file whose exact bytes (sha256 bb9f6f43f05f43f4bba2dee5a33feda042894566de776172ae7d4e3a8a9aeb18) were certified by receipt d500b4018780-ui-uk-ui_nativeBadge.json (auditor i18n-auditor, model openrouter/openai/gpt-6.1-sol, original instance d500b4018780-ui-uk-ui_nativeBadge). Original auditor findings array and model carried forward unchanged; target_sha256 and sha256 updated to current UTF-8 file bytes.",
+  "prior_target_sha256": "bb9f6f43f05f43f4bba2dee5a33feda042894566de776172ae7d4e3a8a9aeb18",
+  "prior_receipt": "i18n/receipts/d500b4018780-ui-uk-ui_nativeBadge.json"
+}

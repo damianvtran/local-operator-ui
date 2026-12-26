@@ -1,0 +1,5 @@
+{
+	"ui.teamBridge.threadRow.label": "Переглянути гілку, {count, plural, one {# відповідь} few {# відповіді} many {# відповідей} other {# відповіді}}{unread, plural, =0 {} one {, непрочитаних: #} few {, непрочитаних: #} many {, непрочитаних: #} other {, непрочитаних: #}}{hasLast, select, yes {. {last}} other {}}",
+	"ui.teamBridge.threadRow.last": "Остання відповідь: {when, select, today {сьогодні, {time}} yesterday {учора, {time}} other {{time}}}",
+	"ui.teamBridge.threadRow.unread_badge": "{count, plural, one {непрочитаних: {label}} few {непрочитаних: {label}} many {непрочитаних: {label}} other {непрочитаних: {label}}}"
+}

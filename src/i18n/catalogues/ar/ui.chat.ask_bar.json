@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "أسئلة الوكيل",
+	"ui.chat.ask_bar.prev_question": "السؤال السابق",
+	"ui.chat.ask_bar.next_question": "السؤال التالي",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, zero {الرسائل منذ طرح السؤال: #} one {الرسائل منذ طرح السؤال: #} two {الرسائل منذ طرح السؤال: #} few {الرسائل منذ طرح السؤال: #} many {الرسائل منذ طرح السؤال: #} other {الرسائل منذ طرح السؤال: #}}",
+	"ui.chat.ask_bar.minimize": "تصغير الأسئلة",
+	"ui.chat.ask_bar.expand": "توسيع الأسئلة",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, zero {أسئلة بانتظار الرد: #} one {أسئلة بانتظار الرد: #} two {أسئلة بانتظار الرد: #} few {أسئلة بانتظار الرد: #} many {أسئلة بانتظار الرد: #} other {أسئلة بانتظار الرد: #}}",
+	"ui.chat.ask_bar.minimized_one_preview": "سؤال واحد بانتظار الرد — {preview}",
+	"ui.chat.ask_bar.back": "رجوع",
+	"ui.chat.ask_bar.next": "التالي",
+	"ui.chat.ask_bar.submit": "إرسال",
+	"ui.chat.ask_bar.submit_all": "إرسال الكل ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "إرسال المجاب عنها ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submitting": "جارٍ الإرسال…",
+	"ui.chat.ask_bar.dismiss_menu_label": "خيارات التجاهل"
+}

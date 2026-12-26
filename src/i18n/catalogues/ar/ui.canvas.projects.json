@@ -1,0 +1,22 @@
+{
+	"ui.canvas.projects.segment": "المشاريع",
+	"ui.canvas.projects.heading": "المشاريع المرتبطة",
+	"ui.canvas.projects.back": "المشاريع المرتبطة",
+	"ui.canvas.projects.rail_tooltip": "{state, select, open {إغلاق المشاريع المرتبطة} other {فتح المشاريع المرتبطة}}",
+	"ui.canvas.projects.rail_tooltip_count": "{state, select, open {إغلاق المشاريع المرتبطة} other {فتح المشاريع المرتبطة}} — {count, plural, zero {{count, number, ::group-off} مشاريع} one {مشروع} two {مشروعان} few {{count, number, ::group-off} مشاريع} many {{count, number, ::group-off} مشروعًا} other {{count, number, ::group-off} مشروع}}",
+	"ui.canvas.projects.rail_aria": "المشاريع المرتبطة",
+	"ui.canvas.projects.rail_aria_count": "المشاريع المرتبطة، {count, plural, zero {{count, number, ::group-off} مشاريع} one {مشروع} two {مشروعان} few {{count, number, ::group-off} مشاريع} many {{count, number, ::group-off} مشروعًا} other {{count, number, ::group-off} مشروع}}",
+	"ui.canvas.projects.loading": "جارٍ تحميل المشاريع المرتبطة",
+	"ui.canvas.projects.empty_title": "لا توجد مشاريع مرتبطة",
+	"ui.canvas.projects.empty_description": "تظهر هنا المشاريع المرتبطة بهذه المحادثة. اربطها من قسم «الجلسات المرتبطة» في صفحة المشروع، أو اطلب من الوكيل ربطها.",
+	"ui.canvas.projects.draft_title": "لا توجد محادثة بعد",
+	"ui.canvas.projects.draft_description": "أرسل أول رسالة، ثم اربط هذه المحادثة بمشروع ليظهر هنا.",
+	"ui.canvas.projects.unavailable_title": "المشاريع المرتبطة غير متاحة",
+	"ui.canvas.projects.unavailable_description": "لا يستطيع وقت التشغيل هذا عرض مشاريع المحادثة. حدّث Local Operator لعرضها هنا.",
+	"ui.canvas.projects.unreachable_title": "تعذّر الوصول إلى وقت التشغيل",
+	"ui.canvas.projects.unreachable_description": "لم يستجب وقت التشغيل، لذلك تعذّرت قراءة المشاريع المرتبطة بهذه المحادثة.",
+	"ui.canvas.projects.unpaired_description": "هذا التطبيق غير مقترن بوقت التشغيل، لذلك لا يستطيع قراءة المشاريع المرتبطة بهذه المحادثة.",
+	"ui.canvas.projects.error_title": "تعذّر تحميل المشاريع المرتبطة",
+	"ui.canvas.projects.try_again": "إعادة المحاولة",
+	"ui.canvas.projects.open_project": "فتح {name}"
+}

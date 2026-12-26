@@ -1,0 +1,17 @@
+{
+	"ui.teamBridge.rename.menu": "{kind, select, group {Перейменувати групу…} other {Перейменувати канал…}}",
+	"ui.teamBridge.rename.title": "{kind, select, group {Перейменувати групу} other {Перейменувати канал}}",
+	"ui.teamBridge.rename.description": "{kind, select, group {Усі учасники групи побачать нову назву.} other {Усі учасники каналу побачать нову назву. Назви каналів пишуться малими літерами, з дефісами замість пробілів.}}",
+	"ui.teamBridge.rename.name": "Назва",
+	"ui.teamBridge.rename.cancel": "Скасувати",
+	"ui.teamBridge.rename.save": "Зберегти",
+	"ui.teamBridge.rename.saving": "Збереження…",
+	"ui.teamBridge.rename.error.taken": "{kind, select, group {Група з назвою {name} уже існує. Виберіть іншу назву.} other {Канал з назвою #{name} уже існує. Виберіть іншу назву.}}",
+	"ui.teamBridge.rename.error.empty": "Введіть назву.",
+	"ui.teamBridge.rename.error.too_long": "Назви можуть містити до {max, number} символів.",
+	"ui.teamBridge.rename.error.characters": "Назва містить символ, який не можна використовувати, наприклад табуляцію, розрив рядка або невидимий символ.",
+	"ui.teamBridge.rename.error.invalid": "Цю назву не можна використати. Спробуйте іншу.",
+	"ui.teamBridge.rename.error.forbidden": "{kind, select, group {У вас немає дозволу перейменовувати цю групу.} other {У вас немає дозволу перейменовувати цей канал.}}",
+	"ui.teamBridge.rename.error.archived": "{kind, select, group {Цю групу архівовано, тому її не можна перейменувати.} other {Цей канал архівовано, тому його не можна перейменувати.}}",
+	"ui.teamBridge.rename.error.failed": "Нову назву не збережено. Спробуйте ще раз."
+}

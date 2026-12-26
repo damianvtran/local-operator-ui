@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-ar-ui_installer",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ar",
+  "namespace": "ui.installer",
+  "status": "passed",
+  "sha256": {
+    "en": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+    "ar": "7cac4f1946ded14190a1c0bb5bdf20678c3ea8ec015a9a9da08a221e08c90977"
+  },
+  "en_sha256": "88e7e680e1c0e4ce195851b46d66accfd9f806c595ff72e100472f5f5b934261",
+  "target_sha256": "7cac4f1946ded14190a1c0bb5bdf20678c3ea8ec015a9a9da08a221e08c90977",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

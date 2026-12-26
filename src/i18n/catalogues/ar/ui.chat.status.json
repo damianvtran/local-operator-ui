@@ -1,0 +1,8 @@
+{
+	"ui.chat.status.credential_refused": "رفض الخادم قيد التشغيل بيانات اعتماد هذا التطبيق، لذا فإن تسجيل الدخول والإعدادات والأوامر ذات الشرطة المائلة غير متاحة.",
+	"ui.chat.status.degraded": "يستجيب الخادم ببطء. رسائلك في قائمة الانتظار.",
+	"ui.chat.status.internet_offline": "هذا الجهاز غير متصل بالإنترنت. سينتظر الإرسال.",
+	"ui.chat.status.unreachable": "تعذّر الوصول إلى خادم Local Operator. سينتظر الإرسال.",
+	"ui.chat.status.updating": "يجري تحديث خادم Local Operator. سيعود خلال لحظات.",
+	"ui.chat.status.pill_aria": "حالة الاتصال: {title}{hasOutcome, select, yes { {outcome}} other {}} عرض التفاصيل"
+}

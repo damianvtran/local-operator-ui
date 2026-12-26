@@ -1,0 +1,11 @@
+{
+	"ui.teamBridge.holdsBatch.action": "تجاهل الكل…",
+	"ui.teamBridge.holdsBatch.confirm": "تجاهل الرسائل المدرجة (العدد: {count})؟ لا يشمل ذلك سوى الرسائل المدرجة أدناه، لا الرسائل التي ستصل لاحقًا. يُسجَّل كل تجاهل على هذا الجهاز ولا يمكن التراجع عنه. قد يتعذّر عرض نص بعض الرسائل. ولا يؤكد ذلك أنه تم إشعار الخادم أو المرسل.",
+	"ui.teamBridge.holdsBatch.submit": "تجاهل الرسائل المدرجة ({count})",
+	"ui.teamBridge.holdsBatch.progress": "الرسائل التي تمت معالجتها: {done} من {total}.",
+	"ui.teamBridge.holdsBatch.result": "المسجَّل على هذا الجهاز: {succeeded}. غير المؤكد: {failed}. تبقى السجلات غير المؤكدة في هذه القائمة. لا تشمل النتيجة الرسائل التي وصلت لاحقًا.",
+	"ui.teamBridge.holdsBatch.retry": "إعادة محاولة الرسائل الفاشلة…",
+	"ui.teamBridge.holdsBatch.recorded": "تم تسجيل التجاهل على هذا الجهاز.",
+	"ui.teamBridge.holdsBatch.stale_receipt": "تغيّر سجل هذه الرسالة المحتجزة. حدّث القائمة وأكّد التجاهل مرة أخرى.",
+	"ui.teamBridge.holdsBatch.local_unconfirmed": "تم التجاهل على هذا الجهاز دون تأكيد من الخادم. وقد لا يكون المرسل قد أُشعر بذلك. لا يلزم أي إجراء آخر هنا."
+}

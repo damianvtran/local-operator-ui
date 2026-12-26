@@ -1,0 +1,6 @@
+{
+	"ui.chat.tag_mode.live": "{count, plural, other {실행 중 {count, number, ::group-off}개}}",
+	"ui.chat.tag_mode.not_loaded": "이 태그의 이전 채팅을 아직 불러오지 않았어요.",
+	"ui.chat.tag_mode.mode_hint": "태그 그룹은 시간 구간 또는 태그 그룹화에서 사용돼요.",
+	"ui.chat.tag_mode.use_tag": "태그 사용"
+}

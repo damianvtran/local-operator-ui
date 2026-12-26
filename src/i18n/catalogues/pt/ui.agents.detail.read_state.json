@@ -1,0 +1,19 @@
+{
+	"ui.agents.detail.read_state.failed_title": "Não foi possível ler “{name}”",
+	"ui.agents.detail.read_state.not_found": "Sessão, perfil, equipe ou assinatura solicitada não encontrada",
+	"ui.agents.detail.read_state.failed_meaning": "A definição pode ter sido removida, ou o backend recusou a leitura.",
+	"ui.agents.detail.read_state.request_failed": "A solicitação não foi concluída.",
+	"ui.agents.detail.read_state.retry": "Tentar novamente",
+	"ui.agents.detail.read_state.retrying": "Tentando novamente…",
+	"ui.agents.detail.read_state.delegates": "Pode repassar trabalho a subagentes.",
+	"ui.agents.detail.read_state.no_delegation": "Faz o próprio trabalho; não delega.",
+	"ui.agents.detail.read_state.class_description": "Agentes reativos apenas respondem. Agentes proativos também podem enviar mensagens a você primeiro.",
+	"ui.agents.detail.read_state.used_by_description": "Equipes que citam este agente como gerente ou membro.",
+	"ui.agents.detail.read_state.class_on": "Ativado",
+	"ui.agents.detail.read_state.class_off": "Desativado",
+	"ui.agents.detail.read_state.class_switching": "Alternando…",
+	"ui.agents.detail.read_state.effort_inherit": "Usar o esforço da sessão",
+	"ui.agents.detail.read_state.list_failed_teams": "Não foi possível ler as equipes",
+	"ui.agents.detail.read_state.list_failed_agents": "Não foi possível ler os agentes",
+	"ui.agents.detail.read_state.list_failed_meaning": "Nada foi perdido. Esta é uma leitura que falhou — o backend respondeu com um erro, o que é diferente de o backend estar desatualizado."
+}

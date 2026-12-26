@@ -1,0 +1,10 @@
+{
+	"ui.browser.media_permission.label": "Запит на доступ до камери й мікрофона",
+	"ui.browser.media_permission.message": "{devices, select, audio {{site} хоче використовувати ваш мікрофон.} video {{site} хоче використовувати вашу камеру.} other {{site} хоче використовувати вашу камеру й мікрофон.}}",
+	"ui.browser.media_permission.agent_tab_hint": "Це вкладка під керуванням агента, тому «Дозволити» діє лише для цього запиту.",
+	"ui.browser.media_permission.allow": "Дозволити",
+	"ui.browser.media_permission.block": "Заблокувати",
+	"ui.browser.media_permission.dismiss": "Закрити запит на доступ до камери й мікрофона",
+	"ui.browser.media_permission.system_blocked": "{devices, select, audio {У macOS вимкнено доступ до мікрофона для Local Operator.} video {У macOS вимкнено доступ до камери для Local Operator.} other {У macOS вимкнено доступ до камери й мікрофона для Local Operator.}}",
+	"ui.browser.media_permission.system_blocked_hint": "Увімкніть доступ у «System Settings» › «Privacy & Security», потім перезавантажте сторінку."
+}

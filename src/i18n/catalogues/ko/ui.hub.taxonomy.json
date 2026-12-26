@@ -1,0 +1,23 @@
+{
+	"ui.hub.taxonomy.category.investment": "투자",
+	"ui.hub.taxonomy.category.accounting": "회계",
+	"ui.hub.taxonomy.category.healthcare": "의료",
+	"ui.hub.taxonomy.category.legal": "법률",
+	"ui.hub.taxonomy.category.software": "소프트웨어",
+	"ui.hub.taxonomy.category.security": "보안",
+	"ui.hub.taxonomy.category.role_play": "롤플레이",
+	"ui.hub.taxonomy.category.personal_assistance": "개인 비서",
+	"ui.hub.taxonomy.category.education": "교육",
+	"ui.hub.taxonomy.category.marketing": "마케팅",
+	"ui.hub.taxonomy.category.sales": "영업",
+	"ui.hub.taxonomy.category.research": "리서치",
+	"ui.hub.taxonomy.category.analysis": "분석",
+	"ui.hub.taxonomy.category.management": "관리",
+	"ui.hub.taxonomy.category.social_media": "소셜 미디어",
+	"ui.hub.taxonomy.category.other": "기타",
+	"ui.hub.taxonomy.heading": "카테고리",
+	"ui.hub.taxonomy.all": "모든 카테고리",
+	"ui.hub.taxonomy.origin.named": "{name} 조직과 공유됨, 공개 허브 아님",
+	"ui.hub.taxonomy.origin.unnamed": "조직과 공유됨, 공개 허브 아님",
+	"ui.hub.taxonomy.origin.organization": "조직"
+}

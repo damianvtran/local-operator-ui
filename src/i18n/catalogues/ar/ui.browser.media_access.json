@@ -1,0 +1,11 @@
+{
+	"ui.browser.media_access.prompt_label": "{devices, select, audio {طلب الميكروفون} video {طلب الكاميرا} other {طلب الكاميرا والميكروفون}}",
+	"ui.browser.media_access.prompt_dismiss": "{devices, select, audio {تجاهل طلب الميكروفون} video {تجاهل طلب الكاميرا} other {تجاهل طلب الكاميرا والميكروفون}}",
+	"ui.browser.media_access.blocked_label": "{devices, select, audio {الميكروفون محظور لهذا الموقع} video {الكاميرا محظورة لهذا الموقع} other {الكاميرا والميكروفون محظوران لهذا الموقع}}",
+	"ui.browser.media_access.blocked": "{devices, select, audio {الميكروفون محظور على الموقع {site}.} video {الكاميرا محظورة على الموقع {site}.} other {الكاميرا والميكروفون محظوران على الموقع {site}.}}",
+	"ui.browser.media_access.blocked_hint": "{devices, select, audio {لاستخدامه هنا، اختر «السماح» ثم أعد المحاولة في الصفحة.} video {لاستخدامها هنا، اختر «السماح» ثم أعد المحاولة في الصفحة.} other {لاستخدامهما هنا، اختر «السماح» ثم أعد المحاولة في الصفحة.}}",
+	"ui.browser.media_access.system_blocked_label": "{devices, select, audio {الميكروفون متوقف في macOS} video {الكاميرا متوقفة في macOS} other {الكاميرا والميكروفون متوقفان في macOS}}",
+	"ui.browser.media_access.system_blocked_hint": "فعّل الوصول في System Settings › Privacy & Security. قد يلزمك إنهاء Local Operator ثم إعادة فتحه حتى يسري التغيير.",
+	"ui.browser.media_access.open_system_settings": "فتح System Settings",
+	"ui.browser.media_access.notice_dismiss": "تجاهل الإشعار"
+}

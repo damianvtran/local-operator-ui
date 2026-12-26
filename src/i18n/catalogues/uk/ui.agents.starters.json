@@ -1,0 +1,18 @@
+{
+	"ui.agents.starters.server_unanswered": "Сервер не відповів.",
+	"ui.agents.starters.summary.installed": "{count, plural, one {Встановлено: {count}} few {Встановлено: {count}} many {Встановлено: {count}} other {Встановлено: {count}}}",
+	"ui.agents.starters.summary.already_present": "{count, plural, one {Уже є: {count}} few {Уже є: {count}} many {Уже є: {count}} other {Уже є: {count}}}",
+	"ui.agents.starters.summary.skipped": "{count, plural, one {Пропущено: {count}} few {Пропущено: {count}} many {Пропущено: {count}} other {Пропущено: {count}}}",
+	"ui.agents.starters.summary.failed": "{count, plural, one {Не вдалося: {count}} few {Не вдалося: {count}} many {Не вдалося: {count}} other {Не вдалося: {count}}}",
+	"ui.agents.starters.summary.empty": "Нічого встановлювати",
+	"ui.agents.starters.summary.sentence": "{parts}.",
+	"ui.agents.starters.summary.separator": ", ",
+	"ui.agents.starters.summary.collisions": "{count, plural, one {Пропущено {count}: у вас уже є агент із назвою {names}.} few {Пропущено {count}: у вас уже є агенти з назвами {names}.} many {Пропущено {count}: у вас уже є агенти з назвами {names}.} other {Пропущено {count}: у вас уже є агенти з назвами {names}.}}",
+	"ui.agents.starters.action.all_builtins": "Встановити всіх вбудованих агентів",
+	"ui.agents.starters.available": "{count, plural, one {Доступний {count} вбудований агент} few {Доступні {count} вбудовані агенти} many {Доступно {count} вбудованих агентів} other {Доступно {count} вбудованого агента}}",
+	"ui.agents.starters.action.all_count": "{count, plural, one {Встановити всіх {count}} few {Встановити всіх {count}} many {Встановити всіх {count}} other {Встановити всіх {count}}}",
+	"ui.agents.starters.progress.accessible": "Встановлення вбудованих агентів: {step} з {total}",
+	"ui.agents.starters.progress.named": "Встановлення {step} з {total} — {name}…",
+	"ui.agents.starters.progress.count": "Встановлення {done} з {total}…",
+	"ui.agents.starters.action.done": "Готово"
+}

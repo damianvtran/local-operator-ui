@@ -1,0 +1,17 @@
+{
+	"ui.chat.transcript_copy.block.logs": "السجلات",
+	"ui.chat.transcript_copy.block.output": "المخرجات",
+	"ui.chat.transcript_copy.menu.copy_text": "نسخ النص",
+	"ui.chat.transcript_copy.menu.copy_markdown": "نسخ بصيغة Markdown",
+	"ui.chat.transcript_copy.menu.copy_selection": "نسخ التحديد",
+	"ui.chat.transcript_copy.role.assistant": "المساعد",
+	"ui.chat.transcript_copy.selection.quote": "اقتباس",
+	"ui.chat.transcript_copy.selection.start_side_conversation": "بدء محادثة جانبية",
+	"ui.chat.transcript_copy.technical_details": "التفاصيل التقنية",
+	"ui.chat.transcript_copy.toast.copied_markdown": "تم النسخ بصيغة Markdown",
+	"ui.chat.transcript_copy.toast.copied_selection": "تم نسخ التحديد",
+	"ui.chat.transcript_copy.row.your_message": "رسالتك",
+	"ui.chat.transcript_copy.row.agent_message": "رسالة الوكيل",
+	"ui.chat.transcript_copy.selection.copy": "نسخ التحديد",
+	"ui.chat.transcript_copy.selection.toolbar": "إجراءات التحديد"
+}

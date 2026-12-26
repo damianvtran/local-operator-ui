@@ -1,0 +1,12 @@
+{
+	"ui.chat.message_budget.bytes": "{count, plural, one {# byte} other {# bytes}}",
+	"ui.chat.message_budget.command_chars": "Este comando tem {count, plural, one {# caractere} other {# caracteres}}, acima do limite de {limit} por comando. Reduza-o ou coloque o texto em uma mensagem.",
+	"ui.chat.message_budget.command_size": "Este comando tem {size}, acima do limite de {limit} por comando. Reduza-o ou coloque o texto em uma mensagem.",
+	"ui.chat.message_budget.fork_chars": "Esta primeira mensagem tem {count, plural, one {# caractere} other {# caracteres}}, acima do limite de {limit} por mensagem. Reduza-a ou envie-a na nova conversa.",
+	"ui.chat.message_budget.fork_size": "Esta primeira mensagem tem {size}, acima do limite de {limit} por mensagem. Reduza-a ou envie-a na nova conversa.",
+	"ui.chat.message_budget.images_size": "Estas imagens somam {size}, acima do limite de {limit} por mensagem. Remova uma imagem ou envie-as em uma segunda mensagem.",
+	"ui.chat.message_budget.message_chars": "Esta mensagem tem {count, plural, one {# caractere} other {# caracteres}}, acima do limite de {limit} por mensagem. Divida-a em duas mensagens.",
+	"ui.chat.message_budget.prompt_chars": "Este prompt de sistema tem {count, plural, one {# caractere} other {# caracteres}}, acima do limite de {limit} por agente. Reduza-o.",
+	"ui.chat.message_budget.prompt_size": "Este prompt de sistema tem {size}, acima do limite de {limit} por agente. Reduza-o.",
+	"ui.chat.message_budget.text_size": "Esta mensagem tem {size} de texto, acima do limite de {limit} por mensagem. Divida-a em duas mensagens."
+}

@@ -1,0 +1,6 @@
+{
+	"ui.teamBridge.leave.back": "Назад",
+	"ui.teamBridge.leave.back_shortcut": "Назад ({shortcut})",
+	"ui.teamBridge.leave.name": "Назад, вийти з Team Bridge",
+	"ui.teamBridge.leave.name_attention": "{count, plural, one {Назад, вийти з Team Bridge, # елемент очікує деінде} few {Назад, вийти з Team Bridge, # елементи очікують деінде} many {Назад, вийти з Team Bridge, # елементів очікують деінде} other {Назад, вийти з Team Bridge, # елемента очікує деінде}}"
+}

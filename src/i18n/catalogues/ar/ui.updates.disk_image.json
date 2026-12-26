@@ -1,0 +1,10 @@
+{
+	"ui.updates.disk_image.heading": "لا يمكن لهذه النسخة تحديث نفسها",
+	"ui.updates.disk_image.message": "يعمل Local Operator من صورة القرص الخاصة بالمثبّت، لذا لا يمكن تثبيت التحديث هنا.",
+	"ui.updates.disk_image.message_version": "يعمل Local Operator من صورة القرص الخاصة بالمثبّت، لذا لا يمكن تثبيت التحديث إلى الإصدار {version} هنا.",
+	"ui.updates.disk_image.remedy": "انقله إلى مجلد Applications، ثم حدّث من هناك.",
+	"ui.updates.disk_image.move_button": "نقل إلى Applications",
+	"ui.updates.disk_image.moving": "جارٍ النقل…",
+	"ui.updates.disk_image.move_exists": "Local Operator موجود بالفعل في Applications، لذا لم يتم نقل هذه النسخة. أغلق هذه النسخة، ثم افتح Local Operator من Applications.",
+	"ui.updates.disk_image.move_failed": "تعذّر نقل Local Operator إلى Applications. أغلقه، ثم اسحبه إلى Applications في Finder، وافتحه من هناك."
+}

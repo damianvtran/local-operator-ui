@@ -1,0 +1,13 @@
+{
+	"ui.chat.ask_answer.eyebrow_waiting": "بانتظار ردّك",
+	"ui.chat.ask_answer.lost_to_reconnect": "لم يُرسل ردّك. أعاد التطبيق الاتصال بنسخة تشغيل جديدة، لذا لم تتم الإجابة عن السؤال هنا.",
+	"ui.chat.ask_answer.moved_on": "سبق أن حُسم هذا السؤال أو تجاوزه الحوار، لذا لم يُرسل ردّك.",
+	"ui.chat.ask_answer.not_sent": "لم يُرسل ردّك. {reason}",
+	"ui.chat.ask_answer.request_failed": "تعذّر إكمال الطلب.",
+	"ui.chat.ask_answer.secret_docked": "لم يُرسل ردّك — يُجاب عن طلب السرّ في الحقل الموجود أعلى حقل الرسالة.",
+	"ui.chat.ask_answer.session_unreachable": "تعذّر على التطبيق الوصول إلى جلسة هذه المحادثة أصلًا.",
+	"ui.chat.ask_answer.settled_elsewhere": "سبقت الإجابة عن هذا السؤال في مكان آخر، لذا لم يُرسل ردّك.",
+	"ui.chat.ask_answer.unconfirmed": "{lead} {reason}",
+	"ui.chat.ask_answer.unconfirmed_lead": "لا يمكن معرفة ما إذا كان ردّك قد وصل.",
+	"ui.chat.ask_answer.conversation_deleted": "حُذفت المحادثة التي طرحت هذا السؤال، لذا لا يمكنه استقبال ردّ. استخدم «رفض» أو «تجاهل» بدلًا من ذلك."
+}

@@ -1,0 +1,12 @@
+{
+	"ui.chat.message_budget.bytes": "{count, plural, other {#바이트}}",
+	"ui.chat.message_budget.command_chars": "이 명령은 {count, plural, other {#자}}로, 명령 하나에 담을 수 있는 한도({limit})를 넘어요. 줄이거나 텍스트를 메시지로 보내세요.",
+	"ui.chat.message_budget.command_size": "이 명령의 크기: {size}. 명령 하나에 담을 수 있는 한도({limit})를 넘어요. 줄이거나 텍스트를 메시지로 보내세요.",
+	"ui.chat.message_budget.fork_chars": "이 첫 메시지는 {count, plural, other {#자}}로, 메시지 하나에 담을 수 있는 한도({limit})를 넘어요. 줄이거나 새 대화에서 보내세요.",
+	"ui.chat.message_budget.fork_size": "이 첫 메시지의 크기: {size}. 메시지 하나에 담을 수 있는 한도({limit})를 넘어요. 줄이거나 새 대화에서 보내세요.",
+	"ui.chat.message_budget.images_size": "이미지 크기 합계: {size}. 메시지 하나에 담을 수 있는 한도({limit})를 넘어요. 이미지를 제거하거나 두 번째 메시지로 나눠 보내세요.",
+	"ui.chat.message_budget.message_chars": "이 메시지는 {count, plural, other {#자}}로, 메시지 하나에 담을 수 있는 한도({limit})를 넘어요. 두 메시지로 나눠 보내세요.",
+	"ui.chat.message_budget.prompt_chars": "이 시스템 프롬프트는 {count, plural, other {#자}}로, 에이전트 한 명에 담을 수 있는 한도({limit})를 넘어요. 줄이세요.",
+	"ui.chat.message_budget.prompt_size": "이 시스템 프롬프트의 크기: {size}. 에이전트 한 명에 담을 수 있는 한도({limit})를 넘어요. 줄이세요.",
+	"ui.chat.message_budget.text_size": "이 메시지의 텍스트 크기: {size}. 메시지 하나에 담을 수 있는 한도({limit})를 넘어요. 두 메시지로 나눠 보내세요."
+}

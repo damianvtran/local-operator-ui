@@ -1,0 +1,10 @@
+{
+	"ui.browser.media_permission.label": "카메라 및 마이크 요청",
+	"ui.browser.media_permission.message": "{devices, select, audio {{site}에서 마이크를 사용하려고 해요.} video {{site}에서 카메라를 사용하려고 해요.} other {{site}에서 카메라와 마이크를 사용하려고 해요.}}",
+	"ui.browser.media_permission.agent_tab_hint": "에이전트가 제어하는 탭이라 허용은 이번 요청에만 적용돼요.",
+	"ui.browser.media_permission.allow": "허용",
+	"ui.browser.media_permission.block": "차단",
+	"ui.browser.media_permission.dismiss": "카메라 및 마이크 요청 닫기",
+	"ui.browser.media_permission.system_blocked": "{devices, select, audio {macOS에서 Local Operator의 마이크 접근이 꺼져 있어요.} video {macOS에서 Local Operator의 카메라 접근이 꺼져 있어요.} other {macOS에서 Local Operator의 카메라 및 마이크 접근이 꺼져 있어요.}}",
+	"ui.browser.media_permission.system_blocked_hint": "시스템 설정 › 개인정보 보호 및 보안(Privacy & Security)에서 켠 다음 페이지를 새로고침하세요."
+}

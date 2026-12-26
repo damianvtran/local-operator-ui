@@ -1,0 +1,9 @@
+{
+	"ui.common.time.yesterday_at": "어제 {time}",
+	"ui.common.time.today_at": "오늘 {time}",
+	"ui.common.time.yesterday": "어제",
+	"ui.common.time.weekday_at": "{weekday} {time}",
+	"ui.common.time.date_at": "{date} {time}",
+	"ui.common.time.duration.under_minimum": "<{duration}",
+	"ui.common.time.duration.over_cap": "{duration}+"
+}

@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-rb-ar-ui_phone_pairing",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ar",
+  "namespace": "ui.phone_pairing",
+  "status": "passed",
+  "sha256": {
+    "en": "51f025668af39f9e58c729aa500e4c1e22aed731e72c569eeb14831186c38a83",
+    "ar": "ed43c004c4938775645608679908719c7bf38bbffcafa39183adc39eb6b4df8f"
+  },
+  "en_sha256": "51f025668af39f9e58c729aa500e4c1e22aed731e72c569eeb14831186c38a83",
+  "target_sha256": "ed43c004c4938775645608679908719c7bf38bbffcafa39183adc39eb6b4df8f",
+  "findings": [],
+  "method": "Provenance-bound re-issue after repo-required Biome JSON indentation formatting (2-space -> tab) on new ar catalogues. Programmatic check confirmed json.loads deep equality (identical keys and string values, zero string edits) with the prior audited file whose exact bytes (sha256 663257d4ad2f1155fbeb62e68245e1aca0c1852a36b335354309b6b094cd5343) were certified by receipt d500b4018780-ui-ar-ui_phone_pairing.json (auditor i18n-auditor, model openrouter/openai/gpt-6.1-sol, original instance d500b4018780-ui-ar-ui_phone_pairing). Original auditor findings array and model carried forward unchanged; target_sha256 and sha256 updated to current UTF-8 file bytes.",
+  "prior_target_sha256": "663257d4ad2f1155fbeb62e68245e1aca0c1852a36b335354309b6b094cd5343",
+  "prior_receipt": "i18n/receipts/d500b4018780-ui-ar-ui_phone_pairing.json"
+}

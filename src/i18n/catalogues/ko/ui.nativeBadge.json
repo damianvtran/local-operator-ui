@@ -1,0 +1,5 @@
+{
+	"ui.nativeBadge.attention": "{count, plural, other {Local Operator: 확인이 필요한 항목 #개}}",
+	"ui.nativeBadge.attentionPending": "{count, plural, other {Local Operator: 확인이 필요한 항목 #개, 요청이 아직 대기 중이에요}}",
+	"ui.nativeBadge.pending": "Local Operator: 요청이 아직 대기 중이에요"
+}

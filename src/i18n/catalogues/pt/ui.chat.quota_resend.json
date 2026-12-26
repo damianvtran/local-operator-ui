@@ -1,0 +1,9 @@
+{
+	"ui.chat.quota_resend.failed": "Não foi possível enviar. Tente novamente.",
+	"ui.chat.quota_resend.rate_limited": "Solicitado há pouco. Tente novamente em cerca de 2 minutos.",
+	"ui.chat.quota_resend.refresh_checking": "Verificando…",
+	"ui.chat.quota_resend.refresh_failed": "Não foi possível verificar. Tente novamente.",
+	"ui.chat.quota_resend.refresh_unchanged": "Verificado agora há pouco — nenhuma alteração ainda.",
+	"ui.chat.quota_resend.sending": "Enviando…",
+	"ui.chat.quota_resend.sent": "Enviado. Verifique sua caixa de entrada e a pasta de spam."
+}

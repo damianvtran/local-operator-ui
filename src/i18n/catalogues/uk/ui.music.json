@@ -1,0 +1,17 @@
+{
+	"ui.music.label": "Музика",
+	"ui.music.progress": "Опрацьовано доріжок: {completed}/{total}",
+	"ui.music.cancel_warning": "Робота над «{label}», яка вже розпочалася, може завершитися й бути оплаченою. Результати залишаються доступними.",
+	"ui.music.track": "Доріжка {index}",
+	"ui.music.failed": "Не вдалося згенерувати цю доріжку.",
+	"ui.music.empty": "Доріжок не повернуто.",
+	"ui.music.queued": "Музика в черзі",
+	"ui.music.generating": "Генерація музики…",
+	"ui.music.generating_tracks": "{count, plural, one {Генерація # доріжки…} few {Генерація # доріжок…} many {Генерація # доріжок…} other {Генерація # доріжки…}}",
+	"ui.music.modifying": "Зміна музики…",
+	"ui.music.cancel_requested": "Скасування запитано",
+	"ui.music.ready": "Музика готова",
+	"ui.music.job_failed": "Не вдалося згенерувати музику.",
+	"ui.music.job_cancelled": "Генерацію музики скасовано.",
+	"ui.music.finished_after_cancel": "Генерацію музики завершено до того, як її вдалося скасувати."
+}

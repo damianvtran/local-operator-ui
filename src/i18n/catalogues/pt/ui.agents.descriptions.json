@@ -1,0 +1,14 @@
+{
+	"ui.agents.descriptions.aida": "Sua chefe de gabinete: orquestra agentes e equipes em seu nome, acompanha tudo o que está em andamento e mantém você a par.",
+	"ui.agents.descriptions.architect": "Explora uma base de código e produz um design ou uma proposta técnica com os prós e contras; pode redigir documentos, mas nunca modifica o código-fonte existente.",
+	"ui.agents.descriptions.coder": "Implementa uma parte delimitada do trabalho de ponta a ponta com todas as ferramentas e depois relata o que mudou e como foi verificado.",
+	"ui.agents.descriptions.copy_reviewer": "Revisão de textos escritos antes de serem publicados: textos do produto visíveis ao usuário e prosa para o público geral, em compreensão, tom, embasamento das afirmações e vícios de IA; relata achados com prefixo C.",
+	"ui.agents.descriptions.designer": "Revisão de design e UX de uma mudança visível ao usuário, avaliada a partir de quadros renderizados e não do código-fonte; relata achados com prefixo D.",
+	"ui.agents.descriptions.librarian": "O agente organizador da Biblioteca: dá nomes, descreve e etiqueta os ativos que o operador guarda, aprende o vocabulário do operador e mantém o catálogo global utilizável.",
+	"ui.agents.descriptions.manager": "Coordena o trabalho delegado e relata o status com honestidade: o que está concluído, o que está em andamento, o que está bloqueado e de quem depende para avançar.",
+	"ui.agents.descriptions.qa_tester": "Prova de execução independente para uma mudança: faz o preflight do ambiente de teste, exercita caminhos reais e casos negativos e relata uma matriz de QA delimitada, sem editar o repositório.",
+	"ui.agents.descriptions.reviewer": "Revisão de código independente de um diff, MR ou PR: encontra defeitos, classifica-os por severidade e nunca edita o código que revisa.",
+	"ui.agents.descriptions.scout": "Pesquisa somente leitura: investiga uma pergunta no espaço de trabalho e na web e relata os achados com evidências. Não altera nada.",
+	"ui.agents.descriptions.tui_designer": "Projeta e revisa interfaces de terminal: fluxos centrados no teclado, densidade em viewports pequenos e fixos, cores e alternativas unicode, geometria medida; relata achados com prefixo T.",
+	"ui.agents.descriptions.ux_reviewer": "Percorre o fluxo real de uma mudança de ponta a ponta: descobribilidade, feedback, recuperação de erros, caminhos pelo teclado e textos; relata achados com prefixo U."
+}

@@ -37,6 +37,7 @@ import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
 import { usePairingCause } from "@shared/hooks/use-pairing-cause";
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 /*
  * The mode-dependent classes on the canvas's wrapper below are the first
@@ -3671,7 +3672,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											? t(temporaryPlaceholderKey)
 											: aidaWakeActive && aidaWake
 												? t("ui.chat.composer.placeholder.aida_waking", {
-														name: aidaWake.name,
+														// Display-only native-script default Aida name.
+														name: localizeAidaDefaultName(aidaWake.name),
 													})
 												: undefined
 									}

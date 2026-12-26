@@ -1,0 +1,21 @@
+{
+	"ui.chat.dialogs.archive_action": "Arquivar",
+	"ui.chat.dialogs.archive_title_named": "Arquivar “{title}”?",
+	"ui.chat.dialogs.archive_title_unnamed": "Arquivar esta conversa?",
+	"ui.chat.dialogs.archive_message": "Ela sai das suas listas. Você pode desfazer por {seconds, plural, one {# segundo} other {# segundos}}; depois disso, pesquise acima dos seus chats, ative “{include_archived}” e use Desarquivar.",
+	"ui.chat.dialogs.cancel": "Cancelar",
+	"ui.chat.dialogs.delete_action": "Excluir",
+	"ui.chat.dialogs.delete_title": "Excluir esta conversa?",
+	"ui.chat.dialogs.options.clear_confirm": "Limpar",
+	"ui.chat.dialogs.options.clear_conversation": "Limpar conversa",
+	"ui.chat.dialogs.options.clear_message": "Todas as mensagens dela são excluídas deste computador, e não há como desfazer. O próprio agente não é afetado.",
+	"ui.chat.dialogs.options.clear_title": "Limpar esta conversa?",
+	"ui.chat.dialogs.options.description": "Personalize as configurações deste agente",
+	"ui.chat.dialogs.options.title": "Opções do chat",
+	"ui.chat.dialogs.make_temporary_title": "Tornar este chat temporário?",
+	"ui.chat.dialogs.make_temporary_deleted": "Ele sai dos seus chats agora. Depois que ficar inativo pelo tempo definido (30 min por padrão), este chat, suas mensagens e seus anexos serão excluídos.",
+	"ui.chat.dialogs.make_temporary_kept": "Mantidos: arquivos que ele alterou no seu computador.",
+	"ui.chat.dialogs.make_temporary_confirm": "Tornar temporário",
+	"ui.chat.dialogs.keep_and_link": "Manter e vincular",
+	"ui.chat.dialogs.keep_and_pin": "Manter e fixar"
+}

@@ -1,0 +1,17 @@
+{
+	"ui.teamBridge.rename.menu": "{kind, select, group {إعادة تسمية المجموعة…} other {إعادة تسمية القناة…}}",
+	"ui.teamBridge.rename.title": "{kind, select, group {إعادة تسمية المجموعة} other {إعادة تسمية القناة}}",
+	"ui.teamBridge.rename.description": "{kind, select, group {يرى جميع أفراد المجموعة الاسم الجديد.} other {يرى جميع أفراد القناة الاسم الجديد. تُحوّل الأحرف الكبيرة في أسماء القنوات إلى صغيرة، وتُستبدل المسافات بواصلات.}}",
+	"ui.teamBridge.rename.name": "الاسم",
+	"ui.teamBridge.rename.cancel": "إلغاء",
+	"ui.teamBridge.rename.save": "حفظ",
+	"ui.teamBridge.rename.saving": "جارٍ الحفظ…",
+	"ui.teamBridge.rename.error.taken": "{kind, select, group {توجد مجموعة باسم {name} بالفعل. اختر اسمًا آخر.} other {توجد قناة باسم #{name} بالفعل. اختر اسمًا آخر.}}",
+	"ui.teamBridge.rename.error.empty": "أدخل اسمًا.",
+	"ui.teamBridge.rename.error.too_long": "الحد الأقصى لطول الاسم {max, number} حرف.",
+	"ui.teamBridge.rename.error.characters": "يحتوي الاسم على حرف لا يمكن استخدامه، مثل مسافة جدولية أو فاصل سطر أو حرف غير مرئي.",
+	"ui.teamBridge.rename.error.invalid": "لا يمكن استخدام هذا الاسم. جرّب اسمًا مختلفًا.",
+	"ui.teamBridge.rename.error.forbidden": "{kind, select, group {ليست لديك صلاحية لإعادة تسمية هذه المجموعة.} other {ليست لديك صلاحية لإعادة تسمية هذه القناة.}}",
+	"ui.teamBridge.rename.error.archived": "{kind, select, group {تمت أرشفة هذه المجموعة، لذا لا يمكن إعادة تسميتها.} other {تمت أرشفة هذه القناة، لذا لا يمكن إعادة تسميتها.}}",
+	"ui.teamBridge.rename.error.failed": "لم يُحفظ الاسم الجديد. يُرجى إعادة المحاولة."
+}

@@ -1,0 +1,23 @@
+{
+	"ui.chat.settings_intents.chips_label": "Alterações de configurações",
+	"ui.chat.settings_intents.cwd_waiting": "Muda para {dir} quando este turno terminar",
+	"ui.chat.settings_intents.effort_queued": "Esforço {level} será aplicado na próxima etapa",
+	"ui.chat.settings_intents.failed_cwd": "Não foi possível mudar para {dir}: {reason}",
+	"ui.chat.settings_intents.failed_effort": "Não foi possível definir o esforço como {level}: {reason}",
+	"ui.chat.settings_intents.failed_fast": "Não foi possível alterar o modo rápido: {reason}",
+	"ui.chat.settings_intents.failed_model": "Não foi possível trocar para {model}: {reason}",
+	"ui.chat.settings_intents.fast_queued": "A alteração do modo rápido será aplicada na próxima etapa",
+	"ui.chat.settings_intents.model_queued": "O modelo {model} será aplicado na próxima etapa",
+	"ui.chat.settings_intents.moving_cwd": "Mudando para {dir}…",
+	"ui.chat.settings_intents.reason_budget": "a sessão não respondeu a tempo",
+	"ui.chat.settings_intents.reason_unknown": "nenhum motivo foi informado",
+	"ui.chat.settings_intents.row_applying": "Aplicando uma alteração de configuração",
+	"ui.chat.settings_intents.row_failed": "Uma alteração de configuração falhou",
+	"ui.chat.settings_intents.setting_effort": "Definindo o esforço como {level}…",
+	"ui.chat.settings_intents.setting_fast_off": "Desativando o modo rápido…",
+	"ui.chat.settings_intents.setting_fast_on": "Ativando o modo rápido…",
+	"ui.chat.settings_intents.superseded_effort": "Esforço alterado em outro lugar para {level}",
+	"ui.chat.settings_intents.superseded_model": "Modelo alterado em outro lugar para {model}",
+	"ui.chat.settings_intents.superseded_other": "Esta configuração foi alterada em outro lugar",
+	"ui.chat.settings_intents.switching_model": "Trocando para {model}…"
+}

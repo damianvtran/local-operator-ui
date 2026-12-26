@@ -1,0 +1,3 @@
+{
+	"ui.notifications.operation.progress": "تم التغيير: {changed, number} · تم التخطي: {skipped, number} · غير مؤكد: {pending, number}"
+}

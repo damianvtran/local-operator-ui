@@ -1,0 +1,4 @@
+{
+	"ui.settings.model.provider_callout.sentence": "سجّل الدخول عبر مزوّد للوصول إلى مزيد من النماذج. يعمل هنا اشتراكك الحالي في Claude أو ChatGPT أو Radient، فلا حاجة إلى مفتاح API. اربط أحدها في ",
+	"ui.settings.model.provider_callout.providers_link": "المزوّدين"
+}

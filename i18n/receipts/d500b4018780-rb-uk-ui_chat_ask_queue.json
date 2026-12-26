@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-rb-uk-ui_chat_ask_queue",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "uk",
+  "namespace": "ui.chat.ask_queue",
+  "status": "passed",
+  "sha256": {
+    "en": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+    "uk": "084c8bde60de7f517b6e9399f1010086080085591d824e0c4beca5a17def557b"
+  },
+  "en_sha256": "4fc97c99ef40107d87fb987604bee4f6df51a5336ed0f2060f87921747930ddf",
+  "target_sha256": "084c8bde60de7f517b6e9399f1010086080085591d824e0c4beca5a17def557b",
+  "findings": [],
+  "method": "Provenance-bound re-issue after repo-required Biome JSON indentation formatting (2-space -> tab) on new uk catalogues. Programmatic check confirmed json.loads deep equality (identical keys and string values, zero string edits) with the prior audited file whose exact bytes (sha256 5d439a77723599c43e1c2352d06d8f8b3ddb5f49959d799d1c8eb4144fbf2d2a) were certified by receipt d500b4018780-ui-uk-ui_chat_ask_queue.json (auditor i18n-auditor, model openrouter/openai/gpt-6.1-sol, original instance d500b4018780-ui-uk-ui_chat_ask_queue). Original auditor findings array and model carried forward unchanged; target_sha256 and sha256 updated to current UTF-8 file bytes.",
+  "prior_target_sha256": "5d439a77723599c43e1c2352d06d8f8b3ddb5f49959d799d1c8eb4144fbf2d2a",
+  "prior_receipt": "i18n/receipts/d500b4018780-ui-uk-ui_chat_ask_queue.json"
+}

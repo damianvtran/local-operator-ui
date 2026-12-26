@@ -1,0 +1,19 @@
+{
+	"ui.agents.detail.read_state.failed_title": "تعذّرت قراءة «{name}»",
+	"ui.agents.detail.read_state.not_found": "لم يتم العثور على الجلسة أو الملف الشخصي أو الفريق أو الاشتراك المطلوب",
+	"ui.agents.detail.read_state.failed_meaning": "ربما أُزيل التعريف، أو رفضت الواجهة الخلفية القراءة.",
+	"ui.agents.detail.read_state.request_failed": "لم يكتمل الطلب.",
+	"ui.agents.detail.read_state.retry": "إعادة المحاولة",
+	"ui.agents.detail.read_state.retrying": "جارٍ إعادة المحاولة…",
+	"ui.agents.detail.read_state.delegates": "يمكنه إسناد العمل إلى وكلاء فرعيين.",
+	"ui.agents.detail.read_state.no_delegation": "ينجز عمله بنفسه ولا يفوّضه.",
+	"ui.agents.detail.read_state.class_description": "الوكلاء المتفاعلون يردّون فقط. أما الوكلاء الاستباقيون فقد يراسلونك أولًا أيضًا.",
+	"ui.agents.detail.read_state.used_by_description": "الفرق التي تذكر هذا الوكيل مديرًا أو عضوًا.",
+	"ui.agents.detail.read_state.class_on": "مفعّل",
+	"ui.agents.detail.read_state.class_off": "معطّل",
+	"ui.agents.detail.read_state.class_switching": "جارٍ التبديل…",
+	"ui.agents.detail.read_state.effort_inherit": "استخدام جهد الجلسة",
+	"ui.agents.detail.read_state.list_failed_teams": "تعذّرت قراءة الفرق",
+	"ui.agents.detail.read_state.list_failed_agents": "تعذّرت قراءة الوكلاء",
+	"ui.agents.detail.read_state.list_failed_meaning": "لم يُفقد شيء. فشلت عملية القراءة هذه — إذ ردّت الواجهة الخلفية بخطأ، وهذا يختلف عن كون الواجهة الخلفية قديمة."
+}

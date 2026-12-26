@@ -1,0 +1,11 @@
+{
+	"ui.chat.session_mention.agent": "에이전트",
+	"ui.chat.session_mention.aria_fallback": "{title}, 세션 열기",
+	"ui.chat.session_mention.aria_with_status": "{title}, {status}, 세션 열기",
+	"ui.chat.session_mention.click_to_open": "클릭하여 세션 열기",
+	"ui.chat.session_mention.device": "기기",
+	"ui.chat.session_mention.folder": "폴더",
+	"ui.chat.session_mention.session_id": "세션 ID",
+	"ui.chat.session_mention.team": "팀",
+	"ui.chat.session_mention.updated": "업데이트"
+}

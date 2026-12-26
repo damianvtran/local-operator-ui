@@ -1,0 +1,17 @@
+{
+	"ui.common.layout.chat_layout.resize_the_sidebar": "사이드바 크기 조절({sidebartogglecap})",
+	"ui.common.layout.chat_layout.resize_the_sidebar_plain": "사이드바 크기 조절",
+	"ui.common.layout.chat_layout.resize_asks_double_click_resets_the_shared_pane_width": "질문 패널 크기 조절. 두 번 클릭하면 공유 패널 너비가 초기화돼요.",
+	"ui.common.layout.sidebar_header.search_agents": "에이전트 검색",
+	"ui.common.layout.sidebar_header.create_a_new_agent": "새 에이전트 만들기",
+	"ui.common.layout.sidebar_header.import_an_agent_from_a_zip_file": "ZIP 파일에서 에이전트 가져오기",
+	"ui.common.layout.sidebar_header.import_agent": "에이전트 가져오기",
+	"ui.common.layout.sidebar_header.new_agent": "새 에이전트",
+	"ui.common.layout.toasts.dismiss": "알림 닫기",
+	"ui.common.layout.toasts.notifications": "알림",
+	"ui.common.layout.chat_layout.resize_canvas_double_click_resets_the_shared_pane_width": "캔버스 크기 조절. 두 번 클릭하면 공유 패널 너비가 초기화돼요.",
+	"ui.common.layout.chat_layout.resize_run_details_double_click_resets_the_shared_pane_width": "실행 세부 정보 크기 조절. 두 번 클릭하면 공유 패널 너비가 초기화돼요.",
+	"ui.common.layout.chat_layout.resize_browser_double_click_resets_the_shared_pane_width": "브라우저 크기 조절. 두 번 클릭하면 공유 패널 너비가 초기화돼요.",
+	"ui.common.layout.chat_layout.resize_console_double_click_resets_the_shared_pane_width": "콘솔 크기 조절. 두 번 클릭하면 공유 패널 너비가 초기화돼요.",
+	"ui.common.layout.chat_layout.resize_code_review_double_click_resets_the_shared_pane_width": "코드 리뷰 크기 조절. 두 번 클릭하면 공유 패널 너비가 초기화돼요."
+}

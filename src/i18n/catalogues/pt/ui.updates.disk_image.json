@@ -1,0 +1,10 @@
+{
+	"ui.updates.disk_image.heading": "Esta cópia não consegue se atualizar",
+	"ui.updates.disk_image.message": "O Local Operator está em execução a partir da imagem de disco do instalador, então a atualização não pode ser instalada aqui.",
+	"ui.updates.disk_image.message_version": "O Local Operator está em execução a partir da imagem de disco do instalador, então a atualização para a versão {version} não pode ser instalada aqui.",
+	"ui.updates.disk_image.remedy": "Mova o aplicativo para Aplicativos e atualize a partir de lá.",
+	"ui.updates.disk_image.move_button": "Mover para Aplicativos",
+	"ui.updates.disk_image.moving": "Movendo…",
+	"ui.updates.disk_image.move_exists": "O Local Operator já está em Aplicativos, então esta cópia não foi movida. Encerre esta cópia e abra o Local Operator em Aplicativos.",
+	"ui.updates.disk_image.move_failed": "Não foi possível mover o Local Operator para Aplicativos. Encerre-o, arraste-o para Aplicativos no Finder e abra-o de lá."
+}

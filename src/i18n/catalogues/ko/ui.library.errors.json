@@ -1,0 +1,5 @@
+{
+	"ui.library.errors.preview_load": "이 미리보기를 불러올 수 없었어요.",
+	"ui.library.errors.asset_read": "에셋 내용을 읽을 수 없었어요.",
+	"ui.library.errors.empty_bytes": "바이트가 비어 있었어요."
+}

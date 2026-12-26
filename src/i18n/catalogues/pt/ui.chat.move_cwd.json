@@ -1,0 +1,10 @@
+{
+	"ui.chat.move_cwd.already_in": "já está em {label}",
+	"ui.chat.move_cwd.failed": "O diretório de trabalho não foi alterado.",
+	"ui.chat.move_cwd.in_flight": "Já há uma mudança de diretório de trabalho em andamento.",
+	"ui.chat.move_cwd.moved": "mudou para {label}",
+	"ui.chat.move_cwd.moved_restarting": "mudou para {label} — o runtime desta sessão está reiniciando lá",
+	"ui.chat.move_cwd.moved_restarting_lost": "mudou para {label} — o runtime desta sessão está reiniciando lá, então tudo o que você configurou em eval foi perdido",
+	"ui.chat.move_cwd.not_ready": "Esta sessão ainda está iniciando. O diretório de trabalho poderá ser alterado assim que ela estiver ativa.",
+	"ui.chat.move_cwd.unavailable": "Este backend não consegue mover uma sessão ativa. Inicie um novo chat para usar outra pasta ou atualize o backend."
+}

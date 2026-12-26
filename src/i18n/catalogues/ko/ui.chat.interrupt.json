@@ -1,0 +1,8 @@
+{
+	"ui.chat.interrupt.idle": "실행 중인 턴이 없어서 중지할 것이 없어요.",
+	"ui.chat.interrupt.idle_disputed": "런타임에서 실행 중인 턴이 없다고 알려 와서 아무것도 중지하지 않았어요. 이 화면이 최신 상태가 아닐 수 있어요.",
+	"ui.chat.interrupt.stopped_both": "이번 턴을 중지했어요. {children, plural, other {하위 에이전트 #명}}과 {jobs, plural, other {백그라운드 작업 #개}}가 아직 실행 중이에요. 실행 세부 정보를 열어 확인하거나, /stop 명령으로 세션과 그 작업을 종료하세요.",
+	"ui.chat.interrupt.stopped_children": "이번 턴을 중지했어요. {count, plural, other {하위 에이전트 #명이}} 아직 실행 중이에요. 실행 세부 정보를 열어 {count, plural, other {해당 하위 에이전트}}를 확인하거나, /stop 명령으로 세션을 종료하세요.",
+	"ui.chat.interrupt.stopped_jobs": "이번 턴을 중지했어요. {count, plural, other {백그라운드 작업 #개가 아직 실행 중이에요. 턴이 끝나도 계속 실행되도록 만든 작업이라, 세션과 함께 종료하려면 /stop 명령을 사용하세요.}}",
+	"ui.chat.interrupt.unavailable": "이 백엔드는 중지 기능을 지원하지 않아서 여기서는 이 턴을 중지할 수 없어요. /stop 명령은 세션과 그 안의 모든 것을 종료해요."
+}

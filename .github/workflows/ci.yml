@@ -196,7 +196,7 @@ jobs:
         id: check_locale_activation
         if: steps.classify.outputs.i18n != 'false'
         run: |
-          if ! node --test scripts/i18n/activation.test.mjs scripts/i18n/absent-locale.test.mjs scripts/i18n/device-tag-activation.test.mjs scripts/i18n/es-activation.test.mjs scripts/i18n/hi-activation.test.mjs scripts/i18n/ru-activation.test.mjs scripts/i18n/ur-activation.test.mjs scripts/i18n/vi-activation.test.mjs scripts/i18n/zh-CN-activation.test.mjs scripts/i18n/locale-parity.test.mjs; then
+          if ! node --test scripts/i18n/activation.test.mjs scripts/i18n/absent-locale.test.mjs scripts/i18n/device-tag-activation.test.mjs scripts/i18n/es-activation.test.mjs scripts/i18n/hi-activation.test.mjs scripts/i18n/ru-activation.test.mjs scripts/i18n/ur-activation.test.mjs scripts/i18n/vi-activation.test.mjs scripts/i18n/zh-CN-activation.test.mjs scripts/i18n/ar-activation.test.mjs scripts/i18n/ko-activation.test.mjs scripts/i18n/pt-activation.test.mjs scripts/i18n/uk-activation.test.mjs scripts/i18n/locale-parity.test.mjs; then
             echo "::error title=Locale activation failed::a shipped catalogue violates the locale rules above (manual bidi control, forbidden script, an English value left in a non-English catalogue, or a missing locale). The failing test names the locale and the key; the same node --test command runs it locally, and the fix is a catalogue byte change that pnpm check-i18n:catalogues will then ask you to re-ledger."
             exit 1
           fi

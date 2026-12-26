@@ -1,0 +1,7 @@
+{
+	"ui.agents.pending_bulk.accept_all": "모두 수락 {count}",
+	"ui.agents.pending_bulk.scope": "승인 대기 중인 모든 변경 사항을 표시되지 않은 항목까지 수락해요.",
+	"ui.agents.pending_bulk.finish_editing": "편집을 마치거나 취소한 뒤에 모든 변경 사항을 수락하세요.",
+	"ui.agents.pending_bulk.accepted": "{count, plural, other {변경 사항 #개}}를 수락했어요.",
+	"ui.agents.pending_bulk.unconfirmed": "변경 사항 {total}개 중 {accepted}개를 확인했어요. 아직 대기 중인 변경 사항을 검토한 뒤 다시 시도하세요."
+}

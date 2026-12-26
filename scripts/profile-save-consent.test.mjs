@@ -1021,7 +1021,20 @@ test("the diff's columns are a neutral comparison, and the outcome is separate",
 	assert.match(card, CARD_COLUMN_BEFORE);
 	assert.match(card, CARD_COLUMN_AFTER);
 	assert.doesNotMatch(card, CARD_OLD_COLUMNS);
-	for (const loc of ["en", "fr", "es", "zh-CN", "ru", "vi", "ur", "hi"]) {
+	for (const loc of [
+		"en",
+		"fr",
+		"es",
+		"zh-CN",
+		"ru",
+		"vi",
+		"ur",
+		"hi",
+		"ar",
+		"ko",
+		"pt",
+		"uk",
+	]) {
 		const catalogue = JSON.parse(
 			source(`src/i18n/catalogues/${loc}/ui.mesh.json`),
 		);

@@ -1,0 +1,10 @@
+{
+	"ui.updates.disk_image.heading": "Ця копія не може оновлюватися сама",
+	"ui.updates.disk_image.message": "Local Operator запущено з образу диска інсталятора, тому оновлення не можна встановити тут.",
+	"ui.updates.disk_image.message_version": "Local Operator запущено з образу диска інсталятора, тому оновлення до версії {version} не можна встановити тут.",
+	"ui.updates.disk_image.remedy": "Перемістіть застосунок до «Applications» і оновіть його звідти.",
+	"ui.updates.disk_image.move_button": "Перемістити до Applications",
+	"ui.updates.disk_image.moving": "Переміщення…",
+	"ui.updates.disk_image.move_exists": "Local Operator уже є в «Applications», тому цю копію не переміщено. Закрийте її, а потім відкрийте Local Operator із «Applications».",
+	"ui.updates.disk_image.move_failed": "Не вдалося перемістити Local Operator до «Applications». Закрийте його, перетягніть до «Applications» у Finder, а потім відкрийте звідти."
+}

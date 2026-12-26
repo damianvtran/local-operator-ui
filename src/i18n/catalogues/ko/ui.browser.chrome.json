@@ -1,0 +1,16 @@
+{
+	"ui.browser.chrome.approvals": "승인 및 사이트 접근",
+	"ui.browser.chrome.error_title": "페이지를 불러오지 못했어요",
+	"ui.browser.chrome.move_left": "탭을 왼쪽으로 이동",
+	"ui.browser.chrome.move_right": "탭을 오른쪽으로 이동",
+	"ui.browser.chrome.duplicate": "탭 복제",
+	"ui.browser.chrome.reload": "탭 새로고침",
+	"ui.browser.chrome.scroll_left": "탭을 왼쪽으로 스크롤",
+	"ui.browser.chrome.scroll_right": "탭을 오른쪽으로 스크롤",
+	"ui.browser.chrome.accessible_tab": "{title}{loading, select, yes{, 불러오는 중} other{}}{failed, select, yes{, 불러오지 못함} other{}}{owner, select, agent{, 에이전트 소유} shared{, 에이전트와 공유} other{}}{waiting, select, none{} other{, 요청 {waiting}번 대기 중}}{restored, select, yes{, 복원됨} other{}}",
+	"ui.browser.chrome.invalid_order": "브라우저 탭 순서가 올바르지 않아요.",
+	"ui.browser.chrome.duplicate_refused": "웹 페이지만 복제할 수 있어요.",
+	"ui.browser.chrome.invalid_action": "브라우저 탭 동작이 올바르지 않아요.",
+	"ui.browser.chrome.tab_gone": "그 브라우저 탭은 더 이상 열려 있지 않아요.",
+	"ui.browser.chrome.operation_failed": "{action, select, duplicate{탭을 복제하지 못했어요. 탭 메뉴에서 다시 시도할 수 있어요.} other{탭을 새로고침하지 못했어요. 탭 메뉴에서 다시 시도할 수 있어요.}}"
+}

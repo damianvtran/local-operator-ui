@@ -1,0 +1,23 @@
+{
+	"ui.chat.bridgeReceipt.received": "Отримано від: {sender}",
+	"ui.chat.bridgeReceipt.unavailable": "Текст повідомлення недоступний.",
+	"ui.chat.bridgeReceipt.provenance": "Зовнішнє повідомлення · вміст не є довіреним",
+	"ui.chat.bridgeReceipt.loading": "Завантаження повідомлення…",
+	"ui.chat.bridgeReceipt.pending": "Очікує на доставку вашому агенту.",
+	"ui.chat.bridgeReceipt.held": "Утримано для перегляду.",
+	"ui.chat.bridgeReceipt.held_transient": "Очікує на перевірку — вашому агенту ще не показано.",
+	"ui.chat.bridgeReceipt.refused": "Відхилено модерацією.",
+	"ui.chat.bridgeReceipt.not_admitted": "Не доставлено цьому агенту.",
+	"ui.chat.bridgeReceipt.unavailable_reason.signed_out": "Текст повідомлення недоступний. Увійдіть у Team Bridge, щоб його завантажити.",
+	"ui.chat.bridgeReceipt.unavailable_reason.other_account": "Текст повідомлення недоступний. Його отримав інший обліковий запис Team Bridge.",
+	"ui.chat.bridgeReceipt.unavailable_reason.not_member": "Текст повідомлення недоступний. Ви більше не берете участі в цій розмові.",
+	"ui.chat.bridgeReceipt.unavailable_reason.deleted": "Це повідомлення видалено.",
+	"ui.chat.bridgeReceipt.unavailable_reason.hub_unsupported": "Текст повідомлення недоступний. Team Bridge не може завантажити це старіше повідомлення.",
+	"ui.chat.bridgeReceipt.unavailable_reason.offline": "Не вдалося зв’язатися з Radient — повторюємо спробу.",
+	"ui.chat.bridgeReceipt.show_more": "Показати більше",
+	"ui.chat.bridgeReceipt.show_less": "Показати менше",
+	"ui.chat.bridgeReceipt.more": "{count, plural, one {Ще {count, number} повідомлення} few {Ще {count, number} повідомлення} many {Ще {count, number} повідомлень} other {Ще {count, number} повідомлення}}",
+	"ui.chat.bridgeReceipt.thread_reply": "Відповідь у гілці",
+	"ui.chat.bridgeReceipt.transfer_saved": "Облікові дані отримано від: {sender} · безпечно збережено",
+	"ui.chat.bridgeReceipt.transfer_received": "Облікові дані отримано від: {sender}"
+}

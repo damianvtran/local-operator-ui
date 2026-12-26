@@ -1,0 +1,12 @@
+{
+	"ui.chat.fast_mode.dial_differs": "이 모델에서는 빠른 모드가 {dial, select, on {켜져} other {꺼져}} 있어서 {requested, select, on {켜지지} other {꺼지지}} 않았어요.",
+	"ui.chat.fast_mode.first_message_off": "첫 메시지에는 빠른 모드가 꺼져 있어요.",
+	"ui.chat.fast_mode.first_message_on": "첫 메시지에는 빠른 모드가 켜져 있어요.",
+	"ui.chat.fast_mode.not_changed": "빠른 모드를 변경하지 못했어요. 다시 시도하세요.",
+	"ui.chat.fast_mode.pick_unsupported": "이 모델은 빠른 모드를 실행할 수 없어요. 실행할 수 있는 모델을 선택하세요.",
+	"ui.chat.fast_mode.service_cannot_carry": "빠른 모드가 꺼져 있어요. 이 버전의 Local Operator 서비스는 이 설정을 전달할 수 없어요.",
+	"ui.chat.fast_mode.service_unavailable": "이 버전의 Local Operator 서비스에서는 빠른 모드를 사용할 수 없어요. Local Operator 업데이트 후 다시 시도하세요.",
+	"ui.chat.fast_mode.stays_on": "이 모델에서는 빠른 모드가 계속 켜져 있어요.",
+	"ui.chat.fast_mode.turned_off": "모델을 바꾸면서 빠른 모드가 꺼졌어요.",
+	"ui.chat.fast_mode.unsupported_stays_off": "이 모델은 빠른 모드를 지원하지 않아서 꺼진 상태로 유지돼요."
+}

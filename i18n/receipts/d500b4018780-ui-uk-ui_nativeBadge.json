@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-uk-ui_nativeBadge",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "uk",
+  "namespace": "ui.nativeBadge",
+  "status": "passed",
+  "sha256": {
+    "en": "e0c32081675d7666443fb3ee6a8523af32b46681019547ee7a92f836764aa03a",
+    "uk": "bb9f6f43f05f43f4bba2dee5a33feda042894566de776172ae7d4e3a8a9aeb18"
+  },
+  "en_sha256": "e0c32081675d7666443fb3ee6a8523af32b46681019547ee7a92f836764aa03a",
+  "target_sha256": "bb9f6f43f05f43f4bba2dee5a33feda042894566de776172ae7d4e3a8a9aeb18",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

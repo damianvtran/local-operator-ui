@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "동영상 대기 중",
+	"ui.media_jobs.video.unavailable": "동영상 상태를 확인할 수 없음",
+	"ui.media_jobs.video.stop_requested": "동영상 중지를 요청했어요. 그래도 완료되어 비용이 청구될 수 있어요.",
+	"ui.media_jobs.music.partial": "{total, plural, other {트랙 #개 중 {ready, number}개 준비됨}}",
+	"ui.media_jobs.music.save_failed": "오디오를 저장하지 못했어요. 음악 상태를 확인하면 다시 구매하지 않고 가져올 수 있어요.",
+	"ui.media_jobs.stop_requested": "중지를 요청했어요. 공급자가 작업을 완료하고 이 요청에 비용을 청구할 수 있어요."
+}

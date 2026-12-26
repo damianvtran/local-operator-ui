@@ -1,0 +1,17 @@
+{
+	"ui.agents.pending.heading": "Очікують вашого схвалення",
+	"ui.agents.pending.count_aria": "{count, plural, one {# зміна очікує вашого схвалення} few {# зміни очікують вашого схвалення} many {# змін очікують вашого схвалення} other {# зміни очікує вашого схвалення}}",
+	"ui.agents.pending.kind.agent": "Агент",
+	"ui.agents.pending.kind.team": "Команда",
+	"ui.agents.pending.kind.skill": "Навичка",
+	"ui.agents.pending.operation.create": "Пропонується створення",
+	"ui.agents.pending.operation.update": "Пропонується зміна",
+	"ui.agents.pending.stale": "Застаріло",
+	"ui.agents.pending.skill_needs_update": "Оновіть Local Operator, щоб переглядати зміни навичок тут.",
+	"ui.agents.pending.review": "Переглянути",
+	"ui.agents.pending.review_aria": "{kind, select, agent {Переглянути запропоновану зміну агента {name}} team {Переглянути запропоновану зміну команди {name}} other {Переглянути запропоновану зміну навички {name}}}",
+	"ui.agents.pending.review_create_aria": "{kind, select, agent {Переглянути запропонованого нового агента {name}} team {Переглянути запропоновану нову команду {name}} other {Переглянути запропоновану нову навичку {name}}}",
+	"ui.agents.pending.show_all": "Показати всі {count}",
+	"ui.agents.pending.show_fewer": "Показати менше",
+	"ui.agents.pending.tab_title": "{tab} · {waiting}"
+}

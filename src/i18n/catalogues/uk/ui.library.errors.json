@@ -1,0 +1,5 @@
+{
+	"ui.library.errors.preview_load": "Не вдалося завантажити цей попередній перегляд.",
+	"ui.library.errors.asset_read": "Не вдалося прочитати вміст ресурсу.",
+	"ui.library.errors.empty_bytes": "Дані були порожні."
+}

@@ -1,0 +1,8 @@
+{
+	"ui.chat.sidebar.row.bg.subagents": "{count, plural, other {하위 에이전트 {count, number, ::group-off}명}}",
+	"ui.chat.sidebar.row.bg.jobs": "{count, plural, other {작업 {count, number, ::group-off}개}}",
+	"ui.chat.sidebar.row.bg.running": "{items} 실행 중",
+	"ui.chat.sidebar.row.bg.queued": "{count, plural, other {{count, number, ::group-off}명 대기 중}}",
+	"ui.chat.sidebar.row.bg.subagents_queued": "{count, plural, other {하위 에이전트 {count, number, ::group-off}명 대기 중}}",
+	"ui.chat.sidebar.row.bg.waiting": "백그라운드 작업을 기다리는 중"
+}

@@ -1,0 +1,6 @@
+{
+	"ui.settings.overnight_updates.label": "التحديثات التلقائية",
+	"ui.settings.overnight_updates.description": "تثبيت التحديثات ليلًا عندما يكون جهاز Mac هذا خاملًا ولا توجد أي نوافذ مفتوحة، أو تثبيت تحديثات التطبيق الجاهزة عند الخروج من التطبيق دون إعادة فتحه. تستمر جلساتك الجارية في العمل.",
+	"ui.settings.overnight_updates.unavailable": "التحديثات التلقائية غير متاحة في هذا الإعداد حاليًا.",
+	"ui.settings.overnight_updates.write_failed": "تعذّر حفظ تفضيل التحديث التلقائي."
+}

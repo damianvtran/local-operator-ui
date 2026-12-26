@@ -1,0 +1,12 @@
+{
+	"ui.chat.fast_mode.dial_differs": "Швидкий режим для цієї моделі {dial, select, on {увімкнено} other {вимкнено}}, тому його не вдалося {requested, select, on {увімкнути} other {вимкнути}}.",
+	"ui.chat.fast_mode.first_message_off": "Швидкий режим для першого повідомлення вимкнено.",
+	"ui.chat.fast_mode.first_message_on": "Швидкий режим для першого повідомлення увімкнено.",
+	"ui.chat.fast_mode.not_changed": "Швидкий режим не змінено. Спробуйте ще раз.",
+	"ui.chat.fast_mode.pick_unsupported": "Ця модель не підтримує швидкий режим. Виберіть модель, яка його підтримує.",
+	"ui.chat.fast_mode.service_cannot_carry": "Швидкий режим вимкнено: ця версія служби Local Operator не може його передавати.",
+	"ui.chat.fast_mode.service_unavailable": "Швидкий режим недоступний у цій версії служби Local Operator. Оновіть Local Operator і спробуйте ще раз.",
+	"ui.chat.fast_mode.stays_on": "Для цієї моделі швидкий режим залишається ввімкненим.",
+	"ui.chat.fast_mode.turned_off": "Через зміну моделі швидкий режим вимкнено.",
+	"ui.chat.fast_mode.unsupported_stays_off": "Ця модель не підтримує швидкий режим, тому він залишається вимкненим."
+}

@@ -1,0 +1,5 @@
+{
+	"ui.common.editing.conflict": "편집하는 동안 이 내용이 변경됐어요",
+	"ui.common.editing.keep_mine": "내 변경 유지",
+	"ui.common.editing.use_theirs": "저장된 값 사용"
+}

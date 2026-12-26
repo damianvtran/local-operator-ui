@@ -1,0 +1,12 @@
+{
+	"ui.chat.fast_mode.dial_differs": "الوضع السريع {dial, select, on {مفعّل} other {معطّل}} لهذا النموذج، لذا لم يتم {requested, select, on {تفعيله} other {تعطيله}}.",
+	"ui.chat.fast_mode.first_message_off": "الوضع السريع معطّل للرسالة الأولى.",
+	"ui.chat.fast_mode.first_message_on": "الوضع السريع مفعّل للرسالة الأولى.",
+	"ui.chat.fast_mode.not_changed": "لم يتغيّر الوضع السريع. يُرجى إعادة المحاولة.",
+	"ui.chat.fast_mode.pick_unsupported": "لا يمكن لهذا النموذج تشغيل الوضع السريع. اختر نموذجًا يدعمه.",
+	"ui.chat.fast_mode.service_cannot_carry": "الوضع السريع معطّل: هذا الإصدار من خدمة Local Operator لا يدعم تمرير هذا الإعداد.",
+	"ui.chat.fast_mode.service_unavailable": "الوضع السريع غير متاح في هذا الإصدار من خدمة Local Operator. حدّث Local Operator ثم أعد المحاولة.",
+	"ui.chat.fast_mode.stays_on": "يبقى الوضع السريع مفعّلًا لهذا النموذج.",
+	"ui.chat.fast_mode.turned_off": "أدى تغيير النموذج إلى تعطيل الوضع السريع.",
+	"ui.chat.fast_mode.unsupported_stays_off": "هذا النموذج لا يدعم الوضع السريع، لذا يبقى معطّلًا."
+}

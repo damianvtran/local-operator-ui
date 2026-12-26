@@ -1,0 +1,12 @@
+{
+	"ui.teamBridge.edit.menu": "{kind, select, group {تعديل المجموعة…} other {تعديل القناة…}}",
+	"ui.teamBridge.edit.title": "{kind, select, group {تعديل المجموعة} other {تعديل القناة}}",
+	"ui.teamBridge.edit.description": "حدّث الاسم والوصف. يرى جميع المشاركين في المحادثة هذه التفاصيل.",
+	"ui.teamBridge.edit.topic": "الوصف",
+	"ui.teamBridge.edit.error.topic_too_long": "الحد الأقصى لطول الوصف {max, number} حرف.",
+	"ui.teamBridge.edit.error.topic_characters": "يحتوي الوصف على حرف لا يمكن استخدامه. يُسمح بفواصل الأسطر والمسافات الجدولية.",
+	"ui.teamBridge.edit.error.invalid": "لا يمكن استخدام هذه التفاصيل. تحقق من الاسم والوصف.",
+	"ui.teamBridge.edit.error.forbidden": "ليست لديك صلاحية لتعديل هذه المحادثة.",
+	"ui.teamBridge.edit.error.archived": "تمت أرشفة هذه المحادثة، لذا لا يمكن تعديلها.",
+	"ui.teamBridge.edit.error.failed": "تعذّر التأكد من حفظ التغييرات. مسودتك لا تزال هنا. يُرجى إعادة المحاولة."
+}

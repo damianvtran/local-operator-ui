@@ -1,0 +1,6 @@
+{
+	"ui.teamBridge.leave.back": "Voltar",
+	"ui.teamBridge.leave.back_shortcut": "Voltar ({shortcut})",
+	"ui.teamBridge.leave.name": "Voltar, sair do Team Bridge",
+	"ui.teamBridge.leave.name_attention": "{count, plural, one {Voltar, sair do Team Bridge, # item aguardando em outro lugar} other {Voltar, sair do Team Bridge, # itens aguardando em outro lugar}}"
+}

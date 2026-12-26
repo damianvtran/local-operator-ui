@@ -394,6 +394,10 @@ export const LANGUAGE_IDENTIFIERS = [
 	{ value: "vi", name: "Tiếng Việt", country: "vn" },
 	{ value: "ur", name: "اردو", country: "pk" },
 	{ value: "hi", name: "हिन्दी", country: "in" },
+	{ value: "ar", name: "العربية", country: "ae" },
+	{ value: "ko", name: "한국어", country: "kr" },
+	{ value: "pt", name: "Português", country: "br" },
+	{ value: "uk", name: "Українська", country: "ua" },
 ] as const;
 
 /**
@@ -534,6 +538,43 @@ const LanguageFlag: FC<{ country: string }> = ({ country }) => {
 						d="M18 3l.5 1.3 1.5.1-1.1 1 .4 1.4-1.3-.8-1.2.8.4-1.4-1.1-1 1.4-.1z"
 						fill="#ffffff"
 					/>
+				</>
+			)}
+			{country === "ae" && (
+				<>
+					{hband("ae-top", "#00843D", 0)}
+					{hband("ae-middle", "#ffffff", 16 / 3)}
+					{hband("ae-bottom", "#000000", 32 / 3)}
+					<rect x="0" y="0" width="6" height="16" fill="#CE1126" />
+				</>
+			)}
+			{country === "kr" && (
+				<>
+					<rect width="24" height="16" fill="#ffffff" />
+					<g transform="rotate(-33 12 8)">
+						<circle cx="12" cy="8" r="3.4" fill="#0047A0" />
+						<path
+							d="M12 4.6a3.4 3.4 0 0 1 0 6.8 1.7 1.7 0 0 1 0-3.4 1.7 1.7 0 0 0 0-3.4z"
+							fill="#CD2E3A"
+						/>
+					</g>
+					<path
+						d="M3 2.2h4v0.8H3zM3 3.6h4v0.8H3zM3 5h4v0.8H3zM17 2.2h1.7v0.8H17zm2.3 0H21v0.8h-1.7zM17 3.6h4v0.8h-4zM17 5h1.7v0.8H17zm2.3 0H21v0.8h-1.7zM3 10.2h4v0.8H3zM3 11.6h1.7v0.8H3zm2.3 0H7v0.8H5.3zM3 13h4v0.8H3zM17 10.2h1.7v0.8H17zm2.3 0H21v0.8h-1.7zM17 11.6h1.7v0.8H17zm2.3 0H21v0.8h-1.7zM17 13h1.7v0.8H17zm2.3 0H21v0.8h-1.7z"
+						fill="#000000"
+					/>
+				</>
+			)}
+			{country === "br" && (
+				<>
+					<rect width="24" height="16" fill="#009c3b" />
+					<polygon points="12,1.9 22,8 12,14.1 2,8" fill="#ffdf00" />
+					<circle cx="12" cy="8" r="3.5" fill="#002776" />
+				</>
+			)}
+			{country === "ua" && (
+				<>
+					{hband("ua-top", "#0057B7", 0, 8)}
+					{hband("ua-bottom", "#FFD700", 8, 8)}
 				</>
 			)}
 		</svg>

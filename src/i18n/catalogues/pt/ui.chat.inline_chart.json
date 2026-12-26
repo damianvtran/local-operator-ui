@@ -1,0 +1,21 @@
+{
+	"ui.chat.inline_chart.also": "Também:",
+	"ui.chat.inline_chart.axis_break": "Quebra de eixo: intervalo de {from} a {to} omitido.",
+	"ui.chat.inline_chart.axis_range": "Intervalo exibido: de {from} a {to}.",
+	"ui.chat.inline_chart.copy_data": "Copiar dados",
+	"ui.chat.inline_chart.copy_image": "Copiar imagem",
+	"ui.chat.inline_chart.copy_image_failed": "Não foi possível copiar a imagem do gráfico.",
+	"ui.chat.inline_chart.data_toggle": "Dados do gráfico",
+	"ui.chat.inline_chart.highlighted": "Em destaque: {labels}",
+	"ui.chat.inline_chart.highlighted_mark": "em destaque",
+	"ui.chat.inline_chart.more": "+{count, number} mais",
+	"ui.chat.inline_chart.named_axis_range": "{axis}: intervalo exibido de {from} a {to}.",
+	"ui.chat.inline_chart.no_data": "Sem dados",
+	"ui.chat.inline_chart.other": "Outros ({count, number})",
+	"ui.chat.inline_chart.pair": "{label}: {value}",
+	"ui.chat.inline_chart.position": "{index, number} de {count, number}",
+	"ui.chat.inline_chart.right_axis": "{label} · eixo direito",
+	"ui.chat.inline_chart.role": "gráfico",
+	"ui.chat.inline_chart.share_of_total": "{share} do total",
+	"ui.chat.inline_chart.total": "Total"
+}

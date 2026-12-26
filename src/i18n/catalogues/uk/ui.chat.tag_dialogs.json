@@ -1,0 +1,6 @@
+{
+	"ui.chat.tag_dialogs.deleted_name": "Видалено «{name}»",
+	"ui.chat.tag_dialogs.created_assigned": "Створено «{name}» і додано до цієї розмови",
+	"ui.chat.tag_dialogs.assign_created_failed": "Тег «{name}» створено, але додати його до цієї розмови не вдалося. Виберіть його зі списку, щоб додати.",
+	"ui.chat.tag_dialogs.changed_elsewhere": "Теги змінилися в іншому місці. Тепер у списку їхні актуальні значення; виберіть ще раз, щоб застосувати свою зміну."
+}

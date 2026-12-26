@@ -1,0 +1,7 @@
+{
+	"ui.chat.user_turn.show_more": "Mostrar mais",
+	"ui.chat.user_turn.show_less": "Mostrar menos",
+	"ui.chat.user_turn.stamp.sent": "Enviada em {date}",
+	"ui.chat.user_turn.stamp.answered": "Respondida em {date}",
+	"ui.chat.user_turn.stamp.ran": "Executada em {date}"
+}

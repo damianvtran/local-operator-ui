@@ -1,0 +1,19 @@
+{
+	"ui.teamBridge.messageEdit.action": "Редагувати повідомлення",
+	"ui.teamBridge.messageEdit.save": "Зберегти",
+	"ui.teamBridge.messageEdit.cancel": "Скасувати",
+	"ui.teamBridge.messageEdit.edited": "(змінено)",
+	"ui.teamBridge.messageEdit.edited_tooltip": "Змінено {time}",
+	"ui.teamBridge.messageEdit.no_notify_hint": "Редагування не надсилає нових сповіщень.",
+	"ui.teamBridge.messageEdit.error.window_closed": "Це повідомлення вже не можна редагувати. Час на редагування минув.",
+	"ui.teamBridge.messageEdit.error.conflict": "Це повідомлення змінили в іншому місці. Нижче показано останню версію, а ваш текст збережено. Збережіть ще раз, щоб замінити її вашим текстом.",
+	"ui.teamBridge.messageEdit.error.not_permitted": "Ви не можете редагувати це повідомлення.",
+	"ui.teamBridge.messageEdit.error.failed": "Не вдалося зберегти вашу правку. Спробуйте ще раз.",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "Змінено",
+	"ui.teamBridge.messageEdit.holds.superseded": "Автор змінив це повідомлення після того, як його утримано. Перегляньте натомість змінену версію.",
+	"ui.teamBridge.messageEdit.latest_label": "Остання версія",
+	"ui.teamBridge.messageEdit.saving": "Збереження…",
+	"ui.teamBridge.messageEdit.key_hint": "Enter — зберегти, Shift+Enter — новий рядок, Esc — скасувати.",
+	"ui.teamBridge.messageEdit.action_named": "Редагувати повідомлення від {author}, надіслане {time}",
+	"ui.teamBridge.messageEdit.field_label": "Редагування повідомлення від {author}, надісланого {time}"
+}

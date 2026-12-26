@@ -1,0 +1,18 @@
+{
+	"ui.chat.read_ack.clause.offscreen": "مرّر إلى النتيجة لتمييز هذه المحادثة كمقروءة",
+	"ui.chat.read_ack.clause.pending": "جارٍ التمييز كمقروءة",
+	"ui.chat.read_ack.clause.remote": "موجودة على جهاز آخر، وتزول عند تحديث ذلك الجهاز",
+	"ui.chat.read_ack.clause.remote_named": "موجودة على {device}، وتزول عند تحديث ذلك الجهاز",
+	"ui.chat.read_ack.description.offscreen": "مرّر إلى النتيجة لتمييز هذه المحادثة كمقروءة.",
+	"ui.chat.read_ack.description.pending": "جارٍ تمييز هذه المحادثة كمقروءة.",
+	"ui.chat.read_ack.description.remote": "علامة غير المقروء موجودة على جهاز آخر. وتزول عند تحديث ذلك الجهاز.",
+	"ui.chat.read_ack.description.remote_named": "علامة غير المقروء موجودة على {device}. وتزول عند تحديث ذلك الجهاز.",
+	"ui.chat.read_ack.description.unsettled": "لم يتم التمييز كمقروءة. {remedy}",
+	"ui.chat.read_ack.refusal.busy": "حالة القراءة مشغولة، لذا لم تُزل علامة غير المقروء. {remedy}",
+	"ui.chat.read_ack.refusal.refused": "تعذّرت كتابة حالة القراءة، لذا لم تُزل علامة غير المقروء. {remedy}",
+	"ui.chat.read_ack.refusal.unreachable": "{reason} لم تُزل علامة غير المقروء. {remedy}",
+	"ui.chat.read_ack.refusal.unreported": "لم تُزل علامة غير المقروء. {remedy}",
+	"ui.chat.read_ack.retry_remedy": "اضغط على المحادثة لإعادة المحاولة",
+	"ui.chat.read_ack.retry_remedy_sentence": "اضغط على المحادثة لإعادة المحاولة.",
+	"ui.chat.read_ack.unreachable_fallback": "تعذّر على التطبيق الوصول إلى الواجهة الخلفية."
+}

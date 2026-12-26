@@ -48,11 +48,26 @@ test("listSeparator is CLDR's bare separator: en byte-identical, ur and zh-CN na
 	assert.equal(listSeparator("en"), ", ");
 	assert.equal(listSeparator("ur"), "\u060C ");
 	assert.equal(listSeparator("zh-CN"), "\u3001");
+	// Arabic's CLDR narrow middle pattern IS " و" (space + waw, no comma): even
+	// `middle` carries the conjunction there, measured on ICU 77.1 and 78.3.
+	assert.equal(listSeparator("ar"), " \u0648");
 	// Locales whose narrow list ends in a WORD still get only the separator:
 	// the sentence that uses it carries its own conjunction.
 	assert.equal(listSeparator("hi"), ", ");
 	assert.equal(listSeparator("es"), ", ");
-	for (const tag of ["en", "es", "fr", "ru", "vi", "hi", "zh-CN", "ur"])
+	for (const tag of [
+		"en",
+		"es",
+		"fr",
+		"ru",
+		"vi",
+		"hi",
+		"zh-CN",
+		"ur",
+		"ko",
+		"pt",
+		"uk",
+	])
 		assert.doesNotMatch(listSeparator(tag), /\p{L}/u, tag);
 });
 
@@ -107,4 +122,11 @@ test("the provider summary and the background-work clause use the shared joiners
 	assert.equal(formatList(["1 subagent", "1 job"], "en"), "1 subagent, 1 job");
 	assert.equal(formatList(["a", "b", "c"], "ur"), "a\u060C b\u060C c");
 	assert.equal(formatList(["a", "b", "c"], "zh-CN"), "a\u3001b\u3001c");
+	// Measured narrow conjunctions (ICU 77.1 and 78.3).
+	assert.equal(formatList(["أ", "ب"], "ar"), "أ \u0648ب");
+	assert.equal(formatList(["a", "b", "c"], "ar"), "a \u0648b \u0648c");
+	assert.equal(formatList(["a", "b", "c"], "ko"), "a, b 및 c");
+	assert.equal(formatList(["a", "b", "c"], "pt"), "a, b, c");
+	assert.equal(formatList(["a", "b", "c"], "uk"), "a, b, c");
+	assert.equal(listSeparator("uk"), ", ");
 });

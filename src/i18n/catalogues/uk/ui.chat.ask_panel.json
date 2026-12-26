@@ -1,0 +1,21 @@
+{
+	"ui.chat.ask_panel.answer.attachment_refusal": "Файли й зображення поки не можна додавати до відповіді. Введіть відповідь тут або надішліть файл у чаті.",
+	"ui.chat.ask_panel.answer.limit_notice": "Відповіді обмежено {max, number} символами; усе, що довше, не зберігається.",
+	"ui.chat.ask_panel.dock.asking": "Агент запитує",
+	"ui.chat.ask_panel.dock.keys_one": "1 — відповісти",
+	"ui.chat.ask_panel.dock.keys_range": "1-{max, number} — відповісти",
+	"ui.chat.ask_panel.dock.sending": "Надсилання відповіді…",
+	"ui.chat.ask_panel.empty.details_missing": "Не вдалося завантажити подробиці цих запитань.",
+	"ui.chat.ask_panel.empty.none_outstanding": "Запитань, що очікують, немає. Агент ні на що не чекає.",
+	"ui.chat.ask_panel.empty.none_pending": "Запитань, що очікують, немає. Усі завершено — див. «Завершені».",
+	"ui.chat.ask_panel.empty.none_settled": "Завершених запитань ще немає. Усі й досі очікують.",
+	"ui.chat.ask_panel.filter.all": "Усі",
+	"ui.chat.ask_panel.filter.pending": "Очікують",
+	"ui.chat.ask_panel.filter.settled": "Завершені",
+	"ui.chat.ask_panel.landing.many": "{count, plural, one {# питання: час очікування минув} few {# питання: час очікування минув} many {# запитань: час очікування минув} other {# питання: час очікування минув}}",
+	"ui.chat.ask_panel.landing.one": "Питання: час очікування минув",
+	"ui.chat.ask_panel.lapse.many": "{count, plural, one {# питання: час очікування минув; вашу відповідь не надіслано.} few {# питання: час очікування минув; ваші відповіді не надіслано.} many {# запитань: час очікування минув; ваші відповіді не надіслано.} other {# питання: час очікування минув; ваші відповіді не надіслано.}}",
+	"ui.chat.ask_panel.lapse.one": "Для цього питання минув час очікування; вашу відповідь не надіслано.",
+	"ui.chat.ask_panel.no_question_text": "Без тексту питання",
+	"ui.chat.ask_panel.other_prompt": "Введіть відповідь"
+}

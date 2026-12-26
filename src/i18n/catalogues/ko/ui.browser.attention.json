@@ -1,0 +1,12 @@
+{
+	"ui.browser.attention.heading": "확인 필요",
+	"ui.browser.attention.passkey": "비밀번호 관리자 확인 필요",
+	"ui.browser.attention.popup": "페이지가 창을 열었어요",
+	"ui.browser.attention.site_access": "사이트 접근 요청",
+	"ui.browser.attention.no_site": "페이지",
+	"ui.browser.attention.open_label": "{need}: {site}, {session}. 열기.",
+	"ui.browser.attention.open_label_paused": "{site}의 {need}. {session} 세션은 응답할 때까지 일시 중지되어 있어요. 열기.",
+	"ui.browser.attention.more": "{count, plural, other {브라우저에서 {countText}개 더 보기}}",
+	"ui.browser.attention.announce": "{session}에서 확인이 필요해요: {need}, {site}",
+	"ui.browser.attention.announce_paused": "{session} 세션이 일시 중지된 채 응답을 기다리고 있어요: {need}, {site}"
+}

@@ -1,0 +1,15 @@
+{
+	"ui.chat.clipped_row.cannot_expand": "تم اقتطاع المخرجات — لا يمكن توسيعها على هذا الجهاز",
+	"ui.chat.clipped_row.final": "لم تعد المخرجات الكاملة متاحة؛ المعاينة هي كل ما يمكن عرضه.",
+	"ui.chat.clipped_row.marker": "تم اقتطاع المخرجات — عرض {shown} من {total}",
+	"ui.chat.clipped_row.omitted": "هذا الإدخال أكبر من أن يُعرض هنا ({total}).",
+	"ui.chat.clipped_row.open": "فتح المخرجات الكاملة",
+	"ui.chat.clipped_row.viewer.cancel": "إلغاء",
+	"ui.chat.clipped_row.viewer.close": "إغلاق",
+	"ui.chat.clipped_row.viewer.error": "تعذّر تحميل المخرجات الكاملة.",
+	"ui.chat.clipped_row.viewer.loading": "جارٍ تحميل المخرجات الكاملة — {received} من {total}",
+	"ui.chat.clipped_row.viewer.progress_label": "تقدّم تحميل المخرجات الكاملة",
+	"ui.chat.clipped_row.viewer.retry": "إعادة المحاولة",
+	"ui.chat.clipped_row.viewer.size": "الإجمالي: {total}",
+	"ui.chat.clipped_row.viewer.title": "المخرجات الكاملة"
+}

@@ -1,0 +1,20 @@
+{
+	"ui.chat.ask_command.copy": "Copiar",
+	"ui.chat.ask_command.dialog_caution": "Comandos de agentes podem estar errados ou ser inseguros. Leia este antes de executá-lo.",
+	"ui.chat.ask_command.dialog_closed": "Esta solicitação foi encerrada, então o comando não pode ser executado a partir dela.",
+	"ui.chat.ask_command.dialog_confirm": "Executar no terminal",
+	"ui.chat.ask_command.dialog_device_local": "Ele é executado em um novo terminal neste computador, na sua pasta pessoal.",
+	"ui.chat.ask_command.dialog_device_remote": "Ele é executado em um novo terminal neste computador, na sua pasta pessoal — não em {device}, onde o agente trabalha.",
+	"ui.chat.ask_command.dialog_device_remote_unnamed": "Ele é executado em um novo terminal neste computador, na sua pasta pessoal — não no dispositivo onde o agente trabalha.",
+	"ui.chat.ask_command.dialog_refused": "Este comando não pode mais ser executado daqui. Nada foi executado.",
+	"ui.chat.ask_command.dialog_title": "Executar este comando?",
+	"ui.chat.ask_command.insert": "Abrir no terminal",
+	"ui.chat.ask_command.insert_hint": "Digita o comando em um novo terminal sem executá-lo",
+	"ui.chat.ask_command.label": "Comando sugerido",
+	"ui.chat.ask_command.notice_elsewhere": "O agente trabalha em {device}. Isto é executado aqui, não lá.",
+	"ui.chat.ask_command.notice_elsewhere_unnamed": "O agente trabalha em outro dispositivo. Isto é executado aqui, não lá.",
+	"ui.chat.ask_command.notice_target_unknown": "A solicitação não diz onde isto deve ser executado, então não pode ser executado daqui.",
+	"ui.chat.ask_command.notice_unplaced": "Não é possível confirmar que o agente trabalha neste computador, então isto não pode ser executado daqui.",
+	"ui.chat.ask_command.run": "Executar…",
+	"ui.chat.ask_command.run_hint": "Digita o comando em um novo terminal e o executa, depois da sua confirmação"
+}

@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "Вхідні облікові дані",
+	"ui.teamBridge.transferDetails.title": "Передача облікових даних",
+	"ui.teamBridge.transferDetails.view_details": "Переглянути подробиці передачі",
+	"ui.teamBridge.transferDetails.access": "Ця передача пропонує окрему копію, а не доступ до Vault відправника. Якщо агент одержувача збереже копію, одержувач може попросити його використати ці облікові дані.",
+	"ui.teamBridge.transferDetails.invalidate": "Збережена копія лишається після завершення строку дії або відкликання передачі. Щоб анулювати її, виконайте ротацію облікових даних там, де їх було видано."
+}

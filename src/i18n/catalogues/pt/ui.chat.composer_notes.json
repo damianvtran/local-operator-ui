@@ -1,0 +1,16 @@
+{
+	"ui.chat.composer_notes.default_not_saved": "O padrão não foi salvo: {reason}",
+	"ui.chat.composer_notes.default_not_saved_fallback": "o backend recusou",
+	"ui.chat.composer_notes.default_saved": "Padrão para novas sessões: {model}",
+	"ui.chat.composer_notes.goal.done_tag": "— concluído",
+	"ui.chat.composer_notes.goal.stalled.breaker": "objetivo travado: o avaliador não conseguiu decidir — envie uma mensagem para continuar",
+	"ui.chat.composer_notes.goal.stalled.cap": "objetivo travado: parou após {count, plural, one {# continuação} other {# continuações}} — envie uma mensagem para continuar",
+	"ui.chat.composer_notes.goal.stalled.cap_fallback": "objetivo travado: atingiu o limite de continuações — envie uma mensagem para continuar",
+	"ui.chat.composer_notes.goal.stalled.unknown": "objetivo travado: a continuação automática parou — envie uma mensagem para continuar",
+	"ui.chat.composer_notes.hint.choose_model": "Escolha um modelo para esta conversa antes de enviar.",
+	"ui.chat.composer_notes.hint.connect_provider": "Conecte um provedor para enviar.",
+	"ui.chat.composer_notes.outside_mentions": "{count, plural, one {# referência aponta para fora do diretório de trabalho desta sessão; o agente pedirá sua aprovação antes de ler.} other {# referências apontam para fora do diretório de trabalho desta sessão; o agente pedirá sua aprovação antes de lê-las.}}",
+	"ui.chat.composer_notes.skill_empty_body": "a habilidade `{name}` está com o corpo vazio — enviando sua mensagem como você a escreveu",
+	"ui.chat.composer_notes.skill_load_failed": "não foi possível carregar a habilidade `{name}` — enviando sua mensagem como você a escreveu",
+	"ui.chat.composer_notes.slash_needs_name": "Digite um nome após /{command} ou escolha um da lista."
+}

@@ -1,0 +1,13 @@
+{
+	"ui.chat.analytics.filters.top_level_only": "المستوى الأعلى فقط",
+	"ui.chat.analytics.search.clear": "مسح البحث",
+	"ui.chat.analytics.search.sessions": "بحث في الجلسات",
+	"ui.chat.analytics.sections.by_channel": "حسب القناة",
+	"ui.chat.analytics.sections.by_model": "حسب النموذج",
+	"ui.chat.analytics.sections.by_provider": "حسب المزوّد",
+	"ui.chat.analytics.sections.by_session": "حسب الجلسة",
+	"ui.chat.analytics.sections.totals": "الإجماليات",
+	"ui.chat.analytics.title": "التحليلات",
+	"ui.chat.analytics.toolbar.refreshing": "جارٍ التحديث",
+	"ui.chat.analytics.toolbar.this_session_only": "هذه الجلسة فقط"
+}

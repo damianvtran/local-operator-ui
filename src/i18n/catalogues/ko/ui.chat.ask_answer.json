@@ -1,0 +1,13 @@
+{
+	"ui.chat.ask_answer.eyebrow_waiting": "답변 대기 중",
+	"ui.chat.ask_answer.lost_to_reconnect": "답변을 보내지 못했어요. 앱이 새 런타임 인스턴스에 다시 연결되어 이 질문에는 답변되지 않았어요.",
+	"ui.chat.ask_answer.moved_on": "그 질문은 이미 처리되었거나 지나가서 답변을 보내지 못했어요.",
+	"ui.chat.ask_answer.not_sent": "답변을 보내지 못했어요. {reason}",
+	"ui.chat.ask_answer.request_failed": "요청을 완료하지 못했어요.",
+	"ui.chat.ask_answer.secret_docked": "답변을 보내지 못했어요 — 비밀 요청은 입력창 위의 필드에서 답해야 해요.",
+	"ui.chat.ask_answer.session_unreachable": "앱이 이 채팅의 세션에 전혀 연결하지 못했어요.",
+	"ui.chat.ask_answer.settled_elsewhere": "그 질문은 이미 다른 곳에서 답변되어 답변을 보내지 못했어요.",
+	"ui.chat.ask_answer.unconfirmed": "{lead} {reason}",
+	"ui.chat.ask_answer.unconfirmed_lead": "답변이 전달됐는지 알 수 없어요.",
+	"ui.chat.ask_answer.conversation_deleted": "이 질문이 속한 대화가 삭제되어 답변을 받을 수 없어요. 대신 거부하거나 닫으세요."
+}

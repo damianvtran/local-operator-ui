@@ -320,8 +320,8 @@ test("Aida is the FIRST destination, above Agents (R3)", () => {
 	);
 	assert.match(
 		nav,
-		/const aidaName = aida\.data\?\.name \?\? "Aida";/,
-		"her display name is the payload's, with the shipped default for a backend that predates the field",
+		/const aidaName = localizeAidaDefaultName\(aida\.data\?\.name\);/,
+		"her display name is the payload's (localized display-only default), with the shipped default for a backend that predates the field",
 	);
 	assert.match(
 		nav,

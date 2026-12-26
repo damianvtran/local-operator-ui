@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "Credencial de entrada",
+	"ui.teamBridge.transferDetails.title": "Transferência de credencial",
+	"ui.teamBridge.transferDetails.view_details": "Ver detalhes da transferência",
+	"ui.teamBridge.transferDetails.access": "Esta transferência oferece uma cópia separada, não acesso ao Vault do remetente. Se o agente do destinatário salvar a cópia, o destinatário poderá pedir que ele use a credencial.",
+	"ui.teamBridge.transferDetails.invalidate": "Uma cópia salva permanece depois que a transferência expira ou é revogada. Para invalidá-la, faça a rotação da credencial no serviço em que ela foi emitida."
+}

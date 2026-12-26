@@ -1,0 +1,5 @@
+{
+	"ui.common.editing.conflict": "Isto mudou enquanto você editava",
+	"ui.common.editing.keep_mine": "Manter minha versão",
+	"ui.common.editing.use_theirs": "Usar a versão deles"
+}

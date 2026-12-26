@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "Vídeo na fila",
+	"ui.media_jobs.video.unavailable": "Status do vídeo indisponível",
+	"ui.media_jobs.video.stop_requested": "Parada do vídeo solicitada. Ele ainda pode terminar e ser cobrado.",
+	"ui.media_jobs.music.partial": "{total, plural, one {{ready, number} de # faixa pronta} other {{ready, number} de # faixas prontas}}",
+	"ui.media_jobs.music.save_failed": "Não foi possível salvar o áudio. Verifique o status da música para recuperá-lo sem comprá-lo novamente.",
+	"ui.media_jobs.stop_requested": "Parada solicitada. O provedor ainda pode concluir e cobrar por esta solicitação."
+}

@@ -1,0 +1,7 @@
+{
+	"ui.chat.ask_attest.action.remote_hint": "Ви можете надіслати агентові звичайну відповідь із цього пристрою, але вона не вважатиметься схваленням видалення чи переміщення файлів.",
+	"ui.chat.ask_attest.sheet.agent": "Запитання від: {agent}",
+	"ui.chat.ask_attest.sheet.conversation": "Розмова: {title} ({session})",
+	"ui.chat.ask_attest.sheet.conversation_untitled": "Розмова: {session}",
+	"ui.chat.ask_attest.sheet.message_respond": "Надіслати цю відповідь від вашого імені?"
+}

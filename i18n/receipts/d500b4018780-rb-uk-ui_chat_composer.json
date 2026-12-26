@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-rb-uk-ui_chat_composer",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "uk",
+  "namespace": "ui.chat.composer",
+  "status": "passed",
+  "sha256": {
+    "en": "4ba5e6ef351543b8274c91302e19acddf291be9dfd60fe25e5159ed8841de650",
+    "uk": "3c3a8435fbcc173d498c85b333d8330d5fad00c7592e1c203bc2bb9103a2f9bd"
+  },
+  "en_sha256": "4ba5e6ef351543b8274c91302e19acddf291be9dfd60fe25e5159ed8841de650",
+  "target_sha256": "3c3a8435fbcc173d498c85b333d8330d5fad00c7592e1c203bc2bb9103a2f9bd",
+  "findings": [],
+  "method": "Provenance-bound re-issue after repo-required Biome JSON indentation formatting (2-space -> tab) on new uk catalogues. Programmatic check confirmed json.loads deep equality (identical keys and string values, zero string edits) with the prior audited file whose exact bytes (sha256 42e2681335ae1856c34642c56f7e99622f6fa01faffc0082135a1cc39bff3990) were certified by receipt d500b4018780-aida-uk-ui_chat_composer.json (auditor i18n-auditor, model openrouter/openai/gpt-6.1-sol, original instance d500b4018780-aida-uk-ui_chat_composer). Original auditor findings array and model carried forward unchanged; target_sha256 and sha256 updated to current UTF-8 file bytes.",
+  "prior_target_sha256": "42e2681335ae1856c34642c56f7e99622f6fa01faffc0082135a1cc39bff3990",
+  "prior_receipt": "i18n/receipts/d500b4018780-aida-uk-ui_chat_composer.json"
+}

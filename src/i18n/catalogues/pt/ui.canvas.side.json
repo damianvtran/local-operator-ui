@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "Conversa paralela",
+	"ui.canvas.side.history": "Conversas paralelas",
+	"ui.canvas.side.new": "Nova conversa paralela",
+	"ui.canvas.side.branch": "Ramificar a partir daqui",
+	"ui.canvas.side.promote": "Abrir como conversa completa",
+	"ui.canvas.side.parent": "De {name}",
+	"ui.canvas.side.hint": "Esta conversa paralela começa com o contexto da conversa de origem. Ela pode usar ferramentas. Abra-a como conversa completa para usar subagentes.",
+	"ui.canvas.side.placeholder": "Enviar mensagem a esta conversa paralela",
+	"ui.canvas.side.open_failed": "Não foi possível abrir a conversa paralela. Tente novamente.",
+	"ui.canvas.side.promote_failed": "Não foi possível abrir como conversa completa. Tente novamente.",
+	"ui.canvas.side.description": "Iniciar uma conversa paralela no canvas",
+	"ui.canvas.side.send": "Enviar mensagem",
+	"ui.canvas.side.history_failed": "Não foi possível carregar as conversas paralelas."
+}

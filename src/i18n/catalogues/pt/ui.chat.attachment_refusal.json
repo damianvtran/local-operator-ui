@@ -1,0 +1,17 @@
+{
+	"ui.chat.attachment_refusal.cannot_upload": "esta janela não pode enviar arquivos",
+	"ui.chat.attachment_refusal.clause.read": "Não foi possível ler o arquivo {name} (ele pode ter sido movido ou excluído)",
+	"ui.chat.attachment_refusal.clause.remote": "Não foi possível anexar o arquivo {name} porque esta conversa pertence a outro dispositivo, e só é possível anexar arquivos a conversas deste dispositivo",
+	"ui.chat.attachment_refusal.clause.upload": "Não foi possível anexar o arquivo {name}",
+	"ui.chat.attachment_refusal.clause.upload_reason": "Não foi possível anexar o arquivo {name} ({reason})",
+	"ui.chat.attachment_refusal.files_many": "Este rascunho tem {total, number} arquivos e uma mensagem comporta até {cap, number}, então esta mensagem não foi enviada. Remova {dropped, number} deles ou envie-os em uma segunda mensagem.",
+	"ui.chat.attachment_refusal.files_one": "Este rascunho tem {total, number} arquivos e uma mensagem comporta até {cap, number}, então esta mensagem não foi enviada. Remova o arquivo extra ou envie-o em uma segunda mensagem.",
+	"ui.chat.attachment_refusal.images_many": "Este rascunho tem {total, number} imagens e uma mensagem comporta até {cap, number}, então esta mensagem não foi enviada. Remova {dropped, number} delas ou envie-as em uma segunda mensagem.",
+	"ui.chat.attachment_refusal.images_one": "Este rascunho tem {total, number} imagens e uma mensagem comporta até {cap, number}, então esta mensagem não foi enviada. Remova a imagem extra ou envie-a em uma segunda mensagem.",
+	"ui.chat.attachment_refusal.mixed_many": "{clauses}, então esta mensagem não foi enviada. Anexe os arquivos novamente ou remova-os do rascunho.",
+	"ui.chat.attachment_refusal.mixed_one": "{clauses}, então esta mensagem não foi enviada. Anexe o arquivo novamente ou remova-o do rascunho.",
+	"ui.chat.attachment_refusal.read_many": "Não foi possível ler os arquivos {names} (podem ter sido movidos ou excluídos), então esta mensagem não foi enviada. Anexe-os novamente ou remova-os do rascunho.",
+	"ui.chat.attachment_refusal.read_one": "Não foi possível ler o arquivo {name} (ele pode ter sido movido ou excluído), então esta mensagem não foi enviada. Anexe-o novamente ou remova-o do rascunho.",
+	"ui.chat.attachment_refusal.remote_many": "Não foi possível anexar os arquivos {names} porque esta conversa pertence a outro dispositivo, e só é possível anexar arquivos a conversas deste dispositivo. Envie a mensagem sem eles ou inicie a conversa aqui.",
+	"ui.chat.attachment_refusal.remote_one": "Não foi possível anexar o arquivo {name} porque esta conversa pertence a outro dispositivo, e só é possível anexar arquivos a conversas deste dispositivo. Envie a mensagem sem ele ou inicie a conversa aqui."
+}

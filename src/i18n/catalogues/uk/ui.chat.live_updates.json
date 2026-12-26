@@ -1,0 +1,6 @@
+{
+	"ui.chat.live_updates.paused": "Оновлення в реальному часі призупинено, тож вміст цієї розмови може бути неактуальним.",
+	"ui.chat.live_updates.reload": "Перезавантажити з історії",
+	"ui.chat.live_updates.reloading": "Перезавантаження…",
+	"ui.chat.live_updates.reload_failed": "Не вдалося перезавантажити цю розмову. Спробуйте ще раз."
+}

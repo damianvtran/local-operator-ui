@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "Não foi possível carregar estas etapas",
+	"ui.chat.condensed_span.loading_steps": "Carregando etapas…",
+	"ui.chat.condensed_span.retry": "Tentar novamente",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, one {Mostrar mais {count, number, ::group-off} etapa} other {Mostrar mais {count, number, ::group-off} etapas}}"
+}

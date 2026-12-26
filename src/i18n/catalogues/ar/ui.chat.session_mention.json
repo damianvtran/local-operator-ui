@@ -1,0 +1,11 @@
+{
+	"ui.chat.session_mention.agent": "الوكيل",
+	"ui.chat.session_mention.aria_fallback": "{title}، فتح الجلسة",
+	"ui.chat.session_mention.aria_with_status": "{title}، {status}، فتح الجلسة",
+	"ui.chat.session_mention.click_to_open": "اضغط لفتح الجلسة",
+	"ui.chat.session_mention.device": "الجهاز",
+	"ui.chat.session_mention.folder": "المجلد",
+	"ui.chat.session_mention.session_id": "معرّف الجلسة",
+	"ui.chat.session_mention.team": "الفريق",
+	"ui.chat.session_mention.updated": "آخر تحديث"
+}

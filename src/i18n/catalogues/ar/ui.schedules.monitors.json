@@ -1,0 +1,10 @@
+{
+	"ui.schedules.monitors.blind_health": "لا تستطيع مقارنة نتائجها، لذا لا يتم الإبلاغ عن التغييرات",
+	"ui.schedules.monitors.could_not_load_monitors": "تعذّر تحميل عمليات المراقبة.",
+	"ui.schedules.monitors.could_not_read_monitors": "تعذّرت قراءة عمليات المراقبة على هذا الجهاز، لذا قد تكون هذه القائمة غير مكتملة.",
+	"ui.schedules.monitors.count_needs_attention": "{total, plural, zero {عمليات المراقبة: {total_display}} one {عمليات المراقبة: {total_display}} two {عمليات المراقبة: {total_display}} few {عمليات المراقبة: {total_display}} many {عمليات المراقبة: {total_display}} other {عمليات المراقبة: {total_display}}} · {attention, plural, zero {تحتاج إلى انتباه: {attention_display}} one {تحتاج إلى انتباه: {attention_display}} two {تحتاج إلى انتباه: {attention_display}} few {تحتاج إلى انتباه: {attention_display}} many {تحتاج إلى انتباه: {attention_display}} other {تحتاج إلى انتباه: {attention_display}}}",
+	"ui.schedules.monitors.expired_state": "منتهية",
+	"ui.schedules.monitors.list_truncated": "{total, plural, zero {المحادثات ذات عمليات المراقبة: عرض {shown, number, ::group-off} من {total, number, ::group-off}.} one {المحادثات ذات عمليات المراقبة: عرض {shown, number, ::group-off} من {total, number, ::group-off}.} two {المحادثات ذات عمليات المراقبة: عرض {shown, number, ::group-off} من {total, number, ::group-off}.} few {المحادثات ذات عمليات المراقبة: عرض {shown, number, ::group-off} من {total, number, ::group-off}.} many {المحادثات ذات عمليات المراقبة: عرض {shown, number, ::group-off} من {total, number, ::group-off}.} other {المحادثات ذات عمليات المراقبة: عرض {shown, number, ::group-off} من {total, number, ::group-off}.}}",
+	"ui.schedules.monitors.parked_clause": "معلّقة — لا تُجري عمليات المراقبة الخاصة بها أي فحص",
+	"ui.schedules.monitors.parked_state": "معلّقة"
+}

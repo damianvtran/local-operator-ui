@@ -1,0 +1,3 @@
+{
+	"ui.notifications.operation.progress": "Alterados: {changed, number} · Ignorados: {skipped, number} · Não confirmados: {pending, number}"
+}

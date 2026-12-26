@@ -1,0 +1,15 @@
+{
+	"ui.chat.clipped_row.cannot_expand": "Вивід скорочено — на цьому пристрої розгорнути неможливо",
+	"ui.chat.clipped_row.final": "Повний вивід більше недоступний; можна показати лише попередній перегляд.",
+	"ui.chat.clipped_row.marker": "Вивід скорочено — показано {shown} із {total}",
+	"ui.chat.clipped_row.omitted": "Цей запис завеликий для показу тут ({total}).",
+	"ui.chat.clipped_row.open": "Відкрити повний вивід",
+	"ui.chat.clipped_row.viewer.cancel": "Скасувати",
+	"ui.chat.clipped_row.viewer.close": "Закрити",
+	"ui.chat.clipped_row.viewer.error": "Не вдалося завантажити повний вивід.",
+	"ui.chat.clipped_row.viewer.loading": "Завантаження повного виводу — {received} із {total}",
+	"ui.chat.clipped_row.viewer.progress_label": "Перебіг завантаження повного виводу",
+	"ui.chat.clipped_row.viewer.retry": "Спробувати ще раз",
+	"ui.chat.clipped_row.viewer.size": "Разом: {total}",
+	"ui.chat.clipped_row.viewer.title": "Повний вивід"
+}

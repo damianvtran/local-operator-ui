@@ -1,0 +1,14 @@
+{
+	"ui.settings.speech.provider.label": "Провайдер мовлення",
+	"ui.settings.speech.provider.description": "Хто слухає й говорить — для голосового режиму без рук і кнопки озвучення повідомлень. Використовується лише той, якого ви виберете; автоматичного переходу на іншого немає.",
+	"ui.settings.speech.provider.radient.label": "Хмара Radient",
+	"ui.settings.speech.provider.radient.description": "Оплачується з вашого кредиту Radient.",
+	"ui.settings.speech.provider.elevenlabs.label": "Мій ключ ElevenLabs",
+	"ui.settings.speech.provider.elevenlabs.description": "Використовує ваш власний обліковий запис ElevenLabs; рахунок виставляє ElevenLabs.",
+	"ui.settings.speech.provider.ready": "Готово",
+	"ui.settings.speech.provider.not_ready": "Ще не готово.",
+	"ui.settings.speech.provider.setup": "Налаштувати в розділі «Провайдери»",
+	"ui.settings.speech.provider.none_chosen": "Провайдера ще не вибрано. Голосовий режим без рук залишається вимкненим, доки ви його не виберете.",
+	"ui.settings.speech.provider.none_ready": "Жоден провайдер ще не готовий. Налаштуйте одного в розділі «Провайдери», а потім виберіть його тут.",
+	"ui.settings.speech.provider.save_failed": "Не вдалося зберегти вибір."
+}

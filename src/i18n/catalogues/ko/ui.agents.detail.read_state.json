@@ -1,0 +1,19 @@
+{
+	"ui.agents.detail.read_state.failed_title": "“{name}” 정의를 읽지 못했어요",
+	"ui.agents.detail.read_state.not_found": "요청한 세션, 프로필, 팀 또는 구독을 찾을 수 없어요",
+	"ui.agents.detail.read_state.failed_meaning": "정의가 삭제되었거나 백엔드가 읽기를 거부했을 수 있어요.",
+	"ui.agents.detail.read_state.request_failed": "요청을 완료하지 못했어요.",
+	"ui.agents.detail.read_state.retry": "다시 시도",
+	"ui.agents.detail.read_state.retrying": "다시 시도 중…",
+	"ui.agents.detail.read_state.delegates": "하위 에이전트에게 작업을 넘길 수 있어요.",
+	"ui.agents.detail.read_state.no_delegation": "직접 작업하고 위임하지 않아요.",
+	"ui.agents.detail.read_state.class_description": "응답형 에이전트는 응답만 해요. 선제형 에이전트는 먼저 메시지를 보낼 수도 있어요.",
+	"ui.agents.detail.read_state.used_by_description": "이 에이전트를 매니저나 멤버로 지정한 팀이에요.",
+	"ui.agents.detail.read_state.class_on": "켜짐",
+	"ui.agents.detail.read_state.class_off": "꺼짐",
+	"ui.agents.detail.read_state.class_switching": "전환 중…",
+	"ui.agents.detail.read_state.effort_inherit": "세션 추론 강도 사용",
+	"ui.agents.detail.read_state.list_failed_teams": "팀을 읽지 못했어요",
+	"ui.agents.detail.read_state.list_failed_agents": "에이전트를 읽지 못했어요",
+	"ui.agents.detail.read_state.list_failed_meaning": "사라진 데이터는 없어요. 읽기에 실패한 것으로, 백엔드가 오류로 응답했어요. 백엔드가 오래된 버전일 때와는 달라요."
+}

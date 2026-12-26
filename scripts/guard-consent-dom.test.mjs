@@ -3237,7 +3237,19 @@ test("S-7: every locale carries the new key, translated and placeholder-free", a
 		en,
 		"We couldn't confirm your choice. Check Guard in Settings before trying again.",
 	);
-	for (const locale of ["es", "fr", "hi", "ru", "ur", "vi", "zh-CN"]) {
+	for (const locale of [
+		"es",
+		"fr",
+		"hi",
+		"ru",
+		"ur",
+		"vi",
+		"zh-CN",
+		"ar",
+		"ko",
+		"pt",
+		"uk",
+	]) {
 		const value = JSON.parse(
 			await readFile(`src/i18n/catalogues/${locale}/ui.guard.json`, "utf8"),
 		)["ui.guard.screen_unconfirmed"];

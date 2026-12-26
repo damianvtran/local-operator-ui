@@ -1,0 +1,15 @@
+{
+	"ui.shell.menubar.file": "ملف",
+	"ui.shell.menubar.edit": "تحرير",
+	"ui.shell.menubar.view": "عرض",
+	"ui.shell.menubar.window": "نافذة",
+	"ui.shell.menubar.new_browser_tab": "علامة تبويب متصفح جديدة",
+	"ui.shell.menubar.reload": "إعادة تحميل",
+	"ui.shell.menubar.force_reload": "إعادة تحميل قسرية",
+	"ui.shell.menubar.actual_size": "الحجم الفعلي",
+	"ui.shell.menubar.zoom_in": "تكبير",
+	"ui.shell.menubar.zoom_out": "تصغير",
+	"ui.shell.menubar.close_tab_or_window": "إغلاق علامة التبويب أو النافذة",
+	"ui.shell.menubar.learn_more": "معرفة المزيد",
+	"ui.shell.menubar.about": "حول {name}"
+}

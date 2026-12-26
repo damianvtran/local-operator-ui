@@ -1,0 +1,7 @@
+{
+	"ui.providers.stored_key.replace": "استبدال المفتاح",
+	"ui.providers.stored_key.remove": "إزالة المفتاح",
+	"ui.providers.stored_key.remove_confirm": "إزالة هذا المفتاح؟",
+	"ui.providers.stored_key.remove_yes": "إزالة",
+	"ui.providers.stored_key.remove_failed": "تعذّرت إزالة المفتاح."
+}

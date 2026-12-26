@@ -1,0 +1,23 @@
+{
+	"ui.chat.settings_intents.chips_label": "설정 변경",
+	"ui.chat.settings_intents.cwd_waiting": "이 턴이 끝나면 이동: {dir}",
+	"ui.chat.settings_intents.effort_queued": "추론 강도 {level} — 다음 단계에 적용돼요",
+	"ui.chat.settings_intents.failed_cwd": "{dir} 이동 실패: {reason}",
+	"ui.chat.settings_intents.failed_effort": "추론 강도 {level} 설정 실패: {reason}",
+	"ui.chat.settings_intents.failed_fast": "빠른 모드를 변경하지 못했어요: {reason}",
+	"ui.chat.settings_intents.failed_model": "{model} 모델로 전환하지 못했어요: {reason}",
+	"ui.chat.settings_intents.fast_queued": "빠른 모드 변경은 다음 단계에 적용돼요",
+	"ui.chat.settings_intents.model_queued": "{model} 모델은 다음 단계에 적용돼요",
+	"ui.chat.settings_intents.moving_cwd": "{dir} 이동 중…",
+	"ui.chat.settings_intents.reason_budget": "세션이 제때 응답하지 않았어요",
+	"ui.chat.settings_intents.reason_unknown": "사유가 제공되지 않았어요",
+	"ui.chat.settings_intents.row_applying": "설정 변경 적용 중",
+	"ui.chat.settings_intents.row_failed": "설정 변경 실패",
+	"ui.chat.settings_intents.setting_effort": "추론 강도 {level} 설정 중…",
+	"ui.chat.settings_intents.setting_fast_off": "빠른 모드 끄는 중…",
+	"ui.chat.settings_intents.setting_fast_on": "빠른 모드 켜는 중…",
+	"ui.chat.settings_intents.superseded_effort": "다른 곳에서 추론 강도를 바꿨어요: {level}",
+	"ui.chat.settings_intents.superseded_model": "다른 곳에서 모델을 바꿨어요: {model}",
+	"ui.chat.settings_intents.superseded_other": "이 설정은 다른 곳에서 변경됐어요",
+	"ui.chat.settings_intents.switching_model": "{model} 모델로 전환 중…"
+}

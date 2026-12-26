@@ -1,0 +1,16 @@
+{
+	"ui.chat.composer_notes.default_not_saved": "Типове значення не збережено: {reason}",
+	"ui.chat.composer_notes.default_not_saved_fallback": "серверна частина його відхилила",
+	"ui.chat.composer_notes.default_saved": "Типово для нових сесій: {model}",
+	"ui.chat.composer_notes.goal.done_tag": "— завершено",
+	"ui.chat.composer_notes.goal.stalled.breaker": "мета зупинилася: оцінювач не зміг ухвалити рішення — надішліть повідомлення, щоб продовжити",
+	"ui.chat.composer_notes.goal.stalled.cap": "мета зупинилася: зупинено після {count, plural, one {# продовження} few {# продовжень} many {# продовжень} other {# продовження}} — надішліть повідомлення, щоб продовжити",
+	"ui.chat.composer_notes.goal.stalled.cap_fallback": "мета зупинилася: досягнуто ліміту продовжень — надішліть повідомлення, щоб продовжити",
+	"ui.chat.composer_notes.goal.stalled.unknown": "мета зупинилася: автоматичне продовження припинено — надішліть повідомлення, щоб продовжити",
+	"ui.chat.composer_notes.hint.choose_model": "Перш ніж надсилати, виберіть модель для цієї розмови.",
+	"ui.chat.composer_notes.hint.connect_provider": "Щоб надсилати, підключіть провайдера.",
+	"ui.chat.composer_notes.outside_mentions": "{count, plural, one {# посилання вказує за межі робочого каталогу цієї сесії; перед читанням агент попросить вас його схвалити.} few {# посилання вказують за межі робочого каталогу цієї сесії; перед читанням агент попросить вас їх схвалити.} many {# посилань вказують за межі робочого каталогу цієї сесії; перед читанням агент попросить вас їх схвалити.} other {# посилання вказує за межі робочого каталогу цієї сесії; перед читанням агент попросить вас його схвалити.}}",
+	"ui.chat.composer_notes.skill_empty_body": "навичка `{name}` має порожній вміст — повідомлення надсилається як є",
+	"ui.chat.composer_notes.skill_load_failed": "не вдалося завантажити навичку `{name}` — повідомлення надсилається як є",
+	"ui.chat.composer_notes.slash_needs_name": "Введіть назву після /{command} або виберіть її зі списку."
+}

@@ -1,0 +1,12 @@
+{
+	"ui.teamBridge.edit.menu": "{kind, select, group {Редагувати групу…} other {Редагувати канал…}}",
+	"ui.teamBridge.edit.title": "{kind, select, group {Редагувати групу} other {Редагувати канал}}",
+	"ui.teamBridge.edit.description": "Оновіть назву й опис. Усі учасники розмови бачать ці відомості.",
+	"ui.teamBridge.edit.topic": "Опис",
+	"ui.teamBridge.edit.error.topic_too_long": "Опис може містити до {max, number} символів.",
+	"ui.teamBridge.edit.error.topic_characters": "В описі є символ, який не можна використовувати. Розриви рядків і табуляції дозволено.",
+	"ui.teamBridge.edit.error.invalid": "Ці відомості не можна використати. Перевірте назву й опис.",
+	"ui.teamBridge.edit.error.forbidden": "У вас немає дозволу редагувати цю розмову.",
+	"ui.teamBridge.edit.error.archived": "Цю розмову архівовано, тому її не можна редагувати.",
+	"ui.teamBridge.edit.error.failed": "Не вдалося підтвердити, чи зміни збережено. Ваша чернетка досі тут. Спробуйте ще раз."
+}

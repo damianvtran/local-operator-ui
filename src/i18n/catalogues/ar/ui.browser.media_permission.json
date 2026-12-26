@@ -1,0 +1,10 @@
+{
+	"ui.browser.media_permission.label": "طلب الكاميرا والميكروفون",
+	"ui.browser.media_permission.message": "{devices, select, audio {يطلب الموقع {site} استخدام الميكروفون.} video {يطلب الموقع {site} استخدام الكاميرا.} other {يطلب الموقع {site} استخدام الكاميرا والميكروفون.}}",
+	"ui.browser.media_permission.agent_tab_hint": "هذا تبويب يقوده وكيل، لذا ينطبق «سماح» على هذا الطلب فقط.",
+	"ui.browser.media_permission.allow": "سماح",
+	"ui.browser.media_permission.block": "حظر",
+	"ui.browser.media_permission.dismiss": "تجاهل طلب الكاميرا والميكروفون",
+	"ui.browser.media_permission.system_blocked": "{devices, select, audio {وصول Local Operator إلى الميكروفون متوقف في macOS.} video {وصول Local Operator إلى الكاميرا متوقف في macOS.} other {وصول Local Operator إلى الكاميرا والميكروفون متوقف في macOS.}}",
+	"ui.browser.media_permission.system_blocked_hint": "فعّله في System Settings › Privacy & Security، ثم أعد تحميل الصفحة."
+}

@@ -1,0 +1,22 @@
+{
+	"ui.canvas.projects.segment": "프로젝트",
+	"ui.canvas.projects.heading": "연결된 프로젝트",
+	"ui.canvas.projects.back": "연결된 프로젝트",
+	"ui.canvas.projects.rail_tooltip": "{state, select, open {연결된 프로젝트 닫기} other {연결된 프로젝트 열기}}",
+	"ui.canvas.projects.rail_tooltip_count": "{state, select, open {연결된 프로젝트 닫기} other {연결된 프로젝트 열기}} — {count, plural, other {프로젝트 {count, number, ::group-off}개}}",
+	"ui.canvas.projects.rail_aria": "연결된 프로젝트",
+	"ui.canvas.projects.rail_aria_count": "연결된 프로젝트, {count, plural, other {프로젝트 {count, number, ::group-off}개}}",
+	"ui.canvas.projects.loading": "연결된 프로젝트 불러오는 중",
+	"ui.canvas.projects.empty_title": "연결된 프로젝트 없음",
+	"ui.canvas.projects.empty_description": "이 대화에 연결된 프로젝트가 여기에 표시돼요. 프로젝트의 연결된 세션 섹션에서 연결하거나, 에이전트에게 연결을 요청하세요.",
+	"ui.canvas.projects.draft_title": "아직 대화가 없어요",
+	"ui.canvas.projects.draft_description": "첫 메시지를 보낸 뒤 이 대화를 프로젝트에 연결하면 여기에 표시돼요.",
+	"ui.canvas.projects.unavailable_title": "연결된 프로젝트를 사용할 수 없어요",
+	"ui.canvas.projects.unavailable_description": "이 런타임은 대화의 프로젝트를 나열할 수 없어요. Local Operator 앱을 업데이트하면 여기에 표시돼요.",
+	"ui.canvas.projects.unreachable_title": "런타임에 연결할 수 없어요",
+	"ui.canvas.projects.unreachable_description": "런타임이 응답하지 않아 이 대화의 연결된 프로젝트를 읽지 못했어요.",
+	"ui.canvas.projects.unpaired_description": "이 앱이 런타임과 페어링되지 않아 이 대화의 연결된 프로젝트를 읽을 수 없어요.",
+	"ui.canvas.projects.error_title": "연결된 프로젝트를 불러오지 못했어요",
+	"ui.canvas.projects.try_again": "다시 시도",
+	"ui.canvas.projects.open_project": "{name} 열기"
+}

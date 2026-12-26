@@ -1,0 +1,13 @@
+{
+	"ui.chat.ask_answer.eyebrow_waiting": "Очікується ваша відповідь",
+	"ui.chat.ask_answer.lost_to_reconnect": "Вашу відповідь не надіслано. Застосунок повторно підключився до нового екземпляра середовища виконання, тому на це питання тут не відповіли.",
+	"ui.chat.ask_answer.moved_on": "Це питання вже закрито або воно втратило актуальність, тому вашу відповідь не надіслано.",
+	"ui.chat.ask_answer.not_sent": "Вашу відповідь не надіслано. {reason}",
+	"ui.chat.ask_answer.request_failed": "Не вдалося виконати запит.",
+	"ui.chat.ask_answer.secret_docked": "Вашу відповідь не надіслано — на запит секрету відповідають у полі над полем введення повідомлення.",
+	"ui.chat.ask_answer.session_unreachable": "Застосунок узагалі не зміг зв’язатися із сесією цього чату.",
+	"ui.chat.ask_answer.settled_elsewhere": "На це питання вже відповіли деінде, тому вашу відповідь не надіслано.",
+	"ui.chat.ask_answer.unconfirmed": "{lead} {reason}",
+	"ui.chat.ask_answer.unconfirmed_lead": "Невідомо, чи дійшла ваша відповідь.",
+	"ui.chat.ask_answer.conversation_deleted": "Розмову, у якій поставили це запитання, видалено, тож прийняти відповідь неможливо. Натомість відхиліть або закрийте його."
+}

@@ -1,0 +1,7 @@
+{
+	"ui.agents.pending_bulk.accept_all": "Прийняти всі {count}",
+	"ui.agents.pending_bulk.scope": "Прийняти всі зміни, готові до схвалення, зокрема не показані.",
+	"ui.agents.pending_bulk.finish_editing": "Завершіть або скасуйте свої зміни, перш ніж приймати всі зміни.",
+	"ui.agents.pending_bulk.accepted": "{count, plural, one {Прийнято # зміну.} few {Прийнято # зміни.} many {Прийнято # змін.} other {Прийнято # зміни.}}",
+	"ui.agents.pending_bulk.unconfirmed": "Підтверджено {accepted} із {total} змін. Перегляньте зміни, що досі очікують, перш ніж повторювати спробу."
+}

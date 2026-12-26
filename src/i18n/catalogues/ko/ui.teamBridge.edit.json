@@ -1,0 +1,12 @@
+{
+	"ui.teamBridge.edit.menu": "{kind, select, group {그룹 편집…} other {채널 편집…}}",
+	"ui.teamBridge.edit.title": "{kind, select, group {그룹 편집} other {채널 편집}}",
+	"ui.teamBridge.edit.description": "이름과 설명을 업데이트해요. 대화에 참여한 모든 사람에게 이 정보가 보여요.",
+	"ui.teamBridge.edit.topic": "설명",
+	"ui.teamBridge.edit.error.topic_too_long": "설명은 최대 {max, number}자까지 입력할 수 있어요.",
+	"ui.teamBridge.edit.error.topic_characters": "설명에 사용할 수 없는 문자가 있어요. 줄바꿈과 탭은 사용할 수 있어요.",
+	"ui.teamBridge.edit.error.invalid": "이 정보는 사용할 수 없어요. 이름과 설명을 확인하세요.",
+	"ui.teamBridge.edit.error.forbidden": "이 대화를 편집할 권한이 없어요.",
+	"ui.teamBridge.edit.error.archived": "이 대화는 보관되어 편집할 수 없어요.",
+	"ui.teamBridge.edit.error.failed": "변경 사항이 저장됐는지 확인하지 못했어요. 작성 중인 내용은 그대로 있어요. 다시 시도하세요."
+}

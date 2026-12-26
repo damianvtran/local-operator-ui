@@ -1,0 +1,8 @@
+{
+	"ui.chat.status.credential_refused": "O servidor em execução recusou a credencial deste aplicativo, então login, configurações e comandos de barra não estão disponíveis.",
+	"ui.chat.status.degraded": "O servidor está respondendo devagar. Suas mensagens estão na fila.",
+	"ui.chat.status.internet_offline": "Este computador está offline. O envio vai aguardar.",
+	"ui.chat.status.unreachable": "Não foi possível acessar o servidor do Local Operator. O envio vai aguardar.",
+	"ui.chat.status.updating": "O servidor do Local Operator está sendo atualizado. Ele volta em instantes.",
+	"ui.chat.status.pill_aria": "Status da conexão: {title}{hasOutcome, select, yes { {outcome}} other {}} Mostrar detalhes"
+}

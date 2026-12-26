@@ -1,0 +1,5 @@
+{
+	"ui.nativeBadge.attention": "{count, plural, zero {Local Operator: العناصر التي تحتاج إلى انتباه: #} one {Local Operator: العناصر التي تحتاج إلى انتباه: #} two {Local Operator: العناصر التي تحتاج إلى انتباه: #} few {Local Operator: العناصر التي تحتاج إلى انتباه: #} many {Local Operator: العناصر التي تحتاج إلى انتباه: #} other {Local Operator: العناصر التي تحتاج إلى انتباه: #}}",
+	"ui.nativeBadge.attentionPending": "{count, plural, zero {Local Operator: العناصر التي تحتاج إلى انتباه: #؛ ولا تزال الطلبات معلّقة} one {Local Operator: العناصر التي تحتاج إلى انتباه: #؛ ولا تزال الطلبات معلّقة} two {Local Operator: العناصر التي تحتاج إلى انتباه: #؛ ولا تزال الطلبات معلّقة} few {Local Operator: العناصر التي تحتاج إلى انتباه: #؛ ولا تزال الطلبات معلّقة} many {Local Operator: العناصر التي تحتاج إلى انتباه: #؛ ولا تزال الطلبات معلّقة} other {Local Operator: العناصر التي تحتاج إلى انتباه: #؛ ولا تزال الطلبات معلّقة}}",
+	"ui.nativeBadge.pending": "Local Operator: لا تزال الطلبات معلّقة"
+}

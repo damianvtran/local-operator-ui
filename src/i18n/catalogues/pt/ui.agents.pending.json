@@ -1,0 +1,17 @@
+{
+	"ui.agents.pending.heading": "Aguardando sua aprovação",
+	"ui.agents.pending.count_aria": "{count, plural, one {# alteração aguardando sua aprovação} other {# alterações aguardando sua aprovação}}",
+	"ui.agents.pending.kind.agent": "Agente",
+	"ui.agents.pending.kind.team": "Equipe",
+	"ui.agents.pending.kind.skill": "Habilidade",
+	"ui.agents.pending.operation.create": "Criação proposta",
+	"ui.agents.pending.operation.update": "Alteração proposta",
+	"ui.agents.pending.stale": "Desatualizada",
+	"ui.agents.pending.skill_needs_update": "Atualize o Local Operator para revisar alterações de habilidades aqui.",
+	"ui.agents.pending.review": "Revisar",
+	"ui.agents.pending.review_aria": "{kind, select, agent {Revisar a alteração proposta no agente {name}} team {Revisar a alteração proposta na equipe {name}} other {Revisar a alteração proposta na habilidade {name}}}",
+	"ui.agents.pending.review_create_aria": "{kind, select, agent {Revisar o novo agente proposto {name}} team {Revisar a nova equipe proposta {name}} other {Revisar a nova habilidade proposta {name}}}",
+	"ui.agents.pending.show_all": "Mostrar todas as {count}",
+	"ui.agents.pending.show_fewer": "Mostrar menos",
+	"ui.agents.pending.tab_title": "{tab} · {waiting}"
+}

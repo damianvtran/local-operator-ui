@@ -1,0 +1,8 @@
+{
+	"ui.chat.sidebar.row.bg.subagents": "{count, plural, one {{count, number, ::group-off} subagente} other {{count, number, ::group-off} subagentes}}",
+	"ui.chat.sidebar.row.bg.jobs": "{count, plural, one {{count, number, ::group-off} tarefa em segundo plano} other {{count, number, ::group-off} tarefas em segundo plano}}",
+	"ui.chat.sidebar.row.bg.running": "{items} em execução",
+	"ui.chat.sidebar.row.bg.queued": "{count, plural, one {{count, number, ::group-off} na fila} other {{count, number, ::group-off} na fila}}",
+	"ui.chat.sidebar.row.bg.subagents_queued": "{count, plural, one {{count, number, ::group-off} subagente na fila} other {{count, number, ::group-off} subagentes na fila}}",
+	"ui.chat.sidebar.row.bg.waiting": "Aguardando tarefas em segundo plano"
+}
