@@ -1479,6 +1479,16 @@ const IDENTICAL_OK = new Map([
 		"language-neutral composition: placeholders and a separator only",
 	],
 	[
+		"ui.chat.pickers.models.detail_line",
+		// `{context} · {price}`: the model picker's one-line detail join. Both parts
+		// arrive already localized (the context window phrase, the price phrase) and
+		// the middle dot with spaces is the shipped separator the context sidecar
+		// requires keeping, so no word in it needs translating; the key exists so a
+		// locale MAY adjust its spacing/punctuation. Same shape as
+		// ui.chat.attachments.file_meta.
+		"language-neutral format string: only placeholders and '·', no words",
+	],
+	[
 		"ui.chat.pickers.info_model.runtimes",
 		"kept-English technical term: « runtime » stays English by the style guides",
 	],
