@@ -94,6 +94,15 @@ export function resolveChatTitle(input: {
 	/** The conversation the staged row has already created, when it has one. */
 	draftSessionId?: string | null;
 	draftTarget?: string | null;
+	/**
+	 * The failed/unsent draft's own `Draft: <first line>` label, when this pane
+	 * is showing a send that never landed. A first send that failed has created
+	 * the conversation but the owner never named it, so without this the header
+	 * (and the row it agrees with) fall to "Untitled chat" over the operator's
+	 * own sentence - the 2026-12-25 report. Presentation only; a real title still
+	 * wins above, and the caller passes this only while the claim is unsent.
+	 */
+	draftClaimTitle?: string;
 	liveTitle?: string | null;
 	/** Display-only name while the catalogue can still supply an opener. */
 	firstSendTitle?: string;
@@ -112,6 +121,7 @@ export function resolveChatTitle(input: {
 	if (!isBlankTitle(liveTitle)) return liveTitle as string;
 	if (input.firstSendTitle) return input.firstSendTitle;
 	if (!isBlankTitle(catalogueTitle)) return catalogueTitle as string;
+	if (input.draftClaimTitle) return input.draftClaimTitle;
 	/*
 	 * A CONVERSATION THAT HAS NO NAME YET KEEPS THE DRAFT'S OWN SENTENCE (design
 	 * review rounds 1 D1 and 2 D8). The create writes `sessionId` before the

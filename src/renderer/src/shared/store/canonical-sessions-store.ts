@@ -27,8 +27,11 @@ import {
  */
 import {
 	type ConversationInputState,
+	type DraftPreviews,
 	composerHasUnsentPayload,
+	composerPreviewPaths,
 	hasPendingAttachmentIntake,
+	setDraftPreviewOwners,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
 import { type StateCreator, create } from "zustand";
@@ -89,6 +92,11 @@ import {
 import { pageFrontierMs } from "../../features/chat/chat-sidebar-view";
 import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
 import { findQuoteSpans } from "../../features/chat/components/quote-composer";
+import {
+	claimAttachmentPaths,
+	claimImageRefs,
+	durableClaimAttachments,
+} from "../../features/chat/draft-claim-media";
 import { draftModelForWire } from "../../features/chat/draft-selection";
 import {
 	sameDraftTarget,
@@ -4460,6 +4468,7 @@ export async function admitChatDraft(
 			paintIdentity && paintIdentity !== composerTo
 				? [paintIdentity, composerTo]
 				: [composerTo];
+		// The claim owns its pictures independently of the in-flight record.
 		useConversationInputStore.getState().settleInFlight(settleIds);
 		if (paintIdentity && paintIdentity !== composerTo)
 			useConversationInputStore
@@ -7405,6 +7414,16 @@ function partializeCanonicalSessions(
 					// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
 					// before `quotaSafePersistStorage` calls `JSON.stringify`, while
 					// preserving lightweight `digest` image refs and disk file paths.
+					//
+					// A FAILED CLAIM'S STAGED IMAGES ARE REWRITTEN, NOT DROPPED (operator
+					// report, 2026-12-25): `blob:` previews do not survive a reload, so the
+					// old filter left `submittedAttachments: []` while `submittedImages`
+					// kept its digest refs - and `Edit` then returned a screenshot-less
+					// message. `durableClaimAttachments` maps each staged URL to the
+					// `artifact:<digest>` spelling the composer already uses for persisted
+					// image chips, so retry and Edit still carry the picture after a
+					// reload. Only when no digest exists (inline-only uploads) does the
+					// data:/blob: strip of old still apply.
 					...(draft.submittedImages
 						? {
 								submittedImages: draft.submittedImages.filter(isChatImageRef),
@@ -7412,7 +7431,10 @@ function partializeCanonicalSessions(
 						: {}),
 					...(draft.submittedAttachments
 						? {
-								submittedAttachments: draft.submittedAttachments.filter(
+								submittedAttachments: durableClaimAttachments(
+									draft.submittedAttachments,
+									draft.submittedImages,
+								).filter(
 									(item) =>
 										!(
 											typeof item === "string" &&
@@ -10143,7 +10165,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						// instead of leaking a draft.
 					});
 			},
-			finishDraft: (key, sessionId) =>
+			finishDraft: (key, sessionId) => {
 				set((state) => {
 					/*
 					 * The remembered seam goes with the row it belonged to (see
@@ -10175,7 +10197,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							? { activeDraftKey: null, activeSessionId: sessionId }
 							: {}),
 					};
-				}),
+				});
+			},
 			/*
 			 * THE POINTER'S OWN RETIREMENT (see `unboundDraftRow` for the defect this
 			 * closes). Both forms read the row from the LIVE map rather than from the
@@ -10609,10 +10632,24 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								...(delivered
 									? {}
 									: {
+											// Edit retires `undelivered` before send() runs. Keep only
+											// the digest refs here so a cold encoder still knows MIME
+											// and size; the rotated request below is not a replay.
+											submittedImages: _images?.filter(isChatImageRef),
 											undelivered: {
 												recordId,
 												text: _text ?? "",
-												attachments: _attachments ?? [],
+												/*
+												 * The claim is now a resolved record rather than a live
+												 * one, so its attachment list is persisted too: the
+												 * durable spelling keeps Edit able to carry a staged
+												 * image across a reload after the server's verdict
+												 * (see `draft-claim-media.ts`).
+												 */
+												attachments: durableClaimAttachments(
+													_attachments ?? [],
+													_images,
+												),
 											},
 										}),
 								/*
@@ -11283,3 +11320,37 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 		},
 	),
 );
+
+// Reconcile after the atomic draft/undo write, not at individual exit doors:
+// a server verdict can retire a claim without finishDraft, and discard moves
+// ownership to Undo until it is restored, replaced or dismissed.
+useCanonicalSessionsStore.subscribe(({ drafts, draftsUndo }, previous) => {
+	if (drafts === previous.drafts && draftsUndo === previous.draftsUndo) return;
+	const owned: DraftPreviews = new Map();
+	const retain = (draft: ChatDraft) => {
+		const paths = claimAttachmentPaths(draft);
+		if (!paths.some((path) => path.startsWith("blob:"))) return;
+		const refs = claimImageRefs(paths, draft.submittedImages);
+		paths.forEach((path, index) => {
+			if (!path.startsWith("blob:")) return;
+			const ref = refs[index];
+			owned.set(
+				path,
+				ref
+					? { digest: ref.digest, mimeType: ref.mime_type, bytes: ref.bytes }
+					: owned.get(path),
+			);
+		});
+	};
+	for (const draft of Object.values(drafts)) retain(draft);
+	if (draftsUndo) {
+		for (const draft of Object.values(draftsUndo.drafts)) retain(draft);
+		for (const row of Object.values(draftsUndo.composer)) {
+			for (const path of composerPreviewPaths(row)) {
+				if (path.startsWith("blob:") && !owned.has(path))
+					owned.set(path, undefined);
+			}
+		}
+	}
+	setDraftPreviewOwners(owned);
+});

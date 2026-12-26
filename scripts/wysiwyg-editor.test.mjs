@@ -183,8 +183,14 @@ const bundle = await build({
 					} else if (path.endsWith("speech-target")) {
 						contents = "export const useSpeechBindingFor = () => null;";
 					} else if (path.endsWith("conversation-input-store")) {
-						contents =
-							"export const useConversationInputStore = (sel) => sel({ addAttachment: () => {} }); export const composerHasUnsentPayload = () => false; export const hasPendingAttachmentIntake = () => false;";
+						// Link handling reaches the sessions store, but this editor has no staged previews.
+						contents = `
+							export const useConversationInputStore = (sel) => sel({ addAttachment: () => {} });
+							export const composerHasUnsentPayload = () => false;
+							export const hasPendingAttachmentIntake = () => false;
+							export const composerPreviewPaths = () => [];
+							export const setDraftPreviewOwners = () => {};
+						`;
 					} else if (path.endsWith("composer-field")) {
 						contents = "export const insertQuoteIntoComposer = () => {};";
 					} else if (path.endsWith("toast-manager")) {
