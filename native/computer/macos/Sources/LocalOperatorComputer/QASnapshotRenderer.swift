@@ -1190,6 +1190,11 @@ public final class QASnapshotRenderer {
         check(field.cell?.isSelectable == true, "CenteredPillTextFieldCell.isSelectable == true")
         check(panel.canBecomeKey, "PillPanel.canBecomeKey == true")
         check(!panel.canBecomeMain, "PillPanel.canBecomeMain == false")
+        check(
+            panel.collectionBehavior.isSuperset(of: PillPanel.overlayCollectionBehavior)
+                && !panel.collectionBehavior.contains(.moveToActiveSpace),
+            "PillPanel joins every Space including other apps' full-screen Spaces"
+        )
         check(!panel.isVisible, "PillPanel stayed completely offscreen (isVisible == false)")
 
         if let editor = panel.fieldEditor(true, for: field) as? NSTextView {
