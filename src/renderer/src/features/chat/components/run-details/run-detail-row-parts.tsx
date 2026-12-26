@@ -12,7 +12,9 @@
  * this file decides only how it is painted.
  */
 
+import { bareStarterRoleLabel } from "@features/agents/utils/role-label";
 import { SpinningLoader } from "@shared/components/common/spinning-loader";
+import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
 	Check,
@@ -256,8 +258,16 @@ export const NumberRun = ({
 	wrap?: boolean;
 	className?: string;
 }) => {
+	// `bareStarterRoleLabel` reads `t()` at render time; subscribe so a live
+	// language switch repaints the role segment without refetching anything.
+	useI18nLocale();
 	const figures: Array<{ key: string; text: string; tabular?: boolean }> = [];
-	if (row.role) figures.push({ key: "role", text: row.role });
+	if (row.role) {
+		figures.push({
+			key: "role",
+			text: bareStarterRoleLabel(row.role) ?? row.role,
+		});
+	}
 	if (row.elapsedLabel) {
 		figures.push({ key: "elapsed", text: row.elapsedLabel, tabular: true });
 	}

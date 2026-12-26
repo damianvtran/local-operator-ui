@@ -214444,6 +214444,347 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "b081daa58cc0c830823909df38cb549c84572d64c8aa8ace3588fcbf79b2e2fe",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-fr-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-fr-r1-dfbf4c15.json",
+					"receipt_sha256": "ec53a427b5a748cf32587e245b2404bab2b54cd4deee31cbe71c42fb41ae55f6",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "eeb7306d92e28d41f77ea943393a0784dcc74307d1c3309f40f5e739c3510486",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-es-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-es-r1-dfbf4c15.json",
+					"receipt_sha256": "479b3ce9a52b6f03446c5227fd98ff021195a4bfae6d31bf830a56c183f57044",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "aef1e2d59691ddd983a5c8e094b0da022eb05776d03f04ba449fd4960e175981",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-zh-cn-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-zh-cn-r1-dfbf4c15.json",
+					"receipt_sha256": "9cb0d043bde171f6fbea8291814a1b715bf542381bd95cf599c262660c6d6b2f",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "6c7e00517b84fcf49187216653964de3cfa1eb359c62502db6981fec2af95440",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-ru-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-ru-r1-dfbf4c15.json",
+					"receipt_sha256": "fe726ddd532fa6a934551a537e0d5f0fbc3f96263fa4c44ec11d91dd2f1f4eec",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "baaa554983cdb23961c3861bfeb644def582d4e1bb4233eb387ae2e96322abda",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-vi-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-vi-r1-dfbf4c15.json",
+					"receipt_sha256": "0d25a5ff7788a12b7ee22dfd9b9295c945d268d462ee03c13b508eeb4d3fd801",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "fc27fb706f50843a20b1a2f9cb5653d944fc734b1389d1882304c95bdad45049",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-ur-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-ur-r1-dfbf4c15.json",
+					"receipt_sha256": "eed8712462423ecc8c90ab0949cbb6ff467a1ce7b6a5e41b110fd40f9381f956",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "1116aee5f5118ca4b6a5f6acd95455ff39170fcc394a68a8984273a5be60e4d7",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-hi-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-hi-r1-dfbf4c15.json",
+					"receipt_sha256": "f68e9062f77a28c61845ca957d4c5d078bc7c4a17971f5be02cd46e6b6730aeb",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ar",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "329a9dad84a04d6aad359bdbcead84748032b55696e90ac6646e44b8854a860b",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-ar-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-ar-r1-dfbf4c15.json",
+					"receipt_sha256": "532de91e51ab8e10eeb45f84928de4fb0c10957ec52ba19a798317f8df2ea738",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ko",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "f0920dacbab06f135e6361203c8f7b719e780a26eecbf90f00cdda57fb7b52a2",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-ko-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-ko-r1-dfbf4c15.json",
+					"receipt_sha256": "3c829712202d4d457ece65b0701ef6e9f37a92a1b248777dd0b07163b3e2a1ac",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "pt",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "3467b16238c2e9cdd5ea61eafceee87a2e73211805726bce36931f3948a0b331",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-pt-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-pt-r1-dfbf4c15.json",
+					"receipt_sha256": "748bc12cd12d8012b0977b567423d277eb1e4011bc4ad3903cdee1f02db3acb1",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "uk",
+			"namespace": "ui.roles",
+			"source_sha256": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433",
+			"target_sha256": "a3f7657de4f635439f71e11160e66404cfde7e7e56de0eeb550e13bd24b59613",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "role-labels-uk-r1-dfbf4c15",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/role-labels-uk-r1-dfbf4c15.json",
+					"receipt_sha256": "4a3a595751ed2c2dee65c05086f5644b64f7856293ca457153aff63517111f08",
+					"scope": "12 ui.roles.* built-in role display labels",
+					"note": "12 ui.roles.* role labels; i18n-translator (kimi-k3.2-flash), cross-vendor audit PASS 0 BLOCKER/0 MAJOR 2026-12-26 by i18n-auditor (deepseek-v4.1-flash-1214, job dfbf4c15be54) vs glossary + style guide; role IDs unchanged."
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

@@ -3,7 +3,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Bot, RotateCcw, Users } from "lucide-react";
-import { type CSSProperties, useMemo } from "react";
+import type { CSSProperties } from "react";
 import { kindLabel } from "./org-team-summary";
 import {
 	type RosterManager,
@@ -39,10 +39,10 @@ export type TeamRosterOrgChartProps =
 export function TeamRosterOrgChart(props: TeamRosterOrgChartProps) {
 	useI18nLocale();
 
-	const tree = useMemo(
-		() => props.tree ?? buildTeamRosterTree(props.team, props.catalogueTeams),
-		[props.tree, props.team, props.catalogueTeams],
-	);
+	// Derived per render (small tree) so `t()` inside `buildTeamRosterTree`
+	// re-reads the active locale after a language switch.
+	const tree =
+		props.tree ?? buildTeamRosterTree(props.team, props.catalogueTeams);
 
 	// Do not paint an empty sunken well when the team has neither manager nor members.
 	if (tree.manager === null && tree.members.length === 0) {

@@ -1,0 +1,12 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openrouter/deepseek/deepseek-v4.1-flash-1214",
+  "instance": "role-labels-ru-r1-dfbf4c15",
+  "namespace": "ui.roles",
+  "status": "passed",
+  "sha256": {
+    "ru": "6c7e00517b84fcf49187216653964de3cfa1eb359c62502db6981fec2af95440",
+    "en": "9b5eae60b494428cbdc15266484f626ce4d77c344da55c40d4e639d3a7771433"
+  },
+  "findings": []
+}

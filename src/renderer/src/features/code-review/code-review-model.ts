@@ -27,6 +27,7 @@ import type {
 	DesktopCodeRequestRow,
 	DesktopCodeRequestVia,
 } from "../../../../shared/desktop-contract";
+import { bareStarterRoleLabel } from "../agents/utils/role-label";
 
 /** The wire row, re-named for the feature's own call sites. */
 export type CodeRequestRow = DesktopCodeRequestRow;
@@ -541,12 +542,19 @@ export function viaTag(
 	via: DesktopCodeRequestVia | null | undefined,
 ): string | null {
 	if (!via) return null;
-	if (rowViaPath(via).length > 0) {
+	const path = rowViaPath(via);
+	if (path.length > 0) {
 		return t("ui.code_review.relation.subagent_path", {
-			path: rowViaPath(via).join(" › "),
+			path: path
+				.map((segment) => bareStarterRoleLabel(segment) ?? segment)
+				.join(" › "),
 		});
 	}
-	const fallback = via.agent_role ?? via.label;
+	/* `agent_role` is a role token; `via.label` is operator/prose text and stays raw. */
+	const roleLabel = via.agent_role
+		? (bareStarterRoleLabel(via.agent_role) ?? via.agent_role)
+		: null;
+	const fallback = roleLabel ?? via.label;
 	return fallback
 		? t("ui.code_review.relation.subagent_fallback", { name: fallback })
 		: t("ui.code_review.relation.subagent");

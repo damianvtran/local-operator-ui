@@ -2590,7 +2590,7 @@ test("Overview subagent rows render single-line calm rows with zero unhovered cl
 		assert.equal(card.getAttribute("data-side"), "left");
 		const cardText = card.textContent ?? "";
 		assert.ok(cardText.includes("Investigate flaky build pipeline"));
-		assert.ok(cardText.includes("reviewer"));
+		assert.ok(cardText.includes(mod.translate("ui.roles.reviewer")));
 		assert.ok(cardText.includes("42%"));
 		assert.ok(cardText.includes("$0.12"));
 		assert.ok(cardText.includes("claude-sonnet-4-5"));

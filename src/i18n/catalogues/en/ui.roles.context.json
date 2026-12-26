@@ -1,0 +1,74 @@
+{
+	"ui.roles.aida": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the chief-of-staff assistant persona (canonical role ID 'aida' remains unchanged on the wire). Shown on badges, team member/model tables, subagent rows and pickers. 'Aida' is a persona name: keep it recognizable; in Arabic, Korean and Ukrainian follow the product's native-script persona spelling if used for Aida elsewhere. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.architect": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the architect agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'architect' remains unchanged on wire. Names the role that designs systems and trade-offs (does not write production code), distinct from Coder and Designer. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.coder": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the coder agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'coder' remains unchanged on wire. Names the role that writes and edits code; keep distinct from Reviewer and QA tester. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.copy_reviewer": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the copy-reviewer agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'copy-reviewer' remains unchanged on wire. 'Copy' means written text/prose (UI strings, docs), NOT code or duplication; this role reviews prose, distinct from code Reviewer. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.designer": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the designer agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'designer' remains unchanged on wire. Product/visual/UX designer; distinct from Architect and TUI Designer. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.librarian": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the librarian agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'librarian' remains unchanged on wire. Organizes the user's file/asset Library (cataloguing, tags, naming) — an organizing role, not a book lending desk joke. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.manager": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the manager agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'manager' remains unchanged on wire. The role that coordinates a team and delegates work; do not confuse with generic UI 'Manage' verb. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.qa_tester": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the qa-tester agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'qa-tester' remains unchanged on wire. QA = quality assurance execution testing of changes. Keep the QA initialism recognizable alongside a short word for tester. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.reviewer": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the reviewer agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'reviewer' remains unchanged on wire. Code review role (reviews diffs/pull requests for defects), distinct from Copy Reviewer and UX Reviewer. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.scout": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the scout agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'scout' remains unchanged on wire. Read-only research/reconnaissance role that explores a codebase and reports findings. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.tui_designer": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the tui-designer agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'tui-designer' remains unchanged on wire. TUI = terminal user interface. Keep the initialism TUI intact and translate/localize Designer for terminal interfaces. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	},
+	"ui.roles.ux_reviewer": {
+		"role": "built-in role display label",
+		"tone": "concise role title, sentence case, plain professional register",
+		"note": "Human-facing built-in starter role display label for the ux-reviewer agent, shown on badges, team member/model tables, subagent rows and pickers; canonical role ID 'ux-reviewer' remains unchanged on wire. UX = user experience; reviews user flows end to end. Keep the initialism UX recognizable (or established local equivalent) plus Reviewer. Compact label fit in ~16-24 cell badges and table cells.",
+		"width": "compact label fitting ~16-24 cell badges and table cells without crowding adjacent columns"
+	}
+}
