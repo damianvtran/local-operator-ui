@@ -286,10 +286,10 @@ export async function runSessionCommand(
 						t(
 							"ui.projects.use_request_update.the_request_could_not_be_confirmed",
 						),
-						error instanceof DesktopControlError &&
-						error.code === "runtime_unreachable"
-							? errorText(error)
-							: null,
+						// `DesktopControlError.message` is server prose or an authored
+						// transport sentence, never a stack trace; keep it so a failure
+						// toast says WHY the command failed.
+						error instanceof DesktopControlError ? errorText(error) : null,
 					]
 						.filter(Boolean)
 						.join(" ")

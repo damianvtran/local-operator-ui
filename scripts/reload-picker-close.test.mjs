@@ -1128,9 +1128,11 @@ test("a late rename receipt leaves a picker opened after its dismissal up", asyn
 	);
 	assert.deepEqual(
 		toasts,
-		["renamed to New name"],
-		"and it still lands - the receipt survives the dialog that carried it",
+		[],
+		"a late rename success never raises a toast, only closes its own dialog",
 	);
+	assert.deepEqual(warnings, [], "success is not a warning");
+	assert.deepEqual(errors, [], "success is not an error");
 });
 
 /*

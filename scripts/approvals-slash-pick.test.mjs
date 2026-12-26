@@ -216,6 +216,7 @@ const bundle = await build({
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { MemoryRouter } from "react-router-dom";
 			export { Toaster } from "sonner";
+			export { resetToastDedup } from "@shared/utils/toast-manager";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -259,6 +260,7 @@ const {
 	QueryClientProvider,
 	MemoryRouter,
 	Toaster,
+	resetToastDedup,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 const React = await import("react");
@@ -495,6 +497,9 @@ async function mountRename(
 	const requests = [];
 	const notes = [];
 	const sent = [];
+	// The shared error-toast cooldown/outstanding map survives unmounting <Toaster>;
+	// clear it per mount so repeating one refusal fixture still renders its toast.
+	resetToastDedup();
 	ownerCommand = async (request) => {
 		requests.push(request);
 		return { command: request.command, result: await respond(request) };
@@ -1049,7 +1054,7 @@ test("refresh by pointer clears only the flag token before an owner reply", asyn
 		assert.deepEqual(renameRequests(requests), [refreshRequest]);
 		assert.equal(field().value, "Prepare the notes");
 		assert.equal(popupOpen(), false);
-		assert.equal(notes[0]?.text, t("ui.chat.slash.dispatch.refreshing_title"));
+		assert.deepEqual(notes, [], "refresh shows no interim transcript note");
 		const [current, other] = refreshButtons();
 		assert.equal(refreshButtons().length, 2, "the draft has no rename control");
 		assert.equal(current.getAttribute("aria-busy"), "true");
@@ -1068,7 +1073,19 @@ test("refresh by pointer clears only the flag token before an owner reply", asyn
 	}
 	assert.equal(field().value, "New draft text");
 	assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
-	assert.equal(notes.at(-1)?.text, "Title refreshed: Generated title");
+	await settle();
+	assert.deepEqual(
+		notes,
+		[],
+		"rename refresh success leaves no transcript note",
+	);
+	assert.equal(
+		[...document.querySelectorAll("[data-sonner-toast]")].filter((el) =>
+			el.textContent.includes("Title refreshed: Generated title"),
+		).length,
+		0,
+		"rename refresh success raises no toast",
+	);
 	assert.deepEqual(
 		useConversationInputStore.getState().inputByConversation[RENAME_SESSION]
 			.attachments,
@@ -1094,7 +1111,20 @@ for (const editDuringRequest of [false, true]) {
 				pending.resolve(receipt("The session is still starting…", "warning")),
 			);
 		}
-		assert.equal(notes.at(-1)?.text, "The session is still starting…");
+		await settle();
+		assert.deepEqual(
+			notes,
+			[],
+			"refresh refusal goes to a warning toast, not a transcript note",
+		);
+		assert.ok(
+			[...document.querySelectorAll("[data-sonner-toast]")].some(
+				(el) =>
+					el.getAttribute("data-type") === "warning" &&
+					el.textContent.includes("The session is still starting…"),
+			),
+			"refresh refusal shows a warning toast carrying the reason",
+		);
 		assert.equal(
 			field().value,
 			editDuringRequest ? "Keep my new draft" : "/rename --refresh",
@@ -1212,7 +1242,23 @@ test("a confirmed rename refusal restores only the untouched originating draft a
 			row(RENAME_SESSION).attachments,
 			edit === "attachment" ? [chip] : [],
 		);
-		assert.ok(notes.at(-1)?.text);
+		await settle();
+		assert.deepEqual(notes, [], "rename failure uses a toast, not a note");
+		const toastTexts = [
+			...document.querySelectorAll("[data-sonner-toast]"),
+		].map((el) => el.textContent);
+		assert.ok(
+			toastTexts.some((text) =>
+				edit === "unconfirmed"
+					? text.includes(
+							t(
+								"ui.projects.use_request_update.the_request_could_not_be_confirmed",
+							),
+						)
+					: text.includes("Fixture: owner refused the rename."),
+			),
+			`failure toast states why the rename failed (${edit}): ${JSON.stringify(toastTexts)}`,
+		);
 		assert.deepEqual(renameRequests(requests), [
 			["rename", "Quarterly research notebook", RENAME_SESSION],
 		]);
@@ -1220,7 +1266,7 @@ test("a confirmed rename refusal restores only the untouched originating draft a
 	}
 });
 
-test("header refresh reports once to a returned-to session, never to the other header or a late return", async () => {
+test("header refresh failure toasts once with its reason even after switching away", async () => {
 	for (const returnBeforeReply of [true, false]) {
 		const pending = Promise.withResolvers();
 		const { requests, switchSession } = await mountRename(
@@ -1251,14 +1297,50 @@ test("header refresh reports once to a returned-to session, never to the other h
 		await settle();
 		assert.equal(refreshButtons()[0].hasAttribute("aria-busy"), false);
 		assert.deepEqual(renameRequests(requests), [refreshRequest]);
-		assert.equal(notices().length, returnBeforeReply ? 1 : 0);
-		if (!returnBeforeReply) await switchSession(RENAME_SESSION);
 		assert.equal(
 			notices().length,
-			returnBeforeReply ? 1 : 0,
-			"do not replay a settled receipt",
+			1,
+			"failure toast fires even when the originating header unmounted",
 		);
+		if (!returnBeforeReply) await switchSession(RENAME_SESSION);
+		assert.equal(notices().length, 1, "do not replay a settled receipt");
 	}
+});
+
+test("typed /rename <words> is silent on success and toasts failures with reason", async () => {
+	const success = await mountRename(async ({ args }) =>
+		receipt(`Renamed to ${args}`),
+	);
+	await writeDraft("/rename Winter seeds");
+	await press("Enter");
+	await settle();
+	assert.deepEqual(
+		success.notes,
+		[],
+		"manual rename success has no transcript note",
+	);
+	assert.equal(
+		[...document.querySelectorAll("[data-sonner-toast]")].filter((el) =>
+			el.textContent.includes("Renamed to Winter seeds"),
+		).length,
+		0,
+		"manual rename success has no toast",
+	);
+	assert.equal(field().value, "", "successful rename consumes the draft");
+
+	const warning = await mountRename(async () =>
+		receipt("Title unchanged: nothing to condense", "warning"),
+	);
+	await writeDraft("/rename Winter seeds");
+	await press("Enter");
+	await settle();
+	assert.deepEqual(warning.notes, [], "warning rename uses toast only");
+	assert.ok(
+		[...document.querySelectorAll("[data-sonner-toast]")].some((el) =>
+			el.textContent.includes("Title unchanged: nothing to condense"),
+		),
+		"warning reason reaches the toast",
+	);
 });
 
 /*

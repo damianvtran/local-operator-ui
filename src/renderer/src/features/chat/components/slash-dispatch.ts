@@ -48,6 +48,7 @@ import {
 } from "@features/aida/use-aida-target";
 import {
 	type DesktopCapabilities,
+	DesktopControlError,
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
 import {
@@ -77,6 +78,7 @@ import {
 	showErrorToast,
 	showInfoToast,
 	showSuccessToast,
+	showWarningToast,
 } from "@shared/utils/toast-manager";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -1712,9 +1714,10 @@ export function useSlashDispatch({
 			) {
 				const refresh = startTitleRefresh(sessionId, commandArgs);
 				if (!refresh) return "consumed"; // That session already has a refresh in flight.
-				note(t("ui.chat.slash.dispatch.refreshing_title"));
 				const { text, tone, retainDraft } = await refresh;
-				if (text) note(text, tone === "error");
+				// Rename success is silent; only failures speak, with their reason.
+				if (text && tone === "error") showErrorToast(text);
+				else if (text && tone === "warning") showWarningToast(text);
 				return retainDraft ? "retained" : "consumed";
 			}
 			try {
@@ -1794,6 +1797,18 @@ export function useSlashDispatch({
 					});
 					return "consumed";
 				}
+				if (spec.destination === "session.rename") {
+					if (
+						result.kind === "error" ||
+						result.style === "error" ||
+						result.style === "warning"
+					) {
+						showErrorToast(
+							result.text || t("ui.chat.header_menu.rename_failed"),
+						);
+					}
+					return "consumed";
+				}
 				if (result.text) {
 					note(
 						result.text,
@@ -1822,23 +1837,30 @@ export function useSlashDispatch({
 				) {
 					// Match automatic rename: a lost receipt is not permission to
 					// put a potentially applied command back into the draft.
-					note(
-						t(
-							"ui.projects.use_request_update.the_request_could_not_be_confirmed",
-						),
+					const unconfirmedText = t(
+						"ui.projects.use_request_update.the_request_could_not_be_confirmed",
+					);
+					const serverReason =
+						error instanceof DesktopControlError ? error.message.trim() : "";
+					showWarningToast(
+						serverReason
+							? `${unconfirmedText} ${serverReason}`
+							: unconfirmedText,
 					);
 					return "consumed";
 				}
-				note(
-					t("ui.chat.slash.dispatch.could_not_run", {
-						name: spec.name,
-						reason:
-							error instanceof Error
-								? error.message
-								: t("ui.chat.slash.dispatch.refused"),
-					}),
-					true,
-				);
+				const failureText = t("ui.chat.slash.dispatch.could_not_run", {
+					name: spec.name,
+					reason:
+						error instanceof Error
+							? error.message
+							: t("ui.chat.slash.dispatch.refused"),
+				});
+				if (spec.destination === "session.rename") {
+					showErrorToast(failureText);
+					return "retained";
+				}
+				note(failureText, true);
 				// The command did not run, whatever refused it, so the composer keeps
 				// the line. This is the same rule messages follow - admission retires a
 				// draft, a keypress does not - and it is what makes "could not run"
