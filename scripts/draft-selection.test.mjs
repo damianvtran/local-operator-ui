@@ -982,24 +982,29 @@ test("each picker routes a draft's pick through one resolver, and never through 
 	const persistChecks = picker.indexOf('data-model-picker-checks=""');
 	assert.ok(persistChecks > 0, "the model persist toolbar wrapper is present");
 	assert.match(
-		picker.slice(Math.max(0, persistChecks - 220), persistChecks),
+		picker.slice(Math.max(0, persistChecks - 1200), persistChecks),
 		/!draft \? \(/,
-		"a draft's model toolbar carries no persist-default checkbox",
+		"a draft's model toolbar carries no persist-default control",
 	);
-	const persistControl = picker.indexOf("<PickerCheck", persistChecks);
+	const persistControl = picker.indexOf("<Switch", persistChecks);
 	assert.ok(
-		persistControl > persistChecks && persistControl - persistChecks < 900,
-		"the guarded wrapper holds the persist checkbox",
+		persistControl > persistChecks && persistControl - persistChecks < 2400,
+		"the guarded wrapper holds the persist Switch",
 	);
 	assert.match(
 		picker.slice(persistControl, persistControl + 200),
-		/<PickerCheck\s+checked=\{persistDefault\}/,
-		"the guarded control is the persist checkbox",
+		/<Switch\s+id=\{persistSwitchId\}\s+checked=\{persistDefault\}/,
+		"the guarded control is the shared Switch",
 	);
 	assert.match(
 		picker,
-		/ui\.chat\.pickers\.destination_pickers\.also_make_this_the_default_for_new_sessions/,
+		/ui\.chat\.pickers\.models\.set_current_default/,
 		"the model persist label is the one fixed catalogue sentence",
+	);
+	assert.match(
+		picker,
+		/ui\.chat\.pickers\.models\.set_default_compact/,
+		"and its compact narrow-width sibling, both already translated",
 	);
 	assert.match(
 		picker,

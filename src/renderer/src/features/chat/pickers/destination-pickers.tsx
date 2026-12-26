@@ -42,6 +42,7 @@ import { SNAPSHOT_READ_OPTIONS, queryClient } from "@shared/api/query-client";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { Input } from "@shared/components/ui/input";
+import { Switch } from "@shared/components/ui/switch";
 import { Textarea } from "@shared/components/ui/textarea";
 import {
 	type CanonicalSessionHandle,
@@ -106,11 +107,12 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Check, ListFilter, RefreshCw } from "lucide-react";
 import {
 	type FC,
 	useCallback,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
@@ -1511,6 +1513,13 @@ export const ModelPicker: FC<PickerContext> = ({
 	const intentSlots = useSessionSettingsIntents(intents ? sessionId : null);
 	const [persistDefault, setPersistDefault] = useState(false);
 	/*
+	 * One id for the default preference row's label <-> Switch pair, so the
+	 * switch's accessible name is exactly the visible localized label and the
+	 * whole label area toggles it (a `<label for>` on a button is valid: buttons
+	 * are labelable content).
+	 */
+	const persistSwitchId = useId();
+	/*
 	 * The checkbox's value as the pick's continuation reads it, and whether a
 	 * switch is still in flight. A ref rather than the state above because the
 	 * pick awaits the owner for 1.1-4.2 s: a tick made during that wait must reach
@@ -1730,21 +1739,49 @@ export const ModelPicker: FC<PickerContext> = ({
 		if (typeof hidden === "number") setLastHidden(hidden);
 	}, [usableDocument.data]);
 	const scopeCount = hiddenOnWire ?? lastHidden;
+	/*
+	 * SCOPE IS A FILTER ACTION, NOT A PREFERENCE SWITCH (design D1).
+	 *
+	 * It changes what the list shows right now; the default control below the
+	 * list is the one that saves a setting. So this is a real toggle button
+	 * (`aria-pressed`) wearing a filter glyph that becomes a check when on -
+	 * not a second `Switch`, which would read as "two settings" - and its
+	 * complete localized label (including the sign-in caveat) stays the
+	 * button's visible text. It operates ONLY `showAll`: no fetch, no reset.
+	 */
 	const scopeControl =
 		showAll || scoped.removed > 0 || (scopeCount !== null && scopeCount > 0) ? (
-			<PickerCheck
-				checked={showAll}
-				onCheckedChange={setShowAll}
-				tone="muted"
-				labelClassName="text-meta @min-[400px]/modelpicker:text-body-sm"
+			<button
+				type="button"
+				data-picker-scope=""
+				aria-pressed={showAll}
+				onClick={() => setShowAll((value) => !value)}
+				className={cn(
+					"inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-sm px-1.5 text-start text-meta focus-visible:outline-offset-[-1.5px]",
+					showAll ? "font-medium" : "font-normal",
+				)}
 			>
-				{scopeCount !== null && scopeCount > 0
-					? t(
-							"ui.chat.pickers.destination_pickers.show_all_supported_models_sign_in",
-							{ scopecount: scopeCount },
-						)
-					: t("ui.chat.pickers.destination_pickers.show_all_supported_models")}
-			</PickerCheck>
+				<span
+					aria-hidden="true"
+					className="flex size-3.5 shrink-0 items-center justify-center"
+				>
+					{showAll ? (
+						<Check className="size-3.5" />
+					) : (
+						<ListFilter className="size-3.5" />
+					)}
+				</span>
+				<span data-picker-scope-label="">
+					{scopeCount !== null && scopeCount > 0
+						? t(
+								"ui.chat.pickers.destination_pickers.show_all_supported_models_sign_in",
+								{ scopecount: scopeCount },
+							)
+						: t(
+								"ui.chat.pickers.destination_pickers.show_all_supported_models",
+							)}
+				</span>
+			</button>
 		) : null;
 
 	/*
@@ -2648,35 +2685,46 @@ export const ModelPicker: FC<PickerContext> = ({
 					<div
 						data-model-picker-checks=""
 						/*
-						 * The default row sits inside the compact well under the detail
-						 * line. Its label is one compact 24px row: the full sentence at
-						 * regular width, the localized compact wording below 400px, with
-						 * the complete explanation (naming the applied model) carried in
-						 * the label title and the checkbox's accessible description.
+						 * THE DEFAULT IS A PREFERENCE SWITCH, not a form checkbox
+						 * (design D1). One 24px row: the existing full label at the
+						 * logical start (the localized compact wording below 400px)
+						 * and the shared `Switch` at the logical end, aligned to the
+						 * detail line's left edge above. The label area is the
+						 * switch's `<label for>`, so clicking the words toggles it and
+						 * exactly one visible localized name is announced. The
+						 * complete explanation (naming the applied model) rides the
+						 * label's title and the switch's accessible description.
 						 */
-						className="min-w-0 flex-1 [&_[data-picker-check]]:items-center [&_[data-picker-check]>button]:mt-0 [&_label]:leading-6"
+						className="flex min-h-6 min-w-0 flex-1 items-center gap-2 px-1.5"
 					>
-						<PickerCheck
-							checked={persistDefault}
-							disabled={unconfirmedModel}
-							onCheckedChange={onPersistDefaultChange}
-							tone="muted"
-							labelTitle={persistExplanation}
-							labelDescription={persistExplanation}
+						<label
+							htmlFor={persistSwitchId}
+							title={persistExplanation}
+							className={cn(
+								"flex min-h-6 min-w-0 flex-1 cursor-pointer items-center text-body-sm leading-6",
+								unconfirmedModel ? "text-ink-disabled" : "text-ink-muted",
+							)}
 						>
 							<span
 								data-picker-default-label="full"
-								className="@max-[400px]/modelpicker:hidden"
+								className="min-w-0 truncate @max-[400px]/modelpicker:hidden"
 							>
 								{persistLabel}
 							</span>
 							<span
 								data-picker-default-label="compact"
-								className="hidden @max-[400px]/modelpicker:inline"
+								className="hidden min-w-0 @max-[400px]/modelpicker:inline"
 							>
 								{persistLabelCompact}
 							</span>
-						</PickerCheck>
+						</label>
+						<Switch
+							id={persistSwitchId}
+							checked={persistDefault}
+							disabled={unconfirmedModel}
+							aria-description={persistExplanation}
+							onCheckedChange={onPersistDefaultChange}
+						/>
 					</div>
 				) : undefined
 			}

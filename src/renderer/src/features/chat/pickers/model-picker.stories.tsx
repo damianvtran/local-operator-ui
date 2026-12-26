@@ -1344,7 +1344,7 @@ const assertDefaultStaysLocked = async () => {
 			),
 		SLOW,
 	);
-	const checkbox = screen.getByRole("checkbox", { name: MODEL_DEFAULT_LABEL });
+	const checkbox = screen.getByRole("switch", { name: MODEL_DEFAULT_LABEL });
 	await waitFor(() => expect(checkbox.hasAttribute("disabled")).toBe(true));
 	await userEvent.click(checkbox);
 	expect(screen.getByTestId("model-preferences-count").textContent).toBe(
@@ -1389,7 +1389,7 @@ export const UnconfirmedDefaultResolved: Story = {
 				),
 			SLOW,
 		);
-		const checkbox = screen.getByRole("checkbox", {
+		const checkbox = screen.getByRole("switch", {
 			name: MODEL_DEFAULT_LABEL,
 		});
 		await waitFor(() => expect(checkbox.hasAttribute("disabled")).toBe(false));
@@ -1508,7 +1508,7 @@ export const SetCurrentAsDefault: Story = {
 			screen.queryByRole("button", { name: DEFAULT_MODEL_LABEL }),
 		).toBeNull();
 		await userEvent.click(
-			await screen.findByRole("checkbox", { name: MODEL_DEFAULT_LABEL }),
+			await screen.findByRole("switch", { name: MODEL_DEFAULT_LABEL }),
 		);
 		await waitFor(() =>
 			expect(page.__pickerSettingsWrites).toEqual([
@@ -1525,7 +1525,7 @@ export const SetCurrentAsDefault: Story = {
 		);
 		expect(
 			screen
-				.getByRole("checkbox", { name: MODEL_DEFAULT_LABEL })
+				.getByRole("switch", { name: MODEL_DEFAULT_LABEL })
 				.getAttribute("data-state"),
 		).toBe("checked");
 	},
@@ -1845,7 +1845,7 @@ export const SetCurrentAsDefaultRefused: Story = {
 		expect(
 			screen.queryByRole("button", { name: DEFAULT_MODEL_LABEL }),
 		).toBeNull();
-		const checkbox = await screen.findByRole("checkbox", {
+		const checkbox = await screen.findByRole("switch", {
 			name: MODEL_DEFAULT_LABEL,
 		});
 		await userEvent.click(checkbox);
@@ -2229,7 +2229,7 @@ export const PersistChecked: Story = {
 		};
 		page.__pickerSettingsWrites = [];
 		await userEvent.click(
-			await screen.findByRole("checkbox", { name: MODEL_DEFAULT_LABEL }),
+			await screen.findByRole("switch", { name: MODEL_DEFAULT_LABEL }),
 		);
 		await waitFor(() =>
 			expect(page.__pickerSettingsWrites).toEqual([
@@ -2244,7 +2244,7 @@ export const PersistChecked: Story = {
 		);
 		expect(
 			screen
-				.getByRole("checkbox", { name: MODEL_DEFAULT_LABEL })
+				.getByRole("switch", { name: MODEL_DEFAULT_LABEL })
 				.getAttribute("data-state"),
 		).toBe("checked");
 		delete document.documentElement.dataset.capturePending;
@@ -2559,16 +2559,16 @@ export const ProviderNavigation: Story = {
 		);
 		expect(
 			currentProvider?.querySelector(
-				'[data-picker-current-check][aria-label="Current"]',
+				'[data-picker-current-badge][aria-label="Current"]',
 			),
 		).not.toBeNull();
 		expect(
-			buttons[1]?.querySelector("[data-picker-current-check]"),
+			buttons[1]?.querySelector("[data-picker-current-badge]"),
 		).not.toBeNull();
 		expect(
 			buttons
 				.slice(2)
-				.some((button) => button.querySelector("[data-picker-current-check]")),
+				.some((button) => button.querySelector("[data-picker-current-badge]")),
 		).toBe(false);
 		// One roving tab stop in the rail.
 		expect(buttons.filter((button) => button.tabIndex === 0)).toHaveLength(1);
@@ -2600,7 +2600,7 @@ export const ProviderNavigation: Story = {
 		).not.toContain("row you were on is gone");
 		// The current model's provider check survives while browsing another.
 		expect(
-			buttons[1]?.querySelector("[data-picker-current-check]"),
+			buttons[1]?.querySelector("[data-picker-current-badge]"),
 		).not.toBeNull();
 		expect(
 			document.querySelector('[role="option"][data-current="true"]'),
@@ -2705,7 +2705,7 @@ export const ShowAllWire: Story = {
 		await screen.findAllByRole("option", undefined, SLOW);
 		expect(screen.queryByText(MATCH_GLM_5_2)).toBeNull();
 		const control = await screen.findByRole(
-			"checkbox",
+			"button",
 			{ name: "Show all supported models (2 need sign-in)" },
 			SLOW,
 		);
@@ -2759,7 +2759,7 @@ export const ShowAllFallback: Story = {
 		await screen.findAllByRole("option", undefined, SLOW);
 		expect(screen.queryByText(MATCH_GLM_5_2)).toBeNull();
 		const control = await screen.findByRole(
-			"checkbox",
+			"button",
 			{ name: "Show all supported models" },
 			SLOW,
 		);
@@ -2836,7 +2836,7 @@ export const NoUsableWire: Story = {
 			screen.getByRole("button", { name: "Connect a provider" }),
 		).toBeTruthy();
 		await screen.findByRole(
-			"checkbox",
+			"button",
 			{
 				name: `Show all supported models (${WIRE_HIDDEN_ROWS.length} need sign-in)`,
 			},
@@ -2862,7 +2862,7 @@ export const ShowAllConnectFooter: Story = {
 	play: async () => {
 		await screen.findAllByRole("option", undefined, SLOW);
 		const control = await screen.findByRole(
-			"checkbox",
+			"button",
 			{ name: "Show all supported models (2 need sign-in)" },
 			SLOW,
 		);
@@ -3104,20 +3104,52 @@ export const OperatorCatalog: Story = {
 		const openrouter = buttons[1];
 		expect(
 			openrouter?.querySelector(
-				'[data-picker-current-check][aria-label="Current"]',
+				'[data-picker-current-badge][aria-label="Current"]',
 			),
 		).not.toBeNull();
 		expect(
 			buttons
 				.slice(2)
-				.some((button) => button.querySelector("[data-picker-current-check]")),
+				.some((button) => button.querySelector("[data-picker-current-badge]")),
 		).toBe(false);
-		// Scope control is the compact visible row with the wire count.
+		/*
+		 * R3 provider rail identities: All is the neutral grid glyph in the same
+		 * 20px slot (no white tile, no invented logo); every real provider wears
+		 * its compact mark - artwork at alt="" inside an aria-hidden tile, or the
+		 * monogram fallback - and the mark stays decorative while the name is the
+		 * control's visible label.
+		 */
 		expect(
-			screen.getByRole("checkbox", {
-				name: "Show all supported models (228 need sign-in)",
-			}),
-		).toBeTruthy();
+			buttons[0]?.querySelector('[data-picker-provider-mark="all"] svg'),
+		).not.toBeNull();
+		expect(buttons[0]?.querySelector("[data-provider-mark]")).toBeNull();
+		for (const button of buttons.slice(1)) {
+			const mark = button.querySelector('[data-provider-mark="compact"]');
+			expect(mark).not.toBeNull();
+			expect(mark?.getAttribute("aria-hidden")).toBe("true");
+			const image = mark?.querySelector("img");
+			if (image) expect(image.getAttribute("alt")).toBe("");
+			else expect((mark?.textContent ?? "").trim().length).toBeGreaterThan(0);
+		}
+		// The current-provider signal is the 12px status circle on the mark.
+		const badge = openrouter?.querySelector(
+			'[data-picker-current-badge][role="img"][aria-label="Current"]',
+		);
+		expect(badge).not.toBeNull();
+		// Model rows carry the filled treatment in CSS, never a row perimeter.
+		const optionRow = document.querySelector(
+			'[role="listbox"] [role="option"]',
+		);
+		expect(optionRow?.hasAttribute("data-picker-model-row")).toBe(true);
+		expect(optionRow?.className ?? "").not.toMatch(/outline-control/);
+		// Scope control is the compact visible row with the wire count.
+		const scope = screen.getByRole("button", {
+			name: "Show all supported models (228 need sign-in)",
+		});
+		expect(scope.getAttribute("aria-pressed")).toBe("false");
+		expect(scope.querySelector("[data-picker-scope-label]")?.textContent).toBe(
+			"Show all supported models (228 need sign-in)",
+		);
 		const detail = () =>
 			document.querySelector("[data-picker-model-detail]")?.textContent ?? "";
 		// All view leads with five recents, one cue, one divider, no headings.
@@ -3176,7 +3208,7 @@ export const OperatorCatalog: Story = {
 		).not.toContain("row you were on is gone");
 		// The OpenRouter provider keeps its Current check while Kimi is browsed.
 		expect(
-			buttons[1]?.querySelector("[data-picker-current-check]"),
+			buttons[1]?.querySelector("[data-picker-current-badge]"),
 		).not.toBeNull();
 		expect(screen.getByRole("combobox")).toHaveFocus();
 		// Search suspends the rail, spans providers, and clearing restores Kimi.
@@ -3329,6 +3361,12 @@ export const OperatorCatalogManyProviders: Story = {
 		for (const label of MANY_PROVIDER_NAMES) expect(labels).toContain(label);
 		// Never a lowercase slug in the rail.
 		expect(labels.every((label) => label !== label.toLowerCase())).toBe(true);
+		// Unknown/custom providers fall back to a decorative monogram tile.
+		for (const button of buttons.slice(1)) {
+			const mark = button.querySelector('[data-provider-mark="compact"]');
+			expect(mark?.getAttribute("aria-hidden")).toBe("true");
+			expect((mark?.textContent ?? "").trim().length).toBeGreaterThan(0);
+		}
 		// The scope row is omitted when there is no scope action to offer.
 		expect(document.querySelector("[data-picker-filter-bar]")).toBeNull();
 		// The long model name is the active current row and renders in full text.
@@ -3384,11 +3422,13 @@ export const OperatorCatalogNarrow: Story = {
 		await screen.findAllByRole("option", undefined, SLOW);
 		expect(screen.getAllByRole("option")).toHaveLength(48);
 		expect(document.querySelector("[data-picker-provider-nav]")).not.toBeNull();
-		expect(
-			screen.getByRole("checkbox", {
-				name: "Show all supported models (228 need sign-in)",
-			}),
-		).toBeTruthy();
+		const scope = screen.getByRole("button", {
+			name: "Show all supported models (228 need sign-in)",
+		});
+		expect(scope.getAttribute("aria-pressed")).toBe("false");
+		expect(scope.querySelector("[data-picker-scope-label]")?.textContent).toBe(
+			"Show all supported models (228 need sign-in)",
+		);
 	},
 };
 

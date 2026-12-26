@@ -961,7 +961,7 @@ test("native drive selectors exist in the source that renders them", () => {
 	// marks and presses that checkbox instead.
 	assert.match(
 		pickers,
-		/<PickerCheck\s+checked=\{persistDefault\}\s+disabled=\{unconfirmedModel\}/,
+		/<Switch\s+id=\{persistSwitchId\}\s+checked=\{persistDefault\}\s+disabled=\{unconfirmedModel\}/,
 	);
 	assert(
 		/default/i.test(
@@ -981,12 +981,14 @@ test("native drive selectors exist in the source that renders them", () => {
 	);
 	assert.match(
 		pickers,
-		/<PickerCheck\s+checked=\{persistDefault\}\s+disabled=\{unconfirmedModel\}\s+onCheckedChange=\{onPersistDefaultChange\}/,
-		"the persist checkbox is the control that invokes the default save",
+		/<Switch\s+id=\{persistSwitchId\}\s+checked=\{persistDefault\}\s+disabled=\{unconfirmedModel\}\s+aria-description=\{persistExplanation\}\s+onCheckedChange=\{onPersistDefaultChange\}/,
+		"the persist switch is the control that invokes the default save",
 	);
 	assert(
 		drive.includes("mark-save") &&
-			drive.includes("[role=dialog] [role=checkbox]") &&
+			drive.includes(
+				"[role=dialog] [role=checkbox], [role=dialog] [role=switch]",
+			) &&
 			!/set current model as default/i.test(drive),
 		"the drive's explicit save gesture presses the persist checkbox, not the deleted button",
 	);

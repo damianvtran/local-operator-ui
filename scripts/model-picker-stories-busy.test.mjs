@@ -49,6 +49,8 @@ for (const key of [
 	"MutationObserver",
 	"NodeFilter",
 	"HTMLInputElement",
+	/* Radix Switch's form-reset effect reads `HTMLFormElement` on mount. */
+	"HTMLFormElement",
 	"localStorage",
 	"navigator",
 	"getComputedStyle",

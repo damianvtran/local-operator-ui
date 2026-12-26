@@ -41,7 +41,7 @@ import {
 } from "@shared/components/ui/popover";
 import { Tooltip } from "@shared/components/ui/tooltip";
 import { cn } from "@shared/lib/utils";
-import { Check, History, Search, X } from "lucide-react";
+import { Check, History, LayoutGrid, Search, X } from "lucide-react";
 import {
 	type FC,
 	type FormEvent,
@@ -57,6 +57,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { ProviderMark } from "../../providers/provider-row";
 
 export type PickerOption = {
 	/** Stable key and the value handed to `onPick`. */
@@ -1054,6 +1055,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				 * it posts, and the label beside it is catalogue copy a locale may reword.
 				 */
 				data-option-value={option.value}
+				data-picker-model-row={modelRow ? "" : undefined}
 				title={modelRow ? `${option.label} — ${option.value}` : undefined}
 				onMouseEnter={() => onHover(index)}
 				onMouseDown={(event) => {
@@ -1070,14 +1072,24 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				 */
 				className={cn(
 					modelRow
-						? "relative flex h-8 min-h-8 items-center gap-1 rounded-sm px-1.5"
+						? "relative flex h-8 min-h-8 items-center gap-1 rounded-sm px-1"
 						: cn(
 								"flex items-start gap-3 rounded-sm py-1.5",
 								quick ? "min-h-8 items-center px-2.5" : "px-2",
 							),
-					!anchored && isActive && "bg-sunken",
+					/*
+					 * MODEL rows carry their pointer/active/pending fills in
+					 * `styles/index.css` (`[data-picker-model-row]`): one 6%/11%
+					 * ink-mix step toward the theme ink on whichever well the row
+					 * is drawn on, so the selection is a filled target rather than
+					 * an always-on 1px perimeter. Both placements (anchored and the
+					 * centered fallback) paint that same treatment; glass keeps its
+					 * translucent 5%/10% step.
+					 */
+					!modelRow && !anchored && isActive && "bg-sunken",
 					// Keep the keyboard target legible even if the selected theme's tint is subtle.
 					quick &&
+						!modelRow &&
 						!anchored &&
 						isActive &&
 						"outline-solid outline-1 -outline-offset-1 outline-control",
@@ -1090,14 +1102,19 @@ export const PickerRow: FC<PickerRowProps> = memo(
 					 * half a hover mark is a defect of its own - while the cursor and the
 					 * reason stay.
 					 */
-					!anchored &&
+					!modelRow &&
+						!anchored &&
 						isHovered &&
 						!isActive &&
 						!option.disabled &&
 						"bg-accent-wash",
 					// The structural half of both marks; see the block comment above for
-					// why the wash alone is not enough in every theme.
-					!anchored &&
+					// why the wash alone is not enough in every theme. Model rows are
+					// measured against their actual well in `scripts/contrast-contract.mjs`
+					// instead (`[data-picker-model-row]`), so they take the filled
+					// treatment and no perimeter.
+					!modelRow &&
+						!anchored &&
 						(isPicked || (isHovered && !isActive && !option.disabled)) &&
 						"outline-solid outline-1 -outline-offset-1 outline-control",
 					option.disabled && "text-ink-disabled",
@@ -1112,7 +1129,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 								className="pointer-events-none absolute inset-x-2 bottom-0 h-px bg-hairline"
 							/>
 						)}
-						<span className="flex size-4 shrink-0 items-center justify-center">
+						<span className="flex size-3.5 shrink-0 items-center justify-center">
 							{option.current ? (
 								currentCheck
 							) : modelRecentCue ? (
@@ -1146,7 +1163,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 						{modelShowRoute ? (
 							<span
 								data-picker-route-track=""
-								className="flex w-[74px] shrink-0 items-center justify-end gap-1.5"
+								className="flex w-20 shrink-0 items-center justify-end gap-1.5"
 							>
 								{isPicked ? (
 									<Spinner size="sm" label={busyLabel} />
@@ -1370,7 +1387,6 @@ export const PickerHost: FC<PickerHostProps> = ({
 	const anchor =
 		origin?.isConnected && origin.getClientRects().length ? origin : null;
 	const anchorRef = useMemo(() => ({ current: anchor }), [anchor]);
-	const anchored = isQuick && !!anchor;
 	const dismissedOutsideRef = useRef(false);
 	const previousFocusRef = useRef<HTMLElement | null>(null);
 	/*
@@ -2382,7 +2398,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 							aria-label={t("ui.chat.pickers.models.filter_by_provider")}
 							data-picker-provider-nav=""
 							className={cn(
-								"m-0 flex max-h-[320px] w-[132px] min-w-0 shrink-0 flex-col gap-0 overflow-y-auto overscroll-contain border-0 p-0",
+								"m-0 flex max-h-[320px] w-[140px] min-w-0 shrink-0 flex-col gap-0 overflow-y-auto overscroll-contain border-0 p-0",
 								"@max-[400px]/modelpicker:h-8 @max-[400px]/modelpicker:max-h-8 @max-[400px]/modelpicker:w-full @max-[400px]/modelpicker:max-w-full @max-[400px]/modelpicker:shrink-0 @max-[400px]/modelpicker:flex-row @max-[400px]/modelpicker:items-center @max-[400px]/modelpicker:gap-1 @max-[400px]/modelpicker:overflow-x-auto @max-[400px]/modelpicker:overflow-y-hidden",
 							)}
 						>
@@ -2407,28 +2423,57 @@ export const PickerHost: FC<PickerHostProps> = ({
 										onClick={() => activateProvider(item.id)}
 										onKeyDown={(event) => onProviderKeyDown(event, item.id)}
 										className={cn(
-											"flex h-8 min-h-8 w-full shrink-0 items-center gap-1 rounded-sm px-1.5 text-start text-body-sm focus-visible:outline-offset-[-1.5px]",
-											"@max-[400px]/modelpicker:w-auto",
+											"flex h-8 min-h-8 w-full shrink-0 items-center gap-1 rounded-sm px-1 text-start text-meta focus-visible:outline-offset-[-1.5px]",
+											"@max-[400px]/modelpicker:h-6 @max-[400px]/modelpicker:min-h-6 @max-[400px]/modelpicker:w-auto",
 											pressed
 												? "font-medium text-ink"
 												: "font-normal text-ink-muted",
-											!anchored && pressed && "bg-sunken",
-											!anchored && !pressed && "hover:bg-accent-wash",
 										)}
 									>
+										<span className="relative me-1 flex size-5 shrink-0 items-center justify-center @max-[400px]/modelpicker:me-0 @max-[400px]/modelpicker:size-[18px]">
+											{item.id === "all" ? (
+												<span
+													data-picker-provider-mark="all"
+													aria-hidden="true"
+													className="flex size-5 items-center justify-center @max-[400px]/modelpicker:size-[18px]"
+												>
+													<LayoutGrid
+														aria-hidden="true"
+														className="size-4 @max-[400px]/modelpicker:size-3"
+													/>
+												</span>
+											) : (
+												<ProviderMark compact id={item.id} brand={item.label} />
+											)}
+											{item.current && (
+												/*
+												 * ONE earned status mark: a 12px accent circle on
+												 * the mark's lower logical-end corner. The name
+												 * stays the control's visible label; this only
+												 * announces which provider is in force (the
+												 * localized "current" name the inline check
+												 * used to carry).
+												 */
+												<span
+													data-picker-current-badge=""
+													role="img"
+													aria-label={t("ui.chat.pickers.picker_host.current")}
+													className="absolute -end-[3px] -bottom-[3px] flex size-3 items-center justify-center rounded-full bg-accent text-on-accent"
+												>
+													<Check
+														aria-hidden="true"
+														className="size-2.5"
+														strokeWidth={3}
+													/>
+												</span>
+											)}
+										</span>
 										<span
 											data-picker-provider-name=""
 											className="min-w-0 flex-1 truncate @max-[400px]/modelpicker:flex-none"
 										>
 											{item.label}
 										</span>
-										{item.current && (
-											<Check
-												data-picker-current-check=""
-												className="size-3.5 shrink-0"
-												aria-label={t("ui.chat.pickers.picker_host.current")}
-											/>
-										)}
 										<span
 											data-picker-provider-count=""
 											className={cn(
@@ -2731,7 +2776,10 @@ export const PickerHost: FC<PickerHostProps> = ({
 	const searchInput = (
 		<div className="relative">
 			<Search
-				className="-translate-y-1/2 pointer-events-none absolute top-1/2 start-2.5 size-4 text-ink-dim"
+				className={cn(
+					"-translate-y-1/2 pointer-events-none absolute top-1/2 start-2.5 size-4",
+					isModel ? "text-ink-muted" : "text-ink-dim",
+				)}
 				aria-hidden="true"
 			/>
 			<Input
@@ -2775,8 +2823,16 @@ export const PickerHost: FC<PickerHostProps> = ({
 				}
 				className={cn(
 					"ps-8",
-					isQuick && "h-8 rounded-sm border-0 pe-2.5 text-body-sm caret-ink",
-					isQuick && !anchor && "bg-sunken",
+					isQuick && "h-8 rounded-sm border-0 pe-2.5 caret-ink",
+					isModel
+						? "text-body placeholder:text-ink-muted @max-[400px]/modelpicker:text-body-sm"
+						: isQuick && "text-body-sm",
+					/*
+					 * Model's field is the anchored shell's quieter elevated/sunken
+					 * mix on both placements (styles/index.css, model-only). The
+					 * other quick pickers keep their sunken fallback field.
+					 */
+					isQuick && !anchor && !isModel && "bg-sunken",
 				)}
 				autoComplete="off"
 				spellCheck={false}
@@ -2988,9 +3044,15 @@ export const PickerHost: FC<PickerHostProps> = ({
 									</Button>
 								</div>
 								{filterBar && (
+									/*
+									 * No horizontal padding here: the scope button's OWN 6px
+									 * inline padding is the inset, so its glyph and the detail /
+									 * default labels below it share one visible start edge
+									 * (well padding 4px + 6px).
+									 */
 									<div
 										data-picker-filter-bar=""
-										className="mt-1 min-w-0 shrink-0 px-1.5"
+										className="mt-1 min-w-0 shrink-0"
 									>
 										{filterBar}
 									</div>
@@ -3024,10 +3086,21 @@ export const PickerHost: FC<PickerHostProps> = ({
 									data-picker-model-detail=""
 									title={modelDetailTitle}
 									className={cn(
-										"mt-1 flex h-6 min-h-6 shrink-0 items-center gap-1.5 px-1.5 text-meta",
+										"relative mt-1 flex h-6 min-h-6 shrink-0 items-center gap-1.5 px-1.5 text-meta",
 										modelDetailBusy ? "text-ink-muted" : "text-ink-muted",
 									)}
 								>
+									{/*
+									 * ONE inset hairline marking the top of the
+									 * contextual facts, drawn inside the existing 24px
+									 * line so the list -> facts -> persistent setting read
+									 * adds no layout row.
+									 */}
+									<span
+										aria-hidden="true"
+										data-picker-detail-divider=""
+										className="pointer-events-none absolute inset-x-1.5 top-0 h-px bg-hairline"
+									/>
 									{modelDetailBusy && <Spinner size="xs" />}
 									<span
 										data-picker-model-detail-text=""
@@ -3040,7 +3113,12 @@ export const PickerHost: FC<PickerHostProps> = ({
 									)}
 								</div>
 								{toolbar && (
-									<div className="flex min-h-6 shrink-0 items-center px-1.5">
+									/*
+									 * No horizontal padding here: the default row's own 6px
+									 * inset is the gutter, so its label starts on the same
+									 * edge as the detail line above (well padding 4px + 6px).
+									 */
+									<div className="flex min-h-6 shrink-0 items-center">
 										{toolbar}
 									</div>
 								)}

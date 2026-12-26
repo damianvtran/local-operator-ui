@@ -3,17 +3,42 @@ import type { ReactNode } from "react";
 import { providerLogo } from "../../assets/provider-logos";
 import { monogramOf } from "./provider-catalog";
 
-/** The adjacent label names the service. Keep the artwork decorative, with
+/**
+ * The adjacent label names the service. Keep the artwork decorative, with
  * its own white backing so dark ink survives every application theme. Only
- * unknown or custom providers need a monogram. */
-export function ProviderMark({ id, brand }: { id: string; brand: string }) {
+ * unknown or custom providers need a monogram.
+ *
+ * `compact` is the Model picker's provider-rail mark: the same resolver and
+ * artwork at a 20px tile with a 14px image (18/12 inside the narrow strip via
+ * the `modelpicker` container query), because the rail sits beside a 32px row
+ * and a 32px tile would out-weigh the model names. Leaving it off keeps the
+ * onboarding/settings tile (32px/20px) exactly as it was.
+ */
+export function ProviderMark({
+	id,
+	brand,
+	compact = false,
+}: { id: string; brand: string; compact?: boolean }) {
 	const logo = providerLogo(id);
 	return (
 		<span
 			aria-hidden="true"
+			data-provider-mark={compact ? "compact" : undefined}
 			className={cn(
-				"flex size-8 shrink-0 items-center justify-center rounded-md",
-				logo ? "bg-white" : "bg-elevated font-medium text-body-sm text-ink",
+				"flex shrink-0 items-center justify-center",
+				compact
+					? cn(
+							"size-5 rounded-sm @max-[400px]/modelpicker:size-[18px]",
+							logo
+								? "bg-white"
+								: "bg-elevated font-medium text-meta-sm text-ink",
+						)
+					: cn(
+							"size-8 rounded-md",
+							logo
+								? "bg-white"
+								: "bg-elevated font-medium text-body-sm text-ink",
+						),
 			)}
 		>
 			{logo ? (
@@ -21,7 +46,10 @@ export function ProviderMark({ id, brand }: { id: string; brand: string }) {
 					src={logo}
 					alt=""
 					draggable={false}
-					className="size-5 object-contain"
+					className={cn(
+						"object-contain",
+						compact ? "size-3.5 @max-[400px]/modelpicker:size-3" : "size-5",
+					)}
 				/>
 			) : (
 				monogramOf(brand)

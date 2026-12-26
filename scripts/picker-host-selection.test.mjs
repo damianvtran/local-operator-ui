@@ -57,6 +57,8 @@ globalise("navigator", dom.window.navigator);
 globalise("localStorage", dom.window.localStorage);
 globalise("HTMLElement", dom.window.HTMLElement);
 globalise("HTMLInputElement", dom.window.HTMLInputElement);
+/* Radix Switch's form-reset effect reads `HTMLFormElement` on mount. */
+globalise("HTMLFormElement", dom.window.HTMLFormElement);
 globalise("Element", dom.window.Element);
 globalise("Node", dom.window.Node);
 globalise("NodeFilter", dom.window.NodeFilter);
@@ -753,8 +755,20 @@ test("anchored quick pickers wear the glass overlay, inset well, header close an
 			const selected = () =>
 				panel().querySelector('[role="option"][aria-selected="true"]');
 			assert.ok(!toolbar().classList.contains("divider-inset"));
-			assert.ok(selected().classList.contains("bg-sunken"));
-			assert.ok(selected().classList.contains("outline-control"));
+			if (kind === "model") {
+				/*
+				 * R3: Model rows paint their filled pointer/active state from the
+				 * stylesheet (`[data-picker-model-row]`) on whichever well they sit
+				 * on; the dialog's `outline-control` box was the legacy wireframe
+				 * and is gone from Model in BOTH placements.
+				 */
+				assert.ok(selected().hasAttribute("data-picker-model-row"));
+				assert.ok(!selected().classList.contains("bg-sunken"));
+				assert.ok(!selected().classList.contains("outline-control"));
+			} else {
+				assert.ok(selected().classList.contains("bg-sunken"));
+				assert.ok(selected().classList.contains("outline-control"));
+			}
 			if (kind === "model") {
 				// Compact model rows sit directly in the listbox with no group
 				// wrappers and no inter-row gap.
