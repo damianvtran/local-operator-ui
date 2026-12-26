@@ -32,7 +32,15 @@ import { Skeleton } from "@shared/components/ui/skeleton";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { type Query, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type FC, useCallback, useEffect, useRef, useState } from "react";
+import {
+	type FC,
+	Fragment,
+	useCallback,
+	useEffect,
+	useId,
+	useRef,
+	useState,
+} from "react";
 import {
 	type UsageResetResult,
 	usageResetResultSchema,
@@ -47,6 +55,7 @@ import {
 	type ResetAccount,
 	type ResetStates,
 	type ResetTone,
+	type SpendRunRateView,
 	type StatusTone,
 	type UsagePayload,
 	type UsageReport,
@@ -337,6 +346,74 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 };
 
 /**
+ * One estimated run-rate line attached directly beneath the spend row it
+ * measures (its key/user spend `detail`, or wallet balance for drawdown).
+ *
+ * A bottom-of-card footer sat below `Total spend` (account/org lifetime spend)
+ * on OpenRouter, which visually attributed a key-scoped burn rate to lifetime
+ * spend. Binding the lane to the spend row's own grid column carries that scope
+ * spatially, so the full translated hint only needs to be one hover (`title`)
+ * or screen-reader (`aria-describedby` on the named group) away rather than a
+ * repeated prose paragraph on every card. Figures never shrink or ellipsize;
+ * only the label truncates defensively if a locale runs long.
+ *
+ * Its own FC so `useId()` runs per lane rather than inside a `.map` callback.
+ * When `attached` is false the outer element is a `<div>` (never a stray `<li>`
+ * outside `<ul>`) for the non-attached fallback after the rows list.
+ */
+const RunRateLane: FC<{ rr: SpendRunRateView; attached: boolean }> = ({
+	rr,
+	attached,
+}) => {
+	useI18nLocale();
+	const hintId = useId();
+	const hint =
+		rr.scope === "key"
+			? t("ui.chat.pickers.usage_view.run_rate_key_hint")
+			: t("ui.chat.pickers.usage_view.run_rate_account_hint");
+	const content = (
+		/* biome-ignore lint/a11y/useSemanticElements: a fieldset draws default border, padding, and min-inline-size that would break the 20.2px single-line lane inside <ul>; role="group" only gives the label and figures one accessible name. */
+		<span
+			role="group"
+			aria-label={t("ui.chat.pickers.usage_view.spend_run_rates")}
+			aria-describedby={hintId}
+			title={hint}
+			className={cn(
+				"min-w-0 items-baseline",
+				attached
+					? "col-span-4 col-start-2 flex gap-x-3 text-meta"
+					: "flex w-full justify-between gap-x-3 text-meta",
+			)}
+		>
+			<span className={cn("min-w-0 truncate text-ink-dim")}>
+				{t("ui.chat.pickers.usage_view.daily_run_rate")}
+			</span>
+			<span
+				className={cn(
+					"shrink-0 whitespace-nowrap font-mono text-mono-sm tabular-nums",
+				)}
+			>
+				<span className={cn("text-ink-muted")}>{rr.dailyText}</span>
+				<span className={cn("text-ink-dim")}>{" · "}</span>
+				<span className={cn("text-ink-dim")}>{rr.monthlyText}</span>
+			</span>
+			<span id={hintId} className={cn("sr-only")}>
+				{hint}
+			</span>
+		</span>
+	);
+	return attached ? (
+		<li className={cn(ROW_GRID, "pt-0 pb-0.5")} title={hint}>
+			{content}
+		</li>
+	) : (
+		<div className={cn("mt-1.5 flex min-w-0 items-baseline")} title={hint}>
+			{content}
+		</div>
+	);
+};
+
+/**
  * What the block needs to draw and drive one account's reset.
  *
  * Passed in rather than owned here because the state machine, the mutation and
@@ -445,6 +522,23 @@ export const ProviderBlockView: FC<{
 		resetState.phase === "confirm" || resetState.phase === "busy";
 	const busy = resetState.phase === "busy";
 	const credits = block.report.resets_available ?? 0;
+	/* Bind the estimated rate to the spend stream it estimates, never to an
+	 * adjacent balance or lifetime `Total spend` row. Account scope prefers
+	 * Radient's own `user-spend` and otherwise the first row carrying spend
+	 * context (`detail`, e.g. DeepSeek's paid/granted balance split); an unknown
+	 * anchor falls back below the list rather than guessing a row. */
+	const runRateAnchorId = (() => {
+		if (!block.spendRunRate) return null;
+		const ids = new Set(block.rows.map((r) => r.limit.id));
+		if (block.spendRunRate.scope === "key") {
+			if (ids.has("openrouter:spend")) return "openrouter:spend";
+			if (ids.has("radient:key-spend")) return "radient:key-spend";
+			return null; // fallback at bottom of rows
+		}
+		if (ids.has("radient:user-spend")) return "radient:user-spend";
+		const firstDetail = block.rows.find((r) => r.detail !== "");
+		return firstDetail ? firstDetail.limit.id : null; // e.g. DeepSeek balance drawdown
+	})();
 	return (
 		<section
 			ref={sectionRef}
@@ -723,11 +817,12 @@ export const ProviderBlockView: FC<{
 			{block.rows.length > 0 ? (
 				<ul className={cn("pt-1.5")}>
 					{block.rows.map((row) => (
-						<LimitRowView
-							key={row.limit.id}
-							row={row}
-							degraded={block.degraded}
-						/>
+						<Fragment key={row.limit.id}>
+							<LimitRowView row={row} degraded={block.degraded} />
+							{block.spendRunRate && runRateAnchorId === row.limit.id && (
+								<RunRateLane rr={block.spendRunRate} attached />
+							)}
+						</Fragment>
 					))}
 				</ul>
 			) : (
@@ -739,47 +834,8 @@ export const ProviderBlockView: FC<{
 					</p>
 				)
 			)}
-			{block.spendRunRate && (
-				/* Derived estimates, not quota meters: no bars and no status dots,
-				   separated from measured windows by a decorative hairline. */
-				<section
-					className={cn("mt-2 border-hairline border-t pt-2")}
-					aria-label={t("ui.chat.pickers.usage_view.spend_run_rates")}
-					title={
-						block.spendRunRate.scope === "key"
-							? t("ui.chat.pickers.usage_view.run_rate_key_hint")
-							: t("ui.chat.pickers.usage_view.run_rate_account_hint")
-					}
-				>
-					<div
-						className={cn("flex items-baseline justify-between gap-3 py-0.5")}
-					>
-						<span className={cn("text-body-sm text-ink-muted")}>
-							{t("ui.chat.pickers.usage_view.daily_run_rate")}
-						</span>
-						<span
-							className={cn(
-								"font-mono text-mono-sm text-ink-muted tabular-nums",
-							)}
-						>
-							{block.spendRunRate.dailyText}
-						</span>
-					</div>
-					<div
-						className={cn("flex items-baseline justify-between gap-3 py-0.5")}
-					>
-						<span className={cn("text-body-sm text-ink-muted")}>
-							{t("ui.chat.pickers.usage_view.monthly_run_rate")}
-						</span>
-						<span
-							className={cn(
-								"font-mono text-mono-sm text-ink-muted tabular-nums",
-							)}
-						>
-							{block.spendRunRate.monthlyText}
-						</span>
-					</div>
-				</section>
+			{block.spendRunRate && runRateAnchorId === null && (
+				<RunRateLane rr={block.spendRunRate} attached={false} />
 			)}
 		</section>
 	);

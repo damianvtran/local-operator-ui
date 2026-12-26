@@ -1323,7 +1323,7 @@ export const RadientKeySpendRunRate: Story = {
 	},
 };
 
-/** Older backend or insufficient data: no run-rate footer and no `detail` lines. */
+/** Older backend or insufficient data: no run-rate lane and no `detail` lines. */
 export const SpendRunRateUnavailable: Story = {
 	args: (() => {
 		// Older cached reports omit `spend_run_rate` outright rather than nulling it.
@@ -1361,8 +1361,8 @@ export const SpendRunRateUnavailable: Story = {
 
 /**
  * Enough accounts to overflow the dialog's `min(60vh, 520px)` scroll box, with a
- * Radient card last: scrolling to the end shows the card's run-rate footer with
- * the dialog's 16px bottom inset rather than flush against the footer divider.
+ * Radient card last: scrolling to the end shows the card's attached run-rate
+ * lane with the dialog's 16px bottom inset rather than flush against the footer divider.
  */
 export const SpendRunRatesOverflow: Story = {
 	args: {
