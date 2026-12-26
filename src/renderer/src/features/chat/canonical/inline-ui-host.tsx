@@ -9,6 +9,7 @@ import {
 import { InlineCartesianChart } from "./inline-cartesian-chart";
 import { InlineDonutChart } from "./inline-donut-chart";
 import { InlineHeatmapChart } from "./inline-heatmap-chart";
+import { InlineImageGrid } from "./inline-image-grid";
 import { useInlineProviderLoginHost } from "./inline-provider-login-host-context";
 import { InlineProviderLoginPlaceholder } from "./inline-provider-login-placeholder";
 import { InlineProviderLoginSettingsFallback } from "./inline-provider-login-settings-fallback";
@@ -102,7 +103,8 @@ function ProviderLoginGate({ value }: { value: InlineProviderLogin }) {
 export const InlineUiHost = memo(function InlineUiHost({
 	value,
 	slot,
-}: { value: InlineUi; slot?: string }) {
+	localImages,
+}: { value: InlineUi; slot?: string; localImages?: boolean }) {
 	switch (value.type) {
 		case "bar":
 		case "line":
@@ -147,6 +149,8 @@ export const InlineUiHost = memo(function InlineUiHost({
 			return <InlineComputerSetupCard slot={slot} value={value} />;
 		case "provider-login":
 			return <ProviderLoginGate value={value} />;
+		case "image_grid":
+			return <InlineImageGrid value={value} localImages={localImages} />;
 		default: {
 			const exhaustive: never = value;
 			return exhaustive;

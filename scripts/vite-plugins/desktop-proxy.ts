@@ -81,6 +81,9 @@ export function desktopProxyPlugin(): Plugin {
 					const diffBindings =
 						requestUrl.searchParams.get("diff_bindings") ?? "";
 					const inlineUi = requestUrl.searchParams.get("inline_ui") === "1";
+					const inlineUiImageGrid =
+						inlineUi &&
+						requestUrl.searchParams.get("inline_ui_image_grid") === "1";
 					const journalOrder = requestUrl.searchParams.get("journal_order");
 					const peerJournalSource = requestUrl.searchParams.get(
 						"peer_journal_source",
@@ -138,6 +141,7 @@ export function desktopProxyPlugin(): Plugin {
 						"http://127.0.0.1:1111";
 					const query = new URLSearchParams();
 					if (inlineUi) query.set("inline_ui", "1");
+					if (inlineUiImageGrid) query.set("inline_ui_image_grid", "1");
 					if (epoch) query.set("epoch", epoch);
 					if (afterSeq > 0) query.set("after_seq", String(afterSeq));
 					/*
