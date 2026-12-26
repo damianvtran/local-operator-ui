@@ -1,0 +1,49 @@
+{
+ "auditor": "i18n-auditor",
+ "model": "radient/auto",
+ "instance": "388895c51e7c-r3-uk",
+ "locale": "uk",
+ "namespace": "ui.chat.pickers",
+ "status": "passed",
+ "date": "2026-12-26",
+ "sha256": {
+  "en": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+  "uk": "321c3968208b790eb5c1bdb5a07e01f216798d7a49b2f93bf3c148abfd16adde"
+ },
+ "findings": [
+  {
+   "severity": "nit",
+   "key": "ui.chat.pickers.models.set_default_compact",
+   "current": "Типово для нових сесій",
+   "reason": "Verbless compact label ('Default for new sessions'): the shortest finite-verb forms exceed the 228 px box ('Зробити типовим для нових сесій' 228.80 px, 'Зробити типовою для нових сесій' 229.27 px), so the omission is fit-forced. Same elliptical pattern as the shipped fr/es/ru compact labels; the switch control, the title explanation and the full label above 400 px carry the action."
+  }
+ ],
+ "observations": [
+  "set_current_default fits at 384.95 px of the 396 px box (11.05 px slack) - tightest of the four new locales but no overflow; full meaning including 'Також' is preserved."
+ ],
+ "independence": "Independent audit: the auditor wrote none of these translations and edited nothing in the catalogues. Translated by i18n-translator (radient/auto, commit a2f009a975); audited here by i18n-auditor (radient/auto) in session 388895c51e7c.",
+ "scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales after origin/main was merged (a0a47edee0); only those 11 keys per locale were read, against the 782-key English source and the locale's existing 771-key pickers catalogue register. No style guide exists for ar/ko/pt/uk (i18n/style-guides has only en/es/fr/hi/ru/ur/vi/zh-CN); glossary.md has no ar/ko/pt/uk rows, so register was judged from the shipped catalogues and the English .context.json sidecars.",
+ "measurements": {
+  "method": "DOM probe: getBoundingClientRect().width of nowrap inline-block spans, font 400 14px system-ui,-apple-system,'Segoe UI',Roboto, in the Local Operator desktop app browser host (ui); the probe reproduced the calibration references to 0.01 px (en 349.55/181.97, es 384.78/217.35, fr 373.77/218.23, ru 388.88/223.94) and the translator's four values",
+  "labels": [
+   "ui.chat.pickers.models.set_current_default",
+   "ui.chat.pickers.models.set_default_compact"
+  ],
+  "box_px": {
+   "set_current_default": 396,
+   "set_default_compact": 228
+  },
+  "measured_px": {
+   "set_current_default": 384.95,
+   "set_default_compact": 158.47
+  },
+  "source": "box widths from the implementation: full label in the 472 px picker frame (396 px label cell), compact label at the 320 px viewport (228 px label cell)",
+  "alternatives_px": {
+   "Зробити типовим для нових сесій": 228.8,
+   "Зробити типовою для нових сесій": 229.27,
+   "Призначити типовою для нових сесій": 253.77,
+   "Зробити типово для нових сесій (idiomatically weak: adverb after the verb)": 218.28,
+   "Типовою для нових сесій (no verb, instrumental)": 169.46
+  }
+ }
+}

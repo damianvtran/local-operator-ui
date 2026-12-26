@@ -1,0 +1,35 @@
+{
+ "auditor": "i18n-auditor",
+ "model": "radient/auto",
+ "instance": "388895c51e7c-r3-ko",
+ "locale": "ko",
+ "namespace": "ui.chat.pickers",
+ "status": "passed",
+ "date": "2026-12-26",
+ "sha256": {
+  "en": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+  "ko": "e8063886cbaac5a990d54e3ba7fc806cf4ae0224877f78c8bf1dc172016d7aa1"
+ },
+ "findings": [],
+ "observations": [
+  "Plural uses the single CLDR 'other' arm with {count, number, ::group-off}개, matching the shipped 모델 N개 convention. No findings."
+ ],
+ "independence": "Independent audit: the auditor wrote none of these translations and edited nothing in the catalogues. Translated by i18n-translator (radient/auto, commit a2f009a975); audited here by i18n-auditor (radient/auto) in session 388895c51e7c.",
+ "scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales after origin/main was merged (a0a47edee0); only those 11 keys per locale were read, against the 782-key English source and the locale's existing 771-key pickers catalogue register. No style guide exists for ar/ko/pt/uk (i18n/style-guides has only en/es/fr/hi/ru/ur/vi/zh-CN); glossary.md has no ar/ko/pt/uk rows, so register was judged from the shipped catalogues and the English .context.json sidecars.",
+ "measurements": {
+  "method": "DOM probe: getBoundingClientRect().width of nowrap inline-block spans, font 400 14px system-ui,-apple-system,'Segoe UI',Roboto, in the Local Operator desktop app browser host (ui); the probe reproduced the calibration references to 0.01 px (en 349.55/181.97, es 384.78/217.35, fr 373.77/218.23, ru 388.88/223.94) and the translator's four values",
+  "labels": [
+   "ui.chat.pickers.models.set_current_default",
+   "ui.chat.pickers.models.set_default_compact"
+  ],
+  "box_px": {
+   "set_current_default": 396,
+   "set_default_compact": 228
+  },
+  "measured_px": {
+   "set_current_default": 224.81,
+   "set_default_compact": 132.47
+  },
+  "source": "box widths from the implementation: full label in the 472 px picker frame (396 px label cell), compact label at the 320 px viewport (228 px label cell)"
+ }
+}

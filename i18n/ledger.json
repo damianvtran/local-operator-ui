@@ -171350,29 +171350,31 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "9028f3583d7f8fae1888f0fc6760439ccf4a6376372c1cb9302a2a386323be1d",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "3ee2916a06402e5e10cfaf78c9bddf7b3bcf18df170a445c0cd8b6f95462f62c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) added the 11 missing ui.chat.pickers.models.* keys at a2f009a975 after the origin/main merge; independent i18n-auditor audit (radient/auto) at 388895c51e7c."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "radient/auto",
+					"date": "2026-12-26",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_chat_pickers",
+					"instance": "388895c51e7c-r3-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_pickers.json",
-					"receipt_sha256": "f6ca0753aa07a497486897085bdccfcbf21c0067fdd2928c09d00adf2a2ef775",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 22e21df1a060… certified by d500b4018780-ui-ar-ui_chat_pickers.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/388895c51e7c-r3-ar.json",
+					"receipt_sha256": "871f016e6f1fdcd591c2b97b942814ed5abc6234df45cc1e7a88acd551a03b2b",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
+					"note": "Clean: placeholders, ar CLDR plural arms (zero/one/two/few/many/other), NFC, no manual bidi controls, U+060C comma, key parity/order verified; labels 295.80/184.95 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
 				}
 			],
 			"status": "audited",
@@ -171396,6 +171398,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_chat_pickers.json",
 							"receipt_sha256": "0d59766762112e959ad3aa62f15ea564e46d8a7d4fac2f8bbbe5f0f95931b2e3",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "9028f3583d7f8fae1888f0fc6760439ccf4a6376372c1cb9302a2a386323be1d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_chat_pickers",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_pickers.json",
+							"receipt_sha256": "f6ca0753aa07a497486897085bdccfcbf21c0067fdd2928c09d00adf2a2ef775",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 22e21df1a060… certified by d500b4018780-ui-ar-ui_chat_pickers.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -183109,29 +183134,31 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "fbab3f66bcfa9bfdcea74a2ba29ce26f78ee8f068758cda1680f41095bc0576d",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "e8063886cbaac5a990d54e3ba7fc806cf4ae0224877f78c8bf1dc172016d7aa1",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) added the 11 missing ui.chat.pickers.models.* keys at a2f009a975 after the origin/main merge; independent i18n-auditor audit (radient/auto) at 388895c51e7c."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "radient/auto",
+					"date": "2026-12-26",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_chat_pickers",
+					"instance": "388895c51e7c-r3-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_pickers.json",
-					"receipt_sha256": "de209636403df0bea21eff931b293e4dcb8f562a39e5b0a623e5f0737e98d799",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 1d067a0f177f… certified by d500b4018780-ui-ko-ui_chat_pickers.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/388895c51e7c-r3-ko.json",
+					"receipt_sha256": "0d8fcc568cc4ab9a0dbb5153aee28790e0ea0909e2fe520ed1f5ac4c523cbd35",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
+					"note": "Clean: placeholders, ko other arm, NFC, key parity/order verified; labels 224.81/132.47 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
 				}
 			],
 			"status": "audited",
@@ -183155,6 +183182,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_chat_pickers.json",
 							"receipt_sha256": "8d6d8c64315c63b7bae23d941efdc02a1757b25fb48538bf09ba7cb05ec0aa81",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "fbab3f66bcfa9bfdcea74a2ba29ce26f78ee8f068758cda1680f41095bc0576d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_chat_pickers",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_pickers.json",
+							"receipt_sha256": "de209636403df0bea21eff931b293e4dcb8f562a39e5b0a623e5f0737e98d799",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 1d067a0f177f… certified by d500b4018780-ui-ko-ui_chat_pickers.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -194877,29 +194927,31 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "94ac065cf26dbeac2db13f5d0720c102bc7cb8e622dff73bd5eca9ff116884fa",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "949bab614b46076c8dc2b7383a04cfee1e001be1241e39979b588748944c623e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) added the 11 missing ui.chat.pickers.models.* keys at a2f009a975 after the origin/main merge; independent i18n-auditor audit (radient/auto) at 388895c51e7c."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
-					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_chat_pickers",
+					"model": "radient/auto",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "388895c51e7c-r3-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_pickers.json",
-					"receipt_sha256": "3b3a17651cdcb0b337fded0f2f1b0caf0ea8c843da17a85fc2b7ab794282e667",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 a5a9c197d240… certified by d500b4018780-ui-pt-ui_chat_pickers.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/388895c51e7c-r3-pt.json",
+					"receipt_sha256": "a8148102dbe08887d6cec45409cb89f3d6f86a9cf13f84fc71143e28af2aeabb",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
+					"note": "NIT: set_current_default omits 'também' to fit (faithful variants 411.33-417.28 px > 396 px), matching shipped es/ru. Labels 360.63/221.95 px fit. No style guide for pt; register from shipped catalogue."
 				}
 			],
 			"status": "audited",
@@ -194923,6 +194975,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_chat_pickers.json",
 							"receipt_sha256": "da1f34704e8314e802387618572aa6b888b38fbbdfd7937b057615c4437a0175",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "94ac065cf26dbeac2db13f5d0720c102bc7cb8e622dff73bd5eca9ff116884fa",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_chat_pickers",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_pickers.json",
+							"receipt_sha256": "3b3a17651cdcb0b337fded0f2f1b0caf0ea8c843da17a85fc2b7ab794282e667",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 a5a9c197d240… certified by d500b4018780-ui-pt-ui_chat_pickers.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -206597,29 +206672,31 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "192540398d02e3e14827324b997c9f64c8e9320abaeed687019d5be6353ef3c9",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "321c3968208b790eb5c1bdb5a07e01f216798d7a49b2f93bf3c148abfd16adde",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) added the 11 missing ui.chat.pickers.models.* keys at a2f009a975 after the origin/main merge; independent i18n-auditor audit (radient/auto) at 388895c51e7c."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
-					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_chat_pickers",
+					"model": "radient/auto",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "388895c51e7c-r3-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_pickers.json",
-					"receipt_sha256": "5df3b0e86b083a291e3d8d997eebf7441b8ded599419b1f9a41e8331664947e2",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 36a2ca77bd38… certified by d500b4018780-ui-uk-ui_chat_pickers.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/388895c51e7c-r3-uk.json",
+					"receipt_sha256": "084d6e3157bc419de38d2ced4cf85f5af4cb763a1598da61e999c87e068e2f4b",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
+					"note": "NIT: set_default_compact is verbless 'Типово для нових сесій' (shortest finite-verb form 228.80 px > 228 px box), same pattern as shipped fr/es/ru. Labels 384.95/158.47 px fit. No style guide for uk."
 				}
 			],
 			"status": "audited",
@@ -206643,6 +206720,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_chat_pickers.json",
 							"receipt_sha256": "22f0e1ff809899b97af472bd45fd8db928cfff3765b68239dced4cd875bf7e82",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "192540398d02e3e14827324b997c9f64c8e9320abaeed687019d5be6353ef3c9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_chat_pickers",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_pickers.json",
+							"receipt_sha256": "5df3b0e86b083a291e3d8d997eebf7441b8ded599419b1f9a41e8331664947e2",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 36a2ca77bd38… certified by d500b4018780-ui-uk-ui_chat_pickers.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
