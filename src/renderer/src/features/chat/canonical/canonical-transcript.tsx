@@ -1122,9 +1122,10 @@ export type CanonicalTranscriptProps = {
 	 * Where the reader was when this paint was stored (the cache's `scroll`).
 	 *
 	 * Applied ONCE, in the mount's layout phase, so the first frame of a return is
-	 * already the reader's own place rather than the bottom. Absent, pinned or a
-	 * row this transcript no longer holds all end at the tail - the scroller's
-	 * default - so a miss costs the reader nothing.
+	 * already the reader's own place rather than the bottom. The paint cache only
+	 * supplies a scrolled-up place measured within its 5-minute TTL. Absent,
+	 * pinned or a row this transcript no longer holds all end at the tail - the
+	 * scroller's default - so a miss costs the reader nothing.
 	 */
 	restoredScroll?: PaintedScroll | null;
 	/**

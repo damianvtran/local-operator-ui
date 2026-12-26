@@ -1168,7 +1168,8 @@ export type TeamBridgePageViewProps = {
 	 */
 	initialQuickView?: TeamBridgeQuickView | null;
 	/**
-	 * The reading position to restore once the timeline has its rows; `null`
+	 * The reading position to restore once the timeline has its rows, already
+	 * validated by `rememberedScroll` against the 5-minute scroll TTL; `null`
 	 * opens at the newest message as before. Applied once per mount.
 	 */
 	initialScroll?: TeamBridgeScrollAnchor | null;
@@ -2459,9 +2460,11 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	 * stick-to-bottom reset has already put the timeline at the newest message, so
 	 * this is the last scroll before paint. It runs ONCE per mount, when the
 	 * remembered row is on screen, then `hold()`s like a reader who scrolled up by
-	 * hand so the next arrival or resize does not yank them down. A remembered row
-	 * the loaded page no longer holds leaves the timeline at the newest message,
-	 * which is the default. A notification's highlight outranks it.
+	 * hand so the next arrival or resize does not yank them down. Only a place
+	 * measured within the last 5 minutes is offered here (`rememberedScroll`);
+	 * after that, a missing anchor, or a remembered row the loaded page no longer
+	 * holds leaves the timeline at the newest message, which is the default. A
+	 * notification's highlight outranks it.
 	 */
 	const scrollRestored = useRef(false);
 	// Captured at mount: the container stops passing it once the restore resolves,
@@ -2503,10 +2506,14 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	 * flushed on unmount, because leaving the page is exactly the moment the last
 	 * position matters. The seed is the restored position, so the mount report
 	 * cannot overwrite a position this mount has not applied yet.
+	 * `scrollAnchorSavedAt` tracks when `scrollAnchor` was measured (or mount,
+	 * when seeded from an already-fresh restored position): unrelated saves such
+	 * as a quickView change or the unmount flush must not freshen it.
 	 */
 	const scrollAnchor = useRef<TeamBridgeScrollAnchor | null>(
 		restoreScroll.current,
 	);
+	const scrollAnchorSavedAt = useRef<number>(Date.now());
 	const reportView = useRef<() => void>(() => {});
 	reportView.current = () => {
 		if (!onViewMemory || target === null) return;
@@ -2520,6 +2527,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			scroll: scrollAnchor.current
 				? { ...scrollAnchor.current, targetKey: draftTargetKey(target) }
 				: null,
+			scrollSavedAt: scrollAnchor.current ? scrollAnchorSavedAt.current : null,
 		});
 	};
 	// biome-ignore lint/correctness/useExhaustiveDependencies: these are the triggers; the report reads them through `reportView`.
@@ -2558,6 +2566,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						offset: row.getBoundingClientRect().top - box.top,
 					}
 				: null;
+			scrollAnchorSavedAt.current = Date.now();
 			if (pending !== undefined) clearTimeout(pending);
 			pending = setTimeout(flush, 250);
 		};
@@ -7589,6 +7598,7 @@ const TeamBridgeOwnedPage: FC<{
 			thread: patch.thread ?? null,
 			quickView: patch.quickView ?? null,
 			scroll: patch.scroll ?? null,
+			scrollSavedAt: patch.scroll ? (patch.scrollSavedAt ?? null) : null,
 		};
 		/* The in-session record updates even without storage (R3): within this
 		   mount the reader's place still holds; only cross-mount memory is lost. */

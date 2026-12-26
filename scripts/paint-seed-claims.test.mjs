@@ -98,7 +98,7 @@ const bundle = await build({
 				useCanonicalSessionStream,
 			} from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export { useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
-			export { __resetPaintCache, readPaint, writePaint, writePaintScroll } from "./src/renderer/src/shared/store/paint-cache";
+			export { __resetPaintCache, readPaint, writePaint, writePaintScroll, CONVERSATION_SCROLL_TTL_MS } from "./src/renderer/src/shared/store/paint-cache";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -152,6 +152,7 @@ const {
 	readPaint,
 	writePaint,
 	writePaintScroll,
+	CONVERSATION_SCROLL_TTL_MS,
 } = hook;
 
 const SESSION = "paint-claims-session";
@@ -910,4 +911,55 @@ test("paintBusy reconciles against a strictly newer idle live catalogue row", ()
 		false,
 		"a finished turn whose live catalogue row is strictly newer and idle paints condensed on Frame 1",
 	);
+});
+
+test("an expired scrolled place seeds the tail while a fresh one within 5 minutes seeds the row", (t) => {
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+
+	for (const ageMs of [
+		CONVERSATION_SCROLL_TTL_MS - 1000,
+		CONVERSATION_SCROLL_TTL_MS + 1000,
+	]) {
+		__resetPaintCache();
+		writePaint(SESSION, { transcript: PAINTED, busy: false });
+		writePaintScroll(SESSION, {
+			pinned: false,
+			id: "user:1",
+			offsetPx: 42,
+		});
+		clock += ageMs;
+		subscriptions.length = 0;
+		requests.length = 0;
+		rafQueue = [];
+		useCanonicalSessionsStore.setState({
+			activeSessionId: null,
+			drafts: {},
+			sessions: [],
+		});
+
+		const runtime = makeRuntime();
+		const frames = [];
+		runtime.render = () => {
+			const view = useCanonicalSessionStream(SESSION, true);
+			frames.push(view);
+			return view;
+		};
+		runtime.rerender();
+		const fresh = ageMs < CONVERSATION_SCROLL_TTL_MS;
+		assert.deepEqual(
+			frames[0].paintScroll,
+			fresh ? { pinned: false, id: "user:1", offsetPx: 42 } : { pinned: true },
+			fresh
+				? "within the 5-minute TTL the hook seeds the saved row on Frame 1"
+				: "past the 5-minute TTL the hook seeds pinned at the tail, never the old row",
+		);
+		assert.equal(
+			frames[0].transcript.records.length,
+			1,
+			"cached rows still seed Frame 1 either way",
+		);
+		assert.equal(frames[0].stale, true);
+	}
+	__resetPaintCache();
 });

@@ -125,6 +125,7 @@ test("every target kind round-trips: channel/group, person DM, agent DM, compose
 
 test("quick view, thread and scroll round-trip; thread and scroll only apply to their own target", () => {
 	const storage = fakeStorage();
+	const now = Date.now();
 	memory.writeViewMemory(storage, "acct-1", "org_a", {
 		target: { type: "conversation", id: "bcv_launch" },
 		quickView: "drafts",
@@ -138,9 +139,16 @@ test("quick view, thread and scroll round-trip; thread and scroll only apply to 
 			offset: -12,
 			targetKey: "conversation:bcv_launch",
 		},
+		scrollSavedAt: now,
 	});
 	const view = memory.readViewMemory(storage, "acct-1", "org_a");
 	assert.equal(view.quickView, "drafts");
+	assert.equal(view.scrollSavedAt, now);
+	assert.deepEqual(view.scroll, {
+		messageId: "msg_7",
+		offset: -12,
+		targetKey: "conversation:bcv_launch",
+	});
 	assert.equal(memory.rememberedThread(view).rootId, "msg_root");
 	assert.deepEqual(memory.rememberedScroll(view, view.target), {
 		messageId: "msg_7",
@@ -254,4 +262,165 @@ test("a conversation target's tenant round-trips; older and malformed records re
 		undefined,
 		"a person target carries no conversation tenant",
 	);
+});
+
+const SCROLL_TTL_MS = 5 * 60 * 1000;
+
+test("rememberedScroll restores within the 5-minute TTL only, for the matching target", (t) => {
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const target = { type: "conversation", id: "bcv_launch" };
+	const scroll = {
+		messageId: "msg_7",
+		offset: -12,
+		targetKey: "conversation:bcv_launch",
+	};
+	const measuredAt = clock;
+	const view = { target, scroll, scrollSavedAt: measuredAt };
+
+	clock = measuredAt + SCROLL_TTL_MS - 1000;
+	assert.deepEqual(memory.rememberedScroll(view, target), {
+		messageId: "msg_7",
+		offset: -12,
+	});
+	clock = measuredAt + SCROLL_TTL_MS;
+	assert.equal(memory.rememberedScroll(view, target), null);
+	clock = measuredAt + SCROLL_TTL_MS + 1000;
+	assert.equal(memory.rememberedScroll(view, target), null);
+
+	// Wrong target / wrong targetKey never restores even when fresh.
+	clock = measuredAt + 1000;
+	assert.equal(
+		memory.rememberedScroll(view, { type: "conversation", id: "bcv_other" }),
+		null,
+	);
+	assert.equal(
+		memory.rememberedScroll(
+			{ ...view, scroll: { ...scroll, targetKey: "conversation:bcv_other" } },
+			target,
+		),
+		null,
+	);
+	assert.equal(
+		memory.rememberedScroll(
+			{ target, scroll: null, scrollSavedAt: clock },
+			target,
+		),
+		null,
+	);
+	assert.equal(memory.rememberedScroll(view, null), null);
+});
+
+test("missing or invalid scrollSavedAt restores newest while readViewMemory keeps target and scroll", () => {
+	const target = { type: "conversation", id: "bcv_launch" };
+	const scroll = {
+		messageId: "msg_7",
+		offset: -12,
+		targetKey: "conversation:bcv_launch",
+	};
+	const expectedView = { target, scroll };
+
+	for (const extra of [
+		{}, // legacy record written before scrollSavedAt existed
+		{ scrollSavedAt: null },
+		{ scrollSavedAt: "1780000000000" },
+		{ scrollSavedAt: Number.NaN }, // JSON-serialises to null
+		{ scrollSavedAt: Number.POSITIVE_INFINITY },
+	]) {
+		const storage = fakeStorage({
+			"acct-1": {
+				scope: "org_a",
+				scopes: { org_a: { target, scroll, ...extra } },
+			},
+		});
+		const view = memory.readViewMemory(storage, "acct-1", "org_a");
+		assert.deepEqual(view, expectedView);
+		assert.equal(
+			memory.rememberedScroll(view, target),
+			null,
+			JSON.stringify(extra),
+		);
+	}
+
+	// In-memory non-finite numbers (never parsed from JSON) also refuse.
+	for (const bad of [
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+		Number.NEGATIVE_INFINITY,
+		"123",
+		null,
+		undefined,
+	]) {
+		assert.equal(
+			memory.rememberedScroll({ target, scroll, scrollSavedAt: bad }, target),
+			null,
+		);
+	}
+
+	// Corrupt scroll drops BOTH scroll and scrollSavedAt so deepEqual({ target }) holds.
+	const corrupt = fakeStorage({
+		"acct-1": {
+			scope: "org_a",
+			scopes: {
+				org_a: {
+					target,
+					scroll: { messageId: "m", offset: "far" },
+					scrollSavedAt: Date.now(),
+				},
+			},
+		},
+	});
+	const corruptView = memory.readViewMemory(corrupt, "acct-1", "org_a");
+	assert.deepEqual(corruptView, { target });
+	assert.equal(memory.rememberedScroll(corruptView, target), null);
+});
+
+test("re-saving a view for unrelated reasons never refreshes an old scrollSavedAt", (t) => {
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const target = { type: "conversation", id: "bcv_launch" };
+	const storage = fakeStorage();
+	memory.writeViewMemory(storage, "acct-1", "org_a", {
+		target,
+		scroll: {
+			messageId: "msg_7",
+			offset: -12,
+			targetKey: "conversation:bcv_launch",
+		},
+		scrollSavedAt: clock,
+	});
+	const measuredAt = clock;
+
+	// Later, before expiry: an unrelated quickView write carries the original
+	// timestamp forward; writeViewMemory persists it as given, and reading it
+	// back after expiry still opens at newest.
+	clock = measuredAt + 60_000;
+	const midView = memory.readViewMemory(storage, "acct-1", "org_a");
+	memory.writeViewMemory(storage, "acct-1", "org_a", {
+		...midView,
+		quickView: "drafts",
+	});
+	assert.equal(
+		memory.readViewMemory(storage, "acct-1", "org_a").scrollSavedAt,
+		measuredAt,
+	);
+
+	clock = measuredAt + SCROLL_TTL_MS + 1000;
+	const expired = memory.readViewMemory(storage, "acct-1", "org_a");
+	memory.writeViewMemory(storage, "acct-1", "org_a", { ...expired });
+	const reread = memory.readViewMemory(storage, "acct-1", "org_a");
+	assert.equal(reread.scrollSavedAt, measuredAt);
+	assert.equal(memory.rememberedScroll(reread, target), null);
+
+	// scroll: null never stores a restorable scrollSavedAt.
+	memory.writeViewMemory(storage, "acct-1", "org_a", {
+		target,
+		scroll: null,
+		scrollSavedAt: clock,
+	});
+	const nulled = memory.readViewMemory(storage, "acct-1", "org_a");
+	// parseView omits scroll entirely when stored scroll is null.
+	assert.equal(nulled.scroll ?? null, null);
+	assert.equal(nulled.scrollSavedAt, undefined);
+	assert.equal(memory.rememberedScroll(nulled, target), null);
 });

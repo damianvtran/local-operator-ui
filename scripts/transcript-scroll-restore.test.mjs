@@ -187,7 +187,7 @@ const ROOT = resolve(import.meta.dirname, "..");
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\nexport { writePaint, writePaintScroll, readPaint, __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";\nexport { applyEvent, applyHistoryPage, collapsedSegmentId, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\nexport { writePaint, writePaintScroll, readPaint, readCompatiblePaint, CONVERSATION_SCROLL_TTL_MS, __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";\nexport { applyEvent, applyHistoryPage, collapsedSegmentId, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 		resolveDir: ROOT,
 	},
 	bundle: true,
@@ -231,6 +231,8 @@ const {
 	writePaint,
 	writePaintScroll,
 	readPaint,
+	readCompatiblePaint,
+	CONVERSATION_SCROLL_TTL_MS,
 	__resetPaintCache,
 } = await import(pathToFileURL(bundlePath).href);
 
@@ -977,4 +979,123 @@ test("leaving a tail-pinned transcript records the tail", () => {
 	const mounted = mount({ conversationId: "s1" });
 	mounted.unmount();
 	assert.deepEqual(readPaint("s1")?.scroll, { pinned: true });
+});
+
+/*
+ * Leave a scrolled transcript through the real layout cleanup, then the hook's
+ * passive `writePaint` 250 ms later on the caller's mocked clock. Returns the
+ * scroll measurement's own clock instant.
+ */
+const leaveScrolledTranscript = (advanceClock) => {
+	setup({
+		scroll: 1400,
+		rows: [
+			["user:1", -40],
+			["answer:1", 20],
+		],
+	});
+	writePaint("s1", { transcript: transcriptOf(RECORDS), busy: false });
+	const mounted = mount({
+		conversationId: "s1",
+		restoredScroll: { pinned: true },
+	});
+	// Reader moves up to the position where `user:1` sits at top -40 (authored).
+	mounted.scroller.scrollTop = 500;
+	const measuredAt = Date.now();
+	mounted.unmount();
+	// Passive effect cleanup follows layout cleanup by a beat: it must not
+	// restamp the anchor's clock with its own write time.
+	advanceClock(250);
+	writePaint("s1", { transcript: transcriptOf(RECORDS), busy: false });
+	assert.deepEqual(readPaint("s1")?.scroll, {
+		pinned: false,
+		id: "user:1",
+		offsetPx: -40,
+	});
+	assert.equal(
+		readPaint("s1")?.scrollSavedAt,
+		measuredAt,
+		"writePaint carried the layout cleanup's measurement time, not its own",
+	);
+	return measuredAt;
+};
+
+test("a scrolled return within 5 minutes restores its saved row through readCompatiblePaint", (t) => {
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const measuredAt = leaveScrolledTranscript((ms) => {
+		clock += ms;
+	});
+
+	// Return at TTL - 1 s: the cached rows AND the reader's place both come back.
+	clock = measuredAt + CONVERSATION_SCROLL_TTL_MS - 1000;
+	writes.length = 0;
+	initialScroll = 300;
+	ROWS.clear();
+	ROWS.set("user:1", { top: 260, height: 60 });
+	ROWS.set("answer:1", { top: 320, height: 60 });
+	const compatible = readCompatiblePaint("s1", "raw");
+	assert.deepEqual(compatible?.scroll, {
+		pinned: false,
+		id: "user:1",
+		offsetPx: -40,
+	});
+	const restored = mount({
+		conversationId: "s1",
+		restoredScroll: compatible?.scroll ?? null,
+	});
+	// 300 + (row at 260) - (region at 0) - (wanted -40) = 600.
+	assert.ok(writes.includes(600), `expected restore write 600, got ${writes}`);
+	assert.equal(restored.scroller.scrollTop, 600);
+	assert.ok(
+		restored.container.querySelector('[data-record-id="user:1"]'),
+		"the anchor row itself is mounted",
+	);
+	restored.unmount();
+});
+
+test("a scrolled return past 5 minutes lands and stays at the tail through readCompatiblePaint", (t) => {
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const measuredAt = leaveScrolledTranscript((ms) => {
+		clock += ms;
+	});
+
+	// Return at TTL + 1 s: rows still come from the cache, but the place is the tail.
+	clock = measuredAt + CONVERSATION_SCROLL_TTL_MS + 1000;
+	writes.length = 0;
+	initialScroll = 1400;
+	scrollerHeight = 600;
+	scrollerScrollHeight = 2000;
+	ROWS.clear();
+	ROWS.set("user:1", { top: -1100, height: 60 });
+	ROWS.set("answer:1", { top: -1040, height: 60 });
+	const compatible = readCompatiblePaint("s1", "raw");
+	assert.deepEqual(compatible?.scroll, { pinned: true });
+	assert.equal(
+		compatible?.transcript.records.length,
+		2,
+		"the cached rows still seed the return",
+	);
+	const restored = mount({
+		conversationId: "s1",
+		restoredScroll: compatible?.scroll ?? null,
+		stale: true,
+	});
+	const tail = Math.max(0, restored.scroller.scrollHeight - scrollerHeight);
+	assert.equal(tail, 1400);
+	assert.equal(restored.scroller.scrollTop, tail);
+	assert.deepEqual(
+		writes,
+		[],
+		"already at the tail: no jump to the old row is written",
+	);
+	// Content settling must keep a tail-pinned reader at the tail, not jump back.
+	deliverResize(restored.scroller);
+	assert.equal(restored.scroller.scrollTop, tail);
+	assert.ok(
+		restored.container.querySelector("[data-record-id]"),
+		"cached transcript rows are rendered",
+	);
+	restored.unmount();
 });

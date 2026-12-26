@@ -44,9 +44,12 @@
  *   up came back at the bottom (measured by QA: 0 of 12 scrolled returns kept
  *   their place). `scroll` below carries the place instead, as an anchor row
  *   rather than an offset, so rows inserted above it by the reconcile cannot
- *   move it (see `PaintedScroll`). Pinned-to-bottom is still the default and
- *   needs no row anchor. A local follow-up can also leave a minimum height
- *   below its prompt, independently of whether the reader is pinned.
+ *   move it (see `PaintedScroll`). A scrolled-up place is restored only for
+ *   `CONVERSATION_SCROLL_TTL_MS` (5 minutes) after it was measured: after that
+ *   the conversation may have materially progressed and opens at the tail
+ *   (`readPaint` still returns the cached rows). Pinned-to-bottom is still the
+ *   default and needs no row anchor. A local follow-up can also leave a minimum
+ *   height below its prompt, independently of whether the reader is pinned.
  * - **The turn's liveness**: `busy` carries the one bit the rows cannot - that
  *   a turn was running when this window last showed them - so a return to a
  *   running session does not paint idle chrome over it for the length of the
@@ -81,6 +84,9 @@ import type {
 	DesktopDisplayMode,
 	DesktopHistoryPage,
 } from "../../../../shared/desktop-session-contract";
+import { CONVERSATION_SCROLL_TTL_MS } from "../lib/conversation-scroll-ttl";
+
+export { CONVERSATION_SCROLL_TTL_MS };
 
 export type HistoryProjection =
 	| "raw"
@@ -180,6 +186,14 @@ export type PaintedConversation = {
 	savedAt: number;
 	/** The reader's place; see `PaintedScroll`. */
 	scroll: PaintedScroll;
+	/**
+	 * `Date.now()` when `scroll` itself was measured, NOT when this entry was
+	 * written (`savedAt` is the paint write, which also drives busy/idle
+	 * reconciliation). Carrying `scroll` forward on a later `writePaint` keeps
+	 * its original `scrollSavedAt`, so re-saving rows cannot freshen an old
+	 * scrolled-up place past `CONVERSATION_SCROLL_TTL_MS`.
+	 */
+	scrollSavedAt: number;
 	/**
 	 * Was a turn running the last time this paint was on screen?
 	 *
@@ -494,7 +508,9 @@ const cache = new Map<string, Entry>();
  * the tail: 4 of 4 first leaves from a scrolled-up conversation came back at the
  * bottom, while later leaves kept their place. A place is measured once per
  * leave and consumed by the write that follows it, so this holds at most one
- * small object per conversation and normally for a single commit.
+ * small object per conversation and normally for a single commit. Each entry
+ * keeps the measurement's own `savedAt` beside `scroll` so a `writePaint` that
+ * lands later consumes the place's age rather than stamping it fresh.
  *
  * BOUNDED ANYWAY (PENDING_SCROLL_MAX). The one way an entry outlives its mount is
  * a conversation with no rows (the hook skips `writePaint` for those, and an
@@ -502,7 +518,10 @@ const cache = new Map<string, Entry>();
  * empty conversations could otherwise leave one id behind each. Eviction is by
  * insertion order, the same rule the paint cache itself uses.
  */
-const pendingScroll = new Map<string, PaintedScroll>();
+const pendingScroll = new Map<
+	string,
+	{ scroll: PaintedScroll; savedAt: number }
+>();
 
 /**
  * How many unwritten places may stand at once.
@@ -884,6 +903,8 @@ export function writePaint(
 		 * one measured before any entry existed (the first leave - the transcript's
 		 * layout cleanup runs before this passive one). Either way the anchor is
 		 * normally written FIRST and must survive this function replacing the entry.
+		 * An explicit `scroll` starts a new `CONVERSATION_SCROLL_TTL_MS` window now;
+		 * an omitted one keeps the measurement time of the value it carries forward.
 		 */
 		scroll?: PaintedScroll;
 		/**
@@ -1091,10 +1112,23 @@ export function writePaint(
 				? new Set(input.transcript.hydratedSpans)
 				: undefined,
 	};
+	const now = Date.now();
+	const pending = pendingScroll.get(sessionId);
+	const prior = cache.get(sessionId);
+	// The scroll's own clock travels with its source: only a scroll supplied on
+	// THIS call (or measured right now as a fallback) starts a fresh window.
+	const scrollSource =
+		input.scroll !== undefined
+			? { scroll: input.scroll, scrollSavedAt: now }
+			: pending
+				? { scroll: pending.scroll, scrollSavedAt: pending.savedAt }
+				: prior
+					? { scroll: prior.scroll, scrollSavedAt: prior.scrollSavedAt }
+					: { scroll: PINNED_SCROLL, scrollSavedAt: now };
 	const entry: Entry = {
 		transcript,
 		projection: input.projection === undefined ? "raw" : input.projection,
-		savedAt: Date.now(),
+		savedAt: now,
 		bytes,
 		/*
 		 * Intersected with the rows that SURVIVED the trim and are still tool rows
@@ -1131,13 +1165,11 @@ export function writePaint(
 		 * made rather than a surprise at mount.
 		 */
 		scroll: retainedScroll(
-			input.scroll ??
-				pendingScroll.get(sessionId) ??
-				cache.get(sessionId)?.scroll ??
-				PINNED_SCROLL,
+			scrollSource.scroll,
 			transcript.index,
 			transcript.records,
 		),
+		scrollSavedAt: scrollSource.scrollSavedAt,
 		busy: input.busy === true,
 		/*
 		 * A suffix is incomplete by construction, so the trim decides first and the
@@ -1260,9 +1292,34 @@ function retainedScroll(
 		: anchor;
 }
 
-/** The cached paint for `sessionId`, or null. Does not change eviction order. */
+/**
+ * `entry.scroll` only while a scrolled-up place is still within its TTL.
+ *
+ * Pure and non-mutating: expired, missing or non-finite timestamps read as
+ * `PINNED_SCROLL` (`{ pinned: true }`) without touching the stored entry, so a
+ * later fresh `writePaintScroll` is never shadowed by a read. Already-pinned
+ * values are returned unchanged (including any `sentPrompt` marker).
+ */
+export function freshPaintScroll(
+	entry: Pick<PaintedConversation, "scroll" | "scrollSavedAt">,
+	now: number = Date.now(),
+): PaintedScroll {
+	if (entry.scroll.pinned) return entry.scroll;
+	return Number.isFinite(entry.scrollSavedAt) &&
+		now - entry.scrollSavedAt < CONVERSATION_SCROLL_TTL_MS
+		? entry.scroll
+		: PINNED_SCROLL;
+}
+
+/**
+ * The cached paint for `sessionId`, or null. Does not change eviction order.
+ * Cached rows come back regardless of age; `scroll` obeys `freshPaintScroll`.
+ */
 export function readPaint(sessionId: string): PaintedConversation | null {
-	return cache.get(sessionId) ?? null;
+	const entry = cache.get(sessionId);
+	if (!entry) return null;
+	const scroll = freshPaintScroll(entry);
+	return scroll === entry.scroll ? entry : { ...entry, scroll };
 }
 
 export function readCompatiblePaint(
@@ -1323,19 +1380,22 @@ export function dropPaint(sessionId: string): void {
  * later), and discarding the measurement there lost the reader's place on 4 of
  * 4 first leaves (C1/Q1). The pending map is consumed by `writePaint`, which is
  * also what keeps this from minting an entry with rows this module never saw.
+ * Each call restarts `CONVERSATION_SCROLL_TTL_MS` from this measurement.
  */
 export function writePaintScroll(
 	sessionId: string,
 	scroll: PaintedScroll,
 ): void {
+	const now = Date.now();
 	const entry = cache.get(sessionId);
 	if (entry) {
 		entry.scroll = scroll;
+		entry.scrollSavedAt = now;
 		return;
 	}
 	// Delete before set so the re-inserted key is the newest for eviction order.
 	pendingScroll.delete(sessionId);
-	pendingScroll.set(sessionId, scroll);
+	pendingScroll.set(sessionId, { scroll, savedAt: now });
 	while (pendingScroll.size > PENDING_SCROLL_MAX) {
 		const oldest = pendingScroll.keys().next().value;
 		if (oldest === undefined) break;

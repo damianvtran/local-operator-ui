@@ -1,3 +1,4 @@
+import { CONVERSATION_SCROLL_TTL_MS } from "../../shared/lib/conversation-scroll-ttl";
 import { draftTargetKey } from "./team-bridge-drafts";
 import {
 	TEAM_BRIDGE_ALL_SCOPE,
@@ -37,8 +38,10 @@ import type { ThreadTarget } from "./team-bridge-thread-read";
  * the reader CHOSE in the switcher" and has exactly one writer by contract.
  * This record is "the scope the reader was LOOKING AT", which also moves on a
  * notification click or a union row that switches organization. Returning to
- * the page restores where the reader was; the preference stays the default
- * for an account with no record yet.
+ * the page restores which conversation the reader was in (and, for 5 minutes
+ * after the position was measured, their reading position; after that it opens
+ * at the newest message); the preference stays the default for an account with
+ * no record yet.
  *
  * WHAT IS STORED: `{ "<accountId>": { scope, scopes: { "<scope>": View } } }`.
  * One View per scope, so every organization - and "All organizations" - keeps
@@ -82,6 +85,13 @@ export type TeamBridgeViewMemory = {
 	quickView?: TeamBridgeQuickView | null;
 	/** Keyed by the target it was measured in, so it is never applied elsewhere. */
 	scroll?: (TeamBridgeScrollAnchor & { targetKey: string }) | null;
+	/**
+	 * When `scroll` was last measured in `onScroll` (or mount, from an already
+	 * fresh validated anchor) - never refreshed by unrelated `reportView` saves.
+	 * Absent, `null`, non-finite or older than `CONVERSATION_SCROLL_TTL_MS`
+	 * restores the newest message (`rememberedScroll` returns `null`).
+	 */
+	scrollSavedAt?: number | null;
 };
 
 const MAX_ID = 256;
@@ -179,12 +189,18 @@ function parseView(value: unknown): TeamBridgeViewMemory | null {
 		typeof scroll.targetKey === "string" &&
 		typeof scroll.offset === "number" &&
 		Number.isFinite(scroll.offset)
-	)
+	) {
 		view.scroll = {
 			messageId: scroll.messageId,
 			offset: scroll.offset,
 			targetKey: scroll.targetKey,
 		};
+		if (
+			typeof value.scrollSavedAt === "number" &&
+			Number.isFinite(value.scrollSavedAt)
+		)
+			view.scrollSavedAt = value.scrollSavedAt;
+	}
 	return view;
 }
 
@@ -279,13 +295,25 @@ export function rememberedThread(
 	return view.thread.conversationId === view.target.id ? view.thread : null;
 }
 
-/** The reading position to restore for `target`, or `null` for "newest". */
+/**
+ * The reading position to restore for `target`, or `null` for "newest".
+ * Restored only when measured less than `CONVERSATION_SCROLL_TTL_MS` ago for
+ * this exact target: older positions (and records from before `scrollSavedAt`
+ * existed) open at the newest message because the conversation may have moved.
+ */
 export function rememberedScroll(
 	view: TeamBridgeViewMemory | null,
 	target: TeamBridgeTarget | null,
+	now: number = Date.now(),
 ): TeamBridgeScrollAnchor | null {
-	if (!view?.scroll || !target) return null;
-	return view.scroll.targetKey === draftTargetKey(target)
-		? { messageId: view.scroll.messageId, offset: view.scroll.offset }
-		: null;
+	if (
+		!view?.scroll ||
+		!target ||
+		view.scroll.targetKey !== draftTargetKey(target) ||
+		typeof view.scrollSavedAt !== "number" ||
+		!Number.isFinite(view.scrollSavedAt) ||
+		now - view.scrollSavedAt >= CONVERSATION_SCROLL_TTL_MS
+	)
+		return null;
+	return { messageId: view.scroll.messageId, offset: view.scroll.offset };
 }
