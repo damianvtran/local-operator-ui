@@ -739,7 +739,7 @@ function SessionPanel({
 			.setDraftFastCarries(
 				desktopFeatureEnabled(panelCapabilities.data, "draft_fast"),
 			);
-		// Publish the dial first: enabling warm can mint an entered draft immediately.
+		// Publish the dial first: enabling warm re-arms an entered draft.
 		useCanonicalSessionsStore
 			.getState()
 			.setDraftWarmable(
@@ -754,28 +754,14 @@ function SessionPanel({
 	 * earlier warm would be cancelled without engaging anything.
 	 */
 	const cwd = useCanonicalSessionsStore((state) => state.cwd);
-	const warmDraftId = useDraftWarmIntent(draftKey ? draft : undefined, cwd);
+	const { warmDraftId, onComposerInput, cancelWarm, deferredWarm } =
+		useDraftWarmIntent(draftKey ? draft : undefined, cwd, sessionId, warm);
 	useDraftWarmSession(
 		warmDraftId,
 		canonical.subscriptionId,
 		panelCapabilities.data,
+		deferredWarm,
 	);
-	/*
-	 * The composer's immediate edit signal also retries failed mints. A session
-	 * warms itself (`warm`), a draft MINTS the id
-	 * its runtime will be warmed on (`ensureDraftWarm` — the warm itself fires
-	 * from the hook above once the subscription is open). Both are
-	 * fire-and-forget, both no-op where they cannot act, and nothing on the
-	 * send path awaits either: this edge costs the keystroke nothing.
-	 */
-	const onComposerInput = useCallback(() => {
-		if (sessionId) {
-			warm();
-			return;
-		}
-		if (draftKey)
-			useCanonicalSessionsStore.getState().ensureDraftWarm(draftKey);
-	}, [sessionId, warm, draftKey]);
 	const input = useRef<MessageInputHandle>(null);
 	// Use this pane's handle, not a document-wide textarea lookup: another chat
 	// or a picker search field may also have a composer-sized input mounted.
@@ -2603,6 +2589,8 @@ function SessionPanel({
 		 * store" claim readable at all. A declaration about the CALLER's options sat
 		 * between the two and broke that pin without changing what this function does.
 		 */
+		// Send owns engagement, even while preparing files before admission.
+		cancelWarm();
 		const originBound = options?.originBound === true;
 		// Same ROW the view reads, so a send can never address a different draft
 		// than the one whose retained text and Discard control are shown. The
