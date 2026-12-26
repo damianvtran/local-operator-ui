@@ -76,6 +76,44 @@ export const DEFAULT_HUD_STEP_LABELS: HudStepLabels = {
 	updating: "Updating\u2026",
 };
 
+/** Lowercased word tokens of a spoken utterance (punctuation and spacing ignored). */
+export function liveUtteranceTokens(text: string): string[] {
+	return (
+		text
+			.normalize("NFKC")
+			.toLowerCase()
+			.match(/[\p{L}\p{N}]+/gu) ?? []
+	);
+}
+
+/**
+ * True when `candidate` restates the in-flight live utterance `active`: the same
+ * words, or one sentence's trailing words (the operator repeating a command more
+ * briefly or more fully, e.g. "Can you go to Slack?" then "Go to Slack.").
+ * Derived from the words themselves, never from a fixed phrase list.
+ */
+export function isRepeatOfLiveUtterance(
+	active: string,
+	candidate: string,
+): boolean {
+	const activeTokens = liveUtteranceTokens(active);
+	const candidateTokens = liveUtteranceTokens(candidate);
+	if (activeTokens.length === 0 || candidateTokens.length === 0) return false;
+	const shorter =
+		candidateTokens.length <= activeTokens.length
+			? candidateTokens
+			: activeTokens;
+	const longer =
+		candidateTokens.length <= activeTokens.length
+			? activeTokens
+			: candidateTokens;
+	const offset = longer.length - shorter.length;
+	for (let i = 0; i < shorter.length; i += 1) {
+		if (longer[offset + i] !== shorter[i]) return false;
+	}
+	return true;
+}
+
 export interface MappedSwiftHudDisplay {
 	text: string;
 	state: string | undefined;
@@ -191,6 +229,16 @@ export interface ActiveDirectTask {
 	preObserveSeq?: number;
 	/** True once `/messages` or `/v1/desktop/voice/utterance` POST has been dispatched. */
 	submitted: boolean;
+	/**
+	 * Live Stage B speech episode that owns this turn (`null` when the daemon sent no
+	 * episode id). Absent on typed and Stage A turns. A later `transcript.admitted`
+	 * for the same episode is a continuation segment of this one utterance.
+	 */
+	liveEpisodeId?: number | null;
+	/** Highest `segment_seq` admitted into this turn for its episode. */
+	liveEpisodeSegmentSeq?: number;
+	/** The admitted live words of this turn, including folded continuation segments. */
+	liveUtteranceText?: string;
 }
 
 export interface HudDisplayOptions {
@@ -1629,6 +1677,73 @@ export class ComputerTurnDispatcher {
 		if (!owner) return;
 		const requestId = randomUUID();
 		const trimmedUserText = event.text.trim();
+		const episodeId =
+			typeof event.episode_id === "number" &&
+			Number.isSafeInteger(event.episode_id)
+				? event.episode_id
+				: null;
+		const segmentSeq =
+			typeof event.segment_seq === "number" &&
+			Number.isSafeInteger(event.segment_seq) &&
+			event.segment_seq > 0
+				? event.segment_seq
+				: 0;
+
+		// One live utterance owns one turn. Two shapes arrive while its turn is still
+		// active, and neither is a new request:
+		// - a CONTINUATION segment of the SAME episode: a pause-split sentence and the
+		//   short-command fallback STT emit e.g. "Can you go to…" then "OpenTable."
+		//   under one episode_id, and the daemon already admitted the segment into the
+		//   same run as a steer;
+		// - a REPEAT of the in-flight live utterance: the operator restates the command
+		//   after a provisional retry note, and its words are already in the same run.
+		// Launching a second turn for either one aborts the active task and discards the
+		// observer of the answer the utterance already has (2026-12-26: episode 4's
+		// "Can you go to…" + "OpenTable." and the repeated "Go to Slack.").
+		const activeTask = this.activeDirectTasks.get(bindingId);
+		if (
+			activeTask &&
+			!activeTask.controller.signal.aborted &&
+			typeof activeTask.liveEpisodeId === "number" &&
+			episodeId !== null
+		) {
+			const sameEpisode = activeTask.liveEpisodeId === episodeId;
+			const isContinuation =
+				sameEpisode &&
+				(segmentSeq === 0 ||
+					activeTask.liveEpisodeSegmentSeq === undefined ||
+					segmentSeq > activeTask.liveEpisodeSegmentSeq);
+			const isRepeat =
+				!isContinuation &&
+				trimmedUserText.length > 0 &&
+				Boolean(activeTask.liveUtteranceText) &&
+				isRepeatOfLiveUtterance(
+					activeTask.liveUtteranceText ?? "",
+					trimmedUserText,
+				);
+			if (isContinuation || isRepeat) {
+				if (trimmedUserText) {
+					activeTask.liveUtteranceText = activeTask.liveUtteranceText
+						? `${activeTask.liveUtteranceText} ${trimmedUserText}`
+						: trimmedUserText;
+				}
+				if (isContinuation && segmentSeq > 0) {
+					activeTask.liveEpisodeSegmentSeq = segmentSeq;
+				}
+				// The speech onset marks a barge-in hold while the interruption is
+				// unverified. This segment is not an interruption (it is the active
+				// utterance's own continuation, or a repeat of it), so release the hold
+				// the way launching a superseding turn did: the active turn's HUD updates
+				// and final answer must not stay fenced behind it.
+				this.releaseBargeInPending(bindingId);
+				this.deps.log.info(
+					isContinuation
+						? "[computer] live voice segment joined its episode's active turn"
+						: "[computer] live voice repeat joined the turn already answering it",
+				);
+				return;
+			}
+		}
 		const activeWorkerId = this.deps.streamManager.activeWorkerId;
 		const isSteer =
 			this.deps.streamManager.isStreaming ||
@@ -1671,6 +1786,10 @@ export class ComputerTurnDispatcher {
 
 		this.launchDirectTask(bindingId, requestId, async (task) => {
 			task.voiceOwner = owner;
+			// Live voice identity of this turn, read by the continuation/repeat fold above.
+			task.liveEpisodeId = episodeId;
+			task.liveEpisodeSegmentSeq = segmentSeq > 0 ? segmentSeq : undefined;
+			task.liveUtteranceText = trimmedUserText;
 			task.onFirstHud = () => trace?.("first_hud");
 			trace?.("dispatch");
 			task.sessionId = bound.sessionId;

@@ -21236,6 +21236,267 @@ async function startQueuedSteerBehindHungTurn(h) {
 	return { binding, stream: sse[0] };
 }
 
+// Live voice incident (session b78fd6119b59, 2026-12-26 17:46 local): the first
+// utterance after summon arrived as two admitted segments of ONE speech episode
+// — "Can you go to…" (episode 4, segment 1000002) then "OpenTable." (episode 4,
+// segment 1000003) — because the daemon's short-command fallback STT snapshots
+// its rolling PCM buffer per verdict. The second admission superseded the first
+// turn's task 1 ms after dispatch and its own observer settled `undelivered`,
+// leaving one spoken sentence as two turns. A same-episode segment belongs to
+// the turn its episode already owns.
+test("Live voice first utterance: a continuation segment of the active episode joins its turn", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-live-continuation";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+
+		conn.sendJson({
+			type: "status",
+			state: "speech_detected",
+			episode_id: 4,
+		});
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 4 });
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 4,
+			segment_seq: 1000002,
+			text: "Can you go to...",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"working cue for the first segment",
+		);
+		await waitUntil(() => sse.length === 1, 5_000, "turn observer attached");
+		const task = h.manager.activeDirectTasks.get(binding);
+		assert.ok(task, "the first segment owns the live turn");
+
+		// The pause-split rest of the same episode is admitted about 1 s later.
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 4,
+			segment_seq: 1000003,
+			text: "OpenTable.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() =>
+				h.info.some((line) =>
+					line.includes("joined its episode's active turn"),
+				),
+			5_000,
+			"continuation folded into the active turn",
+		);
+		assert.equal(
+			h.manager.activeDirectTasks.get(binding),
+			task,
+			"one episode owns one turn, not a second one",
+		);
+		assert.equal(
+			task.controller.signal.aborted,
+			false,
+			"the active turn is not cancelled by its own continuation",
+		);
+		assert.equal(
+			task.liveUtteranceText,
+			"Can you go to... OpenTable.",
+			"the utterance keeps every admitted word",
+		);
+		assert.equal(
+			h.cueCalls.filter((c) => c.cue === "working").length,
+			1,
+			"one working cue for the one utterance",
+		);
+		assert.equal(h.cues().includes("settled"), false);
+
+		// The one turn's observer must still deliver its answer to the HUD.
+		sse[0].write(
+			QUEUED_STEER_FRAME({
+				type: "message_end",
+				message: {
+					role: "assistant",
+					id: "reply-ep4",
+					content: "OpenTable is open in Chrome.",
+				},
+			}) + QUEUED_STEER_FRAME({ type: "agent_end" }),
+		);
+		await waitUntil(
+			() => h.manager.activeDirectTasks.size === 0,
+			5_000,
+			"the one turn settles on its answer",
+		);
+		const terminal = () =>
+			h.hudDisplayCalls.filter((c) => c.state !== "streaming");
+		assert.equal(
+			terminal().length,
+			1,
+			"the answer reaches the HUD exactly once",
+		);
+		assert.equal(terminal()[0].text, "OpenTable is open in Chrome.");
+		assert.equal(terminal()[0].announce, true);
+		await new Promise((r) => setTimeout(r, 200));
+		assert.equal(terminal().length, 1, "and stays exactly once");
+		assert.equal(
+			h.cues().includes("settled"),
+			false,
+			"an answered turn settles through its answer card, not a silent settle",
+		);
+	});
+});
+
+// The operator restates the command when the first attempt shows a provisional
+// retry note: 17:46:08 "Can you go to Slack?" (episode 1) then 17:46:09 "Go to
+// Slack." (episode 2). The repeat superseded the active live turn's task one
+// second after dispatch and its own observer settled `undelivered`. A repeat of
+// the in-flight live utterance belongs to the turn already answering it.
+test("Live voice first utterance: a repeated command while its live turn is active joins that turn", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-live-repeat";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 1,
+			segment_seq: 1,
+			text: "Can you go to Slack?",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"working cue for the first command",
+		);
+		await waitUntil(() => sse.length === 1, 5_000, "turn observer attached");
+		const task = h.manager.activeDirectTasks.get(binding);
+		assert.ok(task, "the first command owns the live turn");
+
+		conn.sendJson({
+			type: "status",
+			state: "speech_detected",
+			episode_id: 2,
+		});
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 2 });
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 2,
+			segment_seq: 1000001,
+			text: "Go to Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() =>
+				h.info.some((line) =>
+					line.includes("repeat joined the turn already answering it"),
+				),
+			5_000,
+			"repeat folded into the active turn",
+		);
+		assert.equal(
+			h.manager.activeDirectTasks.get(binding),
+			task,
+			"the repeat is not a second turn",
+		);
+		assert.equal(
+			task.controller.signal.aborted,
+			false,
+			"the repeat does not cancel the turn answering it",
+		);
+		assert.equal(
+			h.cueCalls.filter((c) => c.cue === "working").length,
+			1,
+			"one working cue for the one command",
+		);
+
+		sse[0].write(
+			QUEUED_STEER_FRAME({
+				type: "message_end",
+				message: {
+					role: "assistant",
+					id: "reply-ep1",
+					content: "Slack is open on #general.",
+				},
+			}) + QUEUED_STEER_FRAME({ type: "agent_end" }),
+		);
+		await waitUntil(
+			() => h.manager.activeDirectTasks.size === 0,
+			5_000,
+			"the one turn settles on its answer",
+		);
+		const terminal = () =>
+			h.hudDisplayCalls.filter((c) => c.state !== "streaming");
+		assert.equal(
+			terminal().length,
+			1,
+			"the answer reaches the HUD exactly once",
+		);
+		assert.equal(terminal()[0].text, "Slack is open on #general.");
+		assert.equal(
+			h.cues().includes("settled"),
+			false,
+			"an answered turn needs no silent settle",
+		);
+	});
+});
+
+// Guard for the fold above: a short first command admitted on its own (the
+// short-utterance fallback path the operator relies on) still dispatches as its
+// own turn and delivers its answer.
+test("Live voice first utterance: a short command admitted alone still becomes its own turn", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-live-short";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+
+		conn.sendJson({
+			type: "status",
+			state: "speech_detected",
+			episode_id: 2,
+		});
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 2 });
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 2,
+			segment_seq: 1000001,
+			text: "Go to Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"short command dispatches",
+		);
+		await waitUntil(() => sse.length === 1, 5_000, "turn observer attached");
+		const task = h.manager.activeDirectTasks.get(binding);
+		assert.ok(task, "the short command owns a turn");
+		assert.equal(task.liveUtteranceText, "Go to Slack.");
+
+		sse[0].write(
+			QUEUED_STEER_FRAME({
+				type: "message_end",
+				message: {
+					role: "assistant",
+					id: "reply-short",
+					content: "Opened Slack.",
+				},
+			}) + QUEUED_STEER_FRAME({ type: "agent_end" }),
+		);
+		await waitUntil(
+			() => h.manager.activeDirectTasks.size === 0,
+			5_000,
+			"the short command settles on its answer",
+		);
+		const terminal = () =>
+			h.hudDisplayCalls.filter((c) => c.state !== "streaming");
+		assert.equal(terminal().length, 1);
+		assert.equal(terminal()[0].text, "Opened Slack.");
+	});
+});
+
 test("Live voice: a follow-up steered behind a hung turn keeps its answer past the reply timeout", async () => {
 	await withRoutedMic(
 		async (h) => {
