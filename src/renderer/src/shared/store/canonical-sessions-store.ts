@@ -5163,9 +5163,9 @@ export type CatalogueScopeState = {
 	/**
 	 * The `answerSeq` value the request took at its start.
 	 *
-	 * The per-scope twin of the global `if (generation !== refreshGeneration)
-	 * return;` guard: an answer whose stamp is not the scope's current stamp is
-	 * dropped, which is what stops a page asked for before a re-expand from
+	 * The per-scope twin of the head read's stamp check: an answer whose stamp
+	 * predates the head already committed (or the scope's current request stamp)
+	 * is dropped, which is what stops a page asked for before a re-expand from
 	 * overwriting the one asked for after it.
 	 */
 	at: number;
@@ -5796,9 +5796,9 @@ type CanonicalSessionsState = {
 	 * One counter, shared by every read this store issues, that orders answers
 	 * against writes (see `archiveFacts`).
 	 *
-	 * A MONOTONIC STAMP RATHER THAN A CLOCK, for the reason `refreshGeneration`
-	 * above is a stamp: a clock is comparable across two writers only if they share
-	 * one, and the press and the request are already in one process, so a counter
+	 * A MONOTONIC STAMP RATHER THAN A CLOCK, for the reason `answerSeq` is one:
+	 * a clock is comparable across two writers only if they share one, and the
+	 * press and the request are already in one process, so a counter
 	 * says exactly what is needed - "this read was asked about after that write" -
 	 * with no skew to reason about.
 	 */
@@ -7486,62 +7486,180 @@ export function replaceSessionRows(
 		).values(),
 	];
 }
-let refreshGeneration = 0;
-// A passive reader (mount, restored conversation) needs the same first page,
-// not an answer newer than its render. A real invalidation still supersedes
-// the in-flight answer and coalesces into one trailing read. Compare the wire
-// choices too: a new sort, temporary scope or census cannot join an older read.
+// A passive reader (`ensure`) joins an equivalent in-flight read without
+// invalidating it. A `refresh` never opens a second HTTP request mid-read and
+// never discards a completed answer: the completed read commits as soon as it
+// lands (per-fact `answerAt` currency still protects newer presses/statuses),
+// and edges arriving during flight coalesce into ONE timer-bounded trailing
+// read. Repeating scans on a busy multi-thousand-session store take seconds
+// while `catalogue`/status edges arrive ~1 Hz, so invalidate-and-rerun starved.
+const CATALOGUE_TRAILING_DEBOUNCE_MS = 300;
+// Minimum spacing between head HTTP request STARTS, so a burst of instant
+// completions cannot spin the list route faster than ~1 read/sec.
+const CATALOGUE_MIN_START_SPACING_MS = 900;
+// Ceiling from the FIRST unmet invalidation to the trailing read start (when
+// not waiting on an in-flight HTTP read). Independent of later edges because
+// an armed timer is never re-armed, and comfortably under 2s.
+const CATALOGUE_MAX_TRAILING_LATENCY_MS = 1_600;
+
 type CatalogueRead = {
 	limit: number;
 	withCounts: boolean;
 	activityHead: boolean;
 	temporaryChats: boolean;
 };
-let sessionRefresh: {
+
+type CatalogueReadExecutor = (read: CatalogueRead) => Promise<void>;
+
+type TrailingCatalogueBatch = {
 	read: CatalogueRead;
-	invalidated: boolean;
-	promise: Promise<unknown>;
-} | null = null;
+	firstRequestedAt: number;
+	timer: ReturnType<typeof setTimeout> | null;
+	promise: Promise<void>;
+	settle: () => void;
+};
 
-function coalesceSessionCatalogueRequest<T>(
+type SessionCatalogueFlight = {
+	read: CatalogueRead;
+	batch: TrailingCatalogueBatch | null;
+	promise: Promise<TrailingCatalogueBatch | null>;
+	settle: (batch: TrailingCatalogueBatch | null) => void;
+};
+
+// `sessionRefresh` is non-null only while ONE head HTTP request is in flight.
+let sessionRefresh: SessionCatalogueFlight | null = null;
+// Un-fired trailing batch: either awaiting the active read's completion or
+// awaiting its already-armed timer. Never more than one at a time.
+let trailingRefresh: TrailingCatalogueBatch | null = null;
+let lastCatalogueReadStartedAt = 0;
+// Bumped only by test reset so a late transport settle from an earlier case
+// cannot write into a fresh case's store or arm a stray timer.
+let catalogueRefreshEpoch = 0;
+
+function mergeTrailingRead(
+	batch: TrailingCatalogueBatch,
 	read: CatalogueRead,
-	request: (read: CatalogueRead) => Promise<T>,
-): Promise<T> {
-	const active = sessionRefresh;
-	if (active) {
-		active.invalidated = true;
-		active.read = read;
-		return active.promise as Promise<T>;
-	}
+): void {
+	// Census is sticky across a burst: once any read in this window asked for
+	// counts, the trailing read answers them too rather than dropping badges.
+	batch.read = {
+		limit: read.limit,
+		activityHead: read.activityHead,
+		temporaryChats: read.temporaryChats,
+		withCounts: batch.read.withCounts || read.withCounts,
+	};
+}
 
-	const flight = {
+function armTrailingCatalogueTimer(
+	batch: TrailingCatalogueBatch,
+	execute: CatalogueReadExecutor,
+): void {
+	// An armed timer is NEVER re-armed or postponed by later edges: re-arming
+	// per edge starves under continuous invalidation (chat-sidebar's rule too).
+	if (batch.timer !== null || trailingRefresh !== batch) return;
+	const now = Date.now();
+	const spacingRemaining = Math.max(
+		0,
+		CATALOGUE_MIN_START_SPACING_MS - (now - lastCatalogueReadStartedAt),
+	);
+	const budgetRemaining = Math.max(
+		0,
+		CATALOGUE_MAX_TRAILING_LATENCY_MS - (now - batch.firstRequestedAt),
+	);
+	// At least the debounce after completion and the min start spacing, capped
+	// by the latency budget (min spacing wins if somehow tighter, and stays <=
+	// the budget anyway because `firstRequestedAt >= lastCatalogueReadStartedAt`).
+	const delay = Math.max(
+		spacingRemaining,
+		Math.min(CATALOGUE_TRAILING_DEBOUNCE_MS, budgetRemaining),
+	);
+	batch.timer = setTimeout(() => {
+		batch.timer = null;
+		if (trailingRefresh !== batch) return;
+		// If a head read somehow started meanwhile, its settle re-arms this batch.
+		if (sessionRefresh) return;
+		trailingRefresh = null;
+		startCatalogueHttpRead(batch.read, execute, batch, catalogueRefreshEpoch);
+	}, delay);
+}
+
+function ensureTrailingBatch(
+	read: CatalogueRead,
+	execute: CatalogueReadExecutor,
+): TrailingCatalogueBatch {
+	if (trailingRefresh) {
+		mergeTrailingRead(trailingRefresh, read);
+		return trailingRefresh;
+	}
+	let settleBatch: () => void = () => {};
+	const promise = new Promise<void>((resolve) => {
+		settleBatch = resolve;
+	});
+	const batch: TrailingCatalogueBatch = {
 		read,
-		invalidated: false,
-		promise: null as unknown as Promise<T>,
+		firstRequestedAt: Date.now(),
+		timer: null,
+		promise,
+		settle: settleBatch,
+	};
+	trailingRefresh = batch;
+	if (!sessionRefresh) armTrailingCatalogueTimer(batch, execute);
+	return batch;
+}
+
+function startCatalogueHttpRead(
+	read: CatalogueRead,
+	execute: CatalogueReadExecutor,
+	batch: TrailingCatalogueBatch | null,
+	epoch: number,
+): Promise<TrailingCatalogueBatch | null> {
+	let settleFlight: (batch: TrailingCatalogueBatch | null) => void = () => {};
+	const promise = new Promise<TrailingCatalogueBatch | null>((resolve) => {
+		settleFlight = resolve;
+	});
+	const flight: SessionCatalogueFlight = {
+		read,
+		batch,
+		promise,
+		settle: settleFlight,
 	};
 	sessionRefresh = flight;
-	flight.promise = (async () => {
-		try {
-			while (true) {
-				flight.invalidated = false;
-				let answer: T;
-				try {
-					answer = await request(flight.read);
-				} catch (error) {
-					if (flight.invalidated) continue;
-					throw error;
-				}
-				if (flight.invalidated) continue;
-				// Clear synchronously with the final validity check so an invalidation
-				// cannot land after the loop decides to stop and go unserved.
-				if (sessionRefresh === flight) sessionRefresh = null;
-				return answer;
-			}
-		} finally {
-			if (sessionRefresh === flight) sessionRefresh = null;
+	lastCatalogueReadStartedAt = Date.now();
+	const finish = () => {
+		if (sessionRefresh === flight) sessionRefresh = null;
+		if (epoch !== catalogueRefreshEpoch) {
+			flight.settle(null);
+			batch?.settle();
+			return;
 		}
-	})();
-	return flight.promise;
+		// Every trailing waiter settles with THIS batch's read - callers never
+		// chase a moving chain of later batches, so caller promises also converge
+		// in bounded time no matter how long edges keep arriving.
+		const pendingBatch = trailingRefresh;
+		if (pendingBatch && pendingBatch.timer === null)
+			armTrailingCatalogueTimer(pendingBatch, execute);
+		flight.settle(pendingBatch);
+		batch?.settle();
+	};
+	try {
+		// Invoke synchronously up to `desktopResult` so an idle start flips
+		// `loading` and issues the request in the caller's own tick.
+		Promise.resolve(execute(read)).then(finish, finish);
+	} catch {
+		finish();
+	}
+	return promise;
+}
+
+/** Test-only teardown so armed trailing timers and joiners never leak across cases. */
+export function __resetSessionCatalogueRefreshForTests(): void {
+	catalogueRefreshEpoch += 1;
+	if (trailingRefresh?.timer) clearTimeout(trailingRefresh.timer);
+	trailingRefresh?.settle();
+	trailingRefresh = null;
+	sessionRefresh?.settle(null);
+	sessionRefresh = null;
+	lastCatalogueReadStartedAt = 0;
 }
 
 /**
@@ -8260,7 +8378,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			) => {
 				const currentState = get();
 				const active = sessionRefresh;
-				const read = {
+				const read: CatalogueRead = {
 					limit,
 					// A real invalidation during startup still needs to answer the
 					// sidebar's pending census. Never add it to a legacy/wider read.
@@ -8269,462 +8387,503 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						(currentState.head.at === 0 &&
 							currentState.cataloguePageable &&
 							limit === CATALOGUE_HEAD_PAGE &&
-							active?.read.withCounts === true),
+							(active?.read.withCounts === true ||
+								trailingRefresh?.read.withCounts === true)),
 					activityHead: currentState.catalogueActivityHead,
 					temporaryChats: currentState.temporaryChats,
 				};
+				// A passive reader shares an equivalent in-flight read whatever the
+				// head's age: it neither invalidates that read nor forces a trailing
+				// scan. Once head has painted, safety polls and focus/mount `ensure`
+				// calls therefore cost zero extra scans while a read is running.
 				if (
 					intent === "ensure" &&
-					currentState.head.at === 0 &&
 					active &&
 					active.read.limit === limit &&
 					(!withCounts || active.read.withCounts) &&
 					active.read.activityHead === read.activityHead &&
 					active.read.temporaryChats === read.temporaryChats
 				) {
-					// The owner publishes success OR failure to the store. Don't even
-					// advance answerSeq here: a join after a pin is not a newer read.
-					await Promise.allSettled([active.promise]);
+					// The read owner publishes success OR failure to the store. Don't
+					// even advance answerSeq here: a join is not a newer request.
+					await active.promise;
 					return;
 				}
-				const generation = ++refreshGeneration;
-				/*
-				 * The page is an answer too, so it carries the same currency for BOTH
-				 * writers: taken when the REQUEST starts, so a page already in flight
-				 * across a press cannot supersede that press - the pin's (`PinFact`) or
-				 * the archive's (`archiveFacts`).
-				 */
-				const answerAt = currentState.answerSeq + 1;
-				// Retire the failure in the same transition that starts its retry.
-				set({
-					answerSeq: answerAt,
-					loading: true,
-					catalogueError: null,
-					error: null,
-					errorUpdating: false,
-				});
-				try {
-					const result = await coalesceSessionCatalogueRequest(
-						read,
-						({
-							limit: pageLimit,
-							withCounts: pageCounts,
-							temporaryChats,
-							activityHead,
-						}) =>
-							desktopResult<{
-								sessions: BackendSessionRow[];
-								truncated?: boolean;
-								/**
-								 * The reads the daemon could not answer, additive and optional. A
-								 * daemon that sends nothing here is one that answered all of them.
-								 */
-								degraded?: string[];
-								/**
-								 * The paging four, ALL ADDITIVE AND OPTIONAL: a daemon that predates
-								 * them sends none of them, and this read then behaves exactly as it
-								 * did before they existed (no cursor, so nothing to extend).
-								 *
-								 * `next_cursor` is non-null iff more rows exist in this scope after
-								 * the page - the daemon's own invariant is
-								 * `(next_cursor is not None) == truncated`, so this client never
-								 * derives one from the other.
-								 *
-								 * `cursor_missing` is NOT an error: an unusable cursor is answered
-								 * with the scope's FIRST page, and this flag is what tells a client
-								 * that the answer it holds replaced rather than extended. Nothing
-								 * here reads it today (the tail's own id-keyed merge makes a
-								 * re-read idempotent), which is why it is typed and commented
-								 * rather than omitted: the next reader must not treat its absence
-								 * as a promise the daemon never made.
-								 */
-								next_cursor?: string | null;
-								cursor_missing?: boolean;
-								/**
-								 * The one-time "delegated sessions were cleaned up" notice, typed
-								 * with the rest of the list's wire fields. NOTHING HERE READS IT,
-								 * deliberately: `desktopResult` lifts it out of every
-								 * `sessions.list` answer into `delegated-cleanup-notice-store`
-								 * (one place, so whichever of the five callers is served it, it
-								 * is kept), and the server serves the field on EVERY answer until
-								 * the dismissal acknowledges it. It is declared so the next reader
-								 * of this type can see the field the wire carries rather than
-								 * discovering it in a cast.
-								 */
-								delegated_cleanup_notice?: DelegatedCleanupNotice | null;
-								/**
-								 * The census, present only when the request asked for it. Validated
-								 * before it is stored (`catalogueCountsFrom`) because the daemon
-								 * is another process and a badge is a NUMBER: a census that failed
-								 * to parse must leave the badge on its local count rather than
-								 * paint `undefined` beside a group.
-								 */
-								counts?: unknown;
-							}>({
-								op: "sessions.list",
-								limit: pageLimit,
-								/*
-								 * THE ARCHIVED ROWS ARE ASKED FOR AND THEN HIDDEN HERE, rather than left
-								 * out by the route. The default `false` is a promise to clients that
-								 * predate archiving - they must keep the list they had, and this app
-								 * asks for them, so it must be the one to decide what is drawn:
-								 *
-								 *   - `visibleRows` partitions them out of EVERY default list, so the
-								 *     surface is the one the brief asks for (Active, Previous and the
-								 *     flat list all exclude them);
-								 *   - the open conversation's own state is known after a reload even
-								 *     when the conversation was archived elsewhere (from the terminal, or
-								 *     from another window) - without this, a restored archived session
-								 *     would look ordinary and offer no unarchive at all, which is
-								 *     precisely the "archived with no way back" trap the design record
-								 *     names in Claude desktop's behaviour;
-								 *   - and a row found by the "Include archived" search can be restored
-								 *     from its own control even when the hit's own page never carried it.
-								 *
-								 * The cost this carries, stated rather than discovered: archived rows
-								 * compete for the page's 500-row cap like any other row, so a store with
-								 * more than 500 conversations where most are archived can push live rows
-								 * off the page. The route cannot answer both questions at once today,
-								 * and the alternative - hiding the archived set from this client
-								 * entirely - fails the two bullets above.
-								 */
-								include_archived: true,
-								/*
-								 * The temporary chats, under the capability only (the core's query
-								 * model is closed): one fetch then serves both the `Temporary · N`
-								 * group and the open chat's own countdown, and every normal list
-								 * partitions them out (`chat-temporary.ts`'s `partition`).
-								 */
-								...(temporaryChats ? { include_temporary: true } : {}),
-								/*
-								 * Omitted rather than sent as `false`, on the rule
-								 * `sessions.search`'s own query states: the pre-change request is
-								 * what an older backend must keep seeing, and the route's own
-								 * default for the census is off. So the request object is
-								 * byte-identical to today's when nothing asked for counts - which
-								 * includes every caller but the sidebar's own refresh.
-								 */
-								...(pageCounts ? { with_counts: true } : {}),
-								/*
-								 * THE ORDER THE PAGE IS READ IN, omitted unless the daemon advertises
-								 * `session_catalogue_sort` (`catalogueActivityHead`). An older daemon
-								 * IGNORES the parameter silently, so sending it un-gated would receive
-								 * the rank order under a request that asked for another one - a page
-								 * whose membership is the wake band rather than the reader's own
-								 * recent conversations, with nothing in the answer to tell. The
-								 * conditional shape is `with_counts`'s, so the request this app sends
-								 * without the capability is byte-identical to the one it always
-								 * sent. `fetchCatalogueTail` sends the same value, which its own
-								 * comment owns: the two must agree with the cursor.
-								 */
-								...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
-							}),
-					);
-					if (generation !== refreshGeneration) return;
-					const rows = projectRows(result.sessions);
-					set((state) => {
-						/*
-						 * A page newer than the write settles the WHOLE pinned set, not only
-						 * the rows it happens to carry.
-						 *
-						 * It used to keep the facts for conversations the page could not
-						 * carry, because on a paged client that was the only way a pin made
-						 * here stayed visible for a conversation past the page. The list
-						 * route now APPENDS every pinned conversation below the newest
-						 * `limit` rows, so the page speaks for the pinned set as a whole -
-						 * and under that contract silence means the opposite: a conversation
-						 * is absent from a newer page because it is unpinned or gone.
-						 *
-						 * Constraint this carries: it assumes a daemon that appends off-page
-						 * pinned rows. A daemon without that increment would hide an off-page
-						 * pin until it was unpinned - which is why the two halves ship as one
-						 * stack and why the capability stays `session_pins: 1` on both.
-						 */
-						const facts = { ...state.pinFacts };
-						for (const [id, fact] of Object.entries(facts)) {
-							if (fact.at >= answerAt) continue;
-							delete facts[id];
-						}
-						/*
-						 * AND THE TOMBSTONES ARE SETTLED BY A RESURRECTION, NEVER BY A PAGE THAT
-						 * MERELY FAILS TO CARRY THE ID (agent review round 2, R2-1).
-						 *
-						 * A page asked for after a delete answers complete membership, so it used
-						 * to settle every tombstone it did not carry. That is the same "absence is
-						 * not a claim" mistake this file keeps having to undo, one door over: the
-						 * page settling the tombstone says nothing about the SEARCH ANSWERS that
-						 * are still live, and one of them can be asked BEFORE the delete and
-						 * answered after it (`session-search.ts` caches per query for 30 s, and the
-						 * store takes no more than four page triggers). With the tombstone gone
-						 * the join drew a permanently deleted conversation again - deterministically,
-						 * with no race: search the row, delete it, let any page land, and the cached
-						 * answer still names the id.
-						 *
-						 * So the tombstone goes only when the read that outranks it carries the id
-						 * BACK. That is a resurrection - something recreated the conversation, so
-						 * this window's record of its absence is stale and false - and it is the
-						 * one read that really does speak about the id. A page that outranks the
-						 * tombstone and does NOT carry the id changes nothing, because it is
-						 * already what the tombstone says; keeping it is what holds the join and
-						 * the pane steady against every answer already in flight.
-						 *
-						 * The rows are filtered through the SETTLED record, which is the arm that
-						 * stops a page asked for BEFORE the delete (it carries the id, it just
-						 * carries a stale membership) re-adding the row.
-						 */
-						const carried = new Set(rows.map((row) => row.session_id));
-						let revived = false;
-						const forgotten: Record<string, ForgottenFact> = {
-							...state.forgotten,
-						};
-						for (const [id, fact] of Object.entries(forgotten)) {
-							if (fact.at < answerAt && carried.has(id)) {
-								delete forgotten[id];
-								revived = true;
-							}
-						}
-						const tombstones = revived ? forgotten : state.forgotten;
-						const page = rows.filter(
-							(row) => tombstones[row.session_id] === undefined,
-						);
-						/*
-						 * AND THE PLACEMENT FACTS ARE SETTLED BY THE ONE KIND OF PAGE THAT CAN
-						 * SPEAK ABOUT THEM. A plain listing asks for no peers, so it can never
-						 * place a conversation (`PlacementFact`); a peers-inclusive answer
-						 * carries `locality`/`owner_device` for the ids it lists, and is therefore
-						 * the read that settles a fact - here or on another surface. Recency is
-						 * `PinFact`'s rule: a fact written after this request started is left
-						 * alone. The settle takes a FRESH sequence (the write half of the
-						 * currency), so an answer requested BEFORE this one cannot clobber what
-						 * it settled - and the sequence is only advanced when something really
-						 * settled, at the return below.
-						 */
-						let placementFacts: Record<string, PlacementFact> | null = null;
-						for (const row of page) {
-							const fact = state.placementFacts[row.session_id];
-							if (fact === undefined || fact.at >= answerAt) continue;
-							const locality =
-								row.locality === "remote"
-									? "remote"
-									: row.locality === "local"
-										? "local"
-										: null;
-							if (locality === null) continue;
-							placementFacts ??= { ...state.placementFacts };
-							placementFacts[row.session_id] = {
-								locality,
-								owner_device:
-									typeof row.owner_device === "string" ? row.owner_device : "",
-								at: state.answerSeq + 1,
-							};
-						}
-						/*
-						 * THE ANSWER'S OWN POSITION AND ITS SIZE CLAIM, read once here because
-						 * two decisions below need them and they must be the SAME reading: the
-						 * state records what the answer said, and the membership rule discards
-						 * the tail when the answer says the catalogue is complete. Deriving the
-						 * pair twice is how a state could say "complete" while the tail was
-						 * still held, or the reverse.
-						 */
-						const answerCursor = normalisedCursor(result.next_cursor);
-						const answerComplete =
-							answerCursor === null && result.truncated !== true;
-						/*
-						 * THE IDS THIS PAGE OWNS, recorded for `clearScope`: a group's collapse
-						 * must drop the rows the GROUP fetched and keep the ones the head page
-						 * also carries, and only a record of the page can tell them apart.
-						 */
-						const answerPageIds = page.map((row) => row.session_id);
-						/*
-						 * AND THE ROWS, not only the facts (review round 4, M1; QA Qr4-1).
-						 * `replaceSessionRows` rebuilds membership and values from the page
-						 * alone, so a page whose request STARTED before a press would hand the
-						 * panel the pre-press value - the row visibly regresses under a control
-						 * the reader just used - and would DROP a row the press inserted for a
-						 * conversation the page cannot carry. A write newer than the page's own
-						 * request outranks it, exactly as it outranks the page's facts above:
-						 * the row keeps the value the write put there, and it keeps its place
-						 * until a page requested AFTER the write arrives to settle it.
-						 */
-						const protectedRows = state.sessions.filter(
-							(row) =>
-								tombstones[row.session_id] === undefined &&
-								(state.pinFacts[row.session_id]?.at ?? -1) >= answerAt,
-						);
-						/*
-						 * THE HEAD ANSWER'S OWN MEMBERSHIP RULE, which is NOT "replace every row".
-						 *
-						 * It rebuilds the rows no loaded scope holds - the rows this answer can speak
-						 * for - and leaves every scope's rows to their own answer. Calling
-						 * `replaceSessionRows(state.sessions, page)` here would be correct only while
-						 * nothing is expanded, and would delete an expanded group's whole page the
-						 * first time the poll landed with a group open.
-						 */
-						const headAnswer = headAnswerRows({
-							sessions: state.sessions,
-							scopeIds: scopeHeldIds(state.scopes),
-							/*
-							 * THE OPEN CONVERSATION DOES NOT LEAVE THE LIST ON A PAGE THAT DOES NOT
-							 * CARRY IT (round 1, R3). `activeSessionId` is the row the transcript pane
-							 * is drawing, and a 50-row head page can stop above a conversation at rank
-							 * 51 - under the unscoped read this change replaces, it could not.
-							 */
-							/*
-							 * AND THE ROWS A PLACEMENT FACT HOLDS. A conversation minted on a
-							 * peer is absent from every PLAIN page (this request asks for no
-							 * peers), so without these ids the answer rebuilds membership without
-							 * it and drops the row the create just stamped - and the header's
-							 * device control, which reads the row (`chat-device-slot`'s `host`),
-							 * then falls to `On this device` over a session the peer just minted
-							 * (operator report, 2026-09-30). Only REMOTE facts hold rows: for
-							 * every other conversation the answer's silence means what it always
-							 * meant (`PlacementFact`).
-							 */
-							keepIds: [
-								...(state.activeSessionId === null
-									? []
-									: [state.activeSessionId]),
-								// Neither a partial page nor a read issued before admission
-								// can disprove this create, even after navigating away.
-								...Object.values(state.firstSends).flatMap((start) =>
-									start.sessionId &&
-									(!answerComplete || !headCanSettleFirstSend(start, answerAt))
-										? [start.sessionId]
-										: [],
-								),
-								...placementHeldIds(state.placementFacts),
-							],
-							/*
-							 * AN ANSWER THAT SAYS IT IS THE WHOLE CATALOGUE DISCARDS THE TAIL.
-							 * `complete` means `next_cursor === null` with nothing truncated,
-							 * so the page it carries IS the catalogue and every row an
-							 * extension had fetched is either in it or gone - keeping them
-							 * would draw conversations the answer has just denied.
-							 */
-							tailIds: answerComplete ? [] : state.head.tailIds,
-							page,
-							merge: replaceSessionRows,
-						});
-						let next = headAnswer.rows;
-						for (const held of protectedRows) {
-							const fact = state.pinFacts[held.session_id];
-							const at = next.findIndex(
-								(row) => row.session_id === held.session_id,
-							);
-							if (at === -1) next = [...next, { ...held, pinned: fact.pinned }];
-							else next[at] = { ...next[at], pinned: fact.pinned };
-						}
-						/*
-						 * AND THE ARCHIVE'S OWN SETTLING, on the same page and the same stamp,
-						 * but a DIFFERENT rule about silence: this app asks the list route for
-						 * the archived rows (`include_archived: true`), so the page speaks about
-						 * the archived set as a whole and absence means "unarchived or gone"
-						 * rather than "not mentioned" (`factsNewerThan`).
-						 *
-						 * THE PAGE NO LONGER WRITES THE FACT'S VALUE ONTO THE ROWS (design round 8,
-						 * D27). It used to, to stop a page asked for before a press regressing the
-						 * row the reader just archived - and with the two row-facing readers taking
-						 * the ANSWERED view (`chat-archived.ts`'s `answeredArchiveRows` for membership,
-						 * the sidebar's `archiveFactValues` for the row's drawn value), that
-						 * protection is structural: a surviving fact outranks the page in both readers
-						 * whatever the rows carry. What stays here is the CURRENCY, which is what
-						 * settles a fact older than the request it answers.
-						 */
-						const archiveFactSet = factsNewerThan(state.archiveFacts, answerAt);
-						const counts = catalogueCountsFrom(result.counts);
-						return {
-							sessions: next,
-							pinFacts: facts,
-							archiveFacts: archiveFactSet,
-							/*
-							 * The placement facts and the sequence their settle took, only when
-							 * something really settled: a page that speaks about no held id
-							 * leaves the state untouched (and the counter unadvanced).
-							 */
-							...(placementFacts === null
-								? {}
-								: { placementFacts, answerSeq: state.answerSeq + 1 }),
-							forgotten: tombstones,
-							loading: false,
-							truncated: result.truncated === true,
-							/*
-							 * THE HEAD'S OWN PAGING STATE, taken from THIS answer.
-							 *
-							 * `nextCursor` is the answer's `next_cursor`, so a daemon that predates
-							 * the paging parameters leaves it null and the flat list offers no tail
-							 * affordance at all - which is the old-daemon path, unchanged.
-							 * `complete` is decided HERE rather than `next_cursor === null`: an
-							 * answer that carries no cursor because the daemon cannot page is not
-							 * an answer that reached the end of the catalogue, and saying it had
-							 * would let a surface promise "that is everything" about a page it
-							 * only knows the size of.
-							 *
-							 * `at` is the same stamp the facts above are settled against, so a
-							 * second page-one answer asked for after this one replaces it wholesale
-							 * and a stale one cannot put an older cursor back.
-							 */
-							head: {
-								pageIds: answerPageIds,
-								tailIds: headAnswer.tailIds,
-								nextCursor: answerCursor,
-								/*
-								 * THE EXTENSION FRONTIER, SEEDED ONCE AND THEN THE EXTENSIONS' OWN
-								 * (QA round 2, Q2 - see `tailCursor`). A poll landing after an
-								 * extension must not move it, or the press that follows re-requests
-								 * a page the client already holds and the list stalls. An answer that
-								 * says it is the WHOLE catalogue still clears it: nothing below it
-								 * exists to continue to.
-								 */
-								tailCursor: answerComplete
-									? null
-									: state.head.tailStarted
-										? state.head.tailCursor
-										: answerCursor,
-								tailStarted: state.head.tailStarted,
-								// Same seeding rule as `tailCursor`, for the same reason.
-								frontierMs: answerComplete
-									? null
-									: state.head.tailStarted
-										? (state.head.frontierMs ?? null)
-										: pageFrontierMs(page),
-								complete: answerComplete,
-								loading: false,
-								error: null,
-								at: answerAt,
-							},
-							/*
-							 * SILENCE IS NOT A CLAIM here either: a head answer that did not ask for
-							 * the census (the palette's, the hand-over dialog's, the MCP section's
-							 * wider reads) leaves the last one standing. The census is a fact about
-							 * the store, not about the page, so a page that is quiet about it is not
-							 * a page that denies it - and the sidebar's own refresh asks every time.
-							 */
-							...(counts === null ? {} : { counts }),
-							/*
-							 * Read only from an answer that arrived: a failed read leaves the last
-							 * known list in place (and says so through `error`), so the marker that
-							 * belonged to those rows is the honest thing to keep beside them.
-							 */
-							statusUnavailable: Array.isArray(result.degraded)
-								? result.degraded.filter((read) => typeof read === "string")
-								: [],
-						};
-					});
-				} catch (error) {
-					if (generation !== refreshGeneration) return;
-					// The pane and sidebar share the app's localized refusal, not the
-					// daemon's raw message, but each owns its dismissal independently.
-					const message = storeErrorMessage(
-						error,
-						t("ui.common.errors.chats_refresh"),
-					);
+				const execute: CatalogueReadExecutor = async ({
+					limit: pageLimit,
+					withCounts: pageCounts,
+					temporaryChats,
+					activityHead,
+				}) => {
+					/*
+					 * The page is an answer too, so it carries the same currency for BOTH
+					 * writers: taken when the REQUEST starts, so a page already in flight
+					 * across a press cannot supersede that press - the pin's (`PinFact`) or
+					 * the archive's (`archiveFacts`).
+					 */
+					const answerAt = get().answerSeq + 1;
+					// Retire the failure in the same transition that starts its retry.
 					set({
-						loading: false,
-						catalogueError: message,
-						error: message,
-						errorUpdating: isServerUpdatingError(error),
+						answerSeq: answerAt,
+						loading: true,
+						catalogueError: null,
+						error: null,
+						errorUpdating: false,
 					});
+					try {
+						const result = await desktopResult<{
+							sessions: BackendSessionRow[];
+							truncated?: boolean;
+							/**
+							 * The reads the daemon could not answer, additive and optional. A
+							 * daemon that sends nothing here is one that answered all of them.
+							 */
+							degraded?: string[];
+							/**
+							 * The paging four, ALL ADDITIVE AND OPTIONAL: a daemon that predates
+							 * them sends none of them, and this read then behaves exactly as it
+							 * did before they existed (no cursor, so nothing to extend).
+							 *
+							 * `next_cursor` is non-null iff more rows exist in this scope after
+							 * the page - the daemon's own invariant is
+							 * `(next_cursor is not None) == truncated`, so this client never
+							 * derives one from the other.
+							 *
+							 * `cursor_missing` is NOT an error: an unusable cursor is answered
+							 * with the scope's FIRST page, and this flag is what tells a client
+							 * that the answer it holds replaced rather than extended. Nothing
+							 * here reads it today (the tail's own id-keyed merge makes a
+							 * re-read idempotent), which is why it is typed and commented
+							 * rather than omitted: the next reader must not treat its absence
+							 * as a promise the daemon never made.
+							 */
+							next_cursor?: string | null;
+							cursor_missing?: boolean;
+							/**
+							 * The one-time "delegated sessions were cleaned up" notice, typed
+							 * with the rest of the list's wire fields. NOTHING HERE READS IT,
+							 * deliberately: `desktopResult` lifts it out of every
+							 * `sessions.list` answer into `delegated-cleanup-notice-store`
+							 * (one place, so whichever of the five callers is served it, it
+							 * is kept), and the server serves the field on EVERY answer until
+							 * the dismissal acknowledges it. It is declared so the next reader
+							 * of this type can see the field the wire carries rather than
+							 * discovering it in a cast.
+							 */
+							delegated_cleanup_notice?: DelegatedCleanupNotice | null;
+							/**
+							 * The census, present only when the request asked for it. Validated
+							 * before it is stored (`catalogueCountsFrom`) because the daemon
+							 * is another process and a badge is a NUMBER: a census that failed
+							 * to parse must leave the badge on its local count rather than
+							 * paint `undefined` beside a group.
+							 */
+							counts?: unknown;
+						}>({
+							op: "sessions.list",
+							limit: pageLimit,
+							/*
+							 * THE ARCHIVED ROWS ARE ASKED FOR AND THEN HIDDEN HERE, rather than left
+							 * out by the route. The default `false` is a promise to clients that
+							 * predate archiving - they must keep the list they had, and this app
+							 * asks for them, so it must be the one to decide what is drawn:
+							 *
+							 *   - `visibleRows` partitions them out of EVERY default list, so the
+							 *     surface is the one the brief asks for (Active, Previous and the
+							 *     flat list all exclude them);
+							 *   - the open conversation's own state is known after a reload even
+							 *     when the conversation was archived elsewhere (from the terminal, or
+							 *     from another window) - without this, a restored archived session
+							 *     would look ordinary and offer no unarchive at all, which is
+							 *     precisely the "archived with no way back" trap the design record
+							 *     names in Claude desktop's behaviour;
+							 *   - and a row found by the "Include archived" search can be restored
+							 *     from its own control even when the hit's own page never carried it.
+							 *
+							 * The cost this carries, stated rather than discovered: archived rows
+							 * compete for the page's 500-row cap like any other row, so a store with
+							 * more than 500 conversations where most are archived can push live rows
+							 * off the page. The route cannot answer both questions at once today,
+							 * and the alternative - hiding the archived set from this client
+							 * entirely - fails the two bullets above.
+							 */
+							include_archived: true,
+							/*
+							 * The temporary chats, under the capability only (the core's query
+							 * model is closed): one fetch then serves both the `Temporary · N`
+							 * group and the open chat's own countdown, and every normal list
+							 * partitions them out (`chat-temporary.ts`'s `partition`).
+							 */
+							...(temporaryChats ? { include_temporary: true } : {}),
+							/*
+							 * Omitted rather than sent as `false`, on the rule
+							 * `sessions.search`'s own query states: the pre-change request is
+							 * what an older backend must keep seeing, and the route's own
+							 * default for the census is off. So the request object is
+							 * byte-identical to today's when nothing asked for counts - which
+							 * includes every caller but the sidebar's own refresh.
+							 */
+							...(pageCounts ? { with_counts: true } : {}),
+							/*
+							 * THE ORDER THE PAGE IS READ IN, omitted unless the daemon advertises
+							 * `session_catalogue_sort` (`catalogueActivityHead`). An older daemon
+							 * IGNORES the parameter silently, so sending it un-gated would receive
+							 * the rank order under a request that asked for another one - a page
+							 * whose membership is the wake band rather than the reader's own
+							 * recent conversations, with nothing in the answer to tell. The
+							 * conditional shape is `with_counts`'s, so the request this app sends
+							 * without the capability is byte-identical to the one it always
+							 * sent. `fetchCatalogueTail` sends the same value, which its own
+							 * comment owns: the two must agree with the cursor.
+							 */
+							...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
+						});
+						const rows = projectRows(result.sessions);
+						set((state) => {
+							// Commit on completion. Only a page genuinely older than a head
+							// answer ALREADY committed is ignored - never because another
+							// refresh merely started or was requested since.
+							if (answerAt < state.head.at) return { loading: false };
+							/*
+							 * A page newer than the write settles the WHOLE pinned set, not only
+							 * the rows it happens to carry.
+							 *
+							 * It used to keep the facts for conversations the page could not
+							 * carry, because on a paged client that was the only way a pin made
+							 * here stayed visible for a conversation past the page. The list
+							 * route now APPENDS every pinned conversation below the newest
+							 * `limit` rows, so the page speaks for the pinned set as a whole -
+							 * and under that contract silence means the opposite: a conversation
+							 * is absent from a newer page because it is unpinned or gone.
+							 *
+							 * Constraint this carries: it assumes a daemon that appends off-page
+							 * pinned rows. A daemon without that increment would hide an off-page
+							 * pin until it was unpinned - which is why the two halves ship as one
+							 * stack and why the capability stays `session_pins: 1` on both.
+							 */
+							const facts = { ...state.pinFacts };
+							for (const [id, fact] of Object.entries(facts)) {
+								if (fact.at >= answerAt) continue;
+								delete facts[id];
+							}
+							/*
+							 * AND THE TOMBSTONES ARE SETTLED BY A RESURRECTION, NEVER BY A PAGE THAT
+							 * MERELY FAILS TO CARRY THE ID (agent review round 2, R2-1).
+							 *
+							 * A page asked for after a delete answers complete membership, so it used
+							 * to settle every tombstone it did not carry. That is the same "absence is
+							 * not a claim" mistake this file keeps having to undo, one door over: the
+							 * page settling the tombstone says nothing about the SEARCH ANSWERS that
+							 * are still live, and one of them can be asked BEFORE the delete and
+							 * answered after it (`session-search.ts` caches per query for 30 s, and the
+							 * store takes no more than four page triggers). With the tombstone gone
+							 * the join drew a permanently deleted conversation again - deterministically,
+							 * with no race: search the row, delete it, let any page land, and the cached
+							 * answer still names the id.
+							 *
+							 * So the tombstone goes only when the read that outranks it carries the id
+							 * BACK. That is a resurrection - something recreated the conversation, so
+							 * this window's record of its absence is stale and false - and it is the
+							 * one read that really does speak about the id. A page that outranks the
+							 * tombstone and does NOT carry the id changes nothing, because it is
+							 * already what the tombstone says; keeping it is what holds the join and
+							 * the pane steady against every answer already in flight.
+							 *
+							 * The rows are filtered through the SETTLED record, which is the arm that
+							 * stops a page asked for BEFORE the delete (it carries the id, it just
+							 * carries a stale membership) re-adding the row.
+							 */
+							const carried = new Set(rows.map((row) => row.session_id));
+							let revived = false;
+							const forgotten: Record<string, ForgottenFact> = {
+								...state.forgotten,
+							};
+							for (const [id, fact] of Object.entries(forgotten)) {
+								if (fact.at < answerAt && carried.has(id)) {
+									delete forgotten[id];
+									revived = true;
+								}
+							}
+							const tombstones = revived ? forgotten : state.forgotten;
+							const page = rows.filter(
+								(row) => tombstones[row.session_id] === undefined,
+							);
+							/*
+							 * AND THE PLACEMENT FACTS ARE SETTLED BY THE ONE KIND OF PAGE THAT CAN
+							 * SPEAK ABOUT THEM. A plain listing asks for no peers, so it can never
+							 * place a conversation (`PlacementFact`); a peers-inclusive answer
+							 * carries `locality`/`owner_device` for the ids it lists, and is therefore
+							 * the read that settles a fact - here or on another surface. Recency is
+							 * `PinFact`'s rule: a fact written after this request started is left
+							 * alone. The settle takes a FRESH sequence (the write half of the
+							 * currency), so an answer requested BEFORE this one cannot clobber what
+							 * it settled - and the sequence is only advanced when something really
+							 * settled, at the return below.
+							 */
+							let placementFacts: Record<string, PlacementFact> | null = null;
+							for (const row of page) {
+								const fact = state.placementFacts[row.session_id];
+								if (fact === undefined || fact.at >= answerAt) continue;
+								const locality =
+									row.locality === "remote"
+										? "remote"
+										: row.locality === "local"
+											? "local"
+											: null;
+								if (locality === null) continue;
+								placementFacts ??= { ...state.placementFacts };
+								placementFacts[row.session_id] = {
+									locality,
+									owner_device:
+										typeof row.owner_device === "string"
+											? row.owner_device
+											: "",
+									at: state.answerSeq + 1,
+								};
+							}
+							/*
+							 * THE ANSWER'S OWN POSITION AND ITS SIZE CLAIM, read once here because
+							 * two decisions below need them and they must be the SAME reading: the
+							 * state records what the answer said, and the membership rule discards
+							 * the tail when the answer says the catalogue is complete. Deriving the
+							 * pair twice is how a state could say "complete" while the tail was
+							 * still held, or the reverse.
+							 */
+							const answerCursor = normalisedCursor(result.next_cursor);
+							const answerComplete =
+								answerCursor === null && result.truncated !== true;
+							/*
+							 * THE IDS THIS PAGE OWNS, recorded for `clearScope`: a group's collapse
+							 * must drop the rows the GROUP fetched and keep the ones the head page
+							 * also carries, and only a record of the page can tell them apart.
+							 */
+							const answerPageIds = page.map((row) => row.session_id);
+							/*
+							 * AND THE ROWS, not only the facts (review round 4, M1; QA Qr4-1).
+							 * `replaceSessionRows` rebuilds membership and values from the page
+							 * alone, so a page whose request STARTED before a press would hand the
+							 * panel the pre-press value - the row visibly regresses under a control
+							 * the reader just used - and would DROP a row the press inserted for a
+							 * conversation the page cannot carry. A write newer than the page's own
+							 * request outranks it, exactly as it outranks the page's facts above:
+							 * the row keeps the value the write put there, and it keeps its place
+							 * until a page requested AFTER the write arrives to settle it.
+							 */
+							const protectedRows = state.sessions.filter(
+								(row) =>
+									tombstones[row.session_id] === undefined &&
+									(state.pinFacts[row.session_id]?.at ?? -1) >= answerAt,
+							);
+							/*
+							 * THE HEAD ANSWER'S OWN MEMBERSHIP RULE, which is NOT "replace every row".
+							 *
+							 * It rebuilds the rows no loaded scope holds - the rows this answer can speak
+							 * for - and leaves every scope's rows to their own answer. Calling
+							 * `replaceSessionRows(state.sessions, page)` here would be correct only while
+							 * nothing is expanded, and would delete an expanded group's whole page the
+							 * first time the poll landed with a group open.
+							 */
+							const headAnswer = headAnswerRows({
+								sessions: state.sessions,
+								scopeIds: scopeHeldIds(state.scopes),
+								/*
+								 * THE OPEN CONVERSATION DOES NOT LEAVE THE LIST ON A PAGE THAT DOES NOT
+								 * CARRY IT (round 1, R3). `activeSessionId` is the row the transcript pane
+								 * is drawing, and a 50-row head page can stop above a conversation at rank
+								 * 51 - under the unscoped read this change replaces, it could not.
+								 */
+								/*
+								 * AND THE ROWS A PLACEMENT FACT HOLDS. A conversation minted on a
+								 * peer is absent from every PLAIN page (this request asks for no
+								 * peers), so without these ids the answer rebuilds membership without
+								 * it and drops the row the create just stamped - and the header's
+								 * device control, which reads the row (`chat-device-slot`'s `host`),
+								 * then falls to `On this device` over a session the peer just minted
+								 * (operator report, 2026-09-30). Only REMOTE facts hold rows: for
+								 * every other conversation the answer's silence means what it always
+								 * meant (`PlacementFact`).
+								 */
+								keepIds: [
+									...(state.activeSessionId === null
+										? []
+										: [state.activeSessionId]),
+									// Neither a partial page nor a read issued before admission
+									// can disprove this create, even after navigating away.
+									...Object.values(state.firstSends).flatMap((start) =>
+										start.sessionId &&
+										(!answerComplete ||
+											!headCanSettleFirstSend(start, answerAt))
+											? [start.sessionId]
+											: [],
+									),
+									...placementHeldIds(state.placementFacts),
+								],
+								/*
+								 * AN ANSWER THAT SAYS IT IS THE WHOLE CATALOGUE DISCARDS THE TAIL.
+								 * `complete` means `next_cursor === null` with nothing truncated,
+								 * so the page it carries IS the catalogue and every row an
+								 * extension had fetched is either in it or gone - keeping them
+								 * would draw conversations the answer has just denied.
+								 */
+								tailIds: answerComplete ? [] : state.head.tailIds,
+								page,
+								merge: replaceSessionRows,
+							});
+							let next = headAnswer.rows;
+							for (const held of protectedRows) {
+								const fact = state.pinFacts[held.session_id];
+								const at = next.findIndex(
+									(row) => row.session_id === held.session_id,
+								);
+								if (at === -1)
+									next = [...next, { ...held, pinned: fact.pinned }];
+								else next[at] = { ...next[at], pinned: fact.pinned };
+							}
+							/*
+							 * AND THE ARCHIVE'S OWN SETTLING, on the same page and the same stamp,
+							 * but a DIFFERENT rule about silence: this app asks the list route for
+							 * the archived rows (`include_archived: true`), so the page speaks about
+							 * the archived set as a whole and absence means "unarchived or gone"
+							 * rather than "not mentioned" (`factsNewerThan`).
+							 *
+							 * THE PAGE NO LONGER WRITES THE FACT'S VALUE ONTO THE ROWS (design round 8,
+							 * D27). It used to, to stop a page asked for before a press regressing the
+							 * row the reader just archived - and with the two row-facing readers taking
+							 * the ANSWERED view (`chat-archived.ts`'s `answeredArchiveRows` for membership,
+							 * the sidebar's `archiveFactValues` for the row's drawn value), that
+							 * protection is structural: a surviving fact outranks the page in both readers
+							 * whatever the rows carry. What stays here is the CURRENCY, which is what
+							 * settles a fact older than the request it answers.
+							 */
+							const archiveFactSet = factsNewerThan(
+								state.archiveFacts,
+								answerAt,
+							);
+							const counts = catalogueCountsFrom(result.counts);
+							return {
+								sessions: next,
+								pinFacts: facts,
+								archiveFacts: archiveFactSet,
+								/*
+								 * The placement facts and the sequence their settle took, only when
+								 * something really settled: a page that speaks about no held id
+								 * leaves the state untouched (and the counter unadvanced).
+								 */
+								...(placementFacts === null
+									? {}
+									: { placementFacts, answerSeq: state.answerSeq + 1 }),
+								forgotten: tombstones,
+								loading: false,
+								truncated: result.truncated === true,
+								/*
+								 * THE HEAD'S OWN PAGING STATE, taken from THIS answer.
+								 *
+								 * `nextCursor` is the answer's `next_cursor`, so a daemon that predates
+								 * the paging parameters leaves it null and the flat list offers no tail
+								 * affordance at all - which is the old-daemon path, unchanged.
+								 * `complete` is decided HERE rather than `next_cursor === null`: an
+								 * answer that carries no cursor because the daemon cannot page is not
+								 * an answer that reached the end of the catalogue, and saying it had
+								 * would let a surface promise "that is everything" about a page it
+								 * only knows the size of.
+								 *
+								 * `at` is the same stamp the facts above are settled against, so a
+								 * second page-one answer asked for after this one replaces it wholesale
+								 * and a stale one cannot put an older cursor back.
+								 */
+								head: {
+									pageIds: answerPageIds,
+									tailIds: headAnswer.tailIds,
+									nextCursor: answerCursor,
+									/*
+									 * THE EXTENSION FRONTIER, SEEDED ONCE AND THEN THE EXTENSIONS' OWN
+									 * (QA round 2, Q2 - see `tailCursor`). A poll landing after an
+									 * extension must not move it, or the press that follows re-requests
+									 * a page the client already holds and the list stalls. An answer that
+									 * says it is the WHOLE catalogue still clears it: nothing below it
+									 * exists to continue to.
+									 */
+									tailCursor: answerComplete
+										? null
+										: state.head.tailStarted
+											? state.head.tailCursor
+											: answerCursor,
+									tailStarted: state.head.tailStarted,
+									// Same seeding rule as `tailCursor`, for the same reason.
+									frontierMs: answerComplete
+										? null
+										: state.head.tailStarted
+											? (state.head.frontierMs ?? null)
+											: pageFrontierMs(page),
+									complete: answerComplete,
+									loading: false,
+									error: null,
+									at: answerAt,
+								},
+								/*
+								 * SILENCE IS NOT A CLAIM here either: a head answer that did not ask for
+								 * the census (the palette's, the hand-over dialog's, the MCP section's
+								 * wider reads) leaves the last one standing. The census is a fact about
+								 * the store, not about the page, so a page that is quiet about it is not
+								 * a page that denies it - and the sidebar's own refresh asks every time.
+								 */
+								...(counts === null ? {} : { counts }),
+								/*
+								 * Read only from an answer that arrived: a failed read leaves the last
+								 * known list in place (and says so through `error`), so the marker that
+								 * belonged to those rows is the honest thing to keep beside them.
+								 */
+								statusUnavailable: Array.isArray(result.degraded)
+									? result.degraded.filter((read) => typeof read === "string")
+									: [],
+							};
+						});
+					} catch (error) {
+						// The pane and sidebar share the app's localized refusal, not the
+						// daemon's raw message, but each owns its dismissal independently.
+						// Report as today and let any pending trailing batch run once.
+						const message = storeErrorMessage(
+							error,
+							t("ui.common.errors.chats_refresh"),
+						);
+						set((state) =>
+							answerAt < state.head.at
+								? {}
+								: {
+										loading: false,
+										catalogueError: message,
+										error: message,
+										errorUpdating: isServerUpdatingError(error),
+									},
+						);
+					}
+				};
+				if (active) {
+					// A refresh (or an ensure whose shape this read cannot answer) during
+					// flight asks for ONE trailing read and awaits its commit (or error
+					// settle) - never a second concurrent HTTP request.
+					await ensureTrailingBatch(read, execute).promise;
+					return;
 				}
+				if (trailingRefresh) {
+					// A trailing timer is already armed and will fire after this call:
+					// join it without postponing it or issuing an unscheduled read.
+					mergeTrailingRead(trailingRefresh, read);
+					await trailingRefresh.promise;
+					return;
+				}
+				// Idle start (no read in flight, no trailing timer armed): issue ONE
+				// normal read synchronously in this tick, so callers and retries never
+				// wait on a timer when nothing else is being read.
+				const pendingBatch = await startCatalogueHttpRead(
+					read,
+					execute,
+					null,
+					catalogueRefreshEpoch,
+				);
+				// A refresh's freshness barrier includes the one trailing read its
+				// flight provoked; an `ensure` needs only the answer it joined/started.
+				if (intent === "refresh" && pendingBatch) await pendingBatch.promise;
 			},
 			/*
 			 * THE FLAT LIST'S TAIL: one page further down the UNSCOPED catalogue.
@@ -8738,7 +8897,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * is the amplification this whole change removes. Groups get an explicit row
 			 * instead (`fetchScopePage` below).
 			 *
-			 * SINGLE FLIGHT against `head.loading`, never against `refreshGeneration`:
+			 * SINGLE FLIGHT against `head.loading`, independent of `fetchSessions`:
 			 * a page-one refresh landing mid-extension is not a reason to discard the
 			 * rows the reader asked for. The two answers merge by id, so a refresh that
 			 * also re-carries some of these rows collapses rather than duplicating, and
@@ -8925,8 +9084,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					set((state) => {
 						const entry = state.scopes[key];
 						/*
-						 * THE PER-SCOPE STAMP GUARD, the twin of the global generation guard in
-						 * `fetchSessions`: an answer whose stamp is not the scope's current one
+						 * THE PER-SCOPE STAMP GUARD, the scope twin of the head's commit guard:
+						 * an answer whose stamp is not the scope's current one
 						 * was superseded by a later request for the same group (a collapse and a
 						 * re-expand) and must not overwrite it.
 						 */
