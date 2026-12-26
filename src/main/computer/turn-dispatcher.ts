@@ -239,6 +239,13 @@ export interface ActiveDirectTask {
 	liveEpisodeSegmentSeq?: number;
 	/** The admitted live words of this turn, including folded continuation segments. */
 	liveUtteranceText?: string;
+	/**
+	 * True once this live turn has begun producing response output (a streamed delta
+	 * or a `computer_hud_display` event). A repeat admitted after that point replaces
+	 * the turn instead of folding into it: the operator is asking again over an answer
+	 * that has already started, not restating a command still being thought about.
+	 */
+	responseStarted?: boolean;
 }
 
 export interface HudDisplayOptions {
@@ -846,6 +853,7 @@ export class ComputerTurnDispatcher {
 				...(retainOnReplyTimeout ? { retainOnReplyTimeout: true } : {}),
 				...(onReplyTimeout ? { onReplyTimeout } : {}),
 				onStreamingDelta: (deltaText) => {
+					task.responseStarted = true;
 					this.clearThinkingTimer(bindingId);
 					if (
 						!this.isDirectTaskActive(bindingId, task) ||
@@ -877,6 +885,7 @@ export class ComputerTurnDispatcher {
 					});
 				},
 				onHudDisplay: (ev) => {
+					if (ev.mode !== "clear") task.responseStarted = true;
 					// Cancel generic `"Thinking…"` timer immediately on the VERY FIRST HUD event!
 					this.clearThinkingTimer(bindingId);
 					// While a ComputerUseWorker is actively running, let live non-terminal HUD
@@ -1715,6 +1724,7 @@ export class ComputerTurnDispatcher {
 					segmentSeq > activeTask.liveEpisodeSegmentSeq);
 			const isRepeat =
 				!isContinuation &&
+				!activeTask.responseStarted &&
 				trimmedUserText.length > 0 &&
 				Boolean(activeTask.liveUtteranceText) &&
 				isRepeatOfLiveUtterance(

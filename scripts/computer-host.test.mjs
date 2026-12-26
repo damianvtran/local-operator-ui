@@ -21442,6 +21442,80 @@ test("Live voice first utterance: a repeated command while its live turn is acti
 	});
 });
 
+// The repeat fold only covers a command still being thought about: once the live
+// turn has produced response output (a `computer_hud_display` event), a new
+// utterance — even with the same words — is a fresh request that replaces the
+// pending answer, per the live feedback contract.
+test("Live voice first utterance: a repeat after the turn began responding replaces it", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-live-repeat-after-response";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 1,
+			segment_seq: 1,
+			text: "synthetic prompt",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"first working cue",
+		);
+		await waitUntil(() => sse.length === 1, 5_000, "observer attached");
+		const firstTask = h.manager.activeDirectTasks.get(binding);
+		assert.ok(firstTask, "the first live turn is active");
+
+		// The turn has begun responding: a session HUD display reached the stream.
+		sse[0].write(
+			`data: ${JSON.stringify({
+				type: "event",
+				payload: {
+					type: "computer_hud_display",
+					source: "system2",
+					generation: 1,
+					hud_seq: 1,
+					text: "working on it",
+					state: "acting",
+					speak: false,
+					message_id: "msg-1",
+				},
+			})}\n\n`,
+		);
+		await waitUntil(
+			() => h.hudDisplayCalls.some((c) => c.text === "working on it"),
+			5_000,
+			"response display observed",
+		);
+
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 2,
+			segment_seq: 2,
+			text: "synthetic prompt",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cueCalls.filter((c) => c.cue === "working").length === 2,
+			5_000,
+			"a repeat after the response started dispatches a new turn",
+		);
+		const secondTask = h.manager.activeDirectTasks.get(binding);
+		assert.ok(
+			secondTask && secondTask !== firstTask,
+			"the new turn replaces the responding one",
+		);
+		assert.equal(
+			firstTask.controller.signal.aborted,
+			true,
+			"the earlier turn is superseded",
+		);
+	});
+});
+
 // Guard for the fold above: a short first command admitted on its own (the
 // short-utterance fallback path the operator relies on) still dispatches as its
 // own turn and delivers its answer.
