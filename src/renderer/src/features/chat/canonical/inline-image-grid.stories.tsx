@@ -16,7 +16,8 @@ import { EMPTY_TRANSCRIPT, applyHistoryPage } from "./transcript-reducer";
  * Bytes arrive through a module-level `window.api.readFileBytes` stand-in (set
  * before React runs child effects on mount) returning real SVG bytes as blobs,
  * so `useFileBlobUrl` → blob cache → `<img>` decode → `ImageLightbox` all execute
- * unmocked in Chromium. Paths containing `missing` refuse with `not-found`.
+ * unmocked in Chromium. Paths containing `missing` refuse with `not-found`,
+ * `too-large` with `too-large`, and `unreadable` with `unreadable`.
  */
 
 type ScreenSpec = {
@@ -170,6 +171,12 @@ if (storyApi.__imageGridMockInstalled !== true) {
 		if (filePath.includes("missing")) {
 			return { success: false, code: "not-found", error: "File not found" };
 		}
+		if (filePath.includes("too-large")) {
+			return { success: false, code: "too-large", error: "File too large" };
+		}
+		if (filePath.includes("unreadable")) {
+			return { success: false, code: "unreadable", error: "Unreadable" };
+		}
 		const spec = SCREENS[filePath];
 		if (spec) {
 			return {
@@ -185,7 +192,12 @@ if (storyApi.__imageGridMockInstalled !== true) {
 	};
 }
 
-type Scenario = "beforeAfter" | "gallery" | "narrow";
+type Scenario =
+	| "beforeAfter"
+	| "gallery"
+	| "narrow"
+	| "single"
+	| "unavailableMixed";
 
 type ScenarioConfig = {
 	intro: string;
@@ -245,7 +257,7 @@ function configFor(scenario: Scenario): ScenarioConfig {
 	if (scenario === "narrow") {
 		return {
 			intro: "Narrow pane (`columns: 4` requested):",
-			outro: "Clamped to two columns below 560px.",
+			outro: "Clamped to 2 columns between 240px and 480px.",
 			columns: 4,
 			width: 340,
 			images: [
@@ -256,6 +268,45 @@ function configFor(scenario: Scenario): ScenarioConfig {
 				{ src: "/tmp/image-grid/after-desktop.svg", label: "After · Desktop" },
 				{ src: "/tmp/image-grid/before-mobile.svg", label: "Before · Mobile" },
 				{ src: "/tmp/image-grid/after-mobile.svg", label: "After · Mobile" },
+			],
+		};
+	}
+	if (scenario === "single") {
+		return {
+			intro: "Single capture from the responsive verification run:",
+			outro: "One image is a figure, not a carousel.",
+			columns: 1,
+			width: 820,
+			images: [
+				{
+					src: "/tmp/image-grid/after-desktop.svg",
+					label:
+						"Desktop dashboard · Revenue Q3 overview with multi-pane layout",
+				},
+			],
+		};
+	}
+	if (scenario === "unavailableMixed") {
+		return {
+			intro:
+				"Mixed capture availability — readable, missing, too-large and unreadable:",
+			outro: "Unavailable slots are non-interactive receipts with a reason.",
+			columns: 2,
+			width: 900,
+			images: [
+				{ src: "/tmp/image-grid/after-desktop.svg", label: "After · Desktop" },
+				{
+					src: "/tmp/image-grid/missing-capture.png",
+					label: "Missing capture",
+				},
+				{
+					src: "/tmp/image-grid/too-large-raw-export.png",
+					label: "Oversized raw capture export",
+				},
+				{
+					src: "/tmp/image-grid/unreadable-corrupt.png",
+					label: "Corrupted scan",
+				},
 			],
 		};
 	}
@@ -285,35 +336,34 @@ function configFor(scenario: Scenario): ScenarioConfig {
 
 const STORY_ID = "image-grid-story-row";
 const CONVERSATION_ID = "image-grid-story-local";
-
-// CanonicalTranscript derives localImages from the session placement store
-// (`conversationPlacementKnown && !conversationRemote`): declare this synthetic
-// story conversation local so rows read bytes over the local file bridge.
-useCanonicalSessionsStore.setState({
-	placementFacts: {
-		[CONVERSATION_ID]: { locality: "local", owner_device: "local", at: 1 },
-	},
-});
+const REMOTE_CONVERSATION_ID = "image-grid-story-remote";
 
 function GridStoryFixture({
 	scenario,
 	widthOverride,
+	remote = false,
 }: {
 	scenario: Scenario;
 	widthOverride?: number;
+	remote?: boolean;
 	theme?: string;
 	glass?: string;
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	const config = configFor(scenario);
 	const width = widthOverride ?? config.width;
+	const conversationId = remote ? REMOTE_CONVERSATION_ID : CONVERSATION_ID;
 	const transcript = useMemo(() => {
 		const title =
 			scenario === "gallery"
 				? "Viewport gallery"
 				: scenario === "narrow"
 					? "Narrow comparison"
-					: "Checkout before and after";
+					: scenario === "single"
+						? "Single capture"
+						: scenario === "unavailableMixed"
+							? "Capture availability"
+							: "Checkout before and after";
 		const fallback = fallbackMarkdown(title, config.images);
 		const text = `${config.intro}\n\n${fallback}\n\n${config.outro}`;
 		const offset = config.intro.length + 2;
@@ -382,7 +432,7 @@ function GridStoryFixture({
 					failure={null}
 					awaitingHydration={false}
 					onReconnect={() => {}}
-					conversationId={CONVERSATION_ID}
+					conversationId={conversationId}
 				/>
 			</div>
 		</main>
@@ -395,6 +445,30 @@ const meta = {
 	parameters: { layout: "fullscreen" },
 	// Declared defaults keep Storybook's URL-arg filter from dropping ?args=theme:…
 	args: { theme: "localOperatorDark", glass: "off" },
+	// CanonicalTranscript derives localImages from the session placement store
+	// (`conversationPlacementKnown && !conversationRemote`): declare the story
+	// conversations local/remote per fixture. Seeding in a loader (before the
+	// first story render) rather than at module import avoids clobbering other
+	// conversation placement facts or racing another story's store state.
+	loaders: [
+		() => {
+			useCanonicalSessionsStore.setState((state) => ({
+				placementFacts: {
+					...state.placementFacts,
+					[CONVERSATION_ID]: {
+						locality: "local",
+						owner_device: "local",
+						at: 1,
+					},
+					[REMOTE_CONVERSATION_ID]: {
+						locality: "remote",
+						owner_device: "story-peer-device",
+						at: 1,
+					},
+				},
+			}));
+		},
+	],
 } satisfies Meta<typeof GridStoryFixture>;
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -409,6 +483,46 @@ export const GalleryThreeColumn: Story = {
 
 export const NarrowPane: Story = {
 	args: { scenario: "narrow", widthOverride: 340 },
+};
+
+export const SingleImage: Story = {
+	args: { scenario: "single", widthOverride: 820 },
+};
+
+export const UnavailableNarrow: Story = {
+	args: { scenario: "unavailableMixed", widthOverride: 240 },
+};
+
+export const UnavailableWide: Story = {
+	args: { scenario: "unavailableMixed", widthOverride: 900 },
+};
+
+export const UnavailableRemote: Story = {
+	args: { scenario: "unavailableMixed", widthOverride: 900, remote: true },
+};
+
+export const LightboxSingleOpen: Story = {
+	args: { scenario: "single", widthOverride: 820 },
+	play: async ({ canvasElement }) => {
+		await waitFor(() => {
+			const imgs = canvasElement.querySelectorAll(
+				'figure[data-grid-tile] img[src^="blob:"]',
+			);
+			if (imgs.length !== 1) {
+				throw new Error(`expected 1 loaded grid image, saw ${imgs.length}`);
+			}
+		});
+		const button = canvasElement.querySelector<HTMLButtonElement>(
+			"figure[data-grid-tile] button",
+		);
+		button?.click();
+		await waitFor(() => {
+			const viewer = document.querySelector(
+				"[data-image-grid-lightbox] [data-image-viewport] img",
+			);
+			if (!viewer) throw new Error("lightbox image not mounted yet");
+		});
+	},
 };
 
 export const LightboxOpen: Story = {

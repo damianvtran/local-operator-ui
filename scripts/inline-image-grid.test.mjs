@@ -120,8 +120,10 @@ const sidecarWidgets = (basis, widgets) => ({
 });
 
 const decodeOne = (payload, basis = "line one\n\nline two") =>
-	readInlineUi(sidecarWidgets(basis, [{ offset: 0, payload }]), basis)
-		?.widgets[0];
+	readInlineUi(
+		sidecarWidgets(basis, [{ offset: 0, span: basis.length, payload }]),
+		basis,
+	)?.widgets[0];
 
 /* ------------------------------------------------------------------ decoder */
 
@@ -256,6 +258,14 @@ test("image_grid rejects unsafe, non-local or control-bearing src paths", () => 
 		"/tmp/trailing-bom.png\uFEFF",
 		"/tmp/\ue000private-use.png",
 		"/tmp/\uf8ffprivate-use-end.png",
+		"/tmp/\u00adsoft-hyphen.png",
+		"/tmp/\u061c-arabic-mark.png",
+		"/tmp/\u180e-mongolian.png",
+		"/tmp/\ufff9-interlinear.png",
+		"/tmp/\u{F0000}-supplementary-pua.png",
+		"/tmp/lone-high-\uD800.png",
+		"/tmp/lone-low-\uDC00.png",
+		"/tmp/noncharacter-\u{10FFFF}.png",
 		`/${"a".repeat(1024)}`,
 	];
 	for (const src of badSrcs) {
@@ -270,6 +280,40 @@ test("image_grid rejects unsafe, non-local or control-bearing src paths", () => 
 		decodeOne(gridPayload({ images: [{ src: `  ${exact}  ` }] }))?.value
 			.images[0].src,
 		exact,
+	);
+});
+
+test("image_grid accepts emoji and astral filenames by code-point category and UTF-16 length", () => {
+	// Regression M1: charCodeAt() loops rejected emoji halves (0xD800-0xDFFF),
+	// dropping grids core's Python validator emits for category So/Lo filenames.
+	const goodSrcs = [
+		"/tmp/chart-📊.png",
+		"~/shots/before 🚀.png",
+		"/tmp/𠀀-cjk-ext-b.png",
+		`/tmp/${"📊".repeat(200)}.png`,
+	];
+	for (const src of goodSrcs) {
+		assert.equal(
+			decodeOne(gridPayload({ images: [{ src }] }))?.value.images[0].src,
+			src,
+			`expected accepted src ${JSON.stringify(src.slice(0, 60))}`,
+		);
+	}
+	// Length cap counts UTF-16 code units (matching Python _utf16_length): one
+	// rocket is 2 units, so 1 slash + 511 rockets + 1 'a' = 1024 units passes,
+	// while 1 slash + 512 rockets = 1025 units fails.
+	const units1024 = `/${"🚀".repeat(511)}a`;
+	assert.equal(units1024.length, 1024);
+	assert.equal(
+		decodeOne(gridPayload({ images: [{ src: units1024 }] }))?.value.images[0]
+			.src,
+		units1024,
+	);
+	const units1025 = `/${"🚀".repeat(512)}`;
+	assert.equal(units1025.length, 1025);
+	assert.equal(
+		decodeOne(gridPayload({ images: [{ src: units1025 }] })),
+		undefined,
 	);
 });
 
@@ -449,6 +493,110 @@ test("readInlineUi validates span and keeps consumed-end non-overlap and memo st
 	);
 });
 
+const renderWithOverlay = (text, overlay) => {
+	const widgets = overlay?.widgets ?? [];
+	const inserts = widgets.map((w) => ({
+		offset: w.offset,
+		...(w.span !== undefined ? { endOffset: w.offset + w.span } : {}),
+		node: React.createElement(InlineUiHost, {
+			value: w.value,
+			localImages: false,
+		}),
+	}));
+	return renderToStaticMarkup(
+		React.createElement(MarkdownRenderer, {
+			content: text,
+			inserts,
+			linkify: false,
+			localImages: false,
+		}),
+	);
+};
+
+test("readInlineUi rejects image_grid with omitted or zero span so fallback F and prose survive", () => {
+	const barAfter = {
+		offset: SPAN_OFFSET + F_MD.length + 2,
+		payload: { type: "bar", title: "Sibling bar", data: [["x", 1]] },
+	};
+	const blankLineOffset = SPAN_OFFSET - 1; // text[offset - 1] and text[end] are '\n'
+	assert.equal(SPAN_TEXT[blankLineOffset - 1], "\n");
+	assert.equal(SPAN_TEXT[blankLineOffset], "\n");
+
+	for (const badGrid of [
+		{ offset: SPAN_OFFSET, payload: gridSpanValue },
+		{ offset: SPAN_OFFSET, span: 0, payload: gridSpanValue },
+		{ offset: blankLineOffset, span: 0, payload: gridSpanValue },
+	]) {
+		const alone = readInlineUi(sidecarWidgets(SPAN_TEXT, [badGrid]), SPAN_TEXT);
+		assert.equal(alone, undefined, `alone ${JSON.stringify(badGrid)}`);
+		const aloneHtml = renderWithOverlay(SPAN_TEXT, alone);
+		assert.equal(
+			aloneHtml.split('data-lo-inline-ui="image_grid"').length - 1,
+			0,
+		);
+		assert.ok(aloneHtml.includes("FALLBACK_ALT_ONE"));
+		assert.ok(aloneHtml.includes("<strong>Before/after grid</strong>"));
+		assert.ok(aloneHtml.includes("Intro prose stays."));
+		assert.ok(aloneHtml.includes("Outro prose stays."));
+
+		const withSibling = readInlineUi(
+			sidecarWidgets(SPAN_TEXT, [badGrid, barAfter]),
+			SPAN_TEXT,
+		);
+		assert.deepEqual(
+			withSibling?.widgets.map((w) => w.value.title),
+			["Sibling bar"],
+		);
+		const siblingHtml = renderWithOverlay(SPAN_TEXT, withSibling);
+		assert.equal(
+			siblingHtml.split('data-lo-inline-ui="image_grid"').length - 1,
+			0,
+		);
+		assert.equal(siblingHtml.split('data-lo-inline-ui="bar"').length - 1, 1);
+		assert.ok(siblingHtml.includes("FALLBACK_ALT_ONE"));
+		assert.ok(siblingHtml.includes("FALLBACK_ALT_TWO"));
+		assert.ok(siblingHtml.includes("Intro prose stays."));
+		assert.ok(siblingHtml.includes("Outro prose stays."));
+	}
+});
+
+test("readInlineUi rejects forged span on non-grid widgets so prose is never deleted", () => {
+	const end = SPAN_OFFSET + F_MD.length;
+	const forgedBar = {
+		offset: 0,
+		span: end,
+		payload: { type: "bar", title: "Forged span bar", data: [["x", 1]] },
+	};
+	const alone = readInlineUi(sidecarWidgets(SPAN_TEXT, [forgedBar]), SPAN_TEXT);
+	assert.equal(alone, undefined);
+	const aloneHtml = renderWithOverlay(SPAN_TEXT, alone);
+	assert.equal(aloneHtml.split('data-lo-inline-ui="bar"').length - 1, 0);
+	assert.ok(aloneHtml.includes("Intro prose stays."));
+	assert.ok(aloneHtml.includes("FALLBACK_ALT_ONE"));
+	assert.ok(aloneHtml.includes("Outro prose stays."));
+
+	const withValidPoint = readInlineUi(
+		sidecarWidgets(SPAN_TEXT, [
+			forgedBar,
+			{
+				offset: end + 2,
+				payload: { type: "bar", title: "Legit point bar", data: [["y", 2]] },
+			},
+		]),
+		SPAN_TEXT,
+	);
+	assert.deepEqual(
+		withValidPoint?.widgets.map((w) => w.value.title),
+		["Legit point bar"],
+	);
+	const html = renderWithOverlay(SPAN_TEXT, withValidPoint);
+	assert.ok(!html.includes("Forged span bar"));
+	assert.ok(html.includes("Legit point bar"));
+	assert.ok(html.includes("Intro prose stays."));
+	assert.ok(html.includes("FALLBACK_ALT_ONE"));
+	assert.ok(html.includes("Outro prose stays."));
+});
+
 test("transcript reducer stores image_grid span placements", () => {
 	const rowId = "grid-assistant-row";
 	const message = {
@@ -557,6 +705,69 @@ test("placeMarkdownInserts replaces spans exactly once and keeps point inserts i
 	assert.deepEqual(
 		runPoint([{ offset: 12, node: { a: 1 } }]),
 		runPoint([{ offset: 12, endOffset: 5, node: { a: 1 } }]),
+	);
+
+	// Reviewer Minor 2: a span inside a blockquote matches no top-level block.
+	// It must be OMITTED (never appended at document end above intact basis
+	// blocks), while an unemitted POINT insert after the last block start still
+	// emits at document end.
+	const blockquoteTree = rootOf([
+		el("blockquote", 0, 28, [el("p", 2, 14), el("p", 16, 28)]),
+		el("p", 30, 47),
+	]);
+	placeMarkdownInserts(blockquoteTree, "x".repeat(47), [
+		{ offset: 2, endOffset: 28, node: null },
+		{ offset: 47, node: null },
+	]);
+	assert.deepEqual(summarizeChildren(blockquoteTree), [
+		"blockquote",
+		"p",
+		"widget:1",
+	]);
+	assert.equal(blockquoteTree.children[0].children.length, 2);
+});
+
+test("MarkdownRenderer leaves basis Markdown intact when a span matches no top-level block", () => {
+	const quoteText = "> Quoted alpha\n> Quoted beta\n\nTail prose stays.";
+	const gridValue = decodeImageGrid(gridSpanValue, gridSpanValue.title);
+	// Span covers lines inside the blockquote but starts after its opening '>':
+	// the top-level blockquote [0, 28) is not contained in [2, 28).
+	const spanEnd = "> Quoted alpha\n> Quoted beta".length;
+	assert.equal(spanEnd, 28);
+	const markup = renderToStaticMarkup(
+		React.createElement(MarkdownRenderer, {
+			content: quoteText,
+			inserts: [
+				{
+					offset: 2,
+					endOffset: spanEnd,
+					node: React.createElement(InlineUiHost, {
+						value: gridValue,
+						localImages: false,
+					}),
+				},
+				{
+					offset: quoteText.length,
+					node: React.createElement(
+						"div",
+						{ "data-point-tail-marker": "yes" },
+						"Point tail widget",
+					),
+				},
+			],
+			linkify: false,
+			localImages: false,
+		}),
+	);
+	assert.ok(markup.includes("Quoted alpha"), markup);
+	assert.ok(markup.includes("Quoted beta"), markup);
+	assert.ok(markup.includes("Tail prose stays."), markup);
+	assert.ok(markup.includes("<blockquote"), markup);
+	assert.equal(markup.split('data-lo-inline-ui="image_grid"').length - 1, 0);
+	assert.ok(markup.includes('data-point-tail-marker="yes"'));
+	assert.ok(
+		markup.indexOf("Tail prose stays.") <
+			markup.indexOf('data-point-tail-marker="yes"'),
 	);
 });
 
@@ -691,6 +902,7 @@ test("MarkdownRenderer handles span at document start/EOF, adjacent spans and si
 
 let readCounter = 0;
 let failingPaths = new Set();
+let failingCodes = new Map();
 let totalReads = 0;
 
 async function mountDom() {
@@ -765,8 +977,9 @@ async function mountDom() {
 		...(window.api ?? {}),
 		readFileBytes: async (filePath) => {
 			totalReads += 1;
-			if (failingPaths.has(filePath)) {
-				return { success: false, code: "not-found", error: "File not found" };
+			if (failingPaths.has(filePath) || failingCodes.has(filePath)) {
+				const code = failingCodes.get(filePath) ?? "not-found";
+				return { success: false, code, error: `read failed: ${code}` };
 			}
 			return {
 				success: true,
@@ -836,8 +1049,9 @@ async function mountDom() {
 	};
 }
 
-test("InlineImageGrid via InlineUiHost renders tiles, captions, basename, error tile and grouped lightbox paging", async () => {
+test("InlineImageGrid via InlineUiHost renders tiles, non-button unavailable wells and honest grouped lightbox", async () => {
 	failingPaths = new Set(["/shots/missing-capture.png"]);
+	failingCodes = new Map([["/shots/huge-too-large.png", "too-large"]]);
 	const value = decodeImageGrid(
 		{
 			type: "image_grid",
@@ -850,6 +1064,7 @@ test("InlineImageGrid via InlineUiHost renders tiles, captions, basename, error 
 				{ src: "/shots/mobile-after.png" },
 				{ src: "~/Pictures/unnamed capture.png" },
 				{ src: "/shots/missing-capture.png", label: "Missing capture" },
+				{ src: "/shots/huge-too-large.png", label: "Huge capture" },
 			],
 		},
 		"Release visual check",
@@ -864,11 +1079,17 @@ test("InlineImageGrid via InlineUiHost renders tiles, captions, basename, error 
 				api.document.querySelectorAll("figure[data-grid-tile] img").length ===
 				5,
 		);
-		assert.ok(api.document.querySelector('[data-lo-inline-ui="image_grid"]'));
-		const figures = [
-			...api.document.querySelectorAll("figure[data-grid-tile]"),
-		];
-		assert.equal(figures.length, 6);
+		const section = api.document.querySelector(
+			'[data-lo-inline-ui="image_grid"]',
+		);
+		assert.ok(section);
+		// Reviewer Minor 3: grid title is bidi-isolated.
+		assert.equal(
+			section.firstElementChild.querySelector("bdi")?.textContent,
+			"Release visual check",
+		);
+		const figures = [...section.querySelectorAll("figure[data-grid-tile]")];
+		assert.equal(figures.length, 7);
 		const captions = figures.map(
 			(f) => f.querySelector("figcaption").textContent,
 		);
@@ -879,26 +1100,47 @@ test("InlineImageGrid via InlineUiHost renders tiles, captions, basename, error 
 			"mobile-after.png",
 			"unnamed capture.png",
 			"Missing capture",
+			"Huge capture",
 		]);
 		for (const f of figures) {
 			assert.ok(f.querySelector("figcaption bdi"), "caption wrapped in bdi");
 		}
-		const grid = api.document.querySelector("[data-grid-columns]");
+		const grid = section.querySelector("[data-grid-columns]");
 		assert.ok(grid.className.includes("@[240px]:grid-cols-2"));
-		assert.ok(!grid.className.includes("@[560px]:grid-cols-3"));
+		assert.ok(!grid.className.includes("@[560px]"));
 		const imgs = figures.map((f) => f.querySelector("img"));
 		for (let i = 0; i < 5; i++) {
 			assert.ok(imgs[i], `image ${i} loaded`);
 			assert.ok(imgs[i].getAttribute("src").startsWith("blob:"));
 			assert.ok(imgs[i].className.includes("object-contain"));
+			assert.ok(figures[i].querySelector("button"), `tile ${i} is a button`);
 		}
-		const missingTile = figures[5];
-		assert.equal(missingTile.querySelector("img"), null);
-		assert.ok(missingTile.querySelector("[data-image-unavailable]"));
-		assert.equal(
-			missingTile.querySelector("figcaption").textContent,
-			"Missing capture",
-		);
+
+		// D2/D4: unavailable tiles are non-button wells (no tab stop, no click
+		// action, default cursor) with caption and reason below/intact.
+		for (const [idx, expectedReason] of [
+			[5, "File no longer exists"],
+			[6, "Too large to preview"],
+		]) {
+			const tile = figures[idx];
+			assert.equal(tile.getAttribute("data-state"), "unavailable");
+			assert.equal(tile.querySelector("img"), null);
+			assert.equal(tile.querySelector("button"), null, `tile ${idx} no button`);
+			const well = tile.querySelector(
+				"[data-image-unavailable]",
+			)?.parentElement;
+			assert.ok(well, `tile ${idx} unavailable well`);
+			assert.equal(well.tagName, "DIV");
+			assert.ok(well.className.includes("cursor-default"));
+			assert.ok(tile.textContent.includes(expectedReason), tile.textContent);
+			assert.ok(tile.querySelector("[data-image-unavailable] .line-clamp-2"));
+			await api.click(well);
+			assert.equal(
+				api.document.querySelector("[role='dialog']"),
+				null,
+				`clicking unavailable tile ${idx} never opens lightbox`,
+			);
+		}
 
 		// Stable re-render must not refetch bytes.
 		const readsAfterLoad = totalReads;
@@ -908,7 +1150,7 @@ test("InlineImageGrid via InlineUiHost renders tiles, captions, basename, error 
 		await api.settle();
 		assert.equal(totalReads, readsAfterLoad, "no refetch loop on re-render");
 
-		// Click tile 3 (index 2): grouped lightbox opens at index 2 over all 6 items.
+		// Click tile 3 (index 2): grouped lightbox opens at index 2 over all 7 items.
 		const tile3Button = figures[2].querySelector("button");
 		await api.click(tile3Button);
 		await api.settle(() =>
@@ -921,21 +1163,42 @@ test("InlineImageGrid via InlineUiHost renders tiles, captions, basename, error 
 		assert.ok(viewerImg());
 		assert.equal(viewerImg().getAttribute("src"), imgs[2].getAttribute("src"));
 		const captionBox = dialog.querySelector("[data-lightbox-caption]");
+		assert.ok(captionBox);
 		assert.ok(captionBox.textContent.includes("Before · Mobile"));
 		assert.ok(captionBox.textContent.includes("3"));
-		assert.equal(dialog.querySelectorAll("[data-image-slot]").length, 6);
+		// D1: single compact row with single-line truncated caption.
+		assert.ok(captionBox.className.includes("flex"));
+		assert.ok(captionBox.className.includes("items-center"));
+		assert.ok(captionBox.className.includes("py-1"));
+		const capBdi = captionBox.querySelector("bdi");
+		assert.ok(capBdi?.className.includes("truncate"));
+		assert.equal(capBdi.textContent, "Before · Mobile");
+		// D6: filmstrip ul carries list role and accessible count label.
+		const strip = dialog.querySelector("ul[role='list']");
+		assert.ok(strip);
+		assert.ok(strip.getAttribute("aria-label")?.includes("7"));
+		assert.equal(dialog.querySelectorAll("[data-image-slot]").length, 7);
 
 		// ArrowRight pages to item 4 (index 3).
 		await api.pressKey("ArrowRight");
 		assert.equal(viewerImg().getAttribute("src"), imgs[3].getAttribute("src"));
 		assert.ok(captionBox.textContent.includes("mobile-after.png"));
 
-		// Walk back through 0 and wrap to index 5 (the missing image), which draws
-		// a fallback and still shows its label while remaining pageable.
-		for (let step = 0; step < 4; step++) await api.pressKey("ArrowLeft");
+		// Walk back through 0 to index 5 (missing image): fallback is honest
+		// (never claims "moved, renamed, or deleted") and surfaces the real reason.
+		for (let step = 0; step < 5; step++) await api.pressKey("ArrowLeft");
 		assert.ok(captionBox.textContent.includes("Missing capture"));
 		assert.equal(viewerImg(), null);
-		assert.equal(dialog.querySelectorAll("[data-image-slot]").length, 6);
+		assert.ok(!dialog.textContent.includes("moved, renamed, or deleted"));
+		assert.ok(dialog.textContent.includes("File no longer exists"));
+
+		// Page forward to index 6 (too-large image): reason names size cap, not deletion.
+		await api.pressKey("ArrowRight");
+		assert.ok(captionBox.textContent.includes("Huge capture"));
+		assert.equal(viewerImg(), null);
+		assert.ok(!dialog.textContent.includes("moved, renamed, or deleted"));
+		assert.ok(dialog.textContent.includes("Too large to preview"));
+		assert.equal(dialog.querySelectorAll("[data-image-slot]").length, 7);
 
 		// Escape closes and restores focus to the tile that opened it.
 		await api.pressKey("Escape");
@@ -944,11 +1207,65 @@ test("InlineImageGrid via InlineUiHost renders tiles, captions, basename, error 
 		assert.equal(api.document.activeElement, tile3Button);
 	} finally {
 		await api.close();
+		failingPaths = new Set();
+		failingCodes = new Map();
+	}
+});
+
+test("InlineImageGrid 1-image lightbox omits position caption card and columns step monotonically", async () => {
+	failingPaths = new Set();
+	failingCodes = new Map();
+	const api = await mountDom();
+	try {
+		const value = decodeImageGrid(
+			gridPayload({
+				title: "Single chart 📊",
+				columns: 4,
+				images: [{ src: "/tmp/chart-📊.png", label: "Only capture" }],
+			}),
+			"Single chart 📊",
+		);
+		assert.ok(value, "astral emoji src decodes");
+		await api.render(React.createElement(InlineImageGrid, { value }));
+		await api.settle(
+			() =>
+				api.document.querySelectorAll("figure[data-grid-tile] img").length ===
+				1,
+		);
+		const colsClass = api.document.querySelector(
+			"[data-grid-columns]",
+		).className;
+		for (const cls of [
+			"grid-cols-1",
+			"@[240px]:grid-cols-2",
+			"@[480px]:grid-cols-3",
+			"@[760px]:grid-cols-4",
+		]) {
+			assert.ok(colsClass.includes(cls), `missing ${cls} in ${colsClass}`);
+		}
+		assert.ok(!colsClass.includes("@[560px]"));
+
+		const button = api.document.querySelector("figure[data-grid-tile] button");
+		await api.click(button);
+		await api.settle(() =>
+			Boolean(api.document.querySelector("[role='dialog']")),
+		);
+		const dialog = api.document.querySelector("[role='dialog']");
+		assert.ok(dialog);
+		assert.ok(api.document.querySelector("[data-image-viewport] img"));
+		// D1: no "Image 1 of 1" caption card for a single image; DialogTitle carries name.
+		assert.equal(dialog.querySelector("[data-lightbox-caption]"), null);
+		assert.ok(!dialog.textContent.includes("Image 1 of 1"));
+		assert.equal(dialog.querySelectorAll("[data-image-slot]").length, 0);
+		assert.ok(dialog.textContent.includes("Only capture"));
+	} finally {
+		await api.close();
 	}
 });
 
 test("InlineImageGrid honors columns variants and localImages=false avoids local disk reads", async () => {
 	failingPaths = new Set();
+	failingCodes = new Map();
 	const api = await mountDom();
 	try {
 		const before = totalReads;
@@ -970,17 +1287,23 @@ test("InlineImageGrid honors columns variants and localImages=false avoids local
 		assert.equal(totalReads, before, "no local IPC read for non-local session");
 		const figures = api.document.querySelectorAll("figure[data-grid-tile]");
 		assert.equal(figures.length, 2);
-		assert.ok(
-			api.document
-				.querySelector("[data-grid-columns]")
-				.className.includes("@[560px]:grid-cols-3"),
-		);
+		const colsClass = api.document.querySelector(
+			"[data-grid-columns]",
+		).className;
+		assert.ok(colsClass.includes("@[480px]:grid-cols-3"));
+		assert.ok(!colsClass.includes("@[560px]"));
 		for (const figure of figures) {
+			// D2: remote unavailable tiles are also non-button wells.
+			assert.equal(figure.getAttribute("data-state"), "unavailable");
+			assert.equal(figure.querySelector("button"), null);
 			assert.ok(figure.querySelector("[data-image-unavailable]"));
 			assert.equal(figure.querySelector("img"), null);
+			assert.ok(figure.textContent.includes("Could not be read"));
 		}
 		assert.equal(figures[0].querySelector("figcaption").textContent, "Peer A");
 		assert.equal(figures[1].querySelector("figcaption").textContent, "b.png");
+		await api.click(figures[0].querySelector("[data-image-unavailable]"));
+		assert.equal(api.document.querySelector("[role='dialog']"), null);
 	} finally {
 		await api.close();
 	}

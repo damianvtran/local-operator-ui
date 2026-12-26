@@ -57,8 +57,9 @@ const GRID_COLUMNS_CLASS: Record<number, string> = {
 	1: "grid-cols-1",
 	// Keep 2 columns on normal chat widths; collapse to 1 below ~240px only.
 	2: "grid-cols-1 @[240px]:grid-cols-2",
-	3: "grid-cols-1 @[240px]:grid-cols-2 @[560px]:grid-cols-3",
-	4: "grid-cols-1 @[240px]:grid-cols-2 @[560px]:grid-cols-4",
+	// Monotonic 1 -> 2 -> 3 -> 4 steps (never a 2 -> 4 jump that halves tile width).
+	3: "grid-cols-1 @[240px]:grid-cols-2 @[480px]:grid-cols-3",
+	4: "grid-cols-1 @[240px]:grid-cols-2 @[480px]:grid-cols-3 @[760px]:grid-cols-4",
 };
 
 const TRAILING_SLASHES_RE = /\/+$/;
@@ -109,48 +110,65 @@ function GridTileView({
 						: "unavailable"
 			}
 		>
-			<button
-				ref={buttonRef}
-				type="button"
-				aria-label={t("ui.chat.attachments.expand_aria", { name: caption })}
-				title={t("ui.chat.attachments.expand_title", { name: caption })}
-				onClick={() => onOpen(index)}
-				className="group/tile relative block w-full cursor-zoom-in rounded-md text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
-			>
-				<AttachmentFrame
-					boundary="control"
-					className="relative aspect-[16/10] min-h-0 w-full rounded-md"
-				>
-					{showImage ? (
-						<img
-							src={url}
-							alt={caption}
-							loading="lazy"
-							decoding="async"
-							draggable={false}
-							className="h-full w-full object-contain"
-							onLoad={() => setLoadedUrl(url)}
-							onError={() => setFailedUrl(url)}
-						/>
-					) : null}
-					{decoding ? <AttachmentPlaceholderFill /> : null}
-					{!showImage && state.status === "loading" ? (
-						<div
-							aria-hidden="true"
-							className="absolute inset-0 animate-pulse-visible bg-elevated"
-						/>
-					) : null}
-					{!showImage && state.status !== "loading" ? (
-						<div
-							data-image-unavailable=""
-							className="flex flex-col items-center justify-center gap-1.5 px-2 py-3 text-center text-meta text-ink-dim"
+			{!showImage && state.status !== "loading" ? (
+				/*
+				 * An unreadable tile opens nothing — a button here is a dead control
+				 * (and a keyboard tab stop) that zooms into a misleading receipt.
+				 * Match `BrokenAttachment`'s non-interactive well instead: `sunken`
+				 * ground (not `mediaSurface`, where muted ink falls below 5.0:1 on
+				 * light palettes), compact `py-1.5`/`gap-1` + `size-4` glyph so two
+				 * clamped lines fit inside a 114x71px 16:10 well without overflow,
+				 * and the same 16:10 ratio as sibling tiles so row captions align.
+				 */
+				<AttachmentFrame className="relative aspect-[16/10] min-h-0 w-full cursor-default rounded-md">
+					<div
+						data-image-unavailable=""
+						className="flex flex-col items-center justify-center gap-1 px-2 py-1.5 text-center text-meta text-ink-muted"
+					>
+						<ImageOff aria-hidden="true" className="size-4 shrink-0" />
+						<span
+							title={reason}
+							className="line-clamp-2 [overflow-wrap:anywhere]"
 						>
-							<ImageOff aria-hidden="true" className="size-5 shrink-0" />
-							<span title={reason}>{reason}</span>
-						</div>
-					) : null}
+							{reason}
+						</span>
+					</div>
 				</AttachmentFrame>
-			</button>
+			) : (
+				<button
+					ref={buttonRef}
+					type="button"
+					aria-label={t("ui.chat.attachments.expand_aria", { name: caption })}
+					title={t("ui.chat.attachments.expand_title", { name: caption })}
+					onClick={() => onOpen(index)}
+					className="group/tile relative block w-full cursor-zoom-in rounded-md text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+				>
+					<AttachmentFrame
+						boundary="control"
+						className="relative aspect-[16/10] min-h-0 w-full rounded-md"
+					>
+						{showImage ? (
+							<img
+								src={url}
+								alt={caption}
+								loading="lazy"
+								decoding="async"
+								draggable={false}
+								className="h-full w-full object-contain"
+								onLoad={() => setLoadedUrl(url)}
+								onError={() => setFailedUrl(url)}
+							/>
+						) : null}
+						{decoding ? <AttachmentPlaceholderFill /> : null}
+						{!showImage && state.status === "loading" ? (
+							<div
+								aria-hidden="true"
+								className="absolute inset-0 animate-pulse-visible bg-elevated"
+							/>
+						) : null}
+					</AttachmentFrame>
+				</button>
+			)}
 			<figcaption
 				title={caption}
 				className="line-clamp-2 w-0 min-w-full text-body-sm text-ink-muted [overflow-wrap:anywhere]"
@@ -317,7 +335,7 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 			data-columns={value.columns}
 		>
 			<div id={titleId} className="mb-3 wrap-anywhere font-semibold text-ink">
-				{value.title}
+				<bdi>{value.title}</bdi>
 			</div>
 			<div className="@container min-w-0">
 				<div
@@ -363,22 +381,46 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 					restoreFocusTo={lastTriggerRef}
 					layerRef={layerRef}
 					layerAttributes={{ "data-image-grid-lightbox": "" }}
-					fallback={<BrokenAttachment name={selectedLabel} kind="moved" />}
-					slideControls={
-						<div
-							data-lightbox-caption=""
-							className="max-w-full rounded-md bg-surface/85 px-3 py-1.5 text-body-sm text-ink"
-						>
-							<div className="text-body-sm text-ink-muted tabular-nums">
-								{groupPositionLabel(safeIndex, count)}
-							</div>
-							<div
-								className="line-clamp-2 wrap-anywhere font-medium text-ink"
-								title={selectedLabel}
-							>
-								<bdi>{selectedLabel}</bdi>
-							</div>
+					/*
+					 * Only a genuine decode race after open or carousel paging onto an
+					 * unavailable slide reaches this fallback. `kind="moved"` would
+					 * claim "moved, renamed, or deleted" even for `too-large` or a
+					 * decode error, so state the neutral unreadable fact and pair it
+					 * with the slide's own localized reason on a `sunken` ground (copy
+					 * on the bare scrim would not hold contrast in light themes).
+					 */
+					fallback={
+						<div className="flex max-w-md flex-col items-center gap-2">
+							<BrokenAttachment name={selectedLabel} kind="unavailable" />
+							<p className="max-w-md rounded-md border border-hairline bg-sunken px-3 py-1.5 text-center text-body-sm text-ink-muted">
+								{selectedState?.reason ?? t("ui.common.errors.file_unreadable")}
+							</p>
 						</div>
+					}
+					/*
+					 * A single picture already gets its name in `DialogTitle` and `alt`
+					 * and is never a carousel, so no "Image 1 of 1" card at all. For a
+					 * set, one compact ~30px row (position + truncated label) stays
+					 * inside the 104px top lane even at 1.35x font scale instead of a
+					 * two-line card crowding or covering the picture.
+					 */
+					slideControls={
+						count > 1 ? (
+							<div
+								data-lightbox-caption=""
+								className="flex max-w-full items-center gap-2 rounded-md bg-surface/85 px-2 py-1 text-body-sm"
+							>
+								<span className="shrink-0 text-ink-muted tabular-nums">
+									{groupPositionLabel(safeIndex, count)}
+								</span>
+								<bdi
+									className="min-w-0 flex-1 truncate font-medium text-ink"
+									title={selectedLabel}
+								>
+									{selectedLabel}
+								</bdi>
+							</div>
+						) : undefined
 					}
 					group={{
 						index: safeIndex,
@@ -388,7 +430,19 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 						filmstrip:
 							count > 1 ? (
 								<ul
+									/*
+									 * `role="list"` on a `ul` is redundant in HTML and load-bearing in WebKit,
+									 * which drops list semantics where the markers are suppressed - and
+									 * Tailwind's preflight sets `list-style: none` on every `ul` in this app.
+									 */
+									/* biome-ignore lint/a11y/noRedundantRoles: WebKit drops the implicit list role when `list-style: none` is set, so the explicit one is what carries the count to VoiceOver. */
+									/* biome-ignore lint/a11y/useSemanticElements: the element already IS the one the rule suggests - the explicit role is the WebKit fix above, not a substitute for `ul`. */
+									role="list"
 									ref={stripRef}
+									aria-label={t("ui.chat.canonical.lightbox.filmstrip_aria", {
+										count,
+										count_display: String(count),
+									})}
 									className="flex max-w-full items-center gap-1.5 overflow-x-auto rounded-md bg-surface/85 p-1.5"
 								>
 									{images.map((item, index) => {

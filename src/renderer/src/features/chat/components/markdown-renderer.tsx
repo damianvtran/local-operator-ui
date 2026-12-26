@@ -1480,9 +1480,11 @@ export function placeMarkdownInserts(
 		children.push(segment);
 	}
 	for (let i = 0; i < inserts.length; i++) {
-		// Defensive fallback: a span insert that matched no top-level block still
-		// renders once at the end rather than vanishing silently.
-		if (!emitted[i] && (isSpan(i) || inserts[i].offset <= source.length)) {
+		// Point inserts past the last top-level block start still emit at document
+		// end. An unemitted span (e.g. a forged range inside a `<blockquote>` that
+		// matched no top-level block) is omitted: no block was swallowed for it, so
+		// appending it here would duplicate the grid below the intact basis prose.
+		if (!emitted[i] && !isSpan(i) && inserts[i].offset <= source.length) {
 			pushWidget(i);
 		}
 	}

@@ -523,27 +523,16 @@ const MAX_GRID_IMAGES = 16;
 const MAX_GRID_SRC_LENGTH = 1024;
 const MAX_GRID_LABEL_LENGTH = 128;
 
-// Paths never carry markup delimiters, control/format codes, bidi overrides or
-// zero-width characters: those let a model disguise one path as another or
-// break out of a Markdown/URL context when a fallback renders alongside it.
-const hasGridPathForbiddenChar = (value: string): boolean => {
-	for (let i = 0; i < value.length; i++) {
-		const c = value.charCodeAt(i);
-		if (
-			c < 0x20 ||
-			(c >= 0x7f && c <= 0x9f) ||
-			(c >= 0xd800 && c <= 0xdfff) ||
-			(c >= 0xe000 && c <= 0xf8ff) ||
-			(c >= 0x200b && c <= 0x200f) ||
-			(c >= 0x202a && c <= 0x202e) ||
-			(c >= 0x2060 && c <= 0x206f) ||
-			c === 0xfeff
-		) {
-			return true;
-		}
-	}
-	return false;
-};
+// Paths never carry control/format/surrogate/private-use codes, bidi overrides,
+// unassigned code points or markup delimiters: those let a model disguise one
+// path as another or break out of a Markdown/URL context when a fallback renders
+// alongside it. Matches Python `unicodedata.category(ch).startswith("C")` per
+// CODE POINT (not UTF-16 code unit), so astral letters and emoji (category So/Lo,
+// e.g. CJK Ext-B or 📊) in filenames stay valid, exactly as core's validator and
+// `project_inline_ui` treat them.
+const GRID_PATH_FORBIDDEN_CHAR_RE = /[\p{C}\P{Assigned}]/u;
+const hasGridPathForbiddenChar = (value: string): boolean =>
+	GRID_PATH_FORBIDDEN_CHAR_RE.test(value);
 
 const hasControlChar = (value: string): boolean => {
 	for (let i = 0; i < value.length; i++) {
@@ -916,6 +905,10 @@ export function readInlineUi(
 			continue;
 		const value = decode(payload);
 		if (!value) continue;
+		// Only `image_grid` owns a span (replacing its fallback `F`): a grid with
+		// omitted or zero span would paint the grid AND `F`, while a forged span on
+		// a point widget would swallow prose (or `F`) it never owned.
+		if (value.type === "image_grid" ? !span : span !== undefined) continue;
 		lastEnd = offset + (span ?? 0);
 		// Fixed key order keeps JSON.stringify equality stable across deltas.
 		widgets.push({
