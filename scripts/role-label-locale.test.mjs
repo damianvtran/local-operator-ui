@@ -15,8 +15,9 @@
  *    no matching registry row render `member.role` unchanged.
  *  - RENDERED SURFACE + WIRE: a mounted `TeamDetail` under sentinel `fr`
  *    translations paints those sentinels in the Members and Model/effort
- *    tables while keeping raw slugs in `title`, raw slugs for `onOpenAgent`,
- *    and canonical `role` strings in the `teams.update` payload — and typing a
+ *    tables while keeping `slug · label` tooltips (`slug` alone when identical),
+ *    raw slugs for `onOpenAgent`, and canonical `role` strings in the
+ *    `teams.update` payload — and typing a
  *    raw slug (`"coder"`, `"architect"`) into the member `SearchableSelect`
  *    still commits its canonical `id`.
  */
@@ -45,8 +46,8 @@ const result = await build({
 	stdin: {
 		contents: [
 			'export { TeamDetail, managerOptions, memberOptions } from "../src/renderer/src/features/agents/components/team-detail";',
-			'export { SEED_ROLE_LABEL_KEYS, profileRoleLabel, teamMemberLabel, bareStarterRoleLabel } from "../src/renderer/src/features/agents/utils/role-label";',
-			'export { NumberRun } from "../src/renderer/src/features/chat/components/run-details/run-detail-row-parts";',
+			'export { SEED_ROLE_LABEL_KEYS, profileRoleLabel, teamMemberLabel, teamMemberRoleTitle, bareStarterRoleLabel } from "../src/renderer/src/features/agents/utils/role-label";',
+			'export { NumberRun, SubagentRowBody } from "../src/renderer/src/features/chat/components/run-details/run-detail-row-parts";',
 			'export { viaTag } from "../src/renderer/src/features/code-review/code-review-model";',
 			'export { slotList } from "../src/renderer/src/features/agent-hub/components/org-team-summary";',
 			'export { filterSearchableOptions, buildComboboxRows, resolveActiveIndex, resolveEnter } from "../src/renderer/src/shared/components/ui/searchable-select";',
@@ -446,6 +447,137 @@ test("teamMemberLabel and bareStarterRoleLabel keep teams and custom slugs liter
 		assert.equal(lib.bareStarterRoleLabel("Coder"), null);
 		assert.equal(lib.bareStarterRoleLabel("changelog-writer"), null);
 		assert.equal(lib.bareStarterRoleLabel(""), null);
+
+		// Tooltip helper: slug · label when they differ, bare slug when equal.
+		assert.equal(
+			lib.teamMemberRoleTitle({ role: "coder", kind: "agent" }, agents),
+			"coder · SENTINEL_CODEUR",
+			"localized tooltip keeps slug discoverable beside localized label",
+		);
+		assert.equal(
+			lib.teamMemberRoleTitle(
+				{ role: "changelog-writer", kind: "agent" },
+				agents,
+			),
+			"changelog-writer",
+			"custom slug equal to label stays a bare slug in tooltip",
+		);
+		assert.equal(
+			lib.teamMemberRoleTitle({ role: "release-crew", kind: "team" }, agents),
+			"release-crew",
+			"team kind tooltip stays literal slug",
+		);
+		assert.equal(
+			lib.teamMemberRoleTitle({ role: "dangling-role", kind: "agent" }, agents),
+			"dangling-role",
+			"dangling role tooltip stays literal",
+		);
+	} finally {
+		cleanI18n();
+	}
+});
+
+test("mounted SubagentRowBody lets narrow rows truncate the role figure instead of crushing task label", async () => {
+	try {
+		useFrSentinels({ "ui.roles.copy_reviewer": "Relecteur de textes" });
+		const row = {
+			id: "job-copy",
+			label: "Copier les fichiers de configuration",
+			role: "copy-reviewer",
+			status: "done",
+			elapsedLabel: "1m5s",
+			contextLabel: "42%",
+			costLabel: "$0.31",
+		};
+		const container = window.document.createElement("div");
+		window.document.body.append(container);
+		const root = createRoot(container);
+		liveRoots.add(root);
+		try {
+			await act(async () => {
+				root.render(h(lib.SubagentRowBody, { row, kind: "subagent" }));
+			});
+
+			const labelSpan = container.querySelector(
+				'span[title="Copier les fichiers de configuration"]',
+			);
+			assert.ok(labelSpan, "task label span is mounted with full title");
+			assert.ok(
+				labelSpan.classList.contains("min-w-0") &&
+					labelSpan.classList.contains("flex-1") &&
+					labelSpan.classList.contains("truncate"),
+				"task label keeps its min-w-0 flex-1 truncate contract",
+			);
+
+			const roleText = container.querySelector(
+				'span[title="Relecteur de textes"]',
+			);
+			assert.ok(
+				roleText,
+				"role figure span carries full localized label in title tooltip",
+			);
+			assert.equal(roleText.textContent, "Relecteur de textes");
+			assert.ok(
+				roleText.classList.contains("min-w-0") &&
+					roleText.classList.contains("truncate"),
+				"role text can truncate with ellipsis rather than push the task label to 0",
+			);
+			const roleFigure = roleText.parentElement;
+			assert.ok(
+				roleFigure.classList.contains("min-w-0") &&
+					!roleFigure.classList.contains("shrink-0"),
+				"role figure wrapper yields (min-w-0, no shrink-0)",
+			);
+
+			const numRun = roleFigure.parentElement;
+			assert.ok(
+				!numRun.classList.contains("shrink-0") &&
+					numRun.classList.contains("shrink") &&
+					numRun.classList.contains("min-w-auto") &&
+					numRun.classList.contains("max-w-[60%]"),
+				"NumberRun is capped at max-w-[60%] and yields flex space with min-w-auto numeric floor",
+			);
+
+			for (const numeric of ["1m5s", "42%", "$0.31"]) {
+				const numSpan = [...numRun.querySelectorAll("span")].find(
+					(el) => el.textContent === numeric,
+				);
+				assert.ok(numSpan, `${numeric} figure rendered`);
+				assert.equal(
+					numSpan.parentElement.classList.contains("shrink-0"),
+					true,
+					`${numeric} wrapper stays shrink-0 (never squeezed or clipped)`,
+				);
+				assert.equal(
+					numSpan.classList.contains("truncate"),
+					false,
+					`${numeric} text never truncates`,
+				);
+			}
+
+			// Wrapped overview cards keep wrapping the role rather than truncating it.
+			const wrapHtml = lib.renderToStaticMarkup(
+				h(lib.NumberRun, { row, includeModel: true, wrap: true }),
+			);
+			const wrapDoc = new JSDOM(wrapHtml).window.document;
+			const wrapRoleText = [...wrapDoc.querySelectorAll("span")].find(
+				(el) =>
+					el.childElementCount === 0 &&
+					el.textContent === "Relecteur de textes",
+			);
+			assert.ok(wrapRoleText, "wrapped role text span rendered");
+			assert.equal(wrapRoleText.getAttribute("title"), null);
+			assert.equal(wrapRoleText.classList.contains("truncate"), false);
+			assert.equal(
+				wrapRoleText.parentElement.classList.contains("shrink-0"),
+				true,
+				"wrapped role figure keeps shrink-0 so cards wrap cleanly",
+			);
+		} finally {
+			liveRoots.delete(root);
+			await act(async () => root.unmount());
+			container.remove();
+		}
 	} finally {
 		cleanI18n();
 	}
@@ -670,27 +802,55 @@ test("mounted TeamDetail renders localized labels while wire and state keep cano
 			"the model/effort reading table never rendered",
 		);
 
-		/* 1. Model table cells: localized visible label, raw slug in title tooltip. */
+		/* 1. Model table cells: localized label, slug · label tooltip (slug when equal), w-36 role col. */
+		const readingTable = container.querySelector(readingTableSel);
+		const readingCols = [...readingTable.querySelectorAll("colgroup col")];
+		assert.equal(readingCols.length, 3);
+		assert.ok(
+			readingCols[0].classList.contains("w-36") &&
+				!readingCols[0].classList.contains("w-24"),
+			`Model role column must be w-36 (144px), got ${readingCols[0].className}`,
+		);
+		assert.ok(readingCols[2].classList.contains("w-32"));
+
 		const coderTitleSpan = container.querySelector(
-			`${readingTableSel} span[title="coder"]`,
+			`${readingTableSel} span[title="coder · SENTINEL_CODEUR"]`,
 		);
 		const reviewerTitleSpan = container.querySelector(
-			`${readingTableSel} span[title="reviewer"]`,
+			`${readingTableSel} span[title="reviewer · SENTINEL_REVIEWER"]`,
 		);
 		const teamTitleSpan = container.querySelector(
 			`${readingTableSel} span[title="release-crew"]`,
 		);
-		assert.ok(coderTitleSpan, "raw coder slug title tooltip is preserved");
+		assert.ok(
+			coderTitleSpan,
+			"coder tooltip carries both slug and localized label",
+		);
 		assert.equal(coderTitleSpan.textContent, "SENTINEL_CODEUR");
-		assert.equal(coderTitleSpan.getAttribute("title"), "coder");
+		assert.equal(
+			coderTitleSpan.getAttribute("title"),
+			"coder · SENTINEL_CODEUR",
+		);
 		assert.equal(reviewerTitleSpan?.textContent, "SENTINEL_REVIEWER");
+		assert.equal(
+			reviewerTitleSpan?.getAttribute("title"),
+			"reviewer · SENTINEL_REVIEWER",
+		);
 		assert.equal(teamTitleSpan?.textContent, "release-crew");
+		assert.equal(teamTitleSpan?.getAttribute("title"), "release-crew");
 
 		/* 2. Read-only Members table and separate ×N count cells. */
 		const membersTable = container.querySelector(
 			`table[aria-label="${t("ui.agents.teams.section.members_aria")}"]`,
 		);
 		assert.ok(membersTable, "Members table is mounted");
+		// MemberCols' second <col> is the Type column (w-24), untouched by the Model role column fix.
+		assert.ok(
+			membersTable
+				.querySelectorAll("colgroup col")[1]
+				?.classList.contains("w-24"),
+			"Members table Type column keeps w-24",
+		);
 		const memberRowTexts = [...membersTable.querySelectorAll("tbody tr")].map(
 			(row) => row.textContent ?? "",
 		);
@@ -942,19 +1102,30 @@ test("mounted TeamDetail keeps custom manager, custom member and retitled roles 
 			{ label: "Scout the Explorer", dir: "auto" },
 		]);
 
-		for (const [slug, expected] of [
-			["reviewer", "SENTINEL_REVIEWER"],
-			["changelog-writer", "changelog-writer"],
-			["retitled-writer", "Retitled Writer"],
-			["scout", "Scout the Explorer"],
+		const readingTable = container.querySelector(readingTableSel);
+		assert.ok(
+			readingTable.querySelector("colgroup col")?.classList.contains("w-36"),
+			"Model role column uses w-36",
+		);
+		for (const [slug, expected, expectedTitle] of [
+			["reviewer", "SENTINEL_REVIEWER", "reviewer · SENTINEL_REVIEWER"],
+			["changelog-writer", "changelog-writer", "changelog-writer"],
+			[
+				"retitled-writer",
+				"Retitled Writer",
+				"retitled-writer · Retitled Writer",
+			],
+			["scout", "Scout the Explorer", "scout · Scout the Explorer"],
 		]) {
-			const span = container.querySelector(
-				`${readingTableSel} span[title="${slug}"]`,
-			);
-			assert.ok(span, `reading row for ${slug} is mounted`);
+			const span = [
+				...readingTable.querySelectorAll(
+					"tbody td:first-child span[dir='auto']",
+				),
+			].find((el) => el.textContent === expected);
+			assert.ok(span, `reading row for ${slug} (${expected}) is mounted`);
 			assert.equal(span.textContent, expected);
 			assert.equal(span.getAttribute("dir"), "auto");
-			assert.equal(span.getAttribute("title"), slug);
+			assert.equal(span.getAttribute("title"), expectedTitle);
 		}
 	} finally {
 		await disposeMount(mounted);

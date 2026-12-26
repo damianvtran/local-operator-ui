@@ -285,7 +285,16 @@ export const NumberRun = ({
 		<span
 			className={cn(
 				"flex min-w-0 items-baseline gap-1 text-meta text-ink-muted",
-				wrap ? "flex-wrap gap-y-0.5" : "shrink-0",
+				// On single-line rows the run yields its role segment before the task
+				// label vanishes (localized built-in roles grow 2–3x wider than English
+				// at the 320px RUN_PANEL_MIN_PX floor). Because the task label is
+				// `flex-1` (basis 0), an unbounded run is laid out at max-content first
+				// and leaves the label only leftover crumbs; `max-w-[60%]` bounds the
+				// run so the label keeps at least 40% of the line while `min-w-auto`
+				// (min-content, which excludes the truncating role text) and `shrink`
+				// let the role yield inside the run down to the numeric figures' own
+				// width. Numeric figures never shrink, clip or overflow.
+				wrap ? "flex-wrap gap-y-0.5" : "max-w-[60%] min-w-auto shrink",
 				className,
 			)}
 		>
@@ -294,23 +303,31 @@ export const NumberRun = ({
 					key={figure.key}
 					className={cn(
 						"flex items-baseline gap-1",
-						// Keep numeric figures intact while allowing the trailing model
-						// segment to shrink within narrow single-line reader headers
-						// (and wrap cleanly inside card disclosures).
-						figure.key === "model" ? "min-w-0" : "shrink-0",
+						// Keep numeric figures intact while allowing the role (on rows)
+						// and the trailing model segment (in reader headers) to shrink
+						// within narrow single-line rows; wrapped cards let text flow.
+						figure.key === "model" || (figure.key === "role" && !wrap)
+							? "min-w-0"
+							: "shrink-0",
 					)}
 				>
 					{index > 0 && <span className={cn("shrink-0 text-ink-dim")}>·</span>}
 					<span
 						className={cn(
 							figure.tabular && "tabular-nums",
-							// The model is a machine string on a row that otherwise holds
-							// figures, so on single-line rows it shrinks and truncates to
-							// fit the remaining width; wrapped cards let it flow cleanly.
-							figure.key === "model" && !wrap && "min-w-0 truncate",
+							// Machine strings and variable-length role labels shrink and
+							// truncate with a full-text tooltip on single-line rows; wrapped
+							// cards let them flow cleanly.
+							(figure.key === "model" || figure.key === "role") &&
+								!wrap &&
+								"min-w-0 truncate",
 							figure.key === "model" && wrap && "break-all",
 						)}
-						title={figure.key === "model" ? figure.text : undefined}
+						title={
+							figure.key === "model" || (figure.key === "role" && !wrap)
+								? figure.text
+								: undefined
+						}
 					>
 						{figure.text}
 					</span>

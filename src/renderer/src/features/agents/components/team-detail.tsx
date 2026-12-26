@@ -86,7 +86,11 @@ import {
 	tierSourceKey,
 	withOverride,
 } from "../utils/member-overrides";
-import { profileRoleLabel, teamMemberLabel } from "../utils/role-label";
+import {
+	profileRoleLabel,
+	teamMemberLabel,
+	teamMemberRoleTitle,
+} from "../utils/role-label";
 import {
 	EditFooter,
 	FieldLabel,
@@ -1687,7 +1691,14 @@ export function TeamDetail({
 									aria-label={t("ui.agents.models.reading.title")}
 								>
 									<colgroup>
-										<col className="w-24" />
+										{/*
+										 * 144px fits the widest shipped built-in role label across all 12
+										 * locales (measured 132.6px `pt` "Designer de produto"); at w-24
+										 * (96px) `fr` `copy-reviewer` and `reviewer` both clipped to the
+										 * identical visible string "Relecteur de…". The 48px comes out of
+										 * the fluid Model column, which still fits selectors easily.
+										 */}
+										<col className="w-36" />
 										<col />
 										{/*
 										 * WIDE ENOUGH FOR THE LONGEST PHRASE THE EFFORT CELL PRINTS
@@ -1734,11 +1745,11 @@ export function TeamDetail({
 													}
 												>
 													<TableCell className="px-0 py-2">
-														{/* D13: the full role is readable even when it clips. */}
+														{/* D13: the full localized label and slug are readable on hover even when a custom role clips. */}
 														<span
 															dir="auto"
 															className={`block truncate text-body-sm text-ink ${USER_TEXT_ALIGN}`}
-															title={memberReading.role}
+															title={teamMemberRoleTitle(memberReading, agents)}
 														>
 															{teamMemberLabel(memberReading, agents)}
 														</span>

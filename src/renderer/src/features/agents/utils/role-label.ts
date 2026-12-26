@@ -147,6 +147,23 @@ export function teamMemberLabel(
 }
 
 /**
+ * Hover tooltip for a team member's role label.
+ *
+ * Once a localized label is on screen, the raw slug alone in `title` leaves a
+ * non-English reader hovering a clipped label unable to read its full localized
+ * form. Follow `agents-page.tsx`'s `tooltipName` rule: `slug · label` when they
+ * differ (so the addressable slug stays discoverable beside the localized text),
+ * and the bare slug when they already match.
+ */
+export function teamMemberRoleTitle(
+	member: { role: string; kind?: string },
+	agents: readonly ReusableProfile[] | undefined,
+): string {
+	const label = teamMemberLabel(member, agents);
+	return label !== member.role ? `${member.role} · ${label}` : member.role;
+}
+
+/**
  * Localized label for an exact built-in seed slug when the row carries NO
  * provenance (`SubagentRow.role` = raw `task(agent=...)` `agent_role`, or a
  * non-team hub roster slot), or `null` so the caller prints its raw string.

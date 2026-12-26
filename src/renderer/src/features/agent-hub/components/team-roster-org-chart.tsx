@@ -4,6 +4,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Bot, RotateCcw, Users } from "lucide-react";
 import type { CSSProperties } from "react";
+import { bareStarterRoleLabel } from "../../agents/utils/role-label";
 import { kindLabel } from "./org-team-summary";
 import {
 	type RosterManager,
@@ -377,7 +378,8 @@ function ManagerNode({ manager }: { manager: RosterManager }) {
 				) : (
 					<>
 						<span className="block font-medium text-body-sm text-ink [overflow-wrap:anywhere]">
-							<bdi>{manager.raw}</bdi>
+							{/* `manager.raw` stays canonical; only exact seed slugs localize for display. */}
+							<bdi>{bareStarterRoleLabel(manager.raw) ?? manager.raw}</bdi>
 						</span>
 						<span className="text-ink-dim text-meta">
 							{t("ui.hub.teams.manager")}

@@ -1076,12 +1076,22 @@ test("a role or a selector that clips keeps its full text readable", async () =>
 			await settle(() => Boolean(readingHeaders(container)?.length)),
 			"the reading table never rendered",
 		);
+		const readingTable = container.querySelector(
+			'[aria-label="Model and effort"]',
+		);
+		const roleCol = readingTable?.querySelector("colgroup col:first-child");
+		assert.ok(
+			roleCol?.classList.contains("w-36") &&
+				!roleCol.classList.contains("w-24"),
+			`D13 Model role column uses w-36 so built-in labels do not collide, got ${roleCol?.className}`,
+		);
 		const titles = [
 			...container.querySelectorAll('[aria-label="Model and effort"] [title]'),
 		].map((el) => el.getAttribute("title"));
+		const expectedRoleTitle = `reviewer · ${roleLabel("reviewer")}`;
 		assert.ok(
-			titles.includes("reviewer"),
-			"the member's own name is not readable when the column clips it",
+			titles.includes(expectedRoleTitle),
+			`the member's slug and full localized label are readable when the column clips it (wanted ${expectedRoleTitle}, got ${JSON.stringify(titles)})`,
 		);
 		assert.ok(
 			titles.includes("anthropic/claude-opus-5-5"),
