@@ -1075,16 +1075,6 @@ function SessionPanel({
 		sendError,
 		sendErrorUpdatingText,
 	);
-	// The only provenance-aware write door (`reportCaughtFailure`): refreshes
-	// `sendErrorUpdatingText` on EVERY call, including `updating: false` for the
-	// identical sentence string (clears a prior update tag on the same copy).
-	const noteSendErrorWithOrigin = useCallback(
-		(next: string | null, updating: boolean) => {
-			setSendError(next);
-			setSendErrorUpdatingText(updating && next !== null ? next : null);
-		},
-		[],
-	);
 	const [sendErrorCode, setSendErrorCode] = useState<string | undefined>();
 	/*
 	 * THE NOTICE'S TWO DECISIONS, kept beside the sentence they belong to.
@@ -2522,13 +2512,15 @@ function SessionPanel({
 			rowRetry: row?.errorRetry,
 			fallback: () => caughtFailureCopy(error),
 		});
-		noteSendErrorWithOrigin(
-			notice?.message ?? null,
+		const updateProvenance =
 			row?.error !== undefined
 				? row.errorUpdating === true ||
-						row.errorCode === DESKTOP_REFUSAL_CODE.serverUpdating
+					row.errorCode === DESKTOP_REFUSAL_CODE.serverUpdating
 				: isServerUpdatingError(error) ||
-						notice?.code === DESKTOP_REFUSAL_CODE.serverUpdating,
+					notice?.code === DESKTOP_REFUSAL_CODE.serverUpdating;
+		setSendError(notice?.message ?? null);
+		setSendErrorUpdatingText(
+			updateProvenance ? (notice?.message ?? null) : null,
 		);
 		setSendErrorCode(notice?.code);
 		setSendErrorRetry(notice?.retry === true);
