@@ -898,15 +898,17 @@ export function writePaint(
 		/** Replay-born record ids not yet named by a page; see `replayBorn`. */
 		replayBorn?: ReadonlySet<string>;
 		/**
-		 * The reader's place, when the caller has it. Omitted means "keep what
-		 * `writePaintScroll` recorded for this session": an entry's own value, or the
+		 * The reader's place, when the caller has it. Omitted or `null` means "keep
+		 * what `writePaintScroll` recorded for this session": an entry's own value, or the
 		 * one measured before any entry existed (the first leave - the transcript's
 		 * layout cleanup runs before this passive one). Either way the anchor is
 		 * normally written FIRST and must survive this function replacing the entry.
-		 * An explicit `scroll` starts a new `CONVERSATION_SCROLL_TTL_MS` window now;
-		 * an omitted one keeps the measurement time of the value it carries forward.
+		 * An explicit non-null `scroll` starts a new `CONVERSATION_SCROLL_TTL_MS` window
+		 * now; an omitted or `null` one keeps the measurement time of the value it
+		 * carries forward. `null` is treated identically to omitting the field,
+		 * matching the prior `??` contract for callers holding nullable scroll state.
 		 */
-		scroll?: PaintedScroll;
+		scroll?: PaintedScroll | null;
 		/**
 		 * Whether a turn was running. Always supplied by the one caller that knows
 		 * (the session hook derives it from the pane's own live reading at the same
@@ -1115,10 +1117,11 @@ export function writePaint(
 	const now = Date.now();
 	const pending = pendingScroll.get(sessionId);
 	const prior = cache.get(sessionId);
-	// The scroll's own clock travels with its source: only a scroll supplied on
-	// THIS call (or measured right now as a fallback) starts a fresh window.
+	// The scroll's own clock travels with its source: only a non-null scroll
+	// supplied on THIS call (or measured right now as a fallback) starts a fresh
+	// window; `null` is treated as omitted per the `??` fallback contract.
 	const scrollSource =
-		input.scroll !== undefined
+		input.scroll != null
 			? { scroll: input.scroll, scrollSavedAt: now }
 			: pending
 				? { scroll: pending.scroll, scrollSavedAt: pending.savedAt }
