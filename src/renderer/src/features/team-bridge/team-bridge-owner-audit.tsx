@@ -62,6 +62,7 @@ import {
 import {
 	THREAD_WINDOW_PAGES,
 	replyPageOutsideViewport,
+	showOlderPageFailure,
 } from "./use-thread-reply-window";
 
 export type ReadState = "loading" | "ready" | AuditFailureState;
@@ -1133,7 +1134,7 @@ function AuditReplies({
 					)}
 				</div>
 			)}
-			{query.keepWindowOnError && (
+			{showOlderPageFailure(query) && (
 				<div className="py-2">
 					<AuditFailure
 						state={auditFailureState(query.error)}

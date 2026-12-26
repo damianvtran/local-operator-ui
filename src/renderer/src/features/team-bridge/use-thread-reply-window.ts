@@ -74,6 +74,22 @@ export function threadReadRetryDelay(
 	return boundedReadRetryDelayMs(failureCount, error);
 }
 
+/**
+ * Inline "older messages failed" banner predicate: ONLY for a failed
+ * `fetchNextPage` whose window was retained (`keepWindowOnError`). A transient
+ * background refetch failure also sets `keepWindowOnError` to keep cached rows
+ * painted, but must stay quiet — the bounded retry and 8s poll heal it on its
+ * own, whereas an inline banner's `Try again` is wired to `fetchNextPage`
+ * (a 0-request fake recovery when `hasNextPage` is false, or an extra older-
+ * page read against the shared hub budget during a 429 storm).
+ */
+export function showOlderPageFailure(query: {
+	isFetchNextPageError: boolean;
+	keepWindowOnError: boolean;
+}): boolean {
+	return query.isFetchNextPageError && query.keepWindowOnError;
+}
+
 /** The hub sorts EACH page chronologically, even in backward mode. Reverse
  * page order only; reversing items would invert a page and corrupt chronology.
  */

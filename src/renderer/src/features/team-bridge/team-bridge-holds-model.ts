@@ -121,6 +121,7 @@ export type HoldReason =
 	| "new_work"
 	| "review"
 	| "unclear"
+	| "not_screened"
 	| "no_screener"
 	| "records"
 	| "unreadable"
@@ -179,12 +180,19 @@ const REASON_BY_CODE: Readonly<Record<string, HoldReason>> = {
 };
 
 export function holdReason(
-	item: Pick<HoldItem, "hold_code" | "kind" | "unscreened">,
+	item: Pick<HoldItem, "hold_code" | "kind" | "unscreened" | "can_deliver">,
 ): HoldReason {
+	/* `screening_failed` copy follows `can_deliver` (which core owns): while
+	   core keeps it Discard-only (`can_deliver: false`) the unscreened label's
+	   "before you deliver it" instruction would contradict a lone Discard
+	   button and an expired row's "Too old to deliver", so it keeps the
+	   Discard-only `not_screened` sentence. Once core lets Deliver re-screen
+	   it (`can_deliver: true`), it is an ordinary unscreened Deliver row. */
+	if (item.hold_code === "screening_failed" && item.can_deliver !== true)
+		return "not_screened";
 	/* `unscreened` (#4212): no model read it, so a family reason such as
 	   "Screening held it for you to review" would contradict the Unscreened
-	   badge (copy C1). Applies to `screening_failed` too: core re-screens on
-	   Deliver, so it shares the standard unscreened reason copy. */
+	   badge (copy C1). */
 	if (item.unscreened === true) return "unscreened";
 	const byCode = REASON_BY_CODE[item.hold_code];
 	if (byCode) return byCode;
@@ -215,6 +223,8 @@ export function holdReasonLabel(reason: HoldReason): string {
 			return t("ui.teamBridge.holds.reason.action");
 		case "unscreened":
 			return t("ui.teamBridge.holds.reason.unscreened");
+		case "not_screened":
+			return t("ui.teamBridge.holds.reason.not_screened");
 		default:
 			return t("ui.teamBridge.holds.reason.other");
 	}
@@ -430,32 +440,14 @@ function hasValidReceipt(
 }
 
 /**
- * Whether the row's metadata alone could ever arm a receipt Discard (the
- * item-level half of `receiptDiscardArmed`, independent of what loaded).
- */
-function receiptDiscardPossible(item: HoldItem, a: HoldAffordance): boolean {
-	return (
-		(a.state === "open" || a.state === "deliver_expired") &&
-		a.discard &&
-		item.actionable !== false &&
-		typeof item.conversation_id === "string" &&
-		Boolean(item.conversation_id) &&
-		hasValidReceipt(item)
-	);
-}
-
-/**
  * Which fingerprint a local hide is keyed by, or null when no hide may match.
  *
- * - `receipt`: the #4358 case, an expired receipt row. Keyed by the receipt,
- *   so a re-screen (new receipt) brings the row back. Unchanged, so hides a
- *   person already stored keep matching.
- * - `metadata`: an undecided row that can NEVER be discarded here (no
- *   receipt, a malformed one, core says `actionable: false`, no conversation,
- *   or core offers no Discard). Operator report 2026-11-24: such a row sat in
- *   the list with only "Try again" and no way out. Keyed by its id, code and
- *   hold time; the moment core serves a usable receipt the row stops matching
- *   this kind, so a hide never outlives the chance to really Discard it.
+ * - `receipt`: an expired receipt row (`deliver_expired` with a valid receipt).
+ *   Keyed by the receipt, so a re-screen (new receipt) brings the row back.
+ * - `metadata`: every other undecided row. Whether a hide may match right now
+ *   is decided by `canHideHoldLocally` from loaded content (and binding proof),
+ *   never suppressed by `discard_receipt` alone; fingerprinting by id, code and
+ *   hold time means a later body/revision change stops matching cleanly.
  */
 function localHideKind(
 	item: HoldItem,
@@ -464,7 +456,7 @@ function localHideKind(
 	if (item.decision) return null;
 	const a = holdAffordance(item, now);
 	if (a.state === "deliver_expired" && hasValidReceipt(item)) return "receipt";
-	return receiptDiscardPossible(item, a) ? null : "metadata";
+	return "metadata";
 }
 
 function canMatchLocalHide(item: HoldItem, now?: number): boolean {
@@ -586,13 +578,22 @@ function reconcileHoldItems(
 	return byId;
 }
 
+export type HeldLookupScope = "waiting" | "history";
+
 /**
- * The minimal set of holds whose owner-audit detail any rendered surface (or
- * local-hide recovery check) actually reads: actionable Waiting candidates,
- * real decided rows rendered in History, and locally hidden rows whose
- * recovery checks read content. Non-actionable undecided infrastructure holds
- * (`breaker_open`, `provider_error`, `actionable: false`, no `decision`) are
- * excluded so they never spend hub `conversation-reads` budget.
+ * The minimal set of holds whose owner-audit detail the given scope renders
+ * (or checks for local-hide recovery), never everything on the hold list:
+ * - `waiting` (default): undecided `isActionableHold` rows from `items` plus
+ *   locally hidden rows whose recovery check reads content. NEVER decided
+ *   `archived`/`decision` History rows — core's `_hold_history` can return
+ *   100 archived rows on cold Approvals mount, and looking them up while
+ *   Waiting is shown spent 100–200 GETs against the hub's shared 120/min
+ *   `conversation-reads` budget (review round 1, M1).
+ * - `history`: decided rows rendered in History plus locally hidden rows.
+ *   Mounted only while History is actually rendered (`HeldHistorySection`).
+ * Non-actionable undecided infrastructure holds (`breaker_open`,
+ * `provider_error`, `actionable: false`, no `decision`) are excluded in every
+ * scope.
  */
 export function heldLookupCandidates(
 	items: readonly HoldItem[],
@@ -600,18 +601,34 @@ export function heldLookupCandidates(
 	recorded: readonly HoldItem[] = [],
 	persisted: readonly HoldItem[] = [],
 	now?: number,
+	scope: HeldLookupScope = "waiting",
 ): HoldItem[] {
 	const out: HoldItem[] = [];
 	for (const item of reconcileHoldItems(items, recorded, persisted).values()) {
 		if (!item.conversation_id) continue;
-		if (
-			item.decision ||
-			isActionableHold(item, now) ||
-			isHoldHiddenLocally(item, revisions)
-		)
-			out.push(item);
+		const include =
+			scope === "history"
+				? Boolean(item.decision) || isHoldHiddenLocally(item, revisions)
+				: (!item.decision && isActionableHold(item, now)) ||
+					isHoldHiddenLocally(item, revisions);
+		if (include) out.push(item);
 	}
 	return out;
+}
+
+/**
+ * Whether a `ready` detail carries a body verified against the served hash
+ * (`shown`, or `withheld` which still has a real hash-bound Discard). `mismatch`
+ * and body-less `none` are `ready` reads but arm NO Deliver/Discard proof —
+ * showing them in Waiting produces a card with zero buttons and no information.
+ */
+export function hasVerifiedHoldBinding(
+	detail: JoinedDetail<HoldContent>,
+): boolean {
+	return (
+		detail.state === "ready" &&
+		(detail.binding.state === "shown" || detail.binding.state === "withheld")
+	);
 }
 
 /**
@@ -620,9 +637,10 @@ export function heldLookupCandidates(
  * WHY READY-ONLY (operator instruction 2026-12-26: "ideally we only see
  * approvals when they're ready and have actual information associated with
  * them otherwise they should just be filtered out"). A row enters `waiting`
- * ONLY when `isActionableHold` and its owner-audit detail is `ready` (sender
- * and binding loaded). Rows still `loading` or `unavailable` are omitted from
- * both tabs (never shown as "Unknown sender" receipt-only cards), and
+ * ONLY when `isActionableHold` and its detail `hasVerifiedHoldBinding` (sender
+ * and a hash-bound body loaded). Rows still `loading` or `unavailable` or with
+ * an unusable `mismatch`/`none` binding are omitted from `waiting` (never
+ * shown as "Unknown sender" receipt-only cards or zero-button cards), and
  * non-actionable undecided machine/infrastructure holds are omitted from
  * Decision history (which holds real `decision` rows plus `hidden` local
  * recovery items). Presentation-only: drive detail queries from
@@ -650,7 +668,7 @@ export function projectHeldMessages(
 			recovered.push(item.localHideRevision);
 		}
 		if (isActionableHold(item, now)) {
-			if (found.state === "ready") waiting.push(item);
+			if (hasVerifiedHoldBinding(found)) waiting.push(item);
 			continue;
 		}
 		if (item.decision) history.push(item);

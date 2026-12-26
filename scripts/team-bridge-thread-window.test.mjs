@@ -1304,3 +1304,279 @@ test("owner-audit thread window also retains its window across a transient 429 b
 		await h.close();
 	}
 });
+
+test("showOlderPageFailure gates inline older-page failure banners on an actual fetchNextPage error (shared member + owner-audit predicate)", () => {
+	// Background refetch failure retains the cached window (`keepWindowOnError`
+	// true) but must NEVER raise the inline older-page alert (`Try again` calls
+	// `fetchNextPage`, which cannot retry a failed background refetch).
+	assert.equal(
+		m.showOlderPageFailure({
+			isFetchNextPageError: false,
+			keepWindowOnError: true,
+		}),
+		false,
+	);
+	// Real failed `fetchNextPage` with retained window shows its own retry.
+	assert.equal(
+		m.showOlderPageFailure({
+			isFetchNextPageError: true,
+			keepWindowOnError: true,
+		}),
+		true,
+	);
+	// Non-retained failures (auth refusal / initial load) use the full error state.
+	assert.equal(
+		m.showOlderPageFailure({
+			isFetchNextPageError: true,
+			keepWindowOnError: false,
+		}),
+		false,
+	);
+	assert.equal(
+		m.showOlderPageFailure({
+			isFetchNextPageError: false,
+			keepWindowOnError: false,
+		}),
+		false,
+	);
+});
+
+test("OwnerAuditPanelView renders no inline AuditFailure banner on background 429 refetch, keeps it for failed fetchNextPage", async () => {
+	const auditPage = page(9951);
+	let rateLimitInitial = false;
+	let failOlderPage = false;
+	const calls = [];
+	window.api = {
+		desktop: {
+			request: async (input) => {
+				calls.push(input);
+				if (input.op === "team_bridge.owner_audit.replies") {
+					if (rateLimitInitial && input.before_seq === undefined)
+						return {
+							status: 429,
+							kind: "json",
+							body: {
+								status: 429,
+								detail: { code: "rate_limited", message: "slow down" },
+							},
+						};
+					if (failOlderPage && input.before_seq !== undefined)
+						return {
+							status: 503,
+							kind: "json",
+							body: {
+								status: 503,
+								detail: { code: "unavailable", message: "unavailable" },
+							},
+						};
+					if (input.before_seq !== undefined)
+						return {
+							status: 200,
+							kind: "json",
+							body: { status: 200, result: page(9901, 50) },
+						};
+				}
+				return {
+					status: 200,
+					kind: "json",
+					body: { status: 200, result: auditPage },
+				};
+			},
+		},
+	};
+	const conversation = {
+		id: CID,
+		tenant_id: TENANT,
+		kind: "dm",
+		members: [],
+		agent: {
+			account_id: "acct_agent_fixture",
+			display_label: "Agent",
+			state: "active",
+			joined_seq: 1,
+		},
+	};
+	const scope = { accountId: OWNER, tenantId: TENANT };
+	const messages = [
+		{
+			...rootMessage,
+			reply_count: 50,
+			reply_participants: ["Aida"],
+			last_reply_at: "2026-11-29T20:00:00Z",
+			thread_unread_count: 0,
+		},
+	];
+	const client = new m.QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	client.setQueryData(m.radientUserKeys.user(), {
+		account: { id: OWNER, email: "fixture@example.invalid" },
+	});
+	client.setQueryData(m.teamBridgeKeys.statusFor(OWNER), {
+		account_id: OWNER,
+		state: "ready",
+		read_only: false,
+		local: { enabled: true },
+	});
+	const host = document.createElement("div");
+	document.body.append(host);
+	const reactRoot = createRoot(host);
+	const viewport = () => host.querySelector("[data-audit-reply-window]");
+	const replies = () => [
+		...(viewport()?.querySelectorAll(
+			"[data-thread-replies] [data-message-id]",
+		) ?? []),
+	];
+	const untilAudit = async (check, label) => {
+		for (let i = 0; i < 250; i++) {
+			if (check()) return;
+			await act(async () => new Promise((r) => setTimeout(r, 10)));
+		}
+		assert.ok(check(), label);
+	};
+	try {
+		await act(async () =>
+			reactRoot.render(
+				React.createElement(
+					m.QueryClientProvider,
+					{ client },
+					React.createElement(m.OwnerAuditPanelView, {
+						conversation,
+						attachmentScope: scope,
+						messages,
+						state: "ready",
+						retry() {},
+						readerAccountId: OWNER,
+					}),
+				),
+			),
+		);
+		const opener = host.querySelector("[data-thread-row]");
+		await act(async () => {
+			opener.focus();
+			opener.click();
+		});
+		await untilAudit(() => replies().length === 50, "50 replies loaded");
+		const pane = viewport().closest("aside");
+		assert.equal(pane.querySelector('[role="alert"]'), null);
+
+		const threadQuery = () =>
+			client
+				.getQueryCache()
+				.findAll({
+					predicate: (q) =>
+						Array.isArray(q.queryKey) &&
+						q.queryKey.includes("owner-audit") &&
+						q.queryKey.includes("replies"),
+				})
+				.find((q) => q.getObserversCount() > 0);
+
+		// Background refetch fails 429: window retained, NO inline AuditFailure alert.
+		rateLimitInitial = true;
+		await act(async () => {
+			await client.refetchQueries({
+				predicate: (q) =>
+					Array.isArray(q.queryKey) &&
+					q.queryKey.includes("owner-audit") &&
+					q.queryKey.includes("replies"),
+			});
+		});
+		await untilAudit(
+			() =>
+				threadQuery()?.state.status === "error" &&
+				threadQuery()?.state.fetchStatus === "idle",
+			"background refetch reached error state",
+		);
+		await act(async () => new Promise((r) => setTimeout(r, 20)));
+		assert.equal(replies().length, 50, "cached audit replies remain painted");
+		assert.equal(
+			pane.querySelector('[role="alert"]'),
+			null,
+			"no inline AuditFailure banner on background 429 refetch",
+		);
+
+		// Restore a clean healthy baseline before testing fetchNextPage.
+		rateLimitInitial = false;
+		await act(async () => {
+			await client.refetchQueries({
+				predicate: (q) =>
+					Array.isArray(q.queryKey) &&
+					q.queryKey.includes("owner-audit") &&
+					q.queryKey.includes("replies"),
+			});
+		});
+		await untilAudit(
+			() =>
+				threadQuery()?.state.status === "success" &&
+				threadQuery()?.state.fetchStatus === "idle",
+			"thread window healthy again",
+		);
+
+		// Failed fetchNextPage (503 older page): inline AuditFailure DOES render and
+		// its Try again retries `fetchNextPage` (not `refetch`).
+		const loadOlder = [...pane.querySelectorAll("button")].find(
+			(b) => b.textContent === "Load older replies",
+		);
+		assert.ok(loadOlder, "Load older replies button available");
+		failOlderPage = true;
+		await act(async () => {
+			loadOlder.click();
+		});
+		await untilAudit(
+			() =>
+				threadQuery()?.state.status === "error" &&
+				threadQuery()?.state.fetchStatus === "idle",
+			"fetchNextPage settled in error state",
+		);
+		await act(async () => new Promise((r) => setTimeout(r, 20)));
+		const inlineAlert = [...pane.querySelectorAll('[role="alert"]')].find(
+			(el) => !el.closest("[data-thread-replies]"),
+		);
+		assert.ok(
+			inlineAlert,
+			`inline AuditFailure banner appears after failed fetchNextPage (full error block absent); replies=${replies().length}`,
+		);
+		assert.equal(
+			replies().length,
+			50,
+			"existing rows stay painted with banner",
+		);
+		const retryBtn = [...inlineAlert.querySelectorAll("button")].find(
+			(b) => b.textContent === "Try again",
+		);
+		assert.ok(retryBtn, "inline banner has Try again retry");
+		const olderCallsBefore = calls.filter(
+			(c) =>
+				c.op === "team_bridge.owner_audit.replies" &&
+				c.before_seq !== undefined,
+		).length;
+		failOlderPage = false;
+		await act(async () => {
+			retryBtn.click();
+		});
+		await untilAudit(
+			() => replies().length === 100,
+			"Try again fetchNextPage loads the older page",
+		);
+		const olderCallsAfter = calls.filter(
+			(c) =>
+				c.op === "team_bridge.owner_audit.replies" &&
+				c.before_seq !== undefined,
+		).length;
+		assert.ok(olderCallsAfter > olderCallsBefore);
+		await untilAudit(
+			() =>
+				[...pane.querySelectorAll('[role="alert"]')].every((el) =>
+					el.closest("[data-thread-replies]"),
+				),
+			"inline banner clears once older page succeeds",
+		);
+	} finally {
+		await act(async () => reactRoot.unmount());
+		client.clear();
+		host.remove();
+		window.api = undefined;
+	}
+});

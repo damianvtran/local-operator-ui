@@ -67,6 +67,9 @@ const items: HoldItem[] = [
 		held_at: "2026-11-17T16:40:00Z",
 		deliver_until: "2026-11-24T16:40:00Z",
 	}),
+	// `screening_failed` copy follows core's `can_deliver`: here `false` is the
+	// Discard-only case (`not_screened` reason). With `can_deliver: true` (core
+	// re-screens on Deliver) it reads the `unscreened` reason and offers Deliver.
 	hold("bcmsg_failed", {
 		hold_code: "screening_failed",
 		kind: "screening",
@@ -719,7 +722,7 @@ const withheldOrphanDetail = (item: HoldItem): HeldMessageDetail =>
 			}
 		: orphanDetail(item);
 
-export const UnloadableExpired: Story = {
+export const WithheldDiscardOnly: Story = {
 	args: {
 		items: projectHeldMessages([orphan, fresh], new Set(), withheldOrphanDetail)
 			.waiting,
@@ -735,12 +738,13 @@ function LocalHideStory({
 	...args
 }: ComponentProps<typeof HeldMessagesView> & { storyItems?: HoldItem[] }) {
 	// Presentation fixture only: no app account, desktop transport or real storage.
-	// Empty loaded body keeps the row hideable so Hide -> Hidden items -> Restore works.
+	// A withheld (hash-bound) body is a valid Waiting row with Discard armed by
+	// hash; with no visible body content on an expired receipt row, Hide is allowed.
 	const localDetail = (item: HoldItem): HeldMessageDetail => ({
 		state: "ready",
 		message: { ...audit(item.message_id, "Renee Park", ""), body: null },
 		tenantId: "tnt_story",
-		binding: { state: "none" },
+		binding: { state: "withheld", hash: SHA },
 	});
 	const [hidden, setHidden] = useState(() => new Set<string>());
 	const { waiting, hidden: hiddenItems } = projectHeldMessages(
@@ -774,101 +778,6 @@ function LocalHideStory({
 export const HideAndRestoreLocally: Story = {
 	args: { hideWhenEmpty: true, onBatchDecide: undefined },
 	render: (args) => <LocalHideStory {...args} />,
-};
-
-/* Operator report 2026-11-24 (supersedes PR #2017 r1 M1/S-1/Q-1): a
-   still-deliverable hold whose details could not load, like the held thread
-   reply that read "can't be delivered or discarded yet" with only Try again.
-   With a receipt it now offers Discard (never Deliver) beside Try again, says
-   the text isn't available here, and counts toward Dismiss all. */
-export const UnloadableFresh: Story = {
-	args: {
-		items: [
-			{
-				...fresh,
-				hold_code: "work_scope_hold",
-				discard_receipt: RECEIPT,
-				thread_root_id: "bcmsg_b01f2381a44a4335bcb7f9e4808710e0",
-			},
-		],
-		detail: () => ({ state: "unavailable" }),
-		onRetryDetails: () => {},
-	},
-};
-
-/* Mixed: the unloadable expired row, a valid one, a long one awaiting
-   expansion, and a settled (recorded, not yet applied) Discard. */
-export const UnloadableMixed: Story = {
-	args: {
-		items: [
-			orphan,
-			fresh,
-			{ ...extra[0], actionable: true },
-			hold("bcmsg_orphan_settled", {
-				held_at: "2026-11-09T08:00:00Z",
-				can_deliver: false,
-				deliver_until: "2026-11-16T08:00:00Z",
-				actionable: false,
-				discard_receipt: null,
-				decision: {
-					word: "discard",
-					decided_at: "2026-11-20T12:00:00Z",
-					outcome: "pending",
-					key_id: "k1",
-				},
-			}),
-		],
-		detail: orphanDetail,
-	},
-};
-
-/* The confirm step names the ONE message by reference and promises nothing
-   about the sender. */
-export const UnloadableConfirm: Story = {
-	args: {
-		items: [orphan],
-		detail: orphanDetail,
-	},
-};
-
-export const UnloadableBusy: Story = {
-	args: {
-		items: [orphan, fresh],
-		detail: orphanDetail,
-		busy: { id: "bcmsg_5ac4b3e8deadbeef", word: "discard" },
-	},
-};
-
-/* A stale receipt (re-screened or re-enrolled since the list was read): the
-   daemon answers `snapshot_stale` and writes nothing; the row keeps its
-   Discard for a fresh confirm on the refreshed record. */
-export const UnloadableStaleReceipt: Story = {
-	args: {
-		items: [orphan],
-		detail: orphanDetail,
-		refusals: {
-			bcmsg_5ac4b3e8deadbeef: holdRefusalLabel("snapshot_stale", true),
-		},
-	},
-};
-
-/* An older core serves no receipt: no Discard can be armed, and this side
-   cannot settle it on the daemon. Operator report 2026-11-24: it is still
-   never stuck; "Hide on this device" takes it off the list and the badge, and
-   Restore brings it back. */
-const legacyItems: HoldItem[] = [
-	{
-		...hold("bcmsg_orphan_legacy", {
-			held_at: "2026-11-10T14:23:00Z",
-			can_deliver: false,
-			deliver_until: "2026-11-17T14:23:00Z",
-		}),
-		localHideRevision: "e".repeat(64),
-	},
-];
-export const UnloadableOlderCore: Story = {
-	args: { onRetryDetails: () => {} },
-	render: (args) => <LocalHideStory {...args} storyItems={legacyItems} />,
 };
 
 const batchItems = [orphan, fresh];

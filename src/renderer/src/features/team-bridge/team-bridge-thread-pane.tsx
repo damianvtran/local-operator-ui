@@ -73,6 +73,7 @@ import {
 	type ReplyWindowMode,
 	THREAD_WINDOW_PAGES,
 	replyPageOutsideViewport,
+	showOlderPageFailure,
 	threadReadRetry,
 	threadReadRetryDelay,
 	useThreadReplyWindow,
@@ -1411,7 +1412,7 @@ function TeamBridgeThreadPaneMount({
 			hasMore={query.hasNextPage}
 			loadingMore={query.isFetchingNextPage}
 			onMore={onMore}
-			olderError={query.keepWindowOnError}
+			olderError={showOlderPageFailure(query)}
 			windowMode={query.mode}
 			latestPageAvailable={query.latestPageAvailable}
 			onLatest={onLatest}

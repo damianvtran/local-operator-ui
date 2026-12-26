@@ -32,6 +32,30 @@ import { createRequire } from "node:module";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 
+// TanStack Query evaluates its module-level `isServer` flag once on first import
+// of `@tanstack/react-query` (which is imported dynamically below). Provide a
+// window/document before that first import so client behaviors (`refetchInterval`,
+// finite default `gcTime`) run as in the renderer; mounted tests still install
+// their own per-test JSDOM globals.
+const { JSDOM: RootTestJSDOM } = await import("jsdom");
+const rootWindowDom = new RootTestJSDOM(
+	"<!doctype html><html><body></body></html>",
+	{ url: "http://localhost/" },
+);
+if (typeof globalThis.window === "undefined") {
+	Object.defineProperty(globalThis, "window", {
+		value: rootWindowDom.window,
+		configurable: true,
+	});
+}
+if (typeof globalThis.document === "undefined") {
+	Object.defineProperty(globalThis, "document", {
+		value: rootWindowDom.window.document,
+		configurable: true,
+	});
+}
+after(() => rootWindowDom.window.close());
+
 async function load(contents) {
 	const bundle = await build({
 		stdin: { contents, resolveDir: process.cwd() },
@@ -104,10 +128,22 @@ test("local hide: an expired receipt row, or a row that can never be discarded, 
 	assert.equal(m.holdAffordance(exact, NOW).state, "deliver_expired");
 	assert.equal(m.canHideHoldLocally(exact, unavailable), true);
 	assert.equal(m.canHideHoldLocally(exact, { state: "loading" }), false);
-	// In-window non-deliverable hold with future deliver_until stays open.
+	// In-window non-deliverable hold with future deliver_until: `localHideKind`
+	// no longer suppresses Hide from receipt metadata alone (`receiptDiscardPossible`
+	// removed). Unloaded rows get a metadata fingerprint; a loaded body still
+	// refuses Hide (`canHideHoldLocally` gates on content/binding, never receipt).
 	const futureWindow = { ...exact, deliver_until: "2999-01-01T00:00:00Z" };
 	assert.equal(m.holdAffordance(futureWindow, NOW).state, "open");
-	assert.equal(m.canHideHoldLocally(futureWindow, unavailable), false);
+	assert.equal(m.canHideHoldLocally(futureWindow, unavailable), true);
+	assert.equal(m.canHideHoldLocally(futureWindow, { state: "loading" }), false);
+	assert.equal(
+		m.canHideHoldLocally(futureWindow, {
+			state: "ready",
+			message: { id: futureWindow.message_id, body: "visible body" },
+			binding: { state: "shown", hash: "0".repeat(64) },
+		}),
+		false,
+	);
 	// screening_failed with can_deliver: false past its window is Discard-only.
 	const pastSf = { ...exact, hold_code: "screening_failed", unscreened: true };
 	assert.deepEqual(m.holdAffordance(pastSf, NOW), {
@@ -122,9 +158,11 @@ test("local hide: an expired receipt row, or a row that can never be discarded, 
 			discard: false,
 		},
 	);
+	// Even a can_deliver row past its receipt window hides only while nothing
+	// of its content has loaded; loaded content always forbids Hide.
 	assert.equal(
 		m.canHideHoldLocally({ ...exact, can_deliver: true }, unavailable),
-		false,
+		true,
 	);
 	/* Operator report 2026-11-24: a row with no usable receipt can never be
 	   discarded here, so it may always be hidden (a metadata fingerprint). */
@@ -185,7 +223,7 @@ test("every hold kind on the operator's machine reads as a plain reason", () => 
 	}
 });
 
-test("every unscreened hold including screening_failed reads the shared unscreened reason (C1)", () => {
+test("unscreened holds read the shared unscreened reason; Discard-only screening_failed reads not_screened", () => {
 	assert.equal(
 		m.holdReason(hold({ hold_code: "model_hold", unscreened: true })),
 		"unscreened",
@@ -201,6 +239,21 @@ test("every unscreened hold including screening_failed reads the shared unscreen
 	const label = m.holdReasonLabel(m.holdReason(screeningFailed));
 	assert.equal(label, m.holdReasonLabel("unscreened"));
 	assert.ok(label.length > 0 && !label.startsWith("ui."));
+	// Current running core keeps screening_failed Discard-only (can_deliver false):
+	// "before you deliver it" would contradict a lone Discard button.
+	const discardOnlySf = hold({
+		hold_code: "screening_failed",
+		unscreened: true,
+		can_deliver: false,
+		can_discard: true,
+		actionable: true,
+	});
+	assert.equal(m.holdReason(discardOnlySf), "not_screened");
+	assert.equal(
+		m.holdReasonLabel("not_screened"),
+		"It couldn’t be screened, so it can only be discarded.",
+	);
+	assert.ok(!m.holdReasonLabel("not_screened").includes("deliver it."));
 	assert.equal(m.holdReason(hold({ hold_code: "model_hold" })), "review");
 });
 
@@ -249,6 +302,9 @@ test("screening_failed with can_deliver: true offers Deliver and Discard with un
 		releasable: true,
 		deliver_until: "2026-11-08T10:00:00Z",
 	});
+	// Expired `can_deliver: false` row: never show "before you deliver it" above
+	// the expired line — reason is Discard-only `not_screened`.
+	assert.equal(m.holdReason(expiredWindow), "not_screened");
 	assert.deepEqual(m.holdAffordance(expiredWindow, NOW), {
 		state: "deliver_expired",
 		deliver: false,
@@ -532,11 +588,24 @@ test("Waiting lists only ready actionable rows; History only real decisions and 
 	);
 	assert.deepEqual(ready.history, [refused]);
 
-	// Only actionable candidates, real decisions and locally hidden rows look up.
+	// Waiting scope never looks up decided History rows (`bcmsg_refused`); the
+	// History scope looks up only decided rows (never actionable undecided ones).
 	const candidates = m.heldLookupCandidates(all, new Set(), [], [], NOW);
 	assert.deepEqual(
 		candidates.map((item) => item.message_id),
-		["bcmsg_legacy", "bcmsg_refused", "bcmsg_receipt", "bcmsg_loading"],
+		["bcmsg_legacy", "bcmsg_receipt", "bcmsg_loading"],
+	);
+	const historyCandidates = m.heldLookupCandidates(
+		all,
+		new Set(),
+		[],
+		[],
+		NOW,
+		"history",
+	);
+	assert.deepEqual(
+		historyCandidates.map((item) => item.message_id),
+		["bcmsg_refused"],
 	);
 });
 
@@ -1177,26 +1246,44 @@ test("loaded rows offer body-hash Discard or local hide; unloadable undecided ro
 });
 
 test("a no-receipt row gets its own hide fingerprint, which a later receipt retires", async () => {
-	const legacy = fresh700({ discard_receipt: null });
+	// Fixed past deliver_until so deliver_expired does not depend on the wall clock.
+	const legacy = fresh700({
+		can_deliver: false,
+		discard_receipt: null,
+		deliver_until: "2020-11-18T09:00:00Z",
+	});
 	const page = await m.addLocalHoldRevisions("acct_1", {
 		enabled: true,
 		key_protection: null,
-		items: [legacy, fresh700({ message_id: "bcmsg_with_receipt" })],
+		items: [
+			legacy,
+			fresh700({
+				can_deliver: false,
+				message_id: "bcmsg_with_receipt",
+				deliver_until: "2020-11-18T09:00:00Z",
+			}),
+		],
 	});
 	const revision = page.items[0].localHideRevision;
 	assert.match(revision, RE_SHA256_HEX);
-	// A row whose receipt Discard is possible gets none: it is not stuck.
-	assert.equal(page.items[1].localHideRevision, undefined);
+	// Expired receipt rows get a receipt-keyed fingerprint of their own (distinct
+	// from the metadata-kind fingerprint, never the disposition receipt itself).
+	assert.match(page.items[1].localHideRevision, RE_SHA256_HEX);
+	assert.notEqual(page.items[1].localHideRevision, revision);
 	const hidden = new Set([revision]);
 	assert.equal(m.isHoldHiddenLocally(page.items[0], hidden), true);
-	// Core starts serving a receipt: the row is discardable, so it reappears.
-	assert.equal(
-		m.isHoldHiddenLocally(
-			{ ...page.items[0], discard_receipt: RECEIPT },
-			hidden,
-		),
-		false,
-	);
+	// Core serves a receipt on that item (`addLocalHoldRevisions` recomputes its
+	// fingerprint): its new receipt-kind fingerprint no longer matches the stored
+	// metadata-kind hide, so the row reappears.
+	const [withReceipt] = (
+		await m.addLocalHoldRevisions("acct_1", {
+			enabled: true,
+			key_protection: null,
+			items: [{ ...legacy, discard_receipt: RECEIPT }],
+		})
+	).items;
+	assert.notEqual(withReceipt.localHideRevision, revision);
+	assert.equal(m.isHoldHiddenLocally(withReceipt, hidden), false);
 });
 
 test("a held message detail resolves by exact id (never a neighbour), even with null thread_root_id", () => {
@@ -1309,12 +1396,12 @@ const viewBundle = await build({
 			export { HeldMessagesView, TeamBridgeHeldMessages } from "./src/renderer/src/features/team-bridge/team-bridge-held-messages";
 			export { TeamBridgeRequestsView } from "./src/renderer/src/features/team-bridge/team-bridge-approvals";
 			export { needsLiteralHoldBody } from "./src/renderer/src/features/team-bridge/team-bridge-markdown";
-			export { useHeldMessages, useHeldMessageDetails, heldLookupRetry, heldLookupRetryDelay, isRetryableHoldLookupError } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
+			export { useHeldMessages, useHeldMessageDetails, heldLookupRetry, heldLookupRetryDelay, isRetryableHoldLookupError, HOLD_DETAIL_ERROR_REFETCH_MS, isErroredHoldDetailQuery, useRetryHeldDetails } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
 			export { HOLD_LOOKUP_CONCURRENCY } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
 			export { createLookupLimiter as createPureLookupLimiter } from "./src/renderer/src/features/team-bridge/team-bridge-retry";
 			export { createHeldHidePreference, visibleHeldCount, useVisibleHeldCount, publishHoldInboxProjection, HELD_HIDE_STORAGE_KEY } from "./src/renderer/src/features/team-bridge/team-bridge-held-hide-preference";
 			export { teamBridgeKeys } from "./src/renderer/src/features/team-bridge/team-bridge-keys";
-			export { holdsKey, holdDetailKey } from "./src/renderer/src/features/team-bridge/team-bridge-holds-keys";
+			export { holdsKey, holdDetailKey, invalidateAfterDecision } from "./src/renderer/src/features/team-bridge/team-bridge-holds-keys";
 			export { observedRadientAuthority, radientUserKeys } from "./src/renderer/src/shared/hooks/radient-account-authority";
 			export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
 			export { TeamBridgeOwnerAuditApi } from "./src/renderer/src/shared/api/local-operator/team-bridge-owner-audit-api";
@@ -1461,12 +1548,14 @@ async function withMountedHeldQueue(
 		onDecide,
 		onReadAttachment,
 		onAuditMessage,
+		historyOpenInitially = true,
+		childrenMode = "panels",
 	},
 	run,
 ) {
 	const { JSDOM } = await import("jsdom");
 	const { createRoot } = await import("react-dom/client");
-	const { act } = await import("react");
+	const { act, useState } = await import("react");
 	const { QueryClient, QueryClientProvider } = await import(
 		"@tanstack/react-query"
 	);
@@ -1581,6 +1670,39 @@ async function withMountedHeldQueue(
 	let client;
 	let ui;
 	let lastInbox;
+	let setHistoryOpenInner = null;
+	// Mirrors Radix `<TabsContent value="history">`, which unmounts its panel
+	// while History is not selected; tests can toggle it via `setHistoryOpen`.
+	const TabsPanels = ({ inbox }) => {
+		const [historyOpen, setHistoryOpen] = useState(historyOpenInitially);
+		setHistoryOpenInner = setHistoryOpen;
+		return createElement(
+			"div",
+			{},
+			createElement("button", { id: "fixture-waiting" }, "Waiting"),
+			createElement("button", { id: "fixture-history" }, "Decision history"),
+			createElement(
+				"div",
+				{
+					"data-tab": "waiting",
+					role: "tabpanel",
+					"aria-labelledby": "fixture-waiting",
+				},
+				inbox.waiting,
+			),
+			historyOpen
+				? createElement(
+						"div",
+						{
+							"data-tab": "history",
+							role: "tabpanel",
+							"aria-labelledby": "fixture-history",
+						},
+						inbox.history,
+					)
+				: null,
+		);
+	};
 	const mount = async (run) => {
 		// Re-evaluate the same compiled source with the same renderer storage and
 		// a new query client, like a renderer restart (not a shared module singleton).
@@ -1625,34 +1747,8 @@ async function withMountedHeldQueue(
 						hideWhenEmpty: true,
 						children: (inbox) => {
 							lastInbox = inbox;
-							return createElement(
-								"div",
-								{},
-								createElement("button", { id: "fixture-waiting" }, "Waiting"),
-								createElement(
-									"button",
-									{ id: "fixture-history" },
-									"Decision history",
-								),
-								createElement(
-									"div",
-									{
-										"data-tab": "waiting",
-										role: "tabpanel",
-										"aria-labelledby": "fixture-waiting",
-									},
-									inbox.waiting,
-								),
-								createElement(
-									"div",
-									{
-										"data-tab": "history",
-										role: "tabpanel",
-										"aria-labelledby": "fixture-history",
-									},
-									inbox.history,
-								),
-							);
+							if (childrenMode === "badgeOnly") return null;
+							return createElement(TabsPanels, { inbox });
 						},
 					}),
 				),
@@ -1686,6 +1782,10 @@ async function withMountedHeldQueue(
 			until,
 			untilButton,
 			inbox: () => lastInbox,
+			setHistoryOpen: (open) =>
+				act(() => {
+					setHistoryOpenInner?.(open);
+				}),
 			setPage: (next) => {
 				page = next;
 			},
@@ -1841,10 +1941,11 @@ test("mounted approval shows complete GFM source before one Deliver", () =>
 
 const lossyTable = "| Status |\n| --- |\n| Read this | SYNTHETIC TABLE TAIL |";
 
-test("mounted loaded mismatch stays unarmed in Waiting and a new receipt rebinds by O(1) lookup", () =>
+test("mounted loaded mismatch is filtered from Waiting and badge, and a new receipt rebinds by O(1) lookup", () =>
 	withMountedHeldQueue(
 		{ audit: true },
 		async ({
+			act,
 			badge,
 			calls,
 			host,
@@ -1853,6 +1954,7 @@ test("mounted loaded mismatch stays unarmed in Waiting and a new receipt rebinds
 			setFixture,
 			setAuditContent,
 			until,
+			inbox,
 		}) => {
 			setFixture(approvalProofFixture());
 			setAuditContent({
@@ -1860,19 +1962,19 @@ test("mounted loaded mismatch stays unarmed in Waiting and a new receipt rebinds
 				body_hash: bodySha("screened"),
 			});
 			await mount("mismatch-badge");
-			// Mismatch detail is `ready` (sender/body loaded) but arms no proof.
+			// Mismatch detail is `ready` (sender/body loaded) but arms no proof —
+			// it must not appear in Waiting (zero-button card) or count in badge.
 			await until(
-				() =>
-					host
-						.querySelector('[data-tab="waiting"] [data-hold-id]')
-						?.textContent.includes("couldn’t be verified"),
-				"mismatch in Waiting with cannot-verify copy",
+				() => inbox()?.count === 0 && badge() === "0",
+				"mismatch excluded from Waiting and badge",
 			);
+			await act(() => new Promise((r) => setTimeout(r, 20)));
+			assert.equal(inbox().waiting.props.items.length, 0);
 			assert.equal(
 				host.querySelectorAll('[data-tab="waiting"] [data-hold-id]').length,
-				1,
+				0,
 			);
-			assert.equal(badge(), "1");
+			assert.equal(badge(), "0");
 			assert.ok(!deliverButton(host));
 			assert.ok(!discardButton(host));
 			const previousReads = calls.filter(
@@ -2150,8 +2252,8 @@ for (const [label, content, settles, inHistory] of [
 	[
 		"mismatched proof",
 		{ ...fileHoldContent, body_hash: bodySha("another body") },
-		"couldn’t be verified",
-		false,
+		null,
+		null,
 	],
 	[
 		"withheld body",
@@ -2587,7 +2689,7 @@ test("mounted queue hides locally and restores after restart at badge zero witho
 			setAuditContent,
 			untilButton,
 		}) => {
-			setAuditContent({ body: null });
+			setAuditContent({ body: null, body_hash: bodySha("") });
 			await mount(1);
 			await untilButton(hide);
 			assert.equal(badge(), "1");
@@ -2619,6 +2721,7 @@ test("mounted queue hides locally and restores after restart at badge zero witho
 	));
 
 const syntheticImage = {
+	body_hash: bodySha(""),
 	attachments: [
 		{ id: "synthetic-image", mime: "image/png", state: "available", size: 32 },
 	],
@@ -2644,7 +2747,7 @@ test("mounted image-only audit recovery restores the badge and cannot be hidden 
 			setAuditContent,
 			refreshDetails,
 		}) => {
-			setAuditContent({ body: null });
+			setAuditContent({ body: null, body_hash: bodySha("") });
 			await mount("image-initial");
 			await untilButton(hide);
 			assert.equal(badge(), "1");
@@ -2698,7 +2801,7 @@ test("mounted recovery keeps the row visible when saving fails and retries on a 
 			refreshDetails,
 			refreshList,
 		}) => {
-			setAuditContent({ body: null });
+			setAuditContent({ body: null, body_hash: bodySha("") });
 			await mount("recovery-initial");
 			await untilButton(hide);
 			await act(() => button(hide).click());
@@ -2714,6 +2817,7 @@ test("mounted recovery keeps the row visible when saving fails and retries on a 
 			};
 
 			setAuditContent({
+				body_hash: bodySha(""),
 				files: [{ id: "synthetic-file", state: "available", size: 32 }],
 			});
 			await refreshDetails();
@@ -2727,8 +2831,9 @@ test("mounted recovery keeps the row visible when saving fails and retries on a 
 				stale,
 			);
 
-			// Losing audit content again before the next list read must not re-hide it.
-			setAuditContent({ body: null });
+			// Losing audit body content again (hash-bound `withheld` body, no
+			// attachments) keeps the unhidden row visible and must not re-hide it.
+			setAuditContent({ body: null, body_hash: bodySha("") });
 			await refreshDetails();
 			await untilButton(hide);
 			assert.equal(badge(), "1");
@@ -3980,4 +4085,830 @@ test("concurrency cap: 24 actionable holds never exceed 4 simultaneous TeamBridg
 			else delete globalThis[k];
 		}
 	}
+});
+
+// ---------------------------------------------------------------------------
+// Wave 1 review remediation (PR #2726 round 1): lazy History lookups, errored
+// detail self-healing, mismatch/none filtering, and `can_deliver` SF copy.
+// ---------------------------------------------------------------------------
+
+const coreArchivedHold = (index) =>
+	hold({
+		message_id: `bcmsg_arch_${String(index).padStart(3, "0")}`,
+		conversation_id: `bcv_arch_${index % 5}`,
+		seq: null,
+		thread_root_id: null,
+		held_at: null,
+		can_deliver: false,
+		can_discard: false,
+		actionable: false,
+		decision: {
+			word: index % 2 === 0 ? "discard" : "deliver",
+			decided_at: "2026-11-20T12:00:00Z",
+			outcome: index % 2 === 0 ? "rejected" : "admitted",
+			key_id: "k1",
+		},
+	});
+
+test("archived History rows cause zero detail GETs while only Waiting or badge renders; History lookups cap at 4", async (t) => {
+	const archivedRows = Array.from({ length: 100 }, (_, i) =>
+		coreArchivedHold(i),
+	);
+	const archivedById = new Map(
+		archivedRows.map((item) => [item.message_id, item]),
+	);
+	const infraRows = Array.from({ length: 20 }, (_, i) =>
+		hold({
+			message_id: `bcmsg_infra_arch_${i}`,
+			conversation_id: "bcv_infra_arch",
+			hold_code: i % 2 ? "breaker_open" : "provider_error",
+			actionable: false,
+			releasable: false,
+			can_deliver: false,
+			can_discard: false,
+		}),
+	);
+	const infraIds = new Set(infraRows.map((item) => item.message_id));
+
+	// Pure candidate selection: Waiting scope (and default) excludes `archived`.
+	assert.deepEqual(
+		m
+			.heldLookupCandidates([], new Set(), [], archivedRows)
+			.map((i) => i.message_id),
+		[],
+	);
+	assert.deepEqual(
+		m.heldLookupCandidates(
+			infraRows,
+			new Set(),
+			[],
+			archivedRows,
+			undefined,
+			"waiting",
+		),
+		[],
+	);
+	assert.equal(
+		m.heldLookupCandidates(
+			infraRows,
+			new Set(),
+			[],
+			archivedRows,
+			undefined,
+			"history",
+		).length,
+		100,
+	);
+
+	// Badge-only mount (no panel children rendered): zero History owner-audit reads.
+	await withMountedHeldQueue(
+		{
+			audit: true,
+			childrenMode: "badgeOnly",
+			onAuditMessage: () => {
+				throw new Error("badge-only mount must never look up History details");
+			},
+		},
+		async ({ mount, setPage, badge, until }) => {
+			setPage({ ...hidePage(infraRows), history: archivedRows });
+			await mount("badge-only-archived");
+			await until(() => badge() === "0", "badge settles at zero");
+			await new Promise((r) => setTimeout(r, 40));
+			assert.equal(badge(), "0");
+		},
+	);
+
+	// Full container rendering ONLY `inbox.waiting`: still zero lookups for the
+	// 100 archived rows and 20 infrastructure holds. Then opening History mounts
+	// them lazily under the shared 4-slot limiter (never for infra holds).
+	let inFlight = 0;
+	let peak = 0;
+	const pending = new Map();
+	const startedIds = [];
+	await withMountedHeldQueue(
+		{
+			audit: true,
+			historyOpenInitially: false,
+			onAuditMessage: async (request) => {
+				startedIds.push(request.message_id);
+				inFlight += 1;
+				peak = Math.max(peak, inFlight);
+				try {
+					await new Promise((resolve) =>
+						pending.set(request.message_id, resolve),
+					);
+					const item = archivedById.get(request.message_id);
+					const message = lookupMessage(item, {
+						body: `Archived body for ${item.message_id}`,
+						thread_root_id: null,
+					});
+					return {
+						status: 200,
+						body: { result: { root: message, message } },
+					};
+				} finally {
+					inFlight -= 1;
+				}
+			},
+		},
+		async ({
+			act,
+			mount,
+			setPage,
+			badge,
+			until,
+			inbox,
+			setHistoryOpen,
+			calls,
+		}) => {
+			setPage({ ...hidePage(infraRows), history: archivedRows });
+			await mount("waiting-only-archived");
+			await until(
+				() => inbox()?.hasHistory === true,
+				"hold list and archived history loaded",
+			);
+			await act(() => new Promise((r) => setTimeout(r, 50)));
+			const auditCalls = calls.filter((r) =>
+				r.op.startsWith("team_bridge.owner_audit"),
+			);
+			assert.equal(
+				auditCalls.length,
+				0,
+				`zero owner-audit reads while History tab is not rendered (got ${auditCalls.length})`,
+			);
+			assert.equal(inbox().waiting.props.items.length, 0);
+			assert.equal(inbox().count, 0);
+			assert.equal(badge(), "0");
+			assert.equal(inbox().history.props.items.length, 100);
+
+			// Switch to History: mounts `HeldHistorySection` and starts bounded O(1) reads.
+			await setHistoryOpen(true);
+			await act(() => new Promise((r) => setTimeout(r, 20)));
+			assert.equal(pending.size, 4, "only 4 lookups in flight on History open");
+			assert.equal(peak, 4);
+
+			let resolvedCount = 0;
+			while (resolvedCount < archivedRows.length) {
+				const batch = [...pending.entries()].slice(0, 4);
+				assert.ok(batch.length > 0, "queued History lookups progress");
+				await act(async () => {
+					for (const [mid, resolve] of batch) {
+						pending.delete(mid);
+						resolve();
+					}
+					await new Promise((r) => setTimeout(r, 10));
+				});
+				resolvedCount += batch.length;
+				assert.ok(peak <= 4, `peak ${peak} never exceeds 4`);
+			}
+			await act(() => new Promise((r) => setTimeout(r, 30)));
+			assert.equal(resolvedCount, 100);
+			assert.equal(peak, 4);
+			assert.equal(startedIds.length, 100);
+			assert.ok(
+				startedIds.every((id) => !infraIds.has(id)),
+				"infrastructure holds still get zero detail lookups",
+			);
+		},
+	);
+});
+
+test("errored detail queries auto-refetch on error-only interval and recover without touching ready details", async (t) => {
+	const { createRoot } = await import("react-dom/client");
+	const { act, createElement } = await import("react");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	const dom = new (await import("jsdom")).JSDOM(
+		"<!doctype html><div id='p'></div>",
+		{ url: "http://localhost" },
+	);
+	const saved = new Map(
+		["window", "document", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"].map(
+			(k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)],
+		),
+	);
+	for (const [k, val] of Object.entries({
+		window: dom.window,
+		document: dom.window.document,
+		HTMLElement: dom.window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	}))
+		Object.defineProperty(globalThis, k, { value: val, configurable: true });
+
+	const failItem = approvalProofFixture({
+		message_id: "bcmsg_auto_fail",
+		conversation_id: "bcv_auto_fail",
+	});
+	const okItem = approvalProofFixture({
+		message_id: "bcmsg_auto_ok",
+		conversation_id: "bcv_auto_ok",
+	});
+	let backendHealthy = false;
+	const attempts = { [failItem.message_id]: 0, [okItem.message_id]: 0 };
+	const originalMessage = vh.TeamBridgeOwnerAuditApi.message;
+	vh.TeamBridgeOwnerAuditApi.message = async (_scope, _cid, mid) => {
+		const item = mid === failItem.message_id ? failItem : okItem;
+		attempts[mid] = (attempts[mid] ?? 0) + 1;
+		if (item === failItem && !backendHealthy)
+			throw new vh.DesktopControlError(429, "rate limited");
+		const message = lookupMessage(item, {
+			body: `Recovered body of ${item.message_id}`,
+		});
+		return { root: message, message };
+	};
+
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0 } },
+	});
+	client.setQueryData(vh.radientUserKeys.user(), {
+		account: { id: "account-a" },
+	});
+	client.setQueryData(vh.teamBridgeKeys.statusFor("account-a"), {
+		account_id: "account-a",
+		state: "ready",
+		local: { enabled: true },
+		status: { tenants: [{ tenant_id: "tenant-a" }] },
+	});
+	client.setQueryData(vh.desktopKeys.capabilities, {
+		desktop_available: true,
+		features: {
+			radient: 1,
+			team_bridge_hold_release: 1,
+			team_bridge_owner_audit: 1,
+		},
+	});
+	let latestDetail = null;
+	function Probe() {
+		latestDetail = vh.useHeldMessageDetails([failItem, okItem], {
+			retryDelay: () => 0,
+		});
+		return null;
+	}
+	const root = createRoot(dom.window.document.getElementById("p"));
+	const pumpUntil = async (predicate, maxSteps = 120, stepMs = 25) => {
+		for (let i = 0; i < maxSteps && !predicate(); i++) {
+			await act(async () => {
+				t.mock.timers.tick(stepMs);
+				for (let j = 0; j < 8; j++) await new Promise((r) => setImmediate(r));
+			});
+		}
+		assert.ok(predicate(), "fake-timer pump reached expected detail state");
+	};
+	try {
+		t.mock.timers.enable({
+			apis: ["setTimeout", "setInterval", "Date"],
+		});
+		await act(async () =>
+			root.render(
+				createElement(QueryClientProvider, { client }, createElement(Probe)),
+			),
+		);
+		await pumpUntil(
+			() =>
+				latestDetail &&
+				latestDetail(failItem).state === "unavailable" &&
+				latestDetail(okItem).state === "ready",
+			120,
+			25,
+		);
+		assert.equal(
+			attempts[failItem.message_id],
+			3,
+			"1 initial + 2 retries on 429",
+		);
+		assert.equal(attempts[okItem.message_id], 1);
+
+		// Once transient retries exhaust, the error-only interval re-checks every
+		// HOLD_DETAIL_ERROR_REFETCH_MS; ready queries must not refetch on it.
+		backendHealthy = true;
+		await pumpUntil(
+			() => latestDetail(failItem).state === "ready",
+			Math.ceil(vh.HOLD_DETAIL_ERROR_REFETCH_MS / 100) + 40,
+			100,
+		);
+		assert.equal(attempts[failItem.message_id], 4);
+		assert.equal(
+			attempts[okItem.message_id],
+			1,
+			"ready detail is never polled by the error-only interval",
+		);
+		assert.equal(
+			latestDetail(failItem).message.body,
+			"Recovered body of bcmsg_auto_fail",
+		);
+	} finally {
+		vh.TeamBridgeOwnerAuditApi.message = originalMessage;
+		await act(() => root.unmount());
+		t.mock.timers.reset();
+		client.clear();
+		dom.window.close();
+		for (const [k, d] of saved) {
+			if (d) Object.defineProperty(globalThis, k, d);
+			else delete globalThis[k];
+		}
+	}
+});
+
+test("real container + badge: rate-limited hold filters from Waiting, self-heals via error interval, and loading shows spinner state", async (t) => {
+	const failItem = approvalProofFixture({
+		message_id: "bcmsg_container_fail",
+		conversation_id: "bcv_container_fail",
+	});
+	const okItem = approvalProofFixture({
+		message_id: "bcmsg_container_ok",
+		conversation_id: "bcv_container_ok",
+	});
+	let failHealthy = false;
+	let failAttempts = 0;
+	let okAttempts = 0;
+	await withMountedHeldQueue(
+		{
+			audit: true,
+			onAuditMessage: async (request) => {
+				const item =
+					request.message_id === failItem.message_id ? failItem : okItem;
+				if (item === failItem) {
+					failAttempts += 1;
+					if (!failHealthy)
+						throw new vh.DesktopControlError(429, "rate limited");
+				} else {
+					okAttempts += 1;
+				}
+				const message = lookupMessage(item, {
+					body: `Container body of ${item.message_id}`,
+				});
+				return { status: 200, body: { result: { root: message, message } } };
+			},
+		},
+		async ({ act, mount, setPage, badge, inbox, host }) => {
+			setPage(hidePage([failItem, okItem]));
+			const pumpUntil = async (predicate, maxSteps, stepMs) => {
+				for (let i = 0; i < maxSteps && !predicate(); i++) {
+					await act(async () => {
+						t.mock.timers.tick(stepMs);
+						for (let j = 0; j < 8; j++)
+							await new Promise((r) => setImmediate(r));
+					});
+				}
+				assert.ok(predicate(), "container reached expected recovery state");
+			};
+			try {
+				t.mock.timers.enable({
+					apis: ["setTimeout", "setInterval", "Date"],
+				});
+				await mount("container-error-recovery");
+				// Initial detail lookups in flight: show loading, never a flash of
+				// "No requests are waiting." with a zero badge.
+				assert.equal(inbox().count, 0);
+				assert.equal(inbox().waiting.props.listState, "loading");
+
+				await pumpUntil(
+					() =>
+						failAttempts >= 3 &&
+						inbox().count === 1 &&
+						badge() === "1" &&
+						inbox().waiting.props.listState === "ready",
+					100,
+					100,
+				);
+				assert.equal(failAttempts, 3);
+				assert.equal(okAttempts, 1);
+				assert.equal(inbox().waiting.props.items.length, 1);
+				assert.equal(
+					inbox().waiting.props.items[0].message_id,
+					okItem.message_id,
+				);
+				assert.equal(
+					host.querySelectorAll('[data-tab="waiting"] [data-hold-id]').length,
+					1,
+				);
+
+				// Budget refilled: automatic error-only refetchInterval brings the
+				// first hold back into Waiting with sender/body and badge = waiting.
+				failHealthy = true;
+				await pumpUntil(() => inbox().count === 2 && badge() === "2", 120, 250);
+				assert.equal(inbox().waiting.props.items.length, 2);
+				assert.equal(inbox().waiting.props.listState, "ready");
+				assert.equal(badge(), String(inbox().count));
+				assert.equal(inbox().count, inbox().waiting.props.items.length);
+				assert.ok(
+					host.textContent.includes("Container body of bcmsg_container_fail"),
+				);
+				assert.equal(failAttempts, 4, "only one interval read after recovery");
+				assert.equal(okAttempts, 1, "settled ready row is not refetched");
+			} finally {
+				t.mock.timers.reset();
+			}
+		},
+	);
+});
+
+test("invalidateAfterDecision and useRetryHeldDetails refetch only errored details, never settled ready ones", async () => {
+	const { createRoot } = await import("react-dom/client");
+	const { act, createElement } = await import("react");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	const dom = new (await import("jsdom")).JSDOM(
+		"<!doctype html><div id='p'></div>",
+		{ url: "http://localhost" },
+	);
+	const saved = new Map(
+		["window", "document", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"].map(
+			(k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)],
+		),
+	);
+	for (const [k, val] of Object.entries({
+		window: dom.window,
+		document: dom.window.document,
+		HTMLElement: dom.window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	}))
+		Object.defineProperty(globalThis, k, { value: val, configurable: true });
+
+	const okItem = approvalProofFixture({
+		message_id: "bcmsg_inv_ok",
+		conversation_id: "bcv_inv_ok",
+	});
+	const failItem = approvalProofFixture({
+		message_id: "bcmsg_inv_fail",
+		conversation_id: "bcv_inv_fail",
+	});
+	let failHealthy = false;
+	const attempts = { [okItem.message_id]: 0, [failItem.message_id]: 0 };
+	const originalMessage = vh.TeamBridgeOwnerAuditApi.message;
+	vh.TeamBridgeOwnerAuditApi.message = async (_scope, _cid, mid) => {
+		const item = mid === failItem.message_id ? failItem : okItem;
+		attempts[mid] = (attempts[mid] ?? 0) + 1;
+		if (item === failItem && !failHealthy)
+			throw new vh.DesktopControlError(null, "transport offline");
+		const message = lookupMessage(item, { body: `Body ${item.message_id}` });
+		return { root: message, message };
+	};
+
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0, refetchOnWindowFocus: false } },
+	});
+	client.setQueryData(vh.radientUserKeys.user(), {
+		account: { id: "account-a" },
+	});
+	client.setQueryData(vh.teamBridgeKeys.statusFor("account-a"), {
+		account_id: "account-a",
+		state: "ready",
+		local: { enabled: true },
+		status: { tenants: [{ tenant_id: "tenant-a" }] },
+	});
+	client.setQueryData(vh.desktopKeys.capabilities, {
+		desktop_available: true,
+		features: {
+			radient: 1,
+			team_bridge_hold_release: 1,
+			team_bridge_owner_audit: 1,
+		},
+	});
+	let latestDetail = null;
+	let retryErrored = null;
+	function Probe() {
+		latestDetail = vh.useHeldMessageDetails([okItem, failItem], {
+			retry: false,
+		});
+		retryErrored = vh.useRetryHeldDetails();
+		return null;
+	}
+	const root = createRoot(dom.window.document.getElementById("p"));
+	const until = async (predicate, label) => {
+		const deadline = Date.now() + 3000;
+		while (!predicate() && Date.now() < deadline)
+			await act(() => new Promise((r) => setTimeout(r, 5)));
+		assert.ok(predicate(), label);
+	};
+	const failDetailKey = vh.holdDetailKey("account-a", failItem, ["tenant-a"]);
+	try {
+		await act(() =>
+			root.render(
+				createElement(QueryClientProvider, { client }, createElement(Probe)),
+			),
+		);
+		await until(
+			() =>
+				latestDetail &&
+				latestDetail(okItem).state === "ready" &&
+				latestDetail(failItem).state === "unavailable",
+			"one ready and one errored detail settled",
+		);
+		const okReads0 = attempts[okItem.message_id];
+		assert.equal(okReads0, 1);
+		assert.equal(attempts[failItem.message_id], 1);
+
+		// `onRetryDetails` path (`useRetryHeldDetails`): errored-only refetch.
+		failHealthy = true;
+		await act(async () => {
+			await retryErrored();
+		});
+		await until(
+			() => latestDetail(failItem).state === "ready",
+			"retryDetails recovered the errored detail",
+		);
+		assert.equal(attempts[failItem.message_id], 2);
+		assert.equal(
+			attempts[okItem.message_id],
+			okReads0,
+			"retryDetails never refetches settled ready details",
+		);
+
+		// Make the detail query's state errored again (a failed background
+		// refresh retains its cached body on screen — review r2 M2 — while
+		// `query.state.status` is `"error"`), then decide an UNRELATED hold:
+		// `invalidateAfterDecision` must re-check the errored detail query
+		// without re-reading the settled ready `okItem` detail query.
+		failHealthy = false;
+		await act(async () => {
+			await client.invalidateQueries({
+				queryKey: failDetailKey,
+				exact: true,
+			});
+		});
+		await until(
+			() =>
+				client.getQueryCache().find({ queryKey: failDetailKey, exact: true })
+					?.state.status === "error" && attempts[failItem.message_id] === 3,
+			"failItem detail query is in error status again",
+		);
+		assert.equal(latestDetail(failItem).state, "ready");
+		const failReadsBeforeDecision = attempts[failItem.message_id];
+		failHealthy = true;
+		await act(async () => {
+			await vh.invalidateAfterDecision(
+				client,
+				"account-a",
+				"bcmsg_unrelated_decided",
+			);
+		});
+		await until(
+			() =>
+				client.getQueryCache().find({ queryKey: failDetailKey, exact: true })
+					?.state.status === "success" &&
+				attempts[failItem.message_id] === failReadsBeforeDecision + 1,
+			"invalidateAfterDecision refetched the errored detail query",
+		);
+		assert.equal(
+			attempts[okItem.message_id],
+			okReads0,
+			"invalidateAfterDecision left unrelated ready detail untouched",
+		);
+
+		// Deciding `okItem` itself still refreshes `okItem`'s own detail as before.
+		await act(async () => {
+			await vh.invalidateAfterDecision(client, "account-a", okItem.message_id);
+		});
+		await until(
+			() => attempts[okItem.message_id] === okReads0 + 1,
+			"decided item's own detail refetched",
+		);
+	} finally {
+		vh.TeamBridgeOwnerAuditApi.message = originalMessage;
+		await act(() => root.unmount());
+		client.clear();
+		dom.window.close();
+		for (const [k, d] of saved) {
+			if (d) Object.defineProperty(globalThis, k, d);
+			else delete globalThis[k];
+		}
+	}
+});
+
+test("mismatch and body-less none bindings are excluded from Waiting and badge, and receipt never suppresses local Hide", async () => {
+	const mismatchItem = hold({
+		message_id: "bcmsg_bind_mismatch",
+		actionable: true,
+	});
+	const noneItem = hold({
+		message_id: "bcmsg_bind_none",
+		actionable: true,
+		discard_receipt: RECEIPT,
+	});
+	const detailFor = (item) =>
+		item.message_id === mismatchItem.message_id
+			? {
+					state: "ready",
+					tenantId: "t",
+					message: { id: item.message_id, body: "wrong body" },
+					binding: { state: "mismatch" },
+				}
+			: {
+					state: "ready",
+					tenantId: "t",
+					message: { id: item.message_id, body: null },
+					binding: { state: "none" },
+				};
+	const projected = m.projectHeldMessages(
+		[mismatchItem, noneItem],
+		new Set(),
+		detailFor,
+		[],
+		[],
+		NOW,
+	);
+	assert.deepEqual(projected.waiting, []);
+	assert.deepEqual(projected.history, []);
+
+	// `localHideKind` no longer returns null just because a valid receipt is
+	// served on an in-window Discardable row: metadata fingerprint exists and
+	// body-less `none` detail is hideable by `canHideHoldLocally`.
+	const inWindowReceipt = hold({
+		message_id: "bcmsg_hide_receipt_inwindow",
+		hold_code: "model_hold",
+		deliver_until: "2999-01-01T00:00:00Z",
+		discard_receipt: RECEIPT,
+		can_deliver: false,
+		can_discard: true,
+		actionable: true,
+	});
+	const [withRevision] = (
+		await m.addLocalHoldRevisions("account-a", {
+			enabled: true,
+			key_protection: null,
+			items: [inWindowReceipt],
+		})
+	).items;
+	assert.match(withRevision.localHideRevision, RE_SHA256_HEX);
+	assert.equal(
+		m.canHideHoldLocally(
+			withRevision,
+			{
+				state: "ready",
+				tenantId: "t",
+				message: { id: inWindowReceipt.message_id, body: null },
+				binding: { state: "none" },
+			},
+			NOW,
+		),
+		true,
+	);
+
+	// Real container + badge: both cards stay out of Waiting and badge (0 buttons
+	// and 0 unbound-info cards rendered), and both revisions excluded from badge.
+	await withMountedHeldQueue(
+		{
+			audit: true,
+			onAuditMessage: (request) => {
+				const item =
+					request.message_id === mismatchItem.message_id
+						? mismatchItem
+						: noneItem;
+				const content =
+					item.message_id === mismatchItem.message_id
+						? { body: "wrong body", body_hash: bodySha("expected body") }
+						: { body: null, body_hash: null };
+				return {
+					status: 200,
+					body: {
+						result: {
+							root: null,
+							message: lookupMessage(item, content),
+						},
+					},
+				};
+			},
+		},
+		async ({ mount, setPage, badge, until, inbox, host }) => {
+			setPage(hidePage([mismatchItem, noneItem]));
+			await mount("mismatch-none-filtered");
+			await until(
+				() => inbox()?.waiting.props.listState === "ready",
+				"Waiting lookups settled",
+			);
+			await new Promise((r) => setTimeout(r, 20));
+			assert.equal(inbox().waiting.props.items.length, 0);
+			assert.equal(inbox().count, 0);
+			assert.equal(badge(), "0");
+			assert.equal(
+				host.querySelectorAll('[data-tab="waiting"] [data-hold-id]').length,
+				0,
+			);
+		},
+	);
+});
+
+test("screening_failed rendered copy and buttons follow can_deliver: not_screened+Discard-only vs unscreened+Deliver and Discard", async () => {
+	const bodyDeliver = "Deliverable screening_failed body with real sender";
+	const bodyDiscard = "Discard-only screening_failed body with real sender";
+	const deliverableSf = approvalProofFixture({
+		message_id: "bcmsg_sf_render_deliver",
+		conversation_id: "bcv_sf_render_deliver",
+		hold_code: "screening_failed",
+		kind: "screening",
+		unscreened: true,
+		can_deliver: true,
+		can_discard: true,
+		actionable: true,
+	});
+	const discardOnlySf = approvalProofFixture({
+		message_id: "bcmsg_sf_render_discard",
+		conversation_id: "bcv_sf_render_discard",
+		hold_code: "screening_failed",
+		kind: "screening",
+		unscreened: true,
+		can_deliver: false,
+		can_discard: true,
+		actionable: true,
+	});
+	const unscreenedCopy =
+		"No screening model read this message, so nothing has checked it. Read it yourself before you deliver it.";
+	const notScreenedCopy =
+		"It couldn’t be screened, so it can only be discarded.";
+	assert.notEqual(unscreenedCopy, notScreenedCopy);
+
+	await withMountedHeldQueue(
+		{
+			audit: true,
+			onAuditMessage: (request) => {
+				const item =
+					request.message_id === deliverableSf.message_id
+						? deliverableSf
+						: discardOnlySf;
+				const body = item === deliverableSf ? bodyDeliver : bodyDiscard;
+				const message = lookupMessage(item, {
+					body,
+					body_hash: bodySha(body),
+				});
+				return {
+					status: 200,
+					body: { result: { root: message, message } },
+				};
+			},
+			onDecide: (request) => ({
+				status: 200,
+				body: {
+					result: {
+						message_id: request.message_id,
+						state: "released",
+						outcome: "pending",
+						decided_at: "2026-12-26T13:00:00Z",
+						key_id: "k1",
+					},
+				},
+			}),
+		},
+		async ({ act, mount, setPage, setAuditContents, host, until, calls }) => {
+			setPage(hidePage([deliverableSf, discardOnlySf]));
+			setAuditContents({
+				[deliverableSf.message_id]: {
+					body: bodyDeliver,
+					body_hash: bodySha(bodyDeliver),
+				},
+				[discardOnlySf.message_id]: {
+					body: bodyDiscard,
+					body_hash: bodySha(bodyDiscard),
+				},
+			});
+			await mount("sf-can-deliver-copy");
+			await until(
+				() =>
+					host.querySelectorAll('[data-tab="waiting"] [data-hold-id]')
+						.length === 2,
+				"both ready screening_failed holds render in Waiting",
+			);
+			const rowOf = (id) =>
+				host.querySelector(`[data-tab="waiting"] [data-hold-id="${id}"]`);
+			const deliverRow = rowOf(deliverableSf.message_id);
+			const discardRow = rowOf(discardOnlySf.message_id);
+
+			assert.ok(deliverRow.textContent.includes(unscreenedCopy));
+			assert.ok(!deliverRow.textContent.includes(notScreenedCopy));
+			assert.ok(
+				bodyDeliver.length > 0 && deliverRow.textContent.includes(bodyDeliver),
+			);
+			const deliverBtn = deliverRow.querySelector(
+				'button[aria-label^="Deliver this"]',
+			);
+			const discardBtn = deliverRow.querySelector(
+				'button[aria-label^="Discard this"]',
+			);
+			assert.ok(deliverBtn, "can_deliver: true offers Deliver");
+			assert.ok(discardBtn, "can_deliver: true offers Discard");
+
+			assert.ok(discardRow.textContent.includes(notScreenedCopy));
+			assert.ok(!discardRow.textContent.includes(unscreenedCopy));
+			assert.ok(!discardRow.textContent.includes("before you deliver it"));
+			assert.equal(
+				discardRow.querySelector('button[aria-label^="Deliver this"]'),
+				null,
+				"can_deliver: false offers no Deliver button",
+			);
+			assert.ok(
+				discardRow.querySelector('button[aria-label^="Discard this"]'),
+				"can_deliver: false offers Discard",
+			);
+
+			await act(() => deliverBtn.click());
+			await until(
+				() => holdDecisions(calls).length === 1,
+				"Deliver posts signed body-hash decision",
+			);
+			assert.equal(holdDecisions(calls)[0].op, "team_bridge.holds.deliver");
+			assert.equal(holdDecisions(calls)[0].body_sha256, bodySha(bodyDeliver));
+		},
+	);
 });

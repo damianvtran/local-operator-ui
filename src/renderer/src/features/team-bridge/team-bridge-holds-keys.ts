@@ -57,7 +57,9 @@ export const holdBindingKey = (
 
 /**
  * After one decision: the hold list, plus that message's own lookup and
- * binding. Nothing else under the prefix is touched.
+ * binding, plus any detail lookup that is currently in `error` (rate-limited
+ * rows hidden from Waiting re-check once on a decision without re-reading
+ * settled `ready` bodies).
  */
 export function invalidateAfterDecision(
 	client: Pick<QueryClient, "invalidateQueries">,
@@ -73,6 +75,7 @@ export function invalidateAfterDecision(
 				if (key.length <= base.length) return false;
 				if (!base.every((part, index) => key[index] === part)) return false;
 				const kind = key[base.length];
+				if (kind === "detail" && query.state.status === "error") return true;
 				// detail: [...base, "detail", conversation, message, ...]
 				// binding: [...base, "binding", message, ...]
 				return (

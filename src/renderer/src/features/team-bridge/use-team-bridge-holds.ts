@@ -38,7 +38,6 @@ import {
 	resolveHoldDetail,
 } from "./team-bridge-holds-model";
 import type { DiscardSnapshotEntry } from "./team-bridge-holds-model";
-import { teamBridgeKeys } from "./team-bridge-keys";
 import { readForBridgeOwner, useTeamBridgeAccount } from "./team-bridge-owner";
 import {
 	boundedReadRetryDelayMs,
@@ -139,6 +138,15 @@ export const HOLD_DETAIL_GC_MS = 5 * 60_000;
 export const HOLD_DETAIL_STALE_MS = 60_000;
 export const HOLD_LOOKUP_MAX_RETRIES = 2;
 export const HOLD_LOOKUP_CONCURRENCY = 4;
+/**
+ * Once transient retries are exhausted, an actionable hold is hidden from
+ * Waiting (`unavailable` detail) and must still heal on its own while the user
+ * stays on Approvals — core's window-focus event only listens to
+ * `visibilitychange` on macOS, and `refetchOnReconnect` is off for the list.
+ * Errored detail queries therefore re-check every 25s (and on reconnect),
+ * funnelling through the same 4-slot limiter so recovery never storms the hub.
+ */
+export const HOLD_DETAIL_ERROR_REFETCH_MS = 25_000;
 
 /** Only transient 429 / 5xx / transport errors retry a held-detail lookup. */
 export function isRetryableHoldLookupError(error: unknown): boolean {
@@ -219,6 +227,9 @@ export function useHeldMessageDetails(
 			staleTime: HOLD_DETAIL_STALE_MS,
 			retry,
 			retryDelay,
+			refetchOnReconnect: true,
+			refetchInterval: (query: { state: { status: string } }) =>
+				query.state.status === "error" ? HOLD_DETAIL_ERROR_REFETCH_MS : false,
 			queryFn: async () => {
 				for (const tenantId of tenantIds) {
 					try {
@@ -296,15 +307,35 @@ export function useHeldMessageDetails(
 	};
 }
 
-/** Re-read the joins, for a row whose details could not load (UX U6). */
+/**
+ * Predicate matching ONLY errored owner-audit detail queries for one account.
+ * Refetching these recovers rate-limited holds hidden from Waiting without
+ * re-reading settled `ready` bodies (every read still runs inside the query's
+ * own `readForBridgeOwner` authority fence).
+ */
+export function isErroredHoldDetailQuery(accountId: string | undefined) {
+	const base = [...holdsKey(accountId)];
+	return (query: {
+		queryKey: readonly unknown[];
+		state: { status: string };
+	}) => {
+		const key = query.queryKey;
+		if (key.length <= base.length) return false;
+		if (!base.every((part, index) => key[index] === part)) return false;
+		return key[base.length] === "detail" && query.state.status === "error";
+	};
+}
+
+/** Re-read only errored held-detail joins, never settled `ready` bodies. */
 export function useRetryHeldDetails() {
 	const client = useQueryClient();
+	const { accountId } = useTeamBridgeAccount();
 	return useCallback(
 		() =>
 			client.invalidateQueries({
-				queryKey: [...teamBridgeKeys.all, "holds"],
+				predicate: isErroredHoldDetailQuery(accountId),
 			}),
-		[client],
+		[client, accountId],
 	);
 }
 
