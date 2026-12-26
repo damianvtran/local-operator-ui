@@ -177719,7 +177719,7 @@
 			"locale": "ar",
 			"namespace": "ui.teamBridge.alertSecurity",
 			"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
-			"target_sha256": "caa75e04f3a09e03261d2deccd427294cff4a4330b183699102397361c54621c",
+			"target_sha256": "579149cb34910038bfe3f93afbbd083c53da8dc4d3d9449d3fb33bc01155c831",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -177731,16 +177731,16 @@
 					"model": "openrouter/openai/gpt-6.1-sol",
 					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_teamBridge_alertSecurity",
+					"instance": "d500b4018780-w1fold-ar-ui_teamBridge_alertSecurity",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_teamBridge_alertSecurity.json",
-					"receipt_sha256": "959255c241d54c9392481450ce3bc7e9694ea5ae48c9056b051d606904b99a1a",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 3e1ab1f03de4… certified by d500b4018780-ui-ar-ui_teamBridge_alertSecurity.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/d500b4018780-w1fold-ar-ui_teamBridge_alertSecurity.json",
+					"receipt_sha256": "1ea25390b253aec6279a3a700fdc989bcbfce4333017db69609d44e60902e5f3",
+					"note": "Independent native post-fix re-audit (job 014b8de8dc28, openrouter/openai/gpt-6.1-sol) on final remediated ar bytes; 0 blocker, 0 major."
 				}
 			],
 			"status": "audited",
@@ -177764,6 +177764,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_teamBridge_alertSecurity.json",
 							"receipt_sha256": "4b1ddc5c19c7d00db570d8f6d75a3eda8a1e0e15e261633f68417020b9e0ee32",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+					"target_sha256": "caa75e04f3a09e03261d2deccd427294cff4a4330b183699102397361c54621c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_teamBridge_alertSecurity",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_teamBridge_alertSecurity.json",
+							"receipt_sha256": "959255c241d54c9392481450ce3bc7e9694ea5ae48c9056b051d606904b99a1a",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 3e1ab1f03de4… certified by d500b4018780-ui-ar-ui_teamBridge_alertSecurity.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -189888,7 +189911,7 @@
 			"locale": "ko",
 			"namespace": "ui.teamBridge",
 			"source_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
-			"target_sha256": "2e8e05cce8659944b08f84eb3176ab57f5a90b97c36b2e49279786aca4ee1f1b",
+			"target_sha256": "bb0112bbfe6d0dae396188b747a1526613468efc4bee7764a3f21d84e1fbfd79",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -189900,16 +189923,16 @@
 					"model": "openrouter/openai/gpt-6.1-sol",
 					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_teamBridge",
+					"instance": "d500b4018780-w1pend-ko-ui_teamBridge",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_teamBridge.json",
-					"receipt_sha256": "edfd668504713160b4c8db3583229d04047c9be9a603de2931bc10cf1debf1ac",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 7aaf49faa1cb… certified by d500b4018780-ui-ko-ui_teamBridge.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/d500b4018780-w1pend-ko-ui_teamBridge.json",
+					"receipt_sha256": "64e9019b384c7f164cd6276cd95cfa8273848419b15e5279bda17466fee94f7a",
+					"note": "Independent native post-fix re-audit (job c037601f1b17, openrouter/openai/gpt-6.1-sol) on final remediated ko bytes; 0 blocker, 0 major."
 				}
 			],
 			"status": "audited",
@@ -189933,6 +189956,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_teamBridge.json",
 							"receipt_sha256": "18b518be1855078d252b5951edc0eabbc2167e5835fd934f46052724812314e0",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+					"target_sha256": "2e8e05cce8659944b08f84eb3176ab57f5a90b97c36b2e49279786aca4ee1f1b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_teamBridge",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_teamBridge.json",
+							"receipt_sha256": "edfd668504713160b4c8db3583229d04047c9be9a603de2931bc10cf1debf1ac",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 7aaf49faa1cb… certified by d500b4018780-ui-ko-ui_teamBridge.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -201539,7 +201585,7 @@
 			"locale": "pt",
 			"namespace": "ui.teamBridge",
 			"source_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
-			"target_sha256": "35a196fb1de46804833e0314f1880c90f6461f67f7189fc41ecb69227cb90f0c",
+			"target_sha256": "dafee1eb346c66e910b6534c246b19a6f494265c1ba3316b8e607ec116fa374c",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -201551,16 +201597,16 @@
 					"model": "openrouter/openai/gpt-6.1-sol",
 					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_teamBridge",
+					"instance": "d500b4018780-w1ref-pt-ui_teamBridge",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_teamBridge.json",
-					"receipt_sha256": "10306db0472072e7ae3ebf65f14ac91bbe2e81dc039716e7734f75dd029f1bbc",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 234463bec597… certified by d500b4018780-ui-pt-ui_teamBridge.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/d500b4018780-w1ref-pt-ui_teamBridge.json",
+					"receipt_sha256": "189195ad030f205e799f732a9fd3f29b5cac81737f85b80b42487c2185a59d1c",
+					"note": "Independent native post-fix re-audit (job 494b10ed5974, openrouter/openai/gpt-6.1-sol) on final remediated pt bytes; 0 blocker, 0 major."
 				}
 			],
 			"status": "audited",
@@ -201584,6 +201630,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_teamBridge.json",
 							"receipt_sha256": "7f4f258b06ec45568a7d299f86d92004fde041de0deebbebc096dec06c82106a",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+					"target_sha256": "35a196fb1de46804833e0314f1880c90f6461f67f7189fc41ecb69227cb90f0c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_teamBridge",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_teamBridge.json",
+							"receipt_sha256": "10306db0472072e7ae3ebf65f14ac91bbe2e81dc039716e7734f75dd029f1bbc",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 234463bec597… certified by d500b4018780-ui-pt-ui_teamBridge.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -210124,7 +210193,7 @@
 			"locale": "uk",
 			"namespace": "ui.miniView",
 			"source_sha256": "50202e2b2c757708215867b51811ca4c72dd1814c747960a98a4f1929925119e",
-			"target_sha256": "69f2f2290653b9ac0ca74293ba71c1df159c57a29e9a184df2eb791f726f3f09",
+			"target_sha256": "eafc69858085101e5b717b485a5267cbd84891f5b436f3de15e27ab71b71b41b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -210136,16 +210205,16 @@
 					"model": "openrouter/openai/gpt-6.1-sol",
 					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_miniView",
+					"instance": "d500b4018780-w1mini-uk-ui_miniView",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_miniView.json",
-					"receipt_sha256": "d5a0302cc985d6b6188c6a87341bfe69f5c4ef0482d06efbc0a13b6b676fce7e",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 b3739f00f30b… certified by d500b4018780-aida-uk-ui_miniView.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/d500b4018780-w1mini-uk-ui_miniView.json",
+					"receipt_sha256": "5abc16e584f8354485488e444da477c89d6e9c8ef012b887af49dd56fc386d7b",
+					"note": "Independent native post-fix re-audit (job be6bd21aa576, openrouter/openai/gpt-6.1-sol) on final remediated uk bytes; 0 blocker, 0 major."
 				}
 			],
 			"status": "audited",
@@ -210192,6 +210261,29 @@
 							"receipt": "i18n/receipts/d500b4018780-aida-uk-ui_miniView.json",
 							"receipt_sha256": "8b9e725def3f5b008202455c7eec804f34d702a2ab7af8acfc0b149d9f59ef4d",
 							"note": "Re-audited by native uk i18n-auditor (job dac9aeaedae3) for Aida native-script transliteration; superseded prior ledger row preserved in append-only history."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "50202e2b2c757708215867b51811ca4c72dd1814c747960a98a4f1929925119e",
+					"target_sha256": "69f2f2290653b9ac0ca74293ba71c1df159c57a29e9a184df2eb791f726f3f09",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_miniView",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_miniView.json",
+							"receipt_sha256": "d5a0302cc985d6b6188c6a87341bfe69f5c4ef0482d06efbc0a13b6b676fce7e",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 b3739f00f30b… certified by d500b4018780-aida-uk-ui_miniView.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -213351,7 +213443,7 @@
 			"locale": "uk",
 			"namespace": "ui.teamBridge",
 			"source_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
-			"target_sha256": "8c78342b6476c09bb5b59ce0890737b41327c0604708cca2f26a6730318a7a36",
+			"target_sha256": "1cf969bff4063e4f8e905cd6749c9b12a3173e6bfa38244026751975e016810d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -213360,19 +213452,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
+					"model": "openrouter/anthropic/claude-sonnet-4.6",
 					"date": "2026-12-25",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_teamBridge",
+					"instance": "d500b4018780-w1held-uk-ui_teamBridge",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_teamBridge.json",
-					"receipt_sha256": "6197aa639287e713c07332fb06ba61165f53d4aa4baee1b988000e4b1968be98",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 2d445e1787b1… certified by d500b4018780-ui-uk-ui_teamBridge.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/d500b4018780-w1held-uk-ui_teamBridge.json",
+					"receipt_sha256": "5ce59a6d2a515fbc902e23e28fa2ca340a79d947af0f816b283e7fae4b8b26b8",
+					"note": "Independent native post-fix re-audit (job e9fcc22aab2a, openrouter/anthropic/claude-sonnet-4.6) on final remediated uk bytes; 0 blocker, 0 major."
 				}
 			],
 			"status": "audited",
@@ -213396,6 +213488,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_teamBridge.json",
 							"receipt_sha256": "19001a010f38d0db4163b310e6bf5ec7a307c6248d90bbf92d6dd735a5a5adf0",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "7e193a538b96e34ed843143cf8fbd4c2d2cf3003d78f4441d3121b677bd8a2c3",
+					"target_sha256": "8c78342b6476c09bb5b59ce0890737b41327c0604708cca2f26a6730318a7a36",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_teamBridge",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_teamBridge.json",
+							"receipt_sha256": "6197aa639287e713c07332fb06ba61165f53d4aa4baee1b988000e4b1968be98",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 2d445e1787b1… certified by d500b4018780-ui-uk-ui_teamBridge.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"

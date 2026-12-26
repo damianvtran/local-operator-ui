@@ -348,7 +348,7 @@
 	"ui.teamBridge.mentions.notice.pending": "{name} tem um convite pendente e ainda não entrou, então não haverá notificação.",
 	"ui.teamBridge.mentions.notice.invited": "Convite enviado para {name}. Não haverá notificação até que o convite seja aceito.",
 	"ui.teamBridge.replies.legacy_window": "Este servidor só oferece respostas das mais antigas para as mais recentes. Carregue mais para continuar.",
-	"ui.teamBridge.delivery.refused": "Mensagem não entregue a {recipient}: recusada pela moderação.",
+	"ui.teamBridge.delivery.refused": "Mensagem não entregue a {recipient}. Recusada pela moderação.",
 	"ui.teamBridge.delivery.refused_manipulation": "Mensagem não entregue a {recipient}: recusada pela moderação do destinatário (parecia uma tentativa de manipular o agente)",
 	"ui.teamBridge.delivery.refused_personal_info": "Mensagem não entregue a {recipient}: recusada pela moderação do destinatário (parecia um pedido de informações pessoais)",
 	"ui.teamBridge.delivery.refused_abusive": "Mensagem não entregue a {recipient}: recusada pela moderação do destinatário (parecia conteúdo abusivo)",

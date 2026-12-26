@@ -357,7 +357,7 @@
 	"ui.teamBridge.delivery.not_delivered": "Не доставлено для {recipient}.",
 	"ui.teamBridge.delivery.held": "Ще не доставлено для {recipient}…",
 	"ui.teamBridge.delivery.held_screening": "Ще не доставлено для {recipient}. Повідомлення перевіряється.",
-	"ui.teamBridge.delivery.held_screening_unavailable": "Ще не доставлено для {recipient}. Не вдалося виконати перевірку. Повторна спроба — автоматично.",
+	"ui.teamBridge.delivery.held_screening_unavailable": "Ще не доставлено для {recipient}. Не вдалося виконати перевірку; спробу буде повторено автоматично.",
 	"ui.teamBridge.delivery.held_awaiting_review": "Ще не доставлено для {recipient}. Утримано для перегляду: {person}.",
 	"ui.teamBridge.delivery.held_awaiting_review_unnamed": "Ще не доставлено для {recipient}. Утримано для перегляду власником.",
 	"ui.teamBridge.delivery.held_not_reviewed": "Не доставлено для {recipient}: протягом доби повідомлення ніхто не переглянув. Воно надійде, лише якщо власник агента-отримувача дозволить його доставку; якщо це важливо, надішліть повідомлення ще раз або зверніться до цього власника.",

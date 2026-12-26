@@ -1214,7 +1214,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		paneLayoutRef,
 	}) => {
 		// Copy stays live across a backend locale change without touching tab state.
-		const locale = useI18nLocale();
+		useI18nLocale();
 		/*
 		 * Hoisted always-mounted goal side effects (`redesign-spec.md` §3.5):
 		 * MUST stay mounted unconditionally in `ChatContent` rather than inside
@@ -3673,10 +3673,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 											: aidaWakeActive && aidaWake
 												? t("ui.chat.composer.placeholder.aida_waking", {
 														// Display-only native-script default Aida name.
-														name: localizeAidaDefaultName(
-															aidaWake.name,
-															locale,
-														),
+														name: localizeAidaDefaultName(aidaWake.name),
 													})
 												: undefined
 									}

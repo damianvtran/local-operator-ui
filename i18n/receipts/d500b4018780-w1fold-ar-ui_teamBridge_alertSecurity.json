@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-w1fold-ar-ui_teamBridge_alertSecurity",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ar",
+  "namespace": "ui.teamBridge.alertSecurity",
+  "status": "passed",
+  "sha256": {
+    "en": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+    "ar": "579149cb34910038bfe3f93afbbd083c53da8dc4d3d9449d3fb33bc01155c831"
+  },
+  "en_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+  "target_sha256": "579149cb34910038bfe3f93afbbd083c53da8dc4d3d9449d3fb33bc01155c831",
+  "findings": [],
+  "method": "Independent native post-fix i18n-auditor review (job 014b8de8dc28, model openrouter/openai/gpt-6.1-sol) on remediated Wave 1 strings (restoring # count symbol in one/two arms of show_informational_targets; proposer job a55c5c6483dd (claude-sonnet-4.6), confirmed job 014b8de8dc28). 0 blocker and 0 major open findings; receipt binds exact Biome-formatted target bytes."
+}

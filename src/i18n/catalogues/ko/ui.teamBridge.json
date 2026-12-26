@@ -361,7 +361,7 @@
 	"ui.teamBridge.delivery.held_awaiting_review": "{recipient}에게 아직 전달되지 않았어요. {person}의 검토를 기다리고 있어요.",
 	"ui.teamBridge.delivery.held_awaiting_review_unnamed": "{recipient}에게 아직 전달되지 않았어요. 소유자의 검토를 기다리고 있어요.",
 	"ui.teamBridge.delivery.held_not_reviewed": "{recipient}에게 전달되지 않았어요: 하루 안에 검토한 사람이 없어요. 소유자가 보류를 해제해야만 전달돼요. 중요한 내용이면 다시 보내거나 직접 문의하세요.",
-	"ui.teamBridge.delivery.pending": "검사 완료 — {recipient}에게 전달 대기 중",
+	"ui.teamBridge.delivery.pending": "검사를 통과했어요. {recipient}에게 전달 대기 중이에요.",
 	"ui.teamBridge.delivery.recipient_unnamed": "{person}의 비서실장",
 	"ui.teamBridge.delivery.info_refused": "각 에이전트는 소유자의 모더레이션 설정으로 들어오는 메시지를 검사해요. 거부된 메시지는 에이전트에 전달되지 않았어요. 요청을 다르게 표현하면 대개 도움이 돼요.",
 	"ui.teamBridge.delivery.info_held": "각 에이전트는 소유자의 모더레이션 설정으로 들어오는 메시지를 검사한 뒤 전달해요. 이 메시지는 아직 전달되지 않았어요. 검사 중이거나 소유자의 검토를 위해 보류 중이에요.",
