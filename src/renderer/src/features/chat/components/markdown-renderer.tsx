@@ -613,18 +613,79 @@ const TaskLines = createContext<ReadonlyMap<number, ChecklistMarker> | null>(
 	null,
 );
 
+// Keyboard focus bridge across StreamingMarkdown -> MarkdownRenderer settle:
+// the whole-document swap replaces DOM nodes, so focus would drop to <body>.
+// Keyed by (message_id, index), never `source` (which changes at settle).
+let orphanedFocus: { key: string; doc: Document; at: number } | null = null;
+let lastFocusedTask: { key: string; doc: Document } | null = null;
+
 function ChecklistLabel({
 	task,
 	children,
 }: { task: ChecklistMarker; children: ReactNode }) {
 	const id = useId();
-	const { checked, toggle, failed, retrying } = useChecklistItem(task);
+	const labelRef = useRef<HTMLLabelElement>(null);
+	const focusKey = `${task.message_id}:${task.index}`;
+	const focusKeyRef = useRef(focusKey);
+	focusKeyRef.current = focusKey;
+	const { checked, toggle, failed, retrying, unsupported } =
+		useChecklistItem(task);
+	// Mount-only handoff: cleanup runs in the same commit as the replacement
+	// mount's layout effect. Consume once and never steal focus from another
+	// control the user focused in the meantime.
+	useLayoutEffect(() => {
+		const el = labelRef.current;
+		const doc = el?.ownerDocument;
+		if (
+			el &&
+			doc &&
+			orphanedFocus &&
+			orphanedFocus.key === focusKeyRef.current &&
+			orphanedFocus.doc === doc &&
+			performance.now() - orphanedFocus.at < 2000 &&
+			(doc.activeElement === doc.body || doc.activeElement == null)
+		) {
+			orphanedFocus = null;
+			el.querySelector<HTMLElement>('button[role="checkbox"]')?.focus({
+				preventScroll: true,
+			});
+		}
+		return () => {
+			const currentEl = labelRef.current;
+			const ownerDoc = currentEl?.ownerDocument;
+			if (!ownerDoc) return;
+			const active = ownerDoc.activeElement;
+			const inside =
+				currentEl !== null &&
+				active !== null &&
+				active !== ownerDoc.body &&
+				currentEl.contains(active);
+			const detachedToBody =
+				(active === null || active === ownerDoc.body) &&
+				lastFocusedTask?.doc === ownerDoc &&
+				lastFocusedTask.key === focusKeyRef.current;
+			if (inside || detachedToBody) {
+				orphanedFocus = {
+					key: focusKeyRef.current,
+					doc: ownerDoc,
+					at: performance.now(),
+				};
+			}
+		};
+	}, []);
 	return (
 		<>
 			<label
+				ref={labelRef}
 				className="lo-checklist-row"
 				data-checked={checked}
 				htmlFor={id}
+				onFocusCapture={(event) => {
+					lastFocusedTask = {
+						key: focusKeyRef.current,
+						doc: event.currentTarget.ownerDocument,
+					};
+				}}
 				onClickCapture={(event) => {
 					// A drag is a copy, not a change to the row it crosses.
 					// The button and interactive descendants own their own clicks.
@@ -633,7 +694,15 @@ function ChecklistLabel({
 			>
 				<Checkbox
 					id={id}
-					className="size-5 rounded-full motion-reduce:transition-none"
+					className={cn(
+						"size-5 rounded-full motion-reduce:transition-none",
+						// While the initial GET is still loading (!toggle), paint the
+						// transiently disabled circle like its ready paint instead of
+						// flashing sunken rings / losing accent fill. Genuinely
+						// unsupported rows keep generic disabled paint.
+						!unsupported &&
+							"data-[disabled]:border-control data-[disabled]:bg-surface data-[disabled]:text-on-accent data-[state=checked]:data-[disabled]:border-accent data-[state=checked]:data-[disabled]:bg-accent data-[state=checked]:data-[disabled]:text-on-accent",
+					)}
 					checked={checked}
 					onCheckedChange={toggle}
 					disabled={!toggle}
@@ -1883,9 +1952,13 @@ const StreamingBlockBody = memo(
 			() => (closed ? source : closeOpenMarkdown(source, open)),
 			[closed, source, open],
 		);
+		// Match settled MarkdownRenderer: a null owner (remote/bridge/child scope)
+		// renders raw GFM fallback, never disabled ghost task circles.
+		const owner = useContext(ChecklistContext);
+		const liveChecklistId = owner ? checklistMessageId : undefined;
 		const tasks = useMemo(
-			() => blockTaskLines(checklistMessageId, display, candidateIndexOffset),
-			[checklistMessageId, display, candidateIndexOffset],
+			() => blockTaskLines(liveChecklistId, display, candidateIndexOffset),
+			[liveChecklistId, display, candidateIndexOffset],
 		);
 		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
 			display,

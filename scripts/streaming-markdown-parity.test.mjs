@@ -2827,3 +2827,604 @@ test("live checklist: legacy settled toggle retries 404 briefly keeping desired,
 		dom.restore();
 	}
 });
+
+test("live checklist D1: keyboard focus on a task checkbox survives StreamingMarkdown -> MarkdownRenderer settle and Space toggles that item", async () => {
+	const dom = mountDom();
+	const doc = dom.window.document;
+	const container = doc.getElementById("root");
+	const root = createRoot(container);
+	let serverState = { revision: 1, items: {} };
+	const puts = [];
+	const store = createChecklist(async (change) => {
+		if (!change) return serverState;
+		puts.push(change);
+		serverState = {
+			revision: serverState.revision + 1,
+			items: {
+				[change.message_id]: {
+					[change.index]: {
+						source: change.source,
+						checked: change.checked,
+						revision: serverState.revision + 1,
+					},
+				},
+			},
+		};
+		return serverState;
+	});
+	const text = "- [ ] Bread\n- [ ] Coffee\n- [ ] Eggs\n";
+	function Harness({ startStreaming = true }) {
+		const [streaming, setStreaming] = React.useState(startStreaming);
+		return createElement(
+			ChecklistContext.Provider,
+			{ value: store },
+			createElement(
+				"button",
+				{
+					type: "button",
+					"data-testid": "external",
+					onMouseDown: (e) => e.preventDefault(),
+				},
+				"External",
+			),
+			createElement(
+				"button",
+				{
+					type: "button",
+					"data-testid": "settle",
+					onMouseDown: (e) => e.preventDefault(),
+					onClick: () => setStreaming(false),
+				},
+				"Settle",
+			),
+			streaming
+				? createElement(StreamingMarkdown, {
+						content: text,
+						checklistMessageId: "m-focus",
+						checklistSource: text,
+					})
+				: createElement(MarkdownRenderer, {
+						content: text,
+						checklistMessageId: "m-focus",
+						checklistSource: text,
+					}),
+		);
+	}
+	try {
+		await act(async () => {
+			root.render(createElement(Harness, {}));
+			await flushTicks();
+		});
+		const originalSecond = container.querySelectorAll(
+			'button[role="checkbox"]',
+		)[1];
+		assert.ok(originalSecond, "second task rendered as button[role=checkbox]");
+		await act(async () => originalSecond.focus());
+		assert.equal(doc.activeElement, originalSecond, "Coffee checkbox focused");
+
+		// Settle via mousedown(preventDefault)+click so focus can ONLY move through
+		// DOM removal of the streaming tree.
+		const settleBtn = container.querySelector("[data-testid=settle]");
+		await act(async () => {
+			settleBtn.dispatchEvent(
+				new dom.window.MouseEvent("mousedown", {
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+			settleBtn.click();
+			await flushTicks();
+		});
+		const settledBoxes = container.querySelectorAll('button[role="checkbox"]');
+		assert.equal(settledBoxes.length, 3);
+		assert.notEqual(
+			settledBoxes[1],
+			originalSecond,
+			"settle replaced the checkbox DOM node",
+		);
+		assert.notEqual(doc.activeElement, doc.body, "focus did not drop to body");
+		assert.equal(
+			doc.activeElement,
+			settledBoxes[1],
+			"focus restored to the settled SECOND (Coffee) checkbox",
+		);
+
+		// Native button Space activation targets document.activeElement.
+		doc.activeElement.dispatchEvent(
+			new dom.window.KeyboardEvent("keydown", {
+				key: " ",
+				code: "Space",
+				bubbles: true,
+				cancelable: true,
+			}),
+		);
+		await act(async () => doc.activeElement.click());
+		const labels = container.querySelectorAll("label.lo-checklist-row");
+		assert.deepEqual(
+			[...labels].map((node) => node.dataset.checked),
+			["false", "true", "false"],
+			"Space activation toggles Coffee (index 1), not Bread or Eggs",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		dom.restore();
+	}
+});
+
+test("live checklist D1: focus bridge never steals focus from another control", async () => {
+	const dom = mountDom();
+	const doc = dom.window.document;
+	const container = doc.getElementById("root");
+	const root = createRoot(container);
+	const store = createChecklist(async () => ({ revision: 1, items: {} }));
+	const text = "- [ ] Bread\n- [ ] Coffee\n";
+	function Harness({ streaming }) {
+		return createElement(
+			ChecklistContext.Provider,
+			{ value: store },
+			createElement(
+				"button",
+				{ type: "button", "data-testid": "outside" },
+				"Outside",
+			),
+			streaming
+				? createElement(StreamingMarkdown, {
+						content: text,
+						checklistMessageId: "m-focus-steal",
+						checklistSource: text,
+					})
+				: createElement(MarkdownRenderer, {
+						content: text,
+						checklistMessageId: "m-focus-steal",
+						checklistSource: text,
+					}),
+		);
+	}
+	try {
+		await act(async () => {
+			root.render(createElement(Harness, { streaming: true }));
+			await flushTicks();
+		});
+		await act(async () =>
+			container.querySelectorAll('button[role="checkbox"]')[0].focus(),
+		);
+		const outside = container.querySelector("[data-testid=outside]");
+		await act(async () => outside.focus());
+		assert.equal(doc.activeElement, outside);
+		await act(async () => {
+			root.render(createElement(Harness, { streaming: false }));
+			await flushTicks();
+		});
+		assert.equal(
+			doc.activeElement,
+			outside,
+			"focused outside control keeps focus across checklist settle",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		dom.restore();
+	}
+});
+
+test("live checklist D2: null ChecklistContext renders identical raw GFM fallback live and settled (no ghost circles)", async () => {
+	const dom = mountDom();
+	const doc = dom.window.document;
+	const container = doc.getElementById("root");
+	const root = createRoot(container);
+	const text = "- [ ] Bread\n- [x] Coffee\n- bullet\n- [ ] Eggs\n";
+	try {
+		await act(async () => {
+			root.render(
+				createElement(
+					ChecklistContext.Provider,
+					{ value: null },
+					createElement(StreamingMarkdown, {
+						content: text,
+						checklistMessageId: "m-remote-null",
+						checklistSource: text,
+					}),
+				),
+			);
+			await flushTicks();
+		});
+		assert.equal(
+			container.querySelectorAll("label.lo-checklist-row").length,
+			0,
+		);
+		assert.equal(container.querySelectorAll(".lo-checklist-note").length, 0);
+		assert.equal(container.querySelectorAll('[role="alert"]').length, 0);
+		const liveHtml = container.querySelector(".lo-markdown").innerHTML;
+
+		await act(async () => {
+			root.render(
+				createElement(
+					ChecklistContext.Provider,
+					{ value: null },
+					createElement(MarkdownRenderer, {
+						content: text,
+						checklistMessageId: "m-remote-null",
+						checklistSource: text,
+					}),
+				),
+			);
+			await flushTicks();
+		});
+		assert.equal(
+			container.querySelectorAll("label.lo-checklist-row").length,
+			0,
+		);
+		const settledHtml = container.querySelector(".lo-markdown").innerHTML;
+		assert.equal(
+			liveHtml,
+			settledHtml,
+			"null-owner live and settled render byte-identical fallback DOM",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		dom.restore();
+	}
+});
+
+test("live checklist D3: loading checkboxes keep ready task paint; genuinely unsupported keep generic disabled paint", async () => {
+	const dom = mountDom();
+	const container = dom.window.document.getElementById("root");
+	const root = createRoot(container);
+	let releaseGet;
+	let gate = "loading";
+	const makeStore = () =>
+		createChecklist(
+			() =>
+				new Promise((resolve, reject) => {
+					if (gate === "unsupported") reject({ status: 404 });
+					else releaseGet = resolve;
+				}),
+		);
+	const text = "- [ ] Bread\n- [x] Coffee\n";
+	let store = makeStore();
+	try {
+		await act(async () => {
+			root.render(
+				createElement(
+					ChecklistContext.Provider,
+					{ value: store },
+					createElement(MarkdownRenderer, {
+						content: text,
+						checklistMessageId: "m-paint",
+						checklistSource: text,
+					}),
+				),
+			);
+			await flushTicks();
+		});
+		const boxes = container.querySelectorAll('button[role="checkbox"]');
+		assert.equal(boxes.length, 2);
+		for (const box of boxes) {
+			assert.equal(
+				box.hasAttribute("data-disabled"),
+				true,
+				"disabled during loading",
+			);
+			assert.ok(box.className.includes("data-[disabled]:bg-surface"));
+			assert.ok(box.className.includes("data-[disabled]:border-control"));
+			assert.ok(
+				box.className.includes(
+					"data-[state=checked]:data-[disabled]:bg-accent",
+				),
+			);
+			assert.ok(
+				!box.className.includes("data-[disabled]:bg-sunken"),
+				"sunken deduped out",
+			);
+			assert.ok(
+				!box.className.includes("data-[disabled]:border-hairline"),
+				"hairline deduped out",
+			);
+			assert.ok(
+				box.className.includes("size-5") &&
+					box.className.includes("rounded-full"),
+			);
+		}
+		// Ready transition keeps the exact same override classes (no paint pop).
+		gate = "ready";
+		await act(async () => {
+			releaseGet({ revision: 1, items: {} });
+			await flushTicks();
+		});
+		const readyBoxes = container.querySelectorAll('button[role="checkbox"]');
+		for (const box of readyBoxes) {
+			assert.equal(box.hasAttribute("data-disabled"), false);
+			assert.ok(box.className.includes("data-[disabled]:bg-surface"));
+			assert.ok(
+				box.className.includes(
+					"data-[state=checked]:data-[disabled]:bg-accent",
+				),
+			);
+		}
+		await act(async () => root.render(null));
+
+		// Unsupported host: keep generic disabled paint (bg-sunken not overridden).
+		gate = "unsupported";
+		store = makeStore();
+		await act(async () => {
+			root.render(
+				createElement(
+					ChecklistContext.Provider,
+					{ value: store },
+					createElement(MarkdownRenderer, {
+						content: text,
+						checklistMessageId: "m-paint-unsupported",
+						checklistSource: text,
+					}),
+				),
+			);
+			await flushTicks();
+		});
+		const unsupportedBox = container.querySelector('button[role="checkbox"]');
+		assert.equal(unsupportedBox.hasAttribute("data-disabled"), true);
+		assert.ok(unsupportedBox.className.includes("data-[disabled]:bg-sunken"));
+		assert.ok(!unsupportedBox.className.includes("data-[disabled]:bg-surface"));
+	} finally {
+		await act(async () => root.unmount());
+		dom.restore();
+	}
+});
+
+test("live checklist D5: streaming tap arms ~1s debounce timer and flushes without waiting for 1.5s poll", async (t) => {
+	const dom = mountDom();
+	const container = dom.window.document.getElementById("root");
+	const root = createRoot(container);
+	t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+	let gets = 0;
+	const puts = [];
+	let serverState = { revision: 1, items: {} };
+	const text = "- [ ] Bread\n";
+	const finalSource = checklistMarkers("m-debounce", text, 0, text).get(
+		0,
+	).source;
+	const store = createChecklist(async (change) => {
+		if (!change) {
+			gets += 1;
+			return serverState;
+		}
+		puts.push(change);
+		if (change.source !== finalSource) {
+			throw Object.assign(new Error("source"), {
+				status: 409,
+				detail: {
+					code: "checklist_conflict",
+					reason: "source",
+					source: finalSource,
+					revision: 0,
+				},
+			});
+		}
+		serverState = {
+			revision: serverState.revision + 1,
+			items: {
+				[change.message_id]: {
+					[change.index]: {
+						source: finalSource,
+						checked: true,
+						revision: serverState.revision + 1,
+					},
+				},
+			},
+		};
+		return serverState;
+	});
+	try {
+		await act(async () => {
+			root.render(
+				createElement(
+					ChecklistContext.Provider,
+					{ value: store },
+					createElement(StreamingMarkdown, {
+						content: text,
+						checklistMessageId: "m-debounce",
+						checklistSource: text,
+					}),
+				),
+			);
+			await flushTicks();
+		});
+		assert.equal(gets, 1, "one initial GET, poll interval not yet ticked");
+		const label = container.querySelector("label.lo-checklist-row");
+		await act(async () => label.click());
+		assert.equal(label.dataset.checked, "true");
+		assert.equal(puts.length, 0);
+
+		// Still inside debounce (and before 1.5s poll): nothing sent.
+		await act(async () => {
+			t.mock.timers.tick(999);
+			await flushTicks();
+		});
+		assert.equal(puts.length, 0, "no PUT before ~1s debounce elapses");
+
+		// Cross 1s boundary WITHOUT reaching the 1.5s poll interval.
+		await act(async () => {
+			t.mock.timers.tick(1);
+			await flushTicks();
+		});
+		assert.ok(puts.length >= 1, "debounce timer fired flush at ~1s");
+		assert.equal(gets, 1, "flushed via timer, not 1.5s poll tick");
+		assert.equal(puts.at(-1).source, finalSource);
+		assert.equal(puts.at(-1).checked, true);
+		assert.equal(label.dataset.checked, "true");
+	} finally {
+		await act(async () => root.unmount());
+		dom.restore();
+	}
+});
+
+test("live checklist R1-m1: override drops (409 index/revision/legacy 409 and 400) clear localStorage and never resurrect", async () => {
+	const dom = mountDom();
+	const doc = dom.window.document;
+	const container = doc.getElementById("root");
+	const root = createRoot(container);
+	for (const [mode, expectAlert] of [
+		["index", false],
+		["revision", true],
+		["legacy409", true],
+		["400", true],
+	]) {
+		const msgId = `m-noresurrect-${mode}`;
+		const persistKey = `lop:checklist-live:test-${mode}-nonres`;
+		const text = "- [ ] Bread\n";
+		const finalSource = checklistMarkers(msgId, text, 0, text).get(0).source;
+		// Server's confirmed state for this item is UNCHECKED (checked: null -> default).
+		const serverState = {
+			revision: 1,
+			items: {
+				[msgId]: { 0: { source: finalSource, checked: null, revision: 1 } },
+			},
+		};
+		const puts = [];
+		dom.window.api = {
+			desktop: {
+				request: async ({ op, change }) => {
+					if (op === "sessions.checklist") {
+						return { status: 200, body: { result: serverState } };
+					}
+					if (op === "sessions.checklist.set") {
+						puts.push(change);
+						if (mode === "index") {
+							return {
+								status: 409,
+								body: {
+									detail: {
+										code: "checklist_conflict",
+										reason: "index",
+										source: null,
+										revision: 1,
+									},
+								},
+							};
+						}
+						if (mode === "revision") {
+							return {
+								status: 409,
+								body: {
+									detail: {
+										code: "checklist_conflict",
+										reason: "revision",
+										source: change.source,
+										revision: 2,
+									},
+								},
+							};
+						}
+						if (mode === "legacy409") {
+							return { status: 409, body: { detail: "stale" } };
+						}
+						return { status: 400, body: { detail: "bad request" } };
+					}
+					return { status: 200, body: { result: {} } };
+				},
+			},
+		};
+		const store = createChecklist(
+			(change) =>
+				desktopResult(
+					change
+						? { op: "sessions.checklist.set", sessionId: "s-nores", change }
+						: { op: "sessions.checklist", sessionId: "s-nores" },
+				),
+			undefined,
+			persistKey,
+		);
+		try {
+			await act(async () => {
+				root.render(
+					createElement(
+						ChecklistContext.Provider,
+						{ value: store },
+						createElement(StreamingMarkdown, {
+							content: text,
+							checklistMessageId: msgId,
+							checklistSource: text,
+						}),
+					),
+				);
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+			await act(async () =>
+				container.querySelector("label.lo-checklist-row").click(),
+			);
+			assert.ok(
+				window.localStorage.getItem(persistKey),
+				`${mode}: override persisted to localStorage before drop`,
+			);
+
+			// Settle so live flush runs against the rejecting backend.
+			await act(async () => {
+				root.render(
+					createElement(
+						ChecklistContext.Provider,
+						{ value: store },
+						createElement(MarkdownRenderer, {
+							content: text,
+							checklistMessageId: msgId,
+							checklistSource: text,
+						}),
+					),
+				);
+				for (let i = 0; i < 10; i++)
+					await new Promise((resolve) => setImmediate(resolve));
+			});
+			assert.ok(puts.length >= 1, `${mode}: PUT attempted`);
+			assert.equal(
+				window.localStorage.getItem(persistKey),
+				null,
+				`${mode}: localStorage cleared on drop`,
+			);
+			assert.equal(
+				container.querySelector("label.lo-checklist-row").dataset.checked,
+				"false",
+				`${mode}: local desired not resurrected`,
+			);
+			assert.equal(
+				container.querySelectorAll('[role="alert"]').length,
+				expectAlert ? 1 : 0,
+				`${mode}: expected alert visibility`,
+			);
+
+			// Leave & re-enter: brand-new store with same persistKey reads server state.
+			await act(async () => {
+				root.render(null);
+				await new Promise((resolve) => setImmediate(resolve));
+			});
+			const freshStore = createChecklist(
+				async () => serverState,
+				undefined,
+				persistKey,
+			);
+			try {
+				await act(async () => {
+					root.render(
+						createElement(
+							ChecklistContext.Provider,
+							{ value: freshStore },
+							createElement(MarkdownRenderer, {
+								content: text,
+								checklistMessageId: msgId,
+								checklistSource: text,
+							}),
+						),
+					);
+					await new Promise((resolve) => setImmediate(resolve));
+				});
+				assert.equal(
+					container.querySelector("label.lo-checklist-row").dataset.checked,
+					"false",
+					`${mode}: fresh store after re-entry does not resurrect dropped override`,
+				);
+			} finally {
+				await act(async () => root.render(null));
+			}
+		} finally {
+			window.localStorage.removeItem(persistKey);
+		}
+	}
+	await act(async () => root.unmount());
+	dom.restore();
+});

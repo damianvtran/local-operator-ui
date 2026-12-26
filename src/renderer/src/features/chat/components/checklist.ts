@@ -180,8 +180,37 @@ export function createChecklist(
 			map = new Map();
 			sourceHints.set(m.message_id, map);
 		}
+		map.delete(m.index); // re-insert so Map order is FIFO/LRU by last touch
 		map.set(m.index, m);
+		if (sourceHints.size > 200) pruneHints(m.message_id);
+		if (map.size > 512) pruneHintMap(m.message_id, map);
 	};
+
+	// Bound sourceHints across opened conversations. Never evict a hint backing
+	// a pending override; otherwise oldest-touched entries go first.
+	function pruneHintMap(messageId: string, map: Map<number, ChecklistMarker>) {
+		for (const idx of map.keys()) {
+			if (map.size <= 512) break;
+			if (!overrides.has(liveKeyOf(messageId, idx))) map.delete(idx);
+		}
+	}
+	function pruneHints(protectMessageId?: string) {
+		for (const [msgId, map] of sourceHints) {
+			if (map.size > 512) pruneHintMap(msgId, map);
+		}
+		for (const msgId of sourceHints.keys()) {
+			if (sourceHints.size <= 200) break;
+			if (msgId === protectMessageId) continue;
+			let hasPending = false;
+			for (const ov of overrides.values()) {
+				if (ov.messageId === msgId) {
+					hasPending = true;
+					break;
+				}
+			}
+			if (!hasPending) sourceHints.delete(msgId);
+		}
+	}
 
 	function saveOverrides() {
 		if (!persistKey || typeof localStorage === "undefined") return;
@@ -529,6 +558,7 @@ export function createChecklist(
 				kickLive(lk);
 			}
 		}
+		if (sourceHints.size > 200) pruneHints(messageId);
 	}
 
 	function subscribe(listener: () => void, id?: string) {
@@ -584,7 +614,12 @@ export function createChecklist(
 			liveFailed.delete(lk);
 			saveOverrides();
 			notify();
-			if (!m.streaming) kickLive(lk, true);
+			if (m.streaming) {
+				const ov = overrides.get(lk);
+				if (ov) scheduleOverrideTimer(lk, ov, 1000);
+			} else {
+				kickLive(lk, true);
+			}
 			return;
 		}
 		const id = key(m);
@@ -675,6 +710,7 @@ export function useChecklistItem(task: ChecklistMarker) {
 		checked,
 		failed,
 		retrying: status === "failed",
+		unsupported: status === "unsupported",
 		toggle:
 			store && status === "ready" ? () => void store.toggle(task) : undefined,
 	};
