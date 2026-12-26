@@ -5,6 +5,7 @@ import {
 	type PasskeyCall,
 	type PasskeyNoticeView,
 } from "../../shared/browser-passkey-notice";
+import { isGoogleAuthUrl } from "./google-auth-identity";
 
 /**
  * Optional recovery for pending and NotAllowed passkey requests: what raises it,
@@ -447,6 +448,22 @@ export class PasskeyNotices {
 			for (const nonce of state.frames.values()) this.issued.delete(nonce);
 		this.tabs.delete(tabId);
 	}
+}
+
+/**
+ * Whether the main-world passkey observation shim may run in this frame.
+ *
+ * Google sign-in frames (`accounts.google.com`, `accounts.youtube.com`) are
+ * excluded so `navigator.credentials.get`/`create` keep their exact native
+ * identity for Botguard risk analysis (main-world wrappers return non-native
+ * `Function.prototype.toString` output). Non-Google sites keep the shipped
+ * passkey hang/"Open in system browser" recovery notice.
+ */
+export function shouldInjectPasskeyShim(
+	url: string | null | undefined,
+): boolean {
+	if (typeof url !== "string" || !/^https?:/i.test(url)) return false;
+	return !isGoogleAuthUrl(url);
 }
 
 /** `scheme://host[:port]` for an http(s) origin, else null. */

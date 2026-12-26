@@ -150,6 +150,12 @@ export interface CdpPoolOptions {
 	/** Native focus check for a view, so `withFocusEmulation` can skip toggling
 	 * emulation on a tab the user is already focused in. */
 	isFocused?: (webContentsId: number) => boolean;
+	/** Whether the view is currently presented. When omitted, treated as presented
+	 * (`!== false`) so the default transient toggle contract is unchanged. */
+	isPresented?: (webContentsId: number) => boolean;
+	/** Called after a `withFocusEmulation` call ends while the view is unpresented
+	 * (host uses it to poke non-throttling after input on background tabs). */
+	onUnpresentedActionEnd?: (webContentsId: number) => void;
 }
 
 /**
@@ -335,6 +341,26 @@ export class CdpPool {
 	 * teardowns per view so `isEmulatingFocus` stays true until disable settles. */
 	private readonly focusEmulationClearing = new Map<number, number>();
 
+	/** Views whose focus emulation was deliberately left ON because they are
+	 * unpresented (`webContentsId` set: focus emulation applies to the page target).
+	 * Sending `enabled: false` to a hidden/unpresented view permanently freezes its
+	 * rAF on Electron 45.1.0 (measured); `reconcileFocusEmulation` clears it when
+	 * the view is presented again. Keyed per webContents (not per frame session)
+	 * because `reconcileFocusEmulation` sends the root disable and clears all
+	 * per-session ref-count entries for the view together. */
+	private readonly focusEmulationLeftOn = new Set<number>();
+
+	/** Unpresented views attached through this pool that currently hold
+	 * `Emulation.setFocusEmulationEnabled({ enabled: true })` for background liveness.
+	 * WHY: on hidden+detached views (`setVisible(false)` + detached), `setBackgroundThrottling(false)`
+	 * alone does NOT stop Chromium from freezing rAF on `history.pushState` — and once rAF
+	 * freezes, neither `setBackgroundThrottling(false)` nor a later `enabled: true` revives it
+	 * (measured on Electron 45.1.0). Holding focus emulation ON while unpresented keeps rAF
+	 * at ~120/s and lets CSS transitions complete (`transitionend`), and is reconciled to
+	 * `enabled: false` on presentation or debugger teardown. Never causes new debugger
+	 * attachments: it only runs on views `CdpPool` has ALREADY attached. */
+	private readonly backgroundFocusEmulation = new Set<number>();
+
 	/** Attachments whose page-level `Page` CDP domain is currently enabled. */
 	private readonly pageEnabledAttachments = new WeakSet<Attachment>();
 
@@ -482,7 +508,10 @@ export class CdpPool {
 			throw new BrowserHostError("tab_closed", "that browser tab is gone");
 		}
 		const existing = this.attachments.get(contents.id);
-		if (existing && existing.detachedReason === null) return;
+		if (existing && existing.detachedReason === null) {
+			void this.applyUnpresentedFocusEmulation(contents, false);
+			return;
+		}
 		const gen = this.generationOf(contents.id);
 		const inFlight = this.attaching.get(contents.id);
 		if (inFlight && inFlight.gen === gen) return inFlight.promise;
@@ -674,6 +703,11 @@ export class CdpPool {
 			}
 			abortSuperseded();
 		}
+
+		// Arm background focus emulation BEFORE `attach()` resolves: `goto` awaits
+		// `attach()` right before `loadURL`, so the new document's timers/SPAs start
+		// with rAF unthrottled instead of racing a post-load enable.
+		await this.applyUnpresentedFocusEmulation(contents, true);
 	}
 
 	/**
@@ -681,12 +715,16 @@ export class CdpPool {
 	 * ref-counted per `(webContentsId, sessionId)` and restored to `false` in
 	 * `finally`.
 	 *
-	 * WHY TRANSIENT AND REF-COUNTED: `Input.insertText`, unfocused clipboard
-	 * writes during `click`, and `requestAnimationFrame` frame settling on hidden
-	 * views require the page to believe it has focus, whereas leaving focus
-	 * emulation on permanently makes unfocused tabs lie to `document.hasFocus()`
-	 * at rest. Swallows cleanup errors (`tab_closed`, `debugger_conflict`, stale
-	 * frame) so teardown never masks the primary result or error.
+	 * WHY REF-COUNTED AND TRANSIENT ON PRESENTED VIEWS: `Input.insertText`,
+	 * unfocused clipboard writes during `click`, and `requestAnimationFrame` frame
+	 * settling on hidden views require the page to believe it has focus, whereas
+	 * leaving focus emulation on a presented tab makes it lie to `document.hasFocus()`
+	 * at rest. UNPRESENTED EXCEPTION: on explicitly unpresented tabs
+	 * (`isPresented?.(id) === false`), toggling `enabled: false` permanently freezes
+	 * hidden rAF on Electron 45.1.0 (measured), so focus emulation is left on until
+	 * `reconcileFocusEmulation` restores it on presentation. Swallows cleanup errors
+	 * (`tab_closed`, `debugger_conflict`, stale frame) so teardown never masks the
+	 * primary result or error.
 	 */
 	async withFocusEmulation<T>(
 		contents: CdpContents,
@@ -736,33 +774,112 @@ export class CdpPool {
 			}
 		}
 		try {
-			return await fn();
-		} finally {
-			if (this.focusEmulation.get(key) === entry) {
-				entry.count -= 1;
-				if (entry.count <= 0) {
-					this.focusEmulation.delete(key);
-					if (!contents.isDestroyed() && this.isAttached(contents.id)) {
-						this.focusEmulationClearing.set(
-							contents.id,
-							(this.focusEmulationClearing.get(contents.id) ?? 0) + 1,
-						);
-						try {
-							await this.send(
-								contents,
-								"Emulation.setFocusEmulationEnabled",
-								{ enabled: false },
-								sendOptions,
-							).catch(() => undefined);
-						} finally {
-							const left =
-								(this.focusEmulationClearing.get(contents.id) ?? 1) - 1;
-							if (left <= 0) this.focusEmulationClearing.delete(contents.id);
-							else this.focusEmulationClearing.set(contents.id, left);
+			try {
+				return await fn();
+			} finally {
+				if (this.focusEmulation.get(key) === entry) {
+					entry.count -= 1;
+					if (entry.count <= 0) {
+						this.focusEmulation.delete(key);
+						if (!contents.isDestroyed() && this.isAttached(contents.id)) {
+							if (this.options.isPresented?.(contents.id) === false) {
+								this.focusEmulationLeftOn.add(contents.id);
+							} else {
+								this.focusEmulationClearing.set(
+									contents.id,
+									(this.focusEmulationClearing.get(contents.id) ?? 0) + 1,
+								);
+								try {
+									await this.send(
+										contents,
+										"Emulation.setFocusEmulationEnabled",
+										{ enabled: false },
+										sendOptions,
+									).catch(() => undefined);
+								} finally {
+									const left =
+										(this.focusEmulationClearing.get(contents.id) ?? 1) - 1;
+									if (left <= 0)
+										this.focusEmulationClearing.delete(contents.id);
+									else this.focusEmulationClearing.set(contents.id, left);
+								}
+							}
 						}
 					}
 				}
 			}
+		} finally {
+			if (this.options.isPresented?.(contents.id) === false) {
+				this.options.onUnpresentedActionEnd?.(contents.id);
+			}
+		}
+	}
+
+	/**
+	 * Disables focus emulation that was left on for an unpresented view once that
+	 * view becomes presented, so a foreground tab never lies to `document.hasFocus()`
+	 * at rest. Idempotent; only sends `enabled: false` when a disable is pending.
+	 */
+	reconcileFocusEmulation(contents: CdpContents, presented: boolean): void {
+		if (contents.isDestroyed()) return;
+		if (!presented) {
+			void this.applyUnpresentedFocusEmulation(contents, false);
+			return;
+		}
+		const hadLeftOn = this.focusEmulationLeftOn.delete(contents.id);
+		const hadBackground = this.backgroundFocusEmulation.delete(contents.id);
+		if ((!hadLeftOn && !hadBackground) || this.isEmulatingFocus(contents.id)) {
+			return;
+		}
+		this.focusEmulationClearing.set(
+			contents.id,
+			(this.focusEmulationClearing.get(contents.id) ?? 0) + 1,
+		);
+		const clearOp = (
+			this.isAttached(contents.id)
+				? this.send(
+						contents,
+						"Emulation.setFocusEmulationEnabled",
+						{ enabled: false },
+						{},
+					).catch(() => undefined)
+				: Promise.resolve()
+		).finally(() => {
+			const left = (this.focusEmulationClearing.get(contents.id) ?? 1) - 1;
+			if (left <= 0) this.focusEmulationClearing.delete(contents.id);
+			else this.focusEmulationClearing.set(contents.id, left);
+		});
+		void clearOp;
+	}
+
+	/** Re-asserts background focus emulation after a committed navigation, where
+	 * Chromium resets per-document emulation overrides on the renderer. */
+	refreshUnpresentedFocusEmulation(contents: CdpContents): void {
+		void this.applyUnpresentedFocusEmulation(contents, true);
+	}
+
+	private async applyUnpresentedFocusEmulation(
+		contents: CdpContents,
+		force: boolean,
+	): Promise<void> {
+		if (
+			this.options.isPresented?.(contents.id) !== false ||
+			contents.isDestroyed() ||
+			!this.isAttached(contents.id) ||
+			(!force && this.backgroundFocusEmulation.has(contents.id))
+		) {
+			return;
+		}
+		this.backgroundFocusEmulation.add(contents.id);
+		try {
+			await this.send(
+				contents,
+				"Emulation.setFocusEmulationEnabled",
+				{ enabled: true },
+				{},
+			);
+		} catch {
+			this.backgroundFocusEmulation.delete(contents.id);
 		}
 	}
 
@@ -771,6 +888,8 @@ export class CdpPool {
 			this.focusEmulation.delete(`${webContentsId}:${sessionId}`);
 			return;
 		}
+		this.focusEmulationLeftOn.delete(webContentsId);
+		this.backgroundFocusEmulation.delete(webContentsId);
 		this.focusEmulationClearing.delete(webContentsId);
 		const prefix = `${webContentsId}:`;
 		for (const key of [...this.focusEmulation.keys()]) {

@@ -374,6 +374,7 @@ export function installBrowserSessionHandlers(
 					: os.release(),
 		},
 		hooks.log,
+		{ sessionUserAgent: browserUserAgent() },
 	);
 
 	// ONE REPORT, both handlers. The answer is a constant refusal; what the handlers
