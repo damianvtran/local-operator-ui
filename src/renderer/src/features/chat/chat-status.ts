@@ -163,6 +163,8 @@ export type ChatStatusInput = {
 		| (Pick<DaemonStatusSnapshot, "state"> & {
 				reconnecting?: boolean;
 				updating?: boolean;
+				/** Startup phase is deliberately not read while `updating` is true. */
+				startup?: DaemonStatusSnapshot["startup"];
 				detail?: string | null;
 				pairing?: DaemonPairing | null;
 		  })

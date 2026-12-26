@@ -2254,7 +2254,7 @@ test("the notice is ONE sentence from ONE place, and the composer renders it rat
 	);
 	assert.match(
 		page,
-		/setSendError\(notice\?\.message \?\? null\)/,
+		/setSendError\(\s*notice\?\.message \?\? null,/,
 		"the classified sentence is no longer what the notice renders",
 	);
 	/*

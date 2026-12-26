@@ -79,7 +79,10 @@ import {
 	releaseTailPin,
 } from "@shared/hooks/scroll-to-tail";
 import { useCompletionView } from "@shared/hooks/use-completion-view";
-import { useServerOffline } from "@shared/hooks/use-connectivity-status";
+import {
+	useServerOffline,
+	useServerUpdating,
+} from "@shared/hooks/use-connectivity-status";
 import {
 	formatDateTime,
 	formatList,
@@ -251,6 +254,7 @@ import {
 	type TranscriptDisplayMode,
 	parseTranscriptDisplayMode,
 } from "../transcript-display-mode";
+import { undeliveredSuppressedForUpdate } from "../update-notice";
 import { CanvasPaneProvider } from "../utils/canvas-pane";
 import { copyTarget } from "../utils/link-open";
 import { openPathInCanvas } from "../utils/open-in-canvas";
@@ -1306,6 +1310,7 @@ export const UndeliveredLine: FC<{ undelivered: UndeliveredTurn }> = ({
 	useI18nLocale();
 	const { needsProvider, needsModel, isKnown } = useProviderStatus();
 	const serverOffline = useServerOffline();
+	const serverUpdating = useServerUpdating();
 	const block = sendBlockFor({
 		noProvider: needsProvider,
 		noModel: needsModel,
@@ -1324,6 +1329,18 @@ export const UndeliveredLine: FC<{ undelivered: UndeliveredTurn }> = ({
 		verdictKnown: isKnown && !serverOffline,
 	});
 	const fix = useSendRecoveryAction();
+	// While main's update window is open and the strip's `updating` row speaks for
+	// the episode, an update-labelled row failure is a second red telling of one
+	// fact. Withheld at render only: unknown-outcome state (`transport.failed`)
+	// stays in the store and re-asserts after close if still unresolved.
+	if (
+		undeliveredSuppressedForUpdate({
+			code: undelivered.code,
+			updating: undelivered.updating,
+			serverUpdating,
+		})
+	)
+		return null;
 	return (
 		<UndeliveredLineView
 			sentence={undeliveredSentence({
@@ -1393,6 +1410,8 @@ export type UndeliveredTurn = {
 	 * Absent for a claim nothing classified.
 	 */
 	code?: string;
+	/** Store provenance that `message` was rendered for a server-update episode. */
+	updating?: boolean;
 	/**
 	 * The configuration cause the store classified this failure by
 	 * (`draft.errorCause`, agent review round 1 R1), so the row can name its fix

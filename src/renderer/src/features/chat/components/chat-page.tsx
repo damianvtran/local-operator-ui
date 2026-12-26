@@ -42,6 +42,7 @@ import {
 	useProfiles,
 	useTeams,
 } from "@shared/api/local-operator/profile-hooks";
+import { isServerUpdatingError } from "@shared/api/local-operator/server-updating-error";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
 import {
 	type MessageInputHandle,
@@ -60,6 +61,7 @@ import {
 	type ServerHealthSignal,
 	useServerHealthSelector,
 	useServerOffline,
+	useServerUpdating,
 } from "@shared/hooks/use-connectivity-status";
 import { useSidebarCalloutVisit } from "../use-sidebar-callout-visit";
 
@@ -107,6 +109,7 @@ import {
 	remoteOwnedId,
 	resynthesisePendingSend,
 	sendFailureCopy,
+	sendFailureMessageWithoutUpdateHint,
 	sessionUnvalidatedMessage,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
@@ -274,6 +277,11 @@ import { useSideSendRecovery } from "../side-conversations";
 import { parseTranscriptDisplayMode } from "../transcript-display-mode";
 import type { Message } from "../types/message";
 import {
+	composerSendErrorWithheld,
+	routeNoticeSentence,
+	undeliveredSuppressedForUpdate,
+} from "../update-notice";
+import {
 	encodeAttachments,
 	setImageRefsSupported,
 } from "../utils/attachment-encode";
@@ -296,6 +304,7 @@ import {
 	headerHostKey,
 	headerIdentityControlsShown,
 } from "./chat-header-identity-model";
+import { ChatStatusStrip } from "./chat-status-strip";
 import { ChatWorkspace } from "./chat-workspace";
 import type { DirectoryWritePath } from "./directory-indicator";
 import { payloadToInlineDraft } from "./quote-composer";
@@ -777,14 +786,19 @@ function SessionPanel({
 	// Passive narrow selectors so the 5 s health poll's fresh snapshot object
 	// never re-renders the entire 5,600-line SessionPanel.
 	const serverOffline = useServerOffline();
+	const serverUpdating = useServerUpdating();
 	const serverOnline = useServerHealthSelector(selectServerOnline) === true;
 	/*
 	 * WHETHER THE STRIP OWNS THE CONNECTION VOICE, read for the composer's notice
 	 * below - the same predicate the sidebar's paragraphs and the pane's catalogue
 	 * error yield to (R11), so the four surfaces cannot drift about which of them
-	 * is speaking.
+	 * is speaking. `serverUpdating` is included because `/health` is exempt from
+	 * the reload fence and stays reachable through a reload: without it main's
+	 * update strip was on screen while this gate thought no strip was speaking.
 	 */
-	const stripSpeaksConnection = useStripSpeaksConnection(serverOffline);
+	const stripSpeaksConnection = useStripSpeaksConnection(
+		serverOffline || serverUpdating,
+	);
 	/*
 	 * A RECOVERED SERVER RE-SUBSCRIBES THE OPEN CONVERSATION (UX round 2, U19;
 	 * QA round 2's Q3).
@@ -1041,7 +1055,23 @@ function SessionPanel({
 		marker: string;
 		hydrated: boolean;
 	} | null>(null);
-	const [sendError, setSendError] = useState<string | null>(null);
+	const [sendError, setSendErrorState] = useState<string | null>(null);
+	const [sendErrorUpdating, setSendErrorUpdating] = useState(false);
+	// Structured provenance for `sendError`: only `reportCaughtFailure` passes
+	// `updating: true`; every other `setSendError` call writes a non-update notice
+	// and clears the flag in the same transition so the two never drift.
+	const setSendError = useCallback(
+		(
+			next: string | null | ((prev: string | null) => string | null),
+			updating = false,
+		) => {
+			setSendErrorState(next);
+			setSendErrorUpdating(
+				typeof next === "function" ? false : next !== null && updating,
+			);
+		},
+		[],
+	);
 	const [sendErrorCode, setSendErrorCode] = useState<string | undefined>();
 	/*
 	 * THE NOTICE'S TWO DECISIONS, kept beside the sentence they belong to.
@@ -2144,7 +2174,7 @@ function SessionPanel({
 		setSendErrorCode(FAST_UNAVAILABLE_CODE);
 		setSendErrorRetry(false);
 		setSendErrorMuted(true);
-	}, [draftFastDropped]);
+	}, [draftFastDropped, setSendError]);
 	const draftPickable =
 		!sessionId &&
 		desktopFeatureEnabled(capabilities.data, "draft_selection") &&
@@ -2190,7 +2220,7 @@ function SessionPanel({
 	const clearError = useCallback(() => {
 		setSendError(null);
 		setSendErrorCode(undefined);
-	}, []);
+	}, [setSendError]);
 
 	/*
 	 * Whether the box is refusing an aside follow-up RIGHT NOW, as the one predicate
@@ -2221,10 +2251,13 @@ function SessionPanel({
 	 * receipt for a state that lasts exactly as long as one answer, which is a record
 	 * of something that is about to stop being true (UX round 2, U13).
 	 */
-	const noteAsideRefusal = useCallback((sentence: string) => {
-		setSendError(sentence);
-		setSendErrorCode(ASIDE_STILL_ANSWERING_CODE);
-	}, []);
+	const noteAsideRefusal = useCallback(
+		(sentence: string) => {
+			setSendError(sentence);
+			setSendErrorCode(ASIDE_STILL_ANSWERING_CODE);
+		},
+		[setSendError],
+	);
 
 	/*
 	 * THE BUSY LINE IS RETIRED WITH THE MOMENT IT DESCRIBES.
@@ -2479,7 +2512,14 @@ function SessionPanel({
 			rowRetry: row?.errorRetry,
 			fallback: () => caughtFailureCopy(error),
 		});
-		setSendError(notice?.message ?? null);
+		setSendError(
+			notice?.message ?? null,
+			row?.error !== undefined
+				? row.errorUpdating === true ||
+						row.errorCode === DESKTOP_REFUSAL_CODE.serverUpdating
+				: isServerUpdatingError(error) ||
+						notice?.code === DESKTOP_REFUSAL_CODE.serverUpdating,
+		);
 		setSendErrorCode(notice?.code);
 		setSendErrorRetry(notice?.retry === true);
 		setSendErrorMuted(notice?.muted === true);
@@ -4117,7 +4157,7 @@ function SessionPanel({
 		if (sentence === null) return;
 		stopAlertSentence.current = null;
 		setSendError((current) => (current === sentence ? null : current));
-	}, []);
+	}, [setSendError]);
 	/*
 	 * `useCallback` rather than a fresh closure per render (reviewer round 1, NIT
 	 * 2): this identity is an effect DEPENDENCY of the Escape hook, and the panel
@@ -4346,6 +4386,7 @@ function SessionPanel({
 		clearTurnStopped,
 		clearStopAlert,
 		canonical.retry,
+		setSendError,
 	]);
 	const runningSound = canonical.transcript.records.some(
 		(record) =>
@@ -4929,7 +4970,7 @@ function SessionPanel({
 				error: undefined,
 				errorCode: undefined,
 			});
-	}, [attachmentResolved, draftIdentity]);
+	}, [attachmentResolved, draftIdentity, setSendError]);
 	/*
 	 * The validation window, and the notice that explains it.
 	 *
@@ -5056,7 +5097,7 @@ function SessionPanel({
 		if (windowOpen || sendErrorCode !== SESSION_UNVALIDATED_CODE) return;
 		setSendError(null);
 		setSendErrorCode(undefined);
-	}, [windowOpen, sendErrorCode]);
+	}, [windowOpen, sendErrorCode, setSendError]);
 	/*
 	 * A MESSAGE THE PREVIOUS RELEASE HELD OUTSIDE THE COMPOSER COMES HOME.
 	 *
@@ -5150,6 +5191,7 @@ function SessionPanel({
 		draft?.sessionId,
 		sessionId,
 		identity,
+		setSendError,
 	]);
 
 	/*
@@ -5201,6 +5243,7 @@ function SessionPanel({
 		message?: string;
 		retry?: boolean;
 		code?: string;
+		updating?: boolean;
 		cause?: FailureCause;
 	} | null = !draft
 		? null
@@ -5210,15 +5253,27 @@ function SessionPanel({
 					recordId: unresolvedRequestId ?? draft.admissionRequestId,
 					text: draft.submittedText,
 					attachments: draft.submittedAttachments ?? [],
-					message: draft.error,
+					// Once the update window has closed, a row still unresolved (e.g.
+					// `transport.failed`, unknown outcome) states its code's own sentence
+					// again rather than keeping the window's "back in a moment" text.
+					message:
+						draft.errorUpdating && !serverUpdating
+							? sendFailureMessageWithoutUpdateHint(
+									draft.errorCode,
+									draft.error,
+								)
+							: draft.error,
 					retry:
 						draft.errorRetry ?? retryOfferedForFailureCode(draft.errorCode),
 					// The cause's code rides to the row so it can name the fix (D3).
 					code: draft.errorCode,
+					updating: draft.errorUpdating,
 					// And the configuration cause the store classified (R1).
 					cause: draft.errorCause,
 				}
-			: (draft.undelivered ?? null);
+			: draft.undelivered
+				? { ...draft.undelivered, updating: draft.errorUpdating }
+				: null;
 	const inlineRows = useInlineReplyRows(
 		identity,
 		deliveryTurn?.recordId,
@@ -5264,97 +5319,108 @@ function SessionPanel({
 		const composed = state.inputByConversation[identity]?.currentInput ?? "";
 		return composed.trim().length > 0 && composed === editText;
 	});
-	const undeliveredTurn = deliveryTurn
-		? {
-				recordId: deliveryTurn.recordId,
-				message: deliveryTurn.message,
-				retry: deliveryTurn.retry,
-				code: deliveryTurn.code,
-				cause: deliveryTurn.cause,
-				/*
-				 * DIMMED WHILE THE BOX HOLDS THIS EXACT PAYLOAD (UX round 1, U4): the row
-				 * keeps its statement - the outcome may be unknowable - but one message
-				 * does not get two live presses, and after `Edit` the composer's Send is
-				 * the live one. Equality is against the same string `Edit` handed back, so
-				 * the comparison is exact rather than trimmed: a box the user changed is a
-				 * different message and the row's press is re-armed rather than dimmed.
-				 */
-				retryDisabled: composerHoldsEditText,
-				onSendAgain: () => {
-					if (inlineRows.current) {
-						void inlineRows.retry(send, deliveryTurn.text, [
-							...deliveryTurn.attachments,
-						]);
-						return;
-					}
-					void send(deliveryTurn.text, [...deliveryTurn.attachments]);
-				},
-				// An unresolved receipt must keep its statement and its sole retry.
-				// Only a known non-delivery can hand an inline reply back to Edit.
-				onEdit:
-					inlineRows.current && draft?.admissionAttempted
-						? undefined
-						: () => {
-								if (inlineRows.current) {
-									// Never put generated text through the ordinary draft interpreter.
-									if (!inlineRows.edit()) return;
-								} else {
-									/*
-									 * The payload comes home, merged under the user's typing and refused while
-									 * an attempt is in flight (`returnPayload`), so pressing Edit twice cannot
-									 * double the message. The quoted run rides the composer's own chip path
-									 * (`editDraftOf`), so a re-send re-assembles the quote AND re-expands the
-									 * `$name` the box now holds.
-									 */
-									const restoredDraft = payloadToInlineDraft(deliveryTurn.text);
-									useConversationInputStore.getState().returnPayload(identity, {
-										text: restoredDraft.currentInput,
-										attachments: [...deliveryTurn.attachments],
-										replies: restoredDraft.replies,
-									});
-								}
-								/*
-								 * AND A PROVABLY-NOT-DELIVERED ROW RETIRES WITH THE PAYLOAD. The user
-								 * asked to edit the message, which means its row must go - otherwise the
-								 * transcript shows it while the box shows the text to change. "Provable"
-								 * is the store's own fact: `admissionAttempted` means "an admission was
-								 * issued and its outcome is not known", so its absence is not_sent, or the
-								 * ID itself being gone - classes the app knows never reached the session.
-								 * An UNKNOWN outcome keeps its row deliberately: that message may have
-								 * landed, and the row is its fate statement until the server resolves it.
-								 *
-								 * The retraction is LOCAL-ONLY (`retractLocalEcho`): if the owner's own
-								 * row for this id arrived in between, it reports "owner" and removes
-								 * nothing - the delivered-after-all race, lost gently.
-								 */
-								if (draft?.admissionAttempted !== true) {
-									retractLocalEcho(identity, deliveryTurn.recordId);
-									/*
-									 * AND ITS SENTENCE GOES WITH IT (S6): the row was retracted, so the
-									 * failure has no home left to state itself in - and the restart adapter
-									 * re-synthesises exactly the rows that still carry one, so leaving it
-									 * here would resurrect a row the user already retired on the next load.
-									 *
-									 * THE RESOLUTION'S OWN RECORD GOES WITH THEM (design review round 1,
-									 * D2): `undelivered` names the row and the text, and the adapter now
-									 * re-paints from it too - so an Edit that left it behind would
-									 * resurrect the row on the next load by the same argument, one field
-									 * further along.
-									 */
-									if (draftIdentity)
-										useCanonicalSessionsStore
+	const undeliveredTurn =
+		deliveryTurn &&
+		!undeliveredSuppressedForUpdate({
+			code: deliveryTurn.code,
+			updating: deliveryTurn.updating,
+			serverUpdating,
+		})
+			? {
+					recordId: deliveryTurn.recordId,
+					updating: deliveryTurn.updating,
+					message: deliveryTurn.message,
+					retry: deliveryTurn.retry,
+					code: deliveryTurn.code,
+					cause: deliveryTurn.cause,
+					/*
+					 * DIMMED WHILE THE BOX HOLDS THIS EXACT PAYLOAD (UX round 1, U4): the row
+					 * keeps its statement - the outcome may be unknowable - but one message
+					 * does not get two live presses, and after `Edit` the composer's Send is
+					 * the live one. Equality is against the same string `Edit` handed back, so
+					 * the comparison is exact rather than trimmed: a box the user changed is a
+					 * different message and the row's press is re-armed rather than dimmed.
+					 */
+					retryDisabled: composerHoldsEditText,
+					onSendAgain: () => {
+						if (inlineRows.current) {
+							void inlineRows.retry(send, deliveryTurn.text, [
+								...deliveryTurn.attachments,
+							]);
+							return;
+						}
+						void send(deliveryTurn.text, [...deliveryTurn.attachments]);
+					},
+					// An unresolved receipt must keep its statement and its sole retry.
+					// Only a known non-delivery can hand an inline reply back to Edit.
+					onEdit:
+						inlineRows.current && draft?.admissionAttempted
+							? undefined
+							: () => {
+									if (inlineRows.current) {
+										// Never put generated text through the ordinary draft interpreter.
+										if (!inlineRows.edit()) return;
+									} else {
+										/*
+										 * The payload comes home, merged under the user's typing and refused while
+										 * an attempt is in flight (`returnPayload`), so pressing Edit twice cannot
+										 * double the message. The quoted run rides the composer's own chip path
+										 * (`editDraftOf`), so a re-send re-assembles the quote AND re-expands the
+										 * `$name` the box now holds.
+										 */
+										const restoredDraft = payloadToInlineDraft(
+											deliveryTurn.text,
+										);
+										useConversationInputStore
 											.getState()
-											.updateDraft(draftIdentity, {
-												error: undefined,
-												errorCode: undefined,
-												errorRetry: undefined,
-												undelivered: undefined,
+											.returnPayload(identity, {
+												text: restoredDraft.currentInput,
+												attachments: [...deliveryTurn.attachments],
+												replies: restoredDraft.replies,
 											});
-								}
-								input.current?.focusInput();
-							},
-			}
-		: null;
+									}
+									/*
+									 * AND A PROVABLY-NOT-DELIVERED ROW RETIRES WITH THE PAYLOAD. The user
+									 * asked to edit the message, which means its row must go - otherwise the
+									 * transcript shows it while the box shows the text to change. "Provable"
+									 * is the store's own fact: `admissionAttempted` means "an admission was
+									 * issued and its outcome is not known", so its absence is not_sent, or the
+									 * ID itself being gone - classes the app knows never reached the session.
+									 * An UNKNOWN outcome keeps its row deliberately: that message may have
+									 * landed, and the row is its fate statement until the server resolves it.
+									 *
+									 * The retraction is LOCAL-ONLY (`retractLocalEcho`): if the owner's own
+									 * row for this id arrived in between, it reports "owner" and removes
+									 * nothing - the delivered-after-all race, lost gently.
+									 */
+									if (draft?.admissionAttempted !== true) {
+										retractLocalEcho(identity, deliveryTurn.recordId);
+										/*
+										 * AND ITS SENTENCE GOES WITH IT (S6): the row was retracted, so the
+										 * failure has no home left to state itself in - and the restart adapter
+										 * re-synthesises exactly the rows that still carry one, so leaving it
+										 * here would resurrect a row the user already retired on the next load.
+										 *
+										 * THE RESOLUTION'S OWN RECORD GOES WITH THEM (design review round 1,
+										 * D2): `undelivered` names the row and the text, and the adapter now
+										 * re-paints from it too - so an Edit that left it behind would
+										 * resurrect the row on the next load by the same argument, one field
+										 * further along.
+										 */
+										if (draftIdentity)
+											useCanonicalSessionsStore
+												.getState()
+												.updateDraft(draftIdentity, {
+													error: undefined,
+													errorCode: undefined,
+													errorRetry: undefined,
+													undelivered: undefined,
+												});
+									}
+									input.current?.focusInput();
+								},
+				}
+			: null;
 	/*
 	 * THE CLAIM ENDED, SO THE COMPOSER'S SENTENCE ABOUT IT ENDS (§F2's last
 	 * bullet, UX round 1's U5b; restored with §F3's surface).
@@ -5379,7 +5445,7 @@ function SessionPanel({
 			setSendErrorMuted(false);
 		}
 		heldClaimWasLive.current = heldClaimLive;
-	}, [heldClaimLive]);
+	}, [heldClaimLive, setSendError]);
 	/*
 	 * AND THE LOCK'S OWN ANSWER GOES WHEN THE FLIGHT DOES (review round 4, M2 - also
 	 * QA's Q4-1, the designer's D11 and UX's U16).
@@ -5423,7 +5489,14 @@ function SessionPanel({
 		setSendErrorCode(undefined);
 		setSendErrorRetry(false);
 		setSendErrorMuted(false);
-	}, [draft?.pending, admitting, pendingGate, sendErrorMuted, sendErrorCode]);
+	}, [
+		draft?.pending,
+		admitting,
+		pendingGate,
+		sendErrorMuted,
+		sendErrorCode,
+		setSendError,
+	]);
 	/*
 	 * MEMOISED FOR THE COMPOSER'S MEMO BOUNDARY (C1), with the registry read kept
 	 * OUTSIDE the memo: `retainsPendingSend` reads a non-reactive registry, and the
@@ -5453,8 +5526,12 @@ function SessionPanel({
 				 * than empty so `composerNoticeFor`'s own arms (the late-delivery note, the
 				 * pre-paint copies) are untouched.
 				 */
+				errorUpdating: sendErrorUpdating,
 				rowError: pendingSendRetained ? undefined : draft?.error,
 				rowCode: pendingSendRetained ? undefined : draft?.errorCode,
+				rowErrorUpdating: pendingSendRetained
+					? undefined
+					: draft?.errorUpdating,
 				rowRetry: pendingSendRetained ? undefined : draft?.errorRetry,
 				lateDelivered,
 			}),
@@ -5463,9 +5540,11 @@ function SessionPanel({
 			sendErrorCode,
 			sendErrorRetry,
 			sendErrorMuted,
+			sendErrorUpdating,
 			pendingSendRetained,
 			draft?.error,
 			draft?.errorCode,
+			draft?.errorUpdating,
 			draft?.errorRetry,
 			lateDelivered,
 		],
@@ -5488,10 +5567,11 @@ function SessionPanel({
 	const composerSendError = useMemo(
 		() =>
 			notice &&
-			!(
-				stripSpeaksConnection &&
-				notice.code === DESKTOP_REFUSAL_CODE.transportFailed
-			)
+			!composerSendErrorWithheld({
+				code: notice.code,
+				updating: notice.updating,
+				stripSpeaksConnection,
+			})
 				? {
 						...notice,
 						actions: undefined,
@@ -6291,11 +6371,16 @@ export function ChatPage() {
 	);
 	const enabled = catalogueState === "enabled";
 	const serverOffline = useServerOffline();
+	const serverUpdating = useServerUpdating();
 	/*
 	 * WHETHER THE STRIP OWNS THE CONNECTION VOICE, read here for the CATALOGUE
-	 * error only (agent review round 2, R11).
+	 * error only (agent review round 2, R11). `serverUpdating` is part of what
+	 * the strip speaks even while `/health` keeps answering (it is exempt from
+	 * the reload fence), and update-episode store `error` never renders red below.
 	 */
-	const stripSpeaksConnection = useStripSpeaksConnection(serverOffline);
+	const stripSpeaksConnection = useStripSpeaksConnection(
+		serverOffline || serverUpdating,
+	);
 	const pairingCause = useServerHealthSelector(selectPagePairingCause) ?? null;
 	const pairingSentence = backendPaneSentence(catalogueState, pairingCause);
 	/*
@@ -6357,6 +6442,9 @@ export function ChatPage() {
 		draftRow ? state.drafts[draftRow] : undefined,
 	);
 	const error = useCanonicalSessionsStore((state) => state.error);
+	const errorUpdating = useCanonicalSessionsStore(
+		(state) => state.errorUpdating,
+	);
 	const [routeError, setRouteError] = useState<string | null>(null);
 	useEffect(() => {
 		if (!enabled || !routeIdentity) return;
@@ -6475,13 +6563,16 @@ export function ChatPage() {
 				? null
 				: { key: mountKey, draftKey, sessionId: id };
 	}, [mountKey, draftKey, id]);
-	// A failed route always speaks. Connection failures stand down when
-	// the strip or compatibility banner already owns the failure and Retry.
-	const routeSentence =
-		routeError ||
-		(error && !stripSpeaksConnection && !coveredByCompatibilityBanner
-			? error
-			: null);
+	// A failed route always speaks. Update-episode store errors never paint red
+	// (during the window the update indicator owns it; after close that stored
+	// sentence is stale). Connection failures stand down to the strip/banner.
+	const routeSentence = routeNoticeSentence({
+		routeError,
+		error,
+		errorUpdating,
+		stripSpeaksConnection,
+		coveredByCompatibilityBanner,
+	});
 	// The shell consumes the OS clearance; ChatWorkspace fits tabs into
 	// that band when integrated. Put the route notice INSIDE the body, so
 	// it cannot push the tabs out of the native drag lane or add a second pad.
@@ -6510,6 +6601,10 @@ export function ChatPage() {
 				 */
 				<ChatWorkspace>
 					{routeNotice}
+					{/* Mount the strip on chat routes even before capabilities open the
+					 * pane so an update episode always has its one blue updating row
+					 * here (and no voice gap on a cold launch into an update). */}
+					<ChatStatusStrip />
 					<div
 						className={cn(
 							"flex h-full min-h-0 flex-1 flex-col items-center justify-center gap-2 p-6",
@@ -6526,7 +6621,7 @@ export function ChatPage() {
 							 * clause states the one fact true of the wait: the conversation
 							 * itself is untouched while the backend is being reached.
 							 */}
-							{capabilities.isLoading
+							{capabilities.isLoading || serverUpdating
 								? t("ui.chat.page_chrome.backend.connecting")
 								: capabilities.error
 									? userFacingMessage(
@@ -6536,7 +6631,7 @@ export function ChatPage() {
 									: (pairingSentence ??
 										t("ui.chat.page_chrome.backend.update_needed"))}
 						</p>
-						{offerRetry && (
+						{offerRetry && !serverUpdating && (
 							<button
 								type="button"
 								className={cn("underline")}
@@ -6580,6 +6675,7 @@ export function ChatPage() {
 				 */
 				<ChatWorkspace>
 					{routeNotice}
+					<ChatStatusStrip />
 					<div className={cn("p-6")}>
 						<button
 							type="button"

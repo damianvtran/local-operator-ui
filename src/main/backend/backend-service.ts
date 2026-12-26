@@ -1482,6 +1482,10 @@ export class BackendServiceManager {
 		reason: SubstitutionReason = NO_SUBSTITUTION_REASON,
 	): void {
 		this.daemonState.attach(identity, options);
+		this.syncServerUpdatingTimer();
+		// A re-claim alone does not prove the reloaded plane is serving admitted
+		// desktop reads yet; verify one now rather than waiting on a renderer poll.
+		this.nudgeUpdateAdmissionProbe();
 		const configured = normaliseAddress(this.configuredUrl);
 		const landed = normaliseAddress(identity.url);
 		if (landed && configured && landed !== configured) {
@@ -1679,20 +1683,76 @@ export class BackendServiceManager {
 	 */
 	private noteFenceAnswer(): boolean {
 		this.daemonState.recordTransportAnswer();
+		// Push only when a NEW episode opens (`noteServerUpdating` returning true);
+		// extensions and a pre-cap lapse resuming on the same episode stamp push
+		// nothing, and the timer is always re-synced to the current deadline.
 		if (this.daemonState.noteServerUpdating()) this.notifyStatus();
+		this.syncServerUpdatingTimer();
+		return this.daemonState.isServerUpdating();
+	}
+
+	/**
+	 * Keep ONE unref'd timer armed for the open window's current lapse deadline.
+	 *
+	 * `updating` is computed lazily against the clock (`isServerUpdating`), so
+	 * without a push at expiry the strip would keep saying "updating" after the
+	 * window closed - and extensions (from fences OR from in-episode progress
+	 * like a re-anchor or same-pid reload probe) move the deadline without
+	 * necessarily going through `noteFenceAnswer`. Re-syncing here on every
+	 * window touch guarantees the timer always matches `serverUpdatingUntil()`:
+	 * it fires once after expiry, pushes the reverted snapshot, and never
+	 * re-arms a window that has lapsed or closed.
+	 */
+	private syncServerUpdatingTimer(): void {
+		if (this.serverUpdatingTimer) {
+			clearTimeout(this.serverUpdatingTimer);
+			this.serverUpdatingTimer = null;
+		}
+		if (!this.daemonState.isServerUpdating()) return;
 		const until = this.daemonState.serverUpdatingUntil();
-		if (this.serverUpdatingTimer) clearTimeout(this.serverUpdatingTimer);
-		this.serverUpdatingTimer = null;
-		if (until === null) return false;
+		if (until === null) return;
 		this.serverUpdatingTimer = setTimeout(
 			() => {
 				this.serverUpdatingTimer = null;
-				if (!this.daemonState.isServerUpdating()) this.notifyStatus();
+				if (!this.daemonState.isServerUpdating()) {
+					this.notifyStatus();
+					return;
+				}
+				// Clock skew or an un-scheduled extension moved the deadline out.
+				this.syncServerUpdatingTimer();
 			},
 			Math.max(0, until - this.daemonState.nowMs()) + 50,
 		);
 		this.serverUpdatingTimer.unref?.();
-		return true;
+	}
+
+	private updateAdmissionProbeInFlight = false;
+
+	/**
+	 * Verify post-reload admission while an update window is open.
+	 *
+	 * `/health` is exempt from the reload fence, so both a new `instance_id` on
+	 * `/health` (`reanchored`) and a completed claim handshake can precede the
+	 * desktop plane admitting requests by seconds. This runs one cheap,
+	 * single-flight admitted `/v1/desktop/` read through `requestDesktop` - whose
+	 * `desktopAnswerProvesPairing` 2xx branch is the ONLY normal close of the
+	 * window - so `updating` drops promptly when (and only when) the plane
+	 * genuinely serves this app, not when `/health` first answers. Fence answers
+	 * it meets simply extend the bounded window instead.
+	 */
+	private nudgeUpdateAdmissionProbe(): void {
+		if (
+			!this.daemonState.isServerUpdating() ||
+			this.updateAdmissionProbeInFlight
+		)
+			return;
+		this.updateAdmissionProbeInFlight = true;
+		void this.requestDesktop({ op: "sessions.list", limit: 1 })
+			.catch(() => undefined)
+			.finally(() => {
+				this.updateAdmissionProbeInFlight = false;
+				this.syncServerUpdatingTimer();
+			});
 	}
 
 	requestDesktopMedia(
@@ -1772,6 +1832,7 @@ export class BackendServiceManager {
 			return;
 		}
 		if (this.daemonState.recordTransportSuccess()) this.notifyStatus();
+		this.syncServerUpdatingTimer();
 		/*
 		 * AN ADMITTED ANSWER ENDS A DETACH BY ITSELF (2026-11-08).
 		 *
@@ -2360,6 +2421,15 @@ export class BackendServiceManager {
 				detail: `A Local Operator daemon is running at ${this.answeredButUnusable.address} and answered this app's read with HTTP ${this.answeredButUnusable.status}, so this app is not attached to it. Nothing is being started over it; it keeps probing.`,
 			});
 		} else {
+			if (this.daemonState.isServerUpdating() && !goneRecord) {
+				// Discovery found nothing attachable while an update window is open
+				// and no record named a dead pid (the successor is still booting or
+				// its record has not republished yet). A bare sweep miss is not
+				// evidence of process death - `pid-dead` and `goneRecord` still end
+				// the window - so keep the update window rather than detaching.
+				this.syncServerUpdatingTimer();
+				return;
+			}
 			this.daemonState.observe({
 				kind: "no-candidate",
 				detail: this.remoteConfigured
@@ -2383,6 +2453,7 @@ export class BackendServiceManager {
 		 * the recovery path as well (Q-2's refresh), where a refused daemon left
 		 * running re-observes the same reading on every paced attempt.
 		 */
+		this.syncServerUpdatingTimer();
 		const after = this.daemonState.snapshot();
 		if (
 			after.state !== before.state ||
@@ -4952,7 +5023,16 @@ export class BackendServiceManager {
 				probe.outcome === "not-a-daemon" ||
 				probe.outcome === "identified");
 		if (answersThisApp) {
-			this.daemonState.setPairing(DAEMON_PAIRED);
+			/*
+			 * Inside an open update window, `reanchored` proves only `/health` (which
+			 * the reload fence exempts), not that the reloaded plane admits this
+			 * app's bearer yet. Pairing is re-established by the claim handshake or
+			 * asserted on close by `recordTransportSuccess` together with clearing
+			 * `updating`, so AC3 never shows a pairing flip before close.
+			 */
+			if (!(reanchored !== null && this.daemonState.isServerUpdating())) {
+				this.daemonState.setPairing(DAEMON_PAIRED);
+			}
 		} else if (answeredAnotherProcess) {
 			this.daemonState.setPairing({
 				available: false,
@@ -4965,6 +5045,8 @@ export class BackendServiceManager {
 					? { kind: "identified" }
 					: {
 							kind: "contradicted",
+							pid: probe.identity.pid,
+							instanceId: probe.identity.instanceId,
 							detail:
 								"The answering daemon's PID no longer matches the attachment.",
 						};
@@ -4991,6 +5073,11 @@ export class BackendServiceManager {
 				}
 				return {
 					kind: "contradicted",
+					// The answering pid: inside an open update window a SAME-pid
+					// mismatch is an in-place reload (adopted daemon), not a stranger
+					// replacing a dead process (`daemon-status.ts` `contradicted`).
+					pid: probe.identity.pid,
+					instanceId: probe.identity.instanceId,
 					detail: `Another process is answering at ${this.backendUrl} (${probe.detail})`,
 				};
 			case "not-a-daemon":
@@ -5187,6 +5274,7 @@ export class BackendServiceManager {
 				LogFileType.BACKEND,
 			);
 			this.daemonState.observe({ kind: "pid-dead" });
+			this.syncServerUpdatingTimer();
 			this.notifyStatus();
 			await this.recoverFromDetachment();
 			return;
@@ -5213,6 +5301,10 @@ export class BackendServiceManager {
 		const observation = await this.probeAttachedDaemon();
 		const before = this.daemonState.snapshot();
 		const next = this.daemonState.observe(observation);
+		this.syncServerUpdatingTimer();
+		if (this.daemonState.isServerUpdating()) {
+			this.nudgeUpdateAdmissionProbe();
+		}
 		const after = this.daemonState.snapshot();
 		// Push only a real change: a probe that found what the last probe found is
 		// not news, and a status event per 10 s tick would be one IPC wake-up per
@@ -5448,6 +5540,8 @@ export class BackendServiceManager {
 				) {
 					verdict = `probe=${observation.kind}: identity re-proved, re-attached`;
 					this.daemonState.observe(observation);
+					this.syncServerUpdatingTimer();
+					this.nudgeUpdateAdmissionProbe();
 					this.nextRecoveryAt = 0;
 					this.notifyStatus();
 					this.notifyBackendReady();
@@ -5483,6 +5577,7 @@ export class BackendServiceManager {
 				this.daemonState.observe(
 					processGone ? { kind: "pid-dead" } : observation,
 				);
+				this.syncServerUpdatingTimer();
 				const after = this.daemonState.snapshot();
 				// The same push discipline the tick uses: a probe that found what the
 				// last one found is not news.

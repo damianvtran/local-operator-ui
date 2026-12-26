@@ -14,7 +14,14 @@ import {
 	observeConnectivityReading,
 } from "@shared/utils/offline-confirmation";
 import { Loader2, X } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import type { ChatStatusDisplay } from "../chat-status";
 import { chatStatusDisplay, chatStatusKey } from "../chat-status";
 import { setChatStatusStripPresent } from "../chat-status-presence";
@@ -78,7 +85,11 @@ export const ChatStatusStripView = ({
 }: ChatStatusStripViewProps) => {
 	useI18nLocale();
 	const key = chatStatusKey(display);
-	const collapsed = key !== null && dismissedKey === key;
+	const collapsed =
+		display !== null &&
+		key !== null &&
+		dismissedKey === key &&
+		display.kind !== "updating";
 
 	/*
 	 * The strip is the pane's own live region, so Escape while it holds focus
@@ -88,11 +99,13 @@ export const ChatStatusStripView = ({
 	 */
 	const onKeyDown = useCallback(
 		(event: React.KeyboardEvent) => {
-			if (event.key !== "Escape" || !key) return;
+			// `updating` has no dismissal: it stays until the update genuinely completes.
+			if (event.key !== "Escape" || !key || display?.kind === "updating")
+				return;
 			event.stopPropagation();
 			onDismiss(key);
 		},
-		[key, onDismiss],
+		[key, onDismiss, display?.kind],
 	);
 
 	if (!display) return null;
@@ -328,8 +341,15 @@ export const ChatStatusStrip = () => {
 	 * app-level gate and the sidebar stand down while it is on screen.
 	 */
 	const startupPhase = startupPanelPhase(serverSnapshot);
-	const speaking = display !== null || startupPhase !== null;
-	useEffect(() => {
+	// `updating` is the strip's own row 0 and must never be replaced by the startup
+	// panel mid-reload (an in-flight reload can carry startup phase while main's
+	// update window is open). The window alone decides `updating` ownership.
+	const showingStartup = startupPhase !== null && display?.kind !== "updating";
+	const speaking = display !== null || showingStartup;
+	// Layout effect, not passive effect: subscribers (sidebar, compatibility
+	// banner, startup gate) stand down BEFORE paint, so no frame can show both
+	// this strip's updating row and a second banner that thinks it is absent.
+	useLayoutEffect(() => {
 		setChatStatusStripPresent(speaking);
 		return () => setChatStatusStripPresent(false);
 	}, [speaking]);
@@ -408,7 +428,7 @@ export const ChatStatusStrip = () => {
 		}
 	}, [key, refetchServerStatus]);
 
-	if (startupPhase && serverSnapshot) {
+	if (showingStartup && serverSnapshot) {
 		return <BackendStartupPanel snapshot={serverSnapshot} />;
 	}
 

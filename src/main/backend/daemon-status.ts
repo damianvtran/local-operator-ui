@@ -105,6 +105,18 @@ export const DEGRADED_AFTER_FAILURES = 3;
 export const UNANSWERED_BEFORE_DETACHED = 9;
 
 /**
+ * Bounded grace after an update window closes as complete before isolated missed
+ * probes (`unanswered`, or `failed` below `DEGRADED_AFTER_FAILURES`) paint
+ * `state = "degraded"` (`chatStatusDisplay` row 3). Route warm-up and a few-slow
+ * probe right after the fence lifts otherwise flash a yellow "answering slowly"
+ * strip between the closing update row and healthy. Misses still increment their
+ * counters: `DEGRADED_AFTER_FAILURES` and `UNANSWERED_BEFORE_DETACHED` still detach
+ * inside grace, `pid-dead` still detaches at once, and normal F-1 thresholds resume
+ * unmodified once this 15 s window elapses (or on the next detach/attach/window).
+ */
+export const UPDATE_COMPLETION_GRACE_MS = 15_000;
+
+/**
  * How long a successful desktop request keeps a probe's silence from counting.
  *
  * Three probe intervals: long enough that one answered read covers the misses
@@ -303,7 +315,25 @@ export type ProbeObservation =
 	 * longer the process at this address - which is the one condition that needs
 	 * re-discovery and a fresh claim rather than patience.
 	 */
-	| { kind: "contradicted"; detail: string }
+	| {
+			kind: "contradicted";
+			detail: string;
+			/**
+			 * The pid that answered `/health`, when `/health` identified one.
+			 *
+			 * Inside an open server-update window this separates an in-place reload
+			 * (SAME pid minting a new `instance_id` before its plane admits us) from a
+			 * different process replacing a dead daemon. Absent for non-daemon answers
+			 * and legacy callers, which keep full contradiction semantics.
+			 */
+			pid?: number;
+			/**
+			 * The `instance_id` `/health` answered with, when identified. Lets an
+			 * admitted desktop answer tell a re-anchored attachment apart from one
+			 * still naming the pre-reload instance (`recordTransportSuccess`).
+			 */
+			instanceId?: string;
+	  }
 	| {
 			/** The probe ran out of budget with no answer at all. */
 			kind: "unanswered";
@@ -326,6 +356,10 @@ export class DaemonStateMachine {
 	private state: DaemonConnectionState = "connecting";
 	private owned = false;
 	private identity: DaemonIdentity | null = null;
+	/** Latest `instance_id` seen from `/health`; compared to `identity` on close. */
+	private answeringInstanceId: string | null = null;
+	/** Clock stamp when an open window last closed on an admitted answer. */
+	private lastUpdateLandedAt: number | null = null;
 	private failures = 0;
 	private capabilityStatus: number | null = null;
 	/**
@@ -372,13 +406,25 @@ export class DaemonStateMachine {
 	/** Adopt a validated daemon (`owned` says whether this app spawned it). */
 	attach(identity: DaemonIdentity, options: { owned: boolean }): void {
 		this.identity = identity;
+		this.answeringInstanceId = identity.instanceId;
+		this.lastUpdateLandedAt = null;
 		this.owned = options.owned;
 		this.failures = 0;
 		this.unanswered = 0;
 		this.detachedSince = null;
 		this.backoffMs = REATTACH_BACKOFF_MS;
-		// A (re-)claimed daemon is paired again: a claimed daemon's update ends here.
-		this.clearServerUpdating();
+		/*
+		 * A re-claim during an open update proves the claim handshake ran, not that
+		 * the reloaded plane is already serving admitted `/v1/desktop/` reads - keep
+		 * the window open until `recordTransportSuccess` proves admission, and only
+		 * close here outside an open window (which also retires a lapsed/capped
+		 * episode stamp so a later fence can open a genuinely new episode).
+		 */
+		if (this.isServerUpdating()) {
+			this.extendServerUpdating();
+		} else {
+			this.clearServerUpdating();
+		}
 		this.state = "attached";
 		this.detail = `Connected to the daemon on ${identity.url} (pid ${identity.pid}, v${identity.version}).`;
 		/*
@@ -432,9 +478,11 @@ export class DaemonStateMachine {
 		 * toward `degraded`/`detached` is what would put "disconnected" on screen in
 		 * the middle of an update that is about to land. They are not counted while
 		 * the window is open; the window is bounded, so a daemon that never comes
-		 * back still reaches `detached` once it lapses. `contradicted`, `pid-dead`
-		 * and every positive observation keep their normal meaning - a re-claim
-		 * depends on `contradicted`, and a dead pid is not an update.
+		 * back still reaches `detached` once it lapses. `pid-dead` and a
+		 * different-process / non-daemon `contradicted` keep their normal meaning;
+		 * only a SAME-pid `contradicted` (carrying `pid`) is held off
+		 * `degraded`/`detached` by the window, because an in-place reload mints a
+		 * new `instance_id` under the live pid before pairing is re-proved.
 		 */
 		if (
 			(observation.kind === "unanswered" || observation.kind === "failed") &&
@@ -465,6 +513,7 @@ export class DaemonStateMachine {
 				this.detail = this.identity
 					? `Connected to the daemon on ${this.identity.url} (pid ${this.identity.pid}, v${this.identity.version}).`
 					: "Connected to the Local Operator daemon.";
+				this.answeringInstanceId = this.identity?.instanceId ?? null;
 				break;
 			case "reanchored":
 				/*
@@ -488,9 +537,20 @@ export class DaemonStateMachine {
 				 * itself prove a credential is admitted.
 				 */
 				this.identity = observation.identity;
-				// Same pid, new instance id: exactly what a landed in-place reload
-				// looks like, so the update window closes here.
-				this.clearServerUpdating();
+				this.answeringInstanceId = observation.identity.instanceId;
+				/*
+				 * Same pid, new instance id: the new image is answering `/health`, which
+				 * runs BEFORE its desktop plane is guaranteed to admit requests (and on
+				 * a claimed plane, before re-claim). Keep the window open until an
+				 * admitted desktop answer (`recordTransportSuccess`) closes it; adopting
+				 * the identity here still keeps later `/health` probes on the new
+				 * `instance_id` `identified` rather than `contradicted`.
+				 */
+				if (this.isServerUpdating()) {
+					this.extendServerUpdating();
+				} else {
+					this.clearServerUpdating();
+				}
 				this.failures = 0;
 				this.unanswered = 0;
 				this.capabilityStatus = null;
@@ -533,6 +593,30 @@ export class DaemonStateMachine {
 				this.detail = observation.detail;
 				break;
 			case "contradicted":
+				if (observation.instanceId)
+					this.answeringInstanceId = observation.instanceId;
+				if (
+					this.isServerUpdating() &&
+					observation.pid != null &&
+					this.identity?.pid === observation.pid
+				) {
+					/*
+					 * SAME pid answering `/health` under a new `instance_id` while an update
+					 * window is open (an adopted/external daemon reloading in place, which
+					 * has no child handle to take the `reanchored` branch): the process is
+					 * alive and reloading, not a stranger occupying a dead daemon's port.
+					 * Advancing `failures` here detached after three probes, and detaching
+					 * called `clearServerUpdating` - the mid-update shudder. Pairing and
+					 * re-claim still proceed in the service; this only holds state off
+					 * `degraded`/`detached` until the window's own close or hard cap.
+					 * A `pid-dead` observation, or a different `pid`, never enters here.
+					 */
+					this.state = "attached";
+					this.unanswered = 0;
+					this.detail = observation.detail;
+					this.extendServerUpdating();
+					break;
+				}
 				/*
 				 * The same threshold as `failed`, deliberately: three consecutive
 				 * answered contradictions. One sample must stay free, because a proxy in
@@ -559,21 +643,29 @@ export class DaemonStateMachine {
 				this.failures += 1;
 				if (this.failures >= DEGRADED_AFTER_FAILURES) {
 					this.enterDetached(observation.detail);
-				} else {
-					this.state = "degraded";
-					/*
-					 * The evidence clause belongs here too, and it is not cosmetic: this arm
-					 * is reached on a refusal BELOW the detach threshold, so without it a
-					 * surface shows `degraded` (usable, "the daemon is serving") beside a
-					 * sentence that says only "refused the connection" - the app's own
-					 * answered request, which is the reason it is not reporting the daemon
-					 * gone, goes unnamed. Measured on CI, on the answering arm of
-					 * `scripts/daemon-observation.test.mjs`'s F-1 pair: state `degraded`,
-					 * detail `http://127.0.0.1:34753 refused the connection (fetch failed)
-					 * (probe 2 of 3)`.
-					 */
-					this.detail = `${observation.detail} (probe ${this.failures} of ${DEGRADED_AFTER_FAILURES}).${this.transportEvidenceSuffix("so it is serving")}`;
+					break;
 				}
+				if (
+					this.state !== "detached" &&
+					this.lastUpdateLandedAt !== null &&
+					this.now() - this.lastUpdateLandedAt < UPDATE_COMPLETION_GRACE_MS
+				) {
+					this.detail = `${observation.detail} (probe ${this.failures} of ${DEGRADED_AFTER_FAILURES}; post-update grace)`;
+					break;
+				}
+				this.state = "degraded";
+				/*
+				 * The evidence clause belongs here too, and it is not cosmetic: this arm
+				 * is reached on a refusal BELOW the detach threshold, so without it a
+				 * surface shows `degraded` (usable, "the daemon is serving") beside a
+				 * sentence that says only "refused the connection" - the app's own
+				 * answered request, which is the reason it is not reporting the daemon
+				 * gone, goes unnamed. Measured on CI, on the answering arm of
+				 * `scripts/daemon-observation.test.mjs`'s F-1 pair: state `degraded`,
+				 * detail `http://127.0.0.1:34753 refused the connection (fetch failed)
+				 * (probe 2 of 3)`.
+				 */
+				this.detail = `${observation.detail} (probe ${this.failures} of ${DEGRADED_AFTER_FAILURES}).${this.transportEvidenceSuffix("so it is serving")}`;
 				break;
 			case "unanswered":
 				this.observeUnanswered(observation.detail);
@@ -613,27 +705,34 @@ export class DaemonStateMachine {
 	 * window, or extend it by {@link SERVER_UPDATING_EXTEND_MS} from now, never
 	 * past {@link SERVER_UPDATING_CAP_MS} from its first sighting.
 	 *
-	 * Returns whether the window OPENED (it was closed before), so the caller
-	 * pushes one snapshot per update rather than one per refused request.
+	 * Returns whether a fresh episode STARTED (none was active before), so the
+	 * caller can push the opening snapshot. If a window LAPSED without an admitted
+	 * answer and a fence arrives before its original cap, the episode resumes and
+	 * stays bounded by that original cap (never a fresh 120 s).
 	 *
 	 * A fence answered after the cap has run out does not reopen the window: a
 	 * daemon that keeps its fence shut for longer than any measured reload is the
 	 * condition the cap exists to report, and reopening would mask it forever.
-	 * The window may open again only once an admitted answer, a re-anchored
-	 * daemon, a re-claim or a detach has ended the episode - i.e. for a genuinely
-	 * new update. The cap therefore runs from the FIRST fence answer of an
-	 * episode, however many probes answer in between.
+	 * The episode stamp (`updatingSince`) is cleared only by `clearServerUpdating`
+	 * - an admitted answer, or a daemon that is gone - so the cap always runs from
+	 * the FIRST fence answer of the episode, however many probes or lapses pass.
 	 */
 	noteServerUpdating(): boolean {
-		const now = this.now();
 		if (this.updatingSince === null) {
+			const now = this.now();
 			this.updatingSince = now;
 			this.updatingUntil = now + SERVER_UPDATING_EXTEND_MS;
+			this.lastUpdateLandedAt = null;
 			this.updatedAt = now;
 			return true;
 		}
-		const cap = this.updatingSince + SERVER_UPDATING_CAP_MS;
-		this.updatingUntil = Math.min(now + SERVER_UPDATING_EXTEND_MS, cap);
+		// Only extend a window that is still open. Once a window has lapsed (60 s
+		// without a fence or admitted answer) the timer has already pushed
+		// `updating: false`: silently re-arming `updatingUntil` here would flip main's
+		// state back to true WITHOUT pushing it, then flash blue on an unrelated
+		// later notify. A lapsed or capped episode stays closed (fences relay the
+		// M2 stalled body) until an admitted answer or detach ends the episode.
+		if (this.isServerUpdating()) this.extendServerUpdating();
 		return false;
 	}
 
@@ -657,9 +756,27 @@ export class DaemonStateMachine {
 	}
 
 	/**
-	 * End the episode: the update LANDED (an admitted answer, a probe that
-	 * re-anchored onto the reloaded image, a re-claim) or the daemon is gone.
-	 * Never an `identified` probe - see that arm. Returns whether it was open.
+	 * Extend the open episode to {@link SERVER_UPDATING_EXTEND_MS} from now,
+	 * bounded by its original {@link SERVER_UPDATING_CAP_MS}. Used both by fence
+	 * answers and by in-episode progress (re-anchor, same-pid reload answer,
+	 * re-claim) so recovery work keeps the window alive without resetting its cap.
+	 */
+	private extendServerUpdating(): void {
+		if (this.updatingSince === null) return;
+		const now = this.now();
+		const cap = this.updatingSince + SERVER_UPDATING_CAP_MS;
+		this.updatingUntil = Math.min(now + SERVER_UPDATING_EXTEND_MS, cap);
+		this.updatedAt = now;
+	}
+
+	/**
+	 * End the episode and forget its `updatingSince` anchor: the update LANDED (an
+	 * admitted `/v1/desktop/` answer in `recordTransportSuccess`), or the daemon
+	 * is gone (`pid-dead`/`no-candidate`/`detached`). Never `/health` alone
+	 * (`identified` or `reanchored`), never a re-claim handshake on its own, and
+	 * never called on cap/lapse expiry (which must stay closed against a
+	 * perpetual fence until a real completion or detach). Returns whether the
+	 * window was open immediately before.
 	 */
 	private clearServerUpdating(): boolean {
 		const open = this.isServerUpdating();
@@ -694,6 +811,14 @@ export class DaemonStateMachine {
 		}
 		if (this.unanswered >= UNANSWERED_BEFORE_DETACHED) {
 			this.enterDetached(detail);
+			return;
+		}
+		if (
+			this.state !== "detached" &&
+			this.lastUpdateLandedAt !== null &&
+			this.now() - this.lastUpdateLandedAt < UPDATE_COMPLETION_GRACE_MS
+		) {
+			this.detail = `${detail} (no answer to probe ${this.unanswered} of ${UNANSWERED_BEFORE_DETACHED}; post-update grace)`;
 			return;
 		}
 		this.state = "degraded";
@@ -757,15 +882,46 @@ export class DaemonStateMachine {
 	recordTransportSuccess(): boolean {
 		/*
 		 * An ADMITTED answer is the plainest proof an update is over: the plane let
-		 * a request through, so the fence is gone and the successor is paired. It
-		 * counts as a move so the service pushes the snapshot that ends the
-		 * "updating" display.
+		 * a request through, so the fence is gone and the successor admitted this
+		 * app's bearer. When it closes an open window, publish `DAEMON_PAIRED` in the
+		 * SAME state transition so the single snapshot that clears `updating`
+		 * already carries the proven pairing (no `successor` banner between the
+		 * update row and a healthy pane). Outside an open window pairing is left
+		 * exactly as before.
 		 */
+		if (this.isServerUpdating()) {
+			const identityAligned =
+				this.answeringInstanceId === null ||
+				this.identity === null ||
+				this.identity.instanceId === this.answeringInstanceId;
+			if (!identityAligned) {
+				/*
+				 * The reloaded image is answering `/health`, but `this.identity` still
+				 * names the pre-reload `instance_id` (an adopted/external daemon before
+				 * re-claim's `attach` adopts the new identity). An admitted desktop 2xx
+				 * proves bearer admission only, not a re-anchored attachment: closing
+				 * here set `DAEMON_PAIRED` on stale identity and flapped `successor` and
+				 * `degraded` on the very next 10 s probe. Record liveness, keep the
+				 * window open, and let the next admitted answer after re-claim close it.
+				 */
+				this.lastTransportAt = this.now();
+				this.unanswered = 0;
+				this.extendServerUpdating();
+				return false;
+			}
+		}
+		const wasDegraded = this.state === "degraded";
 		const updateLanded = this.clearServerUpdating();
-		const moved = this.state === "degraded";
+		if (updateLanded) {
+			this.pairing = DAEMON_PAIRED;
+			this.lastUpdateLandedAt = this.now();
+		}
 		this.lastTransportAt = this.now();
 		this.unanswered = 0;
-		if (moved) {
+		const revive =
+			wasDegraded ||
+			(updateLanded && this.state !== "detached" && this.state !== "wedged");
+		if (revive) {
 			this.failures = 0;
 			this.state = this.identity ? "attached" : "connecting";
 			this.detail = this.identity
@@ -773,7 +929,7 @@ export class DaemonStateMachine {
 				: "Connected to the Local Operator daemon.";
 		}
 		this.updatedAt = this.now();
-		return moved || updateLanded;
+		return revive || updateLanded;
 	}
 
 	/** Whether a successful request is recent enough to outrank a probe. */

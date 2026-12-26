@@ -17,11 +17,13 @@
  * 100% - only main's `ready` ends the start, and the band leaves then.
  */
 import { useChatStatusStripPresent } from "@features/chat/chat-status-presence";
+import { isChatStripRoute } from "@features/chat/update-notice";
 import { NOTICE_BAND } from "@shared/components/common/notice-band";
 import { Alert, Button, Progress } from "@shared/components/ui";
 import { useServerHealth } from "@shared/hooks/use-connectivity-status";
 import { cn } from "@shared/lib/utils";
 import { useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { t } from "../../../../../i18n/messages";
 import {
 	type BackendStartup,
@@ -30,6 +32,7 @@ import {
 } from "../../../../../shared/backend-startup";
 import type { DaemonStatusSnapshot } from "../../../../../shared/backend-status";
 import { trackProductEvent } from "../../analytics/product-events";
+import { BackendCompatibilityBanner } from "./backend-compatibility-banner";
 import {
 	backendStatusEvent,
 	claimBackendStatusReport,
@@ -371,7 +374,29 @@ export const BackendStartupGate = () => {
 	const { data } = useServerHealth();
 	const snapshot = data?.snapshot ?? null;
 	const stripPresent = useChatStatusStripPresent();
+	const { pathname } = useLocation();
 	useBackendStartupTelemetry(snapshot?.startup);
-	if (stripPresent || !snapshot || !startupPanelPhase(snapshot)) return null;
-	return <BackendStartupPanel snapshot={snapshot} />;
+	const phase = snapshot ? startupPanelPhase(snapshot) : null;
+	const serverUpdating = snapshot?.updating === true;
+	/*
+	 * `BackendCompatibilityBanner` lives in `ChatContent` on chat routes, and
+	 * Settings and other non-chat routes already draw their own non-update error
+	 * cards. During an update episode those non-chat routes still owe one info
+	 * updating voice (`inUpdate`), so this gate - already the shell's band for
+	 * routes the chat strip does not cover - mounts it ONLY while an update is
+	 * open, where the banner is not also mounted inside `paneRow`
+	 * (`isChatStripRoute`) and where the strip is not speaking. Never a second
+	 * banner on chat, never a duplicate error band outside an update, and never
+	 * zero update voices on a non-chat route.
+	 */
+	return (
+		<>
+			{!stripPresent && !serverUpdating && snapshot && phase ? (
+				<BackendStartupPanel snapshot={snapshot} />
+			) : null}
+			{!isChatStripRoute(pathname) && !stripPresent && serverUpdating ? (
+				<BackendCompatibilityBanner />
+			) : null}
+		</>
+	);
 };

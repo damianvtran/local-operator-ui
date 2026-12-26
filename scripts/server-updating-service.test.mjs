@@ -135,7 +135,7 @@ const scene = () => {
 
 const withFetch = async (respond, run) => {
 	const original = globalThis.fetch;
-	globalThis.fetch = async () => respond();
+	globalThis.fetch = async (url) => respond(String(url));
 	try {
 		return await run();
 	} finally {
@@ -215,35 +215,197 @@ test("the expiry timer pushes the reverted snapshot when the window lapses", asy
 		);
 	await fence();
 	const start = clock.now;
-	// Land a fence 20 ms (fake) before the cap so the re-armed timer is ~70 ms real.
-	clock.now = start + SERVER_UPDATING_CAP_MS - 20;
-	await fence();
-	clock.now = start + SERVER_UPDATING_CAP_MS;
+	// Arm the real timer from an open window just before its 60 s lapse deadline
+	// (fake clock at extend-60 ms) so it fires in ~110 ms real; lapse never re-arms.
+	clock.now = start + SERVER_UPDATING_EXTEND_MS - 60;
+	manager.syncServerUpdatingTimer();
+	clock.now = start + SERVER_UPDATING_EXTEND_MS;
 	await new Promise((resolve) => setTimeout(resolve, 250));
 	assert.deepEqual(pushes, [true, false], "opened, then lapsed");
 });
 
-test("the health tick pushes when ONLY `updating` changes (M1: spinner cleared on landing)", async () => {
-	const { manager, pushes } = scene();
+test("reanchored tick keeps updating through plane-closed, then ONE clean close on admitted 200 (AC2/AC3)", async () => {
+	const { manager, clock } = scene();
+	const snapshots = [];
+	manager.onStatusChange((s) => snapshots.push(s));
+	manager.recoverFromDetachment = async () => {};
+	manager.recoverBrokenPairing = async () => {};
+	await withFetch(
+		(url) =>
+			url.endsWith("/health")
+				? json(200, {
+						result: {
+							instance_id: "inst-synthetic-b",
+							pid: identity.pid,
+							version: "0.0.0-synthetic-b",
+						},
+					})
+				: json(503, { detail: FENCE }),
+		() => manager.requestDesktop(list),
+	);
+	assert.equal(manager.getStatusSnapshot().updating, true);
+	assert.deepEqual(
+		snapshots.map((s) => s.updating),
+		[true],
+	);
+
+	// Same pid, new instance_id on `/health`: proves execve happened, NOT that
+	// the desktop plane admits us yet. Window MUST stay open.
+	const reloaded = { ...identity, instanceId: "inst-synthetic-b" };
+	await withFetch(
+		(url) =>
+			url.endsWith("/health")
+				? json(200, {
+						result: {
+							instance_id: "inst-synthetic-b",
+							pid: identity.pid,
+							version: "0.0.0-synthetic-b",
+						},
+					})
+				: json(503, { detail: PLANE_CLOSED }),
+		async () => {
+			await manager.checkBackendHealth();
+			// Let the async admission nudge settle inside the stubbed window.
+			await new Promise((resolve) => setTimeout(resolve, 30));
+		},
+	);
+	assert.equal(
+		manager.getStatusSnapshot().updating,
+		true,
+		"reanchored keeps updating",
+	);
+	assert.ok(
+		snapshots.every((s) => s.updating === true),
+		"every pushed snapshot reports updating: true",
+	);
+
+	const planeClosed = await withFetch(
+		() => json(503, { detail: PLANE_CLOSED }),
+		() => manager.requestDesktop(list),
+	);
+	assert.equal(planeClosed.status, 503);
+	assert.equal(planeClosed.body.detail.updating, true);
+	assert.equal(manager.getStatusSnapshot().updating, true);
+
+	// Re-claim completed: window STILL open until an admitted desktop answer.
+	manager.attachDaemon(reloaded, { owned: false });
+	assert.equal(
+		manager.getStatusSnapshot().updating,
+		true,
+		"re-claim alone does not close",
+	);
+
+	// A verified admitted `/v1/desktop/` 2xx: closes the window in ONE step with
+	// pairing already `DAEMON_PAIRED` in the SAME snapshot push.
+	snapshots.length = 0;
+	const ok = await withFetch(
+		() => json(200, { items: [] }),
+		() => manager.requestDesktop(list),
+	);
+	assert.equal(ok.status, 200);
+	const closed = manager.getStatusSnapshot();
+	assert.equal(closed.updating, false, "admitted answer closes");
+	assert.equal(closed.pairing.available, true);
+	assert.equal(closed.state, "attached");
+	assert.equal(snapshots.length, 1, "exactly ONE close push");
+	assert.equal(snapshots[0].updating, false);
+	assert.equal(
+		snapshots[0].pairing.available,
+		true,
+		"pairing paired in close push",
+	);
+
+	// Subsequent healthy answers never reopen the window.
+	await withFetch(
+		() => json(200, { items: [] }),
+		() => manager.requestDesktop(list),
+	);
+	assert.equal(manager.getStatusSnapshot().updating, false);
+	assert.ok(snapshots.every((s) => s.updating === false));
+	manager.serverUpdatingTimer && clearTimeout(manager.serverUpdatingTimer);
+});
+
+test("adopted external daemon: real probe identity-mismatch (same pid, new instance_id) holds updating without flap (AC2)", async () => {
+	const { manager } = scene();
+	const snapshots = [];
+	manager.onStatusChange((s) => snapshots.push(s));
+	manager.recoverFromDetachment = async () => {};
+	manager.recoverBrokenPairing = async () => {};
 	await withFetch(
 		() => json(503, { detail: FENCE }),
 		() => manager.requestDesktop(list),
 	);
-	assert.deepEqual(pushes, [true]);
-	// The reload landed: same pid, new instance id. The state was `attached`
-	// before and after, and the detail is unchanged too - `updating` is the only
-	// news, which the tick used to drop.
-	const reloaded = { ...identity, instanceId: "inst-synthetic-b" };
-	const before = manager.daemonState.snapshot().detail;
-	manager.probeAttachedDaemon = async () => ({
-		kind: "reanchored",
-		identity: reloaded,
-		detail: before,
-	});
-	manager.recoverBrokenPairing = async () => {};
-	await manager.checkBackendHealth();
+	assert.deepEqual(
+		snapshots.map((s) => s.updating),
+		[true],
+	);
+
+	// External (non-child) daemon reloaded in place: `/health` answers same pid,
+	// NEW instance_id -> probeIdentity returns `identity-mismatch`, real
+	// `probeAttachedDaemon` returns `contradicted` with `pid` and sets
+	// `pairing.cause = "successor"`. Window must hold across every tick.
+	await withFetch(
+		(url) =>
+			url.endsWith("/health")
+				? json(200, {
+						result: {
+							instance_id: "inst-synthetic-b",
+							pid: identity.pid,
+							version: "0.0.0-synthetic-b",
+						},
+					})
+				: json(503, { detail: PLANE_CLOSED }),
+		async () => {
+			for (let i = 0; i < 4; i++) {
+				await manager.checkBackendHealth();
+				const snap = manager.getStatusSnapshot();
+				assert.equal(snap.updating, true, `tick ${i}: updating held`);
+				assert.equal(snap.state, "attached", `tick ${i}: no degraded/detached`);
+			}
+			await new Promise((resolve) => setTimeout(resolve, 30));
+		},
+	);
+	assert.ok(
+		snapshots.every((s) => s.updating === true),
+		"no pushed snapshot ever had updating: false",
+	);
+
+	// Before re-claim aligns `this.identity` to inst-synthetic-b, an admitted
+	// desktop answer alone does NOT close the window (closing on stale identity
+	// caused post-close successor/degraded flapping on real Electron).
+	await withFetch(
+		() => json(200, { items: [] }),
+		() => manager.requestDesktop(list),
+	);
+	assert.equal(manager.getStatusSnapshot().updating, true);
+	assert.equal(
+		snapshots.every((s) => s.updating),
+		true,
+	);
+
+	// Re-claim lands (`attach` adopts inst-synthetic-b), then an admitted answer
+	// closes window and pairing together in ONE clean step with no prior false push.
+	manager.daemonState.attach(
+		{
+			...identity,
+			instanceId: "inst-synthetic-b",
+			version: "0.0.0-synthetic-b",
+		},
+		{ owned: false },
+	);
+	await withFetch(
+		() => json(200, { items: [] }),
+		() => manager.requestDesktop(list),
+	);
 	assert.equal(manager.getStatusSnapshot().updating, false);
-	assert.equal(pushes.at(-1), false, "the tick pushed the cleared window");
+	assert.equal(manager.getStatusSnapshot().pairing.available, true);
+	assert.equal(manager.getStatusSnapshot().pairing.cause, null);
+	assert.equal(snapshots.at(-1).updating, false);
+	assert.equal(
+		snapshots.filter((s) => !s.updating).length,
+		1,
+		"exactly one close push",
+	);
 	manager.serverUpdatingTimer && clearTimeout(manager.serverUpdatingTimer);
 });
 
