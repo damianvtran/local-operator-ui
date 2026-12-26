@@ -319,6 +319,42 @@ export function unsentSessionIds(
 }
 
 /**
+ * The title an UNSENT session's sidebar row wears, by session id.
+ *
+ * A failed first send created the conversation but never admitted the message,
+ * so the owner has no title for it and the row fell back to "Untitled chat" -
+ * the operator's 2026-12-25 report: two look-alike "Untitled chat" husks, two
+ * minutes apart, naming nothing. The draft still holds the message it failed
+ * to send (`submittedText`, or the resolution's `undelivered.text`), so the row
+ * can state what it is: the SAME `Draft: <first line>` label a draft row wears
+ * (`draftRowLabel` / `draftRowTitle`), on the same rule that puts a draft in
+ * the list at all. It is presentation only - nothing is written to the
+ * session's title, and the real one replaces it as soon as the owner names the
+ * conversation.
+ *
+ * Attachments with no text (the message is the screenshot) have no title to
+ * state, so they keep the existing untitled fallback; they still carry the
+ * `Not sent yet` mark (`unsentSessionIds`) and their failed row's controls.
+ */
+export function unsentSessionTitles(
+	drafts: Record<string, ChatDraft>,
+): Record<string, string> {
+	const out: Record<string, string> = {};
+	for (const draft of Object.values(drafts)) {
+		if (
+			!draft.sessionId ||
+			draft.pending === true ||
+			draft.earlyAdmitted === true
+		)
+			continue;
+		const text = draft.submittedText ?? draft.undelivered?.text ?? "";
+		if (!NON_BLANK.test(text)) continue;
+		out[draft.sessionId] = draftRowLabel(draftRowTitle(text));
+	}
+	return out;
+}
+
+/**
  * Which conversation row the sidebar marks current.
  *
  * WHY THE DRAFT'S SESSION (send-path design round 1, D3): a new chat's first
