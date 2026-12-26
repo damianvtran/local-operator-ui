@@ -2570,6 +2570,16 @@ const AssistantRow = memo(function AssistantRow({
 				) : record.streaming && !inserts?.length ? (
 					<StreamingMarkdown
 						content={bodyContent}
+						// A viewer that joined mid-stream or crossed a receipt gap holds
+						// partial text (`record.truncated`), so whole-message candidate
+						// indices and `source` cannot be derived from `record.text`.
+						// Otherwise `sourceEntryId ?? id` is the durable `message.id`
+						// (journal entry id == message.id), stable from stream to settle.
+						checklistMessageId={
+							record.truncated ? undefined : (record.sourceEntryId ?? record.id)
+						}
+						checklistSource={record.text}
+						checklistStart={bodyStart}
 						// A joined stream or a receipt gap cannot certify that its text
 						// is a new suffix. It and the authoritative settle both paint now.
 						animateInk={animateStream && !record.truncated}
@@ -2583,9 +2593,7 @@ const AssistantRow = memo(function AssistantRow({
 						checklistSource={record.text}
 						checklistStart={bodyStart}
 						checklistMessageId={
-							record.streaming || record.truncated
-								? undefined
-								: (record.sourceEntryId ?? record.id)
+							record.truncated ? undefined : (record.sourceEntryId ?? record.id)
 						}
 						className={cn(refused && "[--md-ink:var(--lo-danger)]")}
 						styleProps={isSmallView ? ROW_BODY_STYLE_SMALL : ROW_BODY_STYLE}
@@ -5973,12 +5981,15 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const checklist = useMemo(() => {
 		if (!sessionId || mediaScope?.childId || conversationRemote || bridgeRemote)
 			return null;
-		return createChecklist((change) =>
-			desktopResult<ChecklistState>(
-				change
-					? { op: "sessions.checklist.set", sessionId, change }
-					: { op: "sessions.checklist", sessionId },
-			),
+		return createChecklist(
+			(change) =>
+				desktopResult<ChecklistState>(
+					change
+						? { op: "sessions.checklist.set", sessionId, change }
+						: { op: "sessions.checklist", sessionId },
+				),
+			undefined,
+			`lop:checklist-live:${sessionId}`,
 		);
 	}, [sessionId, mediaScope?.childId, conversationRemote, bridgeRemote]);
 	if (recovered.current.session !== conversation) {

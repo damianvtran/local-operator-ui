@@ -76,6 +76,8 @@ import {
 import {
 	ChecklistContext,
 	type ChecklistMarker,
+	checklistBlockBase,
+	checklistMarkerLine,
 	checklistMarkers,
 	useChecklistItem,
 } from "./checklist";
@@ -1536,25 +1538,35 @@ export const MarkdownRenderer: FC<MarkdownRendererProps> = memo(
 			[content, checklistSource, checklistMessageId],
 		);
 		const owner = useContext(ChecklistContext);
-		const tasks = useMemo(
-			() =>
-				owner && checklistMessageId
-					? checklistMarkers(
-							checklistMessageId,
-							checklistSource ?? content,
-							checklistStart,
-							trimmed,
-						)
-					: null,
-			[
-				owner,
+		const tasks = useMemo(() => {
+			if (!owner || !checklistMessageId) return null;
+			const found = checklistMarkers(
 				checklistMessageId,
-				checklistSource,
+				checklistSource ?? content,
 				checklistStart,
-				content,
 				trimmed,
-			],
-		);
+			);
+			// While a widget-bearing row is still streaming, its whole-answer stamp
+			// still changes per token, so taps defer persistence like StreamingMarkdown.
+			if (!streaming) return found;
+			return new Map(
+				[...found].map(([line, m]) => [line, { ...m, streaming: true }]),
+			);
+		}, [
+			owner,
+			checklistMessageId,
+			checklistSource,
+			checklistStart,
+			content,
+			trimmed,
+			streaming,
+		]);
+		// Register rendered task `source` hints and kick pending live overrides on
+		// settle (`streaming=false`); streaming renders only update hints.
+		useEffect(() => {
+			if (owner && checklistMessageId)
+				owner.setLiveTasks(checklistMessageId, tasks, streaming);
+		}, [owner, checklistMessageId, tasks, streaming]);
 		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
 			trimmed,
 			linkify,
@@ -1814,7 +1826,45 @@ type StreamingBlockBodyProps = {
 	closed: boolean;
 	open?: ReturnType<typeof openFenceOf>;
 	ink?: readonly InkBatch[];
+	checklistMessageId?: string;
+	candidateIndexOffset?: number;
 };
+
+const BLOCK_NEWLINE = /\r\n?|\n/;
+function visibleLineAt(content: string, offset: number): number {
+	return content.slice(0, offset).split(BLOCK_NEWLINE).length - 1;
+}
+
+/**
+ * Per-block task map for `StreamingBlockBody`, keyed by line index inside `display`
+ * (the exact string handed to the Markdown parser) so `MarkdownListItem` finds
+ * markers via `node.position.start.line - 1`. Only physical marker ordinals feed
+ * `index`, keeping global candidate indices identical to the whole-answer basis.
+ */
+function blockTaskLines(
+	messageId: string | undefined,
+	display: string,
+	candidateIndexOffset: number,
+): ReadonlyMap<number, ChecklistMarker> | null {
+	if (!messageId || !display.includes("[")) return null;
+	const tasks = new Map<number, ChecklistMarker>();
+	let ordinal = 0;
+	for (const [line, raw] of display.split(BLOCK_NEWLINE).entries()) {
+		const match = checklistMarkerLine(raw);
+		if (!match) continue;
+		tasks.set(line, {
+			message_id: messageId,
+			index: candidateIndexOffset + ordinal,
+			// Placeholder only: live state keys on (message_id, index), and the
+			// settled whole-answer stamp replaces this at flush time.
+			source: "",
+			initial: match[1] !== " ",
+			streaming: true,
+		});
+		ordinal++;
+	}
+	return tasks;
+}
 
 // Only the growing, unlinked, non-math pipeline can use the prose shortcut.
 const OPEN_PROSE_PLUGINS = [...GFM_ONLY, remarkStreamingProse];
@@ -1825,11 +1875,17 @@ const StreamingBlockBody = memo(
 		closed,
 		open,
 		ink,
+		checklistMessageId,
+		candidateIndexOffset = 0,
 	}: StreamingBlockBodyProps) {
 		streamingRenderStats.markdown += 1;
 		const display = useMemo(
 			() => (closed ? source : closeOpenMarkdown(source, open)),
 			[closed, source, open],
+		);
+		const tasks = useMemo(
+			() => blockTaskLines(checklistMessageId, display, candidateIndexOffset),
+			[checklistMessageId, display, candidateIndexOffset],
 		);
 		const { pipelineKey, remarkPlugins, rehypePlugins } = useMathPipeline(
 			display,
@@ -1850,7 +1906,7 @@ const StreamingBlockBody = memo(
 		);
 		if (closed && ink === undefined) {
 			return (
-				<>
+				<TaskLines.Provider value={tasks}>
 					{renderCachedMarkdown(
 						`${pipelineKey}\u000010\u0000${evidenceKey}\u0000${display}`,
 						display,
@@ -1860,37 +1916,41 @@ const StreamingBlockBody = memo(
 							components: MARKDOWN_COMPONENTS,
 						},
 					)}
-				</>
+				</TaskLines.Provider>
 			);
 		}
 		return (
-			<ReactMarkdown
-				remarkPlugins={
-					!closed && remarkPlugins === GFM_ONLY
-						? OPEN_PROSE_PLUGINS
-						: remarkPlugins
-				}
-				rehypePlugins={plugins}
-				urlTransform={LINK_URL_TRANSFORM}
-				components={
-					ink === undefined
-						? closed
-							? MARKDOWN_COMPONENTS
-							: OPEN_BLOCK_COMPONENTS
-						: closed
-							? INK_CLOSED_COMPONENTS
-							: INK_OPEN_COMPONENTS
-				}
-			>
-				{display}
-			</ReactMarkdown>
+			<TaskLines.Provider value={tasks}>
+				<ReactMarkdown
+					remarkPlugins={
+						!closed && remarkPlugins === GFM_ONLY
+							? OPEN_PROSE_PLUGINS
+							: remarkPlugins
+					}
+					rehypePlugins={plugins}
+					urlTransform={LINK_URL_TRANSFORM}
+					components={
+						ink === undefined
+							? closed
+								? MARKDOWN_COMPONENTS
+								: OPEN_BLOCK_COMPONENTS
+							: closed
+								? INK_CLOSED_COMPONENTS
+								: INK_OPEN_COMPONENTS
+					}
+				>
+					{display}
+				</ReactMarkdown>
+			</TaskLines.Provider>
 		);
 	},
 	(previous, next) => {
 		if (
 			previous.source !== next.source ||
 			previous.closed !== next.closed ||
-			previous.open !== next.open
+			previous.open !== next.open ||
+			previous.checklistMessageId !== next.checklistMessageId ||
+			previous.candidateIndexOffset !== next.candidateIndexOffset
 		)
 			return false;
 		if (previous.ink === next.ink) return true;
@@ -1953,7 +2013,15 @@ const ParsedBlock = memo(
 		source,
 		closed,
 		ink,
-	}: { source: string; closed: boolean; ink?: readonly InkBatch[] }) => {
+		checklistMessageId,
+		candidateIndexOffset,
+	}: {
+		source: string;
+		closed: boolean;
+		ink?: readonly InkBatch[];
+		checklistMessageId?: string;
+		candidateIndexOffset?: number;
+	}) => {
 		if (closed) streamingRenderStats.settled += 1;
 		else streamingRenderStats.tail += 1;
 		/*
@@ -1978,6 +2046,8 @@ const ParsedBlock = memo(
 						closed={closed}
 						open={fence ? undefined : open}
 						ink={ink}
+						checklistMessageId={checklistMessageId}
+						candidateIndexOffset={candidateIndexOffset}
 					/>
 				)}
 				{fence && <OpenFenceBody info={fence.info} body={fence.body} />}
@@ -2023,6 +2093,11 @@ type StreamingMarkdownProps = {
 	animateInk?: boolean;
 	/** True only for a live model-tail arrival, never because a row mounted. */
 	revealOnMount?: boolean;
+	/** Durable assistant message id enabling live interactive task checkboxes. */
+	checklistMessageId?: string;
+	/** The full projected message before quote/spoken-summary display splits. */
+	checklistSource?: string;
+	checklistStart?: number;
 };
 
 const NO_INK: readonly InkBatch[] = [];
@@ -2038,6 +2113,8 @@ type PaintedStream = {
 	closedElements: readonly ReactElement<{
 		source: string;
 		ink?: readonly InkBatch[];
+		checklistMessageId?: string;
+		candidateIndexOffset?: number;
 	}>[];
 	animateInk: boolean;
 };
@@ -2067,6 +2144,9 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 	className,
 	animateInk = false,
 	revealOnMount = false,
+	checklistMessageId,
+	checklistSource,
+	checklistStart = 0,
 }) => {
 	const painted = useRef<PaintedStream | null>(null);
 	const rootRef = useRef<HTMLDivElement>(null);
@@ -2238,9 +2318,21 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 		for (let key = next.length; key < scanner.blocks.length; key++) {
 			const source = scanner.blocks[key];
 			const start = content.indexOf(source, closedEnd);
+			// Computed once per closed block: append-only streaming never shifts a
+			// closed block's candidate base, so its memoized element is reused as-is.
+			const candidateBase = checklistMessageId
+				? checklistBlockBase(
+						checklistSource ?? content,
+						checklistStart,
+						content,
+						visibleLineAt(content, start),
+					)
+				: 0;
 			const old = previous?.closedElements[key];
 			next.push(
-				!extendsPaint && old?.props.source === source ? (
+				!extendsPaint &&
+					old?.props.source === source &&
+					old.props.candidateIndexOffset === candidateBase ? (
 					old
 				) : (
 					<ParsedBlock
@@ -2248,6 +2340,8 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 						source={source}
 						closed
 						ink={inkFor(source, start, key)}
+						checklistMessageId={checklistMessageId}
+						candidateIndexOffset={candidateBase}
 					/>
 				),
 			);
@@ -2309,6 +2403,17 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 								source={pendingClosed}
 								closed
 								ink={pendingInk}
+								checklistMessageId={checklistMessageId}
+								candidateIndexOffset={
+									checklistMessageId
+										? checklistBlockBase(
+												checklistSource ?? content,
+												checklistStart,
+												content,
+												visibleLineAt(content, blockStart),
+											)
+										: 0
+								}
 							/>,
 						]),
 				...(tail === ""
@@ -2319,6 +2424,17 @@ const StreamingMarkdownImpl: FC<StreamingMarkdownProps> = ({
 								source={tail}
 								closed={false}
 								ink={openInk}
+								checklistMessageId={checklistMessageId}
+								candidateIndexOffset={
+									checklistMessageId
+										? checklistBlockBase(
+												checklistSource ?? content,
+												checklistStart,
+												content,
+												visibleLineAt(content, openStart),
+											)
+										: 0
+								}
 							/>,
 						]),
 			]}
