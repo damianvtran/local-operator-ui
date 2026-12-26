@@ -1064,3 +1064,243 @@ test("owner audit thread pane opens lazily, refreshes thread-only activity, and 
 		host.remove();
 	}
 });
+
+test("thread read retry helpers retry 429/5xx/transport up to 2 times and never auth or negotiation errors", () => {
+	const err429 = new m.DesktopControlError(429, "rate limited");
+	assert.equal(m.isRetryableThreadReadError(err429), true);
+	assert.equal(
+		m.isRetryableThreadReadError(new m.DesktopControlError(503, "down")),
+		true,
+	);
+	assert.equal(
+		m.isRetryableThreadReadError(new m.DesktopControlError(null, "transport")),
+		true,
+	);
+	for (const status of [400, 401, 403, 404, 409, 422]) {
+		assert.equal(
+			m.isRetryableThreadReadError(
+				new m.DesktopControlError(status, "refused"),
+			),
+			false,
+			String(status),
+		);
+		assert.equal(
+			m.threadReadRetry(0, new m.DesktopControlError(status, "refused")),
+			false,
+		);
+	}
+	assert.equal(
+		m.isRetryableThreadReadError(
+			new m.DesktopControlError(422, "bad", undefined, "invalid_request"),
+		),
+		false,
+	);
+	// UnsupportedReplyWindow (missing order echo) is never retried.
+	let unsupported;
+	try {
+		m.admitReplyWindow({ root: rootMessage, replies: [], has_more: false });
+	} catch (error) {
+		unsupported = error;
+	}
+	assert.ok(unsupported);
+	assert.equal(m.isRetryableThreadReadError(unsupported), false);
+	assert.equal(
+		m.isRetryableThreadReadError(
+			new Error("Team Bridge read authority changed"),
+		),
+		false,
+	);
+	assert.equal(
+		m.isRetryableThreadReadError(
+			Object.assign(new Error("aborted"), { name: "AbortError" }),
+		),
+		false,
+	);
+
+	// Bounded to 2 retries (failureCount 0 and 1 retry; 2 stops).
+	assert.equal(m.threadReadRetry(0, err429), true);
+	assert.equal(m.threadReadRetry(1, err429), true);
+	assert.equal(m.threadReadRetry(2, err429), false);
+
+	// Delay honours server retry_after_seconds or retryAfterMs within 1s..30s, else 1s/2s.
+	assert.equal(
+		m.threadReadRetryDelay(
+			1,
+			new m.DesktopControlError(429, "slow", undefined, undefined, undefined, {
+				retry_after_seconds: 5,
+			}),
+		),
+		5000,
+	);
+	assert.equal(
+		m.threadReadRetryDelay(
+			1,
+			new m.DesktopControlError(429, "slow", undefined, undefined, undefined, {
+				retry_after_seconds: 120,
+			}),
+		),
+		30000,
+	);
+	assert.equal(
+		m.threadReadRetryDelay(
+			1,
+			new m.DesktopControlError(429, "slow", undefined, undefined, 2500),
+		),
+		2500,
+	);
+	assert.equal(m.threadReadRetryDelay(1, err429), 1000);
+	assert.equal(m.threadReadRetryDelay(2, err429), 2000);
+});
+
+test("thread read retry wiring retries an initial 429 then succeeds and never retries 401/403/422", async () => {
+	let calls429 = 0;
+	const h = await mount(
+		generic(
+			async () => {
+				calls429 += 1;
+				if (calls429 === 1)
+					throw new m.DesktopControlError(429, "rate limited");
+				return page(9951);
+			},
+			{ retry: m.threadReadRetry, retryDelay: () => 0 },
+		),
+	);
+	try {
+		await until(() => h.query.isSuccess);
+		assert.equal(calls429, 2, "one 429 retried once then succeeded");
+		assert.equal(h.query.mode, "desc");
+	} finally {
+		await h.close();
+	}
+
+	for (const [status, code] of [
+		[401, undefined],
+		[403, undefined],
+		[422, "invalid_request"],
+	]) {
+		const modes = [];
+		const h2 = await mount(
+			generic(
+				async (mode) => {
+					modes.push(mode);
+					throw new m.DesktopControlError(status, "refused", undefined, code);
+				},
+				{ retry: m.threadReadRetry, retryDelay: () => 0 },
+			),
+		);
+		try {
+			await until(() => h2.query.isError);
+			assert.deepEqual(
+				modes,
+				status === 422 ? ["desc", "legacy"] : ["desc"],
+				`status ${status} mode attempts never retried`,
+			);
+		} finally {
+			await h2.close();
+		}
+	}
+});
+
+test("failed background refetch/poll keeps admitted root and replies for 429/5xx/transport, never for 401/403/409", async () => {
+	for (const [error, retain] of [
+		[new m.DesktopControlError(429, "rate limited"), true],
+		[new m.DesktopControlError(503, "unavailable"), true],
+		[new m.DesktopControlError(null, "transport"), true],
+		[new m.DesktopControlError(401, "unauthorized"), false],
+		[new m.DesktopControlError(403, "forbidden"), false],
+		[new m.DesktopControlError(409, "owner_changed"), false],
+		[new Error("Team Bridge read authority changed"), false],
+	]) {
+		let failWith = null;
+		const h = await mount(
+			generic(
+				async () => {
+					if (failWith) throw failWith;
+					return page(9951);
+				},
+				{ retry: false },
+			),
+		);
+		try {
+			await until(() => h.query.isSuccess);
+			failWith = error;
+			await act(async () => {
+				await h.query.refetch();
+			});
+			await until(() => h.query.isError && !h.query.isFetching);
+			assert.equal(h.query.isRefetchError, true, "background refetch error");
+			assert.equal(h.query.keepWindowOnError, retain, String(error?.status));
+			if (retain) {
+				const rootForPane =
+					h.query.isError && !h.query.keepWindowOnError
+						? null
+						: (h.query.data?.pages[0]?.root ?? null);
+				const paneState =
+					h.query.isError && (!h.query.data || !h.query.keepWindowOnError)
+						? "error"
+						: "ready";
+				assert.equal(paneState, "ready");
+				assert.equal(rootForPane?.id, ROOT);
+				assert.equal(h.query.replies.length, 50);
+			} else {
+				const rootForPane =
+					h.query.isError && !h.query.keepWindowOnError
+						? null
+						: (h.query.data?.pages[0]?.root ?? null);
+				const paneState = h.query.isPending
+					? "loading"
+					: h.query.isError && (!h.query.data || !h.query.keepWindowOnError)
+						? "error"
+						: "ready";
+				assert.equal(rootForPane, null, "auth refusal drops private root");
+				assert.equal(paneState, "error");
+			}
+			failWith = null;
+			await act(async () => {
+				await h.query.refetch();
+			});
+			await until(() => !h.query.isError);
+		} finally {
+			await h.close();
+		}
+	}
+});
+
+test("owner-audit thread window also retains its window across a transient 429 background refetch", async () => {
+	let rateLimited = false;
+	window.api = {
+		desktop: {
+			request: async () =>
+				rateLimited
+					? {
+							status: 429,
+							kind: "json",
+							body: {
+								status: 429,
+								detail: { code: "rate_limited", message: "slow down" },
+							},
+						}
+					: {
+							status: 200,
+							kind: "json",
+							body: { status: 200, result: page(9951) },
+						},
+		},
+	};
+	const h = await mount(() =>
+		m.useOwnerAuditReplies({ accountId: OWNER, tenantId: TENANT }, CID, ROOT),
+	);
+	try {
+		await until(() => h.query.isSuccess);
+		rateLimited = true;
+		await act(async () => {
+			await h.query.refetch();
+		});
+		await until(() => h.query.isError && !h.query.isFetching);
+		assert.equal(h.query.keepWindowOnError, true);
+		assert.equal(h.query.data.pages[0].root.id, ROOT);
+		assert.equal(h.query.replies.length, 50);
+	} finally {
+		await h.close();
+	}
+});

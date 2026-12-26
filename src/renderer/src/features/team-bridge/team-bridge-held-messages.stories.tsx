@@ -17,15 +17,14 @@ import type { HeldMessageDetail } from "./use-team-bridge-holds";
 /*
  * The Held messages section of Approvals in each state a design and UX
  * reviewer must see: populated with every hold kind found on the operator's
- * machine (model_hold, work_scope_hold, write_once_conflict) plus core #4212's
- * Discard-only `screening_failed` with its Unscreened badge, an out-of-window
- * hold, a decided one and one whose details could not load; empty; error;
- * loading; release turned off. Presentational only: reasons, buttons and
- * refusals come from the same model the container uses, and the body shown is
- * the owner-audit body, never anything the hold list carries. The
- * `Unloadable*` stories at the end cover local-operator #4358's receipt
- * Discard. The Batch* states exercise the same frozen-proof client operation
- * as production; no new server or delivery contract is required.
+ * machine (model_hold, work_scope_hold, write_once_conflict) plus
+ * `screening_failed` with its Unscreened badge and core-served Deliver/Discard
+ * (re-screened once on release), an out-of-window hold, a decided one and a
+ * withheld-body row; empty; error; loading; release turned off. Presentational
+ * only: reasons, buttons and refusals come from the same model the container
+ * uses, and the body shown is the owner-audit body, never anything the hold
+ * list carries. The Batch* states exercise the same frozen-proof client
+ * operation as production; no new server or delivery contract is required.
  */
 
 const NOW = Date.parse("2026-11-18T12:00:00Z");
@@ -674,14 +673,10 @@ export const HiddenCharacters: Story = {
 };
 
 /*
- * local-operator #4358: THE OPERATOR'S STUCK ROW, rebuilt synthetically. A
- * model_hold held 2026-11-10 09:23 whose 7-day Deliver window passed and whose
- * sender and text the owner-audit read can no longer serve: before this change
- * it read "Unknown sender ... can't be delivered or discarded yet" and still
- * held the badge. Core now serves a `discard_receipt`, so the row offers ONE
- * Discard (never Deliver) and names itself by reference. Beside it: a valid
- * new hold (the operator's #647), a long one that must be opened before
- * Deliver, and the orphan's own settled state after a Discard is recorded.
+ * Loaded-only approvals: rows appear in Waiting only once their owner-audit
+ * detail is `ready`. A withheld body with a served hash offers body-hash
+ * Discard (never Deliver); an unloadable row is filtered out of Waiting by
+ * `projectHeldMessages` instead of rendering an unread receipt card.
  */
 const RECEIPT = "c".repeat(64);
 const orphan = hold("bcmsg_5ac4b3e8deadbeef", {
@@ -714,8 +709,22 @@ const orphanDetail = (item: HoldItem): HeldMessageDetail =>
 				}
 			: detail(item);
 
+const withheldOrphanDetail = (item: HoldItem): HeldMessageDetail =>
+	item.message_id === orphan.message_id
+		? {
+				state: "ready",
+				message: { ...audit(orphan.message_id, "Renee Park", ""), body: null },
+				tenantId: "tnt_story",
+				binding: { state: "withheld", hash: SHA },
+			}
+		: orphanDetail(item);
+
 export const UnloadableExpired: Story = {
-	args: { items: [orphan, fresh], detail: orphanDetail },
+	args: {
+		items: projectHeldMessages([orphan, fresh], new Set(), withheldOrphanDetail)
+			.waiting,
+		detail: withheldOrphanDetail,
+	},
 };
 
 const localStoryRevision = "d".repeat(64);
@@ -726,17 +735,24 @@ function LocalHideStory({
 	...args
 }: ComponentProps<typeof HeldMessagesView> & { storyItems?: HoldItem[] }) {
 	// Presentation fixture only: no app account, desktop transport or real storage.
+	// Empty loaded body keeps the row hideable so Hide -> Hidden items -> Restore works.
+	const localDetail = (item: HoldItem): HeldMessageDetail => ({
+		state: "ready",
+		message: { ...audit(item.message_id, "Renee Park", ""), body: null },
+		tenantId: "tnt_story",
+		binding: { state: "none" },
+	});
 	const [hidden, setHidden] = useState(() => new Set<string>());
-	const {
-		waiting,
-		history,
-		hidden: hiddenItems,
-	} = projectHeldMessages(storyItems, hidden, orphanDetail);
+	const { waiting, hidden: hiddenItems } = projectHeldMessages(
+		storyItems,
+		hidden,
+		localDetail,
+	);
 	return (
 		<HeldMessagesView
 			{...args}
-			items={[...waiting, ...history]}
-			detail={orphanDetail}
+			items={waiting}
+			detail={localDetail}
 			localHide={{
 				hiddenItems,
 				onChange: (item, hide) => {
@@ -856,15 +872,20 @@ export const UnloadableOlderCore: Story = {
 };
 
 const batchItems = [orphan, fresh];
-const batchEntries = captureDiscardSnapshot(batchItems, orphanDetail, NOW);
+const batchEntries = captureDiscardSnapshot(
+	batchItems,
+	withheldOrphanDetail,
+	NOW,
+);
 const batchResults = batchEntries.map((entry, index) => ({
 	entry,
 	recorded: index === 0,
 	error: index === 0 ? null : holdRefusalLabel("snapshot_stale"),
 }));
 const batchArgs = {
-	items: batchItems,
-	detail: orphanDetail,
+	items: projectHeldMessages(batchItems, new Set(), withheldOrphanDetail)
+		.waiting,
+	detail: withheldOrphanDetail,
 	// Story simulation only; production invokes the real core HTTP route and
 	// reports each row separately. Keeping the callback shape identical makes
 	// retry/confirmation states honest without claiming server execution.

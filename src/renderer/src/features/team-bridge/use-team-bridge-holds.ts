@@ -33,15 +33,18 @@ import {
 	type JoinedDetail,
 	addLocalHoldRevisions,
 	bindShownBody,
-	findHeldMessage,
 	holdFromReceipt,
-	holdLookupRead,
 	holdRefusalLabel,
 	resolveHoldDetail,
 } from "./team-bridge-holds-model";
 import type { DiscardSnapshotEntry } from "./team-bridge-holds-model";
 import { teamBridgeKeys } from "./team-bridge-keys";
 import { readForBridgeOwner, useTeamBridgeAccount } from "./team-bridge-owner";
+import {
+	boundedReadRetryDelayMs,
+	createLookupLimiter,
+	isTransientReadFailure,
+} from "./team-bridge-retry";
 import {
 	TEAM_BRIDGE_BADGE_POLL_HIDDEN_MS,
 	TEAM_BRIDGE_BADGE_POLL_VISIBLE_MS,
@@ -132,24 +135,70 @@ function notInThisOrg(error: unknown): boolean {
 	);
 }
 
+export const HOLD_DETAIL_GC_MS = 5 * 60_000;
+export const HOLD_DETAIL_STALE_MS = 60_000;
+export const HOLD_LOOKUP_MAX_RETRIES = 2;
+export const HOLD_LOOKUP_CONCURRENCY = 4;
+
+/** Only transient 429 / 5xx / transport errors retry a held-detail lookup. */
+export function isRetryableHoldLookupError(error: unknown): boolean {
+	return isTransientReadFailure(error);
+}
+
+/** TanStack `retry` predicate: at most 2 retries (3 attempts), never 4xx. */
+export function heldLookupRetry(failureCount: number, error: unknown): boolean {
+	return (
+		failureCount < HOLD_LOOKUP_MAX_RETRIES && isRetryableHoldLookupError(error)
+	);
+}
+
+/** TanStack `retryDelay`: honours server retry-after (1s..30s) else 1s/2s backoff. */
+export function heldLookupRetryDelay(
+	failureCount: number,
+	error: unknown,
+): number {
+	return boundedReadRetryDelayMs(failureCount, error);
+}
+
+/*
+ * Module-shared limiter: one Approvals mount's detail queries share this
+ * budget so 30 holds never fire 30 simultaneous hub reads into the shared
+ * 120/min `conversation-reads` bucket (the storm behind 429s on threads,
+ * replies and the channel list on 2026-12-26).
+ */
+const sharedHoldLookupLimiter = createLookupLimiter(HOLD_LOOKUP_CONCURRENCY);
+
+export type HeldMessageDetailOptions = {
+	retry?: false | ((failureCount: number, error: unknown) => boolean);
+	retryDelay?: number | ((failureCount: number, error: unknown) => number);
+	limiter?: typeof sharedHoldLookupLimiter;
+};
+
 /**
  * THE JOIN. The hold list carries no tenant, sender or body, by contract; the
- * owner-audit read the person can already open carries all three. A held
- * conversation lives in ONE of the account's organizations, so each lookup
- * walks `status.tenants` in order and the first organization that has it
- * answers.
+ * owner-audit single-message read carries all three. A held message lives in
+ * ONE of the account's organizations, so each lookup walks `status.tenants` in
+ * order and the first organization that has it answers.
  *
- * ONE LOOKUP PER HELD MESSAGE, not per conversation (review M1): a page is at
- * most 50 messages newest-first, so one page per conversation missed a second
- * hold more than 50 messages older and left it undecidable forever. Each
- * lookup pages from `before_seq = seq + 1`, so the held message is the newest
- * row of its own page; a hold with no seq reads the latest page.
+ * O(1) BY ID, NEVER PAGE CRAWLS (2026-12-26 storm). `TeamBridgeOwnerAuditApi
+ * .message` reads one message (plus its root context) instead of a 50-row
+ * timeline/replies page per hold, and finds thread REPLIES whose hold omitted
+ * `thread_root_id` (invisible on the hub timeline). Non-`notInThisOrg` errors
+ * (429/5xx/network/409 authority) throw so bounded query retry applies rather
+ * than walking every tenant under load.
  *
- * Private data: `gcTime: 0`, like every owner-audit read, so nothing outlives
- * the section.
+ * Private data: finite 5-minute memory-only `gcTime` (account-scoped key,
+ * invalidated per message on decision via `invalidateAfterDecision`) avoids
+ * the `gcTime: 0` evict-and-refetch churn on every observer remount.
+ * Callers pass only `heldLookupCandidates` so non-actionable holds do no work.
  */
 export function useHeldMessageDetails(
 	items: readonly HoldItem[],
+	{
+		retry = heldLookupRetry,
+		retryDelay = heldLookupRetryDelay,
+		limiter = sharedHoldLookupLimiter,
+	}: HeldMessageDetailOptions = {},
 ): (item: HoldItem) => HeldMessageDetail {
 	const client = useQueryClient();
 	const { accountId } = useTeamBridgeAccount();
@@ -166,45 +215,27 @@ export function useHeldMessageDetails(
 		queries: joinable.map((item) => ({
 			queryKey: holdDetailKey(accountId, item, tenantIds),
 			enabled: auditSupported && Boolean(accountId) && tenantIds.length > 0,
-			gcTime: 0,
-			staleTime: 30_000,
-			retry: false,
+			gcTime: HOLD_DETAIL_GC_MS,
+			staleTime: HOLD_DETAIL_STALE_MS,
+			retry,
+			retryDelay,
 			queryFn: async () => {
 				for (const tenantId of tenantIds) {
 					try {
 						const scope = { accountId: accountId as string, tenantId };
-						// A held reply is read from its thread (`holdLookupRead`).
-						const plan = holdLookupRead(item);
-						const rows =
-							plan.read === "replies"
-								? await readForBridgeOwner(client, accountId, async () => {
-										const thread = await TeamBridgeOwnerAuditApi.replies(
-											scope,
-											item.conversation_id,
-											plan.rootId,
-											undefined,
-											{
-												order: "desc",
-												limit: 50,
-												beforeSeq: plan.beforeSeq,
-											},
-										);
-										return [thread.root, ...thread.replies];
-									})
-								: (
-										await readForBridgeOwner(client, accountId, () =>
-											TeamBridgeOwnerAuditApi.messages(
-												scope,
-												item.conversation_id,
-												plan.beforeSeq,
-											),
-										)
-									).messages;
-						const message = findHeldMessage(item, rows);
-						if (message) return { message, tenantId };
-						// The conversation is here but the message is not: it is in
-						// no other org either.
-						return null;
+						const result = await limiter(() =>
+							readForBridgeOwner(client, accountId, () =>
+								TeamBridgeOwnerAuditApi.message(
+									scope,
+									item.conversation_id,
+									item.message_id,
+								),
+							),
+						);
+						const message = result.message;
+						// Never paint another message: a wrong-id answer is a miss.
+						if (!message || message.id !== item.message_id) return null;
+						return { message, tenantId };
 					} catch (error) {
 						if (notInThisOrg(error)) continue;
 						throw error;
@@ -228,7 +259,11 @@ export function useHeldMessageDetails(
 					found?.body ?? null,
 				),
 				enabled: Boolean(found),
-				gcTime: 0,
+				// Content-addressed by body + hash in the key; finite gc avoids
+				// eviction churn without holding unused hashes indefinitely.
+				gcTime: HOLD_DETAIL_GC_MS,
+				staleTime: HOLD_DETAIL_GC_MS,
+				retry: false,
 				queryFn: () => bindShownBody(found?.body, found?.body_hash),
 			};
 		}),

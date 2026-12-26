@@ -5,7 +5,7 @@
  * real invalidation against a real `QueryClient` and count hub reads.
  *
  * WHY A DECISION REFRESHES SO LITTLE (review r2 M2). Every per-hold detail
- * lookup is an owner-audit history read that core proxies to the hub, and the
+ * lookup is a single-message owner-audit read proxied to the hub, and the
  * hub charges each one to the person's shared `conversation-reads` budget
  * (120/min, the same bucket chat, inbox and badges draw from). Invalidating
  * the whole `holds` prefix after each Deliver/Discard re-read EVERY held
@@ -39,8 +39,7 @@ export const holdDetailKey = (
 		item.conversation_id,
 		item.message_id,
 		item.seq,
-		// A core upgrade that starts serving the root must re-read, not reuse
-		// the timeline miss cached under the same key.
+		// Hold coordinates version the cached O(1) lookup alongside the message id.
 		item.thread_root_id ?? null,
 		tenantIds.join(","),
 		// A replacement hold with the same message coordinates needs its own

@@ -104,13 +104,24 @@ test("local hide: an expired receipt row, or a row that can never be discarded, 
 	assert.equal(m.holdAffordance(exact, NOW).state, "deliver_expired");
 	assert.equal(m.canHideHoldLocally(exact, unavailable), true);
 	assert.equal(m.canHideHoldLocally(exact, { state: "loading" }), false);
-	for (const candidate of [
-		{ ...exact, hold_code: "screening_failed" },
-		{ ...exact, deliver_until: "2999-01-01T00:00:00Z" },
-	]) {
-		assert.equal(m.holdAffordance(candidate, NOW).state, "open");
-		assert.equal(m.canHideHoldLocally(candidate, unavailable), false);
-	}
+	// In-window non-deliverable hold with future deliver_until stays open.
+	const futureWindow = { ...exact, deliver_until: "2999-01-01T00:00:00Z" };
+	assert.equal(m.holdAffordance(futureWindow, NOW).state, "open");
+	assert.equal(m.canHideHoldLocally(futureWindow, unavailable), false);
+	// screening_failed with can_deliver: false past its window is Discard-only.
+	const pastSf = { ...exact, hold_code: "screening_failed", unscreened: true };
+	assert.deepEqual(m.holdAffordance(pastSf, NOW), {
+		state: "deliver_expired",
+		deliver: false,
+		discard: true,
+	});
+	assert.deepEqual(
+		m.holdRowProofs(pastSf, { state: "unavailable" }, NOW).armed,
+		{
+			deliver: false,
+			discard: false,
+		},
+	);
 	assert.equal(
 		m.canHideHoldLocally({ ...exact, can_deliver: true }, unavailable),
 		false,
@@ -160,7 +171,6 @@ test("every hold kind on the operator's machine reads as a plain reason", () => 
 		model_hold: "review",
 		work_scope_hold: "new_work",
 		write_once_conflict: "records",
-		screening_failed: "not_screened",
 		screening_model_unavailable: "no_screener",
 		reply_truncated: "unclear",
 		// Owner-only waits read as "only you can", not "moves on" (review m2).
@@ -175,16 +185,81 @@ test("every hold kind on the operator's machine reads as a plain reason", () => 
 	}
 });
 
-test("an unscreened hold says nothing checked it, except the Discard-only one (C1)", () => {
+test("every unscreened hold including screening_failed reads the shared unscreened reason (C1)", () => {
 	assert.equal(
 		m.holdReason(hold({ hold_code: "model_hold", unscreened: true })),
 		"unscreened",
 	);
-	assert.equal(
-		m.holdReason(hold({ hold_code: "screening_failed", unscreened: true })),
-		"not_screened",
-	);
+	const screeningFailed = hold({
+		hold_code: "screening_failed",
+		unscreened: true,
+		can_deliver: true,
+		can_discard: true,
+		actionable: true,
+	});
+	assert.equal(m.holdReason(screeningFailed), "unscreened");
+	const label = m.holdReasonLabel(m.holdReason(screeningFailed));
+	assert.equal(label, m.holdReasonLabel("unscreened"));
+	assert.ok(label.length > 0 && !label.startsWith("ui."));
 	assert.equal(m.holdReason(hold({ hold_code: "model_hold" })), "review");
+});
+
+test("screening_failed with can_deliver: true offers Deliver and Discard with unscreened reason; past window Discard-only", () => {
+	const inWindow = hold({
+		hold_code: "screening_failed",
+		unscreened: true,
+		can_deliver: true,
+		can_discard: true,
+		releasable: true,
+		actionable: true,
+	});
+	assert.deepEqual(m.holdAffordance(inWindow, NOW), {
+		state: "open",
+		deliver: true,
+		discard: true,
+	});
+	assert.equal(m.holdReason(inWindow), "unscreened");
+	assert.equal(m.isActionableHold(inWindow, NOW), true);
+	const ready = {
+		state: "ready",
+		message: { id: inWindow.message_id, body: "re-screen me" },
+		binding: { state: "shown", hash: "a".repeat(64) },
+	};
+	const proofs = m.holdRowProofs(inWindow, ready, NOW);
+	assert.deepEqual(proofs.armed, { deliver: true, discard: true });
+	assert.deepEqual(m.holdDecideProof("deliver", proofs), {
+		body_sha256: "a".repeat(64),
+	});
+	const p = m.projectHeldMessages(
+		[inWindow],
+		new Set(),
+		() => ready,
+		[],
+		[],
+		NOW,
+	);
+	assert.deepEqual(p.waiting, [inWindow]);
+
+	// Core still disables Deliver (e.g. past the Deliver window): Discard only.
+	const expiredWindow = hold({
+		hold_code: "screening_failed",
+		unscreened: true,
+		can_deliver: false,
+		can_discard: true,
+		releasable: true,
+		deliver_until: "2026-11-08T10:00:00Z",
+	});
+	assert.deepEqual(m.holdAffordance(expiredWindow, NOW), {
+		state: "deliver_expired",
+		deliver: false,
+		discard: true,
+	});
+	const expiredProofs = m.holdRowProofs(expiredWindow, ready, NOW);
+	assert.deepEqual(expiredProofs.armed, { deliver: false, discard: true });
+	assert.equal(m.holdDecideProof("deliver", expiredProofs), null);
+	assert.deepEqual(m.holdDecideProof("discard", expiredProofs), {
+		body_sha256: "a".repeat(64),
+	});
 });
 
 test("an unknown code falls back on the kind, then on the generic reason", () => {
@@ -208,7 +283,7 @@ test("Deliver only on can_deliver, Discard only on can_discard", () => {
 		deliver: true,
 		discard: true,
 	});
-	// #4212 screening_failed: releasable, Discard-only, window not past.
+	// Core flags govern buttons regardless of hold_code (in-window, can_deliver false).
 	assert.deepEqual(
 		m.holdAffordance(
 			hold({ hold_code: "screening_failed", can_deliver: false }),
@@ -224,7 +299,7 @@ test("Deliver only on can_deliver, Discard only on can_discard", () => {
 		),
 		{ state: "deliver_expired", deliver: false, discard: true },
 	);
-	// screening_failed past its window is still Discard-only, never "too old" (m4).
+	// screening_failed past its window with can_deliver: false is deliver_expired too.
 	assert.deepEqual(
 		m.holdAffordance(
 			hold({
@@ -234,7 +309,7 @@ test("Deliver only on can_deliver, Discard only on can_discard", () => {
 			}),
 			NOW,
 		),
-		{ state: "open", deliver: false, discard: true },
+		{ state: "deliver_expired", deliver: false, discard: true },
 	);
 	// Not releasable (write_once_conflict on the operator's machine): no buttons.
 	assert.deepEqual(
@@ -397,7 +472,7 @@ test("Deliver never arms on a body that was not seen in full (S-1, S-2)", () => 
 	});
 });
 
-test("Waiting excludes persisted decisions, explicit ineligibility, and legacy rows with no proof", () => {
+test("Waiting lists only ready actionable rows; History only real decisions and hidden recovery", () => {
 	const receipt = hold({
 		message_id: "bcmsg_receipt",
 		actionable: true,
@@ -412,17 +487,56 @@ test("Waiting excludes persisted decisions, explicit ineligibility, and legacy r
 		message_id: "bcmsg_ineligible",
 		actionable: false,
 	});
+	const infra = hold({
+		message_id: "bcmsg_infra",
+		hold_code: "breaker_open",
+		actionable: false,
+		can_deliver: false,
+		can_discard: false,
+	});
 	const legacy = hold({ message_id: "bcmsg_legacy" });
-	const result = m.projectHeldMessages(
-		[legacy, refused, receipt, ineligible],
+	const loading = hold({ message_id: "bcmsg_loading", actionable: true });
+	const all = [legacy, refused, receipt, ineligible, infra, loading];
+	const unavailable = m.projectHeldMessages(
+		all,
 		new Set(),
 		() => ({ state: "unavailable" }),
+		[],
+		[],
+		NOW,
 	);
-	assert.deepEqual(result.waiting, [receipt]);
-	assert.deepEqual(result.history, [legacy, refused, ineligible]);
-	assert.equal(
-		m.actionableHoldCount({ items: [refused, receipt, ineligible] }),
-		1,
+	assert.deepEqual(unavailable.waiting, []);
+	assert.deepEqual(unavailable.history, [refused]);
+
+	const loadingOnly = m.projectHeldMessages(
+		all,
+		new Set(),
+		() => ({ state: "loading" }),
+		[],
+		[],
+		NOW,
+	);
+	assert.deepEqual(loadingOnly.waiting, []);
+	assert.deepEqual(loadingOnly.history, [refused]);
+
+	const readyDetail = (item) => ({
+		state: "ready",
+		message: { id: item.message_id, body: "loaded body" },
+		tenantId: "t",
+		binding: { state: "shown", hash: "a".repeat(64) },
+	});
+	const ready = m.projectHeldMessages(all, new Set(), readyDetail, [], [], NOW);
+	assert.deepEqual(
+		ready.waiting.map((item) => item.message_id),
+		["bcmsg_legacy", "bcmsg_receipt", "bcmsg_loading"],
+	);
+	assert.deepEqual(ready.history, [refused]);
+
+	// Only actionable candidates, real decisions and locally hidden rows look up.
+	const candidates = m.heldLookupCandidates(all, new Set(), [], [], NOW);
+	assert.deepEqual(
+		candidates.map((item) => item.message_id),
+		["bcmsg_legacy", "bcmsg_refused", "bcmsg_receipt", "bcmsg_loading"],
 	);
 });
 
@@ -747,107 +861,82 @@ test("the badge counts core's `actionable` when served, and only it", () => {
 	);
 });
 
-test("a receipt arms Discard only when the body cannot be shown (#4358)", () => {
-	const a = m.holdAffordance(orphan(), NOW);
-	assert.equal(a.state, "deliver_expired");
-	assert.equal(m.receiptDiscardArmed(orphan(), a, "unavailable", null), true);
-	assert.equal(
-		m.receiptDiscardArmed(orphan(), a, "ready", { state: "none" }),
-		true,
-	);
-	// Still loading: nothing acts on load, and a body about to arrive wins.
-	assert.equal(m.receiptDiscardArmed(orphan(), a, "loading", null), false);
-	// A body on screen (or withheld with a hash) binds its hash, as before.
-	for (const binding of [
-		{ state: "shown", hash: "a".repeat(64) },
-		{ state: "withheld", hash: "a".repeat(64) },
-		// A differing served hash arms nothing (QA Q2), receipt or not.
-		{ state: "mismatch" },
-	])
-		assert.equal(m.receiptDiscardArmed(orphan(), a, "ready", binding), false);
-	// No receipt, a malformed one, no Discard, or a decided row: nothing.
-	for (const receipt of [null, undefined, "C".repeat(64), "c".repeat(63)])
-		assert.equal(
-			m.receiptDiscardArmed(
-				orphan({ discard_receipt: receipt }),
-				a,
-				"unavailable",
-				null,
-			),
-			false,
-		);
-	const noDiscard = orphan({ can_discard: false });
-	assert.equal(
-		m.receiptDiscardArmed(
-			noDiscard,
-			m.holdAffordance(noDiscard, NOW),
-			"unavailable",
-			null,
-		),
-		false,
-	);
-	const decided = orphan({
-		decision: {
-			word: "discard",
-			decided_at: null,
-			outcome: "pending",
-			key_id: null,
-		},
+test("row proofs bind loaded body hashes only, never an unread receipt", () => {
+	const item = orphan();
+	const shown = {
+		state: "ready",
+		message: { id: item.message_id, body: "body" },
+		binding: { state: "shown", hash: "a".repeat(64) },
+	};
+	const shownProofs = m.holdRowProofs(item, shown, NOW);
+	assert.deepEqual(shownProofs.armed, { deliver: false, discard: true });
+	assert.deepEqual(m.holdDecideProof("discard", shownProofs), {
+		body_sha256: "a".repeat(64),
 	});
-	assert.equal(
-		m.receiptDiscardArmed(
-			decided,
-			m.holdAffordance(decided, NOW),
-			"unavailable",
-			null,
-		),
-		false,
-	);
+
+	for (const binding of [{ state: "withheld", hash: "b".repeat(64) }]) {
+		const detail = {
+			...shown,
+			message: { ...shown.message, body: null },
+			binding,
+		};
+		const proofs = m.holdRowProofs(item, detail, NOW);
+		assert.deepEqual(proofs.armed, { deliver: false, discard: true });
+		assert.deepEqual(m.holdDecideProof("discard", proofs), {
+			body_sha256: "b".repeat(64),
+		});
+	}
+	// Loading, unavailable, mismatched or hashless bodies never arm a Discard,
+	// even when the item carries a valid discard_receipt.
+	for (const detail of [
+		{ state: "loading" },
+		{ state: "unavailable" },
+		{ ...shown, binding: { state: "mismatch" } },
+		{ ...shown, binding: { state: "none" } },
+	]) {
+		const proofs = m.holdRowProofs(item, detail, NOW);
+		assert.deepEqual(proofs.armed, { deliver: false, discard: false });
+		assert.equal(m.holdDecideProof("discard", proofs), null);
+		assert.equal(m.holdDecideProof("deliver", proofs), null);
+	}
 });
 
-test("Deliver never carries a receipt; Discard prefers the shown hash (S-11)", () => {
+test("Deliver and Discard bind body hashes and never a receipt (S-11)", () => {
 	const both = { deliver: true, discard: true };
 	const shown = { state: "shown", hash: "a".repeat(64) };
 	assert.deepEqual(
-		m.holdDecideProof("deliver", {
-			armed: both,
-			binding: shown,
-			receipt: RECEIPT,
-		}),
+		m.holdDecideProof("deliver", { armed: both, binding: shown }),
 		{ body_sha256: "a".repeat(64) },
 	);
-	// No shown body: Deliver has no proof at all, whatever the receipt.
 	for (const binding of [
 		null,
 		{ state: "none" },
 		{ state: "withheld", hash: "a".repeat(64) },
 		{ state: "mismatch" },
 	])
-		assert.equal(
-			m.holdDecideProof("deliver", { armed: both, binding, receipt: RECEIPT }),
-			null,
-		);
+		assert.equal(m.holdDecideProof("deliver", { armed: both, binding }), null);
 	assert.deepEqual(
-		m.holdDecideProof("discard", {
-			armed: both,
-			binding: shown,
-			receipt: RECEIPT,
-		}),
+		m.holdDecideProof("discard", { armed: both, binding: shown }),
 		{ body_sha256: "a".repeat(64) },
 	);
 	assert.deepEqual(
 		m.holdDecideProof("discard", {
 			armed: { deliver: false, discard: true },
-			binding: null,
-			receipt: RECEIPT,
+			binding: { state: "withheld", hash: "b".repeat(64) },
 		}),
-		{ hold_receipt: RECEIPT },
+		{ body_sha256: "b".repeat(64) },
+	);
+	assert.equal(
+		m.holdDecideProof("discard", {
+			armed: { deliver: false, discard: true },
+			binding: null,
+		}),
+		null,
 	);
 	assert.equal(
 		m.holdDecideProof("discard", {
 			armed: { deliver: false, discard: false },
-			binding: null,
-			receipt: RECEIPT,
+			binding: shown,
 		}),
 		null,
 	);
@@ -982,56 +1071,28 @@ const fresh700 = (over = {}) =>
 		...over,
 	});
 
-test("a still-deliverable hold that fails to load arms the receipt Discard, never Deliver (operator 2026-11-24)", () => {
-	/* Supersedes PR #2017 r1 M1/S-1/Q-1: a fresh unloadable row (the held
-	   thread reply) had only "Try again" and no way out. Discard never
-	   delivers, so it is armed by the receipt inside the window too. */
+test("unloadable holds are filtered out of Waiting and never armed by receipt alone", () => {
 	const item = fresh700();
-	const a = m.holdAffordance(item, NOW);
-	assert.equal(a.state, "open");
-	assert.equal(a.deliver, true);
-	for (const [detail, binding] of [
-		["unavailable", null],
-		["ready", { state: "none" }],
-	]) {
-		assert.equal(m.receiptDiscardArmed(item, a, detail, binding), true);
-		const armed = { deliver: false, discard: true };
-		// Deliver never carries a receipt, whatever is armed.
-		assert.equal(
-			m.holdDecideProof("deliver", {
-				armed: { deliver: true, discard: true },
-				binding,
-				receipt: RECEIPT,
-			}),
-			null,
-		);
-		assert.deepEqual(
-			m.holdDecideProof("discard", { armed, binding, receipt: RECEIPT }),
-			{ hold_receipt: RECEIPT },
-		);
+	for (const detail of [{ state: "unavailable" }, { state: "loading" }]) {
+		const proofs = m.holdRowProofs(item, detail, NOW);
+		assert.deepEqual(proofs.armed, { deliver: false, discard: false });
+		assert.equal(m.holdDecideProof("deliver", proofs), null);
+		assert.equal(m.holdDecideProof("discard", proofs), null);
+		assert.equal(m.captureDiscardSnapshot([item], () => detail, NOW).length, 0);
 	}
-	// Still loading: nothing acts on load.
-	assert.equal(m.receiptDiscardArmed(item, a, "loading", null), false);
-	// An in-window Discard-only hold keeps the fallback.
-	const discardOnly = fresh700({
-		hold_code: "screening_failed",
-		releasable: false,
-		can_deliver: false,
-	});
-	const b = m.holdAffordance(discardOnly, NOW);
-	assert.equal(b.deliver, false);
-	assert.equal(
-		m.receiptDiscardArmed(discardOnly, b, "unavailable", null),
-		true,
+	const projected = m.projectHeldMessages(
+		[item, fresh700({ hold_code: "screening_failed", can_deliver: false })],
+		new Set(),
+		() => ({ state: "unavailable" }),
+		[],
+		[],
+		NOW,
 	);
-	// The expired hold (701) still arms it, and only on an explicit press.
-	const expired = orphan({ message_id: "bcmsg_701" });
-	const e = m.holdAffordance(expired, NOW);
-	assert.equal(e.state, "deliver_expired");
-	assert.equal(m.receiptDiscardArmed(expired, e, "unavailable", null), true);
+	assert.deepEqual(projected.waiting, []);
+	assert.deepEqual(projected.history, []);
 });
 
-test("every held state has a way out: Discard, or a local hide when unloadable (operator 2026-11-24)", () => {
+test("loaded rows offer body-hash Discard or local hide; unloadable undecided rows are filtered out", () => {
 	const unavailable = { state: "unavailable" };
 	const shown = {
 		state: "ready",
@@ -1039,56 +1100,45 @@ test("every held state has a way out: Discard, or a local hide when unloadable (
 		tenantId: "t",
 		binding: { state: "shown", hash: "a".repeat(64) },
 	};
-	const way = (item, detail) => {
-		const a = m.holdAffordance(item, NOW);
-		const binding = detail.state === "ready" ? detail.binding : null;
-		const receipt = m.receiptDiscardArmed(item, a, detail.state, binding);
-		const body =
-			binding !== null && m.armedWords(a, binding, true).discard === true;
-		const hide = m.canHideHoldLocally(item, detail, NOW);
-		return { receipt, body, hide };
-	};
-	// Loaded: the body-bound Discard, no hide.
-	assert.deepEqual(way(hold(), shown), {
-		receipt: false,
-		body: true,
-		hide: false,
+	// Loaded: body-bound Discard armed, never hidden.
+	assert.deepEqual(m.holdRowProofs(hold(), shown, NOW).armed, {
+		deliver: true,
+		discard: true,
 	});
-	// Unavailable inside the window, with a receipt: receipt Discard.
-	assert.deepEqual(way(fresh700(), unavailable), {
-		receipt: true,
-		body: false,
-		hide: false,
-	});
-	// Unavailable past the window: receipt Discard, and the #4358 hide.
-	assert.deepEqual(way(orphan(), unavailable), {
-		receipt: true,
-		body: false,
-		hide: true,
-	});
-	// write_once_conflict (core #4546 makes it discardable with a receipt).
-	const conflict = fresh700({
-		message_id: "bcmsg_woc",
-		hold_code: "write_once_conflict",
-		can_deliver: false,
-		releasable: false,
-	});
-	assert.equal(m.holdReason(conflict), "records");
-	assert.equal(way(conflict, unavailable).receipt, true);
-	// No receipt (an older core), in or out of the window: a local hide.
-	for (const item of [
-		fresh700({ discard_receipt: null }),
-		orphan({ discard_receipt: null }),
-		fresh700({ actionable: false }),
-		fresh700({ conversation_id: "" }),
-		fresh700({ can_deliver: false, can_discard: false }),
-	]) {
-		const found = way(item, unavailable);
-		assert.equal(found.receipt, false);
-		assert.equal(found.hide, true, JSON.stringify(item));
-		// ...and only once the details have settled.
-		assert.equal(m.canHideHoldLocally(item, { state: "loading" }, NOW), false);
+	assert.equal(m.canHideHoldLocally(hold(), shown, NOW), false);
+	// Unavailable undecided rows are not rendered in either tab at all.
+	for (const item of [fresh700(), orphan(), hold({ actionable: false })]) {
+		const p = m.projectHeldMessages(
+			[item],
+			new Set(),
+			() => unavailable,
+			[],
+			[],
+			NOW,
+		);
+		assert.deepEqual(p.waiting, []);
+		assert.deepEqual(p.history, []);
 	}
+	// A loaded empty-body row that cannot bind a hash keeps its local hide.
+	const empty = (item) => ({
+		state: "ready",
+		message: { id: item.message_id, body: null },
+		tenantId: "t",
+		binding: { state: "none" },
+	});
+	assert.equal(
+		m.canHideHoldLocally(
+			fresh700({ discard_receipt: null }),
+			empty(fresh700()),
+			NOW,
+		),
+		true,
+	);
+	assert.equal(m.canHideHoldLocally(orphan(), empty(orphan()), NOW), true);
+	assert.equal(
+		m.canHideHoldLocally(orphan(), { state: "loading" }, NOW),
+		false,
+	);
 	// A loaded body never hides, and a withheld hash keeps its real Discard.
 	assert.equal(
 		m.canHideHoldLocally(fresh700({ discard_receipt: null }), shown, NOW),
@@ -1149,33 +1199,13 @@ test("a no-receipt row gets its own hide fingerprint, which a later receipt reti
 	);
 });
 
-test("a held thread reply is read from its thread; without thread_root_id, the timeline", () => {
+test("a held message detail resolves by exact id (never a neighbour), even with null thread_root_id", () => {
 	const reply = hold({
 		message_id: "bcmsg_reply",
 		seq: 41,
-		thread_root_id: "bcmsg_b01f2381a44a4335bcb7f9e4808710e0",
+		thread_root_id: null,
 	});
-	assert.deepEqual(m.holdLookupRead(reply), {
-		read: "replies",
-		rootId: "bcmsg_b01f2381a44a4335bcb7f9e4808710e0",
-		beforeSeq: 42,
-	});
-	for (const over of [{}, { thread_root_id: null }, { thread_root_id: "" }])
-		assert.deepEqual(m.holdLookupRead(hold({ seq: 4, ...over })), {
-			read: "timeline",
-			beforeSeq: 5,
-		});
-	assert.deepEqual(m.holdLookupRead(hold({ seq: null })), {
-		read: "timeline",
-		beforeSeq: undefined,
-	});
-	// The thread read answers root + replies; the reply itself is matched...
-	const root = { id: "bcmsg_b01f2381a44a4335bcb7f9e4808710e0", body: "root" };
 	const found = { id: "bcmsg_reply", body: "the reply" };
-	assert.equal(m.findHeldMessage(reply, [root, found]), found);
-	// ...never a neighbour, so a miss stays a miss.
-	assert.equal(m.findHeldMessage(reply, [root]), null);
-	// And the join then resolves it as ready, not `unavailable`.
 	const binding = { state: "shown", hash: "a".repeat(64) };
 	assert.equal(
 		m.resolveHoldDetail(reply, {
@@ -1185,12 +1215,24 @@ test("a held thread reply is read from its thread; without thread_root_id, the t
 		}).state,
 		"ready",
 	);
+	// A wrong message id from the route is never painted under this hold.
+	assert.equal(
+		m.resolveHoldDetail(reply, {
+			auditSupported: true,
+			lookup: {
+				pending: false,
+				found: { message: { id: "bcmsg_other" }, tenantId: "t" },
+			},
+			binding: { pending: false, value: binding },
+		}).state,
+		"unavailable",
+	);
 	// The list parse carries the root when core serves it (#4546), and reads
 	// an absent or empty one as null.
 	const page = api.parseHoldsPage({
 		enabled: true,
 		items: [
-			reply,
+			{ ...reply, thread_root_id: "bcmsg_b01f2381a44a4335bcb7f9e4808710e0" },
 			hold({ message_id: "bcmsg_2" }),
 			hold({ message_id: "bcmsg_3", thread_root_id: "" }),
 		],
@@ -1203,26 +1245,41 @@ test("a held thread reply is read from its thread; without thread_root_id, the t
 	assert.equal(page.items[2].thread_root_id, null);
 });
 
-test("a row core says is not actionable, or has no conversation, arms nothing (m1)", () => {
+test("a row core says is not actionable, or has no conversation, arms nothing and never looks up (m1)", () => {
 	for (const over of [
 		{ actionable: false },
 		{ conversation_id: "" },
 		{ conversation_id: null },
 	]) {
 		const item = orphan(over);
-		const a = m.holdAffordance(item, NOW);
-		assert.equal(m.receiptDiscardArmed(item, a, "unavailable", null), false);
+		const proofs = m.holdRowProofs(item, { state: "unavailable" }, NOW);
+		assert.deepEqual(proofs.armed, { deliver: false, discard: false });
+		assert.deepEqual(
+			m.heldLookupCandidates([item], new Set(), [], [], NOW),
+			[],
+		);
+		assert.deepEqual(
+			m.projectHeldMessages(
+				[item],
+				new Set(),
+				() => ({ state: "unavailable" }),
+				[],
+				[],
+				NOW,
+			).history,
+			[],
+		);
 	}
-	// Older core (no `actionable`) with a conversation: still the fallback.
+	// Older core (no `actionable`) with a conversation is still actionable by
+	// fallback, so it is a lookup candidate, yet still only arms on loaded info.
 	const legacy = orphan({ actionable: undefined });
 	assert.equal(
-		m.receiptDiscardArmed(
-			legacy,
-			m.holdAffordance(legacy, NOW),
-			"unavailable",
-			null,
-		),
-		true,
+		m.heldLookupCandidates([legacy], new Set(), [], [], NOW).length,
+		1,
+	);
+	assert.deepEqual(
+		m.holdRowProofs(legacy, { state: "unavailable" }, NOW).armed,
+		{ deliver: false, discard: false },
 	);
 });
 
@@ -1252,12 +1309,16 @@ const viewBundle = await build({
 			export { HeldMessagesView, TeamBridgeHeldMessages } from "./src/renderer/src/features/team-bridge/team-bridge-held-messages";
 			export { TeamBridgeRequestsView } from "./src/renderer/src/features/team-bridge/team-bridge-approvals";
 			export { needsLiteralHoldBody } from "./src/renderer/src/features/team-bridge/team-bridge-markdown";
-			export { useHeldMessages } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
-			export { createHeldHidePreference, visibleHeldCount, useVisibleHeldCount, HELD_HIDE_STORAGE_KEY } from "./src/renderer/src/features/team-bridge/team-bridge-held-hide-preference";
+			export { useHeldMessages, useHeldMessageDetails, heldLookupRetry, heldLookupRetryDelay, isRetryableHoldLookupError } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
+			export { HOLD_LOOKUP_CONCURRENCY } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
+			export { createLookupLimiter as createPureLookupLimiter } from "./src/renderer/src/features/team-bridge/team-bridge-retry";
+			export { createHeldHidePreference, visibleHeldCount, useVisibleHeldCount, publishHoldInboxProjection, HELD_HIDE_STORAGE_KEY } from "./src/renderer/src/features/team-bridge/team-bridge-held-hide-preference";
 			export { teamBridgeKeys } from "./src/renderer/src/features/team-bridge/team-bridge-keys";
 			export { holdsKey, holdDetailKey } from "./src/renderer/src/features/team-bridge/team-bridge-holds-keys";
 			export { observedRadientAuthority, radientUserKeys } from "./src/renderer/src/shared/hooks/radient-account-authority";
 			export { desktopKeys } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
+			export { TeamBridgeOwnerAuditApi } from "./src/renderer/src/shared/api/local-operator/team-bridge-owner-audit-api";
+			export { DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 		`,
 		resolveDir: process.cwd(),
 		loader: "tsx",
@@ -1341,7 +1402,7 @@ test("only the same account and exact receipt are hidden after restart; observed
 	assert.deepEqual(
 		m.projectHeldMessages(same.items, second.snapshot(), unavailableDetail)
 			.waiting,
-		[other],
+		[],
 	);
 	assert.equal(visibleHeldCount(same, second.snapshot()), 1);
 	assert.equal(visibleHeldCount(anotherAccount, second.snapshot()), 2);
@@ -1394,7 +1455,13 @@ test("blocked persistence never claims a hide or restore succeeded", async () =>
 });
 
 async function withMountedHeldQueue(
-	{ audit = false, onDecide, onReadAttachment },
+	{
+		audit = false,
+		tenantIds = ["tenant-a"],
+		onDecide,
+		onReadAttachment,
+		onAuditMessage,
+	},
 	run,
 ) {
 	const { JSDOM } = await import("jsdom");
@@ -1421,8 +1488,35 @@ async function withMountedHeldQueue(
 	const host = dom.window.document.getElementById("root");
 	const calls = [];
 	let auditContent = null;
+	const auditContentById = new Map();
 	let fixture = expiredForLocalHide;
 	let page = hidePage([fixture]);
+	const ownerMessageResponse = (request, content) => {
+		const { sender, ...rest } = content ?? {};
+		const message = {
+			id: request.message_id,
+			conversation_id: request.conversation_id,
+			seq:
+				fixture.message_id === request.message_id && fixture.seq != null
+					? fixture.seq
+					: 1,
+			created_at: fixture.held_at ?? "2026-11-01T10:00:00Z",
+			thread_root_id: null,
+			body: content?.body ?? null,
+			body_hash: content?.body_hash ?? null,
+			...rest,
+			sender: {
+				account_id: "synthetic-sender",
+				kind: "human",
+				display_label: "Fixture Sender",
+				...(sender ?? {}),
+			},
+		};
+		return {
+			status: 200,
+			body: { result: { root: message, message } },
+		};
+	};
 	dom.window.api = {
 		desktop: {
 			media: async (request) => {
@@ -1435,13 +1529,17 @@ async function withMountedHeldQueue(
 			request: async (request) => {
 				calls.push(request);
 				if (request.op === "team_bridge.directory") {
-					assert.equal(request.tenant_id, "tenant-a");
 					return {
 						status: 200,
-						body: { result: { tenant_id: "tenant-a", members: [] } },
+						body: { result: { tenant_id: request.tenant_id, members: [] } },
 					};
 				}
 				if (request.expected_account_id === "account-b") {
+					if (request.op === "team_bridge.owner_audit.message")
+						return {
+							status: 404,
+							body: { detail: "Synthetic message not found" },
+						};
 					assert.equal(request.op, "team_bridge.holds.list");
 					return { status: 200, body: { result: hidePage([]) } };
 				}
@@ -1452,33 +1550,26 @@ async function withMountedHeldQueue(
 						request.op === "team_bridge.holds.discard")
 				)
 					return onDecide(request);
-				if (audit && request.op === "team_bridge.owner_audit.messages") {
-					assert.equal(request.tenant_id, "tenant-a");
-					assert.equal(request.conversation_id, fixture.conversation_id);
+				if (request.op === "team_bridge.owner_audit.message") {
+					if (onAuditMessage) return onAuditMessage(request);
+					const content = auditContentById.has(request.message_id)
+						? auditContentById.get(request.message_id)
+						: auditContent;
+					if (!audit || content === null)
+						return {
+							status: 404,
+							body: { detail: "Synthetic message not found" },
+						};
+					return ownerMessageResponse(request, content);
+				}
+				if (
+					request.op === "team_bridge.owner_audit.messages" ||
+					request.op === "team_bridge.owner_audit.replies"
+				)
 					return {
 						status: 200,
-						body: {
-							result: {
-								messages: auditContent
-									? [
-											{
-												id: fixture.message_id,
-												conversation_id: fixture.conversation_id,
-												seq: fixture.seq,
-												created_at: fixture.held_at,
-												sender: {
-													account_id: "synthetic-sender",
-													kind: "human",
-												},
-												body: null,
-												...auditContent,
-											},
-										]
-									: [],
-							},
-						},
+						body: { result: { messages: [], replies: [], root: null } },
 					};
-				}
 				assert.equal(request.op, "team_bridge.holds.list", "read-only fixture");
 				return {
 					status: 200,
@@ -1489,6 +1580,7 @@ async function withMountedHeldQueue(
 	};
 	let client;
 	let ui;
+	let lastInbox;
 	const mount = async (run) => {
 		// Re-evaluate the same compiled source with the same renderer storage and
 		// a new query client, like a renderer restart (not a shared module singleton).
@@ -1505,7 +1597,9 @@ async function withMountedHeldQueue(
 			account_id: "account-a",
 			state: "ready",
 			local: { enabled: true },
-			status: { tenants: audit ? [{ tenant_id: "tenant-a" }] : [] },
+			status: {
+				tenants: audit ? tenantIds.map((tenant_id) => ({ tenant_id })) : [],
+			},
 		});
 		client.setQueryData(ui.desktopKeys.capabilities, {
 			desktop_available: true,
@@ -1529,8 +1623,9 @@ async function withMountedHeldQueue(
 					createElement(Badge),
 					createElement(ui.TeamBridgeHeldMessages, {
 						hideWhenEmpty: true,
-						children: (inbox) =>
-							createElement(
+						children: (inbox) => {
+							lastInbox = inbox;
+							return createElement(
 								"div",
 								{},
 								createElement("button", { id: "fixture-waiting" }, "Waiting"),
@@ -1557,7 +1652,8 @@ async function withMountedHeldQueue(
 									},
 									inbox.history,
 								),
-							),
+							);
+						},
 					}),
 				),
 			),
@@ -1589,6 +1685,7 @@ async function withMountedHeldQueue(
 			restore,
 			until,
 			untilButton,
+			inbox: () => lastInbox,
 			setPage: (next) => {
 				page = next;
 			},
@@ -1599,10 +1696,15 @@ async function withMountedHeldQueue(
 			setAuditContent: (content) => {
 				auditContent = content;
 			},
+			setAuditContents: (entries) => {
+				auditContentById.clear();
+				for (const [id, content] of Object.entries(entries))
+					auditContentById.set(id, content);
+			},
 			refreshDetails: () =>
 				act(() =>
 					client.invalidateQueries({
-						queryKey: ui.holdDetailKey("account-a", fixture, ["tenant-a"]),
+						queryKey: ui.holdDetailKey("account-a", fixture, tenantIds),
 						exact: true,
 					}),
 				),
@@ -1639,8 +1741,13 @@ async function withMountedHeldQueue(
 			},
 		});
 		const allowed = ["team_bridge.holds.list"];
-		if (audit)
-			allowed.push("team_bridge.owner_audit.messages", "team_bridge.directory");
+		if (audit || onAuditMessage)
+			allowed.push(
+				"team_bridge.owner_audit.message",
+				"team_bridge.owner_audit.messages",
+				"team_bridge.owner_audit.replies",
+				"team_bridge.directory",
+			);
 		if (onDecide)
 			allowed.push("team_bridge.holds.deliver", "team_bridge.holds.discard");
 		if (onReadAttachment) allowed.push("team_bridge.owner_audit.attachment");
@@ -1734,7 +1841,7 @@ test("mounted approval shows complete GFM source before one Deliver", () =>
 
 const lossyTable = "| Status |\n| --- |\n| Read this | SYNTHETIC TABLE TAIL |";
 
-test("mounted actionable metadata cannot keep a badge for a settled mismatched proof", () =>
+test("mounted loaded mismatch stays unarmed in Waiting and a new receipt rebinds by O(1) lookup", () =>
 	withMountedHeldQueue(
 		{ audit: true },
 		async ({
@@ -1753,15 +1860,23 @@ test("mounted actionable metadata cannot keep a badge for a settled mismatched p
 				body_hash: bodySha("screened"),
 			});
 			await mount("mismatch-badge");
+			// Mismatch detail is `ready` (sender/body loaded) but arms no proof.
 			await until(
-				() => host.querySelector('[data-tab="history"] [data-hold-id]'),
-				"mismatch in History",
+				() =>
+					host
+						.querySelector('[data-tab="waiting"] [data-hold-id]')
+						?.textContent.includes("couldn’t be verified"),
+				"mismatch in Waiting with cannot-verify copy",
 			);
-			assert.equal(badge(), "0");
+			assert.equal(
+				host.querySelectorAll('[data-tab="waiting"] [data-hold-id]').length,
+				1,
+			);
+			assert.equal(badge(), "1");
 			assert.ok(!deliverButton(host));
 			assert.ok(!discardButton(host));
 			const previousReads = calls.filter(
-				({ op }) => op === "team_bridge.owner_audit.messages",
+				({ op }) => op === "team_bridge.owner_audit.message",
 			).length;
 			setFixture(approvalProofFixture({ discard_receipt: "2".repeat(64) }));
 			setAuditContent({
@@ -1770,15 +1885,23 @@ test("mounted actionable metadata cannot keep a badge for a settled mismatched p
 			});
 			await refreshList();
 			await until(
-				() => badge() === "1" && deliverButton(host),
+				() => deliverButton(host),
 				"new revision is independently eligible",
 			);
 			assert.equal(
-				calls.filter(({ op }) => op === "team_bridge.owner_audit.messages")
+				calls.filter(({ op }) => op === "team_bridge.owner_audit.message")
 					.length,
 				previousReads + 1,
 			);
-
+			assert.equal(
+				calls.filter(
+					({ op }) =>
+						op === "team_bridge.owner_audit.messages" ||
+						op === "team_bridge.owner_audit.replies",
+				).length,
+				0,
+				"never crawls timeline/replies pages",
+			);
 			assert.ok(
 				!calls.some(
 					({ op }) =>
@@ -1842,9 +1965,22 @@ test("a mounted Discard batch does not continue or publish after a same-epoch sw
 	const second = approvalProofFixture({ message_id: "a_second" });
 	const deferred = Promise.withResolvers();
 	return withMountedHeldQueue(
-		{ onDecide: () => deferred.promise },
-		async ({ act, calls, host, mount, setPage, switchAccount, until }) => {
+		{ audit: true, onDecide: () => deferred.promise },
+		async ({
+			act,
+			calls,
+			host,
+			mount,
+			setPage,
+			setAuditContents,
+			switchAccount,
+			until,
+		}) => {
 			setPage(hidePage([first, second]));
+			setAuditContents({
+				a_first: { body: "first loaded body" },
+				a_second: { body: "second loaded body" },
+			});
 			await mount("same-epoch-batch");
 			const byCopy = (label) =>
 				[...host.querySelectorAll("button")].find(
@@ -1885,6 +2021,12 @@ test("a mounted Discard batch does not continue or publish after a same-epoch sw
 				[posted],
 			);
 			assert.equal(posted.expected_account_id, "account-a");
+			assert.equal(
+				posted.body_sha256,
+				bodySha("first loaded body"),
+				"batch discard binds the loaded body hash, never a receipt",
+			);
+			assert.equal(posted.hold_receipt, undefined);
 		},
 	);
 });
@@ -2009,7 +2151,7 @@ for (const [label, content, settles, inHistory] of [
 		"mismatched proof",
 		{ ...fileHoldContent, body_hash: bodySha("another body") },
 		"couldn’t be verified",
-		true,
+		false,
 	],
 	[
 		"withheld body",
@@ -2017,7 +2159,7 @@ for (const [label, content, settles, inHistory] of [
 		"The message text isn’t available here",
 		false,
 	],
-	["unavailable details", null, "The message text isn’t available here", false],
+	["unavailable details", null, null, null],
 	[
 		"hidden text",
 		{
@@ -2060,10 +2202,27 @@ for (const [label, content, settles, inHistory] of [
 						}
 					: undefined,
 			},
-			async ({ calls, host, mount, setFixture, setAuditContent, until }) => {
+			async ({
+				badge,
+				calls,
+				host,
+				mount,
+				setFixture,
+				setAuditContent,
+				until,
+			}) => {
 				setFixture(approvalProofFixture());
 				setAuditContent(content);
 				await mount(`file-negative-${label}`);
+				if (inHistory === null) {
+					await until(
+						() => badge() === "0",
+						"unavailable detail excluded from badge",
+					);
+					assert.equal(host.querySelector("[data-hold-id]"), null);
+					assert.deepEqual(holdDecisions(calls), []);
+					return;
+				}
 				const row = () =>
 					host.querySelector(
 						`[data-tab="${inHistory ? "history" : "waiting"}"] [data-hold-id]`,
@@ -2364,22 +2523,49 @@ test("one click binds the visibly complete body; settled archive survives a rend
 				1,
 			);
 			assert.equal(history().textContent.includes("You chose Deliver."), false);
-			const reads = calls.filter(
-				(request) => request.op === "team_bridge.owner_audit.messages",
+			const beforeRestartMessages = calls.filter(
+				(request) => request.op === "team_bridge.owner_audit.message",
 			).length;
 			await restart("consumed-hold-after-restart");
 			await until(
 				() =>
-					history().textContent.includes("Your decision could not be applied."),
+					history().textContent.includes(
+						"Your decision could not be applied.",
+					) &&
+					calls.filter(
+						(request) => request.op === "team_bridge.owner_audit.message",
+					).length > beforeRestartMessages,
 				"persisted refusal after restart",
 			);
 			assert.equal(deliver(), null);
+			assert.deepEqual(
+				calls
+					.slice(
+						calls.findIndex(
+							(request) => request.op === "team_bridge.owner_audit.message",
+						),
+					)
+					.filter((request) => request.op === "team_bridge.owner_audit.message")
+					.slice(-1)
+					.map((request) => request.message_id),
+				[item.message_id],
+				"history looks up only the rendered decided message by id",
+			);
 			assert.equal(
 				calls.filter(
-					(request) => request.op === "team_bridge.owner_audit.messages",
+					(request) => request.op === "team_bridge.owner_audit.message",
+				).length - beforeRestartMessages,
+				1,
+				"one bounded O(1) read for the single rendered decided row after restart",
+			);
+			assert.equal(
+				calls.filter(
+					(request) =>
+						request.op === "team_bridge.owner_audit.messages" ||
+						request.op === "team_bridge.owner_audit.replies",
 				).length,
-				reads,
-				"no unbounded historical audit join",
+				0,
+				"no page-crawl audit reads at all",
 			);
 		},
 	);
@@ -2387,7 +2573,7 @@ test("one click binds the visibly complete body; settled archive survives a rend
 
 test("mounted queue hides locally and restores after restart at badge zero without any disposition", () =>
 	withMountedHeldQueue(
-		{},
+		{ audit: true },
 		async ({
 			act,
 			dom,
@@ -2398,8 +2584,10 @@ test("mounted queue hides locally and restores after restart at badge zero witho
 			button,
 			hide,
 			restore,
+			setAuditContent,
 			untilButton,
 		}) => {
+			setAuditContent({ body: null });
 			await mount(1);
 			await untilButton(hide);
 			assert.equal(badge(), "1");
@@ -2420,12 +2608,13 @@ test("mounted queue hides locally and restores after restart at badge zero witho
 				"Decision history",
 			);
 			assert.deepEqual(
-				calls,
+				calls.filter(({ op }) => op === "team_bridge.holds.list"),
 				[1, 2].map(() => ({
 					op: "team_bridge.holds.list",
 					expected_account_id: "account-a",
 				})),
 			);
+			assert.deepEqual(holdDecisions(calls), []);
 		},
 	));
 
@@ -2455,6 +2644,7 @@ test("mounted image-only audit recovery restores the badge and cannot be hidden 
 			setAuditContent,
 			refreshDetails,
 		}) => {
+			setAuditContent({ body: null });
 			await mount("image-initial");
 			await untilButton(hide);
 			assert.equal(badge(), "1");
@@ -2508,6 +2698,7 @@ test("mounted recovery keeps the row visible when saving fails and retries on a 
 			refreshDetails,
 			refreshList,
 		}) => {
+			setAuditContent({ body: null });
 			await mount("recovery-initial");
 			await untilButton(hide);
 			await act(() => button(hide).click());
@@ -2537,7 +2728,7 @@ test("mounted recovery keeps the row visible when saving fails and retries on a 
 			);
 
 			// Losing audit content again before the next list read must not re-hide it.
-			setAuditContent(null);
+			setAuditContent({ body: null });
 			await refreshDetails();
 			await untilButton(hide);
 			assert.equal(badge(), "1");
@@ -2595,10 +2786,6 @@ const RE_RETRY = />Try again</;
 const RE_RECEIPT_ONLY = /couldn’t be loaded\. It can no longer be delivered/;
 const RE_UNREAD_BUTTON = /without reading it"/;
 const RE_DELIVER_BUTTON = />Deliver</;
-const RE_NOT_YET = /can’t be delivered or discarded yet/;
-const RE_HIDE_BUTTON = />Hide on this device</;
-const RE_HIDE_POINTER = /You can hide it on this device\./;
-const RE_NOT_HERE = /text isn’t available here, so it can’t be delivered/;
 const RE_OVERCLAIM = /applied|yet|sender|notif|told|will/i;
 
 function renderRow(item) {
@@ -2616,50 +2803,66 @@ function renderRow(item) {
 	return { html, calls };
 }
 
-test("Try again stays on every row whose details failed to load, beside its Discard", () => {
-	const fresh = renderRow(fresh700());
-	assert.match(fresh.html, RE_RETRY);
-	// In the window it never claims "can no longer be delivered"...
-	assert.doesNotMatch(fresh.html, RE_RECEIPT_ONLY);
-	assert.doesNotMatch(fresh.html, RE_NOT_YET);
-	assert.match(fresh.html, RE_NOT_HERE);
-	// ...and offers the unread Discard (operator 2026-11-24), never Deliver.
-	assert.match(fresh.html, RE_UNREAD_BUTTON);
-	assert.doesNotMatch(fresh.html, RE_DELIVER_BUTTON);
-	const expired = renderRow(orphan({ message_id: "bcmsg_701" }));
-	assert.match(expired.html, RE_RETRY);
-	assert.match(expired.html, RE_RECEIPT_ONLY);
-	assert.match(expired.html, RE_UNREAD_BUTTON);
-	assert.doesNotMatch(expired.html, RE_DELIVER_BUTTON);
-	// Rendering is not deciding: nothing is sent without a press.
-	assert.equal(fresh.calls.length + expired.calls.length, 0);
+test("failed-detail rows never render Unknown-sender receipt Discard cards in Waiting or History", () => {
+	const fresh = fresh700({ message_id: "bcmsg_u700" });
+	const expired = orphan({ message_id: "bcmsg_701" });
+	const infra = hold({
+		message_id: "bcmsg_breaker",
+		hold_code: "breaker_open",
+		kind: "waiting",
+		actionable: false,
+		can_deliver: false,
+		can_discard: false,
+	});
+	const projected = m.projectHeldMessages(
+		[fresh, expired, infra],
+		new Set(),
+		unavailableDetail,
+		[],
+		[],
+		NOW,
+	);
+	assert.deepEqual(projected.waiting, []);
+	assert.deepEqual(projected.history, []);
+	// Even if a caller passed an unavailable row directly to the presentational
+	// view, it never offers an unread receipt Discard or receipt-only copy.
+	const direct = renderRow(fresh);
+	assert.doesNotMatch(direct.html, RE_RECEIPT_ONLY);
+	assert.doesNotMatch(direct.html, RE_UNREAD_BUTTON);
+	assert.doesNotMatch(direct.html, RE_DELIVER_BUTTON);
+	assert.equal(direct.calls.length, 0);
 });
 
-test("an unloadable row that offers Hide points to it instead of saying 'yet' (#2087 U1)", () => {
+test("locally hidden rows keep Restore in History even while their details are unavailable", () => {
 	const item = {
-		...fresh700({ message_id: "bcmsg_u1", discard_receipt: null }),
+		...expiredForLocalHide,
 		localHideRevision: "b".repeat(64),
 	};
-	const view = (localHide) =>
-		renderToStaticMarkup(
-			createElement(HeldMessagesView, {
-				listState: "ready",
-				items: [item],
-				detail: () => ({ state: "unavailable" }),
-				onDecide: () => {},
-				onRetryDetails: () => {},
-				now: NOW,
-				localHide,
-			}),
-		);
-	const offered = view({ hiddenItems: [], onChange: () => true });
-	assert.match(offered, RE_HIDE_BUTTON);
-	assert.doesNotMatch(offered, RE_NOT_YET);
-	assert.match(offered, RE_HIDE_POINTER);
-	// Without Hide on offer, waiting or Try again is still the way forward.
-	const plain = view(undefined);
-	assert.doesNotMatch(plain, RE_HIDE_BUTTON);
-	assert.match(plain, RE_NOT_YET);
+	const revisions = new Set([item.localHideRevision]);
+	const projected = m.projectHeldMessages(
+		[item],
+		revisions,
+		unavailableDetail,
+		[],
+		[],
+		NOW,
+	);
+	assert.deepEqual(projected.waiting, []);
+	assert.deepEqual(projected.history, []);
+	assert.deepEqual(projected.hidden, [item]);
+	const html = renderToStaticMarkup(
+		createElement(HeldMessagesView, {
+			tab: "history",
+			listState: "ready",
+			items: projected.history,
+			detail: unavailableDetail,
+			onDecide: () => {},
+			now: NOW,
+			localHide: { hiddenItems: projected.hidden, onChange: () => true },
+		}),
+	);
+	assert.match(html, RE_RESTORE_LOCAL);
+	assert.doesNotMatch(html, RE_UNREAD_BUTTON);
 });
 
 test("the pending Discard line states only what is known, in every locale (C2)", () => {
@@ -2695,59 +2898,52 @@ const batch = await load(
 	`export * from "./src/renderer/src/features/team-bridge/team-bridge-discard-batch";`,
 );
 
-test("batch captures every single-discard proof, fresh-unloadable rows included, never loading/mismatched", () => {
+test("batch captures loaded body-hash discards only, never loading/unavailable/mismatch/receipt", () => {
 	const source = [
 		hold({ message_id: "shown" }),
+		hold({ message_id: "withheld" }),
 		orphan({ message_id: "expired" }),
 		fresh700(),
 		hold({ message_id: "loading" }),
 		hold({ message_id: "mismatch" }),
 		hold({ message_id: "closed", can_discard: false }),
+		hold({ message_id: "ineligible", actionable: false }),
 	];
-	const details = (item) =>
-		item.message_id === "loading"
-			? { state: "loading" }
-			: ["expired", fresh700().message_id].includes(item.message_id)
-				? { state: "unavailable" }
-				: {
-						state: "ready",
-						binding:
-							item.message_id === "mismatch"
-								? { state: "mismatch" }
-								: { state: "shown", hash: "a".repeat(64) },
-					};
+	const details = (item) => {
+		if (item.message_id === "loading") return { state: "loading" };
+		if (["expired", fresh700().message_id].includes(item.message_id))
+			return { state: "unavailable" };
+		return {
+			state: "ready",
+			binding:
+				item.message_id === "mismatch"
+					? { state: "mismatch" }
+					: item.message_id === "withheld"
+						? { state: "withheld", hash: "b".repeat(64) }
+						: { state: "shown", hash: "a".repeat(64) },
+		};
+	};
 	const snapshot = m.captureDiscardSnapshot(source, details, NOW);
 	assert.deepEqual(
 		new Set(snapshot.map(({ item }) => item.message_id)),
-		new Set(["shown", "expired", fresh700().message_id]),
-	);
-	// The fresh unloadable row binds its receipt, never a body.
-	assert.deepEqual(
-		snapshot.find(({ item }) => item.message_id === fresh700().message_id)
-			.proof,
-		{ hold_receipt: RECEIPT },
+		new Set(["shown", "withheld"]),
 	);
 	assert.deepEqual(
 		snapshot.find(({ item }) => item.message_id === "shown").proof,
 		{ body_sha256: "a".repeat(64) },
 	);
 	assert.deepEqual(
-		snapshot.find(({ item }) => item.message_id === "expired").proof,
-		{ hold_receipt: RECEIPT },
+		snapshot.find(({ item }) => item.message_id === "withheld").proof,
+		{ body_sha256: "b".repeat(64) },
 	);
+	assert.ok(snapshot.every(({ proof }) => !("hold_receipt" in proof)));
 	source[0].conversation_id = "changed";
-	source[1].discard_receipt = "d".repeat(64);
 	source.push(hold({ message_id: "new-arrival" }));
-	assert.equal(snapshot.length, 3);
+	assert.equal(snapshot.length, 2);
 	assert.equal(
 		snapshot.find(({ item }) => item.message_id === "shown").item
 			.conversation_id,
 		"bcv_abcdefgh",
-	);
-	assert.equal(
-		snapshot.find(({ item }) => item.message_id === "expired").proof
-			.hold_receipt,
-		RECEIPT,
 	);
 });
 
@@ -2804,14 +3000,27 @@ test("receipt-specific stale wording never claims an unseen message was shown", 
 });
 
 test("shipped view renders batch confirmation, busy, failure and local-only completion without deciding", () => {
-	const entry = { item: orphan(), proof: { hold_receipt: RECEIPT } };
+	const entry = { item: orphan(), proof: { body_sha256: "a".repeat(64) } };
 	for (const phase of ["confirm", "busy", "result"]) {
 		let sends = 0;
 		const html = renderToStaticMarkup(
 			createElement(HeldMessagesView, {
 				listState: "ready",
 				items: [entry.item],
-				detail: () => ({ state: "unavailable" }),
+				detail: () => ({
+					state: "ready",
+					message: {
+						id: entry.item.message_id,
+						body: null,
+						sender: {
+							account_id: "synthetic-sender",
+							kind: "human",
+							display_label: "Fixture Sender",
+						},
+					},
+					tenantId: "t",
+					binding: { state: "withheld", hash: "a".repeat(64) },
+				}),
 				now: NOW,
 				onDecide: () => {
 					sends++;
@@ -2890,13 +3099,32 @@ test("mounted batch freezes identities/proofs, locks duplicate submits and retri
 	const first = orphan({ message_id: "bcmsg_first" });
 	const second = orphan({ message_id: "bcmsg_second" });
 	const arrival = orphan({ message_id: "bcmsg_arrival" });
+	const hashById = {
+		bcmsg_first: "1".repeat(64),
+		bcmsg_second: RECEIPT,
+		bcmsg_arrival: "2".repeat(64),
+	};
+	const loadedDetail = (item) => ({
+		state: "ready",
+		message: {
+			id: item.message_id,
+			body: null,
+			sender: {
+				account_id: "synthetic-sender",
+				kind: "human",
+				display_label: "Fixture Sender",
+			},
+		},
+		tenantId: "t",
+		binding: { state: "withheld", hash: hashById[item.message_id] },
+	});
 	const props = {
 		listState: "ready",
 		onRetry: () => {
 			refreshes++;
 		},
 		items: [first, second],
-		detail: () => ({ state: "unavailable" }),
+		detail: loadedDetail,
 		now: NOW,
 		onDecide: () =>
 			assert.fail("batch must never call single-row Deliver/Discard"),
@@ -2918,17 +3146,20 @@ test("mounted batch freezes identities/proofs, locks duplicate submits and retri
 		assert.equal(submits, 0);
 		await act(async () => button("Dismiss all…").click());
 		assert.ok(button("Dismiss listed messages (2)"));
-		// Background refresh replaces a receipt and adds a row after confirmation
-		// opened. Neither change may alter the operation that was just described.
+		// Background refresh changes a row's loaded body hash and adds a row after
+		// confirmation opened. Neither change alters the confirmed snapshot.
+		hashById.bcmsg_second = "e".repeat(64);
 		await act(async () =>
 			root.render(
 				createElement(HeldMessagesView, {
 					...props,
 					items: [
 						first,
-						{ ...second, discard_receipt: "e".repeat(64) },
+						{ ...second, discard_receipt: "f".repeat(64) },
 						arrival,
 					],
+					// Production Waiting only supplies loaded rows.
+					detail: loadedDetail,
 				}),
 			),
 		);
@@ -2943,7 +3174,7 @@ test("mounted batch freezes identities/proofs, locks duplicate submits and retri
 			submitted.map((entry) => entry.item.message_id),
 			["bcmsg_first", "bcmsg_second"],
 		);
-		assert.equal(submitted[1].proof.hold_receipt, RECEIPT);
+		assert.deepEqual(submitted[1].proof, { body_sha256: RECEIPT });
 		assert.ok(
 			[...dom.window.document.querySelectorAll("button")]
 				.filter((node) => node.textContent === "Discard")
@@ -2980,7 +3211,7 @@ test("mounted batch freezes identities/proofs, locks duplicate submits and retri
 			submitted.map((entry) => entry.item.message_id),
 			["bcmsg_second"],
 		);
-		assert.equal(submitted[0].proof.hold_receipt, "e".repeat(64));
+		assert.deepEqual(submitted[0].proof, { body_sha256: "e".repeat(64) });
 		await act(async () => {
 			report({ entry: submitted[0], recorded: true, error: null });
 			finish();
@@ -3076,7 +3307,20 @@ test("parent retains the confirmed batch across approval arrival and last-held-c
 	const heldProps = {
 		listState: "ready",
 		items: [orphan()],
-		detail: () => ({ state: "unavailable" }),
+		detail: (item) => ({
+			state: "ready",
+			message: {
+				id: item.message_id,
+				body: null,
+				sender: {
+					account_id: "synthetic-sender",
+					kind: "human",
+					display_label: "Fixture Sender",
+				},
+			},
+			tenantId: "t",
+			binding: { state: "withheld", hash: RECEIPT },
+		}),
 		now: NOW,
 		hideWhenEmpty: true,
 		onDecide: () => assert.fail("no single decision"),
@@ -3164,6 +3408,576 @@ test("parent retains the confirmed batch across approval arrival and last-held-c
 		for (const [key, descriptor] of saved) {
 			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
 			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
+// ---------------------------------------------------------------------------
+// 2026-12-26 regression coverage: bounded O(1) lookups, ready-only filtering
+// and badge/count parity under hub `conversation-reads` budget pressure.
+// ---------------------------------------------------------------------------
+
+const vh = await import(new URL(`../${viewOut}`, import.meta.url));
+const lookupMessage = (item, over = {}) => {
+	const body = over.body ?? `Body of ${item.message_id}`;
+	return {
+		id: item.message_id,
+		conversation_id: item.conversation_id,
+		seq: item.seq ?? 7,
+		sender: {
+			account_id: "acct_sender_1",
+			kind: "human",
+			display_label: "Ana Rivera",
+			...(over.sender ?? {}),
+		},
+		origin: "human",
+		created_at: item.held_at ?? "2026-11-01T10:00:00Z",
+		body,
+		body_hash: bodySha(body),
+		thread_root_id: over.thread_root_id ?? null,
+		...Object.fromEntries(
+			Object.entries(over).filter(([k]) => !["sender"].includes(k)),
+		),
+	};
+};
+
+test("thread-reply hold with null thread_root_id resolves via O(1) message lookup into ready Waiting row", () => {
+	const replyHold = approvalProofFixture({
+		message_id: "bcmsg_5e6495c054ab435697f4d2ea379798ae",
+		conversation_id: "bcv_a88241ca3133497886759da4eb4b593f",
+		seq: 252,
+		thread_root_id: null,
+		hold_code: "screening_failed",
+		unscreened: true,
+		can_deliver: false,
+	});
+	const realRoot = "bcmsg_a3a2c02eb8884ef08af3c2c26c4005ce";
+	const body = "Thread reply body that never appears on the timeline";
+	return withMountedHeldQueue(
+		{
+			audit: true,
+			onAuditMessage: (request) => {
+				assert.equal(request.op, "team_bridge.owner_audit.message");
+				const message = lookupMessage(replyHold, {
+					body,
+					thread_root_id: realRoot,
+				});
+				return { status: 200, body: { result: { root: message, message } } };
+			},
+		},
+		async ({ calls, host, mount, badge, inbox, setFixture, until }) => {
+			setFixture(replyHold);
+			await mount("thread-reply-null-root");
+			await until(
+				() => host.querySelector('[data-tab="waiting"] [data-hold-id]'),
+				"thread-reply hold in Waiting",
+			);
+			const row = host.querySelector('[data-tab="waiting"] [data-hold-id]');
+			assert.equal(row.dataset.holdId, replyHold.message_id);
+			assert.ok(row.textContent.includes("Ana Rivera"));
+			assert.ok(row.textContent.includes(body), "real body rendered");
+			assert.ok(!row.textContent.includes("Unknown sender"));
+			assert.equal(badge(), "1");
+			assert.equal(inbox().count, 1);
+			const detail = inbox().waiting.props.detail(replyHold);
+			assert.equal(detail.state, "ready");
+			assert.equal(detail.message.body, body);
+			const lookups = calls.filter(
+				(r) => r.op === "team_bridge.owner_audit.message",
+			);
+			assert.equal(lookups.length, 1);
+			assert.equal(lookups[0].message_id, replyHold.message_id);
+			assert.equal(lookups[0].conversation_id, replyHold.conversation_id);
+			assert.equal(
+				calls.filter(
+					(r) =>
+						r.op === "team_bridge.owner_audit.messages" ||
+						r.op === "team_bridge.owner_audit.replies",
+				).length,
+				0,
+				"no timeline or replies page calls",
+			);
+		},
+	);
+});
+
+test("non-actionable breaker_open/provider_error holds trigger zero lookups and appear in neither tab", () => {
+	const infra = [
+		hold({
+			message_id: "bcmsg_breaker_infra",
+			hold_code: "breaker_open",
+			kind: "waiting",
+			actionable: false,
+			releasable: false,
+			can_deliver: false,
+			can_discard: false,
+		}),
+		hold({
+			message_id: "bcmsg_provider_infra",
+			hold_code: "provider_error",
+			kind: "waiting",
+			actionable: false,
+			releasable: false,
+			can_deliver: false,
+			can_discard: false,
+		}),
+	];
+	assert.deepEqual(m.heldLookupCandidates(infra, new Set()), []);
+	return withMountedHeldQueue(
+		{ audit: true },
+		async ({ calls, host, mount, badge, inbox, setPage, act }) => {
+			setPage(hidePage(infra));
+			await mount("infra-only");
+			await act(() => new Promise((r) => setTimeout(r, 25)));
+			await act(() => new Promise((r) => setTimeout(r, 25)));
+			assert.equal(
+				calls.filter((r) => r.op.startsWith("team_bridge.owner_audit")).length,
+				0,
+				"zero owner-audit detail reads for infrastructure holds",
+			);
+			assert.deepEqual(inbox().waiting.props.items, []);
+			assert.deepEqual(inbox().history.props.items, []);
+			assert.equal(inbox().count, 0);
+			assert.equal(inbox().hasHistory, false);
+			assert.equal(badge(), "0");
+			assert.equal(host.querySelectorAll("[data-hold-id]").length, 0);
+		},
+	);
+});
+
+test("loading and unavailable holds are filtered from Waiting and badge, and appear once loaded", () => {
+	const loadingItem = approvalProofFixture({
+		message_id: "bcmsg_loading_gate",
+		conversation_id: "bcv_loading_gate",
+	});
+	const missingItem = approvalProofFixture({
+		message_id: "bcmsg_missing_gate",
+		conversation_id: "bcv_missing_gate",
+	});
+	const readyItem = approvalProofFixture({
+		message_id: "bcmsg_ready_gate",
+		conversation_id: "bcv_ready_gate",
+	});
+	const deferred = Promise.withResolvers();
+	return withMountedHeldQueue(
+		{
+			audit: true,
+			tenantIds: ["tenant-a", "tenant-b"],
+			onAuditMessage: (request) => {
+				if (request.message_id === loadingItem.message_id)
+					return deferred.promise;
+				if (request.message_id === missingItem.message_id)
+					return { status: 404, body: { detail: "not found" } };
+				const message = lookupMessage(readyItem, { body: "Ready info body" });
+				return { status: 200, body: { result: { root: message, message } } };
+			},
+		},
+		async ({ act, calls, host, mount, badge, inbox, setPage, until }) => {
+			setPage(hidePage([loadingItem, missingItem, readyItem]));
+			await mount("ready-only-gate");
+			await until(
+				() => host.querySelector(`[data-hold-id="${readyItem.message_id}"]`),
+				"only the loaded ready row renders",
+			);
+			const ids = () =>
+				[...host.querySelectorAll('[data-tab="waiting"] [data-hold-id]')].map(
+					(n) => n.dataset.holdId,
+				);
+			assert.deepEqual(ids(), [readyItem.message_id]);
+			assert.equal(
+				host.querySelector('[data-tab="history"] [data-hold-id]'),
+				null,
+			);
+			assert.equal(inbox().count, 1);
+			assert.equal(badge(), String(inbox().count));
+			const detail = inbox().waiting.props.detail;
+			assert.equal(detail(loadingItem).state, "loading");
+			assert.equal(detail(missingItem).state, "unavailable");
+			assert.equal(detail(readyItem).state, "ready");
+			// 404 walks all tenants in order before reporting unavailable (never loading).
+			assert.deepEqual(
+				calls
+					.filter(
+						(r) =>
+							r.op === "team_bridge.owner_audit.message" &&
+							r.message_id === missingItem.message_id,
+					)
+					.map((r) => r.tenant_id),
+				["tenant-a", "tenant-b"],
+			);
+
+			const recovered = lookupMessage(loadingItem, {
+				body: "Loading row body now available",
+			});
+			await act(() =>
+				deferred.resolve({
+					status: 200,
+					body: { result: { root: recovered, message: recovered } },
+				}),
+			);
+			await until(
+				() => ids().length === 2 && badge() === "2",
+				"recovered loading row joins Waiting and badge",
+			);
+			assert.equal(inbox().count, 2);
+			assert.equal(inbox().waiting.props.detail(loadingItem).state, "ready");
+			assert.equal(
+				host.querySelector(`[data-hold-id="${missingItem.message_id}"]`),
+				null,
+			);
+		},
+	);
+});
+
+test("lookup retry predicate and retryDelay bound transient retries and never retry 4xx", async () => {
+	const err = (status, extra = {}) =>
+		Object.assign(new vh.DesktopControlError(status, "synthetic"), extra);
+	for (const e of [err(429), err(500), err(503), err(null)]) {
+		assert.equal(vh.isRetryableHoldLookupError(e), true);
+		assert.equal(vh.heldLookupRetry(0, e), true);
+		assert.equal(vh.heldLookupRetry(1, e), true);
+		assert.equal(vh.heldLookupRetry(2, e), false, "at most 2 retries");
+	}
+	for (const s of [400, 401, 403, 404, 409, 422])
+		assert.equal(vh.heldLookupRetry(0, err(s)), false, `no retry for ${s}`);
+	assert.equal(
+		vh.heldLookupRetry(0, new Error("Team Bridge read authority changed")),
+		false,
+	);
+	const abort = new Error("aborted");
+	abort.name = "AbortError";
+	assert.equal(vh.heldLookupRetry(0, abort), false);
+
+	assert.equal(
+		vh.heldLookupRetryDelay(
+			1,
+			err(429, { detail: { retry_after_seconds: 5 } }),
+		),
+		5000,
+	);
+	assert.equal(
+		vh.heldLookupRetryDelay(
+			1,
+			err(429, { detail: { retry_after_seconds: 120 } }),
+		),
+		30000,
+	);
+	assert.equal(
+		vh.heldLookupRetryDelay(
+			1,
+			err(429, { detail: { retry_after_seconds: 0 } }),
+		),
+		1000,
+	);
+	assert.equal(
+		vh.heldLookupRetryDelay(1, err(503, { retryAfterMs: 4000 })),
+		4000,
+	);
+	assert.equal(vh.heldLookupRetryDelay(1, err(503)), 1000);
+	assert.equal(vh.heldLookupRetryDelay(2, err(503)), 2000);
+
+	// Pure FIFO limiter releases on throw and caps active work.
+	const limiter = vh.createPureLookupLimiter(2);
+	let active = 0;
+	let peak = 0;
+	const order = [];
+	await Promise.all(
+		Array.from({ length: 7 }, (_, i) =>
+			limiter(async () => {
+				active++;
+				peak = Math.max(peak, active);
+				order.push(i);
+				await new Promise((r) => setTimeout(r, 2));
+				active--;
+				if (i === 1) throw new Error("task failure releases permit");
+			}).catch(() => "caught"),
+		),
+	);
+	assert.equal(peak, 2);
+	assert.deepEqual(order, [0, 1, 2, 3, 4, 5, 6]);
+});
+
+test("useHeldMessageDetails retries persistent 5xx/network boundedly to unavailable and excludes badge count", async () => {
+	const { createRoot } = await import("react-dom/client");
+	const { act, createElement } = await import("react");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	const dom = new (await import("jsdom")).JSDOM(
+		"<!doctype html><div id='p'></div>",
+		{ url: "http://localhost" },
+	);
+	const saved = new Map(
+		["window", "document", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"].map(
+			(k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)],
+		),
+	);
+	for (const [k, val] of Object.entries({
+		window: dom.window,
+		document: dom.window.document,
+		HTMLElement: dom.window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	}))
+		Object.defineProperty(globalThis, k, { value: val, configurable: true });
+
+	const fail503 = approvalProofFixture({
+		message_id: "bcmsg_persist_503",
+		conversation_id: "bcv_503",
+	});
+	const failNet = approvalProofFixture({
+		message_id: "bcmsg_persist_net",
+		conversation_id: "bcv_net",
+	});
+	const miss404 = approvalProofFixture({
+		message_id: "bcmsg_persist_404",
+		conversation_id: "bcv_404",
+	});
+	const okItem = approvalProofFixture({
+		message_id: "bcmsg_persist_ok",
+		conversation_id: "bcv_ok",
+	});
+	const infra = hold({
+		message_id: "bcmsg_infra_zero",
+		hold_code: "breaker_open",
+		actionable: false,
+	});
+	const pageItems = [fail503, failNet, miss404, okItem, infra];
+	const candidates = m.heldLookupCandidates(pageItems, new Set());
+	assert.deepEqual(
+		candidates.map((c) => c.message_id),
+		[
+			fail503.message_id,
+			failNet.message_id,
+			miss404.message_id,
+			okItem.message_id,
+		],
+	);
+
+	const originalMessage = vh.TeamBridgeOwnerAuditApi.message;
+	const attempts = {};
+	vh.TeamBridgeOwnerAuditApi.message = async (_scope, _cid, mid) => {
+		attempts[mid] = (attempts[mid] ?? 0) + 1;
+		if (mid === fail503.message_id)
+			throw new vh.DesktopControlError(503, "unavailable");
+		if (mid === failNet.message_id)
+			throw new vh.DesktopControlError(null, "offline");
+		if (mid === miss404.message_id)
+			throw new vh.DesktopControlError(404, "missing");
+		const item = okItem;
+		const message = lookupMessage(item, { body: "the one ready approval" });
+		return { root: message, message };
+	};
+
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0 } },
+	});
+	client.setQueryData(vh.radientUserKeys.user(), {
+		account: { id: "account-a" },
+	});
+	client.setQueryData(vh.teamBridgeKeys.statusFor("account-a"), {
+		account_id: "account-a",
+		state: "ready",
+		local: { enabled: true },
+		status: { tenants: [{ tenant_id: "tenant-a" }] },
+	});
+	client.setQueryData(vh.desktopKeys.capabilities, {
+		desktop_available: true,
+		features: {
+			radient: 1,
+			team_bridge_hold_release: 1,
+			team_bridge_owner_audit: 1,
+		},
+	});
+	let latestDetail = null;
+	function Probe() {
+		latestDetail = vh.useHeldMessageDetails(candidates, {
+			retryDelay: () => 0,
+		});
+		return null;
+	}
+	const root = createRoot(dom.window.document.getElementById("p"));
+	try {
+		await act(() =>
+			root.render(
+				createElement(QueryClientProvider, { client }, createElement(Probe)),
+			),
+		);
+		const deadline = Date.now() + 3000;
+		while (
+			!(
+				fail503 &&
+				latestDetail &&
+				[fail503, failNet, miss404, okItem].every(
+					(i) => latestDetail(i).state !== "loading",
+				)
+			) &&
+			Date.now() < deadline
+		)
+			await act(() => new Promise((r) => setTimeout(r, 5)));
+		assert.equal(attempts[fail503.message_id], 3, "initial + 2 retries on 503");
+		assert.equal(
+			attempts[failNet.message_id],
+			3,
+			"initial + 2 retries on transport null",
+		);
+		assert.equal(
+			attempts[miss404.message_id],
+			1,
+			"404 not retried and not walked to another error",
+		);
+		assert.equal(attempts[okItem.message_id], 1);
+		assert.equal(
+			attempts[infra.message_id] ?? 0,
+			0,
+			"infra hold never looked up",
+		);
+
+		const projected = m.projectHeldMessages(pageItems, new Set(), latestDetail);
+		assert.deepEqual(
+			projected.waiting.map((i) => i.message_id),
+			[okItem.message_id],
+		);
+		assert.deepEqual(projected.history, []);
+		const waitingRevisions = new Set(
+			projected.waiting.map((i) => m.holdInboxRevision(i)),
+		);
+		const excluded = new Set(
+			pageItems
+				.map((i) => m.holdInboxRevision(i))
+				.filter((rev) => !waitingRevisions.has(rev)),
+		);
+		assert.equal(
+			vh.visibleHeldCount({ items: pageItems }, new Set(), excluded),
+			1,
+		);
+	} finally {
+		vh.TeamBridgeOwnerAuditApi.message = originalMessage;
+		await act(() => root.unmount());
+		client.clear();
+		dom.window.close();
+		for (const [k, d] of saved) {
+			if (d) Object.defineProperty(globalThis, k, d);
+			else delete globalThis[k];
+		}
+	}
+});
+
+test("concurrency cap: 24 actionable holds never exceed 4 simultaneous TeamBridgeOwnerAuditApi.message calls", async () => {
+	const { createRoot } = await import("react-dom/client");
+	const { act, createElement } = await import("react");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	const dom = new (await import("jsdom")).JSDOM(
+		"<!doctype html><div id='p'></div>",
+		{ url: "http://localhost" },
+	);
+	const saved = new Map(
+		["window", "document", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"].map(
+			(k) => [k, Object.getOwnPropertyDescriptor(globalThis, k)],
+		),
+	);
+	for (const [k, val] of Object.entries({
+		window: dom.window,
+		document: dom.window.document,
+		HTMLElement: dom.window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	}))
+		Object.defineProperty(globalThis, k, { value: val, configurable: true });
+
+	const items = Array.from({ length: 24 }, (_, i) =>
+		approvalProofFixture({
+			message_id: `bcmsg_cap_${String(i).padStart(2, "0")}`,
+			conversation_id: "bcv_cap",
+			seq: 100 + i,
+		}),
+	);
+	const originalMessage = vh.TeamBridgeOwnerAuditApi.message;
+	let inFlight = 0;
+	let peak = 0;
+	const started = [];
+	const resolvers = new Map();
+	vh.TeamBridgeOwnerAuditApi.message = (_scope, _cid, mid) => {
+		started.push(mid);
+		inFlight++;
+		peak = Math.max(peak, inFlight);
+		return new Promise((resolve) => {
+			resolvers.set(mid, (value) => {
+				inFlight--;
+				resolve(value);
+			});
+		});
+	};
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0 } },
+	});
+	client.setQueryData(vh.radientUserKeys.user(), {
+		account: { id: "account-a" },
+	});
+	client.setQueryData(vh.teamBridgeKeys.statusFor("account-a"), {
+		account_id: "account-a",
+		state: "ready",
+		local: { enabled: true },
+		status: { tenants: [{ tenant_id: "tenant-a" }] },
+	});
+	client.setQueryData(vh.desktopKeys.capabilities, {
+		desktop_available: true,
+		features: {
+			radient: 1,
+			team_bridge_hold_release: 1,
+			team_bridge_owner_audit: 1,
+		},
+	});
+	let latestDetail = null;
+	function Probe() {
+		latestDetail = vh.useHeldMessageDetails(items);
+		return null;
+	}
+	const root = createRoot(dom.window.document.getElementById("p"));
+	try {
+		await act(() =>
+			root.render(
+				createElement(QueryClientProvider, { client }, createElement(Probe)),
+			),
+		);
+		await act(() => new Promise((r) => setTimeout(r, 15)));
+		assert.equal(started.length, 4, "only 4 of 24 lookups start immediately");
+		assert.equal(inFlight, 4);
+
+		let resolvedCount = 0;
+		while (resolvedCount < items.length) {
+			const batch = [...resolvers.entries()].slice(0, 3);
+			assert.ok(batch.length > 0, "queued work progresses");
+			await act(async () => {
+				for (const [mid, resolve] of batch) {
+					resolvers.delete(mid);
+					const item = items.find((i) => i.message_id === mid);
+					const message = lookupMessage(item);
+					resolve({ root: message, message });
+				}
+				await new Promise((r) => setTimeout(r, 5));
+			});
+			resolvedCount += batch.length;
+			assert.ok(inFlight <= 4, `in-flight ${inFlight} never exceeds 4`);
+			assert.ok(peak <= 4, `peak ${peak} never exceeds 4`);
+		}
+		await act(async () => new Promise((r) => setTimeout(r, 15)));
+		assert.equal(peak, 4);
+		assert.equal(started.length, items.length);
+		assert.equal(
+			new Set(started).size,
+			items.length,
+			"each hold looked up once",
+		);
+		assert.ok(items.every((item) => latestDetail(item).state === "ready"));
+	} finally {
+		vh.TeamBridgeOwnerAuditApi.message = originalMessage;
+		await act(() => root.unmount());
+		client.clear();
+		dom.window.close();
+		for (const [k, d] of saved) {
+			if (d) Object.defineProperty(globalThis, k, d);
+			else delete globalThis[k];
 		}
 	}
 });

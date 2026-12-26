@@ -7,9 +7,14 @@ import {
 	useQueryClient,
 } from "@tanstack/react-query";
 import { useRef } from "react";
+import {
+	boundedReadRetryDelayMs,
+	isTransientReadFailure,
+} from "./team-bridge-retry";
 
 export const THREAD_POLL_MS = 8_000;
 export const THREAD_WINDOW_PAGES = 6;
+export const THREAD_READ_MAX_RETRIES = 2;
 
 export type ReplyWindowMode = "desc" | "legacy";
 export type ReplyWindowPage = {
@@ -42,6 +47,31 @@ export function unsupportedReplyWindow(error: unknown): boolean {
 			error.status === 422 &&
 			error.code === "invalid_request")
 	);
+}
+
+/**
+ * Whether a failed thread read may be retried at all. ONLY transient hub /
+ * transport failures (429, 5xx, `status: null` transport) qualify: never mode
+ * negotiation (`UnsupportedReplyWindow` / 422 `invalid_request`, which switches
+ * DESC to legacy), never 401/403/404/409, and never aborts or authority fences.
+ */
+export function isRetryableThreadReadError(error: unknown): boolean {
+	return !unsupportedReplyWindow(error) && isTransientReadFailure(error);
+}
+
+/** TanStack `retry` predicate: at most 2 retries (3 attempts total). */
+export function threadReadRetry(failureCount: number, error: unknown): boolean {
+	return (
+		failureCount < THREAD_READ_MAX_RETRIES && isRetryableThreadReadError(error)
+	);
+}
+
+/** TanStack `retryDelay`: server `retry_after_seconds` / `retryAfterMs` (1s..30s) or 1s/2s backoff. */
+export function threadReadRetryDelay(
+	failureCount: number,
+	error: unknown,
+): number {
+	return boundedReadRetryDelayMs(failureCount, error);
 }
 
 /** The hub sorts EACH page chronologically, even in backward mode. Reverse
@@ -176,7 +206,7 @@ export function useThreadReplyWindow<P extends ReplyWindowPage>({
 	// member reads keep the existing defaults instead of inheriting that policy.
 	enabled?: boolean;
 	retry?: false | ((failureCount: number, error: unknown) => boolean);
-	retryDelay?: number;
+	retryDelay?: number | ((failureCount: number, error: unknown) => number);
 	refetchOnWindowFocus?: boolean;
 	refetchOnReconnect?: boolean;
 	retryOnMount?: boolean;
@@ -402,17 +432,21 @@ export function useThreadReplyWindow<P extends ReplyWindowPage>({
 	});
 	const status =
 		query.error instanceof DesktopControlError ? query.error.status : undefined;
-	// Keep already admitted rows only for a transport/5xx older-page failure.
-	// Auth/epoch/root refusals must retain the existing error presentation, not
-	// silently keep painting a private transcript after permission was refused.
+	// Keep already admitted rows for a transport/5xx older-page failure OR a
+	// transient background refetch/poll failure (429, 5xx, transport): an 8s poll
+	// hitting a shared-budget 429 must never blank a thread that already loaded.
+	// Auth/permission/epoch refusals (401/403/409, plain Error fences) must retain
+	// the error presentation, never silently painting a private transcript after
+	// permission was refused.
 	const keepWindowOnError = Boolean(
 		query.data &&
-			query.isFetchNextPageError &&
-			(status === null ||
-				(typeof status === "number" &&
-					Number.isInteger(status) &&
-					status >= 500 &&
-					status <= 599)),
+			((query.isFetchNextPageError &&
+				(status === null ||
+					(typeof status === "number" &&
+						Number.isInteger(status) &&
+						status >= 500 &&
+						status <= 599))) ||
+				(query.isRefetchError && isTransientReadFailure(query.error))),
 	);
 	return {
 		...query,
