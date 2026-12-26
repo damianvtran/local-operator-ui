@@ -633,9 +633,10 @@ export function AgentDetail({
 }: {
 	profile: ReusableProfile;
 	/**
-	 * The name to PRINT for this definition: her configured name when the record
-	 * is the seat, the registry name otherwise. The registry name still addresses
-	 * every route and test id under this pane - this is what a reader reads.
+	 * The label to PRINT for this definition: her configured name for the seat,
+	 * the localized role label for a pristine built-in seed, the registry name
+	 * otherwise. The registry name stays in `title` and addresses every route
+	 * and test id under this pane.
 	 */
 	displayedName: string;
 	/** The class switch's failure sentence, held by the page (see the control). */
@@ -1025,7 +1026,7 @@ export function AgentDetail({
 								// not the name's (see `agents-sidebar.tsx`), so a short name keeps
 								// the locale's start edge in both directions.
 								dir="auto"
-								title={displayedName}
+								title={profile.name}
 								className={`truncate text-title focus:outline-none ${USER_TEXT_ALIGN}`}
 							>
 								{displayedName}

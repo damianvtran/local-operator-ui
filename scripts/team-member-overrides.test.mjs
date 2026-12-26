@@ -341,8 +341,11 @@ test("the route is a read on its own path, and the probe reads the same route it
 
 const pageBundle = await build({
 	stdin: {
-		contents:
+		contents: [
 			'export { TeamDetail } from "./src/renderer/src/features/agents/components/team-detail";',
+			'export { t } from "./src/i18n/messages";',
+			'export { SEED_ROLE_LABEL_KEYS } from "./src/renderer/src/features/agents/utils/role-label";',
+		].join("\n"),
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -723,9 +726,29 @@ const buttonNamed = (scope, name) =>
 		(button) => button.textContent?.trim() === name,
 	) ?? null;
 
+/* Expected labels come from the same `t` instance and seed map the pane uses,
+ * never from a hardcoded English spelling or a lowercase machine slug. */
+const roleLabel = (slug) =>
+	Object.hasOwn(PAGE.SEED_ROLE_LABEL_KEYS, slug)
+		? PAGE.t(PAGE.SEED_ROLE_LABEL_KEYS[slug])
+		: slug;
+
+const tierAria = (slug) =>
+	PAGE.t("ui.agents.models.override.tier_label", { member: roleLabel(slug) });
+
+const effortAria = (slug) =>
+	PAGE.t("ui.agents.models.override.effort_label", {
+		member: roleLabel(slug),
+	});
+
 const stepper = (container, role, direction) =>
 	container.querySelector(
-		`[aria-label="${direction === "more" ? "One more" : "One fewer"} ${role}"]`,
+		`[aria-label="${PAGE.t(
+			direction === "more"
+				? "ui.agents.teams.action.more_aria"
+				: "ui.agents.teams.action.fewer_aria",
+			{ role: roleLabel(role) },
+		)}"]`,
 	);
 
 /** The manager's overrides hidden behind the form, mounted in edit mode. */
@@ -789,10 +812,12 @@ const readingHeaders = (container) =>
  * things).
  */
 const readingCells = (container, role) => {
+	const expected = roleLabel(role);
 	const row = [
 		...container.querySelectorAll('[aria-label="Model and effort"] tbody tr'),
 	].find(
-		(candidate) => candidate.querySelector("td")?.textContent?.trim() === role,
+		(candidate) =>
+			candidate.querySelector("td")?.textContent?.trim() === expected,
 	);
 	assert.ok(row, `no reading row for ${role}`);
 	return [...row.querySelectorAll("td")].map((cell) => ({
@@ -872,11 +897,11 @@ test("a cleared override reaches the wire as null, and both controls stay mounte
 		assert.equal(cleared.effort, null);
 		assert.match(JSON.stringify(cleared), /"tier":null.*"effort":null/);
 		assert.ok(
-			container.querySelector('[aria-label="Effort tier for coder"]'),
+			container.querySelector(`[aria-label="${tierAria("coder")}"]`),
 			"the tier select is not mounted on a backend that has the route",
 		);
 		assert.ok(
-			container.querySelector('[aria-label="Reasoning effort for reviewer"]'),
+			container.querySelector(`[aria-label="${effortAria("reviewer")}"]`),
 			"the effort select is not mounted on a backend that has the route",
 		);
 	});
@@ -968,9 +993,13 @@ test("an unavailable member is printed with the backend's reason, names no model
 			'[data-testid="team-effective-unavailable"]',
 		);
 		assert.ok(reason, "the reason was not printed");
-		assert.match(
-			reason.textContent ?? "",
-			/^reviewer cannot start: tier 'hi' is not configured/,
+		const refuseReason = READINGS.refuse().members[1].reason;
+		assert.equal(
+			reason.textContent?.trim(),
+			PAGE.t("ui.agents.models.reading.unavailable", {
+				member: roleLabel("reviewer"),
+				reason: refuseReason,
+			}),
 			"the sentence names its member: it sits in a row of its own, and naming is how a reader knows whose it is (design round 2, D11)",
 		);
 		assert.match(
@@ -991,10 +1020,14 @@ test("an unavailable member is printed with the backend's reason, names no model
 			),
 			"the editor did not warn about the saved tier",
 		);
-		assert.match(
-			container.querySelector('[data-testid="team-member-unavailable"]')
-				.textContent ?? "",
-			/Saved setting — reviewer cannot start/,
+		assert.equal(
+			container
+				.querySelector('[data-testid="team-member-unavailable"]')
+				?.textContent?.trim(),
+			PAGE.t("ui.agents.models.reading.unavailable_editor", {
+				member: roleLabel("reviewer"),
+				reason: READINGS.refuse().members[1].reason,
+			}),
 		);
 		assert.match(
 			container.textContent ?? "",
@@ -1043,12 +1076,22 @@ test("a role or a selector that clips keeps its full text readable", async () =>
 			await settle(() => Boolean(readingHeaders(container)?.length)),
 			"the reading table never rendered",
 		);
+		const readingTable = container.querySelector(
+			'[aria-label="Model and effort"]',
+		);
+		const roleCol = readingTable?.querySelector("colgroup col:first-child");
+		assert.ok(
+			roleCol?.classList.contains("w-36") &&
+				!roleCol.classList.contains("w-24"),
+			`D13 Model role column uses w-36 so built-in labels do not collide, got ${roleCol?.className}`,
+		);
 		const titles = [
 			...container.querySelectorAll('[aria-label="Model and effort"] [title]'),
 		].map((el) => el.getAttribute("title"));
+		const expectedRoleTitle = `reviewer · ${roleLabel("reviewer")}`;
 		assert.ok(
-			titles.includes("reviewer"),
-			"the member's own name is not readable when the column clips it",
+			titles.includes(expectedRoleTitle),
+			`the member's slug and full localized label are readable when the column clips it (wanted ${expectedRoleTitle}, got ${JSON.stringify(titles)})`,
 		);
 		assert.ok(
 			titles.includes("anthropic/claude-opus-5-5"),
@@ -1179,7 +1222,7 @@ test("a backend without the route shows no override controls and no reading", as
 			"the probe was never taken",
 		);
 		assert.equal(
-			container.querySelector('[aria-label="Effort tier for coder"]'),
+			container.querySelector(`[aria-label="${tierAria("coder")}"]`),
 			null,
 			"a server without the route must not offer an override it would discard",
 		);
@@ -1209,7 +1252,7 @@ test("a probe that failed for another reason hides the controls and says the rea
 			"a failing probe must not be silent",
 		);
 		assert.equal(
-			container.querySelector('[aria-label="Effort tier for coder"]'),
+			container.querySelector(`[aria-label="${tierAria("coder")}"]`),
 			null,
 		);
 	});
@@ -1222,7 +1265,7 @@ test("an in-flight probe offers nothing and says nothing", async () => {
 			"the probe was never taken",
 		);
 		assert.equal(
-			container.querySelector('[aria-label="Effort tier for coder"]'),
+			container.querySelector(`[aria-label="${tierAria("coder")}"]`),
 			null,
 			"a pending read is not a supported backend (M1)",
 		);

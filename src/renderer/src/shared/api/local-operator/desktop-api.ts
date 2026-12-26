@@ -1813,6 +1813,7 @@ function openStreamTransport(
 	query.set("frontend_replace", "1");
 	if (args.inlineUi === true) {
 		query.set("inline_ui", "1");
+		query.set("inline_ui_image_grid", "1");
 		if (args.inlineUiProviderLogin === true)
 			query.set("inline_ui_provider_login", "1");
 	}

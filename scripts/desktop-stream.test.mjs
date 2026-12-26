@@ -545,6 +545,11 @@ test("stream flags ride subscribe only on literal true and the inline-ui gate", 
 			["1", null, null, null, null, null],
 			"provider login is strict 0/1 and cannot bypass inline UI",
 		);
+		assert.deepEqual(
+			urls.map((url) => new URL(url).searchParams.get("inline_ui_image_grid")),
+			["1", null, null, null, "1", null],
+			"image_grid opt-in rides with inline_ui only",
+		);
 		assert.ok(
 			urls.every((url) => url.includes("frontend_replace=1")),
 			"and the flag this relay DOES fix on the renderer's behalf is untouched",

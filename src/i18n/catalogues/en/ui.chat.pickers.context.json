@@ -3256,6 +3256,57 @@
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
 		"note": "Shown in usage-view.tsx; toast in the usage view surface."
 	},
+	"ui.chat.pickers.usage_view.daily_run_rate": {
+		"role": "row label in a provider card's estimated spend run-rate footer",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Labels the estimated average daily spend rate computed by the backend from the viewer's own recent usage. Not a quota limit or budget cap."
+	},
+	"ui.chat.pickers.usage_view.monthly_run_rate": {
+		"role": "row label in a provider card's estimated spend run-rate footer",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Labels the estimated monthly spend rate computed by the backend from the viewer's own recent usage. Translate as monthly rate, not a billing-cycle allowance."
+	},
+	"ui.chat.pickers.usage_view.run_rate_per_day_amount": {
+		"role": "right-aligned amount value beside the daily run rate label in provider usage",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Pairs an already-formatted currency amount with a compact per-day unit. Keep /day concise (abbreviation is fine where natural).",
+		"placeholders": {
+			"amount": "an already-formatted USD amount including its currency unit, for example 3.50 USD; keep verbatim and do not add a currency symbol"
+		}
+	},
+	"ui.chat.pickers.usage_view.run_rate_per_month_amount": {
+		"role": "right-aligned amount value beside the monthly run rate label in provider usage",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Pairs an already-formatted currency amount with a compact per-month unit. /mo is short for per month; keep it shorter than spelling out a full sentence.",
+		"placeholders": {
+			"amount": "an already-formatted USD amount including its currency unit, for example 105.00 USD; keep verbatim and do not add a currency symbol"
+		}
+	},
+	"ui.chat.pickers.usage_view.key_spend": {
+		"role": "row label for API-key-scoped 30-day spend in provider usage",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Spend on the specific Radient API key, distinct from total organization spend and from the user's personal spend across all keys."
+	},
+	"ui.chat.pickers.usage_view.your_spend": {
+		"role": "row label for the signed-in user's own 30-day spend in provider usage",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "The signed-in user's own spend (second person possessive), explicitly not the total organization or workspace spend."
+	},
+	"ui.chat.pickers.usage_view.spend_run_rates": {
+		"role": "accessible group label for the estimated spend run-rate footer in a provider card",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Screen-reader group name covering both the daily and monthly run-rate rows. Estimates derived from recent spend, never exact billed totals."
+	},
+	"ui.chat.pickers.usage_view.run_rate_key_hint": {
+		"role": "hover tooltip on the estimated spend run-rate footer for API-key scope",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Explains that the daily and monthly estimates come from recent spend on the one API key shown, not the whole organization."
+	},
+	"ui.chat.pickers.usage_view.run_rate_account_hint": {
+		"role": "hover tooltip on the estimated spend run-rate footer for user-account scope",
+		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+		"note": "Explains that the estimates reflect only this signed-in user's own usage rather than the total organization run rate."
+	},
 	"ui.chat.pickers.use_picker_backend.the_backend_needs_more_input_for": {
 		"role": "interface copy",
 		"tone": "Plain, concise product language; preserve the original meaning and technical tokens.",

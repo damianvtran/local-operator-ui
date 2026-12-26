@@ -514,9 +514,12 @@ test("the LIVE agents roster and panes give operator text its own direction (D1)
 		[
 			`${AGENTS}/components/team-detail.tsx`,
 			[
-				"{draft.manager}",
-				"{member.role}",
-				"{memberReading.role}",
+				`{teamMemberLabel(
+					{ role: draft.manager, kind: "agent" },
+					agents,
+				)}`,
+				"{teamMemberLabel(member, agents)}",
+				"{teamMemberLabel(memberReading, agents)}",
 				"{facts.value}",
 			],
 		],
@@ -530,7 +533,12 @@ test("the LIVE agents roster and panes give operator text its own direction (D1)
 		const code = source(path);
 		for (const child of children) {
 			// As a JSX CHILD (`>{child}<`), not a `key={`...${member.role}`}` splice.
-			const escaped = child.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+			// Whitespace between child tokens may wrap across lines (prettier).
+			const escaped = child
+				.trim()
+				.split(/\s+/)
+				.map((part) => part.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))
+				.join("\\s+");
 			const index = code.search(new RegExp(`>\\s*${escaped}\\s*<`)) + 1;
 			assert.ok(index > 0, `${path}: ${child} is still rendered`);
 			assert.match(

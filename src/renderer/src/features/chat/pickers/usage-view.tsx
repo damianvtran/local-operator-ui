@@ -232,7 +232,7 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 					row.subordinate ? "ps-3 text-ink-dim" : "text-ink-muted",
 				)}
 			>
-				{row.limit.label}
+				{row.label}
 			</span>
 			{row.fraction === null ? (
 				// An unmeasurable window gets a DOTTED rule, not an empty track: an
@@ -319,6 +319,19 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 					""
 				)}
 			</span>
+			{row.detail && (
+				/* Vendor composition (period splits, own/team breakdowns) spans the
+				   tracks under the label rather than squeezing the label column or
+				   competing with the fixed-width amount and countdown columns. */
+				<span
+					className={cn(
+						"col-span-4 col-start-2 min-w-0 truncate text-ink-dim text-meta",
+					)}
+					title={row.detail}
+				>
+					{row.detail}
+				</span>
+			)}
 		</li>
 	);
 };
@@ -725,6 +738,48 @@ export const ProviderBlockView: FC<{
 						{block.emptyNote}
 					</p>
 				)
+			)}
+			{block.spendRunRate && (
+				/* Derived estimates, not quota meters: no bars and no status dots,
+				   separated from measured windows by a decorative hairline. */
+				<section
+					className={cn("mt-2 border-hairline border-t pt-2")}
+					aria-label={t("ui.chat.pickers.usage_view.spend_run_rates")}
+					title={
+						block.spendRunRate.scope === "key"
+							? t("ui.chat.pickers.usage_view.run_rate_key_hint")
+							: t("ui.chat.pickers.usage_view.run_rate_account_hint")
+					}
+				>
+					<div
+						className={cn("flex items-baseline justify-between gap-3 py-0.5")}
+					>
+						<span className={cn("text-body-sm text-ink-muted")}>
+							{t("ui.chat.pickers.usage_view.daily_run_rate")}
+						</span>
+						<span
+							className={cn(
+								"font-mono text-mono-sm text-ink-muted tabular-nums",
+							)}
+						>
+							{block.spendRunRate.dailyText}
+						</span>
+					</div>
+					<div
+						className={cn("flex items-baseline justify-between gap-3 py-0.5")}
+					>
+						<span className={cn("text-body-sm text-ink-muted")}>
+							{t("ui.chat.pickers.usage_view.monthly_run_rate")}
+						</span>
+						<span
+							className={cn(
+								"font-mono text-mono-sm text-ink-muted tabular-nums",
+							)}
+						>
+							{block.spendRunRate.monthlyText}
+						</span>
+					</div>
+				</section>
 			)}
 		</section>
 	);

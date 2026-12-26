@@ -164,6 +164,14 @@ export type InlineProviderLogin = {
 		id: string;
 	};
 };
+export type InlineImageGridItem = { src: string; label?: string };
+export type InlineImageGrid = {
+	type: "image_grid";
+	title: string;
+	columns: number;
+	images: InlineImageGridItem[];
+};
+
 export type InlineUi =
 	| CategoryChart
 	| Scatter
@@ -174,8 +182,14 @@ export type InlineUi =
 	| InlineActions
 	| InlinePreferences
 	| InlineComputerSetup
-	| InlineProviderLogin;
-export type InlineUiPlacement = { offset: number; value: InlineUi };
+	| InlineProviderLogin
+	| InlineImageGrid;
+export type InlineUiPlacement = {
+	offset: number;
+	value: InlineUi;
+	/** UTF-16 length of the fallback Markdown this widget replaces, when given. */
+	span?: number;
+};
 export type InlineUiOverlay = { text: string; widgets: InlineUiPlacement[] };
 
 // These bounds are the inline-ui-v1 payload schema, not transcript limits.
@@ -505,6 +519,92 @@ function decodeComputerSetup(
 	};
 }
 
+const MAX_GRID_IMAGES = 16;
+const MAX_GRID_SRC_LENGTH = 1024;
+const MAX_GRID_LABEL_LENGTH = 128;
+
+// Paths never carry control/format/surrogate/private-use codes, bidi overrides,
+// unassigned code points or markup delimiters: those let a model disguise one
+// path as another or break out of a Markdown/URL context when a fallback renders
+// alongside it. Matches Python `unicodedata.category(ch).startswith("C")` per
+// CODE POINT (not UTF-16 code unit), so astral letters and emoji (category So/Lo,
+// e.g. CJK Ext-B or 📊) in filenames stay valid, exactly as core's validator and
+// `project_inline_ui` treat them.
+const GRID_PATH_FORBIDDEN_CHAR_RE = /[\p{C}\P{Assigned}]/u;
+const hasGridPathForbiddenChar = (value: string): boolean =>
+	GRID_PATH_FORBIDDEN_CHAR_RE.test(value);
+
+const hasControlChar = (value: string): boolean => {
+	for (let i = 0; i < value.length; i++) {
+		const c = value.charCodeAt(i);
+		if (c < 0x20 || (c >= 0x7f && c <= 0x9f)) return true;
+	}
+	return false;
+};
+
+function isGridSrc(value: unknown): value is string {
+	// Core's Python validator rejects every category-C format char including
+	// U+FEFF (BOM); JS String.trim() strips U+FEFF, so reject it BEFORE trimming.
+	if (typeof value !== "string" || value.includes("\uFEFF")) return false;
+	const s = value.trim();
+	if (s.length === 0 || s.length > MAX_GRID_SRC_LENGTH) return false;
+	const rooted =
+		(s.startsWith("/") && !s.startsWith("//")) || s.startsWith("~/");
+	if (!rooted) return false;
+	if (s.split("/").includes("..")) return false;
+	if (s.includes("<") || s.includes(">")) return false;
+	return !hasGridPathForbiddenChar(s);
+}
+
+function isGridLabel(value: unknown): value is string {
+	if (typeof value !== "string" || hasControlChar(value)) return false;
+	const t = value.trim();
+	return t.length > 0 && t.length <= MAX_GRID_LABEL_LENGTH;
+}
+
+/** Closed `image_grid` payload: local rooted paths only, normalized on decode. */
+export function decodeImageGrid(
+	record: Record<string, unknown>,
+	title: string,
+): InlineImageGrid | null {
+	if (record.type !== "image_grid" || !isLabel(title)) return null;
+	const { columns: rawColumns, images } = record;
+	let columns = 2;
+	if (rawColumns !== undefined) {
+		if (
+			typeof rawColumns !== "number" ||
+			!Number.isInteger(rawColumns) ||
+			rawColumns < 1 ||
+			rawColumns > 4
+		) {
+			return null;
+		}
+		columns = rawColumns;
+	}
+	if (
+		!Array.isArray(images) ||
+		images.length < 1 ||
+		images.length > MAX_GRID_IMAGES
+	) {
+		return null;
+	}
+	const items: InlineImageGridItem[] = [];
+	for (const raw of images) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+		const item = raw as Record<string, unknown>;
+		if (!Object.keys(item).every((k) => k === "src" || k === "label"))
+			return null;
+		if (!isGridSrc(item.src)) return null;
+		const hasLabel = Object.prototype.hasOwnProperty.call(item, "label");
+		if (hasLabel && !isGridLabel(item.label)) return null;
+		items.push({
+			src: (item.src as string).trim(),
+			...(hasLabel ? { label: (item.label as string).trim() } : {}),
+		});
+	}
+	return { type: "image_grid", title, columns, images: items };
+}
+
 function hasExactOwnKeys(
 	record: Record<string, unknown>,
 	expected: readonly string[],
@@ -624,6 +724,7 @@ function decode(value: unknown): InlineUi | null {
 	// title required by every pre-existing widget type.
 	if (type === "provider-login") return decodeProviderLogin(record);
 	if (!isLabel(title)) return null;
+	if (type === "image_grid") return decodeImageGrid(record, title);
 	if (type === "actions") return decodeActions(title, record);
 	if (type === "preferences") return decodePreferences(title, record);
 	if (type === "computer_setup") return decodeComputerSetup(title, record);
@@ -765,17 +866,33 @@ export function readInlineUi(
 	)
 		return;
 	const widgets: InlineUiPlacement[] = [];
-	let lastOffset = 0;
+	// Track the previous accepted widget's consumed end (`offset + span`) so a
+	// later placement can never overlap an earlier widget's replaced fallback.
+	let lastEnd = 0;
 	for (const raw of overlay.widgets) {
 		if (!raw || typeof raw !== "object") continue;
-		const { offset, payload } = raw as Record<string, unknown>;
+		const { offset, payload, span } = raw as Record<string, unknown>;
 		if (
 			typeof offset !== "number" ||
 			!Number.isInteger(offset) ||
-			offset < lastOffset ||
+			offset < lastEnd ||
 			offset > text.length
 		)
 			continue;
+		if (span !== undefined) {
+			// An invalid span degrades to NO widget rather than a point insert:
+			// dropping `span` alone would paint the grid AND the fallback `F`.
+			if (
+				typeof span !== "number" ||
+				!Number.isInteger(span) ||
+				span < 0 ||
+				offset + span > text.length
+			)
+				continue;
+			const end = offset + span;
+			if (end !== text.length && text[end] !== "\n" && text[end] !== "\r")
+				continue;
+		}
 		// A UTF-16 offset can fall inside a Unicode code point in a malformed
 		// frame. The producer removes a Markdown block, so its boundary is
 		// always the start of a line (or EOF), never inside a prose token.
@@ -788,8 +905,17 @@ export function readInlineUi(
 			continue;
 		const value = decode(payload);
 		if (!value) continue;
-		lastOffset = offset;
-		widgets.push({ offset, value });
+		// Only `image_grid` owns a span (replacing its fallback `F`): a grid with
+		// omitted or zero span would paint the grid AND `F`, while a forged span on
+		// a point widget would swallow prose (or `F`) it never owned.
+		if (value.type === "image_grid" ? !span : span !== undefined) continue;
+		lastEnd = offset + (span ?? 0);
+		// Fixed key order keeps JSON.stringify equality stable across deltas.
+		widgets.push({
+			offset,
+			value,
+			...(span !== undefined ? { span } : {}),
+		});
 	}
 	// Only an explicitly empty v1 row on the snapshot seed path attests
 	// cumulative prose. A non-empty list of invalid widgets is not a seed.

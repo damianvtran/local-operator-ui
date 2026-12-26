@@ -3312,7 +3312,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 								"overflow-y-auto px-5 pt-3",
 								shell === "panel"
 									? "max-h-[min(76vh,760px)] pb-4"
-									: "max-h-[min(60vh,520px)]",
+									: "max-h-[min(60vh,520px)] pb-4",
 								shell === "panel" && suppressOpenFocusRing && "outline-none",
 								// Unconditional for a panel, for the reason the flag exists:
 								// reserving the scrollbar column only when the bar appears slides

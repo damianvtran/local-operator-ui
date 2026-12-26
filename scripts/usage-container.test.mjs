@@ -2678,3 +2678,190 @@ test("a read that lands after the attempt started is not overwritten by the rese
 		client.clear();
 	}
 });
+
+/* -------------------------------- run rates, Radient spend, and bottom inset */
+
+const spendLimit = (over) => ({
+	window: "monthly",
+	status: null,
+	resets_at: null,
+	resets_at_ms: null,
+	tier: "",
+	shared: false,
+	paid_fallback: false,
+	...over,
+	amount: {
+		used: null,
+		limit: null,
+		remaining: null,
+		used_fraction: null,
+		unit: "usd",
+		...(over.amount ?? {}),
+	},
+});
+
+const spendReport = (over = {}) => ({
+	provider: "radient",
+	fetched_at: NOW,
+	identity: "rk-…9c2e",
+	notes: null,
+	consecutive_failures: 0,
+	usage_unavailable: false,
+	next_probe_at_ms: null,
+	credential_invalid: false,
+	age_ms: 0,
+	state: "available",
+	limits: [],
+	...over,
+});
+
+const spendPayload = (reports) => ({
+	reports,
+	source: "cached",
+	fetched_at: NOW,
+});
+
+const RUN_RATE_GROUP = 'section[aria-label="Estimated spend run rates"]';
+
+test("UsageDialog renders run rates, localized spend labels, detail, and pb-4 scroller", () => {
+	const keyReport = spendReport({
+		spend_run_rate: {
+			daily_usd: 3.14,
+			monthly_usd: 92.75,
+			scope: "key",
+			basis: "opaque-estimator-tag",
+			sample_days: 20,
+			as_of_ms: NOW,
+		},
+		limits: [
+			spendLimit({
+				id: "radient:balance",
+				label: "Credit balance (USD)",
+				shared: true,
+				status: "ok",
+				window: "lifetime",
+				amount: { remaining: 42.18 },
+			}),
+			spendLimit({
+				id: "radient:key-spend",
+				// Deliberately not the desktop label: id mapping must win.
+				label: "Wire key label",
+				amount: { used: 84.2 },
+				detail: "Last 30 days · $84.20 own · $312.55 team",
+			}),
+		],
+	});
+	const userReport = spendReport({
+		identity: "user@example.com",
+		spend_run_rate: {
+			daily_usd: 2.05,
+			monthly_usd: 61.9,
+			scope: "account",
+			basis: "opaque-account-tag",
+			sample_days: 18,
+			as_of_ms: NOW,
+		},
+		limits: [
+			spendLimit({
+				id: "radient:user-spend",
+				label: "Wire user label",
+				amount: { used: 61.4 },
+				detail: "Last 30 days · $61.40 own",
+			}),
+		],
+	});
+
+	const markup = renderDialog({
+		payload: spendPayload([keyReport, userReport]),
+		now: NOW,
+	});
+	const rendered = text(markup);
+
+	assert.match(rendered, /Key spend/);
+	assert.doesNotMatch(rendered, /Wire key label/);
+	assert.match(rendered, /Your spend/);
+	assert.doesNotMatch(rendered, /Wire user label/);
+	assert.match(rendered, /42\.18 USD left/);
+	assert.match(rendered, /84\.20 USD/);
+	assert.match(rendered, /Last 30 days · \$84\.20 own · \$312\.55 team/);
+	assert.match(rendered, /Last 30 days · \$61\.40 own/);
+	assert.match(rendered, /Daily run rate/);
+	assert.match(rendered, /3\.14 USD\/day/);
+	assert.match(rendered, /Monthly run rate/);
+	assert.match(rendered, /92\.75 USD\/mo/);
+	assert.match(rendered, /2\.05 USD\/day/);
+	assert.match(rendered, /61\.90 USD\/mo/);
+	// Opaque estimator basis tags never reach the screen.
+	assert.doesNotMatch(rendered, /opaque-estimator-tag|opaque-account-tag/);
+
+	const doc = new JSDOM(markup).window.document;
+	const groups = [...doc.querySelectorAll(RUN_RATE_GROUP)];
+	assert.equal(groups.length, 2);
+	assert.equal(
+		groups[0].getAttribute("title"),
+		"Estimated from recent spend on this API key.",
+	);
+	assert.equal(
+		groups[1].getAttribute("title"),
+		"Estimated from your own recent usage, not total organization spend.",
+	);
+	// Derived estimates never draw meter rows, bars, or status lists.
+	for (const group of groups) {
+		assert.equal(group.querySelectorAll("ul, li").length, 0);
+	}
+
+	// The dialog-shell scroll box keeps its top/side insets and gains pb-4 so the
+	// bottom card does not sit flush against the footer divider rule.
+	const scroller = doc.querySelector("[data-panel-body]");
+	assert.ok(scroller, "dialog body scroller must render");
+	assert.ok(scroller.classList.contains("max-h-[min(60vh,520px)]"));
+	assert.ok(scroller.classList.contains("pb-4"));
+	assert.ok(scroller.classList.contains("px-5"));
+	assert.ok(scroller.classList.contains("pt-3"));
+});
+
+test("UsageDialog omits run-rate footer when spend_run_rate is null, absent, or invalid", () => {
+	const baseLimits = [
+		spendLimit({
+			id: "radient:key-spend",
+			label: "Wire key label",
+			amount: { used: 84.2 },
+		}),
+	];
+	const { spend_run_rate: _ignored, ...noFieldReport } = spendReport({
+		spend_run_rate: null,
+		limits: baseLimits,
+	});
+	const invalidRates = [
+		null,
+		undefined,
+		{ daily_usd: Number.NaN, monthly_usd: 92.75 },
+		{ daily_usd: 3.14, monthly_usd: Number.POSITIVE_INFINITY },
+		{ daily_usd: -0.5, monthly_usd: 92.75 },
+		{ daily_usd: 3.14, monthly_usd: -1 },
+	];
+
+	const cases = [
+		{ ...noFieldReport, limits: baseLimits },
+		...invalidRates.map((spend_run_rate) =>
+			spendReport({ limits: baseLimits, spend_run_rate }),
+		),
+	];
+	for (const reportEntry of cases) {
+		const markup = renderDialog({
+			payload: spendPayload([reportEntry]),
+			now: NOW,
+		});
+		const rendered = text(markup);
+		assert.doesNotMatch(rendered, /Daily run rate/);
+		assert.doesNotMatch(rendered, /Monthly run rate/);
+		assert.equal(
+			new JSDOM(markup).window.document.querySelector(RUN_RATE_GROUP),
+			null,
+		);
+		// The spend row itself and the window tally still render unchanged.
+		assert.match(rendered, /Key spend/);
+		assert.match(rendered, /84\.20 USD/);
+		assert.match(rendered, /1 window/);
+	}
+});

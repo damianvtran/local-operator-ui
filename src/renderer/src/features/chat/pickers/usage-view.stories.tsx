@@ -1185,3 +1185,195 @@ export const ResetOutcomeRefused: Story = {
 		),
 	},
 };
+
+/* -------------------------------------------------------------------------
+ * Spend run rates and Radient key/user spend
+ *
+ * `spend_run_rate` is computed in Python over the viewer's own spend history
+ * and omitted (or null) until its estimator has enough unbroken data. Radient's
+ * spend rows are informational `limits` entries with no `limit`, `remaining`,
+ * or `used_fraction`, so they draw dotted rules and never grade `usage_health`.
+ * ---------------------------------------------------------------------- */
+
+const runRate = (
+	over: Partial<NonNullable<UsageReport["spend_run_rate"]>> = {},
+) => ({
+	daily_usd: 2.85,
+	// Deliberately not 30 * daily_usd: the backend estimator is authoritative.
+	monthly_usd: 84.2,
+	scope: "key" as const,
+	basis: "ewma-14d",
+	sample_days: 21,
+	as_of_ms: NOW - 45_000,
+	...over,
+});
+
+const openrouterSpendRunRateReport = report({
+	provider: "openrouter",
+	identity: "sk-or-…f3a1",
+	fetched_at: NOW - 45_000,
+	spend_run_rate: runRate({ scope: "key" }),
+	limits: [
+		limit({
+			id: "openrouter:balance",
+			label: "Credits balance",
+			amount: amount({ remaining: 27.6, unit: "usd" }),
+			window: "lifetime",
+			status: "ok",
+			detail: "10.00 USD promotional grant remaining",
+		}),
+		limit({
+			id: "openrouter:spend",
+			label: "Key spend",
+			amount: amount({ used: 34.1, unit: "usd" }),
+			window: "lifetime",
+			detail: "$1.24 today · $8.60 this week · $34.10 this month",
+		}),
+		limit({
+			id: "openrouter:total-spend",
+			label: "Total spend",
+			amount: amount({ used: 212.48, unit: "usd" }),
+			window: "lifetime",
+			detail: "",
+		}),
+	],
+});
+
+const radientOauthRunRateReport = report({
+	provider: "radient",
+	identity: "damian@example.com",
+	fetched_at: NOW - 30_000,
+	spend_run_rate: runRate({
+		daily_usd: 2.05,
+		monthly_usd: 61.9,
+		scope: "account",
+		basis: "ewma-14d-account",
+		sample_days: 18,
+	}),
+	limits: [
+		limit({
+			id: "radient:balance",
+			label: "Credit balance (USD)",
+			amount: amount({ remaining: 42.18, unit: "usd" }),
+			window: "lifetime",
+			status: "ok",
+		}),
+		limit({
+			id: "radient:user-spend",
+			label: "Your spend",
+			amount: amount({ used: 61.4, unit: "usd" }),
+			window: "monthly",
+			paid_fallback: false,
+			shared: false,
+			detail: "Last 30 days · $61.40 own",
+		}),
+	],
+});
+
+const radientKeyRunRateReport = report({
+	provider: "radient",
+	identity: "rk-…9c2e",
+	fetched_at: NOW - 60_000,
+	spend_run_rate: runRate({
+		daily_usd: 3.14,
+		monthly_usd: 92.75,
+		scope: "key",
+	}),
+	limits: [
+		limit({
+			id: "radient:balance",
+			label: "Credit balance (USD)",
+			amount: amount({ remaining: 42.18, unit: "usd" }),
+			window: "lifetime",
+			status: "ok",
+		}),
+		limit({
+			id: "radient:key-spend",
+			label: "Key spend",
+			amount: amount({ used: 84.2, unit: "usd" }),
+			window: "monthly",
+			paid_fallback: false,
+			shared: false,
+			detail: "Last 30 days · $84.20 own · $312.55 team",
+		}),
+	],
+});
+
+/** OpenRouter with credits balance, period-split key spend, and key run rates. */
+export const OpenRouterSpendRunRate: Story = {
+	args: {
+		...base,
+		payload: payload([openrouterSpendRunRateReport]),
+	},
+};
+
+/** Radient OAuth: credit balance plus the signed-in user's own spend and rate. */
+export const RadientOauthSpendRunRate: Story = {
+	args: {
+		...base,
+		payload: payload([radientOauthRunRateReport]),
+	},
+};
+
+/** Radient API key: key-scoped 30-day spend with own/team context and run rates. */
+export const RadientKeySpendRunRate: Story = {
+	args: {
+		...base,
+		payload: payload([radientKeyRunRateReport]),
+	},
+};
+
+/** Older backend or insufficient data: no run-rate footer and no `detail` lines. */
+export const SpendRunRateUnavailable: Story = {
+	args: (() => {
+		// Older cached reports omit `spend_run_rate` outright rather than nulling it.
+		const { spend_run_rate: _omittedRunRate, ...radientKeyWithoutRunRate } =
+			radientKeyRunRateReport;
+		return {
+			...base,
+			payload: payload([
+				report({
+					provider: "openrouter",
+					identity: "sk-or-…f3a1",
+					fetched_at: NOW - 45_000,
+					spend_run_rate: null,
+					limits: [
+						limit({
+							id: "openrouter:balance",
+							label: "Credits balance",
+							amount: amount({ remaining: 27.6, unit: "usd" }),
+							window: "lifetime",
+							status: "ok",
+						}),
+						limit({
+							id: "openrouter:spend",
+							label: "Key spend",
+							amount: amount({ used: 34.1, unit: "usd" }),
+							window: "lifetime",
+						}),
+					],
+				}),
+				radientKeyWithoutRunRate,
+			]),
+		};
+	})(),
+};
+
+/**
+ * Enough accounts to overflow the dialog's `min(60vh, 520px)` scroll box, with a
+ * Radient card last: scrolling to the end shows the card's run-rate footer with
+ * the dialog's 16px bottom inset rather than flush against the footer divider.
+ */
+export const SpendRunRatesOverflow: Story = {
+	args: {
+		...base,
+		payload: payload([
+			anthropic,
+			openrouterSpendRunRateReport,
+			openai,
+			radientOauthRunRateReport,
+			deepseek,
+			radientKeyRunRateReport,
+		]),
+	},
+};

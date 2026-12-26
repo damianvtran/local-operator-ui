@@ -390,6 +390,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         Task {
             await self.startRPCServer()
         }
+        // Pre-warm on-device Vision OCR off the startup path so the first `observe(mode: .ocr)`
+        // does not pay the cold-start model compile inside the request (12.8 s in the live app
+        // session, 106.5 s in a headless daemon on a busy host; sub-second once warm). Both
+        // launch paths — the LSUIElement app via applicationDidFinishLaunching and the headless
+        // `agent_tool` daemon via main.swift — reach this once; warmUp is once-per-process.
+        Task.detached(priority: .utility) {
+            await VisionOCREngine.warmUp()
+        }
     }
 
     /// Boots `NSApplication.shared` on the main thread when the first authorized UI/hotkey/wizard
@@ -1931,7 +1939,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                       ticket.isCurrent(epoch: client.readEpoch, generation: client.overlay.stateGeneration),
                       ticket.permits(active: self.leaseManager.statusLease(for: context)),
                       self.axEngine.runningAppPID(target: target) != nil else { return }
-                let anchor = self.axEngine.cursorAnchor(target: target, windowBounds: bounds?.cgRect, scope: scope)
+                // Reading must not move the agent cursor: keep it at its current / last known
+                // point when that still anchors inside the target window, instead of falling
+                // back to the point-less anchor (the window centre). Only a first show, or a
+                // previous point that no longer anchors, lands on the window centre.
+                let anchor = CursorReadAnchor.resolve(
+                    previousPoint: client.overlay.snapshot.cgPoint,
+                    anchorAt: {
+                        self.axEngine.cursorAnchor(
+                            target: target, point: $0, windowBounds: bounds?.cgRect, scope: scope
+                        )
+                    },
+                    fallback: {
+                        self.axEngine.cursorAnchor(target: target, windowBounds: bounds?.cgRect, scope: scope)
+                    }
+                )
                 let text = anchor == nil && scope == .desktop ? self.axEngine.appScopedIntent(target: target, label: label) : label
                 client.overlay.showReading(at: anchor?.point, label: text, ticket: ticket,
                                            scope: scope, target: target, anchor: anchor) { [weak self, weak client] in

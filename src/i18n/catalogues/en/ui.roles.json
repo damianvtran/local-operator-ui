@@ -1,0 +1,14 @@
+{
+	"ui.roles.aida": "Aida",
+	"ui.roles.architect": "Architect",
+	"ui.roles.coder": "Coder",
+	"ui.roles.copy_reviewer": "Copy Reviewer",
+	"ui.roles.designer": "Designer",
+	"ui.roles.librarian": "Librarian",
+	"ui.roles.manager": "Manager",
+	"ui.roles.qa_tester": "QA tester",
+	"ui.roles.reviewer": "Reviewer",
+	"ui.roles.scout": "Scout",
+	"ui.roles.tui_designer": "TUI Designer",
+	"ui.roles.ux_reviewer": "UX Reviewer"
+}

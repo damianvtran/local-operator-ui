@@ -146,7 +146,12 @@ export type MarkdownStyleProps = {
 };
 
 /** Trusted view nodes positioned against this exact Markdown source. */
-export type MarkdownInsert = { offset: number; node: ReactNode };
+export type MarkdownInsert = {
+	offset: number;
+	/** Exclusive end of fallback source replaced by this insert, when given. */
+	endOffset?: number;
+	node: ReactNode;
+};
 
 type MarkdownRendererProps = {
 	checklistMessageId?: string;
@@ -1296,30 +1301,150 @@ const ORDERED_LIST_MARKER = /^\d{1,9}(?=[.)])/;
 /** Insert only into the output AST: references and link evidence still see one
  * Markdown document. Removing a fence can leave adjacent items parsed as one
  * list; split at direct item spans to recover the original top-level boundary. */
-function placeMarkdownInserts(
+export function placeMarkdownInserts(
 	tree: Root,
 	source: string,
 	inserts: readonly MarkdownInsert[],
 ) {
+	const isSpan = (i: number): boolean => {
+		const end = inserts[i].endOffset;
+		return end !== undefined && end > inserts[i].offset;
+	};
+	const hasSpans = inserts.some((_, i) => isSpan(i));
 	const children: Root["children"] = [];
-	let index = 0;
-	const pushBefore = (offset: number) => {
-		while (index < inserts.length && inserts[index].offset <= offset) {
-			children.push({
-				type: "element",
-				tagName: "lo-inline-widget",
-				properties: { index: index++ },
-				children: [],
-			});
+	if (!hasSpans) {
+		// Untouched point-insert path: byte-identical to pre-span placement.
+		let index = 0;
+		const pushBefore = (offset: number) => {
+			while (index < inserts.length && inserts[index].offset <= offset) {
+				children.push({
+					type: "element",
+					tagName: "lo-inline-widget",
+					properties: { index: index++ },
+					children: [],
+				});
+			}
+		};
+		for (const child of tree.children) {
+			const start = child.position?.start.offset;
+			if (start !== undefined) pushBefore(start);
+			if (
+				child.type !== "element" ||
+				(child.tagName !== "ul" && child.tagName !== "ol") ||
+				index === inserts.length
+			) {
+				children.push(child);
+				continue;
+			}
+			let segment: Element = { ...child, children: [] };
+			let itemEnd: number | undefined;
+			for (const item of child.children) {
+				if (item.type === "element" && item.tagName === "li") {
+					const itemStart = item.position?.start.offset;
+					const next = inserts[index]?.offset;
+					if (
+						itemEnd !== undefined &&
+						itemStart !== undefined &&
+						next !== undefined &&
+						next >= itemEnd &&
+						next <= itemStart
+					) {
+						children.push(segment);
+						pushBefore(itemStart);
+						segment = { ...child, children: [] };
+						if (child.tagName === "ol") {
+							const marker = ORDERED_LIST_MARKER.exec(source.slice(itemStart));
+							segment.properties = {
+								...child.properties,
+								start: marker ? Number(marker[0]) : 1,
+							};
+						}
+					}
+					itemEnd = item.position?.end.offset;
+				}
+				segment.children.push(item);
+			}
+			children.push(segment);
+		}
+		pushBefore(source.length);
+		tree.children = children;
+		return;
+	}
+
+	// Span replacement: a span insert's widget is emitted EXACTLY ONCE in place of
+	// its first covered top-level block, and every remaining block inside
+	// `[offset, endOffset)` is swallowed so neither fallback images nor duplicate
+	// titles can paint below the widget. `emitted` prevents `pushPointBefore` or a
+	// later child from ever emitting an insert twice.
+	const emitted = inserts.map(() => false);
+	const pushWidget = (i: number) => {
+		if (emitted[i]) return;
+		emitted[i] = true;
+		children.push({
+			type: "element",
+			tagName: "lo-inline-widget",
+			properties: { index: i },
+			children: [],
+		});
+	};
+	const pushPointBefore = (offset: number) => {
+		for (let i = 0; i < inserts.length; i++) {
+			if (!emitted[i] && !isSpan(i) && inserts[i].offset <= offset) {
+				pushWidget(i);
+			}
 		}
 	};
+	const firstUnemittedPointOffset = (): number | undefined => {
+		for (let i = 0; i < inserts.length; i++) {
+			if (!emitted[i] && !isSpan(i)) return inserts[i].offset;
+		}
+		return undefined;
+	};
+
+	let activeSpanEnd: number | undefined;
 	for (const child of tree.children) {
 		const start = child.position?.start.offset;
-		if (start !== undefined) pushBefore(start);
+		const end = child.position?.end.offset;
+
+		if (activeSpanEnd !== undefined) {
+			// Inter-block whitespace text nodes from remark-rehype carry NO position;
+			// inside an active span they belong to the replaced run and must NOT clear
+			// `activeSpanEnd` (clearing them leaked every `<p><img>` after the first).
+			if (end === undefined) continue;
+			if (
+				end <= activeSpanEnd &&
+				(start === undefined || start < activeSpanEnd)
+			) {
+				continue;
+			}
+			activeSpanEnd = undefined;
+		}
+
+		let covering = -1;
+		if (start !== undefined && end !== undefined) {
+			for (let i = 0; i < inserts.length; i++) {
+				if (!emitted[i] && isSpan(i)) {
+					if (
+						start >= inserts[i].offset &&
+						end <= (inserts[i].endOffset as number)
+					) {
+						covering = i;
+						break;
+					}
+				}
+			}
+		}
+		if (covering !== -1) {
+			pushPointBefore(start as number);
+			pushWidget(covering);
+			activeSpanEnd = inserts[covering].endOffset as number;
+			continue;
+		}
+
+		if (start !== undefined) pushPointBefore(start);
 		if (
 			child.type !== "element" ||
-			(child.tagName !== "ul" && child.tagName !== "ol") ||
-			index === inserts.length
+			(child.tagName !== "ul" && child.tagName !== "ol")
 		) {
 			children.push(child);
 			continue;
@@ -1329,7 +1454,7 @@ function placeMarkdownInserts(
 		for (const item of child.children) {
 			if (item.type === "element" && item.tagName === "li") {
 				const itemStart = item.position?.start.offset;
-				const next = inserts[index]?.offset;
+				const next = firstUnemittedPointOffset();
 				if (
 					itemEnd !== undefined &&
 					itemStart !== undefined &&
@@ -1338,11 +1463,9 @@ function placeMarkdownInserts(
 					next <= itemStart
 				) {
 					children.push(segment);
-					pushBefore(itemStart);
+					pushPointBefore(itemStart);
 					segment = { ...child, children: [] };
 					if (child.tagName === "ol") {
-						// A new list has its own source marker, not the previous
-						// list's continuation number.
 						const marker = ORDERED_LIST_MARKER.exec(source.slice(itemStart));
 						segment.properties = {
 							...child.properties,
@@ -1356,7 +1479,15 @@ function placeMarkdownInserts(
 		}
 		children.push(segment);
 	}
-	pushBefore(source.length);
+	for (let i = 0; i < inserts.length; i++) {
+		// Point inserts past the last top-level block start still emit at document
+		// end. An unemitted span (e.g. a forged range inside a `<blockquote>` that
+		// matched no top-level block) is omitted: no block was swallowed for it, so
+		// appending it here would duplicate the grid below the intact basis prose.
+		if (!emitted[i] && !isSpan(i) && inserts[i].offset <= source.length) {
+			pushWidget(i);
+		}
+	}
 	tree.children = children;
 }
 

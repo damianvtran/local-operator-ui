@@ -1,0 +1,14 @@
+{
+	"ui.roles.aida": "Aida",
+	"ui.roles.architect": "آرکیٹیکٹ",
+	"ui.roles.coder": "کوڈر",
+	"ui.roles.copy_reviewer": "متن ریویور",
+	"ui.roles.designer": "ڈیزائنر",
+	"ui.roles.librarian": "لائبریرین",
+	"ui.roles.manager": "منتظم",
+	"ui.roles.qa_tester": "ٹیسٹر QA",
+	"ui.roles.reviewer": "ریویور",
+	"ui.roles.scout": "محقق",
+	"ui.roles.tui_designer": "ڈیزائنر TUI",
+	"ui.roles.ux_reviewer": "ریویور UX"
+}

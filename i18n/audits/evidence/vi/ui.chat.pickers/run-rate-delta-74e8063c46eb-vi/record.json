@@ -1,0 +1,124 @@
+{
+  "schema": 1,
+  "kind": "independent_delta_i18n_audit",
+  "audit_kind": "linguistic_and_mechanical_delta",
+  "round": 1,
+  "audit_id": "run-rate-delta-74e8063c46eb-vi",
+  "audit_date": "2026-12-26",
+  "date": "2026-12-26",
+  "locale": "vi",
+  "namespace": "ui.chat.pickers",
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "74e8063c46eb",
+    "instance": "74e8063c46eb-rr-vi",
+    "model": "openrouter/moonshotai/kimi-k3.2-flash",
+    "independence": "Independent auditor session 74e8063c46eb (agent i18n-auditor); did not author or modify any translation. Translator was i18n-translator session 0a784929258b. Same served model family is expected (subagents inherit session model); independence is by separate agent and fresh session context.",
+    "independent_from_translator_session": true,
+    "self_audit": false,
+    "human_or_native_speaker_review_claimed": false
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "model": "openrouter/moonshotai/kimi-k3.2-flash",
+    "session": "0a784929258b",
+    "date": "2026-12-26"
+  },
+  "base": "392a4882407c72aaa1781f4bd062ba56a954d23d",
+  "head": "c62531ffcb7b96c7637e789259495aeeeb230f93",
+  "translation_commit": "c62531ffcb7b96c7637e789259495aeeeb230f93",
+  "branch": "feat/spend-run-rates",
+  "pr": 2723,
+  "scope": "Nine-key PR #2723 delta (vi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and vi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+  "key_count": 9,
+  "reviewed_keys": [
+    "ui.chat.pickers.usage_view.daily_run_rate",
+    "ui.chat.pickers.usage_view.monthly_run_rate",
+    "ui.chat.pickers.usage_view.run_rate_per_day_amount",
+    "ui.chat.pickers.usage_view.run_rate_per_month_amount",
+    "ui.chat.pickers.usage_view.key_spend",
+    "ui.chat.pickers.usage_view.your_spend",
+    "ui.chat.pickers.usage_view.spend_run_rates",
+    "ui.chat.pickers.usage_view.run_rate_key_hint",
+    "ui.chat.pickers.usage_view.run_rate_account_hint"
+  ],
+  "unchanged_context_keys_verified": 782,
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.chat.pickers.json",
+      "sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.chat.pickers.context.json",
+      "sha256": "c1d0f0746ead2d71f0f91c36a3e5829913c6bc99c0ecc70428e90a258fa17553"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/vi/ui.chat.pickers.json",
+      "sha256": "58233a28f1c036101c5f6dc3d7fe012e69da3c5342941134376bb531498d3825"
+    }
+  },
+  "style_and_glossary": [
+    {
+      "repo": "local-operator",
+      "path": "i18n/glossary.md",
+      "sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+      "commit": "622e783b35861492c94a3468cd84caa03e05342f"
+    },
+    {
+      "repo": "local-operator",
+      "path": "i18n/style-guides/vi.md",
+      "sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51",
+      "commit": "622e783b35861492c94a3468cd84caa03e05342f"
+    }
+  ],
+  "core_reference_files": [
+    {
+      "repo": "local-operator",
+      "path": "local_operator/i18n/catalogues/vi/providers.openrouter.json",
+      "key": "providers.openrouter.usage.key_spend"
+    },
+    {
+      "repo": "local-operator",
+      "path": "local_operator/i18n/catalogues/en/providers.openrouter.json",
+      "key": "providers.openrouter.usage.key_spend",
+      "value": "Key spend"
+    }
+  ],
+  "mechanical_checks": {
+    "generate_check": "exit 0 — /Users/damian/local-operator-ui/.worktrees/spend-run-rates/src/i18n/keys.gen.ts is byte-identical to a fresh generation.",
+    "check_coverage": "exit 0 — coverage-check: ok — 11 gated language(s) over 212 namespace(s); 0 allowed key(s) remain across 0 pair(s) (shrink-only; see i18n/coverage-allowance.json).",
+    "check_duplicates": "exit 0 — check-duplicates: ok — 2783 file(s) scanned, 0 duplicate key(s)",
+    "context_parity": "exit 0 — context-parity: ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json).",
+    "check_strings": "exit 0 — check-strings.mjs: ok — 2199 file(s) scanned, 0 literal(s) at or below the baseline; 13 literal(s) in the data shapes, all listed in i18n/literal-allowance.json (shrink-only)",
+    "desktop_tests": "exit 0 — 181 passed, 0 failed across locale-parity, bidi-isolation, runtime, usage-view",
+    "ledger_check_before": "exit 1 (expected pre-audit pending rows) — 22 finding(s) across 2332 ledger entries; all 22 are status pending / no auditor on the 11 target rows, 0 stale hashes"
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": {
+    "blocker": [],
+    "major": [],
+    "minor": [],
+    "nit": []
+  },
+  "severity_counts": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "nit": 0
+  },
+  "verification_companion_path": "i18n/audits/evidence/vi/ui.chat.pickers/run-rate-delta-74e8063c46eb-vi/verification.json",
+  "artifacts": [
+    {
+      "path": "i18n/audits/evidence/vi/ui.chat.pickers/run-rate-delta-74e8063c46eb-vi/mechanical.json",
+      "sha256": "ee3ea29eb9a9e15f67cfae9aba6022731cd47949139a202a752112066458a569"
+    },
+    {
+      "path": "i18n/audits/evidence/vi/ui.chat.pickers/run-rate-delta-74e8063c46eb-vi/report.md",
+      "sha256": "4ebf26a7397179cbc44b65e819957329835c04b797e0796348f39672d22df770"
+    }
+  ],
+  "not_executed": [
+    "No rendered-frame or live-app capture was taken for this nine-key delta by the i18n auditor; verification is source-level (ICU AST parse, placeholder parity, NFC, character/bidi scan, real translate()+fribidi for RTL, mechanical i18n gates) and linguistic. Rendered label-fit screenshots belong to the designer pass."
+  ]
+}

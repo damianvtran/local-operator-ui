@@ -1,4 +1,5 @@
 import type { HubTeam, HubTeamMember } from "@shared/api/radient/types";
+import { bareStarterRoleLabel } from "../../agents/utils/role-label";
 import {
 	hubDisplayName,
 	normalizeHubKey,
@@ -55,7 +56,11 @@ export type RosterMemberNode = {
 	id: string;
 	/** Raw trimmed role handle from wire data. */
 	role: string;
-	/** Catalogue display name for teams, raw trimmed `role` otherwise. */
+	/**
+	 * Catalogue display name for teams; for non-team leaves the localized
+	 * built-in starter role label when `role` is an exact seed slug, raw
+	 * `role` otherwise. `role` itself always stays canonical.
+	 */
 	displayName: string;
 	/** Raw trimmed kind string (may be empty). */
 	kind: string;
@@ -354,7 +359,7 @@ const buildLevel = (
 			return {
 				id: nodeId,
 				role: slot.role,
-				displayName: slot.role,
+				displayName: bareStarterRoleLabel(slot.role) ?? slot.role,
 				kind: slot.kind,
 				isTeam: false,
 				count: slot.count,

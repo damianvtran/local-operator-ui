@@ -12867,6 +12867,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 			const query = new URLSearchParams();
 			if (request.inlineUi === true) {
 				query.set("inline_ui", "1");
+				query.set("inline_ui_image_grid", "1");
 				if (request.inlineUiProviderLogin === true)
 					query.set("inline_ui_provider_login", "1");
 			}
@@ -12944,6 +12945,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 			const query = new URLSearchParams();
 			if (request.inlineUi === true) {
 				query.set("inline_ui", "1");
+				query.set("inline_ui_image_grid", "1");
 				if (request.inlineUiProviderLogin === true)
 					query.set("inline_ui_provider_login", "1");
 			}
@@ -13062,6 +13064,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 			query.set("diff_bindings", "1");
 			if (request.inlineUi === true) {
 				query.set("inline_ui", "1");
+				query.set("inline_ui_image_grid", "1");
 				if (request.inlineUiProviderLogin === true)
 					query.set("inline_ui_provider_login", "1");
 			}

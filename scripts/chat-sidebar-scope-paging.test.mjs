@@ -13,6 +13,8 @@ const DESKTOP_API_IMPORT_RE = /@shared\/api\/local-operator\/desktop-api/;
 const ECHO_HOOK_IMPORT_RE = /@shared\/hooks\/use-canonical-session/;
 const ARCHIVED_RE = /archived/;
 const BODY_FOCUS_RE = /document\.body\.focus\(\)/;
+const HEAD_KEEP_OPEN_RE =
+	/keepIds:\s*\[\s*\.\.\.\(state\.activeSessionId === null/;
 const COLLAPSE_FILTER_RE =
 	/!owned\.has\(row\.session_id\)[\s\S]{0,200}?fromHeadPage\.has\(row\.session_id\)[\s\S]{0,200}?row\.session_id === active/;
 const WITHHELD_CLAMP_RE =
@@ -1813,10 +1815,9 @@ test("the truncation sentence is the withdrawn path's alone, gated on the capabi
 });
 
 test("the open conversation is kept in membership, and a collapse drops a group's own rows (R3, U5)", () => {
-	assert.ok(
-		STORE_SRC.includes(
-			"keepIds: [\n\t\t\t\t\t\t\t\t...(state.activeSessionId === null",
-		),
+	assert.match(
+		STORE_SRC,
+		HEAD_KEEP_OPEN_RE,
 		"the head answer is told which row it may not drop",
 	);
 	assert.ok(

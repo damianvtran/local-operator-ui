@@ -821,17 +821,148 @@ export function ledgerName(record: TranscriptRecord): string {
 }
 
 /**
+ * What a build derived, kept so the NEXT build of nearly the same record list
+ * can rebuild only the one span that changed (see `rebuildRowsFromSpan`).
+ *
+ * The spans are `walkTurns`' partition of `records`: contiguous ranges whose
+ * closure state RESETS at every span opening, so a span's election and
+ * prominence facts are a pure function of the records inside its own range.
+ * That is the invariant the incremental rebuild rests on.
+ */
+type RowBuildFacts = {
+	/** The records array these facts describe (the `records` argument). */
+	records: readonly TranscriptRecord[];
+	/** The rows the build produced; also the WeakMap key that carries them. */
+	rows: readonly Row[];
+	spans: TurnSpan[];
+	/** Record index of the row that took `forkPoint`, or -1 when none did. */
+	forkIndex: number;
+	forkedAt: number | undefined;
+	/** Per span: how many rows precede its first record. */
+	rowStart: number[];
+	/** Per span: the `previous` record in force at its first record. */
+	previousAtStart: (TranscriptRecord | null)[];
+};
+
+const rowBuildFacts = new WeakMap<readonly Row[], RowBuildFacts>();
+
+/**
+ * Hand the build facts of `previousRows` to a successor array produced WITHOUT
+ * a rebuild — `projectTranscriptRows`' streaming fast path, which replaces only
+ * the tail record (a streaming assistant carrying visible text on BOTH sides;
+ * `projectTranscriptRows` documents why neither the span partition nor any
+ * election can move under that precondition) and shallow-copies the row list.
+ * Without the carry the next structural change would miss the cache and rebuild
+ * every row — the O(N) work the cache exists to skip.
+ */
+export function carryRowBuildFacts(
+	previousRows: readonly Row[],
+	nextRows: readonly Row[],
+	nextRecords: readonly TranscriptRecord[],
+): void {
+	const facts = rowBuildFacts.get(previousRows);
+	if (!facts || facts.records.length !== nextRecords.length) return;
+	rowBuildFacts.set(nextRows, {
+		...facts,
+		rows: nextRows,
+		records: nextRecords,
+	});
+}
+
+/**
+ * The row for one record — its gap tier, closure, prominence and fork mark —
+ * from the running state of the walk loop. Shared by the full build and the
+ * span-suffix rebuild so the two cannot drift.
+ */
+function deriveRow(
+	record: TranscriptRecord,
+	previous: TranscriptRecord | null,
+	closesTurn: boolean,
+	prominentProse: boolean,
+	pendingFork: number | undefined,
+	reusable: Map<string, Row>,
+): { row: Row; forkPoint: boolean } {
+	const traceLike = isTraceLike(record);
+	const previousTrace = previous !== null && isTraceLike(previous);
+	let gap: Row["gap"] = "item";
+	if (!previous) gap = "first";
+	else if (record.kind === "user" || previous.kind === "user") gap = "turn";
+	else if (traceLike && previousTrace) gap = "trace";
+	/*
+	 * A caption INSIDE a row makes the gap above that row the thing the eye
+	 * measures first, and design round 1 raised it to a `mark` tier for exactly
+	 * that reason: 8px above the row against the caption's own 4px to its chunk
+	 * left the line reading as a note on the paragraph above it, so the marked
+	 * row took the ramp's 12px between-components step instead.
+	 *
+	 * THAT TIER IS GONE, because it no longer differs from anything. §D1 sets
+	 * every gap inside a turn to 12px, so `item` IS 12px now - the same value,
+	 * for the same reason, decided once. A distinct tier whose two entries are
+	 * the same class string is a second name for one decision, and it is the kind
+	 * of second name that later drifts: the assertion that used to police the
+	 * raise ("mark >= item * 1.5") is unreachable at these values.
+	 */
+	// Elect on the full journal before windowing. An optimistic send belongs
+	// to this session even if the local clock trails the owner's clock.
+	const forkPoint =
+		pendingFork !== undefined &&
+		record.kind === "user" &&
+		!record.askReply &&
+		(record.local === true ||
+			record.provisional === true ||
+			(record.journalTs ?? record.ts / 1000) >= pendingFork);
+	const prior = reusable.get(record.id);
+	const row =
+		prior &&
+		prior.record === record &&
+		prior.gap === gap &&
+		prior.closesTurn === closesTurn &&
+		Boolean(prior.forkPoint) === forkPoint &&
+		Boolean(prior.prominentProse) === prominentProse
+			? prior
+			: {
+					record,
+					gap,
+					closesTurn,
+					prominentProse,
+					...(forkPoint ? { forkPoint } : {}),
+				};
+	return { row, forkPoint };
+}
+
+/**
  * Row wrappers are reused across builds when the record AND its layout facts
  * (avatar, gap) are unchanged. The reducer already hands back the same record
  * object for untouched rows; without this pass every commit would still mint
  * a fresh wrapper per row and defeat the memo on `TranscriptRow`, which is
  * exactly what the render counter showed (rows x commits, not 1 per delta).
+ *
+ * And on top of object reuse, the WALK itself is incremental: when the rows
+ * were built from a previous `records` array that shares a pointer-identical
+ * prefix with this one (the streaming tail, a live tool row, a settled row —
+ * every per-event change that is not a page merge), only the span that holds
+ * the first differing record is re-walked and the rows before it are reused
+ * as-is (`rebuildRowsFromSpan`). Otherwise this is the full build it always
+ * was.
  */
 export function buildRows(
 	records: TranscriptRecord[],
 	previousRows: Row[],
 	forkedAt?: number,
 ): Row[] {
+	const cached =
+		previousRows.length > 0 && records.length > 0
+			? rowBuildFacts.get(previousRows)
+			: undefined;
+	if (
+		cached !== undefined &&
+		cached.rows === previousRows &&
+		cached.spans.length > 0 &&
+		cached.forkedAt === forkedAt
+	) {
+		const rebuilt = rebuildRowsFromSpan(records, previousRows, cached);
+		if (rebuilt !== null) return rebuilt;
+	}
 	const reusable = new Map(previousRows.map((row) => [row.record.id, row]));
 	const rows: Row[] = [];
 	const spans = walkTurns(records, (record) => record);
@@ -845,57 +976,33 @@ export function buildRows(
 	// nor downgrade the gap tier of the row after it.
 	let previous: TranscriptRecord | null = null;
 	let pendingFork = forkedAt;
-	for (const record of records) {
+	let forkIndex = -1;
+	const rowStart: number[] = new Array(spans.length).fill(0);
+	const previousAtStart: (TranscriptRecord | null)[] = new Array(
+		spans.length,
+	).fill(null);
+	let spanCursor = 0;
+	for (let index = 0; index < records.length; index += 1) {
+		if (spanCursor < spans.length && spans[spanCursor].openingIndex === index) {
+			rowStart[spanCursor] = rows.length;
+			previousAtStart[spanCursor] = previous;
+			spanCursor += 1;
+		}
+		const record = records[index];
 		if (!paintsSomething(record)) continue;
-		const traceLike = isTraceLike(record);
-		const previousTrace = previous !== null && isTraceLike(previous);
-		let gap: Row["gap"] = "item";
-		if (!previous) gap = "first";
-		else if (record.kind === "user" || previous.kind === "user") gap = "turn";
-		else if (traceLike && previousTrace) gap = "trace";
-		/*
-		 * A caption INSIDE a row makes the gap above that row the thing the eye
-		 * measures first, and design round 1 raised it to a `mark` tier for exactly
-		 * that reason: 8px above the row against the caption's own 4px to its chunk
-		 * left the line reading as a note on the paragraph above it, so the marked
-		 * row took the ramp's 12px between-components step instead.
-		 *
-		 * THAT TIER IS GONE, because it no longer differs from anything. §D1 sets
-		 * every gap inside a turn to 12px, so `item` IS 12px now - the same value,
-		 * for the same reason, decided once. A distinct tier whose two entries are
-		 * the same class string is a second name for one decision, and it is the kind
-		 * of second name that later drifts: the assertion that used to police the
-		 * raise ("mark >= item * 1.5") is unreachable at these values.
-		 */
-		const closesTurn = closingAnswers.has(record.id);
-		const prominentProse = prominentProseSet.has(record.id);
-		// Elect on the full journal before windowing. An optimistic send belongs
-		// to this session even if the local clock trails the owner's clock.
-		const forkPoint =
-			pendingFork !== undefined &&
-			record.kind === "user" &&
-			!record.askReply &&
-			(record.local === true ||
-				record.provisional === true ||
-				(record.journalTs ?? record.ts / 1000) >= pendingFork);
-		if (forkPoint) pendingFork = undefined;
-		const prior = reusable.get(record.id);
-		rows.push(
-			prior &&
-				prior.record === record &&
-				prior.gap === gap &&
-				prior.closesTurn === closesTurn &&
-				Boolean(prior.forkPoint) === forkPoint &&
-				Boolean(prior.prominentProse) === prominentProse
-				? prior
-				: {
-						record,
-						gap,
-						closesTurn,
-						prominentProse,
-						...(forkPoint ? { forkPoint } : {}),
-					},
+		const derived = deriveRow(
+			record,
+			previous,
+			closingAnswers.has(record.id),
+			prominentProseSet.has(record.id),
+			pendingFork,
+			reusable,
 		);
+		if (derived.forkPoint) {
+			pendingFork = undefined;
+			forkIndex = index;
+		}
+		rows.push(derived.row);
 		/*
 		 * A quiet call NEVER becomes `previous`: the row paints nothing
 		 * (`TranscriptRow` drops it), so the row after it must take its gap from
@@ -906,6 +1013,141 @@ export function buildRows(
 		 */
 		if (!isQuietTurnCall(record)) previous = record;
 	}
+	rowBuildFacts.set(rows, {
+		records,
+		rows,
+		spans,
+		forkIndex,
+		forkedAt,
+		rowStart,
+		previousAtStart,
+	});
+	return rows;
+}
+
+/**
+ * Rebuild only from the span OPEN at the first record that differs from the
+ * previous build (the span holding `firstDiff - 1`; the last span when the
+ * tail was appended to or removed from), reusing every row before its start and
+ * every unchanged row object after it.
+ *
+ * WHAT IT RELIES ON, stated where the invariant lives:
+ *  - `walkTurns` opens a span with ALL closure state reset, and a span's
+ *    closing election / prominence facts read only that span's own records, so
+ *    a change inside span k cannot move anything in spans < k;
+ *  - the changed span itself (and the spans after it, which are re-walked over
+ *    the suffix) are recomputed from its opening with the same `walkTurns`,
+ *    `deriveRow` and reusable-row rules as the full build — the rows produced
+ *    are the rows the full build produces for the same input.
+ *
+ * Returns null when the cache cannot apply (caller falls back to the full build).
+ */
+function rebuildRowsFromSpan(
+	records: TranscriptRecord[],
+	previousRows: Row[],
+	cached: RowBuildFacts,
+): Row[] | null {
+	const previousRecords = cached.records;
+	const shared = Math.min(previousRecords.length, records.length);
+	let firstDiff = 0;
+	while (
+		firstDiff < shared &&
+		previousRecords[firstDiff] === records[firstDiff]
+	) {
+		firstDiff += 1;
+	}
+	/*
+	 * Rebuild from the span that is OPEN after processing `firstDiff - 1`: the
+	 * walk state there is identical to the previous build's, and that span may
+	 * extend, shrink or flush differently from `firstDiff` on. Looking up the
+	 * span CONTAINING `firstDiff` instead would miss the case that span k opens
+	 * AT `firstDiff` (a removed opening user row lets span k-1 run on through
+	 * what used to be span k) — a differential check caught exactly that.
+	 * `firstDiff === 0` rebuilds from the head; a pure append resolves to the
+	 * last span (its openingIndex, not the appended index).
+	 */
+	let spanIndex: number;
+	if (firstDiff === 0) {
+		spanIndex = 0;
+	} else {
+		const probe = firstDiff - 1;
+		let lo = 0;
+		let hi = cached.spans.length - 1;
+		while (lo < hi) {
+			const mid = (lo + hi + 1) >> 1;
+			if (cached.spans[mid].openingIndex <= probe) lo = mid;
+			else hi = mid - 1;
+		}
+		spanIndex = lo;
+	}
+	const startIndex = cached.spans[spanIndex].openingIndex;
+	const rowStartAtSpan = cached.rowStart[spanIndex];
+	const relativeSpans = walkTurns(
+		records.slice(startIndex),
+		(record) => record,
+	);
+	if (relativeSpans.length === 0) return null;
+	const suffixSpans: TurnSpan[] = relativeSpans.map((span) => ({
+		...span,
+		openingIndex: span.openingIndex + startIndex,
+		endIndex: span.endIndex + startIndex,
+		openingUserIndex:
+			span.openingUserIndex === null
+				? null
+				: span.openingUserIndex + startIndex,
+	}));
+	const closingAnswers = new Set<string>();
+	for (const span of suffixSpans) {
+		if (span.closingAnswerId !== null) closingAnswers.add(span.closingAnswerId);
+	}
+	const prominentProseSet = collectProminentProseIds(records, suffixSpans);
+	const rows: Row[] = previousRows.slice(0, rowStartAtSpan);
+	const reusable = new Map<string, Row>();
+	for (let i = rowStartAtSpan; i < previousRows.length; i += 1) {
+		reusable.set(previousRows[i].record.id, previousRows[i]);
+	}
+	const forkConsumed = cached.forkIndex !== -1 && cached.forkIndex < startIndex;
+	let forkIndex = forkConsumed ? cached.forkIndex : -1;
+	let pendingFork = forkConsumed ? undefined : cached.forkedAt;
+	let previous = cached.previousAtStart[spanIndex];
+	const rowStart = cached.rowStart.slice(0, spanIndex);
+	const previousAtStart = cached.previousAtStart.slice(0, spanIndex);
+	let spanCursor = 0;
+	for (let index = startIndex; index < records.length; index += 1) {
+		if (
+			spanCursor < suffixSpans.length &&
+			suffixSpans[spanCursor].openingIndex === index
+		) {
+			rowStart.push(rows.length);
+			previousAtStart.push(previous);
+			spanCursor += 1;
+		}
+		const record = records[index];
+		if (!paintsSomething(record)) continue;
+		const derived = deriveRow(
+			record,
+			previous,
+			closingAnswers.has(record.id),
+			prominentProseSet.has(record.id),
+			pendingFork,
+			reusable,
+		);
+		if (derived.forkPoint) {
+			pendingFork = undefined;
+			forkIndex = index;
+		}
+		rows.push(derived.row);
+		if (!isQuietTurnCall(record)) previous = record;
+	}
+	rowBuildFacts.set(rows, {
+		records,
+		rows,
+		spans: cached.spans.slice(0, spanIndex).concat(suffixSpans),
+		forkIndex,
+		forkedAt: cached.forkedAt,
+		rowStart,
+		previousAtStart,
+	});
 	return rows;
 }
 

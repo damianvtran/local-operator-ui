@@ -23,6 +23,7 @@ const RE_QA_SQUAD = /QA Squad/;
 const RE_CYCLE_NOTE = /Already shown above/;
 const RE_MISSING_EXTERNAL = /Missing External/;
 const RE_MANAGER_FR = /Responsable-FR/;
+const RE_MANAGER_WORD = /Responsable/;
 const RE_TEAM_FR = /Equipe-FR/;
 const RE_AGENT_FR = /Agent-FR/;
 const RE_CYCLE_FR = /Deja-affiche-FR/;
@@ -1335,6 +1336,113 @@ test("PublicTeamsLibrary passes full catalogueTeams so search-filtered parent te
 			else delete globalThis[key];
 		}
 		globalThis.IS_REACT_ACT_ENVIRONMENT = previous.actEnvironment;
+	}
+});
+
+test("built-in manager seed slugs localize on org chart and gallery while raw stays canonical", async () => {
+	const started = lib.localeStore.currentLocale();
+	const seedTeam = makeTeam({
+		manager: "architect",
+		members: [{ role: "coder", kind: "agent", count: 1 }],
+	});
+	// Data/tree shape stays canonical and unchanged in shape.
+	assert.deepEqual(lib.buildTeamRosterTree(seedTeam).manager, {
+		raw: "architect",
+		isGeneric: false,
+	});
+	assert.equal(seedTeam.manager, "architect");
+
+	try {
+		await act(async () => {
+			lib.localeStore.setLocale("fr");
+		});
+
+		const seedMount = await mountElement(
+			React.createElement(lib.TeamRosterOrgChart, { team: seedTeam }),
+		);
+		try {
+			const mgr = seedMount.document.querySelector(
+				'[data-roster-node="manager"]',
+			);
+			assert.equal(
+				mgr.querySelector("bdi")?.textContent,
+				"Architecte",
+				"fr built-in manager renders localized label on org chart",
+			);
+			assert.match(mgr.textContent, RE_MANAGER_WORD);
+		} finally {
+			await seedMount.teardown();
+		}
+
+		const customTeam = makeTeam({
+			manager: "platform-lead",
+			members: [{ role: "coder", kind: "agent", count: 1 }],
+		});
+		const customMount = await mountElement(
+			React.createElement(lib.TeamRosterOrgChart, { team: customTeam }),
+		);
+		try {
+			assert.equal(
+				customMount.document.querySelector('[data-roster-node="manager"] bdi')
+					?.textContent,
+				"platform-lead",
+				"custom manager handle stays byte-identical on org chart",
+			);
+		} finally {
+			await customMount.teardown();
+		}
+
+		// Gallery managerLabel (rendered in the card's sr-only facts) matches too.
+		const galleryFacts = async (manager) => {
+			const mounted = await mountElement(
+				React.createElement(lib.TeamGalleryItem, {
+					team: makeTeam({ manager }),
+					actions: null,
+				}),
+			);
+			try {
+				const btn = mounted.document.querySelector("button[aria-describedby]");
+				const described = mounted.document.getElementById(
+					btn.getAttribute("aria-describedby"),
+				);
+				const srOnly = described.querySelector("span.sr-only");
+				return srOnly.textContent;
+			} finally {
+				await mounted.teardown();
+			}
+		};
+		const seedFacts = await galleryFacts("architect");
+		assert.ok(
+			seedFacts.includes("Architecte") && !seedFacts.includes("architect"),
+			`gallery managerLabel localizes built-in architect in fr: ${seedFacts}`,
+		);
+		const customFacts = await galleryFacts("platform-lead");
+		assert.ok(
+			customFacts.includes("platform-lead"),
+			`gallery managerLabel keeps custom handle literal: ${customFacts}`,
+		);
+
+		// Generic "manager" keeps its existing localized caption without raw slug.
+		const genericTeam = makeTeam({
+			manager: "manager",
+			members: [{ role: "coder", kind: "agent", count: 1 }],
+		});
+		const genericMount = await mountElement(
+			React.createElement(lib.TeamRosterOrgChart, { team: genericTeam }),
+		);
+		try {
+			const mgr = genericMount.document.querySelector(
+				'[data-roster-node="manager"]',
+			);
+			assert.equal(mgr.querySelector("bdi"), null);
+			assert.match(mgr.textContent, RE_MANAGER_WORD);
+		} finally {
+			await genericMount.teardown();
+		}
+	} finally {
+		await act(async () => {
+			lib.localeStore.setLocale(started);
+		});
 	}
 });
 

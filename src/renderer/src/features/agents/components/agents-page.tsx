@@ -33,10 +33,7 @@
  * chooses the configured default, and the strip names it.
  */
 
-import {
-	displayNameFor,
-	useAidaDisplayName,
-} from "@features/aida/use-aida-target";
+import { useAidaDisplayName } from "@features/aida/use-aida-target";
 import {
 	CHAT_COLUMN_CONTAINER,
 	CHAT_COLUMN_INSET,
@@ -124,6 +121,7 @@ import {
 import { registerTeamProposalReview } from "../team-proposal-review";
 import { CLASS_LABEL, classOf } from "../utils/agent-class";
 import { agentDescriptionText } from "../utils/agent-description";
+import { profileRoleLabel } from "../utils/role-label";
 import { AgentCreate, AgentDetail } from "./agent-detail";
 import {
 	DetailSkeleton,
@@ -481,14 +479,14 @@ function AgentsPageContent() {
 	 * shipped default when the backend is older or the read is in flight.
 	 */
 	const aidaName = useAidaDisplayName();
-	const printName = useCallback(
-		(name: string) => displayNameFor(name, aidaName),
+	const profileLabel = useCallback(
+		(row: ReusableProfile) => profileRoleLabel(row, aidaName),
 		[aidaName],
 	);
 
 	const agentRows = useMemo(
-		() => propsFilter(profiles.data, search, scope, printName),
-		[profiles.data, search, scope, printName],
+		() => propsFilter(profiles.data, search, scope, profileLabel),
+		[profiles.data, search, scope, profileLabel],
 	);
 	const teamRows = useMemo(
 		() => teamsFilter(teams.data, search),
@@ -1258,7 +1256,7 @@ function AgentsPageContent() {
 								rows={rows}
 								name={creating ? null : selected}
 								teamMode={teamMode}
-								printName={printName}
+								aidaName={aidaName}
 								marked={
 									new Map(marks.map((mark) => [targetKey(mark), mark.created]))
 								}
@@ -1716,7 +1714,7 @@ function AgentsPageContent() {
 										<AgentDetail
 											key={profileEditorIdentity(profileDetail.data)}
 											profile={profileDetail.data}
-											displayedName={printName(profileDetail.data.name)}
+											displayedName={profileLabel(profileDetail.data)}
 											classNotice={
 												classNotice?.name === profileDetail.data.name
 													? classNotice.copy
@@ -2156,9 +2154,9 @@ function Roster({
 	rows,
 	name,
 	teamMode,
+	aidaName,
 	marked,
 	pending,
-	printName,
 	onOpen,
 }: {
 	rows: readonly (ReusableProfile | ReusableTeam)[];
@@ -2168,20 +2166,20 @@ function Roster({
 	name: string | null;
 	teamMode: boolean;
 	marked: Map<string, boolean>;
-	/** The name a row PRINTS; every id, route and mark still keys on `row.name`. */
-	printName: (name: string) => string;
+	/** Aida's persona display name; every id, route and mark still keys on `row.name`. */
+	aidaName: string;
 	onOpen: (name: string) => void;
 }) {
 	const refs = useRef(new Map<string, HTMLButtonElement>());
 	const [focused, setFocused] = useState<string | null>(name);
 	/*
-	 * The READABLE name for a row: a team's label, or her configured name for the
-	 * seat; every other agent row renders its own name unchanged. Identity stays
-	 * `row.name` - the testid, the selection and the URL all read it. One function
-	 * because the visible name and the tooltip must be the same words.
+	 * The READABLE label for a row: a team's label, Aida's configured persona
+	 * name, a pristine built-in seed's localized role label, or a custom row's
+	 * own label/name unchanged. Identity stays `row.name` — the testid, the
+	 * selection, the tooltip slug and the URL all keep reading it.
 	 */
 	const rowLabel = (row: ReusableProfile | ReusableTeam) =>
-		"members" in row ? teamDisplayName(row) : printName(row.name);
+		"members" in row ? teamDisplayName(row) : profileRoleLabel(row, aidaName);
 
 	const move = (from: string, delta: number) => {
 		const index = rows.findIndex((row) => row.name === from);
@@ -2223,6 +2221,11 @@ function Roster({
 				 * below share this value so the two cannot word one row two ways.
 				 */
 				const blurb = isProfile ? agentDescriptionText(row) : row.description;
+				const label = rowLabel(row);
+				// Keep the registry slug in the tooltip when the label differs, so the
+				// addressable name stays discoverable beside the localized label.
+				const tooltipName =
+					isProfile && label !== row.name ? `${row.name} · ${label}` : label;
 				return (
 					<li key={row.name}>
 						<button
@@ -2242,7 +2245,7 @@ function Roster({
 							 * identifier reachable without giving the count its own line back,
 							 * which is what made rows 57 px.
 							 */
-							title={blurb ? `${rowLabel(row)} - ${blurb}` : rowLabel(row)}
+							title={blurb ? `${tooltipName} - ${blurb}` : tooltipName}
 							className={cn(
 								"flex min-h-12 w-full flex-col items-start gap-0.5 rounded-md px-2 py-1.5 text-start hover:bg-row-hover",
 								/*
@@ -2383,7 +2386,7 @@ function propsFilter(
 	rows: readonly ReusableProfile[] | undefined,
 	search: string,
 	scope: Scope,
-	printName: (name: string) => string,
+	labelFor: (row: ReusableProfile) => string,
 ): ReusableProfile[] {
 	const needle = search.trim().toLowerCase();
 	return (rows ?? []).filter((row) => {
@@ -2405,7 +2408,7 @@ function propsFilter(
 		 * the skills filter already follows for its translated source word.
 		 */
 		return (
-			printName(row.name).toLowerCase().includes(needle) ||
+			labelFor(row).toLowerCase().includes(needle) ||
 			row.name.toLowerCase().includes(needle) ||
 			agentDescriptionText(row).toLowerCase().includes(needle)
 		);

@@ -296,8 +296,19 @@ export function projectInlineAsks(
 	items: readonly InlineAsk[],
 	records: readonly TranscriptRecord[],
 	prior = EMPTY_LAYOUT.queueCards,
+	/**
+	 * The caller's already-known answer to
+	 * `records.some(row => row.kind === "ask_response")` (the transcript
+	 * projection carries it across a streaming token); absent asks the scan.
+	 * Only consulted for the empty-feed shortcut — a pending item still walks
+	 * the records to place its card.
+	 */
+	hasAskResponse?: boolean,
 ): InlineAskLayout {
-	if (!items.length && !records.some((row) => row.kind === "ask_response"))
+	if (
+		!items.length &&
+		!(hasAskResponse ?? records.some((row) => row.kind === "ask_response"))
+	)
 		return EMPTY_LAYOUT;
 	// Loading a prefix doesn't dissolve a server-condensed span: it still owns
 	// the whole-span summary, anchor, and load-more control. Keep cards in their

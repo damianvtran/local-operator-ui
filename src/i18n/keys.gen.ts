@@ -184,6 +184,7 @@ import arUiProvidersBedrock from "./catalogues/ar/ui.providers.bedrock.json";
 import arUiProviders from "./catalogues/ar/ui.providers.json";
 import arUiProvidersStoredKey from "./catalogues/ar/ui.providers.stored_key.json";
 import arUiRecovery from "./catalogues/ar/ui.recovery.json";
+import arUiRoles from "./catalogues/ar/ui.roles.json";
 import arUiSchedulesErrors from "./catalogues/ar/ui.schedules.errors.json";
 import arUiSchedules from "./catalogues/ar/ui.schedules.json";
 import arUiSchedulesMonitors from "./catalogues/ar/ui.schedules.monitors.json";
@@ -397,6 +398,7 @@ import enUiProvidersBedrock from "./catalogues/en/ui.providers.bedrock.json";
 import enUiProviders from "./catalogues/en/ui.providers.json";
 import enUiProvidersStoredKey from "./catalogues/en/ui.providers.stored_key.json";
 import enUiRecovery from "./catalogues/en/ui.recovery.json";
+import enUiRoles from "./catalogues/en/ui.roles.json";
 import enUiSchedulesErrors from "./catalogues/en/ui.schedules.errors.json";
 import enUiSchedules from "./catalogues/en/ui.schedules.json";
 import enUiSchedulesMonitors from "./catalogues/en/ui.schedules.monitors.json";
@@ -610,6 +612,7 @@ import esUiProvidersBedrock from "./catalogues/es/ui.providers.bedrock.json";
 import esUiProviders from "./catalogues/es/ui.providers.json";
 import esUiProvidersStoredKey from "./catalogues/es/ui.providers.stored_key.json";
 import esUiRecovery from "./catalogues/es/ui.recovery.json";
+import esUiRoles from "./catalogues/es/ui.roles.json";
 import esUiSchedulesErrors from "./catalogues/es/ui.schedules.errors.json";
 import esUiSchedules from "./catalogues/es/ui.schedules.json";
 import esUiSchedulesMonitors from "./catalogues/es/ui.schedules.monitors.json";
@@ -823,6 +826,7 @@ import frUiProvidersBedrock from "./catalogues/fr/ui.providers.bedrock.json";
 import frUiProviders from "./catalogues/fr/ui.providers.json";
 import frUiProvidersStoredKey from "./catalogues/fr/ui.providers.stored_key.json";
 import frUiRecovery from "./catalogues/fr/ui.recovery.json";
+import frUiRoles from "./catalogues/fr/ui.roles.json";
 import frUiSchedulesErrors from "./catalogues/fr/ui.schedules.errors.json";
 import frUiSchedules from "./catalogues/fr/ui.schedules.json";
 import frUiSchedulesMonitors from "./catalogues/fr/ui.schedules.monitors.json";
@@ -1036,6 +1040,7 @@ import hiUiProvidersBedrock from "./catalogues/hi/ui.providers.bedrock.json";
 import hiUiProviders from "./catalogues/hi/ui.providers.json";
 import hiUiProvidersStoredKey from "./catalogues/hi/ui.providers.stored_key.json";
 import hiUiRecovery from "./catalogues/hi/ui.recovery.json";
+import hiUiRoles from "./catalogues/hi/ui.roles.json";
 import hiUiSchedulesErrors from "./catalogues/hi/ui.schedules.errors.json";
 import hiUiSchedules from "./catalogues/hi/ui.schedules.json";
 import hiUiSchedulesMonitors from "./catalogues/hi/ui.schedules.monitors.json";
@@ -1249,6 +1254,7 @@ import koUiProvidersBedrock from "./catalogues/ko/ui.providers.bedrock.json";
 import koUiProviders from "./catalogues/ko/ui.providers.json";
 import koUiProvidersStoredKey from "./catalogues/ko/ui.providers.stored_key.json";
 import koUiRecovery from "./catalogues/ko/ui.recovery.json";
+import koUiRoles from "./catalogues/ko/ui.roles.json";
 import koUiSchedulesErrors from "./catalogues/ko/ui.schedules.errors.json";
 import koUiSchedules from "./catalogues/ko/ui.schedules.json";
 import koUiSchedulesMonitors from "./catalogues/ko/ui.schedules.monitors.json";
@@ -1462,6 +1468,7 @@ import ptUiProvidersBedrock from "./catalogues/pt/ui.providers.bedrock.json";
 import ptUiProviders from "./catalogues/pt/ui.providers.json";
 import ptUiProvidersStoredKey from "./catalogues/pt/ui.providers.stored_key.json";
 import ptUiRecovery from "./catalogues/pt/ui.recovery.json";
+import ptUiRoles from "./catalogues/pt/ui.roles.json";
 import ptUiSchedulesErrors from "./catalogues/pt/ui.schedules.errors.json";
 import ptUiSchedules from "./catalogues/pt/ui.schedules.json";
 import ptUiSchedulesMonitors from "./catalogues/pt/ui.schedules.monitors.json";
@@ -1675,6 +1682,7 @@ import ruUiProvidersBedrock from "./catalogues/ru/ui.providers.bedrock.json";
 import ruUiProviders from "./catalogues/ru/ui.providers.json";
 import ruUiProvidersStoredKey from "./catalogues/ru/ui.providers.stored_key.json";
 import ruUiRecovery from "./catalogues/ru/ui.recovery.json";
+import ruUiRoles from "./catalogues/ru/ui.roles.json";
 import ruUiSchedulesErrors from "./catalogues/ru/ui.schedules.errors.json";
 import ruUiSchedules from "./catalogues/ru/ui.schedules.json";
 import ruUiSchedulesMonitors from "./catalogues/ru/ui.schedules.monitors.json";
@@ -1888,6 +1896,7 @@ import ukUiProvidersBedrock from "./catalogues/uk/ui.providers.bedrock.json";
 import ukUiProviders from "./catalogues/uk/ui.providers.json";
 import ukUiProvidersStoredKey from "./catalogues/uk/ui.providers.stored_key.json";
 import ukUiRecovery from "./catalogues/uk/ui.recovery.json";
+import ukUiRoles from "./catalogues/uk/ui.roles.json";
 import ukUiSchedulesErrors from "./catalogues/uk/ui.schedules.errors.json";
 import ukUiSchedules from "./catalogues/uk/ui.schedules.json";
 import ukUiSchedulesMonitors from "./catalogues/uk/ui.schedules.monitors.json";
@@ -2101,6 +2110,7 @@ import urUiProvidersBedrock from "./catalogues/ur/ui.providers.bedrock.json";
 import urUiProviders from "./catalogues/ur/ui.providers.json";
 import urUiProvidersStoredKey from "./catalogues/ur/ui.providers.stored_key.json";
 import urUiRecovery from "./catalogues/ur/ui.recovery.json";
+import urUiRoles from "./catalogues/ur/ui.roles.json";
 import urUiSchedulesErrors from "./catalogues/ur/ui.schedules.errors.json";
 import urUiSchedules from "./catalogues/ur/ui.schedules.json";
 import urUiSchedulesMonitors from "./catalogues/ur/ui.schedules.monitors.json";
@@ -2314,6 +2324,7 @@ import viUiProvidersBedrock from "./catalogues/vi/ui.providers.bedrock.json";
 import viUiProviders from "./catalogues/vi/ui.providers.json";
 import viUiProvidersStoredKey from "./catalogues/vi/ui.providers.stored_key.json";
 import viUiRecovery from "./catalogues/vi/ui.recovery.json";
+import viUiRoles from "./catalogues/vi/ui.roles.json";
 import viUiSchedulesErrors from "./catalogues/vi/ui.schedules.errors.json";
 import viUiSchedules from "./catalogues/vi/ui.schedules.json";
 import viUiSchedulesMonitors from "./catalogues/vi/ui.schedules.monitors.json";
@@ -2527,6 +2538,7 @@ import zhCNUiProvidersBedrock from "./catalogues/zh-CN/ui.providers.bedrock.json
 import zhCNUiProviders from "./catalogues/zh-CN/ui.providers.json";
 import zhCNUiProvidersStoredKey from "./catalogues/zh-CN/ui.providers.stored_key.json";
 import zhCNUiRecovery from "./catalogues/zh-CN/ui.recovery.json";
+import zhCNUiRoles from "./catalogues/zh-CN/ui.roles.json";
 import zhCNUiSchedulesErrors from "./catalogues/zh-CN/ui.schedules.errors.json";
 import zhCNUiSchedules from "./catalogues/zh-CN/ui.schedules.json";
 import zhCNUiSchedulesMonitors from "./catalogues/zh-CN/ui.schedules.monitors.json";
@@ -2743,6 +2755,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiProviders,
 	...enUiProvidersStoredKey,
 	...enUiRecovery,
+	...enUiRoles,
 	...enUiSchedulesErrors,
 	...enUiSchedules,
 	...enUiSchedulesMonitors,
@@ -2963,6 +2976,7 @@ export const bundledCatalogues: Readonly<
 		...arUiProviders,
 		...arUiProvidersStoredKey,
 		...arUiRecovery,
+		...arUiRoles,
 		...arUiSchedulesErrors,
 		...arUiSchedules,
 		...arUiSchedulesMonitors,
@@ -3179,6 +3193,7 @@ export const bundledCatalogues: Readonly<
 		...esUiProviders,
 		...esUiProvidersStoredKey,
 		...esUiRecovery,
+		...esUiRoles,
 		...esUiSchedulesErrors,
 		...esUiSchedules,
 		...esUiSchedulesMonitors,
@@ -3394,6 +3409,7 @@ export const bundledCatalogues: Readonly<
 		...frUiProviders,
 		...frUiProvidersStoredKey,
 		...frUiRecovery,
+		...frUiRoles,
 		...frUiSchedulesErrors,
 		...frUiSchedules,
 		...frUiSchedulesMonitors,
@@ -3609,6 +3625,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiProviders,
 		...hiUiProvidersStoredKey,
 		...hiUiRecovery,
+		...hiUiRoles,
 		...hiUiSchedulesErrors,
 		...hiUiSchedules,
 		...hiUiSchedulesMonitors,
@@ -3824,6 +3841,7 @@ export const bundledCatalogues: Readonly<
 		...koUiProviders,
 		...koUiProvidersStoredKey,
 		...koUiRecovery,
+		...koUiRoles,
 		...koUiSchedulesErrors,
 		...koUiSchedules,
 		...koUiSchedulesMonitors,
@@ -4039,6 +4057,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiProviders,
 		...ptUiProvidersStoredKey,
 		...ptUiRecovery,
+		...ptUiRoles,
 		...ptUiSchedulesErrors,
 		...ptUiSchedules,
 		...ptUiSchedulesMonitors,
@@ -4254,6 +4273,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiProviders,
 		...ruUiProvidersStoredKey,
 		...ruUiRecovery,
+		...ruUiRoles,
 		...ruUiSchedulesErrors,
 		...ruUiSchedules,
 		...ruUiSchedulesMonitors,
@@ -4469,6 +4489,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiProviders,
 		...ukUiProvidersStoredKey,
 		...ukUiRecovery,
+		...ukUiRoles,
 		...ukUiSchedulesErrors,
 		...ukUiSchedules,
 		...ukUiSchedulesMonitors,
@@ -4684,6 +4705,7 @@ export const bundledCatalogues: Readonly<
 		...urUiProviders,
 		...urUiProvidersStoredKey,
 		...urUiRecovery,
+		...urUiRoles,
 		...urUiSchedulesErrors,
 		...urUiSchedules,
 		...urUiSchedulesMonitors,
@@ -4899,6 +4921,7 @@ export const bundledCatalogues: Readonly<
 		...viUiProviders,
 		...viUiProvidersStoredKey,
 		...viUiRecovery,
+		...viUiRoles,
 		...viUiSchedulesErrors,
 		...viUiSchedules,
 		...viUiSchedulesMonitors,
@@ -5114,6 +5137,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiProviders,
 		...zhCNUiProvidersStoredKey,
 		...zhCNUiRecovery,
+		...zhCNUiRoles,
 		...zhCNUiSchedulesErrors,
 		...zhCNUiSchedules,
 		...zhCNUiSchedulesMonitors,
@@ -10059,8 +10083,11 @@ export type MessageParams = {
 	"ui.chat.pickers.usage_view.asking_providers": undefined;
 	"ui.chat.pickers.usage_view.checking_for_an_updated_usage_report": undefined;
 	"ui.chat.pickers.usage_view.checking_provider_usage": undefined;
+	"ui.chat.pickers.usage_view.daily_run_rate": undefined;
 	"ui.chat.pickers.usage_view.getting_fresh_usage_from_providers": undefined;
+	"ui.chat.pickers.usage_view.key_spend": undefined;
 	"ui.chat.pickers.usage_view.loading_provider_usage": undefined;
+	"ui.chat.pickers.usage_view.monthly_run_rate": undefined;
 	"ui.chat.pickers.usage_view.near_limit": undefined;
 	"ui.chat.pickers.usage_view.no_limit_reported": undefined;
 	"ui.chat.pickers.usage_view.no_usage_reports_sign_in_to_a_provider_that_publishes_quota_then_ask_pro": undefined;
@@ -10071,8 +10098,14 @@ export type MessageParams = {
 	"ui.chat.pickers.usage_view.report_list": undefined;
 	"ui.chat.pickers.usage_view.resets_in": undefined;
 	"ui.chat.pickers.usage_view.retrying": { errortext: string };
+	"ui.chat.pickers.usage_view.run_rate_account_hint": undefined;
+	"ui.chat.pickers.usage_view.run_rate_key_hint": undefined;
+	"ui.chat.pickers.usage_view.run_rate_per_day_amount": { amount: string };
+	"ui.chat.pickers.usage_view.run_rate_per_month_amount": { amount: string };
+	"ui.chat.pickers.usage_view.spend_run_rates": undefined;
 	"ui.chat.pickers.usage_view.usage_unavailable": undefined;
 	"ui.chat.pickers.usage_view.within_limit": undefined;
+	"ui.chat.pickers.usage_view.your_spend": undefined;
 	"ui.chat.pickers.usage_view_model.cached": undefined;
 	"ui.chat.pickers.usage_view_model.credits": undefined;
 	"ui.chat.pickers.usage_view_model.d_ago": { trunc: number };
@@ -15798,6 +15831,18 @@ export type MessageParams = {
 	"ui.recovery.send.still_offline": { time: string };
 	"ui.recovery.send.use_local_failed": { brand: string };
 	"ui.recovery.send.use_local_failed_detail": { brand: string; detail: string };
+	"ui.roles.aida": undefined;
+	"ui.roles.architect": undefined;
+	"ui.roles.coder": undefined;
+	"ui.roles.copy_reviewer": undefined;
+	"ui.roles.designer": undefined;
+	"ui.roles.librarian": undefined;
+	"ui.roles.manager": undefined;
+	"ui.roles.qa_tester": undefined;
+	"ui.roles.reviewer": undefined;
+	"ui.roles.scout": undefined;
+	"ui.roles.tui_designer": undefined;
+	"ui.roles.ux_reviewer": undefined;
 	"ui.schedules.errors.agent_id_missing": undefined;
 	"ui.schedules.errors.agent_id_required": undefined;
 	"ui.schedules.errors.base_url_missing": undefined;

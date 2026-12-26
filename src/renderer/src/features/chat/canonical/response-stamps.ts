@@ -227,21 +227,27 @@ function sameStampFacts(
 	a: readonly TranscriptRecord[],
 	b: readonly TranscriptRecord[],
 ): boolean {
-	return (
-		a === b ||
-		(a.length === b.length &&
-			a.every((record, i) => {
-				const next = b[i];
-				return (
-					record === next ||
-					(record.kind === "assistant" &&
-						record.streaming &&
-						next.kind === "assistant" &&
-						next.streaming &&
-						record.id === next.id)
-				);
-			}))
-	);
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	// A plain indexed loop, not `every`: this runs once per streamed token over
+	// the whole held window, and the common shape is a pointer-identical prefix
+	// with only a live streaming tail replaced — a tight identity compare (the
+	// same scan `projectTranscriptRows`' fast path makes) costs ~3us at 6,000
+	// rows against ~50us for the callback form.
+	for (let i = 0; i < a.length; i += 1) {
+		const record = a[i];
+		const next = b[i];
+		if (record === next) continue;
+		if (
+			record.kind !== "assistant" ||
+			!record.streaming ||
+			next.kind !== "assistant" ||
+			!next.streaming ||
+			record.id !== next.id
+		)
+			return false;
+	}
+	return true;
 }
 
 /** One selector per pane. Token-only commits do not rerun the election. */

@@ -1,5 +1,6 @@
 import type { HubTeam, HubTeamMember } from "@shared/api/radient/types";
 import { formatDate, t } from "@shared/i18n";
+import { bareStarterRoleLabel } from "../../agents/utils/role-label";
 import { commentAge } from "../comment-age";
 import type { OrgTeamCatalogue } from "./team-roster-tree";
 
@@ -33,12 +34,19 @@ export const memberCount = (team: HubTeam): number =>
  *
  * A slot of one is the common case, which is why `1` is dropped: "screener ×3,
  * analyst" reads as a roster, "screener ×3, analyst ×1" as a spreadsheet.
+ *
+ * Non-team slots that name a built-in seed role print that role's localized
+ * label (pure `t()` lookup at call time; callers subscribe via
+ * `useI18nLocale()`). Team slots and non-seed roles stay verbatim.
  */
 export const slotLabel = (
 	slot: HubTeamMember,
 	catalogue?: OrgTeamCatalogue,
 ): string => {
-	const name = catalogue?.slotName(slot) ?? slot.role;
+	const isTeam = slot.kind?.trim().toLowerCase() === "team";
+	const name = isTeam
+		? (catalogue?.slotName(slot) ?? slot.role)
+		: (bareStarterRoleLabel(slot.role) ?? slot.role);
 	return slot.count > 1 ? `${name} ×${slot.count}` : name;
 };
 

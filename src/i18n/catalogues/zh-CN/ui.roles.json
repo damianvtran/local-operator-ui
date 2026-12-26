@@ -1,0 +1,14 @@
+{
+	"ui.roles.aida": "Aida",
+	"ui.roles.architect": "架构师",
+	"ui.roles.coder": "程序员",
+	"ui.roles.copy_reviewer": "文案审查员",
+	"ui.roles.designer": "设计师",
+	"ui.roles.librarian": "Librarian",
+	"ui.roles.manager": "管理者",
+	"ui.roles.qa_tester": "QA测试员",
+	"ui.roles.reviewer": "代码审查员",
+	"ui.roles.scout": "探索者",
+	"ui.roles.tui_designer": "TUI设计师",
+	"ui.roles.ux_reviewer": "UX审查员"
+}

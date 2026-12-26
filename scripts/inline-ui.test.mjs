@@ -968,12 +968,14 @@ test(
 				});
 				dispose();
 				const query = {
-					...(inlineUi ? { inline_ui: "1" } : {}),
+					...(inlineUi ? { inline_ui: "1", inline_ui_image_grid: "1" } : {}),
 					...(inlineUi && providerLogin
 						? { inline_ui_provider_login: "1" }
 						: {}),
 				};
-				const optedOutQuery = inlineUi ? { inline_ui: "1" } : {};
+				const optedOutQuery = inlineUi
+					? { inline_ui: "1", inline_ui_image_grid: "1" }
+					: {};
 				assert.deepEqual(requests.splice(0), [
 					{ path: basePath, query, method: "GET", json: undefined },
 					{
