@@ -31709,33 +31709,15 @@
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
 			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "6c73b14932a2012767fa38ff0f207d3f1ba5a8c78273043f5688673faf28191e",
+			"target_sha256": "6d33a220ae93bd008b618e4ea2ac3bc3a44ac4d6dfd6c8b5c3db5b9e55331760",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"note": "Remediated 2 MINOR orthography findings (Éstimé -> Estimé in usage_view.run_rate_key_hint and run_rate_account_hint) from audit 74e8063c46eb-rr-fr; other keys unchanged. Awaiting independent i18n-auditor re-audit."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
-					"result": "clean-with-findings",
-					"instance": "74e8063c46eb-rr-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 2,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-fr.json",
-					"receipt_sha256": "974687ff34c2c9180974c6bf216ef9f9c2c4cb8c040409f3b7c55887d92f6fd4",
-					"scope": "Nine-key PR #2723 delta (fr): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and fr style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "2 MINOR orthography: 'Éstimé' -> 'Estimé' in run_rate_key_hint & run_rate_account_hint (stray acute on initial E; meaning/vous register intact). 0 BLOCKER/MAJOR; ICU/placeholders, NFC, key_spend verbatim, /jour & /mois OK. Receipt 74e8063c46eb-rr-fr."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -32105,6 +32087,30 @@
 							"receipt_sha256": "f462f52c4548cca860583b541ab2a0765e826c0f65c7298af6bde511377a60bb",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (373.77/218.23); the full label reuses the shipped 'En faire aussi...' phrase. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "6c73b14932a2012767fa38ff0f207d3f1ba5a8c78273043f5688673faf28191e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean-with-findings",
+							"instance": "74e8063c46eb-rr-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 2,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-fr.json",
+							"receipt_sha256": "974687ff34c2c9180974c6bf216ef9f9c2c4cb8c040409f3b7c55887d92f6fd4",
+							"scope": "Nine-key PR #2723 delta (fr): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and fr style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "2 MINOR orthography: 'Éstimé' -> 'Estimé' in run_rate_key_hint & run_rate_account_hint (stray acute on initial E; meaning/vous register intact). 0 BLOCKER/MAJOR; ICU/placeholders, NFC, key_spend verbatim, /jour & /mois OK. Receipt 74e8063c46eb-rr-fr."
 						}
 					],
 					"status": "audited"
