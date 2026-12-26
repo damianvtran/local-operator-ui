@@ -221,6 +221,11 @@ const TEXT =
 	"I noticed the favicon for the local operator site is low res when pulled by the local operator UI";
 
 function reset() {
+	// One-shot deadline refusals: these cases assert retention AFTER a failed
+	// attempt and queue one response per press, so they opt out of the send
+	// path's automatic transient-retry horizon (as composer-send-failure does).
+	module.__resetAdmissionSignals?.();
+	module.__setSendRetryTimingsForTests?.({ horizonMs: 0 });
 	calls.length = 0;
 	echoes.length = 0;
 	responses.length = 0;
