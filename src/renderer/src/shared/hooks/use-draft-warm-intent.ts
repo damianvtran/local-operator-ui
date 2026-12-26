@@ -24,6 +24,9 @@ export function useDraftWarmIntent(
 	const enabled = useCanonicalSessionsStore(
 		(state) => !!key && state.draftWarmable,
 	);
+	// A minted id may have opened while unattended. Only a fresh edit can
+	// spend that missed opportunity; restoring the window is not intent.
+	const deferredWarm = useRef<((id: string) => void) | null>(null);
 	const frame = useRef<number | null>(null);
 	const cancelWarm = useCallback(() => {
 		if (frame.current !== null) cancelAnimationFrame(frame.current);
@@ -36,7 +39,11 @@ export function useDraftWarmIntent(
 			!windowAttention.attended()
 		)
 			return;
-		if (!sessionId && (!enabled || !key || !needsDraftWarm(key))) return;
+		if (
+			!sessionId &&
+			(!enabled || !key || (!deferredWarm.current && !needsDraftWarm(key)))
+		)
+			return;
 		const run = () => {
 			frame.current = null;
 			if (document.hidden || !windowAttention.attended()) return;
@@ -55,7 +62,7 @@ export function useDraftWarmIntent(
 				state.cwd === cwd &&
 				state.drafts[key]?.createRequestId === selection
 			) {
-				rearmActiveDraftWarm(key);
+				rearmActiveDraftWarm(key, deferredWarm.current);
 			}
 		};
 		frame.current = requestAnimationFrame(() => {
@@ -110,5 +117,5 @@ export function useDraftWarmIntent(
 		draft?.pending || draft?.sessionId || draft?.peer
 			? undefined
 			: draft?.warmId;
-	return { warmDraftId, onComposerInput, cancelWarm };
+	return { warmDraftId, onComposerInput, cancelWarm, deferredWarm };
 }

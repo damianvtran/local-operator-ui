@@ -754,16 +754,13 @@ function SessionPanel({
 	 * earlier warm would be cancelled without engaging anything.
 	 */
 	const cwd = useCanonicalSessionsStore((state) => state.cwd);
-	const { warmDraftId, onComposerInput, cancelWarm } = useDraftWarmIntent(
-		draftKey ? draft : undefined,
-		cwd,
-		sessionId,
-		warm,
-	);
+	const { warmDraftId, onComposerInput, cancelWarm, deferredWarm } =
+		useDraftWarmIntent(draftKey ? draft : undefined, cwd, sessionId, warm);
 	useDraftWarmSession(
 		warmDraftId,
 		canonical.subscriptionId,
 		panelCapabilities.data,
+		deferredWarm,
 	);
 	const input = useRef<MessageInputHandle>(null);
 	// Use this pane's handle, not a document-wide textarea lookup: another chat

@@ -120,10 +120,15 @@ function Pane({ identity, sessionId, draft, cwd }) {
 	});
 	composer = useDraftWarmIntent(draft, cwd, sessionId, warm);
 	const { warmDraftId } = composer;
-	useDraftWarmSession(warmDraftId, subscriptionId, {
-		desktop_available: true,
-		features: { session_draft_warm: 1 },
-	});
+	useDraftWarmSession(
+		warmDraftId,
+		subscriptionId,
+		{
+			desktop_available: true,
+			features: { session_draft_warm: 1 },
+		},
+		composer.deferredWarm,
+	);
 	return h(
 		"ul",
 		{ "data-identity": identity },
@@ -452,6 +457,47 @@ test("retry needs an edit; retarget supersedes an outstanding mint and Send neve
 	assert.equal(store.getState().drafts[key].warmId, undefined);
 	await create(app, 0, WARM_ID);
 	await finish(app, 0, WARM_ID, admission);
+});
+
+test("a stream opened while minimized warms once on a new edit, not on restore", async (t) => {
+	const app = mount(t);
+	await stage();
+	await app.render();
+	const key = store.getState().activeDraftKey;
+	await edit(key, "a");
+	await afterPaint();
+	const bridge = app.streams.get(WARM_ID);
+	// Unattended stream frames flush on the timer backstop, not rAF.
+	// Keep timers created before the open on their real clock so teardown
+	// can still clear them (including the stream's initial snapshot timer).
+	const schedule = window.setTimeout.bind(window);
+	let flush;
+	const timer = t.mock.method(window, "setTimeout", (fn, ms, ...args) => {
+		if (ms !== 250) return schedule(fn, ms, ...args);
+		flush = fn;
+		return -1;
+	});
+	windowAttention.setWindowAttended(false);
+	try {
+		await app.open(WARM_ID);
+		await act(async () => flush());
+	} finally {
+		timer.mock.restore();
+		windowAttention.setWindowAttended(true);
+	}
+	await afterPaint();
+	assert.deepEqual(app.warms, []);
+	await edit(key, "ab");
+	await paint();
+	assert.deepEqual(app.warms, []);
+	await edit(key, "abc");
+	await paint();
+	assert.deepEqual(app.warms, [WARM_ID]);
+	await edit(key, "abcd");
+	await afterPaint();
+	assert.deepEqual(app.warms, [WARM_ID]);
+	assert.equal(app.mints.length, 1);
+	assert.equal(app.streams.get(WARM_ID), bridge);
 });
 
 test("existing chat also yields before warm IPC and can cancel before admission", async (t) => {

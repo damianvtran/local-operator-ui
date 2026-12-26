@@ -54,7 +54,7 @@ import type { DesktopCapabilities } from "@shared/api/local-operator/desktop-api
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import { desktopFeatureEnabled } from "@shared/api/local-operator/desktop-hooks";
 import { windowAttention } from "@shared/lib/window-attention";
-import { useCallback, useEffect, useRef } from "react";
+import { type MutableRefObject, useCallback, useEffect, useRef } from "react";
 
 /**
  * The capability version that publishes `POST /v1/desktop/sessions/{id}/warm`.
@@ -143,25 +143,38 @@ export function useDraftWarmSession(
 	draftId: string | undefined,
 	subscriptionId: string | null,
 	capabilities: DesktopCapabilities | null | undefined,
+	deferredWarm?: MutableRefObject<((id: string) => void) | null>,
 ): void {
 	const warmed = useRef<string | null>(null);
 	const enabled = desktopFeatureEnabled(capabilities, "session_draft_warm");
 
 	useEffect(() => {
 		if (!enabled || !draftId || !subscriptionId) return;
-		// A slow stream can open after the operator has hidden this window.
-		if (globalThis.document?.hidden || !windowAttention.attended()) return;
 		if (warmed.current === draftId) return;
-		// Latched BEFORE the request, for `useWarmSession`'s own reason: this
-		// counts intent, not success — a warm that fails must not re-fire on the
-		// next stream frame, and the lease loop below the renderer owns retries.
-		warmed.current = draftId;
-		void desktopResult({ op: "sessions.warm", sessionId: draftId }).catch(
-			() => {
-				// Swallowed for the same reason the session warm swallows: a
-				// speculative optimisation that surfaced its own failure would put an
-				// error banner over a pane the user is happily typing in.
-			},
-		);
-	}, [enabled, draftId, subscriptionId]);
+		const engage = (id: string) => {
+			if (id !== draftId || warmed.current === id) return;
+			if (deferredWarm) deferredWarm.current = null;
+			// Latched BEFORE the request, for `useWarmSession`'s own reason: this
+			// counts intent, not success — a warm that fails must not re-fire on the
+			// next stream frame, and the lease loop below the renderer owns retries.
+			warmed.current = draftId;
+			void desktopResult({ op: "sessions.warm", sessionId: draftId }).catch(
+				() => {
+					// Swallowed for the same reason the session warm swallows: a
+					// speculative optimisation that surfaced its own failure would put an
+					// error banner over a pane the user is happily typing in.
+				},
+			);
+		};
+		if (!globalThis.document?.hidden && windowAttention.attended()) {
+			engage(draftId);
+			return;
+		}
+		// Only this open subscription may service a later attended edit.
+		if (!deferredWarm) return;
+		deferredWarm.current = engage;
+		return () => {
+			deferredWarm.current = null;
+		};
+	}, [enabled, draftId, subscriptionId, deferredWarm]);
 }

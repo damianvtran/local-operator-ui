@@ -7305,7 +7305,10 @@ export function hasDraftWarmInput(row: ConversationInputState | undefined) {
 /** A selection or capability change can arrive after the last input. Only a
  * live, unsent composer may re-arm; a returned send or masked capture isn't
  * new intent. The mint itself never receives the words or attachment paths. */
-export function rearmActiveDraftWarm(key: string) {
+export function rearmActiveDraftWarm(
+	key: string,
+	deferredWarm: ((id: string) => void) | null,
+) {
 	const state = useCanonicalSessionsStore.getState();
 	if (state.activeDraftKey !== key) return;
 	const draft = state.drafts[key];
@@ -7314,8 +7317,10 @@ export function rearmActiveDraftWarm(key: string) {
 		canRetargetDraft(draft, row) &&
 		!hasDraftRetry(draft) &&
 		hasDraftWarmInput(row)
-	)
-		state.ensureDraftWarm(key);
+	) {
+		if (draft.warmId) deferredWarm?.(draft.warmId);
+		else state.ensureDraftWarm(key);
+	}
 }
 
 function hasDraftRetry(draft: ChatDraft | undefined): boolean {
