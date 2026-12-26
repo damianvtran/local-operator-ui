@@ -8231,34 +8231,16 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "0840ac112fdae76415e6b3719f1dad4ea8feeb923c4fce0ddcfd87edaa6480bd",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "25fb8a92114f671bc877b0e9c9fa8d275e59f9e74d8844da678521a769b9186d",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean-with-findings",
-					"instance": "6c7aa331e17f-r2-es",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/6c7aa331e17f-r2-es.json",
-					"receipt_sha256": "7c77992b684d32fce747e97767a2bf1187ae4cf24eb8ec784bfa1930c6470550",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
-					"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (384.78/217.35). NIT: 'tambien' dropped from set_current_default to fit; action intact."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -8509,6 +8491,30 @@
 							"receipt_sha256": "aee2042f538e37e2234ddacff724da84e13658ba651abd44b43fda3c52806642",
 							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
 							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "0840ac112fdae76415e6b3719f1dad4ea8feeb923c4fce0ddcfd87edaa6480bd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean-with-findings",
+							"instance": "6c7aa331e17f-r2-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/6c7aa331e17f-r2-es.json",
+							"receipt_sha256": "7c77992b684d32fce747e97767a2bf1187ae4cf24eb8ec784bfa1930c6470550",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
+							"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (384.78/217.35). NIT: 'tambien' dropped from set_current_default to fit; action intact."
 						}
 					],
 					"status": "audited"
@@ -31684,34 +31690,16 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "f961641f99e3f911f0e09ff4bd1c512d921078f8c400f79d6615e616c75525b1",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "6c73b14932a2012767fa38ff0f207d3f1ba5a8c78273043f5688673faf28191e",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean",
-					"instance": "6c7aa331e17f-r2-fr",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/6c7aa331e17f-r2-fr.json",
-					"receipt_sha256": "f462f52c4548cca860583b541ab2a0765e826c0f65c7298af6bde511377a60bb",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
-					"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (373.77/218.23); the full label reuses the shipped 'En faire aussi...' phrase. No findings."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -32057,6 +32045,30 @@
 							"receipt_sha256": "96e4f550661f392a42eee622855682b9836d33b86e54c0f1c74505f5c3c20542",
 							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
 							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "f961641f99e3f911f0e09ff4bd1c512d921078f8c400f79d6615e616c75525b1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "6c7aa331e17f-r2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c7aa331e17f-r2-fr.json",
+							"receipt_sha256": "f462f52c4548cca860583b541ab2a0765e826c0f65c7298af6bde511377a60bb",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
+							"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (373.77/218.23); the full label reuses the shipped 'En faire aussi...' phrase. No findings."
 						}
 					],
 					"status": "audited"
@@ -55474,34 +55486,16 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "8f980a500075f6c96b87bb550084a887c2c950c914edc68c490e4f3e337e1e1c",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "453c4652cf25a3ffc7f3a4ed3be17d734437458a2bf3ee4335ed5d4bbc59bfbd",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean",
-					"instance": "6c7aa331e17f-r2-hi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/6c7aa331e17f-r2-hi.json",
-					"receipt_sha256": "77718f27c16338405ccec5ac4f2e954cc987c62fe924660ce78abac939138202",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
-					"note": "Unchanged since b5bf30f79c; re-measured 245.84/138.88 px against the narrower 396/228 px switch-row label boxes. No findings."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -55823,6 +55817,30 @@
 							"receipt_sha256": "d3de49224e88be8290480d8c177d2f557e9121027624eaaa753f91f6b3236ef5",
 							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
 							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "8f980a500075f6c96b87bb550084a887c2c950c914edc68c490e4f3e337e1e1c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "6c7aa331e17f-r2-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c7aa331e17f-r2-hi.json",
+							"receipt_sha256": "77718f27c16338405ccec5ac4f2e954cc987c62fe924660ce78abac939138202",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
+							"note": "Unchanged since b5bf30f79c; re-measured 245.84/138.88 px against the narrower 396/228 px switch-row label boxes. No findings."
 						}
 					],
 					"status": "audited"
@@ -78859,34 +78877,16 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "e9310f82c1b129dafe0bca4f0ce6965bf914b4b6de82333171bd6c77b3a08117",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "66118134ce4e174d2e29a1c1e30e19fa8c7d28b81be7045fac126984e84fd7e7",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean-with-findings",
-					"instance": "6c7aa331e17f-r2-ru",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/6c7aa331e17f-r2-ru.json",
-					"receipt_sha256": "9edbc512f0f5defcaee18988d4a7d8fce7a4c5d050e7e78cb7a0ab48edaac422",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
-					"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (388.88/223.94). NIT: 'Takzhe' (also) dropped from set_current_default to fit; action intact."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -79210,6 +79210,30 @@
 							"receipt_sha256": "b22d11c03a99f9aa158a483adfd8b29ba2a09fe5b430f4d2aad96c0d95eaac10",
 							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
 							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "e9310f82c1b129dafe0bca4f0ce6965bf914b4b6de82333171bd6c77b3a08117",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean-with-findings",
+							"instance": "6c7aa331e17f-r2-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/6c7aa331e17f-r2-ru.json",
+							"receipt_sha256": "9edbc512f0f5defcaee18988d4a7d8fce7a4c5d050e7e78cb7a0ab48edaac422",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
+							"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (388.88/223.94). NIT: 'Takzhe' (also) dropped from set_current_default to fit; action intact."
 						}
 					],
 					"status": "audited"
@@ -102348,34 +102372,16 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "b8ca39b92ff3f7857274801d3931e00de025ac4abc7cbf9e03cf0543b4dc730b",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "8fa4cabff56f4af56d857ed01ea71812ecc8a36d64d74981ce6ef87ae4f6eb41",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean",
-					"instance": "6c7aa331e17f-r2-ur",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/6c7aa331e17f-r2-ur.json",
-					"receipt_sha256": "8a7ecf1f309ceb4d9f28db2d8dd68ec93607e73f52a6d8f1d990c0dfd6e0d902",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
-					"note": "Unchanged since b5bf30f79c; re-measured 293.80/174.09 px against the narrower 396/228 px switch-row label boxes. No findings."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -102699,6 +102705,30 @@
 							"receipt_sha256": "e6a72c281a9773f74694753fccf8328eb2371df577780bb6e442367634112073",
 							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
 							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "b8ca39b92ff3f7857274801d3931e00de025ac4abc7cbf9e03cf0543b4dc730b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "6c7aa331e17f-r2-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c7aa331e17f-r2-ur.json",
+							"receipt_sha256": "8a7ecf1f309ceb4d9f28db2d8dd68ec93607e73f52a6d8f1d990c0dfd6e0d902",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
+							"note": "Unchanged since b5bf30f79c; re-measured 293.80/174.09 px against the narrower 396/228 px switch-row label boxes. No findings."
 						}
 					],
 					"status": "audited"
@@ -125757,34 +125787,16 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "64afafb8c1943cb08f09675c48918dd4586562d4df5e8c81227cdcbba4650633",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "58233a28f1c036101c5f6dc3d7fe012e69da3c5342941134376bb531498d3825",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean",
-					"instance": "6c7aa331e17f-r2-vi",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/6c7aa331e17f-r2-vi.json",
-					"receipt_sha256": "21f5de4252a7b8a1a164f8bb7550217bddfa6cd5415d49fb96e0589d1d6e5f51",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
-					"note": "Unchanged since b5bf30f79c; re-measured 378.49/207.22 px against the narrower 396/228 px switch-row label boxes. No findings."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -126124,6 +126136,30 @@
 							"receipt_sha256": "f8a068eabcb61751c46a8ec4225d96ff7e76ad414703e157689c676e8907b569",
 							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
 							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "64afafb8c1943cb08f09675c48918dd4586562d4df5e8c81227cdcbba4650633",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "6c7aa331e17f-r2-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c7aa331e17f-r2-vi.json",
+							"receipt_sha256": "21f5de4252a7b8a1a164f8bb7550217bddfa6cd5415d49fb96e0589d1d6e5f51",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
+							"note": "Unchanged since b5bf30f79c; re-measured 378.49/207.22 px against the narrower 396/228 px switch-row label boxes. No findings."
 						}
 					],
 					"status": "audited"
@@ -149914,34 +149950,16 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "27c24b10b181cdbfb13ff9e410948fd5f13b21360cbd5f7bc27157d43df87afc",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "4c94cb64a56b6ed8efe9074e1a842f2b7013c0f6a3eaaad2c22b710a59a9a839",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean",
-					"instance": "6c7aa331e17f-r2-zh-CN",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/6c7aa331e17f-r2-zh-CN.json",
-					"receipt_sha256": "e16c5f170a36d5fe668a0aa180cca91d6220e56d3690666830a7720ff8b5c4a4",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
-					"note": "Unchanged since b5bf30f79c; re-measured 214.74/120.80 px against the narrower 396/228 px switch-row label boxes. No findings."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -150281,6 +150299,30 @@
 							"receipt_sha256": "e8ef704894a0239e20cac03e66c7b418bcecd3a4adf6df3075588615287c24ee",
 							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
 							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "27c24b10b181cdbfb13ff9e410948fd5f13b21360cbd5f7bc27157d43df87afc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "6c7aa331e17f-r2-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/6c7aa331e17f-r2-zh-CN.json",
+							"receipt_sha256": "e16c5f170a36d5fe668a0aa180cca91d6220e56d3690666830a7720ff8b5c4a4",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
+							"note": "Unchanged since b5bf30f79c; re-measured 214.74/120.80 px against the narrower 396/228 px switch-row label boxes. No findings."
 						}
 					],
 					"status": "audited"
@@ -171350,34 +171392,16 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "3ee2916a06402e5e10cfaf78c9bddf7b3bcf18df170a445c0cd8b6f95462f62c",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "d0a66bb8c0d2b1bcef40efb037c1464a3c736b393840d15f9f60b524b9e71774",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) added the 11 missing ui.chat.pickers.models.* keys at a2f009a975 after the origin/main merge; independent i18n-auditor audit (radient/auto) at 388895c51e7c."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean",
-					"instance": "388895c51e7c-r3-ar",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/388895c51e7c-r3-ar.json",
-					"receipt_sha256": "871f016e6f1fdcd591c2b97b942814ed5abc6234df45cc1e7a88acd551a03b2b",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
-					"note": "Clean: placeholders, ar CLDR plural arms (zero/one/two/few/many/other), NFC, no manual bidi controls, U+060C comma, key parity/order verified; labels 295.80/184.95 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
@@ -171421,6 +171445,30 @@
 							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_pickers.json",
 							"receipt_sha256": "f6ca0753aa07a497486897085bdccfcbf21c0067fdd2928c09d00adf2a2ef775",
 							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 22e21df1a060… certified by d500b4018780-ui-ar-ui_chat_pickers.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "3ee2916a06402e5e10cfaf78c9bddf7b3bcf18df170a445c0cd8b6f95462f62c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "388895c51e7c-r3-ar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/388895c51e7c-r3-ar.json",
+							"receipt_sha256": "871f016e6f1fdcd591c2b97b942814ed5abc6234df45cc1e7a88acd551a03b2b",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
+							"note": "Clean: placeholders, ar CLDR plural arms (zero/one/two/few/many/other), NFC, no manual bidi controls, U+060C comma, key parity/order verified; labels 295.80/184.95 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
 						}
 					],
 					"status": "audited"
@@ -183134,34 +183182,16 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "e8063886cbaac5a990d54e3ba7fc806cf4ae0224877f78c8bf1dc172016d7aa1",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "93392bd643e877af85eb09693d983d1eeb2b5caa097466dab433ed7ea6b82a5b",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) added the 11 missing ui.chat.pickers.models.* keys at a2f009a975 after the origin/main merge; independent i18n-auditor audit (radient/auto) at 388895c51e7c."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean",
-					"instance": "388895c51e7c-r3-ko",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 0
-					},
-					"receipt": "i18n/receipts/388895c51e7c-r3-ko.json",
-					"receipt_sha256": "0d8fcc568cc4ab9a0dbb5153aee28790e0ea0909e2fe520ed1f5ac4c523cbd35",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
-					"note": "Clean: placeholders, ko other arm, NFC, key parity/order verified; labels 224.81/132.47 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
@@ -183205,6 +183235,30 @@
 							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_pickers.json",
 							"receipt_sha256": "de209636403df0bea21eff931b293e4dcb8f562a39e5b0a623e5f0737e98d799",
 							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 1d067a0f177f… certified by d500b4018780-ui-ko-ui_chat_pickers.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "e8063886cbaac5a990d54e3ba7fc806cf4ae0224877f78c8bf1dc172016d7aa1",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "388895c51e7c-r3-ko",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/388895c51e7c-r3-ko.json",
+							"receipt_sha256": "0d8fcc568cc4ab9a0dbb5153aee28790e0ea0909e2fe520ed1f5ac4c523cbd35",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
+							"note": "Clean: placeholders, ko other arm, NFC, key parity/order verified; labels 224.81/132.47 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
 						}
 					],
 					"status": "audited"
@@ -194927,34 +194981,16 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "949bab614b46076c8dc2b7383a04cfee1e001be1241e39979b588748944c623e",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "1abb9e9855f2fa506e3856a54c58e08d35930e5bf92dad7bf8b9812730345073",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) added the 11 missing ui.chat.pickers.models.* keys at a2f009a975 after the origin/main merge; independent i18n-auditor audit (radient/auto) at 388895c51e7c."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean-with-findings",
-					"instance": "388895c51e7c-r3-pt",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/388895c51e7c-r3-pt.json",
-					"receipt_sha256": "a8148102dbe08887d6cec45409cb89f3d6f86a9cf13f84fc71143e28af2aeabb",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
-					"note": "NIT: set_current_default omits 'também' to fit (faithful variants 411.33-417.28 px > 396 px), matching shipped es/ru. Labels 360.63/221.95 px fit. No style guide for pt; register from shipped catalogue."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
@@ -194998,6 +195034,30 @@
 							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_pickers.json",
 							"receipt_sha256": "3b3a17651cdcb0b337fded0f2f1b0caf0ea8c843da17a85fc2b7ab794282e667",
 							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 a5a9c197d240… certified by d500b4018780-ui-pt-ui_chat_pickers.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "949bab614b46076c8dc2b7383a04cfee1e001be1241e39979b588748944c623e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean-with-findings",
+							"instance": "388895c51e7c-r3-pt",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/388895c51e7c-r3-pt.json",
+							"receipt_sha256": "a8148102dbe08887d6cec45409cb89f3d6f86a9cf13f84fc71143e28af2aeabb",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
+							"note": "NIT: set_current_default omits 'também' to fit (faithful variants 411.33-417.28 px > 396 px), matching shipped es/ru. Labels 360.63/221.95 px fit. No style guide for pt; register from shipped catalogue."
 						}
 					],
 					"status": "audited"
@@ -206672,34 +206732,16 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
-			"target_sha256": "321c3968208b790eb5c1bdb5a07e01f216798d7a49b2f93bf3c148abfd16adde",
+			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+			"target_sha256": "8caf157908660893f4fb7ec647f109cdba1dbd66acd51ebdc3121a2b111752be",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "radient/auto",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-26",
-				"note": "i18n-translator (radient/auto) added the 11 missing ui.chat.pickers.models.* keys at a2f009a975 after the origin/main merge; independent i18n-auditor audit (radient/auto) at 388895c51e7c."
+				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [
-				{
-					"agent": "i18n-auditor",
-					"model": "radient/auto",
-					"date": "2026-12-26",
-					"result": "clean-with-findings",
-					"instance": "388895c51e7c-r3-uk",
-					"findings": {
-						"blocker": 0,
-						"major": 0,
-						"minor": 0,
-						"nit": 1
-					},
-					"receipt": "i18n/receipts/388895c51e7c-r3-uk.json",
-					"receipt_sha256": "084d6e3157bc419de38d2ced4cf85f5af4cb763a1598da61e999c87e068e2f4b",
-					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
-					"note": "NIT: set_default_compact is verbless 'Типово для нових сесій' (shortest finite-verb form 228.80 px > 228 px box), same pattern as shipped fr/es/ru. Labels 384.95/158.47 px fit. No style guide for uk."
-				}
-			],
-			"status": "audited",
+			"auditors": [],
+			"status": "pending",
 			"superseded": [
 				{
 					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
@@ -206743,6 +206785,30 @@
 							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_pickers.json",
 							"receipt_sha256": "5df3b0e86b083a291e3d8d997eebf7441b8ded599419b1f9a41e8331664947e2",
 							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 36a2ca77bd38… certified by d500b4018780-ui-uk-ui_chat_pickers.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+					"target_sha256": "321c3968208b790eb5c1bdb5a07e01f216798d7a49b2f93bf3c148abfd16adde",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "radient/auto",
+							"date": "2026-12-26",
+							"result": "clean-with-findings",
+							"instance": "388895c51e7c-r3-uk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/388895c51e7c-r3-uk.json",
+							"receipt_sha256": "084d6e3157bc419de38d2ced4cf85f5af4cb763a1598da61e999c87e068e2f4b",
+							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
+							"note": "NIT: set_default_compact is verbless 'Типово для нових сесій' (shortest finite-verb form 228.80 px > 228 px box), same pattern as shipped fr/es/ru. Labels 384.95/158.47 px fit. No style guide for uk."
 						}
 					],
 					"status": "audited"
