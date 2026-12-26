@@ -31,7 +31,7 @@ const SHARED_REACT = /^react(?:\/jsx-runtime)?$/;
 const bundle = await build({
 	stdin: {
 		contents: `
-			export { admitChatDraft, paneDraftKey, panelIdentityFor, panelMountKeyFor, panelSessionIdOfView, useCanonicalSessionsStore } from "./src/renderer/src/shared/store/canonical-sessions-store";
+			export { admitChatDraft, paneDraftKey, panelIdentityFor, panelMountKeyFor, panelSessionIdOfView, useCanonicalSessionsStore, __setSendRetryTimingsForTests } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { __resetPendingSends, hasPendingSend, useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export { __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";
 		`,
@@ -68,9 +68,13 @@ const {
 	panelSessionIdOfView,
 	useCanonicalSessionStream,
 	useCanonicalSessionsStore: store,
+	__setSendRetryTimingsForTests,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
+// This suite asserts one-shot failure classification and manual replay; opt out
+// of the automatic 60s transient retry horizon so 504 refusals reject once.
+__setSendRetryTimingsForTests({ horizonMs: 0 });
 
 const TEAM = { kind: "team", name: "fixture-team" };
 const OTHER_TEAM = { kind: "team", name: "fixture-other" };

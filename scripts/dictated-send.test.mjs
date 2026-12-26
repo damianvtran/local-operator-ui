@@ -409,15 +409,22 @@ test("a refusal is tagged with the origin's toast id, one per conversation", () 
  * `originBound`. This is the shape `composer-slots.test.mjs` uses for the same
  * class of claim: a rule the type system cannot express, pinned where it lives.
  */
-test("the chat page's send is origin-bound: the view gate, the validation hold and the navigation all yield", () => {
+test("the chat page's send stays bound to its origin session and never steals navigation", () => {
 	const page = readFileSync(
 		"src/renderer/src/features/chat/components/chat-page.tsx",
 		"utf8",
 	);
+	// Switching away during image decode must NOT abandon the origin send (or
+	// re-target it to B): it hands off to module-owned store admission.
+	assert.doesNotMatch(
+		page,
+		/!originBound &&\s*sessionId &&\s*!viewIsOnThisSession\([\s\S]{0,120}return false;/,
+		"leaving during decode never drops an unclaimed send",
+	);
 	assert.match(
 		page,
-		/!originBound &&\s*sessionId &&\s*!viewIsOnThisSession\(/,
-		"an origin-bound send skips the 'the user has already left' gate",
+		/acquirePreStoreSendClaim\(key\)/,
+		"module-owned pre-store claim registered before decode/read-window",
 	);
 	assert.match(
 		page,

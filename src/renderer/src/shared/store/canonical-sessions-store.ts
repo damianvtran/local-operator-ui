@@ -27,8 +27,11 @@ import {
  */
 import {
 	type ConversationInputState,
+	type DraftPreviews,
 	composerHasUnsentPayload,
+	composerPreviewPaths,
 	hasPendingAttachmentIntake,
+	setDraftPreviewOwners,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
 import { type StateCreator, create } from "zustand";
@@ -92,6 +95,11 @@ import {
 	findQuoteSpans,
 	payloadToInlineDraft,
 } from "../../features/chat/components/quote-composer";
+import {
+	claimAttachmentPaths,
+	claimImageRefs,
+	durableClaimAttachments,
+} from "../../features/chat/draft-claim-media";
 import { draftModelForWire } from "../../features/chat/draft-selection";
 import {
 	sameDraftTarget,
@@ -102,6 +110,7 @@ import {
 	type FirstSendName,
 	type FirstSends,
 	firstSendName,
+	firstSendTitleUnresolved,
 	headCanSettleFirstSend,
 	openerLabel,
 	reconcileFirstSends,
@@ -3079,6 +3088,10 @@ const CONFIRMED_ADMISSIONS_MAX = 64;
 const earlyAdmittedDrafts = new Map<string, EarlyAdmittedSnapshot>();
 const backgroundAdmissions = new Map<string, BackgroundAdmission>();
 const confirmedAdmissions = new Set<string>();
+// Inner `withBusyResends` sleeps only listen to their AbortSignal, not
+// `confirmedAdmissions`. Registered per in-flight HTTP runner so
+// `confirmDurableAdmission` stops inner busy loops too, not just outer backoff.
+const inflightHttpAdmissionAborts = new Map<string, Set<AbortController>>();
 
 function perRequestDraftKey(sessionId: string, requestId: string): string {
 	return `send:${sessionId}:${requestId}`; // i18n: ignore opaque internal draft store key
@@ -3098,10 +3111,12 @@ function statusForAdmissionCode(code: string | undefined): number {
 	if (
 		code === RUNTIME_BUSY_CODE ||
 		code === RUNTIME_RETIRING_CODE ||
+		code === DESKTOP_LOST_SIGHT_CODE.runtimeUnreachable ||
 		code === DESKTOP_REFUSAL_CODE.serverUpdating
 	) {
 		return 503;
 	}
+	if (code === DESKTOP_DEADLINE_EXCEEDED_CODE) return 504;
 	if (code === "session_not_found" || code === "not_found") {
 		return 404;
 	}
@@ -3206,6 +3221,13 @@ export function noteAdmissionFailed(
 	if (!requestId) return;
 	if (confirmedAdmissions.has(requestId)) return;
 	const bg = backgroundAdmissions.get(requestId);
+	if (bg && isRetryableAdmissionCode(code)) {
+		// A transient busy/unreachable verdict while the module-owned HTTP retry
+		// loop is still inside its bounded horizon must NOT abort those retries
+		// or fail the row. Terminal exhaustion reports through httpPromise's
+		// rejection handler (which removes `bg` before calling us).
+		return;
+	}
 	if (bg) {
 		bg.settled = true;
 		backgroundAdmissions.delete(requestId);
@@ -3350,6 +3372,11 @@ export function isTrackedAdmissionId(requestId: string): boolean {
 export function confirmDurableAdmission(requestId: string): void {
 	if (!requestId) return;
 	recordConfirmedAdmission(requestId);
+	const httpAborts = inflightHttpAdmissionAborts.get(requestId);
+	if (httpAborts) {
+		inflightHttpAdmissionAborts.delete(requestId);
+		for (const controller of httpAborts) controller.abort();
+	}
 	const bg = backgroundAdmissions.get(requestId);
 	if (bg) {
 		bg.settled = true;
@@ -3419,17 +3446,269 @@ export function confirmDurableAdmission(requestId: string): void {
 	}
 }
 
+/*
+ * Module-owned pre-store send claims, keyed by origin pane draft key.
+ *
+ * `chat-page`'s `send` yields on image decode (`encodeAttachments`) and the
+ * stream validation window BEFORE `admitChatDraft` can latch the draft's own
+ * `pending` flag. A pane-local ref lock (`sendLock`) dies with the pane: if the
+ * user switches away and a pane remounts during that window, an unguarded press
+ * could submit a second copy. Registering the claim here (and never tying it to
+ * a React lifecycle or abort signal) means a press handed to the store survives
+ * unmount/navigation and continues to completion in the background.
+ */
+const preStoreSendClaims = new Set<string>();
+
+export function acquirePreStoreSendClaim(key: string): boolean {
+	if (preStoreSendClaims.has(key)) return false;
+	preStoreSendClaims.add(key);
+	return true;
+}
+
+export function releasePreStoreSendClaim(key: string): void {
+	preStoreSendClaims.delete(key);
+}
+
+export function hasPreStoreSendClaim(key: string): boolean {
+	return preStoreSendClaims.has(key);
+}
+
 /** Test helper to clear pending early-admission tracking maps between runs. */
 export function __resetAdmissionSignals(): void {
+	preStoreSendClaims.clear();
 	for (const bg of backgroundAdmissions.values()) {
 		bg.settled = true;
 		bg.retryAbort.abort();
 	}
 	backgroundAdmissions.clear();
+	for (const controllers of inflightHttpAdmissionAborts.values()) {
+		for (const controller of controllers) controller.abort();
+	}
+	inflightHttpAdmissionAborts.clear();
 	admissionWaiters.clear();
 	earlyAdmissionVerdicts.clear();
 	earlyAdmittedDrafts.clear();
 	confirmedAdmissions.clear();
+	clearFirstSendTitleRefetches();
+}
+
+/**
+ * Bounded patience for transient / uncertain `/messages` failures.
+ *
+ * `withBusyResends` keeps its fast `runtime_busy` policy for every caller (asks,
+ * pickers and the inner loop below). A send's HTTP admission runner additionally
+ * retries transient/uncertain outcomes (`runtime_busy`, `runtime_unreachable`,
+ * transport/network/IPC disconnect, client deadline/timeout) inside this ~60 s
+ * window, always under the IDENTICAL `request` object (`requestId`, body,
+ * attachments/images/files untouched) so backend receipt + runtime `command_id`
+ * dedupe make a lost-ACK retry at-most-once.
+ */
+export const SEND_TRANSIENT_RETRY_HORIZON_MS = 60_000;
+export const SEND_TRANSIENT_RETRY_BASE_DELAY_MS = 1_000;
+export const SEND_TRANSIENT_RETRY_MAX_DELAY_MS = 8_000;
+
+type SendRetryTimings = {
+	horizonMs: number;
+	baseDelayMs: number;
+	maxDelayMs: number;
+	now: () => number;
+	sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+};
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise<void>((resolve) => {
+		if (signal.aborted || ms <= 0) {
+			resolve();
+			return;
+		}
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+const defaultSendRetryTimings: SendRetryTimings = {
+	horizonMs: SEND_TRANSIENT_RETRY_HORIZON_MS,
+	baseDelayMs: SEND_TRANSIENT_RETRY_BASE_DELAY_MS,
+	maxDelayMs: SEND_TRANSIENT_RETRY_MAX_DELAY_MS,
+	now: () => Date.now(),
+	sleep: abortableSleep,
+};
+
+let sendRetryTimings: SendRetryTimings = { ...defaultSendRetryTimings };
+
+/**
+ * Test seam for retry backoff/clock. Deliberately NOT reset by
+ * `__resetAdmissionSignals()` so a suite's `beforeEach` can set it after its
+ * own reset; pass `null` to restore production timings.
+ */
+export function __setSendRetryTimingsForTests(
+	override: Partial<SendRetryTimings> | null,
+): void {
+	sendRetryTimings = override
+		? { ...defaultSendRetryTimings, ...override }
+		: { ...defaultSendRetryTimings };
+}
+
+function isRetryableAdmissionCode(code: string | undefined): boolean {
+	return (
+		code === RUNTIME_BUSY_CODE ||
+		code === DESKTOP_LOST_SIGHT_CODE.runtimeUnreachable
+	);
+}
+
+/**
+ * Whether a failed `sessions.message` attempt may be repeated under the same
+ * `requestId`. Refusals that a repeat cannot change (4xx invalid input, auth,
+ * missing session, non-busy 409 conflict, 422 validation, `pairing.*` codes,
+ * and provider/model configuration startup refusals) are NEVER retried.
+ */
+export function isRetryableSendError(error: unknown): boolean {
+	if (error instanceof UserFacingError) return false;
+	if (error instanceof DesktopControlError) {
+		if (error.code === RUNTIME_BUSY_CODE) return true;
+		if (error.status !== null && error.status >= 400 && error.status < 500)
+			return false;
+		// Pairing / plane-closed / reload-fence codes are explicit conditions;
+		// `transport.failed` is the network hop failure and is retried below.
+		if (
+			isDesktopRefusalCode(error.code) &&
+			error.code !== DESKTOP_REFUSAL_CODE.transportFailed
+		) {
+			return false;
+		}
+		if (error.code === DESKTOP_LOST_SIGHT_CODE.runtimeUnreachable) {
+			// `runtime_unreachable` also carries the core's startup config
+			// sentences (no provider / no model): retrying cannot fix those.
+			return failureCauseOf(error.message) === null;
+		}
+		if (
+			error.code === DESKTOP_DEADLINE_EXCEEDED_CODE ||
+			error.code === DESKTOP_REFUSAL_CODE.transportFailed ||
+			error.code === "timeout"
+		) {
+			return true;
+		}
+		// No HTTP status and no refusal code: IPC disconnect or fetch network drop.
+		// Bare HTTP 5xx answers (e.g. a route's uncoded 500) are NOT retried here:
+		// only the typed busy/unreachable/transport codes above carry that claim.
+		return error.status === null;
+	}
+	if (error instanceof TypeError) return true;
+	const code = sendFailureCode(error);
+	return (
+		code !== undefined &&
+		(code === RUNTIME_BUSY_CODE ||
+			isRetryableAdmissionCode(code) ||
+			code === DESKTOP_DEADLINE_EXCEEDED_CODE ||
+			code === DESKTOP_REFUSAL_CODE.transportFailed)
+	);
+}
+
+function sendAbortError(): Error {
+	const error = new Error("Send admission aborted"); // i18n: ignore internal abort message, never rendered
+	error.name = "AbortError";
+	return error;
+}
+
+function isSendAbortError(error: unknown): boolean {
+	return (
+		error instanceof Error && error.name === "AbortError" // i18n: ignore Error.name protocol value
+	);
+}
+
+/**
+ * HTTP admission runner for `sessions.message`: fast `withBusyResends` loop
+ * first, then bounded transient retries to `horizonMs` with exponential
+ * backoff (`baseDelayMs` x 2^step, capped at `maxDelayMs`, `retryAfterMs`
+ * respected and also capped at `maxDelayMs`). The `horizonMs` window starts at
+ * the FIRST transient failure (not at request start), so an attempt 1 that
+ * already spent 95 s on a client timeout still gets automatic retries. Stops
+ * immediately when `signal` aborts or the admission is durably confirmed.
+ */
+async function runMessageAdmissionHttp(
+	request: Extract<DesktopRequest, { op: "sessions.message" }>,
+	signal: AbortSignal,
+): Promise<unknown> {
+	const timings = sendRetryTimings;
+	// Child controller shared by inner `withBusyResends` and outer backoff so
+	// durable confirmation interrupts BOTH loops immediately. Callers already
+	// treat an abort on a `confirmedAdmissions` request as settled, never failed.
+	const loopAbort = new AbortController();
+	const onOuterAbort = () => loopAbort.abort();
+	if (signal.aborted) loopAbort.abort();
+	else signal.addEventListener("abort", onOuterAbort, { once: true });
+	let controllers = inflightHttpAdmissionAborts.get(request.requestId);
+	if (!controllers) {
+		controllers = new Set();
+		inflightHttpAdmissionAborts.set(request.requestId, controllers);
+	}
+	controllers.add(loopAbort);
+	const loopSignal = loopAbort.signal;
+	let deadlineAt: number | null = null;
+	let step = 0;
+	try {
+		for (;;) {
+			if (loopSignal.aborted || confirmedAdmissions.has(request.requestId)) {
+				throw sendAbortError();
+			}
+			try {
+				return await withBusyResends(
+					() => desktopResult<unknown>(request),
+					loopSignal,
+				);
+			} catch (error) {
+				if (loopSignal.aborted || confirmedAdmissions.has(request.requestId)) {
+					throw sendAbortError();
+				}
+				if (!isRetryableSendError(error)) throw error;
+				if (deadlineAt === null) {
+					deadlineAt = timings.now() + timings.horizonMs;
+				}
+				const remainingMs = deadlineAt - timings.now();
+				if (remainingMs <= 0) throw error;
+				const expBackoff = Math.min(
+					timings.maxDelayMs,
+					timings.baseDelayMs * 2 ** step,
+				);
+				const retryAfterMs =
+					error instanceof DesktopControlError &&
+					typeof error.retryAfterMs === "number" &&
+					Number.isFinite(error.retryAfterMs)
+						? Math.max(0, error.retryAfterMs)
+						: 0;
+				const delayMs = Math.max(
+					0,
+					Math.min(
+						remainingMs,
+						timings.maxDelayMs,
+						Math.max(expBackoff, retryAfterMs),
+					),
+				);
+				await timings.sleep(delayMs, loopSignal);
+				if (loopSignal.aborted || confirmedAdmissions.has(request.requestId)) {
+					throw sendAbortError();
+				}
+				step += 1;
+				// Never throw after sleeping without an attempt: loop back to try once
+				// more; the next failed attempt checks `remainingMs <= 0` and rejects.
+			}
+		}
+	} finally {
+		signal.removeEventListener("abort", onOuterAbort);
+		const registered = inflightHttpAdmissionAborts.get(request.requestId);
+		if (registered) {
+			registered.delete(loopAbort);
+			if (registered.size === 0)
+				inflightHttpAdmissionAborts.delete(request.requestId);
+		}
+	}
 }
 
 export async function withBusyResends<T>(
@@ -3471,23 +3750,34 @@ export async function withBusyResends<T>(
 	}
 }
 
+function isQueuedSendReceipt(receipt: unknown): boolean {
+	return (
+		receipt !== null &&
+		typeof receipt === "object" &&
+		(receipt as { status?: unknown }).status === "queued"
+	);
+}
+
 type BusyResendOutcome =
-	| { via: "http" }
+	| { via: "http"; queued: boolean }
 	| {
 			via: "early-accepted";
-			httpPromise: Promise<void> | null;
+			httpPromise: Promise<unknown> | null;
 			retryAbort: AbortController;
 	  };
 
 /**
- * `sessions.message`, under `withBusyResends`, racing against SSE
- * `admission.accepted` / `admission.failed` so the composer unlocks in < 100 ms
- * instead of staying frozen across slow replies or busy-resend backoffs.
+ * `sessions.message`, under bounded busy + transient retries, racing against
+ * SSE `admission.accepted` / `admission.failed` so the composer unlocks in < 100 ms
+ * instead of staying frozen across slow replies or retry backoffs.
  *
- * When `admission.accepted` wins the race, `withBusyResends` stays ALIVE in the
- * background (the backend emits `admission.accepted` before engaging the
- * runtime) so `503 runtime_busy` retries continue and terminal HTTP failures
- * surface even if no SSE `admission.failed` frame arrives.
+ * When `admission.accepted` wins the race, the HTTP admission runner stays ALIVE
+ * in the background so retries continue and terminal HTTP failures surface even
+ * if no SSE `admission.failed` frame arrives. A RETRYABLE SSE `admission.failed`
+ * (`runtime_busy` / `runtime_unreachable`) arriving before HTTP settles does NOT
+ * abort the loop: it re-arms the SSE waiter and keeps the bounded HTTP retry
+ * running under the same `requestId`. Terminal verdicts still fail promptly and
+ * abort retries.
  */
 async function messageWithBusyResend(
 	request: Extract<DesktopRequest, { op: "sessions.message" }>,
@@ -3512,39 +3802,79 @@ async function messageWithBusyResend(
 	}
 	const retryAbort = new AbortController();
 	let keepBackgroundAlive = false;
-	const verdictPromise = new Promise<AdmissionVerdict>((resolve) => {
-		admissionWaiters.set(request.requestId, { resolve });
-	});
-	const httpPromise = withBusyResends(async () => {
-		await desktopResult(request);
-	}, retryAbort.signal);
+	let currentWaiter: { resolve: (verdict: AdmissionVerdict) => void } | null =
+		null;
+	// Arm the SSE waiter BEFORE `runMessageAdmissionHttp` starts: its first
+	// `desktopResult` call begins synchronously on invocation and can emit
+	// `admission.accepted` before the first `await` returns.
+	const armVerdictWaiter = (): Promise<AdmissionVerdict> =>
+		new Promise<AdmissionVerdict>((resolve) => {
+			const waiter = { resolve };
+			currentWaiter = waiter;
+			admissionWaiters.set(request.requestId, waiter);
+		});
+	let verdictPromise = armVerdictWaiter();
+	const httpPromise = runMessageAdmissionHttp(request, retryAbort.signal);
+	// Wrap HTTP settlement (BOTH outcomes) in a handled branch from the start:
+	// if an SSE retryable verdict re-arms the race while HTTP later rejects, the
+	// rejection is never unhandled and still surfaces immediately on the next
+	// race turn instead of being masked by the pending SSE waiter.
+	const httpOutcome = httpPromise.then(
+		(receipt) => ({ via: "http" as const, receipt }),
+		(error: unknown) => ({ via: "http-error" as const, error }),
+	);
 	try {
-		const outcome = await Promise.race<
-			{ via: "http" } | { via: "sse"; verdict: AdmissionVerdict }
-		>([
-			httpPromise.then(() => ({ via: "http" as const })),
-			verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
-		]);
-		if (outcome.via === "http") {
-			return { via: "http" };
+		for (;;) {
+			const outcome = await Promise.race<
+				| { via: "http"; receipt: unknown }
+				| { via: "http-error"; error: unknown }
+				| { via: "sse"; verdict: AdmissionVerdict }
+			>([
+				httpOutcome,
+				verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
+			]);
+			if (outcome.via === "http") {
+				return { via: "http", queued: isQueuedSendReceipt(outcome.receipt) };
+			}
+			if (outcome.via === "http-error") {
+				throw outcome.error;
+			}
+			if (outcome.verdict.kind === "accepted") {
+				// Do NOT abort `retryAbort` or swallow `httpPromise` errors: the caller
+				// attaches durable confirmation and terminal-failure reporting.
+				keepBackgroundAlive = true;
+				return { via: "early-accepted", httpPromise, retryAbort };
+			}
+			const verdictError = new DesktopControlError(
+				statusForAdmissionCode(outcome.verdict.code),
+				outcome.verdict.detail ?? SEND_FAILURE_COPY.generic,
+				undefined,
+				outcome.verdict.code,
+			);
+			// Re-arm for as long as the module-owned HTTP runner can still retry
+			// (bounded by ITS post-failure horizon, not messageWithBusyResend entry
+			// time); if HTTP settles, `httpOutcome` wins the next race promptly.
+			if (
+				isRetryableSendError(verdictError) &&
+				!retryAbort.signal.aborted &&
+				!confirmedAdmissions.has(request.requestId)
+			) {
+				verdictPromise = armVerdictWaiter();
+				continue;
+			}
+			retryAbort.abort();
+			throw verdictError;
 		}
-		if (outcome.verdict.kind === "accepted") {
-			// Do NOT abort `retryAbort` or swallow `httpPromise` errors: the caller
-			// attaches durable confirmation and terminal-failure reporting.
-			keepBackgroundAlive = true;
-			return { via: "early-accepted", httpPromise, retryAbort };
-		}
-		retryAbort.abort();
-		httpPromise.catch(() => {});
-		throw new DesktopControlError(
-			statusForAdmissionCode(outcome.verdict.code),
-			outcome.verdict.detail ?? SEND_FAILURE_COPY.generic,
-			undefined,
-			outcome.verdict.code,
-		);
 	} finally {
 		if (!keepBackgroundAlive) retryAbort.abort();
-		admissionWaiters.delete(request.requestId);
+		// Only clear the map slot if no newer re-arm (or concurrent invocation)
+		// replaced our handle.
+		if (
+			currentWaiter !== null &&
+			admissionWaiters.get(request.requestId) === currentWaiter
+		) {
+			admissionWaiters.delete(request.requestId);
+		}
 	}
 }
 
@@ -4208,6 +4538,13 @@ export async function admitChatDraft(
 							if (trackedBg.settled) return;
 							trackedBg.settled = true;
 							backgroundAdmissions.delete(admissionRequestId);
+							// Confirmation (or an abort after confirmation) already settled
+							// this send: never mark a confirmed row failed.
+							if (
+								confirmedAdmissions.has(admissionRequestId) ||
+								isSendAbortError(bgError)
+							)
+								return;
 							noteAdmissionFailed(
 								settledSessionId,
 								admissionRequestId,
@@ -4280,6 +4617,17 @@ export async function admitChatDraft(
 			}
 			return id;
 		}
+		/*
+		 * `admitted.via === "http"` covers BOTH an immediate `admitted` answer and a
+		 * durable `status: "queued"` inbox receipt. A queued receipt is durable
+		 * acceptance into the owner's inbox (keyed by `requestId` = `command_id`),
+		 * so we resolve `id` immediately (unlocking the composer and letting the
+		 * caller navigate when it still owns the view) and retire the draft row
+		 * WITHOUT touching the retained optimistic echo in `pendingSends`.
+		 * `confirmDurableAdmission` stops any in-flight background retry loop for
+		 * this request id; the echo stays painted, unsettled and non-failed until
+		 * the owner's own user record under `requestId` arrives and resolves it.
+		 */
 		confirmDurableAdmission(admissionRequestId);
 		/*
 		 * THE DRAFT'S CONSOLE, HANDED OVER BEFORE THE ROW RETIRES.
@@ -4299,6 +4647,17 @@ export async function admitChatDraft(
 		useCanonicalSessionsStore.setState({ error: null, errorUpdating: false });
 		return id;
 	} catch (error) {
+		// A durable confirmation that landed while HTTP was retrying (or while an
+		// abort settled) owns the row; an aborted retry must never fail it.
+		if (confirmedAdmissions.has(admissionRequestId)) {
+			useCanonicalSessionsStore.setState({ error: null });
+			if (id) {
+				await adoptPendingConsole(key, id);
+				store.finishDraft(key, id);
+				return id;
+			}
+			return null;
+		}
 		// One owner for one failure. `createSession` sets the page-level `error`
 		// AND rethrows, so the same sentence rendered twice - once at the top of
 		// the chat column and once at the composer. The composer's copy is the
@@ -4500,6 +4859,7 @@ export async function admitChatDraft(
 			paintIdentity && paintIdentity !== composerTo
 				? [paintIdentity, composerTo]
 				: [composerTo];
+		// The claim owns its pictures independently of the in-flight record.
 		useConversationInputStore.getState().settleInFlight(settleIds);
 		if (paintIdentity && paintIdentity !== composerTo)
 			useConversationInputStore
@@ -7493,6 +7853,16 @@ function partializeCanonicalSessions(
 					// Strip inline `data:` / `blob:` URLs and inline `data_b64` blobs
 					// before `quotaSafePersistStorage` calls `JSON.stringify`, while
 					// preserving lightweight `digest` image refs and disk file paths.
+					//
+					// A FAILED CLAIM'S STAGED IMAGES ARE REWRITTEN, NOT DROPPED (operator
+					// report, 2026-12-25): `blob:` previews do not survive a reload, so the
+					// old filter left `submittedAttachments: []` while `submittedImages`
+					// kept its digest refs - and `Edit` then returned a screenshot-less
+					// message. `durableClaimAttachments` maps each staged URL to the
+					// `artifact:<digest>` spelling the composer already uses for persisted
+					// image chips, so retry and Edit still carry the picture after a
+					// reload. Only when no digest exists (inline-only uploads) does the
+					// data:/blob: strip of old still apply.
 					...(draft.submittedImages
 						? {
 								submittedImages: draft.submittedImages.filter(isChatImageRef),
@@ -7500,7 +7870,10 @@ function partializeCanonicalSessions(
 						: {}),
 					...(draft.submittedAttachments
 						? {
-								submittedAttachments: draft.submittedAttachments.filter(
+								submittedAttachments: durableClaimAttachments(
+									draft.submittedAttachments,
+									draft.submittedImages,
+								).filter(
 									(item) =>
 										!(
 											typeof item === "string" &&
@@ -10251,7 +10624,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						// instead of leaking a draft.
 					});
 			},
-			finishDraft: (key, sessionId) =>
+			finishDraft: (key, sessionId) => {
 				set((state) => {
 					/*
 					 * The remembered seam goes with the row it belonged to (see
@@ -10283,7 +10656,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							? { activeDraftKey: null, activeSessionId: sessionId }
 							: {}),
 					};
-				}),
+				});
+			},
 			/*
 			 * THE POINTER'S OWN RETIREMENT (see `unboundDraftRow` for the defect this
 			 * closes). Both forms read the row from the LIVE map rather than from the
@@ -10717,10 +11091,24 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								...(delivered
 									? {}
 									: {
+											// Edit retires `undelivered` before send() runs. Keep only
+											// the digest refs here so a cold encoder still knows MIME
+											// and size; the rotated request below is not a replay.
+											submittedImages: _images?.filter(isChatImageRef),
 											undelivered: {
 												recordId,
 												text: _text ?? "",
-												attachments: _attachments ?? [],
+												/*
+												 * The claim is now a resolved record rather than a live
+												 * one, so its attachment list is persisted too: the
+												 * durable spelling keeps Edit able to carry a staged
+												 * image across a reload after the server's verdict
+												 * (see `draft-claim-media.ts`).
+												 */
+												attachments: durableClaimAttachments(
+													_attachments ?? [],
+													_images,
+												),
 											},
 										}),
 								/*
@@ -11391,3 +11779,199 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 		},
 	),
 );
+
+/*
+ * Bounded, coalesced catalogue follow-up for unresolved first-send titles.
+ *
+ * The backend emits `catalogue` invalidations when a live title lands (and the
+ * sidebar refetches on `catalogueRevision`), and a selected session's mounted
+ * stream also writes live titles into the catalogue. An UNSELECTED Running
+ * session has no mounted stream: if its naming lands before/without a
+ * `catalogue` frame (or a refetch raced the naming worker's write), its row
+ * would sit on the "New chat" placeholder until a click or the 30 s safety poll.
+ *
+ * ONE shared timer (never a per-row interval and never overlapping reads:
+ * `fetchSessions` already coalesces via `coalesceSessionCatalogueRequest`)
+ * schedules at most two follow-up reads per unresolved first-send claim
+ * (~4 s and ~12 s after first observation of that claim's `requestId`), and
+ * keeps an exhausted claim's spent budget in the map so unrelated catalogue
+ * updates do not restart it. A claim leaves the map only when its real title
+ * lands, its `firstSends` claim retires (including row disappearance), or
+ * test/reset cleanup runs. No strings are matched:
+ * resolution reads `firstSendTitleUnresolved`, the same predicate behind
+ * `firstSendTitle`, so the anti-opener guard stays untouched.
+ */
+export const FIRST_SEND_TITLE_REFETCH_DELAYS_MS = [4_000, 12_000] as const;
+
+type FirstSendTitleTimerApi = {
+	setTimeout: (cb: () => void, ms: number) => unknown;
+	clearTimeout: (handle: unknown) => void;
+	now: () => number;
+};
+
+const defaultFirstSendTitleTimers: FirstSendTitleTimerApi = {
+	setTimeout: (cb, ms) => setTimeout(cb, ms),
+	clearTimeout: (handle) =>
+		clearTimeout(handle as ReturnType<typeof setTimeout>),
+	now: () => Date.now(),
+};
+
+let firstSendTitleTimers: FirstSendTitleTimerApi = defaultFirstSendTitleTimers;
+
+type PlaceholderRefetchEntry = {
+	firstSeenAt: number;
+	step: number;
+	requestId: string;
+};
+const placeholderTitleRefetches = new Map<string, PlaceholderRefetchEntry>();
+let placeholderRefetchTimer: unknown = null;
+let placeholderRefetchDueAt: number | null = null;
+let placeholderRefetchInFlight = false;
+
+function clearFirstSendTitleRefetches(): void {
+	if (placeholderRefetchTimer !== null)
+		firstSendTitleTimers.clearTimeout(placeholderRefetchTimer);
+	placeholderRefetchTimer = null;
+	placeholderRefetchDueAt = null;
+	placeholderRefetchInFlight = false;
+	placeholderTitleRefetches.clear();
+}
+
+export function __setFirstSendTitleRefetchTimersForTests(
+	timers: FirstSendTitleTimerApi | null,
+): void {
+	clearFirstSendTitleRefetches();
+	firstSendTitleTimers = timers ?? defaultFirstSendTitleTimers;
+}
+
+function scheduleFirstSendTitleRefetchTimer(): void {
+	if (placeholderRefetchInFlight) return; // re-armed on read settle
+	const delays = FIRST_SEND_TITLE_REFETCH_DELAYS_MS;
+	let nextDueAt: number | null = null;
+	for (const entry of placeholderTitleRefetches.values()) {
+		// Keep exhausted entries in the map: while this claim stays unresolved its
+		// budget is spent, and unrelated catalogue updates must not restart it.
+		if (entry.step >= delays.length) continue;
+		const due = entry.firstSeenAt + delays[entry.step];
+		if (nextDueAt === null || due < nextDueAt) nextDueAt = due;
+	}
+	if (nextDueAt === null) {
+		if (placeholderRefetchTimer !== null)
+			firstSendTitleTimers.clearTimeout(placeholderRefetchTimer);
+		placeholderRefetchTimer = null;
+		placeholderRefetchDueAt = null;
+		return;
+	}
+	if (
+		placeholderRefetchTimer !== null &&
+		placeholderRefetchDueAt !== null &&
+		placeholderRefetchDueAt <= nextDueAt
+	) {
+		return;
+	}
+	if (placeholderRefetchTimer !== null)
+		firstSendTitleTimers.clearTimeout(placeholderRefetchTimer);
+	placeholderRefetchDueAt = nextDueAt;
+	placeholderRefetchTimer = firstSendTitleTimers.setTimeout(
+		fireFirstSendTitleRefetch,
+		Math.max(0, nextDueAt - firstSendTitleTimers.now()),
+	);
+	// Browser timer ids have no `unref`; in Node suites an idle background timer
+	// must not hold the test process's event loop open after tests finish.
+	(placeholderRefetchTimer as { unref?: () => void } | null)?.unref?.();
+}
+
+function syncFirstSendTitleRefetches(state: CanonicalSessionsState): void {
+	const now = firstSendTitleTimers.now();
+	const candidates = new Set<string>();
+	for (const start of Object.values(state.firstSends)) {
+		const id = start.sessionId ?? start.warmId;
+		if (!id) continue;
+		const row = state.sessionsById[id];
+		// `start.sessionId` is set (or a row already exists) so a catalogue read can
+		// address it; pre-create rows without a warm id still benefit once listed.
+		if (!start.sessionId && !row) continue;
+		if (!firstSendTitleUnresolved(start, row)) continue;
+		// Row gone from catalogue and claim released -> nothing to schedule for.
+		candidates.add(id);
+		const existing = placeholderTitleRefetches.get(id);
+		if (!existing || existing.requestId !== start.requestId)
+			placeholderTitleRefetches.set(id, {
+				firstSeenAt: now,
+				step: 0,
+				requestId: start.requestId,
+			});
+	}
+	for (const id of [...placeholderTitleRefetches.keys()]) {
+		if (!candidates.has(id)) placeholderTitleRefetches.delete(id);
+	}
+	scheduleFirstSendTitleRefetchTimer();
+}
+
+function fireFirstSendTitleRefetch(): void {
+	placeholderRefetchTimer = null;
+	placeholderRefetchDueAt = null;
+	if (placeholderRefetchInFlight) return;
+	const delays = FIRST_SEND_TITLE_REFETCH_DELAYS_MS;
+	const now = firstSendTitleTimers.now();
+	let dueCount = 0;
+	for (const entry of placeholderTitleRefetches.values()) {
+		if (entry.step >= delays.length) continue;
+		if (entry.firstSeenAt + delays[entry.step] <= now) {
+			entry.step += 1;
+			dueCount += 1;
+		}
+	}
+	if (dueCount === 0) {
+		scheduleFirstSendTitleRefetchTimer();
+		return;
+	}
+	placeholderRefetchInFlight = true;
+	useCanonicalSessionsStore
+		.getState()
+		.fetchSessions()
+		.catch(() => {})
+		.finally(() => {
+			placeholderRefetchInFlight = false;
+			syncFirstSendTitleRefetches(useCanonicalSessionsStore.getState());
+		});
+}
+
+useCanonicalSessionsStore.subscribe((state, prev) => {
+	if (state.sessions !== prev.sessions || state.firstSends !== prev.firstSends)
+		syncFirstSendTitleRefetches(state);
+});
+
+// Reconcile after the atomic draft/undo write, not at individual exit doors:
+// a server verdict can retire a claim without finishDraft, and discard moves
+// ownership to Undo until it is restored, replaced or dismissed.
+useCanonicalSessionsStore.subscribe(({ drafts, draftsUndo }, previous) => {
+	if (drafts === previous.drafts && draftsUndo === previous.draftsUndo) return;
+	const owned: DraftPreviews = new Map();
+	const retain = (draft: ChatDraft) => {
+		const paths = claimAttachmentPaths(draft);
+		if (!paths.some((path) => path.startsWith("blob:"))) return;
+		const refs = claimImageRefs(paths, draft.submittedImages);
+		paths.forEach((path, index) => {
+			if (!path.startsWith("blob:")) return;
+			const ref = refs[index];
+			owned.set(
+				path,
+				ref
+					? { digest: ref.digest, mimeType: ref.mime_type, bytes: ref.bytes }
+					: owned.get(path),
+			);
+		});
+	};
+	for (const draft of Object.values(drafts)) retain(draft);
+	if (draftsUndo) {
+		for (const draft of Object.values(draftsUndo.drafts)) retain(draft);
+		for (const row of Object.values(draftsUndo.composer)) {
+			for (const path of composerPreviewPaths(row)) {
+				if (path.startsWith("blob:") && !owned.has(path))
+					owned.set(path, undefined);
+			}
+		}
+	}
+	setDraftPreviewOwners(owned);
+});

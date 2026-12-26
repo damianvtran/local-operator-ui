@@ -9236,6 +9236,22 @@ const DESKTOP_CONTROL_DEADLINE_MS = 20_000;
 const DESKTOP_LONG_READ_DEADLINE_MS = 90_000;
 
 /**
+ * Fallback ceiling for create / draft mint / warm while a cold owner binds.
+ *
+ * Fast paths still answer in milliseconds and `/messages` normally returns a
+ * durable `queued` receipt in <1 s without waiting on warm. This 60 s bound
+ * (65 s in the renderer via `DESKTOP_DEADLINE_MARGIN_MS`) is only the outer
+ * ceiling so a slow cold bind is not abandoned at 20 s while the backend is
+ * still bringing the owner up.
+ */
+const DESKTOP_COLD_OPEN_DEADLINE_MS = 60_000;
+const COLD_OPEN_SETUP_OPS: ReadonlySet<string> = new Set([
+	"sessions.create",
+	"sessions.draft",
+	"sessions.warm",
+]);
+
+/**
  * The deadline for `legacy.agent.editFile`, the canvas editor's inline edit.
  *
  * The route answers only after its model work is done - up to THREE sequential
@@ -9688,6 +9704,7 @@ export function desktopRequestDeadlineMs(
 	if (op === "legacy.agent.editFile") return INLINE_EDIT_DEADLINE_MS;
 	if (op === "tunnel.setup.run") return PHONE_SETUP_RUN_DEADLINE_MS;
 	if (op === "tunnel.setup.plan") return PHONE_SETUP_PLAN_DEADLINE_MS;
+	if (COLD_OPEN_SETUP_OPS.has(op)) return DESKTOP_COLD_OPEN_DEADLINE_MS;
 	const hub = hubWriteDeadlineMs(op);
 	if (hub !== null) return hub;
 	return LONG_CONTROL_OPS.has(op)

@@ -292,6 +292,9 @@ const {
 function reset() {
 	calls.length = 0;
 	echoes.length = 0;
+	// This suite asserts first-attempt failure classification and manual replay;
+	// disable the automatic transient retry horizon so refusals land once.
+	module.__setSendRetryTimingsForTests({ horizonMs: 0 });
 	store.setState({
 		sessions: [],
 		statusUnavailable: [],

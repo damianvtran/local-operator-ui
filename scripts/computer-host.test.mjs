@@ -9194,6 +9194,9 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			);
 			conn.sendJson({ type: "status", state: "verifying", episode_id: 4 });
 			// A negative verdict ends verification even if the old cue arrives again.
+			// A bystander verdict that ends a VISIBLE verification is a visible outcome
+			// now (self-dismissing retry note), so the operator never sees a follow-up
+			// utterance silently vanish (2026-12-25 live voice).
 			conn.sendJson({
 				type: "status",
 				state: "filtered_bystander",
@@ -9209,16 +9212,19 @@ test("Stage B round 2 (D2/D3/D5): only server-verified speech interrupts; verify
 			await new Promise((ok) => setTimeout(ok, 150));
 			assert.deepEqual(
 				h.cues(),
-				["speech_detected", "verifying", "listening"],
-				"cues arrive in order and a repeated listening is not re-sent",
+				["speech_detected", "verifying", "refused", "listening"],
+				"cues arrive in order, the bystander note is visible, and a repeated listening is not re-sent",
 			);
+			const bystanderNote = h.cueCalls.find((cue) => cue.cue === "refused");
+			assert.equal(bystanderNote.code, "voice_lock_bystander");
 			assert.equal(h.cancelPlaybackCalls, 1);
 			for (const cue of h.cueCalls) {
-				assert.deepEqual(Object.keys(cue).sort(), [
-					"binding_id",
-					"cue",
-					"voice_capture",
-				]);
+				assert.deepEqual(
+					Object.keys(cue).sort(),
+					cue.cue === "refused"
+						? ["binding_id", "code", "cue", "voice_capture"]
+						: ["binding_id", "cue", "voice_capture"],
+				);
 				assert.deepEqual(cue.voice_capture, h.capture);
 				assert.equal(cue.binding_id, bindingId);
 			}
@@ -15062,6 +15068,104 @@ for (const end of ["done", "error", "stopped"]) {
 	});
 }
 
+// 2026-12-25 live voice incident: the harness emits `turn_end` after EVERY model call
+// (`TurnEndEvent` in local_operator/harness/types.py), so a tool step closed its model
+// call with an empty-answer `turn_end` that settled the HUD turn observer 19.5 s into
+// the run and the final answer was never displayed. Only the run's own end may settle.
+for (const [label, toolStepTurnEnd] of [
+	[
+		"tool_results",
+		{ type: "turn_end", tool_results: [{ id: "t1", content: "ok" }] },
+	],
+	[
+		"message.tool_calls",
+		{
+			type: "turn_end",
+			message: {
+				role: "assistant",
+				id: "call-1",
+				content: "",
+				tool_calls: [{ id: "t1", name: "open_slack", arguments: {} }],
+			},
+		},
+	],
+]) {
+	test(`Computer settlement: a tool-step turn_end (${label}) never settles the HUD turn; the run's end publishes the final text`, async (t) => {
+		const { feed, observe, stream } = await settlementRig(t);
+		const cards = [];
+		const settlements = [];
+		const result = observe({
+			onHudDisplay: (card) => cards.push(card.text),
+			onTurnSettled: (s) => settlements.push(s),
+		});
+		const toolMessage = {
+			role: "assistant",
+			id: "call-1",
+			content: "",
+			tool_calls: [{ id: "t1", name: "open_slack", arguments: {} }],
+		};
+		// Model call #1: a tool call only, closed by its tool-step turn_end.
+		await feed(
+			{ type: "message_start", message: toolMessage },
+			{ type: "message_end", message: toolMessage },
+			toolStepTurnEnd,
+		);
+		await new Promise((r) => setTimeout(r, 20));
+		assert.deepEqual(settlements, [], "a tool step must not settle the turn");
+		assert.ok(
+			stream.activeTurn,
+			"the turn stays observed across the tool step",
+		);
+		// Model call #2: the real answer, then the run's own end.
+		const finalMessage = {
+			role: "assistant",
+			id: "call-2",
+			content: "Slack is open on #general.",
+		};
+		await feed(
+			{ type: "message_start", message: finalMessage },
+			{ type: "message_end", message: finalMessage },
+			{ type: "turn_end", tool_results: [] },
+			{ type: "agent_end" },
+		);
+		assert.equal(await withTimeout(result), "Slack is open on #general.");
+		assert.equal(settlements.length, 1, "exactly one settlement");
+		assert.equal(settlements[0].answer, "Slack is open on #general.");
+		assert.equal(settlements[0].terminalRun, true);
+		assert.deepEqual(cards, []);
+	});
+}
+
+test("Computer settlement: agent_end with no answer text still settles the turn (no 120 s hang)", async (t) => {
+	const { feed, observe } = await settlementRig(t);
+	const settlements = [];
+	const result = observe({ onTurnSettled: (s) => settlements.push(s) });
+	await feed({
+		type: "message_start",
+		message: { role: "assistant", id: "call-1", content: "" },
+	});
+	await feed({ type: "agent_end" });
+	assert.equal(await withTimeout(result), "");
+	assert.equal(settlements.length, 1);
+	assert.equal(settlements[0].answer, "");
+	assert.equal(settlements[0].terminalRun, true);
+});
+
+test("Computer settlement: legacy bare turn_end still settles with the text seen so far", async (t) => {
+	const { feed, observe } = await settlementRig(t);
+	const settlements = [];
+	const result = observe({ onTurnSettled: (s) => settlements.push(s) });
+	await feed(
+		{ type: "message_start", message: { role: "assistant", id: "m1" } },
+		{ type: "text_delta", delta: "Slack is open" },
+	);
+	await feed({ type: "turn_end" });
+	assert.equal(await withTimeout(result), "Slack is open");
+	assert.equal(settlements.length, 1);
+	assert.equal(settlements[0].answer, "Slack is open");
+	assert.equal(settlements[0].terminalRun, true);
+});
+
 for (const entry of ["typed", "voice", "barge", "superseded POST"]) {
 	test(`Computer settlement: ${entry} consumes an early ACK and marker before admission returns`, async (t) => {
 		const { feed, dispatcher, ack, done, marker, bound, observe, controller } =
@@ -20533,4 +20637,497 @@ test("Stage A remediation MINOR #2: unexpected throw in runQueuedUtterance acks 
 		assert.equal(ack2().accepted, true);
 		assert.equal(ack2().partial_transcript, "second phrase ok");
 	}, false);
+});
+
+// 2026-12-25 live voice incident (lop 0.132.48 + desktop 0.80.27): "Open Slack." ran a
+// tool step whose `turn_end` settled the HUD turn observer with an empty answer —
+// `voice_flow` recorded `undelivered` 19.5 s after dispatch, the Pill went idle and the
+// final answer at 22:42:33.188 was never displayed or spoken. This drives the real live
+// path end to end: bridge transcript -> dispatcher -> SSE turn observer -> HUD.
+test("Live voice multi-step turn: a tool-step turn_end neither displays nor settles; the run's end shows ONE announced answer and traces terminal", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-multi-step-turn";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+		const frame = (payload) =>
+			`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 21 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 21 });
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 21,
+			segment_seq: 1,
+			text: "Open Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"working cue for the admitted turn",
+		);
+		await waitUntil(() => sse.length >= 1, 5_000, "turn SSE observer attached");
+		const stream = sse[0];
+
+		// Model call #1: the tool call alone, closed by a turn_end carrying its result.
+		const toolMessage = {
+			role: "assistant",
+			id: "call-tool-1",
+			content: "",
+			tool_calls: [{ id: "toolu_1", name: "open_slack", arguments: {} }],
+		};
+		stream.write(
+			frame({ type: "message_start", message: toolMessage }) +
+				frame({ type: "message_end", message: toolMessage }) +
+				frame({
+					type: "turn_end",
+					message: toolMessage,
+					tool_results: [{ tool_use_id: "toolu_1", content: "opened" }],
+				}),
+		);
+		await new Promise((r) => setTimeout(r, 150));
+		assert.deepEqual(
+			h.hudDisplayCalls.filter((c) => c.state !== "streaming"),
+			[],
+			"a tool step must not paint a final answer card",
+		);
+		assert.equal(
+			h.cues().includes("settled"),
+			false,
+			"a tool step must not settle the Pill",
+		);
+		assert.equal(
+			h.manager.activeDirectTasks.get(binding)?.requestId !== undefined,
+			true,
+			"the turn stays active across the tool step",
+		);
+
+		// Model call #2: the real answer, then the run ends.
+		const finalMessage = {
+			role: "assistant",
+			id: "call-final-2",
+			content: "Slack is open on #general.",
+		};
+		stream.write(
+			frame({ type: "message_start", message: finalMessage }) +
+				frame({ type: "message_end", message: finalMessage }) +
+				frame({ type: "turn_end", tool_results: [] }) +
+				frame({ type: "agent_end" }),
+		);
+		await waitUntil(
+			() =>
+				h.hudDisplayCalls.some((c) => c.text === "Slack is open on #general."),
+			5_000,
+			"final answer displayed",
+		);
+		await waitUntil(
+			() => !h.manager.activeDirectTasks.size,
+			5_000,
+			"task done",
+		);
+		await new Promise((r) => setTimeout(r, 150));
+
+		const terminal = h.hudDisplayCalls.filter((c) => c.state !== "streaming");
+		assert.equal(terminal.length, 1, "exactly one terminal answer card");
+		assert.equal(terminal[0].text, "Slack is open on #general.");
+		assert.equal(terminal[0].announce, true, "the answer is spoken");
+		assert.equal(h.cues().includes("settled"), false, "no settled cue");
+		const rows = h.info
+			.filter((line) => line.startsWith("[computer] voice_flow "))
+			.map((line) => JSON.parse(line.slice("[computer] voice_flow ".length)));
+		const stages = rows.map((row) => row.stage);
+		assert.equal(
+			stages.includes("undelivered"),
+			false,
+			`voice_flow must not end undelivered: ${stages.join(",")}`,
+		);
+		assert.equal(stages.at(-1), "terminal");
+	});
+});
+
+test("Voice HUD watchdog: Electron and Swift verifying watchdogs sit strictly above the 28 s server envelope", async () => {
+	const { host, cleanup } = await loadModules();
+	cleanup();
+	// The daemon's live-turn envelope: 8 s turn deadline (`_LIVE_TURN_DEADLINE_S`,
+	// which itself emits `status: listening` + `reason: turn_timeout`) + 20 s admission
+	// bound (`_LIVE_ADMIT_TIMEOUT_S` = owner ack 15 s + 5 s) = 28 s worst case to a
+	// terminal frame. Anything shorter resets the HUD mid-admission.
+	assert.ok(
+		host.VOICE_VERIFYING_WATCHDOG_MS > 28_000,
+		`VOICE_VERIFYING_WATCHDOG_MS (${host.VOICE_VERIFYING_WATCHDOG_MS}) must exceed 28 s (8 s turn deadline + 20 s admit timeout)`,
+	);
+	const swiftSource = readFileSync(
+		join(
+			REPO_ROOT,
+			"native/computer/macos/Sources/LocalOperatorComputer/AppDelegate.swift",
+		),
+		"utf8",
+	);
+	const match = swiftSource.match(
+		/verifyingWatchdogTimeoutSeconds:\s*TimeInterval\s*=\s*([0-9.]+)/,
+	);
+	assert.ok(
+		match,
+		"Swift verifyingWatchdogTimeoutSeconds default is still declared",
+	);
+	assert.ok(
+		Number(match[1]) > 28,
+		`Swift verifying watchdog default (${match[1]} s) must exceed the same 28 s envelope`,
+	);
+});
+
+test("Voice HUD watchdog: 15 s of silence after verifying never posts a listening cue, and transcript.admitted still lands working", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-watchdog-envelope";
+		const conn = await h.startLive(binding);
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 31 });
+		await waitUntil(
+			() => h.cues().includes("verifying"),
+			3_000,
+			"verifying cue",
+		);
+		// 15 s sits well past the old 10 s watchdog and inside the server envelope.
+		await new Promise((r) => setTimeout(r, 15_000));
+		assert.deepEqual(
+			h.cues(),
+			["verifying"],
+			"the watchdog must not reset the HUD mid-admission",
+		);
+		assert.equal(h.manager.getVoiceLockLiveState().cue, "verifying");
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 31,
+			segment_seq: 1,
+			text: "go to the general channel",
+			admission: { admitted: true, assistant_reply: "Opened #general." },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"working cue for the admitted turn",
+		);
+		assert.equal(
+			h.cues().includes("listening"),
+			false,
+			"no listening cue was ever relayed for this press",
+		);
+	});
+});
+
+test("Live voice: filtered_bystander after a visible verifying cue posts the refused note with a stable code, still relays listening, and never spams", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-bystander-note";
+		const conn = await h.startLive(binding);
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 41 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 41 });
+		await waitUntil(
+			() => h.cues().includes("verifying"),
+			3_000,
+			"verifying cue",
+		);
+		conn.sendJson({
+			type: "status",
+			state: "filtered_bystander",
+			episode_id: 41,
+		});
+		await waitUntil(
+			() => h.cueCalls.some((c) => c.cue === "refused"),
+			3_000,
+			"bystander refused note",
+		);
+		await waitUntil(
+			() => h.cues().includes("listening"),
+			3_000,
+			"listening still relayed",
+		);
+		const refused = h.cueCalls.filter((c) => c.cue === "refused");
+		assert.equal(refused.length, 1);
+		assert.equal(refused[0].code, "voice_lock_bystander");
+		assert.equal(refused[0].binding_id, binding);
+		assert.deepEqual(h.cues(), [
+			"speech_detected",
+			"verifying",
+			"refused",
+			"listening",
+		]);
+
+		// A second bystander verdict inside the throttle window shows no second note.
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 42 });
+		await waitUntil(
+			() => h.cueCalls.filter((c) => c.cue === "verifying").length === 2,
+			3_000,
+			"second verifying cue",
+		);
+		conn.sendJson({
+			type: "status",
+			state: "filtered_bystander",
+			episode_id: 42,
+		});
+		await waitUntil(
+			() => h.manager.getVoiceLockStats().filteredCount === 2,
+			3_000,
+			"second bystander counted",
+		);
+		await new Promise((r) => setTimeout(r, 100));
+		assert.equal(
+			h.cueCalls.filter((c) => c.cue === "refused").length,
+			1,
+			"bystander notes are rate-limited",
+		);
+	});
+});
+
+test("Live voice: ambient filtered_bystander / insufficient_audio stay silent, and the daemon turn_timeout shows the retry note", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-turn-timeout";
+		const conn = await h.startLive(binding);
+		// Ambient checks with no visible verifying cue stay silent.
+		conn.sendJson({
+			type: "status",
+			state: "filtered_bystander",
+			episode_id: 51,
+		});
+		conn.sendJson({
+			type: "status",
+			state: "insufficient_audio",
+			episode_id: 52,
+		});
+		await waitUntil(
+			() => {
+				const stats = h.manager.getVoiceLockStats();
+				return stats.filteredCount === 1 && stats.insufficientAudioCount === 1;
+			},
+			3_000,
+			"ambient statuses counted",
+		);
+		await new Promise((r) => setTimeout(r, 100));
+		assert.equal(
+			h.cueCalls.filter((c) => c.cue === "refused").length,
+			0,
+			"ambient bystander/insufficient_audio checks show nothing",
+		);
+
+		// An ordinary return to listening carries no reason and shows nothing.
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 53 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 53 });
+		await waitUntil(
+			() => h.cues().includes("verifying"),
+			3_000,
+			"verifying cue",
+		);
+		conn.sendJson({ type: "status", state: "listening", episode_id: 53 });
+		await waitUntil(
+			() => h.cues().includes("listening"),
+			3_000,
+			"plain listening cue",
+		);
+		assert.equal(
+			h.cueCalls.filter((c) => c.cue === "refused").length,
+			0,
+			"plain listening shows no note",
+		);
+
+		// The daemon's 8 s turn deadline reports listening + reason turn_timeout.
+		h.info.length = 0;
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 54 });
+		await waitUntil(
+			() => h.cueCalls.filter((c) => c.cue === "verifying").length === 2,
+			3_000,
+			"second verifying cue",
+		);
+		conn.sendJson({
+			type: "status",
+			state: "listening",
+			reason: "turn_timeout",
+			episode_id: 54,
+		});
+		await waitUntil(
+			() => h.cueCalls.some((c) => c.cue === "refused"),
+			3_000,
+			"turn_timeout retry note",
+		);
+		const refused = h.cueCalls.filter((c) => c.cue === "refused");
+		assert.equal(refused.length, 1);
+		assert.equal(refused[0].code, "turn_timeout");
+		await waitUntil(
+			() => h.cueCalls.some((c) => c.cue === "listening"),
+			3_000,
+			"listening relaying after timeout",
+		);
+	});
+});
+
+// PR #2707 round 1 B1: suppressing `listening` during a direct turn also suppressed the D7
+// barge-in release cue. While the interrupting speech is evaluated Swift holds the running
+// turn's request (`bargeInBlockedRequestId`) and drops every `/hud/display` frame for it
+// until a `.listening` / `.refused` / `.working` / `.settled` cue clears the hold, so a
+// filtered verdict with no note must still relay `listening` while the turn runs.
+test("Live voice: filtered_bystander during a running turn still relays listening (barge-in release) so the held and final HUD displays land", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-barge-in-release";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+		const frame = (payload) =>
+			`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+		// Turn A is running: admitted, `working` cue applied, SSE turn observer attached.
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 61,
+			segment_seq: 1,
+			text: "Open Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"turn A working cue",
+		);
+		await waitUntil(() => sse.length >= 1, 5_000, "turn A SSE attached");
+		const stream = sse[0];
+
+		// The operator interrupts: onset, then verifying.
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 62 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 62 });
+		await waitUntil(
+			() => h.cues().includes("verifying"),
+			5_000,
+			"verifying cue",
+		);
+		assert.equal(
+			h.manager.turnDispatcher.isBargeInPending(binding),
+			true,
+			"barge-in hold pending while the interrupting speech is evaluated",
+		);
+
+		// Progress produced during the hold is fenced, not painted.
+		stream.write(frame({ type: "text_delta", delta: "Opening Slack…" }));
+		await new Promise((r) => setTimeout(r, 150));
+		assert.equal(
+			h.hudDisplayCalls.some((c) => c.text === "Opening Slack…"),
+			false,
+			"held while interrupting speech is evaluated",
+		);
+
+		// The interrupting speech was a bystander: no turn for it, but the running turn
+		// must get its hold released — `listening` is the cue that does it in Swift.
+		conn.sendJson({
+			type: "status",
+			state: "filtered_bystander",
+			episode_id: 62,
+		});
+		await waitUntil(
+			() => h.cues().includes("listening"),
+			5_000,
+			"listening cue releases the barge-in hold",
+		);
+		assert.deepEqual(h.cues(), [
+			"working",
+			"speech_detected",
+			"verifying",
+			"listening",
+		]);
+		assert.equal(
+			h.manager.turnDispatcher.isBargeInPending(binding),
+			false,
+			"turn dispatcher released its hold",
+		);
+
+		// The held progress replays and the running turn's final answer still lands.
+		await waitUntil(
+			() => h.hudDisplayCalls.some((c) => c.text === "Opening Slack…"),
+			5_000,
+			"held delta replayed after release",
+		);
+		stream.write(
+			frame({
+				type: "message_end",
+				message: {
+					role: "assistant",
+					id: "reply-61",
+					content: "Slack is open on #general.",
+				},
+			}) + frame({ type: "agent_end" }),
+		);
+		await waitUntil(
+			() =>
+				h.hudDisplayCalls.some((c) => c.text === "Slack is open on #general."),
+			5_000,
+			"final answer displayed",
+		);
+		await waitUntil(
+			() => !h.manager.activeDirectTasks.size,
+			5_000,
+			"turn done",
+		);
+		await new Promise((r) => setTimeout(r, 150));
+		const terminal = h.hudDisplayCalls.filter((c) => c.state !== "streaming");
+		assert.equal(terminal.length, 1, "one terminal answer card");
+		assert.equal(terminal[0].text, "Slack is open on #general.");
+		assert.equal(terminal[0].announce, true, "the answer is spoken");
+		assert.equal(
+			h.cues().includes("settled"),
+			false,
+			"no spurious settled cue for the released turn",
+		);
+	});
+});
+
+// PR #2707 round 1 M2: the verifying watchdog logs "recovering HUD to listening" — it is
+// the backstop for a lost terminal frame, which is exactly the barge-in-while-working
+// case, so its relay must land even while a direct turn is active.
+test("Voice HUD watchdog: expiry relays listening while a direct turn is running and leaves the turn untouched", async () => {
+	await withRoutedMic(
+		async (h) => {
+			const binding = "synthetic-watchdog-during-turn";
+			const conn = await h.startLive(binding);
+			const sse = [];
+			h.holdAnswer = (res) => sse.push(res);
+			conn.sendJson({
+				type: "transcript.admitted",
+				episode_id: 71,
+				segment_seq: 1,
+				text: "Open Slack.",
+				admission: { admitted: true },
+			});
+			await waitUntil(() => h.cues().includes("working"), 5_000, "working cue");
+			await waitUntil(() => sse.length >= 1, 5_000, "SSE attached");
+			conn.sendJson({
+				type: "status",
+				state: "speech_detected",
+				episode_id: 72,
+			});
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 72 });
+			await waitUntil(
+				() => h.cues().includes("verifying"),
+				5_000,
+				"verifying cue",
+			);
+			await waitUntil(
+				() => h.cues().at(-1) === "listening" && h.cues().length === 4,
+				5_000,
+				"watchdog expiry relayed listening during the turn",
+			);
+			assert.deepEqual(h.cues(), [
+				"working",
+				"speech_detected",
+				"verifying",
+				"listening",
+			]);
+			assert.equal(
+				h.manager.activeDirectTasks.has(binding),
+				true,
+				"the running turn is untouched by the watchdog",
+			);
+			assert.equal(
+				h.manager.turnDispatcher.isBargeInPending(binding),
+				true,
+				"a timer never releases the barge-in fence",
+			);
+		},
+		true,
+		{ voiceVerifyingWatchdogMs: 150 },
+	);
 });

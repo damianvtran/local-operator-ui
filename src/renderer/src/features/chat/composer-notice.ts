@@ -233,3 +233,28 @@ const RETRYABLE_FAILURE_CODES = new Set([
 	RUNTIME_BUSY_CODE,
 	RUNTIME_RETIRING_CODE,
 ]);
+
+/**
+ * Outcome of the pane's read-window wait for a send addressed to `sessionId`.
+ *
+ * A press is bound to the origin `sessionId` captured at press time, NOT to the
+ * pane staying on screen: once the reader switches away (`!onThisSession`) the
+ * wait hands the send to module-owned store admission (`admitChatDraft`), which
+ * re-checks `isSessionUnvalidated` itself. Only a confirmed-missing conversation
+ * (`gone`) or an unavailable stream while still viewing this session (`failed`)
+ * stops the handoff here. `"abandoned"` is deliberately never produced on leave:
+ * dropping an unclaimed send after the user pressed Enter lost messages with
+ * pasted images whose decode had yielded.
+ */
+export function heldSendWindowOutcome(input: {
+	missing: boolean;
+	onThisSession: boolean;
+	streamStatus: string;
+	unvalidated: boolean;
+}): "gone" | "failed" | "ready" | null {
+	if (input.missing) return "gone";
+	if (!input.onThisSession) return "ready";
+	if (input.streamStatus === "unavailable") return "failed";
+	if (input.unvalidated) return null;
+	return input.streamStatus === "live" ? "ready" : null;
+}

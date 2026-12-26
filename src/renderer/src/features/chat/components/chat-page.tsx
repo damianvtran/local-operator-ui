@@ -96,6 +96,7 @@ import {
 	SEND_FAILURE_COPY,
 	SESSION_UNVALIDATED_CODE,
 	UNREADABLE_ATTACHMENT_CODE,
+	acquirePreStoreSendClaim,
 	admitChatDraft,
 	adoptPendingConsole,
 	composerIdentityFor,
@@ -106,6 +107,7 @@ import {
 	panelMountKeyFor,
 	panelSessionIdOfView,
 	pressLockCopy,
+	releasePreStoreSendClaim,
 	remoteOwnedId,
 	resynthesisePendingSend,
 	sendFailureCopy,
@@ -224,6 +226,7 @@ import { ASK_OPTIONS_SELECTOR } from "../composer-field";
 import {
 	caughtFailureNotice,
 	composerNoticeFor,
+	heldSendWindowOutcome,
 	lockAnswerOutlived,
 	retryOfferedForFailureCode,
 } from "../composer-notice";
@@ -244,6 +247,8 @@ import {
 	setDictatedSendNavigate,
 	useDictatedSendStore,
 } from "../dictated-send";
+import { clearMayDiscardDraft } from "../draft-claim-media";
+import { draftRowLabel, draftRowTitle } from "../draft-rows";
 import {
 	type DraftResolution,
 	type DraftSelectionTarget,
@@ -283,6 +288,7 @@ import {
 } from "../update-notice";
 import {
 	encodeAttachments,
+	rememberPersistedImageRefMeta,
 	setImageRefsSupported,
 } from "../utils/attachment-encode";
 import {
@@ -2691,12 +2697,20 @@ function SessionPanel({
 			 */
 			return answerLockedSend();
 		}
-		setAdmitting(true);
-		setSendError(null);
-		setSendErrorCode(undefined);
-		setSendErrorRetry(false);
-		setSendErrorMuted(false);
+		// Module-owned claim BEFORE image decode/read-window awaits: survives pane
+		// unmount and navigation so the press is never dropped or double-submitted.
+		if (!acquirePreStoreSendClaim(key)) {
+			sendLock.release();
+			return answerLockedSend();
+		}
+		// `try` opens IMMEDIATELY after the claim is acquired (no setter or other
+		// statement in between) so `finally` can never miss releasing a held claim.
 		try {
+			setAdmitting(true);
+			setSendError(null);
+			setSendErrorCode(undefined);
+			setSendErrorRetry(false);
+			setSendErrorMuted(false);
 			/*
 			 * No command check here, deliberately. The composer's planner already
 			 * decided what this draft submits — whole-draft command, spliced command,
@@ -2813,6 +2827,30 @@ function SessionPanel({
 				panelCapabilities.data,
 				"image_refs",
 			);
+			/*
+			 * A FAILED CLAIM'S IMAGES SURVIVE A RELOAD AS `artifact:<digest>`
+			 * (`draft-claim-media.ts`), and the encoder needs their MIME/byte facts to
+			 * rebuild the wire reference after the preview registry is gone. The
+			 * claim's pinned `submittedImages` is that record; seeding the encoder's
+			 * small metadata registry from it here keeps a retried or edited draft's
+			 * reference byte-identical to what the first attempt uploaded.
+			 */
+			// An Edit can still be in the box after the original retry landed.
+			const chips =
+				useConversationInputStore.getState().inputByConversation[identity]
+					?.attachments;
+			for (const chip of chips ?? []) {
+				if (chip.digest)
+					rememberPersistedImageRefMeta(chip.digest, chip.mimeType, chip.bytes);
+			}
+			for (const image of previous?.submittedImages ?? []) {
+				if ("digest" in image)
+					rememberPersistedImageRefMeta(
+						image.digest,
+						image.mime_type,
+						image.bytes,
+					);
+			}
 			const {
 				images,
 				files,
@@ -3106,28 +3144,15 @@ function SessionPanel({
 			 * `admitChatDraft` stays as the rule for every other caller.
 			 */
 			/*
-			 * A SEND WHOSE CONVERSATION THE USER HAS ALREADY LEFT GOES NOWHERE
-			 * (agent review round 2, R2-F1). Checked before the window, because by
-			 * the time a press reaches here the switch may already have moved the
-			 * window to the other conversation - and then this pane's session reads
-			 * as not-in-a-window, the hold below is skipped, and the store's own
-			 * refusal cannot catch it either (it refuses only the session the window
-			 * names). Reproduced on the BUILT app with a real Enter and a real click
-			 * on another row, when the message carried a pasted image: the send
-			 * awaits the image decode above, the click lands in that gap, and the
-			 * message went to the conversation just left - 1 POST and 1 journal row
-			 * there, 3 of 3 runs. Without an attachment nothing yields before this
-			 * point, so the press is decided in its own task (0 of 5 runs at 0-5 ms
-			 * gaps). `session-switch-latency.mjs --held-leave` is the committed
-			 * reproduction (press and switch in one task). `false` keeps the text
-			 * with this conversation's draft, the same outcome as `abandoned`.
+			 * THE PRESS IS BOUND TO ITS ORIGIN `sessionId`, NEVER TO THE PANE'S
+			 * CURRENT VIEW. Image decode above yields; the user may switch to
+			 * another conversation B during that gap. Neither redirect the message
+			 * to B nor drop it: `admitChatDraft` below is handed the captured
+			 * origin `sessionId` and `key` and runs to completion in module-owned
+			 * store state even if this pane unmounts immediately. The post-send
+			 * `navigate` stays guarded by live `activeSessionId === id`, so a
+			 * background finish never pulls the reader back from B.
 			 */
-			if (
-				!originBound &&
-				sessionId &&
-				!viewIsOnThisSession(useCanonicalSessionsStore.getState(), sessionId)
-			)
-				return false;
 			/*
 			 * AN ORIGIN-BOUND SEND HAS NO WINDOW TO WAIT IN (bug 2). The hold below parks
 			 * a press until THIS pane's stream answers; a pane that is not mounted has no
@@ -3334,6 +3359,8 @@ function SessionPanel({
 				canvas.addMentionedFilesBatch(identity, sentFiles);
 				canvas.addMentionedFilesBatch(id, sentFiles);
 			}
+			// Live store read, never a render closure: only navigate when the
+			// user is still on the identity this send originated from.
 			if (
 				!originBound &&
 				draftKey &&
@@ -3420,6 +3447,7 @@ function SessionPanel({
 			 */
 			return false;
 		} finally {
+			releasePreStoreSendClaim(key);
 			sendLock.release();
 			setAdmitting(false);
 		}
@@ -4743,6 +4771,26 @@ function SessionPanel({
 	const firstSend = useCanonicalSessionsStore((state) =>
 		sessionStart(state.firstSends, sessionId, draft),
 	);
+	/*
+	 * A FAILED FIRST SEND HAS A CONVERSATION BUT NO TITLE. Its claim still holds
+	 * the sentence that failed to go, so the header states it in the same
+	 * `Draft: <first line>` form the sidebar row wears - instead of "Untitled
+	 * chat" over the operator's own words (reported 2026-12-25). Only while the
+	 * claim is unsent: a live send is described by `firstSendTitle`, and a real
+	 * title (live or catalogue) still wins above it.
+	 */
+	const unsentDraftText =
+		draft?.submittedText ?? draft?.undelivered?.text ?? "";
+	const hasUnsentClaim =
+		draft?.submittedText !== undefined || draft?.undelivered !== undefined;
+	const draftClaimTitle =
+		draft &&
+		draft.pending !== true &&
+		draft.earlyAdmitted !== true &&
+		hasUnsentClaim &&
+		unsentDraftText.trim().length > 0
+			? draftRowLabel(draftRowTitle(unsentDraftText))
+			: undefined;
 	const title = resolveChatTitle({
 		draftKey,
 		/*
@@ -4767,6 +4815,7 @@ function SessionPanel({
 			boundRow?.title ??
 			forgottenTitle ??
 			canonical.cachedFrontend?.conversation_title,
+		draftClaimTitle,
 		firstSendTitle: firstSendTitle(firstSend, boundRow),
 	});
 	const view = useMemo(
@@ -5058,19 +5107,13 @@ function SessionPanel({
 	 * closed the window on.
 	 */
 	const windowOutcome = (): WindowOutcome | null => {
-		if (streamRef.current.missing) return "gone";
-		if (!viewIsOnThisSession(useCanonicalSessionsStore.getState(), sessionId))
-			return "abandoned";
-		const status = streamRef.current.status;
-		if (status === "unavailable") return "failed";
-		if (
-			isSessionUnvalidated(
-				useCanonicalSessionsStore.getState().validatingSessionId,
-				sessionId,
-			)
-		)
-			return null;
-		return status === "live" ? "ready" : null;
+		const state = useCanonicalSessionsStore.getState();
+		return heldSendWindowOutcome({
+			missing: Boolean(streamRef.current.missing),
+			onThisSession: viewIsOnThisSession(state, sessionId),
+			streamStatus: streamRef.current.status,
+			unvalidated: isSessionUnvalidated(state.validatingSessionId, sessionId),
+		});
 	};
 	const awaitWindow = () => {
 		const now = windowOutcome();
@@ -5085,12 +5128,13 @@ function SessionPanel({
 		const outcome = windowOutcome();
 		if (outcome) settleWindowWaiters(outcome);
 	}, [windowOpen, viewOnThisSession, canonical.status, canonical.missing]);
-	// A held send whose pane unmounts (the user opened another conversation) is
-	// abandoned rather than delivered into a conversation nobody is looking at.
+	// A pane unmounting mid-hold does NOT abandon the press: hand it to the store
+	// for its captured origin session (admitChatDraft re-checks the window gate);
+	// post-await navigation remains guarded by activeSessionId === id.
 	useEffect(() => {
 		const waiters = windowWaiters.current;
 		return () => {
-			for (const settle of waiters.splice(0)) settle("abandoned");
+			for (const settle of waiters.splice(0)) settle("ready");
 		};
 	}, []);
 	useEffect(() => {
@@ -5595,7 +5639,26 @@ function SessionPanel({
 							if (identity)
 								useConversationInputStore.getState().clearComposer(identity);
 							clearError();
-							if (draftIdentity)
+							/*
+							 * CLEAR EMPTIES THE COMPOSER; IT DOES NOT THROW AWAY A FAILED
+							 * SEND'S DRAFT (operator report, 2026-12-25).
+							 *
+							 * This used to call `discardDraft` unconditionally. After a failed
+							 * send, that deleted the claim - the only copy of the message and
+							 * its retained attachment - and left `activeDraftKey` null, so the
+							 * view fell back to whatever conversation was selected before:
+							 * "the clear button seems to delete the draft, and then you just
+							 * lose the whole thing, and then you get sent to another
+							 * conversation."
+							 *
+							 * A draft that still holds a submission claim has a FAILED ROW with
+							 * its own Send again / Edit controls; Clear must not destroy that
+							 * row's only copy. It clears the box and the notice, and the row
+							 * stays (the pane stays on the draft too - no navigation). Dropping
+							 * a draft is the sidebar row's own explicit Discard, which carries
+							 * the undo offer.
+							 */
+							if (draftIdentity && clearMayDiscardDraft(draft))
 								useCanonicalSessionsStore
 									.getState()
 									.discardDraft(draftIdentity);
