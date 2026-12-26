@@ -2072,6 +2072,52 @@ class PersistentStringMap<V> extends Map<string, V> {
 		return new PersistentStringMap<V>(nextBuckets, count);
 	}
 
+	/**
+	 * True when `other` agrees with this map on every entry's PROJECTED fact
+	 * (`project`) AND holds the same key set. A map and its `withEntry` /
+	 * `withEntries` successor share every untouched bucket by reference, so
+	 * only buckets whose references differ are compared entry by entry - the
+	 * check is O(changed), not O(size).
+	 *
+	 * WHY A PROJECTION. The journal order ranker reads exactly one fact from
+	 * `argsByCall` — a call's `anchorId` — and a live tool start learns
+	 * arguments for a call that had no entry at all. Comparing map identities
+	 * treated that additive write as an ordering change and pushed every live
+	 * tool append onto the O(N log N) full ranker.
+	 */
+	agreesOnProjection(
+		other: Map<string, V>,
+		project: (value: V | undefined) => unknown,
+	): boolean {
+		if ((other as unknown) === this) return true;
+		if (!(other instanceof PersistentStringMap)) {
+			if (this.entryCount !== other.size) return false;
+			for (const [key, value] of this) {
+				if (!other.has(key)) return false;
+				if (project(other.get(key)) !== project(value)) return false;
+			}
+			return true;
+		}
+		const peer = other as PersistentStringMap<V>;
+		for (let i = 0; i < BUCKET_COUNT; i += 1) {
+			const a = this.buckets[i];
+			const b = peer.buckets[i];
+			if (a === b) continue;
+			if (a) {
+				for (const [key, value] of a) {
+					if (project(b?.get(key)) !== project(value)) return false;
+				}
+			}
+			if (b) {
+				for (const key of b.keys()) {
+					if (!a?.has(key) && project(b.get(key)) !== project(undefined))
+						return false;
+				}
+			}
+		}
+		return true;
+	}
+
 	override *entries(): ReturnType<Map<string, V>["entries"]> {
 		for (let i = 0; i < this.buckets.length; i += 1) {
 			const bucket = this.buckets[i];
@@ -7945,7 +7991,12 @@ export function applyHistoryPage(
 			options.statedByOwner === false
 				? NO_OWNER_IDS
 				: new Set(incomingAll.map((record) => record.id)),
-			state,
+			// The ordering pin (`tailOrderMeta`) captures `argsByCall` off the
+			// ORDERING state; the merge's own map is the one the returned state
+			// carries, so hand that one over or the pin is stale from the first
+			// live append after any page that learned arguments (every page with
+			// tool_calls) and every tool start re-ran the full O(N log N) ranker.
+			{ ...state, argsByCall },
 		),
 	);
 	if (options.keepPaging) {
@@ -8275,7 +8326,11 @@ export function applyHistorySpan(
 	}
 
 	const records = collapseSettledCompactions(
-		withTimeOrder(ordered, new Set(incoming.map((record) => record.id)), state),
+		// Same ordering pin as `applyHistoryPage`: the span's own `argsByCall`.
+		withTimeOrder(ordered, new Set(incoming.map((record) => record.id)), {
+			...state,
+			argsByCall,
+		}),
 	);
 	return {
 		...state,

@@ -6084,6 +6084,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				previous.epoch === transcript.viewEpoch
 				? previous.cards
 				: undefined,
+			projection.hasAskResponse,
 		);
 	}, [
 		askRoute,
@@ -6091,6 +6092,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		inlineAskFeed,
 		sessionId,
 		shownRecords,
+		projection.hasAskResponse,
 		transcript.viewEpoch,
 	]);
 	const prevInlineBoundaryRef = useRef<ReadonlySet<string>>(EMPTY_STRING_SET);
