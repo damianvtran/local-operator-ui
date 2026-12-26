@@ -31,7 +31,9 @@ public final class ResponseCardPanel: NSPanel {
         level = .floating
         isMovable = false
         hidesOnDeactivate = false
-        collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+        // Same every-Space policy as the Pill: the card must also survive a Space swipe
+        // while it is already visible, not only show when ordered after the switch.
+        collectionBehavior = PillPanel.overlayCollectionBehavior
     }
 }
 
