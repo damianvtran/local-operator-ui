@@ -3634,8 +3634,16 @@ export async function withBusyResends<T>(
 	}
 }
 
+function isQueuedSendReceipt(receipt: unknown): boolean {
+	return (
+		receipt !== null &&
+		typeof receipt === "object" &&
+		(receipt as { status?: unknown }).status === "queued"
+	);
+}
+
 type BusyResendOutcome =
-	| { via: "http" }
+	| { via: "http"; queued: boolean }
 	| {
 			via: "early-accepted";
 			httpPromise: Promise<unknown> | null;
@@ -3692,13 +3700,14 @@ async function messageWithBusyResend(
 	try {
 		for (;;) {
 			const outcome = await Promise.race<
-				{ via: "http" } | { via: "sse"; verdict: AdmissionVerdict }
+				| { via: "http"; receipt: unknown }
+				| { via: "sse"; verdict: AdmissionVerdict }
 			>([
-				httpPromise.then(() => ({ via: "http" as const })),
+				httpPromise.then((receipt) => ({ via: "http" as const, receipt })),
 				verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
 			]);
 			if (outcome.via === "http") {
-				return { via: "http" };
+				return { via: "http", queued: isQueuedSendReceipt(outcome.receipt) };
 			}
 			if (outcome.verdict.kind === "accepted") {
 				// Do NOT abort `retryAbort` or swallow `httpPromise` errors: the caller
@@ -4464,6 +4473,17 @@ export async function admitChatDraft(
 			}
 			return id;
 		}
+		/*
+		 * `admitted.via === "http"` covers BOTH an immediate `admitted` answer and a
+		 * durable `status: "queued"` inbox receipt. A queued receipt is durable
+		 * acceptance into the owner's inbox (keyed by `requestId` = `command_id`),
+		 * so we resolve `id` immediately (unlocking the composer and letting the
+		 * caller navigate when it still owns the view) and retire the draft row
+		 * WITHOUT touching the retained optimistic echo in `pendingSends`.
+		 * `confirmDurableAdmission` stops any in-flight background retry loop for
+		 * this request id; the echo stays painted, unsettled and non-failed until
+		 * the owner's own user record under `requestId` arrives and resolves it.
+		 */
 		confirmDurableAdmission(admissionRequestId);
 		/*
 		 * THE DRAFT'S CONSOLE, HANDED OVER BEFORE THE ROW RETIRES.
