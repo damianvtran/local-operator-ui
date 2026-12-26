@@ -696,7 +696,7 @@ test("canonical session operations preserve identity, arguments and main-owned a
 		[{ op: "sessions.get", sessionId }, `/${sessionId}`, "GET", undefined],
 		[
 			{ op: "sessions.get", sessionId, inlineUi: true },
-			`/${sessionId}?inline_ui=1`,
+			`/${sessionId}?inline_ui=1&inline_ui_image_grid=1`,
 			"GET",
 			undefined,
 		],
@@ -724,7 +724,7 @@ test("canonical session operations preserve identity, arguments and main-owned a
 				openFrame: true,
 				inlineUi: true,
 			},
-			`/${sessionId}/history?inline_ui=1&limit=100&before_id=entry-1&open_frame=1&supplements=1&diff_bindings=1`,
+			`/${sessionId}/history?inline_ui=1&inline_ui_image_grid=1&limit=100&before_id=entry-1&open_frame=1&supplements=1&diff_bindings=1`,
 			"GET",
 			undefined,
 		],

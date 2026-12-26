@@ -2359,13 +2359,32 @@ const AssistantRow = memo(function AssistantRow({
 		if (!record.inlineUi || record.inlineUi.text !== record.text) return;
 		// The wire addresses untrimmed prose. Quotes and surrounding whitespace
 		// do not paint in this Markdown container; neither changes the stored text.
-		return record.inlineUi.widgets.map(({ offset, value }, ordinal) => ({
+		return record.inlineUi.widgets.map(({ offset, span, value }, ordinal) => ({
 			offset: Math.max(0, Math.min(offset - bodyStart, bodyContent.length)),
+			...(span !== undefined
+				? {
+						endOffset: Math.max(
+							0,
+							Math.min(offset + span - bodyStart, bodyContent.length),
+						),
+					}
+				: {}),
 			node: (
-				<InlineUiHost value={value} slot={inlineCardSlot(record.id, ordinal)} />
+				<InlineUiHost
+					value={value}
+					slot={inlineCardSlot(record.id, ordinal)}
+					localImages={localImages}
+				/>
 			),
 		}));
-	}, [record.id, record.inlineUi, record.text, bodyStart, bodyContent.length]);
+	}, [
+		record.id,
+		record.inlineUi,
+		record.text,
+		bodyStart,
+		bodyContent.length,
+		localImages,
+	]);
 	/*
 	 * NO RELEASE POLICY BETWEEN THE RECORD AND THE RENDERER. The streaming
 	 * renderer is handed `bodyContent` as received: every received character is in
