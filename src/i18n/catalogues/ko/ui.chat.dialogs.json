@@ -1,0 +1,21 @@
+{
+	"ui.chat.dialogs.archive_action": "보관",
+	"ui.chat.dialogs.archive_title_named": "“{title}” 대화를 보관할까요?",
+	"ui.chat.dialogs.archive_title_unnamed": "이 대화를 보관할까요?",
+	"ui.chat.dialogs.archive_message": "목록에서 사라져요. {seconds, plural, other {#초}} 동안은 실행 취소할 수 있고, 그 이후에는 대화 목록 위의 검색창에서 “{include_archived}” 옵션을 켠 뒤 보관 해제하세요.",
+	"ui.chat.dialogs.cancel": "취소",
+	"ui.chat.dialogs.delete_action": "삭제",
+	"ui.chat.dialogs.delete_title": "이 대화를 삭제할까요?",
+	"ui.chat.dialogs.options.clear_confirm": "지우기",
+	"ui.chat.dialogs.options.clear_conversation": "대화 지우기",
+	"ui.chat.dialogs.options.clear_message": "이 대화의 모든 메시지가 이 컴퓨터에서 삭제되며 되돌릴 수 없어요. 에이전트 자체에는 영향이 없어요.",
+	"ui.chat.dialogs.options.clear_title": "이 대화를 지울까요?",
+	"ui.chat.dialogs.options.description": "이 에이전트의 설정 사용자 지정",
+	"ui.chat.dialogs.options.title": "채팅 옵션",
+	"ui.chat.dialogs.make_temporary_title": "이 채팅을 임시로 바꿀까요?",
+	"ui.chat.dialogs.make_temporary_deleted": "지금 채팅 목록에서 사라져요. 정해진 시간(기본 30분) 동안 유휴 상태이면 이 채팅과 메시지, 첨부 파일이 삭제돼요.",
+	"ui.chat.dialogs.make_temporary_kept": "유지되는 항목: 이 채팅이 컴퓨터에서 변경한 파일.",
+	"ui.chat.dialogs.make_temporary_confirm": "임시로 전환",
+	"ui.chat.dialogs.keep_and_link": "유지하고 연결",
+	"ui.chat.dialogs.keep_and_pin": "유지하고 고정"
+}

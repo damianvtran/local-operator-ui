@@ -1,0 +1,21 @@
+{
+	"ui.chat.ask_panel.answer.attachment_refusal": "لا يمكن إرفاق الملفات والصور بالردّ حتى الآن. اكتب ردّك هنا، أو أرسل الملف في المحادثة.",
+	"ui.chat.ask_panel.answer.limit_notice": "الحد الأقصى للرد {max, number} حرف؛ وما زاد على ذلك لا يُحفظ.",
+	"ui.chat.ask_panel.dock.asking": "الوكيل يسأل",
+	"ui.chat.ask_panel.dock.keys_one": "1 للرد",
+	"ui.chat.ask_panel.dock.keys_range": "1-{max, number} للرد",
+	"ui.chat.ask_panel.dock.sending": "جارٍ إرسال ردّك…",
+	"ui.chat.ask_panel.empty.details_missing": "تعذّر تحميل تفاصيل هذه الأسئلة.",
+	"ui.chat.ask_panel.empty.none_outstanding": "لا توجد أسئلة بانتظار الرد. الوكيل لا ينتظر أي شيء.",
+	"ui.chat.ask_panel.empty.none_pending": "لا توجد أسئلة معلّقة. جميعها محسومة — راجع «محسومة».",
+	"ui.chat.ask_panel.empty.none_settled": "لم يُحسم أي سؤال بعد. جميعها لا تزال معلّقة.",
+	"ui.chat.ask_panel.filter.all": "الكل",
+	"ui.chat.ask_panel.filter.pending": "معلّقة",
+	"ui.chat.ask_panel.filter.settled": "محسومة",
+	"ui.chat.ask_panel.landing.many": "{count, plural, zero {انتهت مهلة # أسئلة} one {انتهت مهلة سؤال} two {انتهت مهلة سؤالين} few {انتهت مهلة # أسئلة} many {انتهت مهلة # سؤالًا} other {انتهت مهلة # سؤال}}",
+	"ui.chat.ask_panel.landing.one": "انتهت مهلة السؤال",
+	"ui.chat.ask_panel.lapse.many": "{count, plural, zero {انتهت مهلة # أسئلة؛ لم تُرسل ردودك.} one {انتهت مهلة سؤال؛ لم يُرسل ردّك.} two {انتهت مهلة سؤالين؛ لم يُرسل ردّاك.} few {انتهت مهلة # أسئلة؛ لم تُرسل ردودك.} many {انتهت مهلة # سؤالًا؛ لم تُرسل ردودك.} other {انتهت مهلة # سؤال؛ لم تُرسل ردودك.}}",
+	"ui.chat.ask_panel.lapse.one": "انتهت مهلة هذا السؤال؛ لم يُرسل ردّك.",
+	"ui.chat.ask_panel.no_question_text": "لا يوجد نص للسؤال",
+	"ui.chat.ask_panel.other_prompt": "كتابة ردّك"
+}

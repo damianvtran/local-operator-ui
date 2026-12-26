@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-ar-r2-nfc-ui_mesh",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ar",
+  "namespace": "ui.mesh",
+  "status": "passed",
+  "sha256": {
+    "en": "bf8017459de43d752e01d1bd54d1c79505bfc63a2b203ade4956daf5182985e3",
+    "ar": "63bc028312052703c58ce62882aaf407e20126be5654d99249b2a9aba7f827e5"
+  },
+  "en_sha256": "bf8017459de43d752e01d1bd54d1c79505bfc63a2b203ade4956daf5182985e3",
+  "target_sha256": "63bc028312052703c58ce62882aaf407e20126be5654d99249b2a9aba7f827e5",
+  "findings": [],
+  "method": "Canonical NFC normalization of shadda/vowel combining order on native-audited Arabic string; glyphs unchanged; verify_slice 0 errors."
+}

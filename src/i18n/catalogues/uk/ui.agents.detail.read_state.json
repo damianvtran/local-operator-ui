@@ -1,0 +1,19 @@
+{
+	"ui.agents.detail.read_state.failed_title": "Не вдалося прочитати «{name}»",
+	"ui.agents.detail.read_state.not_found": "Запитану сесію, профіль, команду або підписку не знайдено",
+	"ui.agents.detail.read_state.failed_meaning": "Визначення могли видалити, або серверна частина відмовила у читанні.",
+	"ui.agents.detail.read_state.request_failed": "Запит не завершився.",
+	"ui.agents.detail.read_state.retry": "Повторити",
+	"ui.agents.detail.read_state.retrying": "Повторна спроба…",
+	"ui.agents.detail.read_state.delegates": "Може передавати роботу субагентам.",
+	"ui.agents.detail.read_state.no_delegation": "Виконує роботу сам; не делегує.",
+	"ui.agents.detail.read_state.class_description": "Реактивні агенти лише відповідають. Проактивні агенти можуть також першими написати вам.",
+	"ui.agents.detail.read_state.used_by_description": "Команди, у яких цей агент указаний керівником або учасником.",
+	"ui.agents.detail.read_state.class_on": "Увімкнено",
+	"ui.agents.detail.read_state.class_off": "Вимкнено",
+	"ui.agents.detail.read_state.class_switching": "Перемикання…",
+	"ui.agents.detail.read_state.effort_inherit": "Використовувати рівень міркування сесії",
+	"ui.agents.detail.read_state.list_failed_teams": "Не вдалося прочитати команди",
+	"ui.agents.detail.read_state.list_failed_agents": "Не вдалося прочитати агентів",
+	"ui.agents.detail.read_state.list_failed_meaning": "Нічого не втрачено. Читання не вдалося — серверна частина відповіла помилкою, а це не те саме, що застаріла серверна частина."
+}

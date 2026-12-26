@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-rb-pt-ui_music",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "pt",
+  "namespace": "ui.music",
+  "status": "passed",
+  "sha256": {
+    "en": "817613556a302f39a2704a64624c17c4f2dcf6677f15ec7c3a328ae5e8aad172",
+    "pt": "658fd05570c9498cad18b9a664c3f78f91987389bf7243ef90b14fc3256d8610"
+  },
+  "en_sha256": "817613556a302f39a2704a64624c17c4f2dcf6677f15ec7c3a328ae5e8aad172",
+  "target_sha256": "658fd05570c9498cad18b9a664c3f78f91987389bf7243ef90b14fc3256d8610",
+  "findings": [],
+  "method": "Provenance-bound re-issue after repo-required Biome JSON indentation formatting (2-space -> tab) on new pt catalogues. Programmatic check confirmed json.loads deep equality (identical keys and string values, zero string edits) with the prior audited file whose exact bytes (sha256 cedba836245373f6b96ed5ccba6280b6d74ecaca2ca8463368618de24793639f) were certified by receipt d500b4018780-ui-pt-ui_music.json (auditor i18n-auditor, model openrouter/openai/gpt-6.1-sol, original instance d500b4018780-ui-pt-ui_music). Original auditor findings array and model carried forward unchanged; target_sha256 and sha256 updated to current UTF-8 file bytes.",
+  "prior_target_sha256": "cedba836245373f6b96ed5ccba6280b6d74ecaca2ca8463368618de24793639f",
+  "prior_receipt": "i18n/receipts/d500b4018780-ui-pt-ui_music.json"
+}

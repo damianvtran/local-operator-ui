@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "Не вдалося завантажити ці кроки",
+	"ui.chat.condensed_span.loading_steps": "Завантаження кроків…",
+	"ui.chat.condensed_span.retry": "Повторити",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, one {Показати ще {count, number, ::group-off} крок} few {Показати ще {count, number, ::group-off} кроки} many {Показати ще {count, number, ::group-off} кроків} other {Показати ще {count, number, ::group-off} кроку}}"
+}

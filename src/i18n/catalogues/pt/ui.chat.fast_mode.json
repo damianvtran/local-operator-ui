@@ -1,0 +1,12 @@
+{
+	"ui.chat.fast_mode.dial_differs": "O modo rápido está {dial, select, on {ativado} other {desativado}} para este modelo, então não foi {requested, select, on {ativado} other {desativado}}.",
+	"ui.chat.fast_mode.first_message_off": "O modo rápido está desativado para a primeira mensagem.",
+	"ui.chat.fast_mode.first_message_on": "O modo rápido está ativado para a primeira mensagem.",
+	"ui.chat.fast_mode.not_changed": "O modo rápido não foi alterado. Tente novamente.",
+	"ui.chat.fast_mode.pick_unsupported": "Este modelo não pode executar o modo rápido. Escolha um modelo que possa.",
+	"ui.chat.fast_mode.service_cannot_carry": "O modo rápido está desativado: esta versão do serviço do Local Operator não consegue transmiti-lo.",
+	"ui.chat.fast_mode.service_unavailable": "O modo rápido não está disponível nesta versão do serviço do Local Operator. Atualize o Local Operator e tente novamente.",
+	"ui.chat.fast_mode.stays_on": "O modo rápido continua ativado para este modelo.",
+	"ui.chat.fast_mode.turned_off": "Trocar o modelo desativou o modo rápido.",
+	"ui.chat.fast_mode.unsupported_stays_off": "Este modelo não oferece suporte ao modo rápido, então ele continua desativado."
+}

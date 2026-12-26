@@ -1,0 +1,15 @@
+{
+	"ui.shell.menubar.file": "파일",
+	"ui.shell.menubar.edit": "편집",
+	"ui.shell.menubar.view": "보기",
+	"ui.shell.menubar.window": "윈도우",
+	"ui.shell.menubar.new_browser_tab": "새 브라우저 탭",
+	"ui.shell.menubar.reload": "새로 고침",
+	"ui.shell.menubar.force_reload": "강제 새로 고침",
+	"ui.shell.menubar.actual_size": "실제 크기",
+	"ui.shell.menubar.zoom_in": "확대",
+	"ui.shell.menubar.zoom_out": "축소",
+	"ui.shell.menubar.close_tab_or_window": "탭 또는 윈도우 닫기",
+	"ui.shell.menubar.learn_more": "자세히 알아보기",
+	"ui.shell.menubar.about": "{name} 정보"
+}

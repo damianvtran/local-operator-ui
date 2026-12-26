@@ -1,0 +1,21 @@
+{
+	"ui.chat.dialogs.archive_action": "Архівувати",
+	"ui.chat.dialogs.archive_title_named": "Архівувати «{title}»?",
+	"ui.chat.dialogs.archive_title_unnamed": "Архівувати цю розмову?",
+	"ui.chat.dialogs.archive_message": "Вона зникне зі списків. Дію можна відмінити протягом {seconds, plural, one {# секунди} few {# секунд} many {# секунд} other {# секунди}}; після цього скористайтеся пошуком над списком чатів, увімкніть «{include_archived}», а потім виберіть «Розархівувати».",
+	"ui.chat.dialogs.cancel": "Скасувати",
+	"ui.chat.dialogs.delete_action": "Видалити",
+	"ui.chat.dialogs.delete_title": "Видалити цю розмову?",
+	"ui.chat.dialogs.options.clear_confirm": "Очистити",
+	"ui.chat.dialogs.options.clear_conversation": "Очистити розмову",
+	"ui.chat.dialogs.options.clear_message": "Усі її повідомлення буде видалено з цього комп’ютера без можливості відновлення. Сам агент не зазнає змін.",
+	"ui.chat.dialogs.options.clear_title": "Очистити цю розмову?",
+	"ui.chat.dialogs.options.description": "Налаштування цього агента",
+	"ui.chat.dialogs.options.title": "Параметри чату",
+	"ui.chat.dialogs.make_temporary_title": "Зробити цей чат тимчасовим?",
+	"ui.chat.dialogs.make_temporary_deleted": "Він одразу зникне з ваших чатів. Коли він пробуде в бездіяльності заданий час (типово 30 хв), цей чат, його повідомлення й вкладення буде видалено.",
+	"ui.chat.dialogs.make_temporary_kept": "Залишаються: файли, які він змінив на вашому комп’ютері.",
+	"ui.chat.dialogs.make_temporary_confirm": "Зробити тимчасовим",
+	"ui.chat.dialogs.keep_and_link": "Залишити й прив’язати",
+	"ui.chat.dialogs.keep_and_pin": "Залишити й закріпити"
+}

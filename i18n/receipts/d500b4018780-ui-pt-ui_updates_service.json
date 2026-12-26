@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-pt-ui_updates_service",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "pt",
+  "namespace": "ui.updates.service",
+  "status": "passed",
+  "sha256": {
+    "en": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+    "pt": "78c321ee38adb69135f88887650556303a6b29c4acdb08ea58d3001e0d43f2b3"
+  },
+  "en_sha256": "a55d223b611375d901eb72a3d521e96cb747cb45716eda1b466aceb2298474c9",
+  "target_sha256": "78c321ee38adb69135f88887650556303a6b29c4acdb08ea58d3001e0d43f2b3",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

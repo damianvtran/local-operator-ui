@@ -1,0 +1,9 @@
+{
+	"ui.chat.quota_resend.failed": "تعذّر الإرسال. يُرجى إعادة المحاولة.",
+	"ui.chat.quota_resend.rate_limited": "تم الطلب مؤخرًا. يُرجى إعادة المحاولة بعد دقيقتين تقريبًا.",
+	"ui.chat.quota_resend.refresh_checking": "جارٍ التحقق…",
+	"ui.chat.quota_resend.refresh_failed": "تعذّر التحقق. يُرجى إعادة المحاولة.",
+	"ui.chat.quota_resend.refresh_unchanged": "تم التحقق الآن — لا تغيير بعد.",
+	"ui.chat.quota_resend.sending": "جارٍ الإرسال…",
+	"ui.chat.quota_resend.sent": "تم الإرسال. تحقق من بريدك الوارد ومجلد البريد غير المرغوب."
+}

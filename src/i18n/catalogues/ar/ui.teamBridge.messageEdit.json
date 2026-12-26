@@ -1,0 +1,19 @@
+{
+	"ui.teamBridge.messageEdit.action": "تعديل الرسالة",
+	"ui.teamBridge.messageEdit.save": "حفظ",
+	"ui.teamBridge.messageEdit.cancel": "إلغاء",
+	"ui.teamBridge.messageEdit.edited": "(معدّلة)",
+	"ui.teamBridge.messageEdit.edited_tooltip": "عُدّلت {time}",
+	"ui.teamBridge.messageEdit.no_notify_hint": "التعديلات لا ترسل إشعارات جديدة.",
+	"ui.teamBridge.messageEdit.error.window_closed": "لا يمكن تعديل هذه الرسالة بعد الآن. انتهى وقت تعديلها.",
+	"ui.teamBridge.messageEdit.error.conflict": "تم تغيير هذه الرسالة في مكان آخر. تظهر أحدث نسخة أدناه ويُحتفظ بنصك. احفظ مجددًا لاستبدالها بنصك.",
+	"ui.teamBridge.messageEdit.error.not_permitted": "لا يمكنك تعديل هذه الرسالة.",
+	"ui.teamBridge.messageEdit.error.failed": "تعذّر حفظ تعديلك. يُرجى إعادة المحاولة.",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "معدّلة",
+	"ui.teamBridge.messageEdit.holds.superseded": "عدّل المرسِل هذه الرسالة بعد احتجازها. راجع النسخة المعدّلة بدلًا منها.",
+	"ui.teamBridge.messageEdit.latest_label": "أحدث نسخة",
+	"ui.teamBridge.messageEdit.saving": "جارٍ الحفظ…",
+	"ui.teamBridge.messageEdit.key_hint": "Enter للحفظ، Shift+Enter لسطر جديد، Esc للإلغاء.",
+	"ui.teamBridge.messageEdit.action_named": "تعديل رسالة من {author}، أُرسلت {time}",
+	"ui.teamBridge.messageEdit.field_label": "جارٍ تعديل رسالة من {author}، أُرسلت {time}"
+}

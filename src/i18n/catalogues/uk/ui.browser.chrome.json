@@ -1,0 +1,16 @@
+{
+	"ui.browser.chrome.approvals": "Схвалення та доступ до сайтів",
+	"ui.browser.chrome.error_title": "Не вдалося завантажити сторінку",
+	"ui.browser.chrome.move_left": "Перемістити вкладку ліворуч",
+	"ui.browser.chrome.move_right": "Перемістити вкладку праворуч",
+	"ui.browser.chrome.duplicate": "Дублювати вкладку",
+	"ui.browser.chrome.reload": "Перезавантажити вкладку",
+	"ui.browser.chrome.scroll_left": "Прокрутити вкладки ліворуч",
+	"ui.browser.chrome.scroll_right": "Прокрутити вкладки праворуч",
+	"ui.browser.chrome.accessible_tab": "{title}{loading, select, yes{, завантажується} other{}}{failed, select, yes{, не вдалося завантажити} other{}}{owner, select, agent{, належить агентові} shared{, спільна з агентом} other{}}{waiting, select, none{} other{, запит № {waiting} очікує}}{restored, select, yes{, відновлено} other{}}",
+	"ui.browser.chrome.invalid_order": "Недійсний порядок вкладок браузера.",
+	"ui.browser.chrome.duplicate_refused": "Дублювати можна лише вебсторінки.",
+	"ui.browser.chrome.invalid_action": "Недійсна дія з вкладкою браузера.",
+	"ui.browser.chrome.tab_gone": "Ця вкладка браузера вже не відкрита.",
+	"ui.browser.chrome.operation_failed": "{action, select, duplicate{Не вдалося дублювати вкладку. Можна повторити з її меню.} other{Не вдалося перезавантажити вкладку. Можна повторити з її меню.}}"
+}

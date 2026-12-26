@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "حجم الخط",
+	"ui.settings.appearance.font_size.description": "يغيّر مقياس النص في الأشرطة الجانبية والمحادثات وحقل الرسالة والشيفرة. تبقى عروض اللوحات والمسافات كما هي.",
+	"ui.settings.appearance.font_size.value": "{value}%",
+	"ui.settings.appearance.font_size.value_default": "{value}% (الافتراضي)",
+	"ui.settings.appearance.font_size.aria_value": "{value} بالمئة",
+	"ui.settings.appearance.font_size.aria_value_default": "{value} بالمئة، الافتراضي",
+	"ui.settings.appearance.font_size.start": "أصغر",
+	"ui.settings.appearance.font_size.end": "أكبر",
+	"ui.settings.appearance.font_size.reset": "إعادة الضبط إلى الافتراضي"
+}

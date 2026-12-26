@@ -1,0 +1,10 @@
+{
+	"ui.chat.move_cwd.already_in": "الجلسة موجودة بالفعل في {label}",
+	"ui.chat.move_cwd.failed": "لم يتم تغيير مجلد العمل.",
+	"ui.chat.move_cwd.in_flight": "عملية نقل مجلد العمل قيد التنفيذ بالفعل.",
+	"ui.chat.move_cwd.moved": "تم النقل إلى {label}",
+	"ui.chat.move_cwd.moved_restarting": "تم النقل إلى {label} — جارٍ إعادة تشغيل بيئة تشغيل هذه الجلسة هناك",
+	"ui.chat.move_cwd.moved_restarting_lost": "تم النقل إلى {label} — جارٍ إعادة تشغيل بيئة تشغيل هذه الجلسة هناك، لذا فُقد كل ما تم إعداده في eval",
+	"ui.chat.move_cwd.not_ready": "لا تزال هذه الجلسة قيد البدء. يمكن نقل مجلد عملها بمجرد أن تصبح نشطة.",
+	"ui.chat.move_cwd.unavailable": "لا تستطيع هذه الواجهة الخلفية نقل جلسة نشطة. ابدأ محادثة جديدة لاستخدام مجلد مختلف، أو حدّث الواجهة الخلفية."
+}

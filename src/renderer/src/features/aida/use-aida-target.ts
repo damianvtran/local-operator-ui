@@ -35,6 +35,8 @@ import {
 	useWebauthnRequests,
 } from "@shared/browser-webauthn-queue";
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
+import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
 import { showInfoToast } from "@shared/utils/toast-manager";
@@ -126,11 +128,12 @@ export const AIDA_SEAT_NAME = "aida";
  * still in flight all answer "Aida", exactly as the seat row does.
  */
 export function useAidaDisplayName(): string {
+	const locale = useI18nLocale();
 	const capabilities = useDesktopCapabilities();
 	const aida = useAidaTarget(
 		desktopFeatureEnabled(capabilities.data, "aida", 1),
 	);
-	return aida.data?.name ?? "Aida";
+	return localizeAidaDefaultName(aida.data?.name, locale);
 }
 
 /**
@@ -219,7 +222,10 @@ export function useAidaResolver() {
 					const greeted = await control("greet");
 					if (greeted.session_id) {
 						markAidaGreetingRequested(greeted.session_id);
-						const notice = aidaGreetHeldNotice(greeted, name);
+						const notice = aidaGreetHeldNotice(
+							greeted,
+							localizeAidaDefaultName(name),
+						);
 						if (notice) showInfoToast(notice);
 						return greeted.session_id;
 					}
@@ -249,11 +255,18 @@ export function useAidaResolver() {
 				 * navigated on: `/chat/null` would be a pane showing nothing, which
 				 * is the dead end the honest error a toast renders avoids.
 				 */
-				throw new Error(t("ui.notices.aida.open_missing_session", { name }));
+				throw new Error(
+					t("ui.notices.aida.open_missing_session", {
+						name: localizeAidaDefaultName(name),
+					}),
+				);
 			}
 			const heldState = created ?? known;
 			if (heldState && options?.greetIfPending) {
-				const notice = aidaGreetHeldNotice(heldState, name);
+				const notice = aidaGreetHeldNotice(
+					heldState,
+					localizeAidaDefaultName(name),
+				);
 				if (notice) showInfoToast(notice);
 			}
 			return sessionId;
@@ -509,7 +522,7 @@ export function useAidaFirstRunAutoGreet(input: {
 					openAidaConversation(navigateRef.current, state.session_id);
 					const notice = aidaGreetHeldNotice(
 						state,
-						state.name?.trim() || fallbackName,
+						localizeAidaDefaultName(state.name?.trim() || fallbackName),
 					);
 					if (notice) showInfoToast(notice);
 				}

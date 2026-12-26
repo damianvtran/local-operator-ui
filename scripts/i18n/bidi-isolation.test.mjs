@@ -119,9 +119,15 @@ for (const code of LTR) messages.registerCatalogue(code, EN_COPY);
 const raw = (key, params, tag) => messages.translateRaw(key, params, tag);
 const run = (key, params, tag = "ur") => messages.translate(key, params, tag);
 
-test("the manifest's rtl languages are exactly ur, and everything else is ltr", () => {
-	assert.deepEqual(RTL, ["ur"]);
+test("the manifest's rtl languages are ur and ar, and everything else is ltr", () => {
+	assert.deepEqual(RTL, ["ur", "ar"]);
 	assert.ok(LTR.includes("en") && LTR.includes("fr") && LTR.includes("zh-CN"));
+	assert.ok(
+		LTR.includes("ko") &&
+			LTR.includes("pt") &&
+			LTR.includes("uk") &&
+			!LTR.includes("ar"),
+	);
 });
 
 test("a literal slash that opens the string or follows Urdu is isolated, byte for byte", () => {

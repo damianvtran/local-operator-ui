@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "Fonte",
+	"ui.settings.appearance.font_family.description": "Define a fonte de leitura e da interface em todo o aplicativo. Código e saída de terminal continuam em fonte monoespaçada.",
+	"ui.settings.appearance.font_family.reset": "Restaurar padrão",
+	"ui.settings.appearance.font_family.system_label": "Sistema",
+	"ui.settings.appearance.font_family.system_description": "Padrão do dispositivo",
+	"ui.settings.appearance.font_family.inter_description": "Sem serifa equilibrada para telas",
+	"ui.settings.appearance.font_family.geist_description": "Combina com a fonte de código",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "Sem serifa técnica e acolhedora",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "Letras bem distintas",
+	"ui.settings.appearance.font_family.literata_description": "Serifada para leitura",
+	"ui.settings.appearance.font_family.announced": "Fonte {font} selecionada"
+}

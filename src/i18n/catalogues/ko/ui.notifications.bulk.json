@@ -1,0 +1,14 @@
+{
+	"ui.notifications.bulk.dismiss_all": "모두 닫기",
+	"ui.notifications.bulk.read_hint": "읽음으로 표시해도 업데이트는 “전체”에 남아요.",
+	"ui.notifications.bulk.dismiss_hint": "닫으면 업데이트가 제거돼요. 실행 취소하면 복원돼요.",
+	"ui.notifications.bulk.frozen_hint": "이 선택은 고정되어 있어요. 새로 도착한 항목은 포함되지 않아요.",
+	"ui.notifications.bulk.confirm_title": "{count, plural, other {업데이트 #개를 닫을까요?}}",
+	"ui.notifications.bulk.beyond_page": "불러온 페이지 너머의 업데이트에도 적용돼요.",
+	"ui.notifications.bulk.asks_hint": "답하지 않은 질문은 그대로 남아요. 따로 검토하세요. 질문을 닫으면 되돌릴 수 없어요.",
+	"ui.notifications.bulk.review_asks": "답하지 않은 질문 검토",
+	"ui.notifications.bulk.select_error": "이 보기를 선택하지 못했어요. 다시 시도하세요.",
+	"ui.notifications.bulk.update_required": "일치하는 결과를 모두 선택하려면 Local Operator 업데이트가 필요해요.",
+	"ui.notifications.bulk.partial": "{changed}개 변경됨 · {skipped}개 건너뜀",
+	"ui.notifications.bulk.exclusion_limit": "최대 500개까지 제외할 수 있어요. 선택을 해제한 뒤 항목을 개별로 선택하세요."
+}

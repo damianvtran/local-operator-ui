@@ -1,0 +1,14 @@
+{
+	"ui.notifications.bulk.dismiss_all": "تجاهل الكل",
+	"ui.notifications.bulk.read_hint": "التمييز كمقروء يُبقي التحديثات في «الكل».",
+	"ui.notifications.bulk.dismiss_hint": "التجاهل يزيل التحديثات، ويعيدها التراجع.",
+	"ui.notifications.bulk.frozen_hint": "هذا التحديد مثبّت. لا تشمل العملية العناصر الواردة حديثًا.",
+	"ui.notifications.bulk.confirm_title": "{count, plural, zero {تجاهل # تحديثات؟} one {تجاهل تحديث؟} two {تجاهل تحديثين؟} few {تجاهل # تحديثات؟} many {تجاهل # تحديثًا؟} other {تجاهل # تحديث؟}}",
+	"ui.notifications.bulk.beyond_page": "يشمل هذا تحديثات تتجاوز الصفحة المحمّلة.",
+	"ui.notifications.bulk.asks_hint": "تبقى الأسئلة غير المجاب عنها. راجعها على حدة: لا يمكن التراجع عن تجاهل سؤال.",
+	"ui.notifications.bulk.review_asks": "مراجعة الأسئلة غير المجاب عنها",
+	"ui.notifications.bulk.select_error": "تعذّر تحديد هذا العرض. يُرجى إعادة المحاولة.",
+	"ui.notifications.bulk.update_required": "حدّث Local Operator لتحديد كل النتائج المطابقة.",
+	"ui.notifications.bulk.partial": "تم التغيير: {changed} · تم التخطي: {skipped}",
+	"ui.notifications.bulk.exclusion_limit": "يمكنك استثناء ما يصل إلى 500 عنصر. امسح التحديد لاختيار عناصر فردية."
+}

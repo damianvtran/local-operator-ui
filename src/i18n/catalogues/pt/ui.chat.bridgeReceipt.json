@@ -1,0 +1,23 @@
+{
+	"ui.chat.bridgeReceipt.received": "Recebida de {sender}",
+	"ui.chat.bridgeReceipt.unavailable": "Conteúdo da mensagem indisponível.",
+	"ui.chat.bridgeReceipt.provenance": "Mensagem externa · conteúdo não confiável",
+	"ui.chat.bridgeReceipt.loading": "Carregando mensagem…",
+	"ui.chat.bridgeReceipt.pending": "Aguardando entrega ao seu agente.",
+	"ui.chat.bridgeReceipt.held": "Retida para revisão.",
+	"ui.chat.bridgeReceipt.held_transient": "Aguardando a triagem — ainda não exibida ao seu agente.",
+	"ui.chat.bridgeReceipt.refused": "Recusada pela moderação.",
+	"ui.chat.bridgeReceipt.not_admitted": "Não entregue a este agente.",
+	"ui.chat.bridgeReceipt.unavailable_reason.signed_out": "Conteúdo da mensagem indisponível. Entre no Team Bridge para carregá-lo.",
+	"ui.chat.bridgeReceipt.unavailable_reason.other_account": "Conteúdo da mensagem indisponível. Ela foi recebida por outra conta do Team Bridge.",
+	"ui.chat.bridgeReceipt.unavailable_reason.not_member": "Conteúdo da mensagem indisponível. Você não faz mais parte desta conversa.",
+	"ui.chat.bridgeReceipt.unavailable_reason.deleted": "Esta mensagem foi excluída.",
+	"ui.chat.bridgeReceipt.unavailable_reason.hub_unsupported": "Conteúdo da mensagem indisponível. O Team Bridge não consegue carregar esta mensagem mais antiga.",
+	"ui.chat.bridgeReceipt.unavailable_reason.offline": "Não foi possível conectar ao Radient — tentando novamente.",
+	"ui.chat.bridgeReceipt.show_more": "Mostrar mais",
+	"ui.chat.bridgeReceipt.show_less": "Mostrar menos",
+	"ui.chat.bridgeReceipt.more": "{count, plural, one {E mais {count, number} mensagem} other {E mais {count, number} mensagens}}",
+	"ui.chat.bridgeReceipt.thread_reply": "Resposta no tópico",
+	"ui.chat.bridgeReceipt.transfer_saved": "Credencial recebida de {sender} · salva com segurança",
+	"ui.chat.bridgeReceipt.transfer_received": "Credencial recebida de {sender}"
+}

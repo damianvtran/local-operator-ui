@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "사이드 대화",
+	"ui.canvas.side.history": "사이드 대화",
+	"ui.canvas.side.new": "새 사이드 대화",
+	"ui.canvas.side.branch": "여기서 분기",
+	"ui.canvas.side.promote": "전체 대화로 열기",
+	"ui.canvas.side.parent": "{name}에서 시작",
+	"ui.canvas.side.hint": "이 사이드 대화는 상위 대화의 컨텍스트로 시작해요. 도구를 사용할 수 있어요. 하위 에이전트를 쓰려면 전체 대화로 여세요.",
+	"ui.canvas.side.placeholder": "이 사이드 대화에 메시지 보내기",
+	"ui.canvas.side.open_failed": "사이드 대화를 열지 못했어요. 다시 시도하세요.",
+	"ui.canvas.side.promote_failed": "전체 대화로 열지 못했어요. 다시 시도하세요.",
+	"ui.canvas.side.description": "캔버스에서 사이드 대화 시작",
+	"ui.canvas.side.send": "메시지 보내기",
+	"ui.canvas.side.history_failed": "사이드 대화를 불러오지 못했어요."
+}

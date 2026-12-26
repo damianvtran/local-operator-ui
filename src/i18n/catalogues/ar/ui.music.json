@@ -1,0 +1,17 @@
+{
+	"ui.music.label": "موسيقى",
+	"ui.music.progress": "المقاطع التي انتهى العمل عليها: {completed}/{total}",
+	"ui.music.cancel_warning": "قد يكتمل العمل الذي بدأ بالفعل على «{label}» ويُحتسب في الفاتورة. تبقى النتائج متاحة.",
+	"ui.music.track": "المقطع {index}",
+	"ui.music.failed": "تعذّر إنشاء هذا المقطع.",
+	"ui.music.empty": "لم يتم إرجاع أي مقاطع.",
+	"ui.music.queued": "الموسيقى في قائمة الانتظار",
+	"ui.music.generating": "جارٍ إنشاء الموسيقى…",
+	"ui.music.generating_tracks": "{count, plural, zero {جارٍ إنشاء # مقاطع…} one {جارٍ إنشاء مقطع…} two {جارٍ إنشاء مقطعين…} few {جارٍ إنشاء # مقاطع…} many {جارٍ إنشاء # مقطعًا…} other {جارٍ إنشاء # مقطع…}}",
+	"ui.music.modifying": "جارٍ تعديل الموسيقى…",
+	"ui.music.cancel_requested": "تم طلب الإلغاء",
+	"ui.music.ready": "الموسيقى جاهزة",
+	"ui.music.job_failed": "فشل إنشاء الموسيقى.",
+	"ui.music.job_cancelled": "أُلغي إنشاء الموسيقى.",
+	"ui.music.finished_after_cancel": "اكتملت الموسيقى قبل إمكانية إلغائها."
+}

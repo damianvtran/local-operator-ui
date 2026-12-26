@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-pt-ui_music",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "pt",
+  "namespace": "ui.music",
+  "status": "passed",
+  "sha256": {
+    "en": "817613556a302f39a2704a64624c17c4f2dcf6677f15ec7c3a328ae5e8aad172",
+    "pt": "cedba836245373f6b96ed5ccba6280b6d74ecaca2ca8463368618de24793639f"
+  },
+  "en_sha256": "817613556a302f39a2704a64624c17c4f2dcf6677f15ec7c3a328ae5e8aad172",
+  "target_sha256": "cedba836245373f6b96ed5ccba6280b6d74ecaca2ca8463368618de24793639f",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

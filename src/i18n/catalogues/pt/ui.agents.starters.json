@@ -1,0 +1,18 @@
+{
+	"ui.agents.starters.server_unanswered": "O servidor não respondeu.",
+	"ui.agents.starters.summary.installed": "{count, plural, one {{count} instalado} other {{count} instalados}}",
+	"ui.agents.starters.summary.already_present": "{count, plural, one {{count} já presente} other {{count} já presentes}}",
+	"ui.agents.starters.summary.skipped": "{count, plural, one {{count} ignorado} other {{count} ignorados}}",
+	"ui.agents.starters.summary.failed": "{count, plural, one {{count} com falha} other {{count} com falha}}",
+	"ui.agents.starters.summary.empty": "Nada para instalar",
+	"ui.agents.starters.summary.sentence": "{parts}.",
+	"ui.agents.starters.summary.separator": ", ",
+	"ui.agents.starters.summary.collisions": "{count, plural, one {{count} ignorado: você já tem um agente chamado {names}.} other {{count} ignorados: você já tem agentes chamados {names}.}}",
+	"ui.agents.starters.action.all_builtins": "Instalar todos os agentes integrados",
+	"ui.agents.starters.available": "{count, plural, one {{count} agente integrado disponível} other {{count} agentes integrados disponíveis}}",
+	"ui.agents.starters.action.all_count": "{count, plural, one {Instalar todos os {count}} other {Instalar todos os {count}}}",
+	"ui.agents.starters.progress.accessible": "Instalando agentes integrados, {step} de {total}",
+	"ui.agents.starters.progress.named": "Instalando {step} de {total} — {name}…",
+	"ui.agents.starters.progress.count": "Instalando {done} de {total}…",
+	"ui.agents.starters.action.done": "Concluir"
+}

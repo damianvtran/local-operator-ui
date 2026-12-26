@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "Шрифт",
+	"ui.settings.appearance.font_family.description": "Задає шрифт для читання та інтерфейсу в усьому застосунку. Код і вивід термінала залишаються моноширинними.",
+	"ui.settings.appearance.font_family.reset": "Скинути до типового",
+	"ui.settings.appearance.font_family.system_label": "Системний",
+	"ui.settings.appearance.font_family.system_description": "Типовий для пристрою",
+	"ui.settings.appearance.font_family.inter_description": "Збалансований екранний гротеск",
+	"ui.settings.appearance.font_family.geist_description": "Узгоджується зі шрифтом коду",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "Теплий технічний гротеск",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "Чіткі форми літер",
+	"ui.settings.appearance.font_family.literata_description": "Шрифт із засічками для читання",
+	"ui.settings.appearance.font_family.announced": "Вибрано шрифт {font}"
+}

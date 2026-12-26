@@ -16,6 +16,8 @@ import {
 import { useProfileProposals } from "@shared/api/local-operator/profile-proposal-hooks";
 import { totalPendingProposals } from "@shared/api/local-operator/profile-proposals";
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
+import { useI18nLocale } from "@shared/i18n/use-locale";
 
 /**
  * The attention the app navigation carries for surfaces OTHER than the route
@@ -50,6 +52,7 @@ import { t } from "@shared/i18n";
 export type OtherSurfacesAttention = { total: number; lines: string[] };
 
 export function useOtherSurfacesAttention(): OtherSurfacesAttention {
+	const locale = useI18nLocale();
 	const capabilities = useDesktopCapabilities();
 
 	const aidaEnabled = desktopFeatureEnabled(capabilities.data, "aida", 1);
@@ -100,7 +103,7 @@ export function useOtherSurfacesAttention(): OtherSurfacesAttention {
 		lines.push(
 			t("ui.shell.sidebar_navigation.aida_missed", {
 				// The nav's own fallback for a backend that predates her name.
-				name: aida.data?.name ?? "Aida",
+				name: localizeAidaDefaultName(aida.data?.name, locale),
 				count: aidaCount,
 			}),
 		);

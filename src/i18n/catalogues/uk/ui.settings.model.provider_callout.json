@@ -1,0 +1,4 @@
+{
+	"ui.settings.model.provider_callout.sentence": "Увійдіть через провайдера, щоб отримати доступ до більшої кількості моделей. Наявна підписка Claude, ChatGPT або Radient працює й тут, тож ключ API не потрібен. Підключіть провайдера в розділі ",
+	"ui.settings.model.provider_callout.providers_link": "Провайдери"
+}

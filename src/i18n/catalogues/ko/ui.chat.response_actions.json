@@ -1,0 +1,7 @@
+{
+	"ui.chat.response_actions.answer_label": "답변 동작",
+	"ui.chat.response_actions.copied": "복사됨",
+	"ui.chat.response_actions.copy": "복사",
+	"ui.chat.response_actions.label": "응답 동작",
+	"ui.chat.response_actions.yours_label": "내 메시지 동작"
+}

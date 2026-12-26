@@ -1,0 +1,18 @@
+{
+	"ui.chat.read_ack.clause.offscreen": "결과까지 스크롤하면 이 채팅이 읽음으로 표시돼요",
+	"ui.chat.read_ack.clause.pending": "읽음 표시 중",
+	"ui.chat.read_ack.clause.remote": "다른 기기에 있고, 그 기기가 업데이트되면 지워져요",
+	"ui.chat.read_ack.clause.remote_named": "{device}에 있고, 그 기기가 업데이트되면 지워져요",
+	"ui.chat.read_ack.description.offscreen": "결과까지 스크롤하면 이 채팅이 읽음으로 표시돼요.",
+	"ui.chat.read_ack.description.pending": "이 채팅을 읽음으로 표시하는 중이에요.",
+	"ui.chat.read_ack.description.remote": "안 읽음 표시가 다른 기기에 있어요. 그 기기가 업데이트되면 지워져요.",
+	"ui.chat.read_ack.description.remote_named": "안 읽음 표시가 {device}에 있어요. 그 기기가 업데이트되면 지워져요.",
+	"ui.chat.read_ack.description.unsettled": "읽음으로 표시되지 않았어요. {remedy}",
+	"ui.chat.read_ack.refusal.busy": "읽음 상태가 사용 중이라 안 읽음 표시를 지우지 못했어요. {remedy}",
+	"ui.chat.read_ack.refusal.refused": "읽음 상태를 기록하지 못해 안 읽음 표시를 지우지 못했어요. {remedy}",
+	"ui.chat.read_ack.refusal.unreachable": "{reason} 안 읽음 표시를 지우지 못했어요. {remedy}",
+	"ui.chat.read_ack.refusal.unreported": "안 읽음 표시를 지우지 못했어요. {remedy}",
+	"ui.chat.read_ack.retry_remedy": "채팅을 클릭해 다시 시도하세요",
+	"ui.chat.read_ack.retry_remedy_sentence": "채팅을 클릭해 다시 시도하세요.",
+	"ui.chat.read_ack.unreachable_fallback": "앱이 백엔드에 연결하지 못했어요."
+}

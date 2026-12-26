@@ -1,0 +1,3 @@
+{
+	"ui.notifications.operation.progress": "Змінено: {changed, number} · Пропущено: {skipped, number} · Не підтверджено: {pending, number}"
+}

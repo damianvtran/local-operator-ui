@@ -1,0 +1,23 @@
+{
+	"ui.chat.bridgeReceipt.received": "وصلت من {sender}",
+	"ui.chat.bridgeReceipt.unavailable": "نص الرسالة غير متاح.",
+	"ui.chat.bridgeReceipt.provenance": "رسالة خارجية · محتوى غير موثوق",
+	"ui.chat.bridgeReceipt.loading": "جارٍ تحميل الرسالة…",
+	"ui.chat.bridgeReceipt.pending": "بانتظار التسليم إلى وكيلك.",
+	"ui.chat.bridgeReceipt.held": "قيد المراجعة.",
+	"ui.chat.bridgeReceipt.held_transient": "بانتظار الفحص — لم تُعرض على وكيلك بعد.",
+	"ui.chat.bridgeReceipt.refused": "رفضها الإشراف على المحتوى.",
+	"ui.chat.bridgeReceipt.not_admitted": "لم تُسلَّم إلى هذا الوكيل.",
+	"ui.chat.bridgeReceipt.unavailable_reason.signed_out": "نص الرسالة غير متاح. سجّل الدخول إلى Team Bridge لتحميله.",
+	"ui.chat.bridgeReceipt.unavailable_reason.other_account": "نص الرسالة غير متاح. استقبلها حساب Team Bridge مختلف.",
+	"ui.chat.bridgeReceipt.unavailable_reason.not_member": "نص الرسالة غير متاح. لم تعد عضويتك في هذه المحادثة قائمة.",
+	"ui.chat.bridgeReceipt.unavailable_reason.deleted": "تم حذف هذه الرسالة.",
+	"ui.chat.bridgeReceipt.unavailable_reason.hub_unsupported": "نص الرسالة غير متاح. لا يستطيع Team Bridge تحميل هذه الرسالة الأقدم.",
+	"ui.chat.bridgeReceipt.unavailable_reason.offline": "تعذّر الوصول إلى Radient — جارٍ إعادة المحاولة.",
+	"ui.chat.bridgeReceipt.show_more": "عرض المزيد",
+	"ui.chat.bridgeReceipt.show_less": "عرض أقل",
+	"ui.chat.bridgeReceipt.more": "{count, plural, zero {{count, number} رسائل أخرى} one {رسالة أخرى} two {رسالتان أخريان} few {{count, number} رسائل أخرى} many {{count, number} رسالة أخرى} other {{count, number} رسالة أخرى}}",
+	"ui.chat.bridgeReceipt.thread_reply": "رد في سلسلة",
+	"ui.chat.bridgeReceipt.transfer_saved": "تم استلام بيانات اعتماد من {sender} · حُفظت بأمان",
+	"ui.chat.bridgeReceipt.transfer_received": "تم استلام بيانات اعتماد من {sender}"
+}

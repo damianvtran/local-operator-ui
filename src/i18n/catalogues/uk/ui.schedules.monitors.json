@@ -1,0 +1,10 @@
+{
+	"ui.schedules.monitors.blind_health": "не може порівнювати свої результати, тому про зміни не повідомляється",
+	"ui.schedules.monitors.could_not_load_monitors": "Не вдалося завантажити моніторинги.",
+	"ui.schedules.monitors.could_not_read_monitors": "Не вдалося прочитати моніторинги цього комп’ютера, тож цей список може бути неповним.",
+	"ui.schedules.monitors.count_needs_attention": "{total, plural, one {{total_display} моніторинг} few {{total_display} моніторинги} many {{total_display} моніторингів} other {{total_display} моніторингу}} · {attention, plural, one {{attention_display} потребує уваги} few {{attention_display} потребують уваги} many {{attention_display} потребують уваги} other {{attention_display} потребує уваги}}",
+	"ui.schedules.monitors.expired_state": "термін дії минув",
+	"ui.schedules.monitors.list_truncated": "Показано {shown, number, ::group-off} із {total, plural, one {{total, number, ::group-off} розмови} few {{total, number, ::group-off} розмов} many {{total, number, ::group-off} розмов} other {{total, number, ::group-off} розмови}}, що мають моніторинги.",
+	"ui.schedules.monitors.parked_clause": "Призупинено — її моніторинги не виконують перевірок",
+	"ui.schedules.monitors.parked_state": "призупинено"
+}

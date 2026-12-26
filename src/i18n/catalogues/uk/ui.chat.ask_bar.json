@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "Запитання агентів",
+	"ui.chat.ask_bar.prev_question": "Попереднє питання",
+	"ui.chat.ask_bar.next_question": "Наступне питання",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, one {# повідомлення після запитання} few {# повідомлення після запитання} many {# повідомлень після запитання} other {# повідомлення після запитання}}",
+	"ui.chat.ask_bar.minimize": "Згорнути запитання",
+	"ui.chat.ask_bar.expand": "Розгорнути запитання",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, one {# питання очікує} few {# питання очікують} many {# запитань очікують} other {# питання очікує}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1 питання очікує — {preview}",
+	"ui.chat.ask_bar.back": "Назад",
+	"ui.chat.ask_bar.next": "Далі",
+	"ui.chat.ask_bar.submit": "Надіслати",
+	"ui.chat.ask_bar.submit_all": "Надіслати всі ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "Надіслати з відповідями: {count, number, ::group-off}",
+	"ui.chat.ask_bar.submitting": "Надсилання…",
+	"ui.chat.ask_bar.dismiss_menu_label": "Параметри закриття"
+}

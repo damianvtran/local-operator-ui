@@ -1,0 +1,8 @@
+{
+	"ui.chat.draft_target.aria_label": "بدء هذه المحادثة مع {target}. اختر وكيلًا أو فريقًا",
+	"ui.chat.draft_target.default_agent": "الوكيل الافتراضي",
+	"ui.chat.draft_target.menu_heading": "بدء هذه المحادثة مع",
+	"ui.chat.draft_target.no_matches": "لا توجد فرق أو وكلاء مطابقون",
+	"ui.chat.draft_target.recent_teams_group": "الفرق المستخدمة مؤخرًا",
+	"ui.chat.draft_target.search_placeholder": "بحث في الفرق والوكلاء"
+}

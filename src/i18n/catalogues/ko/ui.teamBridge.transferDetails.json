@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "수신 자격 증명",
+	"ui.teamBridge.transferDetails.title": "자격 증명 전송",
+	"ui.teamBridge.transferDetails.view_details": "전송 세부 정보 보기",
+	"ui.teamBridge.transferDetails.access": "이 전송은 보낸 사람의 Vault에 대한 접근 권한이 아니라 별도의 사본을 제공해요. 받는 사람의 에이전트가 사본을 저장하면 받는 사람이 에이전트에게 그 자격 증명을 사용하도록 요청할 수 있어요.",
+	"ui.teamBridge.transferDetails.invalidate": "전송이 만료되거나 취소된 뒤에도 저장된 사본은 남아 있어요. 사본을 무효화하려면 자격 증명을 발급한 곳에서 교체하세요."
+}

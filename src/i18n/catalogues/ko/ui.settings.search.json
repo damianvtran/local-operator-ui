@@ -1,0 +1,20 @@
+{
+	"ui.settings.search.field.label": "설정 검색",
+	"ui.settings.search.field.placeholder": "설정 검색",
+	"ui.settings.search.empty.summary": "이 페이지와 연결된 서비스 레지스트리의 모든 설정을 검색해요.",
+	"ui.settings.search.empty.shortcut": "{shortcut} 키를 누르면 이 페이지 어디서든 검색할 수 있어요.",
+	"ui.settings.search.no_results.title": "“{query}”에 일치하는 항목이 없어요.",
+	"ui.settings.search.no_results.hint": "다른 단어를 입력하거나 입력란을 지우고 페이지를 계속 둘러보세요.",
+	"ui.settings.search.no_results.clear": "검색어 지우기",
+	"ui.settings.search.results.count": "{count, plural, other {결과 #개}}",
+	"ui.settings.search.results.more": "{count, plural, other {표시되지 않은 결과 #개 더 있어요}}",
+	"ui.settings.search.panel.label": "설정 검색 결과",
+	"ui.settings.search.reason.label": "이름 일치",
+	"ui.settings.search.reason.synonym": "관련 용어 일치",
+	"ui.settings.search.reason.key": "설정 키 일치",
+	"ui.settings.search.reason.choice": "옵션 일치",
+	"ui.settings.search.reason.section": "섹션 일치",
+	"ui.settings.search.reason.description": "설명 일치",
+	"ui.settings.search.jump.missing": "해당 설정이 지금 화면에 없어요.",
+	"ui.settings.search.row.section_hint": "{section} 내"
+}

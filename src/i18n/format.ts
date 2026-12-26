@@ -697,9 +697,10 @@ export function formatList(items: readonly string[], locale?: string): string {
  *
  * WHERE THE STRING COMES FROM. CLDR's own list data, not a table here: the
  * literal between the 2nd and 3rd items of a four-item narrow conjunction is
- * CLDR's `middle` pattern, which never contains the conjunction word (that
- * lives in `end`, and in `2`/`start` for some locales - es "a y b"). Measured
- * on Node 24's ICU: en/es/fr/ru/vi/hi `", "`, zh-CN `"、"`, ur `"، "`; en is
+ * CLDR's `middle` pattern (which usually omits the conjunction word — that
+ * lives in `end`, and in `2`/`start` for es "a y b" — though `ar`'s narrow
+ * middle IS `" و"`). Measured on Node 22 (ICU 77.1) and Node 24 (ICU 78.3):
+ * en/es/fr/ru/vi/hi/ko/pt/uk `", "`, zh-CN `"、"`, ur `"، "`, ar `" و"`; en is
  * therefore byte-identical to the literal it replaces.
  */
 const listSeparators = new Map<string, string>();

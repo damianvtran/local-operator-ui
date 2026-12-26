@@ -1,0 +1,19 @@
+{
+	"ui.chat.sidebar_notes.clear_all_why": "المسودات قيد الإرسال - يمكن مسحها عند اكتمال الإرسال",
+	"ui.chat.sidebar_notes.draft_sending_why": "جارٍ الإرسال - يمكن تجاهل هذه المسودة عند اكتمال الإرسال",
+	"ui.chat.sidebar_notes.loading_more": "جارٍ تحميل المزيد من المحادثات…",
+	"ui.chat.sidebar_notes.opened_by_anonymous": "فتحها وكيل",
+	"ui.chat.sidebar_notes.opened_by_anonymous_in": "فتحها وكيل في «{label}»",
+	"ui.chat.sidebar_notes.opened_by_named": "فتحها {agent}",
+	"ui.chat.sidebar_notes.opened_by_named_in": "فتحها {agent} في «{label}»",
+	"ui.chat.sidebar_notes.remote_another_device": "جهاز آخر",
+	"ui.chat.sidebar_notes.remote_on_device": "على {device}",
+	"ui.chat.sidebar_notes.remote_on_device_network": "على {device} · {network}",
+	"ui.chat.sidebar_notes.remote_team_detached": "الفريق غير مرتبط على {device}",
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": "الفريق غير مرتبط على {device} حسب آخر تقرير",
+	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "تعذّر الوصول · لم يردّ",
+	"ui.chat.sidebar_notes.remote_unreachable_reason": "تعذّر الوصول · {reason}",
+	"ui.chat.sidebar_notes.running_none": "لا شيء قيد التشغيل حاليًا.",
+	"ui.chat.sidebar_notes.running_unread": "تعذّر على الخدمة الخلفية قراءة المحادثات قيد التشغيل، لذا قد تكون هذه القائمة غير مكتملة.",
+	"ui.chat.sidebar_notes.stale_list": "{message} يُعرض آخر ما حُمّل من المحادثات."
+}

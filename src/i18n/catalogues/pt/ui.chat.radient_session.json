@@ -1,0 +1,22 @@
+{
+	"ui.chat.radient_session.action.not_now": "Agora não",
+	"ui.chat.radient_session.action.open_console": "Abrir Radient Console",
+	"ui.chat.radient_session.action.sign_in": "Entrar no Radient",
+	"ui.chat.radient_session.pointer.sign_in_active": "Em Configurações, em Provedores, é possível limpar isso.",
+	"ui.chat.radient_session.prose.cancelled": "O login foi cancelado no seu navegador. Comece de novo quando quiser.",
+	"ui.chat.radient_session.prose.input_required": "{message} Esta tela não aceita o código colado; conclua o login em Configurações, em Provedores.",
+	"ui.chat.radient_session.prose.mfa_enrollment_required": "Sua sessão do Radient terminou porque {org_name} exige verificação em duas etapas. Entre para configurar um aplicativo autenticador no navegador e restaurar o acesso ao Radient.",
+	"ui.chat.radient_session.prose.mfa_enrollment_required_generic": "Sua sessão do Radient terminou porque sua organização exige verificação em duas etapas. Entre para configurar um aplicativo autenticador no navegador e restaurar o acesso ao Radient.",
+	"ui.chat.radient_session.prose.mfa_reauth_required": "Sua sessão do Radient terminou porque {org_name} exige um login verificado em duas etapas. Entre novamente com o código do autenticador para restaurar o acesso ao Radient.",
+	"ui.chat.radient_session.prose.mfa_reauth_required_generic": "Sua sessão do Radient terminou porque sua organização exige um login verificado em duas etapas. Entre novamente com o código do autenticador para restaurar o acesso ao Radient.",
+	"ui.chat.radient_session.prose.needs_sign_in": "O Radient não aceita mais o login armazenado nesta máquina. Entrar novamente restaura os modelos do Radient e abre o navegador para você dar o consentimento.",
+	"ui.chat.radient_session.prose.not_cleared": "Você entrou, mas o Radient ainda não está funcionando neste computador. Tente entrar mais uma vez. Se não funcionar, abra o Radient Console para verificar sua conta.",
+	"ui.chat.radient_session.prose.signing_in": "Conclua o login no navegador. O conector reinicia sozinho quando o login terminar; uma tentativa não concluída expira após 10 minutos.",
+	"ui.chat.radient_session.prose.signing_in_no_tunnel": "Conclua o login no navegador. Os modelos do Radient voltam a funcionar quando o login terminar; uma tentativa não concluída expira após 10 minutos.",
+	"ui.chat.radient_session.title.input_required": "O login do Radient precisa de um código colado",
+	"ui.chat.radient_session.title.mfa_enrollment_required": "Configurar a verificação em duas etapas do Radient",
+	"ui.chat.radient_session.title.mfa_reauth_required": "Confirmar a verificação em duas etapas do Radient",
+	"ui.chat.radient_session.title.needs_sign_in": "O Radient precisa de nova autenticação",
+	"ui.chat.radient_session.title.not_cleared": "Entrar não resolveu o problema do Radient",
+	"ui.chat.radient_session.title.signing_in": "Entrando no Radient"
+}

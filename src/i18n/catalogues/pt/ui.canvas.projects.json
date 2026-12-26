@@ -1,0 +1,22 @@
+{
+	"ui.canvas.projects.segment": "Projetos",
+	"ui.canvas.projects.heading": "Projetos vinculados",
+	"ui.canvas.projects.back": "Projetos vinculados",
+	"ui.canvas.projects.rail_tooltip": "{state, select, open {Fechar projetos vinculados} other {Abrir projetos vinculados}}",
+	"ui.canvas.projects.rail_tooltip_count": "{state, select, open {Fechar projetos vinculados} other {Abrir projetos vinculados}} — {count, plural, one {{count, number, ::group-off} projeto} other {{count, number, ::group-off} projetos}}",
+	"ui.canvas.projects.rail_aria": "Projetos vinculados",
+	"ui.canvas.projects.rail_aria_count": "Projetos vinculados, {count, plural, one {{count, number, ::group-off} projeto} other {{count, number, ::group-off} projetos}}",
+	"ui.canvas.projects.loading": "Carregando projetos vinculados",
+	"ui.canvas.projects.empty_title": "Nenhum projeto vinculado",
+	"ui.canvas.projects.empty_description": "Os projetos aos quais esta conversa está vinculada aparecem aqui. Vincule-a na seção Sessões vinculadas de um projeto ou peça ao agente para vinculá-la.",
+	"ui.canvas.projects.draft_title": "Ainda não há conversa",
+	"ui.canvas.projects.draft_description": "Envie uma primeira mensagem e depois vincule esta conversa a um projeto para vê-lo aqui.",
+	"ui.canvas.projects.unavailable_title": "Projetos vinculados não estão disponíveis",
+	"ui.canvas.projects.unavailable_description": "Este runtime não consegue listar os projetos de uma conversa. Atualize o Local Operator para vê-los aqui.",
+	"ui.canvas.projects.unreachable_title": "Não foi possível acessar o runtime",
+	"ui.canvas.projects.unreachable_description": "O runtime não respondeu, então não foi possível ler os projetos vinculados a esta conversa.",
+	"ui.canvas.projects.unpaired_description": "Este aplicativo não está pareado com o runtime, então não consegue ler os projetos vinculados a esta conversa.",
+	"ui.canvas.projects.error_title": "Não foi possível carregar os projetos vinculados",
+	"ui.canvas.projects.try_again": "Tentar novamente",
+	"ui.canvas.projects.open_project": "Abrir {name}"
+}

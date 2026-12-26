@@ -1,0 +1,5 @@
+{
+	"ui.library.errors.preview_load": "تعذّر تحميل هذه المعاينة.",
+	"ui.library.errors.asset_read": "تعذّرت قراءة محتوى العنصر.",
+	"ui.library.errors.empty_bytes": "كانت البايتات فارغة."
+}

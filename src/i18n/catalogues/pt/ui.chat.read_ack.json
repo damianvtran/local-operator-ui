@@ -1,0 +1,18 @@
+{
+	"ui.chat.read_ack.clause.offscreen": "role até o resultado para marcar este chat como lido",
+	"ui.chat.read_ack.clause.pending": "marcando como lido",
+	"ui.chat.read_ack.clause.remote": "fica em outro dispositivo e some quando esse dispositivo for atualizado",
+	"ui.chat.read_ack.clause.remote_named": "fica em {device} e some quando esse dispositivo for atualizado",
+	"ui.chat.read_ack.description.offscreen": "Role até o resultado para marcar este chat como lido.",
+	"ui.chat.read_ack.description.pending": "Marcando este chat como lido.",
+	"ui.chat.read_ack.description.remote": "A marca de não lido fica em outro dispositivo. Ela some quando esse dispositivo for atualizado.",
+	"ui.chat.read_ack.description.remote_named": "A marca de não lido fica em {device}. Ela some quando esse dispositivo for atualizado.",
+	"ui.chat.read_ack.description.unsettled": "Não marcado como lido. {remedy}",
+	"ui.chat.read_ack.refusal.busy": "O estado de leitura está ocupado, então a marca de não lido não foi removida. {remedy}",
+	"ui.chat.read_ack.refusal.refused": "Não foi possível gravar o estado de leitura, então a marca de não lido não foi removida. {remedy}",
+	"ui.chat.read_ack.refusal.unreachable": "{reason} A marca de não lido não foi removida. {remedy}",
+	"ui.chat.read_ack.refusal.unreported": "A marca de não lido não foi removida. {remedy}",
+	"ui.chat.read_ack.retry_remedy": "clique no chat para tentar novamente",
+	"ui.chat.read_ack.retry_remedy_sentence": "Clique no chat para tentar novamente.",
+	"ui.chat.read_ack.unreachable_fallback": "O aplicativo não conseguiu acessar o backend."
+}

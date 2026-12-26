@@ -1,0 +1,5 @@
+{
+	"ui.teamBridge.threadRow.label": "Ver thread, {count, plural, one {# resposta} other {# respostas}}{unread, plural, =0 {} one {, # não lida} other {, # não lidas}}{hasLast, select, yes {. {last}} other {}}",
+	"ui.teamBridge.threadRow.last": "Última resposta {when, select, today {hoje às {time}} yesterday {ontem às {time}} other {{time}}}",
+	"ui.teamBridge.threadRow.unread_badge": "{count, plural, other {Não lidas: {label}}}"
+}

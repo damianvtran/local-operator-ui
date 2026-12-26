@@ -1,0 +1,15 @@
+{
+	"ui.common.viewer.close": "{kind, select, image {Закрити зображення} asset {Закрити ресурс} other {Закрити}}",
+	"ui.common.viewer.next": "{kind, select, image {Наступне зображення} asset {Наступний ресурс} other {Далі}}",
+	"ui.common.viewer.opening": "Відкриття…",
+	"ui.common.viewer.position": "{kind, select, image {Зображення {index, number, ::group-off} із {count, number, ::group-off}} asset {Ресурс {index, number, ::group-off} із {count, number, ::group-off}} other {Зображення {index, number, ::group-off} із {count, number, ::group-off}}}",
+	"ui.common.viewer.previous": "{kind, select, image {Попереднє зображення} asset {Попередній ресурс} other {Назад}}",
+	"ui.common.viewer.reset_view": "Скинути вигляд",
+	"ui.common.viewer.zoom_in": "Збільшити",
+	"ui.common.viewer.zoom_out": "Зменшити",
+	"ui.common.viewer.image_lightbox.previous": "Назад: {medialabel}",
+	"ui.common.viewer.image_lightbox.next": "Далі: {medialabel}",
+	"ui.common.viewer.image_lightbox.close": "Закрити: {medialabel}",
+	"ui.common.viewer.image_lightbox.asset_of": "Ресурс {index, number, ::group-off} із {count, number, ::group-off}",
+	"ui.common.viewer.image_progress": "Зображення {index, number, ::group-off} із {count, number, ::group-off}"
+}

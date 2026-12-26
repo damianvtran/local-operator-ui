@@ -1,0 +1,23 @@
+{
+	"ui.chat.settings_intents.chips_label": "Зміни налаштувань",
+	"ui.chat.settings_intents.cwd_waiting": "Перехід до {dir} після завершення поточної відповіді",
+	"ui.chat.settings_intents.effort_queued": "Рівень зусиль {level} застосується на наступному кроці",
+	"ui.chat.settings_intents.failed_cwd": "Не вдалося перейти до {dir}: {reason}",
+	"ui.chat.settings_intents.failed_effort": "Не вдалося встановити рівень зусиль {level}: {reason}",
+	"ui.chat.settings_intents.failed_fast": "Не вдалося змінити швидкий режим: {reason}",
+	"ui.chat.settings_intents.failed_model": "Не вдалося перемкнутися на {model}: {reason}",
+	"ui.chat.settings_intents.fast_queued": "Зміна швидкого режиму застосується на наступному кроці",
+	"ui.chat.settings_intents.model_queued": "{model} застосується на наступному кроці",
+	"ui.chat.settings_intents.moving_cwd": "Перехід до {dir}…",
+	"ui.chat.settings_intents.reason_budget": "сесія не відповіла вчасно",
+	"ui.chat.settings_intents.reason_unknown": "причину не вказано",
+	"ui.chat.settings_intents.row_applying": "Застосування зміни налаштувань",
+	"ui.chat.settings_intents.row_failed": "Не вдалося змінити налаштування",
+	"ui.chat.settings_intents.setting_effort": "Установлення рівня зусиль {level}…",
+	"ui.chat.settings_intents.setting_fast_off": "Вимкнення швидкого режиму…",
+	"ui.chat.settings_intents.setting_fast_on": "Увімкнення швидкого режиму…",
+	"ui.chat.settings_intents.superseded_effort": "Рівень зусиль змінено в іншому місці на {level}",
+	"ui.chat.settings_intents.superseded_model": "Модель змінено в іншому місці на {model}",
+	"ui.chat.settings_intents.superseded_other": "Це налаштування змінено в іншому місці",
+	"ui.chat.settings_intents.switching_model": "Перемикання на {model}…"
+}

@@ -1,0 +1,8 @@
+{
+	"ui.media_jobs.video.queued": "Відео в черзі",
+	"ui.media_jobs.video.unavailable": "Стан відео недоступний",
+	"ui.media_jobs.video.stop_requested": "Запит на зупинку відео надіслано. Воно все ще може завершитися, і за нього може бути стягнуто плату.",
+	"ui.media_jobs.music.partial": "{total, plural, one {Готово: {ready, number} із # треку} few {Готово: {ready, number} із # треків} many {Готово: {ready, number} із # треків} other {Готово: {ready, number} із # треку}}",
+	"ui.media_jobs.music.save_failed": "Не вдалося зберегти аудіо. Перевірте стан музики, щоб отримати його без повторної оплати.",
+	"ui.media_jobs.stop_requested": "Запит на зупинку надіслано. Провайдер усе ще може завершити роботу й стягнути плату за цей запит."
+}

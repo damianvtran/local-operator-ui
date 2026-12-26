@@ -1,0 +1,5 @@
+{
+	"ui.schedules.errors.agent_id_required": "Для створення розкладу потрібен ID агента.",
+	"ui.schedules.errors.agent_id_missing": "Для надсилання бракує ID агента.",
+	"ui.schedules.errors.base_url_missing": "Базову URL-адресу API Local Operator не налаштовано."
+}

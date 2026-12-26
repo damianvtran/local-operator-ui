@@ -1,0 +1,23 @@
+{
+	"ui.teamBridge.alertSecurity.count_findings": "{count, plural, one {# achado} other {# achados}}",
+	"ui.teamBridge.alertSecurity.count_targets": "{kind, select, repo {{count, plural, one {# repositório afetado} other {# repositórios afetados}}} service {{count, plural, one {# serviço afetado} other {# serviços afetados}}} project {{count, plural, one {# projeto afetado} other {# projetos afetados}}} host {{count, plural, one {# host afetado} other {# hosts afetados}}} image {{count, plural, one {# imagem afetada} other {# imagens afetadas}}} package {{count, plural, one {# pacote afetado} other {# pacotes afetados}}} other {{count, plural, one {# alvo afetado} other {# alvos afetados}}}}",
+	"ui.teamBridge.alertSecurity.count_actionable": "{count, plural, one {# acionável} other {# acionáveis}}",
+	"ui.teamBridge.alertSecurity.count_informational": "{count, plural, one {# informativo} other {# informativos}}",
+	"ui.teamBridge.alertSecurity.count_unlisted": "{count, plural, one {# outro não listado} other {# outros não listados}}",
+	"ui.teamBridge.alertSecurity.severity": "{severity, select, critical {Crítica} high {Alta} medium {Média} low {Baixa} info {Info} other {Gravidade desconhecida}}",
+	"ui.teamBridge.alertSecurity.severity_breakdown": "Achados por gravidade",
+	"ui.teamBridge.alertSecurity.targets_heading": "{kind, select, repo {Repositórios afetados} service {Serviços afetados} project {Projetos afetados} host {Hosts afetados} image {Imagens afetadas} package {Pacotes afetados} other {Alvos afetados}}",
+	"ui.teamBridge.alertSecurity.target_unnamed": "Alvo sem nome",
+	"ui.teamBridge.alertSecurity.target_actionable": "Acionável",
+	"ui.teamBridge.alertSecurity.show_more_targets": "{kind, select, repo {{count, plural, one {Mostrar mais # repositório} other {Mostrar mais # repositórios}}} service {{count, plural, one {Mostrar mais # serviço} other {Mostrar mais # serviços}}} project {{count, plural, one {Mostrar mais # projeto} other {Mostrar mais # projetos}}} host {{count, plural, one {Mostrar mais # host} other {Mostrar mais # hosts}}} image {{count, plural, one {Mostrar mais # imagem} other {Mostrar mais # imagens}}} package {{count, plural, one {Mostrar mais # pacote} other {Mostrar mais # pacotes}}} other {{count, plural, one {Mostrar mais # alvo} other {Mostrar mais # alvos}}}}",
+	"ui.teamBridge.alertSecurity.show_informational_targets": "{kind, select, repo {{count, plural, one {Mostrar # repositório informativo} other {Mostrar # repositórios informativos}}} service {{count, plural, one {Mostrar # serviço informativo} other {Mostrar # serviços informativos}}} project {{count, plural, one {Mostrar # projeto informativo} other {Mostrar # projetos informativos}}} host {{count, plural, one {Mostrar # host informativo} other {Mostrar # hosts informativos}}} image {{count, plural, one {Mostrar # imagem informativa} other {Mostrar # imagens informativas}}} package {{count, plural, one {Mostrar # pacote informativo} other {Mostrar # pacotes informativos}}} other {{count, plural, one {Mostrar # alvo informativo} other {Mostrar # alvos informativos}}}}",
+	"ui.teamBridge.alertSecurity.hide_informational": "Ocultar itens informativos",
+	"ui.teamBridge.alertSecurity.show_more_findings": "{count, plural, one {Mostrar mais # achado} other {Mostrar mais # achados}}",
+	"ui.teamBridge.alertSecurity.show_informational_findings": "{count, plural, one {Mostrar # achado informativo} other {Mostrar # achados informativos}}",
+	"ui.teamBridge.alertSecurity.show_fewer": "Mostrar menos",
+	"ui.teamBridge.alertSecurity.labelled_target": "{label}, {target}",
+	"ui.teamBridge.alertSecurity.raw_show": "Mostrar metadados brutos",
+	"ui.teamBridge.alertSecurity.raw_hide": "Ocultar metadados brutos",
+	"ui.teamBridge.alertSecurity.raw_label": "Metadados brutos do alerta",
+	"ui.teamBridge.alertSecurity.resolved_note": "Informado antes de o alerta ser resolvido"
+}

@@ -221,7 +221,19 @@ test("batch fallback retains supplied summaries, including the empty string", ()
 // message as the oracle (rendered by an independent `intl-messageformat`), plus
 // hand-written literals for the CLDR arms, so neither a stale English fallback
 // nor a wrong plural category can pass.
-const LOCALES = ["fr", "es", "zh-CN", "ru", "vi", "ur", "hi"];
+const LOCALES = [
+	"fr",
+	"es",
+	"zh-CN",
+	"ru",
+	"vi",
+	"ur",
+	"hi",
+	"ar",
+	"ko",
+	"pt",
+	"uk",
+];
 const PLURAL_KEYS = [...new Set(SITES.map(([, key]) => key))];
 // `images_aria` has two call sites but is one key: assert the distinct key
 // count so a dropped key cannot shrink this proof silently. Seven since PR #2043

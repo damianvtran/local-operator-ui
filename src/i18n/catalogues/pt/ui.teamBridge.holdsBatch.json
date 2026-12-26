@@ -1,0 +1,11 @@
+{
+	"ui.teamBridge.holdsBatch.action": "Descartar todas…",
+	"ui.teamBridge.holdsBatch.confirm": "Descartar as mensagens listadas (quantidade: {count})? Somente as mensagens listadas abaixo estão incluídas, não as que chegarem depois. Cada descarte é registrado neste dispositivo e não pode ser desfeito. Parte do texto das mensagens pode estar indisponível. Isso não confirma que o servidor ou o remetente foi notificado.",
+	"ui.teamBridge.holdsBatch.submit": "Descartar mensagens listadas ({count})",
+	"ui.teamBridge.holdsBatch.progress": "Mensagens processadas: {done} de {total}.",
+	"ui.teamBridge.holdsBatch.result": "Registradas neste dispositivo: {succeeded}. Não confirmadas: {failed}. Os registros sem confirmação permanecem nesta lista. As mensagens que chegarem depois não estão incluídas.",
+	"ui.teamBridge.holdsBatch.retry": "Tentar novamente as mensagens com falha…",
+	"ui.teamBridge.holdsBatch.recorded": "Descarte registrado neste dispositivo.",
+	"ui.teamBridge.holdsBatch.stale_receipt": "O registro desta mensagem retida mudou. Atualize a lista e confirme o descarte novamente.",
+	"ui.teamBridge.holdsBatch.local_unconfirmed": "Descartada neste dispositivo sem confirmação do servidor. O remetente pode não ter sido notificado. Nenhuma outra ação é necessária aqui."
+}

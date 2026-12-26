@@ -1,0 +1,4 @@
+{
+	"ui.settings.model.provider_callout.sentence": "Entre com um provedor para acessar mais modelos. Sua assinatura existente do Claude, ChatGPT ou Radient funciona aqui, então você não precisa de uma chave de API. Conecte um provedor em ",
+	"ui.settings.model.provider_callout.providers_link": "Provedores"
+}

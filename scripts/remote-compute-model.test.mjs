@@ -1231,7 +1231,19 @@ test("every locale carries every key, with the same placeholders", () => {
 	const english = JSON.parse(
 		readFileSync(`${base}/en/ui.chat.remote_compute.json`, "utf8"),
 	);
-	const locales = ["fr", "es", "zh-CN", "ru", "vi", "ur", "hi"];
+	const locales = [
+		"fr",
+		"es",
+		"zh-CN",
+		"ru",
+		"vi",
+		"ur",
+		"hi",
+		"ar",
+		"ko",
+		"pt",
+		"uk",
+	];
 	for (const locale of locales) {
 		const messages = JSON.parse(
 			readFileSync(`${base}/${locale}/ui.chat.remote_compute.json`, "utf8"),
@@ -1255,7 +1267,20 @@ test("every locale carries every key, with the same placeholders", () => {
 });
 
 test("no locale's binding sentence claims enforcement", () => {
-	const locales = ["en", "fr", "es", "zh-CN", "ru", "vi", "ur", "hi"];
+	const locales = [
+		"en",
+		"fr",
+		"es",
+		"zh-CN",
+		"ru",
+		"vi",
+		"ur",
+		"hi",
+		"ar",
+		"ko",
+		"pt",
+		"uk",
+	];
 	const forbidden = ["isolat", "segmented", "private", "restricted by it and"];
 	for (const locale of locales) {
 		const messages = JSON.parse(

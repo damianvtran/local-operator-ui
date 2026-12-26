@@ -1,0 +1,12 @@
+{
+	"ui.hub.viewer.favourite": "Додати агента до вибраного",
+	"ui.hub.viewer.favourite_signed_out": "Увійдіть у Radient, щоб додавати агентів до вибраного",
+	"ui.hub.viewer.favourite_unavailable": "Стан вибраного недоступний",
+	"ui.hub.viewer.favourite_unknown": "Не вдалося прочитати ваше вибране, тому агента не показано як вилученого з вибраного.",
+	"ui.hub.viewer.like": "Вподобати агента",
+	"ui.hub.viewer.like_signed_out": "Увійдіть у Radient, щоб вподобувати агентів",
+	"ui.hub.viewer.like_unavailable": "Стан вподобання недоступний",
+	"ui.hub.viewer.like_unknown": "Не вдалося прочитати ваші вподобання, тому агента не показано як невподобаного.",
+	"ui.hub.viewer.unfavourite": "Вилучити агента з вибраного",
+	"ui.hub.viewer.unlike": "Зняти вподобання з агента"
+}

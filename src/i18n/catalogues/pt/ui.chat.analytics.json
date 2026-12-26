@@ -1,0 +1,13 @@
+{
+	"ui.chat.analytics.filters.top_level_only": "Somente nível superior",
+	"ui.chat.analytics.search.clear": "Limpar pesquisa",
+	"ui.chat.analytics.search.sessions": "Pesquisar sessões",
+	"ui.chat.analytics.sections.by_channel": "Por canal",
+	"ui.chat.analytics.sections.by_model": "Por modelo",
+	"ui.chat.analytics.sections.by_provider": "Por provedor",
+	"ui.chat.analytics.sections.by_session": "Por sessão",
+	"ui.chat.analytics.sections.totals": "Totais",
+	"ui.chat.analytics.title": "Análises",
+	"ui.chat.analytics.toolbar.refreshing": "Atualizando",
+	"ui.chat.analytics.toolbar.this_session_only": "Somente esta sessão"
+}

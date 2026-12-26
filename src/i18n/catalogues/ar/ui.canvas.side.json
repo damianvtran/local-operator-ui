@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "محادثة جانبية",
+	"ui.canvas.side.history": "المحادثات الجانبية",
+	"ui.canvas.side.new": "محادثة جانبية جديدة",
+	"ui.canvas.side.branch": "تفرّع من هنا",
+	"ui.canvas.side.promote": "فتحها كمحادثة كاملة",
+	"ui.canvas.side.parent": "من {name}",
+	"ui.canvas.side.hint": "تبدأ هذه المحادثة الجانبية بسياق المحادثة الأصلية. يمكنها استخدام الأدوات. افتحها كمحادثة كاملة لاستخدام الوكلاء الفرعيين.",
+	"ui.canvas.side.placeholder": "كتابة رسالة في هذه المحادثة الجانبية",
+	"ui.canvas.side.open_failed": "تعذّر فتح المحادثة الجانبية. يُرجى إعادة المحاولة.",
+	"ui.canvas.side.promote_failed": "تعذّر فتحها كمحادثة كاملة. يُرجى إعادة المحاولة.",
+	"ui.canvas.side.description": "بدء محادثة جانبية في اللوحة",
+	"ui.canvas.side.send": "إرسال الرسالة",
+	"ui.canvas.side.history_failed": "تعذّر تحميل المحادثات الجانبية."
+}

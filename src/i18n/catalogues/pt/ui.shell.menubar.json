@@ -1,0 +1,15 @@
+{
+	"ui.shell.menubar.file": "Arquivo",
+	"ui.shell.menubar.edit": "Editar",
+	"ui.shell.menubar.view": "Visualizar",
+	"ui.shell.menubar.window": "Janela",
+	"ui.shell.menubar.new_browser_tab": "Nova aba do navegador",
+	"ui.shell.menubar.reload": "Recarregar",
+	"ui.shell.menubar.force_reload": "Forçar recarregamento",
+	"ui.shell.menubar.actual_size": "Tamanho real",
+	"ui.shell.menubar.zoom_in": "Ampliar",
+	"ui.shell.menubar.zoom_out": "Reduzir",
+	"ui.shell.menubar.close_tab_or_window": "Fechar aba ou janela",
+	"ui.shell.menubar.learn_more": "Saber mais",
+	"ui.shell.menubar.about": "Sobre {name}"
+}

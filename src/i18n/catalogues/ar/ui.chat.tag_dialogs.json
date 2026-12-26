@@ -1,0 +1,6 @@
+{
+	"ui.chat.tag_dialogs.deleted_name": "تم حذف الوسم «{name}»",
+	"ui.chat.tag_dialogs.created_assigned": "تم إنشاء الوسم «{name}» وإضافته إلى هذه المحادثة",
+	"ui.chat.tag_dialogs.assign_created_failed": "تم إنشاء الوسم «{name}»، لكن تعذّرت إضافته إلى هذه المحادثة. اختره من القائمة لإضافته.",
+	"ui.chat.tag_dialogs.changed_elsewhere": "تغيّرت الوسوم من مكان آخر. تعرض القائمة الآن وسومها الحالية؛ اختر مرة أخرى لتطبيق تغييرك."
+}

@@ -1,0 +1,11 @@
+{
+	"ui.chat.session_mention.agent": "Agente",
+	"ui.chat.session_mention.aria_fallback": "{title}, abrir sessão",
+	"ui.chat.session_mention.aria_with_status": "{title}, {status}, abrir sessão",
+	"ui.chat.session_mention.click_to_open": "Clique para abrir a sessão",
+	"ui.chat.session_mention.device": "Dispositivo",
+	"ui.chat.session_mention.folder": "Pasta",
+	"ui.chat.session_mention.session_id": "ID da sessão",
+	"ui.chat.session_mention.team": "Equipe",
+	"ui.chat.session_mention.updated": "Atualizada"
+}

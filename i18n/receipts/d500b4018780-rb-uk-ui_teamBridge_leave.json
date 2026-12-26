@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-rb-uk-ui_teamBridge_leave",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "uk",
+  "namespace": "ui.teamBridge.leave",
+  "status": "passed",
+  "sha256": {
+    "en": "e879318bd69be37141ceb9753f1b92a839c3e2db19bcc49164149b2e817a1e87",
+    "uk": "cf3967ef2cc36b3718b6f0d4074ae82e9bc0bffb324466d4afc8e3e1a0794a8f"
+  },
+  "en_sha256": "e879318bd69be37141ceb9753f1b92a839c3e2db19bcc49164149b2e817a1e87",
+  "target_sha256": "cf3967ef2cc36b3718b6f0d4074ae82e9bc0bffb324466d4afc8e3e1a0794a8f",
+  "findings": [],
+  "method": "Provenance-bound re-issue after repo-required Biome JSON indentation formatting (2-space -> tab) on new uk catalogues. Programmatic check confirmed json.loads deep equality (identical keys and string values, zero string edits) with the prior audited file whose exact bytes (sha256 1b36700be995050facab9c1aed8b170a96f2aea5475006c6d9bc113ec07d92b2) were certified by receipt d500b4018780-ui-uk-ui_teamBridge_leave.json (auditor i18n-auditor, model openrouter/openai/gpt-6.1-sol, original instance d500b4018780-ui-uk-ui_teamBridge_leave). Original auditor findings array and model carried forward unchanged; target_sha256 and sha256 updated to current UTF-8 file bytes.",
+  "prior_target_sha256": "1b36700be995050facab9c1aed8b170a96f2aea5475006c6d9bc113ec07d92b2",
+  "prior_receipt": "i18n/receipts/d500b4018780-ui-uk-ui_teamBridge_leave.json"
+}

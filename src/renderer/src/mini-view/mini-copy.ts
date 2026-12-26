@@ -23,6 +23,7 @@
 import { t } from "../../../i18n/messages";
 import type { MiniViewPlatform } from "../../../shared/mini-view";
 import { formatQuickSendDisplay } from "../../../shared/mini-view";
+import { localizeAidaDefaultName } from "../shared/i18n/aida-name";
 
 /*
  * The two composer failures the pre-restyle mini used to spell itself — the
@@ -134,9 +135,12 @@ export const MINI_COPY = {
  * to the default instead; the rename lane owns refusing empty renames, and
  * this side must not depend on that refusal to render a sentence.
  */
-export function resolveSeatName(name: string | null | undefined): string {
+export function resolveSeatName(
+	name: string | null | undefined,
+	locale?: string | null,
+): string {
 	const trimmed = typeof name === "string" ? name.trim() : "";
-	return trimmed === "" ? "Aida" : trimmed;
+	return localizeAidaDefaultName(trimmed || "Aida", locale);
 }
 
 /**

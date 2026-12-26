@@ -1,0 +1,18 @@
+{
+	"ui.agents.starters.server_unanswered": "لم يردّ الخادم.",
+	"ui.agents.starters.summary.installed": "{count, plural, zero {تم التثبيت: {count}} one {تم التثبيت: {count}} two {تم التثبيت: {count}} few {تم التثبيت: {count}} many {تم التثبيت: {count}} other {تم التثبيت: {count}}}",
+	"ui.agents.starters.summary.already_present": "{count, plural, zero {موجود مسبقًا: {count}} one {موجود مسبقًا: {count}} two {موجود مسبقًا: {count}} few {موجود مسبقًا: {count}} many {موجود مسبقًا: {count}} other {موجود مسبقًا: {count}}}",
+	"ui.agents.starters.summary.skipped": "{count, plural, zero {تم التخطي: {count}} one {تم التخطي: {count}} two {تم التخطي: {count}} few {تم التخطي: {count}} many {تم التخطي: {count}} other {تم التخطي: {count}}}",
+	"ui.agents.starters.summary.failed": "{count, plural, zero {فشل: {count}} one {فشل: {count}} two {فشل: {count}} few {فشل: {count}} many {فشل: {count}} other {فشل: {count}}}",
+	"ui.agents.starters.summary.empty": "لا يوجد ما يُثبَّت",
+	"ui.agents.starters.summary.sentence": "{parts}.",
+	"ui.agents.starters.summary.separator": "، ",
+	"ui.agents.starters.summary.collisions": "{count, plural, zero {تم تخطّي {count}: لديك بالفعل وكلاء بالأسماء {names}.} one {تم تخطّي {count}: لديك بالفعل وكيل باسم {names}.} two {تم تخطّي {count}: لديك بالفعل وكيلان بالاسمين {names}.} few {تم تخطّي {count}: لديك بالفعل وكلاء بالأسماء {names}.} many {تم تخطّي {count}: لديك بالفعل وكلاء بالأسماء {names}.} other {تم تخطّي {count}: لديك بالفعل وكلاء بالأسماء {names}.}}",
+	"ui.agents.starters.action.all_builtins": "تثبيت كل الوكلاء المضمّنين",
+	"ui.agents.starters.available": "{count, plural, zero {الوكلاء المضمّنون المتاحون: {count}} one {الوكلاء المضمّنون المتاحون: {count}} two {الوكلاء المضمّنون المتاحون: {count}} few {الوكلاء المضمّنون المتاحون: {count}} many {الوكلاء المضمّنون المتاحون: {count}} other {الوكلاء المضمّنون المتاحون: {count}}}",
+	"ui.agents.starters.action.all_count": "{count, plural, zero {تثبيت الكل ({count})} one {تثبيت الكل ({count})} two {تثبيت الكل ({count})} few {تثبيت الكل ({count})} many {تثبيت الكل ({count})} other {تثبيت الكل ({count})}}",
+	"ui.agents.starters.progress.accessible": "جارٍ تثبيت الوكلاء المضمّنين، {step} من {total}",
+	"ui.agents.starters.progress.named": "جارٍ التثبيت {step} من {total} — {name}…",
+	"ui.agents.starters.progress.count": "جارٍ التثبيت {done} من {total}…",
+	"ui.agents.starters.action.done": "تم"
+}

@@ -1,0 +1,6 @@
+{
+	"ui.chat.tag_dialogs.deleted_name": "Tag “{name}” excluída",
+	"ui.chat.tag_dialogs.created_assigned": "Tag “{name}” criada e adicionada a esta conversa",
+	"ui.chat.tag_dialogs.assign_created_failed": "A tag “{name}” foi criada, mas não foi possível adicioná-la a esta conversa. Selecione-a na lista para adicioná-la.",
+	"ui.chat.tag_dialogs.changed_elsewhere": "As tags mudaram em outro lugar. A lista agora mostra as tags atuais; selecione novamente para aplicar sua alteração."
+}

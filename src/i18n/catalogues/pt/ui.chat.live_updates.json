@@ -1,0 +1,6 @@
+{
+	"ui.chat.live_updates.paused": "As atualizações ao vivo estão pausadas, então esta conversa pode estar desatualizada.",
+	"ui.chat.live_updates.reload": "Recarregar do histórico",
+	"ui.chat.live_updates.reloading": "Recarregando…",
+	"ui.chat.live_updates.reload_failed": "Não foi possível recarregar esta conversa. Tente novamente."
+}

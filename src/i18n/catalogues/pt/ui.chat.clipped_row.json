@@ -1,0 +1,15 @@
+{
+	"ui.chat.clipped_row.cannot_expand": "Saída truncada — não é possível expandir neste dispositivo",
+	"ui.chat.clipped_row.final": "A saída completa não está mais disponível; só é possível mostrar a prévia.",
+	"ui.chat.clipped_row.marker": "Saída truncada — mostrando {shown} de {total}",
+	"ui.chat.clipped_row.omitted": "Esta entrada é grande demais para ser exibida aqui ({total}).",
+	"ui.chat.clipped_row.open": "Abrir saída completa",
+	"ui.chat.clipped_row.viewer.cancel": "Cancelar",
+	"ui.chat.clipped_row.viewer.close": "Fechar",
+	"ui.chat.clipped_row.viewer.error": "Não foi possível carregar a saída completa.",
+	"ui.chat.clipped_row.viewer.loading": "Carregando saída completa — {received} de {total}",
+	"ui.chat.clipped_row.viewer.progress_label": "Progresso do carregamento da saída completa",
+	"ui.chat.clipped_row.viewer.retry": "Tentar novamente",
+	"ui.chat.clipped_row.viewer.size": "{total} no total",
+	"ui.chat.clipped_row.viewer.title": "Saída completa"
+}

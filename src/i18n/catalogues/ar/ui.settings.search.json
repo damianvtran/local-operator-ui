@@ -1,0 +1,20 @@
+{
+	"ui.settings.search.field.label": "بحث في الإعدادات",
+	"ui.settings.search.field.placeholder": "بحث في الإعدادات",
+	"ui.settings.search.empty.summary": "يبحث في كل إعداد على هذه الصفحة وفي سجل الخدمة المتصلة.",
+	"ui.settings.search.empty.shortcut": "اضغط {shortcut} للبحث من أي مكان في هذه الصفحة.",
+	"ui.settings.search.no_results.title": "لا شيء يطابق «{query}».",
+	"ui.settings.search.no_results.hint": "جرّب كلمة أخرى، أو امسح الحقل لمواصلة تصفح الصفحة.",
+	"ui.settings.search.no_results.clear": "مسح البحث",
+	"ui.settings.search.results.count": "{count, plural, zero {# نتائج} one {نتيجة} two {نتيجتان} few {# نتائج} many {# نتيجة} other {# نتيجة}}",
+	"ui.settings.search.results.more": "{count, plural, zero {# نتائج أخرى غير معروضة} one {نتيجة أخرى غير معروضة} two {نتيجتان أخريان غير معروضتين} few {# نتائج أخرى غير معروضة} many {# نتيجة أخرى غير معروضة} other {# نتيجة أخرى غير معروضة}}",
+	"ui.settings.search.panel.label": "نتائج الإعدادات",
+	"ui.settings.search.reason.label": "طابق الاسم",
+	"ui.settings.search.reason.synonym": "طابق مصطلحًا ذا صلة",
+	"ui.settings.search.reason.key": "طابق مفتاح الإعداد",
+	"ui.settings.search.reason.choice": "طابق خيارًا",
+	"ui.settings.search.reason.section": "طابق القسم",
+	"ui.settings.search.reason.description": "طابق الوصف",
+	"ui.settings.search.jump.missing": "هذا الإعداد غير ظاهر على الشاشة حاليًا.",
+	"ui.settings.search.row.section_hint": "في {section}"
+}

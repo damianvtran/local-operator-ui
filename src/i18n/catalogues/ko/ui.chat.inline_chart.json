@@ -1,0 +1,21 @@
+{
+	"ui.chat.inline_chart.also": "그 외:",
+	"ui.chat.inline_chart.axis_break": "축 구간 생략: {from}에서 {to}까지.",
+	"ui.chat.inline_chart.axis_range": "표시 범위: {from}에서 {to}까지.",
+	"ui.chat.inline_chart.copy_data": "데이터 복사",
+	"ui.chat.inline_chart.copy_image": "이미지 복사",
+	"ui.chat.inline_chart.copy_image_failed": "차트 이미지를 복사하지 못했어요.",
+	"ui.chat.inline_chart.data_toggle": "차트 데이터",
+	"ui.chat.inline_chart.highlighted": "강조됨: {labels}",
+	"ui.chat.inline_chart.highlighted_mark": "강조됨",
+	"ui.chat.inline_chart.more": "+{count, number}개 더",
+	"ui.chat.inline_chart.named_axis_range": "{axis}: {from}에서 {to}까지 표시.",
+	"ui.chat.inline_chart.no_data": "데이터 없음",
+	"ui.chat.inline_chart.other": "기타({count, number})",
+	"ui.chat.inline_chart.pair": "{label}: {value}",
+	"ui.chat.inline_chart.position": "{count, number}개 중 {index, number}번째",
+	"ui.chat.inline_chart.right_axis": "{label} · 오른쪽 축",
+	"ui.chat.inline_chart.role": "차트",
+	"ui.chat.inline_chart.share_of_total": "전체의 {share}",
+	"ui.chat.inline_chart.total": "합계"
+}

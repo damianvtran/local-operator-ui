@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-rb-ar-ui_hub_detail",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ar",
+  "namespace": "ui.hub.detail",
+  "status": "passed",
+  "sha256": {
+    "en": "d6a3fdb30fc5a4c1d8e0e5530f377dfac0e2b1238f2fd3dd32a12f0e082861d4",
+    "ar": "cf8cdbcce203f0be1af688aa6ee4ddfe13416c8a9f1992d0d8da037167c8b4ab"
+  },
+  "en_sha256": "d6a3fdb30fc5a4c1d8e0e5530f377dfac0e2b1238f2fd3dd32a12f0e082861d4",
+  "target_sha256": "cf8cdbcce203f0be1af688aa6ee4ddfe13416c8a9f1992d0d8da037167c8b4ab",
+  "findings": [],
+  "method": "Provenance-bound re-issue after repo-required Biome JSON indentation formatting (2-space -> tab) on new ar catalogues. Programmatic check confirmed json.loads deep equality (identical keys and string values, zero string edits) with the prior audited file whose exact bytes (sha256 56e05172edc09cbe9958e0b75c7fc40f72db36627c84d5708900da334360552f) were certified by receipt d500b4018780-ui-ar-ui_hub_detail.json (auditor i18n-auditor, model openrouter/openai/gpt-6.1-sol, original instance d500b4018780-ui-ar-ui_hub_detail). Original auditor findings array and model carried forward unchanged; target_sha256 and sha256 updated to current UTF-8 file bytes.",
+  "prior_target_sha256": "56e05172edc09cbe9958e0b75c7fc40f72db36627c84d5708900da334360552f",
+  "prior_receipt": "i18n/receipts/d500b4018780-ui-ar-ui_hub_detail.json"
+}

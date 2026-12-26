@@ -1,0 +1,4 @@
+{
+	"ui.settings.model.provider_callout.sentence": "공급자로 로그인하면 더 많은 모델을 사용할 수 있어요. 기존 Claude, ChatGPT 또는 Radient 구독을 여기서 그대로 쓸 수 있어서 API 키가 필요 없어요. 연결 위치: ",
+	"ui.settings.model.provider_callout.providers_link": "공급자"
+}

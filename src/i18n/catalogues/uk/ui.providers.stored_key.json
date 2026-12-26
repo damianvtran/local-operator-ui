@@ -1,0 +1,7 @@
+{
+	"ui.providers.stored_key.replace": "Замінити ключ",
+	"ui.providers.stored_key.remove": "Вилучити ключ",
+	"ui.providers.stored_key.remove_confirm": "Вилучити цей ключ?",
+	"ui.providers.stored_key.remove_yes": "Вилучити",
+	"ui.providers.stored_key.remove_failed": "Не вдалося вилучити ключ."
+}

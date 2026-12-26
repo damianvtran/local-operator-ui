@@ -1,0 +1,9 @@
+{
+	"ui.chat.quota_resend.failed": "Не вдалося надіслати. Спробуйте ще раз.",
+	"ui.chat.quota_resend.rate_limited": "Запит уже надсилався нещодавно. Спробуйте ще раз приблизно за 2 хвилини.",
+	"ui.chat.quota_resend.refresh_checking": "Перевірка…",
+	"ui.chat.quota_resend.refresh_failed": "Не вдалося перевірити. Спробуйте ще раз.",
+	"ui.chat.quota_resend.refresh_unchanged": "Щойно перевірено — змін поки немає.",
+	"ui.chat.quota_resend.sending": "Надсилання…",
+	"ui.chat.quota_resend.sent": "Надіслано. Перевірте вхідні та папку зі спамом."
+}

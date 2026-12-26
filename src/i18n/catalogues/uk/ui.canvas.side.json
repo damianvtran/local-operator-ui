@@ -1,0 +1,15 @@
+{
+	"ui.canvas.side.title": "Побічна розмова",
+	"ui.canvas.side.history": "Побічні розмови",
+	"ui.canvas.side.new": "Нова побічна розмова",
+	"ui.canvas.side.branch": "Відгалузити звідси",
+	"ui.canvas.side.promote": "Відкрити як повну розмову",
+	"ui.canvas.side.parent": "Від {name}",
+	"ui.canvas.side.hint": "Ця побічна розмова починається з контексту батьківської. Вона може використовувати інструменти. Відкрийте її як повну розмову, щоб використовувати субагентів.",
+	"ui.canvas.side.placeholder": "Повідомлення для цієї побічної розмови",
+	"ui.canvas.side.open_failed": "Не вдалося відкрити побічну розмову. Спробуйте ще раз.",
+	"ui.canvas.side.promote_failed": "Не вдалося відкрити її як повну розмову. Спробуйте ще раз.",
+	"ui.canvas.side.description": "Почати побічну розмову на полотні",
+	"ui.canvas.side.send": "Надіслати повідомлення",
+	"ui.canvas.side.history_failed": "Не вдалося завантажити побічні розмови."
+}

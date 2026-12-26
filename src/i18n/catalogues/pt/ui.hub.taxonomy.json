@@ -1,0 +1,23 @@
+{
+	"ui.hub.taxonomy.category.investment": "Investimentos",
+	"ui.hub.taxonomy.category.accounting": "Contabilidade",
+	"ui.hub.taxonomy.category.healthcare": "Saúde",
+	"ui.hub.taxonomy.category.legal": "Jurídico",
+	"ui.hub.taxonomy.category.software": "Software",
+	"ui.hub.taxonomy.category.security": "Segurança",
+	"ui.hub.taxonomy.category.role_play": "Interpretação de papéis",
+	"ui.hub.taxonomy.category.personal_assistance": "Assistência pessoal",
+	"ui.hub.taxonomy.category.education": "Educação",
+	"ui.hub.taxonomy.category.marketing": "Marketing",
+	"ui.hub.taxonomy.category.sales": "Vendas",
+	"ui.hub.taxonomy.category.research": "Pesquisa",
+	"ui.hub.taxonomy.category.analysis": "Análise",
+	"ui.hub.taxonomy.category.management": "Gestão",
+	"ui.hub.taxonomy.category.social_media": "Redes sociais",
+	"ui.hub.taxonomy.category.other": "Outros",
+	"ui.hub.taxonomy.heading": "Categorias",
+	"ui.hub.taxonomy.all": "Todas as categorias",
+	"ui.hub.taxonomy.origin.named": "Compartilhado com {name}, não com o hub público",
+	"ui.hub.taxonomy.origin.unnamed": "Compartilhado com uma organização, não com o hub público",
+	"ui.hub.taxonomy.origin.organization": "Organização"
+}

@@ -1,0 +1,22 @@
+{
+	"ui.chat.radient_session.action.not_now": "ليس الآن",
+	"ui.chat.radient_session.action.open_console": "فتح Radient Console",
+	"ui.chat.radient_session.action.sign_in": "تسجيل الدخول إلى Radient",
+	"ui.chat.radient_session.pointer.sign_in_active": "يمكن مسحه من «الإعدادات» ضمن «المزوّدون».",
+	"ui.chat.radient_session.prose.cancelled": "أُلغي تسجيل الدخول في متصفحك. ابدأ من جديد في الوقت المناسب لك.",
+	"ui.chat.radient_session.prose.input_required": "{message} لا تقبل هذه الواجهة الرمز الملصوق، لذا أكمل تسجيل الدخول من «الإعدادات» ضمن «المزوّدون».",
+	"ui.chat.radient_session.prose.mfa_enrollment_required": "انتهت جلسة Radient الخاصة بك لأن المؤسسة {org_name} تشترط التحقق بخطوتين. سجّل الدخول لإعداد تطبيق مصادقة في متصفحك واستعادة الوصول إلى Radient.",
+	"ui.chat.radient_session.prose.mfa_enrollment_required_generic": "انتهت جلسة Radient الخاصة بك لأن مؤسستك تشترط التحقق بخطوتين. سجّل الدخول لإعداد تطبيق مصادقة في متصفحك واستعادة الوصول إلى Radient.",
+	"ui.chat.radient_session.prose.mfa_reauth_required": "انتهت جلسة Radient الخاصة بك لأن المؤسسة {org_name} تشترط تسجيل دخول موثّقًا بالتحقق بخطوتين. سجّل الدخول مجددًا برمز تطبيق المصادقة لاستعادة الوصول إلى Radient.",
+	"ui.chat.radient_session.prose.mfa_reauth_required_generic": "انتهت جلسة Radient الخاصة بك لأن مؤسستك تشترط تسجيل دخول موثّقًا بالتحقق بخطوتين. سجّل الدخول مجددًا برمز تطبيق المصادقة لاستعادة الوصول إلى Radient.",
+	"ui.chat.radient_session.prose.needs_sign_in": "لم يعد Radient يقبل بيانات تسجيل الدخول المخزّنة على هذا الجهاز. يؤدي تسجيل الدخول مجددًا إلى استعادة نماذج Radient وفتح متصفحك للموافقة.",
+	"ui.chat.radient_session.prose.not_cleared": "اكتمل تسجيل دخولك، لكن Radient ما زال لا يعمل على هذا الحاسوب. جرّب تسجيل الدخول مرة أخرى. وإن لم يُجدِ ذلك، فافتح Radient Console لفحص حسابك.",
+	"ui.chat.radient_session.prose.signing_in": "أكمل تسجيل الدخول في متصفحك. يُعاد تشغيل الموصّل تلقائيًا بعد اكتمال تسجيل الدخول؛ وتنتهي المحاولة غير المكتملة بعد 10 دقائق.",
+	"ui.chat.radient_session.prose.signing_in_no_tunnel": "أكمل تسجيل الدخول في متصفحك. تُستأنف نماذج Radient بعد اكتمال تسجيل الدخول؛ وتنتهي صلاحية المحاولة غير المكتملة بعد 10 دقائق.",
+	"ui.chat.radient_session.title.input_required": "تسجيل الدخول إلى Radient يتطلب رمزًا ملصوقًا",
+	"ui.chat.radient_session.title.mfa_enrollment_required": "إعداد التحقق بخطوتين لحساب Radient",
+	"ui.chat.radient_session.title.mfa_reauth_required": "تأكيد التحقق بخطوتين لحساب Radient",
+	"ui.chat.radient_session.title.needs_sign_in": "يحتاج Radient إلى إعادة مصادقة",
+	"ui.chat.radient_session.title.not_cleared": "لم يحل تسجيل الدخول مشكلة Radient",
+	"ui.chat.radient_session.title.signing_in": "جارٍ تسجيل الدخول إلى Radient"
+}

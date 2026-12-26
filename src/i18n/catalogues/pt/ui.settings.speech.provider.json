@@ -1,0 +1,14 @@
+{
+	"ui.settings.speech.provider.label": "Provedor de fala",
+	"ui.settings.speech.provider.description": "Quem ouve e fala, para a voz com as mãos livres e o botão Ler em voz alta nas mensagens. Só o provedor que você escolher é usado; nada recorre ao outro.",
+	"ui.settings.speech.provider.radient.label": "Nuvem do Radient",
+	"ui.settings.speech.provider.radient.description": "Cobrado do seu crédito Radient.",
+	"ui.settings.speech.provider.elevenlabs.label": "Minha chave da ElevenLabs",
+	"ui.settings.speech.provider.elevenlabs.description": "Usa sua própria conta da ElevenLabs, que faz a cobrança.",
+	"ui.settings.speech.provider.ready": "Pronto",
+	"ui.settings.speech.provider.not_ready": "Ainda não está pronto.",
+	"ui.settings.speech.provider.setup": "Configurar em Provedores",
+	"ui.settings.speech.provider.none_chosen": "Nenhum provedor escolhido ainda. A voz com as mãos livres fica desativada até você escolher um.",
+	"ui.settings.speech.provider.none_ready": "Nenhum dos provedores está pronto ainda. Configure um em Provedores e depois escolha-o aqui.",
+	"ui.settings.speech.provider.save_failed": "Não foi possível salvar a escolha."
+}

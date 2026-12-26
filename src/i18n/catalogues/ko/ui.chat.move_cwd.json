@@ -1,0 +1,10 @@
+{
+	"ui.chat.move_cwd.already_in": "이미 {label} 위치에 있어요",
+	"ui.chat.move_cwd.failed": "작업 디렉터리가 변경되지 않았어요.",
+	"ui.chat.move_cwd.in_flight": "작업 디렉터리 이동이 이미 진행 중이에요.",
+	"ui.chat.move_cwd.moved": "{label} 위치로 이동했어요",
+	"ui.chat.move_cwd.moved_restarting": "{label} 위치로 이동했어요 — 이 세션의 런타임이 그곳에서 다시 시작돼요",
+	"ui.chat.move_cwd.moved_restarting_lost": "{label} 위치로 이동했어요 — 이 세션의 런타임이 그곳에서 다시 시작되어 eval에서 설정한 모든 것이 사라졌어요",
+	"ui.chat.move_cwd.not_ready": "이 세션은 아직 시작하는 중이에요. 세션이 실행되면 바로 작업 디렉터리를 이동할 수 있어요.",
+	"ui.chat.move_cwd.unavailable": "이 백엔드는 실행 중인 세션을 이동할 수 없어요. 다른 폴더를 사용하려면 새 채팅을 시작하거나 백엔드를 업데이트하세요."
+}

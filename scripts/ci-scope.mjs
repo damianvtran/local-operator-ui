@@ -671,7 +671,7 @@ export const JOB_COMMANDS = {
 	// The locale bundle tests the desktop suite owns, minus the ones
 	// `pnpm check-i18n:catalogues` already runs on every pull request.
 	"locale-activation": [
-		"node --test scripts/i18n/activation.test.mjs scripts/i18n/absent-locale.test.mjs scripts/i18n/device-tag-activation.test.mjs scripts/i18n/es-activation.test.mjs scripts/i18n/hi-activation.test.mjs scripts/i18n/ru-activation.test.mjs scripts/i18n/ur-activation.test.mjs scripts/i18n/vi-activation.test.mjs scripts/i18n/zh-CN-activation.test.mjs scripts/i18n/locale-parity.test.mjs",
+		"node --test scripts/i18n/activation.test.mjs scripts/i18n/absent-locale.test.mjs scripts/i18n/device-tag-activation.test.mjs scripts/i18n/es-activation.test.mjs scripts/i18n/hi-activation.test.mjs scripts/i18n/ru-activation.test.mjs scripts/i18n/ur-activation.test.mjs scripts/i18n/vi-activation.test.mjs scripts/i18n/zh-CN-activation.test.mjs scripts/i18n/ar-activation.test.mjs scripts/i18n/ko-activation.test.mjs scripts/i18n/pt-activation.test.mjs scripts/i18n/uk-activation.test.mjs scripts/i18n/locale-parity.test.mjs",
 	],
 	"runtime-deps": [
 		// The CI spelling, wrapper and all, because the wrapper is part of what the

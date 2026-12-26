@@ -1,0 +1,12 @@
+{
+	"ui.browser.attention.heading": "Aguardando você",
+	"ui.browser.attention.passkey": "O gerenciador de senhas precisa de você",
+	"ui.browser.attention.popup": "Uma página abriu uma janela",
+	"ui.browser.attention.site_access": "Solicitação de acesso ao site",
+	"ui.browser.attention.no_site": "Uma página",
+	"ui.browser.attention.open_label": "{need}: {site}, {session}. Abrir.",
+	"ui.browser.attention.open_label_paused": "{need} em {site}. {session} fica em pausa até você responder. Abrir.",
+	"ui.browser.attention.more": "{count, plural, one {Mais {countText} no Navegador} other {Mais {countText} no Navegador}}",
+	"ui.browser.attention.announce": "{session} está aguardando você: {need}, {site}",
+	"ui.browser.attention.announce_paused": "{session} está em pausa, aguardando você: {need}, {site}"
+}

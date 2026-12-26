@@ -1,0 +1,12 @@
+{
+	"ui.browser.attention.heading": "بانتظارك",
+	"ui.browser.attention.passkey": "مدير كلمات المرور بحاجة إليك",
+	"ui.browser.attention.popup": "فتحت صفحة نافذة",
+	"ui.browser.attention.site_access": "طلب وصول إلى موقع",
+	"ui.browser.attention.no_site": "صفحة",
+	"ui.browser.attention.open_label": "{need}: {site}، {session}. اضغط للفتح.",
+	"ui.browser.attention.open_label_paused": "{need} في {site}. المحادثة {session} متوقفة مؤقتًا حتى ردّك. اضغط للفتح.",
+	"ui.browser.attention.more": "{count, plural, zero {المزيد في المتصفح: {countText}} one {المزيد في المتصفح: {countText}} two {المزيد في المتصفح: {countText}} few {المزيد في المتصفح: {countText}} many {المزيد في المتصفح: {countText}} other {المزيد في المتصفح: {countText}}}",
+	"ui.browser.attention.announce": "{session} بانتظارك: {need}، {site}",
+	"ui.browser.attention.announce_paused": "توقّف مؤقت بانتظارك: {session} — {need}، {site}"
+}

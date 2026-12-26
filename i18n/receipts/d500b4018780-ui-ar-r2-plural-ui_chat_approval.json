@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-ar-r2-plural-ui_chat_approval",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ar",
+  "namespace": "ui.chat.approval",
+  "status": "passed",
+  "sha256": {
+    "en": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+    "ar": "5f6048d1e9866ce6b86627f81da7247bb4ea2350c2ff8f0fd03453df78782f9c"
+  },
+  "en_sha256": "36790a9215ebac7cce7c351bbed722159008d33f6d00fdbe5872630653ab0ddd",
+  "target_sha256": "5f6048d1e9866ce6b86627f81da7247bb4ea2350c2ff8f0fd03453df78782f9c",
+  "findings": [],
+  "method": "Native Arabic auditor (openai/gpt-6.1-sol) supplied idiomatic six-arm CLDR plural phrasing for minimized_count; verify_slice 0 errors."
+}

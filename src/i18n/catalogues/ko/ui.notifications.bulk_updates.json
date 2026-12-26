@@ -1,0 +1,5 @@
+{
+	"ui.notifications.bulk_updates.read": "{count, plural, other {업데이트 #개 읽음으로 표시}}",
+	"ui.notifications.bulk_updates.unread": "{count, plural, other {업데이트 #개 읽지 않음으로 표시}}",
+	"ui.notifications.bulk_updates.new_items": "선택한 이후에 생긴 새 항목은 포함되지 않아요."
+}

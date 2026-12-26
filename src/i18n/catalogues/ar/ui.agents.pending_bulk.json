@@ -1,0 +1,7 @@
+{
+	"ui.agents.pending_bulk.accept_all": "قبول الكل {count}",
+	"ui.agents.pending_bulk.scope": "قبول جميع التغييرات الجاهزة للموافقة، بما فيها غير المعروضة.",
+	"ui.agents.pending_bulk.finish_editing": "أنهِ تعديلاتك أو ألغِها قبل قبول جميع التغييرات.",
+	"ui.agents.pending_bulk.accepted": "{count, plural, zero {تم قبول # تغييرات.} one {تم قبول تغيير.} two {تم قبول تغييرين.} few {تم قبول # تغييرات.} many {تم قبول # تغييرًا.} other {تم قبول # تغيير.}}",
+	"ui.agents.pending_bulk.unconfirmed": "تم تأكيد {accepted} من أصل {total} من التغييرات. راجع التغييرات التي لا تزال بانتظار القرار قبل إعادة المحاولة."
+}

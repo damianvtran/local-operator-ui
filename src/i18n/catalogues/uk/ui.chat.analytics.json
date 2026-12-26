@@ -1,0 +1,13 @@
+{
+	"ui.chat.analytics.filters.top_level_only": "Лише верхнього рівня",
+	"ui.chat.analytics.search.clear": "Очистити пошук",
+	"ui.chat.analytics.search.sessions": "Пошук сесій",
+	"ui.chat.analytics.sections.by_channel": "За каналом",
+	"ui.chat.analytics.sections.by_model": "За моделлю",
+	"ui.chat.analytics.sections.by_provider": "За провайдером",
+	"ui.chat.analytics.sections.by_session": "За сесією",
+	"ui.chat.analytics.sections.totals": "Підсумки",
+	"ui.chat.analytics.title": "Аналітика",
+	"ui.chat.analytics.toolbar.refreshing": "Оновлення",
+	"ui.chat.analytics.toolbar.this_session_only": "Лише ця сесія"
+}

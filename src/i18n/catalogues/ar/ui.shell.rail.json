@@ -1,0 +1,22 @@
+{
+	"ui.shell.rail.ask.aria": "الأسئلة{chord}، {subject}",
+	"ui.shell.rail.ask.aria_count": "الأسئلة{chord}، {subject}، {count, plural, zero {{countText} بانتظار الرد} one {{countText} بانتظار الرد} two {{countText} بانتظار الرد} few {{countText} بانتظار الرد} many {{countText} بانتظار الرد} other {{countText} بانتظار الرد}}",
+	"ui.shell.rail.browser.aria": "المتصفح{chord}",
+	"ui.shell.rail.browser.aria_count": "المتصفح{chord}، {count, plural, zero {{countText} بانتظار الرد} one {{countText} بانتظار الرد} two {{countText} بانتظار الرد} few {{countText} بانتظار الرد} many {{countText} بانتظار الرد} other {{countText} بانتظار الرد}}",
+	"ui.shell.rail.browser.tooltip": "{state, select, open {إغلاق المتصفح{chord}} other {فتح المتصفح{chord}}}",
+	"ui.shell.rail.browser.tooltip_count": "{state, select, open {إغلاق المتصفح{chord}} other {فتح المتصفح{chord}}} — {count, plural, zero {الموافقات بانتظار الرد: {countText}} one {الموافقات بانتظار الرد: {countText}} two {الموافقات بانتظار الرد: {countText}} few {الموافقات بانتظار الرد: {countText}} many {الموافقات بانتظار الرد: {countText}} other {الموافقات بانتظار الرد: {countText}}}",
+	"ui.shell.rail.canvas.aria": "اللوحة{chord}",
+	"ui.shell.rail.canvas.aria_count": "اللوحة{chord}، {count, plural, zero {الملفات: {countText}} one {الملفات: {countText}} two {الملفات: {countText}} few {الملفات: {countText}} many {الملفات: {countText}} other {الملفات: {countText}}}",
+	"ui.shell.rail.canvas.tooltip": "{state, select, open {إغلاق اللوحة{chord}} other {فتح اللوحة{chord}}}",
+	"ui.shell.rail.canvas.tooltip_count": "{state, select, open {إغلاق اللوحة{chord}} other {فتح اللوحة{chord}}} — {count, plural, zero {الملفات: {countText}} one {الملفات: {countText}} two {الملفات: {countText}} few {الملفات: {countText}} many {الملفات: {countText}} other {الملفات: {countText}}}",
+	"ui.shell.rail.code.aria": "مراجعة الشيفرة{chord}{mark}",
+	"ui.shell.rail.code.aria_details": "مراجعة الشيفرة{chord}، {details}{mark}",
+	"ui.shell.rail.code.mentioned": "{count, plural, zero {مُشار إليها: {countText}} one {مُشار إليها: {countText}} two {مُشار إليها: {countText}} few {مُشار إليها: {countText}} many {مُشار إليها: {countText}} other {مُشار إليها: {countText}}}",
+	"ui.shell.rail.code.opened": "{count, plural, zero {الطلبات التي فُتحت: {countText}} one {الطلبات التي فُتحت: {countText}} two {الطلبات التي فُتحت: {countText}} few {الطلبات التي فُتحت: {countText}} many {الطلبات التي فُتحت: {countText}} other {الطلبات التي فُتحت: {countText}}}",
+	"ui.shell.rail.code.tooltip": "{state, select, open {إغلاق مراجعة الشيفرة{chord}} other {فتح مراجعة الشيفرة{chord}}}{mark}",
+	"ui.shell.rail.code.tooltip_details": "{state, select, open {إغلاق مراجعة الشيفرة{chord}} other {فتح مراجعة الشيفرة{chord}}} — {details}{mark}",
+	"ui.shell.rail.console.aria": "وحدة التحكم{chord}",
+	"ui.shell.rail.console.aria_count": "وحدة التحكم{chord}، {count, plural, zero {المنتهية منذ آخر اطلاع: {countText}} one {المنتهية منذ آخر اطلاع: {countText}} two {المنتهية منذ آخر اطلاع: {countText}} few {المنتهية منذ آخر اطلاع: {countText}} many {المنتهية منذ آخر اطلاع: {countText}} other {المنتهية منذ آخر اطلاع: {countText}}}",
+	"ui.shell.rail.console.tooltip": "{state, select, open {إغلاق وحدة التحكم{chord}} other {فتح وحدة التحكم{chord}}}",
+	"ui.shell.rail.console.tooltip_count": "{state, select, open {إغلاق وحدة التحكم{chord}} other {فتح وحدة التحكم{chord}}} — {count, plural, zero {المنتهية منذ آخر اطلاع: {countText}} one {المنتهية منذ آخر اطلاع: {countText}} two {المنتهية منذ آخر اطلاع: {countText}} few {المنتهية منذ آخر اطلاع: {countText}} many {المنتهية منذ آخر اطلاع: {countText}} other {المنتهية منذ آخر اطلاع: {countText}}}"
+}

@@ -1,0 +1,5 @@
+{
+	"ui.teamBridge.threadRow.label": "عرض سلسلة الردود، {count, plural, zero {# ردود} one {رد} two {ردان} few {# ردود} many {# ردًا} other {# رد}}{unread, plural, =0 {} zero {، غير المقروء: #} one {، غير المقروء: #} two {، غير المقروء: #} few {، غير المقروء: #} many {، غير المقروء: #} other {، غير المقروء: #}}{hasLast, select, yes {. {last}} other {}}",
+	"ui.teamBridge.threadRow.last": "آخر رد {when, select, today {اليوم في {time}} yesterday {أمس في {time}} other {{time}}}",
+	"ui.teamBridge.threadRow.unread_badge": "{count, plural, zero {غير المقروء: {label}} one {غير المقروء: {label}} two {غير المقروء: {label}} few {غير المقروء: {label}} many {غير المقروء: {label}} other {غير المقروء: {label}}}"
+}

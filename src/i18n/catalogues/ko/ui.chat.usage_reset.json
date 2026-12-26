@@ -1,0 +1,15 @@
+{
+	"ui.chat.usage_reset.chip": "초기화 · {count}",
+	"ui.chat.usage_reset.chip_label": "{account}의 속도 제한 초기화. {count, plural, other {초기화 크레딧 #개 남았어요}}.",
+	"ui.chat.usage_reset.confirm_title": "{account} 초기화할까요?",
+	"ui.chat.usage_reset.confirm_cost": "{count, plural, other {초기화 크레딧 #개 중 1개를 사용하고, 이 계정의 속도 제한 구간을 초기화해요.}}",
+	"ui.chat.usage_reset.busy": "{account}의 응답을 기다리는 중이에요. 잠시 걸릴 수 있어요.",
+	"ui.chat.usage_reset.busy_action": "초기화 중…",
+	"ui.chat.usage_reset.outcome_reset": "{count, plural, other {{account}의 속도 제한 구간 #개를 초기화했어요.}}",
+	"ui.chat.usage_reset.outcome_already_redeemed": "{account}의 초기화는 이미 처리됐어요. 크레딧을 추가로 사용하지 않았어요.",
+	"ui.chat.usage_reset.outcome_no_credit": "{account}에 남은 초기화 크레딧이 없어요. 사용한 것은 없어요.",
+	"ui.chat.usage_reset.outcome_nothing_to_reset": "{account}에는 초기화할 속도 제한 구간이 없었어요. 사용한 것은 없어요.",
+	"ui.chat.usage_reset.outcome_failed": "{account}의 초기화 결과가 보고되지 않아서 크레딧이 사용됐는지 알 수 없어요. 다시 요청해도 같은 요청을 재사용하므로 크레딧이 한 번 더 사용되지는 않아요.",
+	"ui.chat.usage_reset.outcome_refused": "사용한 것은 없어요. {account}의 초기화 요청이 제공업체에 닿기 전에 거부됐어요.",
+	"ui.chat.usage_reset.outcome_unknown": "{account}의 초기화가 이 앱이 인식하지 못하는 결과를 반환했어요: {outcome}."
+}

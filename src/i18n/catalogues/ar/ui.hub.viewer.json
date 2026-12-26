@@ -1,0 +1,12 @@
+{
+	"ui.hub.viewer.favourite": "إضافة الوكيل إلى المفضلة",
+	"ui.hub.viewer.favourite_signed_out": "سجّل الدخول إلى Radient لإضافة الوكلاء إلى المفضلة",
+	"ui.hub.viewer.favourite_unavailable": "حالة المفضلة غير متاحة",
+	"ui.hub.viewer.favourite_unknown": "تعذّرت قراءة المفضلة لديك، لذا لا يُعرض هذا على أنه غير مفضّل.",
+	"ui.hub.viewer.like": "الإعجاب بالوكيل",
+	"ui.hub.viewer.like_signed_out": "سجّل الدخول إلى Radient للإعجاب بالوكلاء",
+	"ui.hub.viewer.like_unavailable": "حالة الإعجاب غير متاحة",
+	"ui.hub.viewer.like_unknown": "تعذّرت قراءة إعجاباتك، لذا لا يُعرض هذا على أنه غير معجَب به.",
+	"ui.hub.viewer.unfavourite": "إزالة الوكيل من المفضلة",
+	"ui.hub.viewer.unlike": "إلغاء الإعجاب بالوكيل"
+}

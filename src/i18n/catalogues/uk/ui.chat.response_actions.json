@@ -1,0 +1,7 @@
+{
+	"ui.chat.response_actions.answer_label": "Дії з відповіддю",
+	"ui.chat.response_actions.copied": "Скопійовано",
+	"ui.chat.response_actions.copy": "Копіювати",
+	"ui.chat.response_actions.label": "Дії з повідомленням агента",
+	"ui.chat.response_actions.yours_label": "Дії з вашим повідомленням"
+}

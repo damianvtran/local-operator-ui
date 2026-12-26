@@ -1,0 +1,17 @@
+{
+	"ui.teamBridge.rename.menu": "{kind, select, group {그룹 이름 바꾸기…} other {채널 이름 바꾸기…}}",
+	"ui.teamBridge.rename.title": "{kind, select, group {그룹 이름 바꾸기} other {채널 이름 바꾸기}}",
+	"ui.teamBridge.rename.description": "{kind, select, group {그룹의 모든 사람에게 새 이름이 보여요.} other {채널의 모든 사람에게 새 이름이 보여요. 채널 이름은 소문자이며 공백 대신 하이픈을 써요.}}",
+	"ui.teamBridge.rename.name": "이름",
+	"ui.teamBridge.rename.cancel": "취소",
+	"ui.teamBridge.rename.save": "저장",
+	"ui.teamBridge.rename.saving": "저장 중…",
+	"ui.teamBridge.rename.error.taken": "{kind, select, group {이름이 {name}인 그룹이 이미 있어요. 다른 이름을 선택하세요.} other {이름이 #{name}인 채널이 이미 있어요. 다른 이름을 선택하세요.}}",
+	"ui.teamBridge.rename.error.empty": "이름을 입력하세요.",
+	"ui.teamBridge.rename.error.too_long": "이름은 최대 {max, number}자까지 입력할 수 있어요.",
+	"ui.teamBridge.rename.error.characters": "이름에 사용할 수 없는 문자가 있어요. 탭, 줄바꿈, 보이지 않는 문자는 쓸 수 없어요.",
+	"ui.teamBridge.rename.error.invalid": "사용할 수 없는 이름이에요. 다른 이름을 입력하세요.",
+	"ui.teamBridge.rename.error.forbidden": "{kind, select, group {이 그룹의 이름을 바꿀 권한이 없어요.} other {이 채널의 이름을 바꿀 권한이 없어요.}}",
+	"ui.teamBridge.rename.error.archived": "{kind, select, group {이 그룹은 보관되어 이름을 바꿀 수 없어요.} other {이 채널은 보관되어 이름을 바꿀 수 없어요.}}",
+	"ui.teamBridge.rename.error.failed": "새 이름을 저장하지 못했어요. 다시 시도하세요."
+}

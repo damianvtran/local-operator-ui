@@ -1,0 +1,12 @@
+{
+	"ui.hub.viewer.favourite": "에이전트 즐겨찾기",
+	"ui.hub.viewer.favourite_signed_out": "Radient에 로그인하면 에이전트를 즐겨찾기에 추가할 수 있어요",
+	"ui.hub.viewer.favourite_unavailable": "즐겨찾기 상태 확인 불가",
+	"ui.hub.viewer.favourite_unknown": "즐겨찾기를 읽지 못해서 해제 상태로 표시하지 않아요.",
+	"ui.hub.viewer.like": "에이전트 좋아요",
+	"ui.hub.viewer.like_signed_out": "Radient에 로그인하면 에이전트에 좋아요를 누를 수 있어요",
+	"ui.hub.viewer.like_unavailable": "좋아요 상태 확인 불가",
+	"ui.hub.viewer.like_unknown": "좋아요를 읽지 못해서 취소 상태로 표시하지 않아요.",
+	"ui.hub.viewer.unfavourite": "에이전트 즐겨찾기 해제",
+	"ui.hub.viewer.unlike": "에이전트 좋아요 취소"
+}

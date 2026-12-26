@@ -1,0 +1,21 @@
+{
+	"ui.settings.model.default_effort.label": "Esforço padrão",
+	"ui.settings.model.default_effort.placeholder": "Selecione um nível de esforço",
+	"ui.settings.model.default_effort.busy": "Salvando o esforço padrão",
+	"ui.settings.model.default_effort.model_default": "Padrão do modelo",
+	"ui.settings.model.default_effort.model_default_resolves": "Executa com esforço {level} neste modelo.",
+	"ui.settings.model.default_effort.helper_ready": "Vale para novas conversas. Padrão do modelo deixa este modelo escolher o próprio nível.",
+	"ui.settings.model.default_effort.loading": "Verificando os níveis de esforço deste modelo…",
+	"ui.settings.model.default_effort.error": "Não foi possível ler os níveis de esforço deste modelo.",
+	"ui.settings.model.default_effort.no_model": "Selecione um modelo para escolher seus níveis de esforço.",
+	"ui.settings.model.default_effort.no_home": "Sua pasta pessoal ainda não está disponível, então os níveis de esforço não podem ser lidos.",
+	"ui.settings.model.default_effort.settings_loading": "Verificando seu esforço padrão salvo…",
+	"ui.settings.model.default_effort.settings_error": "Não foi possível ler seu esforço padrão salvo.",
+	"ui.settings.model.default_effort.unresolved": "Este modelo ainda não informou seus níveis de esforço.",
+	"ui.settings.model.default_effort.empty": "O esforço não é ajustável neste modelo.",
+	"ui.settings.model.default_effort.one_level": "Este modelo oferece um nível de esforço: {level}.",
+	"ui.settings.model.default_effort.one_level_sentinel": "Este modelo não tem nível de esforço para escolher: ele sempre executa no próprio padrão.",
+	"ui.settings.model.default_effort.clamped": "{level} não está disponível em {model}. Usando {resolved}.",
+	"ui.settings.model.default_effort.clamped_unset": "{level} não está disponível em {model}. Usando Padrão do modelo.",
+	"ui.settings.model.default_effort.save_failed": "Seu esforço padrão não foi salvo."
+}

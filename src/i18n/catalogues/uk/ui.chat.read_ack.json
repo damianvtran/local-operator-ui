@@ -1,0 +1,18 @@
+{
+	"ui.chat.read_ack.clause.offscreen": "прокрутіть до результату, щоб позначити чат прочитаним",
+	"ui.chat.read_ack.clause.pending": "позначення прочитаним",
+	"ui.chat.read_ack.clause.remote": "зберігається на іншому пристрої й зникне після оновлення цього пристрою",
+	"ui.chat.read_ack.clause.remote_named": "зберігається на пристрої {device} і зникне після його оновлення",
+	"ui.chat.read_ack.description.offscreen": "Прокрутіть до результату, щоб позначити цей чат прочитаним.",
+	"ui.chat.read_ack.description.pending": "Позначення цього чату прочитаним.",
+	"ui.chat.read_ack.description.remote": "Позначка непрочитаного зберігається на іншому пристрої. Вона зникне після оновлення цього пристрою.",
+	"ui.chat.read_ack.description.remote_named": "Позначка непрочитаного зберігається на пристрої {device}. Вона зникне після його оновлення.",
+	"ui.chat.read_ack.description.unsettled": "Не позначено прочитаним. {remedy}",
+	"ui.chat.read_ack.refusal.busy": "Сховище стану прочитання зайняте, тому позначку непрочитаного не знято. {remedy}",
+	"ui.chat.read_ack.refusal.refused": "Не вдалося записати стан прочитання, тому позначку непрочитаного не знято. {remedy}",
+	"ui.chat.read_ack.refusal.unreachable": "{reason} Позначку непрочитаного не знято. {remedy}",
+	"ui.chat.read_ack.refusal.unreported": "Позначку непрочитаного не знято. {remedy}",
+	"ui.chat.read_ack.retry_remedy": "натисніть чат, щоб повторити спробу",
+	"ui.chat.read_ack.retry_remedy_sentence": "Натисніть чат, щоб повторити спробу.",
+	"ui.chat.read_ack.unreachable_fallback": "Застосунок не зміг зв’язатися із серверною частиною."
+}

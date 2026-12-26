@@ -13,6 +13,7 @@
  */
 
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 
 /**
  * The step's heading and sentence.
@@ -29,7 +30,10 @@ export function meetAidaCopy(
 	oweGreeting: boolean,
 ): { title: string; subtitle: string } {
 	return {
-		title: t("ui.onboarding.modal.title.meet", { name }),
+		title: t("ui.onboarding.modal.title.meet", {
+			// Display-only native-script default Aida name; custom names stay verbatim.
+			name: localizeAidaDefaultName(name),
+		}),
 		subtitle: oweGreeting
 			? t("ui.onboarding.meet.owed")
 			: t("ui.onboarding.meet.done"),

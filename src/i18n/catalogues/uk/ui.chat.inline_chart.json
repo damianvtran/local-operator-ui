@@ -1,0 +1,21 @@
+{
+	"ui.chat.inline_chart.also": "Також:",
+	"ui.chat.inline_chart.axis_break": "Розрив осі: від {from} до {to} пропущено.",
+	"ui.chat.inline_chart.axis_range": "Показаний діапазон: від {from} до {to}.",
+	"ui.chat.inline_chart.copy_data": "Копіювати дані",
+	"ui.chat.inline_chart.copy_image": "Копіювати зображення",
+	"ui.chat.inline_chart.copy_image_failed": "Не вдалося скопіювати зображення діаграми.",
+	"ui.chat.inline_chart.data_toggle": "Дані діаграми",
+	"ui.chat.inline_chart.highlighted": "Виділено: {labels}",
+	"ui.chat.inline_chart.highlighted_mark": "виділено",
+	"ui.chat.inline_chart.more": "+{count, number} ще",
+	"ui.chat.inline_chart.named_axis_range": "{axis}: показано від {from} до {to}.",
+	"ui.chat.inline_chart.no_data": "Немає даних",
+	"ui.chat.inline_chart.other": "Інше ({count, number})",
+	"ui.chat.inline_chart.pair": "{label}: {value}",
+	"ui.chat.inline_chart.position": "{index, number} із {count, number}",
+	"ui.chat.inline_chart.right_axis": "{label} · права вісь",
+	"ui.chat.inline_chart.role": "діаграма",
+	"ui.chat.inline_chart.share_of_total": "{share} від загальної суми",
+	"ui.chat.inline_chart.total": "Разом"
+}

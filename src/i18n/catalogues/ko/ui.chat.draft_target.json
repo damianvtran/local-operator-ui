@@ -1,0 +1,8 @@
+{
+	"ui.chat.draft_target.aria_label": "이 채팅 시작 대상: {target}. 에이전트나 팀을 선택하세요",
+	"ui.chat.draft_target.default_agent": "기본 에이전트",
+	"ui.chat.draft_target.menu_heading": "이 채팅을 시작할 대상",
+	"ui.chat.draft_target.no_matches": "일치하는 팀이나 에이전트 없음",
+	"ui.chat.draft_target.recent_teams_group": "최근 팀",
+	"ui.chat.draft_target.search_placeholder": "팀과 에이전트 검색"
+}

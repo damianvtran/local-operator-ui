@@ -1,0 +1,14 @@
+{
+	"ui.notifications.bulk.dismiss_all": "Закрити все",
+	"ui.notifications.bulk.read_hint": "Позначення прочитаним залишає оновлення у вкладці «Усі».",
+	"ui.notifications.bulk.dismiss_hint": "Закриття прибирає оновлення. Відміна повертає їх.",
+	"ui.notifications.bulk.frozen_hint": "Цей вибір зафіксовано. Нові надходження не включено.",
+	"ui.notifications.bulk.confirm_title": "{count, plural, one {Закрити # оновлення?} few {Закрити # оновлення?} many {Закрити # оновлень?} other {Закрити # оновлення?}}",
+	"ui.notifications.bulk.beyond_page": "Це стосується й оновлень за межами завантаженої сторінки.",
+	"ui.notifications.bulk.asks_hint": "Запитання без відповіді залишаються. Перегляньте їх окремо: закриття запитання не можна відмінити.",
+	"ui.notifications.bulk.review_asks": "Переглянути запитання без відповіді",
+	"ui.notifications.bulk.select_error": "Не вдалося вибрати цей перегляд. Спробуйте ще раз.",
+	"ui.notifications.bulk.update_required": "Оновіть Local Operator, щоб вибрати всі відповідні результати.",
+	"ui.notifications.bulk.partial": "Змінено: {changed} · пропущено: {skipped}",
+	"ui.notifications.bulk.exclusion_limit": "Можна виключити до 500 елементів. Скасуйте вибір, щоб вибрати окремі елементи."
+}

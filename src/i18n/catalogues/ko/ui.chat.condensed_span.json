@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "단계를 불러오지 못했어요",
+	"ui.chat.condensed_span.loading_steps": "단계 불러오는 중…",
+	"ui.chat.condensed_span.retry": "다시 시도",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, other {단계 {count, number, ::group-off}개 더 보기}}"
+}

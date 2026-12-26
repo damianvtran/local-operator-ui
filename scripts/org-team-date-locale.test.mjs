@@ -72,7 +72,20 @@ const { summary, locale, format } = await import(
 const INSTANT = new Date(2026, 9, 10, 12, 0, 0);
 
 /** Every locale the catalogue tree ships (`src/i18n/catalogues/`). */
-const SHIPPED = ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-CN"];
+const SHIPPED = [
+	"en",
+	"es",
+	"fr",
+	"hi",
+	"ru",
+	"ur",
+	"vi",
+	"zh-CN",
+	"ar",
+	"ko",
+	"pt",
+	"uk",
+];
 
 const DATE_OPTIONS = { day: "numeric", month: "short", year: "numeric" };
 

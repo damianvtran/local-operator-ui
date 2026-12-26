@@ -1,0 +1,4 @@
+{
+	"ui.guardRequest.admin_request": "طلب منك مسؤولك في {org} مشاركة إحصاءات Guard.",
+	"ui.guardRequest.terminal_review": "لا تغيّر مراجعة هذا الطلب نطاق مشاركتك. للقبول أو الرفض، اكتب /guard في طرفية Local Operator على هذا الكمبيوتر."
+}

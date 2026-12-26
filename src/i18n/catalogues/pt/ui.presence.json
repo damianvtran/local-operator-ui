@@ -1,0 +1,11 @@
+{
+	"ui.presence.unknown": "desconhecido",
+	"ui.presence.link_down_last_seen": "conexão perdida · último contato {age}",
+	"ui.presence.device_link_down": "Conexão perdida · {reason} · último contato {age}",
+	"ui.presence.device_unreachable": "dispositivo inacessível",
+	"ui.presence.just_now": "agora mesmo",
+	"ui.presence.minutes_ago": "há {count, number} min",
+	"ui.presence.hours_ago": "há {count, number} h",
+	"ui.presence.days_ago": "há {count, number} d",
+	"ui.presence.link_down_compact": "Conexão perdida · {age}"
+}

@@ -1,0 +1,16 @@
+{
+	"ui.chat.run_controls.job.no_conversation": "Não há conversa em que cancelar a tarefa em segundo plano.",
+	"ui.chat.run_controls.job.cancel_failed": "Não foi possível cancelar a tarefa em segundo plano.",
+	"ui.chat.run_controls.job.not_found": "não cancelada — o provedor não reconhece mais a tarefa",
+	"ui.chat.run_controls.monitor.no_conversation": "Não há conversa em que cancelar o monitor.",
+	"ui.chat.run_controls.monitor.cancel_failed": "Não foi possível cancelar o monitor.",
+	"ui.chat.run_controls.wake.no_conversation": "Não há conversa em que cancelar o despertar.",
+	"ui.chat.run_controls.wake.cancel_failed": "Não foi possível cancelar o despertar.",
+	"ui.chat.run_controls.wake.already_gone": "Este despertar já não existe.",
+	"ui.chat.run_controls.wake_confirm.title": "Cancelar este despertar?",
+	"ui.chat.run_controls.wake_confirm.title_named": "Cancelar o check-in de {name}?",
+	"ui.chat.run_controls.wake_confirm.message": "{subject, select, head {O despertar “{head}” não vai disparar de novo, e nada o recria. A conversa permanece.} other {Este despertar não vai disparar de novo, e nada o recria. A conversa permanece.}}",
+	"ui.chat.run_controls.wake_confirm.message_named": "{subject, select, head {O despertar “{head}” não vai disparar de novo, e nada o recria. A cadência própria de {name} não é afetada.} other {Este despertar não vai disparar de novo, e nada o recria. A cadência própria de {name} não é afetada.}}",
+	"ui.chat.run_controls.wake_confirm.action": "Cancelar despertar",
+	"ui.chat.run_controls.wake_confirm.action_named": "Cancelar check-in"
+}

@@ -1,0 +1,7 @@
+{
+	"ui.common.file_actions.copy_file_path": "파일 경로 복사",
+	"ui.common.file_actions.open_file": "파일 열기",
+	"ui.common.file_actions.open_folder": "폴더 열기",
+	"ui.common.file_actions.preview": "미리보기",
+	"ui.common.file_actions.show_in_canvas": "캔버스에서 보기"
+}

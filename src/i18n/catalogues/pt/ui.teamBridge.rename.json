@@ -1,0 +1,17 @@
+{
+	"ui.teamBridge.rename.menu": "{kind, select, group {Renomear grupo…} other {Renomear canal…}}",
+	"ui.teamBridge.rename.title": "{kind, select, group {Renomear grupo} other {Renomear canal}}",
+	"ui.teamBridge.rename.description": "{kind, select, group {Todos no grupo veem o novo nome.} other {Todos no canal veem o novo nome. Os nomes de canal são em minúsculas, com hífens no lugar de espaços.}}",
+	"ui.teamBridge.rename.name": "Nome",
+	"ui.teamBridge.rename.cancel": "Cancelar",
+	"ui.teamBridge.rename.save": "Salvar",
+	"ui.teamBridge.rename.saving": "Salvando…",
+	"ui.teamBridge.rename.error.taken": "{kind, select, group {Já existe um grupo chamado {name}. Escolha outro nome.} other {Já existe um canal chamado #{name}. Escolha outro nome.}}",
+	"ui.teamBridge.rename.error.empty": "Digite um nome.",
+	"ui.teamBridge.rename.error.too_long": "Os nomes podem ter até {max, number} caracteres.",
+	"ui.teamBridge.rename.error.characters": "O nome contém um caractere que não pode ser usado, como uma tabulação, uma quebra de linha ou um caractere invisível.",
+	"ui.teamBridge.rename.error.invalid": "Esse nome não pode ser usado. Tente outro.",
+	"ui.teamBridge.rename.error.forbidden": "{kind, select, group {Você não tem permissão para renomear este grupo.} other {Você não tem permissão para renomear este canal.}}",
+	"ui.teamBridge.rename.error.archived": "{kind, select, group {Este grupo foi arquivado, então não pode ser renomeado.} other {Este canal foi arquivado, então não pode ser renomeado.}}",
+	"ui.teamBridge.rename.error.failed": "O novo nome não foi salvo. Tente novamente."
+}

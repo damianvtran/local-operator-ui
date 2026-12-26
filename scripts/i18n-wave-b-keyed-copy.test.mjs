@@ -75,7 +75,20 @@ const lib = await import(
 );
 
 /** Every locale the catalogue tree ships. */
-const SHIPPED = ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-CN"];
+const SHIPPED = [
+	"en",
+	"es",
+	"fr",
+	"hi",
+	"ru",
+	"ur",
+	"vi",
+	"zh-CN",
+	"ar",
+	"ko",
+	"pt",
+	"uk",
+];
 
 const MARKER = "⟦fr⟧";
 

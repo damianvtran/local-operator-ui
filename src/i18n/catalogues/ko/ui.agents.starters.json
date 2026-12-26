@@ -1,0 +1,18 @@
+{
+	"ui.agents.starters.server_unanswered": "서버가 응답하지 않았어요.",
+	"ui.agents.starters.summary.installed": "{count, plural, other {설치 {count}개}}",
+	"ui.agents.starters.summary.already_present": "{count, plural, other {이미 있음 {count}개}}",
+	"ui.agents.starters.summary.skipped": "{count, plural, other {건너뜀 {count}개}}",
+	"ui.agents.starters.summary.failed": "{count, plural, other {실패 {count}개}}",
+	"ui.agents.starters.summary.empty": "설치할 항목 없음",
+	"ui.agents.starters.summary.sentence": "{parts}.",
+	"ui.agents.starters.summary.separator": ", ",
+	"ui.agents.starters.summary.collisions": "{count, plural, other {{count}개를 건너뛰었어요. 이름이 {names}인 에이전트가 이미 있어요.}}",
+	"ui.agents.starters.action.all_builtins": "기본 제공 에이전트 모두 설치",
+	"ui.agents.starters.available": "{count, plural, other {사용 가능한 기본 제공 에이전트 {count}명}}",
+	"ui.agents.starters.action.all_count": "{count, plural, other {{count}명 모두 설치}}",
+	"ui.agents.starters.progress.accessible": "기본 제공 에이전트 설치 중, {total}개 중 {step}번째",
+	"ui.agents.starters.progress.named": "{total}개 중 {step}번째 설치 중 — {name}…",
+	"ui.agents.starters.progress.count": "설치 진행 중 — 전체 시도 {total}회 중 {done}회 완료…",
+	"ui.agents.starters.action.done": "완료"
+}

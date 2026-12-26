@@ -101,7 +101,20 @@ const {
 	setLocale,
 } = compiled.exports;
 const createElement = React.createElement;
-const MODERATION_LOCALES = ["en", "fr", "es", "zh-CN", "ru", "vi", "ur", "hi"];
+const MODERATION_LOCALES = [
+	"en",
+	"fr",
+	"es",
+	"zh-CN",
+	"ru",
+	"vi",
+	"ur",
+	"hi",
+	"ar",
+	"ko",
+	"pt",
+	"uk",
+];
 const MODERATION_EM_DASH = /\u2014/u;
 const RECIPIENT_LINE_KEY =
 	/^ui\.teamBridge\.delivery\.(refused|held|pending|not_delivered)/;

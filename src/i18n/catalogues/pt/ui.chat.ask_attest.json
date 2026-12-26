@@ -1,0 +1,7 @@
+{
+	"ui.chat.ask_attest.action.remote_hint": "Você pode enviar uma resposta ao agente a partir deste dispositivo, mas ela não valerá como aprovação para excluir ou mover arquivos.",
+	"ui.chat.ask_attest.sheet.agent": "Pergunta de: {agent}",
+	"ui.chat.ask_attest.sheet.conversation": "Conversa: {title} ({session})",
+	"ui.chat.ask_attest.sheet.conversation_untitled": "Conversa: {session}",
+	"ui.chat.ask_attest.sheet.message_respond": "Enviar esta resposta como sua?"
+}

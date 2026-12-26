@@ -86,6 +86,7 @@ import {
 import { useDesktopFeed } from "@shared/hooks/use-desktop-feed";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useCurrentView } from "@shared/hooks/use-route-params";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 import { isolateLtr } from "@shared/i18n/isolate-ltr";
 import { ShortcutText } from "@shared/i18n/shortcut-text";
 import { useTextDirection } from "@shared/i18n/use-document-direction";
@@ -568,7 +569,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * empty row. The COMMAND KEY is not affected: `/aida` stays stable whatever
 	 * she is called (`use-aida-target.ts` owns the pair).
 	 */
-	const aidaName = aida.data?.name ?? "Aida";
+	// Display-only label: the component already subscribes via useI18nLocale(),
+	// and localizeAidaDefaultName reads the same currentLocale() `t()` renders in.
+	const aidaName = localizeAidaDefaultName(aida.data?.name);
 	const openAida = useAidaOpener();
 	/*
 	 * HER BADGE'S NUMBER (operator ask, 2026-09-28): unread completion receipts

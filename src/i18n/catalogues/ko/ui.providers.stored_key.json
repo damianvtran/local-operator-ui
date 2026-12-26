@@ -1,0 +1,7 @@
+{
+	"ui.providers.stored_key.replace": "키 교체",
+	"ui.providers.stored_key.remove": "키 제거",
+	"ui.providers.stored_key.remove_confirm": "이 키를 제거할까요?",
+	"ui.providers.stored_key.remove_yes": "제거",
+	"ui.providers.stored_key.remove_failed": "키를 제거하지 못했어요."
+}

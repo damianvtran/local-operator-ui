@@ -14,6 +14,7 @@ import { IntentShimmer } from "@features/chat/components/trace/intent-shimmer";
 import { WorkingLine } from "@features/chat/components/trace/working-line";
 import { Button } from "@shared/components/ui/button";
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -60,7 +61,9 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 	onOpenProviders,
 	className,
 }) => {
-	useI18nLocale();
+	const locale = useI18nLocale();
+	// Display-only native-script default Aida name; custom names stay verbatim.
+	const displayName = localizeAidaDefaultName(name, locale);
 
 	const isAlert = phase === "failed" || phase === "stalled";
 	const hasWorkingLine = phase === "thinking" && Boolean(footWorking);
@@ -87,7 +90,9 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 					{phase === "thinking" && footWorking ? (
 						<>
 							<p className={cn("text-body-sm font-medium text-ink")}>
-								{t("ui.chat.canonical.aida_wake.thinking_title", { name })}
+								{t("ui.chat.canonical.aida_wake.thinking_title", {
+									name: displayName,
+								})}
 							</p>
 							<WorkingLine
 								activity={footWorking.activity}
@@ -102,8 +107,12 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 						<IntentShimmer
 							text={
 								phase === "thinking"
-									? t("ui.chat.canonical.aida_wake.thinking_title", { name })
-									: t("ui.chat.canonical.aida_wake.waking_title", { name })
+									? t("ui.chat.canonical.aida_wake.thinking_title", {
+											name: displayName,
+										})
+									: t("ui.chat.canonical.aida_wake.waking_title", {
+											name: displayName,
+										})
 							}
 							active
 							immediate
@@ -125,7 +134,9 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 						/>
 						<div className={cn("flex flex-col gap-1")}>
 							<p className={cn("text-body-sm font-medium text-ink")}>
-								{t("ui.chat.canonical.aida_wake.paused_title", { name })}
+								{t("ui.chat.canonical.aida_wake.paused_title", {
+									name: displayName,
+								})}
 							</p>
 							<p className={cn("text-body-sm text-ink-muted leading-relaxed")}>
 								{t("ui.chat.canonical.aida_wake.paused_detail")}
@@ -147,8 +158,12 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 							data-aida-wake-action="resume"
 						>
 							{busyAction === "resume"
-								? t("ui.chat.canonical.aida_wake.resuming", { name })
-								: t("ui.chat.canonical.aida_wake.resume_action", { name })}
+								? t("ui.chat.canonical.aida_wake.resuming", {
+										name: displayName,
+									})
+								: t("ui.chat.canonical.aida_wake.resume_action", {
+										name: displayName,
+									})}
 						</Button>
 					</div>
 				</>
@@ -163,7 +178,9 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 						/>
 						<div className={cn("flex flex-col gap-1")}>
 							<p className={cn("text-body-sm font-medium text-ink")}>
-								{t("ui.chat.canonical.aida_wake.held_title", { name })}
+								{t("ui.chat.canonical.aida_wake.held_title", {
+									name: displayName,
+								})}
 							</p>
 							<p className={cn("text-body-sm text-ink-muted leading-relaxed")}>
 								{t("ui.chat.canonical.aida_wake.held_detail")}
@@ -185,7 +202,9 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 							data-aida-wake-action="wake-here"
 						>
 							{busyAction === "wake"
-								? t("ui.chat.canonical.aida_wake.retrying", { name })
+								? t("ui.chat.canonical.aida_wake.retrying", {
+										name: displayName,
+									})
 								: t("ui.chat.canonical.aida_wake.wake_here")}
 						</Button>
 						<Button
@@ -222,8 +241,12 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 						<div className={cn("flex flex-col gap-1")}>
 							<p className={cn("text-body-sm font-medium text-ink")}>
 								{phase === "failed"
-									? t("ui.chat.canonical.aida_wake.failed_title", { name })
-									: t("ui.chat.canonical.aida_wake.stalled_title", { name })}
+									? t("ui.chat.canonical.aida_wake.failed_title", {
+											name: displayName,
+										})
+									: t("ui.chat.canonical.aida_wake.stalled_title", {
+											name: displayName,
+										})}
 							</p>
 							{phase === "failed" && errorDetail ? (
 								<p className={cn("text-meta text-danger break-words")}>
@@ -259,8 +282,12 @@ export const AidaWakeStatus: FC<AidaWakeStatusProps> = ({
 								)}
 							/>
 							{busyAction === "wake"
-								? t("ui.chat.canonical.aida_wake.retrying", { name })
-								: t("ui.chat.canonical.aida_wake.retry_action", { name })}
+								? t("ui.chat.canonical.aida_wake.retrying", {
+										name: displayName,
+									})
+								: t("ui.chat.canonical.aida_wake.retry_action", {
+										name: displayName,
+									})}
 						</Button>
 						{onOpenProviders ? (
 							<Button

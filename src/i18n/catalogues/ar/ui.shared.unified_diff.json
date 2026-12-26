@@ -1,0 +1,15 @@
+{
+	"ui.shared.unified_diff.accessible": "diff موحّد؛ اضغط N للتغيير التالي، أو P للتغيير السابق",
+	"ui.shared.unified_diff.no_changes": "لا تغييرات",
+	"ui.shared.unified_diff.changes": "{count, plural, zero {التغييرات: #} one {التغييرات: #} two {التغييرات: #} few {التغييرات: #} many {التغييرات: #} other {التغييرات: #}}",
+	"ui.shared.unified_diff.stats_accessible": "الأسطر المضافة: {added}، الأسطر المحذوفة: {removed}",
+	"ui.shared.unified_diff.position": "التغيير {index} من {total}",
+	"ui.shared.unified_diff.previous": "التغيير السابق",
+	"ui.shared.unified_diff.previous_hint": "التغيير السابق (P)",
+	"ui.shared.unified_diff.next": "التغيير التالي",
+	"ui.shared.unified_diff.next_hint": "التغيير التالي (N)",
+	"ui.shared.unified_diff.show_unchanged": "{count, plural, zero {عرض # أسطر دون تغيير} one {عرض سطر دون تغيير} two {عرض سطرين دون تغيير} few {عرض # أسطر دون تغيير} many {عرض # سطرًا دون تغيير} other {عرض # سطر دون تغيير}}",
+	"ui.shared.unified_diff.hide_unchanged": "{count, plural, zero {إخفاء # أسطر دون تغيير} one {إخفاء سطر دون تغيير} two {إخفاء سطرين دون تغيير} few {إخفاء # أسطر دون تغيير} many {إخفاء # سطرًا دون تغيير} other {إخفاء # سطر دون تغيير}}",
+	"ui.shared.unified_diff.line_added": "مضاف:",
+	"ui.shared.unified_diff.line_removed": "محذوف:"
+}

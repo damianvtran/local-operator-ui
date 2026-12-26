@@ -1,0 +1,9 @@
+{
+	"ui.common.time.yesterday_at": "Ontem às {time}",
+	"ui.common.time.today_at": "Hoje às {time}",
+	"ui.common.time.yesterday": "Ontem",
+	"ui.common.time.weekday_at": "{weekday} às {time}",
+	"ui.common.time.date_at": "{date}, {time}",
+	"ui.common.time.duration.under_minimum": "<{duration}",
+	"ui.common.time.duration.over_cap": "{duration}+"
+}

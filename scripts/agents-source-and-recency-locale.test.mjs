@@ -90,7 +90,20 @@ const lib = await import(bundlePath.href);
 await unlink(bundlePath).catch(() => {});
 
 /** Every locale the catalogue tree ships (`src/i18n/catalogues/`). */
-const SHIPPED = ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-CN"];
+const SHIPPED = [
+	"en",
+	"es",
+	"fr",
+	"hi",
+	"ru",
+	"ur",
+	"vi",
+	"zh-CN",
+	"ar",
+	"ko",
+	"pt",
+	"uk",
+];
 
 /** The two locales the brief asks for by name: French, and an RTL one. */
 const AUDITED = ["fr", "ur"];

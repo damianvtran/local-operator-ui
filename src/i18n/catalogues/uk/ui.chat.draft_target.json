@@ -1,0 +1,8 @@
+{
+	"ui.chat.draft_target.aria_label": "Почати цей чат із {target}. Виберіть агента або команду",
+	"ui.chat.draft_target.default_agent": "Типовий агент",
+	"ui.chat.draft_target.menu_heading": "Почати цей чат із",
+	"ui.chat.draft_target.no_matches": "Немає відповідних команд або агентів",
+	"ui.chat.draft_target.recent_teams_group": "Нещодавні команди",
+	"ui.chat.draft_target.search_placeholder": "Пошук команд і агентів"
+}

@@ -1,0 +1,6 @@
+{
+	"ui.chat.tag_mode.live": "{count, plural, one {{count, number, ::group-off} виконується} few {{count, number, ::group-off} виконуються} many {{count, number, ::group-off} виконуються} other {{count, number, ::group-off} виконується}}",
+	"ui.chat.tag_mode.not_loaded": "Старіші чати з цим тегом ще не завантажено.",
+	"ui.chat.tag_mode.mode_hint": "Групи тегів працюють у групуванні «Часовий розділ» або «Тег».",
+	"ui.chat.tag_mode.use_tag": "Використовувати теги"
+}

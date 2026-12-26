@@ -1,0 +1,5 @@
+{
+	"ui.schedules.errors.agent_id_required": "O ID do agente é obrigatório para criar um agendamento.",
+	"ui.schedules.errors.agent_id_missing": "O ID do agente está ausente no envio.",
+	"ui.schedules.errors.base_url_missing": "A URL base da API do Local Operator não está configurada."
+}

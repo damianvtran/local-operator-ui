@@ -1,0 +1,5 @@
+{
+	"ui.updates.status.dev_mode.app": "O aplicativo está em execução no modo de desenvolvimento. As atualizações estão desativadas.",
+	"ui.updates.status.dev_mode.backend": "As atualizações do backend estão desativadas no modo de desenvolvimento.",
+	"ui.updates.status.up_to_date": "O aplicativo e o servidor estão atualizados"
+}

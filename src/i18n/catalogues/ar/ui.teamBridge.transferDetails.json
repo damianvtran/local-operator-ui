@@ -1,0 +1,7 @@
+{
+	"ui.teamBridge.transferDetails.incoming": "بيانات اعتماد واردة",
+	"ui.teamBridge.transferDetails.title": "نقل بيانات الاعتماد",
+	"ui.teamBridge.transferDetails.view_details": "عرض تفاصيل النقل",
+	"ui.teamBridge.transferDetails.access": "يتيح هذا النقل نسخة منفصلة، ولا يتيح الوصول إلى Vault المرسل. إذا حفظ وكيل المستلم هذه النسخة، يمكن للمستلم أن يطلب منه استخدام بيانات الاعتماد.",
+	"ui.teamBridge.transferDetails.invalidate": "تبقى النسخة المحفوظة بعد انتهاء صلاحية النقل أو إلغائه. لإبطالها، استبدل بيانات الاعتماد لدى الجهة التي أصدرتها."
+}
