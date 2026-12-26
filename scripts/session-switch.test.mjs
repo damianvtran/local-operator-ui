@@ -19,7 +19,8 @@ import { build } from "esbuild";
  *   the stream tombstones it instead (`confirmSessionMissing`);
  * - a proof for one target cannot vouch for, or tombstone, another;
  * - a send that meets a BUSY owner (`runtime_busy`) is resent, bounded, with the
- *   same request - and nothing else is.
+ *   same request - and nothing else is (inner busy pass, outer transient horizon
+ *   opted out via `reset`).
  */
 
 const values = new Map();
@@ -153,6 +154,8 @@ const {
 	retainsPendingSend,
 	SESSION_UNVALIDATED_CODE,
 	DesktopControlError,
+	__resetAdmissionSignals,
+	__setSendRetryTimingsForTests,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
@@ -180,6 +183,11 @@ function refusedByReadWindow(error) {
 }
 
 function reset({ draft = null } = {}) {
+	// Pin inner `withBusyResends` policy here (outer 60s transient horizon is
+	// covered in `composer-send-failure.test.mjs`); opt out of outer retries so
+	// persistent busy/unreachable fixtures assert the inner bounded pass in ms.
+	__resetAdmissionSignals();
+	__setSendRetryTimingsForTests({ horizonMs: 0 });
 	/*
 	 * The registry is MODULE state and outlives a store reset: without this,
 	 * a case reads entries the previous one left behind (`echo-delivery`'s own
