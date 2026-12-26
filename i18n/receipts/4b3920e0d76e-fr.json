@@ -1,0 +1,26 @@
+{
+  "agent": "translation-auditor",
+  "auditor": "translation-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "4b3920e0d76e-fr",
+  "namespace": "ui.places",
+  "locale": "fr",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+    "fr": "2dff601c8e80d2b387ceeb0a6f4b59df2052c50e9b94663723e9569215bbd345"
+  },
+  "findings": [
+    {
+      "severity": "NIT",
+      "key": "ui.places.pending_waiting_consent",
+      "note": "Straight ASCII apostrophe ' used instead of house typographic ’ (sibling fr ui.* catalogues use ’ 4670x vs ' 54x). Also on ui.places.refresh_error (d'actualiser -> d’actualiser), ui.places.settings.no_devices (n'a -> n’a), ui.places.settings.save_failed (d'enregistrer -> d’enregistrer), ui.places.settings.scope_gps (l'appareil -> l’appareil), ui.places.straight_line (d'oiseau -> d’oiseau), and here l'autorisation -> l’autorisation. Typography only; meaning and placeholders fine."
+    },
+    {
+      "severity": "NIT",
+      "key": "ui.places.settings.allow_asking_again",
+      "note": "\"Autoriser les demandes\" drops 'again' from \"Allow asking again\" (only shown when access is blocked, so meaning is still recoverable). Optional tighter wording: \"Réautoriser les demandes\" (concise, keeps 're-allow' nuance, pairs with access_deny \"Bloquer les demandes de localisation\")."
+    }
+  ]
+}

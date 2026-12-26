@@ -74,6 +74,7 @@ import {
 	videoJobIdOf,
 } from "./image-gen-card-model";
 import { isMusicGenTool, musicJobIdOf } from "./music-gen-tool";
+import { isPlacesTool } from "./places-card-model";
 import { freezeRecordDeep } from "./record-immutability";
 import {
 	type FoldCountSegment,
@@ -448,6 +449,7 @@ function groupSplitterOf(record: TranscriptRecord): boolean {
 	// hides must not sit inside a quiet group either.
 	if (
 		ownsDetachedMediaJob(record) ||
+		ownsPlacesCard(record) ||
 		isPinnedNotifyCall(record) ||
 		(record.kind === "custom" && record.video)
 	)
@@ -520,6 +522,9 @@ export function ownsMaterialArtifact(record: TranscriptRecord): boolean {
 	// and cancellation UI; keep ALL phases, not only successful picture rows.
 	if (record.kind !== "tool") return false;
 	if (isImageGenTool(record.toolName)) return true;
+	// Places cards carry visual results (map, ranked places, attribution, cost)
+	// that have no collapsed strip substitute — keep every phase inline.
+	if (ownsPlacesCard(record)) return true;
 	if (ownsDetachedMediaJob(record)) return true;
 	// Picture-only `read` (and other non-generator picture-bearing tool) calls
 	// roll cleanly into their tool group with `<FoldMedia>` rendering the
@@ -548,6 +553,15 @@ export function ownsMaterialArtifact(record: TranscriptRecord): boolean {
  * this does not consult the Jobs panel: a settled job keeps its row inline and
  * the card states the outcome there.
  */
+/**
+ * A `places` tool row renders `PlacesCard` (map, ranked places, Google Maps
+ * attribution, cost) which has no collapsed strip substitute — pin it inline
+ * in turn collapse, quiet-group splitting and inner action folds alike.
+ */
+export function ownsPlacesCard(record: TranscriptRecord): boolean {
+	return record.kind === "tool" && isPlacesTool(record.toolName);
+}
+
 export function ownsDetachedMediaJob(record: TranscriptRecord): boolean {
 	return (
 		record.kind === "tool" &&
@@ -619,6 +633,7 @@ export function isPinnedNotifyCall(record: TranscriptRecord): boolean {
  */
 export function isTraceFoldable(record: TranscriptRecord): boolean {
 	if (record.kind !== "tool") return false;
+	if (ownsPlacesCard(record)) return false;
 	// Checked before `isQuietTurnCall`, whose negated type guard narrows the
 	// record to `never` for the compiler.
 	if (
@@ -4942,6 +4957,7 @@ function planRun(
 			internalContext.pins.has(record) ||
 			openingReceiptPin === record ||
 			ownsDetachedMediaJob(record) ||
+			ownsPlacesCard(record) ||
 			(record.kind === "custom" && Boolean(record.video)) ||
 			// Keep non-error `notify` rows inline so `<FlagLine>` stays mounted for
 			// in-view auto-read even when surrounding tool calls condense.

@@ -775,6 +775,25 @@ test("permissions: deny by default, grant only what the app's own documents use"
 		assert.equal(ask(permission), false, permission);
 });
 
+test("geolocation stays refused in Electron even for the main frame of a trusted document", () => {
+	// Pure-web `browser-location-listener` uses `navigator.geolocation` ONLY outside
+	// Electron; Electron's own window/session permissions must stay closed.
+	for (const requestingUrl of [
+		APP_FILE,
+		"file:///Applications/Local%20Operator.app/Contents/Resources/app.asar/out/renderer/index.html",
+		"http://localhost:5173/",
+	]) {
+		assert.equal(
+			guards.permissionVerdict(
+				{ permission: "geolocation", isMainFrame: true, requestingUrl },
+				[requestingUrl],
+			),
+			false,
+			requestingUrl,
+		);
+	}
+});
+
 test("the voice page's rule: audio only, main frame only, the Gateway's exact origin", () => {
 	const origin = "http://127.0.0.1:3101";
 	const ask = (permission, extra = {}) =>

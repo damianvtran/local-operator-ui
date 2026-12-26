@@ -75,6 +75,7 @@ import {
 } from "../components/trace/receipt-row-model";
 import {
 	mediaJobId,
+	preferPlacesToolDetails,
 	preferToolResultDetails,
 	profileWriteDetails,
 	videoDigest,
@@ -10082,7 +10083,10 @@ export function applyEvent(
 			 */
 			if (!current || current.kind !== "tool") return state;
 			const partial = (event.partial_result ?? {}) as Record<string, unknown>;
-			const details = preferProgressDetails(partial.details, current.details);
+			const details =
+				current.toolName === "places"
+					? preferPlacesToolDetails(partial, current.details)
+					: preferProgressDetails(partial.details, current.details);
 			if (details === (current.details ?? null)) return state;
 			return upsert(state, { ...current, details });
 		}

@@ -41,6 +41,41 @@ const SOURCE_LOCALE = "en";
  * a UI token. An entry here is a claim that gets reviewed, not a silencer.
  */
 const IDENTICAL_OK = new Map([
+	// SI unit symbols (`km`, and `mi` in Latin-script locales) are unit notation,
+	// not untranslated prose — same convention as `{value}%`. Scoped per locale to
+	// the languages whose native unit label is literally `km` / `mi`.
+	[
+		"fr:ui.places.distance_km",
+		"SI kilometre symbol km in French (km) — unit notation, not prose",
+	],
+	[
+		"es:ui.places.distance_km",
+		"SI kilometre symbol km in Spanish (km) — unit notation, not prose",
+	],
+	[
+		"pt:ui.places.distance_km",
+		"SI kilometre symbol km in Portuguese (km) — unit notation, not prose",
+	],
+	[
+		"ko:ui.places.distance_km",
+		"SI kilometre symbol km in Korean — Latin SI unit label, not English prose",
+	],
+	[
+		"vi:ui.places.distance_km",
+		"SI kilometre symbol km in Vietnamese (km) — unit notation, not prose",
+	],
+	[
+		"fr:ui.places.distance_mi",
+		"Mile symbol mi in French route distances — unit notation, not prose",
+	],
+	[
+		"es:ui.places.distance_mi",
+		"Mile symbol mi in Spanish route distances — unit notation, not prose",
+	],
+	[
+		"pt:ui.places.distance_mi",
+		"Mile symbol mi in Portuguese route distances — unit notation, not prose",
+	],
 	[
 		"fr:ui.chat.voice.controls_volume",
 		'French "Volume" is the same word as English (a shared cognate; the voice strip\'s volume slider label, audited). Scoped to fr: every other locale must differ.',

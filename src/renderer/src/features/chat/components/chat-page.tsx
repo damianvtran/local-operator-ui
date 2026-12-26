@@ -145,6 +145,7 @@ import type {
 	PendingAsk,
 	PendingDesktopGate,
 } from "../../../../../shared/desktop-session-contract";
+import { useBrowserLocationListener } from "../../location/browser-location-listener";
 import { RemoteRunCards } from "../../remote-compute/remote-run-card";
 import { TURN_AVATAR_BOX, parseAgentAvatarSize } from "../agent-avatar-size";
 import {
@@ -5952,6 +5953,15 @@ function SessionPanel({
 	const deviceHold = useMemo(
 		() => <ChatDeviceHold sessionId={sessionId ?? undefined} />,
 		[sessionId],
+	);
+
+	// Pure-web ONLY: subscribes to `location_prompt` on `canonical.frontend`
+	// (`CanonicalFrontendState` from `useCanonicalSessionStream`). Internally
+	// no-ops when Electron's preload bridge is present, when `target_surface !==
+	// "web"`, or when the prompt is expired — after Layer-1 consent is granted.
+	useBrowserLocationListener(
+		sessionId ?? null,
+		canonical.frontend?.location_prompt ?? null,
 	);
 
 	return (

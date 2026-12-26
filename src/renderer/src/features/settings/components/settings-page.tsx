@@ -127,6 +127,7 @@ import { ComputerSettingsSection } from "./computer-settings-section";
 import { DefaultEffortSelect } from "./default-effort-select";
 import { ImportSettingsSection } from "./import-settings-section";
 import { GeneralLanguageSetting } from "./language-dialog";
+import { LocationPrivacyControls } from "./location-privacy-controls";
 import { PrivacySection } from "./privacy-section";
 
 import { AgentAvatarSizeSetting } from "./agent-avatar-size-setting";
@@ -1948,6 +1949,7 @@ export const SettingsPage: FC = () => {
 						 * ahead of updates, so the rail's order matches the document.
 						 */}
 						<PrivacySection />
+						<LocationPrivacyControls />
 					</SettingsPanel>
 				)}
 

@@ -1,0 +1,462 @@
+{
+	"ui.places.cancel_pending": {
+		"role": "button cancelling a pending location request on PlacesCard",
+		"tone": "verb, sentence case",
+		"length": "One short word.",
+		"note": "Calls POST /v1/desktop/location-cancel for this prompt only. Does not deny location permanently.",
+		"placeholders": {}
+	},
+	"ui.places.closed": {
+		"role": "pill on a place row whose currentOpeningHours.openNow is false",
+		"tone": "state word, title case",
+		"length": "One short word.",
+		"note": "Rendered only when open_now is a boolean false. Never use for unknown or absent open_now.",
+		"placeholders": {}
+	},
+	"ui.places.cost_breakdown_label": {
+		"role": "secondary line below the main cost footer explaining its sum from cost.items",
+		"tone": "terse label, sentence case, colon",
+		"length": "Label plus currency figures.",
+		"note": "items is a preformatted list of USD amounts like $0.035 + $0.002; keep {items} verbatim.",
+		"placeholders": {
+			"items": "space-joined dollar amounts summed from cost.items"
+		}
+	},
+	"ui.places.cost_line": {
+		"role": "cost footer BELOW the Google Maps attribution container, never inside it",
+		"tone": "terse label, sentence case, no trailing punctuation",
+		"length": "Two words plus dollar amount.",
+		"note": "amount is preformatted USD such as $0.037. Never render $0 when wrapper billed a positive amount.",
+		"placeholders": {
+			"amount": "formatted USD amount, e.g. $0.037"
+		}
+	},
+	"ui.places.directions": {
+		"role": "action link opening Google Maps turn-by-turn directions in a new tab",
+		"tone": "verb, sentence case",
+		"length": "One short word.",
+		"note": "Opens an external Google Maps URL. Never promise in-app navigation.",
+		"placeholders": {}
+	},
+	"ui.places.distance_km": {
+		"role": "route distance value formatted in kilometres",
+		"tone": "numeric value with metric unit symbol",
+		"length": "Number plus km.",
+		"note": "Keep unit symbol km unchanged.",
+		"placeholders": {
+			"value": "numeric distance in kilometres, e.g. 1.5"
+		}
+	},
+	"ui.places.distance_mi": {
+		"role": "route distance value formatted in miles when distance_km absent",
+		"tone": "numeric value with unit symbol",
+		"length": "Number plus mi.",
+		"note": "Keep unit symbol mi unchanged.",
+		"placeholders": {
+			"value": "numeric distance in miles, e.g. 0.9"
+		}
+	},
+	"ui.places.elapsed_seconds": {
+		"role": "live elapsed seconds badge beside a pending location progress line",
+		"tone": "numeric counter with unit",
+		"length": "One number plus s.",
+		"note": "Whole seconds while waiting on location consent or GPS.",
+		"placeholders": {
+			"seconds": "integer elapsed seconds"
+		}
+	},
+	"ui.places.error_fallback": {
+		"role": "fallback title on an error-state places card only when details.message is absent",
+		"tone": "short honest statement, sentence case",
+		"length": "Three to four words.",
+		"note": "When details.message is present the card renders that verbatim sentence INSTEAD of this fallback.",
+		"placeholders": {}
+	},
+	"ui.places.live_traffic": {
+		"role": "small badge beside a route duration computed with traffic enabled",
+		"tone": "lowercase qualifier",
+		"length": "Two words.",
+		"note": "Only shown when route.traffic is true. Never mix with non-traffic duration.",
+		"placeholders": {}
+	},
+	"ui.places.map_alt": {
+		"role": "accessible alt text of the Static Maps image preview",
+		"tone": "noun phrase, sentence case",
+		"length": "Two words.",
+		"note": "Decorative-alt description of the map image; Google logo inside the image is not re-captioned.",
+		"placeholders": {}
+	},
+	"ui.places.map_unavailable": {
+		"role": "muted line shown in the reserved map frame when map bytes could not load",
+		"tone": "plain state phrase, no apology",
+		"length": "Three words.",
+		"note": "Text results below remain visible and usable.",
+		"placeholders": {}
+	},
+	"ui.places.mode.bike": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.mode.drive": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.mode.transit": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.mode.unknown": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.mode.walk": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.network_approx_note": {
+		"role": "plain app line OUTSIDE the Google attribution block explaining network-derived origin",
+		"tone": "candid accuracy caveat plus helpful next step",
+		"length": "Two sentences.",
+		"note": "Matches LOP NETWORK_APPROX_NOTE verbatim in English; shown only for network_approx origins.",
+		"placeholders": {}
+	},
+	"ui.places.no_matching_places": {
+		"role": "compact empty-state line inside the Google Maps sub-container",
+		"tone": "plain statement, sentence case",
+		"length": "Four words.",
+		"note": "Shown on state=empty alongside Google Maps attribution and any real billed cost footer below.",
+		"placeholders": {}
+	},
+	"ui.places.non_traffic_duration": {
+		"role": "secondary duration label for duration_seconds_static on a traffic route card",
+		"tone": "qualifier stating absence of live traffic",
+		"length": "Short phrase plus duration.",
+		"note": "duration is preformatted human minutes (e.g. 8 min). Must never be conflated with live traffic duration.",
+		"placeholders": {
+			"duration": "human duration of static non-traffic travel time"
+		}
+	},
+	"ui.places.open_in_brand": {
+		"role": "action link opening a place on Google Maps",
+		"tone": "verb phrase, sentence case",
+		"length": "Short action phrase.",
+		"note": "brand is always the exact literal Google Maps — NEVER translate or alter {brand}, only position it where this language puts the object.",
+		"placeholders": {
+			"brand": "literal brand name Google Maps; pass through verbatim, never translate"
+		}
+	},
+	"ui.places.open_now": {
+		"role": "pill on a place row whose currentOpeningHours.openNow is true",
+		"tone": "positive state phrase, sentence case",
+		"length": "Two short words.",
+		"note": "Green success ink pill. Rendered only when open_now is boolean true.",
+		"placeholders": {}
+	},
+	"ui.places.pending_awaiting_os": {
+		"role": "pending card line while waiting on OS/browser geolocation permission",
+		"tone": "present continuous progress statement with ellipsis",
+		"length": "Short progress clause.",
+		"note": "target is the prompt target_label such as iPhone or this browser.",
+		"placeholders": {
+			"target": "target device label from location_progress.target_label"
+		}
+	},
+	"ui.places.pending_capturing_gps": {
+		"role": "pending card line while GPS capture is in progress",
+		"tone": "progress gerund with ellipsis",
+		"length": "Short progress clause.",
+		"note": "Shown when location_progress.phase is capturing_gps.",
+		"placeholders": {
+			"target": "target device label from location_progress.target_label"
+		}
+	},
+	"ui.places.pending_default_target": {
+		"role": "fallback noun phrase for {target} when no target_label was supplied",
+		"tone": "lowercase noun phrase",
+		"length": "Two words.",
+		"note": "Fits grammatically after on / near in the pending strings; use a noun phrase, not a full clause.",
+		"placeholders": {}
+	},
+	"ui.places.pending_querying_places": {
+		"role": "pending card line while wrapper places query is running",
+		"tone": "progress gerund with ellipsis",
+		"length": "Short progress clause.",
+		"note": "Shown when location_progress.phase is querying_places.",
+		"placeholders": {
+			"target": "target device label from location_progress.target_label"
+		}
+	},
+	"ui.places.pending_waiting_consent": {
+		"role": "pending card line while awaiting Layer-1 user location consent",
+		"tone": "present continuous statement",
+		"length": "Four words.",
+		"note": "The consent itself is decided by the existing QuestionDock Allow / Not now gate; this line only reports that state.",
+		"placeholders": {}
+	},
+	"ui.places.price_per_place_estimate": {
+		"role": "cost estimate hint shown on a stub card BEFORE refresh is clicked",
+		"tone": "explicit estimate label",
+		"length": "Short phrase.",
+		"note": "Must stay clearly an estimate (pro detail SKU), never shown as billed cost. amount is e.g. ~$0.017.",
+		"placeholders": {
+			"amount": "estimate amount such as ~$0.017"
+		}
+	},
+	"ui.places.refresh_details": {
+		"role": "button on a stub card that re-fetches place details on demand",
+		"tone": "verb phrase, sentence case",
+		"length": "Button label, keep concise.",
+		"note": "brand is always the exact literal Google Maps — NEVER translate or alter {brand}, only position it naturally.",
+		"placeholders": {
+			"brand": "literal brand name Google Maps; pass through verbatim, never translate"
+		}
+	},
+	"ui.places.refresh_error": {
+		"role": "inline error line shown when a stub card Refresh click failed",
+		"tone": "plain actionable statement, no apology",
+		"length": "Short two-clause sentence.",
+		"note": "Rendered outside the Google attribution block.",
+		"placeholders": {}
+	},
+	"ui.places.refresh_map": {
+		"role": "small button that explicitly fetches a fresh Static Maps preview on click",
+		"tone": "verb phrase, sentence case",
+		"length": "Two words.",
+		"note": "Only drawn when an explicit map refresh is possible; never auto-fetches a paid map.",
+		"placeholders": {}
+	},
+	"ui.places.refreshing": {
+		"role": "in-flight label on the stub card Refresh button while requests run",
+		"tone": "progress gerund with ellipsis",
+		"length": "One word plus ellipsis.",
+		"note": "Shown while Refresh live details request is in flight.",
+		"placeholders": {}
+	},
+	"ui.places.refreshing_map": {
+		"role": "in-flight label on the Refresh map button while staticmap POST runs",
+		"tone": "progress gerund with ellipsis",
+		"length": "Two words plus ellipsis.",
+		"note": "Only shown during explicit user-initiated map refresh.",
+		"placeholders": {}
+	},
+	"ui.places.settings.access_allow": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.access_ask": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.access_deny": {
+		"role": "Button on Location privacy card setting privacy.location_access to deny (blocks future location prompts)",
+		"tone": "Direct, clear action verb",
+		"length": "Short button label (3-4 words English)",
+		"note": "Verb action label. Paired with Allow asking again once location is blocked.",
+		"placeholders": {}
+	},
+	"ui.places.settings.access_label": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.active_badge": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.allow_asking_again": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.last_denied": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.loading": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.network_approx_description": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.network_approx_label": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.no_devices": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.precision_balanced": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.precision_coarse": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.precision_label": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.precision_precise": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.remembered_devices": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.revoke_all": {
+		"role": "Destructive-style button sending POST /v1/desktop/location-consent/revoke with block_all=true",
+		"tone": "Direct, explicit",
+		"length": "Short button label",
+		"note": "Explicit block on all devices (block_all=true). Per-device Revoke keeps block_all=false so device can ask again.",
+		"placeholders": {}
+	},
+	"ui.places.settings.revoke_device": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.revoke_note": {
+		"role": "Reassurance note below remembered devices list explaining per-device revoke vs block all",
+		"tone": "Reassuring, plain",
+		"length": "One sentence",
+		"note": "Explains revocation does not permanently block prompts unless location requests are explicitly blocked.",
+		"placeholders": {}
+	},
+	"ui.places.settings.revoked_badge": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.save_failed": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.scope_gps": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.scope_network": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.section_description": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.section_title": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.settings.unavailable": {
+		"role": "Label or message on the Places transcript card or Settings location privacy section",
+		"tone": "Clear, direct product copy",
+		"length": "Compact UI label or one-sentence description",
+		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.straight_line": {
+		"role": "qualifier on straight-line distance so it is never mistaken for walk/drive time",
+		"tone": "lowercase hyphenated qualifier",
+		"length": "One hyphenated word.",
+		"note": "Appended to distance_label chip when no travel duration chip is shown. Never shown from network approximation.",
+		"placeholders": {}
+	},
+	"ui.places.stub_hint": {
+		"role": "short explanation under a compacted stub card before Refresh",
+		"tone": "plain privacy note",
+		"length": "One short sentence.",
+		"note": "Explains Google ToS retention behavior in user terms without legal jargon.",
+		"placeholders": {}
+	},
+	"ui.places.stub_summary": {
+		"role": "compact count heading on a stub card",
+		"tone": "count phrase, sentence case",
+		"length": "Three to four words.",
+		"note": "count is place_ids.length (number of retained place IDs).",
+		"placeholders": {
+			"count": "number of retained place IDs"
+		}
+	}
+}

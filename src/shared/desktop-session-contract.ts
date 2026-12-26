@@ -1801,6 +1801,24 @@ export type CanonicalFrontendState = {
 	 */
 	pending_gates?: PendingDesktopGate[] | null;
 	/**
+	 * Optional Layer-1-approved live location prompt (`location_prompt` session
+	 * state delta). Optional so an older backend that never publishes it reads
+	 * exactly as "no prompt"; pure-web `BrowserLocationListener` guards
+	 * `target_surface === "web"` and non-expiry before acting.
+	 */
+	location_prompt?: {
+		request_id?: string | null;
+		nonce?: string | null;
+		target_surface?: string | null;
+		target_device_id?: string | null;
+		expires_at?: number | string | null;
+		expires_at_ms?: number | null;
+		expires_in_s?: number | null;
+		precision?: string | null;
+		created_at_ms?: number | null;
+		[key: string]: unknown;
+	} | null;
+	/**
 	 * Total blocking gates pending in this session when `pending_gates` is
 	 * published, including any dropped by a wire cap.
 	 */

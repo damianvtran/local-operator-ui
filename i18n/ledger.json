@@ -214444,6 +214444,336 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "ar",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "c4e87f062a821f082e78e3ccaa9217f93738de2e6a10075d759fae03e239c835",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "4b3920e0d76e-ar",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-ar.json",
+					"receipt_sha256": "bd52c4b86115a3351470de6709b7ce91693aaf17fe6672aeb827b33bb792e4e8",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "465f2c4f89ca23962c934c427ff2c2cda0f2a00734157fbb3fa7ee34afb54ba2",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "4b3920e0d76e-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-es.json",
+					"receipt_sha256": "7b82e5c7e03668b2a9b8a336458ab753af55041630e46ee8eec9c42dd960ac40",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "2dff601c8e80d2b387ceeb0a6f4b59df2052c50e9b94663723e9569215bbd345",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "4b3920e0d76e-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 2
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-fr.json",
+					"receipt_sha256": "18dabdad6297f331c5c0aa034ed59d0dc33de293efb15bd93e1df59314e68756",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "8eab1073ecbf1ec410c653b5b24c00944b70f619fe3edb25f405ae6d25e0a5e7",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "4b3920e0d76e-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 2
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-hi.json",
+					"receipt_sha256": "02b3a70b858655ce869cf38037a984d5056b04b2eb66e6908cb20574cc94a0f3",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ko",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "5b41a6ec6bf33510a9046384ec368d82356b836439feb2495703814f292ebd85",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "4b3920e0d76e-ko",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-ko.json",
+					"receipt_sha256": "d1ac730628b32d7741f77af1b7dad0948af30172e49d2f8614f5f31bafd305e7",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "pt",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "df40b689c129e8b1dd747bc2867bb6411d85029eb28ba81f392ef2bf3aa68597",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "4b3920e0d76e-pt",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-pt.json",
+					"receipt_sha256": "143811d1e0439e60f8f7a2a64bdaa91e4f6382a2992d285be37fcda7a5af4b94",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "cb40bd39dc348a6ecf7712f98a7708ae77eace697d6d0f72b9b42481b23ff4e0",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "4b3920e0d76e-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-ru.json",
+					"receipt_sha256": "78654f1f1db5b70b7474f66fc94931adf5e0f4bdf24f0684e1560f51d62bb0c7",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "uk",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "6cbb003d65e4c20c84dc990c4a6f5324175533967f4bf84e56e93c4ef58c41c3",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "4b3920e0d76e-uk",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 2,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-uk.json",
+					"receipt_sha256": "6ea00bf75e3fd41f5e86df86c0abc25143456afe21ad0a82a1b0f8c6d5310f6e",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "92ee2a4631ae7f258c8dd3ae8078bea4284d614616830caf6f8a3d80d8b88120",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "4b3920e0d76e-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 1,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-ur.json",
+					"receipt_sha256": "733e82f15f8c946bbcebeb6e382879024274af3492f013ee00d7054b8a9789ac",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "7b33fda07ca2c24a62ad1db95342190a0c9beaaab3c0a22faee27883fd1e9092",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "4b3920e0d76e-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-vi.json",
+					"receipt_sha256": "ae0008aff006ad402873fa99edc5e697351da5fa1e73ee866a95f1858c494a31",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.places",
+			"source_sha256": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+			"target_sha256": "5e2a8daf42f53dcde861f7e13e48ce2f6077a82fc776b73205882479a4a8eec7",
+			"translator": {
+				"agent": "coder-09b",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-26"
+			},
+			"auditors": [
+				{
+					"agent": "translation-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "4b3920e0d76e-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/4b3920e0d76e-zh-CN.json",
+					"receipt_sha256": "161e9f61ab84f9208356868dfdf6765c21f671fa3a1d251ee6575b6d2462178d",
+					"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

@@ -175,6 +175,7 @@ import arUiNotificationsOperation from "./catalogues/ar/ui.notifications.operati
 import arUiOnboarding from "./catalogues/ar/ui.onboarding.json";
 import arUiOwnerAudit from "./catalogues/ar/ui.ownerAudit.json";
 import arUiPhonePairing from "./catalogues/ar/ui.phone_pairing.json";
+import arUiPlaces from "./catalogues/ar/ui.places.json";
 import arUiPluginsDescriptions from "./catalogues/ar/ui.plugins.descriptions.json";
 import arUiPlugins from "./catalogues/ar/ui.plugins.json";
 import arUiPresence from "./catalogues/ar/ui.presence.json";
@@ -387,6 +388,7 @@ import enUiNotificationsOperation from "./catalogues/en/ui.notifications.operati
 import enUiOnboarding from "./catalogues/en/ui.onboarding.json";
 import enUiOwnerAudit from "./catalogues/en/ui.ownerAudit.json";
 import enUiPhonePairing from "./catalogues/en/ui.phone_pairing.json";
+import enUiPlaces from "./catalogues/en/ui.places.json";
 import enUiPluginsDescriptions from "./catalogues/en/ui.plugins.descriptions.json";
 import enUiPlugins from "./catalogues/en/ui.plugins.json";
 import enUiPresence from "./catalogues/en/ui.presence.json";
@@ -599,6 +601,7 @@ import esUiNotificationsOperation from "./catalogues/es/ui.notifications.operati
 import esUiOnboarding from "./catalogues/es/ui.onboarding.json";
 import esUiOwnerAudit from "./catalogues/es/ui.ownerAudit.json";
 import esUiPhonePairing from "./catalogues/es/ui.phone_pairing.json";
+import esUiPlaces from "./catalogues/es/ui.places.json";
 import esUiPluginsDescriptions from "./catalogues/es/ui.plugins.descriptions.json";
 import esUiPlugins from "./catalogues/es/ui.plugins.json";
 import esUiPresence from "./catalogues/es/ui.presence.json";
@@ -811,6 +814,7 @@ import frUiNotificationsOperation from "./catalogues/fr/ui.notifications.operati
 import frUiOnboarding from "./catalogues/fr/ui.onboarding.json";
 import frUiOwnerAudit from "./catalogues/fr/ui.ownerAudit.json";
 import frUiPhonePairing from "./catalogues/fr/ui.phone_pairing.json";
+import frUiPlaces from "./catalogues/fr/ui.places.json";
 import frUiPluginsDescriptions from "./catalogues/fr/ui.plugins.descriptions.json";
 import frUiPlugins from "./catalogues/fr/ui.plugins.json";
 import frUiPresence from "./catalogues/fr/ui.presence.json";
@@ -1023,6 +1027,7 @@ import hiUiNotificationsOperation from "./catalogues/hi/ui.notifications.operati
 import hiUiOnboarding from "./catalogues/hi/ui.onboarding.json";
 import hiUiOwnerAudit from "./catalogues/hi/ui.ownerAudit.json";
 import hiUiPhonePairing from "./catalogues/hi/ui.phone_pairing.json";
+import hiUiPlaces from "./catalogues/hi/ui.places.json";
 import hiUiPluginsDescriptions from "./catalogues/hi/ui.plugins.descriptions.json";
 import hiUiPlugins from "./catalogues/hi/ui.plugins.json";
 import hiUiPresence from "./catalogues/hi/ui.presence.json";
@@ -1235,6 +1240,7 @@ import koUiNotificationsOperation from "./catalogues/ko/ui.notifications.operati
 import koUiOnboarding from "./catalogues/ko/ui.onboarding.json";
 import koUiOwnerAudit from "./catalogues/ko/ui.ownerAudit.json";
 import koUiPhonePairing from "./catalogues/ko/ui.phone_pairing.json";
+import koUiPlaces from "./catalogues/ko/ui.places.json";
 import koUiPluginsDescriptions from "./catalogues/ko/ui.plugins.descriptions.json";
 import koUiPlugins from "./catalogues/ko/ui.plugins.json";
 import koUiPresence from "./catalogues/ko/ui.presence.json";
@@ -1447,6 +1453,7 @@ import ptUiNotificationsOperation from "./catalogues/pt/ui.notifications.operati
 import ptUiOnboarding from "./catalogues/pt/ui.onboarding.json";
 import ptUiOwnerAudit from "./catalogues/pt/ui.ownerAudit.json";
 import ptUiPhonePairing from "./catalogues/pt/ui.phone_pairing.json";
+import ptUiPlaces from "./catalogues/pt/ui.places.json";
 import ptUiPluginsDescriptions from "./catalogues/pt/ui.plugins.descriptions.json";
 import ptUiPlugins from "./catalogues/pt/ui.plugins.json";
 import ptUiPresence from "./catalogues/pt/ui.presence.json";
@@ -1659,6 +1666,7 @@ import ruUiNotificationsOperation from "./catalogues/ru/ui.notifications.operati
 import ruUiOnboarding from "./catalogues/ru/ui.onboarding.json";
 import ruUiOwnerAudit from "./catalogues/ru/ui.ownerAudit.json";
 import ruUiPhonePairing from "./catalogues/ru/ui.phone_pairing.json";
+import ruUiPlaces from "./catalogues/ru/ui.places.json";
 import ruUiPluginsDescriptions from "./catalogues/ru/ui.plugins.descriptions.json";
 import ruUiPlugins from "./catalogues/ru/ui.plugins.json";
 import ruUiPresence from "./catalogues/ru/ui.presence.json";
@@ -1871,6 +1879,7 @@ import ukUiNotificationsOperation from "./catalogues/uk/ui.notifications.operati
 import ukUiOnboarding from "./catalogues/uk/ui.onboarding.json";
 import ukUiOwnerAudit from "./catalogues/uk/ui.ownerAudit.json";
 import ukUiPhonePairing from "./catalogues/uk/ui.phone_pairing.json";
+import ukUiPlaces from "./catalogues/uk/ui.places.json";
 import ukUiPluginsDescriptions from "./catalogues/uk/ui.plugins.descriptions.json";
 import ukUiPlugins from "./catalogues/uk/ui.plugins.json";
 import ukUiPresence from "./catalogues/uk/ui.presence.json";
@@ -2083,6 +2092,7 @@ import urUiNotificationsOperation from "./catalogues/ur/ui.notifications.operati
 import urUiOnboarding from "./catalogues/ur/ui.onboarding.json";
 import urUiOwnerAudit from "./catalogues/ur/ui.ownerAudit.json";
 import urUiPhonePairing from "./catalogues/ur/ui.phone_pairing.json";
+import urUiPlaces from "./catalogues/ur/ui.places.json";
 import urUiPluginsDescriptions from "./catalogues/ur/ui.plugins.descriptions.json";
 import urUiPlugins from "./catalogues/ur/ui.plugins.json";
 import urUiPresence from "./catalogues/ur/ui.presence.json";
@@ -2295,6 +2305,7 @@ import viUiNotificationsOperation from "./catalogues/vi/ui.notifications.operati
 import viUiOnboarding from "./catalogues/vi/ui.onboarding.json";
 import viUiOwnerAudit from "./catalogues/vi/ui.ownerAudit.json";
 import viUiPhonePairing from "./catalogues/vi/ui.phone_pairing.json";
+import viUiPlaces from "./catalogues/vi/ui.places.json";
 import viUiPluginsDescriptions from "./catalogues/vi/ui.plugins.descriptions.json";
 import viUiPlugins from "./catalogues/vi/ui.plugins.json";
 import viUiPresence from "./catalogues/vi/ui.presence.json";
@@ -2507,6 +2518,7 @@ import zhCNUiNotificationsOperation from "./catalogues/zh-CN/ui.notifications.op
 import zhCNUiOnboarding from "./catalogues/zh-CN/ui.onboarding.json";
 import zhCNUiOwnerAudit from "./catalogues/zh-CN/ui.ownerAudit.json";
 import zhCNUiPhonePairing from "./catalogues/zh-CN/ui.phone_pairing.json";
+import zhCNUiPlaces from "./catalogues/zh-CN/ui.places.json";
 import zhCNUiPluginsDescriptions from "./catalogues/zh-CN/ui.plugins.descriptions.json";
 import zhCNUiPlugins from "./catalogues/zh-CN/ui.plugins.json";
 import zhCNUiPresence from "./catalogues/zh-CN/ui.presence.json";
@@ -2722,6 +2734,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiOnboarding,
 	...enUiOwnerAudit,
 	...enUiPhonePairing,
+	...enUiPlaces,
 	...enUiPluginsDescriptions,
 	...enUiPlugins,
 	...enUiPresence,
@@ -2941,6 +2954,7 @@ export const bundledCatalogues: Readonly<
 		...arUiOnboarding,
 		...arUiOwnerAudit,
 		...arUiPhonePairing,
+		...arUiPlaces,
 		...arUiPluginsDescriptions,
 		...arUiPlugins,
 		...arUiPresence,
@@ -3156,6 +3170,7 @@ export const bundledCatalogues: Readonly<
 		...esUiOnboarding,
 		...esUiOwnerAudit,
 		...esUiPhonePairing,
+		...esUiPlaces,
 		...esUiPluginsDescriptions,
 		...esUiPlugins,
 		...esUiPresence,
@@ -3370,6 +3385,7 @@ export const bundledCatalogues: Readonly<
 		...frUiOnboarding,
 		...frUiOwnerAudit,
 		...frUiPhonePairing,
+		...frUiPlaces,
 		...frUiPluginsDescriptions,
 		...frUiPlugins,
 		...frUiPresence,
@@ -3584,6 +3600,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiOnboarding,
 		...hiUiOwnerAudit,
 		...hiUiPhonePairing,
+		...hiUiPlaces,
 		...hiUiPluginsDescriptions,
 		...hiUiPlugins,
 		...hiUiPresence,
@@ -3798,6 +3815,7 @@ export const bundledCatalogues: Readonly<
 		...koUiOnboarding,
 		...koUiOwnerAudit,
 		...koUiPhonePairing,
+		...koUiPlaces,
 		...koUiPluginsDescriptions,
 		...koUiPlugins,
 		...koUiPresence,
@@ -4012,6 +4030,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiOnboarding,
 		...ptUiOwnerAudit,
 		...ptUiPhonePairing,
+		...ptUiPlaces,
 		...ptUiPluginsDescriptions,
 		...ptUiPlugins,
 		...ptUiPresence,
@@ -4226,6 +4245,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiOnboarding,
 		...ruUiOwnerAudit,
 		...ruUiPhonePairing,
+		...ruUiPlaces,
 		...ruUiPluginsDescriptions,
 		...ruUiPlugins,
 		...ruUiPresence,
@@ -4440,6 +4460,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiOnboarding,
 		...ukUiOwnerAudit,
 		...ukUiPhonePairing,
+		...ukUiPlaces,
 		...ukUiPluginsDescriptions,
 		...ukUiPlugins,
 		...ukUiPresence,
@@ -4654,6 +4675,7 @@ export const bundledCatalogues: Readonly<
 		...urUiOnboarding,
 		...urUiOwnerAudit,
 		...urUiPhonePairing,
+		...urUiPlaces,
 		...urUiPluginsDescriptions,
 		...urUiPlugins,
 		...urUiPresence,
@@ -4868,6 +4890,7 @@ export const bundledCatalogues: Readonly<
 		...viUiOnboarding,
 		...viUiOwnerAudit,
 		...viUiPhonePairing,
+		...viUiPlaces,
 		...viUiPluginsDescriptions,
 		...viUiPlugins,
 		...viUiPresence,
@@ -5082,6 +5105,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiOnboarding,
 		...zhCNUiOwnerAudit,
 		...zhCNUiPhonePairing,
+		...zhCNUiPlaces,
 		...zhCNUiPluginsDescriptions,
 		...zhCNUiPlugins,
 		...zhCNUiPresence,
@@ -14652,6 +14676,68 @@ export type MessageParams = {
 	"ui.phone_pairing.setup.title": undefined;
 	"ui.phone_pairing.setup.turn_on": undefined;
 	"ui.phone_pairing.setup.working": { os: string };
+	"ui.places.cancel_pending": undefined;
+	"ui.places.closed": undefined;
+	"ui.places.cost_breakdown_label": { items: string };
+	"ui.places.cost_line": { amount: string };
+	"ui.places.directions": undefined;
+	"ui.places.distance_km": { value: string };
+	"ui.places.distance_mi": { value: string };
+	"ui.places.elapsed_seconds": { seconds: string };
+	"ui.places.error_fallback": undefined;
+	"ui.places.live_traffic": undefined;
+	"ui.places.map_alt": undefined;
+	"ui.places.map_unavailable": undefined;
+	"ui.places.mode.bike": undefined;
+	"ui.places.mode.drive": undefined;
+	"ui.places.mode.transit": undefined;
+	"ui.places.mode.unknown": undefined;
+	"ui.places.mode.walk": undefined;
+	"ui.places.network_approx_note": undefined;
+	"ui.places.no_matching_places": undefined;
+	"ui.places.non_traffic_duration": { duration: string };
+	"ui.places.open_in_brand": { brand: string };
+	"ui.places.open_now": undefined;
+	"ui.places.pending_awaiting_os": { target: string };
+	"ui.places.pending_capturing_gps": { target: string };
+	"ui.places.pending_default_target": undefined;
+	"ui.places.pending_querying_places": { target: string };
+	"ui.places.pending_waiting_consent": undefined;
+	"ui.places.price_per_place_estimate": { amount: string };
+	"ui.places.refresh_details": { brand: string };
+	"ui.places.refresh_error": undefined;
+	"ui.places.refresh_map": undefined;
+	"ui.places.refreshing": undefined;
+	"ui.places.refreshing_map": undefined;
+	"ui.places.settings.access_allow": undefined;
+	"ui.places.settings.access_ask": undefined;
+	"ui.places.settings.access_deny": undefined;
+	"ui.places.settings.access_label": undefined;
+	"ui.places.settings.active_badge": undefined;
+	"ui.places.settings.allow_asking_again": undefined;
+	"ui.places.settings.last_denied": undefined;
+	"ui.places.settings.loading": undefined;
+	"ui.places.settings.network_approx_description": undefined;
+	"ui.places.settings.network_approx_label": undefined;
+	"ui.places.settings.no_devices": undefined;
+	"ui.places.settings.precision_balanced": undefined;
+	"ui.places.settings.precision_coarse": undefined;
+	"ui.places.settings.precision_label": undefined;
+	"ui.places.settings.precision_precise": undefined;
+	"ui.places.settings.remembered_devices": undefined;
+	"ui.places.settings.revoke_all": undefined;
+	"ui.places.settings.revoke_device": undefined;
+	"ui.places.settings.revoke_note": undefined;
+	"ui.places.settings.revoked_badge": undefined;
+	"ui.places.settings.save_failed": undefined;
+	"ui.places.settings.scope_gps": undefined;
+	"ui.places.settings.scope_network": undefined;
+	"ui.places.settings.section_description": undefined;
+	"ui.places.settings.section_title": undefined;
+	"ui.places.settings.unavailable": undefined;
+	"ui.places.straight_line": undefined;
+	"ui.places.stub_hint": undefined;
+	"ui.places.stub_summary": { count: number };
 	"ui.plugins.descriptions.airtable": undefined;
 	"ui.plugins.descriptions.amplitude": undefined;
 	"ui.plugins.descriptions.asana": undefined;

@@ -1,0 +1,15 @@
+{
+  "agent": "translation-auditor",
+  "auditor": "translation-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "4b3920e0d76e-vi",
+  "namespace": "ui.places",
+  "locale": "vi",
+  "status": "passed",
+  "result": "clean",
+  "sha256": {
+    "en": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+    "vi": "7b33fda07ca2c24a62ad1db95342190a0c9beaaab3c0a22faee27883fd1e9092"
+  },
+  "findings": []
+}

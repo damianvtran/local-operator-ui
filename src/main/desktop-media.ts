@@ -184,6 +184,15 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 			request: z.record(z.unknown()),
 		})
 		.strict(),
+	// Static Maps PNG bytes from `serve` `POST /v1/desktop/maps/staticmap` (explicit
+	// user Refresh-map click only): the bearer and Radient key stay server-side,
+	// and main hands the renderer only PNG bytes (never a signed upstream URL).
+	z
+		.object({
+			op: z.literal("maps.staticmap"),
+			request: z.record(z.unknown()),
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("speech.agent"),
@@ -778,6 +787,8 @@ function endpoint(request: DesktopMediaRequest): {
 			};
 		case "speech.create":
 			return { path: "/v1/tools/speech", method: "POST" };
+		case "maps.staticmap":
+			return { path: "/v1/desktop/maps/staticmap", method: "POST" };
 		case "speech.agent":
 			return { path: `/v1/agents/${request.agentId}/speech`, method: "POST" };
 		case "stt.transcribe":
@@ -1241,7 +1252,10 @@ export async function requestDesktopMediaOutcome(
 	) {
 		// A GET/DELETE carries no body; `fetch` rejects one on GET outright.
 		body = undefined;
-	} else if (request.op === "stt.session.create") {
+	} else if (
+		request.op === "stt.session.create" ||
+		request.op === "maps.staticmap"
+	) {
 		body = JSON.stringify(request.request ?? {});
 		contentType = "application/json";
 	} else if (request.op === "stt.session.complete") {

@@ -1,0 +1,31 @@
+{
+  "agent": "translation-auditor",
+  "auditor": "translation-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "4b3920e0d76e-hi",
+  "namespace": "ui.places",
+  "locale": "hi",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+    "hi": "8eab1073ecbf1ec410c653b5b24c00944b70f619fe3edb25f405ae6d25e0a5e7"
+  },
+  "findings": [
+    {
+      "severity": "MINOR",
+      "key": "ui.places.pending_default_target",
+      "note": "Cross-key case mismatch with {target} frames (derived by substituting fallback into progressLabelFor strings): \"आपका डिवाइस\" is direct-case possessive, so ui.places.pending_awaiting_os / pending_capturing_gps render \"आपका डिवाइस से…\" and ui.places.pending_querying_places renders \"आपका डिवाइस के पास…\", whereas Hindi postpositions से / के पास require oblique possessive \"आपके\". One-key fix: set ui.places.pending_default_target to \"आपके डिवाइस\" (डिवाइस is consonant-final and invariant in oblique singular; pending_default_target is only interpolated into {target} in progressLabelFor, never rendered standalone). Meaning remains clear; ICU and placeholder intact."
+    },
+    {
+      "severity": "NIT",
+      "key": "ui.places.directions",
+      "note": "\"दिशाएँ\" reads as compass directions; for the action link opening Google Maps turn-by-turn directions, house/Google idiom is \"दिशा-निर्देश\" (also aligns with settings.network_approx_description \"दिशा\"). Optional polish."
+    },
+    {
+      "severity": "NIT",
+      "key": "ui.places.settings.revoke_device",
+      "note": "\"वापस लें\" is a bare \"Withdraw/take back\" without an object now that revoke_all says \"सभी डिवाइस पर स्थान अवरुद्ध करें\". Optional clearer button label matching revoke_note's own phrase (\"अनुमति वापस लेने से\"): \"अनुमति वापस लें\"."
+    }
+  ]
+}

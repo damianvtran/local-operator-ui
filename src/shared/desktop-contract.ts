@@ -7109,6 +7109,75 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.strict(),
 		})
 		.strict(),
+	/*
+	 * Location consent, browser geolocation uplink and Maps detail refresh.
+	 * All hit `serve` `require_desktop` routes; main's relay holds the credential
+	 * and Radient tokens never enter this renderer. Coordinates appear ONLY on
+	 * `location.sessionFix` / `location.provide` to this machine's own `serve`.
+	 */
+	z
+		.object({ op: z.literal("location.consent.get") })
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.consent.update"),
+			scope: z.enum(["device_gps", "network_approx"]),
+			enabled: z.boolean(),
+			device_id: z.string().min(1).max(128).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.consent.revoke"),
+			device_id: z.string().min(1).max(128).optional(),
+			block_all: z.boolean(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.sessionFix"),
+			sessionId: z.string().min(1).max(128),
+			request_id: z.string().min(1).max(128),
+			nonce: z
+				.string()
+				.regex(/^[a-f0-9]{64}$/)
+				.optional(),
+			lat: z.number().min(-90).max(90).optional(),
+			lng: z.number().min(-180).max(180).optional(),
+			accuracy_m: z.number().min(0).max(100_000).optional(),
+			recorded_at_ms: z.number().int().positive().optional(),
+			source: z.literal("browser_geolocation").optional(),
+			cancel_reason: z.enum(["declined", "os_denied", "cancelled"]).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.cancel"),
+			session_id: z.string().min(1).max(128),
+			request_id: z.string().min(1).max(128),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.provide"),
+			session_id: z.string().min(1).max(128),
+			request_id: z.string().min(1).max(128),
+			nonce: z.string().regex(/^[a-f0-9]{64}$/),
+			lat: z.number().min(-90).max(90),
+			lng: z.number().min(-180).max(180),
+			accuracy_m: z.number().min(0).max(100_000),
+			recorded_at_ms: z.number().int().positive(),
+			source: z.literal("browser_geolocation"),
+			os_reduced_accuracy: z.boolean().optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("maps.details"),
+			place_id: z.string().regex(/^[A-Za-z0-9_:-]{1,128}$/),
+			detail: z.enum(["pro", "rich", "address"]),
+		})
+		.strict(),
 ]);
 
 /**
@@ -10298,6 +10367,7 @@ export type DesktopMediaRequest =
 			mode?: "image" | "file";
 	  } & DesktopOwnerAuditAttachmentScope)
 	| { op: "speech.create"; request: Record<string, unknown> }
+	| { op: "maps.staticmap"; request: Record<string, unknown> }
 	| { op: "speech.agent"; agentId: string; request: Record<string, unknown> }
 	| {
 			op: "transcription.create" | "stt.transcribe";
@@ -15127,6 +15197,85 @@ export function desktopEndpoint(request: DesktopRequest): {
 			};
 		case "settings.reset":
 			return { path: `/v1/settings/${request.key}/reset`, method: "POST" };
+		case "location.consent.get":
+			return { path: "/v1/desktop/location-consent", method: "GET" };
+		case "location.consent.update":
+			return {
+				path: "/v1/desktop/location-consent",
+				method: "POST",
+				body: {
+					scope: request.scope,
+					enabled: request.enabled,
+					...(request.device_id !== undefined
+						? { device_id: request.device_id }
+						: {}),
+				},
+			};
+		case "location.consent.revoke":
+			return {
+				path: "/v1/desktop/location-consent/revoke",
+				method: "POST",
+				body: {
+					...(request.device_id !== undefined
+						? { device_id: request.device_id }
+						: {}),
+					block_all: request.block_all,
+				},
+			};
+		case "location.sessionFix":
+			return {
+				path: `/v1/desktop/sessions/${encodeURIComponent(request.sessionId)}/location`,
+				method: "POST",
+				body: {
+					request_id: request.request_id,
+					...(request.nonce !== undefined ? { nonce: request.nonce } : {}),
+					...(request.lat !== undefined ? { lat: request.lat } : {}),
+					...(request.lng !== undefined ? { lng: request.lng } : {}),
+					...(request.accuracy_m !== undefined
+						? { accuracy_m: request.accuracy_m }
+						: {}),
+					...(request.recorded_at_ms !== undefined
+						? { recorded_at_ms: request.recorded_at_ms }
+						: {}),
+					...(request.source !== undefined ? { source: request.source } : {}),
+					...(request.cancel_reason !== undefined
+						? { cancel_reason: request.cancel_reason }
+						: {}),
+				},
+			};
+		case "location.cancel":
+			return {
+				path: "/v1/desktop/location-cancel",
+				method: "POST",
+				body: {
+					session_id: request.session_id,
+					request_id: request.request_id,
+				},
+			};
+		case "location.provide":
+			return {
+				path: "/v1/desktop/location-provide",
+				method: "POST",
+				body: {
+					session_id: request.session_id,
+					request_id: request.request_id,
+					nonce: request.nonce,
+					lat: request.lat,
+					lng: request.lng,
+					accuracy_m: request.accuracy_m,
+					recorded_at_ms: request.recorded_at_ms,
+					source: request.source,
+					...(request.os_reduced_accuracy !== undefined
+						? { os_reduced_accuracy: request.os_reduced_accuracy }
+						: {}),
+				},
+			};
+		case "maps.details":
+			return {
+				path: "/v1/desktop/maps/details",
+				method: "POST",
+				body: { place_id: request.place_id, detail: request.detail },
+			};
 		/*
 		 * The synthesis availability report. A plain GET with no query at all: the
 		 * resolver reads this machine's credential store, so there is no parameter a

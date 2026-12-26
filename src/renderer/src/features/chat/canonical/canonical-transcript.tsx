@@ -328,6 +328,8 @@ import {
 } from "./older-history-slot";
 import type { OpenFrameFacts } from "./open-frame";
 import { paintKeepsTopAnchor } from "./paint-top-anchor";
+import { PlacesCard } from "./places-card";
+import { isPlacesTool } from "./places-card-model";
 import {
 	type ProviderFailureDetails,
 	canSwitchModelOnNotice,
@@ -2977,6 +2979,13 @@ const ToolRow = memo(function ToolRow({
 		);
 	}
 	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
+	if (isPlacesTool(record.toolName) && !outcomeUnconfirmed) {
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<PlacesCard entry={record} scope={scope} />
+			</MessageContainer>
+		);
+	}
 	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
 		 * The mount's action rule (R4, contract §4.2): a video call's work is a
