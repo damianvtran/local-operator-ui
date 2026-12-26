@@ -98,6 +98,13 @@ export interface ObserveTurnSettlement {
 	 * a non-terminal settle as "nothing to show": the run may still paint a card.
 	 */
 	terminalRun: boolean;
+	/**
+	 * True when the settle came from the assistant reply timeout rather than from
+	 * the run itself: the provider (or a queued follow-up) produced nothing within
+	 * the observation window, so a caller that displayed nothing must surface an
+	 * outcome instead of vanishing silently.
+	 */
+	timedOut: boolean;
 	explicitHudSeen: boolean;
 	lastHudText: string;
 	lastHudTerminal: boolean;
@@ -548,6 +555,15 @@ export interface ObserveTurnOptions {
 	minHudGeneration?: number;
 	/** When true, rejects pre-steer `computer_hud_display` frames with `generation <= lastObservedHudGeneration`. */
 	isSteer?: boolean;
+	/**
+	 * A voice follow-up admitted while an earlier turn is still running is queued
+	 * onto that run, so its answer can only arrive after the run ends. With this
+	 * set, the reply timeout reports through `onReplyTimeout` and re-arms instead
+	 * of settling the observer: the queued answer still reaches the HUD.
+	 */
+	retainOnReplyTimeout?: boolean;
+	/** Invoked once when a retained observation reaches its reply timeout. */
+	onReplyTimeout?: () => void;
 	onStreamingDelta?: (text: string) => void;
 	onHudDisplay?: (event: ComputerHudDisplayEvent) => void;
 	onTurnSettled?: (settlement: ObserveTurnSettlement) => void;
@@ -585,6 +601,11 @@ interface ActiveTurnObserver {
 	heldStreamingDirty: boolean;
 	coalesceTimer: ReturnType<typeof setTimeout> | null;
 	timeoutTimer: ReturnType<typeof setTimeout> | null;
+	/** Settled by the reply timeout rather than by the run's own progress. */
+	timedOut: boolean;
+	retainOnReplyTimeout: boolean;
+	replyTimeoutNotified: boolean;
+	onReplyTimeout?: () => void;
 	onStreamingDelta?: (text: string) => void;
 	onHudDisplay?: (event: ComputerHudDisplayEvent) => void;
 	onTurnSettled?: (settlement: ObserveTurnSettlement) => void;
@@ -615,6 +636,8 @@ export interface ComputerSessionStreamManagerDeps {
 		warn: (msg: string) => void;
 		error: (msg: string, err?: unknown) => void;
 	};
+	/** Override for the 120 s assistant reply timeout (used in tests). */
+	assistantReplyTimeoutMs?: number;
 }
 
 export class ComputerSessionStreamManager {
@@ -647,9 +670,12 @@ export class ComputerSessionStreamManager {
 	/** Bounded early frames belonging to the current POST until its observer attaches. */
 	private preObserveBuffer: EarlyTurnBuffer | null = null;
 	private lastObservedHudGeneration = -1;
+	private readonly assistantReplyTimeoutMs: number;
 
 	constructor(deps: ComputerSessionStreamManagerDeps) {
 		this.deps = deps;
+		this.assistantReplyTimeoutMs =
+			deps.assistantReplyTimeoutMs ?? ASSISTANT_REPLY_TIMEOUT_MS;
 	}
 
 	get isStreaming(): boolean {
@@ -984,17 +1010,36 @@ export class ComputerSessionStreamManager {
 				}
 			};
 			signal.addEventListener("abort", onAbort, { once: true });
-			const timeoutTimer = setTimeout(() => {
-				if (this.activeTurn?.turnSeq === turnSeq) {
+			const armReplyTimeout = (
+				turn: ActiveTurnObserver,
+			): ReturnType<typeof setTimeout> => {
+				const timer = setTimeout(() => {
+					if (turn.finished || this.activeTurn?.turnSeq !== turn.turnSeq) {
+						return;
+					}
+					if (turn.retainOnReplyTimeout) {
+						// A queued follow-up's answer can only arrive after the run it was
+						// steered onto ends: report the wait once and keep observing.
+						if (!turn.replyTimeoutNotified) {
+							turn.replyTimeoutNotified = true;
+							turn.onReplyTimeout?.();
+						}
+						if (!turn.finished) {
+							turn.timeoutTimer = armReplyTimeout(turn);
+						}
+						return;
+					}
 					const fallback =
-						this.acceptCandidate(this.activeTurn.streamingText, cleanPrompt) ||
-						this.activeTurn.latestAssistantText;
-					this.settleActiveTurn(this.activeTurn, fallback, false);
-				}
-			}, ASSISTANT_REPLY_TIMEOUT_MS);
-			timeoutTimer.unref?.();
+						this.acceptCandidate(turn.streamingText, cleanPrompt) ||
+						turn.latestAssistantText;
+					turn.timedOut = true;
+					this.settleActiveTurn(turn, fallback, false);
+				}, this.assistantReplyTimeoutMs);
+				timer.unref?.();
+				return timer;
+			};
 
-			this.activeTurn = {
+			const observer: ActiveTurnObserver = {
 				turnSeq,
 				requestId,
 				cleanPrompt,
@@ -1015,7 +1060,11 @@ export class ComputerSessionStreamManager {
 				heldHudDisplay: null,
 				heldStreamingDirty: false,
 				coalesceTimer: null,
-				timeoutTimer,
+				timeoutTimer: null,
+				timedOut: false,
+				retainOnReplyTimeout: options.retainOnReplyTimeout === true,
+				replyTimeoutNotified: false,
+				onReplyTimeout: options.onReplyTimeout,
 				onStreamingDelta: options.onStreamingDelta,
 				onHudDisplay: interrupted ? undefined : options.onHudDisplay,
 				onTurnSettled: options.onTurnSettled,
@@ -1025,6 +1074,8 @@ export class ComputerSessionStreamManager {
 					signal.removeEventListener("abort", onAbort);
 				},
 			};
+			this.activeTurn = observer;
+			observer.timeoutTimer = armReplyTimeout(observer);
 		});
 
 		// Replay any ultra-fast (<1 ms) Lane-1 frames buffered while POST /messages decoded.
@@ -1992,6 +2043,7 @@ export class ComputerSessionStreamManager {
 				answer,
 				outcome,
 				terminalRun,
+				timedOut: turn.timedOut,
 				explicitHudSeen: turn.explicitHudSeen,
 				lastHudText: turn.lastHudText,
 				lastHudTerminal: turn.lastHudTerminal,

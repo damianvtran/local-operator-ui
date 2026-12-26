@@ -2313,6 +2313,8 @@ export interface ComputerHostManagerOptions {
 	thinkingFallbackDelayMs?: number;
 	/** Optional override for the 10 s `verifying` live-cue recovery watchdog (used in tests). */
 	voiceVerifyingWatchdogMs?: number;
+	/** Optional override for the 120 s assistant reply timeout (used in tests). */
+	assistantReplyTimeoutMs?: number;
 	/** Optional override for bounded session ensure retry backoffs (used in tests). */
 	sessionRetryDelaysMs?: readonly number[];
 	/** Optional override for unexpected-crash auto-recovery backoff delays (used in tests; default [500, 1500, 3000]). */
@@ -2690,6 +2692,9 @@ export class ComputerHostManager {
 					.catch(() => {});
 			},
 			log: this.log,
+			...(options.assistantReplyTimeoutMs !== undefined
+				? { assistantReplyTimeoutMs: options.assistantReplyTimeoutMs }
+				: {}),
 		});
 
 		this.leaseManager = new ComputerSessionLeaseManager({
@@ -2765,6 +2770,10 @@ export class ComputerHostManager {
 				),
 			postVoiceCue: (bindingId, cue, extra) =>
 				this.postVoiceCue(bindingId, cue, extra),
+			// The reply-timeout retry note reuses the daemon's self-dismissing
+			// `POST /voice/cue(refused)` path (generic copy, throttled in one place).
+			noteVoiceOutcome: (bindingId, code) =>
+				this.postVoiceOutcomeNote(bindingId, code, { throttle: false }),
 			ackDirectEvent: (requestId, accepted, error, partialTranscript) =>
 				this.ackDirectEvent(requestId, accepted, error, partialTranscript),
 			relayVoiceUtterance: (req, signal, pinnedRelay, owner, nativeAckId) =>
@@ -6211,15 +6220,25 @@ export class ComputerHostManager {
 
 	/**
 	 * Shows the existing self-dismissing "not sent, try again" note for a live utterance
-	 * that produced no turn: a `filtered_bystander` verdict that ended a visible check, or
-	 * the daemon's `turn_timeout`. `POST /voice/cue(refused)` renders
+	 * that produced no turn: a `filtered_bystander` verdict that ended a visible check,
+	 * the daemon's `turn_timeout`, or the assistant reply timeout that ended a voice
+	 * turn with nothing to show. `POST /voice/cue(refused)` renders
 	 * `voice_lock.refused.generic` for any code except `approval_pending`, so no new
 	 * localized copy is needed; `code` stays for diagnostics. Throttled so repeated
-	 * bystander verdicts (a TV, a colleague) can never spam the Pill.
+	 * bystander verdicts (a TV, a colleague) can never spam the Pill; a caller whose
+	 * own cadence already bounds frequency (the reply timeout fires once per turn)
+	 * passes `throttle: false` so a nearby verdict can never swallow its note.
 	 */
-	private postVoiceOutcomeNote(bindingId: string, code: string): void {
+	private postVoiceOutcomeNote(
+		bindingId: string,
+		code: string,
+		options: { throttle?: boolean } = {},
+	): void {
 		const now = this.now();
-		if (now - this.voiceOutcomeNoteAtMs < VOICE_OUTCOME_NOTE_MIN_INTERVAL_MS) {
+		if (
+			options.throttle !== false &&
+			now - this.voiceOutcomeNoteAtMs < VOICE_OUTCOME_NOTE_MIN_INTERVAL_MS
+		) {
 			return;
 		}
 		this.voiceOutcomeNoteAtMs = now;
