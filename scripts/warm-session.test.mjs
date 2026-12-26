@@ -372,11 +372,12 @@ test("the warm is wired to the composer inside the subscribed panel, not above i
 		panel.includes("onComposerInput={onComposerInput}"),
 		"the trigger must reach the composer, where the keystroke is observable",
 	);
-	// And the composer's edge branches: a session warms itself, a draft MINTS
-	// the id its runtime will be warmed on. Both halves pinned, because losing
-	// either one silently returns the pane to the pre-warm behaviour.
-	assert.ok(panel.includes("ensureDraftWarm(draftKey)"));
-	assert.ok(panel.includes("warm();"));
+	// Both composer paths use the same paint boundary. The mounted tests in
+	// team-draft-first-send exercise their IPC and cancellation semantics.
+	assert.match(
+		panel,
+		/useDraftWarmIntent\(\s*draftKey \? draft : undefined,\s*cwd,\s*sessionId,\s*warm,?\s*\)/,
+	);
 	// The capability is published by this panel (the surface that resolved it),
 	// which is what lets the keystroke's mint give a store flag its answer.
 	assert.ok(panel.includes("setDraftWarmable("));
@@ -457,7 +458,8 @@ let draftRender = null;
 async function draftRenderer() {
 	if (draftRender) return draftRender;
 	const { JSDOM } = await import("jsdom");
-	const dom = new JSDOM("<!doctype html>");
+	// JSDOM defaults to a hidden, prerendered document; model a visible pane.
+	const dom = new JSDOM("<!doctype html>", { pretendToBeVisual: true });
 	globalThis.window = dom.window;
 	globalThis.document = dom.window.document;
 	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -503,6 +505,19 @@ const draftCapable = () => ({
 });
 const SUB_A = "0123456789abcdef0123456789abcdef";
 const SUB_B = "fedcba9876543210fedcba9876543210";
+
+test("a late stream open in a hidden document does not engage a runtime", async (t) => {
+	reset();
+	const { dom } = await draftRenderer();
+	t.mock.getter(dom.window.document, "hidden", () => true);
+	const view = await mountDraft({
+		draftId: "aaaaaaaaaaaa",
+		subscriptionId: SUB_A,
+		capabilities: draftCapable(),
+	});
+	assert.deepEqual(requests, []);
+	await view.unmount();
+});
 
 test("nothing warms until the minted id's own subscription is open", async () => {
 	reset();

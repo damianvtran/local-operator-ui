@@ -53,6 +53,7 @@
 import type { DesktopCapabilities } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import { desktopFeatureEnabled } from "@shared/api/local-operator/desktop-hooks";
+import { windowAttention } from "@shared/lib/window-attention";
 import { useCallback, useEffect, useRef } from "react";
 
 /**
@@ -148,6 +149,8 @@ export function useDraftWarmSession(
 
 	useEffect(() => {
 		if (!enabled || !draftId || !subscriptionId) return;
+		// A slow stream can open after the operator has hidden this window.
+		if (globalThis.document?.hidden || !windowAttention.attended()) return;
 		if (warmed.current === draftId) return;
 		// Latched BEFORE the request, for `useWarmSession`'s own reason: this
 		// counts intent, not success — a warm that fails must not re-fire on the

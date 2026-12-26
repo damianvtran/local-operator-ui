@@ -7279,6 +7279,21 @@ function canRetargetDraft(
 	);
 }
 
+/** Do not enqueue another edit while its receipt is pending. A replacement
+ * selection may already have a new mint key while the old request is in flight. */
+export function needsDraftWarm(key: string) {
+	const draft = useCanonicalSessionsStore.getState().drafts[key];
+	return (
+		!!draft &&
+		!draft.warmId &&
+		!draft.pending &&
+		!draft.sessionId &&
+		!draft.peer &&
+		(!draft.draftRequestId ||
+			draftWarmInFlight.get(key) !== draft.draftRequestId)
+	);
+}
+
 export function hasDraftWarmInput(row: ConversationInputState | undefined) {
 	return !!(
 		row &&
@@ -7726,7 +7741,7 @@ function buildSessionsById(
 
 /** A staged draft can be showing the same conversation, or already be
  * showing a new one while activeSessionId still points at the old one. */
-function chatViewId(
+export function chatViewId(
 	state: CanonicalSessionsState,
 	patch: Partial<CanonicalSessionsState> = state,
 ) {
@@ -9064,9 +9079,6 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			setDraftWarmable: (warmable) => {
 				if (get().draftWarmable === warmable) return;
 				set({ draftWarmable: warmable });
-				// A cold start can publish the capability after the only edit or paste.
-				const key = get().activeDraftKey;
-				if (warmable && key) rearmActiveDraftWarm(key);
 			},
 			setArchiveUndo: (offer) => {
 				set({ archiveUndo: offer });

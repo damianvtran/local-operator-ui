@@ -27,6 +27,17 @@ Object.assign(globalThis, {
 });
 after(() => window.close());
 
+// A frame snapshot matters here: a callback scheduled within a frame runs in
+// the NEXT one, not later in the same pre-paint batch.
+function frameTick() {
+	for (const [id, flush] of [...raf]) if (raf.delete(id)) flush();
+}
+const paint = () => act(async () => frameTick());
+async function afterPaint() {
+	await paint();
+	await paint();
+}
+
 const SHARED_REACT = /^react(?:\/jsx-runtime)?$/;
 const bundle = await build({
 	stdin: {
@@ -34,8 +45,9 @@ const bundle = await build({
 			export { admitChatDraft, paneDraftKey, panelIdentityFor, panelMountKeyFor, panelSessionIdOfView, useCanonicalSessionsStore, __setSendRetryTimingsForTests } from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { __resetPendingSends, hasPendingSend, useCanonicalSessionStream } from "./src/renderer/src/shared/hooks/use-canonical-session";
 			export { useConversationInputStore } from "./src/renderer/src/shared/store/conversation-input-store";
+			export { windowAttention } from "./src/renderer/src/shared/lib/window-attention";
 			export { useDraftWarmIntent } from "./src/renderer/src/shared/hooks/use-draft-warm-intent";
-			export { useDraftWarmSession } from "./src/renderer/src/shared/hooks/use-warm-session";
+			export { useDraftWarmSession, useWarmSession } from "./src/renderer/src/shared/hooks/use-warm-session";
 			export { __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";
 		`,
 		resolveDir: process.cwd(),
@@ -72,8 +84,10 @@ const {
 	useCanonicalSessionStream,
 	useCanonicalSessionsStore: store,
 	useConversationInputStore: input,
+	windowAttention,
 	useDraftWarmIntent,
 	useDraftWarmSession,
+	useWarmSession,
 	__setSendRetryTimingsForTests,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
@@ -89,7 +103,10 @@ const WARM_ID = "bbbbbbbbbbbb";
 const CWD = "/fixture";
 const ok = (result = {}) => ({ status: 200, body: { result } });
 
+let composer;
+let renders;
 function Pane({ identity, sessionId, draft, cwd }) {
+	renders++;
 	const streamId = sessionId ?? draft?.warmId;
 	const { transcript, subscriptionId } = useCanonicalSessionStream(
 		streamId,
@@ -97,7 +114,12 @@ function Pane({ identity, sessionId, draft, cwd }) {
 		Boolean(sessionId),
 		identity,
 	);
-	const warmDraftId = useDraftWarmIntent(draft, cwd);
+	const warm = useWarmSession(sessionId, {
+		desktop_available: true,
+		features: { session_catalogue: 3 },
+	});
+	composer = useDraftWarmIntent(draft, cwd, sessionId, warm);
+	const { warmDraftId } = composer;
 	useDraftWarmSession(warmDraftId, subscriptionId, {
 		desktop_available: true,
 		features: { session_draft_warm: 1 },
@@ -146,7 +168,9 @@ function Chat() {
 		: null;
 }
 
-function mount(t, warmReply = ok) {
+function mount(t, warmReply = ok, mintReply = null) {
+	renders = 0;
+	raf.clear();
 	__resetPaintCache();
 	__resetPendingSends();
 	const creates = [];
@@ -167,6 +191,7 @@ function mount(t, warmReply = ok) {
 					}
 					case "sessions.draft":
 						mints.push(request);
+						if (mintReply) return mintReply(request);
 						return ok({
 							draft_id:
 								mints.length === 1
@@ -226,7 +251,7 @@ function mount(t, warmReply = ok) {
 						},
 					}),
 				});
-				for (const flush of [...raf.values()]) flush();
+				frameTick();
 			}),
 		creates,
 		messages,
@@ -242,7 +267,7 @@ function mount(t, warmReply = ok) {
 					kind: "data",
 					data: JSON.stringify(ownerSnapshot(id, recordId, text)),
 				});
-				for (const flush of [...raf.values()]) flush();
+				frameTick();
 			}),
 	};
 }
@@ -308,6 +333,142 @@ const finish = (app, index, id, admission) =>
 		assert.equal(await admission, id);
 	});
 
+// Same ordering as the textarea: intent precedes the settled box write.
+const edit = (key, text) =>
+	act(async () => {
+		if (text) composer.onComposerInput();
+		input.getState().setCurrentInput(key, text);
+	});
+
+test("continuous edits paint before any speculative panel render, canonical write or IPC", async (t) => {
+	const app = mount(t);
+	await stage();
+	await app.render();
+	const { activeDraftKey: key, drafts } = store.getState();
+	const before = renders;
+	const writes = t.mock.method(window.Storage.prototype, "setItem");
+	await edit(key, "a");
+	await edit(key, "ab");
+	await paint();
+	await edit(key, "abc");
+	assert.equal(renders, before);
+	assert.equal(store.getState().drafts, drafts);
+	assert.equal(writes.mock.callCount(), 0);
+	assert.deepEqual(app.mints, []);
+	await paint();
+	assert.equal(app.mints.length, 1);
+	assert.ok(
+		writes.mock.calls.some(
+			({ arguments: [name] }) => name === "canonical-sessions-storage",
+		),
+	);
+	assert.equal(input.getState().getCurrentInput(key), "abc");
+});
+
+test("a late capability re-arms entered text only, after paint", async (t) => {
+	const app = mount(t);
+	await stage();
+	await app.render();
+	const state = store.getState();
+	await act(async () => state.setDraftWarmable(false));
+	await edit(state.activeDraftKey, "half a sentence");
+	await afterPaint();
+	assert.equal(app.mints.length, 0);
+	await act(async () => state.setDraftWarmable(true));
+	await paint();
+	assert.equal(app.mints.length, 0);
+	await paint();
+	assert.equal(app.mints.length, 1);
+	assert.equal(store.getState().drafts[state.activeDraftKey].warmId, WARM_ID);
+	await stage(OTHER_TEAM);
+	await act(async () => state.setDraftWarmable(false));
+	await act(async () => state.setDraftWarmable(true));
+	await afterPaint();
+	assert.equal(app.mints.length, 1);
+});
+
+test("a clear, hidden pane, navigation or immediate Send wins the frame race", async (t) => {
+	const app = mount(t);
+	await stage();
+	await app.render();
+	const key = store.getState().activeDraftKey;
+	await edit(key, "cleared");
+	await paint();
+	await edit(key, "");
+	await afterPaint();
+	await edit(key, "hidden");
+	const hidden = t.mock.getter(document, "hidden", () => true);
+	await afterPaint();
+	hidden.mock.restore();
+	await edit(key, "minimized");
+	await paint();
+	windowAttention.setWindowAttended(false);
+	windowAttention.setWindowAttended(true);
+	await afterPaint();
+	await edit(key, "switched");
+	await paint();
+	await select(OTHER_SESSION);
+	await afterPaint();
+	await stage(OTHER_TEAM);
+	const next = store.getState().activeDraftKey;
+	await edit(next, "sent");
+	await paint();
+	const { admission } = await press(next, "sent");
+	assert.equal(app.creates.length, 1);
+	assert.equal(app.creates[0].request.draftId, undefined);
+	await afterPaint();
+	assert.deepEqual(app.mints, []);
+	await create(app, 0, WARM_ID);
+	await finish(app, 0, WARM_ID, admission);
+});
+
+test("retry needs an edit; retarget supersedes an outstanding mint and Send never waits", async (t) => {
+	const held = Promise.withResolvers();
+	let fail = true;
+	const app = mount(t, ok, () => (fail ? { status: 503 } : held.promise));
+	await stage();
+	await app.render();
+	const key = store.getState().activeDraftKey;
+	await edit(key, "a");
+	await afterPaint();
+	await afterPaint();
+	assert.equal(app.mints.length, 1);
+	fail = false;
+	await edit(key, "ab");
+	await afterPaint();
+	assert.equal(app.mints[1].requestId, app.mints[0].requestId);
+	await act(async () => store.getState().restageDraft(OTHER_TEAM));
+	await paint();
+	assert.equal(app.mints.length, 2);
+	await paint();
+	assert.notEqual(app.mints[2].requestId, app.mints[1].requestId);
+	assert.deepEqual(app.mints[2].target, OTHER_TEAM);
+	await edit(key, "abc");
+	await afterPaint();
+	assert.equal(app.mints.length, 3);
+	const { admission } = await press(key, "abc");
+	assert.equal(app.creates[0].request.draftId, undefined);
+	await act(async () => held.resolve(ok({ draft_id: OTHER_SESSION })));
+	assert.equal(store.getState().drafts[key].warmId, undefined);
+	await create(app, 0, WARM_ID);
+	await finish(app, 0, WARM_ID, admission);
+});
+
+test("existing chat also yields before warm IPC and can cancel before admission", async (t) => {
+	const app = mount(t);
+	await app.render();
+	await edit(OTHER_SESSION, "first");
+	await paint();
+	composer.cancelWarm();
+	await afterPaint();
+	assert.deepEqual(app.warms, []);
+	await edit(OTHER_SESSION, "second");
+	await paint();
+	assert.deepEqual(app.warms, []);
+	await paint();
+	assert.deepEqual(app.warms, [OTHER_SESSION]);
+});
+
 test("a pasted image and dictation survive a team switch and send on the new warm stream without typing", async (t) => {
 	// Hold the speculative request past admission: Send cannot depend on it.
 	const warm = Promise.withResolvers();
@@ -324,9 +485,10 @@ test("a pasted image and dictation survive a team switch and send on the new war
 	};
 	await act(async () => {
 		input.getState().addAttachment(key, chip);
-		// A successful paste calls onComposerInput once, before the switch.
-		store.getState().ensureDraftWarm(key);
+		composer.onComposerInput();
 	});
+	assert.equal(app.mints.length, 0);
+	await afterPaint();
 	await app.open(WARM_ID);
 	assert.deepEqual(app.warms, [WARM_ID]);
 	await act(async () => store.getState().restageDraft(TEAM));
@@ -336,6 +498,7 @@ test("a pasted image and dictation survive a team switch and send on the new war
 		input.getState().setCurrentInput(key, words);
 		input.getState().setHasDictatedDraft(key, true);
 	});
+	await afterPaint();
 	assert.deepEqual(
 		app.mints.map((m) => m.target),
 		[OTHER_TEAM, TEAM],
@@ -398,23 +561,30 @@ test("dictation alone re-arms on model, folder and return from a peer, not 404s 
 	};
 	await act(async () => state.setDraftModel(key, model));
 	await act(async () => state.setCwd("/first"));
+	await afterPaint();
 	assert.equal(app.mints.length, 0);
 	await act(async () => input.getState().setCurrentInput(key, "From speech"));
+	await afterPaint();
 	assert.equal(app.mints.length, 1);
 	assert.deepEqual(app.mints[0].model, model);
 	await act(async () => state.setDraftModel(key, null));
+	await afterPaint();
 	assert.equal(app.mints.length, 2);
 	assert.equal(app.mints[1].model, undefined);
 	await act(async () => state.setCwd("/second"));
+	await afterPaint();
 	assert.equal(app.mints.length, 3);
 	assert.equal(app.mints[2].cwd, "/second");
 	const last = store.getState().drafts[key].warmId;
 	await act(async () => state.retireDraftWarm(last));
+	await afterPaint();
 	await act(async () => state.setCwd("/second"));
 	await act(async () => state.setDraftPeer(key, "d_build"));
 	await act(async () => state.setCwd("/peer-folder"));
+	await afterPaint();
 	assert.equal(app.mints.length, 3);
 	await act(async () => state.setDraftPeer(key, null));
+	await afterPaint();
 	assert.equal(app.mints.length, 4);
 	assert.equal(new Set(app.mints.map((m) => m.requestId)).size, 4);
 	assert.equal(app.mints[3].cwd, "/peer-folder");
@@ -426,6 +596,7 @@ test("dictation alone re-arms on model, folder and return from a peer, not 404s 
 	]);
 	await select(OTHER_SESSION);
 	await act(async () => state.setCwd("/inactive"));
+	await afterPaint();
 	assert.equal(app.mints.length, 4);
 });
 
@@ -443,6 +614,7 @@ test("a late capability can warm a pasted chip, but a late stream open after Sen
 	});
 	assert.equal(app.mints.length, 0);
 	await act(async () => state.setDraftWarmable(true));
+	await afterPaint();
 	assert.equal(app.mints.length, 1);
 	const { admission } = await press(key, "Check the file");
 	await app.open(WARM_ID);
