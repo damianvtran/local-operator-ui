@@ -11659,6 +11659,9 @@ function scheduleFirstSendTitleRefetchTimer(): void {
 		fireFirstSendTitleRefetch,
 		Math.max(0, nextDueAt - firstSendTitleTimers.now()),
 	);
+	// Browser timer ids have no `unref`; in Node suites an idle background timer
+	// must not hold the test process's event loop open after tests finish.
+	(placeholderRefetchTimer as { unref?: () => void } | null)?.unref?.();
 }
 
 function syncFirstSendTitleRefetches(state: CanonicalSessionsState): void {
