@@ -40,6 +40,7 @@ const bundle = await build({
 const {
 	__resetAdmissionSignals,
 	__resetPendingSends,
+	__setFirstSendTitleRefetchTimersForTests,
 	admitChatDraft,
 	noteAdmissionAccepted,
 	useCanonicalSessionsStore: store,
@@ -76,6 +77,7 @@ let messages;
 let list;
 beforeEach(() => {
 	__resetAdmissionSignals();
+	__setFirstSendTitleRefetchTimersForTests?.(null);
 	__resetPendingSends();
 	creates = [];
 	messages = [];
@@ -813,4 +815,228 @@ test("a terminal receipt can beat the first busy code and the admission response
 	messages[0].resolve(ok());
 	await sent;
 	assert.equal(project().sections.running.length, 0);
+});
+
+/* ------------------------------------------------------ delayed naming */
+
+function installFakeTitleTimers() {
+	let now = 1_000_000;
+	let seq = 1;
+	const tasks = new Map();
+	__setFirstSendTitleRefetchTimersForTests?.({
+		now: () => now,
+		setTimeout: (cb, ms) => {
+			const id = seq++;
+			tasks.set(id, { cb, at: now + Math.max(0, ms) });
+			return id;
+		},
+		clearTimeout: (id) => {
+			tasks.delete(id);
+		},
+	});
+	return {
+		tasks,
+		async advance(ms) {
+			const target = now + ms;
+			for (;;) {
+				const due = [...tasks.entries()]
+					.filter(([, task]) => task.at <= target)
+					.sort((a, b) => a[1].at - b[1].at)[0];
+				if (!due) break;
+				const [id, task] = due;
+				tasks.delete(id);
+				now = task.at;
+				task.cb();
+				for (let i = 0; i < 12; i += 1)
+					await new Promise((resolve) => setImmediate(resolve));
+			}
+			now = target;
+			for (let i = 0; i < 12; i += 1)
+				await new Promise((resolve) => setImmediate(resolve));
+		},
+	};
+}
+
+function labelFor(id) {
+	const row = sidebarFirstSends(
+		state().sessions,
+		state().firstSends,
+		true,
+	).rows.find((r) => r.session_id === id);
+	if (!row) return undefined;
+	return (
+		firstSendTitle(row[FIRST_SEND], row) ??
+		conversationTitleForDisplay(row.title)
+	);
+}
+
+test("catalogue invalidation refetches update an unselected Running session's title without clicking it", async () => {
+	const fs = await import("node:fs");
+	const feedSrc = fs.readFileSync(
+		"src/renderer/src/shared/hooks/use-desktop-feed.ts",
+		"utf8",
+	);
+	const sidebarSrc = fs.readFileSync(
+		"src/renderer/src/features/chat/components/chat-sidebar.tsx",
+		"utf8",
+	);
+	// Verify the feed `catalogue` frame -> catalogueRevision -> sidebar refetch chain.
+	assert.match(
+		feedSrc,
+		/frame\.type === "catalogue"\)[\s\S]{0,300}sub\.setCatalogueRevision\(next\)/,
+	);
+	assert.match(
+		sidebarSrc,
+		/feed\.catalogueRevision === prev\) return;[\s\S]{0,250}void refreshCatalogue\(\)/,
+	);
+
+	const timers = installFakeTitleTimers();
+	try {
+		list = [owner(B, "busy", "B chat")];
+		await publish(list[0]);
+		store.setState({ activeSessionId: B, activeDraftKey: null });
+		const { sent } = press();
+		await create(A);
+		for (let i = 0; i < 20 && messages.length === 0; i += 1) await tick();
+		state().applySessionStatus(
+			A,
+			{ code: "busy", label: "busy" },
+			1,
+			"e-title",
+		);
+		list = [owner(B, "busy", "B chat"), owner(A, "busy", "")];
+		await state().fetchSessions();
+		await tick();
+		assert.equal(
+			labelFor(A),
+			t("ui.chat.header.new_chat"),
+			"placeholder initially shown",
+		);
+		assert.equal(state().activeSessionId, B, "A remains unselected");
+
+		// `catalogue` frame on DesktopFeed -> sidebar refreshCatalogue -> fetchSessions.
+		list = [owner(B, "busy", "B chat"), owner(A, "busy", title)];
+		await state().fetchSessions();
+		assert.equal(
+			labelFor(A),
+			title,
+			"catalogue refetch updates A's label without opening A",
+		);
+		assert.equal(
+			state().activeSessionId,
+			B,
+			"A still not selected after rename lands",
+		);
+		assert.ok(state().sessionsById[B], "B stays in sidebar");
+
+		messages[0].resolve(ok({ status: "admitted" }));
+		await sent;
+	} finally {
+		__setFirstSendTitleRefetchTimersForTests?.(null);
+	}
+});
+
+test("bounded follow-up refetches at ~4s/~12s resolve placeholder, mask opener, then stop", async () => {
+	const timers = installFakeTitleTimers();
+	try {
+		list = [owner(B, "busy", "B chat")];
+		await publish(list[0]);
+		store.setState({ activeSessionId: B, activeDraftKey: null });
+		const { sent } = press();
+		await create(A);
+		for (let i = 0; i < 20 && messages.length === 0; i += 1) await tick();
+		state().applySessionStatus(
+			A,
+			{ code: "busy", label: "busy" },
+			1,
+			"e-follow",
+		);
+		list = [owner(B, "busy", "B chat"), owner(A, "busy", "")];
+		await state().fetchSessions();
+		// Count only sessions.list reads after settling initial create/read burst.
+		const realRequest = window.api.desktop.request;
+		let timerReads = 0;
+		window.api.desktop.request = (req) => {
+			if (req.op === "sessions.list") timerReads += 1;
+			return realRequest(req);
+		};
+		assert.equal(labelFor(A), t("ui.chat.header.new_chat"));
+
+		// Before 4s: no timer-driven refetch yet.
+		await timers.advance(3_990);
+		assert.equal(timerReads, 0, "no fast polling before the 4s slot");
+
+		// At 4s the backend's fallback name is still the OPENER: anti-opener mask holds.
+		list = [owner(B, "busy", "B chat"), owner(A, "busy", openerLabel(text))];
+		await timers.advance(10);
+		assert.equal(timerReads, 1, "one coalesced read at ~4s");
+		assert.equal(
+			labelFor(A),
+			t("ui.chat.header.new_chat"),
+			"opener quote is still masked as a title",
+		);
+
+		// At ~12s the distinct title lands in the second (and last) follow-up read.
+		list = [owner(B, "busy", "B chat"), owner(A, "busy", title)];
+		await timers.advance(8_000);
+		assert.equal(timerReads, 2, "second and final follow-up read at ~12s");
+		assert.equal(labelFor(A), title, "12s follow-up updates A's label");
+		assert.equal(state().activeSessionId, B, "B remains selected");
+
+		// Bounded: no further reads ever once resolved (and no timer left for A).
+		await timers.advance(60_000);
+		assert.equal(timerReads, 2, "no continuous polling after title resolves");
+		assert.equal(
+			timers.tasks.size,
+			0,
+			"timer registry empty after title resolves",
+		);
+
+		messages[0].resolve(ok({ status: "admitted" }));
+		await sent;
+		window.api.desktop.request = realRequest;
+	} finally {
+		__setFirstSendTitleRefetchTimersForTests?.(null);
+	}
+});
+
+test("placeholder refetch cancels on early title, row failure, and test reset", async () => {
+	const timers = installFakeTitleTimers();
+	try {
+		const realRequest = window.api.desktop.request;
+		let timerReads = 0;
+		window.api.desktop.request = (req) => {
+			if (req.op === "sessions.list") timerReads += 1;
+			return realRequest(req);
+		};
+		const { sent } = press();
+		await create(A);
+		for (let i = 0; i < 20 && messages.length === 0; i += 1) await tick();
+		state().applySessionStatus(
+			A,
+			{ code: "busy", label: "busy" },
+			1,
+			"e-cancel",
+		);
+		list = [owner(A, "busy", "")];
+		await state().fetchSessions();
+		timerReads = 0;
+		await timers.advance(1_000);
+		list = [owner(A, "busy", title)];
+		await state().fetchSessions(); // title arrives before the 4s slot
+		const readsAtTitle = timerReads;
+		await timers.advance(30_000);
+		assert.equal(
+			timerReads,
+			readsAtTitle,
+			"pending 4s/12s timers cancelled once title landed",
+		);
+		assert.equal(labelFor(A), title);
+
+		messages[0].resolve(ok({ status: "admitted" }));
+		await sent;
+		window.api.desktop.request = realRequest;
+	} finally {
+		__setFirstSendTitleRefetchTimersForTests?.(null);
+	}
 });

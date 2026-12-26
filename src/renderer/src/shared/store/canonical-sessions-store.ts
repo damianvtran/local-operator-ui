@@ -99,6 +99,7 @@ import {
 	type FirstSendName,
 	type FirstSends,
 	firstSendName,
+	firstSendTitleUnresolved,
 	headCanSettleFirstSend,
 	openerLabel,
 	reconcileFirstSends,
@@ -3405,6 +3406,7 @@ export function __resetAdmissionSignals(): void {
 	earlyAdmissionVerdicts.clear();
 	earlyAdmittedDrafts.clear();
 	confirmedAdmissions.clear();
+	clearFirstSendTitleRefetches();
 }
 
 /**
@@ -11537,3 +11539,152 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 		},
 	),
 );
+
+/*
+ * Bounded, coalesced catalogue follow-up for unresolved first-send titles.
+ *
+ * The backend emits `catalogue` invalidations when a live title lands (and the
+ * sidebar refetches on `catalogueRevision`), and a selected session's mounted
+ * stream also writes live titles into the catalogue. An UNSELECTED Running
+ * session has no mounted stream: if its naming lands before/without a
+ * `catalogue` frame (or a refetch raced the naming worker's write), its row
+ * would sit on the "New chat" placeholder until a click or the 30 s safety poll.
+ *
+ * ONE shared timer (never a per-row interval and never overlapping reads:
+ * `fetchSessions` already coalesces via `coalesceSessionCatalogueRequest`)
+ * schedules at most two follow-up reads per unresolved first-send session
+ * (~4 s and ~12 s after first observation), and drops a session from the map
+ * as soon as its real title lands, its `firstSends` claim retires (including
+ * row disappearance), or test/reset cleanup runs. No strings are matched:
+ * resolution reads `firstSendTitleUnresolved`, the same predicate behind
+ * `firstSendTitle`, so the anti-opener guard stays untouched.
+ */
+export const FIRST_SEND_TITLE_REFETCH_DELAYS_MS = [4_000, 12_000] as const;
+
+type FirstSendTitleTimerApi = {
+	setTimeout: (cb: () => void, ms: number) => unknown;
+	clearTimeout: (handle: unknown) => void;
+	now: () => number;
+};
+
+const defaultFirstSendTitleTimers: FirstSendTitleTimerApi = {
+	setTimeout: (cb, ms) => setTimeout(cb, ms),
+	clearTimeout: (handle) =>
+		clearTimeout(handle as ReturnType<typeof setTimeout>),
+	now: () => Date.now(),
+};
+
+let firstSendTitleTimers: FirstSendTitleTimerApi = defaultFirstSendTitleTimers;
+
+type PlaceholderRefetchEntry = { firstSeenAt: number; step: number };
+const placeholderTitleRefetches = new Map<string, PlaceholderRefetchEntry>();
+let placeholderRefetchTimer: unknown = null;
+let placeholderRefetchDueAt: number | null = null;
+let placeholderRefetchInFlight = false;
+
+function clearFirstSendTitleRefetches(): void {
+	if (placeholderRefetchTimer !== null)
+		firstSendTitleTimers.clearTimeout(placeholderRefetchTimer);
+	placeholderRefetchTimer = null;
+	placeholderRefetchDueAt = null;
+	placeholderRefetchInFlight = false;
+	placeholderTitleRefetches.clear();
+}
+
+export function __setFirstSendTitleRefetchTimersForTests(
+	timers: FirstSendTitleTimerApi | null,
+): void {
+	clearFirstSendTitleRefetches();
+	firstSendTitleTimers = timers ?? defaultFirstSendTitleTimers;
+}
+
+function scheduleFirstSendTitleRefetchTimer(): void {
+	if (placeholderRefetchInFlight) return; // re-armed on read settle
+	const delays = FIRST_SEND_TITLE_REFETCH_DELAYS_MS;
+	let nextDueAt: number | null = null;
+	for (const [id, entry] of placeholderTitleRefetches) {
+		if (entry.step >= delays.length) {
+			placeholderTitleRefetches.delete(id);
+			continue;
+		}
+		const due = entry.firstSeenAt + delays[entry.step];
+		if (nextDueAt === null || due < nextDueAt) nextDueAt = due;
+	}
+	if (nextDueAt === null) {
+		if (placeholderRefetchTimer !== null)
+			firstSendTitleTimers.clearTimeout(placeholderRefetchTimer);
+		placeholderRefetchTimer = null;
+		placeholderRefetchDueAt = null;
+		return;
+	}
+	if (
+		placeholderRefetchTimer !== null &&
+		placeholderRefetchDueAt !== null &&
+		placeholderRefetchDueAt <= nextDueAt
+	) {
+		return;
+	}
+	if (placeholderRefetchTimer !== null)
+		firstSendTitleTimers.clearTimeout(placeholderRefetchTimer);
+	placeholderRefetchDueAt = nextDueAt;
+	placeholderRefetchTimer = firstSendTitleTimers.setTimeout(
+		fireFirstSendTitleRefetch,
+		Math.max(0, nextDueAt - firstSendTitleTimers.now()),
+	);
+}
+
+function syncFirstSendTitleRefetches(state: CanonicalSessionsState): void {
+	const now = firstSendTitleTimers.now();
+	const candidates = new Set<string>();
+	for (const start of Object.values(state.firstSends)) {
+		const id = start.sessionId ?? start.warmId;
+		if (!id) continue;
+		const row = state.sessionsById[id];
+		// `start.sessionId` is set (or a row already exists) so a catalogue read can
+		// address it; pre-create rows without a warm id still benefit once listed.
+		if (!start.sessionId && !row) continue;
+		if (!firstSendTitleUnresolved(start, row)) continue;
+		// Row gone from catalogue and claim released -> nothing to schedule for.
+		candidates.add(id);
+		if (!placeholderTitleRefetches.has(id))
+			placeholderTitleRefetches.set(id, { firstSeenAt: now, step: 0 });
+	}
+	for (const id of [...placeholderTitleRefetches.keys()]) {
+		if (!candidates.has(id)) placeholderTitleRefetches.delete(id);
+	}
+	scheduleFirstSendTitleRefetchTimer();
+}
+
+function fireFirstSendTitleRefetch(): void {
+	placeholderRefetchTimer = null;
+	placeholderRefetchDueAt = null;
+	if (placeholderRefetchInFlight) return;
+	const delays = FIRST_SEND_TITLE_REFETCH_DELAYS_MS;
+	const now = firstSendTitleTimers.now();
+	let dueCount = 0;
+	for (const entry of placeholderTitleRefetches.values()) {
+		if (entry.step >= delays.length) continue;
+		if (entry.firstSeenAt + delays[entry.step] <= now) {
+			entry.step += 1;
+			dueCount += 1;
+		}
+	}
+	if (dueCount === 0) {
+		scheduleFirstSendTitleRefetchTimer();
+		return;
+	}
+	placeholderRefetchInFlight = true;
+	useCanonicalSessionsStore
+		.getState()
+		.fetchSessions()
+		.catch(() => {})
+		.finally(() => {
+			placeholderRefetchInFlight = false;
+			syncFirstSendTitleRefetches(useCanonicalSessionsStore.getState());
+		});
+}
+
+useCanonicalSessionsStore.subscribe((state, prev) => {
+	if (state.sessions !== prev.sessions || state.firstSends !== prev.firstSends)
+		syncFirstSendTitleRefetches(state);
+});
