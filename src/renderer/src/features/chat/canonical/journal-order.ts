@@ -963,6 +963,13 @@ type TailOrderMeta = {
  */
 const tailOrderMeta = new WeakMap<readonly TranscriptRecord[], TailOrderMeta>();
 
+/**
+ * How many times the FULL local-lane ranker ran (observability for the tests
+ * pinning the tail append fast path; read by no product code). Exported the
+ * way `dbgCollapsePlanCalls` is.
+ */
+export const dbgJournalOrderFullRanks = { count: 0 };
+
 /** Carry verified ordering metadata across an O(1) in-place update in `upsert`. */
 export function preserveJournalOrderMeta(
 	previous: readonly TranscriptRecord[],
@@ -1055,6 +1062,36 @@ function resolveLocalFact(
 	return next;
 }
 
+type ProjectedArgsMap = Map<string, Record<string, unknown>> & {
+	agreesOnProjection?: (
+		other: Map<string, Record<string, unknown>>,
+		project: (value: Record<string, unknown> | undefined) => unknown,
+	) => boolean;
+};
+
+/**
+ * The ranker reads `argsByCall` for exactly ONE fact — a call's `anchorId`
+ * (`toolOwnerSeq`, and the dangling-anchor witness). A live tool start learns
+ * arguments for a call that had no entry at all; the map identity changes
+ * (persistent buckets, one shared lineage) while every anchor fact is the
+ * same. Requiring identity here sent every live tool append — and the first
+ * append after any history page whose order state pinned a pre-merge map — to
+ * the O(N log N) full ranker. `agreesOnProjection` compares only the changed
+ * buckets, so an additive learn stays O(1); a genuine anchor change still
+ * fails the check and re-ranks.
+ */
+function sameArgsAnchorFacts(
+	previous: Map<string, Record<string, unknown>>,
+	next: Map<string, Record<string, unknown>>,
+): boolean {
+	if (previous === next) return true;
+	const agrees = (previous as ProjectedArgsMap).agreesOnProjection;
+	return (
+		typeof agrees === "function" &&
+		agrees.call(previous, next, (value) => value?.anchorId)
+	);
+}
+
 function tryTailAppendFastPath(
 	state: TranscriptState,
 	input: TranscriptRecord[],
@@ -1070,7 +1107,7 @@ function tryTailAppendFastPath(
 		meta.positions !== state.journalPositions ||
 		meta.callOwners !== state.journalCallOwners ||
 		meta.callSlots !== state.journalCallSlots ||
-		meta.argsByCall !== state.argsByCall
+		!sameArgsAnchorFacts(meta.argsByCall, state.argsByCall)
 	) {
 		return null;
 	}
@@ -1161,13 +1198,16 @@ function tryTailAppendFastPath(
 		positions: meta.positions,
 		callOwners: meta.callOwners,
 		callSlots: meta.callSlots,
-		argsByCall: meta.argsByCall,
 		lastArrivalPrevId,
 		lastArrivalPrevSeq,
 		maxRankGroup,
 		maxRankPlacement,
 		maxRankSlot,
 		hasDanglingAnchor: false,
+		// The fast path's own output belongs to THIS state's map (the learned
+		// arguments of the row just appended), so the next append compares
+		// against the current map rather than a stale witness.
+		argsByCall: state.argsByCall,
 	});
 	return input;
 }
@@ -1243,6 +1283,7 @@ export function journalOrderedRecords(
 		return journalOrderedPeerRecords(state, input);
 	const fast = tryTailAppendFastPath(state, input, tailAppended);
 	if (fast !== null) return fast;
+	dbgJournalOrderFullRanks.count += 1;
 	const generation = state.journalGeneration;
 	const positions = state.journalPositions;
 	let changed = false;
@@ -1607,17 +1648,21 @@ function journalOrderedPeerRecords(
 	);
 }
 
-/** Raw IDs only: the index cannot resolve a virtual `tool:...` record key. */
+/**
+ * Raw IDs only: the index cannot resolve a virtual `tool:...` record key.
+ *
+ * ONE PASS, and memoized per state object (states are immutable). This runs on
+ * every transcript commit through the hook's repair effect — every streamed
+ * token replaces the state object — and it used to be two `filter` passes plus
+ * a `map` plus a `Set` over the whole held window each time (measured 0.18 ms
+ * at 6,000 rows, twice per token). The result is the same list in the same
+ * order; callers must not mutate it.
+ */
 export function journalLookupIds(state: TranscriptState): string[] {
-	const pending = state.records.filter(
-		(record) => record.kind === "user" && record.provisional === true,
-	);
-	const unresolved = state.records.filter(
-		(record) =>
-			record.journalGeneration !== state.journalGeneration ||
-			!ordinal(record.journalSeq),
-	);
-	const requested = [...pending, ...unresolved].map((record) =>
+	const cached = lookupIdsByState.get(state);
+	if (cached !== undefined) return cached;
+	const generation = state.journalGeneration;
+	const rawLookupId = (record: TranscriptRecord): string | null =>
 		// A raw ID may contain ':' (even 'tool:'). Condensed placeholders synthesize
 		// `seg-span:<spanStartId>`, so resolve them via their real `spanStartId`
 		// journal entry; durable sourceEntryId wins for all other records.
@@ -1626,37 +1671,55 @@ export function journalLookupIds(state: TranscriptState): string[] {
 			: (record.sourceEntryId ??
 				(record.kind === "tool" || record.kind === "supplement"
 					? null
-					: record.id)),
-	);
-	/*
-	 * THE UNION, BEFORE ANY GUARD SEES IT (docs/DESKTOP_API.md: "Raw-ID lookup
-	 * demand unions canonical, quarantined and loaded-body-owed IDs BEFORE the
-	 * no-debt/no-generation guard"). A row can be fully PLACED and still owe a
-	 * body - a family-less recovery delta replaced its text with unattested
-	 * content - and that row is in neither `unresolved` set above, so without
-	 * this union the debt would be invisible to every sweep and the fresh text
-	 * would never be verified against the owner. Only ids some record still
-	 * carries are asked about; an id whose record is gone (a cleared view) has
-	 * nothing to admit and is not a lookup question.
-	 */
-	requested.push(...journalBodyOwedIds(state));
+					: record.id));
+	const pending: (string | null)[] = [];
+	const unresolved: (string | null)[] = [];
 	// On a warm return the indexed tail may retire a suffix before the order
 	// lookup runs. Keep the preceding cut's real exclusive boundary in that
 	// same lookup, even if the row that used to start there is now gone.
-	if (state.journalGeneration && !state.journalPeerSource) {
-		for (const record of unresolved) {
+	const segmentBefore: string[] = [];
+	const positions = state.journalPositions;
+	for (const record of state.records) {
+		if (record.kind === "user" && record.provisional === true) {
+			pending.push(rawLookupId(record));
+		}
+		if (
+			record.journalGeneration !== generation ||
+			!ordinal(record.journalSeq)
+		) {
+			unresolved.push(rawLookupId(record));
 			if (
+				generation &&
+				!state.journalPeerSource &&
 				record.kind === "collapsed_segment" &&
 				!record.journalGeneration &&
 				record.lastSeq === undefined &&
 				record.spanBeforeId &&
-				!state.journalPositions?.has(record.spanBeforeId)
+				!positions?.has(record.spanBeforeId)
 			)
-				requested.push(record.spanBeforeId);
+				segmentBefore.push(record.spanBeforeId);
 		}
 	}
-	if (!state.journalPositions?.has(state.oldestId ?? ""))
-		requested.push(state.oldestId);
+	// Pending first, then unresolved: the original `[...pending, ...unresolved]`
+	// order, which callers' `.slice(0, 512)` reads.
+	const requested: (string | null)[] = [
+		...pending,
+		...unresolved,
+		/*
+		 * THE UNION, BEFORE ANY GUARD SEES IT (docs/DESKTOP_API.md: "Raw-ID lookup
+		 * demand unions canonical, quarantined and loaded-body-owed IDs BEFORE the
+		 * no-debt/no-generation guard"). A row can be fully PLACED and still owe a
+		 * body - a family-less recovery delta replaced its text with unattested
+		 * content - and that row is in neither `unresolved` set above, so without
+		 * this union the debt would be invisible to every sweep and the fresh text
+		 * would never be verified against the owner. Only ids some record still
+		 * carries are asked about; an id whose record is gone (a cleared view) has
+		 * nothing to admit and is not a lookup question.
+		 */
+		...journalBodyOwedIds(state),
+		...segmentBefore,
+	];
+	if (!positions?.has(state.oldestId ?? "")) requested.push(state.oldestId);
 	/*
 	 * AND A PROVEN ABSENCE IS NOT RE-ASKED (review round 1, M1). The union's
 	 * whole point is to ask about ids that could still resolve; an id a payload
@@ -1674,21 +1737,25 @@ export function journalLookupIds(state: TranscriptState): string[] {
 	 * rotation-stamped body debt needs. One filter, after every source of id, is
 	 * the invariant the comment states.
 	 */
-	if (state.journalSourceVoid?.size)
-		for (let index = requested.length - 1; index >= 0; index--) {
-			const value = requested[index];
-			if (typeof value === "string" && state.journalSourceVoid.has(value))
-				requested.splice(index, 1);
-		}
-	return [
-		...new Set(
-			requested.filter(
-				(value): value is string =>
-					typeof value === "string" && value.length > 0 && value.length <= 128,
-			),
-		),
-	];
+	const voided = state.journalSourceVoid?.size ? state.journalSourceVoid : null;
+	const ids = new Set<string>();
+	for (const value of requested) {
+		if (
+			typeof value !== "string" ||
+			value.length === 0 ||
+			value.length > 128 ||
+			voided?.has(value)
+		)
+			continue;
+		ids.add(value);
+	}
+	const result = [...ids];
+	lookupIdsByState.set(state, result);
+	return result;
 }
+
+/** Per-state memo for `journalLookupIds`; states are immutable, so it is safe. */
+const lookupIdsByState = new WeakMap<TranscriptState, string[]>();
 
 /**
  * The raw ids this view still carries whose loaded body is NOT admitted under

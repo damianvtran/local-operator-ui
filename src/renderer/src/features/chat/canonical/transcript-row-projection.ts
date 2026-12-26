@@ -1,6 +1,11 @@
 import { type SentAsk, withAskReplies } from "./inline-asks";
 import type { TranscriptRecord } from "./transcript-reducer";
-import { type Row, type TurnRun, buildRows } from "./transcript-rows";
+import {
+	type Row,
+	type TurnRun,
+	buildRows,
+	carryRowBuildFacts,
+} from "./transcript-rows";
 import { windowTopRun } from "./turn-collapse-model";
 
 export type TranscriptRows = {
@@ -11,6 +16,12 @@ export type TranscriptRows = {
 	/** Reader-only rows; raw identity above still proves a streaming prefix. */
 	shown: TranscriptRecord[];
 	rows: Row[];
+	/**
+	 * `shown.some(row => row.kind === "ask_response")`, carried across the
+	 * streaming fast path (whose assistant tail cannot be one) so the pane's
+	 * `askLayout` memo does not rescan the whole window on every token.
+	 */
+	hasAskResponse: boolean;
 	/** Shared only by projections that differ in the streaming tail alone. */
 	turnPartition: { top?: { size: number; run: TurnRun | null } };
 };
@@ -64,12 +75,18 @@ export function projectTranscriptRows(
 				shown = previous.shown.slice();
 				shown[shown.length - 1] = tail;
 			}
+			// The fast path's precondition (streaming assistant with visible text on
+			// both sides, identical prefix) is exactly the case where no span or
+			// election fact can move, so the build facts carry to the new row array
+			// and the next structural change rebuilds only the changed span.
+			carryRowBuildFacts(previous.rows, rows, shown);
 			return {
 				records,
 				sent,
 				forkedAt,
 				shown,
 				rows,
+				hasAskResponse: previous.hasAskResponse,
 				turnPartition: previous.turnPartition,
 			};
 		}
@@ -81,6 +98,7 @@ export function projectTranscriptRows(
 		forkedAt,
 		shown,
 		rows: buildRows(shown, previous?.rows ?? [], forkedAt),
+		hasAskResponse: shown.some((row) => row.kind === "ask_response"),
 		turnPartition: {},
 	};
 }
