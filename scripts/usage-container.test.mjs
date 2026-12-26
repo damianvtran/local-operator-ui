@@ -209,6 +209,41 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.HTMLElement = dom.window.HTMLElement;
+/* Radix Tooltip portals and floating-ui read these from the global scope (and
+ * `window`) rather than off elements; jsdom's own constructors keep `instanceof`
+ * and `dispatchEvent` brand checks inside jsdom. */
+for (const key of [
+	"Event",
+	"CustomEvent",
+	"KeyboardEvent",
+	"FocusEvent",
+	"MouseEvent",
+	"PointerEvent",
+	"Element",
+	"Node",
+	"SVGElement",
+	"DOMRect",
+	"DOMRectReadOnly",
+]) {
+	if (dom.window[key]) globalThis[key] = dom.window[key];
+}
+globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(
+	dom.window,
+);
+globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(
+	dom.window,
+);
+const noopObserver = class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+for (const key of ["ResizeObserver", "IntersectionObserver"]) {
+	globalThis[key] ??= noopObserver;
+	dom.window[key] ??= noopObserver;
+}
+dom.window.Element.prototype.scrollIntoView ??= () => {};
 // React only wraps updates in `act` when it is told this is a test environment.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 /** Track EVERY unsettled bridge request so teardown releases them and lets
@@ -270,6 +305,7 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	QueryClient,
 	QueryObserver,
+	UsageDialog,
 	UsageView,
 	checkingStoryArgs,
 	defaultQueryOptions,
@@ -2721,7 +2757,44 @@ const spendPayload = (reports) => ({
 	fetched_at: NOW,
 });
 
-const RUN_RATE_GROUP = 'section[aria-label="Estimated spend run rates"]';
+const RUN_RATE_GROUP = '[role="group"][aria-label="Estimated spend run rates"]';
+const KEY_RUN_RATE_HINT = "Estimated from recent spend on this API key.";
+const ACCOUNT_RUN_RATE_HINT =
+	"Estimated from your own recent usage, not total organization spend.";
+
+const runRateLaneAfter = (ul, label) => {
+	const row = [...ul.querySelectorAll(":scope > li")].find(
+		(li) =>
+			!li.querySelector(RUN_RATE_GROUP) &&
+			li.querySelectorAll(":scope > span")[1]?.textContent === label,
+	);
+	assert.ok(row, `row ${label} must render inside the rows list`);
+	return row.nextElementSibling;
+};
+
+const assertRunRateGroup = ({ group, doc, hint, dailyText, monthlyText }) => {
+	assert.ok(group, "run-rate group must render");
+	assert.equal(group.getAttribute("role"), "group");
+	assert.equal(group.getAttribute("aria-label"), "Estimated spend run rates");
+	assert.equal(group.getAttribute("title"), hint);
+	const hintId = group.getAttribute("aria-describedby");
+	assert.ok(hintId, "group must reference its hint with aria-describedby");
+	const hintNode = doc.getElementById(hintId);
+	assert.ok(hintNode, "aria-describedby must resolve to a rendered element");
+	assert.equal(hintNode.textContent, hint);
+	assert.ok(hintNode.classList.contains("sr-only"), "hint node is sr-only");
+	for (const p of doc.querySelectorAll("p")) {
+		assert.ok(!p.textContent.includes(hint), "hint never renders as a <p>");
+	}
+	const visible = [...group.children].filter(
+		(el) => !el.classList.contains("sr-only"),
+	);
+	assert.equal(visible.length, 2);
+	assert.equal(visible[0].textContent, "Daily run rate");
+	const figures = [...visible[1].children].map((el) => el.textContent);
+	assert.deepEqual(figures, [dailyText, " · ", monthlyText]);
+	assert.equal(group.querySelectorAll("ul, li, section, p").length, 0);
+};
 
 test("UsageDialog renders run rates, localized spend labels, detail, and pb-4 scroller", () => {
 	const keyReport = spendReport({
@@ -2787,7 +2860,7 @@ test("UsageDialog renders run rates, localized spend labels, detail, and pb-4 sc
 	assert.match(rendered, /Last 30 days · \$61\.40 own/);
 	assert.match(rendered, /Daily run rate/);
 	assert.match(rendered, /3\.14 USD\/day/);
-	assert.match(rendered, /Monthly run rate/);
+	assert.doesNotMatch(rendered, /Monthly run rate/);
 	assert.match(rendered, /92\.75 USD\/mo/);
 	assert.match(rendered, /2\.05 USD\/day/);
 	assert.match(rendered, /61\.90 USD\/mo/);
@@ -2797,17 +2870,38 @@ test("UsageDialog renders run rates, localized spend labels, detail, and pb-4 sc
 	const doc = new JSDOM(markup).window.document;
 	const groups = [...doc.querySelectorAll(RUN_RATE_GROUP)];
 	assert.equal(groups.length, 2);
-	assert.equal(
-		groups[0].getAttribute("title"),
-		"Estimated from recent spend on this API key.",
+	assertRunRateGroup({
+		group: groups[0],
+		doc,
+		hint: KEY_RUN_RATE_HINT,
+		dailyText: "3.14 USD/day",
+		monthlyText: "92.75 USD/mo",
+	});
+	assertRunRateGroup({
+		group: groups[1],
+		doc,
+		hint: ACCOUNT_RUN_RATE_HINT,
+		dailyText: "2.05 USD/day",
+		monthlyText: "61.90 USD/mo",
+	});
+	// Both reports have their exact spend anchor row, so each lane is an <li>
+	// inside its <ul>, and no card grows a bottom footer section.
+	[keyReport.limits.length, userReport.limits.length].forEach(
+		(rowCount, index) => {
+			const lane = groups[index].closest("li");
+			assert.ok(lane, "attached lane renders as an <li>");
+			assert.ok(lane.parentElement.tagName === "UL");
+			assert.equal(
+				lane.parentElement.querySelectorAll(":scope > li").length,
+				rowCount + 1,
+			);
+			for (const li of lane.parentElement.querySelectorAll(":scope > li")) {
+				assert.equal(li.tagName, "LI");
+			}
+		},
 	);
-	assert.equal(
-		groups[1].getAttribute("title"),
-		"Estimated from your own recent usage, not total organization spend.",
-	);
-	// Derived estimates never draw meter rows, bars, or status lists.
-	for (const group of groups) {
-		assert.equal(group.querySelectorAll("ul, li").length, 0);
+	for (const card of doc.querySelectorAll("section")) {
+		assert.equal(card.querySelectorAll(":scope > section").length, 0);
 	}
 
 	// The dialog-shell scroll box keeps its top/side insets and gains pb-4 so the
@@ -2820,7 +2914,333 @@ test("UsageDialog renders run rates, localized spend labels, detail, and pb-4 sc
 	assert.ok(scroller.classList.contains("pt-3"));
 });
 
-test("UsageDialog omits run-rate footer when spend_run_rate is null, absent, or invalid", () => {
+test("UsageDialog attaches OpenRouter key run rate after openrouter:spend and before Total spend", () => {
+	const reportEntry = spendReport({
+		provider: "openrouter",
+		identity: null,
+		spend_run_rate: {
+			daily_usd: 412.18,
+			monthly_usd: 12365.4,
+			scope: "key",
+			basis: "openrouter_key_windows",
+			sample_days: 6,
+			as_of_ms: NOW,
+		},
+		limits: [
+			spendLimit({
+				id: "openrouter:balance",
+				label: "Credits balance",
+				status: "ok",
+				window: "lifetime",
+				amount: { remaining: 1250.82 },
+				detail: "$43650.00 purchased",
+			}),
+			spendLimit({
+				id: "openrouter:spend",
+				label: "Key spend",
+				window: "lifetime",
+				amount: { used: 9187.69 },
+				detail: "$382.94 today · $1097.60 this week · $2176.01 this month",
+			}),
+			spendLimit({
+				id: "openrouter:total-spend",
+				label: "Total spend",
+				window: "lifetime",
+				amount: { used: 42399.18 },
+			}),
+		],
+	});
+	const markup = renderDialog({
+		payload: spendPayload([reportEntry]),
+		now: NOW,
+	});
+	const rendered = text(markup);
+	const doc = new JSDOM(markup).window.document;
+	const ul = doc.querySelector("section ul");
+	assert.ok(ul, "rows list must render");
+	// 3 quota rows + 1 attached run-rate lane; every direct <ul> child is an <li>.
+	assert.equal(ul.children.length, 4);
+	assert.equal(ul.querySelectorAll(":scope > li").length, 4);
+	assert.ok([...ul.children].every((el) => el.tagName === "LI"));
+	// Only the three real meter rows carry meter labels.
+	const meterLabels = [...ul.querySelectorAll(":scope > li")]
+		.filter((li) => !li.querySelector(RUN_RATE_GROUP))
+		.map((li) => li.querySelectorAll(":scope > span")[1]?.textContent);
+	assert.deepEqual(meterLabels, [
+		"Credits balance",
+		"Key spend",
+		"Total spend",
+	]);
+
+	const lane = runRateLaneAfter(ul, "Key spend");
+	assert.equal(lane?.tagName, "LI");
+	assert.ok(lane.classList.contains("pt-0"));
+	assert.ok(lane.classList.contains("pb-0.5"));
+	assert.ok(!lane.classList.contains("border-t"));
+	assert.equal(lane.getAttribute("title"), KEY_RUN_RATE_HINT);
+	// Immediately before the Total spend row, never below it.
+	const afterLane = lane.nextElementSibling;
+	assert.ok(afterLane);
+	assert.equal(
+		afterLane.querySelectorAll(":scope > span")[1]?.textContent,
+		"Total spend",
+	);
+	// Cumulative spend-so-far detail above the lane is retained verbatim.
+	assert.ok(
+		lane.previousElementSibling.textContent.includes(
+			"$382.94 today · $1097.60 this week · $2176.01 this month",
+		),
+	);
+
+	const groups = doc.querySelectorAll(RUN_RATE_GROUP);
+	assert.equal(groups.length, 1);
+	assertRunRateGroup({
+		group: groups[0],
+		doc,
+		hint: KEY_RUN_RATE_HINT,
+		dailyText: "412.18 USD/day",
+		monthlyText: "12365.40 USD/mo",
+	});
+	// Hint appears once in rendered text (the sr-only span), never as visible prose.
+	assert.equal(rendered.split(KEY_RUN_RATE_HINT).length - 1, 1);
+	assert.doesNotMatch(rendered, /openrouter_key_windows|Monthly run rate/);
+});
+
+test("UsageDialog binds Radient account run rate to Your spend, never Key spend, Credit balance, or card bottom", () => {
+	const reportEntry = spendReport({
+		identity: "damian@radienthq.com",
+		spend_run_rate: {
+			daily_usd: 364.27,
+			monthly_usd: 10928.1,
+			scope: "account",
+			basis: "radient_series",
+			sample_days: 7,
+			as_of_ms: NOW,
+		},
+		limits: [
+			spendLimit({
+				id: "radient:balance",
+				label: "Credit balance (USD)",
+				status: "ok",
+				window: "lifetime",
+				amount: { remaining: 2945.02 },
+				detail: "$2945.02 available",
+			}),
+			spendLimit({
+				id: "radient:key-spend",
+				label: "Wire key label",
+				amount: { used: 84.2 },
+				detail: "Last 30 days · $84.20 own",
+			}),
+			spendLimit({
+				id: "radient:user-spend",
+				label: "Wire user label",
+				window: "30d",
+				amount: { used: 2176.01 },
+				detail: "$2176.01 last 30 days · $382.94 last 24h",
+			}),
+			spendLimit({
+				id: "radient:extra",
+				label: "Team allowance",
+				amount: { used: 10, limit: 100, unit: "percent", used_fraction: 0.1 },
+			}),
+		],
+	});
+	const markup = renderDialog({
+		payload: spendPayload([reportEntry]),
+		now: NOW,
+	});
+	const rendered = text(markup);
+	const doc = new JSDOM(markup).window.document;
+	const ul = doc.querySelector("section ul");
+	assert.ok(ul);
+	assert.equal(ul.querySelectorAll(":scope > li").length, 5);
+	assert.ok([...ul.children].every((el) => el.tagName === "LI"));
+
+	const lane = runRateLaneAfter(ul, "Your spend");
+	assert.equal(lane?.tagName, "LI");
+	assert.ok(lane.querySelector(RUN_RATE_GROUP));
+	// Key spend is immediately followed by Your spend, NOT by the run-rate lane.
+	const keyRow = [...ul.querySelectorAll(":scope > li")].find(
+		(li) =>
+			li.querySelectorAll(":scope > span")[1]?.textContent === "Key spend",
+	);
+	assert.equal(
+		keyRow.nextElementSibling.querySelectorAll(":scope > span")[1]?.textContent,
+		"Your spend",
+	);
+	// Neither Credit balance nor the trailing row is followed by the lane.
+	const balanceRow = [...ul.querySelectorAll(":scope > li")].find(
+		(li) =>
+			li.querySelectorAll(":scope > span")[1]?.textContent ===
+			"Credit balance (USD)",
+	);
+	assert.notEqual(balanceRow.nextElementSibling, lane);
+	assert.equal(
+		lane.nextElementSibling.querySelectorAll(":scope > span")[1]?.textContent,
+		"Team allowance",
+	);
+	assertRunRateGroup({
+		group: doc.querySelector(RUN_RATE_GROUP),
+		doc,
+		hint: ACCOUNT_RUN_RATE_HINT,
+		dailyText: "364.27 USD/day",
+		monthlyText: "10928.10 USD/mo",
+	});
+	assert.doesNotMatch(rendered, /radient_series/);
+});
+
+test("UsageDialog anchors DeepSeek balance_drawdown run rate under the balance detail row", () => {
+	const reportEntry = spendReport({
+		provider: "deepseek",
+		identity: null,
+		spend_run_rate: {
+			daily_usd: 6.42,
+			monthly_usd: 192.6,
+			scope: "account",
+			basis: "balance_drawdown",
+			sample_days: 4,
+			as_of_ms: NOW,
+		},
+		limits: [
+			spendLimit({
+				id: "deepseek:balance:usd",
+				label: "Balance (USD)",
+				status: "ok",
+				window: "lifetime",
+				amount: { remaining: 86.4 },
+				detail: "80.00 USD paid · 6.40 USD granted",
+			}),
+		],
+	});
+	const markup = renderDialog({
+		payload: spendPayload([reportEntry]),
+		now: NOW,
+	});
+	const rendered = text(markup);
+	const doc = new JSDOM(markup).window.document;
+	const ul = doc.querySelector("section ul");
+	assert.ok(ul);
+	assert.equal(ul.querySelectorAll(":scope > li").length, 2);
+	assert.ok([...ul.children].every((el) => el.tagName === "LI"));
+	const lane = runRateLaneAfter(ul, "Balance (USD)");
+	assert.equal(lane?.tagName, "LI");
+	assert.equal(lane.nextElementSibling, null, "lane is the last item in <ul>");
+	assertRunRateGroup({
+		group: lane.querySelector(RUN_RATE_GROUP),
+		doc,
+		hint: ACCOUNT_RUN_RATE_HINT,
+		dailyText: "6.42 USD/day",
+		monthlyText: "192.60 USD/mo",
+	});
+	assert.doesNotMatch(rendered, /balance_drawdown/);
+});
+
+test("UsageDialog renders non-attached run-rate fallback once outside <ul> with strict list semantics", () => {
+	const cases = [
+		{
+			// Key scope with neither openrouter:spend nor radient:key-spend.
+			reportEntry: spendReport({
+				provider: "openrouter",
+				spend_run_rate: {
+					daily_usd: 1.25,
+					monthly_usd: 37.5,
+					scope: "key",
+					basis: "unmatched_key_basis",
+					sample_days: 5,
+					as_of_ms: NOW,
+				},
+				limits: [
+					spendLimit({
+						id: "openrouter:balance",
+						label: "Credits balance",
+						amount: { remaining: 50 },
+						detail: "$50.00 purchased",
+					}),
+					spendLimit({
+						id: "openrouter:total-spend",
+						label: "Total spend",
+						amount: { used: 900 },
+					}),
+				],
+			}),
+			hint: KEY_RUN_RATE_HINT,
+			dailyText: "1.25 USD/day",
+			monthlyText: "37.50 USD/mo",
+			rowCount: 2,
+		},
+		{
+			// Account scope never binds to openrouter:spend, and with no row
+			// carrying detail there is no firstDetail anchor either.
+			reportEntry: spendReport({
+				provider: "openrouter",
+				spend_run_rate: {
+					daily_usd: 4.5,
+					monthly_usd: 135,
+					scope: "account",
+					basis: "account_no_detail_basis",
+					sample_days: 5,
+					as_of_ms: NOW,
+				},
+				limits: [
+					spendLimit({
+						id: "openrouter:spend",
+						label: "Key spend",
+						amount: { used: 100 },
+					}),
+				],
+			}),
+			hint: ACCOUNT_RUN_RATE_HINT,
+			dailyText: "4.50 USD/day",
+			monthlyText: "135.00 USD/mo",
+			rowCount: 1,
+		},
+	];
+
+	for (const { reportEntry, hint, dailyText, monthlyText, rowCount } of cases) {
+		const markup = renderDialog({
+			payload: spendPayload([reportEntry]),
+			now: NOW,
+		});
+		const rendered = text(markup);
+		const doc = new JSDOM(markup).window.document;
+		const card = doc.querySelector("section");
+		const ul = card.querySelector("ul");
+		assert.ok(ul);
+		assert.equal(ul.children.length, rowCount);
+		assert.equal(ul.querySelectorAll(":scope > li").length, rowCount);
+		assert.ok([...ul.children].every((el) => el.tagName === "LI"));
+		assert.equal(
+			ul.querySelectorAll(RUN_RATE_GROUP).length,
+			0,
+			"fallback lane never sits inside <ul>",
+		);
+		assert.equal(
+			card.querySelectorAll("li").length,
+			rowCount,
+			"no stray <li> is rendered outside <ul>",
+		);
+		const groups = card.querySelectorAll(RUN_RATE_GROUP);
+		assert.equal(groups.length, 1, "fallback lane renders exactly once");
+		const wrapper = groups[0].parentElement;
+		assert.equal(wrapper.tagName, "DIV");
+		assert.equal(wrapper.closest("ul"), null);
+		assert.equal(wrapper.getAttribute("title"), hint);
+		assertRunRateGroup({
+			group: groups[0],
+			doc,
+			hint,
+			dailyText,
+			monthlyText,
+		});
+		assert.doesNotMatch(
+			rendered,
+			/unmatched_key_basis|account_no_detail_basis/,
+		);
+	}
+});
+
+test("UsageDialog omits run-rate lane when spend_run_rate is null, absent, or invalid", () => {
 	const baseLimits = [
 		spendLimit({
 			id: "radient:key-spend",
@@ -2855,13 +3275,200 @@ test("UsageDialog omits run-rate footer when spend_run_rate is null, absent, or 
 		const rendered = text(markup);
 		assert.doesNotMatch(rendered, /Daily run rate/);
 		assert.doesNotMatch(rendered, /Monthly run rate/);
-		assert.equal(
-			new JSDOM(markup).window.document.querySelector(RUN_RATE_GROUP),
-			null,
-		);
+		const doc = new JSDOM(markup).window.document;
+		assert.equal(doc.querySelector(RUN_RATE_GROUP), null);
+		// Only the real spend row's <li> exists.
+		assert.equal(doc.querySelectorAll("li").length, 1);
 		// The spend row itself and the window tally still render unchanged.
 		assert.match(rendered, /Key spend/);
 		assert.match(rendered, /84\.20 USD/);
 		assert.match(rendered, /1 window/);
+	}
+});
+
+const DETAIL_HINT_TEXT =
+	"Rough estimate from OpenAI of how many messages your remaining extra credits can buy. Actual counts vary.";
+const DETAIL_HINT_TRIGGER = '[data-testid="detail-hint-trigger"]';
+
+const detailHintReport = () =>
+	spendReport({
+		provider: "openai",
+		identity: "damian.tran@minervaai.io",
+		limits: [
+			spendLimit({
+				id: "openai:credits",
+				label: "Extra credits",
+				window: "lifetime",
+				status: "ok",
+				paid_fallback: true,
+				available: true,
+				amount: { remaining: 625, unit: "credits" },
+				detail: "~15,625–81,250 local messages · ~1,200–3,000 cloud tasks",
+				detail_hint: DETAIL_HINT_TEXT,
+			}),
+			spendLimit({
+				id: "openai:weekly",
+				label: "7 day",
+				window: "weekly",
+				status: "ok",
+				amount: { used_fraction: 0 },
+				detail: "~4,000 local messages per week",
+			}),
+			spendLimit({
+				id: "openai:no-detail",
+				label: "5 hour",
+				window: "five_hour",
+				status: "ok",
+				amount: { used_fraction: 0.2 },
+				detail: "",
+				detail_hint: DETAIL_HINT_TEXT,
+			}),
+		],
+	});
+
+test("LimitRowView renders detail hint trigger only beside non-empty detail", () => {
+	const markup = renderDialog({
+		payload: spendPayload([detailHintReport()]),
+		now: NOW,
+	});
+	const doc = new JSDOM(markup).window.document;
+	const ul = doc.querySelector("ul");
+	assert.ok(ul, "report rows render inside a <ul>");
+	// Only row 1 has both detail and detail_hint: row 2 has detail but no hint,
+	// and row 3 has a stray hint but empty detail (no detail row, no orphan icon).
+	assert.equal(ul.children.length, 3);
+	assert.equal(ul.querySelectorAll(":scope > li").length, 3);
+	for (const child of ul.children) assert.equal(child.tagName, "LI");
+
+	const triggers = ul.querySelectorAll(DETAIL_HINT_TRIGGER);
+	assert.equal(triggers.length, 1, "exactly one hint trigger renders");
+	const [fundedLi, weeklyLi, noDetailLi] = ul.querySelectorAll(":scope > li");
+
+	const trigger = fundedLi.querySelector(DETAIL_HINT_TRIGGER);
+	assert.ok(trigger, "funded row renders its hint trigger");
+	assert.equal(trigger.tagName, "SPAN");
+	assert.equal(trigger.getAttribute("tabindex"), "0");
+	assert.equal(trigger.getAttribute("aria-label"), DETAIL_HINT_TEXT);
+	assert.equal(
+		trigger.hasAttribute("title"),
+		false,
+		"no native title tooltip stacks on the Radix tooltip",
+	);
+	assert.equal(
+		trigger.hasAttribute("role"),
+		false,
+		"passive trigger has no button role",
+	);
+	assert.ok(trigger.querySelector("svg"), "trigger draws an info icon");
+
+	const detailSpan = fundedLi.querySelector(":scope > span.col-span-4");
+	assert.ok(detailSpan, "detail wrapper renders");
+	assert.ok(
+		detailSpan.contains(trigger),
+		"hint icon sits inside the detail line",
+	);
+	const detailText = detailSpan.querySelector("span[title]");
+	assert.ok(detailText, "detail text span renders");
+	assert.equal(
+		detailText.getAttribute("title"),
+		"~15,625–81,250 local messages · ~1,200–3,000 cloud tasks",
+	);
+	assert.equal(
+		detailText.textContent,
+		"~15,625–81,250 local messages · ~1,200–3,000 cloud tasks",
+	);
+
+	assert.equal(weeklyLi.querySelector(DETAIL_HINT_TRIGGER), null);
+	assert.match(weeklyLi.textContent, /~4,000 local messages per week/);
+	assert.equal(noDetailLi.querySelector(DETAIL_HINT_TRIGGER), null);
+	assert.equal(noDetailLi.querySelector("span.col-span-4"), null);
+});
+
+test("detail hint tooltip opens on keyboard focus and dismisses on Escape", async () => {
+	const client = newClient();
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	const tooltipPanel = () => document.querySelector("[data-lo-tooltip-panel]");
+	const findPanelWithHint = () => {
+		const panel = tooltipPanel();
+		return panel?.textContent?.includes(DETAIL_HINT_TEXT) ? panel : null;
+	};
+	const waitFor = async (predicate, label) => {
+		const deadline = Date.now() + 500;
+		while (Date.now() < deadline) {
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			if (predicate()) return;
+		}
+		assert.ok(predicate(), `${label} within 500ms`);
+	};
+
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(UsageDialog, {
+						onClose: () => undefined,
+						onFetchLive: () => undefined,
+						now: NOW,
+						payload: spendPayload([detailHintReport()]),
+					}),
+				),
+			);
+		});
+
+		const trigger = host.querySelector(DETAIL_HINT_TRIGGER);
+		assert.ok(trigger, "mounted dialog renders the hint trigger");
+		assert.equal(tooltipPanel(), null, "tooltip panel is closed before focus");
+
+		await act(async () => {
+			trigger.focus();
+			trigger.dispatchEvent(
+				new dom.window.FocusEvent("focusin", { bubbles: true }),
+			);
+		});
+		await waitFor(
+			findPanelWithHint,
+			"focus opens tooltip with detail_hint text",
+		);
+		assert.equal(
+			document.activeElement,
+			trigger,
+			"keyboard focus stays on the trigger while the hint is open",
+		);
+		// Radix wires aria-describedby to the open tooltip content for screen readers.
+		const describedBy = trigger.getAttribute("aria-describedby");
+		if (describedBy) {
+			assert.ok(
+				document
+					.getElementById(describedBy)
+					?.textContent?.includes(DETAIL_HINT_TEXT),
+				"aria-describedby resolves to the open tooltip content",
+			);
+		}
+
+		await act(async () => {
+			trigger.dispatchEvent(
+				new dom.window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		await waitFor(() => !tooltipPanel(), "Escape dismisses the tooltip");
+	} finally {
+		await act(async () => {
+			if (document.activeElement instanceof dom.window.HTMLElement) {
+				document.activeElement.blur();
+			}
+			root.unmount();
+		});
+		host.remove();
+		client.clear();
 	}
 });
