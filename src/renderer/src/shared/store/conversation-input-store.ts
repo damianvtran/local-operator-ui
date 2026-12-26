@@ -352,7 +352,9 @@ function foldReturn(
 			returnedChipIds.push(kept.id);
 			continue;
 		}
-		const minted = { id: mintId(), path };
+		// Edit can outlive the original claim. Its own persisted chip needs
+		// the digest too, even though the live preview still uses the URL.
+		const minted = { id: mintId(), path, ...draftPreviews.get(path) };
 		returnedChips.push(minted);
 		returnedChipIds.push(minted.id);
 	}
@@ -772,18 +774,8 @@ type ConversationInputStoreState = {
 		record?: boolean,
 	) => void;
 
-	/**
-	 * The send landed: nothing is in flight or waiting to be reconciled.
-	 *
-	 * `retain` names staged image preview URLs the caller still owns after this
-	 * settle - a FAILED draft's claim keeps its pictures (`draft-claim-media.ts`
-	 * states the 2026-12-25 report). They stay registered so `Edit` and a retry
-	 * can read them; a landed send or a discard omits the argument and releases.
-	 */
-	settleInFlight: (
-		conversationIds: readonly string[],
-		retain?: readonly string[],
-	) => void;
+	/** A completed attempt no longer holds its own copy of the payload. */
+	settleInFlight: (conversationIds: readonly string[]) => void;
 
 	/**
 	 * Hand an unconfirmed message back to its composer.
@@ -1334,9 +1326,45 @@ if (
 	});
 }
 
-/**
- * Zustand store implementation
- */
+/** Discard hands even unsent chips to the undo snapshot until it expires. */
+export function composerPreviewPaths(row: ConversationInputState): string[] {
+	return [
+		...(row.attachments ?? []).map((chip) => chip.path),
+		...(row.inFlight?.attachments ?? []),
+	];
+}
+
+// Edit can put a claim's URL in a second row (even under a different identity).
+// Release only after the write, when both stores' remaining owners are visible.
+export type DraftPreviews = Map<
+	string,
+	Pick<Attachment, "digest" | "mimeType" | "bytes"> | undefined
+>;
+let draftPreviews: DraftPreviews = new Map();
+
+function releaseUnusedPreviews(paths: Iterable<string>): void {
+	const candidates = new Set<string>();
+	for (const path of paths) {
+		if (path.startsWith("blob:") && !draftPreviews.has(path))
+			candidates.add(path);
+	}
+	if (!candidates.size) return;
+	for (const row of Object.values(
+		useConversationInputStore.getState().inputByConversation,
+	)) {
+		for (const path of composerPreviewPaths(row)) candidates.delete(path);
+		if (!candidates.size) return;
+	}
+	for (const path of candidates) releaseStagedImagePreview(path);
+}
+
+/** The composer sees no session state, just preview URLs and their durable refs. */
+export function setDraftPreviewOwners(next: DraftPreviews): void {
+	const previous = draftPreviews;
+	draftPreviews = next;
+	releaseUnusedPreviews(previous.keys());
+}
+
 export const useConversationInputStore = create<ConversationInputStoreState>()(
 	persist(
 		(set, get) => ({
@@ -1524,17 +1552,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 						},
 					},
 				});
-				// Revoke staged `blob:` object URLs on chip removal unless another
-				// entry still references the exact same URL.
-				const stillReferenced = new Set<string>([
-					...remaining.map((a) => a.path),
-					...(existing.inFlight?.attachments ?? []),
-				]);
-				for (const chip of removed) {
-					if (!stillReferenced.has(chip.path)) {
-						releaseStagedImagePreview(chip.path);
-					}
-				}
+				releaseUnusedPreviews(removed.map((chip) => chip.path));
 			},
 
 			clearAttachments: (conversationId) => {
@@ -1550,12 +1568,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 						},
 					},
 				});
-				const inFlightSet = new Set(existing.inFlight?.attachments ?? []);
-				for (const chip of removed) {
-					if (!inFlightSet.has(chip.path)) {
-						releaseStagedImagePreview(chip.path);
-					}
-				}
+				releaseUnusedPreviews(removed.map((chip) => chip.path));
 			},
 
 			setCurrentInput: (
@@ -1829,31 +1842,19 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 				});
 			},
 
-			settleInFlight: (conversationIds, retain) => {
+			settleInFlight: (conversationIds) => {
 				const rows = { ...get().inputByConversation };
 				const toRelease: string[] = [];
-				const retained = retain ? new Set(retain) : null;
 				let changed = false;
 				for (const id of conversationIds) {
 					const row = rows[id];
 					if (!row || (!row.inFlight && !row.returned)) continue;
-					const activePaths = new Set(row.attachments.map((a) => a.path));
-					for (const path of row.inFlight?.attachments ?? []) {
-						if (
-							path.startsWith("blob:") &&
-							!activePaths.has(path) &&
-							!retained?.has(path)
-						) {
-							toRelease.push(path);
-						}
-					}
+					toRelease.push(...(row.inFlight?.attachments ?? []));
 					rows[id] = { ...row, inFlight: undefined, returned: undefined };
 					changed = true;
 				}
 				if (changed) set({ inputByConversation: rows });
-				for (const path of toRelease) {
-					releaseStagedImagePreview(path);
-				}
+				releaseUnusedPreviews(toRelease);
 			},
 
 			returnInFlight: (from, to) => {
@@ -2071,6 +2072,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 								: kept,
 					},
 				});
+				releaseUnusedPreviews(composerPreviewPaths(row));
 			},
 
 			dismissLateDelivery: (conversationId) => {
@@ -2120,6 +2122,7 @@ export const useConversationInputStore = create<ConversationInputStoreState>()(
 						},
 					},
 				});
+				releaseUnusedPreviews(composerPreviewPaths(row));
 			},
 
 			/*

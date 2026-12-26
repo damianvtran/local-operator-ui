@@ -13,10 +13,9 @@
  * The fix has two halves, both here because both are pure state-to-state
  * mappings:
  *
- *  - `claimAttachmentPaths` names the URLs a draft claim still points at, so
- *    the store can keep their staged previews alive across the failed settle
- *    (`settleInFlight(ids, retain)`) and release them only when the draft
- *    actually ends (a landed retry, a discard).
+ *  - `claimAttachmentPaths` names the URLs still pinned by a draft or its
+ *    undo snapshot. Edit may share them with the composer. Whichever owner
+ *    leaves last releases the preview.
  *  - `durableClaimAttachments` rewrites those ephemeral URLs to the persisted
  *    `artifact:<digest>` spelling the app already uses for composer image
  *    chips, so a failed draft that crosses a reload keeps its image instead of
@@ -59,7 +58,7 @@ function isImageAttachment(attachment: string): boolean {
 }
 
 /**
- * The persisted, reload-safe spelling of a failed claim's attachments.
+ * Match a claim's images to its attachment slots for both persistence and Edit.
  *
  * `images` is the attempt's pinned `submittedImages` — the same order the
  * encoder built it in (one entry per image attachment, including disk paths),
@@ -68,26 +67,38 @@ function isImageAttachment(attachment: string): boolean {
  * `data:` image can become; an inline-only upload (no `image_refs` capability)
  * has no digest and is left as it was, for the caller to strip as before.
  */
+export function claimImageRefs(
+	attachments: readonly string[],
+	images: readonly ChatImage[] | undefined,
+) {
+	let cursor = 0;
+	return attachments.map((attachment) => {
+		if (!isImageAttachment(attachment)) return undefined;
+		const image = images?.[cursor++];
+		return image && "digest" in image && typeof image.digest === "string"
+			? image
+			: undefined;
+	});
+}
+
 export function durableClaimAttachments(
 	attachments: readonly string[],
 	images: readonly ChatImage[] | undefined,
 ): string[] {
 	if (!images?.length) return [...attachments];
-	let cursor = 0;
-	return attachments.map((attachment) => {
-		if (!isImageAttachment(attachment)) return attachment;
-		const image = images[cursor++];
-		if (!image || !("digest" in image) || typeof image.digest !== "string")
-			return attachment;
-		if (!EPHEMERAL_IMAGE.test(attachment)) return attachment;
-		return `${STAGED_IMAGE_REF_PREFIX}${image.digest}`;
+	const refs = claimImageRefs(attachments, images);
+	return attachments.map((attachment, index) => {
+		const image = refs[index];
+		return image && EPHEMERAL_IMAGE.test(attachment)
+			? `${STAGED_IMAGE_REF_PREFIX}${image.digest}`
+			: attachment;
 	});
 }
 
 /**
  * Every URL a claim still points at: the failed attempt's attachments plus the
- * resolution's record of the same message. The store retains these staged
- * previews through a failed settle and releases them when the claim ends.
+ * resolution's record of the same message. They stay pinned independently
+ * of the composer's chips and in-flight rows.
  */
 export function claimAttachmentPaths(
 	draft: Pick<ChatDraft, "submittedAttachments" | "undelivered"> | undefined,

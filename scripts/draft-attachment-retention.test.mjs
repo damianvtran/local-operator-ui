@@ -44,6 +44,7 @@ const values = new Map();
 const RE_DESKTOP_API = /@shared\/api\/local-operator\/desktop-api/;
 const RE_ECHO_HOOK = /@shared\/hooks\/use-canonical-session/;
 const RE_ANY = /.*/;
+const RAW_IMAGE = /blob:|data_b64|R0lGODlh/;
 globalThis.localStorage = {
 	getItem: (key) => values.get(key) ?? null,
 	setItem: (key, value) => values.set(key, value),
@@ -79,9 +80,9 @@ globalThis.window = {
 				success: true,
 				attachment: {
 					digest: DIGEST,
-					mime_type: "image/png",
-					bytes: 4,
-					name: "pasted-image.png",
+					mime_type: source.mimeType,
+					bytes: source.bytes.byteLength,
+					name: source.name,
 				},
 			};
 		},
@@ -232,6 +233,7 @@ function reset() {
 		activeSessionId: null,
 		activeDraftKey: null,
 		drafts: {},
+		draftsUndo: null,
 		validatingSessionId: null,
 		error: null,
 	});
@@ -256,8 +258,11 @@ function draftRow(key) {
  * composer's attachment list into the wire's two halves, then admit the draft.
  * Returns the preview URL and the first attempt's wire images.
  */
-async function press(draftKey, { failWithDeadline = true } = {}) {
-	const preview = stageImagePreviewUpload(shotFile());
+async function press(
+	draftKey,
+	{ failWithDeadline = true, file = shotFile() } = {},
+) {
+	const preview = stageImagePreviewUpload(file);
 	assert.ok(preview, "stageImagePreviewUpload returned a preview URL");
 	assert.equal(preview.startsWith("blob:"), true);
 	const previewRef = await stagedImagePreviewPromise(preview);
@@ -359,38 +364,177 @@ test("a failed send keeps its staged preview, so Send again can encode the scree
 	);
 });
 
-test("Edit hands the screenshot back as a live chip whose re-send still encodes", async () => {
+async function timedOutEdit() {
 	reset();
 	const key = useCanonicalSessionsStore.getState().stageDraft(undefined, true);
 	const { preview, admitted } = await press(key);
 	await assert.rejects(admitted);
-
 	const draft = draftRow(key);
-	const identity = composerIdentityFor(key, draft.sessionId);
-	// The row's `Edit` is `returnPayload(identity, deliveryTurn)` - text and the
-	// claim's own attachment list.
-	useConversationInputStore.getState().returnPayload(identity, {
+	const id = composerIdentityFor(key, draft.sessionId);
+	const input = useConversationInputStore.getState();
+	input.returnPayload(id, {
 		text: draft.submittedText,
-		attachments: [...draft.submittedAttachments],
+		attachments: draft.submittedAttachments,
 		replies: [],
 	});
-	const row =
-		useConversationInputStore.getState().inputByConversation[identity];
+	const row = () =>
+		useConversationInputStore.getState().inputByConversation[id];
 	assert.deepEqual(
-		row.attachments.map((chip) => chip.path),
+		row().attachments.map((chip) => chip.path),
 		[preview],
-		"the returned chip is the staged preview the failed send kept",
 	);
-	const reencoded = await encodeAttachments(
-		row.attachments.map((chip) => chip.path),
-		row.currentInput,
+	const retry = async () => {
+		const attachments = draft.submittedAttachments;
+		const { images, failures } = await encodeAttachments(attachments, TEXT, {
+			imageRefs: true,
+		});
+		assert.deepEqual(failures, []);
+		responses.push({});
+		await admitChatDraft(key, {
+			text: TEXT,
+			attachments,
+			images,
+			mode: "prompt",
+			cwd: "/tmp",
+		});
+		assert.equal(draftRow(key), undefined);
+	};
+	return { input, id, preview, row, retry };
+}
+
+test("Edit hands the screenshot back as a live chip whose re-send still encodes", async () => {
+	const { row } = await timedOutEdit();
+	const encoded = await encodeAttachments(
+		row().attachments.map((chip) => chip.path),
+		row().currentInput,
 		{ imageRefs: true },
 	);
-	assert.deepEqual(reencoded.failures, []);
-	assert.equal(reencoded.images[0].digest, DIGEST);
+	assert.deepEqual(encoded.failures, []);
+	assert.equal(encoded.images[0].digest, DIGEST);
+});
+
+test("removing an edited chip leaves the timed-out original retryable", async () => {
+	const { input, id, row, preview, retry } = await timedOutEdit();
+	input.removeAttachment(id, row().attachments[0].id);
+	await retry();
+	await assert.rejects(fetch(preview));
+});
+
+test("retrying the original leaves a changed Edit sendable until Clear", async () => {
+	const { input, id, row, preview, retry } = await timedOutEdit();
+	input.setCurrentInput(id, "a different message");
+	await retry();
+	assert.equal(row().currentInput, "a different message");
+	const encoded = await encodeAttachments(
+		row().attachments.map((chip) => chip.path),
+		row().currentInput,
+		{ imageRefs: true },
+	);
+	assert.deepEqual(encoded.failures, []);
+	assert.equal(encoded.images[0].digest, DIGEST);
+	flushComposerDraftPersist();
+	const saved = JSON.parse(values.get("conversation-input-store")).state
+		.inputByConversation[id];
+	assert.deepEqual(saved.attachments, [
+		{
+			id: row().attachments[0].id,
+			path: `artifact:${DIGEST}`,
+			digest: DIGEST,
+			mimeType: "image/png",
+			bytes: shotFile().size,
+		},
+	]);
+	input.clearComposer(id);
+	await assert.rejects(fetch(preview));
+});
+
+test("a server receipt retires the failed claim's staged bytes", async () => {
+	reset();
+	const store = useCanonicalSessionsStore.getState();
+	const key = store.stageDraft(undefined, true);
+	const { preview, admitted } = await press(key);
+	await assert.rejects(admitted);
+	store.resolveHeldFromServer(
+		SESSION,
+		[{ id: draftRow(key).admissionRequestId }],
+		false,
+	);
+	assert.equal(draftRow(key).submittedText, undefined);
+	await assert.rejects(fetch(preview));
+});
+
+test("discard keeps staged bytes for Undo only until its offer is replaced", async () => {
+	reset();
+	const store = useCanonicalSessionsStore.getState();
+	const key = store.stageDraft(undefined, true);
+	const { preview, admitted } = await press(key);
+	await assert.rejects(admitted);
+	store.discardDraft(key);
+	assert.equal((await fetch(preview)).ok, true);
+	store.restoreDraftsUndo();
+	assert.equal(draftRow(key).submittedAttachments[0], preview);
+	assert.equal((await fetch(preview)).ok, true);
+	store.discardDrafts([key]);
+	const second = store.stageDraft(undefined, true);
+	const unsent = stageImagePreviewUpload(shotFile());
+	useConversationInputStore
+		.getState()
+		.addAttachment(second, { id: "next", path: unsent });
+	store.discardDraft(second);
+	await assert.rejects(fetch(preview));
+	assert.equal((await fetch(unsent)).ok, true);
+	store.setDraftsUndo(null);
+	await assert.rejects(fetch(unsent));
 });
 
 /* ------------------------------------------------------------- 2. persistence */
+
+// As in chat-page's send(), not the pre-upload's warm metadata cache.
+function seedImageRefs(draft) {
+	for (const image of draft.submittedImages ?? []) {
+		if ("digest" in image)
+			rememberPersistedImageRefMeta(image.digest, image.mime_type, image.bytes);
+	}
+}
+
+test("cold Edit after proven non-delivery keeps GIF MIME and size, not the File", async () => {
+	reset();
+	const store = useCanonicalSessionsStore.getState();
+	const key = store.stageDraft(undefined, true);
+	const gif = Buffer.from(
+		"R0lGODlhAQABAIAAAAAAAP///ywAAAAAAQABAAACAUwAOw==",
+		"base64",
+	);
+	const file = new File([gif], "tiny.gif", { type: "image/gif" });
+	const { preview, admitted } = await press(key, { file });
+	await assert.rejects(admitted);
+	const first = draftRow(key).admissionRequestId;
+	store.resolveHeldFromServer(SESSION, [{ id: "older", ts: 1 }], true);
+	assert.equal(draftRow(key).undelivered?.recordId, first);
+	assert.notEqual(draftRow(key).admissionRequestId, first);
+	await assert.rejects(fetch(preview));
+	assert.doesNotMatch(values.get("canonical-sessions-storage"), RAW_IMAGE);
+	__resetStagedImagePreviews();
+	await useCanonicalSessionsStore.persist.rehydrate();
+	const { text, attachments } = draftRow(key).undelivered;
+	assert.deepEqual(attachments, [`artifact:${DIGEST}`]);
+	const id = composerIdentityFor(key, SESSION);
+	useConversationInputStore
+		.getState()
+		.returnPayload(id, { text, attachments, replies: [] });
+	store.updateDraft(key, { undelivered: undefined });
+	seedImageRefs(draftRow(key));
+	const row = useConversationInputStore.getState().inputByConversation[id];
+	const encoded = await encodeAttachments(
+		row.attachments.map((chip) => chip.path),
+		text,
+		{ imageRefs: true },
+	);
+	assert.deepEqual(encoded.failures, []);
+	assert.deepEqual(encoded.images, [
+		{ digest: DIGEST, mime_type: file.type, bytes: file.size },
+	]);
+});
 
 test("a failed claim persists a durable artifact attachment, not an empty list", async () => {
 	reset();
@@ -408,7 +552,7 @@ test("a failed claim persists a durable artifact attachment, not an empty list",
 		"the blob URL is rewritten to the digest spelling a reload can still resolve",
 	);
 	assert.deepEqual(stored.submittedImages, [
-		{ digest: DIGEST, mime_type: "image/png", bytes: 4 },
+		{ digest: DIGEST, mime_type: "image/png", bytes: shotFile().size },
 	]);
 	assert.equal(
 		persisted.drafts[key].submittedAttachments.includes(preview),
@@ -500,11 +644,7 @@ test("a reloaded failed draft retries with its screenshot and reuses its convers
 		"the old blob URL is dead",
 	);
 
-	// `send()` seeds the encoder's metadata from the claim before encoding.
-	for (const image of reloaded.submittedImages ?? []) {
-		if ("digest" in image)
-			rememberPersistedImageRefMeta(image.digest, image.mime_type, image.bytes);
-	}
+	seedImageRefs(reloaded);
 	const encoded = await encodeAttachments(
 		reloaded.submittedAttachments,
 		reloaded.submittedText,
@@ -512,7 +652,7 @@ test("a reloaded failed draft retries with its screenshot and reuses its convers
 	);
 	assert.deepEqual(encoded.failures, []);
 	assert.deepEqual(encoded.images, [
-		{ digest: DIGEST, mime_type: "image/png", bytes: 4 },
+		{ digest: DIGEST, mime_type: "image/png", bytes: shotFile().size },
 	]);
 
 	// `Send again` after the reload: the unchanged payload replays under the same
@@ -564,7 +704,9 @@ test("a failed claim that lands on retry releases its retained preview", async (
 		{
 			text: TEXT,
 			attachments: [preview],
-			images: [{ digest: DIGEST, mime_type: "image/png", bytes: 4 }],
+			images: [
+				{ digest: DIGEST, mime_type: "image/png", bytes: shotFile().size },
+			],
 			mode: "prompt",
 			cwd: "/tmp",
 		},

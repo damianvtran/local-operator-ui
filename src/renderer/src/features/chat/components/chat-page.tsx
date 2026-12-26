@@ -2784,6 +2784,14 @@ function SessionPanel({
 			 * small metadata registry from it here keeps a retried or edited draft's
 			 * reference byte-identical to what the first attempt uploaded.
 			 */
+			// An Edit can still be in the box after the original retry landed.
+			const chips =
+				useConversationInputStore.getState().inputByConversation[identity]
+					?.attachments;
+			for (const chip of chips ?? []) {
+				if (chip.digest)
+					rememberPersistedImageRefMeta(chip.digest, chip.mimeType, chip.bytes);
+			}
 			for (const image of previous?.submittedImages ?? []) {
 				if ("digest" in image)
 					rememberPersistedImageRefMeta(

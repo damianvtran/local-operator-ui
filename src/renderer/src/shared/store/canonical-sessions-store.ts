@@ -27,8 +27,11 @@ import {
  */
 import {
 	type ConversationInputState,
+	type DraftPreviews,
 	composerHasUnsentPayload,
+	composerPreviewPaths,
 	hasPendingAttachmentIntake,
+	setDraftPreviewOwners,
 	useConversationInputStore,
 } from "@shared/store/conversation-input-store";
 import { type StateCreator, create } from "zustand";
@@ -91,6 +94,7 @@ import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
 import { findQuoteSpans } from "../../features/chat/components/quote-composer";
 import {
 	claimAttachmentPaths,
+	claimImageRefs,
 	durableClaimAttachments,
 } from "../../features/chat/draft-claim-media";
 import { draftModelForWire } from "../../features/chat/draft-selection";
@@ -123,7 +127,6 @@ import {
 	type AdmissionSeam,
 	MESSAGE_BUDGET_CODE,
 } from "../../features/chat/utils/message-budget";
-import { releaseStagedImagePreview } from "../../features/chat/utils/staged-image-meta";
 import {
 	type PeerDeviceFact,
 	applyPeerDeviceFact,
@@ -2561,24 +2564,6 @@ function settleSendComposerRecords(key: string, sessionId: string): void {
 }
 
 /**
- * Release the staged image previews a draft claim still pins.
- *
- * A failed send keeps its `blob:` previews registered so `Send again` and
- * `Edit` can read the picture again (`draft-claim-media.ts`). A landed retry
- * (`finishDraft`) ends the claim for good and releases them. A discard does
- * NOT call this: its undo offer can put the failed claim back within its
- * window, and a restored claim whose preview had been revoked would be the
- * "could not be read" bug again. A no-op for disk paths and durable
- * `artifact:` references, neither of which has a preview to revoke.
- */
-function releaseClaimAttachmentPreviews(
-	draft: Pick<ChatDraft, "submittedAttachments" | "undelivered"> | undefined,
-): void {
-	for (const path of claimAttachmentPaths(draft))
-		if (path.startsWith("blob:")) releaseStagedImagePreview(path);
-}
-
-/**
  * Move a message the PREVIOUS release held outside the composer back into it.
  *
  * The released app kept an unconfirmed message in a separate claim on the draft
@@ -4483,19 +4468,8 @@ export async function admitChatDraft(
 			paintIdentity && paintIdentity !== composerTo
 				? [paintIdentity, composerTo]
 				: [composerTo];
-		/*
-		 * A FAILED CLAIM KEEPS ITS PICTURES (operator report, 2026-12-25). The
-		 * in-flight record is still settled - the box must not get a second copy and
-		 * a reload must not fold it - but the staged `blob:` previews this payload
-		 * pointed at stay registered: the draft's `submittedAttachments` still holds
-		 * those URLs, and the row's `Send again` / `Edit` re-encode from them.
-		 * Releasing here is what made a retry report "Pasted image could not be read
-		 * (it may have been moved or deleted)" and forced a re-paste. A landed retry
-		 * (`finishDraft`) and a discard release them instead.
-		 */
-		useConversationInputStore
-			.getState()
-			.settleInFlight(settleIds, input.attachments);
+		// The claim owns its pictures independently of the in-flight record.
+		useConversationInputStore.getState().settleInFlight(settleIds);
 		if (paintIdentity && paintIdentity !== composerTo)
 			useConversationInputStore
 				.getState()
@@ -10192,12 +10166,6 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					});
 			},
 			finishDraft: (key, sessionId) => {
-				/*
-				 * The claim is ending because its message landed - so the staged
-				 * previews a failed attempt kept alive are done, and the retry's own
-				 * settle below has no `inFlight` record left to find them by.
-				 */
-				releaseClaimAttachmentPreviews(get().drafts[key]);
 				set((state) => {
 					/*
 					 * The remembered seam goes with the row it belonged to (see
@@ -10664,6 +10632,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 								...(delivered
 									? {}
 									: {
+											// Edit retires `undelivered` before send() runs. Keep only
+											// the digest refs here so a cold encoder still knows MIME
+											// and size; the rotated request below is not a replay.
+											submittedImages: _images?.filter(isChatImageRef),
 											undelivered: {
 												recordId,
 												text: _text ?? "",
@@ -11348,3 +11320,37 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 		},
 	),
 );
+
+// Reconcile after the atomic draft/undo write, not at individual exit doors:
+// a server verdict can retire a claim without finishDraft, and discard moves
+// ownership to Undo until it is restored, replaced or dismissed.
+useCanonicalSessionsStore.subscribe(({ drafts, draftsUndo }, previous) => {
+	if (drafts === previous.drafts && draftsUndo === previous.draftsUndo) return;
+	const owned: DraftPreviews = new Map();
+	const retain = (draft: ChatDraft) => {
+		const paths = claimAttachmentPaths(draft);
+		if (!paths.some((path) => path.startsWith("blob:"))) return;
+		const refs = claimImageRefs(paths, draft.submittedImages);
+		paths.forEach((path, index) => {
+			if (!path.startsWith("blob:")) return;
+			const ref = refs[index];
+			owned.set(
+				path,
+				ref
+					? { digest: ref.digest, mimeType: ref.mime_type, bytes: ref.bytes }
+					: owned.get(path),
+			);
+		});
+	};
+	for (const draft of Object.values(drafts)) retain(draft);
+	if (draftsUndo) {
+		for (const draft of Object.values(draftsUndo.drafts)) retain(draft);
+		for (const row of Object.values(draftsUndo.composer)) {
+			for (const path of composerPreviewPaths(row)) {
+				if (path.startsWith("blob:") && !owned.has(path))
+					owned.set(path, undefined);
+			}
+		}
+	}
+	setDraftPreviewOwners(owned);
+});
