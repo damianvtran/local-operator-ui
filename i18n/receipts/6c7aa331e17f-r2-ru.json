@@ -1,0 +1,39 @@
+{
+ "auditor": "i18n-auditor",
+ "model": "radient/auto",
+ "instance": "6c7aa331e17f-r2-ru",
+ "locale": "ru",
+ "namespace": "ui.chat.pickers",
+ "status": "passed",
+ "date": "2026-12-26",
+ "sha256": {
+  "en": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+  "ru": "e9310f82c1b129dafe0bca4f0ce6965bf914b4b6de82333171bd6c77b3a08117"
+ },
+ "findings": [
+  {
+   "severity": "nit",
+   "key": "ui.chat.pickers.models.set_current_default",
+   "current": "Задать текущую модель по умолчанию для новых сессий",
+   "reason": "EN 'Also' ('Также') is dropped to fit the 396 px label box (with 'Также' the line measures 448.24 px). The action is intact and the wording matches the shipped set_as_default plus 'для новых сессий'."
+  }
+ ],
+ "independence": "Independent re-audit: the auditor wrote none of these translations and edited nothing in the catalogues. Translated by i18n-translator (separate session, radient/auto); audited here by i18n-auditor (radient/auto) in session 6c7aa331e17f.",
+ "scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) plus the label-fit fix at 70b605b56c for set_current_default/set_default_compact; both values re-measured against the 396 px / 228 px switch-row label boxes (system-ui 14px/400).",
+ "measurements": {
+  "method": "DOM probe: getBoundingClientRect().width of nowrap inline-block spans, system-ui/-apple-system/Segoe UI/Roboto 14px/400, in the Local Operator desktop app browser host (Chrome 156, DPR 2); probe reproduced the round-1 baseline values to 0.01 px",
+  "labels": [
+   "ui.chat.pickers.models.set_current_default",
+   "ui.chat.pickers.models.set_default_compact"
+  ],
+  "box_px": {
+   "set_current_default": 396,
+   "set_default_compact": 228
+  },
+  "measured_px": {
+   "set_current_default": 388.88,
+   "set_default_compact": 223.94
+  },
+  "source": "limits from metrics-modern.json (operator-all-dark 472 px frame -> 396 px label box; operator-narrow-320-dark 304 px frame -> 228 px compact label box)"
+ }
+}

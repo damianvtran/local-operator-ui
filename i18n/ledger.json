@@ -8231,31 +8231,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "4e8f90b5d0da51ed83bfd0bbb12e26a3625f18156f416dc2703b7efaaf1ac69c",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "0840ac112fdae76415e6b3719f1dad4ea8feeb923c4fce0ddcfd87edaa6480bd",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "kimi/k3.2-flash",
-				"date": "2026-12-25",
-				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-25",
+					"model": "radient/auto",
+					"date": "2026-12-26",
 					"result": "clean-with-findings",
-					"instance": "sms-audit-es-20261225",
+					"instance": "6c7aa331e17f-r2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 1,
+						"minor": 0,
 						"nit": 1
 					},
-					"receipt": "i18n/receipts/sms-audit-es-20261225.json",
-					"receipt_sha256": "aee2042f538e37e2234ddacff724da84e13658ba651abd44b43fda3c52806642",
-					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
-					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+					"receipt": "i18n/receipts/6c7aa331e17f-r2-es.json",
+					"receipt_sha256": "7c77992b684d32fce747e97767a2bf1187ae4cf24eb8ec784bfa1930c6470550",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
+					"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (384.78/217.35). NIT: 'tambien' dropped from set_current_default to fit; action intact."
 				}
 			],
 			"status": "audited",
@@ -8485,6 +8485,30 @@
 							"receipt": "i18n/receipts/de70da59e3cb-r1-es.json",
 							"receipt_sha256": "82bde7a354a7d635bef38475dc1ce6b79635f89aa7aa41071ff2f461ed5ceb44",
 							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "4e8f90b5d0da51ed83bfd0bbb12e26a3625f18156f416dc2703b7efaaf1ac69c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-25",
+							"result": "clean-with-findings",
+							"instance": "sms-audit-es-20261225",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 1,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/sms-audit-es-20261225.json",
+							"receipt_sha256": "aee2042f538e37e2234ddacff724da84e13658ba651abd44b43fda3c52806642",
+							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 						}
 					],
 					"status": "audited"
@@ -31660,31 +31684,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "352b411cffd3af9070b9bb0e63b008dfea9ffd8ba66e3ee80b2f7fd362f9cc1e",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "f961641f99e3f911f0e09ff4bd1c512d921078f8c400f79d6615e616c75525b1",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "kimi/k3.2-flash",
-				"date": "2026-12-25",
-				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-25",
+					"model": "radient/auto",
+					"date": "2026-12-26",
 					"result": "clean",
-					"instance": "sms-audit-fr-20261225",
+					"instance": "6c7aa331e17f-r2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/sms-audit-fr-20261225.json",
-					"receipt_sha256": "96e4f550661f392a42eee622855682b9836d33b86e54c0f1c74505f5c3c20542",
-					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
-					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+					"receipt": "i18n/receipts/6c7aa331e17f-r2-fr.json",
+					"receipt_sha256": "f462f52c4548cca860583b541ab2a0765e826c0f65c7298af6bde511377a60bb",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
+					"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (373.77/218.23); the full label reuses the shipped 'En faire aussi...' phrase. No findings."
 				}
 			],
 			"status": "audited",
@@ -32009,6 +32033,30 @@
 							"receipt": "i18n/receipts/de70da59e3cb-r1-fr.json",
 							"receipt_sha256": "74e3877914266202c590cb61958794f4e7e2328a81c4e84fd8db5cfc64be5f38",
 							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "352b411cffd3af9070b9bb0e63b008dfea9ffd8ba66e3ee80b2f7fd362f9cc1e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "sms-audit-fr-20261225",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/sms-audit-fr-20261225.json",
+							"receipt_sha256": "96e4f550661f392a42eee622855682b9836d33b86e54c0f1c74505f5c3c20542",
+							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 						}
 					],
 					"status": "audited"
@@ -55426,31 +55474,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "2ec2d9da64b4026c25f85f97fc99bff791227af1923727679d3c5715959784f0",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "8f980a500075f6c96b87bb550084a887c2c950c914edc68c490e4f3e337e1e1c",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "kimi/k3.2-flash",
-				"date": "2026-12-25",
-				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-25",
+					"model": "radient/auto",
+					"date": "2026-12-26",
 					"result": "clean",
-					"instance": "sms-audit-hi-20261225",
+					"instance": "6c7aa331e17f-r2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/sms-audit-hi-20261225.json",
-					"receipt_sha256": "d3de49224e88be8290480d8c177d2f557e9121027624eaaa753f91f6b3236ef5",
-					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
-					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+					"receipt": "i18n/receipts/6c7aa331e17f-r2-hi.json",
+					"receipt_sha256": "77718f27c16338405ccec5ac4f2e954cc987c62fe924660ce78abac939138202",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
+					"note": "Unchanged since b5bf30f79c; re-measured 245.84/138.88 px against the narrower 396/228 px switch-row label boxes. No findings."
 				}
 			],
 			"status": "audited",
@@ -55751,6 +55799,30 @@
 							"receipt": "i18n/receipts/de70da59e3cb-r1-hi.json",
 							"receipt_sha256": "df789f3ab647f64b701cb8d4ac2871c5db01bc03b344c2fba0b9327797a666fa",
 							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "2ec2d9da64b4026c25f85f97fc99bff791227af1923727679d3c5715959784f0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "sms-audit-hi-20261225",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/sms-audit-hi-20261225.json",
+							"receipt_sha256": "d3de49224e88be8290480d8c177d2f557e9121027624eaaa753f91f6b3236ef5",
+							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 						}
 					],
 					"status": "audited"
@@ -78787,31 +78859,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "2af79fc6d8fb713450d5e1b9ddc30dfe0b1e5968fe1e61797a60cfa6e299fbf7",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "e9310f82c1b129dafe0bca4f0ce6965bf914b4b6de82333171bd6c77b3a08117",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "kimi/k3.2-flash",
-				"date": "2026-12-25",
-				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-25",
-					"result": "clean",
-					"instance": "sms-audit-ru-20261225",
+					"model": "radient/auto",
+					"date": "2026-12-26",
+					"result": "clean-with-findings",
+					"instance": "6c7aa331e17f-r2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 0
+						"nit": 1
 					},
-					"receipt": "i18n/receipts/sms-audit-ru-20261225.json",
-					"receipt_sha256": "b22d11c03a99f9aa158a483adfd8b29ba2a09fe5b430f4d2aad96c0d95eaac10",
-					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
-					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+					"receipt": "i18n/receipts/6c7aa331e17f-r2-ru.json",
+					"receipt_sha256": "9edbc512f0f5defcaee18988d4a7d8fce7a4c5d050e7e78cb7a0ab48edaac422",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
+					"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (388.88/223.94). NIT: 'Takzhe' (also) dropped from set_current_default to fit; action intact."
 				}
 			],
 			"status": "audited",
@@ -79114,6 +79186,30 @@
 							"receipt": "i18n/receipts/de70da59e3cb-r1-ru.json",
 							"receipt_sha256": "0b9a612569a887ce5ac7dc9f04337d1c2b464fba1832fbffc7dade69b345fe71",
 							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "2af79fc6d8fb713450d5e1b9ddc30dfe0b1e5968fe1e61797a60cfa6e299fbf7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "sms-audit-ru-20261225",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/sms-audit-ru-20261225.json",
+							"receipt_sha256": "b22d11c03a99f9aa158a483adfd8b29ba2a09fe5b430f4d2aad96c0d95eaac10",
+							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 						}
 					],
 					"status": "audited"
@@ -102252,31 +102348,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "8295e453d78ae3a1b65f2367af5278abbca26bceff33bbe3b7dba700f6c3e3db",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "b8ca39b92ff3f7857274801d3931e00de025ac4abc7cbf9e03cf0543b4dc730b",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "kimi/k3.2-flash",
-				"date": "2026-12-25",
-				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-25",
-					"result": "clean-with-findings",
-					"instance": "sms-audit-ur-20261225",
+					"model": "radient/auto",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "6c7aa331e17f-r2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
-						"minor": 3,
+						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/sms-audit-ur-20261225.json",
-					"receipt_sha256": "e6a72c281a9773f74694753fccf8328eb2371df577780bb6e442367634112073",
-					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
-					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+					"receipt": "i18n/receipts/6c7aa331e17f-r2-ur.json",
+					"receipt_sha256": "8a7ecf1f309ceb4d9f28db2d8dd68ec93607e73f52a6d8f1d990c0dfd6e0d902",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
+					"note": "Unchanged since b5bf30f79c; re-measured 293.80/174.09 px against the narrower 396/228 px switch-row label boxes. No findings."
 				}
 			],
 			"status": "audited",
@@ -102579,6 +102675,30 @@
 							"receipt": "i18n/receipts/de70da59e3cb-r1-ur.json",
 							"receipt_sha256": "32cdf217e05eb4580cbe3bfd9758f4a88f6524494ca98a9e29ff9093f4771d09",
 							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "8295e453d78ae3a1b65f2367af5278abbca26bceff33bbe3b7dba700f6c3e3db",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-25",
+							"result": "clean-with-findings",
+							"instance": "sms-audit-ur-20261225",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 3,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/sms-audit-ur-20261225.json",
+							"receipt_sha256": "e6a72c281a9773f74694753fccf8328eb2371df577780bb6e442367634112073",
+							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 						}
 					],
 					"status": "audited"
@@ -125637,31 +125757,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "beedcc9100dbe239b7355a893715a2430846b648178d7ae43a402a19f283790c",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "64afafb8c1943cb08f09675c48918dd4586562d4df5e8c81227cdcbba4650633",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "kimi/k3.2-flash",
-				"date": "2026-12-25",
-				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-25",
+					"model": "radient/auto",
+					"date": "2026-12-26",
 					"result": "clean",
-					"instance": "sms-audit-vi-20261225",
+					"instance": "6c7aa331e17f-r2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/sms-audit-vi-20261225.json",
-					"receipt_sha256": "f8a068eabcb61751c46a8ec4225d96ff7e76ad414703e157689c676e8907b569",
-					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
-					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+					"receipt": "i18n/receipts/6c7aa331e17f-r2-vi.json",
+					"receipt_sha256": "21f5de4252a7b8a1a164f8bb7550217bddfa6cd5415d49fb96e0589d1d6e5f51",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
+					"note": "Unchanged since b5bf30f79c; re-measured 378.49/207.22 px against the narrower 396/228 px switch-row label boxes. No findings."
 				}
 			],
 			"status": "audited",
@@ -125980,6 +126100,30 @@
 							"receipt": "i18n/receipts/de70da59e3cb-r1-vi.json",
 							"receipt_sha256": "4a3a64b7989266b9765538a8cb99b0a6eedaa8ae65519ae58d5658c160b6317c",
 							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "beedcc9100dbe239b7355a893715a2430846b648178d7ae43a402a19f283790c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "sms-audit-vi-20261225",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/sms-audit-vi-20261225.json",
+							"receipt_sha256": "f8a068eabcb61751c46a8ec4225d96ff7e76ad414703e157689c676e8907b569",
+							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 						}
 					],
 					"status": "audited"
@@ -149770,31 +149914,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
-			"target_sha256": "438c0de50cd6fabf505670ee656dda4757bfe1d1e4be661d09b07b4ed6f84aaa",
+			"source_sha256": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+			"target_sha256": "27c24b10b181cdbfb13ff9e410948fd5f13b21360cbd5f7bc27157d43df87afc",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "kimi/k3.2-flash",
-				"date": "2026-12-25",
-				"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+				"model": "radient/auto",
+				"date": "2026-12-26",
+				"note": "i18n-translator (radient/auto) translated the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c); independent i18n-auditor re-audit (radient/auto) at 6c7aa331e17f."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-25",
+					"model": "radient/auto",
+					"date": "2026-12-26",
 					"result": "clean",
-					"instance": "sms-audit-zh-CN-20261225",
+					"instance": "6c7aa331e17f-r2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/sms-audit-zh-CN-20261225.json",
-					"receipt_sha256": "e8ef704894a0239e20cac03e66c7b418bcecd3a4adf6df3075588615287c24ee",
-					"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
-					"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
+					"receipt": "i18n/receipts/6c7aa331e17f-r2-zh-CN.json",
+					"receipt_sha256": "e16c5f170a36d5fe668a0aa180cca91d6220e56d3690666830a7720ff8b5c4a4",
+					"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
+					"note": "Unchanged since b5bf30f79c; re-measured 214.74/120.80 px against the narrower 396/228 px switch-row label boxes. No findings."
 				}
 			],
 			"status": "audited",
@@ -150113,6 +150257,30 @@
 							"receipt": "i18n/receipts/de70da59e3cb-r1-zh-CN.json",
 							"receipt_sha256": "df0018315e69410c5d3757fb53fc0b38eaaaf5b22c62fffaabbbdadf39b33d48",
 							"scope": "Independent single-key audit of the added ui.chat.pickers.destination_pickers.recents at 948e58dd1c; English source, sidecar, glossary, style guide, command-palette Recents precedent; zero findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
+					"target_sha256": "438c0de50cd6fabf505670ee656dda4757bfe1d1e4be661d09b07b4ed6f84aaa",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "sms-audit-zh-CN-20261225",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/sms-audit-zh-CN-20261225.json",
+							"receipt_sha256": "e8ef704894a0239e20cac03e66c7b418bcecd3a4adf6df3075588615287c24ee",
+							"scope": "Delta audit of 7 new ui.chat.pickers.session_panel.model_speed* keys (all 49 new strings read against en + context); existing keys verified unchanged.",
+							"note": "Independent audit on deepseek/deepseek-flash of strings translated by i18n-translator on kimi/k3.2-flash. Minor/nit polish deferred in-thread."
 						}
 					],
 					"status": "audited"

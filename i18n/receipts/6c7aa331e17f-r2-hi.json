@@ -1,0 +1,32 @@
+{
+ "auditor": "i18n-auditor",
+ "model": "radient/auto",
+ "instance": "6c7aa331e17f-r2-hi",
+ "locale": "hi",
+ "namespace": "ui.chat.pickers",
+ "status": "passed",
+ "date": "2026-12-26",
+ "sha256": {
+  "en": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+  "hi": "8f980a500075f6c96b87bb550084a887c2c950c914edc68c490e4f3e337e1e1c"
+ },
+ "findings": [],
+ "independence": "Independent re-audit: the auditor wrote none of these translations and edited nothing in the catalogues. Translated by i18n-translator (separate session, radient/auto); audited here by i18n-auditor (radient/auto) in session 6c7aa331e17f.",
+ "scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c); values unchanged since, re-measured at the narrower 396 px / 228 px switch-row label boxes (system-ui 14px/400).",
+ "measurements": {
+  "method": "DOM probe: getBoundingClientRect().width of nowrap inline-block spans, system-ui/-apple-system/Segoe UI/Roboto 14px/400, in the Local Operator desktop app browser host (Chrome 156, DPR 2); probe reproduced the round-1 baseline values to 0.01 px",
+  "labels": [
+   "ui.chat.pickers.models.set_current_default",
+   "ui.chat.pickers.models.set_default_compact"
+  ],
+  "box_px": {
+   "set_current_default": 396,
+   "set_default_compact": 228
+  },
+  "measured_px": {
+   "set_current_default": 245.84,
+   "set_default_compact": 138.88
+  },
+  "source": "limits from metrics-modern.json (operator-all-dark 472 px frame -> 396 px label box; operator-narrow-320-dark 304 px frame -> 228 px compact label box)"
+ }
+}
