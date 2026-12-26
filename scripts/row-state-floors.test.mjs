@@ -131,26 +131,36 @@ test("picker hover keeps the anchored palette treatment separate from dialog and
 			"color-mix(in srgb, var(--picker-paper), var(--color-accent) 6%)",
 			"anchored picker option row pointer tone",
 		],
+		/*
+		 * Each exclusion of the ANCHORED hover selector, removed on its own. The
+		 * fragment is the anchored rule's whole `:not(...)` list because the Model
+		 * rows' own hover rule repeats the same `[aria-selected="true"],` lines -
+		 * a bare exclusion fragment is no longer unique to the anchored rule.
+		 */
 		...[
 			'\n\t\t\t[aria-selected="true"],',
 			'\n\t\t\t[aria-disabled="true"],',
 			',\n\t\t\t[data-picked="true"]',
-		].map((exclusion) => [
-			css,
-			exclusion,
-			"",
-			"anchored picker option row pointer scope",
-		]),
+		].map((exclusion) => {
+			const block =
+				'[data-quick-picker][data-picker-placement="anchored"]\n\t\t[role="option"][data-hovered="true"]:not(\n\t\t\t[aria-selected="true"],\n\t\t\t[aria-disabled="true"],\n\t\t\t[data-picked="true"]';
+			return [
+				css,
+				block,
+				block.replace(exclusion, ""),
+				"anchored picker option row pointer scope",
+			];
+		}),
 		[
 			host,
+			"!modelRow &&\n\t\t\t\t\t\t!anchored &&\n\t\t\t\t\t\tisHovered &&",
 			"!anchored &&\n\t\t\t\t\t\tisHovered &&",
-			"isHovered &&",
 			"non-anchored picker option row pointer tint",
 		],
 		[
 			host,
+			"!modelRow &&\n\t\t\t\t\t\t!anchored &&\n\t\t\t\t\t\t(isPicked ||",
 			"!anchored &&\n\t\t\t\t\t\t(isPicked ||",
-			"(isPicked ||",
 			"non-anchored picker option row structural mark",
 		],
 	]) {

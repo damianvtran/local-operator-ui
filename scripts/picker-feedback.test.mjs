@@ -99,6 +99,9 @@ const {
 	pickerListReducer,
 	pickerBodyKind,
 	pickerFooterHint,
+	pickerModelDetail,
+	pickerModelDetailLine,
+	modelRailWidthClass,
 	pickerPrimaryLabel,
 	pickerPlacement,
 	filterPickerOptions,
@@ -111,6 +114,9 @@ const {
 		pickerListReducer,
 		pickerBodyKind,
 		pickerFooterHint,
+		pickerModelDetail,
+		pickerModelDetailLine,
+		modelRailWidthClass,
 		pickerPrimaryLabel,
 		pickerPlacement,
 		filterPickerOptions,
@@ -432,6 +438,71 @@ test("the footer never advertises controls that do nothing, and names the pick",
 			activeConnectProvider: "zai",
 		}),
 		"Arrows move · Enter connects zai · Esc closes",
+	);
+});
+
+test("the model detail line joins context and price in one localized sentence", () => {
+	const option = (model) => ({
+		value: "p",
+		label: "Model",
+		model: { provider: "p", providerName: "P", ...model },
+	});
+	const priced = pickerModelDetail(
+		option({
+			window: "1m",
+			price: "$0.3/1.2",
+			context: undefined,
+		}),
+	);
+	assert.equal(priced.visible, "Context window: 1m · $0.3/1.2 per 1M tokens");
+	assert.equal(
+		priced.sr,
+		"Context window: 1m · Input and output prices per million tokens: $0.3/1.2",
+		"the accessible detail spells out the input/output pair AND the context, REPLACING the abbreviated visible phrase (review round 1, R-NIT-2)",
+	);
+	// ONE announcement of the price, not two: the abbreviated visible phrase is
+	// not repeated inside the screen-reader sentence and the pair appears once.
+	assert.equal(priced.sr.split("$0.3/1.2").length - 1, 1);
+	assert.doesNotMatch(priced.sr, /per 1M tokens/);
+	const priceOnly = pickerModelDetail(option({ price: "$0.3/1.2" }));
+	assert.equal(priceOnly.visible, "$0.3/1.2 per 1M tokens");
+	assert.equal(
+		priceOnly.sr,
+		"Input and output prices per million tokens: $0.3/1.2",
+		"with no context window the expanded price sentence stands alone",
+	);
+	const free = pickerModelDetail(option({ window: "200k", price: "free" }));
+	assert.equal(free.visible, "Context window: 200k · free");
+	assert.equal(
+		free.sr,
+		null,
+		"free is never expanded or given a per-1M suffix",
+	);
+	const usage = pickerModelDetail(option({ price: "usage-based" }));
+	assert.equal(usage.visible, "usage-based");
+	assert.equal(usage.sr, null);
+	const windowOnly = pickerModelDetail(option({ window: "400k" }));
+	assert.equal(windowOnly.visible, "Context window: 400k");
+	const empty = pickerModelDetail(option({}));
+	assert.equal(empty.visible, "", "missing values stay absent");
+	assert.equal(pickerModelDetail(undefined).visible, "");
+	assert.equal(
+		t("ui.chat.pickers.models.connect_action", { provider: "OpenRouter" }),
+		"Enter connects OpenRouter",
+	);
+	assert.equal(
+		t("ui.chat.pickers.models.provider_total", {
+			provider: "OpenRouter",
+			count: 1,
+		}),
+		"OpenRouter, 1 model",
+	);
+	assert.equal(
+		t("ui.chat.pickers.models.provider_total", {
+			provider: "OpenRouter",
+			count: 30,
+		}),
+		"OpenRouter, 30 models",
 	);
 });
 
@@ -1284,18 +1355,25 @@ test("the adapter wires the decisions the tests above pin", () => {
 	);
 
 	/*
-	 * D7/U9, superseded by the fixed-label persist control: the checkbox shows
-	 * ONE fixed sentence (never a swapped wording that needed a reserved
-	 * two-line cell), and a landed save's receipt is stated in the result strip
-	 * by the row's display name (PR #1108 UX round 1, U5; round 2, U10).
+	 * D7/U9, superseded by the fixed-label persist control (round 2: the label
+	 * names the current model as the default, with a compact narrow-width
+	 * wording and an explanation naming the applied model). A landed save's
+	 * receipt is still stated in the result strip by the row's display name.
 	 */
-	assert.match(
-		picker,
-		/destination_pickers\.also_make_this_the_default_for_new_sessions/,
-	);
+	assert.match(picker, /models\.set_current_default/);
 	assert.equal(
-		t(`${PICKER_COPY}.also_make_this_the_default_for_new_sessions`),
-		"Also make this the default for new sessions",
+		t("ui.chat.pickers.models.set_current_default"),
+		"Also set the current model as default for new sessions",
+	);
+	assert.match(picker, /models\.set_default_compact/);
+	assert.equal(
+		t("ui.chat.pickers.models.set_default_compact"),
+		"Set default for new sessions",
+	);
+	assert.match(picker, /models\.default_explanation/);
+	assert.equal(
+		t("ui.chat.pickers.models.default_explanation", { model: "Claude Opus" }),
+		"Sets Claude Opus as the default now. While checked, new picks also update the default.",
 	);
 	assert.doesNotMatch(
 		picker,
@@ -3132,4 +3210,141 @@ test("the fast picker reads the spec in force through the shared tri-state", () 
 	assert.match(file, /const dial = fastModeState\(/);
 	assert.match(file, /runningFrontend\(canonical\)\?\.effective_model \?\?/);
 	assert.match(file, /runningFrontend\(canonical\)\?\.selected_model/);
+});
+
+/* ------------------------------------------------- the remediation round */
+
+/*
+ * The provider rail's focus ring is drawn INSET, and the rule that draws it must
+ * stay UNLAYERED (review round 1, R-MAJOR-1 = D-D1).
+ *
+ * `focus-visible:outline-offset-[-1.5px]` sat in Tailwind's utilities layer and
+ * never applied: the unlayered `html :focus-visible { outline-offset: 2px }` wins
+ * whatever the specificity. Measured live, that drew the provider ring 2px
+ * OUTSIDE the rail button inside the rail's own scrollport, so only the two
+ * horizontal bars survived the clip. Both halves of the fix are pinned here: the
+ * unlayered rule exists outside every `@layer` block, and the inert utility is
+ * gone from both sites so nobody trusts it again.
+ */
+const stripCssComments = (css) => css.replace(/\/\*[\s\S]*?\*\//g, "");
+const layerSpans = (css) => {
+	const stripped = stripCssComments(css);
+	const spans = [];
+	let depth = 0;
+	for (let i = 0; i < stripped.length; i++) {
+		const ch = stripped[i];
+		if (ch === "{") {
+			depth++;
+			continue;
+		}
+		if (ch === "}") {
+			depth = Math.max(0, depth - 1);
+			continue;
+		}
+		if (depth === 0 && stripped.startsWith("@layer", i)) {
+			const open = stripped.indexOf("{", i);
+			const semi = stripped.indexOf(";", i);
+			if (open === -1 || (semi !== -1 && semi < open)) continue;
+			let d = 0;
+			let end = open;
+			for (; end < stripped.length; end++) {
+				if (stripped[end] === "{") d++;
+				else if (stripped[end] === "}" && --d === 0) break;
+			}
+			spans.push([i, end]);
+			i = end;
+		}
+	}
+	return spans;
+};
+const insideAnyLayer = (css, index) => {
+	const at = stripCssComments(css.slice(0, index)).length;
+	return layerSpans(css).some(([start, end]) => at > start && at < end);
+};
+
+const PICKER_SCOPE_RING_RULE_RE =
+	/html \[data-quick-picker="model"\] \[data-picker-provider\]:focus-visible,\s*html \[data-quick-picker="model"\] \[data-picker-scope\]:focus-visible \{\s*outline-offset: -2px;\s*\}/;
+const INERT_OUTLINE_OFFSET_UTILITY_RE =
+	/focus-visible:outline-offset-\[-1\.5px\]/;
+const DETAIL_PRICE_WORD_RE = /price/;
+const DETAIL_VISIBLE_HIDDEN_RE =
+	/aria-hidden=\{modelDetailSr \? true : undefined\}/;
+const DETAIL_LINE_WIRING_RE =
+	/pickerModelDetailLine\(modelDetailOption, hasVisibleRows\)/;
+const RAIL_WIDTH_WIRING_RE = /modelRailWidthClass\(modelRailItems\.length\)/;
+
+test("the picker's inset focus ring is unlayered, and no site trusts a layered offset utility", () => {
+	const css = source("styles/index.css");
+	const match = css.match(PICKER_SCOPE_RING_RULE_RE);
+	assert.ok(
+		match,
+		"one unlayered rule insets the rail button's and the scope button's ring by the ring's own 2px",
+	);
+	assert.ok(
+		!insideAnyLayer(css, match.index),
+		"the rule sits outside every @layer block: a layered declaration would lose to the global `html :focus-visible { outline-offset: 2px }` whatever its specificity, which is exactly how the ring was clipped",
+	);
+	for (const rel of [
+		"features/chat/pickers/picker-host.tsx",
+		"features/chat/pickers/destination-pickers.tsx",
+	]) {
+		assert.doesNotMatch(
+			source(rel),
+			INERT_OUTLINE_OFFSET_UTILITY_RE,
+			`${rel} carries no layered outline-offset utility (it never applied)`,
+		);
+	}
+});
+
+test("the model detail line follows the footer's zero-row rule (R-MINOR-1)", () => {
+	const option = (model) => ({
+		value: "p",
+		label: "Model",
+		model: { provider: "p", providerName: "P", ...model },
+	});
+	assert.equal(
+		pickerModelDetailLine(undefined, false).text,
+		"Esc closes",
+		"with no visible row there is nothing to move through, so the line names only what still works - the footer's rule",
+	);
+	assert.equal(pickerModelDetailLine(undefined, false).sr, null);
+	assert.equal(
+		pickerModelDetailLine(option({}), true).text,
+		"Arrows move, Enter picks, Esc closes",
+		"a visible row with no facts keeps the arrows hint",
+	);
+	const facts = pickerModelDetailLine(
+		option({ window: "1m", price: "$0.3/1.2" }),
+		true,
+	);
+	assert.equal(facts.text, "Context window: 1m · $0.3/1.2 per 1M tokens");
+	assert.match(facts.sr ?? "", DETAIL_PRICE_WORD_RE);
+	const host = source("features/chat/pickers/picker-host.tsx");
+	assert.match(
+		host,
+		DETAIL_VISIBLE_HIDDEN_RE,
+		"the visible abbreviation is hidden from AT whenever the sr sentence replaces it",
+	);
+	assert.match(
+		host,
+		DETAIL_LINE_WIRING_RE,
+		"the wiring feeds the rule the same visible-row truth the footer uses",
+	);
+});
+
+test("a scrolling provider rail widens past the scrollbar gutter (D-D2)", () => {
+	assert.equal(
+		modelRailWidthClass(5),
+		"w-[140px]",
+		"the standard five-provider rail keeps its 140px box",
+	);
+	assert.equal(modelRailWidthClass(8), "w-[140px]");
+	assert.equal(
+		modelRailWidthClass(9),
+		"w-[148px]",
+		"from the ninth provider the rail carries 140px of label beside its 8px scrollbar gutter",
+	);
+	assert.equal(modelRailWidthClass(13), "w-[148px]");
+	const host = source("features/chat/pickers/picker-host.tsx");
+	assert.match(host, RAIL_WIDTH_WIRING_RE);
 });

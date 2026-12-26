@@ -571,8 +571,16 @@ const STRUCTURAL_CALL_SITES = [
 	{
 		what: "non-anchored picker option row pointer tint",
 		file: "src/renderer/src/features/chat/pickers/picker-host.tsx",
-		must: '!anchored &&\n\t\t\t\t\t\tisHovered &&\n\t\t\t\t\t\t!isActive &&\n\t\t\t\t\t\t!option.disabled &&\n\t\t\t\t\t\t"bg-accent-wash"',
-		why: "dialog and fallback rows keep their accent wash for settable pointer targets, distinct from keyboard selection; anchored Model/Effort instead tint their own palette-derived paper",
+		/*
+		 * The model exclusion (`!modelRow &&`) is the OTHER half: Model rows carry
+		 * one filled 6%/11% ink-mix treatment in both placements (styles/index.css,
+		 * `[data-picker-model-row]`, measured by the `model picker row` block in
+		 * this file), so this wash stays only on the generic/Effort rows that have
+		 * no floored model fill. Removing the exclusion would repaint model
+		 * fallback rows with the wash alone.
+		 */
+		must: '!modelRow &&\n\t\t\t\t\t\t!anchored &&\n\t\t\t\t\t\tisHovered &&\n\t\t\t\t\t\t!isActive &&\n\t\t\t\t\t\t!option.disabled &&\n\t\t\t\t\t\t"bg-accent-wash"',
+		why: "dialog and fallback rows keep their accent wash for settable pointer targets, distinct from keyboard selection; anchored Model/Effort instead tint their own palette-derived paper and Model rows (both placements) use the measured filled treatment",
 	},
 	{
 		what: "anchored picker option row pointer scope",
@@ -633,8 +641,8 @@ const STRUCTURAL_CALL_SITES = [
 		 */
 		what: "non-anchored picker option row structural mark",
 		file: "src/renderer/src/features/chat/pickers/picker-host.tsx",
-		must: '!anchored &&\n\t\t\t\t\t\t(isPicked || (isHovered && !isActive && !option.disabled)) &&\n\t\t\t\t\t\t"outline-solid outline-1 -outline-offset-1 outline-control"',
-		why: "dialog and fallback rows still need an edge for the in-flight and settable pointer marks because their accent wash alone can be imperceptible; anchored rows deliberately have no perimeter",
+		must: '!modelRow &&\n\t\t\t\t\t\t!anchored &&\n\t\t\t\t\t\t(isPicked || (isHovered && !isActive && !option.disabled)) &&\n\t\t\t\t\t\t"outline-solid outline-1 -outline-offset-1 outline-control"',
+		why: "dialog and fallback rows for the OTHER pickers still need an edge for the in-flight and settable pointer marks because their accent wash alone can be imperceptible; Model rows (both placements) replaced the perimeter with the measured filled treatment (`model picker row`), and anchored rows deliberately have no perimeter",
 	},
 	{
 		what: "turn answer rail role",
@@ -1761,6 +1769,178 @@ for (const entry of palettes) evaluatePalette(run, entry);
 				if (hoverRestDe < 2.0) {
 					fail(
 						`${id}: quick picker ${cfg.label} action pill hover ${hover} is imperceptible off rest ${rest} (ΔE00 ${hoverRestDe.toFixed(2)}, min 2.0)`,
+					);
+				}
+			}
+		}
+	}
+}
+
+/* ---- 4b. the Model picker's filled rows and filter controls ------------ */
+
+/*
+ * DESIGN R3 (P0.2/P0.3): the Model picker's rows are FILLED targets, not
+ * outlined cells, in BOTH placements (anchored shell and centered fallback).
+ *
+ * Both placements paint one hierarchy from the theme's own paper
+ * (`--picker-paper`) toward `--lo-ink`: pointer 6%, keyboard-active/in-flight
+ * 11%; glass keeps its translucent 5%/10% step (asserted in the glass block).
+ * This reads the shipped recipe back from `styles/index.css` and measures the
+ * actual composites on the two wells a Model row is drawn on:
+ *
+ *   - anchored: `elevated` (the anchored well's paper)
+ *   - fallback: `color-mix(in srgb, surface 55%, elevated)` — the centered
+ *     dialog's own well, NOT the anchored assumption.
+ *
+ * Floors: enabled text on the pointer/active fills >= 4.5:1; the accented
+ * current check >= 3:1 on the active fill; active-vs-well ΔE00 >= 3 with a
+ * >= 2 L* step; pointer-vs-idle ΔE00 >= 2; pointer-vs-active ΔE00 >= 2 on
+ * dark schemes, and on light schemes — whose 6% -> 11% steps sit under 2
+ * apart — the hover-only inset ink edge (`light-dark(...)` in the pointer
+ * rule) is measured at ΔE00 >= 3 off the pointer fill. That ring exists ONLY
+ * on the hovered row of light schemes: no palette regains a permanent box.
+ */
+{
+	const source = readFileSync(
+		join(ROOT, "src/renderer/src/styles/index.css"),
+		"utf8",
+	);
+	const rules = source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/\s+/g, " ");
+	const pointerMix = rules.match(
+		/--picker-pointer: color-mix\(in srgb, var\(--picker-paper\), var\(--lo-ink\) (\d+)%\);/,
+	);
+	const activeMix = rules.match(
+		/--picker-active: color-mix\(in srgb, var\(--picker-paper\), var\(--lo-ink\) (\d+)%\);/,
+	);
+	const fallbackPaperWired = rules.includes(
+		'[data-quick-picker][data-picker-placement="fallback"] { --picker-paper: color-mix(in srgb, var(--lo-surface) 55%, var(--lo-elevated));',
+	);
+	const modelActiveWired = rules.includes(
+		'[data-quick-picker="model"] [data-picker-model-row][role="option"]:is( [aria-selected="true"], [data-picked="true"] ) { background-color: var(--picker-active); }',
+	);
+	const modelHoverWired = rules.includes(
+		'[data-quick-picker="model"] [data-picker-model-row][role="option"][data-hovered="true"]:not( [aria-selected="true"], [aria-disabled="true"], [data-picked="true"] ) { background-color: var(--picker-pointer); box-shadow: inset 0 0 0 1px light-dark( color-mix(in srgb, var(--lo-ink) 14%, transparent), transparent ); }',
+	);
+	const modelMetadataWired = rules.includes(
+		'[data-quick-picker="model"] [data-picker-model-row][role="option"]:is( [aria-selected="true"], [data-picked="true"] ) [class~="text-ink-muted"] { color: var(--lo-ink); }',
+	);
+	const pressedFilterWired =
+		rules.includes(
+			'[data-quick-picker="model"] [data-picker-provider][aria-pressed="true"] { background-color: var(--picker-active); }',
+		) &&
+		rules.includes(
+			'[data-quick-picker="model"] [data-picker-scope][aria-pressed="true"] { background-color: var(--picker-active); color: var(--lo-ink); }',
+		);
+	if (
+		!activeMix ||
+		!fallbackPaperWired ||
+		!modelActiveWired ||
+		!modelHoverWired ||
+		!modelMetadataWired ||
+		!pressedFilterWired
+	) {
+		fail(
+			"model picker row/filter treatment is unmeasured — read the [data-picker-model-row] / [data-picker-provider] / [data-picker-scope] rules and the fallback --picker-paper mix in src/renderer/src/styles/index.css",
+		);
+	} else if (!pointerMix) {
+		/*
+		 * An unreadable `--picker-pointer` is NOT failed here on purpose: the
+		 * structural call-site pin `anchored picker option row pointer tone`
+		 * (STRUCTURAL_CALL_SITES) already fails closed on that exact recipe, and
+		 * this block must not pre-empt that pin's report with a vaguer message -
+		 * `scripts/row-state-floors.test.mjs` mutates the mix and demands that
+		 * diagnostic by name. No assertion is invented over a value no rule
+		 * could be read from.
+		 */
+	} else {
+		const pointerShare = Number(pointerMix[1]) / 100;
+		const activeShare = Number(activeMix[1]) / 100;
+		const RING_SHARE = 0.14;
+		for (const { id, palette } of palettes) {
+			const wells = {
+				anchored: palette.elevated,
+				fallback: over(palette.surface, palette.elevated, 0.55),
+			};
+			for (const [placement, well] of Object.entries(wells)) {
+				const pointer = over(palette.ink, well, pointerShare);
+				const active = over(palette.ink, well, activeShare);
+				run.assertions++;
+				/*
+				 * Enabled TEXT on the pointer row: the label (`ink`) and the route
+				 * or sign-in caveat (`inkMuted`) clear the 4.5:1 text floor. The only
+				 * `inkDim` thing an eligible row paints is the 14px History glyph - an
+				 * icon, so it is held to the 3:1 non-text floor instead of being
+				 * promoted to text (composed Soft/Gentle presets measure it 4.2-4.5).
+				 */
+				for (const [ink, floor] of [
+					["ink", 4.5],
+					["inkMuted", 4.5],
+					["inkDim", 3.0],
+				]) {
+					const got = ratio(palette[ink], pointer);
+					if (got < floor) {
+						fail(
+							`${id}: model picker ${placement} pointer row ${ink} on ${pointer} (well ${well}) is ${got.toFixed(2)}:1 (min ${floor}:1)`,
+						);
+					}
+				}
+				// Active/picked rows: the label is `ink`, and the muted route/caveat
+				// text is lifted to `ink` by the rule above, so one floor covers both.
+				const inkActive = ratio(palette.ink, active);
+				if (inkActive < 4.5) {
+					fail(
+						`${id}: model picker ${placement} active row ink on ${active} (well ${well}) is ${inkActive.toFixed(2)}:1 (min 4.5:1)`,
+					);
+				}
+				if (!modelMetadataWired) {
+					// Unreachable when the block guard above passed; kept so a
+					// future edit that drops the lift cannot silently skip the floor.
+					fail(`${id}: model picker active row metadata lift is unwired`);
+				}
+				const check = ratio(palette.accent, active);
+				if (check < 3.0) {
+					fail(
+						`${id}: model picker ${placement} current check (accent ${palette.accent}) on active row ${active} is ${check.toFixed(2)}:1 (min 3.0:1)`,
+					);
+				}
+				const activeDe = deltaE(active, well);
+				const activeL = Math.abs(toLab(active)[0] - toLab(well)[0]);
+				if (activeDe < 3.0 || activeL < 2.0) {
+					fail(
+						`${id}: model picker ${placement} active row ${active} is not perceivable on its well ${well} (ΔE00 ${activeDe.toFixed(2)} min 3.0, ΔL* ${activeL.toFixed(2)} min 2.0)`,
+					);
+				}
+				const pointerDe = deltaE(pointer, well);
+				if (pointerDe < 2.0) {
+					fail(
+						`${id}: model picker ${placement} pointer row ${pointer} is imperceptible off its well ${well} (ΔE00 ${pointerDe.toFixed(2)}, min 2.0)`,
+					);
+				}
+				const pointerActiveDe = deltaE(pointer, active);
+				if (palette.mode === "light") {
+					const ring = over(palette.ink, pointer, RING_SHARE);
+					const ringPointer = deltaE(ring, pointer);
+					const ringActive = deltaE(ring, active);
+					if (ringPointer < 3.0 || ringActive < 2.0) {
+						fail(
+							`${id}: model picker ${placement} light-scheme hover ring ${ring} is not a structural fallback (ΔE00 ${ringPointer.toFixed(2)} vs pointer min 3.0, ${ringActive.toFixed(2)} vs active min 2.0)`,
+						);
+					}
+				} else if (pointerActiveDe < 2.0) {
+					fail(
+						`${id}: model picker ${placement} pointer ${pointer} and active ${active} collapse (ΔE00 ${pointerActiveDe.toFixed(2)}, min 2.0)`,
+					);
+				}
+			}
+			// Pressed provider filter / pressed scope button: the same 11% ground
+			// with `ink` text; its muted count lifts to `ink` on the pressed ground.
+			for (const well of new Set(Object.values(wells))) {
+				const pressed = over(palette.ink, well, activeShare);
+				const got = ratio(palette.ink, pressed);
+				run.assertions++;
+				if (got < 4.5) {
+					fail(
+						`${id}: pressed picker filter ink on ${pressed} (well ${well}) is ${got.toFixed(2)}:1 (min 4.5:1)`,
 					);
 				}
 			}

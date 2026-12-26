@@ -1404,7 +1404,7 @@ export const modelUncertaintyCase = {
 			`/* model-case: picker-census */ JSON.stringify({dialog:Boolean(document.querySelector('[role="dialog"]')),title:document.querySelector('[role="dialog"] h2')?.textContent??null,options:[...document.querySelectorAll('[role="dialog"] [role="option"]')].map(e=>(e.textContent||'').trim().slice(0,40)),composer:document.querySelector('[data-tour-tag="chat-input-textarea"] textarea')?.value??null})`,
 		);
 		await cdp.evaluate(
-			`/* model-case: mark-targets */ (()=>{const row=[...document.querySelectorAll('[role="dialog"] [role="option"]')].find(e=>e.textContent.includes('mock-model-b'));if(!row)throw Error('real B option absent');row.setAttribute('data-model-case-b','');const check=[...document.querySelectorAll('[role=dialog] [role=checkbox]')].find(e=>/default/i.test(e.parentElement?.textContent||''));if(!check)throw Error('real default checkbox absent');check.setAttribute('data-model-case-default','')})()`,
+			`/* model-case: mark-targets */ (()=>{const row=[...document.querySelectorAll('[role="dialog"] [role="option"]')].find(e=>e.textContent.includes('mock-model-b'));if(!row)throw Error('real B option absent');row.setAttribute('data-model-case-b','');const check=[...document.querySelectorAll('[role=dialog] [role=checkbox], [role=dialog] [role=switch]')].find(e=>/default/i.test(e.parentElement?.textContent||''));if(!check)throw Error('real default checkbox absent');check.setAttribute('data-model-case-default','')})()`,
 		);
 		const geometry = async (label, record = true) => {
 			const value = await cdp.evaluate(
@@ -1552,7 +1552,7 @@ export const modelUncertaintyCase = {
 			await assertB(`${label}-after-frame`);
 		}
 		await cdp.evaluate(
-			`/* model-case: mark-save */ (()=>{const c=[...document.querySelectorAll('[role=dialog] [role=checkbox]')].find(e=>/default/i.test(e.parentElement?.textContent||''));if(!c)throw Error('explicit default save control missing');c.setAttribute('data-model-case-save','')})()`,
+			`/* model-case: mark-save */ (()=>{const c=[...document.querySelectorAll('[role=dialog] [role=checkbox], [role=dialog] [role=switch]')].find(e=>/default/i.test(e.parentElement?.textContent||''));if(!c)throw Error('explicit default save control missing');c.setAttribute('data-model-case-save','')})()`,
 		);
 		await assertB("before-explicit-save");
 		const saveBarrierOrder = (await backend.state()).evidence_order;

@@ -689,11 +689,11 @@ test("ModelPicker passes ranked recentSelectors into modelPickerOptions", () => 
 	);
 	assert.match(
 		PICKERS_SOURCE,
-		/return modelPickerOptions\(scoped\.rows as CatalogueRow\[\], \{\s*credentialsKnown: known,\s*shownSelector,\s*recentSelectors,\s*\}\);/,
+		/return modelPickerOptions\(scoped\.rows as CatalogueRow\[\], \{\s*credentialsKnown: known,\s*shownSelector,\s*recentSelectors,\s*providerLabel,\s*\}\);/,
 	);
 	assert.match(
 		PICKERS_SOURCE,
-		/\}, \[catalogueDocument, scoped, shownSelector, recentSelectors, locale\]\);/,
+		/\}, \[\s*catalogueDocument,\s*scoped,\s*shownSelector,\s*recentSelectors,\s*providerLabel,\s*locale,\s*\]\);/,
 	);
 });
 

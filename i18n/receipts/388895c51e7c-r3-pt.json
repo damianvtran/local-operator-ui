@@ -1,0 +1,49 @@
+{
+ "auditor": "i18n-auditor",
+ "model": "radient/auto",
+ "instance": "388895c51e7c-r3-pt",
+ "locale": "pt",
+ "namespace": "ui.chat.pickers",
+ "status": "passed",
+ "date": "2026-12-26",
+ "sha256": {
+  "en": "e85e0df0bdeb2d32a7db2d52e95ddbfb1b09d0f5adfab3870b1254025f7d4848",
+  "pt": "949bab614b46076c8dc2b7383a04cfee1e001be1241e39979b588748944c623e"
+ },
+ "findings": [
+  {
+   "severity": "nit",
+   "key": "ui.chat.pickers.models.set_current_default",
+   "current": "Definir o modelo atual como padrão para novas sessões",
+   "reason": "EN 'Also' ('também') is omitted to fit the 396 px label box: every faithful variant measured over it ('Definir também o modelo atual como padrão nas novas sessões' 411.33 px; 'Definir também o modelo atual como padrão para novas sessões' 417.28 px; 'Definir o modelo atual também como padrão para novas sessões' 417.28 px). The action is intact and follows the shipped es/ru precedent; the wording matches the shipped set_as_default plus 'para novas sessões'."
+  }
+ ],
+ "observations": [
+  "set_default_compact fits at 221.95 px of the 228 px box (6.05 px slack) - tight but no overflow."
+ ],
+ "independence": "Independent audit: the auditor wrote none of these translations and edited nothing in the catalogues. Translated by i18n-translator (radient/auto, commit a2f009a975); audited here by i18n-auditor (radient/auto) in session 388895c51e7c.",
+ "scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales after origin/main was merged (a0a47edee0); only those 11 keys per locale were read, against the 782-key English source and the locale's existing 771-key pickers catalogue register. No style guide exists for ar/ko/pt/uk (i18n/style-guides has only en/es/fr/hi/ru/ur/vi/zh-CN); glossary.md has no ar/ko/pt/uk rows, so register was judged from the shipped catalogues and the English .context.json sidecars.",
+ "measurements": {
+  "method": "DOM probe: getBoundingClientRect().width of nowrap inline-block spans, font 400 14px system-ui,-apple-system,'Segoe UI',Roboto, in the Local Operator desktop app browser host (ui); the probe reproduced the calibration references to 0.01 px (en 349.55/181.97, es 384.78/217.35, fr 373.77/218.23, ru 388.88/223.94) and the translator's four values",
+  "labels": [
+   "ui.chat.pickers.models.set_current_default",
+   "ui.chat.pickers.models.set_default_compact"
+  ],
+  "box_px": {
+   "set_current_default": 396,
+   "set_default_compact": 228
+  },
+  "measured_px": {
+   "set_current_default": 360.63,
+   "set_default_compact": 221.95
+  },
+  "source": "box widths from the implementation: full label in the 472 px picker frame (396 px label cell), compact label at the 320 px viewport (228 px label cell)",
+  "alternatives_px": {
+   "Definir também o modelo atual como padrão para novas sessões": 417.28,
+   "Definir o modelo atual também como padrão para novas sessões": 417.28,
+   "Definir também o modelo atual como padrão nas novas sessões": 411.33,
+   "Definir o modelo atual como padrão para novas sessões também": 417.28,
+   "Definir o modelo atual como padrão também para novas sessões": 417.28
+  }
+ }
+}

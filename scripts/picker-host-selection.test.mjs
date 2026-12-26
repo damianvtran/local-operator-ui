@@ -57,6 +57,8 @@ globalise("navigator", dom.window.navigator);
 globalise("localStorage", dom.window.localStorage);
 globalise("HTMLElement", dom.window.HTMLElement);
 globalise("HTMLInputElement", dom.window.HTMLInputElement);
+/* Radix Switch's form-reset effect reads `HTMLFormElement` on mount. */
+globalise("HTMLFormElement", dom.window.HTMLFormElement);
 globalise("Element", dom.window.Element);
 globalise("Node", dom.window.Node);
 globalise("NodeFilter", dom.window.NodeFilter);
@@ -753,9 +755,28 @@ test("anchored quick pickers wear the glass overlay, inset well, header close an
 			const selected = () =>
 				panel().querySelector('[role="option"][aria-selected="true"]');
 			assert.ok(!toolbar().classList.contains("divider-inset"));
-			assert.ok(selected().classList.contains("bg-sunken"));
-			assert.ok(selected().classList.contains("outline-control"));
-			assert.ok(!selected().parentElement.classList.contains("space-y-0.5"));
+			if (kind === "model") {
+				/*
+				 * R3: Model rows paint their filled pointer/active state from the
+				 * stylesheet (`[data-picker-model-row]`) on whichever well they sit
+				 * on; the dialog's `outline-control` box was the legacy wireframe
+				 * and is gone from Model in BOTH placements.
+				 */
+				assert.ok(selected().hasAttribute("data-picker-model-row"));
+				assert.ok(!selected().classList.contains("bg-sunken"));
+				assert.ok(!selected().classList.contains("outline-control"));
+			} else {
+				assert.ok(selected().classList.contains("bg-sunken"));
+				assert.ok(selected().classList.contains("outline-control"));
+			}
+			if (kind === "model") {
+				// Compact model rows sit directly in the listbox with no group
+				// wrappers and no inter-row gap.
+				assert.equal(selected().parentElement.getAttribute("role"), "listbox");
+				assert.ok(!selected().parentElement.classList.contains("space-y-0.5"));
+			} else {
+				assert.ok(!selected().parentElement.classList.contains("space-y-0.5"));
+			}
 
 			const anchor = document.createElement("button");
 			// jsdom has no layout. Supply the visible chip rect that the host
@@ -779,9 +800,16 @@ test("anchored quick pickers wear the glass overlay, inset well, header close an
 			assert.ok(!toolbar().classList.contains("divider-inset"));
 			assert.ok(!selected().classList.contains("bg-sunken"));
 			assert.ok(!selected().classList.contains("outline-control"));
-			// Spacing belongs inside a group: headings and the scrollport don't
-			// need a trailing spacer, and the fallback keeps its own rhythm.
-			assert.ok(selected().parentElement.classList.contains("space-y-0.5"));
+			if (kind === "model") {
+				// The compact list's rows are direct listbox children: the provider
+				// rail replaces group headings, so there is no heading/gap band.
+				assert.equal(selected().parentElement.getAttribute("role"), "listbox");
+				assert.ok(!selected().parentElement.classList.contains("space-y-0.5"));
+			} else {
+				// Spacing belongs inside a group: headings and the scrollport don't
+				// need a trailing spacer, and the fallback keeps its own rhythm.
+				assert.ok(selected().parentElement.classList.contains("space-y-0.5"));
+			}
 		} finally {
 			view.unmount();
 		}
@@ -1049,7 +1077,8 @@ test("a query entered with no model catalogue does not pin the recovered list", 
 		assert.equal(document.activeElement, input);
 		const row = announced(input);
 		assert.equal(labelOf(row), haiku.label);
-		const envelope = row.closest('[role="listbox"]').parentElement;
+		const envelope = document.querySelector("[data-picker-model-body]");
+		assert.ok(envelope, "the model body envelope is mounted");
 		assert.equal(envelope.style.height, "");
 		key(input, "Enter");
 		assert.deepEqual(calls, [haiku.value]);
@@ -1286,8 +1315,9 @@ test("model receipt renders in-flow below listbox inside the height-locked envel
 	try {
 		const list = document.querySelector('[role="listbox"]');
 		assert.ok(list, "model listbox mounted");
-		const envelope = list.parentElement;
+		const envelope = document.querySelector("[data-picker-model-body]");
 		assert.ok(envelope, "model body envelope mounted");
+		assert.ok(envelope.contains(list), "the listbox lives inside the envelope");
 		assert.equal(envelope.style.height, "");
 		// Provide a healthy multi-row resting measurement and trigger a re-measure
 		// before a refusal arrives (jsdom has no real layout box).
@@ -1306,10 +1336,9 @@ test("model receipt renders in-flow below listbox inside the height-locked envel
 			envelope,
 			"receipt must render inside modelBodyRef as a flex sibling below listbox",
 		);
-		assert.equal(
-			receipt.previousElementSibling,
-			list,
-			"receipt must sit directly below [role='listbox'] in flow",
+		assert.ok(
+			receipt.previousElementSibling?.contains(list),
+			"receipt must sit directly below the browse region holding [role='listbox'] in flow",
 		);
 		assert.doesNotMatch(
 			receipt.className,
@@ -1548,10 +1577,10 @@ test("pickerRevealScrollTop keeps a revealed row below the sticky header band", 
 	);
 });
 
-test("revealing the active row brings its group heading into view when both fit", () => {
+test("revealing the active row scrolls the compact model list without group headings", () => {
 	const options = [
-		{ value: "r/one", label: "Recent One", group: "Recents" },
-		{ value: "r/two", label: "Recent Two", group: "Recents" },
+		{ value: "r/one", label: "Recent One", groupKind: "recents" },
+		{ value: "r/two", label: "Recent Two", groupKind: "recents" },
 		{
 			value: "s/three",
 			label: "Signed In Three",
@@ -1572,56 +1601,43 @@ test("revealing the active row brings its group heading into view when both fit"
 		const list = document.querySelector('[role="listbox"]');
 		const input = document.querySelector("input");
 		assert.ok(list, "model listbox mounted");
+		// Round 2 removed sticky model headings: the compact list carries its
+		// Recents run as an accessible group with no heading paragraph at all.
+		assert.equal(list.querySelector("[data-picker-group-name]"), null);
+		assert.equal(
+			[...list.children].filter((child) => child.tagName === "P").length,
+			0,
+		);
 		assert.equal(labelOf(marked()), "Signed In Three");
-		const headings = [...list.children].map((group) => group.firstElementChild);
-		assert.equal(headings.length, 2);
-		assert.ok(headings.every((node) => node?.tagName === "P"));
 		const rows = [...list.querySelectorAll('[role="option"]')];
 		assert.equal(rows.length, 4);
 		const listTop = 100;
-		// Content layout (px offset from list top): heading 0-24, row0 24-76,
-		// row1 78-130, heading 140-164, row2 164-216, row3 218-270.
-		const layout = [
-			[headings[0], 0, 24],
-			[rows[0], 24, 52],
-			[rows[1], 78, 52],
-			[headings[1], 140, 24],
-			[rows[2], 164, 52],
-			[rows[3], 218, 52],
-		];
+		// 32px row pitch, no heading bands. A 96px viewport shows three rows.
 		Object.defineProperty(list, "clientHeight", {
-			value: 256,
+			value: 96,
 			configurable: true,
 		});
 		list.getBoundingClientRect = () => box(listTop, list.clientHeight);
-		for (const [element, offset, height] of layout) {
-			element.getBoundingClientRect = () =>
-				box(listTop + offset - list.scrollTop, height);
-		}
-		// Home while the list is scrolled 26px leaves the row at the fold with its
-		// heading above the viewport; the heading must come back with the row.
-		list.scrollTop = 26;
+		rows.forEach((row, index) => {
+			row.getBoundingClientRect = () =>
+				box(listTop + index * 32 - list.scrollTop, 32);
+		});
 		key(input, "Home");
 		assert.equal(labelOf(marked()), "Recent One");
 		assert.equal(
 			list.scrollTop,
 			0,
-			"Home aligns the first group heading with the list top, not its row",
+			"Home reveals the first row at the list top",
 		);
-		// End reveals a row below the fold: block heading 140..270 (height 130)
-		// fits the 256px listbox, so the heading top meets the list top.
+		// End reveals the fourth row below the fold: 128 - 96 = 32px of scroll.
 		key(input, "End");
 		assert.equal(labelOf(marked()), "Signed In Four");
 		assert.equal(
 			list.scrollTop,
-			140,
-			"a below-the-fold row reveals with its group heading at the list top",
+			32,
+			"the last row is revealed by its own rect, with no sticky heading band",
 		);
-		assert.equal(
-			headings[1].getBoundingClientRect().top,
-			listTop,
-			"heading top meets the list top",
-		);
+		assert.equal(announced(input)?.id, marked()?.id);
 	} finally {
 		view.unmount();
 	}

@@ -1,5 +1,5 @@
 /**
- * The "Also make it the default ... for new sessions" checkbox, executable.
+ * The "Also set the current model as default for new sessions" checkbox, executable.
  *
  *     node --test scripts/picker-default-checkbox.test.mjs
  *
@@ -55,6 +55,8 @@ for (const name of [
 	"HTMLElement",
 	"HTMLInputElement",
 	"HTMLButtonElement",
+	/* Radix Switch's form-reset effect reads `HTMLFormElement` on mount. */
+	"HTMLFormElement",
 	"Element",
 	"Node",
 	"KeyboardEvent",
@@ -417,15 +419,49 @@ afterEach(async () => {
 	for (const unmount of [...mounted]) await unmount();
 });
 
-/** Click the dialog's default checkbox, the way a pointer does. */
+/*
+ * Click the dialog's default control, the way a pointer does. Effort's default
+ * is still the shared `PickerCheck` (`role="checkbox"`); Model's is the shared
+ * `Switch` (`role="switch"`) at the logical end of its labeled 24px row. Both
+ * are Radix roots with `data-state`, so one helper reads either dialog - and
+ * Model's scope control is a `button aria-pressed`, never matched here.
+ */
+const defaultControl = () =>
+	document.querySelector(
+		'[role="dialog"] [role="checkbox"], [role="dialog"] [role="switch"]',
+	);
 const tick = async () => {
-	const box = document.querySelector('[role="dialog"] [role="checkbox"]');
-	assert.ok(box, "the dialog offers the default checkbox");
+	const box = defaultControl();
+	assert.ok(box, "the dialog offers the default control");
 	await act(async () => {
 		box.dispatchEvent(new DOM.window.MouseEvent("click", { bubbles: true }));
 	});
 	await settle();
 	return box.getAttribute("data-state");
+};
+
+/*
+ * The Model picker's SCOPE filter is a real pressed button now (`aria-pressed`),
+ * not a second checkbox: a draft has no default control, so the only filter in
+ * its dialog is this one. Clicking it toggles `showAll` and nothing else.
+ */
+const toggleScope = async () => {
+	const scope = document.querySelector(
+		"[data-picker-filter-bar] [data-picker-scope]",
+	);
+	assert.ok(scope, "the dialog offers the scope filter button");
+	const before = scope.getAttribute("aria-pressed");
+	assert.ok(before === "true" || before === "false");
+	await act(async () => {
+		scope.dispatchEvent(new DOM.window.MouseEvent("click", { bubbles: true }));
+	});
+	await settle();
+	assert.notEqual(
+		scope.getAttribute("aria-pressed"),
+		before,
+		"the scope filter toggles its pressed state",
+	);
+	return scope.getAttribute("aria-pressed");
 };
 
 /** Pick the row whose text matches, through the row's own mousedown. */
@@ -520,7 +556,12 @@ const enterSonnet = async () => {
 		).set.call(search, "sonnet");
 		search.dispatchEvent(new DOM.window.Event("input", { bubbles: true }));
 	});
-	assert.ok(dialogSays("Enter picks Claude Sonnet 5.5"));
+	assert.ok(
+		document
+			.querySelector('[role="option"][aria-selected="true"]')
+			?.textContent?.includes("Claude Sonnet 5.5"),
+		"the keyboard target is the exact Sonnet row",
+	);
 	const enter = new DOM.window.KeyboardEvent("keydown", {
 		key: "Enter",
 		bubbles: true,
@@ -592,7 +633,7 @@ test("draft model: the signed-out row connects without selecting or closing", as
 		],
 	};
 	await openDraftModel();
-	await tick();
+	await toggleScope();
 	await pick(SIGN_IN_ROW);
 	try {
 		assert.equal(useConnectProviderStore.getState().providerId, "openai");
@@ -771,6 +812,52 @@ test("model: tick then pick saves the picked model (the path that already worked
 	await run.unmount();
 });
 
+/*
+ * R3 visual modernisation: the Model picker's two controls read as the
+ * different jobs they do. The default is the shared `Switch` at the logical
+ * end of its labelled 24px row (an immediate, continuing save preference);
+ * the scope filter is a `button aria-pressed` (a temporary list filter). The
+ * square form checkbox is gone from Model only - Effort keeps its PickerCheck.
+ */
+test("model: default is the shared Switch with an associated label, no form checkbox", async () => {
+	const run = await mount(ModelPicker);
+	const control = defaultControl();
+	assert.equal(
+		control?.getAttribute("role"),
+		"switch",
+		"Model's default control is the shared Switch",
+	);
+	assert.equal(
+		document.querySelector('[role="dialog"] [role="checkbox"]'),
+		null,
+		"no square form checkbox remains in the Model picker",
+	);
+	assert.ok(control?.id, "the switch carries an id so its label targets it");
+	const labelled = document.querySelector(`label[for="${control.id}"]`);
+	assert.ok(labelled, "a <label for> names the switch");
+	assert.match(
+		labelled.textContent ?? "",
+		/default for new sessions/i,
+		"the label row carries the visible default wording",
+	);
+	assert.equal(control.getAttribute("aria-checked"), "false");
+	assert.equal(await tick(), "checked");
+	assert.equal(control.getAttribute("aria-checked"), "true");
+	assert.deepEqual(writes(), [
+		`hosting=${SESSION_MODEL.provider}`,
+		`model_name=${SESSION_MODEL.model_id}`,
+	]);
+	await run.unmount();
+});
+
+test("effort: the default control stays the shared PickerCheck checkbox", async () => {
+	const run = await mount(EffortPicker);
+	const control = defaultControl();
+	assert.equal(control?.getAttribute("role"), "checkbox");
+	assert.equal(document.querySelector('[role="dialog"] [role="switch"]'), null);
+	await run.unmount();
+});
+
 test("model: pick then tick saves the model just picked", async () => {
 	const run = await mount(ModelPicker);
 	await pick(SONNET_ROW);
@@ -832,10 +919,13 @@ const markedRows = () =>
 	[...document.querySelectorAll('[role="option"]')]
 		.filter((row) => row.querySelector("svg"))
 		.map((row) => row.textContent?.trim());
-const checkbox = () =>
-	document.querySelector('[role="dialog"] [role="checkbox"]');
+const checkbox = () => defaultControl();
 const label = () =>
-	document.querySelector(`label[for="${checkbox()?.id}"]`)?.textContent ?? "";
+	document.querySelector(
+		`label[for="${checkbox()?.id}"] [data-picker-default-label="full"]`,
+	)?.textContent ??
+	document.querySelector(`label[for="${checkbox()?.id}"]`)?.textContent ??
+	"";
 
 /*
  * M1 / U1 / Q1. The app shares ONE query client across dialog opens, and the
@@ -988,7 +1078,7 @@ test("effort and model: the ticked label names the saved default after a tick-on
 	await tick();
 	assert.equal(
 		label(),
-		"Also make this the default for new sessions",
+		"Also set the current model as default for new sessions",
 		"the model persist label is fixed and never swaps wording on tick",
 	);
 	assert.ok(
@@ -1077,7 +1167,10 @@ test("effort: a ticked save is stated once, by the label; model: the strip state
 	await effort.unmount();
 	const model = await mount(ModelPicker);
 	await tick();
-	assert.equal(label(), "Also make this the default for new sessions");
+	assert.equal(
+		label(),
+		"Also set the current model as default for new sessions",
+	);
 	assert.match(
 		document.querySelector('[role="dialog"] output')?.textContent ?? "",
 		/Default for new sessions: Claude Opus 5\.5/,
@@ -1118,7 +1211,10 @@ test("effort: the label reserves every wording a tick can show; model: no reserv
 		null,
 		"the model label has no reserving cell: a fixed sentence has nothing to reserve",
 	);
-	assert.equal(label(), "Also make this the default for new sessions");
+	assert.equal(
+		label(),
+		"Also set the current model as default for new sessions",
+	);
 	await model.unmount();
 });
 
@@ -1129,11 +1225,14 @@ test("effort: the label reserves every wording a tick can show; model: no reserv
  */
 test("model: the persist label is one fixed sentence; the saved default is named in the strip", async () => {
 	const run = await mount(ModelPicker);
-	assert.equal(label(), "Also make this the default for new sessions");
+	assert.equal(
+		label(),
+		"Also set the current model as default for new sessions",
+	);
 	await tick();
 	assert.equal(
 		label(),
-		"Also make this the default for new sessions",
+		"Also set the current model as default for new sessions",
 		"the label is the same sentence before and after the tick",
 	);
 	assert.equal(

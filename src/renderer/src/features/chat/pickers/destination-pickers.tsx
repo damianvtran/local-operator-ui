@@ -21,6 +21,7 @@ import {
 import { autoTagSupported, forkAutoTag } from "@features/chat/chat-auto-tag";
 import { parseSidebarView } from "@features/chat/chat-sidebar-view";
 import { useConnectProviderStore } from "@features/providers/connect-provider-store";
+import { brandOf } from "@features/providers/provider-catalog";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import type {
 	DesktopProvider,
@@ -41,6 +42,7 @@ import { SNAPSHOT_READ_OPTIONS, queryClient } from "@shared/api/query-client";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui/button";
 import { Input } from "@shared/components/ui/input";
+import { Switch } from "@shared/components/ui/switch";
 import { Textarea } from "@shared/components/ui/textarea";
 import {
 	type CanonicalSessionHandle,
@@ -104,11 +106,12 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
-import { RefreshCw } from "lucide-react";
+import { Check, ListFilter, RefreshCw } from "lucide-react";
 import {
 	type FC,
 	useCallback,
 	useEffect,
+	useId,
 	useMemo,
 	useRef,
 	useState,
@@ -347,6 +350,45 @@ type CatalogueRow = DesktopModelCatalogue["models"][number] & {
 	routed?: boolean;
 };
 
+/**
+ * Fallback display brands for compact provider ids when the provider registry
+ * has not answered yet (or a host has no census). The registry's own `brand`
+ * via `brandOf` is authoritative; this only prevents lowercase slugs like
+ * `openrouter` or `deepseek` from ever reaching the provider rail.
+ */
+const PROVIDER_BRAND_FALLBACKS: Record<string, string> = {
+	anthropic: "Anthropic",
+	deepseek: "DeepSeek",
+	google: "Google",
+	kimi: "Kimi",
+	mistral: "Mistral",
+	ollama: "Ollama",
+	openai: "OpenAI",
+	openrouter: "OpenRouter",
+	radient: "Radient",
+	xai: "xAI",
+	zai: "Z.AI",
+};
+
+/** Word separators in a route id: `/`, `-`, `_`, `:`, `.` or whitespace. */
+const PROVIDER_ID_SEPARATOR_RE = /[-_:/.\s]+/;
+
+/** A human brand name for a route id: registry first, then a safe fallback. */
+export function providerBrandLabel(
+	providerId: string,
+	brands?: ReadonlyMap<string, string>,
+): string {
+	const known = brands?.get(providerId)?.trim();
+	if (known) return known;
+	const fallback = PROVIDER_BRAND_FALLBACKS[providerId];
+	if (fallback) return fallback;
+	const words = providerId
+		.split(PROVIDER_ID_SEPARATOR_RE)
+		.filter(Boolean)
+		.map((word) => word.charAt(0).toUpperCase() + word.slice(1));
+	return words.join(" ") || providerId;
+}
+
 /** The row's price pair in the one spelling both surfaces print. */
 function pricePair(row: CatalogueRow): string {
 	return formatPricePair(
@@ -391,6 +433,12 @@ export function modelPickerOptions(
 		 * them, since picking them opens sign-in rather than switching.
 		 */
 		recentSelectors?: readonly string[];
+		/**
+		 * Human brand for a route id (provider registry `brandOf`, humanized
+		 * fallback). Carried on each option's structured `model` presentation
+		 * so the compact list never parses localized copy to paint a column.
+		 */
+		providerLabel?: (providerId: string) => string;
 	},
 ): PickerOption[] {
 	const known = options.credentialsKnown;
@@ -414,6 +462,7 @@ export function modelPickerOptions(
 			/^[,\s]+/,
 			"",
 		);
+	const labelFor = options.providerLabel ?? providerBrandLabel;
 	const all: PickerOption[] = rows.map((row) => {
 		const price = pricePair(row);
 		const needsSignIn = rowAuthOf(row, known) === "needs-sign-in";
@@ -457,6 +506,13 @@ export function modelPickerOptions(
 			group: row.provider,
 			routeLabel: row.provider,
 			ariaContext: row.provider,
+			model: {
+				provider: row.provider,
+				providerName: labelFor(row.provider),
+				window: formatWindow(row.context_window) || undefined,
+				price: price || undefined,
+				needsSignIn,
+			},
 			/*
 			 * WHAT A PICK ON THIS ROW DOES, when picking it is not the ordinary
 			 * switch (design review round 1, D2; QA round 1, Q-1). A needs-sign-in
@@ -1079,6 +1135,25 @@ export const ModelPicker: FC<PickerContext> = ({
 	 * SEPARATE key (see the promotion beside the query, and why it is the second
 	 * read rather than the first).
 	 */
+	/*
+	 * Human provider brands for the compact list's route track and provider
+	 * rail. The shared provider census (same query key as the rest of the app,
+	 * 30s stale) supplies `brandOf`; until it answers — or in a host without a
+	 * census — `providerBrandLabel` falls back to a humanized name, so the rail
+	 * never shows a lowercase slug and catalog paint never waits on the read.
+	 */
+	const providersQuery = useDesktopProviders(true);
+	const providerBrands = useMemo(() => {
+		const map = new Map<string, string>();
+		for (const provider of providersQuery.data ?? []) {
+			map.set(provider.id, brandOf(provider));
+		}
+		return map;
+	}, [providersQuery.data]);
+	const providerLabel = useCallback(
+		(providerId: string) => providerBrandLabel(providerId, providerBrands),
+		[providerBrands],
+	);
 	const [live, setLive] = useState(false);
 	const [pickedCurrent, setPickedCurrent] = useState<string | null>(null);
 	// A lost ACK is not a refusal. Hold fresh model intents until a read-only
@@ -1440,6 +1515,13 @@ export const ModelPicker: FC<PickerContext> = ({
 	const intentSlots = useSessionSettingsIntents(intents ? sessionId : null);
 	const [persistDefault, setPersistDefault] = useState(false);
 	/*
+	 * One id for the default preference row's label <-> Switch pair, so the
+	 * switch's accessible name is exactly the visible localized label and the
+	 * whole label area toggles it (a `<label for>` on a button is valid: buttons
+	 * are labelable content).
+	 */
+	const persistSwitchId = useId();
+	/*
 	 * The checkbox's value as the pick's continuation reads it, and whether a
 	 * switch is still in flight. A ref rather than the state above because the
 	 * pick awaits the owner for 1.1-4.2 s: a tick made during that wait must reach
@@ -1573,8 +1655,34 @@ export const ModelPicker: FC<PickerContext> = ({
 			credentialsKnown: known,
 			shownSelector,
 			recentSelectors,
+			providerLabel,
 		});
-	}, [catalogueDocument, scoped, shownSelector, recentSelectors, locale]);
+	}, [
+		catalogueDocument,
+		scoped,
+		shownSelector,
+		recentSelectors,
+		providerLabel,
+		locale,
+	]);
+	/*
+	 * The provider rail's items for the current credential scope: the distinct
+	 * routes present in the complete scoped option set (promoted recents
+	 * included — they are the same option objects), in first-seen catalogue
+	 * order. The host puts All first, then the current model's provider, then
+	 * these in order, and counts unique selectors per route.
+	 */
+	const providerNav = useMemo(() => {
+		const seen = new Set<string>();
+		const items: { id: string; label: string }[] = [];
+		for (const option of options) {
+			const route = option.routeLabel ?? option.model?.provider ?? "";
+			if (!route || seen.has(route)) continue;
+			seen.add(route);
+			items.push({ id: route, label: providerLabel(route) });
+		}
+		return items;
+	}, [options, providerLabel]);
 
 	/*
 	 * The listing call takes the provenance `drawnCatalogue` decided above — one
@@ -1633,16 +1741,49 @@ export const ModelPicker: FC<PickerContext> = ({
 		if (typeof hidden === "number") setLastHidden(hidden);
 	}, [usableDocument.data]);
 	const scopeCount = hiddenOnWire ?? lastHidden;
+	/*
+	 * SCOPE IS A FILTER ACTION, NOT A PREFERENCE SWITCH (design D1).
+	 *
+	 * It changes what the list shows right now; the default control below the
+	 * list is the one that saves a setting. So this is a real toggle button
+	 * (`aria-pressed`) wearing a filter glyph that becomes a check when on -
+	 * not a second `Switch`, which would read as "two settings" - and its
+	 * complete localized label (including the sign-in caveat) stays the
+	 * button's visible text. It operates ONLY `showAll`: no fetch, no reset.
+	 */
 	const scopeControl =
 		showAll || scoped.removed > 0 || (scopeCount !== null && scopeCount > 0) ? (
-			<PickerCheck checked={showAll} onCheckedChange={setShowAll} tone="muted">
-				{scopeCount !== null && scopeCount > 0
-					? t(
-							"ui.chat.pickers.destination_pickers.show_all_supported_models_sign_in",
-							{ scopecount: scopeCount },
-						)
-					: t("ui.chat.pickers.destination_pickers.show_all_supported_models")}
-			</PickerCheck>
+			<button
+				type="button"
+				data-picker-scope=""
+				aria-pressed={showAll}
+				onClick={() => setShowAll((value) => !value)}
+				className={cn(
+					"inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-sm px-1.5 text-start text-meta",
+					showAll ? "font-medium" : "font-normal",
+				)}
+			>
+				<span
+					aria-hidden="true"
+					className="flex size-3.5 shrink-0 items-center justify-center"
+				>
+					{showAll ? (
+						<Check className="size-3.5" />
+					) : (
+						<ListFilter className="size-3.5" />
+					)}
+				</span>
+				<span data-picker-scope-label="">
+					{scopeCount !== null && scopeCount > 0
+						? t(
+								"ui.chat.pickers.destination_pickers.show_all_supported_models_sign_in",
+								{ scopecount: scopeCount },
+							)
+						: t(
+								"ui.chat.pickers.destination_pickers.show_all_supported_models",
+							)}
+				</span>
+			</button>
 		) : null;
 
 	/*
@@ -2162,14 +2303,26 @@ export const ModelPicker: FC<PickerContext> = ({
 		model_id: shownRest.join("/"),
 	});
 	/*
-	 * The persist checkbox's ONE fixed label. It never swaps wording on tick
-	 * (the old three-wording label needed a reserved two-line cell and moved
-	 * the rows under the pointer); the saved default is named in the result
-	 * strip below instead.
+	 * The default switch's ONE fixed label. It never swaps wording on tick (the
+	 * old three-wording label needed a reserved two-line cell and moved the rows
+	 * under the pointer); the saved default is named in the result strip below
+	 * instead.
 	 */
-	const persistLabel = t(
-		"ui.chat.pickers.destination_pickers.also_make_this_the_default_for_new_sessions",
-	);
+	const persistLabel = t("ui.chat.pickers.models.set_current_default");
+	const persistLabelCompact = t("ui.chat.pickers.models.set_default_compact");
+	/*
+	 * The applied model this default checkbox refers to — the row marked
+	 * current, never the hovered or highlighted row: the box saves
+	 * `modelInForce` immediately when ticked. Its explanation names that model
+	 * and states that later picks update the default while it stays checked.
+	 */
+	const appliedModelName =
+		options.find((option) => option.current)?.label ??
+		shownSelector ??
+		t("ui.chat.pickers.destination_pickers.the_current_model");
+	const persistExplanation = t("ui.chat.pickers.models.default_explanation", {
+		model: appliedModelName,
+	});
 	const onPersistDefaultChange = (checked: boolean) => {
 		// A missing receipt can follow an accepted switch. Until a LIVE read
 		// identifies the selection, even a queued/programmatic checkbox callback
@@ -2258,6 +2411,54 @@ export const ModelPicker: FC<PickerContext> = ({
 				onCloseOutside,
 				// Opening Connect is an action in this picker, not a reason to discard its search.
 				ignoreOutside: () => useConnectProviderStore.getState().open,
+				/*
+				 * Model-only compact presentation: the named provider rail and the
+				 * refresh action beside the search field. Refresh stays a stable
+				 * accessible name; the spinner states the in-flight read and `title`
+				 * carries the checking/refreshing distinction.
+				 */
+				modelProviders: providerNav,
+				modelHeaderAction: (
+					<Button
+						data-picker-action=""
+						variant="ghost"
+						size="icon-sm"
+						type="button"
+						/*
+						 * Constant accessible name: the button never renames itself to
+						 * "Refreshing…"; the spinner states the in-flight read and `title`
+						 * carries the checking/refreshing distinction.
+						 *
+						 * A control that looks enabled has to DO something (design D13):
+						 * the picker promotes itself to the live listing once the registry
+						 * read settles, and this button always re-lists on click, whether or
+						 * not that automatic listing has already run.
+						 */
+						aria-label={t(
+							"ui.chat.pickers.destination_pickers.refresh_from_providers",
+						)}
+						title={
+							refreshing
+								? refreshingLabel
+								: t(
+										"ui.chat.pickers.destination_pickers.refresh_from_providers",
+									)
+						}
+						disabled={catalogue.isFetching}
+						onClick={() => {
+							// The click is the ask; the automatic promotion is not (design D2, UX U4).
+							setAsked(true);
+							if (live) void catalogue.refetch();
+							else setLive(true);
+						}}
+					>
+						{catalogue.isFetching ? (
+							<Spinner size="xs" />
+						) : (
+							<RefreshCw aria-hidden="true" />
+						)}
+					</Button>
+				),
 			}}
 			description={
 				draft
@@ -2298,64 +2499,18 @@ export const ModelPicker: FC<PickerContext> = ({
 			 * The model picker's own search rule: the catalogue's ids are not strings
 			 * the user wrote, so the shared contiguous test is too narrow for them and
 			 * widening it for everyone is what broke **Search commands** (R1-3). The
-			 * rule and its reasoning live in `model-picker-match.ts`; `Flat` keeps
-			 * browse grouped by provider and flattens a typed query into one ranked
-			 * list whose rows name their route.
+			 * rule and its reasoning live in `model-picker-match.ts`; `Flat` flattens
+			 * a typed query into one ranked cross-provider list and the host suspends
+			 * the provider rail while it runs.
 			 */
 			matcher={matchModelPickerSearchFlat}
-			/* Provider sections carry sticky, count-bearing headers. */
-			stickyGroups
 			/*
-			 * Scope and refresh sit in a slim row between the search and the list:
-			 * both describe WHAT the list below shows, so they belong beside it
-			 * rather than in a second row of wide buttons under it.
+			 * Scope stays THE visible credential-scope control above the compact
+			 * list (one 24px row, omitted by the host when there is no scope action);
+			 * it is a different filter from the provider rail, which only narrows
+			 * the rows this scope already allows.
 			 */
-			filterBar={
-				<div className="flex min-w-0 items-center justify-between gap-2">
-					<div className="min-w-0 [&_[data-picker-check]]:items-center [&_[data-picker-check]>button]:mt-0 [&_label]:min-h-6 [&_label]:leading-6 [&_label]:truncate">
-						{scopeControl}
-					</div>
-					<Button
-						data-picker-action=""
-						variant="ghost"
-						size="icon-sm"
-						type="button"
-						/*
-						 * Constant accessible name: the button never renames itself to
-						 * "Refreshing…"; the spinner states the in-flight read and `title`
-						 * carries the checking/refreshing distinction.
-						 *
-						 * A control that looks enabled has to DO something (design D13):
-						 * the picker promotes itself to the live listing once the registry
-						 * read settles, and this button always re-lists on click, whether or
-						 * not that automatic listing has already run.
-						 */
-						aria-label={t(
-							"ui.chat.pickers.destination_pickers.refresh_from_providers",
-						)}
-						title={
-							refreshing
-								? refreshingLabel
-								: t(
-										"ui.chat.pickers.destination_pickers.refresh_from_providers",
-									)
-						}
-						disabled={catalogue.isFetching}
-						onClick={() => {
-							// The click is the ask; the automatic promotion is not (design D2, UX U4).
-							setAsked(true);
-							if (live) void catalogue.refetch();
-							else setLive(true);
-						}}
-					>
-						{catalogue.isFetching ? (
-							<Spinner size="xs" />
-						) : (
-							<RefreshCw aria-hidden="true" />
-						)}
-					</Button>
-				</div>
-			}
+			filterBar={scopeControl}
 			loading={catalogue.isLoading && !catalogueDocument}
 			loadError={listing.loadError}
 			notice={listing.notice}
@@ -2377,9 +2532,10 @@ export const ModelPicker: FC<PickerContext> = ({
 					</Button>
 				) : undefined
 			}
-			searchPlaceholder={t("ui.chat.pickers.destination_pickers.search_models")}
-			// Detail stays on the selected model, not every list row. These are
-			// provider-stated facts, not a claim of entitlement or future billing.
+			searchPlaceholder={t("ui.chat.pickers.models.search_models_or_providers")}
+			// One compact detail line outside the list follows the keyboard-active
+			// (or genuinely hovered) row; these are provider-stated facts, not a
+			// claim of entitlement or future billing.
 			form={
 				selectedDetails?.provider === "meta-muse" ? (
 					<div className="grid gap-1 text-body-sm" data-model-native-details>
@@ -2531,22 +2687,46 @@ export const ModelPicker: FC<PickerContext> = ({
 					<div
 						data-model-picker-checks=""
 						/*
-						 * PickerHost's toolbar wrapper is `px-3`; the search well and the
-						 * filter bar above inset by `px-1.5`, so `-mx-1.5` brings the persist
-						 * checkbox onto the same left edge as the search input and the scope
-						 * control. The fixed sentence truncates on one line with its title.
+						 * THE DEFAULT IS A PREFERENCE SWITCH, not a form checkbox
+						 * (design D1). One 24px row: the existing full label at the
+						 * logical start (the localized compact wording below 400px)
+						 * and the shared `Switch` at the logical end, aligned to the
+						 * detail line's left edge above. The label area is the
+						 * switch's `<label for>`, so clicking the words toggles it and
+						 * exactly one visible localized name is announced. The
+						 * complete explanation (naming the applied model) rides the
+						 * label's title and the switch's accessible description.
 						 */
-						className="-mx-1.5 min-w-0 [&_[data-picker-check]]:items-center [&_[data-picker-check]>button]:mt-0 [&_label]:block [&_label]:min-h-6 [&_label]:min-w-0 [&_label]:flex-1 [&_label]:truncate [&_label]:leading-6"
+						className="flex min-h-6 min-w-0 flex-1 items-center gap-2 px-1.5"
 					>
-						<PickerCheck
+						<label
+							htmlFor={persistSwitchId}
+							title={persistExplanation}
+							className={cn(
+								"flex min-h-6 min-w-0 flex-1 cursor-pointer items-center text-body-sm leading-6",
+								unconfirmedModel ? "text-ink-disabled" : "text-ink-muted",
+							)}
+						>
+							<span
+								data-picker-default-label="full"
+								className="min-w-0 truncate @max-[400px]/modelpicker:hidden"
+							>
+								{persistLabel}
+							</span>
+							<span
+								data-picker-default-label="compact"
+								className="hidden min-w-0 @max-[400px]/modelpicker:inline"
+							>
+								{persistLabelCompact}
+							</span>
+						</label>
+						<Switch
+							id={persistSwitchId}
 							checked={persistDefault}
 							disabled={unconfirmedModel}
+							aria-description={persistExplanation}
 							onCheckedChange={onPersistDefaultChange}
-							tone="muted"
-							labelTitle={persistLabel}
-						>
-							{persistLabel}
-						</PickerCheck>
+						/>
 					</div>
 				) : undefined
 			}

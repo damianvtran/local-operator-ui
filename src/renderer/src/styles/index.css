@@ -4235,6 +4235,13 @@ html:not([data-glass]):has([data-workspace-inset])
 }
 
 [data-quick-picker][data-picker-placement="fallback"] {
+	/*
+	 * The fallback well is `55% surface` mixed with `elevated` (below). Derive
+	 * the picker's pointer/active paper from THAT ground, not the anchored
+	 * shell's `elevated` assumption: the Model rows' 6%/11% ink steps and the
+	 * pressed provider/scope fills must compose against the well they sit on.
+	 */
+	--picker-paper: color-mix(in srgb, var(--lo-surface) 55%, var(--lo-elevated));
 	--picker-header-ground: color-mix(
 		in srgb,
 		var(--lo-surface) 55%,
@@ -4509,8 +4516,164 @@ html[data-glass]
 	);
 }
 
-[data-quick-picker="model"][data-picker-placement="anchored"] [data-lo-input] {
+[data-quick-picker="model"] [data-lo-input] {
 	background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-sunken) 55%);
+}
+
+/* Model provider rail (named filter buttons): the pressed filter takes the
+ * same active paper step the keyboard row uses, and muted count text lifts to
+ * ink on it so every theme clears the text floor. Hover stays on the shared
+ * `--picker-pointer` step through `[data-picker-hover]` (unpressed buttons
+ * only), so a pressed filter never washes lighter under the pointer.
+ *
+ * BOTH placements paint the model rail from `--picker-paper` (elevated on the
+ * anchored shell, the surface/elevated fallback well mix on the centered
+ * dialog), so a pressed provider is a filled filter in both. */
+[data-quick-picker="model"] [data-picker-provider][aria-pressed="true"] {
+	background-color: var(--picker-active);
+}
+
+[data-quick-picker="model"]
+	[data-picker-provider][aria-pressed="true"]
+	[class~="text-ink-muted"] {
+	color: var(--lo-ink);
+}
+
+@media (hover: hover) {
+	[data-quick-picker="model"]
+		[data-picker-provider][data-picker-hover]:enabled:hover:not(:active) {
+		background-color: var(--picker-pointer);
+	}
+}
+
+/*
+ * MODEL ROWS: a filled target, not a wireframe (design D3, P0.2).
+ *
+ * Every placement paints the same state hierarchy from the theme's own ink:
+ * idle is transparent on the well, pointer is `--picker-pointer` (6% toward
+ * ink), keyboard-active and in-flight are `--picker-active` (11%). The
+ * anchored shell's 1px perimeter was never the selection mark there, and the
+ * centered dialog's `outline-control` box is exactly what read as a focused
+ * spreadsheet cell — removed for MODEL rows only (generic/Effort rows keep
+ * their floored outline above). Glass keeps its translucent 5%/10% step
+ * because `html[data-glass] ... [data-quick-picker]` retints both variables.
+ * Contrast floors for the actual composites live in
+ * `scripts/contrast-contract.mjs` (`model picker row ...`).
+ */
+/* One line per selector: `scripts/row-state-floors.test.mjs` mutates these
+ * selector fragments by exact text to prove the contrast gate catches a lost
+ * anchored-hover exclusion or pointer tint, so each stays unique here. */
+[data-quick-picker="model"]
+	[data-picker-model-row][role="option"]:is(
+		[aria-selected="true"],
+		[data-picked="true"]
+	) {
+	background-color: var(--picker-active);
+}
+
+[data-quick-picker="model"]
+	[data-picker-model-row][role="option"]:is(
+		[aria-selected="true"],
+		[data-picked="true"]
+	)
+	[class~="text-ink-muted"] {
+	color: var(--lo-ink);
+}
+
+@media (hover: hover) {
+	[data-quick-picker="model"]
+		[data-picker-model-row][role="option"][data-hovered="true"]:not(
+			[aria-selected="true"],
+			[aria-disabled="true"],
+			[data-picked="true"]
+		) {
+		background-color: var(--picker-pointer);
+		/*
+		 * STRUCTURAL FALLBACK (light schemes only): on light palettes the 6% ->
+		 * 11% ink steps sit under ΔE00 2 apart (measured 1.92-1.999), so the
+		 * pointer needs a second, non-colour cue to stay distinguishable from
+		 * the keyboard-active row. `light-dark()` asks the active palette's own
+		 * `color-scheme`: light schemes get a faint inset ink edge on the
+		 * HOVERED row only (never a permanent perimeter, never on dark schemes,
+		 * which clear the fill floor at >= 2.51). `scripts/contrast-contract.mjs`
+		 * asserts both halves (`model picker row ...`).
+		 */
+		box-shadow: inset 0 0 0 1px
+			light-dark(
+				color-mix(in srgb, var(--lo-ink) 14%, transparent),
+				transparent
+			);
+	}
+}
+
+/*
+ * MODEL SCOPE CONTROL: a quiet filter toggle, not a form checkbox. Off is
+ * transparent muted ink; hover is the pointer step; on is the pressed ground
+ * with medium ink (the label weight is a class). Its glyph slot swaps the
+ * filter glyph for a check when pressed.
+ */
+[data-quick-picker="model"] [data-picker-scope] {
+	background-color: transparent;
+	color: var(--lo-ink-muted);
+	transition: background-color 120ms ease-out, color 120ms ease-out;
+}
+
+[data-quick-picker="model"] [data-picker-scope][aria-pressed="true"] {
+	background-color: var(--picker-active);
+	color: var(--lo-ink);
+}
+
+@media (hover: hover) {
+	[data-quick-picker="model"]
+		[data-picker-scope][aria-pressed="false"]:enabled:hover:not(:active) {
+		background-color: var(--picker-pointer);
+		color: var(--lo-ink);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	[data-quick-picker="model"] [data-picker-scope] {
+		transition: none;
+	}
+}
+
+/*
+ * MODEL SCROLLBARS: the native scrollbar in the provider rail and the model
+ * listbox is themed with a rounded thumb and NO tinted lane, so it stops
+ * reading as a second column (design D6). The runtime is Electron's Chromium:
+ * the standard `scrollbar-width: thin` measures 11px there — 3px over this
+ * picker's 8px geometric allowance, and setting it also makes Chromium ignore
+ * `::-webkit-scrollbar` — so the thumb is painted through the WebKit scrollbar
+ * pseudo-elements at the budgeted 8px (the app's existing scrollbar
+ * mechanism), with rounded 2px ends and a transparent track. The scrollbar is
+ * never hidden, and forced-colors keeps a system-coloured thumb.
+ */
+[data-quick-picker="model"] [role="listbox"]::-webkit-scrollbar,
+[data-quick-picker="model"] [data-picker-provider-nav]::-webkit-scrollbar {
+	width: 8px;
+	height: 8px;
+	background-color: transparent;
+}
+
+[data-quick-picker="model"] [role="listbox"]::-webkit-scrollbar-thumb,
+[data-quick-picker="model"]
+	[data-picker-provider-nav]::-webkit-scrollbar-thumb {
+	border-radius: 2px;
+	background-color: color-mix(in srgb, var(--lo-ink) 30%, transparent);
+}
+
+[data-quick-picker="model"] [role="listbox"]::-webkit-scrollbar-track,
+[data-quick-picker="model"]
+	[data-picker-provider-nav]::-webkit-scrollbar-track {
+	background-color: transparent;
+}
+
+@media (forced-colors: active) {
+	[data-quick-picker="model"] [role="listbox"]::-webkit-scrollbar-thumb,
+	[data-quick-picker="model"]
+		[data-picker-provider-nav]::-webkit-scrollbar-thumb {
+		background-color: ButtonText;
+	}
 }
 
 html[data-glass]
@@ -4520,6 +4683,27 @@ html[data-glass]
 		color-mix(in srgb, var(--lo-sunken) 35%, transparent),
 		color-mix(in srgb, var(--lo-sunken) 45%, transparent)
 	);
+}
+
+/*
+ * THE PROVIDER RAIL AND SCOPE BUTTON DRAW THEIR RING INSIDE THEIR OWN BOX.
+ *
+ * The rail is a 140px scrollport (`overflow-y-auto`), and the provider rows
+ * are `w-full` inside it: a button's border box IS the content box, so the
+ * global 2px/2px outset ring (`html :focus-visible` above, unlayered) is ink
+ * overflow the port trims - measured on the design round's frames as the top
+ * and bottom strokes gone, two horizontal bars left (review round 1, R-MAJOR-1
+ * = D-D1). The scope button fills the filter row the same way. Inset by the
+ * ring's own width, every edge paints inside the box the reader sees.
+ *
+ * Unlayered, like the rules above and for the same reason: the offset a
+ * layered Tailwind utility asks for (`focus-visible:outline-offset-[...]`)
+ * loses to this unlayered `html :focus-visible` rule whatever its
+ * specificity, so the two sites no longer carry a utility that never applied.
+ */
+html [data-quick-picker="model"] [data-picker-provider]:focus-visible,
+html [data-quick-picker="model"] [data-picker-scope]:focus-visible {
+	outline-offset: -2px;
 }
 
 /* Keyboard Tab-back onto the search input or Effort listbox shows a crisp
@@ -4547,30 +4731,26 @@ html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
 	}
 }
 
-/* The model picker's scope (`filterBar`) and persist (`data-model-picker-checks`)
- * labels share one 24px single-line target on every placement (anchored AND
- * fallback dialog) without scaling or offsetting the checkbox glyph. Scoped to
- * model only so effort and every other `PickerCheck` consumer keep default layout. */
-[data-quick-picker="model"] [data-picker-filter-bar],
-[data-quick-picker="model"] [data-model-picker-checks] {
-	[data-picker-check] {
-		align-items: center;
+/* The model picker's scope filter button keeps its whole caveat at every
+ * width: the label wraps rather than ellipsizing the "N need sign-in" clause,
+ * and only the filter row grows. Below 400px the glyph aligns to the first
+ * line. Effort and every other `PickerCheck` consumer keep their own layout —
+ * this block is model-only. */
+[data-quick-picker="model"] [data-picker-filter-bar] {
+	min-block-size: 1.5rem;
+}
+
+@container modelpicker (max-width: 399.98px) {
+	[data-quick-picker="model"] [data-picker-scope] {
+		align-items: flex-start;
 	}
 
-	[data-picker-check] > [role="checkbox"] {
-		margin-block-start: 0;
+	[data-quick-picker="model"] [data-picker-scope] > span:first-child {
+		margin-block-start: 0.1875rem;
 	}
 
-	[data-picker-check] > label {
-		display: block;
-		flex: 1;
-		min-inline-size: 0;
-		min-block-size: 1.5rem;
-		padding-block: 0;
-		line-height: 1.5rem;
-		overflow: hidden;
-		text-overflow: ellipsis;
-		white-space: nowrap;
+	[data-quick-picker="model"] [data-picker-scope-label] {
+		line-height: 1.25;
 	}
 }
 

@@ -328,8 +328,8 @@ const box = (node: Element) => node.getBoundingClientRect();
 
 function expectComposerPickerPaint(dialog: HTMLElement, list: HTMLElement) {
 	const rows = within(list).getAllByRole("option");
-	// Model rows sit at a fixed 48px pitch with no gap inside a group; Effort
-	// keeps its 2px row gap.
+	// Model rows are compact 32px single-line rows with no gap; Effort keeps
+	// its 2px row gap.
 	const expectedGap =
 		dialog.getAttribute("data-quick-picker") === "model" ? 0 : 2;
 	const adjacent = rows.slice(1).flatMap((row, index) => {
@@ -403,20 +403,22 @@ export const AnchoredModel: Story = {
 		expectComposerPickerPaint(dialog, list);
 		// Scope sits in the filter bar above the listbox and persist in the toolbar
 		// below it, so select by accessible name rather than DOM order.
-		const persistBox = within(dialog).getByRole<HTMLButtonElement>("checkbox", {
+		// R3: the default preference is the shared `Switch`; the scope filter is a
+		// real pressed `button` whose own label is its accessible name.
+		const persistBox = within(dialog).getByRole<HTMLButtonElement>("switch", {
 			name: MODEL_DEFAULT,
 		});
-		const showAllBox = within(dialog).getByRole<HTMLButtonElement>("checkbox", {
+		const showAllBox = within(dialog).getByRole<HTMLButtonElement>("button", {
 			name: SHOW_ALL,
 		});
 		const persistLabel = persistBox?.labels?.[0];
-		const showAllLabel = showAllBox?.labels?.[0];
 		expect(persistBox).toBeDefined();
 		expect(showAllBox).toBeDefined();
-		if (persistBox && showAllBox && persistLabel && showAllLabel) {
+		expect(showAllBox.getAttribute("aria-pressed")).toBe("false");
+		if (persistBox && showAllBox && persistLabel) {
 			expect(box(persistLabel).height).toBeGreaterThanOrEqual(24);
-			expect(box(showAllLabel).height).toBeGreaterThanOrEqual(24);
-			// Scope sits in the filter bar above the list; the persist checkbox
+			expect(box(showAllBox).height).toBeGreaterThanOrEqual(24);
+			// Scope sits in the filter bar above the list; the persist switch
 			// is the toolbar control below it.
 			const filterBar = dialog.querySelector("[data-picker-filter-bar]");
 			const checksBar = dialog.querySelector("[data-model-picker-checks]");
@@ -424,7 +426,8 @@ export const AnchoredModel: Story = {
 			expect(checksBar?.contains(persistBox)).toBe(true);
 			expect(box(showAllBox).bottom).toBeLessThanOrEqual(box(list).top + 1);
 			expect(box(persistBox).top).toBeGreaterThanOrEqual(box(list).bottom - 1);
-			// Scope's checkbox shares the search input's left edge.
+			// The scope button's own 6px inset is the well padding + 6, so its
+			// box starts at the well's content edge - the search input's left edge.
 			expect(box(showAllBox).left).toBeCloseTo(box(input).left, 0);
 			// The fixed persist label is one line: no reserved second line.
 			const lineHeight = Number.parseFloat(
@@ -618,8 +621,9 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 	expect(
 		within(dialog).queryByRole("button", { name: SET_DEFAULT }),
 	).toBeNull();
-	const check = within(dialog).getByRole("checkbox", { name: MODEL_DEFAULT });
-	const scope = within(dialog).getByRole("checkbox", { name: SHOW_ALL });
+	const check = within(dialog).getByRole("switch", { name: MODEL_DEFAULT });
+	const scope = within(dialog).getByRole("button", { name: SHOW_ALL });
+	expect(scope.getAttribute("aria-pressed")).toBe("false");
 	const labelFor = (control: HTMLElement) => {
 		const label = dialog.querySelector<HTMLLabelElement>(
 			`label[for="${control.id}"]`,
@@ -629,16 +633,29 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 	};
 	const label = labelFor(check);
 	const labelLineHeight = Number.parseFloat(getComputedStyle(label).lineHeight);
-	const FIXED_LABEL = "Also make this the default for new sessions";
-	// One fixed single line: no reserved blank band for a second wording.
+	const FIXED_LABEL = /default for new sessions/i;
+	// One fixed single line: the full sentence at regular width, the compact
+	// localized label below 400px; the explanation (naming the applied model)
+	// stays in the label's title and the checkbox's accessible description.
 	const expectSingleLineLabel = () => {
 		expect(check).toHaveAccessibleName(FIXED_LABEL);
 		expect(box(label).height).toBeLessThanOrEqual(labelLineHeight * 1.6);
-		expect(label).toHaveAttribute("title", FIXED_LABEL);
+		expect(label).toHaveAttribute(
+			"title",
+			expect.stringMatching(
+				/^Sets .+ as the default now\. While checked, new picks also update the default\.$/,
+			),
+		);
+		expect(check).toHaveAttribute(
+			"aria-description",
+			expect.stringMatching(/as the default now\./),
+		);
 	};
 	expect(check).not.toBeChecked();
 	expectSingleLineLabel();
 	const refresh = within(dialog).getByRole("button", { name: REFRESH_MODELS });
+	const closeButton = dialog.querySelector<HTMLElement>("[data-picker-close]");
+	if (!closeButton) throw new Error("Missing [data-picker-close]");
 	// The compact refresh icon button carries no visible label; its accessible
 	// name is the constant verb and its tooltip carries the busy wording.
 	expect(refresh.textContent ?? "").toBe("");
@@ -652,13 +669,21 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 	);
 	if (!filterBar) throw new Error("Missing [data-picker-filter-bar]");
 	expect(filterBar.contains(scope)).toBe(true);
-	expect(filterBar.contains(refresh)).toBe(true);
+	// Search, refresh and close share ONE header row; the scope checkbox sits
+	// in its own compact row beneath it, above the list.
+	const header = dialog.querySelector<HTMLElement>(
+		"[data-picker-model-header]",
+	);
+	if (!header) throw new Error("Missing [data-picker-model-header]");
+	expect(header.contains(input)).toBe(true);
+	expect(header.contains(refresh)).toBe(true);
+	expect(header.contains(closeButton)).toBe(true);
+	expect(filterBar.contains(refresh)).toBe(false);
 	expect(box(scope).bottom).toBeLessThanOrEqual(box(list).top + 1);
 	expect(box(refresh).bottom).toBeLessThanOrEqual(box(list).top + 1);
-	// Scope sits at the left edge (aligned with the search input) and the refresh
-	// icon at the right; the two never overlap.
+	expect(box(header).bottom).toBeLessThanOrEqual(box(filterBar).top + 1);
+	// Scope sits at the left edge (aligned with the search input).
 	expect(Math.abs(box(scope).left - box(input).left)).toBeLessThanOrEqual(2);
-	expect(box(scope).right).toBeLessThanOrEqual(box(refresh).left);
 	expect(box(refresh).right).toBeLessThanOrEqual(box(well).right + 1);
 	const targets = [dialog, well, input, row, check, label, scope, refresh];
 	const listBefore = box(list);
@@ -870,7 +895,7 @@ export const ComposerSlashAndConnect: Story = {
 		await userEvent.click(await chipFor("model"));
 		const adjacent = await quickDialog("model");
 		expect(adjacent).toHaveAttribute("data-picker-placement", "anchored");
-		const scope = within(adjacent).queryByRole("checkbox", { name: SHOW_ALL });
+		const scope = within(adjacent).queryByRole("button", { name: SHOW_ALL });
 		if (scope) await userEvent.click(scope);
 		const unconnected = await within(adjacent).findByRole("option", {
 			name: SIGN_IN_MODEL,

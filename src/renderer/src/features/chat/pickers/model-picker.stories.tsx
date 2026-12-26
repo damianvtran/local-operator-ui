@@ -80,15 +80,18 @@ import {
  * canonical default control is the fixed-label persist checkbox. The name is
  * kept for the assertions that the deleted button is absent.
  */
-const DEFAULT_MODEL_LABEL = /Also make this the default for new sessions/;
+const DEFAULT_MODEL_LABEL =
+	/Also set the current model as default for new sessions/;
 const SAVE_DEFAULT_FAILED = /The default was not saved/;
 const EFFORT_DEFAULT_FAILED = /The effort default was not saved/;
 const EFFORT_DEFAULT_LABEL = /default effort for new sessions/i;
 const EFFORT_DEFAULT_SUCCESS = /Default effort for new sessions: High/;
 const EFFORT_DEFAULT_STAYS =
 	/Effort not changed\. Default for new sessions stays Low\./;
-/* The persist checkbox's ONE fixed label; it never swaps wording on tick. */
-const MODEL_DEFAULT_LABEL = /^Also make this the default for new sessions$/;
+/* The persist checkbox's label; it never swaps wording on tick. Both the full
+ * sentence and the compact narrow-width wording name the default for new
+ * sessions, so the regex resolves the checkbox at either width. */
+const MODEL_DEFAULT_LABEL = /default for new sessions/i;
 import type { FC, ReactNode } from "react";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import "../../../styles/index.css";
@@ -122,7 +125,10 @@ import type { ModelRecent } from "./model-recents";
 // covers legacy stories too, without changing any matching semantics.
 const MATCH_OPUS_5_5 = /opus-5[.-]5/;
 const MATCH_GPT_5_4 = /GPT-5\.4/;
-const MATCH_ENTER_PICKS_CLAUDE_OPUS_5 = /Enter picks Claude Opus 5/;
+const MATCH_DETAIL_CONTEXT_OPUS =
+	/Context window: 200k · \$15\/75 per 1M tokens/;
+const MATCH_DETAIL_CONTEXT_GPT54 =
+	/Context window: 400k · \$1\.25\/10 per 1M tokens/;
 const MATCH_ANTHROPIC_CLAUDE_HAIKU_4_5 = /Anthropic: Claude Haiku 4\.5/;
 const MATCH_NOT_CHANGED_DID_NOT_RUN_RECONNECT =
 	/not changed|did not run|Reconnect/;
@@ -148,41 +154,9 @@ const MATCH_COULD_NOT_SWITCH_BUDGET =
 const MATCH_SWITCHING_TO = /^Switching to /;
 const MATCH_TURNING_FAST_ON = /^Turning fast mode on/;
 const MATCH_FAST_ON_ROW = /^On/;
-const MATCH_ENTER_CONNECTS_ZAI = /Enter connects zai/;
+const MATCH_ENTER_CONNECTS_ZAI = /Enter connects Z\.A\.I/i;
 
 const noop = () => {};
-const OPAQUE_BG_FUNCTION = /^(rgb|rgba|color)\(([^()]*)\)$/;
-const BG_SPACE_SPLIT = /\s+/;
-/**
- * Opaque computed grounds serialize in CSS Color 4 as `color(srgb r g b)` or
- * `rgb(r g b)` as well as legacy `rgb(r, g, b)`, while alpha rides either in
- * `rgba(...)`'s fourth comma argument or after `/` in modern `rgb`/`color`
- * syntax. Check the parsed alpha channel (exactly `1` or `100%`) rather than
- * the function-name prefix so opaque `color(...)` passes and alpha < 1 fails.
- */
-const isOpaqueBackgroundColor = (bg: string): boolean => {
-	const match = OPAQUE_BG_FUNCTION.exec(bg.trim());
-	if (!match) return false;
-	const [, fn, rawBody] = match;
-	const alphaIsOpaque = (token: string) => {
-		const value = token.trim();
-		return value === "1" || value === "100%";
-	};
-	const slash = rawBody.trim().split("/");
-	if (slash.length > 2) return false;
-	if (slash.length === 2 && !alphaIsOpaque(slash[1])) return false;
-	const channels = slash[0].trim();
-	if (channels.includes(",")) {
-		if (slash.length === 2 || fn === "color") return false;
-		const parts = channels.split(",").map((part) => part.trim());
-		if (parts.some((part) => part === "")) return false;
-		if (parts.length === 3) return true;
-		return parts.length === 4 && alphaIsOpaque(parts[3]);
-	}
-	// Space syntax: `rgb` carries 3 channels; `color` adds a leading colorspace id.
-	const tokens = channels.split(BG_SPACE_SPLIT).filter(Boolean);
-	return tokens.length === (fn === "color" ? 4 : 3);
-};
 
 /**
  * Hold the shutter until the story's play has driven the scope control.
@@ -358,6 +332,9 @@ const installBridge = (
 						],
 						current: "medium",
 					});
+				}
+				if (request.op === "providers.list") {
+					return ok({ providers: [] });
 				}
 				if (request.op === "sessions.command") {
 					// A story-specific receipt or pending promise is authoritative. Only an
@@ -956,10 +933,12 @@ export const Populated: Story = {
 };
 
 /**
- * Populated with a seeded Recents ring: the five most-used models lead under
- * their own heading, and the in-force model stays in its provider section.
- * Every section carries the same sticky heading: its name, an optional History
- * glyph for Recents, and a plain numeral row count.
+ * Populated with a seeded Recents ring: the five most-used models lead the
+ * compact list as one screen-reader-named Recents group, marked by a single
+ * History cue in the leading mark slot of the first non-current recent row and
+ * one zero-height inset hairline after the last recent. There are no sticky
+ * provider headings: every All-view row carries its provider in the trailing
+ * route track, using the human brand name.
  */
 export const RecentsPopulated: Story = {
 	render: () => (
@@ -969,27 +948,25 @@ export const RecentsPopulated: Story = {
 	),
 	play: async () => {
 		await screen.findAllByRole("option");
-		const groups = [...document.querySelectorAll('[role="listbox"] > div')];
-		const first = groups[0];
-		expect(first?.getAttribute("role")).toBe("group");
-		const heading = first?.querySelector("p");
-		expect(heading?.getAttribute("id")).toBeTruthy();
-		expect(first?.getAttribute("aria-labelledby")).toBe(
-			heading?.getAttribute("id"),
-		);
-		expect(
-			heading?.querySelector("[data-picker-group-name]")?.textContent,
-		).toBe("Recents");
-		expect(
-			heading?.querySelector("[data-picker-group-count]")?.textContent,
-		).toBe("5");
-		const promoted = [
-			...(groups[0]?.querySelectorAll('[role="option"]') ?? []),
-		];
+		expect(document.querySelector("[data-picker-group-name]")).toBeNull();
+		const group = document.querySelector(
+			'[role="listbox"] [role="group"]',
+		) as HTMLElement | null;
+		expect(group?.getAttribute("aria-label")).toBe("Recents");
+		const promoted = [...(group?.querySelectorAll('[role="option"]') ?? [])];
 		expect(promoted.length).toBe(5);
 		expect(promoted[0]?.textContent).toContain("GPT-5.4");
-		// A promoted row leads with its provider route, then the section line.
-		expect(promoted[0]?.textContent).toContain("openai · ");
+		expect(promoted[0]?.textContent).toContain("OpenAI");
+		expect(promoted[0]?.textContent).not.toContain("openai · ");
+		expect(
+			document.querySelectorAll("[data-picker-recents-group]").length,
+		).toBe(1);
+		expect(document.querySelectorAll("[data-picker-recents-cue]").length).toBe(
+			1,
+		);
+		expect(
+			document.querySelectorAll("[data-picker-recents-divider]").length,
+		).toBe(1);
 	},
 };
 
@@ -997,8 +974,8 @@ export const RecentsPopulated: Story = {
  * The ineligible-edge frame: a needs-sign-in row and a retired selector rank
  * FIRST in the ring, yet neither consumes a Recents slot — five eligible rows
  * still fill the group, and the needs-sign-in row stays out of it (the
- * resting usable-only view hides it; Show all reveals it inside its own
- * provider section with a `needs sign-in` caveat).
+ * resting usable-only view hides it; Show all reveals it with its `Needs
+ * sign-in` caveat in the compact row).
  */
 export const RecentsSkipsIneligible: Story = {
 	render: () => (
@@ -1008,12 +985,10 @@ export const RecentsSkipsIneligible: Story = {
 	),
 	play: async () => {
 		await screen.findAllByRole("option");
-		const groups = [...document.querySelectorAll('[role="listbox"] > div')];
-		expect(
-			groups[0]?.querySelector("[data-picker-group-name]")?.textContent,
-		).toBe("Recents");
-		expect(groups[0]?.querySelectorAll('[role="option"]').length).toBe(5);
-		const recentsText = groups[0]?.textContent ?? "";
+		const group = document.querySelector('[role="listbox"] [role="group"]');
+		expect(group?.getAttribute("aria-label")).toBe("Recents");
+		expect(group?.querySelectorAll('[role="option"]').length).toBe(5);
+		const recentsText = group?.textContent ?? "";
 		expect(recentsText).not.toContain("GLM-5.2");
 		expect(recentsText).not.toContain("retired/model");
 	},
@@ -1039,16 +1014,25 @@ export const Hovered: Story = {
 	render: () => <Frame bridge={catalogueOnly(catalogue())} />,
 	play: async () => {
 		await hoverRow(MATCH_GPT_5_4);
-		// U1: the pointer's row is not the pick target, and the footer says which
-		// row is (`aria-selected` confirms the keyboard did not move).
-		await waitFor(() =>
-			expect(screen.getByText(MATCH_ENTER_PICKS_CLAUDE_OPUS_5)).toBeTruthy(),
-		);
+		// The pointer's row is not the pick target; the detail line previews the
+		// hovered row's facts and reverts to the keyboard target on leave.
+		const detail = () =>
+			document.querySelector("[data-picker-model-detail]")?.textContent ?? "";
+		await waitFor(() => expect(detail()).toMatch(MATCH_DETAIL_CONTEXT_GPT54));
 		expect(
 			document
 				.querySelector('[role="option"][data-hovered="true"]')
 				?.getAttribute("aria-selected"),
 		).toBe("false");
+		expect(
+			document
+				.querySelector('[role="option"][aria-selected="true"]')
+				?.getAttribute("data-option-value"),
+		).toBe(CURRENT_SELECTOR);
+		const option = await rowFor(MATCH_GPT_5_4);
+		await userEvent.unhover(option);
+		fireEvent.mouseLeave(screen.getByRole("listbox"));
+		await waitFor(() => expect(detail()).toMatch(MATCH_DETAIL_CONTEXT_OPUS));
 	},
 };
 
@@ -1251,10 +1235,10 @@ export const AckTimeoutConfirmedByFrame: Story = {
 		);
 		expect(screen.queryByTestId("model-command-note")).toBeNull();
 		expect(
-			document.querySelector("[data-picker-footer]")?.textContent,
+			document.querySelector("[data-picker-model-detail]")?.textContent,
 		).not.toContain("The request could not be confirmed.");
 		expect(
-			document.querySelector("[data-picker-footer]")?.textContent,
+			document.querySelector("[data-picker-model-detail]")?.textContent,
 		).not.toMatch(MATCH_NOT_CHANGED_DID_NOT_RUN_RECONNECT);
 	},
 };
@@ -1316,7 +1300,7 @@ export const BusyThenConfirmed: Story = {
 		);
 		expect(screen.queryByTestId("model-command-note")).toBeNull();
 		expect(
-			document.querySelector("[data-picker-footer]")?.textContent,
+			document.querySelector("[data-picker-model-detail]")?.textContent,
 		).not.toContain("The request could not be confirmed.");
 	},
 };
@@ -1343,10 +1327,10 @@ export const DisconnectedOwnerUnconfirmed: Story = {
 			document.querySelectorAll('[role="option"][aria-disabled="true"]').length,
 		).toBeGreaterThan(0);
 		expect(
-			document.querySelector("[data-picker-footer]")?.textContent,
+			document.querySelector("[data-picker-model-detail]")?.textContent,
 		).toContain("The request could not be confirmed.");
 		expect(
-			document.querySelector("[data-picker-footer]")?.textContent,
+			document.querySelector("[data-picker-model-detail]")?.textContent,
 		).not.toContain("Enter picks");
 	},
 };
@@ -1360,7 +1344,7 @@ const assertDefaultStaysLocked = async () => {
 			),
 		SLOW,
 	);
-	const checkbox = screen.getByRole("checkbox", { name: MODEL_DEFAULT_LABEL });
+	const checkbox = screen.getByRole("switch", { name: MODEL_DEFAULT_LABEL });
 	await waitFor(() => expect(checkbox.hasAttribute("disabled")).toBe(true));
 	await userEvent.click(checkbox);
 	expect(screen.getByTestId("model-preferences-count").textContent).toBe(
@@ -1405,7 +1389,7 @@ export const UnconfirmedDefaultResolved: Story = {
 				),
 			SLOW,
 		);
-		const checkbox = screen.getByRole("checkbox", {
+		const checkbox = screen.getByRole("switch", {
 			name: MODEL_DEFAULT_LABEL,
 		});
 		await waitFor(() => expect(checkbox.hasAttribute("disabled")).toBe(false));
@@ -1524,7 +1508,7 @@ export const SetCurrentAsDefault: Story = {
 			screen.queryByRole("button", { name: DEFAULT_MODEL_LABEL }),
 		).toBeNull();
 		await userEvent.click(
-			await screen.findByRole("checkbox", { name: MODEL_DEFAULT_LABEL }),
+			await screen.findByRole("switch", { name: MODEL_DEFAULT_LABEL }),
 		);
 		await waitFor(() =>
 			expect(page.__pickerSettingsWrites).toEqual([
@@ -1541,7 +1525,7 @@ export const SetCurrentAsDefault: Story = {
 		);
 		expect(
 			screen
-				.getByRole("checkbox", { name: MODEL_DEFAULT_LABEL })
+				.getByRole("switch", { name: MODEL_DEFAULT_LABEL })
 				.getAttribute("data-state"),
 		).toBe("checked");
 	},
@@ -1861,7 +1845,7 @@ export const SetCurrentAsDefaultRefused: Story = {
 		expect(
 			screen.queryByRole("button", { name: DEFAULT_MODEL_LABEL }),
 		).toBeNull();
-		const checkbox = await screen.findByRole("checkbox", {
+		const checkbox = await screen.findByRole("switch", {
 			name: MODEL_DEFAULT_LABEL,
 		});
 		await userEvent.click(checkbox);
@@ -1873,8 +1857,15 @@ export const SetCurrentAsDefaultRefused: Story = {
 		await waitFor(() =>
 			expect(checkbox.getAttribute("data-state")).toBe("unchecked"),
 		);
-		expect(checkbox).toHaveAccessibleName(
-			"Also make this the default for new sessions",
+		expect(checkbox).toHaveAccessibleName(MODEL_DEFAULT_LABEL);
+		expect(
+			checkbox.getAttribute("aria-description") ??
+				document
+					.querySelector(`label[for="${checkbox.id}"]`)
+					?.getAttribute("title") ??
+				"",
+		).toMatch(
+			/as the default now\. While checked, new picks also update the default\./,
 		);
 		// `writeModelDefaultSettings` writes hosting then model_name sequentially
 		// and stops on the first refusal, so one refused save sends ONE write.
@@ -1894,8 +1885,13 @@ export const SetCurrentAsDefaultRefused: Story = {
 			expect(checkbox.getAttribute("data-state")).toBe("unchecked"),
 		);
 		expect(screen.getByText(SAVE_DEFAULT_FAILED)).toBeTruthy();
-		expect(checkbox).toHaveAccessibleName(
-			"Also make this the default for new sessions",
+		expect(checkbox).toHaveAccessibleName(MODEL_DEFAULT_LABEL);
+		expect(
+			checkbox.getAttribute("aria-description") ??
+				checkbox.closest("label")?.getAttribute("title") ??
+				"",
+		).toMatch(
+			/as the default now\. While checked, new picks also update the default\./,
 		);
 	},
 };
@@ -2233,7 +2229,7 @@ export const PersistChecked: Story = {
 		};
 		page.__pickerSettingsWrites = [];
 		await userEvent.click(
-			await screen.findByRole("checkbox", { name: MODEL_DEFAULT_LABEL }),
+			await screen.findByRole("switch", { name: MODEL_DEFAULT_LABEL }),
 		);
 		await waitFor(() =>
 			expect(page.__pickerSettingsWrites).toEqual([
@@ -2248,7 +2244,7 @@ export const PersistChecked: Story = {
 		);
 		expect(
 			screen
-				.getByRole("checkbox", { name: MODEL_DEFAULT_LABEL })
+				.getByRole("switch", { name: MODEL_DEFAULT_LABEL })
 				.getAttribute("data-state"),
 		).toBe("checked");
 		delete document.documentElement.dataset.capturePending;
@@ -2417,19 +2413,22 @@ export const ActiveDiffersFromCurrent: Story = {
 		expect(current?.getAttribute("data-option-value")).toBe(CURRENT_SELECTOR);
 		expect(active).not.toBe(current);
 		// Weight marks Enter's target without colour; the current row stays regular.
-		expect(
-			active?.querySelector("span.truncate.text-body-sm")?.className ?? "",
-		).toContain("font-medium");
-		expect(
-			current?.querySelector("span.truncate.text-body-sm")?.className ?? "",
-		).not.toContain("font-medium");
-		// The ✓ is the trailing slot's first child, immediately beside the meta.
+		const nameOf = (element: Element | null) =>
+			element?.querySelector("span.truncate.text-body-sm") ?? null;
+		expect(nameOf(active)?.className ?? "").toContain("font-medium");
+		expect(nameOf(current)?.className ?? "").not.toContain("font-medium");
+		// The ✓ is the leading mark slot's content, with the accessible Current label.
 		const check = current?.querySelector("[data-picker-current-check]");
 		expect(check).not.toBeNull();
-		expect(check?.parentElement).toBe(current);
 		expect(check?.getAttribute("aria-label")).toBe("Current");
-		expect(check?.nextElementSibling).toBe(
-			current?.querySelector("span.font-mono"),
+		expect(check?.parentElement?.getAttribute("data-current")).toBe("true");
+		// The compact row no longer repeats a context-window column.
+		expect(active?.querySelector("span.font-mono")).toBeNull();
+		// The detail line follows the keyboard-active row, not the current model.
+		await waitFor(() =>
+			expect(
+				document.querySelector("[data-picker-model-detail]")?.textContent,
+			).toContain("$3/15 per 1M tokens"),
 		);
 		await sleep(600);
 		expect(activeRow()).toBe(active);
@@ -2438,7 +2437,8 @@ export const ActiveDiffersFromCurrent: Story = {
 
 /**
  * A catalogue deep enough to scroll: six providers x twelve models, plus a
- * seeded Recents ring. The sticky headings are the frame's subject.
+ * seeded Recents ring. ProviderNavigation renders it to exercise the named
+ * provider rail beside that scrolling list.
  */
 const STICKY_PROVIDERS = [
 	"anthropic",
@@ -2497,15 +2497,17 @@ const STICKY_RECENTS: ModelRecent[] = [
 ];
 
 /**
- * The provider sections with their sticky headings.
+ * Provider navigation, the round-2 replacement for the sticky-heading frame.
  *
- * Every heading has the same 28px height, the same type and a row count; the
- * Recents heading is distinguished only by its top position and the History
- * glyph. A scrolled-into section pins its heading to the listbox top on an
- * opaque ground, and walking the keyboard across a group boundary keeps the
- * active row BELOW the stuck heading band.
+ * The compact picker has no group headings: the named provider rail beside the
+ * list is the way to a provider. All leads, the current model's provider comes
+ * next with the separate Current check, and the rest keep first-seen catalogue
+ * order. Counts are ALL unique scoped selectors per route including promoted
+ * recents. Clicking one provider filters the index space without changing the
+ * active model, the current mark or the catalogue; the provider view omits the
+ * repeated route track and leads with that provider's eligible recents.
  */
-export const ProviderStickyHeaders: Story = {
+export const ProviderNavigation: Story = {
 	render: () => (
 		<SeededRecents recents={STICKY_RECENTS}>
 			<Frame bridge={catalogueOnly(STICKY_CATALOGUE)} />
@@ -2513,20 +2515,15 @@ export const ProviderStickyHeaders: Story = {
 	),
 	play: async () => {
 		await screen.findAllByRole("option", undefined, SLOW);
-		const list = screen.getByRole("listbox");
-		const groups = [...list.children];
-		const headings = [...list.querySelectorAll("[data-picker-group-name]")].map(
-			(node) => node.closest("p") as HTMLElement,
-		);
-		// Recents + six provider sections, each with one heading.
-		expect(headings).toHaveLength(7);
+		const rail = document.querySelector(
+			"[data-picker-provider-nav]",
+		) as HTMLElement | null;
+		expect(rail?.getAttribute("aria-label")).toBe("Filter by provider");
+		const buttons = [...(rail?.querySelectorAll("button") ?? [])];
 		expect(
-			headings.map(
-				(node) =>
-					node.querySelector("[data-picker-group-name]")?.textContent ?? "",
-			),
+			buttons.map((button) => button.getAttribute("data-picker-provider")),
 		).toEqual([
-			"Recents",
+			"all",
 			"anthropic",
 			"openai",
 			"google",
@@ -2534,83 +2531,103 @@ export const ProviderStickyHeaders: Story = {
 			"xai",
 			"zai",
 		]);
-		for (const heading of headings) {
-			expect(Math.round(heading.getBoundingClientRect().height)).toBe(28);
-		}
-		// Non-duplicating promotion moves 5 rows into Recents: `claude-opus-5` leaves
-		// anthropic's 13 seeded rows (12 left), openai/google/mistral/xai each lose
-		// their `model-1` row (12 - 1 = 11 left), and zai promotes none (12 left).
-		expect(
-			headings.map(
-				(node) =>
-					node.querySelector("[data-picker-group-count]")?.textContent ?? "",
-			),
-		).toEqual(["5", "12", "11", "11", "11", "11", "12"]);
-		expect(screen.getAllByRole("option")).toHaveLength(73);
-		/*
-		 * Walk the keyboard from the in-force row across the anthropic/openai
-		 * boundary: after every move the active row sits inside the listbox AND
-		 * its top is at or below the 28px stuck-heading band.
-		 */
-		const input = screen.getByRole("combobox");
-		const activeRow = () =>
-			document.querySelector<HTMLElement>(
-				'[role="option"][aria-selected="true"]',
-			);
-		const activeValue = () =>
-			activeRow()?.getAttribute("data-option-value") ?? "";
-		// Promoted Recents rows KEEP their underlying selector as their value, so
-		// the section (the role=group wrapper) is what says which provider a row
-		// currently sits under.
-		const sectionOf = (element: Element | null) =>
-			element?.closest('[role="group"]') ?? null;
-		const openaiSection = groups[2];
-		expect(sectionOf(activeRow())).toBe(groups[0]);
-		await sleep(600);
-		let presses = 0;
-		while (sectionOf(activeRow()) !== openaiSection && presses < 40) {
-			fireEvent.keyDown(input, { key: "ArrowDown" });
-			presses += 1;
-			await waitFor(() => {
-				const active = activeRow();
-				if (!active) throw new Error("no active row");
-				const box = active.getBoundingClientRect();
-				const listBox = list.getBoundingClientRect();
-				expect(box.top).toBeGreaterThanOrEqual(listBox.top + 28 - 1);
-				expect(box.bottom).toBeLessThanOrEqual(listBox.bottom + 1);
-			});
-			await sleep(30);
-		}
-		expect(presses).toBeGreaterThan(0);
-		expect(sectionOf(activeRow())).toBe(openaiSection);
-		expect(activeValue().startsWith("openai/")).toBe(true);
-		/*
-		 * Scroll deep into the third provider (google): its heading pins to the
-		 * listbox top on an opaque ground, so scrolling rows cannot show through.
-		 */
-		const third = groups[3] as HTMLElement;
-		const thirdHeading = third.querySelector("p") as HTMLElement;
-		list.scrollTop +=
-			third.getBoundingClientRect().top -
-			list.getBoundingClientRect().top +
-			120;
-		await waitFor(() =>
-			expect(
-				Math.abs(
-					thirdHeading.getBoundingClientRect().top -
-						list.getBoundingClientRect().top,
-				),
-			).toBeLessThanOrEqual(1),
+		const labelOf = (button: Element) =>
+			button.querySelector("[data-picker-provider-name]")?.textContent ?? "";
+		expect(buttons.map(labelOf)).toEqual([
+			"All",
+			"Anthropic",
+			"OpenAI",
+			"Google",
+			"Mistral",
+			"xAI",
+			"Z.AI",
+		]);
+		const countOf = (button: Element) =>
+			button.querySelector("[data-picker-provider-count]")?.textContent ?? "";
+		expect(buttons.map(countOf)).toEqual([
+			"73",
+			"13",
+			"12",
+			"12",
+			"12",
+			"12",
+			"12",
+		]);
+		expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
+		// The current model's provider is marked independently of the filter.
+		const currentProvider = buttons.find(
+			(button) => button.getAttribute("data-picker-provider") === "anthropic",
 		);
 		expect(
-			thirdHeading.querySelector("[data-picker-group-name]")?.textContent,
-		).toBe("google");
-		// An opaque ground keeps alpha = 1 across rgb()/rgba()/color() forms.
-		const thirdBg = getComputedStyle(thirdHeading).backgroundColor;
-		expect(isOpaqueBackgroundColor(thirdBg), thirdBg).toBe(true);
-		const historyGlyph = headings[0].querySelector("svg");
-		expect(historyGlyph).not.toBeNull();
-		expect(headings[1].querySelector("svg")).toBeNull();
+			currentProvider?.querySelector(
+				'[data-picker-current-badge][aria-label="Current"]',
+			),
+		).not.toBeNull();
+		expect(
+			buttons[1]?.querySelector("[data-picker-current-badge]"),
+		).not.toBeNull();
+		expect(
+			buttons
+				.slice(2)
+				.some((button) => button.querySelector("[data-picker-current-badge]")),
+		).toBe(false);
+		// One roving tab stop in the rail.
+		expect(buttons.filter((button) => button.tabIndex === 0)).toHaveLength(1);
+		expect(screen.getAllByRole("option")).toHaveLength(73);
+		// All view: every row names its provider in the trailing route track.
+		expect(document.querySelectorAll("[data-picker-route-track]").length).toBe(
+			73,
+		);
+		// Click OpenAI: 12 rows, approved recents first, no repeated route track.
+		await userEvent.click(buttons[2] as HTMLElement);
+		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(12));
+		expect(buttons[2]?.getAttribute("aria-pressed")).toBe("true");
+		expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
+		expect(document.querySelectorAll("[data-picker-route-track]").length).toBe(
+			0,
+		);
+		const filtered = screen.getAllByRole("option");
+		expect(
+			new Set(filtered.map((row) => row.getAttribute("data-option-value")))
+				.size,
+		).toBe(12);
+		expect(filtered[0]?.getAttribute("data-option-value")).toBe(
+			"openai/openai-model-1",
+		);
+		expect(filtered[0]?.getAttribute("aria-selected")).toBe("true");
+		// A provider change is a deliberate transition: no lost-row message.
+		expect(
+			document.querySelector("[data-picker-model-detail]")?.textContent,
+		).not.toContain("row you were on is gone");
+		// The current model's provider check survives while browsing another.
+		expect(
+			buttons[1]?.querySelector("[data-picker-current-badge]"),
+		).not.toBeNull();
+		expect(
+			document.querySelector('[role="option"][data-current="true"]'),
+		).toBeNull();
+		// The search field keeps focus after a pointer provider pick.
+		expect(screen.getByRole("combobox")).toHaveFocus();
+		// Arrow keys move roving focus only; Enter activates and returns to search.
+		(buttons[2] as HTMLElement).focus();
+		fireEvent.keyDown(buttons[2] as HTMLElement, { key: "ArrowDown" });
+		expect(buttons[3]).toHaveFocus();
+		expect(buttons[2]?.getAttribute("aria-pressed")).toBe("true");
+		expect(buttons[3]?.getAttribute("aria-pressed")).toBe("false");
+		fireEvent.click(buttons[3] as HTMLElement);
+		await waitFor(() =>
+			expect(buttons[3]?.getAttribute("aria-pressed")).toBe("true"),
+		);
+		expect(screen.getByRole("combobox")).toHaveFocus();
+		expect(screen.getAllByRole("option")).toHaveLength(12);
+		// All restores the mixed overview with the current model active again.
+		await userEvent.click(buttons[0] as HTMLElement);
+		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(73));
+		expect(
+			document
+				.querySelector('[role="option"][aria-selected="true"]')
+				?.getAttribute("data-option-value"),
+		).toBe(CURRENT_SELECTOR);
 	},
 };
 
@@ -2689,7 +2706,7 @@ export const ShowAllWire: Story = {
 		await screen.findAllByRole("option", undefined, SLOW);
 		expect(screen.queryByText(MATCH_GLM_5_2)).toBeNull();
 		const control = await screen.findByRole(
-			"checkbox",
+			"button",
 			{ name: "Show all supported models (2 need sign-in)" },
 			SLOW,
 		);
@@ -2703,13 +2720,15 @@ export const ShowAllWire: Story = {
 		const glm = document.querySelector(
 			'[role="option"][data-option-value="zai/glm-5.2"]',
 		);
-		expect(glm?.textContent).toContain("needs sign-in");
-		expect(
-			[...document.querySelectorAll("[data-picker-group-name]")].map(
-				(node) => node.textContent,
-			),
-		).toEqual(expect.arrayContaining(["zai", "mistral"]));
-		expect(screen.queryByText("Needs sign-in")).toBeNull();
+		expect(glm?.textContent).toContain("Needs sign-in");
+		expect(glm?.querySelector("[data-picker-signin-caveat]")).not.toBeNull();
+		// The provider rail counts the revealed routes and never invents a
+		// "Needs sign-in" destination: sign-in rows live under their provider.
+		const railLabels = [
+			...document.querySelectorAll("[data-picker-provider-name]"),
+		].map((node) => node.textContent);
+		expect(railLabels).toEqual(expect.arrayContaining(["Z.AI", "Mistral"]));
+		expect(railLabels).not.toContain("Needs sign-in");
 		/*
 		 * Park the list on the rows the press just revealed. The revealed rows sit
 		 * at the END of a 12-row list, so at rest the frame would show the checked
@@ -2741,7 +2760,7 @@ export const ShowAllFallback: Story = {
 		await screen.findAllByRole("option", undefined, SLOW);
 		expect(screen.queryByText(MATCH_GLM_5_2)).toBeNull();
 		const control = await screen.findByRole(
-			"checkbox",
+			"button",
 			{ name: "Show all supported models" },
 			SLOW,
 		);
@@ -2818,7 +2837,7 @@ export const NoUsableWire: Story = {
 			screen.getByRole("button", { name: "Connect a provider" }),
 		).toBeTruthy();
 		await screen.findByRole(
-			"checkbox",
+			"button",
 			{
 				name: `Show all supported models (${WIRE_HIDDEN_ROWS.length} need sign-in)`,
 			},
@@ -2844,7 +2863,7 @@ export const ShowAllConnectFooter: Story = {
 	play: async () => {
 		await screen.findAllByRole("option", undefined, SLOW);
 		const control = await screen.findByRole(
-			"checkbox",
+			"button",
 			{ name: "Show all supported models (2 need sign-in)" },
 			SLOW,
 		);
@@ -2859,6 +2878,624 @@ export const ShowAllConnectFooter: Story = {
 			expect(screen.getByText(MATCH_ENTER_CONNECTS_ZAI)).toBeTruthy(),
 		);
 		delete document.documentElement.dataset.capturePending;
+	},
+};
+
+/* ------------------------------------------------------ operator catalog */
+
+/*
+ * THE OPERATOR'S OWN CATALOGUE SHAPE, deterministic: the current model is an
+ * OpenRouter Kimi listing; four eligible cross-provider recents lead; a direct
+ * Kimi route serves the same family; DeepSeek holds two models (one recent,
+ * one remaining); Kimi holds fifteen (one recent, fourteen remaining);
+ * OpenRouter holds thirty; Radient holds `Automatic`; and the wire reports 228
+ * hidden rows. This is the acceptance fixture for the compact round-2 picker.
+ */
+const OPERATOR_CURRENT = {
+	provider: "openrouter",
+	model_id: "moonshotai/kimi-k3.2-flash",
+};
+const OPERATOR_CURRENT_SELECTOR = `${OPERATOR_CURRENT.provider}/${OPERATOR_CURRENT.model_id}`;
+const slug = (name: string) =>
+	name
+		.toLowerCase()
+		.replace(/[^0-9a-z]+/g, "-")
+		.replace(/^-+|-+$/g, "");
+const namedRow = (
+	provider: string,
+	name: string,
+	over: Partial<Row> = {},
+): Row =>
+	row({
+		provider,
+		model_id: slug(name),
+		label: name,
+		listing_name: name,
+		context_window: 200_000,
+		input_price: 3,
+		output_price: 15,
+		...over,
+	});
+
+const OPERATOR_CURRENT_ROW = row({
+	provider: OPERATOR_CURRENT.provider,
+	model_id: OPERATOR_CURRENT.model_id,
+	label: "MoonshotAI: Kimi K3.2 Flash",
+	listing_name: "MoonshotAI: Kimi K3.2 Flash",
+	aggregated: true,
+	context_window: 1_000_000,
+	input_price: 0.3,
+	output_price: 1.2,
+});
+
+const OPERATOR_OPENROUTER_NAMES = [
+	"Tencent: Hy4.1 flash",
+	"Claude Opus 5.5",
+	"GPT-6 Luna",
+	"Grok 4.7",
+	"Nano Banana",
+	"DeepSeek-V4-Pro",
+	"Kimi K3.1 Pro",
+	"Gemini 3.1 Pro",
+	"Qwen3 Max",
+	"Mistral Large 3",
+	"Llama 5 405B",
+	"Command R Plus",
+	"Phi-5",
+	"GLM-5.2",
+	"Ernie 6",
+	"Doubao 2.5 Pro",
+	"Hunyuan 3",
+	"MiniMax M3",
+	"Step 4",
+	"Baichuan 3",
+	"Yi-Large 2",
+	"Jamba 2",
+	"Arctic 2",
+	"Falcon 4",
+	"Granite 4",
+	"Olmo 3",
+	"Nemotron 5",
+	"Aya 3",
+	"Sarling 2",
+];
+const OPERATOR_KIMI_NAMES = [
+	"K3.1 Pro",
+	"Kimi K2.6 Thinking",
+	"Kimi K2.6 Instant",
+	"K3.2 Turbo",
+	"K3.2 Vision",
+	"K3.2 Mini",
+	"Kimi K2.5",
+	"Kimi K2.5 Pro",
+	"K1.9",
+	"K1.9 Turbo",
+	"K3 Dev",
+	"K3 Max",
+	"K3.2 Flash Preview",
+	"K3.2 Long",
+];
+const OPERATOR_RECENT_SELECTORS = [
+	{ provider: "kimi", model_id: "kimi-k3-2-flash" },
+	{ provider: "deepseek", model_id: "deepseek-v4-1-flash" },
+	{ provider: "radient", model_id: "auto" },
+	{
+		provider: "openrouter",
+		model_id: slug("GPT-6 Luna"),
+	},
+];
+const OPERATOR_DIRECT_KIMI = row({
+	provider: "kimi",
+	model_id: "kimi-k3-2-flash",
+	label: "K3.2 Flash",
+	listing_name: "K3.2 Flash",
+	context_window: 1_000_000,
+	input_price: 0.3,
+	output_price: 1.2,
+});
+const OPERATOR_OPENROUTER_ROWS = [
+	OPERATOR_CURRENT_ROW,
+	...OPERATOR_OPENROUTER_NAMES.map((name) =>
+		namedRow("openrouter", name, {
+			aggregated: true,
+			listing_name: name,
+			// The OpenRouter recent lives in its row under this slug id.
+			...(name === "GPT-6 Luna" ? { model_id: slug(name) } : {}),
+		}),
+	),
+];
+const OPERATOR_KIMI_ROWS = [
+	OPERATOR_DIRECT_KIMI,
+	...OPERATOR_KIMI_NAMES.map((name) =>
+		namedRow("kimi", name, { listing_name: name }),
+	),
+];
+const OPERATOR_DEEPSEEK_ROWS = [
+	row({
+		provider: "deepseek",
+		model_id: "deepseek-v4-1-flash",
+		label: "DeepSeek-V4.1-Flash",
+		listing_name: "DeepSeek-V4.1-Flash",
+		context_window: 200_000,
+		input_price: 0.3,
+		output_price: 1.2,
+	}),
+	row({
+		provider: "deepseek",
+		model_id: "deepseek-v4-pro",
+		label: "DeepSeek-V4-Pro",
+		listing_name: "DeepSeek-V4-Pro",
+		context_window: 200_000,
+		input_price: 1,
+		output_price: 4,
+	}),
+];
+const OPERATOR_RADIENT_ROWS = [
+	row({
+		provider: "radient",
+		model_id: "auto",
+		label: "Automatic",
+		listing_name: "Automatic",
+		routed: true,
+		context_window: 1_000_000,
+	}),
+];
+const OPERATOR_MODELS = [
+	...OPERATOR_OPENROUTER_ROWS,
+	...OPERATOR_KIMI_ROWS,
+	...OPERATOR_DEEPSEEK_ROWS,
+	...OPERATOR_RADIENT_ROWS,
+];
+const OPERATOR_USABLE = catalogue({
+	models: OPERATOR_MODELS,
+	scope: "usable",
+	hidden: 228,
+});
+const OPERATOR_ALL = catalogue({ models: OPERATOR_MODELS, scope: "all" });
+const OPERATOR_RECENTS: ModelRecent[] = OPERATOR_RECENT_SELECTORS.map(
+	(entry, index) => ({
+		selector: `${entry.provider}/${entry.model_id}`,
+		count: 9 - index,
+		lastUsedAt: Date.now() - (index + 1) * 60_000,
+	}),
+);
+
+/**
+ * The round-2 acceptance frame: current OpenRouter Kimi listing, four
+ * cross-provider recents, the direct Kimi route of the same family, one
+ * remaining DeepSeek + one DeepSeek recent, fourteen remaining Kimi + one Kimi
+ * recent, thirty OpenRouter models, Radient Automatic, and a wire `hidden=228`.
+ */
+export const OperatorCatalog: Story = {
+	render: () => (
+		<SeededRecents recents={OPERATOR_RECENTS}>
+			<Frame
+				selected={OPERATOR_CURRENT}
+				bridge={scopedCatalogueOnly(OPERATOR_USABLE, OPERATOR_ALL)}
+			/>
+		</SeededRecents>
+	),
+	play: async () => {
+		await screen.findAllByRole("option", undefined, SLOW);
+		const rail = document.querySelector(
+			"[data-picker-provider-nav]",
+		) as HTMLElement | null;
+		expect(rail?.getAttribute("aria-label")).toBe("Filter by provider");
+		const buttons = [...(rail?.querySelectorAll("button") ?? [])];
+		const labelOf = (button: Element) =>
+			button.querySelector("[data-picker-provider-name]")?.textContent ?? "";
+		const countOf = (button: Element) =>
+			button.querySelector("[data-picker-provider-count]")?.textContent ?? "";
+		expect(buttons.map(labelOf)).toEqual([
+			"All",
+			"OpenRouter",
+			"Kimi",
+			"DeepSeek",
+			"Radient",
+		]);
+		expect(buttons.map(countOf)).toEqual(["48", "30", "15", "2", "1"]);
+		expect(buttons[0]?.getAttribute("aria-pressed")).toBe("true");
+		// The current model's provider carries the separate Current check.
+		const openrouter = buttons[1];
+		expect(
+			openrouter?.querySelector(
+				'[data-picker-current-badge][aria-label="Current"]',
+			),
+		).not.toBeNull();
+		expect(
+			buttons
+				.slice(2)
+				.some((button) => button.querySelector("[data-picker-current-badge]")),
+		).toBe(false);
+		/*
+		 * R3 provider rail identities: All is the neutral grid glyph in the same
+		 * 20px slot (no white tile, no invented logo); every real provider wears
+		 * its compact mark - artwork at alt="" inside an aria-hidden tile, or the
+		 * monogram fallback - and the mark stays decorative while the name is the
+		 * control's visible label.
+		 */
+		expect(
+			buttons[0]?.querySelector('[data-picker-provider-mark="all"] svg'),
+		).not.toBeNull();
+		expect(buttons[0]?.querySelector("[data-provider-mark]")).toBeNull();
+		for (const button of buttons.slice(1)) {
+			const mark = button.querySelector('[data-provider-mark="compact"]');
+			expect(mark).not.toBeNull();
+			expect(mark?.getAttribute("aria-hidden")).toBe("true");
+			const image = mark?.querySelector("img");
+			if (image) expect(image.getAttribute("alt")).toBe("");
+			else expect((mark?.textContent ?? "").trim().length).toBeGreaterThan(0);
+		}
+		// The current-provider signal is the 12px status circle on the mark.
+		const badge = openrouter?.querySelector(
+			'[data-picker-current-badge][role="img"][aria-label="Current"]',
+		);
+		expect(badge).not.toBeNull();
+		// Model rows carry the filled treatment in CSS, never a row perimeter.
+		const optionRow = document.querySelector(
+			'[role="listbox"] [role="option"]',
+		);
+		expect(optionRow?.hasAttribute("data-picker-model-row")).toBe(true);
+		expect(optionRow?.className ?? "").not.toMatch(/outline-control/);
+		// Scope control is the compact visible row with the wire count.
+		const scope = screen.getByRole("button", {
+			name: "Show all supported models (228 need sign-in)",
+		});
+		expect(scope.getAttribute("aria-pressed")).toBe("false");
+		expect(scope.querySelector("[data-picker-scope-label]")?.textContent).toBe(
+			"Show all supported models (228 need sign-in)",
+		);
+		const detail = () =>
+			document.querySelector("[data-picker-model-detail]")?.textContent ?? "";
+		// All view leads with four recents, one cue, one divider, no headings.
+		const recentsGroup = document.querySelector(
+			'[role="listbox"] [role="group"][aria-label="Recents"]',
+		);
+		expect(recentsGroup?.querySelectorAll('[role="option"]').length).toBe(4);
+		expect(document.querySelectorAll("[data-picker-recents-cue]").length).toBe(
+			1,
+		);
+		expect(
+			document.querySelectorAll("[data-picker-recents-divider]").length,
+		).toBe(1);
+		expect(screen.getAllByRole("option")).toHaveLength(48);
+		// The active row is the current OpenRouter Kimi listing (not a recent).
+		const active = () =>
+			document.querySelector('[role="option"][aria-selected="true"]');
+		expect(active()?.getAttribute("data-option-value")).toBe(
+			OPERATOR_CURRENT_SELECTOR,
+		);
+		expect(active()?.textContent).toContain("MoonshotAI: Kimi K3.2 Flash");
+		expect(active()?.textContent).toContain("OpenRouter");
+		expect(active()?.getAttribute("data-current")).toBe("true");
+		await waitFor(() =>
+			expect(detail()).toContain("Context window: 1m · $0.3/1.2 per 1M tokens"),
+		);
+		expect(detail()).toContain(
+			"Input and output prices per million tokens: $0.3/1.2",
+		);
+		// One click on Kimi: its entire inventory, recents first, no route track.
+		await userEvent.click(buttons[2] as HTMLElement);
+		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(15));
+		expect(buttons[2]?.getAttribute("aria-pressed")).toBe("true");
+		expect(buttons[0]?.getAttribute("aria-pressed")).toBe("false");
+		expect(document.querySelectorAll("[data-picker-route-track]").length).toBe(
+			0,
+		);
+		const kimiRows = screen.getAllByRole("option");
+		expect(
+			new Set(
+				kimiRows.map((element) => element.getAttribute("data-option-value")),
+			).size,
+		).toBe(15);
+		expect(kimiRows[0]?.getAttribute("data-option-value")).toBe(
+			"kimi/kimi-k3-2-flash",
+		);
+		expect(kimiRows[0]?.textContent).toContain("K3.2 Flash");
+		expect(kimiRows[0]?.getAttribute("aria-selected")).toBe("true");
+		expect(
+			document
+				.querySelector("[data-picker-model-list], [role=listbox]")
+				?.getAttribute("data-picker-route-track"),
+		).toBeNull();
+		expect(
+			document.querySelector("[data-picker-model-detail]")?.textContent,
+		).not.toContain("row you were on is gone");
+		// The OpenRouter provider keeps its Current check while Kimi is browsed.
+		expect(
+			buttons[1]?.querySelector("[data-picker-current-badge]"),
+		).not.toBeNull();
+		expect(screen.getByRole("combobox")).toHaveFocus();
+		// Search suspends the rail, spans providers, and clearing restores Kimi.
+		await typeQuery("kimi");
+		await waitFor(() =>
+			expect(document.querySelector("[data-picker-provider-nav]")).toBeNull(),
+		);
+		const searchRows = screen.getAllByRole("option");
+		const searchValues = searchRows.map((element) =>
+			element.getAttribute("data-option-value"),
+		);
+		expect(searchValues).toContain(OPERATOR_CURRENT_SELECTOR);
+		expect(searchValues).toContain("kimi/kimi-k3-2-flash");
+		expect(document.querySelectorAll("[data-picker-route-track]").length).toBe(
+			searchRows.length,
+		);
+		expect(document.querySelector("[data-picker-recents-group]")).toBeNull();
+		const input = screen.getByRole("combobox");
+		await userEvent.clear(input);
+		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(15));
+		expect(
+			document
+				.querySelector('[data-picker-provider-nav] button[aria-pressed="true"]')
+				?.getAttribute("data-picker-provider"),
+		).toBe("kimi");
+		/*
+		 * The rail unmounts while a query is active, so the buttons captured
+		 * before the search are detached once it clears: re-read the restored
+		 * rail instead of clicking nodes the search threw away.
+		 */
+		const restored = [
+			...(document
+				.querySelector("[data-picker-provider-nav]")
+				?.querySelectorAll("button") ?? []),
+		];
+		expect(restored.map(labelOf)).toEqual(buttons.map(labelOf));
+		// Back to OpenRouter: the active row is the current model again.
+		await userEvent.click(restored[1] as HTMLElement);
+		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(30));
+		expect(
+			document
+				.querySelector('[role="option"][aria-selected="true"]')
+				?.getAttribute("data-option-value"),
+		).toBe(OPERATOR_CURRENT_SELECTOR);
+		// DeepSeek's two rows: the eligible recent leads, the remaining follows.
+		await userEvent.click(restored[3] as HTMLElement);
+		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(2));
+		expect(
+			screen
+				.getAllByRole("option")
+				.map((element) => element.getAttribute("data-option-value")),
+		).toEqual(["deepseek/deepseek-v4-1-flash", "deepseek/deepseek-v4-pro"]);
+		// End on the All overview so the captured resting frame is the mixed list.
+		await userEvent.click(restored[0] as HTMLElement);
+		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(48));
+		expect(
+			document
+				.querySelector('[role="option"][aria-selected="true"]')
+				?.getAttribute("data-option-value"),
+		).toBe(OPERATOR_CURRENT_SELECTOR);
+	},
+};
+
+/* ------------------------------------------- many providers & long names */
+
+const MANY_PROVIDER_NAMES = [
+	"Aperture Labs",
+	"Blue Harbor",
+	"Cinder Compute",
+	"Delta Systems",
+	"Echo Labs",
+	"Fieldstone",
+	"Granite Works",
+	"Helix Micro",
+	"Ironwood",
+	"Juniper Cloud",
+	"Keystone AI",
+	"Meridian AI",
+];
+const LONG_MODEL_NAME =
+	"Aperture Frontier Reasoning Preview 2026 (Extended Context, Tool-Use Variant)";
+const MANY_PROVIDER_ROWS: Row[] = [
+	namedRow("aperture-labs", LONG_MODEL_NAME, {
+		model_id: "aperture-frontier",
+		context_window: 1_000_000,
+		input_price: -1,
+		output_price: -1,
+	}),
+	namedRow("aperture-labs", "Aperture Instant", {
+		input_price: -1,
+		output_price: -1,
+	}),
+	...MANY_PROVIDER_NAMES.slice(1).map((provider, index) =>
+		namedRow(slug(provider), `${provider} One`, {
+			context_window: index % 2 === 0 ? 200_000 : 64_000,
+			...(index % 3 === 0
+				? { input_price: -1, output_price: -1 }
+				: { input_price: 1, output_price: 4 }),
+		}),
+	),
+	// Actionable connect-only rows: caveat visible, picking opens Connect.
+	namedRow("lumen-foundry", "Lumen Foundry Pro", {
+		connected: false,
+		context_window: 200_000,
+		input_price: 0.6,
+		output_price: 2.2,
+	}),
+	namedRow("cinder-compute", "Cinder Sign-in Model", {
+		connected: false,
+		context_window: 128_000,
+	}),
+];
+/**
+ * The two-document pair the operator's backend answers with: the `usable` answer
+ * holds only what this machine can run and reports how many rows it held back,
+ * the `all` answer holds everything. `MANY_PROVIDER_ROWS` carries two
+ * connect-only rows (Lumen Foundry Pro, Cinder Sign-in Model), so the narrower
+ * answer hides two rows while Lumen Foundry's route exists only there.
+ */
+const MANY_PROVIDER_CONNECTED_ROWS = MANY_PROVIDER_ROWS.filter(
+	(single) => single.connected,
+);
+const MANY_PROVIDERS_USABLE = catalogue({
+	models: MANY_PROVIDER_CONNECTED_ROWS,
+	scope: "usable",
+	hidden: MANY_PROVIDER_ROWS.length - MANY_PROVIDER_CONNECTED_ROWS.length,
+});
+const MANY_PROVIDERS_ALL = catalogue({
+	models: MANY_PROVIDER_ROWS,
+	scope: "all",
+});
+const MANY_PROVIDERS_CURRENT = {
+	provider: "aperture-labs",
+	model_id: "aperture-frontier",
+};
+const MANY_PROVIDER_RECENTS: ModelRecent[] = [
+	{
+		selector: "blue-harbor/blue-harbor-one",
+		count: 4,
+		lastUsedAt: Date.now() - 60_000,
+	},
+	{
+		selector: "juniper-cloud/juniper-cloud-one",
+		count: 3,
+		lastUsedAt: Date.now() - 120_000,
+	},
+];
+/*
+ * The rail's real order: the current model's provider is hoisted first
+ * (Aperture Labs), then every other route in first-seen option order. The two
+ * promoted recents lead the options list, so Blue Harbor and Juniper Cloud sit
+ * ahead of Cinder Compute even though the catalogue names Cinder first. Names
+ * are humanized from the provider id word by word (sentence case), so the id
+ * `keystone-ai` reads "Keystone Ai".
+ */
+const MANY_PROVIDER_RAIL_ORDER = [
+	"Aperture Labs",
+	"Blue Harbor",
+	"Juniper Cloud",
+	"Cinder Compute",
+	"Delta Systems",
+	"Echo Labs",
+	"Fieldstone",
+	"Granite Works",
+	"Helix Micro",
+	"Ironwood",
+	"Keystone Ai",
+	"Meridian Ai",
+];
+
+/**
+ * Many providers (12 routes this machine can run, 13 once the scope is widened),
+ * long model names, unknown prices and actionable sign-in rows: the picker opens
+ * on the usable listing, the rail scrolls independently, names stay humanized,
+ * the scope control prints the wire count and reveals Lumen Foundry, the
+ * provider view omits the repeated route, and unknown prices stay blank while
+ * the connect-only row announces "Enter connects {provider}".
+ */
+export const OperatorCatalogManyProviders: Story = {
+	render: () => (
+		<SeededRecents recents={MANY_PROVIDER_RECENTS}>
+			<Frame
+				selected={MANY_PROVIDERS_CURRENT}
+				bridge={scopedCatalogueOnly(MANY_PROVIDERS_USABLE, MANY_PROVIDERS_ALL)}
+			/>
+		</SeededRecents>
+	),
+	play: async () => {
+		await screen.findAllByRole("option", undefined, SLOW);
+		const rail = () =>
+			document.querySelector(
+				"[data-picker-provider-nav]",
+			) as HTMLElement | null;
+		const buttons = () => [...(rail()?.querySelectorAll("button") ?? [])];
+		const labelOf = (button: Element) =>
+			button.querySelector("[data-picker-provider-name]")?.textContent ?? "";
+		// Opens on the usable listing: the twelve routes this machine can run and
+		// no connect-only route yet.
+		const usableLabels = buttons().map(labelOf);
+		expect(usableLabels).toEqual(["All", ...MANY_PROVIDER_RAIL_ORDER]);
+		expect(usableLabels).not.toContain("Lumen Foundry");
+		// Never a lowercase slug in the rail.
+		expect(usableLabels.every((label) => label !== label.toLowerCase())).toBe(
+			true,
+		);
+		// Unknown/custom providers fall back to a decorative monogram tile.
+		for (const button of buttons().slice(1)) {
+			const mark = button.querySelector('[data-provider-mark="compact"]');
+			expect(mark?.getAttribute("aria-hidden")).toBe("true");
+			expect((mark?.textContent ?? "").trim().length).toBeGreaterThan(0);
+		}
+		// Once the rail can scroll (13 rows) it takes its widened label column.
+		expect(rail()?.className ?? "").toContain("w-[148px]");
+		// The long model name is the active current row and renders in full text.
+		expect(
+			document.querySelector('[role="option"][aria-selected="true"]')
+				?.textContent,
+		).toContain(LONG_MODEL_NAME);
+		// Unknown prices stay absent from the detail line.
+		const detail = () =>
+			document.querySelector("[data-picker-model-detail]")?.textContent ?? "";
+		expect(detail()).toContain("Context window: 1m");
+		expect(detail()).not.toContain("$");
+		// The scope control is the filter toggle and prints the wire count.
+		const scope = await screen.findByRole(
+			"button",
+			{ name: "Show all supported models (2 need sign-in)" },
+			SLOW,
+		);
+		expect(scope.hasAttribute("data-picker-scope")).toBe(true);
+		expect(scope.getAttribute("aria-pressed")).toBe("false");
+		await userEvent.click(scope);
+		// Pressing it reveals the connect-only route the wire had held back.
+		await waitFor(() => {
+			expect(scope.getAttribute("aria-pressed")).toBe("true");
+			expect(buttons().map(labelOf)).toEqual([
+				"All",
+				...MANY_PROVIDER_RAIL_ORDER,
+				"Lumen Foundry",
+			]);
+		});
+		// A connect-only provider view announces the Connect action.
+		const lumen = buttons().find(
+			(button) => labelOf(button) === "Lumen Foundry",
+		) as HTMLElement;
+		await userEvent.click(lumen);
+		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
+		const connectRow = screen.getByRole("option");
+		expect(connectRow.textContent).toContain("Needs sign-in");
+		expect(connectRow.getAttribute("aria-disabled")).toBeNull();
+		expect(connectRow.getAttribute("aria-selected")).toBe("true");
+		await waitFor(() =>
+			expect(
+				document.querySelector("[data-picker-model-detail]")?.textContent,
+			).toContain("Enter connects Lumen Foundry"),
+		);
+	},
+};
+
+/** The same many-provider catalog in the narrow 320px viewport (strip reflow). */
+export const OperatorCatalogNarrow: Story = {
+	render: () => (
+		<SeededRecents recents={OPERATOR_RECENTS}>
+			<Frame
+				selected={OPERATOR_CURRENT}
+				bridge={scopedCatalogueOnly(OPERATOR_USABLE, OPERATOR_ALL)}
+			/>
+		</SeededRecents>
+	),
+	parameters: {
+		viewport: {
+			defaultViewport: "pickerVeryNarrow",
+			viewports: {
+				pickerVeryNarrow: {
+					name: "Very narrow picker",
+					styles: { width: "320px", height: "600px" },
+					type: "mobile",
+				},
+			},
+		},
+	},
+	play: async () => {
+		await screen.findAllByRole("option", undefined, SLOW);
+		expect(screen.getAllByRole("option")).toHaveLength(48);
+		expect(document.querySelector("[data-picker-provider-nav]")).not.toBeNull();
+		const scope = screen.getByRole("button", {
+			name: "Show all supported models (228 need sign-in)",
+		});
+		expect(scope.getAttribute("aria-pressed")).toBe("false");
+		expect(scope.querySelector("[data-picker-scope-label]")?.textContent).toBe(
+			"Show all supported models (228 need sign-in)",
+		);
 	},
 };
 
