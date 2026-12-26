@@ -409,6 +409,7 @@ test("teamMemberLabel and bareStarterRoleLabel keep teams and custom slugs liter
 		const agents = [
 			{ name: "coder", kind: "role", source: "builtin" },
 			{ name: "changelog-writer", kind: "role", source: "custom" },
+			{ name: "my-custom-bot", kind: "role", source: "custom" },
 		];
 		assert.equal(
 			lib.teamMemberLabel({ role: "coder", kind: "team" }, agents),
@@ -427,6 +428,11 @@ test("teamMemberLabel and bareStarterRoleLabel keep teams and custom slugs liter
 		assert.equal(
 			lib.teamMemberLabel({ role: "changelog-writer", kind: "agent" }, agents),
 			"changelog-writer",
+		);
+		assert.equal(
+			lib.teamMemberLabel({ role: "my-custom-bot", kind: "agent" }, agents),
+			"my-custom-bot",
+			"custom manager slug is never translated",
 		);
 		assert.equal(
 			lib.teamMemberLabel({ role: "dangling-role", kind: "agent" }, agents),
@@ -805,6 +811,151 @@ test("mounted TeamDetail renders localized labels while wire and state keep cano
 			["coder", "reviewer", "release-crew"],
 			"input team prop members are never mutated in place",
 		);
+	} finally {
+		await disposeMount(mounted);
+		cleanI18n();
+	}
+});
+
+test("mounted TeamDetail keeps custom manager, custom member and retitled roles byte-identical", async () => {
+	const { t } = i18n;
+	const openedAgents = [];
+	const customAgents = [
+		builtinProfile("reviewer", "Reviewer"),
+		{ ...builtinProfile("my-custom-bot", "my-custom-bot"), source: "custom" },
+		{
+			...builtinProfile("changelog-writer", "changelog-writer"),
+			source: "custom",
+		},
+		{
+			...builtinProfile("retitled-writer", "Retitled Writer"),
+			source: "custom",
+		},
+		builtinProfile("scout", "Scout the Explorer"),
+	];
+	const teamFixture = {
+		...makeTeam(),
+		manager: "my-custom-bot",
+		members: [
+			{ role: "reviewer", kind: "agent", count: 1 },
+			{ role: "changelog-writer", kind: "agent", count: 1 },
+			{ role: "retitled-writer", kind: "agent", count: 1 },
+			{ role: "scout", kind: "agent", count: 1 },
+		],
+	};
+	const savedTeam = { ...teamFixture };
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				if (request.op === "teams.get") {
+					return { status: 200, body: { result: { ...savedTeam } } };
+				}
+				if (request.op === "teams.effective") {
+					return {
+						status: 200,
+						body: {
+							result: {
+								team: savedTeam.name,
+								members: savedTeam.members.map((m) =>
+									readingMember(m.role, m.kind),
+								),
+							},
+						},
+					};
+				}
+				throw new Error(
+					`unexpected desktop op in role-label test: ${request.op}`,
+				);
+			},
+		},
+	};
+
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0 },
+			mutations: { retry: false, gcTime: 0 },
+		},
+	});
+	const container = window.document.createElement("div");
+	window.document.body.append(container);
+	const root = createRoot(container);
+	const mounted = { root, client };
+	liveRoots.add(root);
+	liveClients.add(client);
+
+	try {
+		useFrSentinels({ "ui.roles.scout": "SENTINEL_ECLAIREUR" });
+		await act(async () => {
+			root.render(
+				h(
+					QueryClientProvider,
+					{ client },
+					h(
+						MemoryRouter,
+						null,
+						h(lib.TeamDetail, {
+							team: teamFixture,
+							agents: customAgents,
+							teams: [teamFixture],
+							askEnabled: false,
+							onSaved: () => {},
+							onOpenAgent: (name) => openedAgents.push(name),
+							onAskAgent: () => {},
+						}),
+					),
+				),
+			);
+		});
+
+		const readingTableSel = `table[aria-label="${t("ui.agents.models.reading.title")}"]`;
+		assert.ok(
+			await settle(() =>
+				Boolean(container.querySelector(`${readingTableSel} tbody tr`)),
+			),
+			"the model/effort reading table never rendered",
+		);
+
+		const managerTable = container.querySelector(
+			`table[aria-label="${t("ui.agents.teams.field.manager_aria")}"]`,
+		);
+		const managerButton = managerTable?.querySelector("tbody button");
+		assert.ok(managerButton, "custom manager link button is mounted");
+		assert.equal(managerButton.textContent?.trim(), "my-custom-bot");
+		assert.equal(managerButton.getAttribute("dir"), "auto");
+		await act(async () => managerButton.click());
+		assert.deepEqual(openedAgents, ["my-custom-bot"]);
+
+		const membersTable = container.querySelector(
+			`table[aria-label="${t("ui.agents.teams.section.members_aria")}"]`,
+		);
+		assert.ok(membersTable, "Members table is mounted");
+		const memberLabels = [...membersTable.querySelectorAll("tbody tr")].map(
+			(row) => ({
+				label: row.querySelector('[dir="auto"]')?.textContent,
+				dir: row.querySelector('[dir="auto"]')?.getAttribute("dir"),
+			}),
+		);
+		assert.deepEqual(memberLabels, [
+			{ label: "SENTINEL_REVIEWER", dir: "auto" },
+			{ label: "changelog-writer", dir: "auto" },
+			{ label: "Retitled Writer", dir: "auto" },
+			{ label: "Scout the Explorer", dir: "auto" },
+		]);
+
+		for (const [slug, expected] of [
+			["reviewer", "SENTINEL_REVIEWER"],
+			["changelog-writer", "changelog-writer"],
+			["retitled-writer", "Retitled Writer"],
+			["scout", "Scout the Explorer"],
+		]) {
+			const span = container.querySelector(
+				`${readingTableSel} span[title="${slug}"]`,
+			);
+			assert.ok(span, `reading row for ${slug} is mounted`);
+			assert.equal(span.textContent, expected);
+			assert.equal(span.getAttribute("dir"), "auto");
+			assert.equal(span.getAttribute("title"), slug);
+		}
 	} finally {
 		await disposeMount(mounted);
 		cleanI18n();
