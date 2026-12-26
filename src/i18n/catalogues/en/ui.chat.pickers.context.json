@@ -141,6 +141,89 @@
 		"note": "Replaces the model list when the machine has no usable model; pressing it opens the connect-provider flow. It must read as the action that fixes the empty state.",
 		"placeholders": {}
 	},
+	"ui.chat.pickers.models.all_providers": {
+		"role": "first filter button in the model picker's provider rail",
+		"tone": "single word, sentence case, no trailing punctuation",
+		"note": "Selects the mixed overview of all models within the current credential scope. It is a filter for the provider rail, not the 'show all supported models' credential scope checkbox below the search field; keep it short and distinct from that label.",
+		"placeholders": {}
+	},
+	"ui.chat.pickers.models.connect_action": {
+		"role": "status line naming what Enter does when the highlighted model needs sign-in",
+		"tone": "short sentence, sentence case, no trailing punctuation",
+		"length": "Three or four words plus the provider brand.",
+		"note": "Shown in the model picker's detail line when the keyboard-active row is a connect-only row. Enter opens the Connect flow for that provider instead of switching the session's model. {provider} is the provider's human brand name (for example OpenRouter or DeepSeek) and is never translated.",
+		"placeholders": {
+			"provider": "human brand name of the provider the Connect flow opens for; never translated"
+		}
+	},
+	"ui.chat.pickers.models.default_explanation": {
+		"role": "explanation of the session-mode default checkbox in the model picker",
+		"tone": "plain, complete sentences; sentence case",
+		"note": "Tooltip and accessible description for the checkbox labelled 'Also set the current model as default for new sessions'. Ticking it saves the model currently applied to the session as the machine default immediately; while it stays checked, subsequent picks also update the default. {model} is the applied model's human label or selector and is never translated.",
+		"placeholders": {
+			"model": "the currently applied model's display label (or selector when no label exists); never translated"
+		}
+	},
+	"ui.chat.pickers.models.detail_line": {
+		"role": "combined model facts line beneath the model list",
+		"tone": "punctuation-only join; no added words",
+		"note": "Joins two already-localized model facts: the context window phrase and the price phrase. The middle dot and the spaces around it are the shipped separator; keep the two placeholders and the separator intact (a locale may adjust spacing/punctuation only).",
+		"placeholders": {
+			"context": "localized context phrase, e.g. 'Context window: 1m'",
+			"price": "localized price phrase, e.g. '$0.3/1.2 per 1M tokens', or the words 'free' / 'usage-based'"
+		}
+	},
+	"ui.chat.pickers.models.filter_by_provider": {
+		"role": "accessible name of the model picker's provider filter group",
+		"tone": "short verb phrase, sentence case, no trailing punctuation",
+		"note": "Labels the group of provider filter buttons beside the model list so assistive technology announces what the rail does. Distinct from the search field placeholder.",
+		"placeholders": {}
+	},
+	"ui.chat.pickers.models.price_description": {
+		"role": "accessible expansion of a model's price pair",
+		"tone": "label plus values, sentence case, no trailing punctuation",
+		"note": "Screen-reader-only sentence spelling out that the price pair lists input and output prices per million tokens, in that order. {price} is the formatted pair such as $0.3/1.2 and is never translated.",
+		"placeholders": {
+			"price": "formatted input/output price pair, e.g. $0.3/1.2; never translated"
+		}
+	},
+	"ui.chat.pickers.models.price_per_million": {
+		"role": "price phrase in the model detail line",
+		"tone": "value phrase, sentence case, no trailing punctuation",
+		"note": "Follows a numeric price pair for a model whose provider quotes per-million-token prices, e.g. '$0.3/1.2 per 1M tokens'. Never appended to the words 'free' or 'usage-based'. {price} is the formatted price pair and is never translated.",
+		"placeholders": {
+			"price": "formatted input/output price pair, e.g. $0.3/1.2; never translated"
+		}
+	},
+	"ui.chat.pickers.models.provider_total": {
+		"role": "tooltip/description of a provider filter button in the model picker rail",
+		"tone": "brand name plus a pluralized model count",
+		"note": "Names the provider brand and how many models that provider route holds within the current credential scope. Use ICU plural for {count}. {provider} is a brand proper name (for example OpenRouter) and is never translated.",
+		"placeholders": {
+			"provider": "human brand name of the provider; never translated",
+			"count": "number of selectable models on that provider route"
+		}
+	},
+	"ui.chat.pickers.models.search_models_or_providers": {
+		"role": "placeholder and accessible name of the model picker's search field",
+		"tone": "short noun phrase, sentence case, no trailing punctuation",
+		"note": "Tells the user the field searches both model names and provider names across the current credential scope. It doubles as the combobox's accessible label.",
+		"placeholders": {}
+	},
+	"ui.chat.pickers.models.set_current_default": {
+		"role": "label of the default checkbox in the session model picker",
+		"tone": "checkbox label, sentence case, no trailing punctuation",
+		"length": "One compact line; aim for under 60 characters.",
+		"note": "Ticking saves the model currently applied to the session as the machine default for new sessions immediately, and while checked later picks also update that default. It is not about the hovered or highlighted row. A shorter localized label is used below 400px panel width via models.set_default_compact.",
+		"placeholders": {}
+	},
+	"ui.chat.pickers.models.set_default_compact": {
+		"role": "compact label of the default checkbox at narrow panel width",
+		"tone": "concise checkbox label, sentence case, no trailing punctuation",
+		"length": "Keep shorter than models.set_current_default; it must fit a 320px viewport.",
+		"note": "Shown in place of models.set_current_default when the model picker panel is narrower than 400px. It must keep the same meaning: set the current model as the default for new sessions. The full explanation stays available through the checkbox's accessible description.",
+		"placeholders": {}
+	},
 	"ui.chat.pickers.models.native_details": {
 		"role": "caption naming the model whose native facts the details block lists",
 		"tone": "label plus model name, sentence case, no trailing punctuation",

@@ -4513,6 +4513,22 @@ html[data-glass]
 	background-color: color-mix(in srgb, var(--lo-elevated), var(--lo-sunken) 55%);
 }
 
+/* Model provider rail (named filter buttons): the pressed filter takes the
+ * same active paper step the keyboard row uses, and muted count text lifts to
+ * ink on it so every theme clears the text floor. Hover stays on the shared
+ * `--picker-pointer` step through `[data-picker-hover]` (unpressed buttons
+ * only), so a pressed filter never washes lighter under the pointer. */
+[data-quick-picker="model"][data-picker-placement="anchored"]
+	[data-picker-provider][aria-pressed="true"] {
+	background-color: var(--picker-active);
+}
+
+[data-quick-picker="model"][data-picker-placement="anchored"]
+	[data-picker-provider][aria-pressed="true"]
+	[class~="text-ink-muted"] {
+	color: var(--lo-ink);
+}
+
 html[data-glass]
 	[data-quick-picker="model"][data-picker-placement="anchored"]
 	[data-lo-input] {
@@ -4571,6 +4587,20 @@ html [data-quick-picker="effort"] [role="listbox"]:focus-visible {
 		overflow: hidden;
 		text-overflow: ellipsis;
 		white-space: nowrap;
+	}
+}
+
+/* Below 400px the scope row keeps its whole caveat: the label wraps instead of
+ * ellipsizing the "N need sign-in" clause, and only its own row grows. */
+@container modelpicker (max-width: 399.98px) {
+	[data-quick-picker="model"]
+		[data-picker-filter-bar]
+		[data-picker-check]
+		> label {
+		overflow: visible;
+		text-overflow: clip;
+		white-space: normal;
+		line-height: 1.2;
 	}
 }
 

@@ -328,8 +328,8 @@ const box = (node: Element) => node.getBoundingClientRect();
 
 function expectComposerPickerPaint(dialog: HTMLElement, list: HTMLElement) {
 	const rows = within(list).getAllByRole("option");
-	// Model rows sit at a fixed 48px pitch with no gap inside a group; Effort
-	// keeps its 2px row gap.
+	// Model rows are compact 32px single-line rows with no gap; Effort keeps
+	// its 2px row gap.
 	const expectedGap =
 		dialog.getAttribute("data-quick-picker") === "model" ? 0 : 2;
 	const adjacent = rows.slice(1).flatMap((row, index) => {
@@ -629,16 +629,29 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 	};
 	const label = labelFor(check);
 	const labelLineHeight = Number.parseFloat(getComputedStyle(label).lineHeight);
-	const FIXED_LABEL = "Also make this the default for new sessions";
-	// One fixed single line: no reserved blank band for a second wording.
+	const FIXED_LABEL = /default for new sessions/i;
+	// One fixed single line: the full sentence at regular width, the compact
+	// localized label below 400px; the explanation (naming the applied model)
+	// stays in the label's title and the checkbox's accessible description.
 	const expectSingleLineLabel = () => {
 		expect(check).toHaveAccessibleName(FIXED_LABEL);
 		expect(box(label).height).toBeLessThanOrEqual(labelLineHeight * 1.6);
-		expect(label).toHaveAttribute("title", FIXED_LABEL);
+		expect(label).toHaveAttribute(
+			"title",
+			expect.stringMatching(
+				/^Sets .+ as the default now\. While checked, new picks also update the default\.$/,
+			),
+		);
+		expect(check).toHaveAttribute(
+			"aria-description",
+			expect.stringMatching(/as the default now\./),
+		);
 	};
 	expect(check).not.toBeChecked();
 	expectSingleLineLabel();
 	const refresh = within(dialog).getByRole("button", { name: REFRESH_MODELS });
+	const closeButton = dialog.querySelector<HTMLElement>("[data-picker-close]");
+	if (!closeButton) throw new Error("Missing [data-picker-close]");
 	// The compact refresh icon button carries no visible label; its accessible
 	// name is the constant verb and its tooltip carries the busy wording.
 	expect(refresh.textContent ?? "").toBe("");
@@ -652,13 +665,21 @@ const defaultGeometry = async (accept: boolean, untick = false) => {
 	);
 	if (!filterBar) throw new Error("Missing [data-picker-filter-bar]");
 	expect(filterBar.contains(scope)).toBe(true);
-	expect(filterBar.contains(refresh)).toBe(true);
+	// Search, refresh and close share ONE header row; the scope checkbox sits
+	// in its own compact row beneath it, above the list.
+	const header = dialog.querySelector<HTMLElement>(
+		"[data-picker-model-header]",
+	);
+	if (!header) throw new Error("Missing [data-picker-model-header]");
+	expect(header.contains(input)).toBe(true);
+	expect(header.contains(refresh)).toBe(true);
+	expect(header.contains(closeButton)).toBe(true);
+	expect(filterBar.contains(refresh)).toBe(false);
 	expect(box(scope).bottom).toBeLessThanOrEqual(box(list).top + 1);
 	expect(box(refresh).bottom).toBeLessThanOrEqual(box(list).top + 1);
-	// Scope sits at the left edge (aligned with the search input) and the refresh
-	// icon at the right; the two never overlap.
+	expect(box(header).bottom).toBeLessThanOrEqual(box(filterBar).top + 1);
+	// Scope sits at the left edge (aligned with the search input).
 	expect(Math.abs(box(scope).left - box(input).left)).toBeLessThanOrEqual(2);
-	expect(box(scope).right).toBeLessThanOrEqual(box(refresh).left);
 	expect(box(refresh).right).toBeLessThanOrEqual(box(well).right + 1);
 	const targets = [dialog, well, input, row, check, label, scope, refresh];
 	const listBefore = box(list);

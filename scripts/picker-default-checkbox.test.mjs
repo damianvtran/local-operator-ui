@@ -1,5 +1,5 @@
 /**
- * The "Also make it the default ... for new sessions" checkbox, executable.
+ * The "Also set the current model as default for new sessions" checkbox, executable.
  *
  *     node --test scripts/picker-default-checkbox.test.mjs
  *
@@ -520,7 +520,12 @@ const enterSonnet = async () => {
 		).set.call(search, "sonnet");
 		search.dispatchEvent(new DOM.window.Event("input", { bubbles: true }));
 	});
-	assert.ok(dialogSays("Enter picks Claude Sonnet 5.5"));
+	assert.ok(
+		document
+			.querySelector('[role="option"][aria-selected="true"]')
+			?.textContent?.includes("Claude Sonnet 5.5"),
+		"the keyboard target is the exact Sonnet row",
+	);
 	const enter = new DOM.window.KeyboardEvent("keydown", {
 		key: "Enter",
 		bubbles: true,
@@ -835,7 +840,11 @@ const markedRows = () =>
 const checkbox = () =>
 	document.querySelector('[role="dialog"] [role="checkbox"]');
 const label = () =>
-	document.querySelector(`label[for="${checkbox()?.id}"]`)?.textContent ?? "";
+	document.querySelector(
+		`label[for="${checkbox()?.id}"] [data-picker-default-label="full"]`,
+	)?.textContent ??
+	document.querySelector(`label[for="${checkbox()?.id}"]`)?.textContent ??
+	"";
 
 /*
  * M1 / U1 / Q1. The app shares ONE query client across dialog opens, and the
@@ -988,7 +997,7 @@ test("effort and model: the ticked label names the saved default after a tick-on
 	await tick();
 	assert.equal(
 		label(),
-		"Also make this the default for new sessions",
+		"Also set the current model as default for new sessions",
 		"the model persist label is fixed and never swaps wording on tick",
 	);
 	assert.ok(
@@ -1077,7 +1086,10 @@ test("effort: a ticked save is stated once, by the label; model: the strip state
 	await effort.unmount();
 	const model = await mount(ModelPicker);
 	await tick();
-	assert.equal(label(), "Also make this the default for new sessions");
+	assert.equal(
+		label(),
+		"Also set the current model as default for new sessions",
+	);
 	assert.match(
 		document.querySelector('[role="dialog"] output')?.textContent ?? "",
 		/Default for new sessions: Claude Opus 5\.5/,
@@ -1118,7 +1130,10 @@ test("effort: the label reserves every wording a tick can show; model: no reserv
 		null,
 		"the model label has no reserving cell: a fixed sentence has nothing to reserve",
 	);
-	assert.equal(label(), "Also make this the default for new sessions");
+	assert.equal(
+		label(),
+		"Also set the current model as default for new sessions",
+	);
 	await model.unmount();
 });
 
@@ -1129,11 +1144,14 @@ test("effort: the label reserves every wording a tick can show; model: no reserv
  */
 test("model: the persist label is one fixed sentence; the saved default is named in the strip", async () => {
 	const run = await mount(ModelPicker);
-	assert.equal(label(), "Also make this the default for new sessions");
+	assert.equal(
+		label(),
+		"Also set the current model as default for new sessions",
+	);
 	await tick();
 	assert.equal(
 		label(),
-		"Also make this the default for new sessions",
+		"Also set the current model as default for new sessions",
 		"the label is the same sentence before and after the tick",
 	);
 	assert.equal(

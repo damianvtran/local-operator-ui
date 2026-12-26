@@ -112,6 +112,24 @@ export type PickerOption = {
 	 * different verb rather than advertising a switch that will not happen.
 	 */
 	action?: { kind: "connect"; provider: string };
+	/**
+	 * Structured presentation for the compact model list (model-only). Carried
+	 * beside the prose `description` instead of parsed back out of it: the
+	 * trailing route track, the detail line's economics and the sign-in caveat
+	 * all read these fields, never localized copy.
+	 */
+	model?: {
+		/** Route id the row belongs to (same value as `routeLabel`). */
+		provider: string;
+		/** Human brand shown in the route track (registry `brandOf`). */
+		providerName: string;
+		/** Formatted context window (`1m`, `200k`); absent when unknown. */
+		window?: string;
+		/** Formatted price pair (`$3/15`, `free`, `usage-based`); absent when unknown. */
+		price?: string;
+		/** Picking opens Connect for the provider rather than switching. */
+		needsSignIn?: boolean;
+	};
 };
 
 export type PickerResult = {
@@ -137,6 +155,15 @@ export type PickerHostProps = {
 		onCloseOutside?: () => void;
 		/** A child dialog such as Connect provider may temporarily own focus. */
 		ignoreOutside?: () => boolean;
+		/**
+		 * Model-only compact presentation (`kind === "model"`): the named
+		 * provider navigator's routes (first-seen catalogue order; the host puts
+		 * All first and the current model's provider next) and the header action
+		 * (refresh) rendered beside the search field. Absent for Effort and every
+		 * other picker, which keep the title band and footer hint unchanged.
+		 */
+		modelProviders?: { id: string; label: string; current?: boolean }[];
+		modelHeaderAction?: ReactNode;
 	};
 	options?: PickerOption[];
 	/**
@@ -340,11 +367,18 @@ type PickerRowProps = {
 	/** The composer paper uses local tones instead of the dialog's tinted roles. */
 	anchored?: boolean;
 	/**
-	 * The Model picker's fixed-pitch row: 48px tall, label over description,
-	 * the current check beside the meta column. Off for every other picker so
-	 * their rows render byte for byte.
+	 * The compact single-line model row (32px): leading mark slot for the
+	 * current check or the recents cue, human name, sign-in caveat, and a
+	 * fixed trailing route track (or a stable pending-feedback slot). Off for
+	 * every other picker so their rows render byte for byte.
 	 */
 	modelRow?: boolean;
+	/** Show the trailing provider track (All view and search; omitted per-provider). */
+	modelShowRoute?: boolean;
+	/** The run's single History cue, on the first non-current recent row. */
+	modelRecentCue?: boolean;
+	/** Draw the zero-height inset hairline above this row (after the recents run). */
+	modelDivider?: boolean;
 };
 
 /*
@@ -911,6 +945,42 @@ export function pickerPrimaryLabel(state: {
  * row being switched to is marked even after the pointer leaves it; the spinner
  * in its meta slot is what says what is happening (D3).
  */
+/**
+ * The detail line's visible text and its accessible price sentence.
+ *
+ * `formatWindow` + `formatPricePair` supply the machine-formatted values; this
+ * only assembles the localized sentence around them: `Context window: 1m ·
+ * $0.3/1.2 per 1M tokens`. `free` and `usage-based` stay bare words (never
+ * followed by "per 1M tokens"), missing values are absent, and the accessible
+ * detail spells out that the pair is input and output prices.
+ */
+export function pickerModelDetail(option: PickerOption | undefined): {
+	visible: string;
+	sr: string | null;
+} {
+	const window = option?.model?.window ?? "";
+	const price = option?.model?.price ?? "";
+	const context = window
+		? t("ui.chat.pickers.context_panel.context_window", { value: window })
+		: "";
+	const numericPrice = price.startsWith("$");
+	const priceText = price
+		? numericPrice
+			? t("ui.chat.pickers.models.price_per_million", { price })
+			: price
+		: "";
+	const visible =
+		context && priceText
+			? t("ui.chat.pickers.models.detail_line", { context, price: priceText })
+			: context || priceText;
+	return {
+		visible,
+		sr: numericPrice
+			? t("ui.chat.pickers.models.price_description", { price })
+			: null,
+	};
+}
+
 export const PickerRow: FC<PickerRowProps> = memo(
 	({
 		id,
@@ -925,6 +995,9 @@ export const PickerRow: FC<PickerRowProps> = memo(
 		onPick,
 		busyLabel = t("ui.chat.pickers.picker_host.applying_the_changea9b670"),
 		modelRow = false,
+		modelShowRoute = false,
+		modelRecentCue = false,
+		modelDivider = false,
 	}) => {
 		useI18nLocale();
 		/*
@@ -950,6 +1023,9 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				aria-label={t("ui.chat.pickers.picker_host.current")}
 			/>
 		);
+		const signInCaveat = option.model?.needsSignIn
+			? t("ui.chat.pickers.destination_pickers.needs_sign_in660cb8")
+			: "";
 		return (
 			/* biome-ignore lint/a11y/useFocusableInteractive: focus stays in the search input; the active option is announced through aria-activedescendant. */
 			// biome-ignore lint/a11y/useValidAriaProps: `aria-description` is ARIA 1.3, supported by the Chromium this app ships on; it keeps route context out of the option's accessible name
@@ -978,6 +1054,7 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				 * it posts, and the label beside it is catalogue copy a locale may reword.
 				 */
 				data-option-value={option.value}
+				title={modelRow ? `${option.label} — ${option.value}` : undefined}
 				onMouseEnter={() => onHover(index)}
 				onMouseDown={(event) => {
 					// mousedown, not click: keeps focus in the search input, the same
@@ -992,9 +1069,12 @@ export const PickerRow: FC<PickerRowProps> = memo(
 				 * above) would then advertise a click it cannot take.
 				 */
 				className={cn(
-					"flex items-start gap-3 rounded-sm py-1.5",
-					quick ? "min-h-8 items-center px-2.5" : "px-2",
-					modelRow && "h-12 items-center px-2.5 py-0 scroll-mt-8",
+					modelRow
+						? "relative flex h-8 min-h-8 items-center gap-1 rounded-sm px-1.5"
+						: cn(
+								"flex items-start gap-3 rounded-sm py-1.5",
+								quick ? "min-h-8 items-center px-2.5" : "px-2",
+							),
 					!anchored && isActive && "bg-sunken",
 					// Keep the keyboard target legible even if the selected theme's tint is subtle.
 					quick &&
@@ -1023,97 +1103,148 @@ export const PickerRow: FC<PickerRowProps> = memo(
 					option.disabled && "text-ink-disabled",
 				)}
 			>
-				<span
-					className={cn("flex min-w-0 flex-1 flex-col", quick && "gap-0.5")}
-				>
-					{modelRow ? (
-						/*
-						 * Model rows stack label over description at a fixed 48px pitch,
-						 * and weight marks Enter's target on BOTH anchored and fallback
-						 * rows so the active row reads by weight, not only ground.
-						 * The current check moves to the trailing slot below.
-						 */
+				{modelRow ? (
+					<>
+						{modelDivider && (
+							<span
+								aria-hidden="true"
+								data-picker-recents-divider=""
+								className="pointer-events-none absolute inset-x-2 bottom-0 h-px bg-hairline"
+							/>
+						)}
+						<span className="flex size-4 shrink-0 items-center justify-center">
+							{option.current ? (
+								currentCheck
+							) : modelRecentCue ? (
+								<History
+									aria-hidden="true"
+									data-picker-recents-cue=""
+									className="size-3.5 shrink-0 text-ink-dim"
+								/>
+							) : null}
+						</span>
 						<span
 							className={cn(
-								"truncate text-body-sm leading-5",
+								"min-w-0 flex-1 truncate text-body-sm",
 								isActive && "font-medium",
 								option.disabled ? "text-ink-disabled" : "text-ink",
 							)}
 						>
 							{option.label}
 						</span>
-					) : (
-						<span className="flex items-center gap-2">
+						{signInCaveat && (
 							<span
+								data-picker-signin-caveat=""
 								className={cn(
-									"truncate text-body-sm",
-									// Mark Enter's target with weight so it reads without colour.
-									anchored && isActive && "font-medium",
-									option.disabled ? "text-ink-disabled" : "text-ink",
+									"shrink-0 text-meta",
+									option.disabled ? "text-ink-dim" : "text-ink-muted",
 								)}
 							>
-								{option.label}
+								{signInCaveat}
 							</span>
-							{currentCheck}
-						</span>
-					)}
-					{option.description && (
-						/*
-						 * `title` ON A `truncate` LINE, and only that combination needs it (review
-						 * round 1, MINOR 3). This span clips, and since design D6 replaced the
-						 * pickers' raw `live: wedged` token with the catalogue's own sentence it now
-						 * carries the LONGEST label in the app - "Not answering · process alive (last
-						 * heartbeat 4m ago)" - so a clip can hide the half that says which state the
-						 * row is in. The host caps at `max-w-xl` and the sentence measures ~300px at
-						 * this role, so it fits on one line in the default width and the tooltip is
-						 * what covers the narrower case, rather than a claim that it never clips.
-						 *
-						 * NOT A SHADOWING TOOLTIP: the option row itself carries no `title`, so this
-						 * is the innermost one and it hides nothing - which is the failure
-						 * `chat-session-status.tsx` had to have removed from the sidebar's rows.
-						 */
+						)}
+						{modelShowRoute ? (
+							<span
+								data-picker-route-track=""
+								className="flex w-[74px] shrink-0 items-center justify-end gap-1.5"
+							>
+								{isPicked ? (
+									<Spinner size="sm" label={busyLabel} />
+								) : (
+									<span
+										data-picker-route=""
+										className={cn(
+											"min-w-0 truncate text-end text-meta",
+											option.disabled ? "text-ink-dim" : "text-ink-muted",
+										)}
+									>
+										{option.model?.providerName ?? option.routeLabel ?? ""}
+									</span>
+								)}
+							</span>
+						) : (
+							<span className="flex size-3.5 shrink-0 items-center justify-center">
+								{isPicked && <Spinner size="sm" label={busyLabel} />}
+							</span>
+						)}
+					</>
+				) : (
+					<>
 						<span
-							className={cn(
-								"truncate text-meta",
-								quick && !modelRow && "tabular-nums",
-								modelRow && "leading-4",
-								/*
-								 * THE REASON STEPS DOWN ON A REFUSED ROW (review round 1, D5):
-								 * measured, the first draft made the explanation the loudest text on
-								 * the row (7.24:1) while the name it explains sat at 1.99:1 - the eye
-								 * landed on the reason instead of the profile. `ink-dim` brings it to
-								 * the caption's own weight - the two tie at 5.25:1 on the dark
-								 * ground, corrected in review round 2 from an earlier "under the
-								 * caption" claim this file no longer makes - so the reason no longer
-								 * outranks the row's name and the row reads as one quiet unit.
-								 */
-								option.disabled ? "text-ink-dim" : "text-ink-muted",
-							)}
-							title={option.description}
+							className={cn("flex min-w-0 flex-1 flex-col", quick && "gap-0.5")}
 						>
-							{option.description}
+							<span className="flex items-center gap-2">
+								<span
+									className={cn(
+										"truncate text-body-sm",
+										// Mark Enter's target with weight so it reads without colour.
+										anchored && isActive && "font-medium",
+										option.disabled ? "text-ink-disabled" : "text-ink",
+									)}
+								>
+									{option.label}
+								</span>
+								{currentCheck}
+							</span>
+							{option.description && (
+								/*
+								 * `title` ON A `truncate` LINE, and only that combination needs it (review
+								 * round 1, MINOR 3). This span clips, and since design D6 replaced the
+								 * pickers' raw `live: wedged` token with the catalogue's own sentence it now
+								 * carries the LONGEST label in the app - "Not answering · process alive (last
+								 * heartbeat 4m ago)" - so a clip can hide the half that says which state the
+								 * row is in. The host caps at `max-w-xl` and the sentence measures ~300px at
+								 * this role, so it fits on one line in the default width and the tooltip is
+								 * what covers the narrower case, rather than a claim that it never clips.
+								 *
+								 * NOT A SHADOWING TOOLTIP: the option row itself carries no `title`, so this
+								 * is the innermost one and it hides nothing - which is the failure
+								 * `chat-session-status.tsx` had to have removed from the sidebar's rows.
+								 */
+								<span
+									className={cn(
+										"truncate text-meta",
+										quick && "tabular-nums",
+										/*
+										 * THE REASON STEPS DOWN ON A REFUSED ROW (review round 1, D5):
+										 * measured, the first draft made the explanation the loudest text on
+										 * the row (7.24:1) while the name it explains sat at 1.99:1 - the eye
+										 * landed on the reason instead of the profile. `ink-dim` brings it to
+										 * the caption's own weight - the two tie at 5.25:1 on the dark
+										 * ground, corrected in review round 2 from an earlier "under the
+										 * caption" claim this file no longer makes - so the reason no longer
+										 * outranks the row's name and the row reads as one quiet unit.
+										 */
+										option.disabled ? "text-ink-dim" : "text-ink-muted",
+									)}
+									title={option.description}
+								>
+									{option.description}
+								</span>
+							)}
 						</span>
-					)}
-				</span>
-				{modelRow && currentCheck}
-				{isPicked ? (
-					/* The picked row's mark, held until the operation settles (design D3).
+						{isPicked ? (
+							/* The picked row's mark, held until the operation settles (design D3).
 				   It replaces the meta slot rather than adding a second element, so the
 				   row does not change height while the answer is pending. */
-					<span className="shrink-0">
-						<Spinner size="sm" label={busyLabel} />
-					</span>
-				) : option.meta ? (
-					<span
-						className={cn(
-							"shrink-0 font-mono text-mono-sm tabular-nums",
-							// The stronger tonal fills still need readable metadata.
-							anchored && !option.disabled ? "text-ink-muted" : "text-ink-dim",
-						)}
-					>
-						{option.meta}
-					</span>
-				) : null}
+							<span className="shrink-0">
+								<Spinner size="sm" label={busyLabel} />
+							</span>
+						) : option.meta ? (
+							<span
+								className={cn(
+									"shrink-0 font-mono text-mono-sm tabular-nums",
+									// The stronger tonal fills still need readable metadata.
+									anchored && !option.disabled
+										? "text-ink-muted"
+										: "text-ink-dim",
+								)}
+							>
+								{option.meta}
+							</span>
+						) : null}
+					</>
+				)}
 			</div>
 		);
 	},
@@ -1156,7 +1287,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 	body,
 	bodyScrolls = false,
 }) => {
-	useI18nLocale();
+	const locale = useI18nLocale();
 	const listId = useId();
 	const titleId = useId();
 	const descriptionId = useId();
@@ -1164,11 +1295,82 @@ export const PickerHost: FC<PickerHostProps> = ({
 	const origin = quick?.anchor;
 	const isEffort = quick?.kind === "effort";
 	const isModel = quick?.kind === "model";
+	/*
+	 * Model-only compact presentation: the provider navigator's items (actual
+	 * providers, current model's provider first) and the header action that
+	 * sits beside the search field. `providerFilter` is the browsing filter —
+	 * suspended while a query is typed, restored when it clears — and never
+	 * changes the active model or refetches the catalogue.
+	 */
+	const modelProviders = isModel ? (quick?.modelProviders ?? []) : [];
+	const [providerFilter, setProviderFilter] = useState("all");
+	const [rovingProvider, setRovingProvider] = useState("all");
+	const providerRailRef = useRef<HTMLFieldSetElement>(null);
+	const providerButtonsRef = useRef(new Map<string, HTMLButtonElement>());
+	/*
+	 * The named provider navigator's items: All first, then the current model's
+	 * provider, then the remaining providers in first-seen catalogue order. Each
+	 * count is the number of UNIQUE scoped selectors on that route, including
+	 * promoted recent rows (they are the same option objects, moved not copied).
+	 */
+	const modelRailItems = useMemo(() => {
+		void locale;
+		if (!isModel) return [];
+		const scopedOptions = options ?? [];
+		const all = new Set<string>();
+		const counts = new Map<string, Set<string>>();
+		for (const option of scopedOptions) {
+			all.add(option.value);
+			const route = option.routeLabel ?? option.model?.provider ?? "";
+			if (!route) continue;
+			let seen = counts.get(route);
+			if (!seen) {
+				seen = new Set<string>();
+				counts.set(route, seen);
+			}
+			seen.add(option.value);
+		}
+		const currentProvider =
+			scopedOptions.find((option) => option.current)?.routeLabel ?? null;
+		const orderedProviders = [
+			...(currentProvider &&
+			modelProviders.some((provider) => provider.id === currentProvider)
+				? [currentProvider]
+				: []),
+			...modelProviders
+				.map((provider) => provider.id)
+				.filter((id) => id !== currentProvider),
+		];
+		const byId = new Map(
+			modelProviders.map((provider) => [provider.id, provider]),
+		);
+		return [
+			{
+				id: "all",
+				label: t("ui.chat.pickers.models.all_providers"),
+				count: all.size,
+				current: false,
+			},
+			...orderedProviders.flatMap((id) => {
+				const provider = byId.get(id);
+				if (!provider) return [];
+				return [
+					{
+						id,
+						label: provider.label,
+						count: counts.get(id)?.size ?? 0,
+						current: id === currentProvider,
+					},
+				];
+			}),
+		];
+	}, [isModel, modelProviders, options, locale]);
 	// The command can return after the composer has shed or replaced its chip.
 	// Do not pin a popup to the empty rect a detached or hidden chip reports.
 	const anchor =
 		origin?.isConnected && origin.getClientRects().length ? origin : null;
 	const anchorRef = useMemo(() => ({ current: anchor }), [anchor]);
+	const anchored = isQuick && !!anchor;
 	const dismissedOutsideRef = useRef(false);
 	const previousFocusRef = useRef<HTMLElement | null>(null);
 	/*
@@ -1232,6 +1434,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 	const activeValueRef = useRef<string | null>(null);
 	const steeredRef = useRef(false);
 	const placedQueryRef = useRef<string | null>(null);
+	const placedFilterRef = useRef<string>("all");
 	const [retargeted, setRetargeted] = useState<{
 		lost: string;
 		label: string;
@@ -1368,12 +1571,32 @@ export const PickerHost: FC<PickerHostProps> = ({
 		() => (options ? (isEffort ? options : matcher(options, query)) : []),
 		[isEffort, matcher, options, query],
 	);
+	/*
+	 * The model browsing filter is applied BEFORE the visible index space, and
+	 * a nonblank query suspends it so search always covers the whole current
+	 * credential scope (the matcher's flat cross-provider result). Clearing the
+	 * query restores whatever provider was being browsed.
+	 */
+	const modelSearching = isModel && query.trim() !== "";
+	const providerMissing =
+		providerFilter !== "all" &&
+		!modelProviders.some((provider) => provider.id === providerFilter);
+	const modelProviderFilter =
+		isModel && !modelSearching && !providerMissing ? providerFilter : "all";
+	const scopedFiltered = useMemo(() => {
+		if (!isModel || modelProviderFilter === "all") return filtered;
+		return filtered.filter(
+			(option) => option.routeLabel === modelProviderFilter,
+		);
+	}, [filtered, isModel, modelProviderFilter]);
 	// Grouping is for reading; it must not change what Enter picks.
 	const quickTarget = isQuick
 		? ((
 				(!query.trim() &&
-					filtered.find((option) => option.current && !option.disabled)) ||
-				filtered.find((option) => !option.disabled)
+					scopedFiltered.find(
+						(option) => option.current && !option.disabled,
+					)) ||
+				scopedFiltered.find((option) => !option.disabled)
 			)?.value ?? null)
 		: undefined;
 
@@ -1401,15 +1624,24 @@ export const PickerHost: FC<PickerHostProps> = ({
 	 */
 	const grouped = useMemo(() => {
 		const groups = new Map<string, PickerOption[]>();
-		for (const option of filtered) {
+		for (const option of scopedFiltered) {
 			const key = option.group ?? "";
 			const bucket = groups.get(key);
 			if (bucket) bucket.push(option);
 			else groups.set(key, [option]);
 		}
 		return [...groups.entries()];
-	}, [filtered]);
-	const ordered = useMemo(() => grouped.flatMap(([, rows]) => rows), [grouped]);
+	}, [scopedFiltered]);
+	/*
+	 * The model list is already in display order — promoted recents first, then
+	 * provider sections each with switchable rows before connect-only rows — and
+	 * no longer renders group headings, so grouping never reorders it. Every
+	 * other picker keeps the grouped order byte for byte.
+	 */
+	const ordered = useMemo(
+		() => (isModel ? scopedFiltered : grouped.flatMap(([, rows]) => rows)),
+		[isModel, scopedFiltered, grouped],
+	);
 
 	/**
 	 * The row Enter would pick, by name.
@@ -1431,7 +1663,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 	const footerRowCount =
 		isQuick && (!hasVisibleRows || !activeOption || activeOption.disabled)
 			? 0
-			: filtered.length;
+			: scopedFiltered.length;
 	const activeConnectProvider =
 		activeOption?.action?.kind === "connect"
 			? activeOption.action.provider
@@ -1442,6 +1674,9 @@ export const PickerHost: FC<PickerHostProps> = ({
 		if (!open) return;
 		dismissedOutsideRef.current = false;
 		setQuery("");
+		setProviderFilter("all");
+		setRovingProvider("all");
+		placedFilterRef.current = "all";
 		setModelSearchHeight(undefined);
 		modelRestHeightRef.current = undefined;
 		setSuppressOpenFocusRing(true);
@@ -1483,6 +1718,13 @@ export const PickerHost: FC<PickerHostProps> = ({
 		if (!open) return;
 		const queryChanged = placedQueryRef.current !== query;
 		placedQueryRef.current = query;
+		/*
+		 * An explicit provider switch is a deliberate filter transition, not an
+		 * asynchronous row loss: it resets scroll and placement without emitting
+		 * "the row you were on is gone" (which stays for genuine data changes).
+		 */
+		const providerChanged = placedFilterRef.current !== modelProviderFilter;
+		placedFilterRef.current = modelProviderFilter;
 		const placed = pickerPlacement({
 			options: ordered,
 			held: activeValueRef.current,
@@ -1509,8 +1751,8 @@ export const PickerHost: FC<PickerHostProps> = ({
 			revealQuickRow(
 				listRef.current,
 				`${listId}-${placed.index}`,
-				queryChanged,
-				stickyGroups && isModel ? PICKER_STICKY_HEADER_HEIGHT : 0,
+				queryChanged || providerChanged,
+				stickyGroups ? PICKER_STICKY_HEADER_HEIGHT : 0,
 			);
 	}, [
 		ordered,
@@ -1522,7 +1764,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 		listId,
 		open,
 		stickyGroups,
-		isModel,
+		modelProviderFilter,
 	]);
 	// Placement and reveal share the same index and commit before paint. A second
 	// effect using the previous index could scroll straight back to the stale row.
@@ -1577,12 +1819,12 @@ export const PickerHost: FC<PickerHostProps> = ({
 					list,
 					row.id,
 					false,
-					stickyGroups && isModel ? PICKER_STICKY_HEADER_HEIGHT : 0,
+					stickyGroups ? PICKER_STICKY_HEADER_HEIGHT : 0,
 				);
 		});
 		observer.observe(list);
 		return () => observer.disconnect();
-	}, [anchor, hasVisibleRows, isQuick, stickyGroups, isModel]);
+	}, [anchor, hasVisibleRows, isQuick, stickyGroups]);
 
 	const pick = useCallback(
 		async (option: PickerOption | undefined) => {
@@ -1644,6 +1886,70 @@ export const PickerHost: FC<PickerHostProps> = ({
 		[],
 	);
 	const clearHovered = useCallback(() => dispatch({ type: "leave" }), []);
+	const revealProviderButton = useCallback((node: HTMLButtonElement | null) => {
+		const rail = providerRailRef.current;
+		if (!node || !rail) return;
+		const railRect = rail.getBoundingClientRect();
+		const box = node.getBoundingClientRect();
+		if (box.top < railRect.top) rail.scrollTop -= railRect.top - box.top;
+		else if (box.bottom > railRect.bottom)
+			rail.scrollTop += box.bottom - railRect.bottom;
+		if (box.left < railRect.left) rail.scrollLeft -= railRect.left - box.left;
+		else if (box.right > railRect.right)
+			rail.scrollLeft += box.right - railRect.right;
+	}, []);
+	useEffect(() => {
+		if (!isModel || rovingProvider === "all") return;
+		if (!modelProviders.some((provider) => provider.id === rovingProvider))
+			setRovingProvider("all");
+	}, [isModel, modelProviders, rovingProvider]);
+	/*
+	 * An explicit provider change is a deliberate filter transition: clear the
+	 * pointer preview and any steering (so nothing claims "the row you were on
+	 * is gone"), place the highlight in the new view through the placement
+	 * effect (current enabled option if present, else first enabled, revealed
+	 * with the scroll reset), and hand focus back to the search field so typing
+	 * keeps working from where the person already is.
+	 */
+	const activateProvider = useCallback((id: string) => {
+		setProviderFilter(id);
+		setRovingProvider(id);
+		activeValueRef.current = null;
+		steeredRef.current = false;
+		setRetargeted(null);
+		dispatch({ type: "leave" });
+		setActive(0);
+		inputRef.current?.focus({ preventScroll: true });
+	}, []);
+	const onProviderKeyDown = useCallback(
+		(event: KeyboardEvent<HTMLButtonElement>, id: string) => {
+			const ids = modelRailItems.map((item) => item.id);
+			let index = ids.indexOf(id);
+			if (index < 0) return;
+			const rtl = getComputedStyle(event.currentTarget).direction === "rtl";
+			const forward = rtl ? "ArrowLeft" : "ArrowRight";
+			const backward = rtl ? "ArrowRight" : "ArrowLeft";
+			if (event.key === "ArrowDown" || event.key === forward) {
+				index = (index + 1) % ids.length;
+			} else if (event.key === "ArrowUp" || event.key === backward) {
+				index = (index - 1 + ids.length) % ids.length;
+			} else if (event.key === "Home") {
+				index = 0;
+			} else if (event.key === "End") {
+				index = ids.length - 1;
+			} else {
+				return;
+			}
+			event.preventDefault();
+			event.stopPropagation();
+			const nextId = ids[index] ?? "all";
+			setRovingProvider(nextId);
+			const node = providerButtonsRef.current.get(nextId) ?? null;
+			node?.focus({ preventScroll: true });
+			revealProviderButton(node);
+		},
+		[modelRailItems, revealProviderButton],
+	);
 
 	const onKeyDown = useCallback(
 		(event: KeyboardEvent<HTMLElement>) => {
@@ -1664,6 +1970,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 				activeValueRef.current = ordered[next]?.value ?? null;
 				steeredRef.current = true;
 				setRetargeted(null);
+				clearHovered();
 				setActive(next);
 			} else if (event.key === "ArrowUp" && ordered.length > 0) {
 				event.preventDefault();
@@ -1672,6 +1979,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 				activeValueRef.current = ordered[next]?.value ?? null;
 				steeredRef.current = true;
 				setRetargeted(null);
+				clearHovered();
 				setActive(next);
 			} else if (
 				(event.key === "PageDown" ||
@@ -1710,6 +2018,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 				activeValueRef.current = ordered[next]?.value ?? null;
 				steeredRef.current = true;
 				setRetargeted(null);
+				clearHovered();
 				setActive(next);
 			} else if (event.key === "Enter") {
 				event.preventDefault();
@@ -1730,6 +2039,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 			submitDisabled,
 			busy,
 			pick,
+			clearHovered,
 			isQuick,
 			loading,
 			loadError,
@@ -1750,7 +2060,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 	const bodyKind = pickerBodyKind({
 		loading,
 		loadError,
-		rowCount: filtered.length,
+		rowCount: scopedFiltered.length,
 	});
 	// If the effort ladder is still loading, Close is a real control, not a
 	// fake search field. Transfer focus on arrival only if it is still parked
@@ -1858,19 +2168,38 @@ export const PickerHost: FC<PickerHostProps> = ({
 		if (target?.isConnected) target.focus({ preventScroll: true });
 	};
 
-	// Three-tier concentric radii: 16px (`rounded-frame`) outer shell with 6px
-	// (`px-1.5`) rim -> 10px (`rounded-md`) inset well with 4px (`p-1`) padding
-	// -> 6px (`rounded-sm`) rows, search input and controls. Effort widens to
-	// 352px so both the default checkbox label and the footer hint fit cleanly
-	// on single lines without crowding. Model takes 576px so a provider heading,
-	// a human model name and its trailing meta sit on one line.
+	/*
+	 * Three-tier concentric radii: 16px (`rounded-frame`) outer shell with 6px
+	 * (`px-1.5`) rim -> 10px (`rounded-md`) inset well with 4px (`p-1`) padding
+	 * -> 6px (`rounded-sm`) rows, search input and controls. Effort widens to
+	 * 352px so both the default checkbox label and the footer hint fit cleanly
+	 * on single lines without crowding. Model is the compact well: 472px wide,
+	 * capped at 456px with the session default row (432px in draft), and is the
+	 * query container its narrow (<400px) provider strip reflows inside.
+	 */
+	/*
+	 * Literal class strings, not a template: Tailwind scans source text, so an
+	 * interpolated `min(...)` candidate is never generated and the frame had no
+	 * max-height at all.
+	 */
+	const modelFrameMaxHeight = toolbar
+		? {
+				anchored:
+					"max-h-[min(28.5rem,var(--radix-popover-content-available-height),calc(100dvh-1rem))]",
+				fallback: "max-h-[min(28.5rem,calc(100dvh-1rem))]",
+			}
+		: {
+				anchored:
+					"max-h-[min(27rem,var(--radix-popover-content-available-height),calc(100dvh-1rem))]",
+				fallback: "max-h-[min(27rem,calc(100dvh-1rem))]",
+			};
 	const compactFrame = cn(
-		"flex flex-col gap-0 overflow-y-auto overscroll-contain rounded-frame p-0",
+		"flex flex-col gap-0 rounded-frame p-0",
 		quick?.kind === "effort"
-			? "w-[min(22rem,calc(100vw-1rem))] max-w-[22rem]"
+			? "w-[min(22rem,calc(100vw-1rem))] max-w-[22rem] overflow-y-auto overscroll-contain"
 			: quick?.kind === "model"
-				? "w-[min(36rem,calc(100vw-1rem))] max-w-[36rem]"
-				: "w-[min(28rem,calc(100vw-1rem))] max-w-[28rem]",
+				? "w-[min(29.5rem,calc(100vw-1rem))] max-w-[29.5rem] @container/modelpicker overflow-hidden"
+				: "w-[min(28rem,calc(100vw-1rem))] max-w-[28rem] overflow-y-auto overscroll-contain",
 	);
 	// A supplied empty context suppresses the line; effort still needs its
 	// actionable description when there is no ladder to offer.
@@ -1892,13 +2221,20 @@ export const PickerHost: FC<PickerHostProps> = ({
 				"data-lo-floating-finish": "",
 				className: cn(
 					compactFrame,
-					"max-h-[var(--radix-popover-content-available-height)]",
+					isModel
+						? modelFrameMaxHeight.anchored
+						: "max-h-[var(--radix-popover-content-available-height)]",
 				),
 			}
 		: {
 				showClose: !isQuick,
 				className: isQuick
-					? cn(compactFrame, "max-h-[calc(100dvh-1rem)]")
+					? cn(
+							compactFrame,
+							isModel
+								? modelFrameMaxHeight.fallback
+								: "max-h-[calc(100dvh-1rem)]",
+						)
 					: cn(
 							"gap-0 p-0",
 							shell === "panel" ? "max-w-5xl" : wide ? "max-w-3xl" : "max-w-xl",
@@ -1934,6 +2270,78 @@ export const PickerHost: FC<PickerHostProps> = ({
 				busyText,
 				retargetedLabel: retargeted?.label ?? null,
 			});
+	/*
+	 * Model compact list derivations. Promoted recents lead the visible order
+	 * in both views; in browse they get one History cue (on the first
+	 * non-current recent row, in the leading mark slot, so nothing moves and no
+	 * heading is spent) and a zero-height inset hairline after the run. With no
+	 * recents, or when the run is the entire list, neither is drawn.
+	 */
+	const modelRows = isModel ? ordered : [];
+	const showModelRail = isModel && !modelSearching && modelProviders.length > 1;
+	const modelRecentsRun = (() => {
+		if (!isModel || modelSearching) return 0;
+		let run = 0;
+		for (const option of modelRows) {
+			if (option.groupKind !== "recents") break;
+			run += 1;
+		}
+		return run;
+	})();
+	const showRecentsCue =
+		modelRecentsRun > 0 && modelRecentsRun < modelRows.length;
+	const recentCueIndex = showRecentsCue
+		? modelRows.findIndex(
+				(option, index) => index < modelRecentsRun && !option.current,
+			)
+		: -1;
+	const effectiveRoving =
+		modelRailItems.some((item) => item.id === rovingProvider) ||
+		rovingProvider === "all"
+			? rovingProvider
+			: "all";
+	const modelListBody = (() => {
+		const renderModelRow = (option: PickerOption, index: number) => (
+			<PickerRow
+				key={option.value}
+				id={`${listId}-${index}`}
+				option={option}
+				index={index}
+				isActive={index === active}
+				isHovered={index === list.hovered}
+				isPicked={list.picked === option.value}
+				quick={isQuick}
+				anchored={isQuick && !!anchor}
+				modelRow
+				modelShowRoute={modelSearching || modelProviderFilter === "all"}
+				modelRecentCue={index === recentCueIndex}
+				modelDivider={showRecentsCue && index === modelRecentsRun - 1}
+				onHover={setHoveredIndex}
+				onPick={pickRow}
+				busyLabel={busyLabel}
+			/>
+		);
+		if (!showRecentsCue) {
+			return modelRows.map(renderModelRow);
+		}
+		return (
+			<>
+				{/* biome-ignore lint/a11y/useSemanticElements: a fieldset would add default box styling and a legend; this div is the accessible name of the promoted recents run inside the listbox. */}
+				<div
+					role="group"
+					aria-label={t("ui.chat.pickers.destination_pickers.recents")}
+					data-picker-recents-group=""
+				>
+					{modelRows.slice(0, modelRecentsRun).map(renderModelRow)}
+				</div>
+				{modelRows
+					.slice(modelRecentsRun)
+					.map((option, offset) =>
+						renderModelRow(option, modelRecentsRun + offset),
+					)}
+			</>
+		);
+	})();
 	const listBodyContent = (
 		<>
 			{/* The partial-listing note, ABOVE the body rather than instead of
@@ -1966,6 +2374,216 @@ export const PickerHost: FC<PickerHostProps> = ({
 				) : (
 					<p className="px-2 py-3 text-body-sm text-ink-dim">{emptyText}</p>
 				)
+			) : isModel ? (
+				<div className="flex min-h-0 flex-1 gap-1 @max-[400px]/modelpicker:flex-col @max-[400px]/modelpicker:gap-0">
+					{showModelRail && (
+						<fieldset
+							ref={providerRailRef}
+							aria-label={t("ui.chat.pickers.models.filter_by_provider")}
+							data-picker-provider-nav=""
+							className={cn(
+								"m-0 flex max-h-[320px] w-[132px] min-w-0 shrink-0 flex-col gap-0 overflow-y-auto overscroll-contain border-0 p-0",
+								"@max-[400px]/modelpicker:h-8 @max-[400px]/modelpicker:max-h-8 @max-[400px]/modelpicker:w-full @max-[400px]/modelpicker:max-w-full @max-[400px]/modelpicker:shrink-0 @max-[400px]/modelpicker:flex-row @max-[400px]/modelpicker:items-center @max-[400px]/modelpicker:gap-1 @max-[400px]/modelpicker:overflow-x-auto @max-[400px]/modelpicker:overflow-y-hidden",
+							)}
+						>
+							{modelRailItems.map((item) => {
+								const pressed = modelProviderFilter === item.id;
+								return (
+									<button
+										key={item.id}
+										ref={(node) => {
+											if (node) providerButtonsRef.current.set(item.id, node);
+											else providerButtonsRef.current.delete(item.id);
+										}}
+										type="button"
+										data-picker-provider={item.id}
+										data-picker-hover={pressed ? undefined : ""}
+										aria-pressed={pressed}
+										tabIndex={effectiveRoving === item.id ? 0 : -1}
+										title={t("ui.chat.pickers.models.provider_total", {
+											provider: item.label,
+											count: item.count,
+										})}
+										onClick={() => activateProvider(item.id)}
+										onKeyDown={(event) => onProviderKeyDown(event, item.id)}
+										className={cn(
+											"flex h-8 min-h-8 w-full shrink-0 items-center gap-1 rounded-sm px-1.5 text-start text-body-sm focus-visible:outline-offset-[-1.5px]",
+											"@max-[400px]/modelpicker:w-auto",
+											pressed
+												? "font-medium text-ink"
+												: "font-normal text-ink-muted",
+											!anchored && pressed && "bg-sunken",
+											!anchored && !pressed && "hover:bg-accent-wash",
+										)}
+									>
+										<span
+											data-picker-provider-name=""
+											className="min-w-0 flex-1 truncate @max-[400px]/modelpicker:flex-none"
+										>
+											{item.label}
+										</span>
+										{item.current && (
+											<Check
+												data-picker-current-check=""
+												className="size-3.5 shrink-0"
+												aria-label={t("ui.chat.pickers.picker_host.current")}
+											/>
+										)}
+										<span
+											data-picker-provider-count=""
+											className={cn(
+												"shrink-0 text-end text-meta tabular-nums",
+												pressed ? "text-ink-muted" : "text-ink-dim",
+											)}
+										>
+											{item.count}
+										</span>
+									</button>
+								);
+							})}
+						</fieldset>
+					)}
+					<div
+						ref={listRef}
+						id={listId}
+						/* biome-ignore lint/a11y/useSemanticElements: rich command rows need a listbox, not a native select. */
+						role="listbox"
+						aria-label={title}
+						// Model is steered by its combobox; the effort list itself
+						// owns keyboard navigation and the current active descendant.
+						tabIndex={isEffort ? 0 : -1}
+						data-picker-open-focus={
+							isEffort && suppressOpenFocusRing ? "true" : undefined
+						}
+						aria-activedescendant={
+							isEffort && activeOption ? `${listId}-${active}` : undefined
+						}
+						onKeyDown={isEffort ? onKeyDown : undefined}
+						onFocus={
+							isEffort
+								? () => {
+										effortListFocused.current = true;
+									}
+								: undefined
+						}
+						onBlur={
+							isEffort
+								? () => {
+										effortListFocused.current = false;
+										setSuppressOpenFocusRing(false);
+									}
+								: undefined
+						}
+						// The pointer's highlight is cleared when it leaves the list, so a
+						// hover left over from somewhere else can never read as the
+						// keyboard's selection (design D2).
+						onMouseLeave={clearHovered}
+						// Let the native scrollbar signal overflow; a mask also dims the
+						// keyboard target when it lands at the bottom of the scrollport.
+						// The model listbox never takes a mask: its active row must stay
+						// full contrast.
+						className={cn(
+							"overflow-y-auto",
+							isQuick
+								? cn(
+										"overscroll-contain [overflow-anchor:none]",
+										isEffort
+											? "min-h-8 max-h-48 rounded-sm"
+											: isModel
+												? "min-h-[120px] max-h-[320px] min-w-0 flex-1 @max-[400px]/modelpicker:max-h-[288px]"
+												: "min-h-0 max-h-64 flex-1",
+									)
+								: "max-h-[min(50vh,420px)]",
+						)}
+					>
+						{isModel
+							? modelListBody
+							: grouped.map(([group, rows], groupIndex) => {
+									const headingId = group
+										? `${listId}-group-${groupIndex}`
+										: undefined;
+									return (
+										<div
+											key={group || "ungrouped"}
+											role={stickyGroups && group ? "group" : undefined}
+											aria-labelledby={
+												stickyGroups && group ? headingId : undefined
+											}
+											className={
+												stickyGroups
+													? cn(groupIndex > 0 && "mt-1")
+													: isQuick && anchor
+														? "space-y-0.5"
+														: undefined
+											}
+										>
+											{group &&
+												(stickyGroups ? (
+													<p
+														id={headingId}
+														className="sticky top-0 z-10 m-0 flex h-7 min-w-0 items-center justify-between gap-2 rounded-none px-2.5 picker-sticky-heading text-meta"
+													>
+														<span className="flex min-w-0 items-center gap-1.5">
+															{rows[0]?.groupKind === "recents" && (
+																<History
+																	aria-hidden="true"
+																	className="size-3.5 shrink-0 text-ink-dim"
+																/>
+															)}
+															<span
+																data-picker-group-name=""
+																className="truncate font-medium text-ink-muted"
+															>
+																{group}
+															</span>
+														</span>
+														<span
+															data-picker-group-count=""
+															className="shrink-0 tabular-nums text-ink-dim"
+														>
+															{rows.length}
+														</span>
+													</p>
+												) : (
+													<p
+														className={cn(
+															"pb-1 text-ink-dim text-meta",
+															isQuick
+																? cn(
+																		"px-2.5 font-medium",
+																		groupIndex === 0 ? "pt-1" : "pt-2",
+																	)
+																: "px-2 pt-2",
+														)}
+													>
+														{group}
+													</p>
+												))}
+											{rows.map((option) => {
+												flatIndex += 1;
+												const index = flatIndex;
+												return (
+													<PickerRow
+														key={option.value}
+														id={`${listId}-${index}`}
+														option={option}
+														index={index}
+														isActive={index === active}
+														isHovered={index === list.hovered}
+														isPicked={list.picked === option.value}
+														quick={isQuick}
+														anchored={isQuick && !!anchor}
+														onHover={setHoveredIndex}
+														onPick={pickRow}
+														busyLabel={busyLabel}
+													/>
+												);
+											})}
+										</div>
+									);
+								})}
+					</div>
+				</div>
 			) : (
 				<div
 					ref={listRef}
@@ -2004,8 +2622,8 @@ export const PickerHost: FC<PickerHostProps> = ({
 					onMouseLeave={clearHovered}
 					// Let the native scrollbar signal overflow; a mask also dims the
 					// keyboard target when it lands at the bottom of the scrollport.
-					// The model listbox never takes a mask: its sticky provider headings
-					// and the active row must stay full contrast.
+					// The model listbox never takes a mask: its active row must stay
+					// full contrast.
 					className={cn(
 						"overflow-y-auto",
 						isQuick
@@ -2014,95 +2632,98 @@ export const PickerHost: FC<PickerHostProps> = ({
 									isEffort
 										? "min-h-8 max-h-48 rounded-sm"
 										: isModel
-											? "min-h-[120px] max-h-[min(52vh,420px)] flex-1 scroll-pt-8"
+											? "min-h-[120px] max-h-[320px] min-w-0 flex-1 @max-[400px]/modelpicker:max-h-[288px]"
 											: "min-h-0 max-h-64 flex-1",
 								)
 							: "max-h-[min(50vh,420px)]",
 					)}
 				>
-					{grouped.map(([group, rows], groupIndex) => {
-						const headingId = group
-							? `${listId}-group-${groupIndex}`
-							: undefined;
-						return (
-							<div
-								key={group || "ungrouped"}
-								role={stickyGroups && group ? "group" : undefined}
-								aria-labelledby={stickyGroups && group ? headingId : undefined}
-								className={
-									stickyGroups
-										? cn(groupIndex > 0 && "mt-1")
-										: isQuick && anchor
-											? "space-y-0.5"
-											: undefined
-								}
-							>
-								{group &&
-									(stickyGroups ? (
-										<p
-											id={headingId}
-											className="sticky top-0 z-10 m-0 flex h-7 min-w-0 items-center justify-between gap-2 rounded-none px-2.5 picker-sticky-heading text-meta"
-										>
-											<span className="flex min-w-0 items-center gap-1.5">
-												{rows[0]?.groupKind === "recents" && (
-													<History
-														aria-hidden="true"
-														className="size-3.5 shrink-0 text-ink-dim"
-													/>
-												)}
-												<span
-													data-picker-group-name=""
-													className="truncate font-medium text-ink-muted"
+					{isModel
+						? modelListBody
+						: grouped.map(([group, rows], groupIndex) => {
+								const headingId = group
+									? `${listId}-group-${groupIndex}`
+									: undefined;
+								return (
+									<div
+										key={group || "ungrouped"}
+										role={stickyGroups && group ? "group" : undefined}
+										aria-labelledby={
+											stickyGroups && group ? headingId : undefined
+										}
+										className={
+											stickyGroups
+												? cn(groupIndex > 0 && "mt-1")
+												: isQuick && anchor
+													? "space-y-0.5"
+													: undefined
+										}
+									>
+										{group &&
+											(stickyGroups ? (
+												<p
+													id={headingId}
+													className="sticky top-0 z-10 m-0 flex h-7 min-w-0 items-center justify-between gap-2 rounded-none px-2.5 picker-sticky-heading text-meta"
+												>
+													<span className="flex min-w-0 items-center gap-1.5">
+														{rows[0]?.groupKind === "recents" && (
+															<History
+																aria-hidden="true"
+																className="size-3.5 shrink-0 text-ink-dim"
+															/>
+														)}
+														<span
+															data-picker-group-name=""
+															className="truncate font-medium text-ink-muted"
+														>
+															{group}
+														</span>
+													</span>
+													<span
+														data-picker-group-count=""
+														className="shrink-0 tabular-nums text-ink-dim"
+													>
+														{rows.length}
+													</span>
+												</p>
+											) : (
+												<p
+													className={cn(
+														"pb-1 text-ink-dim text-meta",
+														isQuick
+															? cn(
+																	"px-2.5 font-medium",
+																	groupIndex === 0 ? "pt-1" : "pt-2",
+																)
+															: "px-2 pt-2",
+													)}
 												>
 													{group}
-												</span>
-											</span>
-											<span
-												data-picker-group-count=""
-												className="shrink-0 tabular-nums text-ink-dim"
-											>
-												{rows.length}
-											</span>
-										</p>
-									) : (
-										<p
-											className={cn(
-												"pb-1 text-ink-dim text-meta",
-												isQuick
-													? cn(
-															"px-2.5 font-medium",
-															groupIndex === 0 ? "pt-1" : "pt-2",
-														)
-													: "px-2 pt-2",
-											)}
-										>
-											{group}
-										</p>
-									))}
-								{rows.map((option) => {
-									flatIndex += 1;
-									const index = flatIndex;
-									return (
-										<PickerRow
-											key={option.value}
-											id={`${listId}-${index}`}
-											option={option}
-											index={index}
-											isActive={index === active}
-											isHovered={index === list.hovered}
-											isPicked={list.picked === option.value}
-											quick={isQuick}
-											anchored={isQuick && !!anchor}
-											modelRow={isModel}
-											onHover={setHoveredIndex}
-											onPick={pickRow}
-											busyLabel={busyLabel}
-										/>
-									);
-								})}
-							</div>
-						);
-					})}
+												</p>
+											))}
+										{rows.map((option) => {
+											flatIndex += 1;
+											const index = flatIndex;
+											return (
+												<PickerRow
+													key={option.value}
+													id={`${listId}-${index}`}
+													option={option}
+													index={index}
+													isActive={index === active}
+													isHovered={index === list.hovered}
+													isPicked={list.picked === option.value}
+													quick={isQuick}
+													anchored={isQuick && !!anchor}
+													onHover={setHoveredIndex}
+													onPick={pickRow}
+													busyLabel={busyLabel}
+												/>
+											);
+										})}
+									</div>
+								);
+							})}
 				</div>
 			)}
 		</>
@@ -2176,6 +2797,49 @@ export const PickerHost: FC<PickerHostProps> = ({
 	const modelLockedHeight = isModel
 		? ((query ? modelSearchHeight : undefined) ?? modelReceiptHeight)
 		: undefined;
+	/*
+	 * The model detail/status line: one 24px row outside the list. It follows
+	 * the keyboard-active model (or the genuinely hovered row while the pointer
+	 * rests on one, reverting on leave or key input — a preview that never
+	 * changes what Enter picks), and is reused for busy, blocked, retargeted and
+	 * connect feedback so those states stay visible rather than tooltip-only.
+	 */
+	const hoveredOption =
+		isModel && list.hovered !== null ? ordered[list.hovered] : undefined;
+	const modelDetailOption = isModel
+		? (hoveredOption ?? activeOption)
+		: undefined;
+	let modelDetailText = "";
+	let modelDetailSr: string | null = null;
+	let modelDetailBusy = false;
+	let modelDetailTitle: string | undefined;
+	if (isModel) {
+		if (blockedHint) {
+			modelDetailText = blockedHint;
+		} else if (busy) {
+			modelDetailBusy = true;
+			modelDetailText =
+				busyText ?? t("ui.chat.pickers.picker_host.applying_the_change");
+		} else if (retargeted?.label) {
+			modelDetailText = t(
+				"ui.chat.pickers.picker_host.the_row_you_were_on_is_gone_enter_picks",
+				{ retargetedlabel: retargeted.label },
+			);
+		} else if (activeConnectProvider) {
+			modelDetailText = t("ui.chat.pickers.models.connect_action", {
+				provider: activeOption?.model?.providerName ?? activeConnectProvider,
+			});
+		} else {
+			const parts = pickerModelDetail(modelDetailOption);
+			modelDetailText =
+				parts.visible ||
+				t("ui.chat.pickers.picker_host.arrows_move_enter_picks_esc_closes");
+			modelDetailSr = parts.sr;
+		}
+		if (modelDetailOption) {
+			modelDetailTitle = `${modelDetailOption.label} — ${modelDetailOption.value}`;
+		}
+	}
 	return (
 		<Root open={open} onOpenChange={onOpenChange} modal={!isQuick}>
 			{anchor && <PopoverAnchor virtualRef={anchorRef} />}
@@ -2198,7 +2862,29 @@ export const PickerHost: FC<PickerHostProps> = ({
 						: undefined
 				}
 			>
-				{isQuick ? (
+				{isModel ? (
+					anchor ? (
+						<div className="sr-only">
+							<h2 id={titleId}>{title}</h2>
+							<p id={descriptionId}>
+								{description ?? title}{" "}
+								{t(
+									"ui.chat.pickers.picker_host.arrows_move_enter_picks_esc_closes",
+								)}
+							</p>
+						</div>
+					) : (
+						<div className="sr-only">
+							<DialogTitle>{title}</DialogTitle>
+							<DialogDescription>
+								{description ?? title}{" "}
+								{t(
+									"ui.chat.pickers.picker_host.arrows_move_enter_picks_esc_closes",
+								)}
+							</DialogDescription>
+						</div>
+					)
+				) : isQuick ? (
 					<div className="flex shrink-0 items-center justify-between gap-2 px-3 pt-2.5 pb-2">
 						{anchor ? (
 							<h2
@@ -2275,51 +2961,124 @@ export const PickerHost: FC<PickerHostProps> = ({
 				)}
 
 				{isQuick && hasList ? (
-					<div className="flex min-h-0 flex-col px-1.5">
-						<div
-							data-picker-well=""
-							className="relative flex min-h-0 flex-col rounded-md p-1"
-						>
-							{!isEffort && (
-								<div className="shrink-0">
-									{searchInput}
+					isModel ? (
+						<div className="flex min-h-0 flex-1 flex-col px-1.5 py-1.5">
+							<div
+								data-picker-well=""
+								className="relative flex min-h-0 flex-1 flex-col rounded-md p-1"
+							>
+								<div
+									data-picker-model-header=""
+									className="flex shrink-0 items-center gap-1"
+								>
+									<div className="min-w-0 flex-1">{searchInput}</div>
+									{quick?.modelHeaderAction}
+									<Button
+										ref={closeButtonRef}
+										data-picker-close=""
+										data-picker-hover=""
+										variant="ghost"
+										size="icon-sm"
+										type="button"
+										className="shrink-0"
+										aria-label={pickerPrimaryLabel({ busy, result })}
+										onClick={onClose}
+									>
+										<X aria-hidden="true" />
+									</Button>
+								</div>
+								{filterBar && (
 									<div
-										className="mx-1.5 my-1 h-px divider-inset"
-										aria-hidden="true"
-									/>
-									{filterBar && (
-										<div data-picker-filter-bar="" className="min-w-0 pb-1">
-											{filterBar}
+										data-picker-filter-bar=""
+										className="mt-1 min-w-0 shrink-0 px-1.5"
+									>
+										{filterBar}
+									</div>
+								)}
+								<div
+									ref={modelBodyRef}
+									data-picker-model-body=""
+									style={
+										modelLockedHeight !== undefined
+											? { height: modelLockedHeight }
+											: undefined
+									}
+									className="mt-1 flex min-h-0 flex-col"
+								>
+									{listBodyContent}
+									{/* Render the Model receipt in-flow below `[role="listbox"]`
+									 * inside the height-locked envelope so refusals never shift the
+									 * outer popover or toolbar controls AND never overlay or clip
+									 * the bottom listbox rows. */}
+									{resultOutput && (
+										<div
+											ref={modelReceiptRef}
+											data-picker-receipt=""
+											className="mt-1 max-h-[min(5rem,45%)] shrink-0 overflow-y-auto overscroll-contain"
+										>
+											{resultOutput}
 										</div>
 									)}
 								</div>
-							)}
-							<div
-								ref={isModel ? modelBodyRef : undefined}
-								style={
-									modelLockedHeight !== undefined
-										? { height: modelLockedHeight }
-										: undefined
-								}
-								className="flex min-h-0 flex-col"
-							>
-								{listBodyContent}
-								{/* Render the Model receipt in-flow below `[role="listbox"]`
-								 * inside the height-locked envelope so refusals never shift the
-								 * outer popover or toolbar controls AND never overlay or clip
-								 * the bottom listbox rows. */}
-								{isModel && resultOutput && (
-									<div
-										ref={modelReceiptRef}
-										data-picker-receipt=""
-										className="mt-1 max-h-[min(5rem,45%)] shrink-0 overflow-y-auto overscroll-contain"
+								<div
+									data-picker-model-detail=""
+									title={modelDetailTitle}
+									className={cn(
+										"mt-1 flex h-6 min-h-6 shrink-0 items-center gap-1.5 px-1.5 text-meta",
+										modelDetailBusy ? "text-ink-muted" : "text-ink-muted",
+									)}
+								>
+									{modelDetailBusy && <Spinner size="xs" />}
+									<span
+										data-picker-model-detail-text=""
+										className="min-w-0 truncate"
 									>
-										{resultOutput}
+										{modelDetailText}
+									</span>
+									{modelDetailSr && (
+										<span className="sr-only">{modelDetailSr}</span>
+									)}
+								</div>
+								{toolbar && (
+									<div className="flex min-h-6 shrink-0 items-center px-1.5">
+										{toolbar}
 									</div>
 								)}
 							</div>
 						</div>
-					</div>
+					) : (
+						<div className="flex min-h-0 flex-col px-1.5">
+							<div
+								data-picker-well=""
+								className="relative flex min-h-0 flex-col rounded-md p-1"
+							>
+								{!isEffort && (
+									<div className="shrink-0">
+										{searchInput}
+										<div
+											className="mx-1.5 my-1 h-px divider-inset"
+											aria-hidden="true"
+										/>
+										{filterBar && (
+											<div data-picker-filter-bar="" className="min-w-0 pb-1">
+												{filterBar}
+											</div>
+										)}
+									</div>
+								)}
+								<div
+									style={
+										modelLockedHeight !== undefined
+											? { height: modelLockedHeight }
+											: undefined
+									}
+									className="flex min-h-0 flex-col"
+								>
+									{listBodyContent}
+								</div>
+							</div>
+						</div>
+					)
 				) : (
 					<>
 						{hasList && !isEffort && (
@@ -2443,7 +3202,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 					</div>
 				)}
 
-				{toolbar && isQuick && (
+				{toolbar && isQuick && !isModel && (
 					<div className="shrink-0 px-3 pt-2">{toolbar}</div>
 				)}
 
@@ -2473,87 +3232,89 @@ export const PickerHost: FC<PickerHostProps> = ({
 					</div>
 				)}
 
-				<div
-					className={cn(
-						"flex items-center justify-between gap-3",
-						isQuick ? "shrink-0 px-3 pt-1.5 pb-2.5" : "px-5 py-4",
-					)}
-					data-picker-footer
-				>
-					{/*
-					 * The hint names the row Enter would pick (UX U1). Model keeps a
-					 * single-line height (`truncate`) so transitioning between a long
-					 * model hint and a busy spinner never shifts controls above it;
-					 * Effort widens to fit on one line while still allowing wrap for
-					 * longer translations.
-					 */}
+				{!isModel && (
 					<div
-						title={isModel && !busy ? footerHintText : undefined}
 						className={cn(
-							"min-w-0 text-ink-dim text-meta",
-							isModel
-								? "truncate"
-								: isQuick
-									? "text-balance wrap-anywhere"
-									: "truncate",
+							"flex items-center justify-between gap-3",
+							isQuick ? "shrink-0 px-3 pt-1.5 pb-2.5" : "px-5 py-4",
 						)}
+						data-picker-footer
 					>
-						{blockedHint ? (
-							blockedHint
-						) : busy ? (
-							/*
-							 * `Working` was the whole of the feedback while a pick was in flight,
-							 * and a cold backend bind measures 1.1-4.2 s — long enough that the
-							 * word alone reads as a hang (design D3, latency U2). The adapter
-							 * names the change it is making (`busyText`); the picked row's
-							 * spinner says which row the answer is about.
-							 */
-							<span className="flex items-center gap-2 text-ink-muted">
-								<Spinner size={isModel ? "xs" : "sm"} />
-								<span className={cn(isModel && "truncate")}>
-									{footerHintText}
-								</span>
-							</span>
-						) : (
-							footerHintText
-						)}
-					</div>
-					{(!isQuick || actions || onSubmit) && (
-						<div className="flex items-center gap-2">
-							{actions}
-							{!isQuick && (
-								/*
-								 * `Cancel` named an action the control does not take: closing the dialog
-								 * does not cancel the switch the owner is already performing — it only
-								 * stops the user watching it (design D3). `Close` also ends the two-words-
-								 * for-one-action row D15 filed, where the hint beside it read "Esc
-								 * closes".
-								 */
-								<Button
-									ref={closeButtonRef}
-									data-picker-hover=""
-									variant="ghost"
-									size="sm"
-									type="button"
-									onClick={onClose}
-								>
-									{pickerPrimaryLabel({ busy, result })}
-								</Button>
+						{/*
+						 * The hint names the row Enter would pick (UX U1). Model keeps a
+						 * single-line height (`truncate`) so transitioning between a long
+						 * model hint and a busy spinner never shifts controls above it;
+						 * Effort widens to fit on one line while still allowing wrap for
+						 * longer translations.
+						 */}
+						<div
+							title={isModel && !busy ? footerHintText : undefined}
+							className={cn(
+								"min-w-0 text-ink-dim text-meta",
+								isModel
+									? "truncate"
+									: isQuick
+										? "text-balance wrap-anywhere"
+										: "truncate",
 							)}
-							{onSubmit && (
-								<Button
-									variant="primary"
-									size="sm"
-									type="button"
-									onClick={() => void onSubmit()}
-									disabled={submitDisabled || busy}
-								>
-									{submitLabel}
-								</Button>
+						>
+							{blockedHint ? (
+								blockedHint
+							) : busy ? (
+								/*
+								 * `Working` was the whole of the feedback while a pick was in flight,
+								 * and a cold backend bind measures 1.1-4.2 s — long enough that the
+								 * word alone reads as a hang (design D3, latency U2). The adapter
+								 * names the change it is making (`busyText`); the picked row's
+								 * spinner says which row the answer is about.
+								 */
+								<span className="flex items-center gap-2 text-ink-muted">
+									<Spinner size={isModel ? "xs" : "sm"} />
+									<span className={cn(isModel && "truncate")}>
+										{footerHintText}
+									</span>
+								</span>
+							) : (
+								footerHintText
 							)}
 						</div>
-					)}
-				</div>
+						{(!isQuick || actions || onSubmit) && (
+							<div className="flex items-center gap-2">
+								{actions}
+								{!isQuick && (
+									/*
+									 * `Cancel` named an action the control does not take: closing the dialog
+									 * does not cancel the switch the owner is already performing — it only
+									 * stops the user watching it (design D3). `Close` also ends the two-words-
+									 * for-one-action row D15 filed, where the hint beside it read "Esc
+									 * closes".
+									 */
+									<Button
+										ref={closeButtonRef}
+										data-picker-hover=""
+										variant="ghost"
+										size="sm"
+										type="button"
+										onClick={onClose}
+									>
+										{pickerPrimaryLabel({ busy, result })}
+									</Button>
+								)}
+								{onSubmit && (
+									<Button
+										variant="primary"
+										size="sm"
+										type="button"
+										onClick={() => void onSubmit()}
+										disabled={submitDisabled || busy}
+									>
+										{submitLabel}
+									</Button>
+								)}
+							</div>
+						)}
+					</div>
+				)}
 			</Content>
 		</Root>
 	);
@@ -2602,6 +3363,10 @@ export const PickerCheck: FC<{
 	disabled?: boolean;
 	/** Hover tooltip on the label, for a label that can truncate. */
 	labelTitle?: string;
+	/** Longer accessible explanation announced with the checkbox. */
+	labelDescription?: string;
+	/** Extra label classes; the caller can tighten the label at narrow widths. */
+	labelClassName?: string;
 }> = ({
 	checked,
 	onCheckedChange,
@@ -2609,6 +3374,8 @@ export const PickerCheck: FC<{
 	tone = "muted",
 	disabled = false,
 	labelTitle,
+	labelDescription,
+	labelClassName,
 }) => {
 	const id = useId();
 	return (
@@ -2618,6 +3385,7 @@ export const PickerCheck: FC<{
 				id={id}
 				checked={checked}
 				disabled={disabled}
+				aria-description={labelDescription}
 				onCheckedChange={(next) => onCheckedChange(next === true)}
 			/>
 			<Label
@@ -2630,6 +3398,7 @@ export const PickerCheck: FC<{
 						: tone === "ink"
 							? "text-ink"
 							: "text-ink-muted",
+					labelClassName,
 				)}
 			>
 				{children}

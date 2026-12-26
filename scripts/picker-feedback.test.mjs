@@ -99,6 +99,7 @@ const {
 	pickerListReducer,
 	pickerBodyKind,
 	pickerFooterHint,
+	pickerModelDetail,
 	pickerPrimaryLabel,
 	pickerPlacement,
 	filterPickerOptions,
@@ -111,6 +112,7 @@ const {
 		pickerListReducer,
 		pickerBodyKind,
 		pickerFooterHint,
+		pickerModelDetail,
 		pickerPrimaryLabel,
 		pickerPlacement,
 		filterPickerOptions,
@@ -432,6 +434,60 @@ test("the footer never advertises controls that do nothing, and names the pick",
 			activeConnectProvider: "zai",
 		}),
 		"Arrows move · Enter connects zai · Esc closes",
+	);
+});
+
+test("the model detail line joins context and price in one localized sentence", () => {
+	const option = (model) => ({
+		value: "p",
+		label: "Model",
+		model: { provider: "p", providerName: "P", ...model },
+	});
+	const priced = pickerModelDetail(
+		option({
+			window: "1m",
+			price: "$0.3/1.2",
+			context: undefined,
+		}),
+	);
+	assert.equal(priced.visible, "Context window: 1m · $0.3/1.2 per 1M tokens");
+	assert.equal(
+		priced.sr,
+		"Input and output prices per million tokens: $0.3/1.2",
+		"the accessible detail spells out the input/output pair",
+	);
+	const free = pickerModelDetail(option({ window: "200k", price: "free" }));
+	assert.equal(free.visible, "Context window: 200k · free");
+	assert.equal(
+		free.sr,
+		null,
+		"free is never expanded or given a per-1M suffix",
+	);
+	const usage = pickerModelDetail(option({ price: "usage-based" }));
+	assert.equal(usage.visible, "usage-based");
+	assert.equal(usage.sr, null);
+	const windowOnly = pickerModelDetail(option({ window: "400k" }));
+	assert.equal(windowOnly.visible, "Context window: 400k");
+	const empty = pickerModelDetail(option({}));
+	assert.equal(empty.visible, "", "missing values stay absent");
+	assert.equal(pickerModelDetail(undefined).visible, "");
+	assert.equal(
+		t("ui.chat.pickers.models.connect_action", { provider: "OpenRouter" }),
+		"Enter connects OpenRouter",
+	);
+	assert.equal(
+		t("ui.chat.pickers.models.provider_total", {
+			provider: "OpenRouter",
+			count: 1,
+		}),
+		"OpenRouter, 1 model",
+	);
+	assert.equal(
+		t("ui.chat.pickers.models.provider_total", {
+			provider: "OpenRouter",
+			count: 30,
+		}),
+		"OpenRouter, 30 models",
 	);
 });
 
@@ -1284,18 +1340,25 @@ test("the adapter wires the decisions the tests above pin", () => {
 	);
 
 	/*
-	 * D7/U9, superseded by the fixed-label persist control: the checkbox shows
-	 * ONE fixed sentence (never a swapped wording that needed a reserved
-	 * two-line cell), and a landed save's receipt is stated in the result strip
-	 * by the row's display name (PR #1108 UX round 1, U5; round 2, U10).
+	 * D7/U9, superseded by the fixed-label persist control (round 2: the label
+	 * names the current model as the default, with a compact narrow-width
+	 * wording and an explanation naming the applied model). A landed save's
+	 * receipt is still stated in the result strip by the row's display name.
 	 */
-	assert.match(
-		picker,
-		/destination_pickers\.also_make_this_the_default_for_new_sessions/,
-	);
+	assert.match(picker, /models\.set_current_default/);
 	assert.equal(
-		t(`${PICKER_COPY}.also_make_this_the_default_for_new_sessions`),
-		"Also make this the default for new sessions",
+		t("ui.chat.pickers.models.set_current_default"),
+		"Also set the current model as default for new sessions",
+	);
+	assert.match(picker, /models\.set_default_compact/);
+	assert.equal(
+		t("ui.chat.pickers.models.set_default_compact"),
+		"Set default for new sessions",
+	);
+	assert.match(picker, /models\.default_explanation/);
+	assert.equal(
+		t("ui.chat.pickers.models.default_explanation", { model: "Claude Opus" }),
+		"Sets Claude Opus as the default now. While checked, new picks also update the default.",
 	);
 	assert.doesNotMatch(
 		picker,
