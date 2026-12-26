@@ -113,9 +113,20 @@ const ImageWithActions: FC<
 	const pane = useCanvasPane();
 	const kind = classifyImageSource(source);
 
+	// `rounded-sm` matches AttachmentFrame, image attachments and phone
+	// TranscriptImage; `border-radius` on `<img>` clips its replaced pixels
+	// natively. Never put `overflow-hidden` on the wrapper: ImageActionsMenu's
+	// dropdown escapes it. The span still carries `rounded-sm` for outlines.
 	// Relative sources retain the library's normal browser resolution.
 	if (kind === "other") {
-		return <img src={src} alt={alt} title={title} className={className} />;
+		return (
+			<img
+				src={src}
+				alt={alt}
+				title={title}
+				className={cn("rounded-sm", className)}
+			/>
+		);
 	}
 
 	const canShowInCanvas = pane !== null && kind === "path";
@@ -124,13 +135,13 @@ const ImageWithActions: FC<
 	return (
 		<span
 			hidden={pending}
-			className={cn("group/mdimg relative inline-block max-w-full")}
+			className={cn("group/mdimg relative inline-block max-w-full rounded-sm")}
 		>
 			<img
 				src={src}
 				alt={alt}
 				title={title}
-				className={className}
+				className={cn("rounded-sm", className)}
 				onLoad={onLoad}
 				onError={onError}
 			/>

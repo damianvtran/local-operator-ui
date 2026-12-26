@@ -137,6 +137,7 @@ const bundle = await build({
 			export { CanonicalImage } from "./src/renderer/src/features/chat/canonical/canonical-image";
 			export { ImageGroupLightbox } from "./src/renderer/src/features/chat/canonical/image-group-lightbox";
 			export { MarkdownImage } from "./src/renderer/src/features/chat/components/markdown-image";
+			export { rememberLocalImagePath } from "./src/renderer/src/features/chat/utils/markdown-image-path";
 			export { FoldMedia } from "./src/renderer/src/features/chat/canonical/fold-media";
 			export { reservedBoxFor, reservedFrameStyle, ATTACHMENT_FRAME_EDGE_PX } from "./src/renderer/src/features/chat/components/message-item/attachment-frame";
 			export { TraceFold } from "./src/renderer/src/features/chat/components/trace/trace-fold";
@@ -198,6 +199,7 @@ const {
 	CanonicalImage,
 	ImageGroupLightbox,
 	MarkdownImage,
+	rememberLocalImagePath,
 	FoldMedia,
 	reservedBoxFor,
 	reservedFrameStyle,
@@ -2245,6 +2247,83 @@ test("markdown images are ADMITTED by kind: a path gets the menu, a relative src
 			null,
 			"a relative src names no file this app can address — it renders as the bare <img> it always was",
 		);
+	});
+});
+
+test("markdown images round every branch with rounded-sm and never overflow-hidden the menu wrapper", async () => {
+	await mount(async (api) => {
+		const assertRoundedImg = (img, label) => {
+			assert.ok(img, `${label}: <img> rendered`);
+			assert.ok(
+				img.classList.contains("rounded-sm"),
+				`${label}: <img> carries rounded-sm (got: ${img.className})`,
+			);
+		};
+
+		// kind === "other" (relative src): plain <img>, no wrapper span, caller className preserved.
+		await api.render(
+			React.createElement(MarkdownImage, {
+				src: "shot.png",
+				alt: "relative shot",
+				className: "custom-md-img",
+			}),
+		);
+		const relativeImg = api.document.querySelector("img");
+		assertRoundedImg(relativeImg, "kind=other");
+		assert.ok(relativeImg.classList.contains("custom-md-img"));
+		assert.equal(api.document.querySelector("[data-markdown-image]"), null);
+
+		// ImageWithActions branch (http src): wrapper span rounds for outlines, never clips menu.
+		await api.render(
+			React.createElement(MarkdownImage, {
+				src: "https://example.test/md-rounding.png",
+				alt: "remote shot",
+				className: "custom-md-img",
+			}),
+		);
+		const wrapper = api.document.querySelector(".group\\/mdimg");
+		assert.ok(wrapper, "actionable image renders its group/mdimg wrapper span");
+		assert.ok(wrapper.classList.contains("rounded-sm"));
+		assert.ok(!wrapper.classList.contains("overflow-hidden"));
+		const remoteImg = wrapper.querySelector("img");
+		assertRoundedImg(remoteImg, "ImageWithActions");
+		assert.ok(remoteImg.classList.contains("custom-md-img"));
+
+		// Local path branch (LocalImage -> useFileBlobUrl): resolved blob <img> is rounded too.
+		const localPath = `/tmp/md-rounding-local-${process.pid}.png`;
+		api.window.api = {
+			readFileBytes: async () => ({
+				success: true,
+				data: new Uint8Array(Buffer.from(PNG_BASE64, "base64")),
+				previewMimeType: "image/png",
+			}),
+		};
+		const node = {
+			type: "element",
+			tagName: "img",
+			properties: {},
+			children: [],
+		};
+		rememberLocalImagePath(node, localPath);
+		await api.render(
+			React.createElement(MarkdownImage, {
+				node,
+				src: "",
+				alt: "local shot",
+			}),
+		);
+		await api.settle(() => {
+			const img = api.document.querySelector(".group\\/mdimg img");
+			return Boolean(img?.getAttribute("src")?.startsWith("blob:"));
+		});
+		const localWrapper = api.document.querySelector(".group\\/mdimg");
+		assert.ok(
+			localWrapper,
+			"LocalImage renders ImageWithActions once blob resolves",
+		);
+		assert.ok(localWrapper.classList.contains("rounded-sm"));
+		assert.ok(!localWrapper.classList.contains("overflow-hidden"));
+		assertRoundedImg(localWrapper.querySelector("img"), "LocalImage");
 	});
 });
 

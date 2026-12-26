@@ -120,7 +120,7 @@ function GridTileView({
 				 * clamped lines fit inside a 114x71px 16:10 well without overflow,
 				 * and the same 16:10 ratio as sibling tiles so row captions align.
 				 */
-				<AttachmentFrame className="relative aspect-[16/10] min-h-0 w-full cursor-default rounded-md">
+				<AttachmentFrame className="relative aspect-[16/10] min-h-0 w-full cursor-default rounded-sm">
 					<div
 						data-image-unavailable=""
 						className="flex flex-col items-center justify-center gap-1 px-2 py-1.5 text-center text-meta text-ink-muted"
@@ -141,11 +141,12 @@ function GridTileView({
 					aria-label={t("ui.chat.attachments.expand_aria", { name: caption })}
 					title={t("ui.chat.attachments.expand_title", { name: caption })}
 					onClick={() => onOpen(index)}
-					className="group/tile relative block w-full cursor-zoom-in rounded-md text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
+					className="group/tile relative block w-full cursor-zoom-in rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
 				>
+					{/* Wells and focus rings share AttachmentFrame's rounded-sm step so the outline hugs the clipped picture corners. */}
 					<AttachmentFrame
 						boundary="control"
-						className="relative aspect-[16/10] min-h-0 w-full rounded-md"
+						className="relative aspect-[16/10] min-h-0 w-full rounded-sm"
 					>
 						{showImage ? (
 							<img

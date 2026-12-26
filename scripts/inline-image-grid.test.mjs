@@ -1113,7 +1113,14 @@ test("InlineImageGrid via InlineUiHost renders tiles, non-button unavailable wel
 			assert.ok(imgs[i], `image ${i} loaded`);
 			assert.ok(imgs[i].getAttribute("src").startsWith("blob:"));
 			assert.ok(imgs[i].className.includes("object-contain"));
-			assert.ok(figures[i].querySelector("button"), `tile ${i} is a button`);
+			const tileButton = figures[i].querySelector("button");
+			assert.ok(tileButton, `tile ${i} is a button`);
+			assert.ok(tileButton.classList.contains("rounded-sm"));
+			assert.ok(!tileButton.classList.contains("rounded-md"));
+			const well = imgs[i].parentElement;
+			assert.ok(well.classList.contains("rounded-sm"));
+			assert.ok(!well.classList.contains("rounded-md"));
+			assert.ok(well.classList.contains("overflow-hidden"));
 		}
 
 		// D2/D4: unavailable tiles are non-button wells (no tab stop, no click
@@ -1132,6 +1139,8 @@ test("InlineImageGrid via InlineUiHost renders tiles, non-button unavailable wel
 			assert.ok(well, `tile ${idx} unavailable well`);
 			assert.equal(well.tagName, "DIV");
 			assert.ok(well.className.includes("cursor-default"));
+			assert.ok(well.classList.contains("rounded-sm"));
+			assert.ok(!well.classList.contains("rounded-md"));
 			assert.ok(tile.textContent.includes(expectedReason), tile.textContent);
 			assert.ok(tile.querySelector("[data-image-unavailable] .line-clamp-2"));
 			await api.click(well);
@@ -1297,6 +1306,11 @@ test("InlineImageGrid honors columns variants and localImages=false avoids local
 			assert.equal(figure.getAttribute("data-state"), "unavailable");
 			assert.equal(figure.querySelector("button"), null);
 			assert.ok(figure.querySelector("[data-image-unavailable]"));
+			const remoteWell = figure.querySelector(
+				"[data-image-unavailable]",
+			).parentElement;
+			assert.ok(remoteWell.classList.contains("rounded-sm"));
+			assert.ok(!remoteWell.classList.contains("rounded-md"));
 			assert.equal(figure.querySelector("img"), null);
 			assert.ok(figure.textContent.includes("Could not be read"));
 		}
