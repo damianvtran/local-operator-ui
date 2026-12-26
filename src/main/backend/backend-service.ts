@@ -221,6 +221,22 @@ const HEALTH_CHECK_TIMEOUT_MS = 3_000;
 export const AUTO_RECOVERY_FLOOR_MS = 1_000;
 
 /**
+ * Minimum interval between actual recovery/re-claim attempts while an update
+ * window is OPEN.
+ *
+ * WHY this replaces `nextRecoveryAt`/`nextBackoff()` during an update (review
+ * round 1 MAJOR-2): reattach backoff (30 s -> 60 s -> 120 s) paces a daemon that
+ * is NOT answering, whereas a daemon inside a reload fence is actively coming
+ * back and will refuse or close plane claims until its successor boots. Failed
+ * in-window claims used to arm a 30 s `nextRecoveryAt` backoff, so after the new
+ * plane started serving 200s the blue "updating" strip stayed up another ~25 s
+ * until backoff happened to expire. 1.2 s (inside the 1-1.5 s band) is slow
+ * enough not to hammer `POST /v1/desktop/claim` on every poll and fast enough
+ * that close follows the first post-heal answer within ~1.5-3 s.
+ */
+export const UPDATE_RECOVERY_MIN_INTERVAL_MS = 1_200;
+
+/**
  * The wait before the next readiness attempt, by how long the start has
  * waited so far.
  *
@@ -1000,6 +1016,8 @@ export class BackendServiceManager {
 	private recoveryDone: Promise<void> | null = null;
 	private finishRecovery: (() => void) | null = null;
 	private nextRecoveryAt = 0;
+	/** Last real in-window recovery attempt start (`Date.now()`); floor-paces nudges. */
+	private lastUpdateRecoveryAttemptAt: number | null = null;
 	private appDataPath = app.getPath("userData");
 	private venvPath: string;
 	/**
@@ -1638,6 +1656,13 @@ export class BackendServiceManager {
 		input: unknown,
 		signal?: AbortSignal,
 	): Promise<DesktopResponse> {
+		// Stamp fence generation and start time SYNCHRONOUSLY before dispatch
+		// (`requestDesktopOutcome` starts `fetch` on its first tick): a read
+		// started before the fence that resolves 200 during drain carries the old
+		// generation and cannot close the update window. Media fence answers also
+		// reach `noteFenceAnswer` below and advance this same generation.
+		const requestFenceSeq = this.daemonState.currentFenceSeq();
+		const requestStartedAt = this.daemonState.nowMs();
 		return requestDesktopOutcome(
 			input,
 			this.backendUrl,
@@ -1655,6 +1680,7 @@ export class BackendServiceManager {
 			if (answered)
 				this.noteTransportAnswer(
 					desktopAnswerProvesPairing(input, response, admittedPath),
+					{ requestFenceSeq, requestStartedAt },
 				);
 			// A follow-on failure inside the window is the update's tail: same code,
 			// plus the display-only hint (see `markUpdating` for which, and why).
@@ -1684,8 +1710,8 @@ export class BackendServiceManager {
 	private noteFenceAnswer(): boolean {
 		this.daemonState.recordTransportAnswer();
 		// Push only when a NEW episode opens (`noteServerUpdating` returning true);
-		// extensions and a pre-cap lapse resuming on the same episode stamp push
-		// nothing, and the timer is always re-synced to the current deadline.
+		// extensions and post-lapse/post-cap straggler fences push nothing, and the
+		// timer is always re-synced to the current deadline.
 		if (this.daemonState.noteServerUpdating()) this.notifyStatus();
 		this.syncServerUpdatingTimer();
 		return this.daemonState.isServerUpdating();
@@ -1753,6 +1779,27 @@ export class BackendServiceManager {
 				this.updateAdmissionProbeInFlight = false;
 				this.syncServerUpdatingTimer();
 			});
+	}
+
+	/**
+	 * Nudge identity re-prove / re-claim while an update window is open.
+	 *
+	 * Safe to call on every poll or admitted answer: `recoverFromDetachment()`
+	 * itself applies the `UPDATE_RECOVERY_MIN_INTERVAL_MS` floor synchronously
+	 * before its first `await` (stamping `lastUpdateRecoveryAttemptAt` and
+	 * clearing `nextRecoveryAt` without calling `nextBackoff`), plus its existing
+	 * `recoveryInFlight` single-flight and owned-child / external-daemon /
+	 * pid-liveness guards. Never called from inside `recoverFromDetachment()`.
+	 */
+	private nudgeUpdateRecovery(): void {
+		if (!this.daemonState.isServerUpdating()) return;
+		void this.recoverFromDetachment().catch((error) => {
+			logger.error(
+				"In-window update recovery nudge threw:",
+				LogFileType.BACKEND,
+				error,
+			);
+		});
 	}
 
 	requestDesktopMedia(
@@ -1826,13 +1873,29 @@ export class BackendServiceManager {
 	 * Only a state that actually moves pushes a snapshot: this runs on every
 	 * desktop call, and one IPC wake-up per request would be worse than the bug.
 	 */
-	private noteTransportAnswer(admitted: boolean): void {
+	private noteTransportAnswer(
+		admitted: boolean,
+		context?: { requestFenceSeq?: number; requestStartedAt?: number },
+	): void {
 		if (!admitted) {
 			this.daemonState.recordTransportAnswer();
+			// Plane-closed / pairing-broken refusals inside an open update window
+			// nudge re-claim, paced by the short in-window floor (MAJOR-2).
+			if (this.daemonState.isServerUpdating()) this.nudgeUpdateRecovery();
 			return;
 		}
-		if (this.daemonState.recordTransportSuccess()) this.notifyStatus();
+		const updateClosed = this.daemonState.recordTransportSuccess(context);
+		if (updateClosed) {
+			this.nextRecoveryAt = 0;
+			this.notifyStatus();
+		}
 		this.syncServerUpdatingTimer();
+		if (!updateClosed && this.daemonState.isServerUpdating()) {
+			// Admitted 200 that did NOT close the window (pre-fence straggler or
+			// identity not yet re-aligned after execve): drive re-claim promptly
+			// instead of passively extending the blue tail on top of 200s.
+			this.nudgeUpdateRecovery();
+		}
 		/*
 		 * AN ADMITTED ANSWER ENDS A DETACH BY ITSELF (2026-11-08).
 		 *
@@ -5303,6 +5366,7 @@ export class BackendServiceManager {
 		const next = this.daemonState.observe(observation);
 		this.syncServerUpdatingTimer();
 		if (this.daemonState.isServerUpdating()) {
+			this.nudgeUpdateRecovery();
 			this.nudgeUpdateAdmissionProbe();
 		}
 		const after = this.daemonState.snapshot();
@@ -5475,14 +5539,32 @@ export class BackendServiceManager {
 		// probes, and discovering one the operator starts a minute later is the
 		// entire point. The FIRST attempt is immediate either way: `nextRecoveryAt`
 		// starts at 0 and is advanced only by a real attempt, below.
-		if (
-			this.daemonState.expectedInstanceId() !== null ||
-			this.pairingBreaksPacing()
-		) {
+		const inUpdateWindow = this.daemonState.isServerUpdating();
+		if (inUpdateWindow) {
+			// In-window recovery is exempt from the 30-120 s `nextRecoveryAt`
+			// reattach backoff and never feeds `nextBackoff()` (review round 1
+			// MAJOR-2): pace by a short dedicated floor between real attempts,
+			// stamped synchronously here so concurrent nudges in one tick coalesce.
 			const now = Date.now();
-			if (now < this.nextRecoveryAt) return;
-			// Advance only on a real attempt, not each skipped timer tick.
-			this.nextRecoveryAt = now + this.daemonState.nextBackoff();
+			if (
+				this.lastUpdateRecoveryAttemptAt !== null &&
+				now - this.lastUpdateRecoveryAttemptAt < UPDATE_RECOVERY_MIN_INTERVAL_MS
+			) {
+				return;
+			}
+			this.lastUpdateRecoveryAttemptAt = now;
+			this.nextRecoveryAt = 0;
+		} else {
+			this.lastUpdateRecoveryAttemptAt = null;
+			if (
+				this.daemonState.expectedInstanceId() !== null ||
+				this.pairingBreaksPacing()
+			) {
+				const now = Date.now();
+				if (now < this.nextRecoveryAt) return;
+				// Advance only on a real attempt, not each skipped timer tick.
+				this.nextRecoveryAt = now + this.daemonState.nextBackoff();
+			}
 		}
 		if (this.daemonState.isReportablyGone()) {
 			// Named with the record that described it: "the daemon my TUI started
@@ -5658,6 +5740,11 @@ export class BackendServiceManager {
 			}
 			if (await this.discoverAndAttach()) {
 				verdict = `${verdict}; discovery re-attached`;
+				// Re-claim aligned identity and pairing but deliberately left the
+				// update window open until an admitted read; prove that read now
+				// so close does not wait for the next renderer poll interval.
+				if (this.daemonState.isServerUpdating())
+					this.nudgeUpdateAdmissionProbe();
 				return;
 			}
 			/*
@@ -5672,7 +5759,7 @@ export class BackendServiceManager {
 			 * already accepts for an unpaired app - and it is the cadence at which the
 			 * daemon's death, or its repair, is noticed.
 			 */
-			if (this.answeredRefused) {
+			if (this.answeredRefused && !inUpdateWindow) {
 				this.nextRecoveryAt = Date.now() + REATTACH_BACKOFF_MS;
 			}
 			/*

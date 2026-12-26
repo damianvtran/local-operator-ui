@@ -385,6 +385,16 @@ export class DaemonStateMachine {
 	 */
 	private updatingSince: number | null = null;
 	private updatingUntil: number | null = null;
+	/**
+	 * Cap anchor of the current EPISODE, separate from window visibility stamps.
+	 * Retired only with the episode (verified admitted close, non-window attach,
+	 * detach/pid-dead, or proven healthy recovery outside the window) - never by
+	 * lapse/cap expiry, so straggler fences never buy a fresh 120 s budget.
+	 */
+	private episodeCapAnchorAt: number | null = null;
+	/** Monotonic count of fence sightings; a request's dispatch stamp compares to it. */
+	private fenceSeq = 0;
+	private lastFenceAnswerAt: number | null = null;
 
 	constructor(private readonly now: () => number = Date.now) {
 		this.updatedAt = now();
@@ -705,23 +715,30 @@ export class DaemonStateMachine {
 	 * window, or extend it by {@link SERVER_UPDATING_EXTEND_MS} from now, never
 	 * past {@link SERVER_UPDATING_CAP_MS} from its first sighting.
 	 *
-	 * Returns whether a fresh episode STARTED (none was active before), so the
-	 * caller can push the opening snapshot. If a window LAPSED without an admitted
-	 * answer and a fence arrives before its original cap, the episode resumes and
-	 * stays bounded by that original cap (never a fresh 120 s).
+	 * Returns whether a fresh episode STARTED (no episode anchor active before).
+	 * Only a window that is still open is extended; a window that LAPSED (60 s
+	 * silence) or hit the 120 s cap stays closed for the rest of that episode even
+	 * if straggler fence answers keep arriving, so the M2 stalled condition is
+	 * reported and straggler fences never buy a fresh 120 s budget.
 	 *
-	 * A fence answered after the cap has run out does not reopen the window: a
-	 * daemon that keeps its fence shut for longer than any measured reload is the
-	 * condition the cap exists to report, and reopening would mask it forever.
-	 * The episode stamp (`updatingSince`) is cleared only by `clearServerUpdating`
-	 * - an admitted answer, or a daemon that is gone - so the cap always runs from
-	 * the FIRST fence answer of the episode, however many probes or lapses pass.
+	 * The episode cap anchor (`episodeCapAnchorAt`) and `updatingSince` are retired
+	 * only by a verified post-fence admitted close, a non-window `attach()`, a
+	 * `pid-dead` detach, or proven healthy recovery - never by lapse or cap expiry.
 	 */
 	noteServerUpdating(): boolean {
-		if (this.updatingSince === null) {
-			const now = this.now();
+		const now = this.now();
+		// Every fence answer (open, extend, or post-cap straggler) advances the fence
+		// generation: a request dispatched before this instant is no longer proof
+		// that the fence has stopped.
+		this.fenceSeq += 1;
+		this.lastFenceAnswerAt = now;
+		if (this.episodeCapAnchorAt === null) {
+			this.episodeCapAnchorAt = now;
 			this.updatingSince = now;
-			this.updatingUntil = now + SERVER_UPDATING_EXTEND_MS;
+			this.updatingUntil = Math.min(
+				now + SERVER_UPDATING_EXTEND_MS,
+				this.episodeCapAnchorAt + SERVER_UPDATING_CAP_MS,
+			);
 			this.lastUpdateLandedAt = null;
 			this.updatedAt = now;
 			return true;
@@ -731,7 +748,9 @@ export class DaemonStateMachine {
 		// `updating: false`: silently re-arming `updatingUntil` here would flip main's
 		// state back to true WITHOUT pushing it, then flash blue on an unrelated
 		// later notify. A lapsed or capped episode stays closed (fences relay the
-		// M2 stalled body) until an admitted answer or detach ends the episode.
+		// M2 stalled body) and KEEPS its original `episodeCapAnchorAt` until a real
+		// completion or detach retires the episode - straggler fences never open a
+		// fresh 120 s budget.
 		if (this.isServerUpdating()) this.extendServerUpdating();
 		return false;
 	}
@@ -756,32 +775,50 @@ export class DaemonStateMachine {
 	}
 
 	/**
+	 * Monotonic fence-generation counter, incremented on EVERY fence sighting.
+	 * `BackendServiceManager` stamps each desktop request with this value at
+	 * dispatch so an answer that crossed a later fence cannot close the window.
+	 */
+	currentFenceSeq(): number {
+		return this.fenceSeq;
+	}
+
+	/** First fence sighting of the unretired episode (epoch ms), or null when none. */
+	updateEpisodeCapAnchor(): number | null {
+		return this.episodeCapAnchorAt;
+	}
+
+	/**
 	 * Extend the open episode to {@link SERVER_UPDATING_EXTEND_MS} from now,
 	 * bounded by its original {@link SERVER_UPDATING_CAP_MS}. Used both by fence
 	 * answers and by in-episode progress (re-anchor, same-pid reload answer,
 	 * re-claim) so recovery work keeps the window alive without resetting its cap.
 	 */
 	private extendServerUpdating(): void {
-		if (this.updatingSince === null) return;
+		const anchor = this.episodeCapAnchorAt ?? this.updatingSince;
+		if (anchor === null) return;
 		const now = this.now();
-		const cap = this.updatingSince + SERVER_UPDATING_CAP_MS;
+		const cap = anchor + SERVER_UPDATING_CAP_MS;
 		this.updatingUntil = Math.min(now + SERVER_UPDATING_EXTEND_MS, cap);
 		this.updatedAt = now;
 	}
 
 	/**
-	 * End the episode and forget its `updatingSince` anchor: the update LANDED (an
-	 * admitted `/v1/desktop/` answer in `recordTransportSuccess`), or the daemon
-	 * is gone (`pid-dead`/`no-candidate`/`detached`). Never `/health` alone
-	 * (`identified` or `reanchored`), never a re-claim handshake on its own, and
-	 * never called on cap/lapse expiry (which must stay closed against a
-	 * perpetual fence until a real completion or detach). Returns whether the
-	 * window was open immediately before.
+	 * RETIRE the episode and forget its `updatingSince` and cap anchor: the update
+	 * LANDED (an admitted post-fence `/v1/desktop/` answer in `recordTransportSuccess`,
+	 * or a proven healthy admitted answer outside an open window), a non-window
+	 * `attach` re-proved identity, or the daemon is gone/replaced (`pid-dead`/
+	 * `no-candidate`/`detached`). Never `/health` alone (`identified`/`reanchored`),
+	 * never a re-claim handshake on its own, never a pre-fence straggler 200, and
+	 * never called on cap/lapse expiry (which must stay closed against a perpetual
+	 * fence without granting a fresh 120 s budget). Returns whether the window was
+	 * open immediately before.
 	 */
 	private clearServerUpdating(): boolean {
 		const open = this.isServerUpdating();
 		this.updatingSince = null;
 		this.updatingUntil = null;
+		this.episodeCapAnchorAt = null;
 		return open;
 	}
 
@@ -879,17 +916,42 @@ export class DaemonStateMachine {
 	 * @returns whether the state actually moved, so the caller only pushes a
 	 * snapshot when there is something new to push.
 	 */
-	recordTransportSuccess(): boolean {
+	recordTransportSuccess(context?: {
+		requestFenceSeq?: number;
+		requestStartedAt?: number;
+	}): boolean {
 		/*
-		 * An ADMITTED answer is the plainest proof an update is over: the plane let
-		 * a request through, so the fence is gone and the successor admitted this
-		 * app's bearer. When it closes an open window, publish `DAEMON_PAIRED` in the
-		 * SAME state transition so the single snapshot that clears `updating`
-		 * already carries the proven pairing (no `successor` banner between the
-		 * update row and a healthy pane). Outside an open window pairing is left
-		 * exactly as before.
+		 * An ADMITTED answer is proof an update is over ONLY when the request was
+		 * dispatched AFTER the most recent fence answer (and no fence answered while
+		 * it was in flight): a slow read started BEFORE the fence that resolves 200
+		 * from the draining old image is NOT the successor serving - closing on it
+		 * vanished the update strip mid-drain and reset the 120 s cap on reopen
+		 * (review round 1 MAJOR-1). Non-transport callers that pass no context keep
+		 * the pre-existing post-fence/non-window behaviour.
+		 *
+		 * When it closes an open window, publish `DAEMON_PAIRED` in the SAME state
+		 * transition so the single snapshot that clears `updating` already carries
+		 * the proven pairing (no `successor` banner between the update row and a
+		 * healthy pane). Outside an open window pairing is left exactly as before.
 		 */
+		const hasStampedContext =
+			context !== undefined &&
+			context.requestFenceSeq !== undefined &&
+			context.requestStartedAt !== undefined;
+		const postFence =
+			!hasStampedContext ||
+			(context?.requestFenceSeq === this.fenceSeq &&
+				(this.lastFenceAnswerAt === null ||
+					(context?.requestStartedAt ?? Number.NEGATIVE_INFINITY) >=
+						this.lastFenceAnswerAt));
 		if (this.isServerUpdating()) {
+			if (!postFence) {
+				// Still liveness (a process answered), never completion: keep the window
+				// open and its original episode cap anchor untouched.
+				this.recordTransportAnswer();
+				this.extendServerUpdating();
+				return false;
+			}
 			const identityAligned =
 				this.answeringInstanceId === null ||
 				this.identity === null ||
@@ -902,10 +964,10 @@ export class DaemonStateMachine {
 				 * proves bearer admission only, not a re-anchored attachment: closing
 				 * here set `DAEMON_PAIRED` on stale identity and flapped `successor` and
 				 * `degraded` on the very next 10 s probe. Record liveness, keep the
-				 * window open, and let the next admitted answer after re-claim close it.
+				 * window open, and let re-claim (`nudgeUpdateRecovery`) align identity
+				 * so the next admitted answer after re-claim closes it.
 				 */
-				this.lastTransportAt = this.now();
-				this.unanswered = 0;
+				this.recordTransportAnswer();
 				this.extendServerUpdating();
 				return false;
 			}

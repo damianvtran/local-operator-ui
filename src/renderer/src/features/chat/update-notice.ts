@@ -24,6 +24,7 @@
  *   sentences never flash on close.
  */
 
+import { isServerUpdatingError } from "@shared/api/local-operator/server-updating-error";
 import { DESKTOP_REFUSAL_CODE } from "../../../../shared/desktop-contract";
 
 /** Which route pathnames mount the chat pane's status strip (`ChatPage`). */
@@ -38,19 +39,28 @@ export function isChatStripRoute(pathname: string): boolean {
  * carrying update provenance NEVER paints red: during the window the update
  * indicator owns the voice, and after the window closes that stored sentence is
  * stale ("It will be back in a moment") - a fresh failure after completion writes
- * `errorUpdating: false` and renders normally. Non-update store errors keep their
- * existing stand-down to the strip and the compatibility banner.
+ * `errorUpdating: false` and renders normally.
+ *
+ * Inside an open update window (`serverUpdating` true) the strip/banner speaks
+ * ONLY the update fact, not connection offline: a genuine NON-update store error
+ * (`errorUpdating: false`, e.g. a 500 store failure) is a DIFFERENT fact and still
+ * speaks in `routeNotice` (review round 1 MINOR-1) - the sidebar stays quiet for
+ * store errors under `serverUpdating`, so this line is its one statement on chat.
+ * Outside an open window non-update store errors keep their existing stand-down
+ * to the connection strip and the compatibility banner.
  */
 export function routeNoticeSentence(input: {
 	routeError: string | null;
 	error: string | null;
 	errorUpdating?: boolean;
+	serverUpdating?: boolean;
 	stripSpeaksConnection: boolean;
 	coveredByCompatibilityBanner: boolean;
 }): string | null {
 	if (input.routeError) return input.routeError;
 	if (!input.error) return null;
 	if (input.errorUpdating) return null;
+	if (input.serverUpdating) return input.error;
 	return !input.stripSpeaksConnection && !input.coveredByCompatibilityBanner
 		? input.error
 		: null;
@@ -111,22 +121,25 @@ export function undeliveredSuppressedForUpdate(input: {
 
 /**
  * Whether a non-chat page's local red `<Alert variant="danger">` (and its Retry /
- * `Try again` control) stands down to the `inUpdate` compatibility banner.
+ * `Try again` control) should render for a caught query `error` at all.
  *
- * `updateProvenance` is `isServerUpdatingError` on the query's caught error
- * object (its refusal code or `markUpdating` hint - never rendered copy), and
- * `caughtInWindow` records that this SAME error instance was alive during an
- * open update window. While the window is open, only update-caused errors yield
- * to the blue banner (a genuine validation/store failure still renders). Once
- * the window closes, an update-caused error still sitting in TanStack's query
- * cache stays withheld until the query's next refetch resolves, so a stale red
- * update alert cannot flash in the step after the banner clears.
+ * PURE AND STATELESS from the error object's own structured provenance
+ * (`isServerUpdatingError(error)`: `code === serverUpdating` or a `detail.updating`
+ * hint on the raw `DesktopControlError`/`UserFacingError`, never message text).
+ *
+ * WHY it ignores `serverUpdating` now and mount history (review round 1 MAJOR-3):
+ * an update-labelled red Alert says "It will be back in a moment" - while an update
+ * is in flight the blue strip/banner says that sentence once with no alarm, and
+ * once the window closes the stored update sentence is stale. A mount-local ref
+ * forgot both on remount-after-close with TanStack's cached `error` object and on
+ * a post-close straggler fence error instance, flashing red `Alert` + `Try again`
+ * with no blue banner. Withholding every update-provenance error object
+ * unconditionally closes both paths without render-phase ref mutation, while
+ * ANY non-update error (`isServerUpdatingError` false - 422, plain 500, store
+ * write refusal) renders immediately during AND after an update.
  */
 export function pageLocalUpdateAlertWithheld(input: {
-	serverUpdating: boolean;
-	updateProvenance: boolean;
-	caughtInWindow: boolean;
+	error: unknown;
 }): boolean {
-	if (!input.updateProvenance) return false;
-	return input.serverUpdating || input.caughtInWindow;
+	return isServerUpdatingError(input.error);
 }

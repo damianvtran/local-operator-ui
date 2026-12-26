@@ -6628,11 +6628,14 @@ export function ChatPage() {
 	}, [mountKey, draftKey, id]);
 	// A failed route always speaks. Update-episode store errors never paint red
 	// (during the window the update indicator owns it; after close that stored
-	// sentence is stale). Connection failures stand down to the strip/banner.
+	// sentence is stale). During the update window a non-update store error is a
+	// distinct fact the update strip never states, so it renders here; outside
+	// the window connection errors stand down to the strip/banner.
 	const routeSentence = routeNoticeSentence({
 		routeError,
 		error,
 		errorUpdating,
+		serverUpdating,
 		stripSpeaksConnection,
 		coveredByCompatibilityBanner,
 	});

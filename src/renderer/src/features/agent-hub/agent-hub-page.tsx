@@ -1,4 +1,4 @@
-import { usePageUpdateAlertWithheld } from "@features/chat/use-page-update-alert";
+import { pageLocalUpdateAlertWithheld } from "@features/chat/update-notice";
 import { subscribeUrlFor } from "@features/team-bridge-trial/team-bridge-trial-model";
 import { backendLoadErrorMessage } from "@shared/api/local-operator/backend-error";
 import {
@@ -661,10 +661,12 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	 * 4.5s after the press (UX round 1, U1).
 	 */
 	const isColdLoading = (isLoading || isFetching) && agentsData === undefined;
-	// `backendLoadErrorMessage` turns an update refusal into the update sentence;
-	// inside the window the `inUpdate` banner speaks it once, so this red Alert
-	// and its Retry stand down (genuine non-update errors still render).
-	const withholdHubError = usePageUpdateAlertWithheld(error);
+	// `usePublicAgentsQuery` spreads raw TanStack `query.error` and its queryFn
+	// throws the `DesktopControlError` from `radientProxyData`'s `desktopResult`,
+	// so code and `detail.updating` survive intact. Stateless provenance check:
+	// never red update copy on remount-after-close or post-close straggler, while
+	// non-update errors always render.
+	const withholdHubError = pageLocalUpdateAlertWithheld({ error });
 	/*
 	 * Whether the filter surfaces can change anything.
 	 *

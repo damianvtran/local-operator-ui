@@ -84,6 +84,8 @@ export const backendUpdateUnexplained = (): string =>
 export type BackendCompatibilityBannerViewProps = {
 	message: string;
 	severity: "danger" | "warning" | "info";
+	/** True when speaking for main's open update window (polite `role="status"`). */
+	inUpdate?: boolean;
 	offerUpdate: boolean;
 	offerRetry: boolean;
 	updating: boolean;
@@ -119,6 +121,7 @@ export type BackendCompatibilityBannerViewProps = {
 export const BackendCompatibilityBannerView = ({
 	message,
 	severity,
+	inUpdate = false,
 	offerUpdate,
 	offerRetry,
 	updating,
@@ -129,7 +132,14 @@ export const BackendCompatibilityBannerView = ({
 	useI18nLocale();
 	return (
 		<div className="shrink-0 px-6 py-1">
-			<Alert variant={severity} className={NOTICE_BAND}>
+			{/* `inUpdate` is a background status fact on non-chat routes, matching the
+			 * chat strip's `role="status"` so screen readers politely announce it
+			 * (designer D2). Non-update severities keep their exact existing role. */}
+			<Alert
+				variant={severity}
+				className={NOTICE_BAND}
+				role={inUpdate ? "status" : undefined}
+			>
 				<div className="flex w-full min-w-0 items-center gap-2">
 					<span className="min-w-0 flex-1 text-body-sm text-ink">
 						{message}
@@ -495,6 +505,7 @@ export const BackendCompatibilityBanner = () => {
 		 */
 		<BackendCompatibilityBannerView
 			message={message}
+			inUpdate={inUpdate}
 			/*
 			 * ONE FACT, ONE SEVERITY (design note § 0.2): `credential-refused` is the
 			 * same refusal the strip paints `danger`, so this banner paints it danger

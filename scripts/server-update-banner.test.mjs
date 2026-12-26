@@ -37,7 +37,8 @@ const bundle = await build({
 			'export { ChatStatusStripView } from "./src/renderer/src/features/chat/components/chat-status-strip";',
 			'export { routeNoticeSentence, composerSendErrorWithheld, undeliveredSuppressedForUpdate, pageLocalUpdateAlertWithheld, isChatStripRoute, isUpdateEpisodeNotice } from "./src/renderer/src/features/chat/update-notice";',
 			'export { composerNoticeFor } from "./src/renderer/src/features/chat/composer-notice";',
-			'export { bannerYieldsToStrip, compatibilityBannerMessageInput } from "./src/renderer/src/shared/components/common/backend-compatibility-banner";',
+			'export { bannerYieldsToStrip, compatibilityBannerMessageInput, BackendCompatibilityBannerView } from "./src/renderer/src/shared/components/common/backend-compatibility-banner";',
+			'export { Alert } from "./src/renderer/src/shared/components/ui/alert";',
 			'export { backendCompatibilityMessage } from "./src/renderer/src/shared/api/local-operator/backend-error";',
 			'export { isServerUpdatingError } from "./src/renderer/src/shared/api/local-operator/server-updating-error";',
 			'export { DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api";',
@@ -82,6 +83,8 @@ const {
 	composerNoticeFor,
 	bannerYieldsToStrip,
 	compatibilityBannerMessageInput,
+	BackendCompatibilityBannerView,
+	Alert,
 	backendCompatibilityMessage,
 	isServerUpdatingError,
 	DesktopControlError,
@@ -262,6 +265,60 @@ test("routeNoticeSentence: never red for update-episode error during OR after wi
 			errorUpdating: true,
 			stripSpeaksConnection: true,
 			coveredByCompatibilityBanner: true,
+		}),
+		"That conversation could not be found",
+	);
+});
+
+test("routeNoticeSentence: non-update store error speaks during update window while update error stays withheld (review MINOR-1)", () => {
+	const nonUpdate = "QA non-update catalogue store failure 500";
+	for (const stripSpeaksConnection of [true, false])
+		for (const coveredByCompatibilityBanner of [false, true]) {
+			assert.equal(
+				routeNoticeSentence({
+					routeError: null,
+					error: nonUpdate,
+					errorUpdating: false,
+					serverUpdating: true,
+					stripSpeaksConnection,
+					coveredByCompatibilityBanner,
+				}),
+				nonUpdate,
+				"non-update store failure is a different fact from updating",
+			);
+			assert.equal(
+				routeNoticeSentence({
+					routeError: null,
+					error: UPDATING_EN,
+					errorUpdating: true,
+					serverUpdating: true,
+					stripSpeaksConnection,
+					coveredByCompatibilityBanner,
+				}),
+				null,
+				"update-provenance store error still never paints red during window",
+			);
+		}
+	// Outside window connection stand-down unchanged; routeError always speaks.
+	assert.equal(
+		routeNoticeSentence({
+			routeError: null,
+			error: "Can't reach server",
+			errorUpdating: false,
+			serverUpdating: false,
+			stripSpeaksConnection: true,
+			coveredByCompatibilityBanner: false,
+		}),
+		null,
+	);
+	assert.equal(
+		routeNoticeSentence({
+			routeError: "That conversation could not be found",
+			error: nonUpdate,
+			errorUpdating: false,
+			serverUpdating: true,
+			stripSpeaksConnection: true,
+			coveredByCompatibilityBanner: false,
 		}),
 		"That conversation could not be found",
 	);
@@ -576,65 +633,185 @@ test("inUpdate banner message is always the update sentence, even with cached he
 	assert.equal(outside.cause, "successor");
 });
 
-test("pageLocalUpdateAlertWithheld gates red non-chat update Alerts and Try again, never genuine errors", () => {
-	// Update-caused error during window -> withheld to `inUpdate` banner.
+test("pageLocalUpdateAlertWithheld is stateless from error provenance (MAJOR-3): window, close, remount, straggler, and non-update cases", () => {
+	const updateFence = () =>
+		new DesktopControlError(
+			503,
+			"The Local Operator server is updating.",
+			undefined,
+			DESKTOP_REFUSAL_CODE.serverUpdating,
+		);
+	const updateHint = () =>
+		new DesktopControlError(
+			502,
+			"connection reset",
+			undefined,
+			"transport.failed",
+			undefined,
+			{ code: "transport.failed", message: "connection reset", updating: true },
+		);
+	const nonUpdate422 = () =>
+		new DesktopControlError(
+			422,
+			"Invalid project name",
+			undefined,
+			"validation",
+		);
+	const nonUpdate500 = () =>
+		new DesktopControlError(
+			500,
+			"QA non-update projects failure 500",
+			undefined,
+			"internal",
+		);
+
+	// 1. Update-provenance errors always withheld - only `error` input exists,
+	//    so window flag and mount time CANNOT influence the result.
+	assert.equal(pageLocalUpdateAlertWithheld({ error: updateFence() }), true);
+	assert.equal(pageLocalUpdateAlertWithheld({ error: updateHint() }), true);
+	// 2. Mount AFTER close with cached update error object from window.
+	const cachedFromWindow = updateFence();
+	assert.equal(pageLocalUpdateAlertWithheld({ error: cachedFromWindow }), true);
+	// 3. Post-close straggler fence: NEW error instance replacing prior object.
+	const prior = cachedFromWindow;
+	const stragglerAfterClose = updateFence();
+	assert.notEqual(stragglerAfterClose, prior);
 	assert.equal(
-		pageLocalUpdateAlertWithheld({
-			serverUpdating: true,
-			updateProvenance: true,
-			caughtInWindow: true,
-		}),
+		pageLocalUpdateAlertWithheld({ error: stragglerAfterClose }),
 		true,
 	);
-	// Genuine non-update error (422/store refusal) during window still renders.
+	// 4. Non-update errors (422 validation, plain 500, non-error throwable, and
+	//    even copy that merely contains 'updating' without structured provenance)
+	//    NEVER withheld - during window or after close alike.
+	assert.equal(pageLocalUpdateAlertWithheld({ error: nonUpdate422() }), false);
+	assert.equal(pageLocalUpdateAlertWithheld({ error: nonUpdate500() }), false);
 	assert.equal(
 		pageLocalUpdateAlertWithheld({
-			serverUpdating: true,
-			updateProvenance: false,
-			caughtInWindow: true,
+			error: new Error("The Local Operator server is updating."),
 		}),
 		false,
 	);
-	// Right after clean close, update-caught error still in query cache stays
-	// suppressed (no stale red flash until refetch resolves).
+	assert.equal(pageLocalUpdateAlertWithheld({ error: null }), false);
+	assert.equal(pageLocalUpdateAlertWithheld({ error: undefined }), false);
+	assert.equal(isServerUpdatingError(nonUpdate422()), false);
+});
+
+test("Projects-style red Alert slot under renderToStaticMarkup (no effects): remount-after-close & straggler render 0 danger/0 Try again, non-update renders both (MAJOR-3)", () => {
+	// `renderToStaticMarkup` runs NO effects and NO state: exactly the check a
+	// mount-local ref implementation fails on remount after close. Uses the real
+	// `<Alert variant="danger">` primitive and the exact production gate.
+	const AlertSlot = ({ isError, error }) =>
+		isError && !pageLocalUpdateAlertWithheld({ error })
+			? createElement(
+					Alert,
+					{ variant: "danger" },
+					error.message,
+					createElement("button", { type: "button" }, "Try again"),
+				)
+			: null;
+	const mountHtml = (error) =>
+		renderToStaticMarkup(
+			createElement(AlertSlot, { isError: error !== null, error }),
+		);
+
+	const duringWindowCache = new DesktopControlError(
+		503,
+		"The Local Operator server is updating.",
+		undefined,
+		DESKTOP_REFUSAL_CODE.serverUpdating,
+	);
+	// Fresh mount after close with cached error -> nothing red rendered.
+	const afterCloseMount = mountHtml(duringWindowCache);
+	assert.ok(!afterCloseMount.includes("bg-danger-wash"), afterCloseMount);
+	assert.ok(!afterCloseMount.includes("Try again"), afterCloseMount);
+	assert.ok(!afterCloseMount.includes("server is updating"), afterCloseMount);
+
+	// Straggler update 503 replacing error object after close -> still withheld.
+	const stragglerHtml = mountHtml(
+		new DesktopControlError(
+			503,
+			"The Local Operator server is updating.",
+			undefined,
+			DESKTOP_REFUSAL_CODE.serverUpdating,
+		),
+	);
+	assert.ok(!stragglerHtml.includes("bg-danger-wash"), stragglerHtml);
+	assert.ok(!stragglerHtml.includes("Try again"), stragglerHtml);
+
+	// Genuine non-update 500 and 422 -> red Alert AND working Try again rendered.
+	for (const realErr of [
+		new DesktopControlError(
+			500,
+			"QA non-update projects failure 500",
+			undefined,
+			"internal",
+		),
+		new DesktopControlError(
+			422,
+			"Invalid project name",
+			undefined,
+			"validation",
+		),
+	]) {
+		const html = mountHtml(realErr);
+		assert.ok(html.includes("bg-danger-wash"), html);
+		assert.ok(html.includes("Try again"), html);
+		assert.ok(html.includes(realErr.message), html);
+	}
+	// isError false -> no alert.
+	assert.equal(mountHtml(null), "");
+});
+
+test("BackendCompatibilityBannerView: inUpdate is polite role='status', non-update roles unchanged, bannerYieldsToStrip keeps chat to strip status only (D2)", () => {
+	const common = {
+		offerUpdate: false,
+		offerRetry: false,
+		updating: false,
+		updateError: null,
+		onRetry: () => {},
+		onUpdate: () => {},
+	};
+	const inUpdateHtml = renderToStaticMarkup(
+		createElement(BackendCompatibilityBannerView, {
+			...common,
+			message: UPDATING_EN,
+			severity: "info",
+			inUpdate: true,
+		}),
+	);
+	assert.ok(inUpdateHtml.includes('role="status"'), inUpdateHtml);
+	assert.ok(inUpdateHtml.includes(UPDATING_EN), inUpdateHtml);
+	assert.ok(!inUpdateHtml.includes('role="alert"'), inUpdateHtml);
+	assert.ok(!inUpdateHtml.includes("<button"), inUpdateHtml);
+
+	for (const props of [
+		{ message: UPDATING_EN, severity: "info", inUpdate: false },
+		{ message: "Server successor warning", severity: "warning" },
+		{ message: "Credential refused", severity: "danger", inUpdate: false },
+	]) {
+		const html = renderToStaticMarkup(
+			createElement(BackendCompatibilityBannerView, { ...common, ...props }),
+		);
+		assert.ok(!html.includes("role="), `non-update role unchanged: ${html}`);
+	}
+	// Yield matrix: chat strip mounted -> banner yields (only strip's role=status
+	// is in DOM); strip absent on non-chat -> banner renders its one role=status.
 	assert.equal(
-		pageLocalUpdateAlertWithheld({
-			serverUpdating: false,
-			updateProvenance: true,
-			caughtInWindow: true,
+		bannerYieldsToStrip({
+			stripPresent: true,
+			kind: "updating",
+			cause: null,
+			answered: true,
 		}),
 		true,
 	);
-	// A fresh error after close that was never part of the update is not hidden.
 	assert.equal(
-		pageLocalUpdateAlertWithheld({
-			serverUpdating: false,
-			updateProvenance: false,
-			caughtInWindow: false,
+		bannerYieldsToStrip({
+			stripPresent: false,
+			kind: "updating",
+			cause: null,
+			answered: true,
 		}),
-		false,
-	);
-	// Structured provenance predicate recognizes DesktopControlError codes/hints.
-	assert.equal(
-		isServerUpdatingError(
-			new DesktopControlError(
-				503,
-				"The Local Operator server is updating.",
-				undefined,
-				DESKTOP_REFUSAL_CODE.serverUpdating,
-			),
-		),
-		true,
-	);
-	assert.equal(
-		isServerUpdatingError(
-			new DesktopControlError(
-				422,
-				"Invalid project name",
-				undefined,
-				"validation",
-			),
-		),
 		false,
 	);
 });

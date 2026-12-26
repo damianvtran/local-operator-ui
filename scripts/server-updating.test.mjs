@@ -164,6 +164,145 @@ test("each fence answer extends the window, and the cap bounds it", () => {
 	assert.equal(m.snapshot().updating, false);
 });
 
+test("MAJOR-1: pre-fence-started 200 during drain never closes window or resets cap anchor; post-fence admitted answer closes once and retires episode", () => {
+	const { m, clock } = machine();
+	const seqBeforeFence = m.currentFenceSeq();
+	const startedBeforeFence = clock.now - 500; // dispatched 500 ms BEFORE window
+	assert.equal(m.noteServerUpdating(), true);
+	const anchor = m.updateEpisodeCapAnchor();
+	assert.equal(anchor, clock.now);
+
+	// Slow pre-fence read resolves 200 from draining old image A during drain.
+	clock.now += 1_200;
+	m.observe({ kind: "identified" }); // /health is fence-exempt during drain
+	const moved = m.recordTransportSuccess({
+		requestFenceSeq: seqBeforeFence,
+		requestStartedAt: startedBeforeFence,
+	});
+	assert.equal(moved, false, "straggler 200 does not move state or close");
+	assert.equal(
+		m.isServerUpdating(),
+		true,
+		"window stays open on pre-fence 200",
+	);
+	assert.equal(m.snapshot().updating, true);
+	assert.equal(m.updateEpisodeCapAnchor(), anchor, "cap anchor unchanged");
+	assert.equal(
+		m.getState(),
+		"attached",
+		"liveness recorded without flapping state",
+	);
+	assert.ok(
+		m.snapshot().lastTransportAt === clock.now,
+		"straggler 200 still counted as transport liveness",
+	);
+
+	// Request started after first fence, but a LATER fence answered while it was
+	// in flight -> its generation is stale too and cannot close.
+	const seqAfterFirstFence = m.currentFenceSeq();
+	const startedAfterFirstFence = clock.now + 100;
+	clock.now += 400;
+	m.noteServerUpdating(); // another fence answered at +400 ms while request out
+	clock.now += 200;
+	assert.equal(
+		m.recordTransportSuccess({
+			requestFenceSeq: seqAfterFirstFence,
+			requestStartedAt: startedAfterFirstFence,
+		}),
+		false,
+		"request overtaken by a newer fence does not close window",
+	);
+	assert.equal(m.isServerUpdating(), true);
+	assert.equal(m.updateEpisodeCapAnchor(), anchor);
+
+	// Genuine post-fence request with NO fence arriving during its flight, and
+	// aligned identity -> closes cleanly and retires episode cap anchor.
+	const goodSeq = m.currentFenceSeq();
+	const goodStart = clock.now; // >= lastFenceAnswerAt
+	clock.now += 300;
+	assert.equal(
+		m.recordTransportSuccess({
+			requestFenceSeq: goodSeq,
+			requestStartedAt: goodStart,
+		}),
+		true,
+		"post-fence aligned admitted answer closes window",
+	);
+	assert.equal(m.isServerUpdating(), false);
+	assert.equal(m.snapshot().pairing.available, true);
+	assert.equal(m.updateEpisodeCapAnchor(), null, "completed episode retired");
+
+	// A genuinely NEW update episode after verified healthy close opens fresh.
+	clock.now += 60_000;
+	assert.equal(m.noteServerUpdating(), true);
+	assert.equal(m.updateEpisodeCapAnchor(), clock.now);
+	assert.equal(m.isServerUpdating(), true);
+});
+
+test("MAJOR-1 cap continuity: episode cap anchor never resets across lapse, straggler fences, or pre-fence straggler 200s; straggler fences never reopen lapsed window", () => {
+	const { m, clock } = machine();
+	const start = clock.now;
+	m.noteServerUpdating();
+	assert.equal(m.updateEpisodeCapAnchor(), start);
+
+	// Interleave straggler 200s (older fence generations) and fence extensions.
+	for (let i = 1; i <= 3; i++) {
+		clock.now = start + i * 15_000;
+		m.observe({ kind: "identified" });
+		m.recordTransportSuccess({
+			requestFenceSeq: m.currentFenceSeq() - 1,
+			requestStartedAt: start - 10_000,
+		});
+		assert.equal(m.isServerUpdating(), true, `still updating in cycle ${i}`);
+		assert.equal(m.updateEpisodeCapAnchor(), start, "anchor never reset");
+		m.noteServerUpdating();
+		assert.equal(m.updateEpisodeCapAnchor(), start);
+	}
+
+	// Last fence of the loop was at start + 45 s, so its window expires at
+	// start + 105 s - still INSIDE the 120 s episode cap. Lapse at +106 s must
+	// not reset the episode cap anchor, and straggler fences after that lapse
+	// (or after the +120 s cap) never reopen blue.
+	clock.now = start + 45_000 + state.SERVER_UPDATING_EXTEND_MS + 1_000;
+	assert.equal(m.isServerUpdating(), false, "lapsed after 60 s silence");
+	assert.equal(
+		m.updateEpisodeCapAnchor(),
+		start,
+		"lapse did not retire anchor",
+	);
+	m.noteServerUpdating();
+	assert.equal(m.isServerUpdating(), false, "straggler fence does not reopen");
+	assert.equal(m.updateEpisodeCapAnchor(), start);
+	clock.now = start + state.SERVER_UPDATING_CAP_MS;
+	assert.equal(
+		m.isServerUpdating(),
+		false,
+		"cap ceiling still anchored at first sighting",
+	);
+	assert.equal(m.updateEpisodeCapAnchor(), start);
+
+	// Proven healthy recovery outside window retires the capped episode so a
+	// genuinely new later update gets its own fresh cap ceiling.
+	m.recordTransportSuccess();
+	assert.equal(m.updateEpisodeCapAnchor(), null);
+	clock.now += 10_000;
+	assert.equal(
+		m.noteServerUpdating(),
+		true,
+		"genuinely new episode after healthy recovery",
+	);
+	assert.equal(m.updateEpisodeCapAnchor(), clock.now);
+});
+
+test("recordTransportSuccess() without context keeps pre-existing non-window behaviour", () => {
+	const { m, clock } = machine();
+	m.noteServerUpdating();
+	clock.now += 2_000;
+	assert.equal(m.recordTransportSuccess(), true);
+	assert.equal(m.isServerUpdating(), false);
+	assert.equal(m.getState(), "attached");
+});
+
 test("the window lapses without a fresh fence answer", () => {
 	const { m, clock } = machine();
 	m.noteServerUpdating();
