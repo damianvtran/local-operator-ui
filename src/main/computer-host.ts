@@ -6194,8 +6194,9 @@ export class ComputerHostManager {
 			this.voiceLockLiveCue = "listening";
 			// A timer must never unfence a live turn (or reveal a held HUD): the
 			// barge-in fence is released by a verdict (refused / bystander) or by
-			// the turn itself, never by elapsed time.
-			this.relayLiveCue(targetBinding, "listening");
+			// the turn itself, never by elapsed time. The cue still lands while a
+			// turn runs: this is the backstop that recovers a stuck `verifying`.
+			this.relayLiveCue(targetBinding, "listening", { allowDuringTurn: true });
 		}, this.voiceVerifyingWatchdogMs);
 		timer.unref?.();
 		this.voiceVerifyingWatchdogTimer = timer;
@@ -6226,15 +6227,41 @@ export class ComputerHostManager {
 	}
 
 	/**
+	 * Whether a `listening` cue would intrude on a direct turn that owns this binding.
+	 *
+	 * The routine `status: listening` the daemon sends after `transcript.admitted` (or any
+	 * stale recovery) must not land on a Pill showing that turn's `working` cue or answer
+	 * card. Two `listening` cues must still land during a turn, because they are the ones
+	 * that close a live check or release a barge-in hold:
+	 *  - while a barge-in hold is pending (`speech_detected` / `verifying` was relayed), the
+	 *    verdict paths call this BEFORE `releaseBargeInPending`, and `listening` is the cue
+	 *    that clears Swift's `bargeInBlockedRequestId` when the verdict sends no `refused`
+	 *    note. Suppressing it dropped the held frames and the running turn's final answer
+	 *    (PR #2707 round 1 B1);
+	 *  - when the last cue relayed was `speech_detected` / `verifying`, a visible check is
+	 *    ending and Swift's `currentLiveCue` must be cleared with it.
+	 * Swift's `.listening` handler never settles a working turn: it keeps `directTaskState`
+	 * and `effectiveLiveCueLocked()` returns nil while `directTaskState.isWorking`.
+	 */
+	private suppressesTurnListeningCue(bindingId: string): boolean {
+		if (!this.turnDispatcher.activeDirectTasks.has(bindingId)) return false;
+		if (this.turnDispatcher.isBargeInPending(bindingId)) return false;
+		return (
+			this.lastRelayedLiveCue !== "verifying" &&
+			this.lastRelayedLiveCue !== "speech_detected"
+		);
+	}
+
+	/**
 	 * Relays a mic-state cue, skipping a repeat of the one the HUD already shows.
 	 *
-	 * `listening` is suppressed while a direct turn owns this binding: the Pill is
-	 * showing that turn's `working` cue or answer card, and the daemon's routine
-	 * `status: listening` after `transcript.admitted` (or any stale recovery) would
-	 * settle it back to idle mid-turn. Gating on the live task itself closes the
-	 * window where the dedupe token was only set after `POST /voice/cue(working)`
-	 * landed. `allowDuringTurn` is reserved for recovering a `working` cue that
-	 * never applied — there the turn does not own the Pill.
+	 * `listening` is suppressed while a direct turn owns this binding (see
+	 * `suppressesTurnListeningCue`), so the daemon's routine `status: listening` after
+	 * `transcript.admitted` cannot settle a working Pill back to idle: gating on the live
+	 * task itself closes the window where the dedupe token was only set after
+	 * `POST /voice/cue(working)` landed. `allowDuringTurn` is for the recoveries that must
+	 * land even with nothing to release: a `working` cue that never applied, and the
+	 * verifying watchdog backstop.
 	 */
 	private relayLiveCue(
 		bindingId: string,
@@ -6244,7 +6271,7 @@ export class ComputerHostManager {
 		if (
 			cue === "listening" &&
 			!options.allowDuringTurn &&
-			this.turnDispatcher.activeDirectTasks.has(bindingId)
+			this.suppressesTurnListeningCue(bindingId)
 		) {
 			return;
 		}
@@ -6761,7 +6788,10 @@ export class ComputerHostManager {
 						this.postVoiceOutcomeNote(bindingId, "voice_lock_bystander");
 					}
 					// A passive check is not a request to repeat. Only unwind an actual
-					// in-progress cue; an idle or working HUD needs no update.
+					// in-progress cue; an idle or working HUD needs no update. The cue is
+					// relayed BEFORE `releaseBargeInPending` so `relayLiveCue` still sees
+					// the pending hold (and the visible check) and lets this D7 release
+					// through even though a turn is still running.
 					this.voiceLockLiveCue = "listening";
 					this.relayLiveCue(bindingId, "listening");
 					this.turnDispatcher.releaseBargeInPending(bindingId);

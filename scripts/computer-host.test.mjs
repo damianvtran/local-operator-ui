@@ -20957,3 +20957,177 @@ test("Live voice: ambient filtered_bystander / insufficient_audio stay silent, a
 		);
 	});
 });
+
+// PR #2707 round 1 B1: suppressing `listening` during a direct turn also suppressed the D7
+// barge-in release cue. While the interrupting speech is evaluated Swift holds the running
+// turn's request (`bargeInBlockedRequestId`) and drops every `/hud/display` frame for it
+// until a `.listening` / `.refused` / `.working` / `.settled` cue clears the hold, so a
+// filtered verdict with no note must still relay `listening` while the turn runs.
+test("Live voice: filtered_bystander during a running turn still relays listening (barge-in release) so the held and final HUD displays land", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-barge-in-release";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+		const frame = (payload) =>
+			`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+		// Turn A is running: admitted, `working` cue applied, SSE turn observer attached.
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 61,
+			segment_seq: 1,
+			text: "Open Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"turn A working cue",
+		);
+		await waitUntil(() => sse.length >= 1, 5_000, "turn A SSE attached");
+		const stream = sse[0];
+
+		// The operator interrupts: onset, then verifying.
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 62 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 62 });
+		await waitUntil(
+			() => h.cues().includes("verifying"),
+			5_000,
+			"verifying cue",
+		);
+		assert.equal(
+			h.manager.turnDispatcher.isBargeInPending(binding),
+			true,
+			"barge-in hold pending while the interrupting speech is evaluated",
+		);
+
+		// Progress produced during the hold is fenced, not painted.
+		stream.write(frame({ type: "text_delta", delta: "Opening Slack…" }));
+		await new Promise((r) => setTimeout(r, 150));
+		assert.equal(
+			h.hudDisplayCalls.some((c) => c.text === "Opening Slack…"),
+			false,
+			"held while interrupting speech is evaluated",
+		);
+
+		// The interrupting speech was a bystander: no turn for it, but the running turn
+		// must get its hold released — `listening` is the cue that does it in Swift.
+		conn.sendJson({
+			type: "status",
+			state: "filtered_bystander",
+			episode_id: 62,
+		});
+		await waitUntil(
+			() => h.cues().includes("listening"),
+			5_000,
+			"listening cue releases the barge-in hold",
+		);
+		assert.deepEqual(h.cues(), [
+			"working",
+			"speech_detected",
+			"verifying",
+			"listening",
+		]);
+		assert.equal(
+			h.manager.turnDispatcher.isBargeInPending(binding),
+			false,
+			"turn dispatcher released its hold",
+		);
+
+		// The held progress replays and the running turn's final answer still lands.
+		await waitUntil(
+			() => h.hudDisplayCalls.some((c) => c.text === "Opening Slack…"),
+			5_000,
+			"held delta replayed after release",
+		);
+		stream.write(
+			frame({
+				type: "message_end",
+				message: {
+					role: "assistant",
+					id: "reply-61",
+					content: "Slack is open on #general.",
+				},
+			}) + frame({ type: "agent_end" }),
+		);
+		await waitUntil(
+			() =>
+				h.hudDisplayCalls.some((c) => c.text === "Slack is open on #general."),
+			5_000,
+			"final answer displayed",
+		);
+		await waitUntil(
+			() => !h.manager.activeDirectTasks.size,
+			5_000,
+			"turn done",
+		);
+		await new Promise((r) => setTimeout(r, 150));
+		const terminal = h.hudDisplayCalls.filter((c) => c.state !== "streaming");
+		assert.equal(terminal.length, 1, "one terminal answer card");
+		assert.equal(terminal[0].text, "Slack is open on #general.");
+		assert.equal(terminal[0].announce, true, "the answer is spoken");
+		assert.equal(
+			h.cues().includes("settled"),
+			false,
+			"no spurious settled cue for the released turn",
+		);
+	});
+});
+
+// PR #2707 round 1 M2: the verifying watchdog logs "recovering HUD to listening" — it is
+// the backstop for a lost terminal frame, which is exactly the barge-in-while-working
+// case, so its relay must land even while a direct turn is active.
+test("Voice HUD watchdog: expiry relays listening while a direct turn is running and leaves the turn untouched", async () => {
+	await withRoutedMic(
+		async (h) => {
+			const binding = "synthetic-watchdog-during-turn";
+			const conn = await h.startLive(binding);
+			const sse = [];
+			h.holdAnswer = (res) => sse.push(res);
+			conn.sendJson({
+				type: "transcript.admitted",
+				episode_id: 71,
+				segment_seq: 1,
+				text: "Open Slack.",
+				admission: { admitted: true },
+			});
+			await waitUntil(() => h.cues().includes("working"), 5_000, "working cue");
+			await waitUntil(() => sse.length >= 1, 5_000, "SSE attached");
+			conn.sendJson({
+				type: "status",
+				state: "speech_detected",
+				episode_id: 72,
+			});
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 72 });
+			await waitUntil(
+				() => h.cues().includes("verifying"),
+				5_000,
+				"verifying cue",
+			);
+			await waitUntil(
+				() => h.cues().at(-1) === "listening" && h.cues().length === 4,
+				5_000,
+				"watchdog expiry relayed listening during the turn",
+			);
+			assert.deepEqual(h.cues(), [
+				"working",
+				"speech_detected",
+				"verifying",
+				"listening",
+			]);
+			assert.equal(
+				h.manager.activeDirectTasks.has(binding),
+				true,
+				"the running turn is untouched by the watchdog",
+			);
+			assert.equal(
+				h.manager.turnDispatcher.isBargeInPending(binding),
+				true,
+				"a timer never releases the barge-in fence",
+			);
+		},
+		true,
+		{ voiceVerifyingWatchdogMs: 150 },
+	);
+});

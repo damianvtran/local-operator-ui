@@ -327,6 +327,11 @@ export class ComputerTurnDispatcher {
 		this.deps.streamManager.fenceForBargeIn();
 	}
 
+	/** Whether interrupting speech is still being evaluated for this binding (D7 hold). */
+	isBargeInPending(bindingId: string): boolean {
+		return this.bargeInPendingBindings.has(bindingId);
+	}
+
 	/**
 	 * D7: Release temporary barge-in HUD hold when interrupting speech was NOT admitted
 	 * (`filtered_bystander`, `insufficient_audio`, `transcript.refused`, or Stage A filter),
