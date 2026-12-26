@@ -1939,7 +1939,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                       ticket.isCurrent(epoch: client.readEpoch, generation: client.overlay.stateGeneration),
                       ticket.permits(active: self.leaseManager.statusLease(for: context)),
                       self.axEngine.runningAppPID(target: target) != nil else { return }
-                let anchor = self.axEngine.cursorAnchor(target: target, windowBounds: bounds?.cgRect, scope: scope)
+                // Reading must not move the agent cursor: keep it at its current / last known
+                // point when that still anchors inside the target window, instead of falling
+                // back to the point-less anchor (the window centre). Only a first show, or a
+                // previous point that no longer anchors, lands on the window centre.
+                let anchor = CursorReadAnchor.resolve(
+                    previousPoint: client.overlay.snapshot.cgPoint,
+                    anchorAt: {
+                        self.axEngine.cursorAnchor(
+                            target: target, point: $0, windowBounds: bounds?.cgRect, scope: scope
+                        )
+                    },
+                    fallback: {
+                        self.axEngine.cursorAnchor(target: target, windowBounds: bounds?.cgRect, scope: scope)
+                    }
+                )
                 let text = anchor == nil && scope == .desktop ? self.axEngine.appScopedIntent(target: target, label: label) : label
                 client.overlay.showReading(at: anchor?.point, label: text, ticket: ticket,
                                            scope: scope, target: target, anchor: anchor) { [weak self, weak client] in

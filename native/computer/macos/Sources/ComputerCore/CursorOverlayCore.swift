@@ -42,6 +42,24 @@ public enum CursorCaretGeometry {
     }
 }
 
+/// Anchor choice for a passive reading cue (reading a window the agent is acting in).
+///
+/// A read is evidence of where the cursor already is, not a movement: keep the anchor at the
+/// cursor's current / last known point whenever that point still anchors inside the target
+/// window, and fall back to the point-less anchor (the target window's centre) only when there
+/// is no previous point (first show) or the previous point no longer anchors there (window
+/// moved, point occluded, or a different window is being read).
+package enum CursorReadAnchor {
+    package static func resolve(
+        previousPoint: CGPoint?,
+        anchorAt: (CGPoint) -> CursorAnchor?,
+        fallback: () -> CursorAnchor?
+    ) -> CursorAnchor? {
+        if let previousPoint, let kept = anchorAt(previousPoint) { return kept }
+        return fallback()
+    }
+}
+
 /// The dispatch-time binding travels with the visual receipt, never with
 /// authority. A missing window must not silently promote to the desktop.
 package enum CursorMount: Equatable, Sendable {
