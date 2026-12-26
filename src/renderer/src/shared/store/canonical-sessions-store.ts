@@ -3065,10 +3065,12 @@ function statusForAdmissionCode(code: string | undefined): number {
 	if (
 		code === RUNTIME_BUSY_CODE ||
 		code === RUNTIME_RETIRING_CODE ||
+		code === DESKTOP_LOST_SIGHT_CODE.runtimeUnreachable ||
 		code === DESKTOP_REFUSAL_CODE.serverUpdating
 	) {
 		return 503;
 	}
+	if (code === DESKTOP_DEADLINE_EXCEEDED_CODE) return 504;
 	if (code === "session_not_found" || code === "not_found") {
 		return 404;
 	}
@@ -3173,6 +3175,13 @@ export function noteAdmissionFailed(
 	if (!requestId) return;
 	if (confirmedAdmissions.has(requestId)) return;
 	const bg = backgroundAdmissions.get(requestId);
+	if (bg && isRetryableAdmissionCode(code)) {
+		// A transient busy/unreachable verdict while the module-owned HTTP retry
+		// loop is still inside its bounded horizon must NOT abort those retries
+		// or fail the row. Terminal exhaustion reports through httpPromise's
+		// rejection handler (which removes `bg` before calling us).
+		return;
+	}
 	if (bg) {
 		bg.settled = true;
 		backgroundAdmissions.delete(requestId);
@@ -3398,6 +3407,194 @@ export function __resetAdmissionSignals(): void {
 	confirmedAdmissions.clear();
 }
 
+/**
+ * Bounded patience for transient / uncertain `/messages` failures.
+ *
+ * `withBusyResends` keeps its fast `runtime_busy` policy for every caller (asks,
+ * pickers and the inner loop below). A send's HTTP admission runner additionally
+ * retries transient/uncertain outcomes (`runtime_busy`, `runtime_unreachable`,
+ * transport/network/IPC disconnect, client deadline/timeout) inside this ~60 s
+ * window, always under the IDENTICAL `request` object (`requestId`, body,
+ * attachments/images/files untouched) so backend receipt + runtime `command_id`
+ * dedupe make a lost-ACK retry at-most-once.
+ */
+export const SEND_TRANSIENT_RETRY_HORIZON_MS = 60_000;
+export const SEND_TRANSIENT_RETRY_BASE_DELAY_MS = 1_000;
+export const SEND_TRANSIENT_RETRY_MAX_DELAY_MS = 8_000;
+
+type SendRetryTimings = {
+	horizonMs: number;
+	baseDelayMs: number;
+	maxDelayMs: number;
+	now: () => number;
+	sleep: (ms: number, signal: AbortSignal) => Promise<void>;
+};
+
+function abortableSleep(ms: number, signal: AbortSignal): Promise<void> {
+	return new Promise<void>((resolve) => {
+		if (signal.aborted || ms <= 0) {
+			resolve();
+			return;
+		}
+		const onAbort = () => {
+			clearTimeout(timer);
+			resolve();
+		};
+		const timer = setTimeout(() => {
+			signal.removeEventListener("abort", onAbort);
+			resolve();
+		}, ms);
+		signal.addEventListener("abort", onAbort, { once: true });
+	});
+}
+
+const defaultSendRetryTimings: SendRetryTimings = {
+	horizonMs: SEND_TRANSIENT_RETRY_HORIZON_MS,
+	baseDelayMs: SEND_TRANSIENT_RETRY_BASE_DELAY_MS,
+	maxDelayMs: SEND_TRANSIENT_RETRY_MAX_DELAY_MS,
+	now: () => Date.now(),
+	sleep: abortableSleep,
+};
+
+let sendRetryTimings: SendRetryTimings = { ...defaultSendRetryTimings };
+
+/**
+ * Test seam for retry backoff/clock. Deliberately NOT reset by
+ * `__resetAdmissionSignals()` so a suite's `beforeEach` can set it after its
+ * own reset; pass `null` to restore production timings.
+ */
+export function __setSendRetryTimingsForTests(
+	override: Partial<SendRetryTimings> | null,
+): void {
+	sendRetryTimings = override
+		? { ...defaultSendRetryTimings, ...override }
+		: { ...defaultSendRetryTimings };
+}
+
+function isRetryableAdmissionCode(code: string | undefined): boolean {
+	return (
+		code === RUNTIME_BUSY_CODE ||
+		code === DESKTOP_LOST_SIGHT_CODE.runtimeUnreachable
+	);
+}
+
+/**
+ * Whether a failed `sessions.message` attempt may be repeated under the same
+ * `requestId`. Refusals that a repeat cannot change (4xx invalid input, auth,
+ * missing session, non-busy 409 conflict, 422 validation, `pairing.*` codes,
+ * and provider/model configuration startup refusals) are NEVER retried.
+ */
+export function isRetryableSendError(error: unknown): boolean {
+	if (error instanceof UserFacingError) return false;
+	if (error instanceof DesktopControlError) {
+		if (error.code === RUNTIME_BUSY_CODE) return true;
+		if (error.status !== null && error.status >= 400 && error.status < 500)
+			return false;
+		// Pairing / plane-closed / reload-fence codes are explicit conditions;
+		// `transport.failed` is the network hop failure and is retried below.
+		if (
+			isDesktopRefusalCode(error.code) &&
+			error.code !== DESKTOP_REFUSAL_CODE.transportFailed
+		) {
+			return false;
+		}
+		if (error.code === DESKTOP_LOST_SIGHT_CODE.runtimeUnreachable) {
+			// `runtime_unreachable` also carries the core's startup config
+			// sentences (no provider / no model): retrying cannot fix those.
+			return failureCauseOf(error.message) === null;
+		}
+		if (
+			error.code === DESKTOP_DEADLINE_EXCEEDED_CODE ||
+			error.code === DESKTOP_REFUSAL_CODE.transportFailed ||
+			error.code === "timeout"
+		) {
+			return true;
+		}
+		// No HTTP status and no refusal code: IPC disconnect or fetch network drop.
+		// Bare HTTP 5xx answers (e.g. a route's uncoded 500) are NOT retried here:
+		// only the typed busy/unreachable/transport codes above carry that claim.
+		return error.status === null;
+	}
+	if (error instanceof TypeError) return true;
+	const code = sendFailureCode(error);
+	return (
+		code !== undefined &&
+		(code === RUNTIME_BUSY_CODE ||
+			isRetryableAdmissionCode(code) ||
+			code === DESKTOP_DEADLINE_EXCEEDED_CODE ||
+			code === DESKTOP_REFUSAL_CODE.transportFailed)
+	);
+}
+
+function sendAbortError(): Error {
+	const error = new Error("Send admission aborted"); // i18n: ignore internal abort message, never rendered
+	error.name = "AbortError";
+	return error;
+}
+
+function isSendAbortError(error: unknown): boolean {
+	return (
+		error instanceof Error && error.name === "AbortError" // i18n: ignore Error.name protocol value
+	);
+}
+
+/**
+ * HTTP admission runner for `sessions.message`: fast `withBusyResends` loop
+ * first, then bounded transient retries to `horizonMs` with exponential
+ * backoff (`baseDelayMs` x 2^step, capped at `maxDelayMs`, `retryAfterMs`
+ * respected and also capped at `maxDelayMs`). Stops immediately when `signal`
+ * aborts or the admission is already durably confirmed.
+ */
+async function runMessageAdmissionHttp(
+	request: Extract<DesktopRequest, { op: "sessions.message" }>,
+	signal: AbortSignal,
+): Promise<unknown> {
+	const timings = sendRetryTimings;
+	const deadlineAt = timings.now() + timings.horizonMs;
+	let step = 0;
+	for (;;) {
+		if (signal.aborted || confirmedAdmissions.has(request.requestId)) {
+			throw sendAbortError();
+		}
+		try {
+			return await withBusyResends(
+				() => desktopResult<unknown>(request),
+				signal,
+			);
+		} catch (error) {
+			if (signal.aborted || confirmedAdmissions.has(request.requestId)) {
+				throw sendAbortError();
+			}
+			if (!isRetryableSendError(error)) throw error;
+			const remainingMs = deadlineAt - timings.now();
+			if (remainingMs <= 0) throw error;
+			const expBackoff = Math.min(
+				timings.maxDelayMs,
+				timings.baseDelayMs * 2 ** step,
+			);
+			const retryAfterMs =
+				error instanceof DesktopControlError &&
+				typeof error.retryAfterMs === "number" &&
+				Number.isFinite(error.retryAfterMs)
+					? Math.max(0, error.retryAfterMs)
+					: 0;
+			const delayMs = Math.min(
+				remainingMs,
+				timings.maxDelayMs,
+				Math.max(expBackoff, retryAfterMs),
+			);
+			await timings.sleep(delayMs, signal);
+			if (signal.aborted || confirmedAdmissions.has(request.requestId)) {
+				throw sendAbortError();
+			}
+			step += 1;
+			if (timings.now() >= deadlineAt && delayMs >= remainingMs) {
+				throw error;
+			}
+		}
+	}
+}
+
 export async function withBusyResends<T>(
 	run: () => Promise<T>,
 	signal?: AbortSignal,
@@ -3441,23 +3638,28 @@ type BusyResendOutcome =
 	| { via: "http" }
 	| {
 			via: "early-accepted";
-			httpPromise: Promise<void> | null;
+			httpPromise: Promise<unknown> | null;
 			retryAbort: AbortController;
 	  };
 
 /**
- * `sessions.message`, under `withBusyResends`, racing against SSE
- * `admission.accepted` / `admission.failed` so the composer unlocks in < 100 ms
- * instead of staying frozen across slow replies or busy-resend backoffs.
+ * `sessions.message`, under bounded busy + transient retries, racing against
+ * SSE `admission.accepted` / `admission.failed` so the composer unlocks in < 100 ms
+ * instead of staying frozen across slow replies or retry backoffs.
  *
- * When `admission.accepted` wins the race, `withBusyResends` stays ALIVE in the
- * background (the backend emits `admission.accepted` before engaging the
- * runtime) so `503 runtime_busy` retries continue and terminal HTTP failures
- * surface even if no SSE `admission.failed` frame arrives.
+ * When `admission.accepted` wins the race, the HTTP admission runner stays ALIVE
+ * in the background so retries continue and terminal HTTP failures surface even
+ * if no SSE `admission.failed` frame arrives. A RETRYABLE SSE `admission.failed`
+ * (`runtime_busy` / `runtime_unreachable`) arriving before HTTP settles does NOT
+ * abort the loop: it re-arms the SSE waiter and keeps the bounded HTTP retry
+ * running under the same `requestId`. Terminal verdicts still fail promptly and
+ * abort retries.
  */
 async function messageWithBusyResend(
 	request: Extract<DesktopRequest, { op: "sessions.message" }>,
 ): Promise<BusyResendOutcome> {
+	const timings = sendRetryTimings;
+	const deadlineAt = timings.now() + timings.horizonMs;
 	const prior = earlyAdmissionVerdicts.get(request.requestId);
 	if (prior?.kind === "failed") {
 		earlyAdmissionVerdicts.delete(request.requestId);
@@ -3478,36 +3680,50 @@ async function messageWithBusyResend(
 	}
 	const retryAbort = new AbortController();
 	let keepBackgroundAlive = false;
-	const verdictPromise = new Promise<AdmissionVerdict>((resolve) => {
-		admissionWaiters.set(request.requestId, { resolve });
-	});
-	const httpPromise = withBusyResends(async () => {
-		await desktopResult(request);
-	}, retryAbort.signal);
+	// Arm the SSE waiter BEFORE `runMessageAdmissionHttp` starts: its first
+	// `desktopResult` call begins synchronously on invocation and can emit
+	// `admission.accepted` before the first `await` returns.
+	const armVerdictWaiter = (): Promise<AdmissionVerdict> =>
+		new Promise<AdmissionVerdict>((resolve) => {
+			admissionWaiters.set(request.requestId, { resolve });
+		});
+	let verdictPromise = armVerdictWaiter();
+	const httpPromise = runMessageAdmissionHttp(request, retryAbort.signal);
 	try {
-		const outcome = await Promise.race<
-			{ via: "http" } | { via: "sse"; verdict: AdmissionVerdict }
-		>([
-			httpPromise.then(() => ({ via: "http" as const })),
-			verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
-		]);
-		if (outcome.via === "http") {
-			return { via: "http" };
+		for (;;) {
+			const outcome = await Promise.race<
+				{ via: "http" } | { via: "sse"; verdict: AdmissionVerdict }
+			>([
+				httpPromise.then(() => ({ via: "http" as const })),
+				verdictPromise.then((verdict) => ({ via: "sse" as const, verdict })),
+			]);
+			if (outcome.via === "http") {
+				return { via: "http" };
+			}
+			if (outcome.verdict.kind === "accepted") {
+				// Do NOT abort `retryAbort` or swallow `httpPromise` errors: the caller
+				// attaches durable confirmation and terminal-failure reporting.
+				keepBackgroundAlive = true;
+				return { via: "early-accepted", httpPromise, retryAbort };
+			}
+			const verdictError = new DesktopControlError(
+				statusForAdmissionCode(outcome.verdict.code),
+				outcome.verdict.detail ?? SEND_FAILURE_COPY.generic,
+				undefined,
+				outcome.verdict.code,
+			);
+			if (
+				isRetryableSendError(verdictError) &&
+				!retryAbort.signal.aborted &&
+				timings.now() < deadlineAt
+			) {
+				verdictPromise = armVerdictWaiter();
+				continue; // re-arm admissionWaiters and keep awaiting httpPromise
+			}
+			retryAbort.abort();
+			httpPromise.catch(() => {});
+			throw verdictError;
 		}
-		if (outcome.verdict.kind === "accepted") {
-			// Do NOT abort `retryAbort` or swallow `httpPromise` errors: the caller
-			// attaches durable confirmation and terminal-failure reporting.
-			keepBackgroundAlive = true;
-			return { via: "early-accepted", httpPromise, retryAbort };
-		}
-		retryAbort.abort();
-		httpPromise.catch(() => {});
-		throw new DesktopControlError(
-			statusForAdmissionCode(outcome.verdict.code),
-			outcome.verdict.detail ?? SEND_FAILURE_COPY.generic,
-			undefined,
-			outcome.verdict.code,
-		);
 	} finally {
 		if (!keepBackgroundAlive) retryAbort.abort();
 		admissionWaiters.delete(request.requestId);
@@ -4174,6 +4390,13 @@ export async function admitChatDraft(
 							if (trackedBg.settled) return;
 							trackedBg.settled = true;
 							backgroundAdmissions.delete(admissionRequestId);
+							// Confirmation (or an abort after confirmation) already settled
+							// this send: never mark a confirmed row failed.
+							if (
+								confirmedAdmissions.has(admissionRequestId) ||
+								isSendAbortError(bgError)
+							)
+								return;
 							noteAdmissionFailed(
 								settledSessionId,
 								admissionRequestId,
@@ -4260,6 +4483,17 @@ export async function admitChatDraft(
 		useCanonicalSessionsStore.setState({ error: null });
 		return id;
 	} catch (error) {
+		// A durable confirmation that landed while HTTP was retrying (or while an
+		// abort settled) owns the row; an aborted retry must never fail it.
+		if (confirmedAdmissions.has(admissionRequestId)) {
+			useCanonicalSessionsStore.setState({ error: null });
+			if (id) {
+				await adoptPendingConsole(key, id);
+				store.finishDraft(key, id);
+				return id;
+			}
+			return null;
+		}
 		// One owner for one failure. `createSession` sets the page-level `error`
 		// AND rethrows, so the same sentence rendered twice - once at the top of
 		// the chat column and once at the composer. The composer's copy is the

@@ -254,6 +254,11 @@ const {
 const SESSION = "111111111111";
 
 function reset() {
+	// Suites above this block assert one-shot failure classification; they opt
+	// out of the automatic transient retry horizon explicitly. Retry tests below
+	// set their own fake-clock timings after calling `reset()`.
+	module.__resetAdmissionSignals();
+	module.__setSendRetryTimingsForTests?.({ horizonMs: 0 });
 	calls.length = 0;
 	echoes.length = 0;
 	responses.length = 0;
@@ -2472,4 +2477,509 @@ test("a released claim whose failure carried no code is still the released app's
 		true,
 		"an unknown outcome is pressable: the claim's own (absent) code says so",
 	);
+});
+
+/* ------------------------------------------------- transient send retries */
+
+function messageRequests() {
+	return calls.filter((request) => request.op === "sessions.message");
+}
+
+function makeFakeRetryClock(start = 1_000_000) {
+	let nowMs = start;
+	const sleeps = [];
+	return {
+		now: () => nowMs,
+		start,
+		sleeps,
+		advance(ms) {
+			nowMs += ms;
+		},
+		sleep: async (ms, signal) => {
+			sleeps.push(ms);
+			if (signal.aborted) return;
+			nowMs += ms;
+		},
+	};
+}
+
+test("isRetryableSendError retries transient codes/transport and never retries non-retryable refusals", () => {
+	const retry = (e) => module.isRetryableSendError(e);
+	assert.equal(
+		retry(new DesktopControlError(503, "busy", undefined, RUNTIME_BUSY_CODE)),
+		true,
+	);
+	assert.equal(
+		retry(
+			new DesktopControlError(
+				503,
+				"owner hop lost",
+				undefined,
+				"runtime_unreachable",
+			),
+		),
+		true,
+	);
+	assert.equal(
+		retry(
+			new DesktopControlError(
+				504,
+				"deadline",
+				undefined,
+				DESKTOP_DEADLINE_EXCEEDED_CODE,
+			),
+		),
+		true,
+	);
+	assert.equal(
+		retry(
+			new DesktopControlError(
+				null,
+				"deadline",
+				undefined,
+				DESKTOP_DEADLINE_EXCEEDED_CODE,
+			),
+		),
+		true,
+	);
+	assert.equal(
+		retry(
+			new DesktopControlError(502, "transport", undefined, "transport.failed"),
+		),
+		true,
+	);
+	assert.equal(retry(new DesktopControlError(null, "backend offline")), true);
+	assert.equal(retry(new TypeError("fetch failed")), true);
+	// Never retried: client/validation/auth/gone/conflict refusals and pairing/5xx refusals.
+	for (const status of [400, 401, 403, 404, 409, 413, 422]) {
+		assert.equal(
+			retry(new DesktopControlError(status, "refused")),
+			false,
+			`status ${status}`,
+		);
+	}
+	assert.equal(
+		retry(
+			new DesktopControlError(
+				409,
+				"switching build",
+				undefined,
+				RUNTIME_RETIRING_CODE,
+			),
+		),
+		false,
+	);
+	assert.equal(
+		retry(
+			new DesktopControlError(
+				503,
+				"plane closed",
+				undefined,
+				"pairing.plane-closed",
+			),
+		),
+		false,
+	);
+	assert.equal(
+		retry(new DesktopControlError(503, "uncoded server refusal")),
+		false,
+		"bare 503 with no retryable code is not retried",
+	);
+	assert.equal(
+		retry(
+			new DesktopControlError(
+				503,
+				"No model provider is configured yet. Connect one in Settings.",
+				undefined,
+				"runtime_unreachable",
+			),
+		),
+		false,
+		"provider configuration refusal cannot be fixed by blind retry",
+	);
+	assert.equal(retry(new UserFacingError("This chat isn't ready yet")), false);
+	assert.equal(retry(new Error("plain crash")), false);
+});
+
+for (const [label, firstError] of [
+	[
+		"runtime_unreachable",
+		new DesktopControlError(
+			503,
+			"Session owner is unavailable.",
+			undefined,
+			"runtime_unreachable",
+		),
+	],
+	[
+		"client deadline/timeout",
+		new DesktopControlError(
+			null,
+			"deadline exceeded",
+			undefined,
+			DESKTOP_DEADLINE_EXCEEDED_CODE,
+		),
+	],
+	["transport disconnect", new DesktopControlError(null, "backend offline")],
+]) {
+	test(`transient ${label} retries automatically with identical requestId and attachments`, async () => {
+		reset();
+		const clock = makeFakeRetryClock();
+		module.__setSendRetryTimingsForTests?.({
+			now: clock.now,
+			sleep: clock.sleep,
+		});
+		const richInput = {
+			...input,
+			text: "Review with media",
+			attachments: ["/tmp/notes.pdf"],
+			images: [
+				{
+					data_b64: "aGVsbG8=",
+					mime_type: "image/png",
+					origin_path: "/tmp/pic.png",
+				},
+			],
+			files: [
+				{
+					digest: "d".repeat(64),
+					mime_type: "application/pdf",
+					bytes: 12,
+					name: "n.pdf",
+				},
+			],
+		};
+		try {
+			let attempt = 0;
+			globalThis.__canonicalRequest = async (request) => {
+				calls.push(request);
+				if (request.op === "sessions.list")
+					return { sessions: [], truncated: false };
+				attempt += 1;
+				if (attempt <= 2) throw firstError;
+				return { status: "admitted" };
+			};
+			const resolved = await admitChatDraft(key, richInput, SESSION);
+			assert.equal(resolved, SESSION);
+			const sent = messageRequests();
+			assert.equal(
+				sent.length,
+				3,
+				"failed twice then succeeded on third attempt",
+			);
+			for (const req of sent) {
+				assert.deepEqual(
+					req,
+					sent[0],
+					"every retry is byte-identical to attempt 1",
+				);
+				assert.equal(req.requestId, draftRowIdOr(sent[0].requestId));
+			}
+			assert.equal(sent[0].text, "Review with media");
+			assert.deepEqual(sent[0].files, richInput.files);
+			assert.equal(
+				draftRow(),
+				undefined,
+				"accepted send retires its draft row",
+			);
+			assert.deepEqual(
+				clock.sleeps,
+				[1000, 2000],
+				"exponential backoff base 1s factor 2",
+			);
+		} finally {
+			module.__setSendRetryTimingsForTests?.(null);
+		}
+	});
+}
+
+function draftRowIdOr(fallback) {
+	return fallback;
+}
+
+test("retryable SSE admission.failed busy verdict does not abort retry and recovers", async () => {
+	reset();
+	const clock = makeFakeRetryClock();
+	module.__setSendRetryTimingsForTests?.({
+		now: clock.now,
+		sleep: clock.sleep,
+		baseDelayMs: 1000,
+		maxDelayMs: 8000,
+	});
+	const seenIds = [];
+	try {
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			seenIds.push(request.requestId);
+			if (seenIds.length === 1) {
+				// Owner refuses pre-admission and announces it over SSE while HTTP is in flight.
+				queueMicrotask(() =>
+					module.noteAdmissionFailed(
+						request.sessionId,
+						request.requestId,
+						"Runtime busy",
+						RUNTIME_BUSY_CODE,
+					),
+				);
+				throw new DesktopControlError(
+					503,
+					"Runtime busy",
+					undefined,
+					RUNTIME_BUSY_CODE,
+					0,
+				);
+			}
+			return { status: "admitted" };
+		};
+		const resolved = await admitChatDraft(key, input, SESSION);
+		assert.equal(
+			resolved,
+			SESSION,
+			"retryable busy verdict is retried rather than failing the row",
+		);
+		assert.ok(seenIds.length >= 2, "HTTP retry dispatched a second attempt");
+		assert.ok(
+			seenIds.every((id) => id === seenIds[0]),
+			"requestId never changes across retries",
+		);
+		assert.equal(draftRow(), undefined);
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+	}
+});
+
+test("non-retryable 4xx does not retry sessions.message at all", async () => {
+	for (const status of [400, 401, 404, 422]) {
+		reset();
+		let count = 0;
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			count += 1;
+			throw new DesktopControlError(status, "bad input");
+		};
+		await assert.rejects(admitChatDraft(key, input, SESSION));
+		assert.equal(count, 1, `HTTP ${status} must not be retried`);
+		assert.equal(draftRow().pending, false);
+	}
+});
+
+test("confirmDurableAdmission during backoff stops further attempts without failing the row", async () => {
+	reset();
+	let sleeps = 0;
+	let reqId = null;
+	module.__setSendRetryTimingsForTests?.({
+		sleep: async () => {
+			sleeps += 1;
+			module.confirmDurableAdmission(reqId);
+		},
+	});
+	try {
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			reqId = request.requestId;
+			throw new DesktopControlError(
+				503,
+				"unreachable",
+				undefined,
+				"runtime_unreachable",
+			);
+		};
+		const resolved = await admitChatDraft(key, input, SESSION);
+		assert.equal(
+			resolved,
+			SESSION,
+			"confirmed send resolves as accepted, not failed",
+		);
+		assert.equal(
+			sleeps,
+			1,
+			"stopped at the first backoff once confirmation landed",
+		);
+		assert.equal(
+			messageRequests().length,
+			1,
+			"no further HTTP attempt after confirmation",
+		);
+		assert.equal(draftRow(), undefined);
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+	}
+});
+
+test("~60s horizon exhaustion settles honest retryable failure and manual replay reuses requestId", async () => {
+	reset();
+	const clock = makeFakeRetryClock(5_000_000);
+	module.__setSendRetryTimingsForTests?.({
+		now: clock.now,
+		sleep: clock.sleep,
+		horizonMs: module.SEND_TRANSIENT_RETRY_HORIZON_MS,
+		baseDelayMs: module.SEND_TRANSIENT_RETRY_BASE_DELAY_MS ?? 1_000,
+		maxDelayMs: module.SEND_TRANSIENT_RETRY_MAX_DELAY_MS ?? 8_000,
+	});
+	const attemptTimes = [];
+	const seenIds = [];
+	let acceptNow = false;
+	try {
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			attemptTimes.push(clock.now() - clock.start);
+			seenIds.push(request.requestId);
+			if (!acceptNow)
+				throw new DesktopControlError(
+					503,
+					"unreachable",
+					undefined,
+					"runtime_unreachable",
+				);
+			return { status: "admitted" };
+		};
+		await assert.rejects(admitChatDraft(key, input, SESSION));
+		assert.equal(module.SEND_TRANSIENT_RETRY_HORIZON_MS ?? 60_000, 60_000);
+		assert.ok(
+			attemptTimes.length >= 5,
+			`expected several bounded attempts, got ${attemptTimes.length}`,
+		);
+		assert.ok(
+			attemptTimes.every((at) => at <= 60_000),
+			`no attempt may start past the 60s horizon: ${attemptTimes.join(",")}`,
+		);
+		assert.ok(
+			clock.sleeps.every(
+				(ms) => ms <= (module.SEND_TRANSIENT_RETRY_MAX_DELAY_MS ?? 8_000),
+			),
+		);
+		assert.deepEqual(
+			clock.sleeps.slice(0, 3),
+			[1000, 2000, 4000],
+			"1s base doubling backoff",
+		);
+
+		// Honest retryable failure (unknown class, latch held, Retry offered).
+		const failed = draftRow();
+		assert.equal(failed.pending, false);
+		assert.equal(failed.admissionAttempted, true);
+		assert.equal(failed.errorRetry, true);
+		assert.equal(failed.error, SEND_FAILURE_COPY.unconfirmed);
+		const failedRequestId = seenIds[0];
+		assert.ok(seenIds.every((id) => id === failedRequestId));
+
+		// Manual replay under the same request id lands once the runtime is back.
+		acceptNow = true;
+		const resolved = await admitChatDraft(key, input, SESSION);
+		assert.equal(resolved, SESSION);
+		const manual = messageRequests().at(-1);
+		assert.equal(
+			manual.requestId,
+			failedRequestId,
+			"manual replay keeps the original requestId",
+		);
+		assert.equal(draftRow(), undefined);
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+	}
+});
+
+test("retryable SSE admission.failed (runtime_busy) before HTTP settles retries instead of aborting", async () => {
+	reset();
+	const clock = makeFakeRetryClock(7_000_000);
+	module.__setSendRetryTimingsForTests?.({
+		now: clock.now,
+		sleep: clock.sleep,
+	});
+	try {
+		let attempt = 0;
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			attempt += 1;
+			if (attempt === 1) {
+				// SSE pre-echo busy verdict lands before HTTP responds; pre-fix code
+				// aborted retryAbort and threw immediately here.
+				module.noteAdmissionFailed(
+					request.sessionId,
+					request.requestId,
+					"Owner busy right now",
+					RUNTIME_BUSY_CODE,
+				);
+				throw new DesktopControlError(
+					503,
+					"Session owner is unreachable",
+					undefined,
+					"runtime_unreachable",
+				);
+			}
+			return { status: "admitted" };
+		};
+		const resolved = await admitChatDraft(key, input, SESSION);
+		assert.equal(resolved, SESSION);
+		const sent = messageRequests();
+		assert.equal(
+			sent.length,
+			2,
+			"retried after retryable SSE admission.failed",
+		);
+		assert.equal(sent[0].requestId, sent[1].requestId);
+		assert.equal(draftRow(), undefined);
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+	}
+});
+
+test("terminal SSE admission.failed aborts transient retries and stops further HTTP attempts", async () => {
+	reset();
+	module.__setSendRetryTimingsForTests?.({ horizonMs: 60_000 });
+	try {
+		let attempt = 0;
+		let releaseSecond;
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			attempt += 1;
+			if (attempt === 1) {
+				// Non-retryable verdict arrives while attempt 1 is in flight.
+				queueMicrotask(() =>
+					module.noteAdmissionFailed(
+						request.sessionId,
+						request.requestId,
+						"Attachment cannot be read",
+						UNREADABLE_ATTACHMENT_CODE,
+					),
+				);
+				throw new DesktopControlError(
+					503,
+					"unreachable",
+					undefined,
+					"runtime_unreachable",
+				);
+			}
+			return new Promise((resolve) => {
+				releaseSecond = resolve;
+			});
+		};
+		await assert.rejects(
+			admitChatDraft(key, input, SESSION),
+			/Attachment cannot be read|wasn't sent|couldn't/i,
+		);
+		// Give any stray retry timer/microtask a chance to fire; it must not send.
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		assert.equal(
+			messageRequests().length,
+			1,
+			"no extra HTTP attempt after terminal SSE failure",
+		);
+		if (releaseSecond) releaseSecond({ status: "admitted" });
+		assert.equal(draftRow().pending, false);
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+	}
 });
