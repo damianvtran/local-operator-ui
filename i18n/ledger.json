@@ -31716,8 +31716,26 @@
 				"date": "2026-12-26",
 				"note": "Remediated 2 MINOR orthography findings (Éstimé -> Estimé in usage_view.run_rate_key_hint and run_rate_account_hint) from audit 74e8063c46eb-rr-fr; other keys unchanged. Awaiting independent i18n-auditor re-audit."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-26",
+					"result": "clean",
+					"instance": "641015b900fc-rr2-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/641015b900fc-rr2-fr.json",
+					"receipt_sha256": "407b1e7e2fb68ca333c6722aaf4b1b0bb2820023006bb64ceaafe38a8969d95e",
+					"scope": "Re-audit of 2 corrected fr run_rate_*_hint values (delta from 74e8063c46eb-rr-fr)",
+					"note": "Re-audit clean: 'Estimé' (not 'Éstimé') verified in run_rate_key_hint and run_rate_account_hint; meaning vs en source, vous register, U+2019 apostrophe, NFC, 0-placeholder parity OK. 0 blocker, 0 major, 0 minor, 0 nit. Receipt 641015b900fc-rr2-fr."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",

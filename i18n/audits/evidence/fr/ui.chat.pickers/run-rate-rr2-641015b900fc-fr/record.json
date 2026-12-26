@@ -1,0 +1,116 @@
+{
+  "schema": 1,
+  "kind": "independent_delta_i18n_audit",
+  "audit_kind": "linguistic_and_mechanical_delta",
+  "round": 2,
+  "audit_id": "run-rate-rr2-641015b900fc-fr",
+  "audit_date": "2026-12-26",
+  "date": "2026-12-26",
+  "locale": "fr",
+  "namespace": "ui.chat.pickers",
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "641015b900fc",
+    "instance": "641015b900fc-rr2-fr",
+    "model": "openrouter/moonshotai/kimi-k3.2-flash",
+    "independence": "Independent auditor session 641015b900fc (agent i18n-auditor, fresh context); did not author or modify any translation. Remediation commit fe842dad6 was produced by a separate i18n-translator agent. Same served model is expected (subagents inherit session model); independence is by distinct agent and fresh session context.",
+    "independent_from_translator_session": true,
+    "self_audit": false,
+    "human_or_native_speaker_review_claimed": false
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "model": "openrouter/moonshotai/kimi-k3.2-flash",
+    "date": "2026-12-26",
+    "commit": "fe842dad6a8d5dfdfc290fcbb51d70723f6035f5",
+    "note": "Remediation translator recorded on the fr/ui.chat.pickers ledger row (separate i18n-translator agent from auditor session 641015b900fc); authored commit fe842dad6 fixing the 2 strings. Round-1 translation session was 0a784929258b; remediation session id not asserted here."
+  },
+  "prior_audit": {
+    "instance": "74e8063c46eb-rr-fr",
+    "receipt": "i18n/receipts/74e8063c46eb-rr-fr.json",
+    "receipt_sha256": "974687ff34c2c9180974c6bf216ef9f9c2c4cb8c040409f3b7c55887d92f6fd4",
+    "result": "clean-with-findings"
+  },
+  "base": "38654ab9741d5721efd08c9476d9b37647868ccd",
+  "head": "fe842dad6a8d5dfdfc290fcbb51d70723f6035f5",
+  "translation_commit": "fe842dad6a8d5dfdfc290fcbb51d70723f6035f5",
+  "branch": "feat/spend-run-rates",
+  "pr": 2723,
+  "scope": "Re-audit of 2 corrected fr run_rate_*_hint values (delta from 74e8063c46eb-rr-fr)",
+  "key_count": 2,
+  "reviewed_keys": [
+    "ui.chat.pickers.usage_view.run_rate_key_hint",
+    "ui.chat.pickers.usage_view.run_rate_account_hint"
+  ],
+  "unchanged_context_keys_verified": 789,
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.chat.pickers.json",
+      "sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.chat.pickers.context.json",
+      "sha256": "c1d0f0746ead2d71f0f91c36a3e5829913c6bc99c0ecc70428e90a258fa17553"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/fr/ui.chat.pickers.json",
+      "sha256": "6d33a220ae93bd008b618e4ea2ac3bc3a44ac4d6dfd6c8b5c3db5b9e55331760"
+    }
+  },
+  "style_and_glossary": [
+    {
+      "repo": "local-operator",
+      "path": "i18n/glossary.md",
+      "sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+      "commit": "9cf3b8990b5552eee7f7c3a4737e12deb3cd0c42"
+    },
+    {
+      "repo": "local-operator",
+      "path": "i18n/style-guides/fr.md",
+      "sha256": "5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7",
+      "commit": "9cf3b8990b5552eee7f7c3a4737e12deb3cd0c42"
+    }
+  ],
+  "mechanical_checks": {
+    "generate_check": "exit 0 — /Users/damian/local-operator-ui/.worktrees/spend-run-rates/src/i18n/keys.gen.ts is byte-identical to a fresh generation.",
+    "check_coverage": "exit 0 — coverage-check: ok — 11 gated language(s) over 212 namespace(s); 0 allowed key(s) remain across 0 pair(s) (shrink-only; see i18n/coverage-allowance.json).",
+    "check_duplicates": "exit 0 — check-duplicates: ok — 2783 file(s) scanned, 0 duplicate key(s)",
+    "check_strings": "exit 0 — check-strings.mjs: ok — 2199 file(s) scanned, 0 literal(s) at or below the baseline; 13 literal(s) in the data shapes, all listed in i18n/literal-allowance.json (shrink-only)",
+    "context_parity": "exit 0 — context-parity: ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json).",
+    "desktop_tests": "exit 0 — 69 passed, 0 failed in locale-parity.test.mjs",
+    "icu_parse": "exit 0 — icu-parse: ok — 2/2 fr values and 2/2 en values parsed; argument sets match (0 arguments)",
+    "ledger_check_before": "exit 1 (expected pre-audit pending row) — 2 finding(s) across 2332 ledger entries: fr/ui.chat.pickers status pending and no auditor recorded; 0 stale hashes and 0 other rows failing"
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": {
+    "blocker": [],
+    "major": [],
+    "minor": [],
+    "nit": []
+  },
+  "resolved_prior_findings": [
+    "FR-RR-01",
+    "FR-RR-02"
+  ],
+  "severity_counts": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "nit": 0
+  },
+  "verification_companion_path": "i18n/audits/evidence/fr/ui.chat.pickers/run-rate-rr2-641015b900fc-fr/verification.json",
+  "artifacts": [
+    {
+      "path": "i18n/audits/evidence/fr/ui.chat.pickers/run-rate-rr2-641015b900fc-fr/mechanical.json",
+      "sha256": "7e154908a0e50616a3e6a67c3163bda365ed3c19fc612c7616b9dd2f7ce499e0"
+    },
+    {
+      "path": "i18n/audits/evidence/fr/ui.chat.pickers/run-rate-rr2-641015b900fc-fr/report.md",
+      "sha256": "ab164a1c03dc54ab1ccd5e49a3acc1eb427771c8485abb9573094a31c66b445c"
+    }
+  ],
+  "not_executed": [
+    "No rendered-frame or live-app screenshot was taken for this two-string hover-tooltip re-audit by the i18n auditor; verification is source-level (ICU AST parse, placeholder parity, NFC, character/bidi scan) and linguistic plus mechanical i18n gates. String lengths are unchanged from round 1 (only initial accent removed). Designer visual-fit review of the surrounding footer is unaffected."
+  ]
+}

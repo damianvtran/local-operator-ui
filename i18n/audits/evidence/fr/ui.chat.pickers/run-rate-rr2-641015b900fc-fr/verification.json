@@ -1,0 +1,114 @@
+{
+  "schema": 1,
+  "date": "2026-12-26",
+  "locale": "fr",
+  "namespace": "ui.chat.pickers",
+  "description": "Real post-assembly executions and self-contained hash verification. Companion file: intentionally not referenced by sha256 inside record.json or the receipt, so writing it after ledger-check cannot create a circular hash or mutate an immutable receipt.",
+  "ledger_assemble": {
+    "command": "node scripts/i18n/ledger-assemble.mjs ... (full argv recorded in argv field)",
+    "argv": [
+      "node",
+      "scripts/i18n/ledger-assemble.mjs",
+      "--locale",
+      "fr",
+      "--file",
+      "src/i18n/catalogues/fr/ui.chat.pickers.json",
+      "--auditor-instance",
+      "641015b900fc-rr2-fr",
+      "--auditor-model",
+      "openrouter/moonshotai/kimi-k3.2-flash",
+      "--result",
+      "clean",
+      "--receipt",
+      "/Users/damian/.local-operator/sessions/09b31a756aba/scratchpad/fr-rr2-receipt.json",
+      "--date",
+      "2026-12-26",
+      "--scope",
+      "Re-audit of 2 corrected fr run_rate_*_hint values (delta from 74e8063c46eb-rr-fr)",
+      "--note",
+      "Re-audit clean: 'Estimé' (not 'Éstimé') verified in run_rate_key_hint and run_rate_account_hint; meaning vs en source, vous register, U+2019 apostrophe, NFC, 0-placeholder parity OK. 0 blocker, 0 major, 0 minor, 0 nit. Receipt 641015b900fc-rr2-fr."
+    ],
+    "exit_code": 0,
+    "stdout": "ledger-assemble: fr/ui.chat.pickers -> status audited | clean, 0 blocker, 0 major, 0 minor, 0 nit\n",
+    "stderr": "",
+    "duration_s": 0.393,
+    "ledger_note_chars": 247
+  },
+  "ledger_check_after": {
+    "command": "node scripts/i18n/ledger-check.mjs",
+    "argv": [
+      "node",
+      "scripts/i18n/ledger-check.mjs"
+    ],
+    "exit_code": 0,
+    "stdout": "ledger-check: ok — 2332 entr(ies) complete, fresh and independently audited\n",
+    "stderr": "",
+    "duration_s": 22.611
+  },
+  "check_coverage_after": {
+    "command": "node scripts/i18n/check-coverage.mjs",
+    "argv": [
+      "node",
+      "scripts/i18n/check-coverage.mjs"
+    ],
+    "exit_code": 0,
+    "stdout": "coverage-check: ok — 11 gated language(s) over 212 namespace(s); 0 allowed key(s) remain across 0 pair(s) (shrink-only; see i18n/coverage-allowance.json).\n",
+    "stderr": "",
+    "duration_s": 8.175
+  },
+  "check_duplicates_after": {
+    "command": "node scripts/i18n/check-duplicates.mjs",
+    "argv": [
+      "node",
+      "scripts/i18n/check-duplicates.mjs"
+    ],
+    "exit_code": 0,
+    "stdout": "check-duplicates: ok — 2783 file(s) scanned, 0 duplicate key(s)\n",
+    "stderr": "",
+    "duration_s": 6.632
+  },
+  "check_strings_after": {
+    "command": "node scripts/i18n/check-strings.mjs",
+    "argv": [
+      "node",
+      "scripts/i18n/check-strings.mjs"
+    ],
+    "exit_code": 0,
+    "stdout": "check-strings.mjs: ok — 2199 file(s) scanned, 0 literal(s) at or below the baseline; 13 literal(s) in the data shapes, all listed in i18n/literal-allowance.json (shrink-only)\n",
+    "stderr": "",
+    "duration_s": 41.787
+  },
+  "context_parity_after": {
+    "command": "node scripts/i18n/context-parity.mjs",
+    "argv": [
+      "node",
+      "scripts/i18n/context-parity.mjs"
+    ],
+    "exit_code": 0,
+    "stdout": "context-parity: ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json).\n",
+    "stderr": "",
+    "duration_s": 2.198
+  },
+  "desktop_tests_after": {
+    "command": "node scripts/run-desktop-tests.mjs scripts/i18n/locale-parity.test.mjs",
+    "argv": [
+      "node",
+      "scripts/run-desktop-tests.mjs",
+      "scripts/i18n/locale-parity.test.mjs"
+    ],
+    "exit_code": 0,
+    "stdout": "desktop tests: 1 file, concurrency 7 (cpu share 0.5 of 14 cores; 6.3 GB available)\ndesktop tests: memory bound 9.5 GB for the test process group (max(9728 MB floor, 25% of 36864 MB RAM), capped at 62.5%); sampled every 2s on max(footprint, rss)\ndesktop tests: per-lane bound 25 min (default, above the 18.7-minute healthy CI suite that bounds every lane it runs — a stall in a lane first seen late can still outrun the job cap); sampled every 5s over the suite's process group\nno-hardlink-write: guarding 56 fs entry points — a write through a shared inode will be refused\n✔ the English source is non-empty (the guard would pass vacuously otherwise) (262.063834ms)\n✔ [ar] ships at least one message (not an empty claim) (259.737292ms)\n✔ [ar] defines each key in at most one namespace file (245.512041ms)\n✔ [ar] carries EVERY key of each namespace file it ships (577.5395ms)\n✔ [ar] names only keys the English source defines (338.813083ms)\n✔ [ar] preserves every ICU placeholder from the English source (1172.1365ms)\n✔ [ar] is not an English stub (no value identical to the source) (486.206166ms)\n✔ [es] ships at least one message (not an empty claim) (191.520042ms)\n✔ [es] defines each key in at most one namespace file (116.156292ms)\n✔ [es] carries EVERY key of each namespace file it ships (587.378667ms)\n✔ [es] names only keys the English source defines (205.575542ms)\n✔ [es] preserves every ICU placeholder from the English source (517.237375ms)\n✔ [es] is not an English stub (no value identical to the source) (256.644792ms)\n✔ [fr] ships at least one message (not an empty claim) (95.218209ms)\n✔ [fr] defines each key in at most one namespace file (469.378375ms)\n✔ [fr] carries EVERY key of each namespace file it ships (396.252083ms)\n✔ [fr] names only keys the English source defines (653.642333ms)\n✔ [fr] preserves every ICU placeholder from the English source (1328.720709ms)\n✔ [fr] is not an English stub (no value identical to the source) (617.309667ms)\n✔ [hi] ships at least one message (not an empty claim) (626.410667ms)\n✔ [hi] defines each key in at most one namespace file (338.618125ms)\n✔ [hi] carries EVERY key of each namespace file it ships (1268.939291ms)\n✔ [hi] names only keys the English source defines (348.141292ms)\n✔ [hi] preserves every ICU placeholder from the English source (1022.833916ms)\n✔ [hi] is not an English stub (no value identical to the source) (301.024625ms)\n✔ [ko] ships at least one message (not an empty claim) (342.231ms)\n✔ [ko] defines each key in at most one namespace file (582.503916ms)\n✔ [ko] carries EVERY key of each namespace file it ships (965.8475ms)\n✔ [ko] names only keys the English source defines (107.261292ms)\n✔ [ko] preserves every ICU placeholder from the English source (462.496708ms)\n✔ [ko] is not an English stub (no value identical to the source) (286.5145ms)\n✔ [pt] ships at least one message (not an empty claim) (668.181541ms)\n✔ [pt] defines each key in at most one namespace file (89.762916ms)\n✔ [pt] carries EVERY key of each namespace file it ships (689.988583ms)\n✔ [pt] names only keys the English source defines (240.282167ms)\n✔ [pt] preserves every ICU placeholder from the English source (547.710083ms)\n✔ [pt] is not an English stub (no value identical to the source) (242.820833ms)\n✔ [ru] ships at least one message (not an empty claim) (434.285375ms)\n✔ [ru] defines each key in at most one namespace file (287.80925ms)\n✔ [ru] carries EVERY key of each namespace file it ships (639.262042ms)\n✔ [ru] names only keys the English source defines (276.76225ms)\n✔ [ru] preserves every ICU placeholder from the English source (607.72525ms)\n✔ [ru] is not an English stub (no value identical to the source) (71.1215ms)\n✔ [uk] ships at least one message (not an empty claim) (651.598625ms)\n✔ [uk] defines each key in at most one namespace file (231.855208ms)\n✔ [uk] carries EVERY key of each namespace file it ships (820.161166ms)\n✔ [uk] names only keys the English source defines (461.729958ms)\n✔ [uk] preserves every ICU placeholder from the English source (262.44075ms)\n✔ [uk] is not an English stub (no value identical to the source) (410.75ms)\n✔ [ur] ships at least one message (not an empty claim) (712.288791ms)\n✔ [ur] defines each key in at most one namespace file (622.42125ms)\n✔ [ur] carries EVERY key of each namespace file it ships (720.527416ms)\n✔ [ur] names only keys the English source defines (429.129792ms)\n✔ [ur] preserves every ICU placeholder from the English source (286.289125ms)\n✔ [ur] is not an English stub (no value identical to the source) (315.877833ms)\n✔ [vi] ships at least one message (not an empty claim) (427.160333ms)\n✔ [vi] defines each key in at most one namespace file (62.725667ms)\n✔ [vi] carries EVERY key of each namespace file it ships (464.487125ms)\n✔ [vi] names only keys the English source defines (261.814667ms)\n✔ [vi] preserves every ICU placeholder from the English source (220.383ms)\n✔ [vi] is not an English stub (no value identical to the source) (130.053375ms)\n✔ [zh-CN] ships at least one message (not an empty claim) (702.597042ms)\n✔ [zh-CN] defines each key in at most one namespace file (55.430083ms)\n✔ [zh-CN] carries EVERY key of each namespace file it ships (237.603792ms)\n✔ [zh-CN] names only keys the English source defines (178.159958ms)\n✔ [zh-CN] preserves every ICU placeholder from the English source (278.326667ms)\n✔ [zh-CN] is not an English stub (no value identical to the source) (123.552167ms)\n✔ the audited French metadata label exemption stays locale- and key-scoped (18.26125ms)\n✔ a locale-scoped identical-value exemption does not exempt another locale (0.194833ms)\nℹ tests 69\nℹ suites 0\nℹ pass 69\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 30126.941208\n",
+    "stderr": "",
+    "duration_s": 34.505
+  },
+  "self_consistency": {
+    "record_sha256_matches_receipt": true,
+    "report_sha256_matches_receipt_and_record": true,
+    "mechanical_sha256_matches_receipt_and_record": true,
+    "receipt_sha256": "407b1e7e2fb68ca333c6722aaf4b1b0bb2820023006bb64ceaafe38a8969d95e",
+    "receipt_sha256_matches_ledger_row": true,
+    "receipt_repo_copy_matches_scratch_bytes": true,
+    "catalogue_files_untouched_by_auditor": true,
+    "all_six_post_assembly_gates_exit_0": true
+  }
+}
