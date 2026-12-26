@@ -119,8 +119,11 @@ export function anchorUncovered(element: HTMLElement): boolean {
 	return hit !== null && (hit === element || element.contains(hit));
 }
 
-/** The window is foreground and focused (the renderer's half of the guard). */
-const foreground = (): boolean =>
+/**
+ * The window is foreground and focused (the renderer's half of the guard).
+ * Shared by the session-level read sync so both paths use one predicate.
+ */
+export const foreground = (): boolean =>
 	document.visibilityState === "visible" && document.hasFocus();
 
 export type InViewPost = (batch: {
