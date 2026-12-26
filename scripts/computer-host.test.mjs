@@ -6945,6 +6945,9 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		...(options.voiceVerifyingWatchdogMs !== undefined
 			? { voiceVerifyingWatchdogMs: options.voiceVerifyingWatchdogMs }
 			: {}),
+		...(options.assistantReplyTimeoutMs !== undefined
+			? { assistantReplyTimeoutMs: options.assistantReplyTimeoutMs }
+			: {}),
 		...(options.now ? { now: options.now } : {}),
 		log: {
 			info: (line) => h.info.push(line),
@@ -21129,5 +21132,201 @@ test("Voice HUD watchdog: expiry relays listening while a direct turn is running
 		},
 		true,
 		{ voiceVerifyingWatchdogMs: 150 },
+	);
+});
+
+// Voice HUD residual A: a hung provider turn is silent. `ASSISTANT_REPLY_TIMEOUT_MS`
+// (120 s) settles the observed turn with no answer; the Pill's working/"Thinking…"
+// card simply vanished and the user never got an outcome. The reply-timeout settle
+// now carries `timedOut` so the live voice path shows the same self-dismissing
+// `voice_lock.refused.generic` retry note the daemon's `turn_timeout` uses.
+test("Live voice: a hung turn that hits the reply timeout shows the retry note after settling instead of vanishing", async () => {
+	await withRoutedMic(
+		async (h) => {
+			const binding = "synthetic-reply-timeout";
+			const conn = await h.startLive(binding);
+			const sse = [];
+			h.holdAnswer = (res) => sse.push(res);
+			conn.sendJson({
+				type: "transcript.admitted",
+				episode_id: 61,
+				segment_seq: 1,
+				text: "Open Slack.",
+				admission: { admitted: true },
+			});
+			await waitUntil(() => h.cues().includes("working"), 5_000, "working cue");
+			await waitUntil(() => sse.length === 1, 5_000, "held SSE response");
+			// The 180 ms thinking fallback is all the provider ever gives: no delta,
+			// no `computer_hud_display`, no answer.
+			await waitUntil(
+				() => h.hudDisplayCalls.length === 1,
+				5_000,
+				"thinking fallback card",
+			);
+			assert.equal(h.hudDisplayCalls[0].state, "streaming");
+			assert.equal(h.hudDisplayCalls[0].text, "");
+			await waitUntil(
+				() => h.cues().includes("refused"),
+				5_000,
+				"reply-timeout retry note",
+			);
+			assert.deepEqual(
+				h.cues(),
+				["working", "settled", "refused"],
+				"settle first, then the note — the order the daemon turn_timeout path relays",
+			);
+			const refused = h.cueCalls.filter((c) => c.cue === "refused");
+			assert.equal(refused.length, 1);
+			assert.equal(refused[0].code, "reply_timeout");
+			assert.equal(refused[0].binding_id, binding);
+			assert.equal(
+				h.hudDisplayCalls.filter((c) => c.state !== "streaming").length,
+				0,
+				"there was no answer: the note is the outcome",
+			);
+			assert.equal(
+				h.manager.activeDirectTasks.size,
+				0,
+				"the hung turn is over",
+			);
+		},
+		true,
+		{ assistantReplyTimeoutMs: 250 },
+	);
+});
+
+// Voice HUD residual C: a follow-up admitted while an earlier turn is still running
+// is queued onto that run (steer), so its answer can only arrive after the run ends.
+// Its observer used to take the reply-timeout settle on its own 120 s budget: the
+// Pill settled and the queued answer, arriving later, had no observer left. A queued
+// follow-up now keeps its observation through the reply timeout.
+const QUEUED_STEER_FRAME = (payload) =>
+	`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+async function startQueuedSteerBehindHungTurn(h) {
+	const binding = "synthetic-queued-steer";
+	const conn = await h.startLive(binding);
+	const sse = [];
+	h.holdAnswer = (res) => sse.push(res);
+	conn.sendJson({
+		type: "transcript.admitted",
+		episode_id: 71,
+		segment_seq: 1,
+		text: "Open Slack.",
+		admission: { admitted: true },
+	});
+	await waitUntil(() => h.cues().includes("working"), 5_000, "first working");
+	await waitUntil(() => sse.length === 1, 5_000, "held SSE response");
+	// The user speaks again while turn 1 is still running: admitted as a steer
+	// onto the running turn.
+	conn.sendJson({ type: "status", state: "speech_detected", episode_id: 72 });
+	conn.sendJson({ type: "status", state: "verifying", episode_id: 72 });
+	conn.sendJson({
+		type: "transcript.admitted",
+		episode_id: 72,
+		segment_seq: 2,
+		text: "go to the general channel",
+		admission: { admitted: true },
+	});
+	await waitUntil(
+		() => h.cueCalls.filter((c) => c.cue === "working").length === 2,
+		5_000,
+		"steer working cue",
+	);
+	return { binding, stream: sse[0] };
+}
+
+test("Live voice: a follow-up steered behind a hung turn keeps its answer past the reply timeout", async () => {
+	await withRoutedMic(
+		async (h) => {
+			const { binding, stream } = await startQueuedSteerBehindHungTurn(h);
+			// The timeout window passes with no answer yet: the note (fix) or a
+			// silent settle (base) marks that the queued observer reached it.
+			await waitUntil(
+				() => h.cues().includes("refused") || h.cues().includes("settled"),
+				5_000,
+				"reply timeout reached",
+			);
+			// The run ends and publishes the queued follow-up's answer.
+			stream.write(
+				QUEUED_STEER_FRAME({
+					type: "message_end",
+					message: {
+						role: "assistant",
+						id: "reply-72",
+						content: "Opened #general.",
+					},
+				}) + QUEUED_STEER_FRAME({ type: "agent_end" }),
+			);
+			await waitUntil(
+				() => h.manager.activeDirectTasks.size === 0,
+				5_000,
+				"turn settles on the queued answer",
+			);
+			const terminal = () =>
+				h.hudDisplayCalls.filter((c) => c.state !== "streaming");
+			assert.equal(
+				terminal().length,
+				1,
+				"the follow-up answer reaches the HUD exactly once",
+			);
+			assert.equal(terminal()[0].text, "Opened #general.");
+			assert.equal(terminal()[0].announce, true);
+			assert.equal(terminal()[0].binding_id, binding);
+			await new Promise((r) => setTimeout(r, 400));
+			assert.equal(
+				terminal().length,
+				1,
+				"and still exactly once after the next timeout window",
+			);
+			assert.equal(
+				h.cueCalls.some(
+					(c) => c.cue === "refused" && c.code === "reply_timeout",
+				),
+				true,
+				"the queued follow-up's timeout shows the retry note instead of silence",
+			);
+			assert.equal(
+				h.cues().includes("settled"),
+				false,
+				"the answer is the outcome: no silent settle before or after it",
+			);
+		},
+		true,
+		{ assistantReplyTimeoutMs: 250 },
+	);
+});
+
+test("Live voice: a queued follow-up behind a hung turn shows the retry note once and never settles the Pill", async () => {
+	await withRoutedMic(
+		async (h) => {
+			const { binding } = await startQueuedSteerBehindHungTurn(h);
+			await waitUntil(
+				() => h.cueCalls.some((c) => c.cue === "refused"),
+				5_000,
+				"queued follow-up retry note",
+			);
+			const refused = h.cueCalls.filter((c) => c.cue === "refused");
+			assert.equal(refused.length, 1);
+			assert.equal(refused[0].code, "reply_timeout");
+			assert.equal(refused[0].binding_id, binding);
+			assert.equal(
+				h.cues().includes("settled"),
+				false,
+				"a queued follow-up's timeout must not settle the Pill",
+			);
+			// Several more timeout windows pass with still no answer: the note is
+			// shown once and the observer stays attached.
+			await new Promise((r) => setTimeout(r, 700));
+			assert.equal(
+				h.cueCalls.filter((c) => c.cue === "refused").length,
+				1,
+				"the retry note is shown once per queued turn",
+			);
+			assert.equal(h.cues().includes("settled"), false);
+			assert.equal(h.manager.activeDirectTasks.size, 1);
+		},
+		true,
+		{ assistantReplyTimeoutMs: 250 },
 	);
 });

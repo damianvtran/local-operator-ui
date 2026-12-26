@@ -42,6 +42,12 @@ import {
 
 const TRAILING_SLASH_RE = /\/$/;
 export const THINKING_FALLBACK_DELAY_MS = 180;
+/**
+ * Diagnostic code for the retry note shown when the assistant reply timeout ends a
+ * voice turn with nothing to display. The companion renders `voice_lock.refused.generic`
+ * for every code except `approval_pending`, so this adds no localized copy.
+ */
+const VOICE_REPLY_TIMEOUT_NOTE_CODE = "reply_timeout";
 
 export interface HudStepLabels {
 	thinking: string;
@@ -53,6 +59,8 @@ export interface HudStepLabels {
 export interface ObserveTurnOutcome {
 	answered: boolean;
 	terminalRun: boolean;
+	/** The reply timeout ended the observation with nothing shown. */
+	timedOut: boolean;
 }
 
 export const DEFAULT_HUD_STEP_LABELS: HudStepLabels = {
@@ -256,6 +264,12 @@ export interface TurnDispatcherDeps {
 		relay: BackendRelay;
 		signal: AbortSignal;
 	}) => Promise<void> | void;
+	/**
+	 * Show the existing self-dismissing "not sent, try again" note for a voice turn
+	 * that ended without an answer (`POST /voice/cue(refused)`). The host owns the
+	 * note copy and throttle so no new localized strings are needed.
+	 */
+	noteVoiceOutcome?: (bindingId: string, code: string) => void;
 	/** Optional localized HUD step fallback labels (`Thinking…`, `Working…`, `Updating…`). */
 	getHudStepLabels?: () => HudStepLabels;
 	thinkingFallbackDelayMs?: number;
@@ -621,11 +635,19 @@ export class ComputerTurnDispatcher {
 		 */
 		beforeFirstDisplay?: Promise<unknown>;
 		beforeFinalDisplay?: () => Promise<boolean>;
+		/**
+		 * Voice follow-up queued onto a still-running turn: keep observing through
+		 * the reply timeout so its later answer still reaches the HUD.
+		 */
+		retainOnReplyTimeout?: boolean;
+		/** Invoked once when that retained observation reaches its reply timeout. */
+		onReplyTimeout?: () => void;
 	}): Promise<ObserveTurnOutcome> {
 		const outcome = (
 			answered: boolean,
 			terminalRun = false,
-		): ObserveTurnOutcome => ({ answered, terminalRun });
+			timedOut = false,
+		): ObserveTurnOutcome => ({ answered, terminalRun, timedOut });
 		const {
 			bindingId,
 			requestId,
@@ -638,6 +660,8 @@ export class ComputerTurnDispatcher {
 			owner,
 			beforeFirstDisplay,
 			beforeFinalDisplay,
+			retainOnReplyTimeout,
+			onReplyTimeout,
 		} = params;
 		// An old POST can finish while the next utterance is being evaluated.
 		// Keep its own early frames fenced until refusal, or exit on supersession.
@@ -754,6 +778,8 @@ export class ComputerTurnDispatcher {
 				signal: task.controller.signal,
 				userPrompt,
 				isSteer,
+				...(retainOnReplyTimeout ? { retainOnReplyTimeout: true } : {}),
+				...(onReplyTimeout ? { onReplyTimeout } : {}),
 				onStreamingDelta: (deltaText) => {
 					this.clearThinkingTimer(bindingId);
 					if (
@@ -955,7 +981,13 @@ export class ComputerTurnDispatcher {
 			if (!assistantReply) {
 				// Nothing to show. Only the run's own end (`terminalRun`) may tell the
 				// caller to settle the Pill; a mid-run release must leave it alone.
-				return outcome(false, settled?.terminalRun === true);
+				// `timedOut` marks the reply-timeout settle, where silence would read
+				// as the working card simply vanishing.
+				return outcome(
+					false,
+					settled?.terminalRun === true,
+					settled?.timedOut === true,
+				);
 			}
 			if (beforeFinalDisplay) {
 				const ok = await beforeFinalDisplay();
@@ -1344,6 +1376,10 @@ export class ComputerTurnDispatcher {
 					hasLiveTask ||
 					this.deps.streamManager.isStreaming ||
 					activeWorkerId !== null;
+				// A queued admission: this utterance waits behind a turn already running,
+				// so its answer can only arrive after that run ends (a lingering
+				// `isStreaming` flag alone is not a running turn).
+				const queuedBehindRunningTurn = hasLiveTask || activeWorkerId !== null;
 
 				// D7 + FIFO safety: when a turn is already active (or held under barge-in),
 				// evaluate admission BEFORE advancing turnSeq/replacing `activeDirectTasks`
@@ -1496,6 +1532,20 @@ export class ComputerTurnDispatcher {
 							syncReply,
 							isSteer,
 							owner: null,
+							// Same queued-follow-up rule as the live path: a steer
+							// admitted while an earlier turn runs must keep its answer
+							// past the reply timeout, with the retry note once.
+							...(queuedBehindRunningTurn
+								? {
+										retainOnReplyTimeout: true,
+										onReplyTimeout: () => {
+											this.deps.noteVoiceOutcome?.(
+												bindingId,
+												VOICE_REPLY_TIMEOUT_NOTE_CODE,
+											);
+										},
+									}
+								: {}),
 							beforeFirstDisplay: ackPromise,
 						});
 					} finally {
@@ -1562,6 +1612,13 @@ export class ComputerTurnDispatcher {
 			this.deps.streamManager.isStreaming ||
 			activeWorkerId !== null ||
 			this.activeDirectTasks.has(bindingId);
+		// A queued admission: this utterance waits behind a turn already running,
+		// so its answer can only arrive after that run ends (a lingering
+		// `isStreaming` flag alone is not a running turn).
+		const currentTask = this.activeDirectTasks.get(bindingId);
+		const queuedBehindRunningTurn =
+			activeWorkerId !== null ||
+			(currentTask !== undefined && !currentTask.controller.signal.aborted);
 
 		// Stage B admission supersedes any lingering Stage A utterance queue on this binding.
 		this.abortQueuedStageAUtterances(bindingId);
@@ -1637,6 +1694,7 @@ export class ComputerTurnDispatcher {
 			let outcome: ObserveTurnOutcome = {
 				answered: false,
 				terminalRun: false,
+				timedOut: false,
 			};
 			let workingResult: "applied" | "stale" | "unsupported" = "applied";
 			try {
@@ -1654,6 +1712,21 @@ export class ComputerTurnDispatcher {
 					syncReply,
 					isSteer,
 					owner,
+					// A follow-up admitted while this turn is still running is queued onto
+					// the run, so the reply timeout must not abandon its answer; instead
+					// show the retry note once and keep observing (the `refused` cue leaves
+					// the working request current, so the late card still lands).
+					...(queuedBehindRunningTurn
+						? {
+								retainOnReplyTimeout: true,
+								onReplyTimeout: () => {
+									this.deps.noteVoiceOutcome?.(
+										bindingId,
+										VOICE_REPLY_TIMEOUT_NOTE_CODE,
+									);
+								},
+							}
+						: {}),
 					// CODE-W2-2: Chain ALL `/hud/display` writes behind `workingCuePromise` so fast
 					// Stage B `computer_hud_display` / delta frames NEVER overtake `POST /voice/cue(working)`.
 					beforeFirstDisplay: workingCuePromise,
@@ -1693,6 +1766,16 @@ export class ComputerTurnDispatcher {
 						requestId,
 						task,
 					});
+					if (outcome.timedOut) {
+						// The reply timeout ended a turn that had nothing to show: the
+						// working card would just vanish. After the settle, surface the
+						// same self-dismissing retry note the daemon's `turn_timeout`
+						// uses, in the order the daemon path relays it (settle, note).
+						this.deps.noteVoiceOutcome?.(
+							bindingId,
+							VOICE_REPLY_TIMEOUT_NOTE_CODE,
+						);
+					}
 				}
 			}
 		});
