@@ -252,8 +252,98 @@ test("the runtime Dock, tray, installer and fallback reuse the matching launcher
 		["build/tray-icon.png", 16],
 		["build/tray-icon@2x.png", 32],
 		["src/renderer/src/assets/icon.png", 256],
+		["src/renderer/src/assets/favicon-32x32.png", 32],
+		["src/renderer/src/assets/favicon-48x48.png", 48],
 	]) {
 		checkPng(readFileSync(join(REPO, file)), size);
+	}
+});
+
+const LINK_TAG_RE = /<link\b[^>]*>/g;
+const LINK_ATTR_RE = /([a-zA-Z-]+)\s*=\s*"([^"]*)"/g;
+const CSP_META_RE = /<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*>/;
+const WHITESPACE_RE = /\s+/;
+const CSP_IMG_SRC_RE = /img-src\s+([^;"]*)/;
+
+function parseLinkTags(html) {
+	return [...html.matchAll(LINK_TAG_RE)].map(([tag]) => {
+		const attrs = {};
+		for (const m of tag.matchAll(LINK_ATTR_RE)) {
+			attrs[m[1].toLowerCase()] = m[2];
+		}
+		return attrs;
+	});
+}
+
+test("renderer and installer declare native 32px-first favicon links in candidate order", () => {
+	const expected = [
+		{
+			href: "./src/assets/favicon-32x32.png",
+			type: "image/png",
+			sizes: "32x32",
+		},
+		{
+			href: "./src/assets/favicon-48x48.png",
+			type: "image/png",
+			sizes: "48x48",
+		},
+		{
+			href: "./src/assets/favicon.ico",
+			type: "image/x-icon",
+			sizes: "16x16 32x32 48x48",
+		},
+	];
+
+	for (const page of [
+		"src/renderer/index.html",
+		"src/renderer/installer.html",
+	]) {
+		const html = readFileSync(join(REPO, page), "utf8");
+		const links = parseLinkTags(html);
+		const iconLinks = links.filter((attrs) =>
+			(attrs.rel ?? "").toLowerCase().split(WHITESPACE_RE).includes("icon"),
+		);
+
+		assert.deepEqual(
+			iconLinks.map(({ href, type, sizes }) => ({ href, type, sizes })),
+			expected,
+			`${page} must declare exact 32px PNG, 48px PNG, ICO favicon links in order`,
+		);
+
+		for (const link of iconLinks) {
+			assert.ok(link.type, `icon link missing type in ${page}: ${link.href}`);
+			assert.ok(link.sizes, `icon link missing sizes in ${page}: ${link.href}`);
+			// A standalone favicon-16x16.png URL sorts before favicon-32x32.png
+			// lexicographically, so TabFaviconStore would pick 16 px art on tabs.
+			assert.notEqual(
+				link.sizes.trim(),
+				"16x16",
+				`standalone 16x16 icon link in ${page}: ${link.href}`,
+			);
+		}
+
+		// Chromium's page-favicon-updated sorts icon URLs lexicographically by URL
+		// string, not by link order, and TabFaviconStore takes the first candidate
+		// it can decode without upscaling. `-` (0x2d) sorts before `.` (0x2e), so
+		// favicon-32x32.png leads both favicon-48x48.png and favicon.ico.
+		const base = new URL("file:///app/out/renderer/index.html");
+		const sorted = iconLinks
+			.map((link) => new URL(link.href, base).href)
+			.sort();
+		assert.equal(
+			new URL(sorted[0]).pathname.split("/").pop(),
+			"favicon-32x32.png",
+			`${page} lexicographic favicon candidate order: ${sorted.join(", ")}`,
+		);
+
+		// Bundled favicons load from the document's own origin under file:// or
+		// the packaged origin, so img-src must admit 'self'.
+		const cspTag = html.match(CSP_META_RE)?.[0] ?? "";
+		const imgSrc = cspTag.match(CSP_IMG_SRC_RE)?.[1] ?? "";
+		assert.ok(
+			imgSrc.split(WHITESPACE_RE).includes("'self'"),
+			`${page} CSP img-src must permit bundled 'self' favicons (got: ${imgSrc})`,
+		);
 	}
 });
 
