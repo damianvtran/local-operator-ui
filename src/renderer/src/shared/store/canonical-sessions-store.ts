@@ -3047,6 +3047,10 @@ const CONFIRMED_ADMISSIONS_MAX = 64;
 const earlyAdmittedDrafts = new Map<string, EarlyAdmittedSnapshot>();
 const backgroundAdmissions = new Map<string, BackgroundAdmission>();
 const confirmedAdmissions = new Set<string>();
+// Inner `withBusyResends` sleeps only listen to their AbortSignal, not
+// `confirmedAdmissions`. Registered per in-flight HTTP runner so
+// `confirmDurableAdmission` stops inner busy loops too, not just outer backoff.
+const inflightHttpAdmissionAborts = new Map<string, Set<AbortController>>();
 
 function perRequestDraftKey(sessionId: string, requestId: string): string {
 	return `send:${sessionId}:${requestId}`; // i18n: ignore opaque internal draft store key
@@ -3326,6 +3330,11 @@ export function isTrackedAdmissionId(requestId: string): boolean {
 export function confirmDurableAdmission(requestId: string): void {
 	if (!requestId) return;
 	recordConfirmedAdmission(requestId);
+	const httpAborts = inflightHttpAdmissionAborts.get(requestId);
+	if (httpAborts) {
+		inflightHttpAdmissionAborts.delete(requestId);
+		for (const controller of httpAborts) controller.abort();
+	}
 	const bg = backgroundAdmissions.get(requestId);
 	if (bg) {
 		bg.settled = true;
@@ -3430,6 +3439,10 @@ export function __resetAdmissionSignals(): void {
 		bg.retryAbort.abort();
 	}
 	backgroundAdmissions.clear();
+	for (const controllers of inflightHttpAdmissionAborts.values()) {
+		for (const controller of controllers) controller.abort();
+	}
+	inflightHttpAdmissionAborts.clear();
 	admissionWaiters.clear();
 	earlyAdmissionVerdicts.clear();
 	earlyAdmittedDrafts.clear();
@@ -3582,52 +3595,76 @@ async function runMessageAdmissionHttp(
 	signal: AbortSignal,
 ): Promise<unknown> {
 	const timings = sendRetryTimings;
+	// Child controller shared by inner `withBusyResends` and outer backoff so
+	// durable confirmation interrupts BOTH loops immediately. Callers already
+	// treat an abort on a `confirmedAdmissions` request as settled, never failed.
+	const loopAbort = new AbortController();
+	const onOuterAbort = () => loopAbort.abort();
+	if (signal.aborted) loopAbort.abort();
+	else signal.addEventListener("abort", onOuterAbort, { once: true });
+	let controllers = inflightHttpAdmissionAborts.get(request.requestId);
+	if (!controllers) {
+		controllers = new Set();
+		inflightHttpAdmissionAborts.set(request.requestId, controllers);
+	}
+	controllers.add(loopAbort);
+	const loopSignal = loopAbort.signal;
 	let deadlineAt: number | null = null;
 	let step = 0;
-	for (;;) {
-		if (signal.aborted || confirmedAdmissions.has(request.requestId)) {
-			throw sendAbortError();
-		}
-		try {
-			return await withBusyResends(
-				() => desktopResult<unknown>(request),
-				signal,
-			);
-		} catch (error) {
-			if (signal.aborted || confirmedAdmissions.has(request.requestId)) {
+	try {
+		for (;;) {
+			if (loopSignal.aborted || confirmedAdmissions.has(request.requestId)) {
 				throw sendAbortError();
 			}
-			if (!isRetryableSendError(error)) throw error;
-			if (deadlineAt === null) {
-				deadlineAt = timings.now() + timings.horizonMs;
-			}
-			const remainingMs = deadlineAt - timings.now();
-			if (remainingMs <= 0) throw error;
-			const expBackoff = Math.min(
-				timings.maxDelayMs,
-				timings.baseDelayMs * 2 ** step,
-			);
-			const retryAfterMs =
-				error instanceof DesktopControlError &&
-				typeof error.retryAfterMs === "number" &&
-				Number.isFinite(error.retryAfterMs)
-					? Math.max(0, error.retryAfterMs)
-					: 0;
-			const delayMs = Math.max(
-				0,
-				Math.min(
-					remainingMs,
+			try {
+				return await withBusyResends(
+					() => desktopResult<unknown>(request),
+					loopSignal,
+				);
+			} catch (error) {
+				if (loopSignal.aborted || confirmedAdmissions.has(request.requestId)) {
+					throw sendAbortError();
+				}
+				if (!isRetryableSendError(error)) throw error;
+				if (deadlineAt === null) {
+					deadlineAt = timings.now() + timings.horizonMs;
+				}
+				const remainingMs = deadlineAt - timings.now();
+				if (remainingMs <= 0) throw error;
+				const expBackoff = Math.min(
 					timings.maxDelayMs,
-					Math.max(expBackoff, retryAfterMs),
-				),
-			);
-			await timings.sleep(delayMs, signal);
-			if (signal.aborted || confirmedAdmissions.has(request.requestId)) {
-				throw sendAbortError();
+					timings.baseDelayMs * 2 ** step,
+				);
+				const retryAfterMs =
+					error instanceof DesktopControlError &&
+					typeof error.retryAfterMs === "number" &&
+					Number.isFinite(error.retryAfterMs)
+						? Math.max(0, error.retryAfterMs)
+						: 0;
+				const delayMs = Math.max(
+					0,
+					Math.min(
+						remainingMs,
+						timings.maxDelayMs,
+						Math.max(expBackoff, retryAfterMs),
+					),
+				);
+				await timings.sleep(delayMs, loopSignal);
+				if (loopSignal.aborted || confirmedAdmissions.has(request.requestId)) {
+					throw sendAbortError();
+				}
+				step += 1;
+				// Never throw after sleeping without an attempt: loop back to try once
+				// more; the next failed attempt checks `remainingMs <= 0` and rejects.
 			}
-			step += 1;
-			// Never throw after sleeping without an attempt: loop back to try once
-			// more; the next failed attempt checks `remainingMs <= 0` and rejects.
+		}
+	} finally {
+		signal.removeEventListener("abort", onOuterAbort);
+		const registered = inflightHttpAdmissionAborts.get(request.requestId);
+		if (registered) {
+			registered.delete(loopAbort);
+			if (registered.size === 0)
+				inflightHttpAdmissionAborts.delete(request.requestId);
 		}
 	}
 }
@@ -11610,10 +11647,12 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
  *
  * ONE shared timer (never a per-row interval and never overlapping reads:
  * `fetchSessions` already coalesces via `coalesceSessionCatalogueRequest`)
- * schedules at most two follow-up reads per unresolved first-send session
- * (~4 s and ~12 s after first observation), and drops a session from the map
- * as soon as its real title lands, its `firstSends` claim retires (including
- * row disappearance), or test/reset cleanup runs. No strings are matched:
+ * schedules at most two follow-up reads per unresolved first-send claim
+ * (~4 s and ~12 s after first observation of that claim's `requestId`), and
+ * keeps an exhausted claim's spent budget in the map so unrelated catalogue
+ * updates do not restart it. A claim leaves the map only when its real title
+ * lands, its `firstSends` claim retires (including row disappearance), or
+ * test/reset cleanup runs. No strings are matched:
  * resolution reads `firstSendTitleUnresolved`, the same predicate behind
  * `firstSendTitle`, so the anti-opener guard stays untouched.
  */
@@ -11634,7 +11673,11 @@ const defaultFirstSendTitleTimers: FirstSendTitleTimerApi = {
 
 let firstSendTitleTimers: FirstSendTitleTimerApi = defaultFirstSendTitleTimers;
 
-type PlaceholderRefetchEntry = { firstSeenAt: number; step: number };
+type PlaceholderRefetchEntry = {
+	firstSeenAt: number;
+	step: number;
+	requestId: string;
+};
 const placeholderTitleRefetches = new Map<string, PlaceholderRefetchEntry>();
 let placeholderRefetchTimer: unknown = null;
 let placeholderRefetchDueAt: number | null = null;
@@ -11660,11 +11703,10 @@ function scheduleFirstSendTitleRefetchTimer(): void {
 	if (placeholderRefetchInFlight) return; // re-armed on read settle
 	const delays = FIRST_SEND_TITLE_REFETCH_DELAYS_MS;
 	let nextDueAt: number | null = null;
-	for (const [id, entry] of placeholderTitleRefetches) {
-		if (entry.step >= delays.length) {
-			placeholderTitleRefetches.delete(id);
-			continue;
-		}
+	for (const entry of placeholderTitleRefetches.values()) {
+		// Keep exhausted entries in the map: while this claim stays unresolved its
+		// budget is spent, and unrelated catalogue updates must not restart it.
+		if (entry.step >= delays.length) continue;
 		const due = entry.firstSeenAt + delays[entry.step];
 		if (nextDueAt === null || due < nextDueAt) nextDueAt = due;
 	}
@@ -11707,8 +11749,13 @@ function syncFirstSendTitleRefetches(state: CanonicalSessionsState): void {
 		if (!firstSendTitleUnresolved(start, row)) continue;
 		// Row gone from catalogue and claim released -> nothing to schedule for.
 		candidates.add(id);
-		if (!placeholderTitleRefetches.has(id))
-			placeholderTitleRefetches.set(id, { firstSeenAt: now, step: 0 });
+		const existing = placeholderTitleRefetches.get(id);
+		if (!existing || existing.requestId !== start.requestId)
+			placeholderTitleRefetches.set(id, {
+				firstSeenAt: now,
+				step: 0,
+				requestId: start.requestId,
+			});
 	}
 	for (const id of [...placeholderTitleRefetches.keys()]) {
 		if (!candidates.has(id)) placeholderTitleRefetches.delete(id);

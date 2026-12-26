@@ -1,5 +1,8 @@
 import { t } from "@shared/i18n";
-import { showErrorToast, showWarningToast } from "@shared/utils/toast-manager";
+import {
+	replaceActionErrorToast,
+	showWarningToast,
+} from "@shared/utils/toast-manager";
 import { create } from "zustand";
 import {
 	isNativeAction,
@@ -60,7 +63,13 @@ export async function refreshTitleFromHeader(sessionId: string): Promise<void> {
 	// Rename success is silent (the new title arrives through the catalogue).
 	// Failure toasts carry the reason even when the user switched away mid-refresh
 	// and this header unmounted: the failure is still theirs to see.
-	if (!text) return;
-	if (tone === "error") showErrorToast(text);
-	else if (tone === "warning") showWarningToast(text);
+	// Explicit presses always get an answer: warning keeps its warning tone, and
+	// errors replace any prior rename error for this session rather than deduping.
+	if (tone === "error")
+		replaceActionErrorToast(
+			text || t("ui.chat.header_menu.rename_failed"),
+			`rename:${sessionId}`,
+		);
+	else if (tone === "warning")
+		showWarningToast(text || t("ui.chat.header_menu.rename_failed"));
 }

@@ -1040,3 +1040,94 @@ test("placeholder refetch cancels on early title, row failure, and test reset", 
 		__setFirstSendTitleRefetchTimersForTests?.(null);
 	}
 });
+
+test("exhausted placeholder refetch budget does not restart on unrelated catalogue updates", async () => {
+	const timers = installFakeTitleTimers();
+	const realRequest = window.api.desktop.request;
+	let timerReads = 0;
+	let manualReads = 0;
+	window.api.desktop.request = (req) => {
+		if (req.op === "sessions.list") timerReads += 1;
+		return realRequest(req);
+	};
+	try {
+		list = [owner(B, "busy", "B chat")];
+		await publish(list[0]);
+		store.setState({ activeSessionId: B, activeDraftKey: null });
+		const { sent } = press();
+		await create(A);
+		for (let i = 0; i < 20 && messages.length === 0; i += 1) await tick();
+		state().applySessionStatus(
+			A,
+			{ code: "busy", label: "busy" },
+			1,
+			"e-budget",
+		);
+		list = [owner(B, "busy", "B chat"), owner(A, "busy", "")];
+		await state().fetchSessions();
+		timerReads = 0;
+		assert.equal(labelFor(A), t("ui.chat.header.new_chat"));
+
+		await timers.advance(4_000);
+		assert.equal(timerReads, 1, "one fallback read at ~4s");
+		list = [owner(B, "busy", "B chat"), owner(A, "busy", "")];
+		await timers.advance(8_000);
+		assert.equal(timerReads, 2, "second and last fallback read at ~12s");
+		assert.equal(
+			labelFor(A),
+			t("ui.chat.header.new_chat"),
+			"claim is still unresolved after both budgeted reads",
+		);
+		assert.equal(
+			timers.tasks.size,
+			0,
+			"no timer is armed once the claim's budget is spent",
+		);
+
+		// Three unrelated catalogue/store updates while A stays unresolved must
+		// neither re-arm a timer nor trigger another read across later windows.
+		for (let round = 1; round <= 3; round += 1) {
+			list = [owner(B, "busy", `B chat ${round}`), owner(A, "busy", "")];
+			manualReads += 1;
+			await state().fetchSessions();
+			store.setState({ sessions: [...state().sessions] });
+			const baselineReads = timerReads;
+			assert.equal(
+				timers.tasks.size,
+				0,
+				`unrelated update ${round} arms no new fallback timer`,
+			);
+			await timers.advance(30_000);
+			assert.equal(
+				timerReads,
+				baselineReads,
+				`unrelated update ${round} triggers no extra fallback reads`,
+			);
+		}
+		assert.equal(
+			timerReads - manualReads,
+			2,
+			"timer-driven fallback reads stay at two",
+		);
+
+		// Resolving the title keeps timers clear and releases the claim's entry.
+		list = [owner(B, "busy", "B chat 3"), owner(A, "busy", title)];
+		manualReads += 1;
+		await state().fetchSessions();
+		const resolvedReads = timerReads;
+		assert.equal(labelFor(A), title, "resolved title is shown");
+		await timers.advance(60_000);
+		assert.equal(
+			timerReads,
+			resolvedReads,
+			"no further fallback reads after title resolves",
+		);
+		assert.equal(timers.tasks.size, 0, "no pending refetch timer remains");
+
+		messages[0].resolve(ok({ status: "admitted" }));
+		await sent;
+	} finally {
+		window.api.desktop.request = realRequest;
+		__setFirstSendTitleRefetchTimersForTests?.(null);
+	}
+});

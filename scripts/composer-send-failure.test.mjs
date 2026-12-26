@@ -2812,6 +2812,70 @@ test("confirmDurableAdmission during backoff stops further attempts without fail
 	}
 });
 
+test("confirmDurableAdmission inside inner runtime_busy resend sleep stops further attempts without failing the row", async () => {
+	reset();
+	// Keep the outer horizon open: without an inner-loop abort, withBusyResends
+	// alone would spend its 3 inner resends (4 attempts total) across 5s sleeps.
+	module.__setSendRetryTimingsForTests?.({ horizonMs: 60_000 });
+	let confirmTimer = null;
+	let reqId = null;
+	let attemptNumber = 0;
+	let secondAttemptAt = 0;
+	try {
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op !== "sessions.message")
+				return { sessions: [], truncated: false };
+			reqId = request.requestId;
+			attemptNumber += 1;
+			if (attemptNumber === 2) {
+				secondAttemptAt = Date.now();
+				// Confirmation lands 20 ms into the post-attempt-2 busy sleep, NOT
+				// between outer backoff turns and NOT after early-accepted returned.
+				confirmTimer = setTimeout(() => {
+					module.confirmDurableAdmission(reqId);
+				}, 20);
+			}
+			throw new DesktopControlError(
+				503,
+				"Runtime busy",
+				undefined,
+				RUNTIME_BUSY_CODE,
+				attemptNumber === 2 ? 5_000 : 20,
+			);
+		};
+		const resolved = await admitChatDraft(key, input, SESSION);
+		const elapsedAfterSecondMs = Date.now() - secondAttemptAt;
+		assert.equal(
+			resolved,
+			SESSION,
+			"confirmed send resolves as accepted, not failed",
+		);
+		assert.equal(
+			messageRequests().length,
+			2,
+			"inner withBusyResends stops at attempt 2 without a 3rd or 4th POST",
+		);
+		assert.ok(
+			elapsedAfterSecondMs < 3_000,
+			`post-attempt-2 5s inner busy sleep was interrupted by abort (took ${elapsedAfterSecondMs} ms)`,
+		);
+		assert.equal(
+			draftRow(),
+			undefined,
+			"confirmed send retires its draft row instead of latching an error",
+		);
+		for (const row of Object.values(
+			useCanonicalSessionsStore.getState().drafts,
+		)) {
+			assert.equal(row.error, undefined, "no row carries a send error");
+		}
+	} finally {
+		if (confirmTimer) clearTimeout(confirmTimer);
+		module.__setSendRetryTimingsForTests?.(null);
+	}
+});
+
 test("~60s horizon exhaustion settles honest retryable failure and manual replay reuses requestId", async () => {
 	reset();
 	const clock = makeFakeRetryClock(5_000_000);

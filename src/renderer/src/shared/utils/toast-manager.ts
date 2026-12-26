@@ -246,6 +246,32 @@ export const replaceErrorToast = (
 	return toast.error(transportFailureText(message), options);
 };
 
+// Last error card published for each explicit-action key (e.g. one session's rename).
+const actionErrorToastIds = new Map<string, string | number>();
+
+/**
+ * Publish the answer to an explicit user action failure on EVERY attempt.
+ *
+ * Unlike `showErrorToast`, never deduplicated or rate-limited: a second press
+ * that meets the same refusal still gets its answer inside five seconds. Unlike
+ * `replaceErrorToast` with a fixed sonner `id`, also survives re-publication
+ * inside the 200 ms exit window of a card the person just closed: sonner merges
+ * updates into the mounted card's props while `removed` local state stays true
+ * (`opacity: 0`) and `delete` stays set, so same-id reuse right after a dismiss
+ * can stay invisible. Publishing a fresh id and dismissing ONLY the previous id
+ * gives every press a fresh card while leaving at most one per `actionKey`.
+ */
+export const replaceActionErrorToast = (
+	message: string,
+	actionKey: string,
+): string | number => {
+	const previousId = actionErrorToastIds.get(actionKey);
+	if (previousId !== undefined) toast.dismiss(previousId);
+	const id = toast.error(transportFailureText(message));
+	actionErrorToastIds.set(actionKey, id);
+	return id;
+};
+
 /**
  * Forget every refusal `showErrorToast` has already accounted for.
  *

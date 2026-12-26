@@ -75,6 +75,7 @@ import {
 	usePanelPresentationStore,
 } from "@shared/store/panel-presentation-store";
 import {
+	replaceActionErrorToast,
 	showErrorToast,
 	showInfoToast,
 	showSuccessToast,
@@ -1715,9 +1716,14 @@ export function useSlashDispatch({
 				const refresh = startTitleRefresh(sessionId, commandArgs);
 				if (!refresh) return "consumed"; // That session already has a refresh in flight.
 				const { text, tone, retainDraft } = await refresh;
-				// Rename success is silent; only failures speak, with their reason.
-				if (text && tone === "error") showErrorToast(text);
-				else if (text && tone === "warning") showWarningToast(text);
+				// Rename success is silent; only failures speak, with their reason and tone.
+				if (tone === "error")
+					replaceActionErrorToast(
+						text || t("ui.chat.header_menu.rename_failed"),
+						`rename:${sessionId}`,
+					);
+				else if (tone === "warning")
+					showWarningToast(text || t("ui.chat.header_menu.rename_failed"));
 				return retainDraft ? "retained" : "consumed";
 			}
 			try {
@@ -1798,14 +1804,12 @@ export function useSlashDispatch({
 					return "consumed";
 				}
 				if (spec.destination === "session.rename") {
-					if (
-						result.kind === "error" ||
-						result.style === "error" ||
-						result.style === "warning"
-					) {
-						showErrorToast(
-							result.text || t("ui.chat.header_menu.rename_failed"),
-						);
+					const renameFailureText =
+						result.text || t("ui.chat.header_menu.rename_failed");
+					if (result.style === "warning") {
+						showWarningToast(renameFailureText);
+					} else if (result.kind === "error" || result.style === "error") {
+						replaceActionErrorToast(renameFailureText, `rename:${sessionId}`);
 					}
 					return "consumed";
 				}
@@ -1857,7 +1861,7 @@ export function useSlashDispatch({
 							: t("ui.chat.slash.dispatch.refused"),
 				});
 				if (spec.destination === "session.rename") {
-					showErrorToast(failureText);
+					replaceActionErrorToast(failureText, `rename:${sessionId}`);
 					return "retained";
 				}
 				note(failureText, true);

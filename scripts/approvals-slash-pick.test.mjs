@@ -216,7 +216,7 @@ const bundle = await build({
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { MemoryRouter } from "react-router-dom";
 			export { Toaster } from "sonner";
-			export { resetToastDedup } from "@shared/utils/toast-manager";
+			export { resetToastDedup, showErrorToast, showWarningToast, replaceActionErrorToast } from "@shared/utils/toast-manager";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -261,6 +261,9 @@ const {
 	MemoryRouter,
 	Toaster,
 	resetToastDedup,
+	showErrorToast,
+	showWarningToast,
+	replaceActionErrorToast,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 const React = await import("react");
@@ -486,7 +489,7 @@ function RenameHarness({ canonical, sent, active, switchable }) {
 			onSlashCommand: dispatch,
 		}),
 		h(PickerOutlet, { context: picker }),
-		h(Toaster),
+		h(Toaster, { toastOptions: { closeButton: true } }),
 	);
 }
 
@@ -1341,6 +1344,220 @@ test("typed /rename <words> is silent on success and toasts failures with reason
 		),
 		"warning reason reaches the toast",
 	);
+});
+
+const visibleToasts = () =>
+	[...document.querySelectorAll("[data-sonner-toast]")].filter(
+		(el) => el.getAttribute("data-removed") !== "true" && el.isConnected,
+	);
+const toastsWith = (text, type) =>
+	visibleToasts().filter(
+		(el) =>
+			el.textContent.includes(text) &&
+			(type === undefined || el.getAttribute("data-type") === type),
+	);
+
+async function closeToast(el) {
+	const close = el?.querySelector("[data-close-button]");
+	assert.ok(close, "toast renders a close button");
+	await act(async () => {
+		close.dispatchEvent(
+			new window.MouseEvent("click", { bubbles: true, cancelable: true }),
+		);
+	});
+	// Deliberately NO 200 ms exit-animation wait: the next press happens right
+	// inside sonner's removal window, where same-id merges used to stay hidden.
+}
+
+test("toast manager: rename error replacement and warning bypass real 5s dedupe and exit window", async () => {
+	await act(async () => root?.unmount());
+	root = createRoot(window.document.getElementById("root"));
+	await act(async () => {
+		root.render(h(Toaster, { toastOptions: { closeButton: true } }));
+	});
+	resetToastDedup();
+	await settle();
+
+	// Negative control on the REAL toast-manager module: ordinary error dedupe
+	// still suppresses the second identical refusal inside 5 seconds.
+	const controlFirst = showErrorToast("Control dedupe probe");
+	const controlSecond = showErrorToast("Control dedupe probe");
+	assert.notEqual(controlFirst, null);
+	assert.equal(
+		controlSecond,
+		null,
+		"real showErrorToast 5s cooldown is active in this module instance",
+	);
+	await settle();
+	await closeToast(toastsWith("Control dedupe probe", "error")[0]);
+
+	// Error: every call publishes, never returns null, survives immediate
+	// close-then-retry inside the exit window, and never stacks.
+	const errorText = "Rename refused by owner (unit)";
+	const firstId = replaceActionErrorToast(errorText, "rename:unit-session");
+	assert.notEqual(firstId, null);
+	await settle();
+	assert.equal(toastsWith(errorText, "error").length, 1);
+
+	const secondId = replaceActionErrorToast(errorText, "rename:unit-session");
+	assert.notEqual(secondId, null, "second call within 5s is not suppressed");
+	await new Promise((resolve) => realSetTimeout(resolve, 250));
+	await settle();
+	assert.equal(
+		toastsWith(errorText, "error").length,
+		1,
+		"repeating without dismiss replaces rather than stacking",
+	);
+
+	await closeToast(toastsWith(errorText, "error")[0]);
+	const thirdId = replaceActionErrorToast(errorText, "rename:unit-session");
+	assert.notEqual(thirdId, null, "call right after dismiss is not suppressed");
+	await settle();
+	const afterDismiss = toastsWith(errorText, "error");
+	assert.equal(
+		afterDismiss.length,
+		1,
+		"error is visible immediately after close-then-retry inside 200ms exit window",
+	);
+
+	// Warning: plain warning channel has no cooldown and keeps warning tone.
+	const warningText = "Title unchanged: still condensing (unit)";
+	showWarningToast(warningText);
+	await settle();
+	const warning1 = toastsWith(warningText, "warning");
+	assert.equal(warning1.length, 1);
+	assert.equal(toastsWith(warningText, "error").length, 0);
+	await closeToast(warning1[0]);
+	showWarningToast(warningText);
+	await settle();
+	const warning2 = toastsWith(warningText, "warning");
+	assert.equal(warning2.length, 1, "second warning within 5s is visible");
+	assert.notEqual(warning2[0], warning1[0], "second warning is a fresh card");
+	assert.equal(toastsWith(warningText, "error").length, 0);
+});
+
+test("typed /rename warning refusal toasts warning on every repeat after dismissal with no notes", async () => {
+	const reason = "Title unchanged: nothing to condense";
+	const { notes, requests, sent } = await mountRename(async () =>
+		receipt(reason, "warning"),
+	);
+	try {
+		await writeDraft("/rename Winter seeds");
+		await press("Enter");
+		await settle();
+		const firstWarning = toastsWith(reason, "warning");
+		assert.equal(firstWarning.length, 1, "attempt 1 shows a warning toast");
+		assert.equal(toastsWith(reason, "error").length, 0, "warning is not error");
+
+		// Close the toast via its real X button and retry the exact same command
+		// immediately, WITHOUT resetToastDedup or waiting out the 5s cooldown.
+		await closeToast(firstWarning[0]);
+		await writeDraft("/rename Winter seeds");
+		await press("Enter");
+		await settle();
+		const secondWarning = toastsWith(reason, "warning");
+		assert.equal(
+			secondWarning.length,
+			1,
+			"attempt 2 also shows a warning toast",
+		);
+		assert.equal(toastsWith(reason, "error").length, 0, "repeat stays warning");
+		assert.deepEqual(notes, [], "0 transcript notes across both refusals");
+		assert.deepEqual(sent, [], "0 chat messages sent");
+		assert.deepEqual(
+			renameRequests(requests),
+			[
+				["rename", "Winter seeds", RENAME_SESSION],
+				["rename", "Winter seeds", RENAME_SESSION],
+			],
+			"both attempts reached the owner",
+		);
+		assert.equal(
+			visibleToasts().filter((el) => el.getAttribute("data-type") === "success")
+				.length,
+			0,
+			"0 success toasts on failed rename",
+		);
+	} finally {
+		await settle();
+	}
+});
+
+test("typed /rename and /rename --refresh error refusals repeat inside 5s without stacking", async () => {
+	const reason = "Owner refused the rename outright";
+	for (const command of ["/rename Winter seeds", "/rename --refresh"]) {
+		const { notes, requests } = await mountRename(async () => ({
+			kind: "error",
+			style: "error",
+			text: reason,
+			data: {},
+		}));
+		try {
+			for (let attempt = 1; attempt <= 2; attempt += 1) {
+				await writeDraft(command);
+				await press("Enter");
+				await settle();
+				const visible = toastsWith(reason, "error");
+				assert.equal(
+					visible.length,
+					1,
+					`${command} attempt ${attempt} shows one error toast`,
+				);
+			}
+			// Let exit timers from replaced cards finish; still only one card.
+			await new Promise((resolve) => realSetTimeout(resolve, 250));
+			await settle();
+			assert.equal(toastsWith(reason, "error").length, 1);
+			assert.deepEqual(notes, [], "error refusal uses toast, not note");
+			assert.equal(renameRequests(requests).length, 2, "both attempts ran");
+		} finally {
+			await settle();
+		}
+	}
+});
+
+test("header sparkles rename error and warning refusals repeat with matching tone and no notes", async () => {
+	let nextText = "Header refused title refresh";
+	let nextStyle = "error";
+	const { notes, requests } = await mountRename(
+		async () => receipt(nextText, nextStyle),
+		{ switchable: true },
+	);
+	try {
+		const trigger = refreshButtons()[0];
+		await click(trigger);
+		await settle();
+		assert.equal(toastsWith(nextText, "error").length, 1);
+
+		// Second press within 5s without dismissing the first card.
+		await click(trigger);
+		await settle();
+		await new Promise((resolve) => realSetTimeout(resolve, 250));
+		await settle();
+		assert.equal(toastsWith(nextText, "error").length, 1);
+
+		// Third press immediately after dismissing the card via its close button.
+		await closeToast(toastsWith(nextText, "error")[0]);
+		await click(trigger);
+		await settle();
+		assert.equal(
+			toastsWith(nextText, "error").length,
+			1,
+			"header error repeat after dismiss is visible inside cooldown",
+		);
+
+		// Warning tone stays warning, never error.
+		nextStyle = "warning";
+		nextText = "Header warning about title refresh";
+		await click(trigger);
+		await settle();
+		assert.equal(toastsWith(nextText, "warning").length, 1);
+		assert.equal(toastsWith(nextText, "error").length, 0);
+		assert.deepEqual(notes, [], "header refresh failures never post notes");
+		assert.equal(renameRequests(requests).length, 4);
+	} finally {
+		await settle();
+	}
 });
 
 /*
