@@ -903,6 +903,27 @@ test("addresses are normalised so an address comparison is exact", () => {
  * Only one of these two facts justifies saying a server is gone.
  */
 
+test("a health deadline during the body is silence, not proof of a different server", async () => {
+	const address = "http://127.0.0.1:23456";
+	for (const probe of [
+		(options) => probeIdentity(address, "expected", options),
+		(options) => probeUnidentified(address, options),
+	]) {
+		const result = await probe({
+			fetchImpl: async () => ({
+				status: 200,
+				json: async () => {
+					throw new DOMException("body deadline", "TimeoutError");
+				},
+			}),
+		});
+		assert.equal(result.outcome ?? result.reason, "unreachable");
+		assert.equal(result.cause, "timeout");
+		const malformed = await probe({ fetchImpl: async () => new Response("{") });
+		assert.equal(malformed.outcome ?? malformed.reason, "not-a-daemon");
+	}
+});
+
 test("a listener that cannot answer in budget is `timeout`, never `refused`", async () => {
 	const hung = createServer(() => {
 		/* accepts the connection and never replies */

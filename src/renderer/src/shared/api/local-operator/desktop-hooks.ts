@@ -13,8 +13,16 @@
 
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { useQuery } from "@tanstack/react-query";
+import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
 import { retryDesktopQuery } from "./backend-error";
-import { desktopResult } from "./desktop-api";
+import {
+	DesktopControlError,
+	desktopResult,
+	isDeadlineExceeded,
+	isServerUnreachable,
+	isServerUpdateStalledError,
+	isServerUpdatingError,
+} from "./desktop-api";
 import type { DesktopCapabilities, DesktopProvider } from "./desktop-api";
 import {
 	type StreamCapabilityFlags,
@@ -101,7 +109,7 @@ export const desktopKeys = {
  * no re-ask at all and the two frames came out byte-identical, which is exactly
  * the "it needs a refresh" half of the report.
  *
- * What is bounded: one local IPC call per interval, always, and the interval is
+ * One local IPC call per interval once negotiated. The interval is
  * asymmetric on purpose - the OPEN cadence is the slow one, because it is a
  * watch for a change nothing announces, while the SHUT cadence
  * (`CAPABILITY_RENEGOTIATE_MS`) is the operator's own wait and ends the moment
@@ -173,10 +181,31 @@ export function useDesktopCapabilities() {
 			 */
 			enabled: provided,
 			queryKey: desktopKeys.capabilities,
-			queryFn: async () => {
+			queryFn: async (context) => {
 				try {
-					const answer = await desktopResult<DesktopCapabilities>({
-						op: "capabilities",
+					const read = () =>
+						desktopResult<DesktopCapabilities>({ op: "capabilities" });
+					const answer = await read().catch(async (error: unknown) => {
+						// On a cold launch this one read owns the banner, chat pane and
+						// sidebar together. Confirm a quick reset inside the same pending
+						// query, not after publishing failure for the entire 15s interval.
+						// Don't retry a full deadline, update fence, or auth verdict.
+						if (
+							!(error instanceof DesktopControlError) ||
+							!isServerUnreachable(error) ||
+							isDeadlineExceeded(error) ||
+							isServerUpdatingError(error) ||
+							isServerUpdateStalledError(error) ||
+							error.code === DESKTOP_REFUSAL_CODE.noCredential ||
+							error.code === DESKTOP_REFUSAL_CODE.refused ||
+							client.getQueryData(desktopKeys.capabilities) !== undefined
+						)
+							throw error;
+						// Match Query's first backoff, but don't pause this background
+						// recovery until the window regains focus.
+						await new Promise((resolve) => setTimeout(resolve, 1_000));
+						if (context.signal.aborted) throw error;
+						return read();
 					});
 					/*
 					 * THE ANSWER IS ALSO RECORDED FOR THE CLICK PATH, here, where it
@@ -242,7 +271,7 @@ export function useDesktopCapabilities() {
 			 * come back on their own" is a recovery that needs the operator to come back
 			 * and wave the mouse at the window; a gate that heals on attention is the bug
 			 * rather than the cure, so this cadence deliberately does NOT pause when
-			 * nothing is focused. One local IPC call per interval.
+			 * nothing is focused.
 			 */
 			refetchIntervalInBackground: true,
 		},

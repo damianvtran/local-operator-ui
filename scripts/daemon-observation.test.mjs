@@ -412,6 +412,8 @@ async function daemonScene({
 	 * listing the client cannot tell from a genuinely empty store.
 	 */
 	sessionsStatus = 200,
+	layoutStatus = 404,
+	layout = { visible: ["future-destination"], more: [] },
 	/**
 	 * The status `/v1/desktop/claim` answers. `404` models an install that predates
 	 * the handshake, whose claim ROUTE does not exist - the one refusal a status
@@ -541,6 +543,17 @@ async function daemonScene({
 				return;
 			}
 			json(200, { status: 200 });
+			return;
+		}
+		if (path === "/v1/desktop/sidebar-layout") {
+			if (
+				layoutStatus === 200 &&
+				req.headers.authorization !== `Bearer ${live.acceptedBearer}`
+			) {
+				json(401, { detail: "Unauthorized" });
+				return;
+			}
+			json(layoutStatus, { result: { layout } });
 			return;
 		}
 		if (path === "/v1/desktop/sessions") {
@@ -779,6 +792,48 @@ async function adoptAtStartup(scene) {
 	});
 	return { ...value, intervals };
 }
+
+test("startup proves the bearer on the small private layout route; only missing routes fall back", async () => {
+	for (const [status, expected, legacy, malformed] of [
+		[200, true, false],
+		[404, true, true],
+		[405, true, true],
+		[401, false, false],
+		[403, false, false],
+		[503, false, false],
+		[200, false, false, true],
+	]) {
+		const scene = await daemonScene({
+			instanceId: `instance-layout-${status}`,
+			layoutStatus: status,
+			layout: malformed ? {} : undefined,
+		});
+		try {
+			const { manager, adopted } = await adoptAtStartup(scene);
+			assert.equal(
+				adopted,
+				expected,
+				`layout ${status}, malformed=${!!malformed}`,
+			);
+			assert.ok(
+				scene.seen.some(({ path }) => path === "/v1/desktop/sidebar-layout"),
+			);
+			assert.equal(
+				scene.seen.some(({ path }) => path === "/v1/desktop/sessions"),
+				legacy,
+			);
+			if (status === 401 || status === 403) {
+				assert.equal(
+					manager.getStatusSnapshot().pairing.cause,
+					"credential-refused",
+				);
+			}
+			await manager.stop(false);
+		} finally {
+			await scene.dispose();
+		}
+	}
+});
 
 test("an adopted daemon arms the probe loop (Q-1)", async () => {
 	const scene = await daemonScene({ instanceId: "instance-adopted-loop" });
