@@ -1,0 +1,390 @@
+{
+  "schema": 1,
+  "locale": "zh-CN",
+  "namespace": "ui.chat.pickers",
+  "date": "2026-12-26",
+  "keys": [
+    {
+      "key": "ui.chat.pickers.usage_view.daily_run_rate",
+      "en": "Daily run rate",
+      "target": "日均支出速率",
+      "placeholders_en": [],
+      "placeholders_target": [],
+      "context": {
+        "role": "row label in a provider card's estimated spend run-rate footer",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "Labels the estimated average daily spend rate computed by the backend from the viewer's own recent usage. Not a quota limit or budget cap."
+      }
+    },
+    {
+      "key": "ui.chat.pickers.usage_view.monthly_run_rate",
+      "en": "Monthly run rate",
+      "target": "月均支出速率",
+      "placeholders_en": [],
+      "placeholders_target": [],
+      "context": {
+        "role": "row label in a provider card's estimated spend run-rate footer",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "Labels the estimated monthly spend rate computed by the backend from the viewer's own recent usage. Translate as monthly rate, not a billing-cycle allowance."
+      }
+    },
+    {
+      "key": "ui.chat.pickers.usage_view.run_rate_per_day_amount",
+      "en": "{amount}/day",
+      "target": "{amount}/天",
+      "placeholders_en": [
+        "amount"
+      ],
+      "placeholders_target": [
+        "amount"
+      ],
+      "context": {
+        "role": "right-aligned amount value beside the daily run rate label in provider usage",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "Pairs an already-formatted currency amount with a compact per-day unit. Keep /day concise (abbreviation is fine where natural).",
+        "placeholders": {
+          "amount": "an already-formatted USD amount including its currency unit, for example 3.50 USD; keep verbatim and do not add a currency symbol"
+        }
+      }
+    },
+    {
+      "key": "ui.chat.pickers.usage_view.run_rate_per_month_amount",
+      "en": "{amount}/mo",
+      "target": "{amount}/月",
+      "placeholders_en": [
+        "amount"
+      ],
+      "placeholders_target": [
+        "amount"
+      ],
+      "context": {
+        "role": "right-aligned amount value beside the monthly run rate label in provider usage",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "Pairs an already-formatted currency amount with a compact per-month unit. /mo is short for per month; keep it shorter than spelling out a full sentence.",
+        "placeholders": {
+          "amount": "an already-formatted USD amount including its currency unit, for example 105.00 USD; keep verbatim and do not add a currency symbol"
+        }
+      }
+    },
+    {
+      "key": "ui.chat.pickers.usage_view.key_spend",
+      "en": "Key spend",
+      "target": "密钥支出",
+      "placeholders_en": [],
+      "placeholders_target": [],
+      "context": {
+        "role": "row label for API-key-scoped 30-day spend in provider usage",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "Spend on the specific Radient API key, distinct from total organization spend and from the user's personal spend across all keys."
+      }
+    },
+    {
+      "key": "ui.chat.pickers.usage_view.your_spend",
+      "en": "Your spend",
+      "target": "你的支出",
+      "placeholders_en": [],
+      "placeholders_target": [],
+      "context": {
+        "role": "row label for the signed-in user's own 30-day spend in provider usage",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "The signed-in user's own spend (second person possessive), explicitly not the total organization or workspace spend."
+      }
+    },
+    {
+      "key": "ui.chat.pickers.usage_view.spend_run_rates",
+      "en": "Estimated spend run rates",
+      "target": "估算支出速率",
+      "placeholders_en": [],
+      "placeholders_target": [],
+      "context": {
+        "role": "accessible group label for the estimated spend run-rate footer in a provider card",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "Screen-reader group name covering both the daily and monthly run-rate rows. Estimates derived from recent spend, never exact billed totals."
+      }
+    },
+    {
+      "key": "ui.chat.pickers.usage_view.run_rate_key_hint",
+      "en": "Estimated from recent spend on this API key.",
+      "target": "根据此API密钥的近期支出估算。",
+      "placeholders_en": [],
+      "placeholders_target": [],
+      "context": {
+        "role": "hover tooltip on the estimated spend run-rate footer for API-key scope",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "Explains that the daily and monthly estimates come from recent spend on the one API key shown, not the whole organization."
+      }
+    },
+    {
+      "key": "ui.chat.pickers.usage_view.run_rate_account_hint",
+      "en": "Estimated from your own recent usage, not total organization spend.",
+      "target": "根据你自身的近期用量估算，而非组织的总支出。",
+      "placeholders_en": [],
+      "placeholders_target": [],
+      "context": {
+        "role": "hover tooltip on the estimated spend run-rate footer for user-account scope",
+        "tone": "Plain, concise product language; preserve the original meaning and technical tokens.",
+        "note": "Explains that the estimates reflect only this signed-in user's own usage rather than the total organization run rate."
+      }
+    }
+  ],
+  "checks": {
+    "placeholder_parity": "ok — 9/9 keys have exact ICU argument-name parity with en (only {amount} on run_rate_per_day_amount and run_rate_per_month_amount; none elsewhere), verified with @formatjs/icu-messageformat-parser AST",
+    "icu_parse": "ok — all 9 target values and all 9 en values parse cleanly with @formatjs/icu-messageformat-parser",
+    "nfc": "ok — all 9 target values are NFC-normalised",
+    "bidi_controls": "none — no RLM/LRM/ALM/FSI/LRI/PDI/embedding/BOM/ZW* control characters in any target value (runtime render layer adds isolation at paint time)",
+    "length_budget": "no maxCells or maxChars declared for any of the 9 keys in en/ui.chat.pickers.context.json; character lengths recorded per key in custom_checks",
+    "delta_integrity": "ok — exactly the 9 target keys differ from base 392a4882407c72aaa1781f4bd062ba56a954d23d; all 782 pre-existing keys (782) byte-identical; key set equals en (791 keys)",
+    "openrouter_key_spend": "ok — key_spend matches core providers.openrouter.usage.key_spend verbatim in all 11 locales and core en value is 'Key spend'",
+    "gates": {
+      "generate_check": "exit 0 — /Users/damian/local-operator-ui/.worktrees/spend-run-rates/src/i18n/keys.gen.ts is byte-identical to a fresh generation.",
+      "check_coverage": "exit 0 — coverage-check: ok — 11 gated language(s) over 212 namespace(s); 0 allowed key(s) remain across 0 pair(s) (shrink-only; see i18n/coverage-allowance.json).",
+      "check_duplicates": "exit 0 — check-duplicates: ok — 2783 file(s) scanned, 0 duplicate key(s)",
+      "context_parity": "exit 0 — context-parity: ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json).",
+      "check_strings": "exit 0 — check-strings.mjs: ok — 2199 file(s) scanned, 0 literal(s) at or below the baseline; 13 literal(s) in the data shapes, all listed in i18n/literal-allowance.json (shrink-only)",
+      "desktop_tests": "exit 0 — 181 passed, 0 failed across locale-parity, bidi-isolation, runtime, usage-view",
+      "ledger_check_before": "exit 1 (expected pre-audit pending rows) — 22 finding(s) across 2332 ledger entries; all 22 are status pending / no auditor on the 11 target rows, 0 stale hashes"
+    }
+  },
+  "command_outputs": {
+    "generate_check": {
+      "command": "node scripts/i18n/generate.mjs --check",
+      "exit_code": 0,
+      "stdout": "/Users/damian/local-operator-ui/.worktrees/spend-run-rates/src/i18n/keys.gen.ts is byte-identical to a fresh generation.\n",
+      "stderr": "",
+      "duration_s": 4.213
+    },
+    "check_duplicates": {
+      "command": "node scripts/i18n/check-duplicates.mjs",
+      "exit_code": 0,
+      "stdout": "check-duplicates: ok — 2783 file(s) scanned, 0 duplicate key(s)\n",
+      "stderr": "",
+      "duration_s": 1.448
+    },
+    "check_strings": {
+      "command": "node scripts/i18n/check-strings.mjs",
+      "exit_code": 0,
+      "stdout": "check-strings.mjs: ok — 2199 file(s) scanned, 0 literal(s) at or below the baseline; 13 literal(s) in the data shapes, all listed in i18n/literal-allowance.json (shrink-only)\n",
+      "stderr": "",
+      "duration_s": 12.454
+    },
+    "context_parity": {
+      "command": "node scripts/i18n/context-parity.mjs",
+      "exit_code": 0,
+      "stdout": "context-parity: ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json).\n",
+      "stderr": "",
+      "duration_s": 2.534
+    },
+    "check_coverage": {
+      "command": "node scripts/i18n/check-coverage.mjs",
+      "exit_code": 0,
+      "stdout": "coverage-check: ok — 11 gated language(s) over 212 namespace(s); 0 allowed key(s) remain across 0 pair(s) (shrink-only; see i18n/coverage-allowance.json).\n",
+      "stderr": "",
+      "duration_s": 10.33
+    },
+    "check_coverage_pr_base": {
+      "command": "node scripts/i18n/check-coverage.mjs --allowance-base 392a4882407c72aaa1781f4bd062ba56a954d23d",
+      "exit_code": 0,
+      "stdout": "coverage-check: ok — 11 gated language(s) over 212 namespace(s); 0 allowed key(s) remain across 0 pair(s) (shrink-only; see i18n/coverage-allowance.json).\n",
+      "stderr": ""
+    },
+    "desktop_tests": {
+      "command": "node scripts/run-desktop-tests.mjs scripts/i18n/locale-parity.test.mjs scripts/i18n/bidi-isolation.test.mjs scripts/i18n/runtime.test.mjs scripts/usage-view.test.mjs",
+      "exit_code": 0,
+      "stdout": "desktop tests: 4 files, concurrency 7 (cpu share 0.5 of 14 cores; 5.7 GB available)\ndesktop tests: memory bound 9.5 GB for the test process group (max(9728 MB floor, 25% of 36864 MB RAM), capped at 62.5%); sampled every 2s on max(footprint, rss)\ndesktop tests: per-lane bound 25 min (default, above the 18.7-minute healthy CI suite that bounds every lane it runs — a stall in a lane first seen late can still outrun the job cap); sampled every 5s over the suite's process group\nno-hardlink-write: guarding 56 fs entry points — a write through a shared inode will be refused\n✔ the manifest's rtl languages are ur and ar, and everything else is ltr (9.77975ms)\n✔ a literal slash that opens the string or follows Urdu is isolated, byte for byte (30.441916ms)\n✔ value-fed Latin tokens are isolated with FSI/PDI, paths, commands and chords (0.955916ms)\n✔ only plain splices are wrapped: select selectors and plural counts keep their values (5.868166ms)\n✔ values and text that must not be marked are left alone (0.704917ms)\n✔ a number and its unit symbol are ONE isolate after Urdu, so RTL does not paint `MB 10` (0.637667ms)\n✔ a multi-segment path or an @scope is ONE isolate, so RTL paints it in order (0.214708ms)\n✔ LTR locales and the English fallback are byte-identical to the old output (52.225666ms)\n✔ every bundled key of every LTR locale renders identically through translate and the raw path (5382.566958ms)\n✔ every bundled ur key differs from its raw render ONLY by inserted bidi controls (775.157167ms)\n✔ translateRaw never marks, in any locale (clipboard, file names, backend text) (0.600958ms)\n✔ no clipboard write or outbound send passes t() output (the exempt call sites do not exist) (1288.045042ms)\n✔ the clipboard/send detector catches an inline call and a one-hop binding (0.340916ms)\n✔ fribidi paints every isolated token in logical Latin order (skipped without fribidi) (367.373375ms)\n✔ list joiner: en is byte-identical to join(', '); other locales use their own separator (7.276334ms)\n✔ the effort list is localized in the sentence a user reads, and English is unchanged (1.798875ms)\n✔ a raw wire rung quoted in a draft confirmation is localized (no English token in ru/zh-CN) (0.552666ms)\n✔ symbol-only currency arguments ($500.00, €49.00, £10.00, ¥500) are isolated in RTL catalogues (UR-1 / D3) (0.684667ms)\nno-hardlink-write: guarding 56 fs entry points — a write through a shared inode will be refused\n✔ the English source is non-empty (the guard would pass vacuously otherwise) (3.39125ms)\n✔ [ar] ships at least one message (not an empty claim) (76.967625ms)\n✔ [ar] defines each key in at most one namespace file (84.04775ms)\n✔ [ar] carries EVERY key of each namespace file it ships (237.904375ms)\n✔ [ar] names only keys the English source defines (52.346958ms)\n✔ [ar] preserves every ICU placeholder from the English source (251.334584ms)\n✔ [ar] is not an English stub (no value identical to the source) (233.167583ms)\n✔ [es] ships at least one message (not an empty claim) (85.979667ms)\n✔ [es] defines each key in at most one namespace file (31.824958ms)\n✔ [es] carries EVERY key of each namespace file it ships (76.605041ms)\n✔ [es] names only keys the English source defines (140.767708ms)\n✔ [es] preserves every ICU placeholder from the English source (222.085417ms)\n✔ [es] is not an English stub (no value identical to the source) (41.619334ms)\n✔ [fr] ships at least one message (not an empty claim) (46.454417ms)\n✔ [fr] defines each key in at most one namespace file (66.906708ms)\n✔ [fr] carries EVERY key of each namespace file it ships (143.752959ms)\n✔ [fr] names only keys the English source defines (167.561417ms)\n✔ [fr] preserves every ICU placeholder from the English source (124.432ms)\n✔ [fr] is not an English stub (no value identical to the source) (349.424958ms)\n✔ [hi] ships at least one message (not an empty claim) (42.279583ms)\n✔ [hi] defines each key in at most one namespace file (93.615083ms)\n✔ [hi] carries EVERY key of each namespace file it ships (329.983292ms)\n✔ [hi] names only keys the English source defines (126.675917ms)\n✔ [hi] preserves every ICU placeholder from the English source (180.132041ms)\n✔ [hi] is not an English stub (no value identical to the source) (247.516541ms)\n✔ [ko] ships at least one message (not an empty claim) (21.607125ms)\n✔ [ko] defines each key in at most one namespace file (213.639166ms)\n✔ [ko] carries EVERY key of each namespace file it ships (177.303458ms)\n✔ [ko] names only keys the English source defines (61.064292ms)\n✔ [ko] preserves every ICU placeholder from the English source (133.558958ms)\n✔ [ko] is not an English stub (no value identical to the source) (27.253792ms)\n✔ [pt] ships at least one message (not an empty claim) (20.805458ms)\n✔ [pt] defines each key in at most one namespace file (60.6925ms)\n✔ [pt] carries EVERY key of each namespace file it ships (46.314958ms)\n✔ [pt] names only keys the English source defines (20.426375ms)\n✔ [pt] preserves every ICU placeholder from the English source (65.097166ms)\n✔ [pt] is not an English stub (no value identical to the source) (29.304667ms)\n✔ [ru] ships at least one message (not an empty claim) (36.922541ms)\n✔ [ru] defines each key in at most one namespace file (47.718209ms)\n✔ [ru] carries EVERY key of each namespace file it ships (86.635208ms)\n✔ [ru] names only keys the English source defines (50.223416ms)\n✔ [ru] preserves every ICU placeholder from the English source (100.120833ms)\n✔ [ru] is not an English stub (no value identical to the source) (42.167292ms)\n✔ [uk] ships at least one message (not an empty claim) (38.755084ms)\n✔ [uk] defines each key in at most one namespace file (47.810042ms)\n✔ [uk] carries EVERY key of each namespace file it ships (59.816458ms)\n✔ [uk] names only keys the English source defines (40.73175ms)\n✔ [uk] preserves every ICU placeholder from the English source (72.339625ms)\n✔ [uk] is not an English stub (no value identical to the source) (30.309625ms)\n✔ [ur] ships at least one message (not an empty claim) (49.4405ms)\n✔ [ur] defines each key in at most one namespace file (41.022417ms)\n✔ [ur] carries EVERY key of each namespace file it ships (71.130208ms)\n✔ [ur] names only keys the English source defines (23.14875ms)\n✔ [ur] preserves every ICU placeholder from the English source (71.124584ms)\n✔ [ur] is not an English stub (no value identical to the source) (47.378333ms)\n✔ [vi] ships at least one message (not an empty claim) (64.161917ms)\n✔ [vi] defines each key in at most one namespace file (54.909459ms)\n✔ [vi] carries EVERY key of each namespace file it ships (70.624583ms)\n✔ [vi] names only keys the English source defines (33.159625ms)\n✔ [vi] preserves every ICU placeholder from the English source (138.544125ms)\n✔ [vi] is not an English stub (no value identical to the source) (40.275667ms)\n✔ [zh-CN] ships at least one message (not an empty claim) (34.49575ms)\n✔ [zh-CN] defines each key in at most one namespace file (36.649083ms)\n✔ [zh-CN] carries EVERY key of each namespace file it ships (60.776ms)\n✔ [zh-CN] names only keys the English source defines (24.097792ms)\n✔ [zh-CN] preserves every ICU placeholder from the English source (83.717333ms)\n✔ [zh-CN] is not an English stub (no value identical to the source) (33.55ms)\n✔ the audited French metadata label exemption stays locale- and key-scoped (0.288958ms)\n✔ a locale-scoped identical-value exemption does not exempt another locale (0.073416ms)\nno-hardlink-write: guarding 56 fs entry points — a write through a shared inode will be refused\n✔ settings helper quantities preserve English for 0, 1, 2 and 1000, including fallback (41.465167ms)\n✔ real French settings helpers use French text and plural rules (20.092875ms)\n✔ whole messages keep interpolation and markup-adjacent spaces intact (1.197042ms)\n✔ retention duration and allowed-range helpers execute the new ICU path (0.816959ms)\n✔ D2 model/configuration English descriptions remain exact (3.622834ms)\n✔ localized provider headings do not translate readiness discriminators or drop rows (1.845833ms)\n✔ new theme contexts cover every key, UI role, width and ICU placeholder (134.001167ms)\n✔ a missing baseline entry fails, and a file with no literals needs no entry (0.2285ms)\n✔ every count-like placeholder in the settings catalogues is a real ICU plural (6.658083ms)\n✔ the store starts on the device locale, under Node's own navigator (0.340584ms)\n✔ resolveLocale: the backend answer wins only with the feature and a non-empty language (0.126667ms)\n✔ applyCapabilities moves the store, notifies once, and ignores identical answers (0.14875ms)\n✔ registered catalogues win over the bundle, and merge namespace by namespace (20.616ms)\n✔ translate renders ICU through the real runtime, and degrades instead of throwing (2.191791ms)\n✔ translate resolves the active locale when none is pinned (0.215541ms)\nno-hardlink-write: guarding 56 fs entry points — a write through a shared inode will be refused\n✔ Ultra rollover or an invalid monthly limit cannot become a current or historic exhaustion (60.162584ms)\n✔ Muse retains vetted passive provenance with real 0/99 meters (2.911833ms)\n✔ Muse unknown keeps observation age without misleading empty windows (0.98ms)\n✔ Muse meters expire at backend TTL or either reset without mutating input (1.599208ms)\n✔ Muse never surfaces unknown provider notes or changes unrelated reports (0.721458ms)\n✔ Muse missing observation explains passive refresh without inventing age (0.483042ms)\n✔ an explicit used_fraction beats anything derivable (2.368167ms)\n✔ used over limit, but only when the limit is a positive number (2.315584ms)\n✔ used over used+remaining when there is no limit to divide by (0.311542ms)\n✔ a fraction is never guessed (0.131334ms)\n✔ the warning threshold is 0.85 and the exhausted threshold is 1.0 (0.071416ms)\n✔ an unmeasurable amount is unknown, not ok (0.0465ms)\n✔ a vendor status wins over the derived one (45.899875ms)\n✔ a vendor status the view has no colour for survives as the vendor's word (0.138ms)\n✔ a percent prints as an integer with a suffix and no denominator (0.092375ms)\n✔ a percent row keeps a sub-one-percent reading visible (0.089875ms)\n✔ the percent helper keeps half-even at its own boundary (0.040042ms)\n✔ USD keeps its cents and prints both halves of a used/limit pair (0.050083ms)\n✔ a half rounds to even, the way Python's format spec does (0.056625ms)\n✔ the formatter rounds the double's own value, not a shortened decimal (0.048083ms)\n✔ a large amount formats exactly instead of throwing or lying (0.489625ms)\n✔ %g rounds first and only then chooses exponential form (0.353208ms)\n✔ other units use %g and their own label (0.158375ms)\n✔ a remaining-only balance still prints its number (0.043583ms)\n✔ a limit with no spend prints the cap (0.06775ms)\n✔ an explicit fraction with no numbers prints a percentage of use (0.046792ms)\n✔ an amount carrying nothing is empty, and the row says not reported (0.057084ms)\n✔ the used half wins over remaining and limit, in that order (0.042375ms)\n✔ a countdown is two units at most, largest first (0.034292ms)\n✔ a zero smaller unit is dropped rather than printed (0.028333ms)\n✔ a countdown is empty when the reset is unknown or has passed (0.026792ms)\n✔ a countdown under a minute still says one minute, never zero (0.027041ms)\n✔ resetsInMs is null once the window has rolled over (0.03375ms)\n✔ the age ladder is just now, minutes, hours, days (0.259458ms)\n✔ a negative age is clamped rather than printed (0.035333ms)\n✔ an account-wide window beats a fuller per-model row (0.051167ms)\n✔ among account-wide windows the fullest binds (0.054291ms)\n✔ a per-model cap leads only when no account-wide window is measurable (0.042209ms)\n✔ an unmeasurable report has no binding window at all (0.039ms)\n✔ the binding summary states the label, an integer percent, and a countdown (0.058167ms)\n✔ a sub-one-percent binding window is not shown as zero (0.053333ms)\n✔ the tally counts windows, not providers (0.569958ms)\n✔ the tally names only the states that are present (0.113417ms)\n✔ an exhausted per-model cap is not counted as the account being dead (0.203167ms)\n✔ a window that printed a number is not called 'not reported' (0.116ms)\n✔ the tally's counts are machine voice and its words are not (0.142125ms)\n✔ the stale threshold is the cache TTL plus its jitter (0.037666ms)\n✔ a failure streak on a fresh report produces no note (0.043333ms)\n✔ a report behind its freshest sibling says how old its numbers are (0.0775ms)\n✔ staleness is measured from the newest confirmation, not the response stamp (0.225334ms)\n✔ the newest confirmation is the max, so one stuck account cannot pin the set (0.050334ms)\n✔ only a CONFIRMED report can be the freshness baseline (1.521667ms)\n✔ a wholly degraded set reports the age of its last-good numbers (0.775875ms)\n✔ unavailable names itself, and dates its numbers only when that helps (1.402708ms)\n✔ a dead grant names the command that fixes it, and outranks staleness (1.819084ms)\n✔ an unmeasurable window renders no fill and the words not reported (0.770166ms)\n✔ a row's fraction is clamped into the bar's range (0.210375ms)\n✔ a tier row marks itself subordinate (0.338584ms)\n✔ a healthy block is not degraded (0.11625ms)\n✔ the description names the source and the age of the numbers (0.130583ms)\n✔ the description ages the numbers, not the response against itself (0.069042ms)\n✔ the backend's state decides the note, not counters re-derived from it (0.109166ms)\n✔ a dead grant's note keeps the vocabulary its siblings teach (0.107042ms)\n✔ a negative percent that rounds to zero keeps Python's sign (0.060542ms)\n✔ the binding summary separates its label from its number (0.058042ms)\n✔ paid credit eligibility is explicit and fraction-first without invented bars (0.202833ms)\n✔ included exhaustion continues on payable credits but family caps remain (0.214917ms)\n✔ family-only exhaustion never claims included quota is exhausted (0.133042ms)\n✔ spent xai on-demand does not bind a healthy included plan (0.143333ms)\n✔ finite paid wallets are reported balances rather than missing limits (0.0685ms)\n✔ a row's reported flag is the fact behind the not-reported sentence (0.043417ms)\n✔ canReset requires a positive integer count AND a credential ref (0.122417ms)\n✔ the pending redeem id survives an unknown outcome and is dropped by a definitive one (0.295875ms)\n✔ one attempt at a time per account, and the map keeps accounts apart (0.085416ms)\n✔ a reset's partial answer merges into the cached set by provider (0.150375ms)\n✔ spendRunRateView formats the backend's USD figures on formatAmount's ladder (0.205291ms)\n✔ spendRunRateView draws nothing for null, missing, non-finite, or negative figures (1.563625ms)\n✔ limitRow localizes Radient spend labels by id and carries trimmed detail (0.759584ms)\n✔ spend_run_rate leaves collectStats and bindingLimit identical (0.333291ms)\nℹ tests 181\nℹ suites 0\nℹ pass 181\nℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 8712.872834\n",
+      "stderr": "",
+      "duration_s": 9.894
+    },
+    "ledger_check_before": {
+      "command": "node scripts/i18n/ledger-check.mjs",
+      "exit_code": 1,
+      "stdout": "",
+      "stderr": "ledger-check: es/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: es/ui.chat.pickers: no auditor recorded\nledger-check: fr/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: fr/ui.chat.pickers: no auditor recorded\nledger-check: hi/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: hi/ui.chat.pickers: no auditor recorded\nledger-check: ru/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: ru/ui.chat.pickers: no auditor recorded\nledger-check: ur/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: ur/ui.chat.pickers: no auditor recorded\nledger-check: vi/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: vi/ui.chat.pickers: no auditor recorded\nledger-check: zh-CN/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: zh-CN/ui.chat.pickers: no auditor recorded\nledger-check: ar/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: ar/ui.chat.pickers: no auditor recorded\nledger-check: ko/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: ko/ui.chat.pickers: no auditor recorded\nledger-check: pt/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: pt/ui.chat.pickers: no auditor recorded\nledger-check: uk/ui.chat.pickers: status is \"pending\", not \"audited\" — an unaudited locale must not ship\nledger-check: uk/ui.chat.pickers: no auditor recorded\nledger-check: FAILED — 22 finding(s) across 2332 ledger entr(ies)\n",
+      "duration_s": 5.237
+    }
+  },
+  "coverage_allowance_diff_vs_base": {
+    "exit_code": 0,
+    "stdout": "",
+    "unchanged": true
+  },
+  "custom_per_key_checks": {
+    "sha256": "4c94cb64a56b6ed8efe9074e1a842f2b7013c0f6a3eaaad2c22b710a59a9a839",
+    "key_count": 791,
+    "base_key_count": 782,
+    "changed_keys": [
+      "ui.chat.pickers.usage_view.daily_run_rate",
+      "ui.chat.pickers.usage_view.key_spend",
+      "ui.chat.pickers.usage_view.monthly_run_rate",
+      "ui.chat.pickers.usage_view.run_rate_account_hint",
+      "ui.chat.pickers.usage_view.run_rate_key_hint",
+      "ui.chat.pickers.usage_view.run_rate_per_day_amount",
+      "ui.chat.pickers.usage_view.run_rate_per_month_amount",
+      "ui.chat.pickers.usage_view.spend_run_rates",
+      "ui.chat.pickers.usage_view.your_spend"
+    ],
+    "changed_exactly_nine": true,
+    "preexisting_782_byte_identical": true,
+    "keys": {
+      "daily_run_rate": {
+        "value": "日均支出速率",
+        "en": "Daily run rate",
+        "placeholders_en": [],
+        "placeholders_target": [],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 6
+      },
+      "monthly_run_rate": {
+        "value": "月均支出速率",
+        "en": "Monthly run rate",
+        "placeholders_en": [],
+        "placeholders_target": [],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 6
+      },
+      "run_rate_per_day_amount": {
+        "value": "{amount}/天",
+        "en": "{amount}/day",
+        "placeholders_en": [
+          "amount"
+        ],
+        "placeholders_target": [
+          "amount"
+        ],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 10
+      },
+      "run_rate_per_month_amount": {
+        "value": "{amount}/月",
+        "en": "{amount}/mo",
+        "placeholders_en": [
+          "amount"
+        ],
+        "placeholders_target": [
+          "amount"
+        ],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 10
+      },
+      "key_spend": {
+        "value": "密钥支出",
+        "en": "Key spend",
+        "placeholders_en": [],
+        "placeholders_target": [],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 4
+      },
+      "your_spend": {
+        "value": "你的支出",
+        "en": "Your spend",
+        "placeholders_en": [],
+        "placeholders_target": [],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 4
+      },
+      "spend_run_rates": {
+        "value": "估算支出速率",
+        "en": "Estimated spend run rates",
+        "placeholders_en": [],
+        "placeholders_target": [],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 6
+      },
+      "run_rate_key_hint": {
+        "value": "根据此API密钥的近期支出估算。",
+        "en": "Estimated from recent spend on this API key.",
+        "placeholders_en": [],
+        "placeholders_target": [],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 16
+      },
+      "run_rate_account_hint": {
+        "value": "根据你自身的近期用量估算，而非组织的总支出。",
+        "en": "Estimated from your own recent usage, not total organization spend.",
+        "placeholders_en": [],
+        "placeholders_target": [],
+        "placeholder_parity": true,
+        "icu_parse_ok": true,
+        "icu_error": null,
+        "nfc": true,
+        "bidi_or_zw_chars": [],
+        "ascii_apostrophe": false,
+        "backticks_match": true,
+        "maxCells": null,
+        "maxChars": null,
+        "chars": 22
+      }
+    }
+  },
+  "rtl_runtime_fribidi_evidence": null,
+  "sha256": {
+    "en": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+    "context": "c1d0f0746ead2d71f0f91c36a3e5829913c6bc99c0ecc70428e90a258fa17553",
+    "target": "4c94cb64a56b6ed8efe9074e1a842f2b7013c0f6a3eaaad2c22b710a59a9a839",
+    "glossary": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+    "style_guide": "6d9b370681d5d7fa19659240c4286a0617b303c44965b5804f4a763a2df17b52"
+  }
+}
