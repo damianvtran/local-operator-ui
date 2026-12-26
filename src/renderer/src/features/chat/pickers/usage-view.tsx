@@ -29,9 +29,11 @@ import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import { SNAPSHOT_READ_OPTIONS } from "@shared/api/query-client";
 import { Button } from "@shared/components/ui/button";
 import { Skeleton } from "@shared/components/ui/skeleton";
+import { Tooltip } from "@shared/components/ui/tooltip";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { type Query, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Info } from "lucide-react";
 import {
 	type FC,
 	Fragment,
@@ -331,14 +333,43 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 			{row.detail && (
 				/* Vendor composition (period splits, own/team breakdowns) spans the
 				   tracks under the label rather than squeezing the label column or
-				   competing with the fixed-width amount and countdown columns. */
+				   competing with the fixed-width amount and countdown columns. The
+				   optional hint icon shares the line so it adds no row height. */
 				<span
 					className={cn(
-						"col-span-4 col-start-2 min-w-0 truncate text-ink-dim text-meta",
+						"col-span-4 col-start-2 flex min-w-0 items-center gap-1 text-ink-dim text-meta",
 					)}
-					title={row.detail}
 				>
-					{row.detail}
+					<span className={cn("min-w-0 truncate")} title={row.detail}>
+						{row.detail}
+					</span>
+					{row.detailHint && (
+						<Tooltip
+							content={row.detailHint}
+							side="top"
+							align="start"
+							collisionPadding={8}
+							disableHoverableContent
+							delayDuration={0}
+						>
+							{/* Passive trigger: keyboard tab stop and global `html :focus-visible`
+							    accent outline only (no `--color-ring` token exists in this theme);
+							    `leading-none` keeps the 14px glyph inside the 17.94px meta line box.
+							    No `title` (avoids stacking a native tip) and no `role="button"`.
+							    aria-label reuses backend-localized `detail_hint` (no desktop key). */}
+							<span
+								// biome-ignore lint/a11y/noNoninteractiveTabindex: passive tooltip trigger needs a tab stop so keyboard users can open its hint
+								tabIndex={0}
+								aria-label={row.detailHint}
+								data-testid="detail-hint-trigger"
+								className={cn(
+									"inline-flex shrink-0 cursor-help items-center rounded-xs leading-none text-ink-dim",
+								)}
+							>
+								<Info className={cn("size-3.5")} aria-hidden="true" />
+							</span>
+						</Tooltip>
+					)}
 				</span>
 			)}
 		</li>
@@ -1215,12 +1246,13 @@ export const UsageDialog: FC<UsageDialogProps> = ({
 				/*
 				 * A labelled, focusable scroll region.
 				 *
-				 * The rows are plain `li`s with nothing focusable in them, so without
-				 * `tabIndex` the container could not receive focus and PageDown / End /
-				 * arrows did nothing at all — at real-account density roughly two
-				 * thirds of the content sits below the fold, which locked it behind a
-				 * mouse wheel. `role="region"` with a name is what makes the tab stop
-				 * announce itself as something rather than as an unlabelled group.
+				 * Most rows are plain `li`s with nothing focusable in them (only a
+				 * row with a `detail_hint` has a tooltip trigger), so without
+				 * `tabIndex` the container usually could not receive focus and
+				 * PageDown / End / arrows did nothing at all — at real-account
+				 * density roughly two thirds of the content sits below the fold,
+				 * which locked it behind a mouse wheel. Its own labelled tab stop
+				 * makes scrolling reachable regardless of which rows have hints.
 				 *
 				 * The name describes the REGION, not the screen it is on: named
 				 * `Provider usage` it duplicated the dialog title, so a screen reader

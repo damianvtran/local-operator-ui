@@ -209,6 +209,39 @@ const dom = new JSDOM("<!doctype html><html><body></body></html>", {
 globalThis.window = dom.window;
 globalThis.document = dom.window.document;
 globalThis.HTMLElement = dom.window.HTMLElement;
+/* Radix Tooltip portals and floating-ui read these from the global scope (and
+ * `window`) rather than off elements; jsdom's own constructors keep `instanceof`
+ * and `dispatchEvent` brand checks inside jsdom. */
+for (const key of [
+	"Event",
+	"CustomEvent",
+	"KeyboardEvent",
+	"FocusEvent",
+	"MouseEvent",
+	"PointerEvent",
+	"Element",
+	"Node",
+	"SVGElement",
+	"DOMRect",
+	"DOMRectReadOnly",
+]) {
+	if (dom.window[key]) globalThis[key] = dom.window[key];
+}
+globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
+globalThis.requestAnimationFrame =
+	dom.window.requestAnimationFrame.bind(dom.window);
+globalThis.cancelAnimationFrame =
+	dom.window.cancelAnimationFrame.bind(dom.window);
+const noopObserver = class {
+	observe() {}
+	unobserve() {}
+	disconnect() {}
+};
+for (const key of ["ResizeObserver", "IntersectionObserver"]) {
+	globalThis[key] ??= noopObserver;
+	dom.window[key] ??= noopObserver;
+}
+dom.window.Element.prototype.scrollIntoView ??= () => {};
 // React only wraps updates in `act` when it is told this is a test environment.
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 /** Track EVERY unsettled bridge request so teardown releases them and lets
@@ -270,6 +303,7 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	QueryClient,
 	QueryObserver,
+	UsageDialog,
 	UsageView,
 	checkingStoryArgs,
 	defaultQueryOptions,
@@ -3247,5 +3281,187 @@ test("UsageDialog omits run-rate lane when spend_run_rate is null, absent, or in
 		assert.match(rendered, /Key spend/);
 		assert.match(rendered, /84\.20 USD/);
 		assert.match(rendered, /1 window/);
+	}
+});
+
+const DETAIL_HINT_TEXT =
+	"Rough estimate from OpenAI of how many messages your remaining extra credits can buy. Actual counts vary.";
+const DETAIL_HINT_TRIGGER = '[data-testid="detail-hint-trigger"]';
+
+const detailHintReport = () =>
+	spendReport({
+		provider: "openai",
+		identity: "damian.tran@minervaai.io",
+		limits: [
+			spendLimit({
+				id: "openai:credits",
+				label: "Extra credits",
+				window: "lifetime",
+				status: "ok",
+				paid_fallback: true,
+				available: true,
+				amount: { remaining: 625, unit: "credits" },
+				detail: "~15,625–81,250 local messages · ~1,200–3,000 cloud tasks",
+				detail_hint: DETAIL_HINT_TEXT,
+			}),
+			spendLimit({
+				id: "openai:weekly",
+				label: "7 day",
+				window: "weekly",
+				status: "ok",
+				amount: { used_fraction: 0 },
+				detail: "~4,000 local messages per week",
+			}),
+			spendLimit({
+				id: "openai:no-detail",
+				label: "5 hour",
+				window: "five_hour",
+				status: "ok",
+				amount: { used_fraction: 0.2 },
+				detail: "",
+				detail_hint: DETAIL_HINT_TEXT,
+			}),
+		],
+	});
+
+test("LimitRowView renders detail hint trigger only beside non-empty detail", () => {
+	const markup = renderDialog({
+		payload: spendPayload([detailHintReport()]),
+		now: NOW,
+	});
+	const doc = new JSDOM(markup).window.document;
+	const ul = doc.querySelector("ul");
+	assert.ok(ul, "report rows render inside a <ul>");
+	// Only row 1 has both detail and detail_hint: row 2 has detail but no hint,
+	// and row 3 has a stray hint but empty detail (no detail row, no orphan icon).
+	assert.equal(ul.children.length, 3);
+	assert.equal(ul.querySelectorAll(":scope > li").length, 3);
+	for (const child of ul.children) assert.equal(child.tagName, "LI");
+
+	const triggers = ul.querySelectorAll(DETAIL_HINT_TRIGGER);
+	assert.equal(triggers.length, 1, "exactly one hint trigger renders");
+	const [fundedLi, weeklyLi, noDetailLi] = ul.querySelectorAll(":scope > li");
+
+	const trigger = fundedLi.querySelector(DETAIL_HINT_TRIGGER);
+	assert.ok(trigger, "funded row renders its hint trigger");
+	assert.equal(trigger.tagName, "SPAN");
+	assert.equal(trigger.getAttribute("tabindex"), "0");
+	assert.equal(trigger.getAttribute("aria-label"), DETAIL_HINT_TEXT);
+	assert.equal(
+		trigger.hasAttribute("title"),
+		false,
+		"no native title tooltip stacks on the Radix tooltip",
+	);
+	assert.equal(trigger.hasAttribute("role"), false, "passive trigger has no button role");
+	assert.ok(trigger.querySelector("svg"), "trigger draws an info icon");
+
+	const detailSpan = fundedLi.querySelector(":scope > span.col-span-4");
+	assert.ok(detailSpan, "detail wrapper renders");
+	assert.ok(detailSpan.contains(trigger), "hint icon sits inside the detail line");
+	const detailText = detailSpan.querySelector("span[title]");
+	assert.ok(detailText, "detail text span renders");
+	assert.equal(
+		detailText.getAttribute("title"),
+		"~15,625–81,250 local messages · ~1,200–3,000 cloud tasks",
+	);
+	assert.equal(
+		detailText.textContent,
+		"~15,625–81,250 local messages · ~1,200–3,000 cloud tasks",
+	);
+
+	assert.equal(weeklyLi.querySelector(DETAIL_HINT_TRIGGER), null);
+	assert.match(weeklyLi.textContent, /~4,000 local messages per week/);
+	assert.equal(noDetailLi.querySelector(DETAIL_HINT_TRIGGER), null);
+	assert.equal(noDetailLi.querySelector("span.col-span-4"), null);
+});
+
+test("detail hint tooltip opens on keyboard focus and dismisses on Escape", async () => {
+	const client = newClient();
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	const tooltipPanel = () =>
+		document.querySelector("[data-lo-tooltip-panel]");
+	const findPanelWithHint = () => {
+		const panel = tooltipPanel();
+		return panel && panel.textContent?.includes(DETAIL_HINT_TEXT)
+			? panel
+			: null;
+	};
+	const waitFor = async (predicate, label) => {
+		const deadline = Date.now() + 500;
+		while (Date.now() < deadline) {
+			await act(async () => {
+				await new Promise((resolve) => setTimeout(resolve, 10));
+			});
+			if (predicate()) return;
+		}
+		assert.ok(predicate(), `${label} within 500ms`);
+	};
+
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(UsageDialog, {
+						onClose: () => undefined,
+						onFetchLive: () => undefined,
+						now: NOW,
+						payload: spendPayload([detailHintReport()]),
+					}),
+				),
+			);
+		});
+
+		const trigger = host.querySelector(DETAIL_HINT_TRIGGER);
+		assert.ok(trigger, "mounted dialog renders the hint trigger");
+		assert.equal(
+			tooltipPanel(),
+			null,
+			"tooltip panel is closed before focus",
+		);
+
+		await act(async () => {
+			trigger.focus();
+			trigger.dispatchEvent(
+				new dom.window.FocusEvent("focusin", { bubbles: true }),
+			);
+		});
+		await waitFor(findPanelWithHint, "focus opens tooltip with detail_hint text");
+		assert.equal(
+			document.activeElement,
+			trigger,
+			"keyboard focus stays on the trigger while the hint is open",
+		);
+		// Radix wires aria-describedby to the open tooltip content for screen readers.
+		const describedBy = trigger.getAttribute("aria-describedby");
+		if (describedBy) {
+			assert.ok(
+				document.getElementById(describedBy)?.textContent?.includes(DETAIL_HINT_TEXT),
+				"aria-describedby resolves to the open tooltip content",
+			);
+		}
+
+		await act(async () => {
+			trigger.dispatchEvent(
+				new dom.window.KeyboardEvent("keydown", {
+					key: "Escape",
+					bubbles: true,
+					cancelable: true,
+				}),
+			);
+		});
+		await waitFor(() => !tooltipPanel(), "Escape dismisses the tooltip");
+	} finally {
+		await act(async () => {
+			if (document.activeElement instanceof dom.window.HTMLElement) {
+				document.activeElement.blur();
+			}
+			root.unmount();
+		});
+		host.remove();
+		client.clear();
 	}
 });
