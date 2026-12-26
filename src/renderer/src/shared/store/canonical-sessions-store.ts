@@ -5848,7 +5848,7 @@ type CanonicalSessionsState = {
 	 *
 	 * Changing where the first send will run changes what a runtime warmed for the
 	 * old directory would have engaged, so the warm intent is dropped with it (see
-	 * `ensureDraftWarm`) and the next keystroke re-arms against the new directory.
+	 * `ensureDraftWarm`) and an entered pane re-arms against the new directory.
 	 *
 	 * EVERY draft row without a session, not just the active one: `cwd` is one
 	 * value, read by whatever pane mints and whatever pane sends, while the rows
@@ -6020,7 +6020,7 @@ type CanonicalSessionsState = {
 	 * capability change.
 	 *
 	 * The false -> true transition also RE-ARMS the active draft when it already
-	 * holds text (review round 1, MINOR-1): the keystroke's edge can fire before a
+	 * holds text or attachments: the only edit or paste can fire before a
 	 * cold-start capability read answers, and the mint would otherwise be skipped
 	 * for the whole message.
 	 */
@@ -6527,7 +6527,7 @@ type CanonicalSessionsState = {
 	 * already behind us and its id must stay pinned for an idempotent replay.
 	 *
 	 * The same change drops the draft's warm intent (`warmId`): v1 does not re-aim
-	 * a runtime engaged for the previous selection, so the next keystroke mints
+	 * a runtime engaged for the previous selection, so an entered pane mints
 	 * fresh and the send (if it beats that mint) creates without a draft id.
 	 */
 	setDraftModel: (key: string, model: DesktopModelSelection | null) => void;
@@ -7277,6 +7277,30 @@ function canRetargetDraft(
 			input?.volatilePendingText
 		)
 	);
+}
+
+export function hasDraftWarmInput(row: ConversationInputState | undefined) {
+	return !!(
+		row &&
+		!row.returned &&
+		(row.currentInput?.trim() || row.attachments?.length)
+	);
+}
+
+/** A selection or capability change can arrive after the last input. Only a
+ * live, unsent composer may re-arm; a returned send or masked capture isn't
+ * new intent. The mint itself never receives the words or attachment paths. */
+export function rearmActiveDraftWarm(key: string) {
+	const state = useCanonicalSessionsStore.getState();
+	if (state.activeDraftKey !== key) return;
+	const draft = state.drafts[key];
+	const row = useConversationInputStore.getState().inputByConversation[key];
+	if (
+		canRetargetDraft(draft, row) &&
+		!hasDraftRetry(draft) &&
+		hasDraftWarmInput(row)
+	)
+		state.ensureDraftWarm(key);
 }
 
 function hasDraftRetry(draft: ChatDraft | undefined): boolean {
@@ -8167,7 +8191,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * `stage` kind; the composer's chip is the only caller). Changing where the
 			 * first send will run changes what a runtime warmed for the old directory
 			 * would have engaged, so the same drop rule a model pick applies applies
-			 * here: the warm intent and its receipt key go, and the next keystroke
+			 * here: the warm intent and its receipt key go, and an entered pane
 			 * re-arms against the new directory.
 			 *
 			 * EVERY draft row without a session, not just the active one (review round
@@ -9040,26 +9064,9 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			setDraftWarmable: (warmable) => {
 				if (get().draftWarmable === warmable) return;
 				set({ draftWarmable: warmable });
-				/*
-				 * RE-ARM ON ARRIVAL (review round 1, MINOR-1). On a cold start the pane's
-				 * first keystroke can beat the capability query's answer, and the composer's
-				 * edge fires once per message - so without this the whole first sentence
-				 * silently degrades to the pre-draft wiring, which is the one case the
-				 * keystroke policy exists to cover. The ACTIVE draft is the pane in view
-				 * (every pane action stages it; `setActiveSession` clears it); if it already
-				 * holds text and nothing has minted yet, this transition is the moment the
-				 * mint becomes possible, and the call is the same silent, receipt-stable one
-				 * the keystroke edge makes. A pane with no text waits for its own keystroke,
-				 * exactly as before.
-				 */
-				if (!warmable) return;
+				// A cold start can publish the capability after the only edit or paste.
 				const key = get().activeDraftKey;
-				const draft = key ? get().drafts[key] : undefined;
-				if (!key || !draft || draft.sessionId || draft.warmId) return;
-				const held =
-					useConversationInputStore.getState().inputByConversation[key]
-						?.currentInput;
-				if (held) get().ensureDraftWarm(key);
+				if (warmable && key) rearmActiveDraftWarm(key);
 			},
 			setArchiveUndo: (offer) => {
 				set({ archiveUndo: offer });
@@ -10492,7 +10499,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 											/*
 											 * THE DROP RULE: a runtime warmed from THIS selection is not the one the
 											 * new selection would have engaged, and v1 does not re-aim one — it
-											 * drops the intent, and the next keystroke re-arms against the new
+											 * drops the intent, and an entered pane re-arms against the new
 											 * selection. The mint's request id goes with it: a receipt replays
 											 * the FIRST answer, so re-asking under the old key would hand the
 											 * pane back the superseded selection's draft id. Regenerated even
@@ -10531,7 +10538,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			 * without the key must never see a mint call, which would spend a
 			 * keystroke learning 404); a settled staged directory (the wire's own
 			 * 1..4096 bound); no `warmId` yet (a drop clears it, and re-minting is
-			 * the next keystroke's job, not this call's); and no `sessionId` (the
+			 * the composer's job, not this call's); and no `sessionId` (the
 			 * create already happened — a mint now would register an id nothing
 			 * will ever adopt).
 			 */
