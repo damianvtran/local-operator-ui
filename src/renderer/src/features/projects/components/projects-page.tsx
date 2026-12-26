@@ -1,3 +1,4 @@
+import { usePageUpdateAlertWithheld } from "@features/chat/use-page-update-alert";
 import { formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 /**
@@ -202,6 +203,9 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 		desktopFeatureEnabled(capabilities.data, "team_catalogue"),
 	);
 	const list = useProjectsList(enabled);
+	// Update refusals belong to the one `inUpdate` compatibility banner above, not
+	// a second red `list.error.message` Alert + `Try again` on this page.
+	const withholdListUpdateAlert = usePageUpdateAlertWithheld(list.error);
 	const create = useCreateProject();
 	const update = useUpdateProject();
 	const remove = useDeleteProject();
@@ -996,7 +1000,7 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 					</div>
 				)}
 
-				{list.isError && (
+				{list.isError && !withholdListUpdateAlert && (
 					/*
 					 * THE FAILURE OFFERS ITS OWN WAY BACK (design round 1, D5): the alert is
 					 * the page's statement, and the recovery the schedules page pairs with

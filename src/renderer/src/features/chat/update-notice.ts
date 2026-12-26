@@ -108,3 +108,25 @@ export function undeliveredSuppressedForUpdate(input: {
 			input.code === DESKTOP_REFUSAL_CODE.serverUpdating)
 	);
 }
+
+/**
+ * Whether a non-chat page's local red `<Alert variant="danger">` (and its Retry /
+ * `Try again` control) stands down to the `inUpdate` compatibility banner.
+ *
+ * `updateProvenance` is `isServerUpdatingError` on the query's caught error
+ * object (its refusal code or `markUpdating` hint - never rendered copy), and
+ * `caughtInWindow` records that this SAME error instance was alive during an
+ * open update window. While the window is open, only update-caused errors yield
+ * to the blue banner (a genuine validation/store failure still renders). Once
+ * the window closes, an update-caused error still sitting in TanStack's query
+ * cache stays withheld until the query's next refetch resolves, so a stale red
+ * update alert cannot flash in the step after the banner clears.
+ */
+export function pageLocalUpdateAlertWithheld(input: {
+	serverUpdating: boolean;
+	updateProvenance: boolean;
+	caughtInWindow: boolean;
+}): boolean {
+	if (!input.updateProvenance) return false;
+	return input.serverUpdating || input.caughtInWindow;
+}

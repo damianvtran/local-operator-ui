@@ -35,7 +35,7 @@ const bundle = await build({
 			'export { t } from "./src/i18n";',
 			'export { chatStatusDisplay, chatStatusKey } from "./src/renderer/src/features/chat/chat-status";',
 			'export { ChatStatusStripView } from "./src/renderer/src/features/chat/components/chat-status-strip";',
-			'export { routeNoticeSentence, composerSendErrorWithheld, undeliveredSuppressedForUpdate, isChatStripRoute, isUpdateEpisodeNotice } from "./src/renderer/src/features/chat/update-notice";',
+			'export { routeNoticeSentence, composerSendErrorWithheld, undeliveredSuppressedForUpdate, pageLocalUpdateAlertWithheld, isChatStripRoute, isUpdateEpisodeNotice } from "./src/renderer/src/features/chat/update-notice";',
 			'export { composerNoticeFor } from "./src/renderer/src/features/chat/composer-notice";',
 			'export { bannerYieldsToStrip, compatibilityBannerMessageInput } from "./src/renderer/src/shared/components/common/backend-compatibility-banner";',
 			'export { backendCompatibilityMessage } from "./src/renderer/src/shared/api/local-operator/backend-error";',
@@ -77,6 +77,7 @@ const {
 	routeNoticeSentence,
 	composerSendErrorWithheld,
 	undeliveredSuppressedForUpdate,
+	pageLocalUpdateAlertWithheld,
 	isChatStripRoute,
 	composerNoticeFor,
 	bannerYieldsToStrip,
@@ -573,4 +574,67 @@ test("inUpdate banner message is always the update sentence, even with cached he
 	});
 	assert.equal(outside.answered, false);
 	assert.equal(outside.cause, "successor");
+});
+
+test("pageLocalUpdateAlertWithheld gates red non-chat update Alerts and Try again, never genuine errors", () => {
+	// Update-caused error during window -> withheld to `inUpdate` banner.
+	assert.equal(
+		pageLocalUpdateAlertWithheld({
+			serverUpdating: true,
+			updateProvenance: true,
+			caughtInWindow: true,
+		}),
+		true,
+	);
+	// Genuine non-update error (422/store refusal) during window still renders.
+	assert.equal(
+		pageLocalUpdateAlertWithheld({
+			serverUpdating: true,
+			updateProvenance: false,
+			caughtInWindow: true,
+		}),
+		false,
+	);
+	// Right after clean close, update-caught error still in query cache stays
+	// suppressed (no stale red flash until refetch resolves).
+	assert.equal(
+		pageLocalUpdateAlertWithheld({
+			serverUpdating: false,
+			updateProvenance: true,
+			caughtInWindow: true,
+		}),
+		true,
+	);
+	// A fresh error after close that was never part of the update is not hidden.
+	assert.equal(
+		pageLocalUpdateAlertWithheld({
+			serverUpdating: false,
+			updateProvenance: false,
+			caughtInWindow: false,
+		}),
+		false,
+	);
+	// Structured provenance predicate recognizes DesktopControlError codes/hints.
+	assert.equal(
+		isServerUpdatingError(
+			new DesktopControlError(
+				503,
+				"The Local Operator server is updating.",
+				undefined,
+				DESKTOP_REFUSAL_CODE.serverUpdating,
+			),
+		),
+		true,
+	);
+	assert.equal(
+		isServerUpdatingError(
+			new DesktopControlError(
+				422,
+				"Invalid project name",
+				undefined,
+				"validation",
+			),
+		),
+		false,
+	);
 });

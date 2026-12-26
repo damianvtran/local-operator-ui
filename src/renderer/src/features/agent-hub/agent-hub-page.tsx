@@ -1,3 +1,4 @@
+import { usePageUpdateAlertWithheld } from "@features/chat/use-page-update-alert";
 import { subscribeUrlFor } from "@features/team-bridge-trial/team-bridge-trial-model";
 import { backendLoadErrorMessage } from "@shared/api/local-operator/backend-error";
 import {
@@ -660,6 +661,10 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 	 * 4.5s after the press (UX round 1, U1).
 	 */
 	const isColdLoading = (isLoading || isFetching) && agentsData === undefined;
+	// `backendLoadErrorMessage` turns an update refusal into the update sentence;
+	// inside the window the `inUpdate` banner speaks it once, so this red Alert
+	// and its Retry stand down (genuine non-update errors still render).
+	const withholdHubError = usePageUpdateAlertWithheld(error);
 	/*
 	 * Whether the filter surfaces can change anything.
 	 *
@@ -1183,74 +1188,77 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 											: "sr-only",
 									)}
 								>
-									{!isColdLoading && error && !orgRefusal && (
-										<Alert
-											variant="danger"
-											className="max-w-2xl"
-											aria-busy={isFetching}
-											data-testid="agent-hub-error"
-										>
-											<AlertTitle>
-												{isAuthenticated
-													? t("ui.hub.pages.load_failed.title")
-													: t("ui.hub.pages.signed_out.title")}
-											</AlertTitle>
-											<AlertDescription>
+									{!isColdLoading &&
+										error &&
+										!orgRefusal &&
+										!withholdHubError && (
+											<Alert
+												variant="danger"
+												className="max-w-2xl"
+												aria-busy={isFetching}
+												data-testid="agent-hub-error"
+											>
+												<AlertTitle>
+													{isAuthenticated
+														? t("ui.hub.pages.load_failed.title")
+														: t("ui.hub.pages.signed_out.title")}
+												</AlertTitle>
+												<AlertDescription>
+													{/*
+													 * A signed-out viewer's failure is NOT an outage, and this surface used
+													 * to paint it as one: `agents.list` answers 409 with no credential, so
+													 * the page said "The hub could not be loaded / The agent list could not
+													 * be loaded" over a retry that re-issues the same unauthenticated read
+													 * and cannot help. Main painted nothing there, so the report was an
+													 * improvement that could not be told apart from a real outage (QA round
+													 * 1, Q2). The diagnosis helper is right for every failure the credential
+													 * is not the story of, which is why it keeps this arm alone.
+													 *
+													 * The retry stays, because here it is not empty: signing in happens on
+													 * another surface, and the read does not necessarily re-run when the user
+													 * comes back to a page whose query is still cached, so this is the control
+													 * that gets them out of the state they signed in to fix.
+													 */}
+													{isAuthenticated
+														? backendLoadErrorMessage(
+																t("ui.hub.pages.list_unreadable"),
+																error,
+															)
+														: t("ui.hub.pages.signed_out.body")}
+												</AlertDescription>
 												{/*
-												 * A signed-out viewer's failure is NOT an outage, and this surface used
-												 * to paint it as one: `agents.list` answers 409 with no credential, so
-												 * the page said "The hub could not be loaded / The agent list could not
-												 * be loaded" over a retry that re-issues the same unauthenticated read
-												 * and cannot help. Main painted nothing there, so the report was an
-												 * improvement that could not be told apart from a real outage (QA round
-												 * 1, Q2). The diagnosis helper is right for every failure the credential
-												 * is not the story of, which is why it keeps this arm alone.
+												 * The retry is a SIBLING of the description, not a child of it:
+												 * `AlertDescription` renders a `<p>`, and a button inside it is a
+												 * block inside a paragraph — invalid nesting React reports and the
+												 * browser silently re-parents. Both of this surface's error
+												 * treatments had it.
 												 *
-												 * The retry stays, because here it is not empty: signing in happens on
-												 * another surface, and the read does not necessarily re-run when the user
-												 * comes back to a page whose query is still cached, so this is the control
-												 * that gets them out of the state they signed in to fix.
+												 * It reports its own in-flight state. Measured before this: the
+												 * alert and the button were byte-identical 150ms after the press and
+												 * still identical at 4.5s, while the ledger grew by one request —
+												 * the hub's only recovery control looked dead (UX round 1, U1).
+												 *
+												 * It takes focus back when the press fails again (UX round 2, U9).
 												 */}
-												{isAuthenticated
-													? backendLoadErrorMessage(
-															t("ui.hub.pages.list_unreadable"),
-															error,
-														)
-													: t("ui.hub.pages.signed_out.body")}
-											</AlertDescription>
-											{/*
-											 * The retry is a SIBLING of the description, not a child of it:
-											 * `AlertDescription` renders a `<p>`, and a button inside it is a
-											 * block inside a paragraph — invalid nesting React reports and the
-											 * browser silently re-parents. Both of this surface's error
-											 * treatments had it.
-											 *
-											 * It reports its own in-flight state. Measured before this: the
-											 * alert and the button were byte-identical 150ms after the press and
-											 * still identical at 4.5s, while the ledger grew by one request —
-											 * the hub's only recovery control looked dead (UX round 1, U1).
-											 *
-											 * It takes focus back when the press fails again (UX round 2, U9).
-											 */}
-											<div className="mt-2">
-												<Button
-													ref={retryRef}
-													variant="outline"
-													size="sm"
-													onClick={() => {
-														retryPressedRef.current = true;
-														void refetch();
-													}}
-													disabled={isFetching}
-													aria-busy={isFetching}
-												>
-													{isFetching
-														? t("ui.hub.detail.trying")
-														: t("ui.common.actions.retry_again")}
-												</Button>
-											</div>
-										</Alert>
-									)}
+												<div className="mt-2">
+													<Button
+														ref={retryRef}
+														variant="outline"
+														size="sm"
+														onClick={() => {
+															retryPressedRef.current = true;
+															void refetch();
+														}}
+														disabled={isFetching}
+														aria-busy={isFetching}
+													>
+														{isFetching
+															? t("ui.hub.detail.trying")
+															: t("ui.common.actions.retry_again")}
+													</Button>
+												</div>
+											</Alert>
+										)}
 								</output>
 								{/*
 								 * THE ORG'S OWN REFUSAL, which is a state of this surface rather than a
