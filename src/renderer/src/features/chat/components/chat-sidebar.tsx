@@ -353,6 +353,7 @@ import {
 	liveDraftRow,
 	typedDraftTitle,
 	unsentSessionIds,
+	unsentSessionTitles,
 	untargetedDraftRows,
 } from "../draft-rows";
 import { isTargetDraftEntry } from "../draft-target-entry";
@@ -5081,6 +5082,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 	// the wire is not `Not sent yet` (`unsentSessionIds` carries the why).
 	const notSent = useMemo(() => unsentSessionIds(drafts), [drafts]);
 	/*
+	 * WHAT IT SAYS: a failed first send's conversation has no owner title, so its
+	 * row wears the draft's own `Draft: <first line>` label instead of "Untitled
+	 * chat" (`unsentSessionTitles` states the 2026-12-25 report). Presentation
+	 * only - the owner's title, once there is one, still wins.
+	 */
+	const unsentTitles = useMemo(() => unsentSessionTitles(drafts), [drafts]);
+	/*
 	 * THERE IS NO PER-ROW BROWSER CONTROL ANY MORE (operator ask, 2026-09-18).
 	 *
 	 * The mark that used to sit here is deleted rather than hidden, and the reason is the
@@ -5435,8 +5443,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 		/** The row's own name, used by the archive control's accessible name and tooltip
 		 * and by the marker's `sr-only` sentence: one string, so the two channels cannot
 		 * name the same row differently. */
+		const catalogueLabel = conversationTitleForDisplay(row.title);
 		const label =
-			firstSendTitle(start, row) ?? conversationTitleForDisplay(row.title);
+			firstSendTitle(start, row) ??
+			(catalogueLabel === t("ui.chat.canonical.untitled")
+				? (unsentTitles[row.session_id] ?? catalogueLabel)
+				: catalogueLabel);
 		if (start && !start.sessionId) {
 			// Same footprint as the session button. Before create, no server
 			// action (including hover prewarm) has a session to address.

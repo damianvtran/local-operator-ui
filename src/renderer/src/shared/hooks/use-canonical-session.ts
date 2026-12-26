@@ -1114,21 +1114,22 @@ const STREAM_MAX_ATTEMPTS = STREAM_RETRY_DELAYS_MS.length;
  * browser transport has no such watchdog and the renderer must not depend on
  * which transport it runs over, nor on the backend bounding its own reads.
  *
- * 20 s is the bound that read held, so the worst case a frozen owner costs is
- * unchanged from before this path lost the read, while every healthy open no
- * longer pays for it. It is per CONNECTION, not per open: the retry schedule
+ * 60 s is a fallback ceiling for a cold owner still binding its initial snapshot
+ * (healthy opens paint in milliseconds and never wait on it; `sessions.message`
+ * normally answers with a `queued` receipt before this). It is per CONNECTION,
+ * not per open: the retry schedule
  * above handles connections that fail fast (a restarting backend), and each
  * retry re-arms this bound, so a flapping backend is still owned by that budget
  * rather than cut short here. Firing it lands on the same `unavailable` state
  * and the same lost-connection sentence and Reconnect control the exhausted
  * retry budget does - no new copy, one way out.
  */
-export const STREAM_SNAPSHOT_DEADLINE_MS = 20_000;
+export const STREAM_SNAPSHOT_DEADLINE_MS = 60_000;
 
 /**
  * How long after the snapshot bound fires the pane asks ONCE more by itself.
  *
- * The bound is terminal so that a frozen owner costs one 20 s wait and not
+ * The bound is terminal so that a frozen owner costs one bounded wait and not
  * minutes of retries. But an owner that was only stalled (a long synchronous
  * tool step, then the loop answers again) left the pane on "Lost the connection"
  * until the user pressed Reconnect, although the conversation was answering

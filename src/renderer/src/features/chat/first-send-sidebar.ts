@@ -74,6 +74,19 @@ export function firstSendTitle(
 	return name.title || t("ui.chat.header.new_chat");
 }
 
+/**
+ * Exact placeholder condition behind `firstSendTitle`'s "New chat" fallback:
+ * a first-send name receipt exists but no distinct title has landed yet. Never
+ * compare display strings (locale, custom New-chat label) to test it.
+ */
+export function firstSendTitleUnresolved(
+	start: FirstSend | undefined,
+	row?: CanonicalSessionRow,
+): boolean {
+	const name = start ?? row?.[FIRST_SEND_NAME];
+	return !!name && !name.title;
+}
+
 export function sessionStart(
 	starts: FirstSends,
 	id?: string,
