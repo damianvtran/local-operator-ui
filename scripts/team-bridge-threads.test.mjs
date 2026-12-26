@@ -9,7 +9,7 @@ const bundle = await build({
 	stdin: {
 		contents: `export {radientUserKeys} from './src/renderer/src/shared/hooks/radient-account-authority';
 export {teamBridgeKeys} from './src/renderer/src/features/team-bridge/use-team-bridge';
-export {TeamBridgeMessageList} from './src/renderer/src/features/team-bridge/team-bridge-message-list'; export {manageThreadFocus} from './src/renderer/src/features/team-bridge/team-bridge-thread-focus'; export * from './src/renderer/src/features/team-bridge/team-bridge-thread-read'; export {TeamBridgeApi, requireBridgeWriteAccount} from './src/renderer/src/shared/api/local-operator/team-bridge-api'; export {teamBridgeOpenPath} from './src/shared/team-bridge-notify'; export {threadSummary} from './src/renderer/src/features/team-bridge/team-bridge-threads-model'; export {TeamBridgeThreadPane, TeamBridgeThreadPaneView} from './src/renderer/src/features/team-bridge/team-bridge-thread-pane'; export {teamBridgeMessageSchema} from './src/shared/team-bridge-contract'; export {QueryClient, QueryClientProvider} from '@tanstack/react-query'; export {createRoot} from 'react-dom/client'; export {act} from 'react'; export {createElement} from 'react'; export {renderToStaticMarkup} from 'react-dom/server';`,
+export {TeamBridgeMessageList} from './src/renderer/src/features/team-bridge/team-bridge-message-list'; export {manageThreadFocus} from './src/renderer/src/features/team-bridge/team-bridge-thread-focus'; export * from './src/renderer/src/features/team-bridge/team-bridge-thread-read'; export {TeamBridgeApi, requireBridgeWriteAccount} from './src/renderer/src/shared/api/local-operator/team-bridge-api'; export {DesktopControlError} from './src/renderer/src/shared/api/local-operator/desktop-api'; export {teamBridgeOpenPath} from './src/shared/team-bridge-notify'; export {threadSummary} from './src/renderer/src/features/team-bridge/team-bridge-threads-model'; export {TeamBridgeThreadPane, TeamBridgeThreadPaneView} from './src/renderer/src/features/team-bridge/team-bridge-thread-pane'; export {teamBridgeMessageSchema} from './src/shared/team-bridge-contract'; export {QueryClient, QueryClientProvider} from '@tanstack/react-query'; export {createRoot} from 'react-dom/client'; export {act} from 'react'; export {createElement} from 'react'; export {renderToStaticMarkup} from 'react-dom/server';`,
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -371,7 +371,7 @@ test("the open path carries the thread and the loader binds reads to the capture
 	}
 });
 
-async function withThreadPane(exercise) {
+async function withThreadPane(exercise, { listReplies } = {}) {
 	/* The module-level document (see the bootstrap above): React bound its event
 	 * system to THAT window, so a second JSDOM here would be a different realm
 	 * and its events would never reach the mounted tree. */
@@ -408,6 +408,7 @@ async function withThreadPane(exercise) {
 		};
 		api.listReplies = async (...args) => {
 			calls.push(["listReplies", ...args]);
+			if (listReplies) return listReplies(...args);
 			return { root, replies: [], has_more: false };
 		};
 		await mod.act(async () => {
@@ -783,4 +784,261 @@ test("a shipped row renders its reply control and thread summary", () => {
 	} finally {
 		dom.window.close();
 	}
+});
+
+// Wave 1 review remediation (designer D1 / reviewer minor 1): a retained
+// background 429 refetch failure must keep the loaded thread visible WITHOUT
+// painting `ui.teamBridge.thread.error` or a `Try again` wired to `fetchNextPage`,
+// while a real `fetchNextPage` failure still renders its older-page retry.
+// Mounts the real `TeamBridgeThreadPane` container (hook + props + view DOM).
+function threadPumpHelpers(t) {
+	const threadQuery = (client) =>
+		client
+			.getQueryCache()
+			.findAll({
+				predicate: (q) =>
+					Array.isArray(q.queryKey) &&
+					q.queryKey.includes("replies") &&
+					q.queryKey.includes(root.id),
+			})
+			.find((q) => q.state.data || q.state.status === "error");
+	const settleMacrotasks = async (turns = 6) => {
+		for (let i = 0; i < turns; i++) await new Promise((r) => setImmediate(r));
+	};
+	const tick = async (ms = 50) => {
+		// Synchronous `act` only: async `act` schedules timers that fake `setTimeout`
+		// would hold open. Only `setTimeout` is mocked (never `setInterval`), so
+		// `refetchInterval` poll timers and their cleanup stay on real timers.
+		mod.act(() => {
+			t.mock.timers.tick(ms);
+		});
+		await settleMacrotasks(8);
+	};
+	const pumpUntil = async (predicate, label, maxSteps = 90) => {
+		for (let i = 0; i < maxSteps && !predicate(); i++) await tick(50);
+		assert.ok(predicate(), label);
+	};
+	const refetchBackground = async (client) => {
+		mod.act(() => {
+			void client.refetchQueries({
+				predicate: (q) =>
+					Array.isArray(q.queryKey) &&
+					q.queryKey.includes("replies") &&
+					q.queryKey.includes(root.id),
+			});
+		});
+		await settleMacrotasks(4);
+	};
+	return { threadQuery, tick, pumpUntil, refetchBackground, settleMacrotasks };
+}
+
+test("mounted TeamBridgeThreadPane keeps loaded thread quiet on 429 background refetch (no error alert or Try again) and drops it on 401", async (t) => {
+	const loadedReplies = [0, 1, 2].map((i) => ({
+		...root,
+		id: `bcmsg_bg_reply_${i}`,
+		seq: 10 + i,
+		body: `Loaded background reply ${i}`,
+		thread_root_id: root.id,
+	}));
+	let bgError = null;
+	const cursors = [];
+	await withThreadPane(
+		async ({ client, host }) => {
+			const { threadQuery, tick, pumpUntil, refetchBackground } =
+				threadPumpHelpers(t);
+			const initialCalls = cursors.length;
+			try {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				assert.equal(
+					host.querySelector('[role="alert"]'),
+					null,
+					"healthy thread has no alert before refetch",
+				);
+
+				// Background refetch fails 429 with hasMore=false: 1 initial + 2
+				// bounded threadReadRetry attempts, then silent retained window.
+				bgError = new mod.DesktopControlError(429, "rate limited");
+				await refetchBackground(client);
+				await pumpUntil(() => {
+					const q = threadQuery(client);
+					return (
+						q &&
+						q.state.status === "error" &&
+						q.state.fetchStatus === "idle" &&
+						cursors.length >= initialCalls + 3
+					);
+				}, "429 background refetch exhausted 3 bounded attempts");
+				await tick(50);
+				assert.equal(
+					cursors.length,
+					initialCalls + 3,
+					"threadReadRetry attempted 1 + 2 reads",
+				);
+				assert.ok(
+					cursors.slice(initialCalls).every((c) => c === undefined),
+					"background retries never request an older cursor",
+				);
+				assert.ok(host.textContent.includes("Root question"));
+				for (let i = 0; i < 3; i++) {
+					assert.ok(
+						host.textContent.includes(`Loaded background reply ${i}`),
+						`loaded reply ${i} stays painted during 429 refetch failure`,
+					);
+				}
+				assert.equal(
+					host.querySelector('[role="alert"]'),
+					null,
+					"retained background 429 renders NO error alert",
+				);
+				assert.ok(!host.textContent.includes("Messages could not be loaded."));
+				assert.ok(
+					![...host.querySelectorAll("button")].some(
+						(b) => b.textContent === "Try again",
+					),
+					"no Try again button on retained background 429",
+				);
+
+				// Security fence unchanged: 401 on background refetch is NOT transient
+				// (never retried) and still drops the private transcript.
+				bgError = new mod.DesktopControlError(401, "unauthorized");
+				const before401 = cursors.length;
+				await refetchBackground(client);
+				await pumpUntil(
+					() => host.textContent.includes("Messages could not be loaded."),
+					"401 refetch drops cached transcript to error state",
+				);
+				assert.equal(cursors.length, before401 + 1, "401 is never retried");
+				assert.equal(
+					host.textContent.includes("Loaded background reply 0"),
+					false,
+					"401 never keeps private replies painted",
+				);
+				assert.equal(
+					host.textContent.includes("Root question"),
+					false,
+					"401 drops private root",
+				);
+				assert.ok(host.querySelector('[role="alert"]'));
+			} finally {
+				t.mock.timers.reset();
+			}
+		},
+		{
+			listReplies: async (_cid, _rootId, opts) => {
+				cursors.push(opts?.beforeSeq);
+				if (bgError) throw bgError;
+				return {
+					root,
+					replies: loadedReplies,
+					has_more: false,
+					next_before_seq: undefined,
+					order: "desc",
+				};
+			},
+		},
+	);
+});
+
+test("mounted TeamBridgeThreadPane renders older-page retry only on fetchNextPage failure and Try again fetches next page", async (t) => {
+	const firstReplies = [0, 1, 2, 3, 4].map((i) => ({
+		...root,
+		id: `bcmsg_first_reply_${i}`,
+		seq: 9941 + i,
+		body: `First window reply ${i}`,
+		thread_root_id: root.id,
+	}));
+	const olderReplies = [0, 1, 2].map((i) => ({
+		...root,
+		id: `bcmsg_older_reply_${i}`,
+		seq: 9930 + i,
+		body: `Older page reply ${i}`,
+		thread_root_id: root.id,
+	}));
+	let failOlder = false;
+	const cursors = [];
+	await withThreadPane(
+		async ({ host }) => {
+			const { tick, pumpUntil } = threadPumpHelpers(t);
+			const loadMoreBtn = [...host.querySelectorAll("button")].find(
+				(b) => b.textContent === "Load more replies",
+			);
+			assert.ok(loadMoreBtn, "Load more replies pagination button rendered");
+			const olderCallsBefore = cursors.filter((c) => c !== undefined).length;
+			try {
+				t.mock.timers.enable({ apis: ["setTimeout"] });
+				failOlder = true;
+				mod.act(() => {
+					loadMoreBtn.click();
+				});
+				await pumpUntil(
+					() =>
+						Boolean(
+							host
+								.querySelector('[role="alert"]')
+								?.textContent.includes("Messages could not be loaded."),
+						),
+					"real fetchNextPage 503 failure renders inline older-page error",
+				);
+				// 1 initial fetchNextPage + 2 bounded retries (3 older-page reads).
+				assert.equal(
+					cursors.filter((c) => c !== undefined).length,
+					olderCallsBefore + 3,
+				);
+				assert.ok(
+					host.textContent.includes("First window reply 0"),
+					"already loaded replies remain visible with older-page error",
+				);
+				const alertBox = host.querySelector('[role="alert"]');
+				const retryBtn = [...alertBox.querySelectorAll("button")].find(
+					(b) => b.textContent === "Try again",
+				);
+				assert.ok(retryBtn, "inline older-page banner has Try again");
+
+				const olderBeforeRetry = cursors.filter((c) => c !== undefined).length;
+				failOlder = false;
+				mod.act(() => {
+					retryBtn.click();
+				});
+				await pumpUntil(
+					() => host.textContent.includes("Older page reply 0"),
+					"Try again loads the older cursor page",
+				);
+				assert.equal(
+					cursors.filter((c) => c !== undefined).length,
+					olderBeforeRetry + 1,
+					"Try again made one fetchNextPage read (cursor-based)",
+				);
+				assert.equal(cursors.at(-1), 9941, "Try again fetches cursor 9941");
+				assert.ok(
+					!host.textContent.includes("Messages could not be loaded."),
+					"inline error clears after fetchNextPage succeeds",
+				);
+				await tick(50);
+			} finally {
+				t.mock.timers.reset();
+			}
+		},
+		{
+			listReplies: async (_cid, _rootId, opts) => {
+				cursors.push(opts?.beforeSeq);
+				if (opts?.beforeSeq !== undefined) {
+					if (failOlder) throw new mod.DesktopControlError(503, "unavailable");
+					return {
+						root,
+						replies: olderReplies,
+						has_more: false,
+						next_before_seq: undefined,
+						order: "desc",
+					};
+				}
+				return {
+					root: { ...root, reply_count: 8 },
+					replies: firstReplies,
+					has_more: true,
+					next_before_seq: 9941,
+					order: "desc",
+				};
+			},
+		},
+	);
 });

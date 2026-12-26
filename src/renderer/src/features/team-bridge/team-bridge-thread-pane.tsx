@@ -73,6 +73,9 @@ import {
 	type ReplyWindowMode,
 	THREAD_WINDOW_PAGES,
 	replyPageOutsideViewport,
+	showOlderPageFailure,
+	threadReadRetry,
+	threadReadRetryDelay,
 	useThreadReplyWindow,
 } from "./use-thread-reply-window";
 import {
@@ -1258,6 +1261,10 @@ function TeamBridgeThreadPaneMount({
 			),
 		isAtLiveEdge: () => pinnedGetterRef.current?.() ?? true,
 		poll: true,
+		// Bound transient retries so an 8s poll under hub rate limiting recovers
+		// on its own without hammering the shared `conversation-reads` budget.
+		retry: threadReadRetry,
+		retryDelay: threadReadRetryDelay,
 	});
 	const replies = query.replies;
 	newestReplyRef.current =
@@ -1363,7 +1370,7 @@ function TeamBridgeThreadPaneMount({
 		[schedulingEnabled, accountId, tenantId, conversationId, rootId, client],
 	);
 	// A permanent peek/page refusal must not keep painting the old root above its
-	// error panel; only the existing transient older-page retry keeps its window.
+	// error panel; transient older-page and background refetch failures keep it.
 	const rootForPane =
 		query.isError && !query.keepWindowOnError
 			? null
@@ -1405,7 +1412,7 @@ function TeamBridgeThreadPaneMount({
 			hasMore={query.hasNextPage}
 			loadingMore={query.isFetchingNextPage}
 			onMore={onMore}
-			olderError={query.keepWindowOnError}
+			olderError={showOlderPageFailure(query)}
 			windowMode={query.mode}
 			latestPageAvailable={query.latestPageAvailable}
 			onLatest={onLatest}
