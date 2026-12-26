@@ -181,7 +181,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     public init(
         options: CompanionLaunchOptions,
         voiceManager: VoiceCaptureManager = VoiceCaptureManager(),
-        verifyingWatchdogTimeoutSeconds: TimeInterval = 12.0
+        // Safety net only: self-heal out of `.verifying` when a terminal cue is LOST.
+        // Must sit strictly above the daemon's live-turn envelope — its turn deadline is
+        // 8 s (`_LIVE_TURN_DEADLINE_S`, which itself emits `status: listening` +
+        // `reason: turn_timeout`) and its admission is bounded by a further 20 s
+        // (`_LIVE_ADMIT_TIMEOUT_S` = owner ack 15 s + 5 s), so a terminal frame can take
+        // up to 28 s. The old 12 s expired mid-admission (live voice 2026-12-25 22:41:58)
+        // and reset the Pill to listening before `transcript.admitted` arrived.
+        verifyingWatchdogTimeoutSeconds: TimeInterval = 40.0
     ) {
         self.options = options
         self.verifyingWatchdogTimeoutSeconds = verifyingWatchdogTimeoutSeconds

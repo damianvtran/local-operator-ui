@@ -286,8 +286,21 @@ const DIRECT_POLL_REARM_MS = 10;
 const DIRECT_POLL_IDLE_MS = 200;
 const LEGACY_FAST_EMPTY_THRESHOLD_MS = 100;
 const LEGACY_FAST_EMPTY_STREAK_LIMIT = 2;
-/** Safety watchdog for a stuck live `verifying` cue before recovering Swift back to `listening`. */
-export const VOICE_VERIFYING_WATCHDOG_MS = 10_000;
+/**
+ * Safety watchdog for a stuck live `verifying` cue before recovering Swift back to `listening`.
+ *
+ * A pure backstop for a LOST terminal frame — never a turn deadline. It must sit strictly
+ * above the server's own live-turn envelope: the daemon's turn deadline is 8 s
+ * (`desktop_voice._LIVE_TURN_DEADLINE_S`, which itself emits `status: listening` +
+ * `reason: turn_timeout`), and once the transcript is in hand it disarms that watchdog and
+ * bounds admission by a further `_LIVE_ADMIT_TIMEOUT_S` = 20 s (owner ack 15 s + 5 s).
+ * Worst case to a terminal frame: 8 + 20 = 28 s, plus margin. The old 10 s fired at
+ * 22:41:58.491 in the 2026-12-25 live run — 5.7 s before `transcript.admitted` arrived at
+ * 22:42:04.199 — and reset the HUD to `listening` mid-admission.
+ */
+export const VOICE_VERIFYING_WATCHDOG_MS = 35_000;
+/** Minimum spacing between self-dismissing live outcome notes (bystander verdict / turn timeout). */
+const VOICE_OUTCOME_NOTE_MIN_INTERVAL_MS = 8_000;
 const VOICE_PREWARM_DEBOUNCE_MS = 10_000;
 const DESKTOP_COMPUTER_PREWARM_DEBOUNCE_MS = 1_500;
 /** Companion capability covering host-routed mic presses, `POST /voice/cue` and `stream.discard`. */
@@ -2568,6 +2581,8 @@ export class ComputerHostManager {
 	private declaredHostVoiceRouting: boolean | null = null;
 	/** Last live cue relayed to the HUD, so a repeat costs no request. */
 	private lastRelayedLiveCue: string | null = null;
+	/** Last time a self-dismissing live outcome note (`refused`) was posted. */
+	private voiceOutcomeNoteAtMs = 0;
 	private readonly voiceVerifyingWatchdogMs: number;
 	private voiceVerifyingWatchdogTimer: ReturnType<typeof setTimeout> | null =
 		null;
@@ -2821,7 +2836,9 @@ export class ComputerHostManager {
 				this.clearVoiceVerifyingWatchdog();
 				this.lastRelayedLiveCue = null;
 				this.voiceLockLiveCue = "listening";
-				this.relayLiveCue(bindingId, "listening");
+				// The `working` cue never applied, so no turn owns the Pill: this
+				// recovery must land even though the task object still exists.
+				this.relayLiveCue(bindingId, "listening", { allowDuringTurn: true });
 			},
 			isVoiceSpeakEligible: (_bindingId, sessionId) =>
 				!this.voiceMuted &&
@@ -6175,7 +6192,9 @@ export class ComputerHostManager {
 			);
 			this.lastRelayedLiveCue = null;
 			this.voiceLockLiveCue = "listening";
-			this.turnDispatcher.releaseBargeInPending(targetBinding);
+			// A timer must never unfence a live turn (or reveal a held HUD): the
+			// barge-in fence is released by a verdict (refused / bystander) or by
+			// the turn itself, never by elapsed time.
 			this.relayLiveCue(targetBinding, "listening");
 		}, this.voiceVerifyingWatchdogMs);
 		timer.unref?.();
@@ -6189,11 +6208,46 @@ export class ComputerHostManager {
 		this.lastRelayedLiveCue = null;
 	}
 
-	/** Relays a mic-state cue, skipping a repeat of the one the HUD already shows. */
+	/**
+	 * Shows the existing self-dismissing "not sent, try again" note for a live utterance
+	 * that produced no turn: a `filtered_bystander` verdict that ended a visible check, or
+	 * the daemon's `turn_timeout`. `POST /voice/cue(refused)` renders
+	 * `voice_lock.refused.generic` for any code except `approval_pending`, so no new
+	 * localized copy is needed; `code` stays for diagnostics. Throttled so repeated
+	 * bystander verdicts (a TV, a colleague) can never spam the Pill.
+	 */
+	private postVoiceOutcomeNote(bindingId: string, code: string): void {
+		const now = this.now();
+		if (now - this.voiceOutcomeNoteAtMs < VOICE_OUTCOME_NOTE_MIN_INTERVAL_MS) {
+			return;
+		}
+		this.voiceOutcomeNoteAtMs = now;
+		void this.postVoiceCue(bindingId, "refused", { code });
+	}
+
+	/**
+	 * Relays a mic-state cue, skipping a repeat of the one the HUD already shows.
+	 *
+	 * `listening` is suppressed while a direct turn owns this binding: the Pill is
+	 * showing that turn's `working` cue or answer card, and the daemon's routine
+	 * `status: listening` after `transcript.admitted` (or any stale recovery) would
+	 * settle it back to idle mid-turn. Gating on the live task itself closes the
+	 * window where the dedupe token was only set after `POST /voice/cue(working)`
+	 * landed. `allowDuringTurn` is reserved for recovering a `working` cue that
+	 * never applied — there the turn does not own the Pill.
+	 */
 	private relayLiveCue(
 		bindingId: string,
 		cue: "listening" | "speech_detected" | "verifying" | "reconnecting",
+		options: { allowDuringTurn?: boolean } = {},
 	): void {
+		if (
+			cue === "listening" &&
+			!options.allowDuringTurn &&
+			this.turnDispatcher.activeDirectTasks.has(bindingId)
+		) {
+			return;
+		}
 		if (cue === "verifying") {
 			// Always refresh the verifying watchdog on each verifying episode so back-to-back
 			// episodes get a full recovery window even when `lastRelayedLiveCue` is already "verifying".
@@ -6672,6 +6726,14 @@ export class ComputerHostManager {
 				} else if (ev.state === "listening") {
 					this.voiceLockLiveCue = "listening";
 					this.relayLiveCue(bindingId, "listening");
+					// The daemon's turn deadline reports itself as `listening` +
+					// `reason: turn_timeout`: the turn is over with no transcript, so
+					// silent listening reads as "I was ignored". Show the existing
+					// self-dismissing retry note instead; an ordinary idle return to
+					// listening carries no reason and stays silent.
+					if (ev.reason === "turn_timeout") {
+						this.postVoiceOutcomeNote(bindingId, "turn_timeout");
+					}
 				} else {
 					if (ev.episode_id != null) finishedEpisodes.add(ev.episode_id);
 					const filterReason: LiveFilteredReason =
@@ -6682,6 +6744,22 @@ export class ComputerHostManager {
 						this.voiceLockStats.filteredCount += 1;
 					else this.voiceLockStats.insufficientAudioCount += 1;
 					trace.finish("filtered", ev.episode_id, undefined, filterReason);
+					// The verdict ends whatever the press was showing. Only a check the
+					// operator could see (the Pill was verifying / speech was detected)
+					// that ended in `filtered_bystander` is a visible outcome: without a
+					// note the utterance just vanished (voiceprint said bystander 42 ms
+					// after verifying, 2026-12-25 live run). Ambient bystander checks and
+					// `insufficient_audio` stay silent, and a running turn keeps the Pill.
+					const visibilityEnded =
+						this.voiceLockLiveCue === "verifying" ||
+						this.voiceLockLiveCue === "speech_detected";
+					if (
+						filterReason === "filtered_bystander" &&
+						visibilityEnded &&
+						!this.turnDispatcher.activeDirectTasks.has(bindingId)
+					) {
+						this.postVoiceOutcomeNote(bindingId, "voice_lock_bystander");
+					}
 					// A passive check is not a request to repeat. Only unwind an actual
 					// in-progress cue; an idle or working HUD needs no update.
 					this.voiceLockLiveCue = "listening";

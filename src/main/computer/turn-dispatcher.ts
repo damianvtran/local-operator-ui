@@ -49,6 +49,12 @@ export interface HudStepLabels {
 	updating: string;
 }
 
+/** Result of one observed turn: did anything reach the HUD, and did the run end. */
+export interface ObserveTurnOutcome {
+	answered: boolean;
+	terminalRun: boolean;
+}
+
 export const DEFAULT_HUD_STEP_LABELS: HudStepLabels = {
 	thinking: "Thinking\u2026",
 	working: "Working\u2026",
@@ -587,7 +593,10 @@ export class ComputerTurnDispatcher {
 
 	/**
 	 * Shared streaming observation & HUD display tail used by all 3 entry points.
-	 * Returns `true` iff a final answer was displayed on `/hud/display`.
+	 * `answered` is true iff a final answer was displayed on `/hud/display`.
+	 * `terminalRun` mirrors `ObserveTurnSettlement.terminalRun`: false when the
+	 * observer was released mid-run (superseded / interrupted replay), so a caller
+	 * must not conclude "nothing to show" from that settle.
 	 */
 	private async observeAndDisplayTurn(params: {
 		bindingId: string;
@@ -607,7 +616,11 @@ export class ComputerTurnDispatcher {
 		 */
 		beforeFirstDisplay?: Promise<unknown>;
 		beforeFinalDisplay?: () => Promise<boolean>;
-	}): Promise<boolean> {
+	}): Promise<ObserveTurnOutcome> {
+		const outcome = (
+			answered: boolean,
+			terminalRun = false,
+		): ObserveTurnOutcome => ({ answered, terminalRun });
 		const {
 			bindingId,
 			requestId,
@@ -627,37 +640,41 @@ export class ComputerTurnDispatcher {
 			this.bargeInPendingBindings.has(bindingId) &&
 			!(await this.waitForBargeInRelease(bindingId, task.controller.signal))
 		)
-			return false;
+			return outcome(false);
 		const messageId = randomUUID();
 
 		if (syncReply && !this.deps.streamManager.hasBufferedSettlementAck) {
 			await beforeFirstDisplay;
 			if (beforeFinalDisplay) {
 				const ok = await beforeFinalDisplay();
-				if (!ok) return false;
+				if (!ok) return outcome(false);
 			}
 			if (
 				!this.isDirectTaskActive(bindingId, task) ||
 				this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
 			) {
-				return false;
+				return outcome(false);
 			}
-			return await this.deps
-				.displayHud(
-					bindingId,
-					messageId,
-					syncReply,
-					requestId,
-					undefined,
-					owner,
-					{
-						announce: true,
-					},
-				)
-				.then(
-					(result) => result.displayed !== false,
-					() => false,
-				);
+			// A synchronous reply is the whole answer; there is no observer to settle.
+			return outcome(
+				await this.deps
+					.displayHud(
+						bindingId,
+						messageId,
+						syncReply,
+						requestId,
+						undefined,
+						owner,
+						{
+							announce: true,
+						},
+					)
+					.then(
+						(result) => result.displayed !== false,
+						() => false,
+					),
+				true,
+			);
 		}
 
 		// Serialize `/hud/display` writes per turn behind `beforeFirstDisplay` so fast
@@ -860,7 +877,7 @@ export class ComputerTurnDispatcher {
 					bindingId,
 					task.controller.signal,
 				);
-				if (!resumed) return false;
+				if (!resumed) return outcome(false);
 				await hudChain;
 			}
 
@@ -869,7 +886,7 @@ export class ComputerTurnDispatcher {
 				!this.isDirectTaskActive(bindingId, task) ||
 				this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
 			) {
-				return false;
+				return outcome(false, settled?.terminalRun === true);
 			}
 
 			const stopped = settled?.outcome === "stopped";
@@ -889,7 +906,7 @@ export class ComputerTurnDispatcher {
 					settled.lastHudTerminal &&
 					(stopped ? terminalHudDisplayed : terminalHudDispatched)
 				) {
-					return terminalHudDisplayed;
+					return outcome(terminalHudDisplayed, true);
 				}
 				// Terminal safety net on `turn_end`/`agent_end`: emit ONE final `.idle` frame
 				// carrying `lastHudText` (or fallback assistant text) so Swift never stays stuck
@@ -903,57 +920,65 @@ export class ComputerTurnDispatcher {
 						: assistantReply || settled.lastHudText;
 				if (beforeFinalDisplay) {
 					const ok = await beforeFinalDisplay();
-					if (!ok) return false;
+					if (!ok) return outcome(false, true);
 				}
 				if (
 					!this.isDirectTaskActive(bindingId, task) ||
 					this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
 				) {
-					return false;
+					return outcome(false, true);
 				}
-				return await this.deps
-					.displayHud(
-						bindingId,
-						messageId,
-						safetyText,
-						requestId,
-						undefined,
-						owner,
-						{ announce: !stopped, persist: false },
-					)
-					.then(
-						(result) => result.displayed !== false,
-						() => false,
-					);
+				return outcome(
+					await this.deps
+						.displayHud(
+							bindingId,
+							messageId,
+							safetyText,
+							requestId,
+							undefined,
+							owner,
+							{ announce: !stopped, persist: false },
+						)
+						.then(
+							(result) => result.displayed !== false,
+							() => false,
+						),
+					true,
+				);
 			}
 
 			if (!assistantReply) {
-				return false;
+				// Nothing to show. Only the run's own end (`terminalRun`) may tell the
+				// caller to settle the Pill; a mid-run release must leave it alone.
+				return outcome(false, settled?.terminalRun === true);
 			}
 			if (beforeFinalDisplay) {
 				const ok = await beforeFinalDisplay();
-				if (!ok) return false;
+				if (!ok) return outcome(false, true);
 			}
 			if (
 				!this.isDirectTaskActive(bindingId, task) ||
 				this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
 			) {
-				return false;
+				return outcome(false, true);
 			}
-			return await this.deps
-				.displayHud(
-					bindingId,
-					messageId,
-					assistantReply,
-					requestId,
-					undefined,
-					owner,
-					{ announce: true },
-				)
-				.then(
-					(result) => result.displayed !== false,
-					() => false,
-				);
+			return outcome(
+				await this.deps
+					.displayHud(
+						bindingId,
+						messageId,
+						assistantReply,
+						requestId,
+						undefined,
+						owner,
+						{ announce: true },
+					)
+					.then(
+						(result) => result.displayed !== false,
+						() => false,
+					),
+				true,
+			);
 		} finally {
 			this.clearThinkingTimer(bindingId);
 		}
@@ -1604,14 +1629,17 @@ export class ComputerTurnDispatcher {
 					},
 				);
 
-			let answered = false;
+			let outcome: ObserveTurnOutcome = {
+				answered: false,
+				terminalRun: false,
+			};
 			let workingResult: "applied" | "stale" | "unsupported" = "applied";
 			try {
 				const syncReply = extractSynchronousAssistantReply(
 					event.admission,
 					event.text,
 				);
-				answered = await this.observeAndDisplayTurn({
+				outcome = await this.observeAndDisplayTurn({
 					bindingId,
 					requestId,
 					sessionId: bound.sessionId,
@@ -1639,14 +1667,18 @@ export class ComputerTurnDispatcher {
 				trace?.(
 					task.controller.signal.aborted
 						? "cancelled"
-						: answered
+						: outcome.answered
 							? "terminal"
 							: "undelivered",
 				);
 				const current = this.activeDirectTasks.get(bindingId);
 				if (
 					!task.controller.signal.aborted &&
-					!answered &&
+					!outcome.answered &&
+					// A mid-run settle (superseded / interrupted observer) is not proof
+					// the turn has nothing to show: `settled` hides the card in Swift, so
+					// only the run's own end may send it.
+					outcome.terminalRun &&
 					workingResult !== "stale" &&
 					this.deps.leaseManager.getBindingSessionId(bindingId) ===
 						bound.sessionId &&

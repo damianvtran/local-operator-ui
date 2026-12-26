@@ -81,6 +81,12 @@ export interface VoiceLockLiveStatusEvent {
 	type: "status";
 	state: VoiceLockLiveStatusCue;
 	episode_id?: number | null;
+	/**
+	 * Additive turn-outcome hint. Present only on the daemon's own turn deadline
+	 * (`status: listening` + `reason: "turn_timeout"`, `emit_turn_timeout`); an
+	 * ordinary return to listening carries none, and older daemons omit it.
+	 */
+	reason?: string | null;
 }
 
 export interface VoiceLockLiveTranscriptAdmittedEvent {
@@ -1136,11 +1142,16 @@ export class VoiceLockLiveBridge {
 					return;
 				}
 				this.lastStatusCue = state;
+				const reason =
+					typeof parsed.reason === "string" && parsed.reason.trim()
+						? parsed.reason.trim()
+						: null;
 				this.onStatus?.({
 					type: "status",
 					state,
 					episode_id:
 						typeof parsed.episode_id === "number" ? parsed.episode_id : null,
+					...(reason ? { reason } : {}),
 				});
 				return;
 			}
