@@ -160,6 +160,7 @@ const qBundle = await build({
 		contents: `
 			export * from "./src/renderer/src/shared/store/canonical-sessions-store";
 			export { hasPendingSend, pendingSendForView } from "@shared/hooks/use-canonical-session";
+			export { heldSendWindowOutcome } from "./src/renderer/src/features/chat/composer-notice";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -547,6 +548,226 @@ test("follow-up send to existing session while switched away succeeds with attac
 			"no failure banner for queued follow-up",
 		);
 	} finally {
+		qStore.__setSendRetryTimingsForTests(null);
+	}
+});
+
+test("read-window outcome never abandons on switch-away/unmount; stops only on missing or failed stream while viewing", () => {
+	const decide = qStore.heldSendWindowOutcome;
+	// While on session A and validating: keep holding (null), then ready on live.
+	assert.equal(
+		decide({
+			missing: false,
+			onThisSession: true,
+			streamStatus: "connecting",
+			unvalidated: true,
+		}),
+		null,
+	);
+	assert.equal(
+		decide({
+			missing: false,
+			onThisSession: true,
+			streamStatus: "live",
+			unvalidated: false,
+		}),
+		"ready",
+	);
+	// User switched to B during decode/window hold: hand off to store ("ready"), never abandon.
+	assert.equal(
+		decide({
+			missing: false,
+			onThisSession: false,
+			streamStatus: "connecting",
+			unvalidated: false,
+		}),
+		"ready",
+	);
+	assert.equal(
+		decide({
+			missing: false,
+			onThisSession: false,
+			streamStatus: "unavailable",
+			unvalidated: false,
+		}),
+		"ready",
+	);
+	// Still viewing A and stream failed -> failed; confirmed gone -> gone.
+	assert.equal(
+		decide({
+			missing: false,
+			onThisSession: true,
+			streamStatus: "unavailable",
+			unvalidated: true,
+		}),
+		"failed",
+	);
+	assert.equal(
+		decide({
+			missing: true,
+			onThisSession: true,
+			streamStatus: "live",
+			unvalidated: false,
+		}),
+		"gone",
+	);
+	// Source pins: chat-page uses heldSendWindowOutcome, unmount settles "ready", claim precedes encode.
+	assert.match(chatPage, /heldSendWindowOutcome\(\{/);
+	assert.match(
+		chatPage,
+		/for \(const settle of waiters\.splice\(0\)\) settle\("ready"\);/,
+	);
+	assert.ok(
+		chatPage.indexOf("acquirePreStoreSendClaim(key)") <
+			chatPage.indexOf("await encodeAttachments("),
+		"module-owned claim registered BEFORE awaiting image decode",
+	);
+	assert.match(
+		chatPage,
+		/releasePreStoreSendClaim\(key\);\s*sendLock\.release\(\);/,
+	);
+});
+
+test("start send with delayed image decode -> switch to B / unmount A -> decode resolves -> submits once with media to A, B stays selected", async () => {
+	const A = "aaaaaaaaaa10";
+	const B = "bbbbbbbbbb10";
+	resetQueuedStore(A);
+	const key = `send:${A}`;
+	const decode = Promise.withResolvers();
+	const messageRequests = [];
+	globalThis.__qRequest = async (request) => {
+		if (request.op === "sessions.message") {
+			messageRequests.push(request);
+			return { status: "queued", command_id: request.requestId };
+		}
+		return {};
+	};
+	let navigatedTo = null;
+	try {
+		// Press in A: module claim acquired BEFORE awaiting image decode.
+		assert.equal(qStore.acquirePreStoreSendClaim(key), true);
+		assert.equal(qStore.hasPreStoreSendClaim(key), true);
+		assert.equal(
+			qStore.acquirePreStoreSendClaim(key),
+			false,
+			"duplicate press during decode is blocked by module claim",
+		);
+		qStore.useCanonicalSessionsStore.setState({
+			activeSessionId: A,
+			activeDraftKey: null,
+		});
+
+		const run = (async () => {
+			try {
+				const encoded = await decode.promise;
+				// After decode resolves, hand off to store admission for captured origin A
+				// even though view is now B (the exact chat-page handoff order).
+				if (
+					qStore.heldSendWindowOutcome({
+						missing: false,
+						onThisSession: false,
+						streamStatus: "live",
+						unvalidated: false,
+					}) !== "ready"
+				)
+					return false;
+				const admitted = await qStore.admitChatDraft(
+					key,
+					{
+						text: "Look at this screenshot",
+						attachments: ["/tmp/shot.png"],
+						images: encoded.images,
+						files: encoded.files,
+						inputMode: "typed",
+						delivery: "queue",
+						mode: "prompt",
+						cwd: "/tmp",
+					},
+					A,
+				);
+				// chat-page's guarded navigate (activeSessionId === id) must NOT fire while on B.
+				if (
+					qStore.useCanonicalSessionsStore.getState().activeSessionId ===
+						admitted &&
+					qStore.useCanonicalSessionsStore.getState().activeDraftKey === key
+				) {
+					navigatedTo = admitted;
+				}
+				return admitted;
+			} finally {
+				qStore.releasePreStoreSendClaim(key);
+			}
+		})();
+
+		// Switch to B and unmount A's pane BEFORE decode finishes.
+		qStore.useCanonicalSessionsStore.getState().setActiveSession(B);
+		assert.equal(
+			qStore.hasPreStoreSendClaim(key),
+			true,
+			"claim survives pane switch/unmount",
+		);
+		// Simulate unmount settling window waiters: must be "ready", not "abandoned".
+		const unmountOutcome = qStore.heldSendWindowOutcome({
+			missing: false,
+			onThisSession: false,
+			streamStatus: "connecting",
+			unvalidated: false,
+		});
+		assert.equal(unmountOutcome, "ready");
+
+		// Decode finishes late with pasted image and file.
+		decode.resolve({
+			images: [
+				{
+					data_b64: "cG5n",
+					mime_type: "image/png",
+					origin_path: "/tmp/shot.png",
+				},
+			],
+			files: [
+				{
+					digest: "a".repeat(64),
+					mime_type: "image/png",
+					bytes: 3,
+					name: "shot.png",
+				},
+			],
+		});
+		const result = await run;
+		assert.equal(result, A, "send admitted to origin session A");
+		assert.equal(
+			messageRequests.length,
+			1,
+			"message submits EXACTLY once after decode",
+		);
+		assert.equal(messageRequests[0].sessionId, A);
+		assert.equal(messageRequests[0].text, "Look at this screenshot");
+		assert.deepEqual(messageRequests[0].images, [
+			{
+				data_b64: "cG5n",
+				mime_type: "image/png",
+				origin_path: "/tmp/shot.png",
+			},
+		]);
+		assert.equal(messageRequests[0].files?.[0].digest, "a".repeat(64));
+		assert.equal(messageRequests[0].delivery, "queue");
+		assert.equal(
+			navigatedTo,
+			null,
+			"never navigates back to A when user is on B",
+		);
+		assert.equal(
+			qStore.useCanonicalSessionsStore.getState().activeSessionId,
+			B,
+			"B stays selected",
+		);
+		assert.equal(
+			qStore.hasPreStoreSendClaim(key),
+			false,
+			"claim released after handoff settles",
+		);
+	} finally {
+		qStore.releasePreStoreSendClaim(key);
 		qStore.__setSendRetryTimingsForTests(null);
 	}
 });

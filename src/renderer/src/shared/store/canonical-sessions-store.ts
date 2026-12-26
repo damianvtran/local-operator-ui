@@ -3395,8 +3395,36 @@ export function confirmDurableAdmission(requestId: string): void {
 	}
 }
 
+/*
+ * Module-owned pre-store send claims, keyed by origin pane draft key.
+ *
+ * `chat-page`'s `send` yields on image decode (`encodeAttachments`) and the
+ * stream validation window BEFORE `admitChatDraft` can latch the draft's own
+ * `pending` flag. A pane-local ref lock (`sendLock`) dies with the pane: if the
+ * user switches away and a pane remounts during that window, an unguarded press
+ * could submit a second copy. Registering the claim here (and never tying it to
+ * a React lifecycle or abort signal) means a press handed to the store survives
+ * unmount/navigation and continues to completion in the background.
+ */
+const preStoreSendClaims = new Set<string>();
+
+export function acquirePreStoreSendClaim(key: string): boolean {
+	if (preStoreSendClaims.has(key)) return false;
+	preStoreSendClaims.add(key);
+	return true;
+}
+
+export function releasePreStoreSendClaim(key: string): void {
+	preStoreSendClaims.delete(key);
+}
+
+export function hasPreStoreSendClaim(key: string): boolean {
+	return preStoreSendClaims.has(key);
+}
+
 /** Test helper to clear pending early-admission tracking maps between runs. */
 export function __resetAdmissionSignals(): void {
+	preStoreSendClaims.clear();
 	for (const bg of backgroundAdmissions.values()) {
 		bg.settled = true;
 		bg.retryAbort.abort();
