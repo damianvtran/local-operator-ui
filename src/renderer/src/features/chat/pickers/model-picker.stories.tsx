@@ -3316,7 +3316,22 @@ const MANY_PROVIDER_ROWS: Row[] = [
 		context_window: 128_000,
 	}),
 ];
-const MANY_PROVIDERS_DOC = catalogue({
+/**
+ * The two-document pair the operator's backend answers with: the `usable` answer
+ * holds only what this machine can run and reports how many rows it held back,
+ * the `all` answer holds everything. `MANY_PROVIDER_ROWS` carries two
+ * connect-only rows (Lumen Foundry Pro, Cinder Sign-in Model), so the narrower
+ * answer hides two rows while Lumen Foundry's route exists only there.
+ */
+const MANY_PROVIDER_CONNECTED_ROWS = MANY_PROVIDER_ROWS.filter(
+	(single) => single.connected,
+);
+const MANY_PROVIDERS_USABLE = catalogue({
+	models: MANY_PROVIDER_CONNECTED_ROWS,
+	scope: "usable",
+	hidden: MANY_PROVIDER_ROWS.length - MANY_PROVIDER_CONNECTED_ROWS.length,
+});
+const MANY_PROVIDERS_ALL = catalogue({
 	models: MANY_PROVIDER_ROWS,
 	scope: "all",
 });
@@ -3336,10 +3351,34 @@ const MANY_PROVIDER_RECENTS: ModelRecent[] = [
 		lastUsedAt: Date.now() - 120_000,
 	},
 ];
+/*
+ * The rail's real order: the current model's provider is hoisted first
+ * (Aperture Labs), then every other route in first-seen option order. The two
+ * promoted recents lead the options list, so Blue Harbor and Juniper Cloud sit
+ * ahead of Cinder Compute even though the catalogue names Cinder first. Names
+ * are humanized from the provider id word by word (sentence case), so the id
+ * `keystone-ai` reads "Keystone Ai".
+ */
+const MANY_PROVIDER_RAIL_ORDER = [
+	"Aperture Labs",
+	"Blue Harbor",
+	"Juniper Cloud",
+	"Cinder Compute",
+	"Delta Systems",
+	"Echo Labs",
+	"Fieldstone",
+	"Granite Works",
+	"Helix Micro",
+	"Ironwood",
+	"Keystone Ai",
+	"Meridian Ai",
+];
 
 /**
- * Many providers (12 routes), long model names, unknown prices and actionable
- * sign-in rows: the rail scrolls independently, names stay humanized, the
+ * Many providers (12 routes this machine can run, 13 once the scope is widened),
+ * long model names, unknown prices and actionable sign-in rows: the picker opens
+ * on the usable listing, the rail scrolls independently, names stay humanized,
+ * the scope control prints the wire count and reveals Lumen Foundry, the
  * provider view omits the repeated route, and unknown prices stay blank while
  * the connect-only row announces "Enter connects {provider}".
  */
@@ -3348,33 +3387,36 @@ export const OperatorCatalogManyProviders: Story = {
 		<SeededRecents recents={MANY_PROVIDER_RECENTS}>
 			<Frame
 				selected={MANY_PROVIDERS_CURRENT}
-				bridge={scopedCatalogueOnly(MANY_PROVIDERS_DOC, MANY_PROVIDERS_DOC)}
+				bridge={scopedCatalogueOnly(MANY_PROVIDERS_USABLE, MANY_PROVIDERS_ALL)}
 			/>
 		</SeededRecents>
 	),
 	play: async () => {
 		await screen.findAllByRole("option", undefined, SLOW);
-		const rail = document.querySelector(
-			"[data-picker-provider-nav]",
-		) as HTMLElement | null;
-		const buttons = [...(rail?.querySelectorAll("button") ?? [])];
+		const rail = () =>
+			document.querySelector(
+				"[data-picker-provider-nav]",
+			) as HTMLElement | null;
+		const buttons = () => [...(rail()?.querySelectorAll("button") ?? [])];
 		const labelOf = (button: Element) =>
 			button.querySelector("[data-picker-provider-name]")?.textContent ?? "";
-		const labels = buttons.map(labelOf);
-		expect(labels).toHaveLength(14);
-		expect(labels[0]).toBe("All");
-		expect(labels[1]).toBe("Aperture Labs");
-		for (const label of MANY_PROVIDER_NAMES) expect(labels).toContain(label);
+		// Opens on the usable listing: the twelve routes this machine can run and
+		// no connect-only route yet.
+		const usableLabels = buttons().map(labelOf);
+		expect(usableLabels).toEqual(["All", ...MANY_PROVIDER_RAIL_ORDER]);
+		expect(usableLabels).not.toContain("Lumen Foundry");
 		// Never a lowercase slug in the rail.
-		expect(labels.every((label) => label !== label.toLowerCase())).toBe(true);
+		expect(usableLabels.every((label) => label !== label.toLowerCase())).toBe(
+			true,
+		);
 		// Unknown/custom providers fall back to a decorative monogram tile.
-		for (const button of buttons.slice(1)) {
+		for (const button of buttons().slice(1)) {
 			const mark = button.querySelector('[data-provider-mark="compact"]');
 			expect(mark?.getAttribute("aria-hidden")).toBe("true");
 			expect((mark?.textContent ?? "").trim().length).toBeGreaterThan(0);
 		}
-		// The scope row is omitted when there is no scope action to offer.
-		expect(document.querySelector("[data-picker-filter-bar]")).toBeNull();
+		// Once the rail can scroll (13 rows) it takes its widened label column.
+		expect(rail()?.className ?? "").toContain("w-[148px]");
 		// The long model name is the active current row and renders in full text.
 		expect(
 			document.querySelector('[role="option"][aria-selected="true"]')
@@ -3385,10 +3427,29 @@ export const OperatorCatalogManyProviders: Story = {
 			document.querySelector("[data-picker-model-detail]")?.textContent ?? "";
 		expect(detail()).toContain("Context window: 1m");
 		expect(detail()).not.toContain("$");
+		// The scope control is the filter toggle and prints the wire count.
+		const scope = await screen.findByRole(
+			"button",
+			{ name: "Show all supported models (2 need sign-in)" },
+			SLOW,
+		);
+		expect(scope.hasAttribute("data-picker-scope")).toBe(true);
+		expect(scope.getAttribute("aria-pressed")).toBe("false");
+		await userEvent.click(scope);
+		// Pressing it reveals the connect-only route the wire had held back.
+		await waitFor(() => {
+			expect(scope.getAttribute("aria-pressed")).toBe("true");
+			expect(buttons().map(labelOf)).toEqual([
+				"All",
+				...MANY_PROVIDER_RAIL_ORDER,
+				"Lumen Foundry",
+			]);
+		});
 		// A connect-only provider view announces the Connect action.
-		const lumenIndex = labels.indexOf("Lumen Foundry");
-		expect(lumenIndex).toBeGreaterThan(0);
-		await userEvent.click(buttons[lumenIndex] as HTMLElement);
+		const lumen = buttons().find(
+			(button) => labelOf(button) === "Lumen Foundry",
+		) as HTMLElement;
+		await userEvent.click(lumen);
 		await waitFor(() => expect(screen.getAllByRole("option")).toHaveLength(1));
 		const connectRow = screen.getByRole("option");
 		expect(connectRow.textContent).toContain("Needs sign-in");
