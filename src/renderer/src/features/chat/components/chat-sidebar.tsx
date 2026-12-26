@@ -372,6 +372,7 @@ import {
 	unreadMarkKind,
 } from "../mark-all-read";
 import { readAckCopy, readAckNoticeSentence } from "../read-ack-notice";
+import { onCatalogueNegotiated } from "../sidebar-catalogue-boot";
 import { catalogueGate, cataloguePlaceholder } from "../sidebar-catalogue-gate";
 import {
 	catalogueTailView,
@@ -1430,9 +1431,19 @@ export const ChatSidebar = memo(function ChatSidebar({
 			),
 		[fetchSessions, pageable],
 	);
+	const queryClient = useQueryClient();
+	const startedDuringNegotiation = useRef(false);
 	useEffect(() => {
-		if (ready) void refreshCatalogue("ensure");
-	}, [ready, refreshCatalogue]);
+		if (!ready) {
+			return onCatalogueNegotiated(queryClient, () => {
+				startedDuringNegotiation.current = true;
+			});
+		}
+		// Even a very fast answer that beat this render already paid for the
+		// first page. Consume that start once, never skip a later re-pair.
+		if (!startedDuringNegotiation.current) void refreshCatalogue("ensure");
+		startedDuringNegotiation.current = false;
+	}, [queryClient, ready, refreshCatalogue]);
 	/*
 	 * The paged catalogue's own state, subscribed HERE rather than in the group
 	 * renderer because a subscription is a hook and the group is a plain function
@@ -4425,7 +4436,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const calloutOnly = callouts.filter(
 		(row) => !sidebarReadToken(row.attention),
 	);
-	const queryClient = useQueryClient();
 	const unreadCopy = markAllReadCopy(
 		sessions,
 		noticeScope,

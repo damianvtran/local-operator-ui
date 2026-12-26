@@ -1248,6 +1248,167 @@ test("paint-cache deltaResumeEligible disqualifies entries with stripped live/ac
 	assert.equal(canDeltaResumePaint(readPaint(SESSION)), false);
 });
 
+async function retryLiveStream(t, snapshot, beforeRetry) {
+	resetHarness();
+	const { runtime, latest } = mountStream();
+	t.after(() => runtime.unmount());
+	deliver(openFrame(20));
+	deliver(snapshot);
+	await pump();
+	beforeRetry?.();
+	await pump();
+	subscriptions[0].onEvent({ kind: "error", detail: "stream ended" });
+	for (const { fn } of [...activeTimers.values()]) fn();
+	await pump();
+	assert.equal(subscriptions.length, 2);
+	return { latest, args: subscriptions[1].args };
+}
+
+const livePage = () => ({ entries: [makeDurableEntry("e1", "Current")] });
+
+test("a verified live retry resumes from the applied receipt, not the open watermark", async (t) => {
+	const { latest, args } = await retryLiveStream(
+		t,
+		snapshotFrame(20, livePage()),
+	);
+	assert.equal(args.epoch, "bridge-1");
+	assert.equal(args.afterSeq, 20);
+	assert.equal(args.deltaResume, true);
+	assert.equal(latest().status, "reconnecting");
+	deliver(openFrame(23, { deltaResumed: true }));
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 21,
+		type: "frontend.update",
+		payload: {
+			epoch: "owner-ep-1",
+			sequence: 11,
+			changes: {
+				goal: "Replayed",
+				approval_mode: "ask",
+				queued_steering: [{ id: "queued" }],
+				streaming: true,
+			},
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 22,
+		type: "event",
+		payload: {
+			type: "message_start",
+			message: { id: "a1", role: "assistant", content: "Resumed" },
+		},
+	});
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 23,
+		type: "event",
+		payload: {
+			type: "tool_execution_start",
+			tool_call_id: "t1",
+			tool_name: "wait",
+		},
+	});
+	await pump();
+	assert.equal(latest().frontend.goal, "Replayed");
+	assert.equal(latest().frontend.approval_mode, "ask");
+	assert.equal(latest().frontend.queued_steering[0].id, "queued");
+	assert.ok(latest().transcript.index.has("a1"));
+	assert.ok(latest().transcript.index.has("tool:t1"));
+	assert.equal(latest().verifiedSessionId, SESSION);
+	assert.equal(latest().transcript.records[0].id, "e1");
+	assert.equal(latest().getReceipt().seq, 23);
+	for (const { fn } of [...activeTimers.values()]) fn();
+	await pump();
+	assert.equal(latest().status, "live");
+});
+
+for (const [label, options, before] of [
+	["cold", { cold: true, attaching: true }],
+	["no history", { entries: [] }],
+	[
+		"paused updates",
+		{},
+		() =>
+			deliver({
+				session_id: SESSION,
+				epoch: "bridge-1",
+				seq: 21,
+				type: "frontend.update",
+				payload: {
+					epoch: "owner-ep-1",
+					sequence: 11,
+					paused: true,
+					changes: {},
+				},
+			}),
+	],
+	["unverified identity", { frontendOverrides: { session_id: undefined } }],
+	["gap", {}, () => deliver({ type: "gap", session_id: SESSION, payload: {} })],
+]) {
+	test(`a live retry requires a proven baseline: ${label}`, async (t) => {
+		const { args } = await retryLiveStream(
+			t,
+			snapshotFrame(20, { ...livePage(), ...options }),
+			before,
+		);
+		assert.equal(args.deltaResume, undefined);
+	});
+}
+
+test("a retry with an unfurled pending frame or a different history projection needs a snapshot", async () => {
+	for (const pending of [false, true]) {
+		resetHarness();
+		// With openFrame enabled, a raw page does NOT prove the requested projection.
+		const { runtime } = mountStream(SESSION, { openFrame: !pending });
+		try {
+			deliver(openFrame(20));
+			deliver(snapshotFrame(20, livePage()));
+			await pump();
+			if (pending) deliver({ type: "gap", session_id: SESSION, payload: {} });
+			subscriptions[0].onEvent({ kind: "end" });
+			for (const { fn } of [...activeTimers.values()]) fn();
+			await pump();
+			assert.equal(subscriptions[1].args.deltaResume, undefined);
+		} finally {
+			runtime.unmount();
+		}
+	}
+});
+
+for (const [label, patch] of [
+	["older server", openFrame(21)],
+	["gap", openFrame(21, { deltaResumed: true, gap: true })],
+	["still attaching", openFrame(21, { deltaResumed: true, attaching: true })],
+	["new bridge", openFrame(21, { deltaResumed: true, epoch: "bridge-2" })],
+	[
+		"wrong session",
+		{ ...openFrame(21, { deltaResumed: true }), session_id: "other" },
+	],
+	["stale watermark", openFrame(19, { deltaResumed: true })],
+]) {
+	test(`a live retry still needs a snapshot on ${label}`, async (t) => {
+		const { latest, args } = await retryLiveStream(
+			t,
+			snapshotFrame(20, livePage()),
+		);
+		assert.equal(args.deltaResume, true);
+		deliver(patch);
+		await pump();
+		assert.notEqual(latest().status, "live");
+		assert.equal(latest().verifiedSessionId, null);
+		deliver(snapshotFrame(24, { ...livePage(), epoch: patch.epoch }));
+		await pump();
+		assert.equal(latest().status, "live");
+	});
+}
+
 test("delta_resume=1 settles immediately over cachedFrontend + replayed deltas and stays compatible with older servers", async () => {
 	resetHarness();
 	writePaint(SESSION, {
