@@ -21330,3 +21330,163 @@ test("Live voice: a queued follow-up behind a hung turn shows the retry note onc
 		{ assistantReplyTimeoutMs: 250 },
 	);
 });
+
+// Live voice incident (session b78fd6119b59, 2026-12-26 09:29-09:31): the answer card
+// landed while the run was still open, then the HUD click aborted the voice stream.
+// The terminal display had already moved Swift to `.idle`, but the abort path posted
+// no `settled` cue at all (`settled` required `!aborted && !answered`), so the Pill and
+// its working card never returned to rest. An abort after an answer reached the HUD
+// must now settle Swift exactly once.
+test("Live voice HUD settle: a stop after the answer was displayed posts exactly one settled cue", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-abort-after-answer";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+		const frame = (payload) =>
+			`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 81 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 81 });
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 81,
+			segment_seq: 1,
+			text: "Open Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"working cue for the admitted turn",
+		);
+		await waitUntil(
+			() => sse.length === 1,
+			5_000,
+			"turn SSE observer attached",
+		);
+		const stream = sse[0];
+
+		// The answer card is displayed while the run is still open.
+		stream.write(
+			frame({
+				type: "computer_hud_display",
+				state: "done",
+				text: "Slack is open on #general.",
+				generation: 1,
+				hud_seq: 1,
+				source: "system2",
+			}),
+		);
+		await waitUntil(
+			() =>
+				h.hudDisplayCalls.some((c) => c.text === "Slack is open on #general."),
+			5_000,
+			"answer card displayed",
+		);
+		const task = h.manager.activeDirectTasks.get(binding);
+		assert.ok(task, "the turn is still open after its answer card");
+		assert.equal(task.controller.signal.aborted, false);
+		assert.equal(
+			h.hudDisplayCalls.filter((c) => c.state !== "streaming").length,
+			1,
+			"exactly one answer card before the abort",
+		);
+
+		// The user stops the turn from the HUD after that answer was shown.
+		h.pushEvent({
+			kind: "direct_cancel",
+			request_id: task.requestId,
+			binding_id: binding,
+			reason: "stop_button",
+		});
+		await waitUntil(
+			() => !h.manager.activeDirectTasks.size,
+			5_000,
+			"aborted task cleared",
+		);
+		await waitUntil(
+			() => h.cues().includes("settled"),
+			5_000,
+			"settled cue after the aborted answered turn",
+		);
+		await new Promise((r) => setTimeout(r, 150));
+		const settled = h.cueCalls.filter((c) => c.cue === "settled");
+		assert.equal(
+			settled.length,
+			1,
+			"exactly one settled cue for the aborted answered turn",
+		);
+		assert.equal(settled[0].binding_id, binding);
+		assert.equal(settled[0].request_id, task.requestId);
+		assert.equal(
+			h.hudDisplayCalls.filter((c) => c.state !== "streaming").length,
+			1,
+			"the abort adds no second answer card",
+		);
+	});
+});
+
+test("Live voice HUD settle: a normal answered turn settles once through its answer card and posts no settled cue", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-answered-once";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+		const frame = (payload) =>
+			`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 82 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 82 });
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 82,
+			segment_seq: 1,
+			text: "Open Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"working cue for the admitted turn",
+		);
+		await waitUntil(
+			() => sse.length === 1,
+			5_000,
+			"turn SSE observer attached",
+		);
+		const stream = sse[0];
+
+		stream.write(
+			frame({
+				type: "computer_hud_display",
+				state: "done",
+				text: "Slack is open on #general.",
+				generation: 1,
+				hud_seq: 1,
+				source: "system2",
+			}) + frame({ type: "agent_end" }),
+		);
+		await waitUntil(
+			() =>
+				h.hudDisplayCalls.some((c) => c.text === "Slack is open on #general."),
+			5_000,
+			"answer card displayed",
+		);
+		await waitUntil(
+			() => !h.manager.activeDirectTasks.size,
+			5_000,
+			"answered turn done",
+		);
+		await new Promise((r) => setTimeout(r, 150));
+		const terminal = h.hudDisplayCalls.filter((c) => c.state !== "streaming");
+		assert.equal(terminal.length, 1, "one terminal answer card");
+		assert.equal(terminal[0].text, "Slack is open on #general.");
+		assert.equal(terminal[0].announce, true, "the answer is spoken");
+		assert.equal(
+			h.cueCalls.filter((c) => c.cue === "settled").length,
+			0,
+			"the answer card itself settles the Pill: no extra settled cue (no double post)",
+		);
+	});
+});

@@ -61,6 +61,13 @@ export interface ObserveTurnOutcome {
 	terminalRun: boolean;
 	/** The reply timeout ended the observation with nothing shown. */
 	timedOut: boolean;
+	/**
+	 * A terminal answer reached the `/hud/display` pipeline this turn (queued,
+	 * posted, or landed). A stop that arrives after the answer was shown must still
+	 * settle the Pill: the terminal write chains behind the working cue, so an
+	 * abort can drop it after Swift already entered the working state.
+	 */
+	terminalDisplayAttempted: boolean;
 }
 
 export const DEFAULT_HUD_STEP_LABELS: HudStepLabels = {
@@ -616,6 +623,9 @@ export class ComputerTurnDispatcher {
 	 * `terminalRun` mirrors `ObserveTurnSettlement.terminalRun`: false when the
 	 * observer was released mid-run (superseded / interrupted replay), so a caller
 	 * must not conclude "nothing to show" from that settle.
+	 * `terminalDisplayAttempted` survives an abort mid-observation: it records that
+	 * a terminal answer already reached the HUD pipeline, so the caller can settle
+	 * the Pill even though the observer was released before the turn ended.
 	 */
 	private async observeAndDisplayTurn(params: {
 		bindingId: string;
@@ -643,11 +653,17 @@ export class ComputerTurnDispatcher {
 		/** Invoked once when that retained observation reaches its reply timeout. */
 		onReplyTimeout?: () => void;
 	}): Promise<ObserveTurnOutcome> {
+		let terminalDisplayAttempted = false;
 		const outcome = (
 			answered: boolean,
 			terminalRun = false,
 			timedOut = false,
-		): ObserveTurnOutcome => ({ answered, terminalRun, timedOut });
+		): ObserveTurnOutcome => ({
+			answered,
+			terminalRun,
+			timedOut,
+			terminalDisplayAttempted,
+		});
 		const {
 			bindingId,
 			requestId,
@@ -685,6 +701,7 @@ export class ComputerTurnDispatcher {
 				return outcome(false);
 			}
 			// A synchronous reply is the whole answer; there is no observer to settle.
+			terminalDisplayAttempted = true;
 			return outcome(
 				await this.deps
 					.displayHud(
@@ -832,6 +849,7 @@ export class ComputerTurnDispatcher {
 					const mapped = mapHudDisplayToSwift(ev, labels);
 					if (ev.isTerminal) {
 						terminalHudDispatched = true;
+						terminalDisplayAttempted = true;
 					} else {
 						terminalHudDispatched = false;
 						terminalHudDisplayed = false;
@@ -917,7 +935,9 @@ export class ComputerTurnDispatcher {
 				!this.isDirectTaskActive(bindingId, task) ||
 				this.deps.leaseManager.getBindingSessionId(bindingId) !== sessionId
 			) {
-				return outcome(false, settled?.terminalRun === true);
+				// An abort (or supersession) mid-observation: keep the fact that a
+				// terminal answer already reached the HUD so the caller can settle it.
+				return outcome(terminalDisplayAttempted, settled?.terminalRun === true);
 			}
 
 			const stopped = settled?.outcome === "stopped";
@@ -959,6 +979,7 @@ export class ComputerTurnDispatcher {
 				) {
 					return outcome(false, true);
 				}
+				terminalDisplayAttempted = true;
 				return outcome(
 					await this.deps
 						.displayHud(
@@ -999,6 +1020,7 @@ export class ComputerTurnDispatcher {
 			) {
 				return outcome(false, true);
 			}
+			terminalDisplayAttempted = true;
 			return outcome(
 				await this.deps
 					.displayHud(
@@ -1695,6 +1717,7 @@ export class ComputerTurnDispatcher {
 				answered: false,
 				terminalRun: false,
 				timedOut: false,
+				terminalDisplayAttempted: false,
 			};
 			let workingResult: "applied" | "stale" | "unsupported" = "applied";
 			try {
@@ -1750,13 +1773,22 @@ export class ComputerTurnDispatcher {
 							: "undelivered",
 				);
 				const current = this.activeDirectTasks.get(bindingId);
+				const aborted = task.controller.signal.aborted;
+				// Two endings owe Swift one `settled`: a turn that ended with nothing to
+				// show (`!answered && terminalRun`), and a turn aborted after its answer
+				// was already sent to the HUD. A mid-run settle (superseded / interrupted
+				// observer) is not proof the turn has nothing to show: `settled` hides the
+				// card in Swift, so without an abort only the run's own end may send it.
+				// On an abort the terminal write can be dropped after the answer was
+				// dispatched (it chains behind the working cue), leaving Swift in its
+				// working state; the answer card settles the Pill when it landed, and
+				// Swift's `settled` guard makes that post-answer cue a no-op, so the
+				// reset still lands exactly once.
+				const settleDue = aborted
+					? outcome.terminalDisplayAttempted
+					: !outcome.answered && outcome.terminalRun;
 				if (
-					!task.controller.signal.aborted &&
-					!outcome.answered &&
-					// A mid-run settle (superseded / interrupted observer) is not proof
-					// the turn has nothing to show: `settled` hides the card in Swift, so
-					// only the run's own end may send it.
-					outcome.terminalRun &&
+					settleDue &&
 					workingResult !== "stale" &&
 					this.deps.leaseManager.getBindingSessionId(bindingId) ===
 						bound.sessionId &&
@@ -1766,7 +1798,7 @@ export class ComputerTurnDispatcher {
 						requestId,
 						task,
 					});
-					if (outcome.timedOut) {
+					if (!aborted && outcome.timedOut) {
 						// The reply timeout ended a turn that had nothing to show: the
 						// working card would just vanish. After the settle, surface the
 						// same self-dismissing retry note the daemon's `turn_timeout`
