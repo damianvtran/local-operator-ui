@@ -69,6 +69,31 @@ export type UsageLimit = {
 	available?: boolean | null;
 	supersedes_tiers?: boolean;
 	unlimited?: boolean;
+	/**
+	 * Vendor-supplied composition for this row (period splits, own/team
+	 * breakdowns), rendered as free-form display text under the row. `""` or
+	 * absent when the fetcher has nothing to add; never parsed back.
+	 */
+	detail?: string;
+};
+
+/**
+ * Backend-estimated spend run rate for the viewer's own key or own account spend.
+ *
+ * Estimated entirely in Python (`providers/usage.py`), which withholds the
+ * object (`null` or absent) until its sample is sufficient and free of gaps.
+ * The desktop renders `daily_usd` and `monthly_usd` verbatim — never deriving
+ * one from the other — so both surfaces quote the same estimator's numbers.
+ */
+export type SpendRunRate = {
+	daily_usd: number;
+	monthly_usd: number;
+	/** Whose spend was estimated: the API key's, or the signed-in user's own. */
+	scope: "key" | "account";
+	/** Opaque estimator provenance tag; never rendered raw in the UI. */
+	basis: string;
+	sample_days: number;
+	as_of_ms: number;
 };
 
 /** One provider's quota state at one instant. */
@@ -105,6 +130,11 @@ export type UsageReport = {
 	 * supplied it -- and an absent ref is what makes a report unspendable.
 	 */
 	credential_ref?: string | null;
+	/**
+	 * Additive backend-computed spend run rate, or null/absent when not reportable.
+	 * Kept outside `limits` so window tallies and binding windows never count it.
+	 */
+	spend_run_rate?: SpendRunRate | null;
 };
 
 export type UsageState =
@@ -1084,9 +1114,26 @@ export const bindingSummary = (
 	};
 };
 
+/**
+ * Row label, localized on the client for stable backend ids whose label would
+ * otherwise stay in the server's locale until the next probe. Unknown ids keep
+ * the vendor/server label verbatim.
+ */
+export const limitLabel = (limit: UsageLimit): string => {
+	if (limit.id === "radient:key-spend")
+		return t("ui.chat.pickers.usage_view.key_spend");
+	if (limit.id === "radient:user-spend")
+		return t("ui.chat.pickers.usage_view.your_spend");
+	return limit.label;
+};
+
 /** Everything one window's row renders, derived once so the view stays declarative. */
 export type LimitRow = {
 	limit: UsageLimit;
+	/** Localized label (see `limitLabel`), or `limit.label` for vendor rows. */
+	label: string;
+	/** Trimmed secondary context line, or `""` when there is none to draw. */
+	detail: string;
 	status: ReportedStatus;
 	/** 0..1 clamped, or null when unmeasurable — a null bar draws NO fill. */
 	fraction: number | null;
@@ -1115,6 +1162,8 @@ export const limitRow = (limit: UsageLimit, nowMs: number): LimitRow => {
 		status: effectiveStatus(limit),
 		fraction: fraction === null ? null : Math.max(0, Math.min(1, fraction)),
 		amount: formatted || NOT_REPORTED(),
+		label: limitLabel(limit),
+		detail: typeof limit.detail === "string" ? limit.detail.trim() : "",
 		reported: formatted !== "",
 		eligibilityNote: !limit.paid_fallback
 			? ""
@@ -1136,12 +1185,54 @@ export const limitRow = (limit: UsageLimit, nowMs: number): LimitRow => {
 export const NO_WINDOWS = () =>
 	t("ui.chat.pickers.usage_view_model.no_windows_reported");
 
+/** Display-ready run-rate footer for a provider block, or null when withheld. */
+export type SpendRunRateView = {
+	dailyText: string;
+	monthlyText: string;
+	scope: "key" | "account";
+};
+
+/**
+ * Derive the run-rate footer from the backend's `spend_run_rate`, or `null`.
+ *
+ * Only a non-null object with finite, non-negative `daily_usd` and `monthly_usd`
+ * is reportable; anything else (older cached payload, insufficient sample,
+ * malformed wire data) draws nothing rather than a guessed or NaN estimate.
+ * Currency text reuses `formatAmount`'s exact USD ladder (`withUnit(..., "usd")`).
+ */
+export const spendRunRateView = (
+	report: UsageReport,
+): SpendRunRateView | null => {
+	const runRate = report.spend_run_rate;
+	if (!runRate || typeof runRate !== "object") return null;
+	const { daily_usd: dailyUsd, monthly_usd: monthlyUsd } = runRate;
+	if (
+		typeof dailyUsd !== "number" ||
+		typeof monthlyUsd !== "number" ||
+		!Number.isFinite(dailyUsd) ||
+		dailyUsd < 0 ||
+		!Number.isFinite(monthlyUsd) ||
+		monthlyUsd < 0
+	)
+		return null;
+	return {
+		dailyText: t("ui.chat.pickers.usage_view.run_rate_per_day_amount", {
+			amount: withUnit(dailyUsd, "usd"),
+		}),
+		monthlyText: t("ui.chat.pickers.usage_view.run_rate_per_month_amount", {
+			amount: withUnit(monthlyUsd, "usd"),
+		}),
+		scope: runRate.scope === "key" ? "key" : "account",
+	};
+};
+
 /** One provider block, fully derived. The view renders this and nothing else. */
 export type ProviderBlock = {
 	report: UsageReport;
 	binding: BindingSummary | null;
 	note: string;
 	rows: LimitRow[];
+	spendRunRate: SpendRunRateView | null;
 	/** Last-known numbers are on screen: the dots stop claiming freshness. */
 	degraded: boolean;
 	/**
@@ -1196,6 +1287,7 @@ export const providerBlocks = (
 				report,
 				binding: null,
 				rows: [],
+				spendRunRate: null,
 				degraded: false,
 				note:
 					report.state === "reauth_required"
@@ -1234,6 +1326,7 @@ export const providerBlocks = (
 				.filter(Boolean)
 				.join(" "),
 			rows: report.limits.map((limit) => limitRow(limit, nowMs)),
+			spendRunRate: spendRunRateView(report),
 			// A healthy-green dot on a two-hour-old meter is the block's
 			// highest-contrast element saying "fine" while the note says otherwise.
 			// `state` is the authoritative field (SPEC "Data contract"); `available`
