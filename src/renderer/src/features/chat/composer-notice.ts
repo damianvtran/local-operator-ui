@@ -41,12 +41,16 @@ export function composerNoticeFor(input: {
 	/** The sentence this pane caught, or null. */
 	error: string | null;
 	code: string | undefined;
+	/** Store provenance that `error` belongs to a server-update episode. */
+	errorUpdating?: boolean;
 	/** `sendFailureCopy(error).retry` for the failure above. */
 	retry: boolean;
 	muted: boolean;
 	/** The row's own copy of a failure that outlived this component. */
 	rowError: string | undefined;
 	rowCode: string | undefined;
+	/** Store provenance that `rowError` belongs to a server-update episode. */
+	rowErrorUpdating?: boolean;
 	/** What the classifier decided for the row's failure, when the row carries it. */
 	rowRetry: boolean | undefined;
 	/**
@@ -81,6 +85,9 @@ export function composerNoticeFor(input: {
 		return {
 			message: input.error,
 			code: input.code,
+			// Conditional spread: keep the returned key set identical for non-update
+			// notices so callers comparing notice shapes see no new field.
+			...(input.errorUpdating ? { updating: true } : {}),
 			/*
 			 * MONOTONE, AND THAT IS THE FIX (review/design round 11, R11-1 = D1 = U1). The
 			 * carried verdict is STATE and the code is the fact about this failure, so a
@@ -101,6 +108,7 @@ export function composerNoticeFor(input: {
 		return {
 			message: input.rowError,
 			code: input.rowCode,
+			...(input.rowErrorUpdating ? { updating: true } : {}),
 			retry: input.rowRetry ?? retryOfferedForFailureCode(input.rowCode),
 			muted: false,
 		};

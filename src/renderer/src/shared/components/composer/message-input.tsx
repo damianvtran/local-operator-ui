@@ -620,6 +620,13 @@ export type ComposerSendError = {
 	 */
 	code?: string;
 	/**
+	 * Display-only provenance: this notice was classified as part of a server-update
+	 * episode (`isServerUpdatingError`). The composer itself ignores it; the pane's
+	 * visibility selector uses it to yield to the update strip/banner rather than
+	 * stacking a second red alert.
+	 */
+	updating?: boolean;
+	/**
 	 * Whether the notice offers `Retry`.
 	 *
 	 * Decided by `sendFailureCopy` from the failure itself: a press that the app

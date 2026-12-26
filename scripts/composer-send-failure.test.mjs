@@ -84,7 +84,7 @@ globalThis.__canonicalEcho = (event) => {
 const bundle = await build({
 	stdin: {
 		contents:
-			'export {t} from "./src/i18n"; export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {useConversationInputStore, flushComposerDraftPersist, mergeReturnedText, mergeReturnedPayload, composerHoldsExactly, rehydrateInputRows} from "./src/renderer/src/shared/store/conversation-input-store"; export {caughtFailureNotice, composerNoticeFor, lockAnswerOutlived, retryOfferedForFailureCode} from "./src/renderer/src/features/chat/composer-notice"; export {FAST_UNAVAILABLE_CODE} from "./src/renderer/src/features/chat/draft-selection"; export {DesktopControlError, UserFacingError} from "@shared/api/local-operator/desktop-api"; export {RUNTIME_BUSY_CODE, RUNTIME_RETIRING_CODE, DESKTOP_DEADLINE_EXCEEDED_CODE} from "./src/shared/desktop-contract";',
+			'export {t} from "./src/i18n"; export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {useConversationInputStore, flushComposerDraftPersist, mergeReturnedText, mergeReturnedPayload, composerHoldsExactly, rehydrateInputRows} from "./src/renderer/src/shared/store/conversation-input-store"; export {caughtFailureNotice, composerNoticeFor, lockAnswerOutlived, retryOfferedForFailureCode} from "./src/renderer/src/features/chat/composer-notice"; export {undeliveredSuppressedForUpdate, composerSendErrorWithheld} from "./src/renderer/src/features/chat/update-notice"; export {FAST_UNAVAILABLE_CODE} from "./src/renderer/src/features/chat/draft-selection"; export {DesktopControlError, UserFacingError} from "@shared/api/local-operator/desktop-api"; export {RUNTIME_BUSY_CODE, RUNTIME_RETIRING_CODE, DESKTOP_DEADLINE_EXCEEDED_CODE} from "./src/shared/desktop-contract"; export {DESKTOP_REFUSAL_CODE} from "./src/shared/desktop-contract";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -249,6 +249,10 @@ const {
 	STORE_OUT_OF_SPACE_CODE,
 	UNREADABLE_ATTACHMENT_CODE,
 	DESKTOP_DEADLINE_EXCEEDED_CODE,
+	sendFailureMessageWithoutUpdateHint,
+	undeliveredSuppressedForUpdate,
+	composerSendErrorWithheld,
+	DESKTOP_REFUSAL_CODE,
 } = module;
 
 const SESSION = "111111111111";
@@ -2477,6 +2481,300 @@ test("a released claim whose failure carried no code is still the released app's
 		true,
 		"an unknown outcome is pressable: the claim's own (absent) code says so",
 	);
+});
+/* -------------------------------------------- update-window provenance & safety */
+
+test("update window: a serverUpdating fence refusal returns text to the box, never latches admission, and raises no red notice (AC1/AC4)", async () => {
+	reset();
+	stageComposer(SESSION, { text: "Review this" });
+	const before = calls.length;
+	responses.push(
+		new DesktopControlError(
+			503,
+			"The Local Operator server is updating.",
+			undefined,
+			DESKTOP_REFUSAL_CODE.serverUpdating,
+			1000,
+		),
+	);
+	// Provably not admitted: resolves null ("not sent, box already holds text")
+	// rather than rejecting into `reportCaughtFailure`'s red alert path.
+	const outcome = await admitChatDraft(key, input, SESSION);
+	assert.equal(
+		outcome,
+		null,
+		"returns null (not-sent outcome), not a rejection",
+	);
+	const draft = draftRow();
+	assert.equal(
+		draft.admissionAttempted,
+		false,
+		"never latches admissionAttempted",
+	);
+	assert.equal(
+		draft.error,
+		undefined,
+		"no lingering row error after text came home",
+	);
+	assert.equal(draft.errorUpdating, undefined);
+	assert.equal(
+		composerRow(SESSION).currentInput,
+		"Review this",
+		"user's exact draft text is back in the composer box",
+	);
+	// Never auto-resent by the store.
+	const extraSends = calls
+		.slice(before)
+		.filter((c) => c.op === "sessions.message");
+	assert.equal(
+		extraSends.length,
+		1,
+		"exactly the one attempted send, no auto-retry",
+	);
+});
+
+test("update window: transport.failed with updating hint keeps its code and unknown-outcome admission, carries errorUpdating provenance, and is display-suppressed (AC4)", async () => {
+	reset();
+	responses.push(
+		new DesktopControlError(
+			503,
+			"connection reset",
+			undefined,
+			"transport.failed",
+			undefined,
+			{ code: "transport.failed", message: "connection reset", updating: true },
+		),
+	);
+	await assert.rejects(admitChatDraft(key, input, SESSION));
+	const draft = draftRow();
+	assert.equal(
+		draft.errorCode,
+		"transport.failed",
+		"code NEVER rewritten by hint",
+	);
+	assert.equal(draft.admissionAttempted, true, "unknown outcome claim kept");
+	assert.equal(
+		draft.errorUpdating,
+		true,
+		"structured update-episode provenance",
+	);
+	assert.equal(
+		draft.submittedText,
+		"Review this",
+		"payload basis retained on row",
+	);
+	assert.equal(
+		composerRow(SESSION)?.currentInput ?? "",
+		"",
+		"S4: no duplicate copy in box",
+	);
+
+	const notice = composerNoticeFor({
+		error: undefined,
+		code: undefined,
+		retry: false,
+		muted: false,
+		rowError: draft.error,
+		rowCode: draft.errorCode,
+		rowErrorUpdating: draft.errorUpdating,
+		rowRetry: draft.errorRetry,
+		lateDelivered: false,
+	});
+	assert.equal(
+		notice.updating,
+		true,
+		"composerNoticeFor threads row provenance",
+	);
+
+	// During the window: update strip owns the voice -> row line and composer stand down.
+	assert.equal(
+		undeliveredSuppressedForUpdate({
+			code: draft.errorCode,
+			updating: notice.updating,
+			serverUpdating: true,
+		}),
+		true,
+	);
+	// After the window closes with outcome STILL unresolved: row speaks honestly
+	// again (no permanent mute) with its real code's sentence, not "back in a moment".
+	assert.equal(
+		undeliveredSuppressedForUpdate({
+			code: draft.errorCode,
+			updating: notice.updating,
+			serverUpdating: false,
+		}),
+		false,
+		"unknown-outcome recovery notice survives after close",
+	);
+	assert.notEqual(
+		sendFailureMessageWithoutUpdateHint(draft.errorCode, draft.error),
+		draft.error,
+	);
+	assert.ok(
+		!sendFailureMessageWithoutUpdateHint(draft.errorCode, draft.error).includes(
+			"updating",
+		),
+		"post-close sentence never says 'updating / back in a moment'",
+	);
+});
+
+test("update window: non-update failures (422 validation, store refusal) never get update provenance (AC1/AC4)", async () => {
+	reset();
+	responses.push(
+		new DesktopControlError(
+			422,
+			"Invalid model selection",
+			undefined,
+			"validation_failed",
+		),
+	);
+	await assert.rejects(admitChatDraft(key, input, SESSION));
+	const draft = draftRow();
+	assert.notEqual(draft.errorUpdating, true);
+	const notice = composerNoticeFor({
+		error: undefined,
+		code: undefined,
+		retry: false,
+		muted: false,
+		rowError: draft.error,
+		rowCode: draft.errorCode,
+		rowErrorUpdating: draft.errorUpdating,
+		rowRetry: draft.errorRetry,
+		lateDelivered: false,
+	});
+	assert.notEqual(notice.updating, true);
+	assert.equal(
+		composerSendErrorWithheld({
+			code: notice.code,
+			updating: notice.updating,
+			stripSpeaksConnection: false,
+		}),
+		false,
+		"genuine non-update error still renders in composer during update",
+	);
+});
+
+test("update window + #2693 retry horizon: update-hinted transport.failed exhausts retries without red composer alert and keeps code/outcome (AC4)", async () => {
+	reset();
+	const clock = makeFakeRetryClock();
+	module.__setSendRetryTimingsForTests?.({
+		now: clock.now,
+		sleep: clock.sleep,
+		horizonMs: 4_000,
+		baseDelayMs: 1_000,
+		maxDelayMs: 2_000,
+	});
+	const prevRequest = globalThis.__canonicalRequest;
+	try {
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op === "sessions.list")
+				return { sessions: [], truncated: false };
+			throw new DesktopControlError(
+				503,
+				"connection reset",
+				undefined,
+				"transport.failed",
+				undefined,
+				{
+					code: "transport.failed",
+					message: "connection reset",
+					updating: true,
+				},
+			);
+		};
+		await assert.rejects(admitChatDraft(key, input, SESSION));
+		const sent = calls.filter((c) => c.op === "sessions.message");
+		assert.ok(sent.length >= 2, "transient retry horizon repeated attempt");
+		for (const req of sent) {
+			assert.equal(
+				req.requestId,
+				sent[0].requestId,
+				"every retry carries identical requestId (at-most-once dedupe)",
+			);
+		}
+		const draft = draftRow();
+		assert.equal(
+			draft.errorCode,
+			"transport.failed",
+			"code NOT rewritten by hint",
+		);
+		assert.equal(
+			draft.admissionAttempted,
+			true,
+			"unknown outcome claim preserved after retry exhaustion",
+		);
+		assert.equal(
+			draft.errorUpdating,
+			true,
+			"store records update provenance after retry horizon settles",
+		);
+		const notice = composerNoticeFor({
+			error: undefined,
+			code: undefined,
+			retry: false,
+			muted: false,
+			rowError: draft.error,
+			rowCode: draft.errorCode,
+			rowErrorUpdating: draft.errorUpdating,
+			rowRetry: draft.errorRetry,
+			lateDelivered: false,
+		});
+		assert.equal(notice.updating, true);
+		assert.equal(
+			composerSendErrorWithheld({
+				code: notice.code,
+				updating: notice.updating,
+				stripSpeaksConnection: true,
+			}),
+			true,
+			"no red composer update alert while updating strip speaks",
+		);
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+		globalThis.__canonicalRequest = prevRequest;
+	}
+});
+
+test("update window + #2693 retry horizon: retry landing after reload admits once under same requestId", async () => {
+	reset();
+	const clock = makeFakeRetryClock();
+	module.__setSendRetryTimingsForTests?.({
+		now: clock.now,
+		sleep: clock.sleep,
+		horizonMs: 30_000,
+		baseDelayMs: 500,
+		maxDelayMs: 1_000,
+	});
+	const prevRequest = globalThis.__canonicalRequest;
+	try {
+		let attempt = 0;
+		globalThis.__canonicalRequest = async (request) => {
+			calls.push(request);
+			if (request.op === "sessions.list")
+				return { sessions: [], truncated: false };
+			attempt += 1;
+			if (attempt <= 2)
+				throw new DesktopControlError(
+					503,
+					"connection reset",
+					undefined,
+					"transport.failed",
+					undefined,
+					{ code: "transport.failed", updating: true },
+				);
+			return { status: "admitted" };
+		};
+		const resolved = await admitChatDraft(key, input, SESSION);
+		assert.equal(resolved, SESSION);
+		const sent = calls.filter((c) => c.op === "sessions.message");
+		assert.equal(sent.length, 3);
+		assert.ok(sent.every((r) => r.requestId === sent[0].requestId));
+		assert.equal(draftRow(), undefined, "admitted retry retires its draft row");
+	} finally {
+		module.__setSendRetryTimingsForTests?.(null);
+		globalThis.__canonicalRequest = prevRequest;
+	}
 });
 
 /* ------------------------------------------------- transient send retries */

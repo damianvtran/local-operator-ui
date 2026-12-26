@@ -1,3 +1,4 @@
+import { pageLocalUpdateAlertWithheld } from "@features/chat/update-notice";
 import { formatNumber, t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 /**
@@ -202,6 +203,13 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 		desktopFeatureEnabled(capabilities.data, "team_catalogue"),
 	);
 	const list = useProjectsList(enabled);
+	// Pure error-object provenance (code / `detail.updating`, never message text):
+	// update refusals belong to the one `inUpdate` banner, never a red Alert +
+	// `Try again` on this page - during the window OR after close on remount or a
+	// straggler fence. Non-update errors render immediately.
+	const withholdListUpdateAlert = pageLocalUpdateAlertWithheld({
+		error: list.error,
+	});
 	const create = useCreateProject();
 	const update = useUpdateProject();
 	const remove = useDeleteProject();
@@ -996,7 +1004,7 @@ export const ProjectsPage: FC<{ nowMs?: number }> = ({
 					</div>
 				)}
 
-				{list.isError && (
+				{list.isError && !withholdListUpdateAlert && (
 					/*
 					 * THE FAILURE OFFERS ITS OWN WAY BACK (design round 1, D5): the alert is
 					 * the page's statement, and the recovery the schedules page pairs with

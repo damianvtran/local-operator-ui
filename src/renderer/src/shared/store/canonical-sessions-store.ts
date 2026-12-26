@@ -91,7 +91,10 @@ import {
 } from "../../features/chat/canonical/display-settings";
 import { pageFrontierMs } from "../../features/chat/chat-sidebar-view";
 import { draftCreatesTemporary } from "../../features/chat/chat-temporary";
-import { findQuoteSpans } from "../../features/chat/components/quote-composer";
+import {
+	findQuoteSpans,
+	payloadToInlineDraft,
+} from "../../features/chat/components/quote-composer";
 import {
 	claimAttachmentPaths,
 	claimImageRefs,
@@ -957,6 +960,14 @@ export type ChatDraft = {
 	 */
 	earlyAdmitted?: boolean;
 	error?: string;
+	/**
+	 * Display-only provenance: this failure classified as part of a server-update
+	 * episode (`isServerUpdatingError`: fence `serverUpdating` code or main's
+	 * `markUpdating` display hint). Never changes `errorCode`, `admissionAttempted`
+	 * or `errorRetry` - it only lets surfaces yield to the update strip/banner and
+	 * keeps a stale "back in a moment" sentence off screen after the episode ends.
+	 */
+	errorUpdating?: boolean;
 	errorCode?: string;
 	submittedText?: string;
 	submittedAttachments?: string[];
@@ -2000,6 +2011,28 @@ export function sendFailureCopy(
 		retry: !withholdsRetryHint(code),
 		code,
 	};
+}
+
+/**
+ * The sentence a failure carries WITHOUT main's temporary `updating` display hint.
+ *
+ * `markUpdating` rewrites only what a surface shows inside an open update window.
+ * Once that window has closed, a still-unresolved row whose code was preserved
+ * (`transport.failed` - outcome still unknown, never auto-resent - or a pairing
+ * refusal) must state its own code's ordinary sentence again, never keep claiming
+ * "It will be back in a moment." Admission and retry flags are not computed here.
+ */
+export function sendFailureMessageWithoutUpdateHint(
+	code: string | undefined,
+	fallback: string | undefined,
+): string | undefined {
+	if (
+		code === DESKTOP_REFUSAL_CODE.transportFailed ||
+		code === DESKTOP_REFUSAL_CODE.serverUpdating
+	)
+		return SEND_FAILURE_COPY.unreachable;
+	if (code && isDesktopRefusalCode(code)) return desktopRefusalSentence(code);
+	return fallback;
 }
 
 /**
@@ -3246,6 +3279,7 @@ export function noteAdmissionFailed(
 		earlyAdmitted: false,
 		admissionAttempted: klass === "unknown" && attempted,
 		error: copy.message,
+		errorUpdating: isServerUpdatingError(err) || undefined,
 		errorCode: copy.code ?? failureCode,
 		errorRetry: copy.retry,
 		errorCause: copy.cause,
@@ -4541,12 +4575,16 @@ export async function admitChatDraft(
 					backgroundAdmissions.delete(admissionRequestId);
 				}
 				store.finishDraft(admittedKey, id);
-				useCanonicalSessionsStore.setState({ error: null });
+				useCanonicalSessionsStore.setState({
+					error: null,
+					errorUpdating: false,
+				});
 			} else if (bg?.settled) {
 				// Background HTTP already rejected while awaiting `adoptPendingConsole`;
 				// `noteAdmissionFailed` placed the classified error row, just flip nav if needed.
 				useCanonicalSessionsStore.setState((state) => ({
 					error: null,
+					errorUpdating: false,
 					...(state.activeDraftKey === admittedKey
 						? { activeDraftKey: null, activeSessionId: id }
 						: {}),
@@ -4570,6 +4608,7 @@ export async function admitChatDraft(
 					return {
 						drafts,
 						error: null,
+						errorUpdating: false,
 						...(state.activeDraftKey === admittedKey
 							? { activeDraftKey: null, activeSessionId: id }
 							: {}),
@@ -4605,7 +4644,7 @@ export async function admitChatDraft(
 		// `createSession` records its failure page-level and only `fetchSessions`/
 		// `openSession` ever cleared it, so a successful retry left a stale "Chat
 		// could not start." standing over a working conversation.
-		useCanonicalSessionsStore.setState({ error: null });
+		useCanonicalSessionsStore.setState({ error: null, errorUpdating: false });
 		return id;
 	} catch (error) {
 		// A durable confirmation that landed while HTTP was retrying (or while an
@@ -4624,7 +4663,7 @@ export async function admitChatDraft(
 		// the chat column and once at the composer. The composer's copy is the
 		// actionable one (it sits on the text that failed and carries Retry and
 		// Clear), so the send takes the message over and clears the other.
-		useCanonicalSessionsStore.setState({ error: null });
+		useCanonicalSessionsStore.setState({ error: null, errorUpdating: false });
 		/*
 		 * WHICH OF THE THREE OUTCOMES THIS IS, decided once and read by every
 		 * branch below: `not_sent` (the message provably never reached the
@@ -4723,6 +4762,7 @@ export async function admitChatDraft(
 			pending: false,
 			admissionAttempted: klass === "unknown" && attempted,
 			errorCode: failureCode,
+			errorUpdating: isServerUpdatingError(error) || undefined,
 			/*
 			 * The row's own sentence comes from the SAME table the composer renders,
 			 * with the code this catch reclassified (a leading-slash 422). Recording
@@ -4844,6 +4884,48 @@ export async function admitChatDraft(
 		 */
 		if (rowIdentity) settlePendingSend(rowIdentity, admissionRequestId);
 		if (key !== rowIdentity) settlePendingSend(key, admissionRequestId);
+		if (failureCode === DESKTOP_REFUSAL_CODE.serverUpdating) {
+			/*
+			 * The reload fence refused BEFORE any handler ran: this payload provably
+			 * never reached admission (`not_sent`, `admissionAttempted: false`), unlike
+			 * `transport.failed` whose outcome stays unknown. Hand the text back to its
+			 * composer box (`returnPayload` merges under user typing and refuses only
+			 * while a newer send is in flight) and retire the local echo and failure
+			 * sentence together - returning null (not throwing) so `send()` takes its
+			 * "not sent, do not clear the box" path and never raises a red alert during
+			 * OR after the update window. If a newer attempt is in flight, fall
+			 * through with the payload basis intact on the row so nothing is lost.
+			 */
+			const inputStore = useConversationInputStore.getState();
+			if (!inputStore.inputByConversation[composerTo]?.inFlight) {
+				const restored = payloadToInlineDraft(text);
+				inputStore.returnPayload(composerTo, {
+					text: restored.currentInput,
+					attachments: draft.submittedAttachments ?? [],
+					replies: restored.replies,
+				});
+				const box =
+					useConversationInputStore.getState().inputByConversation[composerTo];
+				const held = `${box?.currentInput ?? ""}\n${box?.pendingText ?? ""}`;
+				if (
+					(restored.currentInput.trim() === "" &&
+						(draft.submittedAttachments ?? []).length === 0) ||
+					held.includes(restored.currentInput.trim())
+				) {
+					retractLocalEcho(composerTo, admissionRequestId);
+					if (paintIdentity && paintIdentity !== composerTo)
+						retractLocalEcho(paintIdentity, admissionRequestId);
+					store.updateDraft(key, {
+						error: undefined,
+						errorCode: undefined,
+						errorRetry: undefined,
+						errorUpdating: undefined,
+						undelivered: undefined,
+					});
+					return null;
+				}
+			}
+		}
 		throw leadingSlash
 			? new DesktopControlError(
 					422,
@@ -5753,6 +5835,12 @@ type CanonicalSessionsState = {
 	 */
 	counts: CatalogueScopeCounts | null;
 	error: string | null;
+	/**
+	 * Provenance for `error` (not persisted): true when `error` was written for a
+	 * server-update episode failure. Surfaces must not paint it as a red alert,
+	 * and a fresh post-update failure writes `false` again.
+	 */
+	errorUpdating: boolean;
 	cwd: string;
 	/**
 	 * The write path for a DRAFT's staged directory (`DirectoryWritePath`'s
@@ -8072,6 +8160,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			deleteCandidate: null,
 			archiveCandidate: null,
 			error: null,
+			errorUpdating: false,
 			cwd: "~",
 			/*
 			 * The write path for a DRAFT's staged directory (`DirectoryWritePath`'s
@@ -8168,6 +8257,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					loading: true,
 					catalogueError: null,
 					error: null,
+					errorUpdating: false,
 				});
 				try {
 					const result = await coalesceSessionCatalogueRequest(
@@ -8584,7 +8674,12 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						error,
 						t("ui.common.errors.chats_refresh"),
 					);
-					set({ loading: false, catalogueError: message, error: message });
+					set({
+						loading: false,
+						catalogueError: message,
+						error: message,
+						errorUpdating: isServerUpdatingError(error),
+					});
 				}
 			},
 			/*
@@ -9474,6 +9569,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					// consequence rather than repeating the server's words (UX round 2, U1).
 					set({
 						error: storeErrorMessage(error, t("ui.common.errors.chat_start")),
+						errorUpdating: isServerUpdatingError(error),
 					});
 					throw error;
 				}
@@ -9532,6 +9628,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					validatingSessionId: null,
 					sessionValidationReceipt: null,
 					error: null,
+					errorUpdating: false,
 				});
 			},
 			/*
@@ -10057,6 +10154,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						? { ticket: validationTicket, status: "pending" }
 						: null,
 					error: null,
+					errorUpdating: false,
 					readAckRearm: rearmedReadAck(
 						state.readAckRearm,
 						sessionId,
@@ -10141,6 +10239,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					validatingSessionId: null,
 					sessionValidationReceipt: null,
 					error: null,
+					errorUpdating: false,
 					drafts: {
 						...state.drafts,
 						[key]: reusable ?? {
@@ -10270,6 +10369,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						patch.admissionRequestId !== undefined;
 					if (!present && !complete) return {};
 					const draft = { ...present, ...patch };
+					// `errorUpdating` describes `error`: clearing the sentence without
+					// naming provenance must never leave its update flag attached.
+					if (
+						"error" in patch &&
+						patch.error === undefined &&
+						patch.errorUpdating === undefined
+					) {
+						draft.errorUpdating = undefined;
+					}
 					let firstSends = state.firstSends;
 					const requestId = draft.admissionRequestId;
 					if (

@@ -164,6 +164,145 @@ test("each fence answer extends the window, and the cap bounds it", () => {
 	assert.equal(m.snapshot().updating, false);
 });
 
+test("MAJOR-1: pre-fence-started 200 during drain never closes window or resets cap anchor; post-fence admitted answer closes once and retires episode", () => {
+	const { m, clock } = machine();
+	const seqBeforeFence = m.currentFenceSeq();
+	const startedBeforeFence = clock.now - 500; // dispatched 500 ms BEFORE window
+	assert.equal(m.noteServerUpdating(), true);
+	const anchor = m.updateEpisodeCapAnchor();
+	assert.equal(anchor, clock.now);
+
+	// Slow pre-fence read resolves 200 from draining old image A during drain.
+	clock.now += 1_200;
+	m.observe({ kind: "identified" }); // /health is fence-exempt during drain
+	const moved = m.recordTransportSuccess({
+		requestFenceSeq: seqBeforeFence,
+		requestStartedAt: startedBeforeFence,
+	});
+	assert.equal(moved, false, "straggler 200 does not move state or close");
+	assert.equal(
+		m.isServerUpdating(),
+		true,
+		"window stays open on pre-fence 200",
+	);
+	assert.equal(m.snapshot().updating, true);
+	assert.equal(m.updateEpisodeCapAnchor(), anchor, "cap anchor unchanged");
+	assert.equal(
+		m.getState(),
+		"attached",
+		"liveness recorded without flapping state",
+	);
+	assert.ok(
+		m.snapshot().lastTransportAt === clock.now,
+		"straggler 200 still counted as transport liveness",
+	);
+
+	// Request started after first fence, but a LATER fence answered while it was
+	// in flight -> its generation is stale too and cannot close.
+	const seqAfterFirstFence = m.currentFenceSeq();
+	const startedAfterFirstFence = clock.now + 100;
+	clock.now += 400;
+	m.noteServerUpdating(); // another fence answered at +400 ms while request out
+	clock.now += 200;
+	assert.equal(
+		m.recordTransportSuccess({
+			requestFenceSeq: seqAfterFirstFence,
+			requestStartedAt: startedAfterFirstFence,
+		}),
+		false,
+		"request overtaken by a newer fence does not close window",
+	);
+	assert.equal(m.isServerUpdating(), true);
+	assert.equal(m.updateEpisodeCapAnchor(), anchor);
+
+	// Genuine post-fence request with NO fence arriving during its flight, and
+	// aligned identity -> closes cleanly and retires episode cap anchor.
+	const goodSeq = m.currentFenceSeq();
+	const goodStart = clock.now; // >= lastFenceAnswerAt
+	clock.now += 300;
+	assert.equal(
+		m.recordTransportSuccess({
+			requestFenceSeq: goodSeq,
+			requestStartedAt: goodStart,
+		}),
+		true,
+		"post-fence aligned admitted answer closes window",
+	);
+	assert.equal(m.isServerUpdating(), false);
+	assert.equal(m.snapshot().pairing.available, true);
+	assert.equal(m.updateEpisodeCapAnchor(), null, "completed episode retired");
+
+	// A genuinely NEW update episode after verified healthy close opens fresh.
+	clock.now += 60_000;
+	assert.equal(m.noteServerUpdating(), true);
+	assert.equal(m.updateEpisodeCapAnchor(), clock.now);
+	assert.equal(m.isServerUpdating(), true);
+});
+
+test("MAJOR-1 cap continuity: episode cap anchor never resets across lapse, straggler fences, or pre-fence straggler 200s; straggler fences never reopen lapsed window", () => {
+	const { m, clock } = machine();
+	const start = clock.now;
+	m.noteServerUpdating();
+	assert.equal(m.updateEpisodeCapAnchor(), start);
+
+	// Interleave straggler 200s (older fence generations) and fence extensions.
+	for (let i = 1; i <= 3; i++) {
+		clock.now = start + i * 15_000;
+		m.observe({ kind: "identified" });
+		m.recordTransportSuccess({
+			requestFenceSeq: m.currentFenceSeq() - 1,
+			requestStartedAt: start - 10_000,
+		});
+		assert.equal(m.isServerUpdating(), true, `still updating in cycle ${i}`);
+		assert.equal(m.updateEpisodeCapAnchor(), start, "anchor never reset");
+		m.noteServerUpdating();
+		assert.equal(m.updateEpisodeCapAnchor(), start);
+	}
+
+	// Last fence of the loop was at start + 45 s, so its window expires at
+	// start + 105 s - still INSIDE the 120 s episode cap. Lapse at +106 s must
+	// not reset the episode cap anchor, and straggler fences after that lapse
+	// (or after the +120 s cap) never reopen blue.
+	clock.now = start + 45_000 + state.SERVER_UPDATING_EXTEND_MS + 1_000;
+	assert.equal(m.isServerUpdating(), false, "lapsed after 60 s silence");
+	assert.equal(
+		m.updateEpisodeCapAnchor(),
+		start,
+		"lapse did not retire anchor",
+	);
+	m.noteServerUpdating();
+	assert.equal(m.isServerUpdating(), false, "straggler fence does not reopen");
+	assert.equal(m.updateEpisodeCapAnchor(), start);
+	clock.now = start + state.SERVER_UPDATING_CAP_MS;
+	assert.equal(
+		m.isServerUpdating(),
+		false,
+		"cap ceiling still anchored at first sighting",
+	);
+	assert.equal(m.updateEpisodeCapAnchor(), start);
+
+	// Proven healthy recovery outside window retires the capped episode so a
+	// genuinely new later update gets its own fresh cap ceiling.
+	m.recordTransportSuccess();
+	assert.equal(m.updateEpisodeCapAnchor(), null);
+	clock.now += 10_000;
+	assert.equal(
+		m.noteServerUpdating(),
+		true,
+		"genuinely new episode after healthy recovery",
+	);
+	assert.equal(m.updateEpisodeCapAnchor(), clock.now);
+});
+
+test("recordTransportSuccess() without context keeps pre-existing non-window behaviour", () => {
+	const { m, clock } = machine();
+	m.noteServerUpdating();
+	clock.now += 2_000;
+	assert.equal(m.recordTransportSuccess(), true);
+	assert.equal(m.isServerUpdating(), false);
+	assert.equal(m.getState(), "attached");
+});
+
 test("the window lapses without a fresh fence answer", () => {
 	const { m, clock } = machine();
 	m.noteServerUpdating();
@@ -172,11 +311,103 @@ test("the window lapses without a fresh fence answer", () => {
 	assert.equal(m.serverUpdatingUntil(), null);
 });
 
-test("proof the update landed closes the window: admitted answer, reanchored, re-claim", () => {
-	const closers = [
-		["admitted answer", (m) => assert.equal(m.recordTransportSuccess(), true)],
+test("a lapsed window does NOT silently re-open unpushed on a pre-cap fence (AC2/AC3)", () => {
+	// Once lapse has been pushed (`updating: false`), a fence arriving before the
+	// 120 s cap must neither re-arm `updating` invisibly nor reset the episode's
+	// clock. The episode stays closed (M2 stalled body path) until a real admitted
+	// answer completes it, after which a genuinely new update can open fresh.
+	const { m, clock } = machine();
+	assert.equal(m.noteServerUpdating(), true);
+	clock.now += state.SERVER_UPDATING_EXTEND_MS + 5_000;
+	assert.equal(m.isServerUpdating(), false, "lapsed at extend deadline");
+	assert.equal(
+		m.noteServerUpdating(),
+		false,
+		"pre-cap fence does not reopen lapsed window",
+	);
+	assert.equal(
+		m.isServerUpdating(),
+		false,
+		"stays closed and never flips unpushed",
+	);
+	assert.equal(m.serverUpdatingUntil(), null);
+	m.recordTransportSuccess();
+	assert.equal(
+		m.noteServerUpdating(),
+		true,
+		"a later genuine update opens a fresh window",
+	);
+	assert.equal(m.isServerUpdating(), true);
+});
+
+test("adopted daemon: admitted 2xx before re-claim does NOT close on stale identity (AC2/AC3)", () => {
+	// Adopted external daemon (`owned: false`): after in-place execve `/health`
+	// answers instance B under the same pid while `this.identity` is still A.
+	// If a desktop read slips an admitted 2xx before re-claim's `attach`, closing
+	// `updating` and forcing DAEMON_PAIRED here flapped `successor`/`degraded` on
+	// the next 10 s probe (observed on real headless Electron). The window closes
+	// only once `identity` has been re-anchored AND an admitted answer lands.
+	const { m } = machine();
+	m.noteServerUpdating();
+	m.observe({
+		kind: "contradicted",
+		pid: identity.pid,
+		instanceId: "inst-synthetic-b",
+		detail: "same pid answering with new instance_id",
+	});
+	assert.equal(
+		m.isServerUpdating(),
+		true,
+		"contradicted same-pid keeps window open",
+	);
+	assert.equal(
+		m.recordTransportSuccess(),
+		false,
+		"admitted 2xx with unaligned attachment identity does not close window",
+	);
+	assert.equal(
+		m.isServerUpdating(),
+		true,
+		"window stays open until re-claim aligns identity",
+	);
+	assert.equal(
+		m.recordTransportSuccess(),
+		false,
+		"still aligned false after repeat",
+	);
+	m.attach({ ...identity, instanceId: "inst-synthetic-b" }, { owned: false });
+	assert.equal(
+		m.isServerUpdating(),
+		true,
+		"re-claim itself still keeps window open",
+	);
+	assert.equal(
+		m.recordTransportSuccess(),
+		true,
+		"admitted answer after re-claim closes once",
+	);
+	assert.equal(m.isServerUpdating(), false);
+	assert.equal(
+		m.snapshot().pairing.available,
+		true,
+		"pairing is proven before window closes",
+	);
+	assert.equal(
+		m.snapshot().pairing.cause,
+		null,
+		"no successor cause left at close",
+	);
+});
+
+test("only an admitted desktop answer closes the window; reanchored and re-claim keep it (AC2)", () => {
+	// `reanchored` (/health same pid, new instance_id) and `attach` (re-claim
+	// handshake) both happen while the desktop plane may STILL refuse or fail
+	// requests. Closing on either was the mid-update drop -> fence re-open shudder
+	// (and reset `updatingSince` to now, defeating the episode cap). Only a
+	// verified admitted `/v1/desktop/` 2xx (`recordTransportSuccess`) ends it.
+	const keepers = [
 		[
-			"reanchored",
+			"reanchored (owned in-place reload)",
 			(m) =>
 				m.observe({
 					kind: "reanchored",
@@ -185,15 +416,105 @@ test("proof the update landed closes the window: admitted answer, reanchored, re
 				}),
 		],
 		["re-claim (attach)", (m) => m.attach(identity, { owned: false })],
+		["liveness-only transport answer", (m) => m.recordTransportAnswer()],
 	];
-	for (const [name, close] of closers) {
+	for (const [name, keep] of keepers) {
 		const { m } = machine();
 		m.noteServerUpdating();
-		close(m);
-		assert.equal(m.isServerUpdating(), false, name);
-		// And a NEW update after a landed one opens a fresh window.
-		assert.equal(m.noteServerUpdating(), true, `${name}: reopens`);
+		keep(m);
+		assert.equal(m.isServerUpdating(), true, `${name}: keeps the window open`);
+		assert.equal(m.snapshot().updating, true, `${name}: snapshot.updating`);
+		assert.equal(
+			m.noteServerUpdating(),
+			false,
+			`${name}: a later fence extends the SAME episode, not a fresh window`,
+		);
+		// Only the admitted desktop answer closes it, and a later genuine update
+		// after that landed one opens a fresh window.
+		assert.equal(m.recordTransportSuccess(), true, `${name}: admitted closes`);
+		assert.equal(m.isServerUpdating(), false, `${name}: closed`);
+		assert.equal(
+			m.noteServerUpdating(),
+			true,
+			`${name}: reopens a NEW episode`,
+		);
 	}
+});
+
+test("post-completion grace holds isolated misses at attached then resumes F-1 rules (AC3)", () => {
+	const { m, clock } = machine();
+	m.noteServerUpdating();
+	assert.equal(m.recordTransportSuccess(), true);
+	assert.equal(m.isServerUpdating(), false);
+	assert.equal(m.snapshot().state, "attached");
+
+	// Isolated slow/refused probe right after close must NOT flash yellow degraded.
+	m.observe({
+		kind: "unanswered",
+		cause: "timeout",
+		detail: "probe timed out",
+	});
+	assert.equal(
+		m.snapshot().state,
+		"attached",
+		"1st unanswered held at attached in grace",
+	);
+	clock.now += 3_000;
+	m.observe({ kind: "failed", detail: "connection reset" });
+	assert.equal(
+		m.snapshot().state,
+		"attached",
+		"1st failed below threshold held at attached in grace",
+	);
+
+	// Bounded: once grace elapses, normal F-1 thresholds apply unmodified.
+	clock.now += state.UPDATE_COMPLETION_GRACE_MS + 1;
+	m.observe({ kind: "failed", detail: "connection refused" });
+	assert.equal(
+		m.snapshot().state,
+		"degraded",
+		"normal failed rule resumes immediately once 15 s grace expires",
+	);
+});
+
+test("post-completion grace NEVER masks a server that stays dead (bounded outage report, Q2)", () => {
+	const { m, clock } = machine();
+	m.noteServerUpdating();
+	m.recordTransportSuccess();
+	// Connection refusals from close onward: DEGRADED_AFTER_FAILURES is never reset
+	// by grace and still triggers enterDetached inside grace (F-1 transport
+	// freshness may word it `degraded` first; past freshness it detaches).
+	for (let i = 0; i < 3; i++) {
+		clock.now += 2_000;
+		m.observe({ kind: "failed", detail: "connection refused" });
+	}
+	assert.notEqual(
+		m.snapshot().state,
+		"attached",
+		"genuinely refusing server is reported as outage within 3 probes, inside grace",
+	);
+	clock.now += state.UPDATE_COMPLETION_GRACE_MS + 60_000;
+	for (let i = 0; i < 4; i++) {
+		clock.now += 2_000;
+		m.observe({ kind: "failed", detail: "connection refused" });
+	}
+	assert.equal(
+		m.snapshot().state,
+		"detached",
+		"stays-detached reaches detached cleanly",
+	);
+
+	// Corroborated pid-dead inside grace still detaches at once.
+	const { m: m2 } = machine();
+	m2.noteServerUpdating();
+	m2.recordTransportSuccess();
+	m2.observe({ kind: "pid-dead" });
+	assert.equal(m2.isServerUpdating(), false);
+	assert.equal(
+		m2.snapshot().state,
+		"detached",
+		"pid-dead bypasses grace immediately",
+	);
 });
 
 test("an `identified` probe (same instance, /health exempt from the fence) does NOT close the window (M1/Q1)", () => {
@@ -272,15 +593,91 @@ test("missed probes inside the window do not move toward detached; after it they
 	assert.equal(snap.failures, 1);
 });
 
-test("the window never masks a dead pid or a contradiction", () => {
+test("the window never masks a dead pid, and different-pid contradictions outside it still advance", () => {
 	const { m } = machine();
 	m.noteServerUpdating();
 	m.observe({ kind: "pid-dead" });
 	assert.equal(m.getState(), "detached");
-	const second = machine();
-	second.m.noteServerUpdating();
-	second.m.observe({ kind: "contradicted", detail: "another daemon" });
-	assert.equal(second.m.snapshot().failures, 1, "re-claim still advances");
+	assert.equal(m.snapshot().updating, false);
+	// Outside any update window a `contradicted` observation keeps its normal
+	// meaning (re-claim still advances).
+	const outside = machine();
+	outside.m.observe({
+		kind: "contradicted",
+		detail: "another daemon",
+		pid: 9999,
+	});
+	assert.equal(outside.m.snapshot().failures, 1, "re-claim still advances");
+});
+
+test("same-pid contradiction (adopted external execve reload) keeps the window continuously; different-pid replacement does not", () => {
+	const { m, clock } = machine();
+	const start = clock.now;
+	m.noteServerUpdating();
+	// Old image drain: /health answers `identified` and desktop ops fence.
+	m.observe({ kind: "identified" });
+	assert.equal(m.snapshot().updating, true);
+	// execve gap: unanswered and failed probes.
+	m.observe({ kind: "unanswered", cause: "timeout", detail: "timeout" });
+	m.observe({ kind: "failed", detail: "connection reset" });
+	assert.equal(m.snapshot().updating, true);
+	// Adopted external daemon (not app-owned child) reloaded in place: same pid,
+	// new instance_id -> identity-mismatch sets successor pairing and reports
+	// `contradicted` with the SAME pid. Every one of these keeps `updating: true`
+	// and `state: "attached"` (no degraded/detached flap).
+	for (let i = 0; i < 6; i++) {
+		clock.now += 500;
+		m.observe({
+			kind: "contradicted",
+			pid: identity.pid,
+			detail: "identity instance_id mismatch after reload",
+		});
+		assert.equal(m.snapshot().updating, true, `contradiction ${i}: updating`);
+		assert.equal(m.getState(), "attached", `contradiction ${i}: state`);
+		m.noteServerUpdating(); // fence answers keep extending the SAME episode
+		assert.equal(m.snapshot().updating, true);
+	}
+	// Re-discovery / re-claim completes (`attach`), /health answers `identified`,
+	// successor pairing may still briefly lag - window STILL open.
+	m.attach({ ...identity, instanceId: "inst-synthetic-b" }, { owned: false });
+	assert.equal(m.snapshot().updating, true, "re-claim alone does not close");
+	assert.equal(m.isServerUpdating(), true);
+	// Cap is still measured from FIRST fence sighting (`start`), NOT reset by the
+	// interim reanchored / contradicted / attach events above.
+	clock.now = start + state.SERVER_UPDATING_CAP_MS;
+	assert.equal(m.isServerUpdating(), false, "hard cap from first sighting");
+});
+
+test("a different-pid daemon answering inside the window is not held by same-pid reload grace", () => {
+	const { m } = machine();
+	m.noteServerUpdating();
+	m.observe({
+		kind: "contradicted",
+		pid: identity.pid + 777,
+		detail: "different pid",
+	});
+	assert.equal(
+		m.snapshot().updating,
+		true,
+		"first blip may still be in-window",
+	);
+	// Three different-pid contradictions with an unrelated pid are a replacement
+	// process, not an in-place reload - it must NOT keep the window open forever.
+	m.observe({
+		kind: "contradicted",
+		pid: identity.pid + 777,
+		detail: "different pid",
+	});
+	m.observe({
+		kind: "contradicted",
+		pid: identity.pid + 777,
+		detail: "different pid",
+	});
+	assert.equal(
+		m.snapshot().updating,
+		false,
+		"replacement process ends the window",
+	);
 });
 
 /* ------------------------------------------------------ main's transport */

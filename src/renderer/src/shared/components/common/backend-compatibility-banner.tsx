@@ -84,6 +84,8 @@ export const backendUpdateUnexplained = (): string =>
 export type BackendCompatibilityBannerViewProps = {
 	message: string;
 	severity: "danger" | "warning" | "info";
+	/** True when speaking for main's open update window (polite `role="status"`). */
+	inUpdate?: boolean;
 	offerUpdate: boolean;
 	offerRetry: boolean;
 	updating: boolean;
@@ -119,6 +121,7 @@ export type BackendCompatibilityBannerViewProps = {
 export const BackendCompatibilityBannerView = ({
 	message,
 	severity,
+	inUpdate = false,
 	offerUpdate,
 	offerRetry,
 	updating,
@@ -129,7 +132,14 @@ export const BackendCompatibilityBannerView = ({
 	useI18nLocale();
 	return (
 		<div className="shrink-0 px-6 py-1">
-			<Alert variant={severity} className={NOTICE_BAND}>
+			{/* `inUpdate` is a background status fact on non-chat routes, matching the
+			 * chat strip's `role="status"` so screen readers politely announce it
+			 * (designer D2). Non-update severities keep their exact existing role. */}
+			<Alert
+				variant={severity}
+				className={NOTICE_BAND}
+				role={inUpdate ? "status" : undefined}
+			>
 				<div className="flex w-full min-w-0 items-center gap-2">
 					<span className="min-w-0 flex-1 text-body-sm text-ink">
 						{message}
@@ -217,15 +227,47 @@ export function bannerYieldsToStrip(input: {
 	const { stripPresent, cause, answered, kind, updateStalled = false } = input;
 	return (
 		stripPresent &&
-		(cause === "credential-refused" ||
+		/* `kind === "updating"` only exists while main's update window is open
+		 * (the container maps a cached `updating` error to `unreachable` once the
+		 * window closes). While that window is open the strip's row 0 states the
+		 * update and owns the screen: yield unconditionally - even for a
+		 * transient `successor` cause or stale capability payload from the
+		 * reload - so no second updating or pairing band stacks under the strip. */
+		(kind === "updating" ||
+			cause === "credential-refused" ||
 			(cause === null &&
 				!answered &&
 				!updateStalled &&
-				(kind === "updating" ||
-					kind === "unreachable" ||
-					kind === "deadline" ||
-					kind === "unknown")))
+				(kind === "unreachable" || kind === "deadline" || kind === "unknown")))
 	);
+}
+
+/**
+ * Message input for `backendCompatibilityMessage` under the container's state.
+ *
+ * WHY `answered` becomes false while `inUpdate`: the cached capabilities answer
+ * from before the reload is still in the query (`answered === true`, `missing`
+ * empty), and `backendCompatibilityMessage` reads `!answered` for its update
+ * sentence - left `true` it fell through to `compatibility_missing` with an
+ * empty feature list ("The Local Operator server is missing support") on
+ * non-chat routes during the update itself. During `inUpdate` the window is
+ * already the authoritative answer; cached capability health is irrelevant.
+ */
+export function compatibilityBannerMessageInput(input: {
+	inUpdate: boolean;
+	kind: BackendErrorKind;
+	unpaired: boolean;
+	missing: readonly string[];
+	answered: boolean;
+	cause: DaemonPairingCause | null;
+}): Parameters<typeof backendCompatibilityMessage>[0] {
+	return {
+		kind: input.kind,
+		unpaired: input.inUpdate ? false : input.unpaired,
+		missing: input.missing,
+		answered: input.inUpdate ? false : input.answered,
+		cause: input.inUpdate ? null : input.cause,
+	};
 }
 
 export const BackendCompatibilityBanner = () => {
@@ -247,6 +289,12 @@ export const BackendCompatibilityBanner = () => {
 	 * (design § 2, § 5.2).
 	 */
 	const snapshot = serverHealth?.snapshot ?? null;
+	// Main's open update window is the authoritative `inUpdate` signal: the
+	// capabilities query may still hold a cached healthy payload or an older
+	// error when the fence opens, and its own failure classification lags the
+	// window. Kept above the early returns so an open update never hides behind
+	// `capabilities.isLoading` or a healthy stale capability answer.
+	const inUpdate = snapshot?.updating === true;
 	const cause =
 		snapshot && !snapshot.pairing.available
 			? (snapshot.pairing.cause ?? "unpaired")
@@ -356,15 +404,17 @@ export const BackendCompatibilityBanner = () => {
 	}, [retry]);
 
 	// Still negotiating: say nothing rather than flash a warning that may
-	// clear a moment later.
-	if (capabilities.isLoading) return null;
+	// clear a moment later - except an open update window, which already knows
+	// what it is waiting on and speaks `inUpdate` without waiting on a fenced
+	// capabilities route.
+	if (capabilities.isLoading && !inUpdate) return null;
 
 	const data = capabilities.data;
 	const missing = data
 		? REQUIRED_FEATURES.filter((feature) => (data.features?.[feature] ?? 0) < 1)
 		: [...REQUIRED_FEATURES];
 	const unpaired = Boolean(data) && !data?.desktop_available;
-	if (!compatibilityBannerShown(data, cause)) return null;
+	if (!compatibilityBannerShown(data, cause) && !inUpdate) return null;
 
 	// The probe's HTTP status is what separates "old" from "not running" from
 	// "cannot authenticate", and the providers grid reads the same field to reach
@@ -379,10 +429,12 @@ export const BackendCompatibilityBanner = () => {
 	 * is read as the outage it would otherwise be; the next capability poll
 	 * replaces it with the real answer either way.
 	 */
-	const serverUpdating = snapshot?.updating === true;
 	const classified = backendErrorKind(capabilities.error);
-	const kind =
-		classified === "updating" && !serverUpdating ? "unreachable" : classified;
+	const kind = inUpdate
+		? ("updating" as const)
+		: classified === "updating"
+			? "unreachable"
+			: classified;
 	const updateStalled = isServerUpdateStalledError(capabilities.error);
 	const answered = Boolean(data);
 	/*
@@ -398,13 +450,20 @@ export const BackendCompatibilityBanner = () => {
 		return null;
 
 	const canUpdate = Boolean(window.api?.updater?.updateBackend);
-	const message = backendCompatibilityMessage({
-		kind,
-		unpaired,
-		missing,
-		answered,
-		cause,
-	});
+	// While `inUpdate` speaks, pairing causes from the reload (`successor`,
+	// `credential-refused`) are the update's own handshake, not a separate fault
+	// to warn about beside or instead of the update sentence.
+	const displayCause = inUpdate ? null : cause;
+	const message = backendCompatibilityMessage(
+		compatibilityBannerMessageInput({
+			inUpdate,
+			kind,
+			unpaired,
+			missing,
+			answered,
+			cause,
+		}),
+	);
 	// Offered only where it is the actual remedy, and for a pairing cause the answer
 	// depends on WHO holds the install: S3 can be repaired by an install this app
 	// owns, and every other pairing cause cannot be repaired by one at all.
@@ -415,7 +474,6 @@ export const BackendCompatibilityBanner = () => {
 	 * strip is not mounted (Settings and other screens) on a launch with no cached
 	 * capabilities.
 	 */
-	const inUpdate = kind === "updating";
 	const offerUpdate =
 		!inUpdate &&
 		canUpdate &&
@@ -431,7 +489,9 @@ export const BackendCompatibilityBanner = () => {
 	 * other state keeps Retry, because re-claiming is what can change it.
 	 */
 	const offerRetry =
-		!inUpdate && cause !== "governed-elsewhere" && cause !== "pre-handshake";
+		!inUpdate &&
+		displayCause !== "governed-elsewhere" &&
+		displayCause !== "pre-handshake";
 
 	return (
 		/*
@@ -445,6 +505,7 @@ export const BackendCompatibilityBanner = () => {
 		 */
 		<BackendCompatibilityBannerView
 			message={message}
+			inUpdate={inUpdate}
 			/*
 			 * ONE FACT, ONE SEVERITY (design note § 0.2): `credential-refused` is the
 			 * same refusal the strip paints `danger`, so this banner paints it danger
@@ -454,7 +515,7 @@ export const BackendCompatibilityBanner = () => {
 			 * it gets the strip's own `info` (design round 1, D2).
 			 */
 			severity={
-				cause === "credential-refused"
+				displayCause === "credential-refused"
 					? "danger"
 					: inUpdate
 						? "info"

@@ -83,6 +83,7 @@ import {
 	pendingProposalsByRecord,
 	proposalReviewPath,
 } from "@shared/api/local-operator/profile-proposals";
+import { isServerUpdatingError } from "@shared/api/local-operator/server-updating-error";
 import { useChatSearch } from "@shared/api/local-operator/session-search";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
 import { teamInitials } from "@shared/api/local-operator/team-initials";
@@ -1239,6 +1240,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 	// The placeholder, restored scopes and Retry must all follow the same read,
 	// even when staging a draft dismisses the pane's own error.
 	const error = useCanonicalSessionsStore((s) => s.catalogueError);
+	// `errorUpdating` is written and cleared beside `catalogueError` in every
+	// store transition, so it is this read's provenance, not a guess at its text.
+	const catalogueErrorUpdating = useCanonicalSessionsStore(
+		(s) => s.errorUpdating,
+	);
 	/*
 	 * The TRI-STATE, because the gate owes two different sentences and can only pick
 	 * between them if it is told which half closed: an unavailable plane is a pairing
@@ -1491,16 +1497,32 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const setSessionPin = useCanonicalSessionsStore((s) => s.setSessionPin);
 	const wasReady = useRef(false);
 	if (ready) wasReady.current = true;
+	// Update-provenance catalogue/capabilities refusals are the window's own
+	// voice, never a post-close error to display with `Retry refresh`. Once the
+	// window closes their stored "back in a moment" sentence is stale: withhold
+	// them until the next real read replaces them (a fresh non-update failure
+	// writes non-update provenance and renders normally right away). During the
+	// open window both pass through unchanged so the existing muted lines and
+	// strip stand-downs behave exactly as before.
+	// Update-labelled catalogue/capabilities refusals never occupy the sidebar's
+	// error slot: during the window the strip or `BackendCompatibilityBanner`
+	// `inUpdate` banner owns the voice, and after close their "back in a moment"
+	// sentence is stale until a real poll replaces it. Non-update failures keep
+	// their exact prior gates and render normally.
+	const visibleCatalogueError = catalogueErrorUpdating ? null : error;
+	const visibleCapabilitiesError = isServerUpdatingError(capabilities.error)
+		? null
+		: capabilities.error;
 	const { stale, showList, notice } = catalogueGate({
 		state: catalogueState,
 		cause: pairingCause,
-		failed: Boolean(capabilities.error),
+		failed: Boolean(visibleCapabilitiesError),
 		answered: Boolean(capabilities.data),
 		wasReady: wasReady.current,
 		// Read here rather than inside the module: the gate is a decision, and the
 		// store is a subscription.
 		rows: sessions.length,
-		storeFailed: Boolean(error),
+		storeFailed: Boolean(visibleCatalogueError),
 		// The banner's own condition, read through the same predicate it uses, so
 		// the two cannot drift into stating one condition twice (design round 1, D3).
 		coveredByCompatibilityBanner,
@@ -8733,7 +8755,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * word is the foot's own "Retry refresh" - the strip's one "Retry" is
 			 * re-negotiation, and a screen cannot offer two verbs for one re-read.
 			 */}
-			{capabilities.error &&
+			{visibleCapabilitiesError &&
 				!stripSpeaksConnection &&
 				!coveredByCompatibilityBanner && (
 					<div className="space-y-1 text-meta text-ink-muted">
@@ -8742,9 +8764,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 								? t("ui.common.errors.desktop_refusal.server_updating")
 								: stale
 									? t("ui.chat.sidebar_notes.stale_list", {
-											message: capabilities.error.message,
+											message: visibleCapabilitiesError.message,
 										})
-									: capabilities.error.message}
+									: visibleCapabilitiesError.message}
 						</p>
 						{serverUpdating ? null : (
 							<button
@@ -10773,14 +10795,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 				 * sidebar is drawn, and `coveredByCompatibilityBanner` is the same
 				 * predicate the capability paragraph above reads.
 				 */}
-				{(error || profiles.error || teams.error) &&
+				{(visibleCatalogueError || profiles.error || teams.error) &&
 					!stripSpeaksConnection &&
 					!coveredByCompatibilityBanner && (
 						<div className="pt-2 text-meta text-ink-muted">
 							<p>
 								{serverUpdating
 									? t("ui.common.errors.desktop_refusal.server_updating")
-									: error || profiles.error?.message || teams.error?.message}
+									: visibleCatalogueError ||
+										profiles.error?.message ||
+										teams.error?.message}
 							</p>
 							{serverUpdating ? null : (
 								<button
