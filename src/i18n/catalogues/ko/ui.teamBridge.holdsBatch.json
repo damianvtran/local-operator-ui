@@ -1,0 +1,11 @@
+{
+	"ui.teamBridge.holdsBatch.action": "모두 폐기…",
+	"ui.teamBridge.holdsBatch.confirm": "나열된 메시지를 폐기할까요? (개수: {count}) 아래에 나열된 메시지만 포함되고 새로 도착한 메시지는 포함되지 않아요. 폐기 기록은 이 기기에 저장되며 되돌릴 수 없어요. 일부 메시지 내용은 표시되지 않을 수 있어요. 서버나 보낸 사람에게 알림이 전달됐는지는 확인되지 않아요.",
+	"ui.teamBridge.holdsBatch.submit": "나열된 메시지 폐기 ({count})",
+	"ui.teamBridge.holdsBatch.progress": "처리한 메시지: {total}개 중 {done}개.",
+	"ui.teamBridge.holdsBatch.result": "이 기기에 기록됨: {succeeded}개. 확인 안 됨: {failed}개. 확인되지 않은 기록은 이 목록에 남아 있어요. 새로 도착한 메시지는 포함되지 않아요.",
+	"ui.teamBridge.holdsBatch.retry": "실패한 메시지 다시 시도…",
+	"ui.teamBridge.holdsBatch.recorded": "이 기기에 폐기를 기록했어요.",
+	"ui.teamBridge.holdsBatch.stale_receipt": "보류된 메시지 기록이 변경됐어요. 목록을 새로 고친 다음 폐기를 다시 확인하세요.",
+	"ui.teamBridge.holdsBatch.local_unconfirmed": "서버 확인 없이 이 기기에서 폐기했어요. 보낸 사람에게 알림이 전달되지 않았을 수 있어요. 여기서 더 할 일은 없어요."
+}

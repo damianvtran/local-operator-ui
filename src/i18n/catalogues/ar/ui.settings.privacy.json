@@ -1,0 +1,8 @@
+{
+	"ui.settings.privacy.title": "الخصوصية",
+	"ui.settings.privacy.description": "ما يجوز أن يشاركه Local Operator عن كيفية استخدامه. لا تتم مشاركة أي شيء ما لم يتم تفعيل ذلك.",
+	"ui.settings.privacy.usage_label": "مشاركة إحصاءات استخدام مجهولة الهوية",
+	"ui.settings.privacy.usage_explanation": "تُستخدم فقط لعدّ من يستخدمون Local Operator بنشاط. تظل الخصوصية الكاملة مفعّلة: لا تُجمع أي محادثات أو موجّهات أو ملفات أو تفاصيل جلسات، ولا تُخزَّن ولا تُستخدم. يمكن إيقاف ذلك في أي وقت.",
+	"ui.settings.privacy.save_failed": "تعذّر حفظ اختيار الخصوصية. لم يتغيّر شيء.",
+	"ui.settings.privacy.launch_off": "إحصاءات الاستخدام متوقفة في هذا التشغيل، لذا لا يُرسل شيء بغض النظر عن هذا الإعداد."
+}

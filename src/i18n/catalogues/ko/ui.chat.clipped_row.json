@@ -1,0 +1,15 @@
+{
+	"ui.chat.clipped_row.cannot_expand": "출력이 잘렸어요 — 이 기기에서는 펼칠 수 없어요",
+	"ui.chat.clipped_row.final": "전체 출력을 더 이상 사용할 수 없어서 미리보기만 표시할 수 있어요.",
+	"ui.chat.clipped_row.marker": "출력이 잘렸어요 — {total} 중 {shown} 표시",
+	"ui.chat.clipped_row.omitted": "이 항목은 너무 커서 여기에 표시할 수 없어요({total}).",
+	"ui.chat.clipped_row.open": "전체 출력 열기",
+	"ui.chat.clipped_row.viewer.cancel": "취소",
+	"ui.chat.clipped_row.viewer.close": "닫기",
+	"ui.chat.clipped_row.viewer.error": "전체 출력을 불러오지 못했어요.",
+	"ui.chat.clipped_row.viewer.loading": "전체 출력 불러오는 중 — {total} 중 {received}",
+	"ui.chat.clipped_row.viewer.progress_label": "전체 출력 불러오기 진행률",
+	"ui.chat.clipped_row.viewer.retry": "다시 시도",
+	"ui.chat.clipped_row.viewer.size": "총 {total}",
+	"ui.chat.clipped_row.viewer.title": "전체 출력"
+}

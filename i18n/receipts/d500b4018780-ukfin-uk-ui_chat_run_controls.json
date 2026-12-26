@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ukfin-uk-ui_chat_run_controls",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "uk",
+  "namespace": "ui.chat.run_controls",
+  "status": "passed",
+  "sha256": {
+    "en": "7cf8524faf5ed9de2e191211f757c3b3e5af0c88e4d5b1fd27bc642decc50421",
+    "uk": "453815940f52b60d535d57ab8a01ff96280528e38ef3efebadf7a06bc3ec7bab"
+  },
+  "en_sha256": "7cf8524faf5ed9de2e191211f757c3b3e5af0c88e4d5b1fd27bc642decc50421",
+  "target_sha256": "453815940f52b60d535d57ab8a01ff96280528e38ef3efebadf7a06bc3ec7bab",
+  "findings": [],
+  "method": "Fresh independent native post-fix i18n-auditor pass (job d568dd583e92, actual served model openrouter/openai/gpt-6.1-sol) after Aida uk parameter grammar updates. Auditor read the namespace file on disk and reported 0 finding(s) (0 blocker, 0 major). Receipt carries the auditor's findings array verbatim and binds current UTF-8 file hashes."
+}

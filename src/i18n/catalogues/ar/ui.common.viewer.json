@@ -1,0 +1,15 @@
+{
+	"ui.common.viewer.close": "{kind, select, image {إغلاق الصورة} asset {إغلاق الأصل} other {إغلاق}}",
+	"ui.common.viewer.next": "{kind, select, image {الصورة التالية} asset {الأصل التالي} other {التالي}}",
+	"ui.common.viewer.opening": "جارٍ الفتح…",
+	"ui.common.viewer.position": "{kind, select, image {الصورة {index, number, ::group-off} من {count, number, ::group-off}} asset {الأصل {index, number, ::group-off} من {count, number, ::group-off}} other {الصورة {index, number, ::group-off} من {count, number, ::group-off}}}",
+	"ui.common.viewer.previous": "{kind, select, image {الصورة السابقة} asset {الأصل السابق} other {السابق}}",
+	"ui.common.viewer.reset_view": "إعادة ضبط العرض",
+	"ui.common.viewer.zoom_in": "تكبير",
+	"ui.common.viewer.zoom_out": "تصغير",
+	"ui.common.viewer.image_lightbox.previous": "السابق: {medialabel}",
+	"ui.common.viewer.image_lightbox.next": "التالي: {medialabel}",
+	"ui.common.viewer.image_lightbox.close": "إغلاق {medialabel}",
+	"ui.common.viewer.image_lightbox.asset_of": "الأصل {index, number, ::group-off} من {count, number, ::group-off}",
+	"ui.common.viewer.image_progress": "الصورة {index, number, ::group-off} من {count, number, ::group-off}"
+}

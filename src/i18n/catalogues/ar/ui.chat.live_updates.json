@@ -1,0 +1,6 @@
+{
+	"ui.chat.live_updates.paused": "التحديثات المباشرة متوقفة مؤقتًا، لذا قد تكون هذه المحادثة غير محدّثة.",
+	"ui.chat.live_updates.reload": "إعادة التحميل من السجل",
+	"ui.chat.live_updates.reloading": "جارٍ إعادة التحميل…",
+	"ui.chat.live_updates.reload_failed": "تعذّرت إعادة تحميل هذه المحادثة. أعد المحاولة."
+}

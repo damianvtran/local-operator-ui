@@ -1,0 +1,17 @@
+{
+	"ui.chat.transcript_copy.block.logs": "Logs",
+	"ui.chat.transcript_copy.block.output": "Saída",
+	"ui.chat.transcript_copy.menu.copy_text": "Copiar texto",
+	"ui.chat.transcript_copy.menu.copy_markdown": "Copiar como Markdown",
+	"ui.chat.transcript_copy.menu.copy_selection": "Copiar seleção",
+	"ui.chat.transcript_copy.role.assistant": "Assistente",
+	"ui.chat.transcript_copy.selection.quote": "Citar",
+	"ui.chat.transcript_copy.selection.start_side_conversation": "Iniciar conversa paralela",
+	"ui.chat.transcript_copy.technical_details": "Detalhes técnicos",
+	"ui.chat.transcript_copy.toast.copied_markdown": "Copiado como Markdown",
+	"ui.chat.transcript_copy.toast.copied_selection": "Seleção copiada",
+	"ui.chat.transcript_copy.row.your_message": "Sua mensagem",
+	"ui.chat.transcript_copy.row.agent_message": "Mensagem do agente",
+	"ui.chat.transcript_copy.selection.copy": "Copiar seleção",
+	"ui.chat.transcript_copy.selection.toolbar": "Ações da seleção"
+}

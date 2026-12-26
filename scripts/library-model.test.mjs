@@ -456,7 +456,20 @@ test("organizedByLabel names every known actor in en, fr and ur and never leaks 
 		locale.setLocale("en");
 	}
 	// The retired Latin-only sentence is gone from every shipped catalogue.
-	for (const tag of ["en", "fr", "es", "zh-CN", "ru", "vi", "ur", "hi"])
+	for (const tag of [
+		"en",
+		"fr",
+		"es",
+		"zh-CN",
+		"ru",
+		"vi",
+		"ur",
+		"hi",
+		"ar",
+		"ko",
+		"pt",
+		"uk",
+	])
 		assert.equal(
 			libraryCatalogue(tag)["ui.library.preview.organized_by"],
 			undefined,

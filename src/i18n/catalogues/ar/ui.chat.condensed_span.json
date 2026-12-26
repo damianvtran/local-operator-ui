@@ -1,0 +1,6 @@
+{
+	"ui.chat.condensed_span.load_failed": "تعذّر تحميل هذه الخطوات",
+	"ui.chat.condensed_span.loading_steps": "جارٍ تحميل الخطوات…",
+	"ui.chat.condensed_span.retry": "إعادة المحاولة",
+	"ui.chat.condensed_span.show_more_steps": "{count, plural, zero {عرض {count, number, ::group-off} خطوات إضافية} one {عرض خطوة إضافية} two {عرض خطوتين إضافيتين} few {عرض {count, number, ::group-off} خطوات إضافية} many {عرض {count, number, ::group-off} خطوة إضافية} other {عرض {count, number, ::group-off} خطوة إضافية}}"
+}

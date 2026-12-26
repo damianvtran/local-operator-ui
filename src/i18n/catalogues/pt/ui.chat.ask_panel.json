@@ -1,0 +1,21 @@
+{
+	"ui.chat.ask_panel.answer.attachment_refusal": "Ainda não é possível anexar arquivos e imagens a uma resposta. Digite sua resposta aqui ou envie o arquivo no chat.",
+	"ui.chat.ask_panel.answer.limit_notice": "As respostas são limitadas a {max, number} caracteres; o que passar disso não é mantido.",
+	"ui.chat.ask_panel.dock.asking": "O agente está perguntando",
+	"ui.chat.ask_panel.dock.keys_one": "1 para responder",
+	"ui.chat.ask_panel.dock.keys_range": "1-{max, number} para responder",
+	"ui.chat.ask_panel.dock.sending": "Enviando sua resposta…",
+	"ui.chat.ask_panel.empty.details_missing": "Não foi possível carregar os detalhes dessas perguntas.",
+	"ui.chat.ask_panel.empty.none_outstanding": "Nenhuma pergunta em aberto. O agente não está aguardando nada.",
+	"ui.chat.ask_panel.empty.none_pending": "Nenhuma pergunta pendente. Todas foram resolvidas — veja Resolvidas.",
+	"ui.chat.ask_panel.empty.none_settled": "Nenhuma pergunta foi resolvida ainda. Todas continuam pendentes.",
+	"ui.chat.ask_panel.filter.all": "Todas",
+	"ui.chat.ask_panel.filter.pending": "Pendentes",
+	"ui.chat.ask_panel.filter.settled": "Resolvidas",
+	"ui.chat.ask_panel.landing.many": "{count, plural, one {# pergunta expirou} other {# perguntas expiraram}}",
+	"ui.chat.ask_panel.landing.one": "A pergunta expirou",
+	"ui.chat.ask_panel.lapse.many": "{count, plural, one {# pergunta expirou; sua resposta não foi enviada.} other {# perguntas expiraram; suas respostas não foram enviadas.}}",
+	"ui.chat.ask_panel.lapse.one": "Essa pergunta expirou; sua resposta não foi enviada.",
+	"ui.chat.ask_panel.no_question_text": "Sem texto da pergunta",
+	"ui.chat.ask_panel.other_prompt": "Digite sua resposta"
+}

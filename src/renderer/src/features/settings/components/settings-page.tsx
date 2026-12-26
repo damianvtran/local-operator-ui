@@ -39,6 +39,7 @@ import { useUpdateConfig } from "@shared/hooks/use-update-config";
 import { useUsageRollup } from "@shared/hooks/use-usage-rollup";
 import { useWindowGlass } from "@shared/hooks/use-window-glass";
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
@@ -395,10 +396,10 @@ export const SettingsPage: FC = () => {
 	 * `useI18nLocale()` for React to re-render it when the locale changes (the
 	 * pattern every other t() consumer here uses). Without this line the header
 	 * and section copy would keep the OLD language until an unrelated repaint,
-	 * which is half the bug this PR fixes. The value is unused on purpose: the
-	 * subscription is the point, and the t() calls below read the store directly.
+	 * which is half the bug this PR fixes. `t()` calls below read the store
+	 * directly; the returned tag also localizes Aida's default display name.
 	 */
-	useI18nLocale();
+	const locale = useI18nLocale();
 	const glass = useWindowGlass();
 	/*
 	 * The transcript display mode (issue #756): read raw and parsed on the way to
@@ -704,7 +705,8 @@ export const SettingsPage: FC = () => {
 	const aidaCapable = desktopFeatureEnabled(capabilities.data, "aida", 1);
 	const aidaTarget = useAidaTarget(aidaCapable);
 	const aidaGuideAvailable = aidaCapable && aidaTarget.data?.enabled === true;
-	const aidaGuideName = aidaTarget.data?.name?.trim() || "Aida";
+	// Display-only native-script default Aida name; custom names stay verbatim.
+	const aidaGuideName = localizeAidaDefaultName(aidaTarget.data?.name, locale);
 	const settingsFeatureEnabled = desktopFeatureEnabled(
 		capabilities.data,
 		"settings",

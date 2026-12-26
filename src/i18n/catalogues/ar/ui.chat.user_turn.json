@@ -1,0 +1,7 @@
+{
+	"ui.chat.user_turn.show_more": "عرض المزيد",
+	"ui.chat.user_turn.show_less": "عرض أقل",
+	"ui.chat.user_turn.stamp.sent": "وقت الإرسال: {date}",
+	"ui.chat.user_turn.stamp.answered": "وقت الرد: {date}",
+	"ui.chat.user_turn.stamp.ran": "وقت التشغيل: {date}"
+}

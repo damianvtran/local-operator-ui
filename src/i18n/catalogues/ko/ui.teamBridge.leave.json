@@ -1,0 +1,6 @@
+{
+	"ui.teamBridge.leave.back": "뒤로",
+	"ui.teamBridge.leave.back_shortcut": "뒤로 ({shortcut})",
+	"ui.teamBridge.leave.name": "뒤로, Team Bridge 나가기",
+	"ui.teamBridge.leave.name_attention": "{count, plural, other {뒤로, Team Bridge 나가기, 다른 곳에서 대기 중인 항목 #개}}"
+}

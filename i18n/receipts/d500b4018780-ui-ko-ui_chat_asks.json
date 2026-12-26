@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-ko-ui_chat_asks",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ko",
+  "namespace": "ui.chat.asks",
+  "status": "passed",
+  "sha256": {
+    "en": "8e3995e1a3d17c4eeb151511c23f8eb4eba7f097f0960acdcc4af38ccb4f172f",
+    "ko": "a840b0e77a93497cc11ef2056d794bce551739eb5316b6208e959a3a48a4ef0a"
+  },
+  "en_sha256": "8e3995e1a3d17c4eeb151511c23f8eb4eba7f097f0960acdcc4af38ccb4f172f",
+  "target_sha256": "a840b0e77a93497cc11ef2056d794bce551739eb5316b6208e959a3a48a4ef0a",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

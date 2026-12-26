@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-ko-ui_shell_menubar",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ko",
+  "namespace": "ui.shell.menubar",
+  "status": "passed",
+  "sha256": {
+    "en": "a2950cd3f057ee4641bb12df761ec98d496282e09d69e6150d6dd6edbc74be82",
+    "ko": "f35cfa2e2a44d8469775f42f709a59030462c11f329d4abcfa61dba2d777b856"
+  },
+  "en_sha256": "a2950cd3f057ee4641bb12df761ec98d496282e09d69e6150d6dd6edbc74be82",
+  "target_sha256": "f35cfa2e2a44d8469775f42f709a59030462c11f329d4abcfa61dba2d777b856",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

@@ -1,0 +1,6 @@
+{
+	"ui.teamBridge.leave.back": "رجوع",
+	"ui.teamBridge.leave.back_shortcut": "رجوع ({shortcut})",
+	"ui.teamBridge.leave.name": "رجوع، مغادرة Team Bridge",
+	"ui.teamBridge.leave.name_attention": "{count, plural, zero {رجوع، مغادرة Team Bridge، العناصر المنتظرة في مكان آخر: #} one {رجوع، مغادرة Team Bridge، العناصر المنتظرة في مكان آخر: #} two {رجوع، مغادرة Team Bridge، العناصر المنتظرة في مكان آخر: #} few {رجوع، مغادرة Team Bridge، العناصر المنتظرة في مكان آخر: #} many {رجوع، مغادرة Team Bridge، العناصر المنتظرة في مكان آخر: #} other {رجوع، مغادرة Team Bridge، العناصر المنتظرة في مكان آخر: #}}"
+}

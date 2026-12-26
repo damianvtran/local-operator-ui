@@ -2673,7 +2673,19 @@ test("the pending Discard line states only what is known, in every locale (C2)",
 		"Discard recorded on this device. No server confirmation has been received.",
 	);
 	assert.doesNotMatch(read("en"), RE_OVERCLAIM);
-	for (const l of ["fr", "es", "zh-CN", "ru", "vi", "hi", "ur"]) {
+	for (const l of [
+		"fr",
+		"es",
+		"zh-CN",
+		"ru",
+		"vi",
+		"hi",
+		"ur",
+		"ar",
+		"ko",
+		"pt",
+		"uk",
+	]) {
 		const v = read(l);
 		assert.ok(v && v !== read("en"), `${l} translated`);
 	}

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-ko-ui_teamBridge_alertSecurity",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ko",
+  "namespace": "ui.teamBridge.alertSecurity",
+  "status": "passed",
+  "sha256": {
+    "en": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+    "ko": "24949384a65581abc2daaa265cf8b4a48257a04f6fe53837d8f60aa503d5681a"
+  },
+  "en_sha256": "ca14f2e09a5181908d325bacb966dbd8bbb5e0652d6ac3f21941cd2be17f0424",
+  "target_sha256": "24949384a65581abc2daaa265cf8b4a48257a04f6fe53837d8f60aa503d5681a",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

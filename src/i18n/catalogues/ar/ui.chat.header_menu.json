@@ -1,0 +1,18 @@
+{
+	"ui.chat.header_menu.close_asks": "إغلاق الأسئلة",
+	"ui.chat.header_menu.close_browser": "إغلاق المتصفح",
+	"ui.chat.header_menu.close_canvas": "إغلاق اللوحة",
+	"ui.chat.header_menu.close_code_review": "إغلاق مراجعة الشيفرة",
+	"ui.chat.header_menu.close_linked_projects": "إغلاق المشاريع المرتبطة",
+	"ui.chat.header_menu.close_console": "إغلاق وحدة التحكم",
+	"ui.chat.header_menu.default_description": "مساعدك الذكي على جهازك",
+	"ui.chat.header_menu.open_asks": "فتح الأسئلة",
+	"ui.chat.header_menu.open_browser": "فتح المتصفح",
+	"ui.chat.header_menu.open_canvas": "فتح اللوحة",
+	"ui.chat.header_menu.open_code_review": "فتح مراجعة الشيفرة",
+	"ui.chat.header_menu.open_linked_projects": "فتح المشاريع المرتبطة",
+	"ui.chat.header_menu.open_console": "فتح وحدة التحكم",
+	"ui.chat.header_menu.rename_failed": "تعذّرت إعادة تسمية المحادثة",
+	"ui.chat.header_menu.keep_chat": "الاحتفاظ بالمحادثة",
+	"ui.chat.header_menu.make_temporary": "جعلها مؤقتة…"
+}

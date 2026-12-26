@@ -1,0 +1,23 @@
+{
+	"ui.hub.taxonomy.category.investment": "Інвестиції",
+	"ui.hub.taxonomy.category.accounting": "Бухгалтерія",
+	"ui.hub.taxonomy.category.healthcare": "Охорона здоров’я",
+	"ui.hub.taxonomy.category.legal": "Право",
+	"ui.hub.taxonomy.category.software": "Програмне забезпечення",
+	"ui.hub.taxonomy.category.security": "Безпека",
+	"ui.hub.taxonomy.category.role_play": "Рольові ігри",
+	"ui.hub.taxonomy.category.personal_assistance": "Особиста допомога",
+	"ui.hub.taxonomy.category.education": "Освіта",
+	"ui.hub.taxonomy.category.marketing": "Маркетинг",
+	"ui.hub.taxonomy.category.sales": "Продажі",
+	"ui.hub.taxonomy.category.research": "Дослідження",
+	"ui.hub.taxonomy.category.analysis": "Аналіз",
+	"ui.hub.taxonomy.category.management": "Управління",
+	"ui.hub.taxonomy.category.social_media": "Соціальні мережі",
+	"ui.hub.taxonomy.category.other": "Інше",
+	"ui.hub.taxonomy.heading": "Категорії",
+	"ui.hub.taxonomy.all": "Усі категорії",
+	"ui.hub.taxonomy.origin.named": "Спільний доступ для {name}, а не в публічному Agent Hub",
+	"ui.hub.taxonomy.origin.unnamed": "Спільний доступ для організації, а не в публічному Agent Hub",
+	"ui.hub.taxonomy.origin.organization": "Організація"
+}

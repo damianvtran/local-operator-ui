@@ -1,0 +1,16 @@
+{
+	"ui.chat.run_controls.job.no_conversation": "لا توجد محادثة لإلغاء مهمة فيها.",
+	"ui.chat.run_controls.job.cancel_failed": "تعذّر إلغاء المهمة.",
+	"ui.chat.run_controls.job.not_found": "لم تُلغَ — لم يعد المزوّد يعرف هذه المهمة",
+	"ui.chat.run_controls.monitor.no_conversation": "لا توجد محادثة لإلغاء مراقبة فيها.",
+	"ui.chat.run_controls.monitor.cancel_failed": "تعذّر إلغاء المراقبة.",
+	"ui.chat.run_controls.wake.no_conversation": "لا توجد محادثة لإلغاء استيقاظ فيها.",
+	"ui.chat.run_controls.wake.cancel_failed": "تعذّر إلغاء الاستيقاظ.",
+	"ui.chat.run_controls.wake.already_gone": "هذا الاستيقاظ لم يعد موجودًا.",
+	"ui.chat.run_controls.wake_confirm.title": "إلغاء هذا الاستيقاظ؟",
+	"ui.chat.run_controls.wake_confirm.title_named": "إلغاء متابعة {name}؟",
+	"ui.chat.run_controls.wake_confirm.message": "{subject, select, head {لن يُنفَّذ «{head}» مجددًا، ولن يعيد أي شيء إنشاءه. تبقى المحادثة.} other {لن يُنفَّذ هذا الاستيقاظ مجددًا، ولن يعيد أي شيء إنشاءه. تبقى المحادثة.}}",
+	"ui.chat.run_controls.wake_confirm.message_named": "{subject, select, head {لن يُنفَّذ «{head}» مجددًا، ولن يعيد أي شيء إنشاءه. لا يتأثر جدول متابعة {name} المعتاد.} other {لن يُنفَّذ هذا الاستيقاظ مجددًا، ولن يعيد أي شيء إنشاءه. لا يتأثر جدول متابعة {name} المعتاد.}}",
+	"ui.chat.run_controls.wake_confirm.action": "إلغاء الاستيقاظ",
+	"ui.chat.run_controls.wake_confirm.action_named": "إلغاء المتابعة"
+}

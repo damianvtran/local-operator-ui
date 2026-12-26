@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-aida-ko-ui_chat_composer",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ko",
+  "namespace": "ui.chat.composer",
+  "status": "passed",
+  "sha256": {
+    "en": "4ba5e6ef351543b8274c91302e19acddf291be9dfd60fe25e5159ed8841de650",
+    "ko": "88016a6987d36d609ab618a915219ea6a26e3b0c6dfbbcdfb5650c4395f7172b"
+  },
+  "en_sha256": "4ba5e6ef351543b8274c91302e19acddf291be9dfd60fe25e5159ed8841de650",
+  "target_sha256": "88016a6987d36d609ab618a915219ea6a26e3b0c6dfbbcdfb5650c4395f7172b",
+  "findings": [],
+  "method": "Independent native ko i18n-auditor (job 59e522e8924e, model openrouter/openai/gpt-6.1-sol) transliterated default Aida persona name into native script per operator request and adapted surrounding grammar (nominative-safe {name} templates / native particles); manager applied and ran mp.verify with 0 errors."
+}

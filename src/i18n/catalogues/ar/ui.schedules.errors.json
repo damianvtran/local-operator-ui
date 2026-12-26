@@ -1,0 +1,5 @@
+{
+	"ui.schedules.errors.agent_id_required": "معرّف الوكيل مطلوب لإنشاء مهمة مجدولة.",
+	"ui.schedules.errors.agent_id_missing": "معرّف الوكيل مفقود لعملية الإرسال.",
+	"ui.schedules.errors.base_url_missing": "لم يتم تكوين عنوان URL الأساسي لواجهة Local Operator API."
+}

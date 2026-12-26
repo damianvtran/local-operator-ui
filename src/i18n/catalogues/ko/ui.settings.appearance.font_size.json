@@ -1,0 +1,11 @@
+{
+	"ui.settings.appearance.font_size.label": "글자 크기",
+	"ui.settings.appearance.font_size.description": "사이드바, 대화, 작성창, 코드의 텍스트 크기를 조절해요. 패널 너비와 간격은 그대로예요.",
+	"ui.settings.appearance.font_size.value": "{value}%",
+	"ui.settings.appearance.font_size.value_default": "{value}%(기본값)",
+	"ui.settings.appearance.font_size.aria_value": "{value}퍼센트",
+	"ui.settings.appearance.font_size.aria_value_default": "{value}퍼센트, 기본값",
+	"ui.settings.appearance.font_size.start": "작게",
+	"ui.settings.appearance.font_size.end": "크게",
+	"ui.settings.appearance.font_size.reset": "기본값으로 재설정"
+}

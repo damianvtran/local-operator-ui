@@ -1,0 +1,23 @@
+{
+	"ui.chat.settings_intents.chips_label": "تغييرات الإعدادات",
+	"ui.chat.settings_intents.cwd_waiting": "الانتقال إلى {dir} عند انتهاء هذا الدور",
+	"ui.chat.settings_intents.effort_queued": "سيُطبَّق الجهد {level} في الخطوة التالية",
+	"ui.chat.settings_intents.failed_cwd": "تعذّر الانتقال إلى {dir}: {reason}",
+	"ui.chat.settings_intents.failed_effort": "تعذّر ضبط الجهد على {level}: {reason}",
+	"ui.chat.settings_intents.failed_fast": "تعذّر تغيير الوضع السريع: {reason}",
+	"ui.chat.settings_intents.failed_model": "تعذّر التبديل إلى {model}: {reason}",
+	"ui.chat.settings_intents.fast_queued": "سيُطبَّق تغيير الوضع السريع في الخطوة التالية",
+	"ui.chat.settings_intents.model_queued": "سيُطبَّق {model} في الخطوة التالية",
+	"ui.chat.settings_intents.moving_cwd": "جارٍ الانتقال إلى {dir}…",
+	"ui.chat.settings_intents.reason_budget": "لم تستجب الجلسة في الوقت المناسب",
+	"ui.chat.settings_intents.reason_unknown": "لم يُذكر سبب",
+	"ui.chat.settings_intents.row_applying": "جارٍ تطبيق تغيير في الإعدادات",
+	"ui.chat.settings_intents.row_failed": "فشل تغيير في الإعدادات",
+	"ui.chat.settings_intents.setting_effort": "جارٍ ضبط الجهد على {level}…",
+	"ui.chat.settings_intents.setting_fast_off": "جارٍ إيقاف الوضع السريع…",
+	"ui.chat.settings_intents.setting_fast_on": "جارٍ تشغيل الوضع السريع…",
+	"ui.chat.settings_intents.superseded_effort": "تغيّر الجهد في مكان آخر إلى {level}",
+	"ui.chat.settings_intents.superseded_model": "تغيّر النموذج في مكان آخر إلى {model}",
+	"ui.chat.settings_intents.superseded_other": "تم تغيير هذا الإعداد في مكان آخر",
+	"ui.chat.settings_intents.switching_model": "جارٍ التبديل إلى {model}…"
+}

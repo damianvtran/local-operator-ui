@@ -1,0 +1,21 @@
+{
+	"ui.chat.dialogs.archive_action": "أرشفة",
+	"ui.chat.dialogs.archive_title_named": "أرشفة «{title}»؟",
+	"ui.chat.dialogs.archive_title_unnamed": "أرشفة هذه المحادثة؟",
+	"ui.chat.dialogs.archive_message": "تختفي من قوائمك. يمكنك التراجع خلال {seconds, plural, zero {# ثوانٍ} one {ثانية} two {ثانيتين} few {# ثوانٍ} many {# ثانية} other {# ثانية}}؛ وبعد ذلك ابحث أعلى قائمة محادثاتك، وفعّل «{include_archived}»، ثم اختر «إلغاء الأرشفة» لها.",
+	"ui.chat.dialogs.cancel": "إلغاء",
+	"ui.chat.dialogs.delete_action": "حذف",
+	"ui.chat.dialogs.delete_title": "حذف هذه المحادثة؟",
+	"ui.chat.dialogs.options.clear_confirm": "مسح",
+	"ui.chat.dialogs.options.clear_conversation": "مسح المحادثة",
+	"ui.chat.dialogs.options.clear_message": "تُحذف كل الرسائل فيها من هذا الحاسوب، ولا يمكن التراجع عن ذلك. لا يتأثر الوكيل نفسه.",
+	"ui.chat.dialogs.options.clear_title": "مسح هذه المحادثة؟",
+	"ui.chat.dialogs.options.description": "تخصيص إعدادات هذا الوكيل",
+	"ui.chat.dialogs.options.title": "خيارات المحادثة",
+	"ui.chat.dialogs.make_temporary_title": "جعل هذه المحادثة مؤقتة؟",
+	"ui.chat.dialogs.make_temporary_deleted": "ستختفي من محادثاتك الآن. وبمجرد أن تبقى خاملة طوال المدة المحددة لها (30 دقيقة افتراضيًا)، تُحذف هذه المحادثة ورسائلها ومرفقاتها.",
+	"ui.chat.dialogs.make_temporary_kept": "ما يبقى: الملفات التي غيّرها على حاسوبك.",
+	"ui.chat.dialogs.make_temporary_confirm": "جعلها مؤقتة",
+	"ui.chat.dialogs.keep_and_link": "احتفاظ وربط",
+	"ui.chat.dialogs.keep_and_pin": "احتفاظ وتثبيت"
+}

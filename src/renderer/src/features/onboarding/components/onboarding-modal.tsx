@@ -55,6 +55,7 @@ import {
 	hasConnectedProvider,
 } from "@shared/hooks/first-time-user";
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import {
@@ -179,12 +180,11 @@ export const OnboardingModal: FC<OnboardingModalProps> = ({
 	const aida = useAidaTarget(open && aidaCapable);
 	const aidaAvailable = aidaCapable && aida.data?.enabled !== false;
 	/*
-	 * `.trim() ||` rather than `??`: whitespace is a name the backend can hold
-	 * (a rename to "   " is a string), and `??` would render "Meet " on the first
-	 * screen a user ever sees (design round 1, D5). An empty or blank name falls
-	 * back to the shipped default here, exactly as the sidebar's row does.
+	 * Blank/null still falls back to the shipped default (never "Meet "), and
+	 * the display-only default localizes to native script in ar/ko/uk. Custom
+	 * names pass through unchanged, and `aidaName` is used ONLY in display copy.
 	 */
-	const aidaName = aida.data?.name?.trim() || "Aida";
+	const aidaName = localizeAidaDefaultName(aida.data?.name, locale);
 	/*
 	 * Whether the Meet step may promise that she speaks first. Read from the same
 	 * status document as the name, off the ledger's state word; a backend that

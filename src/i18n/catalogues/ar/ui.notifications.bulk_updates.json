@@ -1,0 +1,5 @@
+{
+	"ui.notifications.bulk_updates.read": "{count, plural, zero {تحديد # تحديثات كمقروءة} one {تحديد تحديث كمقروء} two {تحديد تحديثين كمقروءين} few {تحديد # تحديثات كمقروءة} many {تحديد # تحديثًا كمقروء} other {تحديد # تحديث كمقروء}}",
+	"ui.notifications.bulk_updates.unread": "{count, plural, zero {تحديد # تحديثات كغير مقروءة} one {تحديد تحديث كغير مقروء} two {تحديد تحديثين كغير مقروءين} few {تحديد # تحديثات كغير مقروءة} many {تحديد # تحديثًا كغير مقروء} other {تحديد # تحديث كغير مقروء}}",
+	"ui.notifications.bulk_updates.new_items": "لا يشمل التحديد العناصر الجديدة التي ظهرت بعده."
+}

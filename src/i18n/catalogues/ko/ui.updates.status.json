@@ -1,0 +1,5 @@
+{
+	"ui.updates.status.dev_mode.app": "앱이 개발 모드로 실행 중이에요. 업데이트가 비활성화되어 있어요.",
+	"ui.updates.status.dev_mode.backend": "개발 모드에서는 백엔드 업데이트가 비활성화돼요.",
+	"ui.updates.status.up_to_date": "앱과 서버가 최신 상태예요"
+}

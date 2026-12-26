@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "에이전트 질문",
+	"ui.chat.ask_bar.prev_question": "이전 질문",
+	"ui.chat.ask_bar.next_question": "다음 질문",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, other {질문 이후 메시지 #개}}",
+	"ui.chat.ask_bar.minimize": "질문 최소화",
+	"ui.chat.ask_bar.expand": "질문 펼치기",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, other {대기 중인 질문 #개}}",
+	"ui.chat.ask_bar.minimized_one_preview": "대기 중인 질문 1개 — {preview}",
+	"ui.chat.ask_bar.back": "이전",
+	"ui.chat.ask_bar.next": "다음",
+	"ui.chat.ask_bar.submit": "제출",
+	"ui.chat.ask_bar.submit_all": "모두 제출({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "답한 {count, number, ::group-off}개 제출",
+	"ui.chat.ask_bar.submitting": "제출 중…",
+	"ui.chat.ask_bar.dismiss_menu_label": "닫기 옵션"
+}

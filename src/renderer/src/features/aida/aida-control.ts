@@ -22,6 +22,8 @@ import {
 	DesktopControlError,
 	userFacingMessage,
 } from "../../shared/api/local-operator/desktop-api";
+// Relative path like the imports above: node --test bundles omit @shared alias.
+import { localizeAidaDefaultName } from "../../shared/i18n/aida-name";
 
 /** The route's own op vocabulary, mirrored (`aida.control`, `design.md` § 4). */
 export type AidaControlAction =
@@ -174,15 +176,18 @@ export function aidaGreetFailure(
 ): { kind: "info" | "error"; text: string } | null {
 	const code = error instanceof DesktopControlError ? error.code : undefined;
 	if (code === AIDA_DISABLED_CODE) return null;
+	// Display-only native-script default Aida name; custom names stay verbatim.
 	if (code === AIDA_NO_PROVIDER_CODE)
 		return {
 			kind: "info",
-			text: t("ui.notices.aida.account_required", { name }),
+			text: t("ui.notices.aida.account_required", {
+				name: localizeAidaDefaultName(name),
+			}),
 		};
 	return {
 		kind: "error",
 		text: t("ui.notices.aida.open_fallback", {
-			name,
+			name: localizeAidaDefaultName(name),
 			detail: aidaControlFailureCopy(error),
 		}),
 	};
@@ -220,8 +225,11 @@ export function aidaGreetHeldNotice(
 	>,
 	name: string,
 ): string | null {
+	// Display-only native-script default Aida name; custom names stay verbatim.
 	if (state.held === true)
-		return t("ui.notices.aida.held_other_window", { name });
+		return t("ui.notices.aida.held_other_window", {
+			name: localizeAidaDefaultName(name),
+		});
 	/*
 	 * "Settled" is delivered-or-skipped, and `greeted` is the OLDER spelling of
 	 * exactly those two states for a backend that predates the ledger: it is the
@@ -235,7 +243,9 @@ export function aidaGreetHeldNotice(
 		state.greeting_state === "skipped" ||
 		(state.greeting_state == null && state.greeted === true);
 	if (state.paused && !settled)
-		return t("ui.notices.aida.paused_hello", { name });
+		return t("ui.notices.aida.paused_hello", {
+			name: localizeAidaDefaultName(name),
+		});
 	return null;
 }
 

@@ -1,0 +1,5 @@
+{
+	"ui.library.errors.preview_load": "Não foi possível carregar esta prévia.",
+	"ui.library.errors.asset_read": "Não foi possível ler o conteúdo do item.",
+	"ui.library.errors.empty_bytes": "Não havia dados."
+}

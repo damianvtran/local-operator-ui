@@ -89,11 +89,40 @@ export interface ObserveTurnSettlement {
 	answer: string;
 	/** Absent on legacy Core. Losing an ephemeral marker must also fail quiet. */
 	outcome?: SettlementOutcome;
+	/**
+	 * True when the settle reflects the run's own end: a terminal lifecycle event
+	 * (`agent_end`, `turn_cancelled`, `error`, a `turn_end` that closed the run), a
+	 * completed answer, or observation ending (stop, timeout, stream loss, deletion).
+	 * False when the observer was released while the run keeps going — supersession
+	 * by a newer turn, or an interrupted pre-observe replay. Callers must never treat
+	 * a non-terminal settle as "nothing to show": the run may still paint a card.
+	 */
+	terminalRun: boolean;
 	explicitHudSeen: boolean;
 	lastHudText: string;
 	lastHudTerminal: boolean;
 	system2HudOwned: boolean;
 	latestAssistantMessageId: string;
+}
+
+/**
+ * `turn_end` closes ONE MODEL CALL, not the run: the harness emits one per tool step
+ * (`local_operator/harness/types.py`: "one turn_end: one model call finished"),
+ * carrying that step's `tool_results`, and a step that asked for a tool also reports
+ * `message.tool_calls`. Those frames must never settle the HUD turn observer: a
+ * tool-step `turn_end` settled it with an empty answer mid-run (live voice
+ * 2026-12-25 22:42:23.654, the same millisecond as the first tool call) and the real
+ * answer was neither displayed nor spoken. A bare legacy `{type:"turn_end"}` (no
+ * `tool_results` and no `tool_calls`) still ends the run.
+ */
+function turnEndContinuesRun(payload: Record<string, unknown>): boolean {
+	const nonEmpty = (value: unknown): boolean =>
+		Array.isArray(value) && value.length > 0;
+	const message =
+		payload.message && typeof payload.message === "object"
+			? (payload.message as Record<string, unknown>)
+			: null;
+	return nonEmpty(payload.tool_results) || nonEmpty(message?.tool_calls);
 }
 
 const VALID_HUD_STATES = new Set<ComputerHudState>([
@@ -717,7 +746,9 @@ export class ComputerSessionStreamManager {
 			: null;
 		this.bargeInBuffer = null;
 		if (this.activeTurn && !this.activeTurn.finished) {
-			this.settleActiveTurn(this.activeTurn, "", false);
+			// Superseded: the previous turn's run is still going under the newer
+			// observer, so this release is not the run's end.
+			this.settleActiveTurn(this.activeTurn, "", false, false);
 		}
 		return this.turnSeqCounter;
 	}
@@ -1004,7 +1035,8 @@ export class ComputerSessionStreamManager {
 			await this.drainSseBuffer(replayRaw, lease, () => {});
 			if (interrupted && this.activeTurn?.turnSeq === turnSeq) {
 				this.streaming = false;
-				this.settleActiveTurn(this.activeTurn, "", false);
+				// The replay was cut short mid-run; the real turn is still on the wire.
+				this.settleActiveTurn(this.activeTurn, "", false, false);
 			}
 		}
 
@@ -1346,6 +1378,9 @@ export class ComputerSessionStreamManager {
 		let buffer = initialBuffer;
 		let chunkTextUpdated = false;
 		let chunkFinishedAnswer: string | null = null;
+		// Whether `chunkFinishedAnswer` came from the run ending (or its answer
+		// completing) rather than from a mid-run event.
+		let chunkTerminalRun = false;
 		let sessionDeleted = false;
 
 		let boundary = buffer.indexOf("\n\n");
@@ -1440,6 +1475,7 @@ export class ComputerSessionStreamManager {
 						}
 						if (snapStreaming !== true) {
 							chunkFinishedAnswer = accepted;
+							chunkTerminalRun = true;
 						}
 					}
 				}
@@ -1463,8 +1499,10 @@ export class ComputerSessionStreamManager {
 							turn.latestAssistantText;
 						if (finalAnswer) {
 							chunkFinishedAnswer = finalAnswer;
+							chunkTerminalRun = true;
 						} else if (turn.explicitHudSeen && turn.lastHudTerminal) {
 							chunkFinishedAnswer = turn.lastHudText;
+							chunkTerminalRun = true;
 						}
 					}
 				}
@@ -1692,6 +1730,7 @@ export class ComputerSessionStreamManager {
 							}
 							if (turn.latestAssistantText && !hasToolCalls) {
 								chunkFinishedAnswer = turn.latestAssistantText;
+								chunkTerminalRun = true;
 							}
 						}
 					}
@@ -1737,7 +1776,13 @@ export class ComputerSessionStreamManager {
 					} else {
 						this.activeWorker = null;
 					}
-					if (turn) {
+					// A tool-step `turn_end` closes one model call while the run keeps
+					// going: it must not produce an answer to settle on. Only the run's
+					// own end (`agent_end`, `turn_cancelled`, `error`, or a `turn_end`
+					// with no tool work left) is terminal.
+					const terminalRun =
+						evType !== "turn_end" || !turnEndContinuesRun(payload);
+					if (turn && terminalRun) {
 						const direct =
 							typeof payload.response === "string"
 								? this.acceptCandidate(payload.response, turn.cleanPrompt)
@@ -1749,6 +1794,7 @@ export class ComputerSessionStreamManager {
 							this.acceptCandidate(turn.streamingText, turn.cleanPrompt) ||
 							turn.latestAssistantText;
 						chunkFinishedAnswer = finalAnswer;
+						chunkTerminalRun = true;
 					}
 				}
 			}
@@ -1773,8 +1819,19 @@ export class ComputerSessionStreamManager {
 		// session state. They cannot publish text or end a negotiated HUD turn:
 		// even agent_end may arrive a whole read before the safe final card.
 		if (turn && !turn.managed) {
-			if (chunkFinishedAnswer !== null) {
-				this.settleActiveTurn(turn, chunkFinishedAnswer, false);
+			// Belt-and-braces: an empty answer may only settle the turn once the run
+			// itself ended. A mid-run empty settle left the HUD idle and the real
+			// answer undisplayed (live voice 2026-12-25 22:42:23).
+			if (
+				chunkFinishedAnswer !== null &&
+				(chunkFinishedAnswer !== "" || chunkTerminalRun)
+			) {
+				this.settleActiveTurn(
+					turn,
+					chunkFinishedAnswer,
+					false,
+					chunkTerminalRun,
+				);
 			} else if (chunkTextUpdated && !turn.system2HudOwned) {
 				if (this.bargeInBuffer) {
 					turn.heldStreamingDirty = true;
@@ -1901,6 +1958,10 @@ export class ComputerSessionStreamManager {
 		turn: ActiveTurnObserver,
 		legacyAnswer: string,
 		legacyFallback: boolean,
+		// Only a supersession (a newer turn took over) or an interrupted replay
+		// releases the observer while the run continues; every other caller ends
+		// the observation (terminal event, completed answer, stop, timeout, loss).
+		terminalRun = true,
 	): void {
 		if (turn.finished) return;
 		turn.finished = true;
@@ -1930,6 +1991,7 @@ export class ComputerSessionStreamManager {
 			turn.onTurnSettled?.({
 				answer,
 				outcome,
+				terminalRun,
 				explicitHudSeen: turn.explicitHudSeen,
 				lastHudText: turn.lastHudText,
 				lastHudTerminal: turn.lastHudTerminal,

@@ -1,4 +1,5 @@
 import { t } from "@shared/i18n";
+import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 
 /**
  * The Wakes section's control model: which rows may be cancelled, which ask
@@ -200,7 +201,10 @@ export const wakeConfirmNamesChief = (context: WakeControlContext): boolean =>
 
 /** The quiet state word in a managed row's control column. */
 export const managedWakeShortLabel = (name: string): string =>
-	t("ui.chat.run_details.wake.managed_by", { name });
+	t("ui.chat.run_details.wake.managed_by", {
+		// Display-only native-script default Aida name; custom names stay verbatim.
+		name: localizeAidaDefaultName(name),
+	});
 
 /**
  * The managed row's sentence: why there is no cancel, and the lever that works.
@@ -215,7 +219,10 @@ export const managedWakeShortLabel = (name: string): string =>
  * the state's `title`, so there is one copy in two places rather than two.
  */
 export const managedWakeNote = (name: string): string =>
-	t("ui.chat.run_details.wake.managed_note", { name });
+	t("ui.chat.run_details.wake.managed_note", {
+		// Display-only native-script default Aida name; custom names stay verbatim.
+		name: localizeAidaDefaultName(name),
+	});
 
 /**
  * The confirmation's three strings, ONE home for both surfaces that ask.
@@ -229,7 +236,10 @@ export const managedWakeNote = (name: string): string =>
  */
 export const wakeConfirmTitle = (named: boolean, name: string): string =>
 	named
-		? t("ui.chat.run_controls.wake_confirm.title_named", { name })
+		? t("ui.chat.run_controls.wake_confirm.title_named", {
+				// Display-only native-script default Aida name; custom names stay verbatim.
+				name: localizeAidaDefaultName(name),
+			})
 		: t("ui.chat.run_controls.wake_confirm.title");
 
 export const wakeConfirmSentence = ({
@@ -252,7 +262,8 @@ export const wakeConfirmSentence = ({
 		? t("ui.chat.run_controls.wake_confirm.message_named", {
 				subject,
 				head,
-				name,
+				// Display-only native-script default Aida name; custom names stay verbatim.
+				name: localizeAidaDefaultName(name),
 			})
 		: t("ui.chat.run_controls.wake_confirm.message", { subject, head });
 };

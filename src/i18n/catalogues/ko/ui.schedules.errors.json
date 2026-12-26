@@ -1,0 +1,5 @@
+{
+	"ui.schedules.errors.agent_id_required": "예약을 만들려면 에이전트 ID가 필요해요.",
+	"ui.schedules.errors.agent_id_missing": "제출에 필요한 에이전트 ID가 없어요.",
+	"ui.schedules.errors.base_url_missing": "Local Operator API의 기본 URL이 설정되지 않았어요."
+}

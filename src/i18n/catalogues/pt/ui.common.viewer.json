@@ -1,0 +1,15 @@
+{
+	"ui.common.viewer.close": "{kind, select, image {Fechar imagem} asset {Fechar ativo} other {Fechar}}",
+	"ui.common.viewer.next": "{kind, select, image {Próxima imagem} asset {Próximo ativo} other {Próximo}}",
+	"ui.common.viewer.opening": "Abrindo…",
+	"ui.common.viewer.position": "{kind, select, image {Imagem {index, number, ::group-off} de {count, number, ::group-off}} asset {Ativo {index, number, ::group-off} de {count, number, ::group-off}} other {Imagem {index, number, ::group-off} de {count, number, ::group-off}}}",
+	"ui.common.viewer.previous": "{kind, select, image {Imagem anterior} asset {Ativo anterior} other {Anterior}}",
+	"ui.common.viewer.reset_view": "Redefinir visualização",
+	"ui.common.viewer.zoom_in": "Ampliar",
+	"ui.common.viewer.zoom_out": "Reduzir",
+	"ui.common.viewer.image_lightbox.previous": "Anterior: {medialabel}",
+	"ui.common.viewer.image_lightbox.next": "Próximo: {medialabel}",
+	"ui.common.viewer.image_lightbox.close": "Fechar: {medialabel}",
+	"ui.common.viewer.image_lightbox.asset_of": "Ativo {index, number, ::group-off} de {count, number, ::group-off}",
+	"ui.common.viewer.image_progress": "Imagem {index, number, ::group-off} de {count, number, ::group-off}"
+}

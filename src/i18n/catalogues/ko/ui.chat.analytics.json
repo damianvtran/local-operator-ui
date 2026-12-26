@@ -1,0 +1,13 @@
+{
+	"ui.chat.analytics.filters.top_level_only": "최상위만",
+	"ui.chat.analytics.search.clear": "검색어 지우기",
+	"ui.chat.analytics.search.sessions": "세션 검색",
+	"ui.chat.analytics.sections.by_channel": "채널별",
+	"ui.chat.analytics.sections.by_model": "모델별",
+	"ui.chat.analytics.sections.by_provider": "제공업체별",
+	"ui.chat.analytics.sections.by_session": "세션별",
+	"ui.chat.analytics.sections.totals": "합계",
+	"ui.chat.analytics.title": "분석",
+	"ui.chat.analytics.toolbar.refreshing": "새로 고치는 중",
+	"ui.chat.analytics.toolbar.this_session_only": "이 세션만"
+}

@@ -250,7 +250,20 @@ test("the presence control's hint is wide enough to stay above the row in every 
 			"ui.browser.presence.bar.take_over_hint"
 		];
 	const MEASURED_LONGEST = 174; // ru, in code points, at the round-2 head
-	for (const locale of ["en", "es", "fr", "hi", "ru", "ur", "vi", "zh-CN"]) {
+	for (const locale of [
+		"en",
+		"es",
+		"fr",
+		"hi",
+		"ru",
+		"ur",
+		"vi",
+		"zh-CN",
+		"ar",
+		"ko",
+		"pt",
+		"uk",
+	]) {
 		const length = [...hint(locale)].length;
 		assert.ok(
 			length <= MEASURED_LONGEST,

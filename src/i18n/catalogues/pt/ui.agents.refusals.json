@@ -1,0 +1,18 @@
+{
+	"ui.agents.refusals.name_taken": "Já existe um agente chamado “{name}”. Escolha outro nome ou abra o agente existente para alterá-lo.",
+	"ui.agents.refusals.name_grammar": "Os nomes não podem conter espaços nem barras.",
+	"ui.agents.refusals.effort_unavailable": "“{tier}” não é um nível de esforço configurado. Use inherit ou adicione o nível em Configurações.",
+	"ui.agents.refusals.team_name_bound": "O nome de uma equipe tem de 1 a 64 caracteres.",
+	"ui.agents.refusals.missing_manager": "“{name}” não é um agente nem uma equipe nesta máquina.",
+	"ui.agents.refusals.missing_member": "“{name}” não é um agente nem uma equipe nesta máquina.",
+	"ui.agents.refusals.team_nesting": "Essa equipe ficaria aninhada demais ou conteria a si mesma. Verifique os membros dela.",
+	"ui.agents.refusals.class.label.proactive": "Proativo",
+	"ui.agents.refusals.class.label.reactive": "Reativo",
+	"ui.agents.refusals.class.meaning.proactive": "Pode enviar mensagens por conta própria: depois de enviar algo para você, espera alguns minutos por uma resposta, volta a insistir com intervalos crescentes por um número fixo de tentativas e então aguarda você — e também pode despertar conforme o próprio agendamento.",
+	"ui.agents.refusals.class.meaning.reactive": "Responde quando você escreve para ele. Não insiste com você e não desperta conforme um agendamento próprio.",
+	"ui.agents.refusals.class.effect.proactive": "Desativar isto interrompe as insistências e os despertares agendados. Ele continua respondendo quando você escreve para ele.",
+	"ui.agents.refusals.class.effect.reactive": "Ativar isto permite que ele escreva primeiro: ele espera alguns minutos pela sua resposta, volta a insistir até um número fixo de tentativas e pode despertar conforme o próprio agendamento. Ele continua respondendo quando você escreve para ele.",
+	"ui.agents.refusals.class.install_disclosure": "Este agente já vem com o aplicativo e ainda não tem uma cópia própria, então a troca o instala primeiro — o mesmo agente e as mesmas instruções, agora editáveis — e depois define a classe dele.",
+	"ui.agents.refusals.class.error.no_reason": "O backend não informou o motivo. Tente a troca novamente.",
+	"ui.agents.refusals.class.error.install_landed": "{reason} A instalação foi concluída, então o agente já é editável."
+}

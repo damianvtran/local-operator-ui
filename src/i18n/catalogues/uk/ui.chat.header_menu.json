@@ -1,0 +1,18 @@
+{
+	"ui.chat.header_menu.close_asks": "Закрити запитання",
+	"ui.chat.header_menu.close_browser": "Закрити браузер",
+	"ui.chat.header_menu.close_canvas": "Закрити полотно",
+	"ui.chat.header_menu.close_code_review": "Закрити перевірку коду",
+	"ui.chat.header_menu.close_linked_projects": "Закрити пов’язані проєкти",
+	"ui.chat.header_menu.close_console": "Закрити консоль",
+	"ui.chat.header_menu.default_description": "Ваш ШІ-асистент на пристрої",
+	"ui.chat.header_menu.open_asks": "Відкрити запитання",
+	"ui.chat.header_menu.open_browser": "Відкрити браузер",
+	"ui.chat.header_menu.open_canvas": "Відкрити полотно",
+	"ui.chat.header_menu.open_code_review": "Відкрити перевірку коду",
+	"ui.chat.header_menu.open_linked_projects": "Відкрити пов’язані проєкти",
+	"ui.chat.header_menu.open_console": "Відкрити консоль",
+	"ui.chat.header_menu.rename_failed": "Не вдалося перейменувати розмову",
+	"ui.chat.header_menu.keep_chat": "Залишити чат",
+	"ui.chat.header_menu.make_temporary": "Зробити тимчасовим…"
+}

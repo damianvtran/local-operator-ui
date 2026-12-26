@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-ar-ui_chat_bridgeReceipt",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ar",
+  "namespace": "ui.chat.bridgeReceipt",
+  "status": "passed",
+  "sha256": {
+    "en": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+    "ar": "403141551b039024f0c60567fc0031bc7d1a5998065e3edd0e4d236870a4ab9a"
+  },
+  "en_sha256": "931cce47321b13d56926a372d164d9a8f0b3366d7cabbceb06326ab0dd0e1c48",
+  "target_sha256": "403141551b039024f0c60567fc0031bc7d1a5998065e3edd0e4d236870a4ab9a",
+  "findings": [],
+  "method": "Independent native audit of idiomatic translations (anthropic/claude-sonnet-5.5 translator, openai/gpt-6.1-sol independent primary auditor; BLOCKER/MAJOR remediated and re-verified; IC..."
+}

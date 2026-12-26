@@ -172,6 +172,9 @@ const WITNESSES = [
 	["hi", "1,234", "3.4k", "1.2 s", "<0.1 tok/s", "13 सित॰"],
 	["vi", "1.234", "3,4k", "1,2 s", "<0,1 tok/s", "13 thg 9"],
 	["zh-CN", "1,234", "3.4k", "1.2 s", "<0.1 tok/s", "9月13日"],
+	["ar", "1,234", "3.4k", "1.2 s", "<0.1 tok/s", "13 سبتمبر"],
+	["ko", "1,234", "3.4k", "1.2 s", "<0.1 tok/s", "9월 13일"],
+	["pt", "1.234", "3,4k", "1,2 s", "<0,1 tok/s", "13 de set."],
 ];
 for (const [tag, count, tokens, ms, tiny, day] of WITNESSES) {
 	test(`the panel numbers and day buckets follow the live locale: ${tag}`, () => {

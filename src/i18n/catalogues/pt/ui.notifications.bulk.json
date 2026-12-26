@@ -1,0 +1,14 @@
+{
+	"ui.notifications.bulk.dismiss_all": "Dispensar tudo",
+	"ui.notifications.bulk.read_hint": "Marcar como lido mantém as atualizações em Todas.",
+	"ui.notifications.bulk.dismiss_hint": "Dispensar remove as atualizações. Desfazer as restaura.",
+	"ui.notifications.bulk.frozen_hint": "Esta seleção está congelada. Novas chegadas não são incluídas.",
+	"ui.notifications.bulk.confirm_title": "{count, plural, one {Dispensar # atualização?} other {Dispensar # atualizações?}}",
+	"ui.notifications.bulk.beyond_page": "Isso afeta atualizações além da página carregada.",
+	"ui.notifications.bulk.asks_hint": "As perguntas sem resposta permanecem. Revise-as separadamente: dispensar uma pergunta não pode ser desfeito.",
+	"ui.notifications.bulk.review_asks": "Revisar perguntas sem resposta",
+	"ui.notifications.bulk.select_error": "Não foi possível selecionar esta visualização. Tente novamente.",
+	"ui.notifications.bulk.update_required": "Atualize o Local Operator para selecionar todos os resultados correspondentes.",
+	"ui.notifications.bulk.partial": "Itens alterados: {changed} · Itens ignorados: {skipped}",
+	"ui.notifications.bulk.exclusion_limit": "Você pode deixar de fora até 500 itens. Limpe a seleção para escolher itens individuais."
+}

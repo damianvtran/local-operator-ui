@@ -1210,7 +1210,7 @@ const PARAM_SITES = [
 	],
 	[
 		"ui.onboarding.modal.title.meet",
-		[["name", "name"]],
+		[["name", "localizeAidaDefaultName(name)"]],
 		"steps/meet-aida-step.tsx",
 	],
 	["ui.onboarding.search.row.not_saved", [["message", "message"]]],
@@ -1303,7 +1303,7 @@ test("plain messages take no second argument; parameterised messages bind exact 
 		const call = btCalls(byFile.get(file)).find((c) => c.key === key);
 		assert.ok(call, `${key}: no live t() call`);
 		// A key with two call sites names its file (Meet's title: the track's
-		// `aidaName`, the step copy's own `name` parameter).
+		// `aidaName`, the step copy's `localizeAidaDefaultName(name)`).
 		const params = PARAM_SITES.find(
 			([k, , f]) => k === key && (f === undefined || f === file),
 		);

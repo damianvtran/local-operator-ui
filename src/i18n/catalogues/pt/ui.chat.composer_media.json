@@ -1,0 +1,13 @@
+{
+	"ui.chat.composer_media.recording": "Gravando",
+	"ui.chat.composer_media.paused": "Em pausa",
+	"ui.chat.composer_media.silence_skipped": "{duration} de silêncio ignorado",
+	"ui.chat.composer_media.confirms": "insere",
+	"ui.chat.composer_media.cancels": "cancela",
+	"ui.chat.composer_media.sends_now": "envia agora",
+	"ui.chat.composer_media.pasted_type": "Colado: {mimeType}",
+	"ui.chat.composer_media.pasted_file": "Arquivo colado",
+	"ui.chat.composer_media.preview_failed": "Não foi possível visualizar",
+	"ui.chat.composer_media.remove_attachment": "Remover anexo",
+	"ui.chat.composer_media.pasted_image": "Imagem colada"
+}

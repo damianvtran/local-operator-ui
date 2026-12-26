@@ -1,0 +1,20 @@
+{
+	"ui.settings.search.field.label": "Pesquisar configurações",
+	"ui.settings.search.field.placeholder": "Pesquisar configurações",
+	"ui.settings.search.empty.summary": "Pesquisa todas as configurações desta página e do registro do serviço conectado.",
+	"ui.settings.search.empty.shortcut": "Pressione {shortcut} para pesquisar de qualquer lugar desta página.",
+	"ui.settings.search.no_results.title": "Nada corresponde a “{query}”.",
+	"ui.settings.search.no_results.hint": "Tente outra palavra ou limpe o campo para continuar navegando pela página.",
+	"ui.settings.search.no_results.clear": "Limpar pesquisa",
+	"ui.settings.search.results.count": "{count, plural, one {# resultado} other {# resultados}}",
+	"ui.settings.search.results.more": "{count, plural, one {# resultado a mais não exibido} other {# resultados a mais não exibidos}}",
+	"ui.settings.search.panel.label": "Resultados das configurações",
+	"ui.settings.search.reason.label": "correspondeu ao nome",
+	"ui.settings.search.reason.synonym": "correspondeu a um termo relacionado",
+	"ui.settings.search.reason.key": "correspondeu à chave da configuração",
+	"ui.settings.search.reason.choice": "correspondeu a uma opção",
+	"ui.settings.search.reason.section": "correspondeu à seção",
+	"ui.settings.search.reason.description": "correspondeu à descrição",
+	"ui.settings.search.jump.missing": "Essa configuração não está na tela no momento.",
+	"ui.settings.search.row.section_hint": "Em {section}"
+}

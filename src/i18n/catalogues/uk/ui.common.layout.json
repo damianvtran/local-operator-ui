@@ -1,0 +1,17 @@
+{
+	"ui.common.layout.chat_layout.resize_the_sidebar": "Змінити розмір бічної панелі ({sidebartogglecap})",
+	"ui.common.layout.chat_layout.resize_the_sidebar_plain": "Змінити розмір бічної панелі",
+	"ui.common.layout.chat_layout.resize_asks_double_click_resets_the_shared_pane_width": "Змінити розмір панелі запитань. Подвійне клацання скидає спільну ширину панелі.",
+	"ui.common.layout.sidebar_header.search_agents": "Пошук агентів",
+	"ui.common.layout.sidebar_header.create_a_new_agent": "Створити нового агента",
+	"ui.common.layout.sidebar_header.import_an_agent_from_a_zip_file": "Імпортувати агента із ZIP-файлу",
+	"ui.common.layout.sidebar_header.import_agent": "Імпортувати агента",
+	"ui.common.layout.sidebar_header.new_agent": "Новий агент",
+	"ui.common.layout.toasts.dismiss": "Закрити спливне сповіщення",
+	"ui.common.layout.toasts.notifications": "Сповіщення",
+	"ui.common.layout.chat_layout.resize_canvas_double_click_resets_the_shared_pane_width": "Змінити розмір полотна. Подвійне клацання скидає спільну ширину панелі.",
+	"ui.common.layout.chat_layout.resize_run_details_double_click_resets_the_shared_pane_width": "Змінити розмір панелі відомостей про виконання. Подвійне клацання скидає спільну ширину панелі.",
+	"ui.common.layout.chat_layout.resize_browser_double_click_resets_the_shared_pane_width": "Змінити розмір браузера. Подвійне клацання скидає спільну ширину панелі.",
+	"ui.common.layout.chat_layout.resize_console_double_click_resets_the_shared_pane_width": "Змінити розмір консолі. Подвійне клацання скидає спільну ширину панелі.",
+	"ui.common.layout.chat_layout.resize_code_review_double_click_resets_the_shared_pane_width": "Змінити розмір панелі перевірки коду. Подвійне клацання скидає спільну ширину панелі."
+}

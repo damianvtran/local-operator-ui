@@ -1,0 +1,19 @@
+{
+	"ui.chat.sidebar_notes.clear_all_why": "Чернетки надсилаються — їх можна очистити, коли надсилання завершиться",
+	"ui.chat.sidebar_notes.draft_sending_why": "Надсилання — цю чернетку можна видалити, коли надсилання завершиться",
+	"ui.chat.sidebar_notes.loading_more": "Завантаження інших чатів…",
+	"ui.chat.sidebar_notes.opened_by_anonymous": "відкрито агентом",
+	"ui.chat.sidebar_notes.opened_by_anonymous_in": "відкрито агентом у «{label}»",
+	"ui.chat.sidebar_notes.opened_by_named": "відкрито агентом {agent}",
+	"ui.chat.sidebar_notes.opened_by_named_in": "відкрито агентом {agent} у «{label}»",
+	"ui.chat.sidebar_notes.remote_another_device": "іншому пристрої",
+	"ui.chat.sidebar_notes.remote_on_device": "на {device}",
+	"ui.chat.sidebar_notes.remote_on_device_network": "на {device} · {network}",
+	"ui.chat.sidebar_notes.remote_team_detached": "команду не підключено на {device}",
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": "команду не підключено на {device} за останнім звітом",
+	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "недоступно · відповіді немає",
+	"ui.chat.sidebar_notes.remote_unreachable_reason": "недоступно · {reason}",
+	"ui.chat.sidebar_notes.running_none": "Зараз нічого не виконується.",
+	"ui.chat.sidebar_notes.running_unread": "Фонова служба не змогла визначити, які чати виконуються, тому цей список може бути неповним.",
+	"ui.chat.sidebar_notes.stale_list": "{message} Показано останні завантажені чати."
+}

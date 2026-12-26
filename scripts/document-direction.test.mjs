@@ -108,6 +108,22 @@ test("the manifest resolves direction by language, not by region", () => {
 	assert.equal(textDirectionFor("ur"), "rtl");
 	assert.equal(textDirectionFor("hi"), "ltr");
 	assert.equal(textDirectionFor("zh-TW"), "ltr");
+	// Newly manifest-listed locales: Arabic is RTL by language, Korean and
+	// Portuguese are LTR, and region variants keep the caller's tag in `lang`.
+	assert.deepEqual(resolveLanguage("ar"), { lang: "ar", dir: "rtl" });
+	assert.deepEqual(resolveLanguage("ar-SA"), { lang: "ar-SA", dir: "rtl" });
+	assert.deepEqual(resolveLanguage("ar-EG"), { lang: "ar-EG", dir: "rtl" });
+	assert.deepEqual(resolveLanguage("ko"), { lang: "ko", dir: "ltr" });
+	assert.deepEqual(resolveLanguage("ko-KR"), { lang: "ko-KR", dir: "ltr" });
+	assert.deepEqual(resolveLanguage("pt"), { lang: "pt", dir: "ltr" });
+	assert.deepEqual(resolveLanguage("pt-BR"), { lang: "pt-BR", dir: "ltr" });
+	assert.deepEqual(resolveLanguage("pt-PT"), { lang: "pt-PT", dir: "ltr" });
+	assert.deepEqual(resolveLanguage("uk"), { lang: "uk", dir: "ltr" });
+	assert.deepEqual(resolveLanguage("uk-UA"), { lang: "uk-UA", dir: "ltr" });
+	assert.equal(textDirectionFor("uk-UA"), "ltr");
+	assert.equal(textDirectionFor("ar-SA"), "rtl");
+	assert.equal(textDirectionFor("ko-KR"), "ltr");
+	assert.equal(textDirectionFor("pt-BR"), "ltr");
 });
 
 test("the document root follows the locale live, without remounting", async () => {

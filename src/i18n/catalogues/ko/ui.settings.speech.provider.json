@@ -1,0 +1,14 @@
+{
+	"ui.settings.speech.provider.label": "음성 제공업체",
+	"ui.settings.speech.provider.description": "핸즈프리 음성과 메시지의 말하기 버튼에서 누가 듣고 말할지 정해요. 선택한 제공업체만 사용하며, 다른 쪽으로 대체되지 않아요.",
+	"ui.settings.speech.provider.radient.label": "Radient 클라우드",
+	"ui.settings.speech.provider.radient.description": "Radient 크레딧으로 청구돼요.",
+	"ui.settings.speech.provider.elevenlabs.label": "내 ElevenLabs 키",
+	"ui.settings.speech.provider.elevenlabs.description": "내 ElevenLabs 계정을 사용하며, 비용은 그 계정으로 청구돼요.",
+	"ui.settings.speech.provider.ready": "준비됨",
+	"ui.settings.speech.provider.not_ready": "아직 준비되지 않았어요.",
+	"ui.settings.speech.provider.setup": "제공업체에서 설정",
+	"ui.settings.speech.provider.none_chosen": "아직 제공업체를 선택하지 않았어요. 선택하기 전까지 핸즈프리 음성은 꺼져 있어요.",
+	"ui.settings.speech.provider.none_ready": "아직 준비된 제공업체가 없어요. 제공업체에서 하나를 설정한 뒤 여기서 선택하세요.",
+	"ui.settings.speech.provider.save_failed": "선택을 저장하지 못했어요."
+}

@@ -1,0 +1,7 @@
+{
+	"ui.chat.user_turn.show_more": "Показати більше",
+	"ui.chat.user_turn.show_less": "Показати менше",
+	"ui.chat.user_turn.stamp.sent": "Надіслано {date}",
+	"ui.chat.user_turn.stamp.answered": "Відповідь: {date}",
+	"ui.chat.user_turn.stamp.ran": "Виконано {date}"
+}

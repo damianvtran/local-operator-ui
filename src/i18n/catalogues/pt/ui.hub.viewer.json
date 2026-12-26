@@ -1,0 +1,12 @@
+{
+	"ui.hub.viewer.favourite": "Favoritar agente",
+	"ui.hub.viewer.favourite_signed_out": "Entre no Radient para favoritar agentes",
+	"ui.hub.viewer.favourite_unavailable": "Estado de favorito indisponível",
+	"ui.hub.viewer.favourite_unknown": "Não foi possível ler seus favoritos, então este agente não é mostrado como desfavoritado.",
+	"ui.hub.viewer.like": "Curtir agente",
+	"ui.hub.viewer.like_signed_out": "Entre no Radient para curtir agentes",
+	"ui.hub.viewer.like_unavailable": "Estado de curtida indisponível",
+	"ui.hub.viewer.like_unknown": "Não foi possível ler suas curtidas, então este agente não é mostrado como não curtido.",
+	"ui.hub.viewer.unfavourite": "Desfavoritar agente",
+	"ui.hub.viewer.unlike": "Descurtir agente"
+}

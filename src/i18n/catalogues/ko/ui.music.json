@@ -1,0 +1,17 @@
+{
+	"ui.music.label": "음악",
+	"ui.music.progress": "트랙 {total}개 중 {completed}개 처리 완료",
+	"ui.music.cancel_warning": "“{label}”에서 이미 시작된 작업은 계속 진행되어 비용이 청구될 수 있어요. 결과는 그대로 사용할 수 있어요.",
+	"ui.music.track": "트랙 {index}",
+	"ui.music.failed": "이 트랙을 생성하지 못했어요.",
+	"ui.music.empty": "반환된 트랙이 없어요.",
+	"ui.music.queued": "음악 대기 중",
+	"ui.music.generating": "음악 생성 중…",
+	"ui.music.generating_tracks": "{count, plural, other {트랙 #개 생성 중…}}",
+	"ui.music.modifying": "음악 수정 중…",
+	"ui.music.cancel_requested": "취소 요청됨",
+	"ui.music.ready": "음악 준비됨",
+	"ui.music.job_failed": "음악 생성에 실패했어요.",
+	"ui.music.job_cancelled": "음악 생성이 취소됐어요.",
+	"ui.music.finished_after_cancel": "음악이 취소되기 전에 완성됐어요."
+}

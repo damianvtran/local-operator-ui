@@ -2408,6 +2408,810 @@ const IDENTICAL_OK = new Map([
 		"vi:ui.teamBridgeCrossing.header.trigger_aria",
 		"Pure placeholder joiner « {label}. {outbound}. {inbound}. » joining three already-translated clauses with ASCII full stops (zh-CN/ur/hi use native full stops); scoped to vi only (local-operator-ui #2514).",
 	],
+	[
+		"ar:ui.agents.skills.scope.hub",
+		"Translator & independent native audit: Agent Hub is a product name kept Latin",
+	],
+	[
+		"ar:ui.agents.skills.source.hub",
+		"Translator & independent native audit: Agent Hub is a product name kept Latin",
+	],
+	[
+		"ar:ui.chat.ask_bar.step_counter",
+		"Translator & independent native audit: pure placeholder layout `{current} / {total}` (number skeletons + ASCII slash); no words to translate",
+	],
+	[
+		"ar:ui.chat.asks.scope_line",
+		"Translator & independent native audit: pure placeholder layout {scope} · {clause}; separator kept as in English",
+	],
+	[
+		"ar:ui.chat.canonical.fold.unit_separator",
+		'Translator & independent native audit: pure separator " · " (middle dot with surrounding spaces, sidecar says keep)',
+	],
+	[
+		"ar:ui.chat.canonical.condense.sentence",
+		'Translator & independent native audit: pure placeholder layout "{lead}: {parts}." - ASCII colon and full stop are already Arabic-correct per ar.md',
+	],
+	[
+		"ar:ui.chat.canonical.condense.sentence_bare",
+		'Translator & independent native audit: pure placeholder layout "{lead}." - ASCII full stop is already Arabic-correct per ar.md',
+	],
+	[
+		"ar:ui.chat.directory.folder.program_files",
+		"Translator & independent native audit: Windows folder name Program Files, literal Windows directory name",
+	],
+	[
+		"ar:ui.chat.directory.folder.program_files_x86",
+		"Translator & independent native audit: Windows folder name Program Files (x86), literal Windows directory name",
+	],
+	[
+		"ar:ui.chat.run_details.mcp_failure.with_reason",
+		"Translator & independent native audit: pure-placeholder layout {lead}. {reason}; no translatable words (ASCII period is the Arabic full stop per ar.md)",
+	],
+	[
+		"ar:ui.chat.run_details.tally.unrecognised",
+		"Translator & independent native audit: pure-placeholder layout {count, number} {word}; word is the backend raw status and cannot be translated",
+	],
+	[
+		"ar:ui.chat.sidebar.mark_all_read.scope_joined",
+		"Pure placeholder/punctuation layout ({chats} {tokenless}) has no translatable words; independently verified by native auditor for ar.",
+	],
+	[
+		"ar:ui.chat.trace.address.pid",
+		"Translator & independent native audit: `pid {pid}` — sidecar allows keeping the technical abbreviation pid; remainder is a placeholder",
+	],
+	[
+		"ar:ui.common.time.weekday_at",
+		"Pure placeholder/punctuation layout ({weekday} {time}) has no translatable words; independently verified by native auditor for ar.",
+	],
+	[
+		"ar:ui.computer.permissions.name.accessibility",
+		"Translator & independent native audit: macOS UI label kept verbatim English per ar.md (macOS labels rule)",
+	],
+	[
+		"ar:ui.computer.permissions.name.device_control",
+		"Translator & independent native audit: macOS System Settings pane name kept verbatim English per ar.md",
+	],
+	[
+		"ar:ui.computer.permissions.name.input",
+		"Translator & independent native audit: macOS UI label kept verbatim English per ar.md",
+	],
+	[
+		"ar:ui.computer.permissions.name.microphone",
+		"Translator & independent native audit: macOS UI label kept verbatim English per ar.md",
+	],
+	[
+		"ar:ui.computer.permissions.name.screen_recording",
+		"Translator & independent native audit: macOS UI label kept verbatim English per ar.md",
+	],
+	[
+		"ar:ui.hub.pages.header.title",
+		"Product brand / technical token (Agent Hub) kept in Latin per glossary §1; value verified byte-identical intentionally and accepted by independent native ar auditor.",
+	],
+	[
+		"ar:ui.hub.teams.pull",
+		"Translator & independent native audit: git operation `pull` stays Latin per glossary/ar.md Kept-English list (button label for pulling a team)",
+	],
+	[
+		"ar:ui.mesh.mesh_actions.working_set_detached",
+		"Translator & independent native audit: git term detached HEAD kept Latin (git terminology per glossary/sidecar)",
+	],
+	[
+		"ar:ui.settings.appearance.font_size.value",
+		"Translator & independent native audit: pure placeholder layout `{value}%`; Latin digits and ASCII % per ar.md",
+	],
+	[
+		"ar:ui.settings.appearance.picker.hex",
+		"Translator & independent native audit: technical term Hex kept Latin per sidecar",
+	],
+	[
+		"ar:ui.settings.notifications.volume.readout",
+		"Translator & independent native audit: Pure placeholder layout {value, number}% with no words to translate",
+	],
+	[
+		"ar:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"Translator & independent native audit: sidecar-pinned ASCII example channel slug",
+	],
+	[
+		"ar:ui.teamBridgeCrossing.header.trigger_aria",
+		"Translator & independent native audit: pure placeholder layout {label}. {outbound}. {inbound}.",
+	],
+	[
+		"ko:ui.agents.skills.scope.hub",
+		"Translator & independent native audit: Agent Hub is a product name; sidecar note says keep Agent Hub in Latin.",
+	],
+	[
+		"ko:ui.agents.skills.source.hub",
+		"Translator & independent native audit: Agent Hub is a product name; sidecar note says it stays untranslated.",
+	],
+	[
+		"ko:ui.chat.ask_bar.step_counter",
+		"Translator & independent native audit: pure placeholder layout `{current} / {total}` — zero words to translate",
+	],
+	[
+		"ko:ui.chat.asks.scope_line",
+		"Translator & independent native audit: pure placeholder layout {scope} · {clause}; no translatable words",
+	],
+	[
+		"ko:ui.chat.canonical.fold.unit_separator",
+		"Translator & independent native audit: Pure separator ' · ' (middle dot with surrounding spaces); sidecar pins it, no words to translate.",
+	],
+	[
+		"ko:ui.chat.canonical.fold.sentence.join",
+		"Translator & independent native audit: Pure placeholder layout '{first}, {second}' — ordinary clause comma, no conjunction.",
+	],
+	[
+		"ko:ui.chat.canonical.condense.sentence",
+		"Translator & independent native audit: Pure placeholder punctuation layout '{lead}: {parts}.' (half-width colon + period per ko.md).",
+	],
+	[
+		"ko:ui.chat.canonical.condense.sentence_bare",
+		"Translator & independent native audit: Pure placeholder punctuation layout '{lead}.' (sentence-final period only).",
+	],
+	[
+		"ko:ui.chat.directory.folder.program_files",
+		"Translator & independent native audit: Windows system folder name (Program Files) kept verbatim; localized Windows shows the same name.",
+	],
+	[
+		"ko:ui.chat.directory.folder.program_files_x86",
+		"Translator & independent native audit: Windows system folder name (Program Files (x86)) kept verbatim.",
+	],
+	[
+		"ko:ui.chat.run_details.mcp_failure.with_reason",
+		"Translator & independent native audit: pure placeholder layout {lead}. {reason}; no translatable words",
+	],
+	[
+		"ko:ui.chat.run_details.tally.unrecognised",
+		"Translator & independent native audit: pure placeholder layout {count, number} {word}; word is the backend raw status",
+	],
+	[
+		"ko:ui.chat.run_details.chip.busiest",
+		"Translator & independent native audit: pure placeholder layout with leading comma separator: , {clause}",
+	],
+	[
+		"ko:ui.chat.sidebar.mark_all_read.scope_joined",
+		"Pure placeholder/punctuation layout ({chats} {tokenless}) has no translatable words; independently verified by native auditor for ko.",
+	],
+	[
+		"ko:ui.chat.trace.address.pid",
+		"Translator & independent native audit: pid is a technical abbreviation kept in Latin per sidecar note and style guide acronym list; value is `pid {pid}`.",
+	],
+	[
+		"ko:ui.common.time.weekday_at",
+		"Pure placeholder/punctuation layout ({weekday} {time}) has no translatable words; independently verified by native auditor for ko.",
+	],
+	[
+		"ko:ui.common.time.duration.under_minimum",
+		"Translator & independent native audit: Pure placeholder layout (<{duration}); the less-than mark and placeholder are language-neutral, no words to translate.",
+	],
+	[
+		"ko:ui.common.time.duration.over_cap",
+		"Translator & independent native audit: Pure placeholder layout ({duration}+); the plus mark and placeholder are language-neutral, no words to translate.",
+	],
+	[
+		"ko:ui.hub.pages.header.title",
+		"Translator & independent native audit: Agent Hub is the shipped product/surface name (glossary §1 spirit; sidebar also uses it).",
+	],
+	[
+		"ko:ui.library.librarian.title",
+		"Translator & independent native audit: Librarian persona kept Latin per brief/ko style (cross-locale canonical rule)",
+	],
+	[
+		"ko:ui.mesh.mesh_actions.working_set_detached",
+		"Translator & independent native audit: git term `detached HEAD` kept Latin (git state name, sidecar says Git term)",
+	],
+	[
+		"ko:ui.settings.appearance.font_size.value",
+		"Translator & independent native audit: pure placeholder layout `{value}%` — no space before % in ko per Intl",
+	],
+	[
+		"ko:ui.settings.appearance.accent.from_theme",
+		"Translator & independent native audit: pure placeholder layout {theme} {hue}",
+	],
+	[
+		"ko:ui.settings.appearance.picker.hex",
+		"Translator & independent native audit: Hex — technical colour-notation term, sidecar note says keep it short/technical",
+	],
+	[
+		"ko:ui.settings.notifications.volume.readout",
+		"Translator & independent native audit: {value, number}% is a pure number format with no translatable text.",
+	],
+	[
+		"ko:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"Translator & independent native audit: Example channel slug partner-support — identifier-style sample, not prose.",
+	],
+	[
+		"ko:ui.teamBridgeCrossing.header.trigger_aria",
+		"Translator & independent native audit: Pure placeholder concatenation '{label}. {outbound}. {inbound}.' — no translatable words.",
+	],
+	[
+		"pt:ui.agents.avatar.editor.zoom",
+		"Translator & independent native audit: Zoom is an established pt-BR loanword, spelled identically",
+	],
+	[
+		"pt:ui.agents.publication.invalid.field.tags",
+		"Translator & independent native audit: kept-English technical term 'Tags' (style guide kept list: tag)",
+	],
+	[
+		"pt:ui.agents.publication.invalid.field.tags_with_rule",
+		"Translator & independent native audit: kept-English technical term 'Tags' + {rule} placeholder",
+	],
+	[
+		"pt:ui.agents.settings.general.tags",
+		"Latin token/acronym (`Tags`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.agents.skills.detail.file_bytes",
+		"Latin token/acronym (`byte other bytes`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.agents.skills.scope.hub",
+		"Translator & independent native audit: Agent Hub: product name (glossary/sidecar)",
+	],
+	[
+		"pt:ui.agents.skills.source.hub",
+		"Translator & independent native audit: Agent Hub: product name (sidecar says keep in Latin)",
+	],
+	[
+		"pt:ui.agents.skills.source.local",
+		"Translator & independent native audit: Local: same word in pt-BR (adjective, source label)",
+	],
+	[
+		"pt:ui.browser.extensions.details_on_off",
+		"Translator & independent native audit: Status: settled pt-BR UI loanword (pt.md English-identical list)",
+	],
+	[
+		"pt:ui.browser.extensions.native_confirm_host",
+		"Translator & independent native audit: Host: {host}: technical label plus machine id (host is the pt dev term as well)",
+	],
+	[
+		"pt:ui.canvas.right_strip.menu.console",
+		"Translator & independent native audit: UI surface name Console, kept as in other pt slices (settled loanword)",
+	],
+	[
+		"pt:ui.canvas.right_strip.tab.console",
+		"Translator & independent native audit: UI surface name Console, kept as in other pt slices (settled loanword)",
+	],
+	[
+		"pt:ui.chat.approval.mode.auto",
+		"Translator & independent native audit: Auto is the approval mode name; same word in pt-BR UI, matches the 'auto' mode wording used across approval strings",
+	],
+	[
+		"pt:ui.chat.ask_bar.step_counter",
+		"Translator & independent native audit: pure placeholder layout {current} / {total}",
+	],
+	[
+		"pt:ui.chat.ask_queue.duration.days",
+		"Translator & independent native audit: compact unit d is the same abbreviation in pt (dia); sidecar says keep as compact as English",
+	],
+	[
+		"pt:ui.chat.ask_queue.duration.hours",
+		"Translator & independent native audit: compact unit h is the same abbreviation in pt (hora)",
+	],
+	[
+		"pt:ui.chat.ask_queue.duration.seconds",
+		"Translator & independent native audit: compact unit s is the same abbreviation in pt (segundo)",
+	],
+	[
+		"pt:ui.chat.ask_queue.response.surface_terminal",
+		"Latin token/acronym (`terminal`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.chat.asks.scope_line",
+		"Translator & independent native audit: pure placeholder layout {scope} · {clause}, no words",
+	],
+	[
+		"pt:ui.chat.attachments.volume",
+		"Translator & independent native audit: Volume is spelled identically in pt-BR (cognate)",
+	],
+	[
+		"pt:ui.chat.canonical.fold.count.console",
+		"Translator & independent native audit: settled pt-BR loanword 'console' (singular/plural 'console'/'consoles' identical to en by design; the console tool is a named surface)",
+	],
+	[
+		"pt:ui.chat.canonical.fold.count.named",
+		"Translator & independent native audit: pure placeholder layout {count} {name}; the tool name is a backend identifier kept verbatim",
+	],
+	[
+		"pt:ui.chat.canonical.fold.unit_separator",
+		"Translator & independent native audit: pinned separator ' · ' (middle dot with surrounding spaces); sidecar note says keep",
+	],
+	[
+		"pt:ui.chat.canonical.fold.sentence.join",
+		"Translator & independent native audit: pure placeholder layout {first}, {second}; ordinary pt clause comma, no conjunction",
+	],
+	[
+		"pt:ui.chat.canonical.condense.sentence",
+		"Translator & independent native audit: pure placeholder layout {lead}: {parts}.; pt punctuation identical to en",
+	],
+	[
+		"pt:ui.chat.canonical.condense.sentence_bare",
+		"Translator & independent native audit: pure placeholder layout {lead}.; pt punctuation identical to en",
+	],
+	[
+		"pt:ui.chat.directory.folder.downloads",
+		"Translator & independent native audit: OS folder name Downloads, shown as-is by pt-BR macOS/Windows file managers",
+	],
+	[
+		"pt:ui.chat.directory.folder.volumes",
+		"Translator & independent native audit: macOS /Volumes folder name, same label in pt-BR Finder",
+	],
+	[
+		"pt:ui.chat.header.canvas_console",
+		"Translator & independent native audit: settled pt-BR UI term Console (pane name, same word in pt)",
+	],
+	[
+		"pt:ui.chat.inline_chart.total",
+		"Translator & independent native audit: settled pt-BR UI word: Total is identical in Portuguese",
+	],
+	[
+		"pt:ui.chat.composer.status.loop_label",
+		"Latin token/acronym (`Loop`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.chat.tabs.chat",
+		"Latin token/acronym (`Chat`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.chat.message_budget.bytes",
+		"Latin token/acronym (`other`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.chat.overview.section.loop",
+		"Translator & independent native audit: settled pt-BR dev loanword Loop (pt.md kept-English list, TRANSLATE_SLICE brief)",
+	],
+	[
+		"pt:ui.chat.overview.section.prs",
+		"Translator & independent native audit: Pull requests: git term kept Latin per pt.md kept-English list",
+	],
+	[
+		"pt:ui.chat.overview.quick.console",
+		"Translator & independent native audit: Console: same word in pt-BR; product surface name (sidecar says use the localized Console label)",
+	],
+	[
+		"pt:ui.chat.page_chrome.status_strip.offline",
+		"Translator & independent native audit: Offline is a settled pt-BR UI loanword (pt.md)",
+	],
+	[
+		"pt:ui.chat.pickers.loop.title",
+		"Translator & independent native audit: Loop — settled pt-BR dev loanword (pt.md kept-English vocabulary)",
+	],
+	[
+		"pt:ui.chat.pickers.destination_pickers.status",
+		"Translator & independent native audit: Status — settled pt-BR UI loanword (pt.md)",
+	],
+	[
+		"pt:ui.chat.pickers.failovers_panel.failovers",
+		"Translator & independent native audit: Failovers — kept-English technical term",
+	],
+	[
+		"pt:ui.chat.pickers.info_panel.item",
+		"Latin token/acronym (`Item`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.chat.pickers.slash.source.session_tags",
+		"Translator & independent native audit: Tags — settled pt-BR UI loanword (kept-English tag)",
+	],
+	[
+		"pt:ui.chat.remote_compute.card.logs",
+		"Translator & independent native audit: Logs: settled pt-BR developer loanword (pt.md kept-English list: log/logs)",
+	],
+	[
+		"pt:ui.chat.remote_compute.sheet.prompt.label",
+		"Translator & independent native audit: Prompt: settled pt-BR loanword (glossary §2 prompt = prompt)",
+	],
+	[
+		"pt:ui.chat.run_details.mcp_failure.with_reason",
+		"Translator & independent native audit: pure placeholder composition string ({lead}. {reason})",
+	],
+	[
+		"pt:ui.chat.run_details.chip.busiest",
+		"Pure placeholder/punctuation layout (, {clause}) has no translatable words; independently verified by native auditor for pt.",
+	],
+	[
+		"pt:ui.chat.session_readout.effort.level.auto",
+		"Translator & independent native audit: settled pt-BR UI loanword Auto (pt.md allows auto where cell budget forces it); effort level label",
+	],
+	[
+		"pt:ui.chat.session_readout.model.router_auto",
+		"Translator & independent native audit: settled pt-BR UI loanword Auto; router model name",
+	],
+	[
+		"pt:ui.chat.session_spend.summary.total",
+		"Translator & independent native audit: Total is identical in pt (native word); Total {total}",
+	],
+	[
+		"pt:ui.chat.sidebar.nav.chats",
+		"Translator & independent native audit: settled pt-BR loanword 'Chats' (style guide: chat kept English)",
+	],
+	[
+		"pt:ui.chat.sidebar.mark_all_read.scope_joined",
+		"Pure placeholder/punctuation layout ({chats} {tokenless}) has no translatable words; independently verified by native auditor for pt.",
+	],
+	[
+		"pt:ui.chat.sidebar_view.tag",
+		"Translator & independent native audit: settled pt-BR loanword Tag (pt.md kept-English list: tag)",
+	],
+	[
+		"pt:ui.chat.slash.enter.verb",
+		"Latin token/acronym (`Enter`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.chat.tags.label",
+		"Translator & independent native audit: settled pt-BR UI loanword (tag/tags, kept-English list in pt.md)",
+	],
+	[
+		"pt:ui.chat.tags.menu",
+		"Translator & independent native audit: settled pt-BR loanword 'Tags' + ellipsis; must match the 'Tags…' row-menu item named in ui.chat.tags.discovery",
+	],
+	[
+		"pt:ui.chat.trace.address.pid",
+		"Translator & independent native audit: technical abbreviation pid with {pid} placeholder; sidecar says keep it or use usual term, kept as dev vocabulary",
+	],
+	[
+		"pt:ui.chat.transcript_copy.block.logs",
+		"Latin token/acronym (`Logs`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.chat.voice.controls_volume",
+		"Translator & independent native audit: Volume: identical word in pt-BR",
+	],
+	[
+		"pt:ui.code_review.code_review_model.design",
+		"Latin token/acronym (`Design`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.code_review.pill.branch",
+		"Translator & independent native audit: Branch: kept-English git term (pt.md kept-English list)",
+	],
+	[
+		"pt:ui.common.errors.error_boundary.stack_trace",
+		"Latin token/acronym (`Stack trace`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.common.time.date_at",
+		"Pure placeholder/punctuation layout ({date}, {time}) has no translatable words; independently verified by native auditor for pt.",
+	],
+	[
+		"pt:ui.common.time.duration.under_minimum",
+		"Translator & independent native audit: Pure placeholder layout `<{duration}` (less-than mark is language-neutral)",
+	],
+	[
+		"pt:ui.common.time.duration.over_cap",
+		"Translator & independent native audit: Pure placeholder layout `{duration}+` (plus mark is language-neutral)",
+	],
+	[
+		"pt:ui.community.thread.title",
+		"Latin token/acronym (`Thread`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.computer.permissions.name.device_control",
+		"Translator & independent native audit: macOS 27 pane name; official pt-BR system label could not be verified, so the English OS label is kept per pt.md (no invented rendering)",
+	],
+	[
+		"pt:ui.computer.permissions.status_label",
+		"Translator & independent native audit: 'Status:' settled pt-BR loanword (pt.md identical-by-design list)",
+	],
+	[
+		"pt:ui.hub.card.downloads_tooltip",
+		"Translator & independent native audit: Downloads — settled pt-BR UI loanword (tooltip naming the download counter)",
+	],
+	[
+		"pt:ui.hub.subscriptions.auto_push",
+		"Translator & independent native audit: Auto-push: feature name kept English per push-stays-Latin rule (pt.md kept-English list)",
+	],
+	[
+		"pt:ui.hub.links.links_count",
+		"Latin token/acronym (`link other links`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.hub.links.aggregate_mark",
+		"Latin token/acronym (`link other links`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.hub.pages.header.title",
+		"Translator & independent native audit: shipped product surface name 'Agent Hub' (note says the sidebar uses the same English name)",
+	],
+	[
+		"pt:ui.library.filter.status",
+		"Translator & independent native audit: Status is a settled pt-BR UI loanword (pt.md English-identical list)",
+	],
+	[
+		"pt:ui.library.filter.tags",
+		"Latin token/acronym (`Tags`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.library.preview.tags",
+		"Latin token/acronym (`Tags`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.library.tag_category.status",
+		"Translator & independent native audit: Status is a settled pt-BR UI loanword (pt.md English-identical list)",
+	],
+	[
+		"pt:ui.library.card.slides",
+		"Product brand / technical token (ID) kept in Latin per glossary §1; value verified byte-identical intentionally and accepted by independent native pt auditor.",
+	],
+	[
+		"pt:ui.mesh.mesh_card.status",
+		"Translator & independent native audit: Status — settled pt-BR UI loanword (pt.md English-identical list)",
+	],
+	[
+		"pt:ui.mesh.mesh_list.epoch",
+		"Translator & independent native audit: epoch — protocol term kept Latin (pt.md kept-English technical list); only a placeholder follows",
+	],
+	[
+		"pt:ui.mesh.mesh_approvals.profile_scope_global",
+		"Translator & independent native audit: Global — identical word in pt-BR",
+	],
+	[
+		"pt:ui.notifications.time.hours",
+		"Latin token/acronym (`h`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.notifications.detail.section.links",
+		"Latin token/acronym (`Links`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.plugins.title",
+		"Translator & independent native audit: settled pt-BR loanword (pt.md kept-English list: plugin); sidebar/page title",
+	],
+	[
+		"pt:ui.projects.project_editors.status",
+		"Translator & independent native audit: Status — settled pt-BR UI loanword (pt.md English-identical list)",
+	],
+	[
+		"pt:ui.projects.project_editors.tags",
+		"Translator & independent native audit: Tags — settled pt-BR developer loanword (kept-English list)",
+	],
+	[
+		"pt:ui.projects.project_filters.status",
+		"Translator & independent native audit: Status — settled pt-BR UI loanword",
+	],
+	[
+		"pt:ui.projects.project_filters.tags",
+		"Translator & independent native audit: Tags — settled pt-BR developer loanword",
+	],
+	[
+		"pt:ui.projects.project_form_dialog.status",
+		"Translator & independent native audit: Status — settled pt-BR UI loanword",
+	],
+	[
+		"pt:ui.projects.project_form_dialog.tags",
+		"Translator & independent native audit: Tags — settled pt-BR developer loanword",
+	],
+	[
+		"pt:ui.projects.project_list.status",
+		"Translator & independent native audit: Status — settled pt-BR UI loanword",
+	],
+	[
+		"pt:ui.projects.project_properties.tags",
+		"Translator & independent native audit: Tags — settled pt-BR developer loanword",
+	],
+	[
+		"pt:ui.projects.project_sort.status",
+		"Translator & independent native audit: Status — settled pt-BR UI loanword",
+	],
+	[
+		"pt:ui.providers.bedrock.kind_assume_role",
+		"Translator & independent native audit: AWS feature name kept in English to match terminal login wording (sidecar)",
+	],
+	[
+		"pt:ui.providers.bedrock.kind_login",
+		"Translator & independent native audit: AWS login names the `aws login` command/feature; kept as the AWS term",
+	],
+	[
+		"pt:ui.providers.bedrock.kind_process",
+		"Translator & independent native audit: AWS credential_process feature name kept in English (sidecar)",
+	],
+	[
+		"pt:ui.providers.bedrock.kind_web_identity",
+		"Translator & independent native audit: AWS web identity feature name kept in English (sidecar)",
+	],
+	[
+		"pt:ui.settings.account.radient_account_section.status",
+		"Translator & independent native audit: Status is a settled pt-BR UI loanword (pt.md)",
+	],
+	[
+		"pt:ui.settings.appearance.font_size.value",
+		"Translator & independent native audit: pure placeholder layout {value}%",
+	],
+	[
+		"pt:ui.settings.appearance.picker.hex",
+		"Translator & independent native audit: Hex: technical term kept per sidecar",
+	],
+	[
+		"pt:ui.settings.personal_profile.zoom",
+		"Translator & independent native audit: Zoom: settled pt-BR UI loanword",
+	],
+	[
+		"pt:ui.settings.notifications.volume.label",
+		"Translator & independent native audit: 'Volume' is the same word in pt-BR",
+	],
+	[
+		"pt:ui.settings.notifications.volume.readout",
+		"Translator & independent native audit: pure placeholder/format string '{value, number}%'",
+	],
+	[
+		"pt:ui.settings.shortcuts.row.console",
+		"Translator & independent native audit: settled loanword / UI surface name 'Console' (same in es/fr)",
+	],
+	[
+		"pt:ui.teamBridge.alerts.visual.item_column",
+		"Translator & independent native audit: Item is identical in pt (native word); column header",
+	],
+	[
+		"pt:ui.teamBridge.replies.title",
+		"Latin token/acronym (`Thread`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.teamBridge.sender.app_badge",
+		"Latin token/acronym (`App`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.teamBridge.attachmentCard.bytes",
+		"Latin token/acronym (`bytes`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native pt auditor.",
+	],
+	[
+		"pt:ui.teamBridgeCrossing.outbound.via_mcp",
+		"Product brand / technical token (CLI) kept in Latin per glossary §1; value verified byte-identical intentionally and accepted by independent native pt auditor.",
+	],
+	[
+		"pt:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"Translator & independent native audit: sidecar-pinned example channel slug",
+	],
+	[
+		"pt:ui.teamBridgeCrossing.header.trigger_aria",
+		"Translator & independent native audit: pure placeholder layout {label}. {outbound}. {inbound}.",
+	],
+	[
+		"uk:ui.agents.skills.scope.hub",
+		"Product brand / technical token (Agent Hub) kept in Latin per glossary §1; value verified byte-identical intentionally and accepted by independent native uk auditor.",
+	],
+	[
+		"uk:ui.agents.skills.source.hub",
+		"Product brand / technical token (Agent Hub) kept in Latin per glossary §1; value verified byte-identical intentionally and accepted by independent native uk auditor.",
+	],
+	[
+		"uk:ui.chat.ask_bar.step_counter",
+		"Translator & independent native audit: pure placeholder layout {current} / {total}; no translatable words",
+	],
+	[
+		"uk:ui.chat.asks.scope_line",
+		"Translator & independent native audit: pure placeholder layout `{scope} · {clause}`",
+	],
+	[
+		"uk:ui.chat.canonical.fold.count.named",
+		"Translator & independent native audit: pure placeholder layout {count} {name}; tool name must stay verbatim, only token order may change",
+	],
+	[
+		"uk:ui.chat.canonical.fold.unit_separator",
+		"Translator & independent native audit: pinned separator ' · ' (middle dot with surrounding spaces) per sidecar note",
+	],
+	[
+		"uk:ui.chat.canonical.fold.sentence.join",
+		"Translator & independent native audit: pure placeholder layout {first}, {second}; ordinary clause comma, no words",
+	],
+	[
+		"uk:ui.chat.canonical.condense.sentence",
+		"Translator & independent native audit: pure placeholder layout {lead}: {parts}. (colon and final stop identical in uk)",
+	],
+	[
+		"uk:ui.chat.canonical.condense.sentence_bare",
+		"Translator & independent native audit: pure placeholder layout {lead}.",
+	],
+	[
+		"uk:ui.chat.directory.folder.program_files",
+		"Translator & independent native audit: Windows system folder name Program Files is shown verbatim by the Ukrainian Windows shell",
+	],
+	[
+		"uk:ui.chat.directory.folder.program_files_x86",
+		"Translator & independent native audit: Windows system folder name Program Files (x86) is shown verbatim by the Ukrainian Windows shell",
+	],
+	[
+		"uk:ui.chat.overview.section.prs",
+		"Latin token/acronym (`Pull requests`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native uk auditor.",
+	],
+	[
+		"uk:ui.chat.run_details.mcp_failure.with_reason",
+		"Translator & independent native audit: pure placeholder string {lead}. {reason}",
+	],
+	[
+		"uk:ui.chat.run_details.tally.unrecognised",
+		"Translator & independent native audit: pure placeholder string {count, number} {word}; backend raw word",
+	],
+	[
+		"uk:ui.chat.run_details.chip.busiest",
+		"Translator & independent native audit: separator + {clause}; punctuation only",
+	],
+	[
+		"uk:ui.chat.session_readout.effort.level.xhigh",
+		"Translator & independent native audit: sidecar: keep the x prefix; xHigh is the literal level token",
+	],
+	[
+		"uk:ui.chat.sidebar.mark_all_read.scope_joined",
+		"Translator & independent native audit: Pure placeholder format: {chats} {tokenless}",
+	],
+	[
+		"uk:ui.chat.trace.address.pid",
+		"Translator & independent native audit: `pid` is a technical abbreviation kept Latin (sidecar); only a placeholder follows",
+	],
+	[
+		"uk:ui.code_review.pill.branch",
+		"Translator & independent native audit: Branch — git term kept Latin per uk.md kept-English list",
+	],
+	[
+		"uk:ui.common.time.date_at",
+		"Translator & independent native audit: Pure placeholder layout '{date}, {time}': the date is already localized by the formatter and the comma joiner is correct Ukrainian; no words to translate",
+	],
+	[
+		"uk:ui.common.time.duration.under_minimum",
+		"Translator & independent native audit: Pure placeholder layout '<{duration}': less-than mark plus formatter output, sidecar says keep the mark; no words",
+	],
+	[
+		"uk:ui.common.time.duration.over_cap",
+		"Translator & independent native audit: Pure placeholder layout '{duration}+': plus mark kept per sidecar; no words",
+	],
+	[
+		"uk:ui.hub.subscriptions.auto_push",
+		"Latin token/acronym (`Auto push`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native uk auditor.",
+	],
+	[
+		"uk:ui.hub.pages.header.title",
+		"Translator & independent native audit: Agent Hub is a product-surface name; stays Latin per uk.md product-name policy.",
+	],
+	[
+		"uk:ui.hub.teams.pull",
+		"Translator & independent native audit: Latin `pull` is a kept-English git/hub operation per glossary wave-2 set and uk.md Kept-English list (same call as ui.hub.subscriptions.pull in s05: «Виконати pull зараз»); one-wor",
+	],
+	[
+		"uk:ui.library.librarian.title",
+		"Translator & independent native audit: Librarian is a product-surface name (uk.md Product-name policy), kept Latin",
+	],
+	[
+		"uk:ui.mesh.mesh_actions.working_set_detached",
+		"Translator & independent native audit: Git term `detached HEAD` is a literal git state name, kept Latin per uk.md kept-English git terms.",
+	],
+	[
+		"uk:ui.mesh.mesh_actions.working_set_count_staged",
+		"Translator & independent native audit: Placeholder + git term `staged` kept Latin (sidecar: keep the Git term per glossary; matches core cli.sessions_move_workset which keeps staged/unstaged/untracked).",
+	],
+	[
+		"uk:ui.mesh.mesh_actions.working_set_count_unstaged",
+		"Translator & independent native audit: Placeholder + git term `unstaged` kept Latin (same reason as staged).",
+	],
+	[
+		"uk:ui.mesh.mesh_actions.working_set_count_untracked",
+		"Translator & independent native audit: Placeholder + git term `untracked` kept Latin (same reason as staged).",
+	],
+	[
+		"uk:ui.providers.bedrock.kind_assume_role",
+		"Translator & independent native audit: Assume role — AWS feature name kept Latin (matches terminal login wording per sidecar)",
+	],
+	[
+		"uk:ui.providers.bedrock.kind_web_identity",
+		"Translator & independent native audit: Web identity — AWS feature name kept Latin (matches terminal login wording per sidecar)",
+	],
+	[
+		"uk:ui.settings.appearance.font_size.value",
+		"Translator & independent native audit: pure placeholder layout {value}%",
+	],
+	[
+		"uk:ui.settings.appearance.picker.hex",
+		"Translator & independent native audit: technical term Hex (colour code); sidecar says keep short, technical notation",
+	],
+	[
+		"uk:ui.settings.notifications.volume.readout",
+		"Translator & independent native audit: Pure placeholder layout {value, number}% with no words.",
+	],
+	[
+		"uk:ui.teamBridgeCrossing.start_dialog.channel_placeholder",
+		"Latin token/acronym (`partner support`) intentionally untranslated in native technical copy; judged idiomatic and confirmed English-identical by independent native uk auditor.",
+	],
+	[
+		"uk:ui.teamBridgeCrossing.header.trigger_aria",
+		"Pure placeholder/punctuation layout ({label}. {outbound}. {inbound}.) has no translatable words; independently verified by native auditor for uk.",
+	],
 ]);
 
 /*

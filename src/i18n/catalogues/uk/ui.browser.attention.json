@@ -1,0 +1,12 @@
+{
+	"ui.browser.attention.heading": "Чекають на вас",
+	"ui.browser.attention.passkey": "Потрібна ваша дія в менеджері паролів",
+	"ui.browser.attention.popup": "Сторінка відкрила вікно",
+	"ui.browser.attention.site_access": "Запит доступу до сайту",
+	"ui.browser.attention.no_site": "Сторінка",
+	"ui.browser.attention.open_label": "{need}: {site}, {session}. Відкрити.",
+	"ui.browser.attention.open_label_paused": "{need} на {site}. Призупинено до вашої відповіді: {session}. Відкрити.",
+	"ui.browser.attention.more": "{count, plural, one {Ще {countText} у Браузері} few {Ще {countText} у Браузері} many {Ще {countText} у Браузері} other {Ще {countText} у Браузері}}",
+	"ui.browser.attention.announce": "{session}: чекає на вас — {need}, {site}",
+	"ui.browser.attention.announce_paused": "{session}: призупинено й чекає на вас — {need}, {site}"
+}

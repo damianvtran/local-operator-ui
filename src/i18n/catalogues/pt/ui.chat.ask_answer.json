@@ -1,0 +1,13 @@
+{
+	"ui.chat.ask_answer.eyebrow_waiting": "Aguardando sua resposta",
+	"ui.chat.ask_answer.lost_to_reconnect": "Sua resposta não foi enviada. O aplicativo se reconectou a uma nova instância do runtime, então a pergunta não foi respondida aqui.",
+	"ui.chat.ask_answer.moved_on": "Essa pergunta já tinha sido resolvida ou não estava mais em aberto, então sua resposta não foi enviada.",
+	"ui.chat.ask_answer.not_sent": "Sua resposta não foi enviada. {reason}",
+	"ui.chat.ask_answer.request_failed": "Não foi possível concluir a solicitação.",
+	"ui.chat.ask_answer.secret_docked": "Sua resposta não foi enviada — uma solicitação de segredo é respondida no campo acima da caixa de mensagem.",
+	"ui.chat.ask_answer.session_unreachable": "O aplicativo não conseguiu acessar a sessão deste chat.",
+	"ui.chat.ask_answer.settled_elsewhere": "Essa pergunta já foi respondida em outro lugar, então sua resposta não foi enviada.",
+	"ui.chat.ask_answer.unconfirmed": "{lead} {reason}",
+	"ui.chat.ask_answer.unconfirmed_lead": "Não é possível saber se sua resposta chegou.",
+	"ui.chat.ask_answer.conversation_deleted": "A conversa desta pergunta foi excluída, então ela não pode receber uma resposta. Recuse ou dispense a pergunta."
+}

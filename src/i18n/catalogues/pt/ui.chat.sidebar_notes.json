@@ -1,0 +1,19 @@
+{
+	"ui.chat.sidebar_notes.clear_all_why": "Os rascunhos estão sendo enviados - podem ser limpos quando os envios terminarem",
+	"ui.chat.sidebar_notes.draft_sending_why": "Enviando - este rascunho pode ser descartado quando o envio terminar",
+	"ui.chat.sidebar_notes.loading_more": "Carregando mais chats…",
+	"ui.chat.sidebar_notes.opened_by_anonymous": "aberto por um agente",
+	"ui.chat.sidebar_notes.opened_by_anonymous_in": "aberto por um agente em “{label}”",
+	"ui.chat.sidebar_notes.opened_by_named": "aberto por {agent}",
+	"ui.chat.sidebar_notes.opened_by_named_in": "aberto por {agent} em “{label}”",
+	"ui.chat.sidebar_notes.remote_another_device": "outro dispositivo",
+	"ui.chat.sidebar_notes.remote_on_device": "em {device}",
+	"ui.chat.sidebar_notes.remote_on_device_network": "em {device} · {network}",
+	"ui.chat.sidebar_notes.remote_team_detached": "equipe não vinculada em {device}",
+	"ui.chat.sidebar_notes.remote_team_detached_last_report": "equipe não vinculada em {device} no último relatório",
+	"ui.chat.sidebar_notes.remote_unreachable_no_answer": "inacessível · não respondeu",
+	"ui.chat.sidebar_notes.remote_unreachable_reason": "inacessível · {reason}",
+	"ui.chat.sidebar_notes.running_none": "Nada em execução no momento.",
+	"ui.chat.sidebar_notes.running_unread": "O daemon não conseguiu ler quais chats estão em execução, então esta lista pode estar incompleta.",
+	"ui.chat.sidebar_notes.stale_list": "{message} Mostrando os últimos chats carregados."
+}

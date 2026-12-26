@@ -1,0 +1,17 @@
+{
+	"ui.chat.transcript_copy.block.logs": "Журнали",
+	"ui.chat.transcript_copy.block.output": "Вивід",
+	"ui.chat.transcript_copy.menu.copy_text": "Копіювати текст",
+	"ui.chat.transcript_copy.menu.copy_markdown": "Копіювати як Markdown",
+	"ui.chat.transcript_copy.menu.copy_selection": "Копіювати виділене",
+	"ui.chat.transcript_copy.role.assistant": "Асистент",
+	"ui.chat.transcript_copy.selection.quote": "Цитувати",
+	"ui.chat.transcript_copy.selection.start_side_conversation": "Почати побічну розмову",
+	"ui.chat.transcript_copy.technical_details": "Технічні подробиці",
+	"ui.chat.transcript_copy.toast.copied_markdown": "Скопійовано як Markdown",
+	"ui.chat.transcript_copy.toast.copied_selection": "Виділене скопійовано",
+	"ui.chat.transcript_copy.row.your_message": "Ваше повідомлення",
+	"ui.chat.transcript_copy.row.agent_message": "Повідомлення агента",
+	"ui.chat.transcript_copy.selection.copy": "Копіювати виділене",
+	"ui.chat.transcript_copy.selection.toolbar": "Дії з виділеним"
+}

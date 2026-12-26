@@ -98,7 +98,6 @@ import { appearanceLayerSummary } from "@shared/themes/appearance-summary";
 import { useResolvedAppearance } from "@shared/themes/use-resolved-appearance";
 import {
 	showErrorToast,
-	showInfoToast,
 	showSuccessToast,
 	showWarningToast,
 } from "@shared/utils/toast-manager";
@@ -5218,34 +5217,25 @@ export const RenamePicker: FC<PickerContext> = ({
 				}
 				const { result } = await command.run("rename", next);
 				/*
-				 * The updated title confirms an ordinary rename. If the user already
-				 * dismissed the dialog, surface the late result without closing a
-				 * different picker that may now occupy the same slot.
+				 * Rename success is silent: close this dialog while it is still open
+				 * (never closing a different picker that may now occupy the slot) and
+				 * let the catalogue carry the updated title without a toast.
 				 *
-				 * AND A NON-SUCCESS HAS TO LAND SOMEWHERE TOO (agent review round 1,
-				 * R1-1). The strip that carries a refusal lives inside the dialog, and
-				 * the footer's busy-state Close does not cancel the command - so a refusal
-				 * that lands after the reader dismissed this dialog would otherwise be
-				 * reported NOWHERE, and the signature of a rename that did not happen is
-				 * silence.
+				 * A FAILURE THAT LANDS AFTER DISMISSAL STILL HAS TO SPEAK (agent review
+				 * round 1, R1-1): the refusal strip lives inside the dialog, and the
+				 * footer's busy-state Close does not cancel the command, so without a
+				 * toast a late failure would be reported nowhere.
 				 *
 				 * THE CARRIER FOLLOWS THE TONE because a warning's colour and a warning's
 				 * de-dupe behaviour are not an error's: `showErrorToast` drops a repeat of
 				 * the same sentence for five seconds, so a warning that rode it could lose
-				 * exactly the retry this branch exists to announce. `info` is a
-				 * `native_action`/`block` receipt - no `_rename_slash` branch returns one
-				 * today, but this branch should not speak for a tone it does not have.
-				 * `ReloadPicker`'s late failure (review U6) is the same carrier decision on
-				 * an error-only path. While the dialog is up the strip carries it, so this
-				 * branch is the only one that speaks.
+				 * exactly the retry this branch exists to announce.
 				 */
 				if (result.tone === "success") {
-					if (closed.current) showSuccessToast(result.text);
-					else onClose();
+					if (!closed.current) onClose();
 				} else if (closed.current) {
 					if (result.tone === "warning") showWarningToast(result.text);
 					else if (result.tone === "error") showErrorToast(result.text);
-					else showInfoToast(result.text);
 				}
 			}}
 			submitLabel={t("ui.chat.pickers.destination_pickers.rename")}

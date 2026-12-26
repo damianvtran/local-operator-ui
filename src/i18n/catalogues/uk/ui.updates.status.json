@@ -1,0 +1,5 @@
+{
+	"ui.updates.status.dev_mode.app": "Застосунок працює в режимі розробки. Оновлення вимкнено.",
+	"ui.updates.status.dev_mode.backend": "Оновлення бекенда вимкнено в режимі розробки.",
+	"ui.updates.status.up_to_date": "Застосунок і сервер мають актуальну версію"
+}

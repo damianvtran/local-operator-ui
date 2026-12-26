@@ -1,0 +1,7 @@
+{
+	"ui.chat.user_turn.show_more": "더 보기",
+	"ui.chat.user_turn.show_less": "접기",
+	"ui.chat.user_turn.stamp.sent": "{date}에 전송",
+	"ui.chat.user_turn.stamp.answered": "{date}에 답변",
+	"ui.chat.user_turn.stamp.ran": "{date}에 실행"
+}

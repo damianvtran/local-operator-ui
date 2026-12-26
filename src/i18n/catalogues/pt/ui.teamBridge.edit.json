@@ -1,0 +1,12 @@
+{
+	"ui.teamBridge.edit.menu": "{kind, select, group {Editar grupo…} other {Editar canal…}}",
+	"ui.teamBridge.edit.title": "{kind, select, group {Editar grupo} other {Editar canal}}",
+	"ui.teamBridge.edit.description": "Atualize o nome e a descrição. Todos na conversa veem esses detalhes.",
+	"ui.teamBridge.edit.topic": "Descrição",
+	"ui.teamBridge.edit.error.topic_too_long": "As descrições podem ter até {max, number} caracteres.",
+	"ui.teamBridge.edit.error.topic_characters": "A descrição contém um caractere que não pode ser usado. Quebras de linha e tabulações são permitidas.",
+	"ui.teamBridge.edit.error.invalid": "Não é possível usar estes detalhes. Verifique o nome e a descrição.",
+	"ui.teamBridge.edit.error.forbidden": "Você não tem permissão para editar esta conversa.",
+	"ui.teamBridge.edit.error.archived": "Esta conversa foi arquivada, então não pode ser editada.",
+	"ui.teamBridge.edit.error.failed": "Não foi possível confirmar se as alterações foram salvas. Seu rascunho continua aqui. Tente novamente."
+}

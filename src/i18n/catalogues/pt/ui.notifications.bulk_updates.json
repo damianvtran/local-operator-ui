@@ -1,0 +1,5 @@
+{
+	"ui.notifications.bulk_updates.read": "{count, plural, one {Marcar # atualização como lida} other {Marcar # atualizações como lidas}}",
+	"ui.notifications.bulk_updates.unread": "{count, plural, one {Marcar # atualização como não lida} other {Marcar # atualizações como não lidas}}",
+	"ui.notifications.bulk_updates.new_items": "Os novos itens surgidos desde a sua seleção não estão incluídos."
+}

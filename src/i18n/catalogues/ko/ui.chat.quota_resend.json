@@ -1,0 +1,9 @@
+{
+	"ui.chat.quota_resend.failed": "전송하지 못했어요. 다시 시도해 주세요.",
+	"ui.chat.quota_resend.rate_limited": "최근에 이미 요청했어요. 약 2분 후에 다시 시도해 주세요.",
+	"ui.chat.quota_resend.refresh_checking": "확인 중…",
+	"ui.chat.quota_resend.refresh_failed": "확인하지 못했어요. 다시 시도해 주세요.",
+	"ui.chat.quota_resend.refresh_unchanged": "방금 확인했어요 — 아직 변경 사항이 없어요.",
+	"ui.chat.quota_resend.sending": "전송 중…",
+	"ui.chat.quota_resend.sent": "전송했어요. 받은편지함과 스팸함을 확인해 주세요."
+}

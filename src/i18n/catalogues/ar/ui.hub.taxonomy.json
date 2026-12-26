@@ -1,0 +1,23 @@
+{
+	"ui.hub.taxonomy.category.investment": "الاستثمار",
+	"ui.hub.taxonomy.category.accounting": "المحاسبة",
+	"ui.hub.taxonomy.category.healthcare": "الرعاية الصحية",
+	"ui.hub.taxonomy.category.legal": "القانون",
+	"ui.hub.taxonomy.category.software": "البرمجيات",
+	"ui.hub.taxonomy.category.security": "الأمن",
+	"ui.hub.taxonomy.category.role_play": "لعب الأدوار",
+	"ui.hub.taxonomy.category.personal_assistance": "المساعدة الشخصية",
+	"ui.hub.taxonomy.category.education": "التعليم",
+	"ui.hub.taxonomy.category.marketing": "التسويق",
+	"ui.hub.taxonomy.category.sales": "المبيعات",
+	"ui.hub.taxonomy.category.research": "البحث",
+	"ui.hub.taxonomy.category.analysis": "التحليل",
+	"ui.hub.taxonomy.category.management": "الإدارة",
+	"ui.hub.taxonomy.category.social_media": "وسائل التواصل الاجتماعي",
+	"ui.hub.taxonomy.category.other": "أخرى",
+	"ui.hub.taxonomy.heading": "الفئات",
+	"ui.hub.taxonomy.all": "كل الفئات",
+	"ui.hub.taxonomy.origin.named": "مشارَك مع {name}، وليس في المركز العام",
+	"ui.hub.taxonomy.origin.unnamed": "مشارَك مع مؤسسة، وليس في المركز العام",
+	"ui.hub.taxonomy.origin.organization": "مؤسسة"
+}

@@ -1,0 +1,17 @@
+{
+	"ui.chat.attachment_refusal.cannot_upload": "لا يمكن لهذه النافذة رفع الملفات",
+	"ui.chat.attachment_refusal.clause.read": "تعذّرت قراءة {name} (ربما نُقل أو حُذف)",
+	"ui.chat.attachment_refusal.clause.remote": "لا يمكن إرفاق {name} لأن هذه المحادثة مملوكة لجهاز آخر، ولا يمكن إرفاق الملفات إلا بالمحادثات الموجودة على هذا الجهاز",
+	"ui.chat.attachment_refusal.clause.upload": "تعذّر إرفاق {name}",
+	"ui.chat.attachment_refusal.clause.upload_reason": "تعذّر إرفاق {name} ({reason})",
+	"ui.chat.attachment_refusal.files_many": "عدد الملفات في هذه المسودة {total, number}، والحد الأقصى للرسالة الواحدة {cap, number}، لذا لم تُرسل هذه الرسالة. أزل منها العدد الزائد ({dropped, number})، أو أرسلها في رسالة ثانية.",
+	"ui.chat.attachment_refusal.files_one": "عدد الملفات في هذه المسودة {total, number}، والحد الأقصى للرسالة الواحدة {cap, number}، لذا لم تُرسل هذه الرسالة. أزل الملف الزائد، أو أرسله في رسالة ثانية.",
+	"ui.chat.attachment_refusal.images_many": "عدد الصور في هذه المسودة {total, number}، والحد الأقصى للرسالة الواحدة {cap, number}، لذا لم تُرسل هذه الرسالة. أزل منها العدد الزائد ({dropped, number})، أو أرسلها في رسالة ثانية.",
+	"ui.chat.attachment_refusal.images_one": "عدد الصور في هذه المسودة {total, number}، والحد الأقصى للرسالة الواحدة {cap, number}، لذا لم تُرسل هذه الرسالة. أزل الصورة الزائدة، أو أرسلها في رسالة ثانية.",
+	"ui.chat.attachment_refusal.mixed_many": "{clauses}، لذا لم تُرسل هذه الرسالة. أرفقها مجددًا، أو أزلها من المسودة.",
+	"ui.chat.attachment_refusal.mixed_one": "{clauses}، لذا لم تُرسل هذه الرسالة. أرفقه مجددًا، أو أزله من المسودة.",
+	"ui.chat.attachment_refusal.read_many": "تعذّرت قراءة {names} (ربما نُقلت أو حُذفت)، لذا لم تُرسل هذه الرسالة. أرفقها مجددًا، أو أزلها من المسودة.",
+	"ui.chat.attachment_refusal.read_one": "تعذّرت قراءة {name} (ربما نُقل أو حُذف)، لذا لم تُرسل هذه الرسالة. أرفقه مجددًا، أو أزله من المسودة.",
+	"ui.chat.attachment_refusal.remote_many": "لا يمكن إرفاق {names} لأن هذه المحادثة مملوكة لجهاز آخر، ولا يمكن إرفاق الملفات إلا بالمحادثات الموجودة على هذا الجهاز. أرسل الرسالة بدونها، أو ابدأ المحادثة هنا.",
+	"ui.chat.attachment_refusal.remote_one": "لا يمكن إرفاق {name} لأن هذه المحادثة مملوكة لجهاز آخر، ولا يمكن إرفاق الملفات إلا بالمحادثات الموجودة على هذا الجهاز. أرسل الرسالة بدونه، أو ابدأ المحادثة هنا."
+}

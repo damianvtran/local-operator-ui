@@ -1,0 +1,21 @@
+{
+	"ui.chat.inline_chart.also": "كذلك:",
+	"ui.chat.inline_chart.axis_break": "انقطاع المحور: لم يُعرض النطاق من {from} إلى {to}.",
+	"ui.chat.inline_chart.axis_range": "النطاق المعروض: من {from} إلى {to}.",
+	"ui.chat.inline_chart.copy_data": "نسخ البيانات",
+	"ui.chat.inline_chart.copy_image": "نسخ الصورة",
+	"ui.chat.inline_chart.copy_image_failed": "تعذّر نسخ صورة المخطط.",
+	"ui.chat.inline_chart.data_toggle": "بيانات المخطط",
+	"ui.chat.inline_chart.highlighted": "المميّزة: {labels}",
+	"ui.chat.inline_chart.highlighted_mark": "مميّز",
+	"ui.chat.inline_chart.more": "+{count, number} أخرى",
+	"ui.chat.inline_chart.named_axis_range": "{axis}: معروض من {from} إلى {to}.",
+	"ui.chat.inline_chart.no_data": "لا توجد بيانات",
+	"ui.chat.inline_chart.other": "أخرى ({count, number})",
+	"ui.chat.inline_chart.pair": "{label}: {value}",
+	"ui.chat.inline_chart.position": "{index, number} من {count, number}",
+	"ui.chat.inline_chart.right_axis": "{label} · المحور الأيمن",
+	"ui.chat.inline_chart.role": "مخطط",
+	"ui.chat.inline_chart.share_of_total": "{share} من الإجمالي",
+	"ui.chat.inline_chart.total": "الإجمالي"
+}

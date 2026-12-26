@@ -1,0 +1,22 @@
+{
+	"ui.chat.radient_session.action.not_now": "Не зараз",
+	"ui.chat.radient_session.action.open_console": "Відкрити Radient Console",
+	"ui.chat.radient_session.action.sign_in": "Увійти в Radient",
+	"ui.chat.radient_session.pointer.sign_in_active": "Очистити це можна в налаштуваннях, у розділі «Провайдери».",
+	"ui.chat.radient_session.prose.cancelled": "Вхід скасовано в браузері. Почніть знову, коли будете готові.",
+	"ui.chat.radient_session.prose.input_required": "{message} У цьому інтерфейсі не можна вставити код, тому завершіть вхід у налаштуваннях, у розділі «Провайдери».",
+	"ui.chat.radient_session.prose.mfa_enrollment_required": "Вашу сесію Radient завершено, бо {org_name} вимагає двоетапної перевірки. Увійдіть, щоб у браузері налаштувати застосунок-автентифікатор і відновити доступ до Radient.",
+	"ui.chat.radient_session.prose.mfa_enrollment_required_generic": "Вашу сесію Radient завершено, бо ваша організація вимагає двоетапної перевірки. Увійдіть, щоб у браузері налаштувати застосунок-автентифікатор і відновити доступ до Radient.",
+	"ui.chat.radient_session.prose.mfa_reauth_required": "Вашу сесію Radient завершено, бо {org_name} вимагає входу, підтвердженого двоетапною перевіркою. Увійдіть знову з кодом автентифікатора, щоб відновити доступ до Radient.",
+	"ui.chat.radient_session.prose.mfa_reauth_required_generic": "Вашу сесію Radient завершено, бо ваша організація вимагає входу, підтвердженого двоетапною перевіркою. Увійдіть знову з кодом автентифікатора, щоб відновити доступ до Radient.",
+	"ui.chat.radient_session.prose.needs_sign_in": "Radient більше не приймає збережені на цьому комп’ютері облікові дані для входу. Повторний вхід відновить доступ до моделей Radient і відкриє браузер для надання згоди.",
+	"ui.chat.radient_session.prose.not_cleared": "Вхід виконано, але Radient досі не працює на цьому комп’ютері. Спробуйте увійти ще раз. Якщо це не допоможе, відкрийте Radient Console, щоб перевірити обліковий запис.",
+	"ui.chat.radient_session.prose.signing_in": "Завершіть вхід у браузері. Конектор перезапуститься сам, щойно вхід завершиться; незавершена спроба закінчується через 10 хвилин.",
+	"ui.chat.radient_session.prose.signing_in_no_tunnel": "Завершіть вхід у браузері. Моделі Radient відновлять роботу, щойно вхід завершиться; строк дії незавершеної спроби спливає через 10 хвилин.",
+	"ui.chat.radient_session.title.input_required": "Для входу в Radient потрібно вставити код",
+	"ui.chat.radient_session.title.mfa_enrollment_required": "Налаштуйте двоетапну перевірку для Radient",
+	"ui.chat.radient_session.title.mfa_reauth_required": "Підтвердьте двоетапну перевірку для Radient",
+	"ui.chat.radient_session.title.needs_sign_in": "Radient потребує повторної автентифікації",
+	"ui.chat.radient_session.title.not_cleared": "Вхід не відновив роботу Radient",
+	"ui.chat.radient_session.title.signing_in": "Вхід у Radient"
+}

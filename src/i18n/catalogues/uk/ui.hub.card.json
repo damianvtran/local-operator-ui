@@ -1,0 +1,8 @@
+{
+	"ui.hub.card.download_named": "Завантажити {name}",
+	"ui.hub.card.downloads_tooltip": "Завантаження",
+	"ui.hub.card.get": "Отримати",
+	"ui.hub.card.unknown_author": "Невідомий автор",
+	"ui.hub.card.updated": "оновлено {ago} тому",
+	"ui.hub.card.view_details": "Переглянути подробиці: {name}"
+}

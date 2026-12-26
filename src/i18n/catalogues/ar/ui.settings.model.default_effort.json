@@ -1,0 +1,21 @@
+{
+	"ui.settings.model.default_effort.label": "الجهد الافتراضي",
+	"ui.settings.model.default_effort.placeholder": "اختيار مستوى الجهد",
+	"ui.settings.model.default_effort.busy": "جارٍ حفظ الجهد الافتراضي",
+	"ui.settings.model.default_effort.model_default": "افتراضي النموذج",
+	"ui.settings.model.default_effort.model_default_resolves": "يعمل بمستوى {level} لهذا النموذج.",
+	"ui.settings.model.default_effort.helper_ready": "ينطبق على المحادثات الجديدة. «افتراضي النموذج» يتيح لهذا النموذج اختيار مستواه بنفسه.",
+	"ui.settings.model.default_effort.loading": "جارٍ فحص مستويات الجهد لهذا النموذج…",
+	"ui.settings.model.default_effort.error": "تعذّرت قراءة مستويات الجهد لهذا النموذج.",
+	"ui.settings.model.default_effort.no_model": "اختر نموذجًا لاختيار مستويات الجهد الخاصة به.",
+	"ui.settings.model.default_effort.no_home": "مجلدك الرئيسي غير متاح بعد، لذا تتعذّر قراءة مستويات الجهد.",
+	"ui.settings.model.default_effort.settings_loading": "جارٍ فحص الجهد الافتراضي المحفوظ لديك…",
+	"ui.settings.model.default_effort.settings_error": "تعذّرت قراءة الجهد الافتراضي المحفوظ لديك.",
+	"ui.settings.model.default_effort.unresolved": "لم يُبلغ هذا النموذج عن مستويات الجهد بعد.",
+	"ui.settings.model.default_effort.empty": "لا يمكن ضبط الجهد في هذا النموذج.",
+	"ui.settings.model.default_effort.one_level": "يوفّر هذا النموذج مستوى جهد واحدًا: {level}.",
+	"ui.settings.model.default_effort.one_level_sentinel": "لا يوجد مستوى جهد للاختيار في هذا النموذج: فهو يعمل دائمًا بمستواه الافتراضي.",
+	"ui.settings.model.default_effort.clamped": "المستوى {level} غير متاح في {model}. يُستخدم {resolved}.",
+	"ui.settings.model.default_effort.clamped_unset": "المستوى {level} غير متاح في {model}. يُستخدم «افتراضي النموذج».",
+	"ui.settings.model.default_effort.save_failed": "لم يُحفظ الجهد الافتراضي لديك."
+}

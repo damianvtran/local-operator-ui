@@ -1,0 +1,5 @@
+{
+	"ui.nativeBadge.attention": "{count, plural, one {Local Operator: # item precisa de atenção} other {Local Operator: # itens precisam de atenção}}",
+	"ui.nativeBadge.attentionPending": "{count, plural, one {Local Operator: # item precisa de atenção; as solicitações ainda estão pendentes} other {Local Operator: # itens precisam de atenção; as solicitações ainda estão pendentes}}",
+	"ui.nativeBadge.pending": "Local Operator: as solicitações ainda estão pendentes"
+}

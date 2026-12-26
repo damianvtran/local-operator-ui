@@ -1,0 +1,8 @@
+{
+	"ui.chat.draft_target.aria_label": "Iniciar este chat com {target}. Escolha um agente ou equipe",
+	"ui.chat.draft_target.default_agent": "Agente padrão",
+	"ui.chat.draft_target.menu_heading": "Iniciar este chat com",
+	"ui.chat.draft_target.no_matches": "Nenhuma equipe ou agente encontrado",
+	"ui.chat.draft_target.recent_teams_group": "Equipes recentes",
+	"ui.chat.draft_target.search_placeholder": "Buscar equipes e agentes"
+}

@@ -1,0 +1,19 @@
+{
+	"ui.teamBridge.messageEdit.action": "메시지 수정",
+	"ui.teamBridge.messageEdit.save": "저장",
+	"ui.teamBridge.messageEdit.cancel": "취소",
+	"ui.teamBridge.messageEdit.edited": "(수정됨)",
+	"ui.teamBridge.messageEdit.edited_tooltip": "{time}에 수정됨",
+	"ui.teamBridge.messageEdit.no_notify_hint": "수정해도 새 알림은 가지 않아요.",
+	"ui.teamBridge.messageEdit.error.window_closed": "이 메시지는 더 이상 수정할 수 없어요. 수정 가능한 시간이 지났어요.",
+	"ui.teamBridge.messageEdit.error.conflict": "이 메시지가 다른 곳에서 변경됐어요. 아래에 최신 버전이 표시되고 입력한 내용은 그대로 유지돼요. 다시 저장하면 최신 버전이 입력한 내용으로 바뀌어요.",
+	"ui.teamBridge.messageEdit.error.not_permitted": "이 메시지는 수정할 수 없어요.",
+	"ui.teamBridge.messageEdit.error.failed": "수정 내용을 저장하지 못했어요. 다시 시도하세요.",
+	"ui.teamBridge.messageEdit.holds.edited_chip": "수정됨",
+	"ui.teamBridge.messageEdit.holds.superseded": "이 메시지가 보류된 뒤에 보낸 사람이 수정했어요. 대신 수정된 버전을 검토하세요.",
+	"ui.teamBridge.messageEdit.latest_label": "최신 버전",
+	"ui.teamBridge.messageEdit.saving": "저장 중…",
+	"ui.teamBridge.messageEdit.key_hint": "Enter 키: 저장, Shift+Enter 키: 줄바꿈, Esc 키: 취소",
+	"ui.teamBridge.messageEdit.action_named": "{author}의 메시지 수정, {time}에 보냄",
+	"ui.teamBridge.messageEdit.field_label": "{author}의 메시지 수정 중, {time}에 보냄"
+}

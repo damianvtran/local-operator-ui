@@ -1,0 +1,5 @@
+{
+	"ui.agents.detail.install.action.install_to_edit": "편집용으로 설치",
+	"ui.agents.detail.install.action.installing": "설치 중…",
+	"ui.agents.detail.install.error_generic": "에이전트를 설치하지 못했어요."
+}

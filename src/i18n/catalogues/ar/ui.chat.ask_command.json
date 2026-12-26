@@ -1,0 +1,20 @@
+{
+	"ui.chat.ask_command.copy": "نسخ",
+	"ui.chat.ask_command.dialog_caution": "قد تكون أوامر الوكيل خاطئة أو غير آمنة. اقرأ هذا الأمر قبل تشغيله.",
+	"ui.chat.ask_command.dialog_closed": "أُغلق هذا الطلب، لذا لا يمكن تشغيل الأمر منه.",
+	"ui.chat.ask_command.dialog_confirm": "تشغيل في الطرفية",
+	"ui.chat.ask_command.dialog_device_local": "يعمل في طرفية جديدة على هذا الكمبيوتر، داخل مجلدك الرئيسي.",
+	"ui.chat.ask_command.dialog_device_remote": "يعمل في طرفية جديدة على هذا الكمبيوتر، داخل مجلدك الرئيسي — وليس على {device} حيث يعمل الوكيل.",
+	"ui.chat.ask_command.dialog_device_remote_unnamed": "يعمل في طرفية جديدة على هذا الكمبيوتر، داخل مجلدك الرئيسي — وليس على الجهاز الذي يعمل عليه الوكيل.",
+	"ui.chat.ask_command.dialog_refused": "لم يعد من الممكن تشغيل هذا الأمر من هنا. لم يتم تشغيل شيء.",
+	"ui.chat.ask_command.dialog_title": "تشغيل هذا الأمر؟",
+	"ui.chat.ask_command.insert": "فتح في الطرفية",
+	"ui.chat.ask_command.insert_hint": "كتابته في طرفية جديدة دون تشغيله",
+	"ui.chat.ask_command.label": "الأمر المقترح",
+	"ui.chat.ask_command.notice_elsewhere": "يعمل الوكيل على {device}. يُشغَّل هذا هنا لا هناك.",
+	"ui.chat.ask_command.notice_elsewhere_unnamed": "يعمل الوكيل على جهاز آخر. يُشغَّل هذا هنا لا هناك.",
+	"ui.chat.ask_command.notice_target_unknown": "لا يحدد الطلب مكان تشغيل هذا الأمر، لذا لا يمكن تشغيله من هنا.",
+	"ui.chat.ask_command.notice_unplaced": "تعذّر التأكد من أن الوكيل يعمل على هذا الكمبيوتر، لذا لا يمكن تشغيله من هنا.",
+	"ui.chat.ask_command.run": "تشغيل…",
+	"ui.chat.ask_command.run_hint": "كتابته في طرفية جديدة وتشغيله، بعد تأكيدك"
+}

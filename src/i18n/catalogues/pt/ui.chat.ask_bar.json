@@ -1,0 +1,18 @@
+{
+	"ui.chat.ask_bar.region_label": "Perguntas do agente",
+	"ui.chat.ask_bar.prev_question": "Pergunta anterior",
+	"ui.chat.ask_bar.next_question": "Próxima pergunta",
+	"ui.chat.ask_bar.step_counter": "{current, number, ::group-off} / {total, number, ::group-off}",
+	"ui.chat.ask_bar.messages_since": "{count, plural, one {# mensagem desde a pergunta} other {# mensagens desde a pergunta}}",
+	"ui.chat.ask_bar.minimize": "Minimizar perguntas",
+	"ui.chat.ask_bar.expand": "Expandir perguntas",
+	"ui.chat.ask_bar.minimized_count": "{count, plural, one {# pergunta aguardando} other {# perguntas aguardando}}",
+	"ui.chat.ask_bar.minimized_one_preview": "1 pergunta aguardando — {preview}",
+	"ui.chat.ask_bar.back": "Voltar",
+	"ui.chat.ask_bar.next": "Avançar",
+	"ui.chat.ask_bar.submit": "Enviar",
+	"ui.chat.ask_bar.submit_all": "Enviar todas ({count, number, ::group-off})",
+	"ui.chat.ask_bar.submit_partial": "Enviar {count, number, ::group-off} respondidas",
+	"ui.chat.ask_bar.submitting": "Enviando…",
+	"ui.chat.ask_bar.dismiss_menu_label": "Opções de dispensa"
+}

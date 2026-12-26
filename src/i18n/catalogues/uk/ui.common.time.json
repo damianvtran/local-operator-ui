@@ -1,0 +1,9 @@
+{
+	"ui.common.time.yesterday_at": "Учора, {time}",
+	"ui.common.time.today_at": "Сьогодні, {time}",
+	"ui.common.time.yesterday": "Учора",
+	"ui.common.time.weekday_at": "{weekday}, {time}",
+	"ui.common.time.date_at": "{date}, {time}",
+	"ui.common.time.duration.under_minimum": "<{duration}",
+	"ui.common.time.duration.over_cap": "{duration}+"
+}

@@ -1,0 +1,17 @@
+{
+	"ui.music.label": "Música",
+	"ui.music.progress": "{completed}/{total} faixas concluídas",
+	"ui.music.cancel_warning": "O trabalho já iniciado em “{label}” ainda pode terminar e ser cobrado. Os resultados continuam disponíveis.",
+	"ui.music.track": "Faixa {index}",
+	"ui.music.failed": "Não foi possível gerar esta faixa.",
+	"ui.music.empty": "Nenhuma faixa foi retornada.",
+	"ui.music.queued": "Música na fila",
+	"ui.music.generating": "Gerando música…",
+	"ui.music.generating_tracks": "{count, plural, one {Gerando # faixa…} other {Gerando # faixas…}}",
+	"ui.music.modifying": "Modificando música…",
+	"ui.music.cancel_requested": "Cancelamento solicitado",
+	"ui.music.ready": "Música pronta",
+	"ui.music.job_failed": "A geração de música falhou.",
+	"ui.music.job_cancelled": "A geração de música foi cancelada.",
+	"ui.music.finished_after_cancel": "A música foi concluída antes de poder ser cancelada."
+}

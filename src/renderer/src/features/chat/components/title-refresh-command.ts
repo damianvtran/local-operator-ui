@@ -1,10 +1,8 @@
 import { t } from "@shared/i18n";
 import {
-	showErrorToast,
-	showInfoToast,
+	replaceActionErrorToast,
 	showWarningToast,
 } from "@shared/utils/toast-manager";
-import { useLayoutEffect } from "react";
 import { create } from "zustand";
 import {
 	isNativeAction,
@@ -17,23 +15,9 @@ const usePendingRefreshes = create<{ sessions: ReadonlySet<string> }>(() => ({
 	sessions: new Set(),
 }));
 
-// A header can be replaced while a request is pending. The toast channel is
-// shared, so only the presence of a current recipient matters, not which DOM
-// element started the request. Keep no receipts for conversations off screen.
-const shownHeaders = new Map<string, number>();
-
 export function useHeaderTitleRefreshPending(
 	sessionId: string | undefined,
 ): boolean {
-	useLayoutEffect(() => {
-		if (!sessionId) return;
-		shownHeaders.set(sessionId, (shownHeaders.get(sessionId) ?? 0) + 1);
-		return () => {
-			const count = shownHeaders.get(sessionId) ?? 0;
-			if (count > 1) shownHeaders.set(sessionId, count - 1);
-			else shownHeaders.delete(sessionId);
-		};
-	}, [sessionId]);
 	return usePendingRefreshes((state) =>
 		sessionId === undefined ? false : state.sessions.has(sessionId),
 	);
@@ -76,8 +60,16 @@ export async function refreshTitleFromHeader(sessionId: string): Promise<void> {
 	const request = startTitleRefresh(sessionId);
 	if (!request) return;
 	const { text, tone } = await request;
-	if (!text || !shownHeaders.has(sessionId)) return;
-	if (tone === "error") showErrorToast(text);
-	else if (tone === "warning") showWarningToast(text);
-	else showInfoToast(text);
+	// Rename success is silent (the new title arrives through the catalogue).
+	// Failure toasts carry the reason even when the user switched away mid-refresh
+	// and this header unmounted: the failure is still theirs to see.
+	// Explicit presses always get an answer: warning keeps its warning tone, and
+	// errors replace any prior rename error for this session rather than deduping.
+	if (tone === "error")
+		replaceActionErrorToast(
+			text || t("ui.chat.header_menu.rename_failed"),
+			`rename:${sessionId}`,
+		);
+	else if (tone === "warning")
+		showWarningToast(text || t("ui.chat.header_menu.rename_failed"));
 }

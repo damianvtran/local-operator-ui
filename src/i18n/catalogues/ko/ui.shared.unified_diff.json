@@ -1,0 +1,15 @@
+{
+	"ui.shared.unified_diff.accessible": "통합 diff. N 키는 다음 변경, P 키는 이전 변경",
+	"ui.shared.unified_diff.no_changes": "변경 사항 없음",
+	"ui.shared.unified_diff.changes": "{count, plural, other {변경 #개}}",
+	"ui.shared.unified_diff.stats_accessible": "추가된 줄 {added}개, 삭제된 줄 {removed}개",
+	"ui.shared.unified_diff.position": "변경 {total}개 중 {index}번째",
+	"ui.shared.unified_diff.previous": "이전 변경",
+	"ui.shared.unified_diff.previous_hint": "이전 변경(P)",
+	"ui.shared.unified_diff.next": "다음 변경",
+	"ui.shared.unified_diff.next_hint": "다음 변경(N)",
+	"ui.shared.unified_diff.show_unchanged": "{count, plural, other {변경 없는 줄 #개 표시}}",
+	"ui.shared.unified_diff.hide_unchanged": "{count, plural, other {변경 없는 줄 #개 숨기기}}",
+	"ui.shared.unified_diff.line_added": "추가됨:",
+	"ui.shared.unified_diff.line_removed": "삭제됨:"
+}

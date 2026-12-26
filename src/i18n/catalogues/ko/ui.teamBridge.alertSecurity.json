@@ -1,0 +1,23 @@
+{
+	"ui.teamBridge.alertSecurity.count_findings": "{count, plural, other {발견 항목 #개}}",
+	"ui.teamBridge.alertSecurity.count_targets": "{kind, select, repo {{count, plural, other {영향받은 저장소 #개}}} service {{count, plural, other {영향받은 서비스 #개}}} project {{count, plural, other {영향받은 프로젝트 #개}}} host {{count, plural, other {영향받은 호스트 #개}}} image {{count, plural, other {영향받은 이미지 #개}}} package {{count, plural, other {영향받은 패키지 #개}}} other {{count, plural, other {영향받은 대상 #개}}}}",
+	"ui.teamBridge.alertSecurity.count_actionable": "{count, plural, other {조치 가능 #개}}",
+	"ui.teamBridge.alertSecurity.count_informational": "{count, plural, other {참고용 #개}}",
+	"ui.teamBridge.alertSecurity.count_unlisted": "{count, plural, other {목록에 없는 항목 #개 더}}",
+	"ui.teamBridge.alertSecurity.severity": "{severity, select, critical {치명적} high {높음} medium {중간} low {낮음} info {정보} other {알 수 없는 심각도}}",
+	"ui.teamBridge.alertSecurity.severity_breakdown": "심각도별 발견 항목",
+	"ui.teamBridge.alertSecurity.targets_heading": "{kind, select, repo {영향받은 저장소} service {영향받은 서비스} project {영향받은 프로젝트} host {영향받은 호스트} image {영향받은 이미지} package {영향받은 패키지} other {영향받은 대상}}",
+	"ui.teamBridge.alertSecurity.target_unnamed": "이름 없는 대상",
+	"ui.teamBridge.alertSecurity.target_actionable": "조치 가능",
+	"ui.teamBridge.alertSecurity.show_more_targets": "{kind, select, repo {{count, plural, other {저장소 #개 더 보기}}} service {{count, plural, other {서비스 #개 더 보기}}} project {{count, plural, other {프로젝트 #개 더 보기}}} host {{count, plural, other {호스트 #개 더 보기}}} image {{count, plural, other {이미지 #개 더 보기}}} package {{count, plural, other {패키지 #개 더 보기}}} other {{count, plural, other {대상 #개 더 보기}}}}",
+	"ui.teamBridge.alertSecurity.show_informational_targets": "{kind, select, repo {{count, plural, other {참고용 저장소 #개 보기}}} service {{count, plural, other {참고용 서비스 #개 보기}}} project {{count, plural, other {참고용 프로젝트 #개 보기}}} host {{count, plural, other {참고용 호스트 #개 보기}}} image {{count, plural, other {참고용 이미지 #개 보기}}} package {{count, plural, other {참고용 패키지 #개 보기}}} other {{count, plural, other {참고용 대상 #개 보기}}}}",
+	"ui.teamBridge.alertSecurity.hide_informational": "참고용 항목 숨기기",
+	"ui.teamBridge.alertSecurity.show_more_findings": "{count, plural, other {발견 항목 #개 더 보기}}",
+	"ui.teamBridge.alertSecurity.show_informational_findings": "{count, plural, other {참고용 발견 항목 #개 보기}}",
+	"ui.teamBridge.alertSecurity.show_fewer": "접기",
+	"ui.teamBridge.alertSecurity.labelled_target": "{label}, {target}",
+	"ui.teamBridge.alertSecurity.raw_show": "원시 메타데이터 표시",
+	"ui.teamBridge.alertSecurity.raw_hide": "원시 메타데이터 숨기기",
+	"ui.teamBridge.alertSecurity.raw_label": "원시 알림 메타데이터",
+	"ui.teamBridge.alertSecurity.resolved_note": "이 알림이 해결되기 전에 보고된 내용"
+}

@@ -1,0 +1,15 @@
+{
+	"ui.shared.unified_diff.accessible": "Diff unificado; pressione N para a próxima alteração e P para a anterior",
+	"ui.shared.unified_diff.no_changes": "Sem alterações",
+	"ui.shared.unified_diff.changes": "{count, plural, one {# alteração} other {# alterações}}",
+	"ui.shared.unified_diff.stats_accessible": "Linhas adicionadas: {added}; linhas removidas: {removed}",
+	"ui.shared.unified_diff.position": "Alteração {index} de {total}",
+	"ui.shared.unified_diff.previous": "Alteração anterior",
+	"ui.shared.unified_diff.previous_hint": "Alteração anterior (P)",
+	"ui.shared.unified_diff.next": "Próxima alteração",
+	"ui.shared.unified_diff.next_hint": "Próxima alteração (N)",
+	"ui.shared.unified_diff.show_unchanged": "{count, plural, one {Mostrar # linha inalterada} other {Mostrar # linhas inalteradas}}",
+	"ui.shared.unified_diff.hide_unchanged": "{count, plural, one {Ocultar # linha inalterada} other {Ocultar # linhas inalteradas}}",
+	"ui.shared.unified_diff.line_added": "Adicionada:",
+	"ui.shared.unified_diff.line_removed": "Removida:"
+}

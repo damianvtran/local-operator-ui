@@ -1,0 +1,8 @@
+{
+	"ui.chat.status.credential_refused": "실행 중인 서버가 이 앱의 자격 증명을 거부해서 로그인, 설정, 슬래시 명령을 사용할 수 없어요.",
+	"ui.chat.status.degraded": "서버 응답이 느려요. 메시지는 대기열에 있어요.",
+	"ui.chat.status.internet_offline": "이 기기는 오프라인이에요. 전송은 연결될 때까지 기다려요.",
+	"ui.chat.status.unreachable": "Local Operator 서버에 연결할 수 없어요. 전송은 연결될 때까지 기다려요.",
+	"ui.chat.status.updating": "Local Operator 서버를 업데이트하는 중이에요. 곧 다시 연결돼요.",
+	"ui.chat.status.pill_aria": "연결 상태: {title}{hasOutcome, select, yes { {outcome}} other {}} 세부 정보 보기"
+}

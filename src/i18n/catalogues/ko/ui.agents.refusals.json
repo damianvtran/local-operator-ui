@@ -1,0 +1,18 @@
+{
+	"ui.agents.refusals.name_taken": "“{name}” 이름의 에이전트가 이미 있어요. 다른 이름을 입력하거나, 기존 에이전트를 열어 변경하세요.",
+	"ui.agents.refusals.name_grammar": "이름에는 공백이나 슬래시를 쓸 수 없어요.",
+	"ui.agents.refusals.effort_unavailable": "“{tier}” 등급은 구성된 모델 등급이 아니에요. inherit 값을 사용하거나 설정에서 해당 등급을 추가하세요.",
+	"ui.agents.refusals.team_name_bound": "팀 이름은 1-64자예요.",
+	"ui.agents.refusals.missing_manager": "이 기기에는 “{name}” 에이전트나 팀이 없어요.",
+	"ui.agents.refusals.missing_member": "이 기기에는 “{name}” 에이전트나 팀이 없어요.",
+	"ui.agents.refusals.team_nesting": "그 팀은 중첩이 너무 깊어지거나 자기 자신을 포함하게 돼요. 멤버를 확인하세요.",
+	"ui.agents.refusals.class.label.proactive": "능동형",
+	"ui.agents.refusals.class.label.reactive": "반응형",
+	"ui.agents.refusals.class.meaning.proactive": "먼저 메시지를 보낼 수 있어요. 메시지를 보낸 뒤 답장을 몇 분 기다리고, 정해진 횟수만큼 간격을 늘려 가며 다시 알린 다음 답을 기다려요. 자체 일정에 따라 스스로 깨어날 수도 있어요.",
+	"ui.agents.refusals.class.meaning.reactive": "메시지를 보내면 답해요. 다시 알리지 않고, 자체 일정에 따라 스스로 깨어나지도 않아요.",
+	"ui.agents.refusals.class.effect.proactive": "이 설정을 끄면 다시 알림과 예약 깨우기가 중지돼요. 메시지를 보내면 계속 답해요.",
+	"ui.agents.refusals.class.effect.reactive": "이 설정을 켜면 먼저 메시지를 보낼 수 있어요. 답장을 몇 분 기다리고, 정해진 횟수까지 다시 알리며, 자체 일정에 따라 깨어날 수도 있어요. 메시지를 보내면 계속 답해요.",
+	"ui.agents.refusals.class.install_disclosure": "이 에이전트는 앱에 포함되어 있고 아직 자체 사본이 없어요. 그래서 전환하면 먼저 설치한 뒤(같은 에이전트, 같은 지침이며 이제 편집할 수 있어요) 유형을 설정해요.",
+	"ui.agents.refusals.class.error.no_reason": "백엔드가 이유를 알려 주지 않았어요. 전환을 다시 시도하세요.",
+	"ui.agents.refusals.class.error.install_landed": "{reason} 설치는 완료됐으니 이제 에이전트를 편집할 수 있어요."
+}

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-pfa-ko-ui_settings",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "date": "2026-12-25",
+  "locale": "ko",
+  "namespace": "ui.settings",
+  "status": "passed",
+  "sha256": {
+    "en": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+    "ko": "085c1adf3d8a8d1c3b61f5859ea888b23084f8b444432b34b14ef271de6a2022"
+  },
+  "en_sha256": "92d444b2926398c1b51edd064798cbd3313c17f9940fa2f2cbcc4733541bd06a",
+  "target_sha256": "085c1adf3d8a8d1c3b61f5859ea888b23084f8b444432b34b14ef271de6a2022",
+  "findings": [],
+  "method": "Fresh independent native post-fix i18n-auditor pass (job 95dcf51dfcd8, actual served model openrouter/moonshotai/kimi-k3.2-flash) after Aida ko parameter grammar updates. Auditor read the namespace file on disk and reported 0 finding(s) (0 blocker, 0 major). Receipt carries the auditor's findings array verbatim and binds current UTF-8 file hashes."
+}

@@ -1,0 +1,3 @@
+{
+	"ui.notifications.operation.progress": "{changed, number}개 변경됨 · {skipped, number}개 건너뜀 · {pending, number}개 확인 안 됨"
+}

@@ -56,6 +56,11 @@ test("every shipped language renders from its real device tag", () => {
 		["vi-VN", "vi"],
 		["zh-Hans", "zh-CN"],
 		["zh-SG", "zh-CN"],
+		["ar-SA", "ar"],
+		["ko-KR", "ko"],
+		["pt-BR", "pt"],
+		["pt-PT", "pt"],
+		["uk-UA", "uk"],
 	]) {
 		const rendered = messages.translate(KEY, {}, device);
 		assert.notEqual(rendered, english, `${device} rendered English`);
@@ -83,9 +88,23 @@ test("the active locale is what renders, and the backend's answer still wins", (
 	assert.equal(locale.currentLocale(), "fr-FR");
 	assert.equal(messages.t(KEY), messages.translate(KEY, {}, "fr"));
 
-	// Unsupported device tag: the source locale, not a stale one.
+	// Supported regional device tag: resolves to its language's catalogue.
 	locale.setLocale("pt-BR");
-	assert.equal(messages.t(KEY), messages.translate(KEY, {}, "en"));
+	assert.equal(locale.currentLocale(), "pt-BR");
+	assert.equal(messages.t(KEY), messages.translate(KEY, {}, "pt"));
+	assert.equal(messages.t(KEY), "Configurações");
+	assert.notEqual(messages.t(KEY), messages.translate(KEY, {}, "en"));
+
+	// Genuinely unsupported device tag: the source locale, not a stale one.
+	for (const unsupported of ["de-DE", "ja-JP"]) {
+		locale.setLocale(unsupported);
+		assert.equal(locale.currentLocale(), unsupported);
+		assert.equal(
+			messages.t(KEY),
+			messages.translate(KEY, {}, "en"),
+			unsupported,
+		);
+	}
 
 	/*
 	 * BACKEND TRUTH WINS AFTER NEGOTIATION. The canonicalisation is the

@@ -1,0 +1,17 @@
+{
+	"ui.chat.attachment_refusal.cannot_upload": "이 창에서는 파일 업로드를 지원하지 않아요",
+	"ui.chat.attachment_refusal.clause.read": "{name} 파일을 읽지 못했어요(이동되었거나 삭제되었을 수 있어요)",
+	"ui.chat.attachment_refusal.clause.remote": "{name} 파일을 첨부할 수 없어요(이 대화는 다른 기기 소유이고, 파일은 이 기기의 대화에만 첨부할 수 있어요)",
+	"ui.chat.attachment_refusal.clause.upload": "{name} 파일을 첨부하지 못했어요",
+	"ui.chat.attachment_refusal.clause.upload_reason": "{name} 파일을 첨부하지 못했어요({reason})",
+	"ui.chat.attachment_refusal.files_many": "이 초안에는 파일이 {total, number}개 있는데 메시지 하나에는 최대 {cap, number}개까지 담을 수 있어서 메시지를 보내지 못했어요. 파일 {dropped, number}개를 제거하거나 두 번째 메시지로 나눠 보내세요.",
+	"ui.chat.attachment_refusal.files_one": "이 초안에는 파일이 {total, number}개 있는데 메시지 하나에는 최대 {cap, number}개까지 담을 수 있어서 메시지를 보내지 못했어요. 초과한 파일을 제거하거나 두 번째 메시지로 보내세요.",
+	"ui.chat.attachment_refusal.images_many": "이 초안에는 이미지가 {total, number}개 있는데 메시지 하나에는 최대 {cap, number}개까지 담을 수 있어서 메시지를 보내지 못했어요. 이미지 {dropped, number}개를 제거하거나 두 번째 메시지로 나눠 보내세요.",
+	"ui.chat.attachment_refusal.images_one": "이 초안에는 이미지가 {total, number}개 있는데 메시지 하나에는 최대 {cap, number}개까지 담을 수 있어서 메시지를 보내지 못했어요. 초과한 이미지를 제거하거나 두 번째 메시지로 보내세요.",
+	"ui.chat.attachment_refusal.mixed_many": "{clauses}. 그래서 이 메시지를 보내지 못했어요. 다시 첨부하거나 초안에서 제거하세요.",
+	"ui.chat.attachment_refusal.mixed_one": "{clauses}. 그래서 이 메시지를 보내지 못했어요. 다시 첨부하거나 초안에서 제거하세요.",
+	"ui.chat.attachment_refusal.read_many": "{names} 파일을 읽지 못했어요(이동되었거나 삭제되었을 수 있어요). 그래서 이 메시지를 보내지 못했어요. 다시 첨부하거나 초안에서 제거하세요.",
+	"ui.chat.attachment_refusal.read_one": "{name} 파일을 읽지 못했어요(이동되었거나 삭제되었을 수 있어요). 그래서 이 메시지를 보내지 못했어요. 다시 첨부하거나 초안에서 제거하세요.",
+	"ui.chat.attachment_refusal.remote_many": "{names} 파일을 첨부할 수 없어요. 이 대화는 다른 기기 소유이고, 파일은 이 기기의 대화에만 첨부할 수 있어요. 파일 없이 메시지를 보내거나 여기서 대화를 새로 시작하세요.",
+	"ui.chat.attachment_refusal.remote_one": "{name} 파일을 첨부할 수 없어요. 이 대화는 다른 기기 소유이고, 파일은 이 기기의 대화에만 첨부할 수 있어요. 파일 없이 메시지를 보내거나 여기서 대화를 새로 시작하세요."
+}

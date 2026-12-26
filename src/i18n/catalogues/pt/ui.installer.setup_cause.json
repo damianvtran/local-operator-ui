@@ -1,0 +1,10 @@
+{
+	"ui.installer.setup_cause.disk_full": "Este computador ficou sem espaço em disco durante a configuração do backend. Libere espaço e tente novamente.",
+	"ui.installer.setup_cause.clock_or_expired": "O Local Operator interpretou o certificado do índice de pacotes como expirado ou ainda não válido. Normalmente a causa é um relógio incorreto: verifique a data e a hora desta máquina e tente novamente; se o relógio estiver certo, o próprio certificado expirou e o responsável pelo índice precisa renová-lo.",
+	"ui.installer.setup_cause.tls_interception": "O Local Operator não conseguiu verificar a conexão segura com o índice de pacotes, o que geralmente indica uma rede que a inspeciona (um proxy ou firewall corporativo). Peça ao suporte de TI o certificado raiz e adicione-o ao repositório de certificados do sistema — este aplicativo já confia nesse repositório — e tente novamente.",
+	"ui.installer.setup_cause.unreachable": "O Local Operator não conseguiu acessar o índice de pacotes, o que geralmente é causado pela rede ou por um proxy. Verifique a conexão e tente novamente.",
+	"ui.installer.setup_cause.locked": "Outra cópia do Local Operator está configurando o backend neste momento. Tente novamente em instantes.",
+	"ui.installer.setup_cause.dependency_conflict": "Um conflito de dependências de pacotes Python impediu a instalação ou a inicialização do backend. Tente a configuração novamente para baixar um conjunto novo e compatível de pacotes.",
+	"ui.installer.setup_cause.not_started": "O backend foi instalado, mas não iniciou corretamente. Tente a configuração novamente, verifique se um antivírus ou software de segurança o bloqueou ou abra os logs de configuração para ver detalhes.",
+	"ui.installer.setup_cause.file_missing": "Um arquivo necessário para a configuração estava ausente, o que normalmente significa que o download ou a cópia não terminou. Tente a configuração novamente, verifique as permissões do disco ou o software de segurança, ou abra os logs de configuração para ver detalhes."
+}

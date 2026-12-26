@@ -21,6 +21,218 @@
  * file itself to be part of the contract.
  */
 
+import arUiAgentMessages from "./catalogues/ar/ui.agentMessages.json";
+import arUiAgentMessagesSettings from "./catalogues/ar/ui.agentMessages.settings.json";
+import arUiAgentsAvatar from "./catalogues/ar/ui.agents.avatar.json";
+import arUiAgentsConfig from "./catalogues/ar/ui.agents.config.json";
+import arUiAgentsDescriptions from "./catalogues/ar/ui.agents.descriptions.json";
+import arUiAgentsDetailInstall from "./catalogues/ar/ui.agents.detail.install.json";
+import arUiAgentsDetail from "./catalogues/ar/ui.agents.detail.json";
+import arUiAgentsDetailOrigin from "./catalogues/ar/ui.agents.detail.origin.json";
+import arUiAgentsDetailReadState from "./catalogues/ar/ui.agents.detail.read_state.json";
+import arUiAgentsDialogs from "./catalogues/ar/ui.agents.dialogs.json";
+import arUiAgents from "./catalogues/ar/ui.agents.json";
+import arUiAgentsModels from "./catalogues/ar/ui.agents.models.json";
+import arUiAgentsNavigation from "./catalogues/ar/ui.agents.navigation.json";
+import arUiAgentsPages from "./catalogues/ar/ui.agents.pages.json";
+import arUiAgentsPending from "./catalogues/ar/ui.agents.pending.json";
+import arUiAgentsPendingBulk from "./catalogues/ar/ui.agents.pending_bulk.json";
+import arUiAgentsProposals from "./catalogues/ar/ui.agents.proposals.json";
+import arUiAgentsPublication from "./catalogues/ar/ui.agents.publication.json";
+import arUiAgentsRefusals from "./catalogues/ar/ui.agents.refusals.json";
+import arUiAgentsRouting from "./catalogues/ar/ui.agents.routing.json";
+import arUiAgentsSettings from "./catalogues/ar/ui.agents.settings.json";
+import arUiAgentsSkills from "./catalogues/ar/ui.agents.skills.json";
+import arUiAgentsStarters from "./catalogues/ar/ui.agents.starters.json";
+import arUiAgentsTeams from "./catalogues/ar/ui.agents.teams.json";
+import arUiAgentsUpload from "./catalogues/ar/ui.agents.upload.json";
+import arUiBrowserAttention from "./catalogues/ar/ui.browser.attention.json";
+import arUiBrowserChrome from "./catalogues/ar/ui.browser.chrome.json";
+import arUiBrowserErrors from "./catalogues/ar/ui.browser.errors.json";
+import arUiBrowserExtensions from "./catalogues/ar/ui.browser.extensions.json";
+import arUiBrowser from "./catalogues/ar/ui.browser.json";
+import arUiBrowserMediaAccess from "./catalogues/ar/ui.browser.media_access.json";
+import arUiBrowserMediaPermission from "./catalogues/ar/ui.browser.media_permission.json";
+import arUiBrowserPresence from "./catalogues/ar/ui.browser.presence.json";
+import arUiCanvas from "./catalogues/ar/ui.canvas.json";
+import arUiCanvasProjects from "./catalogues/ar/ui.canvas.projects.json";
+import arUiCanvasSide from "./catalogues/ar/ui.canvas.side.json";
+import arUiChatAnalytics from "./catalogues/ar/ui.chat.analytics.json";
+import arUiChatApproval from "./catalogues/ar/ui.chat.approval.json";
+import arUiChatAside from "./catalogues/ar/ui.chat.aside.json";
+import arUiChatAskAnswer from "./catalogues/ar/ui.chat.ask_answer.json";
+import arUiChatAskAttest from "./catalogues/ar/ui.chat.ask_attest.json";
+import arUiChatAskBar from "./catalogues/ar/ui.chat.ask_bar.json";
+import arUiChatAskCommand from "./catalogues/ar/ui.chat.ask_command.json";
+import arUiChatAskPanel from "./catalogues/ar/ui.chat.ask_panel.json";
+import arUiChatAskQueue from "./catalogues/ar/ui.chat.ask_queue.json";
+import arUiChatAsks from "./catalogues/ar/ui.chat.asks.json";
+import arUiChatAttachmentRefusal from "./catalogues/ar/ui.chat.attachment_refusal.json";
+import arUiChatAttachments from "./catalogues/ar/ui.chat.attachments.json";
+import arUiChatBridgeReceipt from "./catalogues/ar/ui.chat.bridgeReceipt.json";
+import arUiChatCanonical from "./catalogues/ar/ui.chat.canonical.json";
+import arUiChatClippedRow from "./catalogues/ar/ui.chat.clipped_row.json";
+import arUiChatCommentaryActions from "./catalogues/ar/ui.chat.commentary_actions.json";
+import arUiChatComposer from "./catalogues/ar/ui.chat.composer.json";
+import arUiChatComposerMedia from "./catalogues/ar/ui.chat.composer_media.json";
+import arUiChatComposerNotes from "./catalogues/ar/ui.chat.composer_notes.json";
+import arUiChatCondensedSpan from "./catalogues/ar/ui.chat.condensed_span.json";
+import arUiChatCredentialNotice from "./catalogues/ar/ui.chat.credential_notice.json";
+import arUiChatDevice from "./catalogues/ar/ui.chat.device.json";
+import arUiChatDeviceMove from "./catalogues/ar/ui.chat.device_move.json";
+import arUiChatDialogs from "./catalogues/ar/ui.chat.dialogs.json";
+import arUiChatDirectory from "./catalogues/ar/ui.chat.directory.json";
+import arUiChatDraftTarget from "./catalogues/ar/ui.chat.draft_target.json";
+import arUiChatFastMode from "./catalogues/ar/ui.chat.fast_mode.json";
+import arUiChatForkPoint from "./catalogues/ar/ui.chat.fork_point.json";
+import arUiChatHeader from "./catalogues/ar/ui.chat.header.json";
+import arUiChatHeaderMenu from "./catalogues/ar/ui.chat.header_menu.json";
+import arUiChatInlineChart from "./catalogues/ar/ui.chat.inline_chart.json";
+import arUiChatInterrupt from "./catalogues/ar/ui.chat.interrupt.json";
+import arUiChat from "./catalogues/ar/ui.chat.json";
+import arUiChatLiveUpdates from "./catalogues/ar/ui.chat.live_updates.json";
+import arUiChatMessageBudget from "./catalogues/ar/ui.chat.message_budget.json";
+import arUiChatMoveCwd from "./catalogues/ar/ui.chat.move_cwd.json";
+import arUiChatOverview from "./catalogues/ar/ui.chat.overview.json";
+import arUiChatPageChrome from "./catalogues/ar/ui.chat.page_chrome.json";
+import arUiChatPickers from "./catalogues/ar/ui.chat.pickers.json";
+import arUiChatQuotaResend from "./catalogues/ar/ui.chat.quota_resend.json";
+import arUiChatRadientSession from "./catalogues/ar/ui.chat.radient_session.json";
+import arUiChatReadAck from "./catalogues/ar/ui.chat.read_ack.json";
+import arUiChatRemoteCompute from "./catalogues/ar/ui.chat.remote_compute.json";
+import arUiChatResponseActions from "./catalogues/ar/ui.chat.response_actions.json";
+import arUiChatRunControls from "./catalogues/ar/ui.chat.run_controls.json";
+import arUiChatRunDetails from "./catalogues/ar/ui.chat.run_details.json";
+import arUiChatSessionMention from "./catalogues/ar/ui.chat.session_mention.json";
+import arUiChatSessionReadout from "./catalogues/ar/ui.chat.session_readout.json";
+import arUiChatSessionSpend from "./catalogues/ar/ui.chat.session_spend.json";
+import arUiChatSettingsIntents from "./catalogues/ar/ui.chat.settings_intents.json";
+import arUiChatSidebar from "./catalogues/ar/ui.chat.sidebar.json";
+import arUiChatSidebarRowBg from "./catalogues/ar/ui.chat.sidebar.row.bg.json";
+import arUiChatSidebarNotes from "./catalogues/ar/ui.chat.sidebar_notes.json";
+import arUiChatSidebarView from "./catalogues/ar/ui.chat.sidebar_view.json";
+import arUiChatSlash from "./catalogues/ar/ui.chat.slash.json";
+import arUiChatStatus from "./catalogues/ar/ui.chat.status.json";
+import arUiChatTagDialogs from "./catalogues/ar/ui.chat.tag_dialogs.json";
+import arUiChatTagGroups from "./catalogues/ar/ui.chat.tag_groups.json";
+import arUiChatTagMode from "./catalogues/ar/ui.chat.tag_mode.json";
+import arUiChatTags from "./catalogues/ar/ui.chat.tags.json";
+import arUiChatThreadSearch from "./catalogues/ar/ui.chat.thread_search.json";
+import arUiChatTrace from "./catalogues/ar/ui.chat.trace.json";
+import arUiChatTranscriptCopy from "./catalogues/ar/ui.chat.transcript_copy.json";
+import arUiChatUsageReset from "./catalogues/ar/ui.chat.usage_reset.json";
+import arUiChatUserTurn from "./catalogues/ar/ui.chat.user_turn.json";
+import arUiChatVoice from "./catalogues/ar/ui.chat.voice.json";
+import arUiCodeReview from "./catalogues/ar/ui.code_review.json";
+import arUiCommandPalette from "./catalogues/ar/ui.command_palette.json";
+import arUiCommonAccount from "./catalogues/ar/ui.common.account.json";
+import arUiCommonActions from "./catalogues/ar/ui.common.actions.json";
+import arUiCommonBackendStartup from "./catalogues/ar/ui.common.backend_startup.json";
+import arUiCommonConnection from "./catalogues/ar/ui.common.connection.json";
+import arUiCommonEditing from "./catalogues/ar/ui.common.editing.json";
+import arUiCommonErrors from "./catalogues/ar/ui.common.errors.json";
+import arUiCommonFileActions from "./catalogues/ar/ui.common.file_actions.json";
+import arUiCommonForms from "./catalogues/ar/ui.common.forms.json";
+import arUiCommonLayout from "./catalogues/ar/ui.common.layout.json";
+import arUiCommonLoading from "./catalogues/ar/ui.common.loading.json";
+import arUiCommonModels from "./catalogues/ar/ui.common.models.json";
+import arUiCommonSpeech from "./catalogues/ar/ui.common.speech.json";
+import arUiCommonTime from "./catalogues/ar/ui.common.time.json";
+import arUiCommonUpdates from "./catalogues/ar/ui.common.updates.json";
+import arUiCommonViewer from "./catalogues/ar/ui.common.viewer.json";
+import arUiCommunity from "./catalogues/ar/ui.community.json";
+import arUiComputer from "./catalogues/ar/ui.computer.json";
+import arUiConsoleErrors from "./catalogues/ar/ui.console.errors.json";
+import arUiConsole from "./catalogues/ar/ui.console.json";
+import arUiGuard from "./catalogues/ar/ui.guard.json";
+import arUiGuardRequest from "./catalogues/ar/ui.guardRequest.json";
+import arUiHubAdoption from "./catalogues/ar/ui.hub.adoption.json";
+import arUiHubCard from "./catalogues/ar/ui.hub.card.json";
+import arUiHubComments from "./catalogues/ar/ui.hub.comments.json";
+import arUiHubDetail from "./catalogues/ar/ui.hub.detail.json";
+import arUiHub from "./catalogues/ar/ui.hub.json";
+import arUiHubPages from "./catalogues/ar/ui.hub.pages.json";
+import arUiHubTaxonomy from "./catalogues/ar/ui.hub.taxonomy.json";
+import arUiHubTeams from "./catalogues/ar/ui.hub.teams.json";
+import arUiHubUpdates from "./catalogues/ar/ui.hub.updates.json";
+import arUiHubViewer from "./catalogues/ar/ui.hub.viewer.json";
+import arUiInstaller from "./catalogues/ar/ui.installer.json";
+import arUiInstallerSetupCause from "./catalogues/ar/ui.installer.setup_cause.json";
+import arUiLibraryErrors from "./catalogues/ar/ui.library.errors.json";
+import arUiLibrary from "./catalogues/ar/ui.library.json";
+import arUiMediaJobs from "./catalogues/ar/ui.media_jobs.json";
+import arUiMeshErrors from "./catalogues/ar/ui.mesh.errors.json";
+import arUiMesh from "./catalogues/ar/ui.mesh.json";
+import arUiMiniView from "./catalogues/ar/ui.miniView.json";
+import arUiMusicJobStatus from "./catalogues/ar/ui.music.job_status.json";
+import arUiMusic from "./catalogues/ar/ui.music.json";
+import arUiNativeBadge from "./catalogues/ar/ui.nativeBadge.json";
+import arUiNotices from "./catalogues/ar/ui.notices.json";
+import arUiNotificationsBulk from "./catalogues/ar/ui.notifications.bulk.json";
+import arUiNotificationsBulkUpdates from "./catalogues/ar/ui.notifications.bulk_updates.json";
+import arUiNotifications from "./catalogues/ar/ui.notifications.json";
+import arUiNotificationsOperation from "./catalogues/ar/ui.notifications.operation.json";
+import arUiOnboarding from "./catalogues/ar/ui.onboarding.json";
+import arUiOwnerAudit from "./catalogues/ar/ui.ownerAudit.json";
+import arUiPhonePairing from "./catalogues/ar/ui.phone_pairing.json";
+import arUiPluginsDescriptions from "./catalogues/ar/ui.plugins.descriptions.json";
+import arUiPlugins from "./catalogues/ar/ui.plugins.json";
+import arUiPresence from "./catalogues/ar/ui.presence.json";
+import arUiProjects from "./catalogues/ar/ui.projects.json";
+import arUiProvidersBedrock from "./catalogues/ar/ui.providers.bedrock.json";
+import arUiProviders from "./catalogues/ar/ui.providers.json";
+import arUiProvidersStoredKey from "./catalogues/ar/ui.providers.stored_key.json";
+import arUiRecovery from "./catalogues/ar/ui.recovery.json";
+import arUiSchedulesErrors from "./catalogues/ar/ui.schedules.errors.json";
+import arUiSchedules from "./catalogues/ar/ui.schedules.json";
+import arUiSchedulesMonitors from "./catalogues/ar/ui.schedules.monitors.json";
+import arUiSettingsAccount from "./catalogues/ar/ui.settings.account.json";
+import arUiSettingsAppearanceEditor from "./catalogues/ar/ui.settings.appearance.editor.json";
+import arUiSettingsAppearanceFontFamily from "./catalogues/ar/ui.settings.appearance.font_family.json";
+import arUiSettingsAppearanceFontSize from "./catalogues/ar/ui.settings.appearance.font_size.json";
+import arUiSettingsAppearance from "./catalogues/ar/ui.settings.appearance.json";
+import arUiSettingsAppearanceWindowGlass from "./catalogues/ar/ui.settings.appearance.window_glass.json";
+import arUiSettingsConfiguration from "./catalogues/ar/ui.settings.configuration.json";
+import arUiSettingsImports from "./catalogues/ar/ui.settings.imports.json";
+import arUiSettingsIntegrations from "./catalogues/ar/ui.settings.integrations.json";
+import arUiSettings from "./catalogues/ar/ui.settings.json";
+import arUiSettingsModelDefaultEffort from "./catalogues/ar/ui.settings.model.default_effort.json";
+import arUiSettingsModel from "./catalogues/ar/ui.settings.model.json";
+import arUiSettingsModelProviderCallout from "./catalogues/ar/ui.settings.model.provider_callout.json";
+import arUiSettingsNavigation from "./catalogues/ar/ui.settings.navigation.json";
+import arUiSettingsNotifications from "./catalogues/ar/ui.settings.notifications.json";
+import arUiSettingsOvernightUpdates from "./catalogues/ar/ui.settings.overnight_updates.json";
+import arUiSettingsPrivacy from "./catalogues/ar/ui.settings.privacy.json";
+import arUiSettingsSearch from "./catalogues/ar/ui.settings.search.json";
+import arUiSettingsShortcuts from "./catalogues/ar/ui.settings.shortcuts.json";
+import arUiSettingsSpeech from "./catalogues/ar/ui.settings.speech.json";
+import arUiSettingsSpeechProvider from "./catalogues/ar/ui.settings.speech.provider.json";
+import arUiSettingsUpdates from "./catalogues/ar/ui.settings.updates.json";
+import arUiSettingsVoice from "./catalogues/ar/ui.settings.voice.json";
+import arUiSharedUnifiedDiff from "./catalogues/ar/ui.shared.unified_diff.json";
+import arUiShell from "./catalogues/ar/ui.shell.json";
+import arUiShellMenubar from "./catalogues/ar/ui.shell.menubar.json";
+import arUiShellRail from "./catalogues/ar/ui.shell.rail.json";
+import arUiTeamBridgeAlertSecurity from "./catalogues/ar/ui.teamBridge.alertSecurity.json";
+import arUiTeamBridgeAlerts from "./catalogues/ar/ui.teamBridge.alerts.json";
+import arUiTeamBridgeApprovals from "./catalogues/ar/ui.teamBridge.approvals.json";
+import arUiTeamBridgeArchive from "./catalogues/ar/ui.teamBridge.archive.json";
+import arUiTeamBridgeEdit from "./catalogues/ar/ui.teamBridge.edit.json";
+import arUiTeamBridgeHolds from "./catalogues/ar/ui.teamBridge.holds.json";
+import arUiTeamBridgeHoldsBatch from "./catalogues/ar/ui.teamBridge.holdsBatch.json";
+import arUiTeamBridge from "./catalogues/ar/ui.teamBridge.json";
+import arUiTeamBridgeLeave from "./catalogues/ar/ui.teamBridge.leave.json";
+import arUiTeamBridgeMessageEdit from "./catalogues/ar/ui.teamBridge.messageEdit.json";
+import arUiTeamBridgeRename from "./catalogues/ar/ui.teamBridge.rename.json";
+import arUiTeamBridgeThreadRow from "./catalogues/ar/ui.teamBridge.threadRow.json";
+import arUiTeamBridgeTransferDetails from "./catalogues/ar/ui.teamBridge.transferDetails.json";
+import arUiTeamBridgeVault from "./catalogues/ar/ui.teamBridge.vault.json";
+import arUiTeamBridgeCrossing from "./catalogues/ar/ui.teamBridgeCrossing.json";
+import arUiTeamBridgeTrial from "./catalogues/ar/ui.teamBridgeTrial.json";
+import arUiUpdatesDiskImage from "./catalogues/ar/ui.updates.disk_image.json";
+import arUiUpdatesPanel from "./catalogues/ar/ui.updates.panel.json";
+import arUiUpdatesService from "./catalogues/ar/ui.updates.service.json";
+import arUiUpdatesStatus from "./catalogues/ar/ui.updates.status.json";
 import enUiAgentMessages from "./catalogues/en/ui.agentMessages.json";
 import enUiAgentMessagesSettings from "./catalogues/en/ui.agentMessages.settings.json";
 import enUiAgentsAvatar from "./catalogues/en/ui.agents.avatar.json";
@@ -869,6 +1081,430 @@ import hiUiUpdatesDiskImage from "./catalogues/hi/ui.updates.disk_image.json";
 import hiUiUpdatesPanel from "./catalogues/hi/ui.updates.panel.json";
 import hiUiUpdatesService from "./catalogues/hi/ui.updates.service.json";
 import hiUiUpdatesStatus from "./catalogues/hi/ui.updates.status.json";
+import koUiAgentMessages from "./catalogues/ko/ui.agentMessages.json";
+import koUiAgentMessagesSettings from "./catalogues/ko/ui.agentMessages.settings.json";
+import koUiAgentsAvatar from "./catalogues/ko/ui.agents.avatar.json";
+import koUiAgentsConfig from "./catalogues/ko/ui.agents.config.json";
+import koUiAgentsDescriptions from "./catalogues/ko/ui.agents.descriptions.json";
+import koUiAgentsDetailInstall from "./catalogues/ko/ui.agents.detail.install.json";
+import koUiAgentsDetail from "./catalogues/ko/ui.agents.detail.json";
+import koUiAgentsDetailOrigin from "./catalogues/ko/ui.agents.detail.origin.json";
+import koUiAgentsDetailReadState from "./catalogues/ko/ui.agents.detail.read_state.json";
+import koUiAgentsDialogs from "./catalogues/ko/ui.agents.dialogs.json";
+import koUiAgents from "./catalogues/ko/ui.agents.json";
+import koUiAgentsModels from "./catalogues/ko/ui.agents.models.json";
+import koUiAgentsNavigation from "./catalogues/ko/ui.agents.navigation.json";
+import koUiAgentsPages from "./catalogues/ko/ui.agents.pages.json";
+import koUiAgentsPending from "./catalogues/ko/ui.agents.pending.json";
+import koUiAgentsPendingBulk from "./catalogues/ko/ui.agents.pending_bulk.json";
+import koUiAgentsProposals from "./catalogues/ko/ui.agents.proposals.json";
+import koUiAgentsPublication from "./catalogues/ko/ui.agents.publication.json";
+import koUiAgentsRefusals from "./catalogues/ko/ui.agents.refusals.json";
+import koUiAgentsRouting from "./catalogues/ko/ui.agents.routing.json";
+import koUiAgentsSettings from "./catalogues/ko/ui.agents.settings.json";
+import koUiAgentsSkills from "./catalogues/ko/ui.agents.skills.json";
+import koUiAgentsStarters from "./catalogues/ko/ui.agents.starters.json";
+import koUiAgentsTeams from "./catalogues/ko/ui.agents.teams.json";
+import koUiAgentsUpload from "./catalogues/ko/ui.agents.upload.json";
+import koUiBrowserAttention from "./catalogues/ko/ui.browser.attention.json";
+import koUiBrowserChrome from "./catalogues/ko/ui.browser.chrome.json";
+import koUiBrowserErrors from "./catalogues/ko/ui.browser.errors.json";
+import koUiBrowserExtensions from "./catalogues/ko/ui.browser.extensions.json";
+import koUiBrowser from "./catalogues/ko/ui.browser.json";
+import koUiBrowserMediaAccess from "./catalogues/ko/ui.browser.media_access.json";
+import koUiBrowserMediaPermission from "./catalogues/ko/ui.browser.media_permission.json";
+import koUiBrowserPresence from "./catalogues/ko/ui.browser.presence.json";
+import koUiCanvas from "./catalogues/ko/ui.canvas.json";
+import koUiCanvasProjects from "./catalogues/ko/ui.canvas.projects.json";
+import koUiCanvasSide from "./catalogues/ko/ui.canvas.side.json";
+import koUiChatAnalytics from "./catalogues/ko/ui.chat.analytics.json";
+import koUiChatApproval from "./catalogues/ko/ui.chat.approval.json";
+import koUiChatAside from "./catalogues/ko/ui.chat.aside.json";
+import koUiChatAskAnswer from "./catalogues/ko/ui.chat.ask_answer.json";
+import koUiChatAskAttest from "./catalogues/ko/ui.chat.ask_attest.json";
+import koUiChatAskBar from "./catalogues/ko/ui.chat.ask_bar.json";
+import koUiChatAskCommand from "./catalogues/ko/ui.chat.ask_command.json";
+import koUiChatAskPanel from "./catalogues/ko/ui.chat.ask_panel.json";
+import koUiChatAskQueue from "./catalogues/ko/ui.chat.ask_queue.json";
+import koUiChatAsks from "./catalogues/ko/ui.chat.asks.json";
+import koUiChatAttachmentRefusal from "./catalogues/ko/ui.chat.attachment_refusal.json";
+import koUiChatAttachments from "./catalogues/ko/ui.chat.attachments.json";
+import koUiChatBridgeReceipt from "./catalogues/ko/ui.chat.bridgeReceipt.json";
+import koUiChatCanonical from "./catalogues/ko/ui.chat.canonical.json";
+import koUiChatClippedRow from "./catalogues/ko/ui.chat.clipped_row.json";
+import koUiChatCommentaryActions from "./catalogues/ko/ui.chat.commentary_actions.json";
+import koUiChatComposer from "./catalogues/ko/ui.chat.composer.json";
+import koUiChatComposerMedia from "./catalogues/ko/ui.chat.composer_media.json";
+import koUiChatComposerNotes from "./catalogues/ko/ui.chat.composer_notes.json";
+import koUiChatCondensedSpan from "./catalogues/ko/ui.chat.condensed_span.json";
+import koUiChatCredentialNotice from "./catalogues/ko/ui.chat.credential_notice.json";
+import koUiChatDevice from "./catalogues/ko/ui.chat.device.json";
+import koUiChatDeviceMove from "./catalogues/ko/ui.chat.device_move.json";
+import koUiChatDialogs from "./catalogues/ko/ui.chat.dialogs.json";
+import koUiChatDirectory from "./catalogues/ko/ui.chat.directory.json";
+import koUiChatDraftTarget from "./catalogues/ko/ui.chat.draft_target.json";
+import koUiChatFastMode from "./catalogues/ko/ui.chat.fast_mode.json";
+import koUiChatForkPoint from "./catalogues/ko/ui.chat.fork_point.json";
+import koUiChatHeader from "./catalogues/ko/ui.chat.header.json";
+import koUiChatHeaderMenu from "./catalogues/ko/ui.chat.header_menu.json";
+import koUiChatInlineChart from "./catalogues/ko/ui.chat.inline_chart.json";
+import koUiChatInterrupt from "./catalogues/ko/ui.chat.interrupt.json";
+import koUiChat from "./catalogues/ko/ui.chat.json";
+import koUiChatLiveUpdates from "./catalogues/ko/ui.chat.live_updates.json";
+import koUiChatMessageBudget from "./catalogues/ko/ui.chat.message_budget.json";
+import koUiChatMoveCwd from "./catalogues/ko/ui.chat.move_cwd.json";
+import koUiChatOverview from "./catalogues/ko/ui.chat.overview.json";
+import koUiChatPageChrome from "./catalogues/ko/ui.chat.page_chrome.json";
+import koUiChatPickers from "./catalogues/ko/ui.chat.pickers.json";
+import koUiChatQuotaResend from "./catalogues/ko/ui.chat.quota_resend.json";
+import koUiChatRadientSession from "./catalogues/ko/ui.chat.radient_session.json";
+import koUiChatReadAck from "./catalogues/ko/ui.chat.read_ack.json";
+import koUiChatRemoteCompute from "./catalogues/ko/ui.chat.remote_compute.json";
+import koUiChatResponseActions from "./catalogues/ko/ui.chat.response_actions.json";
+import koUiChatRunControls from "./catalogues/ko/ui.chat.run_controls.json";
+import koUiChatRunDetails from "./catalogues/ko/ui.chat.run_details.json";
+import koUiChatSessionMention from "./catalogues/ko/ui.chat.session_mention.json";
+import koUiChatSessionReadout from "./catalogues/ko/ui.chat.session_readout.json";
+import koUiChatSessionSpend from "./catalogues/ko/ui.chat.session_spend.json";
+import koUiChatSettingsIntents from "./catalogues/ko/ui.chat.settings_intents.json";
+import koUiChatSidebar from "./catalogues/ko/ui.chat.sidebar.json";
+import koUiChatSidebarRowBg from "./catalogues/ko/ui.chat.sidebar.row.bg.json";
+import koUiChatSidebarNotes from "./catalogues/ko/ui.chat.sidebar_notes.json";
+import koUiChatSidebarView from "./catalogues/ko/ui.chat.sidebar_view.json";
+import koUiChatSlash from "./catalogues/ko/ui.chat.slash.json";
+import koUiChatStatus from "./catalogues/ko/ui.chat.status.json";
+import koUiChatTagDialogs from "./catalogues/ko/ui.chat.tag_dialogs.json";
+import koUiChatTagGroups from "./catalogues/ko/ui.chat.tag_groups.json";
+import koUiChatTagMode from "./catalogues/ko/ui.chat.tag_mode.json";
+import koUiChatTags from "./catalogues/ko/ui.chat.tags.json";
+import koUiChatThreadSearch from "./catalogues/ko/ui.chat.thread_search.json";
+import koUiChatTrace from "./catalogues/ko/ui.chat.trace.json";
+import koUiChatTranscriptCopy from "./catalogues/ko/ui.chat.transcript_copy.json";
+import koUiChatUsageReset from "./catalogues/ko/ui.chat.usage_reset.json";
+import koUiChatUserTurn from "./catalogues/ko/ui.chat.user_turn.json";
+import koUiChatVoice from "./catalogues/ko/ui.chat.voice.json";
+import koUiCodeReview from "./catalogues/ko/ui.code_review.json";
+import koUiCommandPalette from "./catalogues/ko/ui.command_palette.json";
+import koUiCommonAccount from "./catalogues/ko/ui.common.account.json";
+import koUiCommonActions from "./catalogues/ko/ui.common.actions.json";
+import koUiCommonBackendStartup from "./catalogues/ko/ui.common.backend_startup.json";
+import koUiCommonConnection from "./catalogues/ko/ui.common.connection.json";
+import koUiCommonEditing from "./catalogues/ko/ui.common.editing.json";
+import koUiCommonErrors from "./catalogues/ko/ui.common.errors.json";
+import koUiCommonFileActions from "./catalogues/ko/ui.common.file_actions.json";
+import koUiCommonForms from "./catalogues/ko/ui.common.forms.json";
+import koUiCommonLayout from "./catalogues/ko/ui.common.layout.json";
+import koUiCommonLoading from "./catalogues/ko/ui.common.loading.json";
+import koUiCommonModels from "./catalogues/ko/ui.common.models.json";
+import koUiCommonSpeech from "./catalogues/ko/ui.common.speech.json";
+import koUiCommonTime from "./catalogues/ko/ui.common.time.json";
+import koUiCommonUpdates from "./catalogues/ko/ui.common.updates.json";
+import koUiCommonViewer from "./catalogues/ko/ui.common.viewer.json";
+import koUiCommunity from "./catalogues/ko/ui.community.json";
+import koUiComputer from "./catalogues/ko/ui.computer.json";
+import koUiConsoleErrors from "./catalogues/ko/ui.console.errors.json";
+import koUiConsole from "./catalogues/ko/ui.console.json";
+import koUiGuard from "./catalogues/ko/ui.guard.json";
+import koUiGuardRequest from "./catalogues/ko/ui.guardRequest.json";
+import koUiHubAdoption from "./catalogues/ko/ui.hub.adoption.json";
+import koUiHubCard from "./catalogues/ko/ui.hub.card.json";
+import koUiHubComments from "./catalogues/ko/ui.hub.comments.json";
+import koUiHubDetail from "./catalogues/ko/ui.hub.detail.json";
+import koUiHub from "./catalogues/ko/ui.hub.json";
+import koUiHubPages from "./catalogues/ko/ui.hub.pages.json";
+import koUiHubTaxonomy from "./catalogues/ko/ui.hub.taxonomy.json";
+import koUiHubTeams from "./catalogues/ko/ui.hub.teams.json";
+import koUiHubUpdates from "./catalogues/ko/ui.hub.updates.json";
+import koUiHubViewer from "./catalogues/ko/ui.hub.viewer.json";
+import koUiInstaller from "./catalogues/ko/ui.installer.json";
+import koUiInstallerSetupCause from "./catalogues/ko/ui.installer.setup_cause.json";
+import koUiLibraryErrors from "./catalogues/ko/ui.library.errors.json";
+import koUiLibrary from "./catalogues/ko/ui.library.json";
+import koUiMediaJobs from "./catalogues/ko/ui.media_jobs.json";
+import koUiMeshErrors from "./catalogues/ko/ui.mesh.errors.json";
+import koUiMesh from "./catalogues/ko/ui.mesh.json";
+import koUiMiniView from "./catalogues/ko/ui.miniView.json";
+import koUiMusicJobStatus from "./catalogues/ko/ui.music.job_status.json";
+import koUiMusic from "./catalogues/ko/ui.music.json";
+import koUiNativeBadge from "./catalogues/ko/ui.nativeBadge.json";
+import koUiNotices from "./catalogues/ko/ui.notices.json";
+import koUiNotificationsBulk from "./catalogues/ko/ui.notifications.bulk.json";
+import koUiNotificationsBulkUpdates from "./catalogues/ko/ui.notifications.bulk_updates.json";
+import koUiNotifications from "./catalogues/ko/ui.notifications.json";
+import koUiNotificationsOperation from "./catalogues/ko/ui.notifications.operation.json";
+import koUiOnboarding from "./catalogues/ko/ui.onboarding.json";
+import koUiOwnerAudit from "./catalogues/ko/ui.ownerAudit.json";
+import koUiPhonePairing from "./catalogues/ko/ui.phone_pairing.json";
+import koUiPluginsDescriptions from "./catalogues/ko/ui.plugins.descriptions.json";
+import koUiPlugins from "./catalogues/ko/ui.plugins.json";
+import koUiPresence from "./catalogues/ko/ui.presence.json";
+import koUiProjects from "./catalogues/ko/ui.projects.json";
+import koUiProvidersBedrock from "./catalogues/ko/ui.providers.bedrock.json";
+import koUiProviders from "./catalogues/ko/ui.providers.json";
+import koUiProvidersStoredKey from "./catalogues/ko/ui.providers.stored_key.json";
+import koUiRecovery from "./catalogues/ko/ui.recovery.json";
+import koUiSchedulesErrors from "./catalogues/ko/ui.schedules.errors.json";
+import koUiSchedules from "./catalogues/ko/ui.schedules.json";
+import koUiSchedulesMonitors from "./catalogues/ko/ui.schedules.monitors.json";
+import koUiSettingsAccount from "./catalogues/ko/ui.settings.account.json";
+import koUiSettingsAppearanceEditor from "./catalogues/ko/ui.settings.appearance.editor.json";
+import koUiSettingsAppearanceFontFamily from "./catalogues/ko/ui.settings.appearance.font_family.json";
+import koUiSettingsAppearanceFontSize from "./catalogues/ko/ui.settings.appearance.font_size.json";
+import koUiSettingsAppearance from "./catalogues/ko/ui.settings.appearance.json";
+import koUiSettingsAppearanceWindowGlass from "./catalogues/ko/ui.settings.appearance.window_glass.json";
+import koUiSettingsConfiguration from "./catalogues/ko/ui.settings.configuration.json";
+import koUiSettingsImports from "./catalogues/ko/ui.settings.imports.json";
+import koUiSettingsIntegrations from "./catalogues/ko/ui.settings.integrations.json";
+import koUiSettings from "./catalogues/ko/ui.settings.json";
+import koUiSettingsModelDefaultEffort from "./catalogues/ko/ui.settings.model.default_effort.json";
+import koUiSettingsModel from "./catalogues/ko/ui.settings.model.json";
+import koUiSettingsModelProviderCallout from "./catalogues/ko/ui.settings.model.provider_callout.json";
+import koUiSettingsNavigation from "./catalogues/ko/ui.settings.navigation.json";
+import koUiSettingsNotifications from "./catalogues/ko/ui.settings.notifications.json";
+import koUiSettingsOvernightUpdates from "./catalogues/ko/ui.settings.overnight_updates.json";
+import koUiSettingsPrivacy from "./catalogues/ko/ui.settings.privacy.json";
+import koUiSettingsSearch from "./catalogues/ko/ui.settings.search.json";
+import koUiSettingsShortcuts from "./catalogues/ko/ui.settings.shortcuts.json";
+import koUiSettingsSpeech from "./catalogues/ko/ui.settings.speech.json";
+import koUiSettingsSpeechProvider from "./catalogues/ko/ui.settings.speech.provider.json";
+import koUiSettingsUpdates from "./catalogues/ko/ui.settings.updates.json";
+import koUiSettingsVoice from "./catalogues/ko/ui.settings.voice.json";
+import koUiSharedUnifiedDiff from "./catalogues/ko/ui.shared.unified_diff.json";
+import koUiShell from "./catalogues/ko/ui.shell.json";
+import koUiShellMenubar from "./catalogues/ko/ui.shell.menubar.json";
+import koUiShellRail from "./catalogues/ko/ui.shell.rail.json";
+import koUiTeamBridgeAlertSecurity from "./catalogues/ko/ui.teamBridge.alertSecurity.json";
+import koUiTeamBridgeAlerts from "./catalogues/ko/ui.teamBridge.alerts.json";
+import koUiTeamBridgeApprovals from "./catalogues/ko/ui.teamBridge.approvals.json";
+import koUiTeamBridgeArchive from "./catalogues/ko/ui.teamBridge.archive.json";
+import koUiTeamBridgeEdit from "./catalogues/ko/ui.teamBridge.edit.json";
+import koUiTeamBridgeHolds from "./catalogues/ko/ui.teamBridge.holds.json";
+import koUiTeamBridgeHoldsBatch from "./catalogues/ko/ui.teamBridge.holdsBatch.json";
+import koUiTeamBridge from "./catalogues/ko/ui.teamBridge.json";
+import koUiTeamBridgeLeave from "./catalogues/ko/ui.teamBridge.leave.json";
+import koUiTeamBridgeMessageEdit from "./catalogues/ko/ui.teamBridge.messageEdit.json";
+import koUiTeamBridgeRename from "./catalogues/ko/ui.teamBridge.rename.json";
+import koUiTeamBridgeThreadRow from "./catalogues/ko/ui.teamBridge.threadRow.json";
+import koUiTeamBridgeTransferDetails from "./catalogues/ko/ui.teamBridge.transferDetails.json";
+import koUiTeamBridgeVault from "./catalogues/ko/ui.teamBridge.vault.json";
+import koUiTeamBridgeCrossing from "./catalogues/ko/ui.teamBridgeCrossing.json";
+import koUiTeamBridgeTrial from "./catalogues/ko/ui.teamBridgeTrial.json";
+import koUiUpdatesDiskImage from "./catalogues/ko/ui.updates.disk_image.json";
+import koUiUpdatesPanel from "./catalogues/ko/ui.updates.panel.json";
+import koUiUpdatesService from "./catalogues/ko/ui.updates.service.json";
+import koUiUpdatesStatus from "./catalogues/ko/ui.updates.status.json";
+import ptUiAgentMessages from "./catalogues/pt/ui.agentMessages.json";
+import ptUiAgentMessagesSettings from "./catalogues/pt/ui.agentMessages.settings.json";
+import ptUiAgentsAvatar from "./catalogues/pt/ui.agents.avatar.json";
+import ptUiAgentsConfig from "./catalogues/pt/ui.agents.config.json";
+import ptUiAgentsDescriptions from "./catalogues/pt/ui.agents.descriptions.json";
+import ptUiAgentsDetailInstall from "./catalogues/pt/ui.agents.detail.install.json";
+import ptUiAgentsDetail from "./catalogues/pt/ui.agents.detail.json";
+import ptUiAgentsDetailOrigin from "./catalogues/pt/ui.agents.detail.origin.json";
+import ptUiAgentsDetailReadState from "./catalogues/pt/ui.agents.detail.read_state.json";
+import ptUiAgentsDialogs from "./catalogues/pt/ui.agents.dialogs.json";
+import ptUiAgents from "./catalogues/pt/ui.agents.json";
+import ptUiAgentsModels from "./catalogues/pt/ui.agents.models.json";
+import ptUiAgentsNavigation from "./catalogues/pt/ui.agents.navigation.json";
+import ptUiAgentsPages from "./catalogues/pt/ui.agents.pages.json";
+import ptUiAgentsPending from "./catalogues/pt/ui.agents.pending.json";
+import ptUiAgentsPendingBulk from "./catalogues/pt/ui.agents.pending_bulk.json";
+import ptUiAgentsProposals from "./catalogues/pt/ui.agents.proposals.json";
+import ptUiAgentsPublication from "./catalogues/pt/ui.agents.publication.json";
+import ptUiAgentsRefusals from "./catalogues/pt/ui.agents.refusals.json";
+import ptUiAgentsRouting from "./catalogues/pt/ui.agents.routing.json";
+import ptUiAgentsSettings from "./catalogues/pt/ui.agents.settings.json";
+import ptUiAgentsSkills from "./catalogues/pt/ui.agents.skills.json";
+import ptUiAgentsStarters from "./catalogues/pt/ui.agents.starters.json";
+import ptUiAgentsTeams from "./catalogues/pt/ui.agents.teams.json";
+import ptUiAgentsUpload from "./catalogues/pt/ui.agents.upload.json";
+import ptUiBrowserAttention from "./catalogues/pt/ui.browser.attention.json";
+import ptUiBrowserChrome from "./catalogues/pt/ui.browser.chrome.json";
+import ptUiBrowserErrors from "./catalogues/pt/ui.browser.errors.json";
+import ptUiBrowserExtensions from "./catalogues/pt/ui.browser.extensions.json";
+import ptUiBrowser from "./catalogues/pt/ui.browser.json";
+import ptUiBrowserMediaAccess from "./catalogues/pt/ui.browser.media_access.json";
+import ptUiBrowserMediaPermission from "./catalogues/pt/ui.browser.media_permission.json";
+import ptUiBrowserPresence from "./catalogues/pt/ui.browser.presence.json";
+import ptUiCanvas from "./catalogues/pt/ui.canvas.json";
+import ptUiCanvasProjects from "./catalogues/pt/ui.canvas.projects.json";
+import ptUiCanvasSide from "./catalogues/pt/ui.canvas.side.json";
+import ptUiChatAnalytics from "./catalogues/pt/ui.chat.analytics.json";
+import ptUiChatApproval from "./catalogues/pt/ui.chat.approval.json";
+import ptUiChatAside from "./catalogues/pt/ui.chat.aside.json";
+import ptUiChatAskAnswer from "./catalogues/pt/ui.chat.ask_answer.json";
+import ptUiChatAskAttest from "./catalogues/pt/ui.chat.ask_attest.json";
+import ptUiChatAskBar from "./catalogues/pt/ui.chat.ask_bar.json";
+import ptUiChatAskCommand from "./catalogues/pt/ui.chat.ask_command.json";
+import ptUiChatAskPanel from "./catalogues/pt/ui.chat.ask_panel.json";
+import ptUiChatAskQueue from "./catalogues/pt/ui.chat.ask_queue.json";
+import ptUiChatAsks from "./catalogues/pt/ui.chat.asks.json";
+import ptUiChatAttachmentRefusal from "./catalogues/pt/ui.chat.attachment_refusal.json";
+import ptUiChatAttachments from "./catalogues/pt/ui.chat.attachments.json";
+import ptUiChatBridgeReceipt from "./catalogues/pt/ui.chat.bridgeReceipt.json";
+import ptUiChatCanonical from "./catalogues/pt/ui.chat.canonical.json";
+import ptUiChatClippedRow from "./catalogues/pt/ui.chat.clipped_row.json";
+import ptUiChatCommentaryActions from "./catalogues/pt/ui.chat.commentary_actions.json";
+import ptUiChatComposer from "./catalogues/pt/ui.chat.composer.json";
+import ptUiChatComposerMedia from "./catalogues/pt/ui.chat.composer_media.json";
+import ptUiChatComposerNotes from "./catalogues/pt/ui.chat.composer_notes.json";
+import ptUiChatCondensedSpan from "./catalogues/pt/ui.chat.condensed_span.json";
+import ptUiChatCredentialNotice from "./catalogues/pt/ui.chat.credential_notice.json";
+import ptUiChatDevice from "./catalogues/pt/ui.chat.device.json";
+import ptUiChatDeviceMove from "./catalogues/pt/ui.chat.device_move.json";
+import ptUiChatDialogs from "./catalogues/pt/ui.chat.dialogs.json";
+import ptUiChatDirectory from "./catalogues/pt/ui.chat.directory.json";
+import ptUiChatDraftTarget from "./catalogues/pt/ui.chat.draft_target.json";
+import ptUiChatFastMode from "./catalogues/pt/ui.chat.fast_mode.json";
+import ptUiChatForkPoint from "./catalogues/pt/ui.chat.fork_point.json";
+import ptUiChatHeader from "./catalogues/pt/ui.chat.header.json";
+import ptUiChatHeaderMenu from "./catalogues/pt/ui.chat.header_menu.json";
+import ptUiChatInlineChart from "./catalogues/pt/ui.chat.inline_chart.json";
+import ptUiChatInterrupt from "./catalogues/pt/ui.chat.interrupt.json";
+import ptUiChat from "./catalogues/pt/ui.chat.json";
+import ptUiChatLiveUpdates from "./catalogues/pt/ui.chat.live_updates.json";
+import ptUiChatMessageBudget from "./catalogues/pt/ui.chat.message_budget.json";
+import ptUiChatMoveCwd from "./catalogues/pt/ui.chat.move_cwd.json";
+import ptUiChatOverview from "./catalogues/pt/ui.chat.overview.json";
+import ptUiChatPageChrome from "./catalogues/pt/ui.chat.page_chrome.json";
+import ptUiChatPickers from "./catalogues/pt/ui.chat.pickers.json";
+import ptUiChatQuotaResend from "./catalogues/pt/ui.chat.quota_resend.json";
+import ptUiChatRadientSession from "./catalogues/pt/ui.chat.radient_session.json";
+import ptUiChatReadAck from "./catalogues/pt/ui.chat.read_ack.json";
+import ptUiChatRemoteCompute from "./catalogues/pt/ui.chat.remote_compute.json";
+import ptUiChatResponseActions from "./catalogues/pt/ui.chat.response_actions.json";
+import ptUiChatRunControls from "./catalogues/pt/ui.chat.run_controls.json";
+import ptUiChatRunDetails from "./catalogues/pt/ui.chat.run_details.json";
+import ptUiChatSessionMention from "./catalogues/pt/ui.chat.session_mention.json";
+import ptUiChatSessionReadout from "./catalogues/pt/ui.chat.session_readout.json";
+import ptUiChatSessionSpend from "./catalogues/pt/ui.chat.session_spend.json";
+import ptUiChatSettingsIntents from "./catalogues/pt/ui.chat.settings_intents.json";
+import ptUiChatSidebar from "./catalogues/pt/ui.chat.sidebar.json";
+import ptUiChatSidebarRowBg from "./catalogues/pt/ui.chat.sidebar.row.bg.json";
+import ptUiChatSidebarNotes from "./catalogues/pt/ui.chat.sidebar_notes.json";
+import ptUiChatSidebarView from "./catalogues/pt/ui.chat.sidebar_view.json";
+import ptUiChatSlash from "./catalogues/pt/ui.chat.slash.json";
+import ptUiChatStatus from "./catalogues/pt/ui.chat.status.json";
+import ptUiChatTagDialogs from "./catalogues/pt/ui.chat.tag_dialogs.json";
+import ptUiChatTagGroups from "./catalogues/pt/ui.chat.tag_groups.json";
+import ptUiChatTagMode from "./catalogues/pt/ui.chat.tag_mode.json";
+import ptUiChatTags from "./catalogues/pt/ui.chat.tags.json";
+import ptUiChatThreadSearch from "./catalogues/pt/ui.chat.thread_search.json";
+import ptUiChatTrace from "./catalogues/pt/ui.chat.trace.json";
+import ptUiChatTranscriptCopy from "./catalogues/pt/ui.chat.transcript_copy.json";
+import ptUiChatUsageReset from "./catalogues/pt/ui.chat.usage_reset.json";
+import ptUiChatUserTurn from "./catalogues/pt/ui.chat.user_turn.json";
+import ptUiChatVoice from "./catalogues/pt/ui.chat.voice.json";
+import ptUiCodeReview from "./catalogues/pt/ui.code_review.json";
+import ptUiCommandPalette from "./catalogues/pt/ui.command_palette.json";
+import ptUiCommonAccount from "./catalogues/pt/ui.common.account.json";
+import ptUiCommonActions from "./catalogues/pt/ui.common.actions.json";
+import ptUiCommonBackendStartup from "./catalogues/pt/ui.common.backend_startup.json";
+import ptUiCommonConnection from "./catalogues/pt/ui.common.connection.json";
+import ptUiCommonEditing from "./catalogues/pt/ui.common.editing.json";
+import ptUiCommonErrors from "./catalogues/pt/ui.common.errors.json";
+import ptUiCommonFileActions from "./catalogues/pt/ui.common.file_actions.json";
+import ptUiCommonForms from "./catalogues/pt/ui.common.forms.json";
+import ptUiCommonLayout from "./catalogues/pt/ui.common.layout.json";
+import ptUiCommonLoading from "./catalogues/pt/ui.common.loading.json";
+import ptUiCommonModels from "./catalogues/pt/ui.common.models.json";
+import ptUiCommonSpeech from "./catalogues/pt/ui.common.speech.json";
+import ptUiCommonTime from "./catalogues/pt/ui.common.time.json";
+import ptUiCommonUpdates from "./catalogues/pt/ui.common.updates.json";
+import ptUiCommonViewer from "./catalogues/pt/ui.common.viewer.json";
+import ptUiCommunity from "./catalogues/pt/ui.community.json";
+import ptUiComputer from "./catalogues/pt/ui.computer.json";
+import ptUiConsoleErrors from "./catalogues/pt/ui.console.errors.json";
+import ptUiConsole from "./catalogues/pt/ui.console.json";
+import ptUiGuard from "./catalogues/pt/ui.guard.json";
+import ptUiGuardRequest from "./catalogues/pt/ui.guardRequest.json";
+import ptUiHubAdoption from "./catalogues/pt/ui.hub.adoption.json";
+import ptUiHubCard from "./catalogues/pt/ui.hub.card.json";
+import ptUiHubComments from "./catalogues/pt/ui.hub.comments.json";
+import ptUiHubDetail from "./catalogues/pt/ui.hub.detail.json";
+import ptUiHub from "./catalogues/pt/ui.hub.json";
+import ptUiHubPages from "./catalogues/pt/ui.hub.pages.json";
+import ptUiHubTaxonomy from "./catalogues/pt/ui.hub.taxonomy.json";
+import ptUiHubTeams from "./catalogues/pt/ui.hub.teams.json";
+import ptUiHubUpdates from "./catalogues/pt/ui.hub.updates.json";
+import ptUiHubViewer from "./catalogues/pt/ui.hub.viewer.json";
+import ptUiInstaller from "./catalogues/pt/ui.installer.json";
+import ptUiInstallerSetupCause from "./catalogues/pt/ui.installer.setup_cause.json";
+import ptUiLibraryErrors from "./catalogues/pt/ui.library.errors.json";
+import ptUiLibrary from "./catalogues/pt/ui.library.json";
+import ptUiMediaJobs from "./catalogues/pt/ui.media_jobs.json";
+import ptUiMeshErrors from "./catalogues/pt/ui.mesh.errors.json";
+import ptUiMesh from "./catalogues/pt/ui.mesh.json";
+import ptUiMiniView from "./catalogues/pt/ui.miniView.json";
+import ptUiMusicJobStatus from "./catalogues/pt/ui.music.job_status.json";
+import ptUiMusic from "./catalogues/pt/ui.music.json";
+import ptUiNativeBadge from "./catalogues/pt/ui.nativeBadge.json";
+import ptUiNotices from "./catalogues/pt/ui.notices.json";
+import ptUiNotificationsBulk from "./catalogues/pt/ui.notifications.bulk.json";
+import ptUiNotificationsBulkUpdates from "./catalogues/pt/ui.notifications.bulk_updates.json";
+import ptUiNotifications from "./catalogues/pt/ui.notifications.json";
+import ptUiNotificationsOperation from "./catalogues/pt/ui.notifications.operation.json";
+import ptUiOnboarding from "./catalogues/pt/ui.onboarding.json";
+import ptUiOwnerAudit from "./catalogues/pt/ui.ownerAudit.json";
+import ptUiPhonePairing from "./catalogues/pt/ui.phone_pairing.json";
+import ptUiPluginsDescriptions from "./catalogues/pt/ui.plugins.descriptions.json";
+import ptUiPlugins from "./catalogues/pt/ui.plugins.json";
+import ptUiPresence from "./catalogues/pt/ui.presence.json";
+import ptUiProjects from "./catalogues/pt/ui.projects.json";
+import ptUiProvidersBedrock from "./catalogues/pt/ui.providers.bedrock.json";
+import ptUiProviders from "./catalogues/pt/ui.providers.json";
+import ptUiProvidersStoredKey from "./catalogues/pt/ui.providers.stored_key.json";
+import ptUiRecovery from "./catalogues/pt/ui.recovery.json";
+import ptUiSchedulesErrors from "./catalogues/pt/ui.schedules.errors.json";
+import ptUiSchedules from "./catalogues/pt/ui.schedules.json";
+import ptUiSchedulesMonitors from "./catalogues/pt/ui.schedules.monitors.json";
+import ptUiSettingsAccount from "./catalogues/pt/ui.settings.account.json";
+import ptUiSettingsAppearanceEditor from "./catalogues/pt/ui.settings.appearance.editor.json";
+import ptUiSettingsAppearanceFontFamily from "./catalogues/pt/ui.settings.appearance.font_family.json";
+import ptUiSettingsAppearanceFontSize from "./catalogues/pt/ui.settings.appearance.font_size.json";
+import ptUiSettingsAppearance from "./catalogues/pt/ui.settings.appearance.json";
+import ptUiSettingsAppearanceWindowGlass from "./catalogues/pt/ui.settings.appearance.window_glass.json";
+import ptUiSettingsConfiguration from "./catalogues/pt/ui.settings.configuration.json";
+import ptUiSettingsImports from "./catalogues/pt/ui.settings.imports.json";
+import ptUiSettingsIntegrations from "./catalogues/pt/ui.settings.integrations.json";
+import ptUiSettings from "./catalogues/pt/ui.settings.json";
+import ptUiSettingsModelDefaultEffort from "./catalogues/pt/ui.settings.model.default_effort.json";
+import ptUiSettingsModel from "./catalogues/pt/ui.settings.model.json";
+import ptUiSettingsModelProviderCallout from "./catalogues/pt/ui.settings.model.provider_callout.json";
+import ptUiSettingsNavigation from "./catalogues/pt/ui.settings.navigation.json";
+import ptUiSettingsNotifications from "./catalogues/pt/ui.settings.notifications.json";
+import ptUiSettingsOvernightUpdates from "./catalogues/pt/ui.settings.overnight_updates.json";
+import ptUiSettingsPrivacy from "./catalogues/pt/ui.settings.privacy.json";
+import ptUiSettingsSearch from "./catalogues/pt/ui.settings.search.json";
+import ptUiSettingsShortcuts from "./catalogues/pt/ui.settings.shortcuts.json";
+import ptUiSettingsSpeech from "./catalogues/pt/ui.settings.speech.json";
+import ptUiSettingsSpeechProvider from "./catalogues/pt/ui.settings.speech.provider.json";
+import ptUiSettingsUpdates from "./catalogues/pt/ui.settings.updates.json";
+import ptUiSettingsVoice from "./catalogues/pt/ui.settings.voice.json";
+import ptUiSharedUnifiedDiff from "./catalogues/pt/ui.shared.unified_diff.json";
+import ptUiShell from "./catalogues/pt/ui.shell.json";
+import ptUiShellMenubar from "./catalogues/pt/ui.shell.menubar.json";
+import ptUiShellRail from "./catalogues/pt/ui.shell.rail.json";
+import ptUiTeamBridgeAlertSecurity from "./catalogues/pt/ui.teamBridge.alertSecurity.json";
+import ptUiTeamBridgeAlerts from "./catalogues/pt/ui.teamBridge.alerts.json";
+import ptUiTeamBridgeApprovals from "./catalogues/pt/ui.teamBridge.approvals.json";
+import ptUiTeamBridgeArchive from "./catalogues/pt/ui.teamBridge.archive.json";
+import ptUiTeamBridgeEdit from "./catalogues/pt/ui.teamBridge.edit.json";
+import ptUiTeamBridgeHolds from "./catalogues/pt/ui.teamBridge.holds.json";
+import ptUiTeamBridgeHoldsBatch from "./catalogues/pt/ui.teamBridge.holdsBatch.json";
+import ptUiTeamBridge from "./catalogues/pt/ui.teamBridge.json";
+import ptUiTeamBridgeLeave from "./catalogues/pt/ui.teamBridge.leave.json";
+import ptUiTeamBridgeMessageEdit from "./catalogues/pt/ui.teamBridge.messageEdit.json";
+import ptUiTeamBridgeRename from "./catalogues/pt/ui.teamBridge.rename.json";
+import ptUiTeamBridgeThreadRow from "./catalogues/pt/ui.teamBridge.threadRow.json";
+import ptUiTeamBridgeTransferDetails from "./catalogues/pt/ui.teamBridge.transferDetails.json";
+import ptUiTeamBridgeVault from "./catalogues/pt/ui.teamBridge.vault.json";
+import ptUiTeamBridgeCrossing from "./catalogues/pt/ui.teamBridgeCrossing.json";
+import ptUiTeamBridgeTrial from "./catalogues/pt/ui.teamBridgeTrial.json";
+import ptUiUpdatesDiskImage from "./catalogues/pt/ui.updates.disk_image.json";
+import ptUiUpdatesPanel from "./catalogues/pt/ui.updates.panel.json";
+import ptUiUpdatesService from "./catalogues/pt/ui.updates.service.json";
+import ptUiUpdatesStatus from "./catalogues/pt/ui.updates.status.json";
 import ruUiAgentMessages from "./catalogues/ru/ui.agentMessages.json";
 import ruUiAgentMessagesSettings from "./catalogues/ru/ui.agentMessages.settings.json";
 import ruUiAgentsAvatar from "./catalogues/ru/ui.agents.avatar.json";
@@ -1081,6 +1717,218 @@ import ruUiUpdatesDiskImage from "./catalogues/ru/ui.updates.disk_image.json";
 import ruUiUpdatesPanel from "./catalogues/ru/ui.updates.panel.json";
 import ruUiUpdatesService from "./catalogues/ru/ui.updates.service.json";
 import ruUiUpdatesStatus from "./catalogues/ru/ui.updates.status.json";
+import ukUiAgentMessages from "./catalogues/uk/ui.agentMessages.json";
+import ukUiAgentMessagesSettings from "./catalogues/uk/ui.agentMessages.settings.json";
+import ukUiAgentsAvatar from "./catalogues/uk/ui.agents.avatar.json";
+import ukUiAgentsConfig from "./catalogues/uk/ui.agents.config.json";
+import ukUiAgentsDescriptions from "./catalogues/uk/ui.agents.descriptions.json";
+import ukUiAgentsDetailInstall from "./catalogues/uk/ui.agents.detail.install.json";
+import ukUiAgentsDetail from "./catalogues/uk/ui.agents.detail.json";
+import ukUiAgentsDetailOrigin from "./catalogues/uk/ui.agents.detail.origin.json";
+import ukUiAgentsDetailReadState from "./catalogues/uk/ui.agents.detail.read_state.json";
+import ukUiAgentsDialogs from "./catalogues/uk/ui.agents.dialogs.json";
+import ukUiAgents from "./catalogues/uk/ui.agents.json";
+import ukUiAgentsModels from "./catalogues/uk/ui.agents.models.json";
+import ukUiAgentsNavigation from "./catalogues/uk/ui.agents.navigation.json";
+import ukUiAgentsPages from "./catalogues/uk/ui.agents.pages.json";
+import ukUiAgentsPending from "./catalogues/uk/ui.agents.pending.json";
+import ukUiAgentsPendingBulk from "./catalogues/uk/ui.agents.pending_bulk.json";
+import ukUiAgentsProposals from "./catalogues/uk/ui.agents.proposals.json";
+import ukUiAgentsPublication from "./catalogues/uk/ui.agents.publication.json";
+import ukUiAgentsRefusals from "./catalogues/uk/ui.agents.refusals.json";
+import ukUiAgentsRouting from "./catalogues/uk/ui.agents.routing.json";
+import ukUiAgentsSettings from "./catalogues/uk/ui.agents.settings.json";
+import ukUiAgentsSkills from "./catalogues/uk/ui.agents.skills.json";
+import ukUiAgentsStarters from "./catalogues/uk/ui.agents.starters.json";
+import ukUiAgentsTeams from "./catalogues/uk/ui.agents.teams.json";
+import ukUiAgentsUpload from "./catalogues/uk/ui.agents.upload.json";
+import ukUiBrowserAttention from "./catalogues/uk/ui.browser.attention.json";
+import ukUiBrowserChrome from "./catalogues/uk/ui.browser.chrome.json";
+import ukUiBrowserErrors from "./catalogues/uk/ui.browser.errors.json";
+import ukUiBrowserExtensions from "./catalogues/uk/ui.browser.extensions.json";
+import ukUiBrowser from "./catalogues/uk/ui.browser.json";
+import ukUiBrowserMediaAccess from "./catalogues/uk/ui.browser.media_access.json";
+import ukUiBrowserMediaPermission from "./catalogues/uk/ui.browser.media_permission.json";
+import ukUiBrowserPresence from "./catalogues/uk/ui.browser.presence.json";
+import ukUiCanvas from "./catalogues/uk/ui.canvas.json";
+import ukUiCanvasProjects from "./catalogues/uk/ui.canvas.projects.json";
+import ukUiCanvasSide from "./catalogues/uk/ui.canvas.side.json";
+import ukUiChatAnalytics from "./catalogues/uk/ui.chat.analytics.json";
+import ukUiChatApproval from "./catalogues/uk/ui.chat.approval.json";
+import ukUiChatAside from "./catalogues/uk/ui.chat.aside.json";
+import ukUiChatAskAnswer from "./catalogues/uk/ui.chat.ask_answer.json";
+import ukUiChatAskAttest from "./catalogues/uk/ui.chat.ask_attest.json";
+import ukUiChatAskBar from "./catalogues/uk/ui.chat.ask_bar.json";
+import ukUiChatAskCommand from "./catalogues/uk/ui.chat.ask_command.json";
+import ukUiChatAskPanel from "./catalogues/uk/ui.chat.ask_panel.json";
+import ukUiChatAskQueue from "./catalogues/uk/ui.chat.ask_queue.json";
+import ukUiChatAsks from "./catalogues/uk/ui.chat.asks.json";
+import ukUiChatAttachmentRefusal from "./catalogues/uk/ui.chat.attachment_refusal.json";
+import ukUiChatAttachments from "./catalogues/uk/ui.chat.attachments.json";
+import ukUiChatBridgeReceipt from "./catalogues/uk/ui.chat.bridgeReceipt.json";
+import ukUiChatCanonical from "./catalogues/uk/ui.chat.canonical.json";
+import ukUiChatClippedRow from "./catalogues/uk/ui.chat.clipped_row.json";
+import ukUiChatCommentaryActions from "./catalogues/uk/ui.chat.commentary_actions.json";
+import ukUiChatComposer from "./catalogues/uk/ui.chat.composer.json";
+import ukUiChatComposerMedia from "./catalogues/uk/ui.chat.composer_media.json";
+import ukUiChatComposerNotes from "./catalogues/uk/ui.chat.composer_notes.json";
+import ukUiChatCondensedSpan from "./catalogues/uk/ui.chat.condensed_span.json";
+import ukUiChatCredentialNotice from "./catalogues/uk/ui.chat.credential_notice.json";
+import ukUiChatDevice from "./catalogues/uk/ui.chat.device.json";
+import ukUiChatDeviceMove from "./catalogues/uk/ui.chat.device_move.json";
+import ukUiChatDialogs from "./catalogues/uk/ui.chat.dialogs.json";
+import ukUiChatDirectory from "./catalogues/uk/ui.chat.directory.json";
+import ukUiChatDraftTarget from "./catalogues/uk/ui.chat.draft_target.json";
+import ukUiChatFastMode from "./catalogues/uk/ui.chat.fast_mode.json";
+import ukUiChatForkPoint from "./catalogues/uk/ui.chat.fork_point.json";
+import ukUiChatHeader from "./catalogues/uk/ui.chat.header.json";
+import ukUiChatHeaderMenu from "./catalogues/uk/ui.chat.header_menu.json";
+import ukUiChatInlineChart from "./catalogues/uk/ui.chat.inline_chart.json";
+import ukUiChatInterrupt from "./catalogues/uk/ui.chat.interrupt.json";
+import ukUiChat from "./catalogues/uk/ui.chat.json";
+import ukUiChatLiveUpdates from "./catalogues/uk/ui.chat.live_updates.json";
+import ukUiChatMessageBudget from "./catalogues/uk/ui.chat.message_budget.json";
+import ukUiChatMoveCwd from "./catalogues/uk/ui.chat.move_cwd.json";
+import ukUiChatOverview from "./catalogues/uk/ui.chat.overview.json";
+import ukUiChatPageChrome from "./catalogues/uk/ui.chat.page_chrome.json";
+import ukUiChatPickers from "./catalogues/uk/ui.chat.pickers.json";
+import ukUiChatQuotaResend from "./catalogues/uk/ui.chat.quota_resend.json";
+import ukUiChatRadientSession from "./catalogues/uk/ui.chat.radient_session.json";
+import ukUiChatReadAck from "./catalogues/uk/ui.chat.read_ack.json";
+import ukUiChatRemoteCompute from "./catalogues/uk/ui.chat.remote_compute.json";
+import ukUiChatResponseActions from "./catalogues/uk/ui.chat.response_actions.json";
+import ukUiChatRunControls from "./catalogues/uk/ui.chat.run_controls.json";
+import ukUiChatRunDetails from "./catalogues/uk/ui.chat.run_details.json";
+import ukUiChatSessionMention from "./catalogues/uk/ui.chat.session_mention.json";
+import ukUiChatSessionReadout from "./catalogues/uk/ui.chat.session_readout.json";
+import ukUiChatSessionSpend from "./catalogues/uk/ui.chat.session_spend.json";
+import ukUiChatSettingsIntents from "./catalogues/uk/ui.chat.settings_intents.json";
+import ukUiChatSidebar from "./catalogues/uk/ui.chat.sidebar.json";
+import ukUiChatSidebarRowBg from "./catalogues/uk/ui.chat.sidebar.row.bg.json";
+import ukUiChatSidebarNotes from "./catalogues/uk/ui.chat.sidebar_notes.json";
+import ukUiChatSidebarView from "./catalogues/uk/ui.chat.sidebar_view.json";
+import ukUiChatSlash from "./catalogues/uk/ui.chat.slash.json";
+import ukUiChatStatus from "./catalogues/uk/ui.chat.status.json";
+import ukUiChatTagDialogs from "./catalogues/uk/ui.chat.tag_dialogs.json";
+import ukUiChatTagGroups from "./catalogues/uk/ui.chat.tag_groups.json";
+import ukUiChatTagMode from "./catalogues/uk/ui.chat.tag_mode.json";
+import ukUiChatTags from "./catalogues/uk/ui.chat.tags.json";
+import ukUiChatThreadSearch from "./catalogues/uk/ui.chat.thread_search.json";
+import ukUiChatTrace from "./catalogues/uk/ui.chat.trace.json";
+import ukUiChatTranscriptCopy from "./catalogues/uk/ui.chat.transcript_copy.json";
+import ukUiChatUsageReset from "./catalogues/uk/ui.chat.usage_reset.json";
+import ukUiChatUserTurn from "./catalogues/uk/ui.chat.user_turn.json";
+import ukUiChatVoice from "./catalogues/uk/ui.chat.voice.json";
+import ukUiCodeReview from "./catalogues/uk/ui.code_review.json";
+import ukUiCommandPalette from "./catalogues/uk/ui.command_palette.json";
+import ukUiCommonAccount from "./catalogues/uk/ui.common.account.json";
+import ukUiCommonActions from "./catalogues/uk/ui.common.actions.json";
+import ukUiCommonBackendStartup from "./catalogues/uk/ui.common.backend_startup.json";
+import ukUiCommonConnection from "./catalogues/uk/ui.common.connection.json";
+import ukUiCommonEditing from "./catalogues/uk/ui.common.editing.json";
+import ukUiCommonErrors from "./catalogues/uk/ui.common.errors.json";
+import ukUiCommonFileActions from "./catalogues/uk/ui.common.file_actions.json";
+import ukUiCommonForms from "./catalogues/uk/ui.common.forms.json";
+import ukUiCommonLayout from "./catalogues/uk/ui.common.layout.json";
+import ukUiCommonLoading from "./catalogues/uk/ui.common.loading.json";
+import ukUiCommonModels from "./catalogues/uk/ui.common.models.json";
+import ukUiCommonSpeech from "./catalogues/uk/ui.common.speech.json";
+import ukUiCommonTime from "./catalogues/uk/ui.common.time.json";
+import ukUiCommonUpdates from "./catalogues/uk/ui.common.updates.json";
+import ukUiCommonViewer from "./catalogues/uk/ui.common.viewer.json";
+import ukUiCommunity from "./catalogues/uk/ui.community.json";
+import ukUiComputer from "./catalogues/uk/ui.computer.json";
+import ukUiConsoleErrors from "./catalogues/uk/ui.console.errors.json";
+import ukUiConsole from "./catalogues/uk/ui.console.json";
+import ukUiGuard from "./catalogues/uk/ui.guard.json";
+import ukUiGuardRequest from "./catalogues/uk/ui.guardRequest.json";
+import ukUiHubAdoption from "./catalogues/uk/ui.hub.adoption.json";
+import ukUiHubCard from "./catalogues/uk/ui.hub.card.json";
+import ukUiHubComments from "./catalogues/uk/ui.hub.comments.json";
+import ukUiHubDetail from "./catalogues/uk/ui.hub.detail.json";
+import ukUiHub from "./catalogues/uk/ui.hub.json";
+import ukUiHubPages from "./catalogues/uk/ui.hub.pages.json";
+import ukUiHubTaxonomy from "./catalogues/uk/ui.hub.taxonomy.json";
+import ukUiHubTeams from "./catalogues/uk/ui.hub.teams.json";
+import ukUiHubUpdates from "./catalogues/uk/ui.hub.updates.json";
+import ukUiHubViewer from "./catalogues/uk/ui.hub.viewer.json";
+import ukUiInstaller from "./catalogues/uk/ui.installer.json";
+import ukUiInstallerSetupCause from "./catalogues/uk/ui.installer.setup_cause.json";
+import ukUiLibraryErrors from "./catalogues/uk/ui.library.errors.json";
+import ukUiLibrary from "./catalogues/uk/ui.library.json";
+import ukUiMediaJobs from "./catalogues/uk/ui.media_jobs.json";
+import ukUiMeshErrors from "./catalogues/uk/ui.mesh.errors.json";
+import ukUiMesh from "./catalogues/uk/ui.mesh.json";
+import ukUiMiniView from "./catalogues/uk/ui.miniView.json";
+import ukUiMusicJobStatus from "./catalogues/uk/ui.music.job_status.json";
+import ukUiMusic from "./catalogues/uk/ui.music.json";
+import ukUiNativeBadge from "./catalogues/uk/ui.nativeBadge.json";
+import ukUiNotices from "./catalogues/uk/ui.notices.json";
+import ukUiNotificationsBulk from "./catalogues/uk/ui.notifications.bulk.json";
+import ukUiNotificationsBulkUpdates from "./catalogues/uk/ui.notifications.bulk_updates.json";
+import ukUiNotifications from "./catalogues/uk/ui.notifications.json";
+import ukUiNotificationsOperation from "./catalogues/uk/ui.notifications.operation.json";
+import ukUiOnboarding from "./catalogues/uk/ui.onboarding.json";
+import ukUiOwnerAudit from "./catalogues/uk/ui.ownerAudit.json";
+import ukUiPhonePairing from "./catalogues/uk/ui.phone_pairing.json";
+import ukUiPluginsDescriptions from "./catalogues/uk/ui.plugins.descriptions.json";
+import ukUiPlugins from "./catalogues/uk/ui.plugins.json";
+import ukUiPresence from "./catalogues/uk/ui.presence.json";
+import ukUiProjects from "./catalogues/uk/ui.projects.json";
+import ukUiProvidersBedrock from "./catalogues/uk/ui.providers.bedrock.json";
+import ukUiProviders from "./catalogues/uk/ui.providers.json";
+import ukUiProvidersStoredKey from "./catalogues/uk/ui.providers.stored_key.json";
+import ukUiRecovery from "./catalogues/uk/ui.recovery.json";
+import ukUiSchedulesErrors from "./catalogues/uk/ui.schedules.errors.json";
+import ukUiSchedules from "./catalogues/uk/ui.schedules.json";
+import ukUiSchedulesMonitors from "./catalogues/uk/ui.schedules.monitors.json";
+import ukUiSettingsAccount from "./catalogues/uk/ui.settings.account.json";
+import ukUiSettingsAppearanceEditor from "./catalogues/uk/ui.settings.appearance.editor.json";
+import ukUiSettingsAppearanceFontFamily from "./catalogues/uk/ui.settings.appearance.font_family.json";
+import ukUiSettingsAppearanceFontSize from "./catalogues/uk/ui.settings.appearance.font_size.json";
+import ukUiSettingsAppearance from "./catalogues/uk/ui.settings.appearance.json";
+import ukUiSettingsAppearanceWindowGlass from "./catalogues/uk/ui.settings.appearance.window_glass.json";
+import ukUiSettingsConfiguration from "./catalogues/uk/ui.settings.configuration.json";
+import ukUiSettingsImports from "./catalogues/uk/ui.settings.imports.json";
+import ukUiSettingsIntegrations from "./catalogues/uk/ui.settings.integrations.json";
+import ukUiSettings from "./catalogues/uk/ui.settings.json";
+import ukUiSettingsModelDefaultEffort from "./catalogues/uk/ui.settings.model.default_effort.json";
+import ukUiSettingsModel from "./catalogues/uk/ui.settings.model.json";
+import ukUiSettingsModelProviderCallout from "./catalogues/uk/ui.settings.model.provider_callout.json";
+import ukUiSettingsNavigation from "./catalogues/uk/ui.settings.navigation.json";
+import ukUiSettingsNotifications from "./catalogues/uk/ui.settings.notifications.json";
+import ukUiSettingsOvernightUpdates from "./catalogues/uk/ui.settings.overnight_updates.json";
+import ukUiSettingsPrivacy from "./catalogues/uk/ui.settings.privacy.json";
+import ukUiSettingsSearch from "./catalogues/uk/ui.settings.search.json";
+import ukUiSettingsShortcuts from "./catalogues/uk/ui.settings.shortcuts.json";
+import ukUiSettingsSpeech from "./catalogues/uk/ui.settings.speech.json";
+import ukUiSettingsSpeechProvider from "./catalogues/uk/ui.settings.speech.provider.json";
+import ukUiSettingsUpdates from "./catalogues/uk/ui.settings.updates.json";
+import ukUiSettingsVoice from "./catalogues/uk/ui.settings.voice.json";
+import ukUiSharedUnifiedDiff from "./catalogues/uk/ui.shared.unified_diff.json";
+import ukUiShell from "./catalogues/uk/ui.shell.json";
+import ukUiShellMenubar from "./catalogues/uk/ui.shell.menubar.json";
+import ukUiShellRail from "./catalogues/uk/ui.shell.rail.json";
+import ukUiTeamBridgeAlertSecurity from "./catalogues/uk/ui.teamBridge.alertSecurity.json";
+import ukUiTeamBridgeAlerts from "./catalogues/uk/ui.teamBridge.alerts.json";
+import ukUiTeamBridgeApprovals from "./catalogues/uk/ui.teamBridge.approvals.json";
+import ukUiTeamBridgeArchive from "./catalogues/uk/ui.teamBridge.archive.json";
+import ukUiTeamBridgeEdit from "./catalogues/uk/ui.teamBridge.edit.json";
+import ukUiTeamBridgeHolds from "./catalogues/uk/ui.teamBridge.holds.json";
+import ukUiTeamBridgeHoldsBatch from "./catalogues/uk/ui.teamBridge.holdsBatch.json";
+import ukUiTeamBridge from "./catalogues/uk/ui.teamBridge.json";
+import ukUiTeamBridgeLeave from "./catalogues/uk/ui.teamBridge.leave.json";
+import ukUiTeamBridgeMessageEdit from "./catalogues/uk/ui.teamBridge.messageEdit.json";
+import ukUiTeamBridgeRename from "./catalogues/uk/ui.teamBridge.rename.json";
+import ukUiTeamBridgeThreadRow from "./catalogues/uk/ui.teamBridge.threadRow.json";
+import ukUiTeamBridgeTransferDetails from "./catalogues/uk/ui.teamBridge.transferDetails.json";
+import ukUiTeamBridgeVault from "./catalogues/uk/ui.teamBridge.vault.json";
+import ukUiTeamBridgeCrossing from "./catalogues/uk/ui.teamBridgeCrossing.json";
+import ukUiTeamBridgeTrial from "./catalogues/uk/ui.teamBridgeTrial.json";
+import ukUiUpdatesDiskImage from "./catalogues/uk/ui.updates.disk_image.json";
+import ukUiUpdatesPanel from "./catalogues/uk/ui.updates.panel.json";
+import ukUiUpdatesService from "./catalogues/uk/ui.updates.service.json";
+import ukUiUpdatesStatus from "./catalogues/uk/ui.updates.status.json";
 import urUiAgentMessages from "./catalogues/ur/ui.agentMessages.json";
 import urUiAgentMessagesSettings from "./catalogues/ur/ui.agentMessages.settings.json";
 import urUiAgentsAvatar from "./catalogues/ur/ui.agents.avatar.json";
@@ -1938,6 +2786,220 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 export const bundledCatalogues: Readonly<
 	Record<string, Readonly<Record<string, string>>>
 > = {
+	ar: {
+		...arUiAgentMessages,
+		...arUiAgentMessagesSettings,
+		...arUiAgentsAvatar,
+		...arUiAgentsConfig,
+		...arUiAgentsDescriptions,
+		...arUiAgentsDetailInstall,
+		...arUiAgentsDetail,
+		...arUiAgentsDetailOrigin,
+		...arUiAgentsDetailReadState,
+		...arUiAgentsDialogs,
+		...arUiAgents,
+		...arUiAgentsModels,
+		...arUiAgentsNavigation,
+		...arUiAgentsPages,
+		...arUiAgentsPending,
+		...arUiAgentsPendingBulk,
+		...arUiAgentsProposals,
+		...arUiAgentsPublication,
+		...arUiAgentsRefusals,
+		...arUiAgentsRouting,
+		...arUiAgentsSettings,
+		...arUiAgentsSkills,
+		...arUiAgentsStarters,
+		...arUiAgentsTeams,
+		...arUiAgentsUpload,
+		...arUiBrowserAttention,
+		...arUiBrowserChrome,
+		...arUiBrowserErrors,
+		...arUiBrowserExtensions,
+		...arUiBrowser,
+		...arUiBrowserMediaAccess,
+		...arUiBrowserMediaPermission,
+		...arUiBrowserPresence,
+		...arUiCanvas,
+		...arUiCanvasProjects,
+		...arUiCanvasSide,
+		...arUiChatAnalytics,
+		...arUiChatApproval,
+		...arUiChatAside,
+		...arUiChatAskAnswer,
+		...arUiChatAskAttest,
+		...arUiChatAskBar,
+		...arUiChatAskCommand,
+		...arUiChatAskPanel,
+		...arUiChatAskQueue,
+		...arUiChatAsks,
+		...arUiChatAttachmentRefusal,
+		...arUiChatAttachments,
+		...arUiChatBridgeReceipt,
+		...arUiChatCanonical,
+		...arUiChatClippedRow,
+		...arUiChatCommentaryActions,
+		...arUiChatComposer,
+		...arUiChatComposerMedia,
+		...arUiChatComposerNotes,
+		...arUiChatCondensedSpan,
+		...arUiChatCredentialNotice,
+		...arUiChatDevice,
+		...arUiChatDeviceMove,
+		...arUiChatDialogs,
+		...arUiChatDirectory,
+		...arUiChatDraftTarget,
+		...arUiChatFastMode,
+		...arUiChatForkPoint,
+		...arUiChatHeader,
+		...arUiChatHeaderMenu,
+		...arUiChatInlineChart,
+		...arUiChatInterrupt,
+		...arUiChat,
+		...arUiChatLiveUpdates,
+		...arUiChatMessageBudget,
+		...arUiChatMoveCwd,
+		...arUiChatOverview,
+		...arUiChatPageChrome,
+		...arUiChatPickers,
+		...arUiChatQuotaResend,
+		...arUiChatRadientSession,
+		...arUiChatReadAck,
+		...arUiChatRemoteCompute,
+		...arUiChatResponseActions,
+		...arUiChatRunControls,
+		...arUiChatRunDetails,
+		...arUiChatSessionMention,
+		...arUiChatSessionReadout,
+		...arUiChatSessionSpend,
+		...arUiChatSettingsIntents,
+		...arUiChatSidebar,
+		...arUiChatSidebarRowBg,
+		...arUiChatSidebarNotes,
+		...arUiChatSidebarView,
+		...arUiChatSlash,
+		...arUiChatStatus,
+		...arUiChatTagDialogs,
+		...arUiChatTagGroups,
+		...arUiChatTagMode,
+		...arUiChatTags,
+		...arUiChatThreadSearch,
+		...arUiChatTrace,
+		...arUiChatTranscriptCopy,
+		...arUiChatUsageReset,
+		...arUiChatUserTurn,
+		...arUiChatVoice,
+		...arUiCodeReview,
+		...arUiCommandPalette,
+		...arUiCommonAccount,
+		...arUiCommonActions,
+		...arUiCommonBackendStartup,
+		...arUiCommonConnection,
+		...arUiCommonEditing,
+		...arUiCommonErrors,
+		...arUiCommonFileActions,
+		...arUiCommonForms,
+		...arUiCommonLayout,
+		...arUiCommonLoading,
+		...arUiCommonModels,
+		...arUiCommonSpeech,
+		...arUiCommonTime,
+		...arUiCommonUpdates,
+		...arUiCommonViewer,
+		...arUiCommunity,
+		...arUiComputer,
+		...arUiConsoleErrors,
+		...arUiConsole,
+		...arUiGuard,
+		...arUiGuardRequest,
+		...arUiHubAdoption,
+		...arUiHubCard,
+		...arUiHubComments,
+		...arUiHubDetail,
+		...arUiHub,
+		...arUiHubPages,
+		...arUiHubTaxonomy,
+		...arUiHubTeams,
+		...arUiHubUpdates,
+		...arUiHubViewer,
+		...arUiInstaller,
+		...arUiInstallerSetupCause,
+		...arUiLibraryErrors,
+		...arUiLibrary,
+		...arUiMediaJobs,
+		...arUiMeshErrors,
+		...arUiMesh,
+		...arUiMiniView,
+		...arUiMusicJobStatus,
+		...arUiMusic,
+		...arUiNativeBadge,
+		...arUiNotices,
+		...arUiNotificationsBulk,
+		...arUiNotificationsBulkUpdates,
+		...arUiNotifications,
+		...arUiNotificationsOperation,
+		...arUiOnboarding,
+		...arUiOwnerAudit,
+		...arUiPhonePairing,
+		...arUiPluginsDescriptions,
+		...arUiPlugins,
+		...arUiPresence,
+		...arUiProjects,
+		...arUiProvidersBedrock,
+		...arUiProviders,
+		...arUiProvidersStoredKey,
+		...arUiRecovery,
+		...arUiSchedulesErrors,
+		...arUiSchedules,
+		...arUiSchedulesMonitors,
+		...arUiSettingsAccount,
+		...arUiSettingsAppearanceEditor,
+		...arUiSettingsAppearanceFontFamily,
+		...arUiSettingsAppearanceFontSize,
+		...arUiSettingsAppearance,
+		...arUiSettingsAppearanceWindowGlass,
+		...arUiSettingsConfiguration,
+		...arUiSettingsImports,
+		...arUiSettingsIntegrations,
+		...arUiSettings,
+		...arUiSettingsModelDefaultEffort,
+		...arUiSettingsModel,
+		...arUiSettingsModelProviderCallout,
+		...arUiSettingsNavigation,
+		...arUiSettingsNotifications,
+		...arUiSettingsOvernightUpdates,
+		...arUiSettingsPrivacy,
+		...arUiSettingsSearch,
+		...arUiSettingsShortcuts,
+		...arUiSettingsSpeech,
+		...arUiSettingsSpeechProvider,
+		...arUiSettingsUpdates,
+		...arUiSettingsVoice,
+		...arUiSharedUnifiedDiff,
+		...arUiShell,
+		...arUiShellMenubar,
+		...arUiShellRail,
+		...arUiTeamBridgeAlertSecurity,
+		...arUiTeamBridgeAlerts,
+		...arUiTeamBridgeApprovals,
+		...arUiTeamBridgeArchive,
+		...arUiTeamBridgeEdit,
+		...arUiTeamBridgeHolds,
+		...arUiTeamBridgeHoldsBatch,
+		...arUiTeamBridge,
+		...arUiTeamBridgeLeave,
+		...arUiTeamBridgeMessageEdit,
+		...arUiTeamBridgeRename,
+		...arUiTeamBridgeThreadRow,
+		...arUiTeamBridgeTransferDetails,
+		...arUiTeamBridgeVault,
+		...arUiTeamBridgeCrossing,
+		...arUiTeamBridgeTrial,
+		...arUiUpdatesDiskImage,
+		...arUiUpdatesPanel,
+		...arUiUpdatesService,
+		...arUiUpdatesStatus,
+	},
 	en: bundledEnglish,
 	es: {
 		...esUiAgentMessages,
@@ -2581,6 +3643,434 @@ export const bundledCatalogues: Readonly<
 		...hiUiUpdatesService,
 		...hiUiUpdatesStatus,
 	},
+	ko: {
+		...koUiAgentMessages,
+		...koUiAgentMessagesSettings,
+		...koUiAgentsAvatar,
+		...koUiAgentsConfig,
+		...koUiAgentsDescriptions,
+		...koUiAgentsDetailInstall,
+		...koUiAgentsDetail,
+		...koUiAgentsDetailOrigin,
+		...koUiAgentsDetailReadState,
+		...koUiAgentsDialogs,
+		...koUiAgents,
+		...koUiAgentsModels,
+		...koUiAgentsNavigation,
+		...koUiAgentsPages,
+		...koUiAgentsPending,
+		...koUiAgentsPendingBulk,
+		...koUiAgentsProposals,
+		...koUiAgentsPublication,
+		...koUiAgentsRefusals,
+		...koUiAgentsRouting,
+		...koUiAgentsSettings,
+		...koUiAgentsSkills,
+		...koUiAgentsStarters,
+		...koUiAgentsTeams,
+		...koUiAgentsUpload,
+		...koUiBrowserAttention,
+		...koUiBrowserChrome,
+		...koUiBrowserErrors,
+		...koUiBrowserExtensions,
+		...koUiBrowser,
+		...koUiBrowserMediaAccess,
+		...koUiBrowserMediaPermission,
+		...koUiBrowserPresence,
+		...koUiCanvas,
+		...koUiCanvasProjects,
+		...koUiCanvasSide,
+		...koUiChatAnalytics,
+		...koUiChatApproval,
+		...koUiChatAside,
+		...koUiChatAskAnswer,
+		...koUiChatAskAttest,
+		...koUiChatAskBar,
+		...koUiChatAskCommand,
+		...koUiChatAskPanel,
+		...koUiChatAskQueue,
+		...koUiChatAsks,
+		...koUiChatAttachmentRefusal,
+		...koUiChatAttachments,
+		...koUiChatBridgeReceipt,
+		...koUiChatCanonical,
+		...koUiChatClippedRow,
+		...koUiChatCommentaryActions,
+		...koUiChatComposer,
+		...koUiChatComposerMedia,
+		...koUiChatComposerNotes,
+		...koUiChatCondensedSpan,
+		...koUiChatCredentialNotice,
+		...koUiChatDevice,
+		...koUiChatDeviceMove,
+		...koUiChatDialogs,
+		...koUiChatDirectory,
+		...koUiChatDraftTarget,
+		...koUiChatFastMode,
+		...koUiChatForkPoint,
+		...koUiChatHeader,
+		...koUiChatHeaderMenu,
+		...koUiChatInlineChart,
+		...koUiChatInterrupt,
+		...koUiChat,
+		...koUiChatLiveUpdates,
+		...koUiChatMessageBudget,
+		...koUiChatMoveCwd,
+		...koUiChatOverview,
+		...koUiChatPageChrome,
+		...koUiChatPickers,
+		...koUiChatQuotaResend,
+		...koUiChatRadientSession,
+		...koUiChatReadAck,
+		...koUiChatRemoteCompute,
+		...koUiChatResponseActions,
+		...koUiChatRunControls,
+		...koUiChatRunDetails,
+		...koUiChatSessionMention,
+		...koUiChatSessionReadout,
+		...koUiChatSessionSpend,
+		...koUiChatSettingsIntents,
+		...koUiChatSidebar,
+		...koUiChatSidebarRowBg,
+		...koUiChatSidebarNotes,
+		...koUiChatSidebarView,
+		...koUiChatSlash,
+		...koUiChatStatus,
+		...koUiChatTagDialogs,
+		...koUiChatTagGroups,
+		...koUiChatTagMode,
+		...koUiChatTags,
+		...koUiChatThreadSearch,
+		...koUiChatTrace,
+		...koUiChatTranscriptCopy,
+		...koUiChatUsageReset,
+		...koUiChatUserTurn,
+		...koUiChatVoice,
+		...koUiCodeReview,
+		...koUiCommandPalette,
+		...koUiCommonAccount,
+		...koUiCommonActions,
+		...koUiCommonBackendStartup,
+		...koUiCommonConnection,
+		...koUiCommonEditing,
+		...koUiCommonErrors,
+		...koUiCommonFileActions,
+		...koUiCommonForms,
+		...koUiCommonLayout,
+		...koUiCommonLoading,
+		...koUiCommonModels,
+		...koUiCommonSpeech,
+		...koUiCommonTime,
+		...koUiCommonUpdates,
+		...koUiCommonViewer,
+		...koUiCommunity,
+		...koUiComputer,
+		...koUiConsoleErrors,
+		...koUiConsole,
+		...koUiGuard,
+		...koUiGuardRequest,
+		...koUiHubAdoption,
+		...koUiHubCard,
+		...koUiHubComments,
+		...koUiHubDetail,
+		...koUiHub,
+		...koUiHubPages,
+		...koUiHubTaxonomy,
+		...koUiHubTeams,
+		...koUiHubUpdates,
+		...koUiHubViewer,
+		...koUiInstaller,
+		...koUiInstallerSetupCause,
+		...koUiLibraryErrors,
+		...koUiLibrary,
+		...koUiMediaJobs,
+		...koUiMeshErrors,
+		...koUiMesh,
+		...koUiMiniView,
+		...koUiMusicJobStatus,
+		...koUiMusic,
+		...koUiNativeBadge,
+		...koUiNotices,
+		...koUiNotificationsBulk,
+		...koUiNotificationsBulkUpdates,
+		...koUiNotifications,
+		...koUiNotificationsOperation,
+		...koUiOnboarding,
+		...koUiOwnerAudit,
+		...koUiPhonePairing,
+		...koUiPluginsDescriptions,
+		...koUiPlugins,
+		...koUiPresence,
+		...koUiProjects,
+		...koUiProvidersBedrock,
+		...koUiProviders,
+		...koUiProvidersStoredKey,
+		...koUiRecovery,
+		...koUiSchedulesErrors,
+		...koUiSchedules,
+		...koUiSchedulesMonitors,
+		...koUiSettingsAccount,
+		...koUiSettingsAppearanceEditor,
+		...koUiSettingsAppearanceFontFamily,
+		...koUiSettingsAppearanceFontSize,
+		...koUiSettingsAppearance,
+		...koUiSettingsAppearanceWindowGlass,
+		...koUiSettingsConfiguration,
+		...koUiSettingsImports,
+		...koUiSettingsIntegrations,
+		...koUiSettings,
+		...koUiSettingsModelDefaultEffort,
+		...koUiSettingsModel,
+		...koUiSettingsModelProviderCallout,
+		...koUiSettingsNavigation,
+		...koUiSettingsNotifications,
+		...koUiSettingsOvernightUpdates,
+		...koUiSettingsPrivacy,
+		...koUiSettingsSearch,
+		...koUiSettingsShortcuts,
+		...koUiSettingsSpeech,
+		...koUiSettingsSpeechProvider,
+		...koUiSettingsUpdates,
+		...koUiSettingsVoice,
+		...koUiSharedUnifiedDiff,
+		...koUiShell,
+		...koUiShellMenubar,
+		...koUiShellRail,
+		...koUiTeamBridgeAlertSecurity,
+		...koUiTeamBridgeAlerts,
+		...koUiTeamBridgeApprovals,
+		...koUiTeamBridgeArchive,
+		...koUiTeamBridgeEdit,
+		...koUiTeamBridgeHolds,
+		...koUiTeamBridgeHoldsBatch,
+		...koUiTeamBridge,
+		...koUiTeamBridgeLeave,
+		...koUiTeamBridgeMessageEdit,
+		...koUiTeamBridgeRename,
+		...koUiTeamBridgeThreadRow,
+		...koUiTeamBridgeTransferDetails,
+		...koUiTeamBridgeVault,
+		...koUiTeamBridgeCrossing,
+		...koUiTeamBridgeTrial,
+		...koUiUpdatesDiskImage,
+		...koUiUpdatesPanel,
+		...koUiUpdatesService,
+		...koUiUpdatesStatus,
+	},
+	pt: {
+		...ptUiAgentMessages,
+		...ptUiAgentMessagesSettings,
+		...ptUiAgentsAvatar,
+		...ptUiAgentsConfig,
+		...ptUiAgentsDescriptions,
+		...ptUiAgentsDetailInstall,
+		...ptUiAgentsDetail,
+		...ptUiAgentsDetailOrigin,
+		...ptUiAgentsDetailReadState,
+		...ptUiAgentsDialogs,
+		...ptUiAgents,
+		...ptUiAgentsModels,
+		...ptUiAgentsNavigation,
+		...ptUiAgentsPages,
+		...ptUiAgentsPending,
+		...ptUiAgentsPendingBulk,
+		...ptUiAgentsProposals,
+		...ptUiAgentsPublication,
+		...ptUiAgentsRefusals,
+		...ptUiAgentsRouting,
+		...ptUiAgentsSettings,
+		...ptUiAgentsSkills,
+		...ptUiAgentsStarters,
+		...ptUiAgentsTeams,
+		...ptUiAgentsUpload,
+		...ptUiBrowserAttention,
+		...ptUiBrowserChrome,
+		...ptUiBrowserErrors,
+		...ptUiBrowserExtensions,
+		...ptUiBrowser,
+		...ptUiBrowserMediaAccess,
+		...ptUiBrowserMediaPermission,
+		...ptUiBrowserPresence,
+		...ptUiCanvas,
+		...ptUiCanvasProjects,
+		...ptUiCanvasSide,
+		...ptUiChatAnalytics,
+		...ptUiChatApproval,
+		...ptUiChatAside,
+		...ptUiChatAskAnswer,
+		...ptUiChatAskAttest,
+		...ptUiChatAskBar,
+		...ptUiChatAskCommand,
+		...ptUiChatAskPanel,
+		...ptUiChatAskQueue,
+		...ptUiChatAsks,
+		...ptUiChatAttachmentRefusal,
+		...ptUiChatAttachments,
+		...ptUiChatBridgeReceipt,
+		...ptUiChatCanonical,
+		...ptUiChatClippedRow,
+		...ptUiChatCommentaryActions,
+		...ptUiChatComposer,
+		...ptUiChatComposerMedia,
+		...ptUiChatComposerNotes,
+		...ptUiChatCondensedSpan,
+		...ptUiChatCredentialNotice,
+		...ptUiChatDevice,
+		...ptUiChatDeviceMove,
+		...ptUiChatDialogs,
+		...ptUiChatDirectory,
+		...ptUiChatDraftTarget,
+		...ptUiChatFastMode,
+		...ptUiChatForkPoint,
+		...ptUiChatHeader,
+		...ptUiChatHeaderMenu,
+		...ptUiChatInlineChart,
+		...ptUiChatInterrupt,
+		...ptUiChat,
+		...ptUiChatLiveUpdates,
+		...ptUiChatMessageBudget,
+		...ptUiChatMoveCwd,
+		...ptUiChatOverview,
+		...ptUiChatPageChrome,
+		...ptUiChatPickers,
+		...ptUiChatQuotaResend,
+		...ptUiChatRadientSession,
+		...ptUiChatReadAck,
+		...ptUiChatRemoteCompute,
+		...ptUiChatResponseActions,
+		...ptUiChatRunControls,
+		...ptUiChatRunDetails,
+		...ptUiChatSessionMention,
+		...ptUiChatSessionReadout,
+		...ptUiChatSessionSpend,
+		...ptUiChatSettingsIntents,
+		...ptUiChatSidebar,
+		...ptUiChatSidebarRowBg,
+		...ptUiChatSidebarNotes,
+		...ptUiChatSidebarView,
+		...ptUiChatSlash,
+		...ptUiChatStatus,
+		...ptUiChatTagDialogs,
+		...ptUiChatTagGroups,
+		...ptUiChatTagMode,
+		...ptUiChatTags,
+		...ptUiChatThreadSearch,
+		...ptUiChatTrace,
+		...ptUiChatTranscriptCopy,
+		...ptUiChatUsageReset,
+		...ptUiChatUserTurn,
+		...ptUiChatVoice,
+		...ptUiCodeReview,
+		...ptUiCommandPalette,
+		...ptUiCommonAccount,
+		...ptUiCommonActions,
+		...ptUiCommonBackendStartup,
+		...ptUiCommonConnection,
+		...ptUiCommonEditing,
+		...ptUiCommonErrors,
+		...ptUiCommonFileActions,
+		...ptUiCommonForms,
+		...ptUiCommonLayout,
+		...ptUiCommonLoading,
+		...ptUiCommonModels,
+		...ptUiCommonSpeech,
+		...ptUiCommonTime,
+		...ptUiCommonUpdates,
+		...ptUiCommonViewer,
+		...ptUiCommunity,
+		...ptUiComputer,
+		...ptUiConsoleErrors,
+		...ptUiConsole,
+		...ptUiGuard,
+		...ptUiGuardRequest,
+		...ptUiHubAdoption,
+		...ptUiHubCard,
+		...ptUiHubComments,
+		...ptUiHubDetail,
+		...ptUiHub,
+		...ptUiHubPages,
+		...ptUiHubTaxonomy,
+		...ptUiHubTeams,
+		...ptUiHubUpdates,
+		...ptUiHubViewer,
+		...ptUiInstaller,
+		...ptUiInstallerSetupCause,
+		...ptUiLibraryErrors,
+		...ptUiLibrary,
+		...ptUiMediaJobs,
+		...ptUiMeshErrors,
+		...ptUiMesh,
+		...ptUiMiniView,
+		...ptUiMusicJobStatus,
+		...ptUiMusic,
+		...ptUiNativeBadge,
+		...ptUiNotices,
+		...ptUiNotificationsBulk,
+		...ptUiNotificationsBulkUpdates,
+		...ptUiNotifications,
+		...ptUiNotificationsOperation,
+		...ptUiOnboarding,
+		...ptUiOwnerAudit,
+		...ptUiPhonePairing,
+		...ptUiPluginsDescriptions,
+		...ptUiPlugins,
+		...ptUiPresence,
+		...ptUiProjects,
+		...ptUiProvidersBedrock,
+		...ptUiProviders,
+		...ptUiProvidersStoredKey,
+		...ptUiRecovery,
+		...ptUiSchedulesErrors,
+		...ptUiSchedules,
+		...ptUiSchedulesMonitors,
+		...ptUiSettingsAccount,
+		...ptUiSettingsAppearanceEditor,
+		...ptUiSettingsAppearanceFontFamily,
+		...ptUiSettingsAppearanceFontSize,
+		...ptUiSettingsAppearance,
+		...ptUiSettingsAppearanceWindowGlass,
+		...ptUiSettingsConfiguration,
+		...ptUiSettingsImports,
+		...ptUiSettingsIntegrations,
+		...ptUiSettings,
+		...ptUiSettingsModelDefaultEffort,
+		...ptUiSettingsModel,
+		...ptUiSettingsModelProviderCallout,
+		...ptUiSettingsNavigation,
+		...ptUiSettingsNotifications,
+		...ptUiSettingsOvernightUpdates,
+		...ptUiSettingsPrivacy,
+		...ptUiSettingsSearch,
+		...ptUiSettingsShortcuts,
+		...ptUiSettingsSpeech,
+		...ptUiSettingsSpeechProvider,
+		...ptUiSettingsUpdates,
+		...ptUiSettingsVoice,
+		...ptUiSharedUnifiedDiff,
+		...ptUiShell,
+		...ptUiShellMenubar,
+		...ptUiShellRail,
+		...ptUiTeamBridgeAlertSecurity,
+		...ptUiTeamBridgeAlerts,
+		...ptUiTeamBridgeApprovals,
+		...ptUiTeamBridgeArchive,
+		...ptUiTeamBridgeEdit,
+		...ptUiTeamBridgeHolds,
+		...ptUiTeamBridgeHoldsBatch,
+		...ptUiTeamBridge,
+		...ptUiTeamBridgeLeave,
+		...ptUiTeamBridgeMessageEdit,
+		...ptUiTeamBridgeRename,
+		...ptUiTeamBridgeThreadRow,
+		...ptUiTeamBridgeTransferDetails,
+		...ptUiTeamBridgeVault,
+		...ptUiTeamBridgeCrossing,
+		...ptUiTeamBridgeTrial,
+		...ptUiUpdatesDiskImage,
+		...ptUiUpdatesPanel,
+		...ptUiUpdatesService,
+		...ptUiUpdatesStatus,
+	},
 	ru: {
 		...ruUiAgentMessages,
 		...ruUiAgentMessagesSettings,
@@ -2794,6 +4284,220 @@ export const bundledCatalogues: Readonly<
 		...ruUiUpdatesPanel,
 		...ruUiUpdatesService,
 		...ruUiUpdatesStatus,
+	},
+	uk: {
+		...ukUiAgentMessages,
+		...ukUiAgentMessagesSettings,
+		...ukUiAgentsAvatar,
+		...ukUiAgentsConfig,
+		...ukUiAgentsDescriptions,
+		...ukUiAgentsDetailInstall,
+		...ukUiAgentsDetail,
+		...ukUiAgentsDetailOrigin,
+		...ukUiAgentsDetailReadState,
+		...ukUiAgentsDialogs,
+		...ukUiAgents,
+		...ukUiAgentsModels,
+		...ukUiAgentsNavigation,
+		...ukUiAgentsPages,
+		...ukUiAgentsPending,
+		...ukUiAgentsPendingBulk,
+		...ukUiAgentsProposals,
+		...ukUiAgentsPublication,
+		...ukUiAgentsRefusals,
+		...ukUiAgentsRouting,
+		...ukUiAgentsSettings,
+		...ukUiAgentsSkills,
+		...ukUiAgentsStarters,
+		...ukUiAgentsTeams,
+		...ukUiAgentsUpload,
+		...ukUiBrowserAttention,
+		...ukUiBrowserChrome,
+		...ukUiBrowserErrors,
+		...ukUiBrowserExtensions,
+		...ukUiBrowser,
+		...ukUiBrowserMediaAccess,
+		...ukUiBrowserMediaPermission,
+		...ukUiBrowserPresence,
+		...ukUiCanvas,
+		...ukUiCanvasProjects,
+		...ukUiCanvasSide,
+		...ukUiChatAnalytics,
+		...ukUiChatApproval,
+		...ukUiChatAside,
+		...ukUiChatAskAnswer,
+		...ukUiChatAskAttest,
+		...ukUiChatAskBar,
+		...ukUiChatAskCommand,
+		...ukUiChatAskPanel,
+		...ukUiChatAskQueue,
+		...ukUiChatAsks,
+		...ukUiChatAttachmentRefusal,
+		...ukUiChatAttachments,
+		...ukUiChatBridgeReceipt,
+		...ukUiChatCanonical,
+		...ukUiChatClippedRow,
+		...ukUiChatCommentaryActions,
+		...ukUiChatComposer,
+		...ukUiChatComposerMedia,
+		...ukUiChatComposerNotes,
+		...ukUiChatCondensedSpan,
+		...ukUiChatCredentialNotice,
+		...ukUiChatDevice,
+		...ukUiChatDeviceMove,
+		...ukUiChatDialogs,
+		...ukUiChatDirectory,
+		...ukUiChatDraftTarget,
+		...ukUiChatFastMode,
+		...ukUiChatForkPoint,
+		...ukUiChatHeader,
+		...ukUiChatHeaderMenu,
+		...ukUiChatInlineChart,
+		...ukUiChatInterrupt,
+		...ukUiChat,
+		...ukUiChatLiveUpdates,
+		...ukUiChatMessageBudget,
+		...ukUiChatMoveCwd,
+		...ukUiChatOverview,
+		...ukUiChatPageChrome,
+		...ukUiChatPickers,
+		...ukUiChatQuotaResend,
+		...ukUiChatRadientSession,
+		...ukUiChatReadAck,
+		...ukUiChatRemoteCompute,
+		...ukUiChatResponseActions,
+		...ukUiChatRunControls,
+		...ukUiChatRunDetails,
+		...ukUiChatSessionMention,
+		...ukUiChatSessionReadout,
+		...ukUiChatSessionSpend,
+		...ukUiChatSettingsIntents,
+		...ukUiChatSidebar,
+		...ukUiChatSidebarRowBg,
+		...ukUiChatSidebarNotes,
+		...ukUiChatSidebarView,
+		...ukUiChatSlash,
+		...ukUiChatStatus,
+		...ukUiChatTagDialogs,
+		...ukUiChatTagGroups,
+		...ukUiChatTagMode,
+		...ukUiChatTags,
+		...ukUiChatThreadSearch,
+		...ukUiChatTrace,
+		...ukUiChatTranscriptCopy,
+		...ukUiChatUsageReset,
+		...ukUiChatUserTurn,
+		...ukUiChatVoice,
+		...ukUiCodeReview,
+		...ukUiCommandPalette,
+		...ukUiCommonAccount,
+		...ukUiCommonActions,
+		...ukUiCommonBackendStartup,
+		...ukUiCommonConnection,
+		...ukUiCommonEditing,
+		...ukUiCommonErrors,
+		...ukUiCommonFileActions,
+		...ukUiCommonForms,
+		...ukUiCommonLayout,
+		...ukUiCommonLoading,
+		...ukUiCommonModels,
+		...ukUiCommonSpeech,
+		...ukUiCommonTime,
+		...ukUiCommonUpdates,
+		...ukUiCommonViewer,
+		...ukUiCommunity,
+		...ukUiComputer,
+		...ukUiConsoleErrors,
+		...ukUiConsole,
+		...ukUiGuard,
+		...ukUiGuardRequest,
+		...ukUiHubAdoption,
+		...ukUiHubCard,
+		...ukUiHubComments,
+		...ukUiHubDetail,
+		...ukUiHub,
+		...ukUiHubPages,
+		...ukUiHubTaxonomy,
+		...ukUiHubTeams,
+		...ukUiHubUpdates,
+		...ukUiHubViewer,
+		...ukUiInstaller,
+		...ukUiInstallerSetupCause,
+		...ukUiLibraryErrors,
+		...ukUiLibrary,
+		...ukUiMediaJobs,
+		...ukUiMeshErrors,
+		...ukUiMesh,
+		...ukUiMiniView,
+		...ukUiMusicJobStatus,
+		...ukUiMusic,
+		...ukUiNativeBadge,
+		...ukUiNotices,
+		...ukUiNotificationsBulk,
+		...ukUiNotificationsBulkUpdates,
+		...ukUiNotifications,
+		...ukUiNotificationsOperation,
+		...ukUiOnboarding,
+		...ukUiOwnerAudit,
+		...ukUiPhonePairing,
+		...ukUiPluginsDescriptions,
+		...ukUiPlugins,
+		...ukUiPresence,
+		...ukUiProjects,
+		...ukUiProvidersBedrock,
+		...ukUiProviders,
+		...ukUiProvidersStoredKey,
+		...ukUiRecovery,
+		...ukUiSchedulesErrors,
+		...ukUiSchedules,
+		...ukUiSchedulesMonitors,
+		...ukUiSettingsAccount,
+		...ukUiSettingsAppearanceEditor,
+		...ukUiSettingsAppearanceFontFamily,
+		...ukUiSettingsAppearanceFontSize,
+		...ukUiSettingsAppearance,
+		...ukUiSettingsAppearanceWindowGlass,
+		...ukUiSettingsConfiguration,
+		...ukUiSettingsImports,
+		...ukUiSettingsIntegrations,
+		...ukUiSettings,
+		...ukUiSettingsModelDefaultEffort,
+		...ukUiSettingsModel,
+		...ukUiSettingsModelProviderCallout,
+		...ukUiSettingsNavigation,
+		...ukUiSettingsNotifications,
+		...ukUiSettingsOvernightUpdates,
+		...ukUiSettingsPrivacy,
+		...ukUiSettingsSearch,
+		...ukUiSettingsShortcuts,
+		...ukUiSettingsSpeech,
+		...ukUiSettingsSpeechProvider,
+		...ukUiSettingsUpdates,
+		...ukUiSettingsVoice,
+		...ukUiSharedUnifiedDiff,
+		...ukUiShell,
+		...ukUiShellMenubar,
+		...ukUiShellRail,
+		...ukUiTeamBridgeAlertSecurity,
+		...ukUiTeamBridgeAlerts,
+		...ukUiTeamBridgeApprovals,
+		...ukUiTeamBridgeArchive,
+		...ukUiTeamBridgeEdit,
+		...ukUiTeamBridgeHolds,
+		...ukUiTeamBridgeHoldsBatch,
+		...ukUiTeamBridge,
+		...ukUiTeamBridgeLeave,
+		...ukUiTeamBridgeMessageEdit,
+		...ukUiTeamBridgeRename,
+		...ukUiTeamBridgeThreadRow,
+		...ukUiTeamBridgeTransferDetails,
+		...ukUiTeamBridgeVault,
+		...ukUiTeamBridgeCrossing,
+		...ukUiTeamBridgeTrial,
+		...ukUiUpdatesDiskImage,
+		...ukUiUpdatesPanel,
+		...ukUiUpdatesService,
+		...ukUiUpdatesStatus,
 	},
 	ur: {
 		...urUiAgentMessages,

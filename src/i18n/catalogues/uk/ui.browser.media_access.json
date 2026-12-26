@@ -1,0 +1,11 @@
+{
+	"ui.browser.media_access.prompt_label": "{devices, select, audio {Запит на доступ до мікрофона} video {Запит на доступ до камери} other {Запит на доступ до камери й мікрофона}}",
+	"ui.browser.media_access.prompt_dismiss": "{devices, select, audio {Закрити запит на доступ до мікрофона} video {Закрити запит на доступ до камери} other {Закрити запит на доступ до камери й мікрофона}}",
+	"ui.browser.media_access.blocked_label": "{devices, select, audio {Мікрофон заблоковано для цього сайту} video {Камеру заблоковано для цього сайту} other {Камеру й мікрофон заблоковано для цього сайту}}",
+	"ui.browser.media_access.blocked": "{devices, select, audio {Мікрофон заблоковано для {site}.} video {Камеру заблоковано для {site}.} other {Камеру й мікрофон заблоковано для {site}.}}",
+	"ui.browser.media_access.blocked_hint": "{devices, select, audio {Щоб користуватися ним тут, виберіть «Дозволити», а потім повторіть спробу на сторінці.} video {Щоб користуватися нею тут, виберіть «Дозволити», а потім повторіть спробу на сторінці.} other {Щоб користуватися ними тут, виберіть «Дозволити», а потім повторіть спробу на сторінці.}}",
+	"ui.browser.media_access.system_blocked_label": "{devices, select, audio {Мікрофон вимкнено в macOS} video {Камеру вимкнено в macOS} other {Камеру й мікрофон вимкнено в macOS}}",
+	"ui.browser.media_access.system_blocked_hint": "Увімкніть доступ у «System Settings › Privacy & Security». Можливо, доведеться закрити й знову відкрити Local Operator, щоб зміна набула чинності.",
+	"ui.browser.media_access.open_system_settings": "Відкрити «System Settings»",
+	"ui.browser.media_access.notice_dismiss": "Закрити сповіщення"
+}

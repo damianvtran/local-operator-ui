@@ -1,0 +1,5 @@
+{
+	"ui.nativeBadge.attention": "{count, plural, one {Local Operator: # елемент потребує уваги} few {Local Operator: # елементи потребують уваги} many {Local Operator: # елементів потребують уваги} other {Local Operator: # елемента потребує уваги}}",
+	"ui.nativeBadge.attentionPending": "{count, plural, one {Local Operator: # елемент потребує уваги; запити досі очікують} few {Local Operator: # елементи потребують уваги; запити досі очікують} many {Local Operator: # елементів потребують уваги; запити досі очікують} other {Local Operator: # елемента потребує уваги; запити досі очікують}}",
+	"ui.nativeBadge.pending": "Local Operator: запити досі очікують"
+}

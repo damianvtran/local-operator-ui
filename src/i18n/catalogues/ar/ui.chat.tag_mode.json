@@ -1,0 +1,6 @@
+{
+	"ui.chat.tag_mode.live": "{count, plural, zero {قيد التشغيل: {count, number, ::group-off}} one {قيد التشغيل: {count, number, ::group-off}} two {قيد التشغيل: {count, number, ::group-off}} few {قيد التشغيل: {count, number, ::group-off}} many {قيد التشغيل: {count, number, ::group-off}} other {قيد التشغيل: {count, number, ::group-off}}}",
+	"ui.chat.tag_mode.not_loaded": "لم يتم تحميل المحادثات الأقدم في هذا الوسم بعد.",
+	"ui.chat.tag_mode.mode_hint": "تعمل مجموعات الوسوم مع التجميع حسب «قسم الوقت» أو «الوسم».",
+	"ui.chat.tag_mode.use_tag": "استخدام الوسم"
+}

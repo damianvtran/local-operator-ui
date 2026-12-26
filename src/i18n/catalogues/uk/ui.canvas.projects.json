@@ -1,0 +1,22 @@
+{
+	"ui.canvas.projects.segment": "Проєкти",
+	"ui.canvas.projects.heading": "Пов’язані проєкти",
+	"ui.canvas.projects.back": "Пов’язані проєкти",
+	"ui.canvas.projects.rail_tooltip": "{state, select, open {Закрити пов’язані проєкти} other {Відкрити пов’язані проєкти}}",
+	"ui.canvas.projects.rail_tooltip_count": "{state, select, open {Закрити пов’язані проєкти} other {Відкрити пов’язані проєкти}} — {count, plural, one {{count, number, ::group-off} проєкт} few {{count, number, ::group-off} проєкти} many {{count, number, ::group-off} проєктів} other {{count, number, ::group-off} проєкту}}",
+	"ui.canvas.projects.rail_aria": "Пов’язані проєкти",
+	"ui.canvas.projects.rail_aria_count": "Пов’язані проєкти, {count, plural, one {{count, number, ::group-off} проєкт} few {{count, number, ::group-off} проєкти} many {{count, number, ::group-off} проєктів} other {{count, number, ::group-off} проєкту}}",
+	"ui.canvas.projects.loading": "Завантаження пов’язаних проєктів",
+	"ui.canvas.projects.empty_title": "Пов’язаних проєктів немає",
+	"ui.canvas.projects.empty_description": "Тут з’являються проєкти, до яких прив’язано цю розмову. Прив’яжіть її в розділі «Пов’язані сесії» проєкту або попросіть про це агента.",
+	"ui.canvas.projects.draft_title": "Розмови ще немає",
+	"ui.canvas.projects.draft_description": "Надішліть перше повідомлення, а потім прив’яжіть цю розмову до проєкту, щоб побачити його тут.",
+	"ui.canvas.projects.unavailable_title": "Пов’язані проєкти недоступні",
+	"ui.canvas.projects.unavailable_description": "Це середовище виконання не може показати проєкти розмови. Оновіть Local Operator, щоб бачити їх тут.",
+	"ui.canvas.projects.unreachable_title": "Не вдалося підключитися до середовища виконання",
+	"ui.canvas.projects.unreachable_description": "Середовище виконання не відповіло, тому пов’язані проєкти цієї розмови не вдалося прочитати.",
+	"ui.canvas.projects.unpaired_description": "Цей застосунок не поєднано із середовищем виконання, тому він не може прочитати пов’язані проєкти цієї розмови.",
+	"ui.canvas.projects.error_title": "Не вдалося завантажити пов’язані проєкти",
+	"ui.canvas.projects.try_again": "Спробувати ще раз",
+	"ui.canvas.projects.open_project": "Відкрити {name}"
+}

@@ -1,0 +1,13 @@
+{
+	"ui.chat.composer_media.recording": "Запис",
+	"ui.chat.composer_media.paused": "Призупинено",
+	"ui.chat.composer_media.silence_skipped": "пропущено тишу: {duration}",
+	"ui.chat.composer_media.confirms": "вставляє",
+	"ui.chat.composer_media.cancels": "скасовує",
+	"ui.chat.composer_media.sends_now": "надсилає одразу",
+	"ui.chat.composer_media.pasted_type": "Вставлено {mimeType}",
+	"ui.chat.composer_media.pasted_file": "Вставлений файл",
+	"ui.chat.composer_media.preview_failed": "Не вдалося переглянути",
+	"ui.chat.composer_media.remove_attachment": "Видалити вкладення",
+	"ui.chat.composer_media.pasted_image": "Вставлене зображення"
+}

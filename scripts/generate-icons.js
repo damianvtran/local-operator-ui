@@ -168,6 +168,12 @@ async function generateIcons() {
 	write("resources/icon.png", images.get(1024));
 	// The 40 CSS px installer logo can occupy 160 physical pixels at 400%.
 	write("src/renderer/src/assets/icon.png", images.get(256));
+	// Chromium page-favicon-updated sorts icon URLs lexicographically and Local
+	// Operator's TabFaviconStore never upscales; native 32x32 first gives native
+	// Retina pixels without 48->32 resampling (favicon-32x32.png < favicon-48x48.png
+	// < favicon.ico).
+	write("src/renderer/src/assets/favicon-32x32.png", images.get(32));
+	write("src/renderer/src/assets/favicon-48x48.png", images.get(48));
 	write("src/renderer/src/assets/favicon.ico", ico([16, 32, 48], images));
 	write("build/icon.ico", ico(WINDOWS, images));
 	const chunks = {};

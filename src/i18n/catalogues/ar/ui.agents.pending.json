@@ -1,0 +1,17 @@
+{
+	"ui.agents.pending.heading": "بانتظار موافقتك",
+	"ui.agents.pending.count_aria": "{count, plural, zero {# تغييرات بانتظار موافقتك} one {تغيير بانتظار موافقتك} two {تغييران بانتظار موافقتك} few {# تغييرات بانتظار موافقتك} many {# تغييرًا بانتظار موافقتك} other {# تغيير بانتظار موافقتك}}",
+	"ui.agents.pending.kind.agent": "وكيل",
+	"ui.agents.pending.kind.team": "فريق",
+	"ui.agents.pending.kind.skill": "مهارة",
+	"ui.agents.pending.operation.create": "إنشاء مقترح",
+	"ui.agents.pending.operation.update": "تغيير مقترح",
+	"ui.agents.pending.stale": "قديم",
+	"ui.agents.pending.skill_needs_update": "حدّث Local Operator لمراجعة تغييرات المهارات هنا.",
+	"ui.agents.pending.review": "مراجعة",
+	"ui.agents.pending.review_aria": "{kind, select, agent {مراجعة التغيير المقترح للوكيل {name}} team {مراجعة التغيير المقترح للفريق {name}} other {مراجعة التغيير المقترح للمهارة {name}}}",
+	"ui.agents.pending.review_create_aria": "{kind, select, agent {مراجعة الوكيل الجديد المقترح {name}} team {مراجعة الفريق الجديد المقترح {name}} other {مراجعة المهارة الجديدة المقترحة {name}}}",
+	"ui.agents.pending.show_all": "عرض الكل ({count})",
+	"ui.agents.pending.show_fewer": "عرض أقل",
+	"ui.agents.pending.tab_title": "{tab} · {waiting}"
+}

@@ -1,0 +1,15 @@
+{
+	"ui.shared.unified_diff.accessible": "Уніфікований diff; натисніть N для наступної зміни, P для попередньої",
+	"ui.shared.unified_diff.no_changes": "Змін немає",
+	"ui.shared.unified_diff.changes": "{count, plural, one {# зміна} few {# зміни} many {# змін} other {# зміни}}",
+	"ui.shared.unified_diff.stats_accessible": "Доданих рядків: {added}, видалених рядків: {removed}",
+	"ui.shared.unified_diff.position": "Зміна {index} із {total}",
+	"ui.shared.unified_diff.previous": "Попередня зміна",
+	"ui.shared.unified_diff.previous_hint": "Попередня зміна (P)",
+	"ui.shared.unified_diff.next": "Наступна зміна",
+	"ui.shared.unified_diff.next_hint": "Наступна зміна (N)",
+	"ui.shared.unified_diff.show_unchanged": "{count, plural, one {Показати # незмінений рядок} few {Показати # незмінені рядки} many {Показати # незмінених рядків} other {Показати # незміненого рядка}}",
+	"ui.shared.unified_diff.hide_unchanged": "{count, plural, one {Сховати # незмінений рядок} few {Сховати # незмінені рядки} many {Сховати # незмінених рядків} other {Сховати # незміненого рядка}}",
+	"ui.shared.unified_diff.line_added": "Додано:",
+	"ui.shared.unified_diff.line_removed": "Видалено:"
+}

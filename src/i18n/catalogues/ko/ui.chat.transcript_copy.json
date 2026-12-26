@@ -1,0 +1,17 @@
+{
+	"ui.chat.transcript_copy.block.logs": "로그",
+	"ui.chat.transcript_copy.block.output": "출력",
+	"ui.chat.transcript_copy.menu.copy_text": "텍스트 복사",
+	"ui.chat.transcript_copy.menu.copy_markdown": "Markdown 형식으로 복사",
+	"ui.chat.transcript_copy.menu.copy_selection": "선택 항목 복사",
+	"ui.chat.transcript_copy.role.assistant": "어시스턴트",
+	"ui.chat.transcript_copy.selection.quote": "인용",
+	"ui.chat.transcript_copy.selection.start_side_conversation": "사이드 대화 시작",
+	"ui.chat.transcript_copy.technical_details": "기술 세부 정보",
+	"ui.chat.transcript_copy.toast.copied_markdown": "Markdown 형식으로 복사했어요",
+	"ui.chat.transcript_copy.toast.copied_selection": "선택 항목을 복사했어요",
+	"ui.chat.transcript_copy.row.your_message": "내 메시지",
+	"ui.chat.transcript_copy.row.agent_message": "에이전트 메시지",
+	"ui.chat.transcript_copy.selection.copy": "선택 항목 복사",
+	"ui.chat.transcript_copy.selection.toolbar": "선택 항목 동작"
+}

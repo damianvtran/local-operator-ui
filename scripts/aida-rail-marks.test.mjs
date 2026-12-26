@@ -1090,7 +1090,10 @@ test("the working mark wears the sidebar row's own glyph and ink", () => {
 	assert.match(nav, /pageable \? CATALOGUE_HEAD_PAGE : LEGACY_CATALOGUE_PAGE/);
 	assert.match(nav, /if \(!ready\) return;/);
 	assert.match(nav, /\[ready, refreshCatalogue, feed\.catalogueRevision\]/);
-	assert.match(nav, /const aidaName = aida\.data\?\.name \?\? "Aida";/);
+	assert.match(
+		nav,
+		/const aidaName = localizeAidaDefaultName\(aida\.data\?\.name\);/,
+	);
 	assert.match(nav, /label: aidaName,/);
 	assert.match(
 		nav,

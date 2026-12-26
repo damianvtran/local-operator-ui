@@ -1,0 +1,17 @@
+{
+	"ui.common.layout.chat_layout.resize_the_sidebar": "Redimensionar a barra lateral ({sidebartogglecap})",
+	"ui.common.layout.chat_layout.resize_the_sidebar_plain": "Redimensionar a barra lateral",
+	"ui.common.layout.chat_layout.resize_asks_double_click_resets_the_shared_pane_width": "Redimensionar perguntas. Clique duas vezes para redefinir a largura do painel compartilhado.",
+	"ui.common.layout.sidebar_header.search_agents": "Pesquisar agentes",
+	"ui.common.layout.sidebar_header.create_a_new_agent": "Criar um novo agente",
+	"ui.common.layout.sidebar_header.import_an_agent_from_a_zip_file": "Importar um agente de um arquivo ZIP",
+	"ui.common.layout.sidebar_header.import_agent": "Importar agente",
+	"ui.common.layout.sidebar_header.new_agent": "Novo agente",
+	"ui.common.layout.toasts.dismiss": "Fechar aviso",
+	"ui.common.layout.toasts.notifications": "Notificações",
+	"ui.common.layout.chat_layout.resize_canvas_double_click_resets_the_shared_pane_width": "Redimensionar canvas. Clique duas vezes para redefinir a largura do painel compartilhado.",
+	"ui.common.layout.chat_layout.resize_run_details_double_click_resets_the_shared_pane_width": "Redimensionar detalhes da execução. Clique duas vezes para redefinir a largura do painel compartilhado.",
+	"ui.common.layout.chat_layout.resize_browser_double_click_resets_the_shared_pane_width": "Redimensionar navegador. Clique duas vezes para redefinir a largura do painel compartilhado.",
+	"ui.common.layout.chat_layout.resize_console_double_click_resets_the_shared_pane_width": "Redimensionar console. Clique duas vezes para redefinir a largura do painel compartilhado.",
+	"ui.common.layout.chat_layout.resize_code_review_double_click_resets_the_shared_pane_width": "Redimensionar revisão de código. Clique duas vezes para redefinir a largura do painel compartilhado."
+}

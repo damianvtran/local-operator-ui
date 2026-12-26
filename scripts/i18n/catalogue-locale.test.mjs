@@ -59,6 +59,11 @@ test("a region-qualified device tag resolves to its language's catalogue", () =>
 		["hi-IN", "hi"],
 		["ur-PK", "ur"],
 		["vi-VN", "vi"],
+		["ar-SA", "ar"],
+		["ko-KR", "ko"],
+		["pt-BR", "pt"],
+		["pt-PT", "pt"],
+		["uk-UA", "uk"],
 		// The source locale's regions are still the source locale.
 		["en-US", "en"],
 		["en-GB", "en"],
@@ -114,7 +119,16 @@ test("Chinese resolves by script, and an explicit script outranks the region", (
 });
 
 test("a language this client carries no catalogue for falls back to the source", () => {
-	for (const tag of ["pt-BR", "de", "ja-JP", "tr-TR", "", "   ", "und"]) {
+	for (const tag of [
+		"de",
+		"de-DE",
+		"ja-JP",
+		"bn-BD",
+		"tr-TR",
+		"",
+		"   ",
+		"und",
+	]) {
 		assert.equal(
 			catalogue.resolveCatalogueLocale(tag),
 			"en",
@@ -143,16 +157,22 @@ test("a language this client carries no catalogue for falls back to the source",
 test("an English fallback formats with English plural rules, not the device's", () => {
 	/*
 	 * `translate()` picks its formatting tag from the catalogue that ANSWERED
-	 * (`sourceTagFor`), not from the device. `pt-BR` has no catalogue, so the
-	 * English source string answers; English `one` is only 1, while Portuguese
-	 * `one` also covers 0, so formatting that English string as `pt-BR` renders
-	 * `0 definition` — the mixed-language bug the source tag exists to prevent.
+	 * (`sourceTagFor`), not from the device. `bn-BD` (Bengali) has no catalogue
+	 * in this client, so the English source string answers; English `one` is
+	 * only 1, while Bengali `one` also covers 0, so formatting that English
+	 * string as `bn-BD` renders `0 definition` — the mixed-language bug the
+	 * source tag exists to prevent.
 	 */
 	const key = "ui.agents.config.definitions";
+	assert.notEqual(
+		new Intl.PluralRules("bn-BD").select(0),
+		new Intl.PluralRules("en").select(0),
+		"bn-BD must disagree with English on 0 or this test is vacuous",
+	);
 	assert.equal(messages.translate(key, { count: 0 }, "en"), "0 definitions");
 	assert.equal(messages.translate(key, { count: 1 }, "en"), "1 definition");
-	assert.equal(messages.translate(key, { count: 0 }, "pt-BR"), "0 definitions");
-	assert.equal(messages.translate(key, { count: 1 }, "pt-BR"), "1 definition");
+	assert.equal(messages.translate(key, { count: 0 }, "bn-BD"), "0 definitions");
+	assert.equal(messages.translate(key, { count: 1 }, "bn-BD"), "1 definition");
 });
 
 test("translate() uses the canonical catalogue, and never the raw region tag", () => {
@@ -168,11 +188,16 @@ test("translate() uses the canonical catalogue, and never the raw region tag", (
 		["ur-PK", "ur"],
 		["vi-VN", "vi"],
 		["zh-Hans", "zh-CN"],
+		["ar-SA", "ar"],
+		["ko-KR", "ko"],
+		["pt-BR", "pt"],
+		["uk-UA", "uk"],
 	]) {
 		const rendered = messages.translate(key, {}, device);
 		assert.equal(rendered, messages.translate(key, {}, language), device);
 		assert.notEqual(rendered, english, `${device} must not render English`);
 	}
+	assert.equal(messages.translate(key, {}, "pt-BR"), "Configurações");
 	// Traditional Chinese renders the source locale — not Simplified copy.
 	assert.equal(messages.translate(key, {}, "zh-TW"), english);
 	assert.notEqual(

@@ -1,0 +1,21 @@
+{
+	"ui.settings.model.default_effort.label": "Типовий рівень міркування",
+	"ui.settings.model.default_effort.placeholder": "Виберіть рівень міркування",
+	"ui.settings.model.default_effort.busy": "Збереження типового рівня міркування",
+	"ui.settings.model.default_effort.model_default": "Типово для моделі",
+	"ui.settings.model.default_effort.model_default_resolves": "Для цієї моделі використовується рівень {level}.",
+	"ui.settings.model.default_effort.helper_ready": "Застосовується до нових розмов. Варіант «Типово для моделі» дозволяє моделі самій вибрати рівень.",
+	"ui.settings.model.default_effort.loading": "Перевірка рівнів міркування цієї моделі…",
+	"ui.settings.model.default_effort.error": "Не вдалося прочитати рівні міркування цієї моделі.",
+	"ui.settings.model.default_effort.no_model": "Виберіть модель, щоб вибрати її рівні міркування.",
+	"ui.settings.model.default_effort.no_home": "Ваша домашня папка ще недоступна, тому рівні міркування прочитати неможливо.",
+	"ui.settings.model.default_effort.settings_loading": "Перевірка збереженого типового рівня міркування…",
+	"ui.settings.model.default_effort.settings_error": "Не вдалося прочитати збережений типовий рівень міркування.",
+	"ui.settings.model.default_effort.unresolved": "Ця модель ще не повідомила свої рівні міркування.",
+	"ui.settings.model.default_effort.empty": "Рівень міркування для цієї моделі не налаштовується.",
+	"ui.settings.model.default_effort.one_level": "Ця модель пропонує один рівень міркування: {level}.",
+	"ui.settings.model.default_effort.one_level_sentinel": "У цієї моделі немає рівня міркування на вибір: вона завжди працює з власним типовим значенням.",
+	"ui.settings.model.default_effort.clamped": "Рівень {level} недоступний для моделі {model}. Використовується {resolved}.",
+	"ui.settings.model.default_effort.clamped_unset": "Рівень {level} недоступний для моделі {model}. Використовується «Типово для моделі».",
+	"ui.settings.model.default_effort.save_failed": "Ваш типовий рівень міркування не збережено."
+}

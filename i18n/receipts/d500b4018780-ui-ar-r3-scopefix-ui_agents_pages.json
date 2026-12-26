@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "instance": "d500b4018780-ui-ar-r3-scopefix-ui_agents_pages",
+  "model": "openrouter/openai/gpt-6.1-sol",
+  "date": "2026-12-25",
+  "locale": "ar",
+  "namespace": "ui.agents.pages",
+  "status": "passed",
+  "sha256": {
+    "en": "0b2e8e8a93001604df2d7a49abe57c8070f29ef30b50209bc3a84cbdc43b540f",
+    "ar": "3de20ff7ec8c45236706347087cda60c85d25bea4fb7bd0b4408e6c71c787ebc"
+  },
+  "en_sha256": "0b2e8e8a93001604df2d7a49abe57c8070f29ef30b50209bc3a84cbdc43b540f",
+  "target_sha256": "3de20ff7ec8c45236706347087cda60c85d25bea4fb7bd0b4408e6c71c787ebc",
+  "findings": [],
+  "method": "Visual UI review on live Agents scope tab caught scope.installed homograph reading as pinned (مثبّت); aligned to same locale's canonical ui.plugins.installed (المثبّتة) per sidecar hub-install distinction."
+}

@@ -1,0 +1,20 @@
+{
+	"ui.chat.ask_command.copy": "Копіювати",
+	"ui.chat.ask_command.dialog_caution": "Команди агента можуть бути помилковими або небезпечними. Прочитайте цю, перш ніж виконувати.",
+	"ui.chat.ask_command.dialog_closed": "Цей запит закрито, тому виконати з нього команду неможливо.",
+	"ui.chat.ask_command.dialog_confirm": "Виконати в терміналі",
+	"ui.chat.ask_command.dialog_device_local": "Її буде виконано в новому терміналі на цьому комп’ютері, у вашій домашній папці.",
+	"ui.chat.ask_command.dialog_device_remote": "Її буде виконано в новому терміналі на цьому комп’ютері, у вашій домашній папці — не на пристрої {device}, де працює агент.",
+	"ui.chat.ask_command.dialog_device_remote_unnamed": "Її буде виконано в новому терміналі на цьому комп’ютері, у вашій домашній папці — не на пристрої, де працює агент.",
+	"ui.chat.ask_command.dialog_refused": "Цю команду більше не можна виконати звідси. Нічого не виконано.",
+	"ui.chat.ask_command.dialog_title": "Виконати цю команду?",
+	"ui.chat.ask_command.insert": "Відкрити в терміналі",
+	"ui.chat.ask_command.insert_hint": "Ввести в новий термінал без виконання",
+	"ui.chat.ask_command.label": "Запропонована команда",
+	"ui.chat.ask_command.notice_elsewhere": "Агент працює на пристрої {device}. Команду буде виконано тут, а не там.",
+	"ui.chat.ask_command.notice_elsewhere_unnamed": "Агент працює на іншому пристрої. Команду буде виконано тут, а не там.",
+	"ui.chat.ask_command.notice_target_unknown": "У запиті не вказано, де це виконувати, тому виконати звідси неможливо.",
+	"ui.chat.ask_command.notice_unplaced": "Не вдалося підтвердити, що агент працює на цьому комп’ютері, тому виконати звідси неможливо.",
+	"ui.chat.ask_command.run": "Виконати…",
+	"ui.chat.ask_command.run_hint": "Ввести в новий термінал і виконати після вашого підтвердження"
+}

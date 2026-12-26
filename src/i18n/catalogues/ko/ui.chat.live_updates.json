@@ -1,0 +1,6 @@
+{
+	"ui.chat.live_updates.paused": "실시간 업데이트가 일시 중지되어 이 대화가 최신 상태가 아닐 수 있어요.",
+	"ui.chat.live_updates.reload": "기록에서 다시 불러오기",
+	"ui.chat.live_updates.reloading": "다시 불러오는 중…",
+	"ui.chat.live_updates.reload_failed": "이 대화를 다시 불러오지 못했어요. 다시 시도하세요."
+}

@@ -1,0 +1,7 @@
+{
+	"ui.providers.stored_key.replace": "Substituir chave",
+	"ui.providers.stored_key.remove": "Remover chave",
+	"ui.providers.stored_key.remove_confirm": "Remover esta chave?",
+	"ui.providers.stored_key.remove_yes": "Remover",
+	"ui.providers.stored_key.remove_failed": "Não foi possível remover a chave."
+}

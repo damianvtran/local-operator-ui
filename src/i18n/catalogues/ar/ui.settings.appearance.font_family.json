@@ -1,0 +1,13 @@
+{
+	"ui.settings.appearance.font_family.label": "الخط",
+	"ui.settings.appearance.font_family.description": "يحدد خط القراءة والواجهة في التطبيق. يبقى خط الشيفرة ومخرجات الطرفية أحادي المسافة.",
+	"ui.settings.appearance.font_family.reset": "إعادة الضبط إلى الافتراضي",
+	"ui.settings.appearance.font_family.system_label": "النظام",
+	"ui.settings.appearance.font_family.system_description": "افتراضي الجهاز",
+	"ui.settings.appearance.font_family.inter_description": "خط بلا زوائد متوازن للشاشات",
+	"ui.settings.appearance.font_family.geist_description": "يتطابق مع خط الشيفرة",
+	"ui.settings.appearance.font_family.ibm_plex_sans_description": "خط تقني دافئ بلا زوائد",
+	"ui.settings.appearance.font_family.atkinson_hyperlegible_next_description": "أشكال حروف متمايزة",
+	"ui.settings.appearance.font_family.literata_description": "خط بزوائد للقراءة",
+	"ui.settings.appearance.font_family.announced": "تم اختيار خط {font}"
+}

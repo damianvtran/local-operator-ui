@@ -1,0 +1,8 @@
+{
+	"ui.chat.interrupt.idle": "Nenhum turno estava em execução, então não havia nada para parar.",
+	"ui.chat.interrupt.idle_disputed": "O runtime informa que nenhum turno está em execução, então nada foi parado. Esta visualização pode estar desatualizada.",
+	"ui.chat.interrupt.stopped_both": "Turno interrompido. {children, plural, one {# subagente} other {# subagentes}} e {jobs, plural, one {# tarefa em segundo plano} other {# tarefas em segundo plano}} ainda estão em execução — abra Detalhes da execução para acompanhar e use /stop para encerrar a sessão e as tarefas.",
+	"ui.chat.interrupt.stopped_children": "Turno interrompido. {count, plural, one {# subagente ainda está} other {# subagentes ainda estão}} em execução — abra Detalhes da execução para acompanhá-{count, plural, one {lo} other {los}} ou use /stop para encerrar a sessão.",
+	"ui.chat.interrupt.stopped_jobs": "Turno interrompido. {count, plural, one {# tarefa em segundo plano ainda está em execução — ela sobrevive ao turno por design, então /stop é o que a encerra junto com a sessão.} other {# tarefas em segundo plano ainda estão em execução — elas sobrevivem ao turno por design, então /stop é o que as encerra junto com a sessão.}}",
+	"ui.chat.interrupt.unavailable": "Este backend é anterior ao controle de parada, então não é possível parar este turno daqui — /stop encerra a sessão e tudo o que há nela."
+}

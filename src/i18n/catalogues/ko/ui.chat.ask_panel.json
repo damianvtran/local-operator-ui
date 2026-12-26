@@ -1,0 +1,21 @@
+{
+	"ui.chat.ask_panel.answer.attachment_refusal": "아직 답변에는 파일과 이미지를 첨부할 수 없어요. 여기에 답변을 입력하거나 채팅에서 파일을 보내세요.",
+	"ui.chat.ask_panel.answer.limit_notice": "답변은 {max, number}자까지만 입력할 수 있고, 그 이후는 저장되지 않아요.",
+	"ui.chat.ask_panel.dock.asking": "에이전트가 묻고 있어요",
+	"ui.chat.ask_panel.dock.keys_one": "1 키로 답변",
+	"ui.chat.ask_panel.dock.keys_range": "1-{max, number} 키로 답변",
+	"ui.chat.ask_panel.dock.sending": "답변을 보내는 중…",
+	"ui.chat.ask_panel.empty.details_missing": "이 질문의 상세 정보를 불러오지 못했어요.",
+	"ui.chat.ask_panel.empty.none_outstanding": "대기 중인 질문이 없어요. 에이전트가 기다리는 것이 없어요.",
+	"ui.chat.ask_panel.empty.none_pending": "대기 중인 질문이 없어요. 모두 처리되었어요. “처리됨” 필터를 확인하세요.",
+	"ui.chat.ask_panel.empty.none_settled": "아직 처리된 질문이 없어요. 모두 대기 중이에요.",
+	"ui.chat.ask_panel.filter.all": "전체",
+	"ui.chat.ask_panel.filter.pending": "대기 중",
+	"ui.chat.ask_panel.filter.settled": "처리됨",
+	"ui.chat.ask_panel.landing.many": "{count, plural, other {질문 #개의 시간이 초과됐어요}}",
+	"ui.chat.ask_panel.landing.one": "질문 시간이 초과됐어요",
+	"ui.chat.ask_panel.lapse.many": "{count, plural, other {질문 #개의 시간이 초과되어 답변을 보내지 못했어요.}}",
+	"ui.chat.ask_panel.lapse.one": "그 질문은 시간이 초과되어 답변을 보내지 못했어요.",
+	"ui.chat.ask_panel.no_question_text": "질문 내용 없음",
+	"ui.chat.ask_panel.other_prompt": "답변을 입력하세요"
+}

@@ -1,0 +1,18 @@
+{
+	"ui.agents.refusals.name_taken": "يوجد بالفعل وكيل باسم «{name}». اختر اسمًا آخر، أو افتح الوكيل الموجود لتغييره.",
+	"ui.agents.refusals.name_grammar": "لا يمكن أن تحتوي الأسماء على مسافات أو شرطات مائلة.",
+	"ui.agents.refusals.effort_unavailable": "«{tier}» ليس مستوى جهد مهيأً. استخدم inherit، أو أضف المستوى في الإعدادات.",
+	"ui.agents.refusals.team_name_bound": "اسم الفريق من 1 إلى 64 حرفًا.",
+	"ui.agents.refusals.missing_manager": "«{name}» ليس وكيلًا ولا فريقًا على هذا الجهاز.",
+	"ui.agents.refusals.missing_member": "«{name}» ليس وكيلًا ولا فريقًا على هذا الجهاز.",
+	"ui.agents.refusals.team_nesting": "سيتداخل هذا الفريق بعمق مفرط، أو سيحتوي على نفسه. تحقق من أعضائه.",
+	"ui.agents.refusals.class.label.proactive": "استباقي",
+	"ui.agents.refusals.class.label.reactive": "تفاعلي",
+	"ui.agents.refusals.class.meaning.proactive": "يمكنه مراسلتك من تلقاء نفسه: بعد إرسال رسالة إليك ينتظر ردك بضع دقائق، ثم يذكّرك مجددًا بفواصل زمنية متزايدة لعدد محدد من المحاولات، ثم ينتظرك — وقد يستيقظ أيضًا وفق جدوله الخاص.",
+	"ui.agents.refusals.class.meaning.reactive": "يردّ عند مراسلتك له. لا يرسل لك تذكيرات متكررة، ولا يستيقظ وفق جدول خاص به.",
+	"ui.agents.refusals.class.effect.proactive": "إيقاف هذا الخيار يوقف التذكيرات المتكررة وعمليات الاستيقاظ المجدولة. يظل يردّ عند مراسلتك له.",
+	"ui.agents.refusals.class.effect.reactive": "تفعيل هذا الخيار يتيح له المبادرة بالكتابة: سينتظر ردك بضع دقائق، ثم يذكّرك مجددًا حتى عدد محدد من المحاولات، وقد يستيقظ وفق جدوله الخاص. يظل يردّ عند مراسلتك له.",
+	"ui.agents.refusals.class.install_disclosure": "هذا الوكيل مرفق مع التطبيق وليست له نسخة خاصة به بعد، لذا يؤدي التبديل إلى تثبيته أولًا — الوكيل نفسه والتعليمات نفسها، لكن قابلة للتعديل الآن — ثم يضبط فئته.",
+	"ui.agents.refusals.class.error.no_reason": "لم ترسل الواجهة الخلفية سببًا لذلك. أعد محاولة التبديل.",
+	"ui.agents.refusals.class.error.install_landed": "{reason} تم التثبيت فعلًا، لذا أصبح الوكيل قابلًا للتعديل الآن."
+}

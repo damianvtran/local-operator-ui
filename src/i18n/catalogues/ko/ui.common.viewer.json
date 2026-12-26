@@ -1,0 +1,15 @@
+{
+	"ui.common.viewer.close": "{kind, select, image {이미지 닫기} asset {자산 닫기} other {닫기}}",
+	"ui.common.viewer.next": "{kind, select, image {다음 이미지} asset {다음 자산} other {다음}}",
+	"ui.common.viewer.opening": "여는 중…",
+	"ui.common.viewer.position": "{kind, select, image {이미지 {count, number, ::group-off}개 중 {index, number, ::group-off}번째} asset {자산 {count, number, ::group-off}개 중 {index, number, ::group-off}번째} other {이미지 {count, number, ::group-off}개 중 {index, number, ::group-off}번째}}",
+	"ui.common.viewer.previous": "{kind, select, image {이전 이미지} asset {이전 자산} other {이전}}",
+	"ui.common.viewer.reset_view": "보기 초기화",
+	"ui.common.viewer.zoom_in": "확대",
+	"ui.common.viewer.zoom_out": "축소",
+	"ui.common.viewer.image_lightbox.previous": "이전 {medialabel}",
+	"ui.common.viewer.image_lightbox.next": "다음 {medialabel}",
+	"ui.common.viewer.image_lightbox.close": "{medialabel} 닫기",
+	"ui.common.viewer.image_lightbox.asset_of": "자산 {count, number, ::group-off}개 중 {index, number, ::group-off}번째",
+	"ui.common.viewer.image_progress": "이미지 {count, number, ::group-off}개 중 {index, number, ::group-off}번째"
+}

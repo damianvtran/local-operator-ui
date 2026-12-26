@@ -1,0 +1,21 @@
+{
+	"ui.settings.model.default_effort.label": "기본 추론 강도",
+	"ui.settings.model.default_effort.placeholder": "추론 강도 선택",
+	"ui.settings.model.default_effort.busy": "기본 추론 강도 저장 중",
+	"ui.settings.model.default_effort.model_default": "모델 기본값",
+	"ui.settings.model.default_effort.model_default_resolves": "이 모델의 실행 수준: {level}.",
+	"ui.settings.model.default_effort.helper_ready": "새 대화에 적용돼요. 모델 기본값을 선택하면 이 모델이 수준을 직접 정해요.",
+	"ui.settings.model.default_effort.loading": "이 모델의 추론 강도 수준을 확인하는 중…",
+	"ui.settings.model.default_effort.error": "이 모델의 추론 강도 수준을 읽지 못했어요.",
+	"ui.settings.model.default_effort.no_model": "추론 강도 수준을 선택하려면 모델을 먼저 선택하세요.",
+	"ui.settings.model.default_effort.no_home": "홈 폴더를 아직 사용할 수 없어서 추론 강도 수준을 읽을 수 없어요.",
+	"ui.settings.model.default_effort.settings_loading": "저장된 기본 추론 강도를 확인하는 중…",
+	"ui.settings.model.default_effort.settings_error": "저장된 기본 추론 강도를 읽지 못했어요.",
+	"ui.settings.model.default_effort.unresolved": "이 모델은 아직 추론 강도 수준을 보고하지 않았어요.",
+	"ui.settings.model.default_effort.empty": "이 모델에서는 추론 강도를 조절할 수 없어요.",
+	"ui.settings.model.default_effort.one_level": "이 모델은 추론 강도 수준을 하나만 제공해요: {level}.",
+	"ui.settings.model.default_effort.one_level_sentinel": "이 모델은 선택할 추론 강도 수준이 없어요. 항상 모델 자체 기본값으로 실행돼요.",
+	"ui.settings.model.default_effort.clamped": "{model}에서 사용할 수 없는 수준이에요({level}). 적용된 수준: {resolved}.",
+	"ui.settings.model.default_effort.clamped_unset": "{model}에서 사용할 수 없는 수준이에요({level}). 모델 기본값을 사용해요.",
+	"ui.settings.model.default_effort.save_failed": "기본 추론 강도를 저장하지 못했어요."
+}

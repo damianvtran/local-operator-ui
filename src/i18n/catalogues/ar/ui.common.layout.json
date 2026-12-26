@@ -1,0 +1,17 @@
+{
+	"ui.common.layout.chat_layout.resize_the_sidebar": "تغيير حجم الشريط الجانبي ({sidebartogglecap})",
+	"ui.common.layout.chat_layout.resize_the_sidebar_plain": "تغيير حجم الشريط الجانبي",
+	"ui.common.layout.chat_layout.resize_asks_double_click_resets_the_shared_pane_width": "تغيير حجم الأسئلة. النقر المزدوج يعيد ضبط عرض اللوحة المشتركة.",
+	"ui.common.layout.sidebar_header.search_agents": "بحث في الوكلاء",
+	"ui.common.layout.sidebar_header.create_a_new_agent": "إنشاء وكيل جديد",
+	"ui.common.layout.sidebar_header.import_an_agent_from_a_zip_file": "استيراد وكيل من ملف ZIP",
+	"ui.common.layout.sidebar_header.import_agent": "استيراد وكيل",
+	"ui.common.layout.sidebar_header.new_agent": "وكيل جديد",
+	"ui.common.layout.toasts.dismiss": "إغلاق التنبيه",
+	"ui.common.layout.toasts.notifications": "الإشعارات",
+	"ui.common.layout.chat_layout.resize_canvas_double_click_resets_the_shared_pane_width": "تغيير حجم اللوحة. النقر المزدوج يعيد ضبط عرض اللوحة المشتركة.",
+	"ui.common.layout.chat_layout.resize_run_details_double_click_resets_the_shared_pane_width": "تغيير حجم تفاصيل التشغيل. النقر المزدوج يعيد ضبط عرض اللوحة المشتركة.",
+	"ui.common.layout.chat_layout.resize_browser_double_click_resets_the_shared_pane_width": "تغيير حجم المتصفح. النقر المزدوج يعيد ضبط عرض اللوحة المشتركة.",
+	"ui.common.layout.chat_layout.resize_console_double_click_resets_the_shared_pane_width": "تغيير حجم وحدة التحكم. النقر المزدوج يعيد ضبط عرض اللوحة المشتركة.",
+	"ui.common.layout.chat_layout.resize_code_review_double_click_resets_the_shared_pane_width": "تغيير حجم مراجعة الشيفرة. النقر المزدوج يعيد ضبط عرض اللوحة المشتركة."
+}

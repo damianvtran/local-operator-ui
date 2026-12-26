@@ -1,0 +1,4 @@
+{
+	"ui.settings.voice.label": "Voz da sessão",
+	"ui.settings.voice.description": "Permite conversar por voz sem usar as mãos. A voz fica desativada por padrão. Enquanto estiver desativada, nenhum recurso de voz fica ativo: nem o microfone, nem os modelos de fala, nem as verificações em segundo plano. Ativá-la adiciona um botão de voz ao campo de mensagem; desativá-la interrompe a voz imediatamente e libera o microfone."
+}
