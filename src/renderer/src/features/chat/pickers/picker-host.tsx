@@ -953,7 +953,9 @@ export function pickerPrimaryLabel(state: {
  * only assembles the localized sentence around them: `Context window: 1m ·
  * $0.3/1.2 per 1M tokens`. `free` and `usage-based` stay bare words (never
  * followed by "per 1M tokens"), missing values are absent, and the accessible
- * detail spells out that the pair is input and output prices.
+ * detail spells out that the pair is input and output prices - carrying the
+ * same context phrase, and REPLACING the abbreviated visible phrase rather than
+ * being read after it (the visible span is `aria-hidden` whenever `sr` is set).
  */
 export function pickerModelDetail(option: PickerOption | undefined): {
 	visible: string;
@@ -976,10 +978,63 @@ export function pickerModelDetail(option: PickerOption | undefined): {
 			: context || priceText;
 	return {
 		visible,
+		/*
+		 * ONE announcement of the price, not two (review round 1, R-NIT-2). The
+		 * visible phrase already carries it ("... · $15/75 per 1M tokens"), so the
+		 * screen-reader sentence riding beside it read the same pair twice. The
+		 * expansion keeps its own job - saying what the pair MEANS, input then
+		 * output - and REPLACES the abbreviated visible phrase for assistive tech
+		 * instead of repeating it: the visible span is `aria-hidden` whenever this
+		 * is set. Same keys, same English copy.
+		 */
 		sr: numericPrice
-			? t("ui.chat.pickers.models.price_description", { price })
+			? context
+				? t("ui.chat.pickers.models.detail_line", {
+						context,
+						price: t("ui.chat.pickers.models.price_description", { price }),
+					})
+				: t("ui.chat.pickers.models.price_description", { price })
 			: null,
 	};
+}
+
+/**
+ * What the detail line SAYS: the active row's facts, or a keyboard hint.
+ *
+ * Same zero-row rule as `pickerFooterHint` (review round 1, R-MINOR-1): with no
+ * visible row there is nothing to move through, so the line names only what
+ * still works - Esc. A visible row that carries no facts keeps the arrows hint.
+ */
+export function pickerModelDetailLine(
+	option: PickerOption | undefined,
+	hasVisibleRows: boolean,
+): { text: string; sr: string | null } {
+	const parts = pickerModelDetail(option);
+	return {
+		text:
+			parts.visible ||
+			(hasVisibleRows
+				? t("ui.chat.pickers.picker_host.arrows_move_enter_picks_esc_closes")
+				: t("ui.chat.pickers.picker_host.esc_closes")),
+		sr: parts.sr,
+	};
+}
+
+/**
+ * The provider rail's width class.
+ *
+ * A SCROLLING rail hands its scrollbar gutter back to the labels (review round
+ * 1, D-D2). The rail's scrollbar is a budgeted 8px
+ * (`[data-picker-provider-nav]::-webkit-scrollbar` in styles/index.css), so a
+ * scrolling rail spends it out of the 140px label column and drops the buttons
+ * to 132px - twice as many provider names clipped as the still rail. Ten 32px
+ * rows fit the 320px rail, so the ninth provider is the first that can need a
+ * scrollbar: from there the rail carries 148px and the buttons keep their 140px
+ * column. At <=400px the rail is a horizontal strip (`w-full`) and this width
+ * never applies.
+ */
+export function modelRailWidthClass(providerCount: number): string {
+	return providerCount > 8 ? "w-[148px]" : "w-[140px]";
 }
 
 export const PickerRow: FC<PickerRowProps> = memo(
@@ -2398,7 +2453,8 @@ export const PickerHost: FC<PickerHostProps> = ({
 							aria-label={t("ui.chat.pickers.models.filter_by_provider")}
 							data-picker-provider-nav=""
 							className={cn(
-								"m-0 flex max-h-[320px] w-[140px] min-w-0 shrink-0 flex-col gap-0 overflow-y-auto overscroll-contain border-0 p-0",
+								"m-0 flex max-h-[320px] min-w-0 shrink-0 flex-col gap-0 overflow-y-auto overscroll-contain border-0 p-0",
+								modelRailWidthClass(modelRailItems.length),
 								"@max-[400px]/modelpicker:h-8 @max-[400px]/modelpicker:max-h-8 @max-[400px]/modelpicker:w-full @max-[400px]/modelpicker:max-w-full @max-[400px]/modelpicker:shrink-0 @max-[400px]/modelpicker:flex-row @max-[400px]/modelpicker:items-center @max-[400px]/modelpicker:gap-1 @max-[400px]/modelpicker:overflow-x-auto @max-[400px]/modelpicker:overflow-y-hidden",
 							)}
 						>
@@ -2423,7 +2479,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 										onClick={() => activateProvider(item.id)}
 										onKeyDown={(event) => onProviderKeyDown(event, item.id)}
 										className={cn(
-											"flex h-8 min-h-8 w-full shrink-0 items-center gap-1 rounded-sm px-1 text-start text-meta focus-visible:outline-offset-[-1.5px]",
+											"flex h-8 min-h-8 w-full shrink-0 items-center gap-1 rounded-sm px-1 text-start text-meta",
 											"@max-[400px]/modelpicker:h-6 @max-[400px]/modelpicker:min-h-6 @max-[400px]/modelpicker:w-auto",
 											pressed
 												? "font-medium text-ink"
@@ -2458,7 +2514,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 													data-picker-current-badge=""
 													role="img"
 													aria-label={t("ui.chat.pickers.picker_host.current")}
-													className="absolute -end-[3px] -bottom-[3px] flex size-3 items-center justify-center rounded-full bg-accent text-on-accent"
+													className="absolute -end-[4px] -bottom-[4px] flex size-3 items-center justify-center rounded-full bg-accent text-on-accent"
 												>
 													<Check
 														aria-hidden="true"
@@ -2886,11 +2942,9 @@ export const PickerHost: FC<PickerHostProps> = ({
 				provider: activeOption?.model?.providerName ?? activeConnectProvider,
 			});
 		} else {
-			const parts = pickerModelDetail(modelDetailOption);
-			modelDetailText =
-				parts.visible ||
-				t("ui.chat.pickers.picker_host.arrows_move_enter_picks_esc_closes");
-			modelDetailSr = parts.sr;
+			const line = pickerModelDetailLine(modelDetailOption, hasVisibleRows);
+			modelDetailText = line.text;
+			modelDetailSr = line.sr;
 		}
 		if (modelDetailOption) {
 			modelDetailTitle = `${modelDetailOption.label} — ${modelDetailOption.value}`;
@@ -3085,10 +3139,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 								<div
 									data-picker-model-detail=""
 									title={modelDetailTitle}
-									className={cn(
-										"relative mt-1 flex h-6 min-h-6 shrink-0 items-center gap-1.5 px-1.5 text-meta",
-										modelDetailBusy ? "text-ink-muted" : "text-ink-muted",
-									)}
+									className="relative mt-1 flex h-6 min-h-6 shrink-0 items-center gap-1.5 px-1.5 text-meta text-ink-muted"
 								>
 									{/*
 									 * ONE inset hairline marking the top of the
@@ -3102,8 +3153,11 @@ export const PickerHost: FC<PickerHostProps> = ({
 										className="pointer-events-none absolute inset-x-1.5 top-0 h-px bg-hairline"
 									/>
 									{modelDetailBusy && <Spinner size="xs" />}
+									{/* The sr sentence replaces this abbreviation for AT when both
+									    would say the same price (see pickerModelDetail). */}
 									<span
 										data-picker-model-detail-text=""
+										aria-hidden={modelDetailSr ? true : undefined}
 										className="min-w-0 truncate"
 									>
 										{modelDetailText}

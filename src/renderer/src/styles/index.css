@@ -4560,9 +4560,9 @@ html[data-glass]
  * Contrast floors for the actual composites live in
  * `scripts/contrast-contract.mjs` (`model picker row ...`).
  */
-/* Selectors stay on one line each so the pre-existing mutation anchors for the
- * anchored hover rule (`\n\t\t\t[aria-selected="true"],` etc.) stay unique in
- * `scripts/row-state-floors.test.mjs`. */
+/* One line per selector: `scripts/row-state-floors.test.mjs` mutates these
+ * selector fragments by exact text to prove the contrast gate catches a lost
+ * anchored-hover exclusion or pointer tint, so each stays unique here. */
 [data-quick-picker="model"]
 	[data-picker-model-row][role="option"]:is(
 		[aria-selected="true"],
@@ -4683,6 +4683,27 @@ html[data-glass]
 		color-mix(in srgb, var(--lo-sunken) 35%, transparent),
 		color-mix(in srgb, var(--lo-sunken) 45%, transparent)
 	);
+}
+
+/*
+ * THE PROVIDER RAIL AND SCOPE BUTTON DRAW THEIR RING INSIDE THEIR OWN BOX.
+ *
+ * The rail is a 140px scrollport (`overflow-y-auto`), and the provider rows
+ * are `w-full` inside it: a button's border box IS the content box, so the
+ * global 2px/2px outset ring (`html :focus-visible` above, unlayered) is ink
+ * overflow the port trims - measured on the design round's frames as the top
+ * and bottom strokes gone, two horizontal bars left (review round 1, R-MAJOR-1
+ * = D-D1). The scope button fills the filter row the same way. Inset by the
+ * ring's own width, every edge paints inside the box the reader sees.
+ *
+ * Unlayered, like the rules above and for the same reason: the offset a
+ * layered Tailwind utility asks for (`focus-visible:outline-offset-[...]`)
+ * loses to this unlayered `html :focus-visible` rule whatever its
+ * specificity, so the two sites no longer carry a utility that never applied.
+ */
+html [data-quick-picker="model"] [data-picker-provider]:focus-visible,
+html [data-quick-picker="model"] [data-picker-scope]:focus-visible {
+	outline-offset: -2px;
 }
 
 /* Keyboard Tab-back onto the search input or Effort listbox shows a crisp

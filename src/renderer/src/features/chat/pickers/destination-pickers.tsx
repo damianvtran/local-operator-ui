@@ -371,6 +371,9 @@ const PROVIDER_BRAND_FALLBACKS: Record<string, string> = {
 	zai: "Z.AI",
 };
 
+/** Word separators in a route id: `/`, `-`, `_`, `:`, `.` or whitespace. */
+const PROVIDER_ID_SEPARATOR_RE = /[-_:/.\s]+/;
+
 /** A human brand name for a route id: registry first, then a safe fallback. */
 export function providerBrandLabel(
 	providerId: string,
@@ -381,7 +384,7 @@ export function providerBrandLabel(
 	const fallback = PROVIDER_BRAND_FALLBACKS[providerId];
 	if (fallback) return fallback;
 	const words = providerId
-		.split(/[-_:/.\s]+/)
+		.split(PROVIDER_ID_SEPARATOR_RE)
 		.filter(Boolean)
 		.map((word) => word.charAt(0).toUpperCase() + word.slice(1));
 	return words.join(" ") || providerId;
@@ -1757,7 +1760,7 @@ export const ModelPicker: FC<PickerContext> = ({
 				aria-pressed={showAll}
 				onClick={() => setShowAll((value) => !value)}
 				className={cn(
-					"inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-sm px-1.5 text-start text-meta focus-visible:outline-offset-[-1.5px]",
+					"inline-flex min-h-6 max-w-full items-center gap-1.5 rounded-sm px-1.5 text-start text-meta",
 					showAll ? "font-medium" : "font-normal",
 				)}
 			>
@@ -2301,10 +2304,10 @@ export const ModelPicker: FC<PickerContext> = ({
 		model_id: shownRest.join("/"),
 	});
 	/*
-	 * The persist checkbox's ONE fixed label. It never swaps wording on tick
-	 * (the old three-wording label needed a reserved two-line cell and moved
-	 * the rows under the pointer); the saved default is named in the result
-	 * strip below instead.
+	 * The default switch's ONE fixed label. It never swaps wording on tick (the
+	 * old three-wording label needed a reserved two-line cell and moved the rows
+	 * under the pointer); the saved default is named in the result strip below
+	 * instead.
 	 */
 	const persistLabel = t("ui.chat.pickers.models.set_current_default");
 	const persistLabelCompact = t("ui.chat.pickers.models.set_default_compact");

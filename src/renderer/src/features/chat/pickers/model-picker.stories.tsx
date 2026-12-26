@@ -2437,7 +2437,8 @@ export const ActiveDiffersFromCurrent: Story = {
 
 /**
  * A catalogue deep enough to scroll: six providers x twelve models, plus a
- * seeded Recents ring. The sticky headings are the frame's subject.
+ * seeded Recents ring. ProviderNavigation renders it to exercise the named
+ * provider rail beside that scrolling list.
  */
 const STICKY_PROVIDERS = [
 	"anthropic",
