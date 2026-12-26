@@ -33,6 +33,7 @@ const bundle = await build({
 			'export { ciClause, laneStateClause, roundSegments, laneLines, commentClause, linkOnlyRemedy, toolOutputNote, forgeSigil, identityLabel, repoName, pathLineFor, rowAriaLabel, rowTag, attentionCause, needsAttention, rowHasPendingCi, chipClause, coolingClauses, groupRows, laneSegmentTone, refreshCaption, rowNotice, fetchStateOf, rowIsLoading, PENDING_REVEAL_MS } from "./src/renderer/src/features/code-review/code-review-model";',
 			'export { intervalFor, SCAN_POLL_MS, codeRequestsEnabled, appliedAfterFrame, chipState } from "./src/renderer/src/features/code-review/hooks/use-code-requests";',
 			'export { populatedRows, linkOnlyList, couldNotRefreshList, pendingList, staleList, rateLimitedList, viaRows } from "./src/renderer/src/features/code-review/code-review-fixtures";',
+			'export { t } from "./src/i18n/messages";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 		loader: "ts",
@@ -578,7 +579,10 @@ test("the row's accessible name keeps the FULL project path, not the repo name",
 /* The regexes live at the top level of the file (biome's `useTopLevelRegex`),
  * and this file already keeps its own above the cases. */
 const UNKNOWN_MARKER = /unknown — possibly opened/;
-const VIA_MARKER = /via subagent coder › reviewer/;
+const expectedViaTag = () =>
+	mod.t("ui.code_review.relation.subagent_path", {
+		path: [mod.t("ui.roles.coder"), mod.t("ui.roles.reviewer")].join(" › "),
+	});
 const NO_VIA = /via subagent/;
 
 test("the accessible name carries the relation marker the row draws", () => {
@@ -604,8 +608,13 @@ test("the accessible name carries the relation marker the row draws", () => {
 		relation: "opened",
 		via: { agent_role: "coder", path: ["coder", "reviewer"] },
 	});
-	assert.equal(rowTag(via), "via subagent coder › reviewer");
-	assert.match(rowAriaLabel(via), VIA_MARKER);
+	assert.equal(rowTag(via), expectedViaTag());
+	assert.ok(rowAriaLabel(via).includes(expectedViaTag()));
+	assert.ok(
+		rowAriaLabel(via).includes(mod.t("ui.roles.coder")) &&
+			rowAriaLabel(via).includes(mod.t("ui.roles.reviewer")),
+		"the accessible name carries the localized built-in role labels",
+	);
 	assert.ok(
 		rowAriaLabel(via).includes(rowTag(via)),
 		"the accessible name must carry the marker line the row draws, whole",

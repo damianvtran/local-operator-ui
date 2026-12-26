@@ -72,6 +72,7 @@ import {
 } from "react";
 import { useNavigate } from "react-router-dom";
 import { configSeedPrompt } from "../config-run/seed-prompt";
+import { agentDescriptionText } from "../utils/agent-description";
 import { type FieldTarget, refusalCopy } from "../utils/backend-copy";
 import {
 	INHERIT,
@@ -85,6 +86,11 @@ import {
 	tierSourceKey,
 	withOverride,
 } from "../utils/member-overrides";
+import {
+	profileRoleLabel,
+	teamMemberLabel,
+	teamMemberRoleTitle,
+} from "../utils/role-label";
 import {
 	EditFooter,
 	FieldLabel,
@@ -1128,7 +1134,7 @@ export function TeamDetail({
 													variant="secondary"
 													size="icon-sm"
 													aria-label={t("ui.agents.teams.action.fewer_aria", {
-														role: member.role,
+														role: teamMemberLabel(member, agents),
 													})}
 													disabled={member.count <= 1}
 													onClick={() =>
@@ -1141,7 +1147,7 @@ export function TeamDetail({
 													className="min-w-6 text-center text-body-sm tabular-nums"
 													aria-label={t("ui.agents.teams.field.count_aria", {
 														count: member.count,
-														role: member.role,
+														role: teamMemberLabel(member, agents),
 													})}
 												>
 													{member.count}
@@ -1150,7 +1156,7 @@ export function TeamDetail({
 													variant="secondary"
 													size="icon-sm"
 													aria-label={t("ui.agents.teams.action.more_aria", {
-														role: member.role,
+														role: teamMemberLabel(member, agents),
 													})}
 													disabled={member.count >= 16}
 													onClick={() =>
@@ -1218,7 +1224,8 @@ export function TeamDetail({
 																	"ui.agents.models.override.tier_label",
 																	{
 																		member:
-																			member.role || `Member ${index + 1}`,
+																			teamMemberLabel(member, agents) ||
+																			t("ui.agents.models.reading.member_col"),
 																	},
 																)}
 																className="w-full"
@@ -1252,7 +1259,8 @@ export function TeamDetail({
 																	"ui.agents.models.override.effort_label",
 																	{
 																		member:
-																			member.role || `Member ${index + 1}`,
+																			teamMemberLabel(member, agents) ||
+																			t("ui.agents.models.reading.member_col"),
 																	},
 																)}
 																className="w-full"
@@ -1333,7 +1341,8 @@ export function TeamDetail({
 													>
 														{t("ui.agents.models.reading.unavailable_editor", {
 															member:
-																savedReading.role || `Member ${index + 1}`,
+																teamMemberLabel(savedReading, agents) ||
+																t("ui.agents.models.reading.member_col"),
 															reason: savedReading.reason,
 														})}
 													</p>
@@ -1504,7 +1513,10 @@ export function TeamDetail({
 													// The manager's agent name (round 1, D1).
 													dir="auto"
 												>
-													{draft.manager}
+													{teamMemberLabel(
+														{ role: draft.manager, kind: "agent" },
+														agents,
+													)}
 												</Button>
 												{/*
 												 * THE MANAGER GETS THE SAME "Not found" CHIP THE MEMBERS DO
@@ -1568,7 +1580,7 @@ export function TeamDetail({
 														dir="auto"
 														className={`min-w-0 truncate ${USER_TEXT_ALIGN}`}
 													>
-														{member.role}
+														{teamMemberLabel(member, agents)}
 													</span>
 													{!memberResolution(member, agents, teams) ? (
 														<Badge
@@ -1679,7 +1691,14 @@ export function TeamDetail({
 									aria-label={t("ui.agents.models.reading.title")}
 								>
 									<colgroup>
-										<col className="w-24" />
+										{/*
+										 * 144px fits the widest shipped built-in role label across all 12
+										 * locales (measured 132.6px `pt` "Designer de produto"); at w-24
+										 * (96px) `fr` `copy-reviewer` and `reviewer` both clipped to the
+										 * identical visible string "Relecteur de…". The 48px comes out of
+										 * the fluid Model column, which still fits selectors easily.
+										 */}
+										<col className="w-36" />
 										<col />
 										{/*
 										 * WIDE ENOUGH FOR THE LONGEST PHRASE THE EFFORT CELL PRINTS
@@ -1726,13 +1745,13 @@ export function TeamDetail({
 													}
 												>
 													<TableCell className="px-0 py-2">
-														{/* D13: the full role is readable even when it clips. */}
+														{/* D13: the full localized label and slug are readable on hover even when a custom role clips. */}
 														<span
 															dir="auto"
 															className={`block truncate text-body-sm text-ink ${USER_TEXT_ALIGN}`}
-															title={memberReading.role}
+															title={teamMemberRoleTitle(memberReading, agents)}
 														>
-															{memberReading.role}
+															{teamMemberLabel(memberReading, agents)}
 														</span>
 													</TableCell>
 													<TableCell className="px-2 py-2">
@@ -1757,7 +1776,10 @@ export function TeamDetail({
 																className="block text-meta text-danger"
 															>
 																{t("ui.agents.models.reading.unavailable", {
-																	member: memberReading.role,
+																	member: teamMemberLabel(
+																		memberReading,
+																		agents,
+																	),
 																	reason: memberReading.reason,
 																})}
 															</span>
@@ -1815,9 +1837,12 @@ export function managerOptions(
 ): (SearchableOption & { kind: "agent" | "team" })[] {
 	return [
 		...(agents ?? []).map((agent) => ({
+			// `id` and `keywords` stay the registry slug: typed slugs still filter
+			// and Enter still commits the slug, while `name` shows the display label.
 			id: agent.name,
-			name: agent.name,
-			description: agent.description,
+			name: profileRoleLabel(agent),
+			keywords: [agent.name],
+			description: agentDescriptionText(agent),
 			group: t("ui.agents.teams.group.agents"),
 			kind: "agent" as const,
 		})),

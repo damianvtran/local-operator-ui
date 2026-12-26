@@ -1,0 +1,14 @@
+{
+	"ui.roles.aida": "آيدا",
+	"ui.roles.architect": "معماري البرمجيات",
+	"ui.roles.coder": "المبرمج",
+	"ui.roles.copy_reviewer": "مراجع النصوص",
+	"ui.roles.designer": "المصمم",
+	"ui.roles.librarian": "أمين المكتبة",
+	"ui.roles.manager": "المدير",
+	"ui.roles.qa_tester": "مُختبِر QA",
+	"ui.roles.reviewer": "مراجع الشيفرة",
+	"ui.roles.scout": "الباحث",
+	"ui.roles.tui_designer": "مصمم TUI",
+	"ui.roles.ux_reviewer": "مراجع UX"
+}

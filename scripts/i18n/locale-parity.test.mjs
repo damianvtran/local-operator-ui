@@ -3212,6 +3212,50 @@ const IDENTICAL_OK = new Map([
 		"uk:ui.teamBridgeCrossing.header.trigger_aria",
 		"Pure placeholder/punctuation layout ({label}. {outbound}. {inbound}.) has no translatable words; independently verified by native auditor for uk.",
 	],
+	[
+		"es:ui.roles.aida",
+		"Persona name Aida in Latin script for es, matching core wire.settings.aida.title and audited mobile.roles.aida (cross-vendor DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to es only.",
+	],
+	[
+		"fr:ui.roles.aida",
+		"Persona name Aida in Latin script for fr, matching core wire.settings.aida.title and audited mobile.roles.aida (cross-vendor DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to fr only.",
+	],
+	[
+		"hi:ui.roles.aida",
+		"Persona name Aida in Latin script for hi, matching core wire.settings.aida.title and audited mobile.roles.aida (cross-vendor DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to hi only.",
+	],
+	[
+		"pt:ui.roles.aida",
+		"Persona name Aida in Latin script for pt, matching core wire.settings.aida.title and audited mobile.roles.aida (cross-vendor DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to pt only.",
+	],
+	[
+		"ru:ui.roles.aida",
+		"Persona name Aida in Latin script for ru, matching core wire.settings.aida.title and audited mobile.roles.aida (cross-vendor DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to ru only.",
+	],
+	[
+		"ur:ui.roles.aida",
+		"Persona name Aida in Latin script for ur, matching core wire.settings.aida.title and audited mobile.roles.aida (cross-vendor DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to ur only.",
+	],
+	[
+		"vi:ui.roles.aida",
+		"Persona name Aida in Latin script for vi, matching core wire.settings.aida.title and audited mobile.roles.aida (cross-vendor DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to vi only.",
+	],
+	[
+		"zh-CN:ui.roles.aida",
+		"Persona name Aida in Latin script for zh-CN, matching core wire.settings.aida.title and audited mobile.roles.aida (cross-vendor DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to zh-CN only.",
+	],
+	[
+		"ko:ui.roles.librarian",
+		'Role title Librarian in Latin script for ko per core wire.settings.librarian.title on origin/main ("Librarian" in ko) and audited mobile.roles.librarian (DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to ko only.',
+	],
+	[
+		"uk:ui.roles.librarian",
+		'Role title Librarian in Latin script for uk per core wire.settings.librarian.title on origin/main ("Librarian" in uk) and audited mobile.roles.librarian (DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to uk only.',
+	],
+	[
+		"zh-CN:ui.roles.librarian",
+		'Role title Librarian in Latin script for zh-CN per core wire.settings.librarian.title on origin/main ("Librarian" in zh-CN) and audited mobile.roles.librarian (DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to zh-CN only.',
+	],
 ]);
 
 /*

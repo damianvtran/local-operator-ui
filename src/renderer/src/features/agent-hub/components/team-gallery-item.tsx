@@ -1,7 +1,8 @@
 import type { HubTeam } from "@shared/api/radient/types";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
-import { type ReactNode, useMemo, useState } from "react";
+import { type ReactNode, useState } from "react";
+import { bareStarterRoleLabel } from "../../agents/utils/role-label";
 import { hubDisplayName, orgTeamDisplayName } from "../display-name";
 import { hubArt } from "./hub-art";
 import { GalleryItem } from "./hub-directory";
@@ -39,19 +40,22 @@ export function TeamGalleryItem({
 	children?: ReactNode;
 	onPreview?: (open: boolean) => void;
 }) {
+	// Subscribes to locale switches so leaf role labels repaint in place.
 	useI18nLocale();
 	const [open, setOpen] = useState(false);
-	const rosterTree = useMemo(
-		() =>
-			open ? buildTeamRosterTree(team, catalogueTeams, orgCatalogue) : null,
-		[open, team, catalogueTeams, orgCatalogue],
-	);
+	// Built on render while open (small tree) so leaf labels never go stale
+	// inside a memo that does not track `t()`'s locale store.
+	const rosterTree = open
+		? buildTeamRosterTree(team, catalogueTeams, orgCatalogue)
+		: null;
 	const manager = team.manager?.trim();
+	// Localize exact built-in seed manager slugs in display only; custom handles
+	// and `team.manager` on the wire stay literal (`bareStarterRoleLabel`).
 	const managerLabel =
 		manager === "manager"
 			? t("ui.hub.teams.manager")
 			: manager
-				? `${t("ui.hub.teams.manager_label")} ${manager}`
+				? `${t("ui.hub.teams.manager_label")} ${bareStarterRoleLabel(manager) ?? manager}`
 				: null;
 	const count = team.members.length
 		? t("ui.hub.teams.member_count", { count: memberCount(team) })

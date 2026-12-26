@@ -14,6 +14,12 @@ export type ReusableProfile = {
 	name: string;
 	kind: "role" | "specialist";
 	source: "builtin" | "installed" | "custom";
+	/**
+	 * Optional human-facing title from `profiles.list`/`get` (`desktop_profiles.py`).
+	 * Equal to the shipped English title on a pristine seed, or operator-set via
+	 * `agent(op=update, label=...)`; additive/optional for older backends.
+	 */
+	label?: string | null;
 	agent_id: string | null;
 	description: string;
 	instructions?: string;
