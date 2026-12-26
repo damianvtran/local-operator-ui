@@ -144,6 +144,7 @@ import { forgetInlineCardDismissals } from "@shared/store/inline-card-dismissals
 import {
 	deliveredHistoryProjection,
 	dropPaint,
+	freshPaintScroll,
 	readCompatiblePaint,
 	readPaintCursor,
 	requestedHistoryProjection,
@@ -650,7 +651,9 @@ export type CanonicalSessionView = {
 	 * tail, which is the scroller's own default).
 	 *
 	 * Read ONCE by the pane's mount to put a scrolled-up reader back where they
-	 * left; a return that was pinned stays pinned and nothing is written.
+	 * left (only within the paint cache's 5-minute scroll TTL after the position
+	 * was measured); a return that was pinned or expired stays at the tail and
+	 * nothing is written.
 	 */
 	paintScroll: PaintedScroll | null;
 	/**
@@ -2762,9 +2765,10 @@ function paintSeed(
 		// Same argument one state over: rows cannot say whether a column owes the
 		// mark or may fall back to the call's OUTPUT.
 		markLabels: cached.markLabels,
-		// Where the reader was, so a return to a scrolled-up conversation does not
-		// re-anchor at the tail (QA measured 0 of 12 returns keeping their place).
-		scroll: cached.scroll,
+		// Where the reader was, when still within the 5-minute scroll TTL, so a
+		// quick return does not re-anchor at the tail (QA measured 0 of 12 returns
+		// keeping their place) while a stale place opens at the latest progress.
+		scroll: freshPaintScroll(cached),
 		// A turn was running when this window last showed the conversation. Cross-checked
 		// against a strictly newer idle catalogue row so finished turns condense on Frame 1.
 		busy: catalogueReconciledPaintBusy(
@@ -8348,8 +8352,9 @@ export function useCanonicalSessionStream(
 			// The paint's place and its liveness follow the same rule as `stale`: they
 			// describe the rows, so a same-session remount keeps what it has (the
 			// place is spent by then - `null` keeps it from being restored twice),
-			// and a genuine change takes the new paint's.
-			paintScroll: sameSession ? null : (seed?.scroll ?? null),
+			// and a genuine change takes the new paint's (only if its scroll is
+			// still within the 5-minute TTL, since `seed` may be held in a ref).
+			paintScroll: sameSession ? null : seed ? freshPaintScroll(seed) : null,
 			paintBusy: sameSession
 				? current.paintBusy
 				: seed

@@ -407,6 +407,302 @@ test("a reader scrolled up returns to the same message; at the bottom returns to
 	}
 });
 
+// Same 5-minute policy as CONVERSATION_SCROLL_TTL_MS (pinned in
+// paint-cache-anchor.test.mjs); kept literal here so this page suite bundles nothing extra.
+const SCROLL_TTL_MS = 5 * 60 * 1000;
+
+test("a reader scrolled up over 5 minutes ago returns to newest and stays pinned to bottom growth", async () => {
+	const app = await open();
+	const proto = window.Element.prototype;
+	const saved = {
+		scrollHeight: Object.getOwnPropertyDescriptor(proto, "scrollHeight"),
+		clientHeight: Object.getOwnPropertyDescriptor(proto, "clientHeight"),
+		scrollTop: Object.getOwnPropertyDescriptor(proto, "scrollTop"),
+		rect: Object.getOwnPropertyDescriptor(proto, "getBoundingClientRect"),
+	};
+	const savedResize = globalThis.ResizeObserver;
+	const savedWindowResize = window.ResizeObserver;
+	let contentHeight = 5000;
+	// Scroll phase reads row 1 at top -20 so onScroll records offset -20. On
+	// return, -1002.5 makes a restored anchor compute 4600 + (-1002.5 - (-20)) =
+	// 3617.5: a fractional write no integer bottom-pin or layout spacer produces.
+	let rowOneTop = -20;
+	const scrollWrites = [];
+	const observers = new Set();
+	class RecordingResizeObserver {
+		constructor(callback) {
+			this.callback = callback;
+			this.targets = new Set();
+			observers.add(this);
+		}
+		observe(target) {
+			this.targets.add(target);
+		}
+		unobserve(target) {
+			this.targets.delete(target);
+		}
+		disconnect() {
+			this.targets.clear();
+			observers.delete(this);
+		}
+	}
+	const isViewport = (el) =>
+		Boolean(el?.hasAttribute?.("data-radix-scroll-area-viewport"));
+	const rect = (top, height) => ({
+		top,
+		bottom: top + height,
+		height,
+		left: 0,
+		right: 800,
+		width: 800,
+		x: 0,
+		y: top,
+		toJSON: () => ({}),
+	});
+	const restoreDom = () => {
+		for (const [key, descriptor] of [
+			["scrollHeight", saved.scrollHeight],
+			["clientHeight", saved.clientHeight],
+			["scrollTop", saved.scrollTop],
+			["getBoundingClientRect", saved.rect],
+		]) {
+			if (descriptor) Object.defineProperty(proto, key, descriptor);
+		}
+		globalThis.ResizeObserver = savedResize;
+		if (savedWindowResize) window.ResizeObserver = savedWindowResize;
+	};
+	try {
+		await pick(app, "launch_shared");
+		await until(
+			() => app.host.querySelector('[data-message-id="msg_launch_shared_1"]'),
+			"history rendered",
+		);
+
+		Object.defineProperty(proto, "scrollHeight", {
+			configurable: true,
+			get() {
+				return isViewport(this)
+					? contentHeight
+					: saved.scrollHeight.get.call(this);
+			},
+		});
+		Object.defineProperty(proto, "clientHeight", {
+			configurable: true,
+			get() {
+				return isViewport(this) ? 400 : saved.clientHeight.get.call(this);
+			},
+		});
+		Object.defineProperty(proto, "scrollTop", {
+			configurable: true,
+			get() {
+				return isViewport(this)
+					? (this.__ttlTestScrollTop ?? 0)
+					: saved.scrollTop.get.call(this);
+			},
+			set(value) {
+				if (!isViewport(this)) {
+					saved.scrollTop.set.call(this, value);
+					return;
+				}
+				// Clamp like a browser so toBottom() lands at scrollHeight - clientHeight.
+				const clamped = Math.max(
+					0,
+					Math.min(value, this.scrollHeight - this.clientHeight),
+				);
+				this.__ttlTestScrollTop = clamped;
+				scrollWrites.push(clamped);
+			},
+		});
+		Object.defineProperty(proto, "getBoundingClientRect", {
+			configurable: true,
+			value() {
+				if (isViewport(this)) return rect(0, 400);
+				if (this.dataset?.messageId === "msg_launch_shared_1")
+					return rect(rowOneTop, 100);
+				return saved.rect.value.call(this);
+			},
+		});
+		globalThis.ResizeObserver = RecordingResizeObserver;
+		window.ResizeObserver = RecordingResizeObserver;
+
+		// Scroll up and let the page's own onScroll record the anchor.
+		const firstViewport = app.host
+			.querySelector('[data-message-id="msg_launch_shared_1"]')
+			.closest("[data-radix-scroll-area-viewport]");
+		await act(async () => {
+			firstViewport.scrollTop = 100;
+			firstViewport.dispatchEvent(new window.Event("scroll"));
+		});
+		// The page coalesces scroll writes on a 250 ms debounce (`delay` in the
+		// fixture is a single tick and ignores arguments), so poll until it lands.
+		await until(() => {
+			try {
+				return (
+					JSON.parse(localStorage.getItem("lo.teamBridge.view.v1"))?.acct_a
+						?.scopes?.org_shared?.scroll?.messageId === "msg_launch_shared_1"
+				);
+			} catch {
+				return false;
+			}
+		}, "scrolled position persisted before leave");
+		const recorded = JSON.parse(localStorage.getItem("lo.teamBridge.view.v1"))
+			.acct_a.scopes.org_shared;
+		assert.deepEqual(recorded.scroll, {
+			messageId: "msg_launch_shared_1",
+			offset: -20,
+			targetKey: "conversation:launch_shared",
+		});
+		assert.equal(typeof recorded.scrollSavedAt, "number");
+
+		// Positive control: an unexpired scrollSavedAt on the SAME geometry writes
+		// the anchor position 3617.5 (from bottom 4600 + (-1002.5 - (-20))).
+		await app.leave();
+		rowOneTop = -1002.5;
+		contentHeight = 5000;
+		scrollWrites.length = 0;
+		await app.back();
+		await until(
+			() =>
+				selected(app) === "launch_shared" &&
+				app.host.querySelector('[data-message-id="msg_launch_shared_1"]'),
+			"fresh return history rendered",
+		);
+		await delay();
+		assert.ok(
+			scrollWrites.includes(3617.5),
+			`fresh position restores its row offset (expected write 3617.5, got ${JSON.stringify(scrollWrites)})`,
+		);
+
+		// Expired return: leave (keeping the remembered anchor), then backdate
+		// scrollSavedAt in localStorage past CONVERSATION_SCROLL_TTL_MS.
+		await app.leave();
+		const stored = JSON.parse(localStorage.getItem("lo.teamBridge.view.v1"));
+		assert.notEqual(
+			stored.acct_a.scopes.org_shared.scroll,
+			null,
+			"the remembered row is still recorded; only its clock expires",
+		);
+		stored.acct_a.scopes.org_shared.scrollSavedAt =
+			Date.now() - SCROLL_TTL_MS - 1000;
+		localStorage.setItem("lo.teamBridge.view.v1", JSON.stringify(stored));
+		contentHeight = 5000;
+		scrollWrites.length = 0;
+		await app.back();
+		await until(
+			() =>
+				selected(app) === "launch_shared" &&
+				app.host.querySelector('[data-message-id="msg_launch_shared_1"]'),
+			"expired return history rendered",
+		);
+		await delay();
+		await delay();
+		const viewport = app.host
+			.querySelector('[data-message-id="msg_launch_shared_1"]')
+			.closest("[data-radix-scroll-area-viewport]");
+		assert.ok(
+			!scrollWrites.includes(3617.5),
+			`expired position never restores the old anchor write (got ${JSON.stringify(scrollWrites)})`,
+		);
+		assert.ok(
+			scrollWrites.includes(4600),
+			"the mount pinned to bottom (5000 - 400 = 4600)",
+		);
+		assert.equal(
+			viewport.scrollTop,
+			4600,
+			"expired remembered position lands and stays at the bottom, never the old row",
+		);
+
+		// Growth/resize follows the bottom ONLY if the expired restore did not
+		// call timeline.hold(): pinned -> toBottom() clamps 5400 to 5400 - 400.
+		contentHeight = 5400;
+		scrollWrites.length = 0;
+		await act(async () => {
+			for (const observer of [...observers])
+				if (observer.targets.has(viewport))
+					observer.callback([{ target: viewport }], observer);
+		});
+		assert.equal(
+			viewport.scrollTop,
+			5000,
+			"timeline was not held away from bottom: growth keeps it at newest (5400 - 400)",
+		);
+		assert.ok(
+			scrollWrites.includes(5000),
+			"the resize observer re-pinned the tail",
+		);
+	} finally {
+		restoreDom();
+		await app.close();
+	}
+});
+
+test("unrelated reportView saves and unmount flush keep the onScroll measurement time", async () => {
+	const app = await open();
+	try {
+		await pick(app, "launch_shared");
+		await until(
+			() => app.host.querySelector('[data-message-id="msg_launch_shared_1"]'),
+			"history rendered",
+		);
+		const viewport = app.host
+			.querySelector('[data-message-id="msg_launch_shared_1"]')
+			.closest("[data-radix-scroll-area-viewport]");
+		Object.defineProperty(viewport, "scrollHeight", {
+			configurable: true,
+			value: 2000,
+		});
+		Object.defineProperty(viewport, "clientHeight", {
+			configurable: true,
+			value: 400,
+		});
+		viewport.getBoundingClientRect = () => ({ top: 0, bottom: 400 });
+		const rowOne = app.host.querySelector(
+			'[data-message-id="msg_launch_shared_1"]',
+		);
+		rowOne.getBoundingClientRect = () => ({ top: -20, bottom: 80 });
+
+		let beforeScroll = 0;
+		let afterScroll = 0;
+		await act(async () => {
+			beforeScroll = Date.now();
+			viewport.scrollTop = 100;
+			viewport.dispatchEvent(new window.Event("scroll"));
+			afterScroll = Date.now();
+		});
+		// Advance Date.now ONLY around microtask-only work (no `until` or timer
+		// waits): a reportView that stamped its own write time would write this
+		// jumped clock, whereas the scroll's own clock stays in [before, after].
+		const realNow = Date.now.bind(Date);
+		const jumped = afterScroll + 60_000;
+		Date.now = () => jumped;
+		try {
+			await click(
+				[...app.host.querySelectorAll("button")].find(
+					(b) => b.textContent.trim() === "Drafts",
+				),
+				"Drafts quick view",
+			);
+			await app.leave();
+		} finally {
+			Date.now = realNow;
+		}
+		const view = JSON.parse(localStorage.getItem("lo.teamBridge.view.v1"))
+			.acct_a.scopes.org_shared;
+		assert.deepEqual(view.scroll, {
+			messageId: "msg_launch_shared_1",
+			offset: -20,
+			targetKey: "conversation:launch_shared",
+		});
+		assert.ok(
+			view.scrollSavedAt >= beforeScroll && view.scrollSavedAt <= afterScroll,
+			`scrollSavedAt (${view.scrollSavedAt}) is the scroll measurement time [${beforeScroll}, ${afterScroll}], not report/flush time (${jumped})`,
+		);
+	} finally {
+		await app.close();
+	}
+});
+
 const switcher = (app) =>
 	app.host.querySelector('button[aria-label^="Organization:"]');
 

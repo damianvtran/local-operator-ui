@@ -354,3 +354,308 @@ test("unwritten places are bounded, oldest first", () => {
 		offsetPx: bound,
 	});
 });
+
+test("CONVERSATION_SCROLL_TTL_MS is five minutes", () => {
+	assert.equal(paintCache.CONVERSATION_SCROLL_TTL_MS, 5 * 60 * 1000);
+});
+
+test("a scrolled anchor younger than 5 minutes round-trips on readPaint and readCompatiblePaint", (t) => {
+	reset();
+	t.after(reset);
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const TTL = paintCache.CONVERSATION_SCROLL_TTL_MS;
+	const anchor = { pinned: false, id: "a1", offsetPx: 42 };
+
+	paintCache.writePaint(session, {
+		transcript: transcriptOf([user("u1"), answer("a1")]),
+		busy: false,
+	});
+	const paintSavedAt = paintCache.readPaint(session).savedAt;
+	// The scroll is measured AFTER the rows were written: its clock is its own.
+	clock += 30_000;
+	paintCache.writePaintScroll(session, anchor);
+	const measuredAt = clock;
+
+	clock = measuredAt + TTL - 1000;
+	const byId = paintCache.readPaint(session);
+	const compatible = paintCache.readCompatiblePaint(session, "raw");
+	assert.deepEqual(byId?.scroll, anchor);
+	assert.deepEqual(compatible?.scroll, anchor);
+	assert.equal(byId?.scrollSavedAt, measuredAt);
+	assert.equal(
+		byId?.savedAt,
+		paintSavedAt,
+		"scroll clock never rewrote savedAt",
+	);
+	assert.equal(paintCache.readCompatiblePaint(session, "open-frame"), null);
+	// A fresh read returns the stored entry itself (reference identity kept).
+	assert.equal(paintCache.readPaint(session), byId);
+});
+
+test("an expired or invalid scrolled anchor reads as pinned while keeping rows and stored entry", (t) => {
+	reset();
+	t.after(reset);
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const TTL = paintCache.CONVERSATION_SCROLL_TTL_MS;
+	const anchor = { pinned: false, id: "a1", offsetPx: 42 };
+
+	paintCache.writePaint(session, {
+		transcript: transcriptOf([user("u1"), answer("a1")]),
+		busy: false,
+	});
+	paintCache.writePaintScroll(session, anchor);
+	const measuredAt = clock;
+	const originalSavedAt = paintCache.readPaint(session).savedAt;
+
+	// Exactly TTL old is no longer younger than TTL.
+	clock = measuredAt + TTL;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, { pinned: true });
+
+	clock = measuredAt + TTL + 1000;
+	const paint = paintCache.readPaint(session);
+	assert.deepEqual(paint?.scroll, { pinned: true });
+	assert.equal(paint?.scroll, paintCache.PINNED_SCROLL);
+	assert.equal(
+		paint?.savedAt,
+		originalSavedAt,
+		"expired read leaves savedAt alone",
+	);
+	assert.deepEqual(
+		paint?.transcript.records.map((record) => record.id),
+		["u1", "a1"],
+		"expiring the place still returns the cached transcript rows",
+	);
+	assert.deepEqual(paintCache.readCompatiblePaint(session, "raw")?.scroll, {
+		pinned: true,
+	});
+	assert.equal(paintCache.readCompatiblePaint(session, "open-frame"), null);
+
+	// The stored entry itself was not mutated by an expired read: moving the
+	// clock back inside the original window still finds the stored anchor.
+	clock = measuredAt + 1000;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, anchor);
+
+	// Defensive policy for legacy or corrupt timestamps on a scrolled place.
+	for (const bad of [
+		undefined,
+		null,
+		Number.NaN,
+		Number.POSITIVE_INFINITY,
+		Number.NEGATIVE_INFINITY,
+		"123",
+	]) {
+		assert.deepEqual(
+			paintCache.freshPaintScroll(
+				{ scroll: anchor, scrollSavedAt: bad },
+				clock,
+			),
+			{ pinned: true },
+		);
+	}
+	// Already-pinned values pass through untouched (sentPrompt preserved).
+	assert.deepEqual(
+		paintCache.freshPaintScroll(
+			{ scroll: { pinned: true, sentPrompt: "u1" }, scrollSavedAt: 0 },
+			clock,
+		),
+		{ pinned: true, sentPrompt: "u1" },
+	);
+});
+
+test("writePaint carrying an old scroll forward never refreshes its TTL clock", (t) => {
+	reset();
+	t.after(reset);
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const TTL = paintCache.CONVERSATION_SCROLL_TTL_MS;
+	const anchor = { pinned: false, id: "a1", offsetPx: 42 };
+	const rows = transcriptOf([user("u1"), answer("a1")]);
+
+	// 1. Pending measurement taken before the first paint write: a writePaint
+	//    that lands after the TTL must not launder it into a fresh place.
+	paintCache.writePaintScroll(session, anchor);
+	const pendingMeasuredAt = clock;
+	clock = pendingMeasuredAt + TTL + 1000;
+	paintCache.writePaint(session, { transcript: rows, busy: false });
+	const fromLatePending = paintCache.readPaint(session);
+	assert.deepEqual(fromLatePending?.scroll, { pinned: true });
+	assert.equal(fromLatePending?.scrollSavedAt, pendingMeasuredAt);
+	assert.equal(fromLatePending?.savedAt, clock, "paint write time advances");
+
+	// A pending measurement written within the TTL keeps its measurement time,
+	// even though writePaint runs 60s later.
+	reset();
+	const pending2 = clock;
+	paintCache.writePaintScroll(session, anchor);
+	clock = pending2 + 60_000;
+	paintCache.writePaint(session, { transcript: rows, busy: false });
+	assert.equal(paintCache.readPaint(session)?.scrollSavedAt, pending2);
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, anchor);
+
+	// 2. Carry-forward from an existing entry across repeated writePaint calls.
+	reset();
+	paintCache.writePaint(session, { transcript: rows, busy: false });
+	clock += 10_000;
+	paintCache.writePaintScroll(session, anchor);
+	const measuredAt = clock;
+	clock = measuredAt + TTL - 1000;
+	paintCache.writePaint(session, { transcript: rows, busy: false });
+	assert.equal(paintCache.readPaint(session)?.scrollSavedAt, measuredAt);
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, anchor);
+
+	clock = measuredAt + TTL + 1000;
+	paintCache.writePaint(session, { transcript: rows, busy: false });
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, { pinned: true });
+	assert.equal(paintCache.readPaint(session)?.scrollSavedAt, measuredAt);
+	assert.equal(paintCache.readPaint(session)?.savedAt, clock);
+
+	// 3. Explicit input.scroll on writePaint IS a new measurement at write time.
+	clock = measuredAt + TTL + 2000;
+	paintCache.writePaint(session, {
+		transcript: rows,
+		busy: false,
+		scroll: anchor,
+	});
+	assert.equal(paintCache.readPaint(session)?.scrollSavedAt, clock);
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, anchor);
+});
+
+test("writePaint with scroll: null on an empty cache falls back to PINNED_SCROLL", (t) => {
+	reset();
+	t.after(reset);
+	const clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+
+	// Callers holding nullable scroll state pass `null` rather than omitting the
+	// key; it must take the omitted path, never reach `retainedScroll` as null.
+	assert.doesNotThrow(() => {
+		paintCache.writePaint(session, {
+			transcript: transcriptOf([user("u1"), answer("a1")]),
+			busy: false,
+			scroll: null,
+		});
+	});
+	const paint = paintCache.readPaint(session);
+	assert.deepEqual(paint?.scroll, { pinned: true });
+	assert.equal(paint?.scroll, paintCache.PINNED_SCROLL);
+	assert.equal(paint?.scrollSavedAt, clock);
+	assert.equal(paint?.savedAt, clock);
+});
+
+test("writePaint with scroll: null consumes a pending anchor with its measurement time", (t) => {
+	reset();
+	t.after(reset);
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const TTL = paintCache.CONVERSATION_SCROLL_TTL_MS;
+	const rows = transcriptOf([user("u1"), answer("a1")]);
+	const anchor = { pinned: false, id: "a1", offsetPx: 42 };
+
+	// No cache entry yet: the layout cleanup's measurement sits in pendingScroll.
+	paintCache.writePaintScroll(session, anchor);
+	const measuredAt = clock;
+
+	clock = measuredAt + 60_000;
+	assert.doesNotThrow(() => {
+		paintCache.writePaint(session, { transcript: rows, scroll: null });
+	});
+	const paint = paintCache.readPaint(session);
+	assert.deepEqual(paint?.scroll, anchor);
+	assert.equal(paint?.scrollSavedAt, measuredAt);
+	assert.equal(
+		paint?.savedAt,
+		clock,
+		"paint write time advances independently",
+	);
+
+	// Expiry is still judged from measuredAt, never from the writePaint time.
+	clock = measuredAt + TTL - 1000;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, anchor);
+	clock = measuredAt + TTL;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, { pinned: true });
+	assert.equal(paintCache.readPaint(session)?.scrollSavedAt, measuredAt);
+});
+
+test("writePaint with scroll: null carries an expired prior anchor without freshening it", (t) => {
+	reset();
+	t.after(reset);
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const TTL = paintCache.CONVERSATION_SCROLL_TTL_MS;
+	const rows = transcriptOf([user("u1"), answer("a1")]);
+	const anchor = { pinned: false, id: "a1", offsetPx: 42 };
+
+	paintCache.writePaint(session, { transcript: rows, busy: false });
+	clock += 10_000;
+	paintCache.writePaintScroll(session, anchor);
+	const measuredAt = clock;
+
+	// now is past the prior anchor's TTL; writePaint must not stamp `now` on it.
+	clock = measuredAt + TTL + 1000;
+	assert.doesNotThrow(() => {
+		paintCache.writePaint(session, { transcript: rows, scroll: null });
+	});
+	const expired = paintCache.readPaint(session);
+	assert.deepEqual(expired?.scroll, { pinned: true });
+	assert.equal(expired?.scroll, paintCache.PINNED_SCROLL);
+	assert.equal(expired?.scrollSavedAt, measuredAt);
+	assert.equal(
+		paintCache.freshPaintScroll(
+			{ scroll: anchor, scrollSavedAt: expired?.scrollSavedAt },
+			clock,
+		),
+		paintCache.PINNED_SCROLL,
+	);
+
+	// Between measuredAt + TTL and the writePaint `now`: only a genuinely
+	// unfreshened scrollSavedAt still reads as expired here.
+	clock = measuredAt + TTL + 500;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, { pinned: true });
+	assert.equal(paintCache.readPaint(session)?.scrollSavedAt, measuredAt);
+
+	// Rewinding inside the original window still finds the stored prior anchor.
+	clock = measuredAt + 1000;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, anchor);
+	assert.equal(paintCache.readPaint(session)?.scrollSavedAt, measuredAt);
+});
+
+test("a new writePaintScroll after expiry starts a fresh 5-minute window", (t) => {
+	reset();
+	t.after(reset);
+	let clock = Date.now();
+	t.mock.method(Date, "now", () => clock);
+	const TTL = paintCache.CONVERSATION_SCROLL_TTL_MS;
+
+	paintCache.writePaint(session, {
+		transcript: transcriptOf([user("u1"), answer("a1")]),
+		busy: false,
+	});
+	paintCache.writePaintScroll(session, {
+		pinned: false,
+		id: "a1",
+		offsetPx: 42,
+	});
+	clock += TTL + 5000;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, { pinned: true });
+
+	const freshPlace = { pinned: false, id: "u1", offsetPx: -16 };
+	paintCache.writePaintScroll(session, freshPlace);
+	const remeasuredAt = clock;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, freshPlace);
+	assert.deepEqual(
+		paintCache.readCompatiblePaint(session, "raw")?.scroll,
+		freshPlace,
+	);
+
+	clock = remeasuredAt + TTL - 1000;
+	paintCache.writePaint(session, {
+		transcript: transcriptOf([user("u1"), answer("a1")]),
+		busy: false,
+	});
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, freshPlace);
+	assert.equal(paintCache.readPaint(session)?.scrollSavedAt, remeasuredAt);
+	clock = remeasuredAt + TTL + 1;
+	assert.deepEqual(paintCache.readPaint(session)?.scroll, { pinned: true });
+});
