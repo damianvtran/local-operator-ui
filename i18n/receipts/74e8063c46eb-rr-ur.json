@@ -1,0 +1,91 @@
+{
+  "schema": 1,
+  "kind": "independent_delta_i18n_audit",
+  "audit_kind": "linguistic_and_mechanical_delta",
+  "round": 1,
+  "agent": "i18n-auditor",
+  "session": "74e8063c46eb",
+  "instance": "74e8063c46eb-rr-ur",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "independence": "Independent auditor session 74e8063c46eb (agent i18n-auditor); did not author or modify any translation.",
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "74e8063c46eb",
+    "instance": "74e8063c46eb-rr-ur",
+    "model": "openrouter/moonshotai/kimi-k3.2-flash",
+    "independent_from_translator_session": true,
+    "independence": "Independent auditor session 74e8063c46eb (agent i18n-auditor); did not author or modify any translation."
+  },
+  "locale": "ur",
+  "namespace": "ui.chat.pickers",
+  "date": "2026-12-26",
+  "head": "c62531ffcb7b96c7637e789259495aeeeb230f93",
+  "base": "392a4882407c72aaa1781f4bd062ba56a954d23d",
+  "branch": "feat/spend-run-rates",
+  "pr": 2723,
+  "scope": "Nine-key PR #2723 delta (ur): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ur style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+  "keys_read": 9,
+  "reviewed_keys": [
+    "ui.chat.pickers.usage_view.daily_run_rate",
+    "ui.chat.pickers.usage_view.monthly_run_rate",
+    "ui.chat.pickers.usage_view.run_rate_per_day_amount",
+    "ui.chat.pickers.usage_view.run_rate_per_month_amount",
+    "ui.chat.pickers.usage_view.key_spend",
+    "ui.chat.pickers.usage_view.your_spend",
+    "ui.chat.pickers.usage_view.spend_run_rates",
+    "ui.chat.pickers.usage_view.run_rate_key_hint",
+    "ui.chat.pickers.usage_view.run_rate_account_hint"
+  ],
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "severity_counts": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "nit": 0
+  },
+  "sha256": {
+    "en": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+    "ur": "8fa4cabff56f4af56d857ed01ea71812ecc8a36d64d74981ce6ef87ae4f6eb41"
+  },
+  "context_sha256": "c1d0f0746ead2d71f0f91c36a3e5829913c6bc99c0ecc70428e90a258fa17553",
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.chat.pickers.json",
+      "sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.chat.pickers.context.json",
+      "sha256": "c1d0f0746ead2d71f0f91c36a3e5829913c6bc99c0ecc70428e90a258fa17553"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/ur/ui.chat.pickers.json",
+      "sha256": "8fa4cabff56f4af56d857ed01ea71812ecc8a36d64d74981ce6ef87ae4f6eb41"
+    }
+  },
+  "style_and_glossary": [
+    {
+      "repo": "local-operator",
+      "path": "i18n/glossary.md",
+      "sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5"
+    },
+    {
+      "repo": "local-operator",
+      "path": "i18n/style-guides/ur.md",
+      "sha256": "7276e96210fe5f23fd82a39ae4cc0c88b2c1009d3a551d914efc3f61516eddc4"
+    }
+  ],
+  "record": {
+    "path": "i18n/audits/evidence/ur/ui.chat.pickers/run-rate-delta-74e8063c46eb-ur/record.json",
+    "sha256": "719380e044f6d0d730fc741cd7761d58ecad1a232a58abcaef3788ecfce6a656"
+  },
+  "report": {
+    "path": "i18n/audits/evidence/ur/ui.chat.pickers/run-rate-delta-74e8063c46eb-ur/report.md",
+    "sha256": "f9eda1b4bd1a17bfb44d524f7f5a2fef7d40ab732e1866631c7479e65dfc56df"
+  },
+  "mechanical": {
+    "path": "i18n/audits/evidence/ur/ui.chat.pickers/run-rate-delta-74e8063c46eb-ur/mechanical.json",
+    "sha256": "edce28105a5348ed49c7756fd5c16b01274b26c035f02b974db51f10df29f900"
+  }
+}

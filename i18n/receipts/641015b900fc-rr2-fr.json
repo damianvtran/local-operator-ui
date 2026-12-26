@@ -1,0 +1,77 @@
+{
+  "schema": 1,
+  "kind": "independent_delta_i18n_audit",
+  "audit_kind": "linguistic_and_mechanical_delta",
+  "round": 2,
+  "agent": "i18n-auditor",
+  "session": "641015b900fc",
+  "instance": "641015b900fc-rr2-fr",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "independence": "Independent auditor session 641015b900fc (agent i18n-auditor); did not author or modify any translation. Re-audits remediation commit fe842dad6 (Éstimé -> Estimé) made by a separate i18n-translator agent; prior round-1 audit was 74e8063c46eb-rr-fr.",
+  "auditor": "i18n-auditor",
+  "locale": "fr",
+  "namespace": "ui.chat.pickers",
+  "date": "2026-12-26",
+  "head": "fe842dad6a8d5dfdfc290fcbb51d70723f6035f5",
+  "base": "38654ab9741d5721efd08c9476d9b37647868ccd",
+  "branch": "feat/spend-run-rates",
+  "pr": 2723,
+  "scope": "Re-audit of 2 corrected fr run_rate_*_hint values (delta from 74e8063c46eb-rr-fr)",
+  "keys_read": 2,
+  "reviewed_keys": [
+    "ui.chat.pickers.usage_view.run_rate_key_hint",
+    "ui.chat.pickers.usage_view.run_rate_account_hint"
+  ],
+  "status": "passed",
+  "result": "clean",
+  "findings": [],
+  "severity_counts": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "nit": 0
+  },
+  "sha256": {
+    "en": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+    "fr": "6d33a220ae93bd008b618e4ea2ac3bc3a44ac4d6dfd6c8b5c3db5b9e55331760"
+  },
+  "context_sha256": "c1d0f0746ead2d71f0f91c36a3e5829913c6bc99c0ecc70428e90a258fa17553",
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.chat.pickers.json",
+      "sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.chat.pickers.context.json",
+      "sha256": "c1d0f0746ead2d71f0f91c36a3e5829913c6bc99c0ecc70428e90a258fa17553"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/fr/ui.chat.pickers.json",
+      "sha256": "6d33a220ae93bd008b618e4ea2ac3bc3a44ac4d6dfd6c8b5c3db5b9e55331760"
+    }
+  },
+  "style_and_glossary": [
+    {
+      "repo": "local-operator",
+      "path": "i18n/glossary.md",
+      "sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5"
+    },
+    {
+      "repo": "local-operator",
+      "path": "i18n/style-guides/fr.md",
+      "sha256": "5315e1ac10c2ce57aac631ba653d08de680ee70c9a022ed3a8345ce2f9902ee7"
+    }
+  ],
+  "record": {
+    "path": "i18n/audits/evidence/fr/ui.chat.pickers/run-rate-rr2-641015b900fc-fr/record.json",
+    "sha256": "3783b84587a367ed82bc20a964f54767853d26349c35cf7dc3152fcdd1db1a8e"
+  },
+  "report": {
+    "path": "i18n/audits/evidence/fr/ui.chat.pickers/run-rate-rr2-641015b900fc-fr/report.md",
+    "sha256": "ab164a1c03dc54ab1ccd5e49a3acc1eb427771c8485abb9573094a31c66b445c"
+  },
+  "mechanical": {
+    "path": "i18n/audits/evidence/fr/ui.chat.pickers/run-rate-rr2-641015b900fc-fr/mechanical.json",
+    "sha256": "7e154908a0e50616a3e6a67c3163bda365ed3c19fc612c7616b9dd2f7ce499e0"
+  }
+}

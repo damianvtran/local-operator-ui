@@ -54,6 +54,7 @@ const {
 	formatPercentValue,
 	fractionOf,
 	isStale,
+	limitLabel,
 	limitRow,
 	mergeResetUsage,
 	newestConfirmedMs,
@@ -64,6 +65,7 @@ const {
 	resetStateFor,
 	resetsInMs,
 	settleReset,
+	spendRunRateView,
 	withResetState,
 	statsTerms,
 	statusOf,
@@ -1803,4 +1805,178 @@ test("a reset's partial answer merges into the cached set by provider", () => {
 
 	// Nothing cached: the answer IS the payload, not an invented empty set.
 	assert.deepEqual(mergeResetUsage(undefined, refreshed), refreshed);
+});
+
+/* ------------------------------------------ spend run rates and row detail */
+
+const runRate = (over = {}) => ({
+	daily_usd: 2.85,
+	// Deliberately not 30 * daily_usd: the backend estimator owns monthly_usd.
+	monthly_usd: 84.2,
+	scope: "key",
+	basis: "ewma-14d",
+	sample_days: 21,
+	as_of_ms: NOW - 45_000,
+	...over,
+});
+
+test("spendRunRateView formats the backend's USD figures on formatAmount's ladder", () => {
+	const view = spendRunRateView(
+		report({
+			spend_run_rate: runRate({ daily_usd: 2.85, monthly_usd: 84.2 }),
+		}),
+	);
+	assert.deepEqual(view, {
+		dailyText: "2.85 USD/day",
+		monthlyText: "84.20 USD/mo",
+		scope: "key",
+	});
+	// Same USD ladder as formatAmount (`withUnit(value, "usd")`), never a second format.
+	assert.equal(
+		view.dailyText,
+		`${formatAmount(amount({ used: 2.85, unit: "usd" }))}/day`,
+	);
+
+	const account = spendRunRateView(
+		report({
+			spend_run_rate: runRate({
+				daily_usd: 0,
+				monthly_usd: 0,
+				scope: "account",
+			}),
+		}),
+	);
+	assert.deepEqual(account, {
+		dailyText: "0.00 USD/day",
+		monthlyText: "0.00 USD/mo",
+		scope: "account",
+	});
+
+	// Exact binary halves (1/8 multiples) keep Python's half-even rounding.
+	const rounded = spendRunRateView(
+		report({
+			spend_run_rate: runRate({ daily_usd: 2.125, monthly_usd: 3.375 }),
+		}),
+	);
+	assert.equal(rounded.dailyText, "2.12 USD/day");
+	assert.equal(rounded.monthlyText, "3.38 USD/mo");
+
+	// Opaque provenance never becomes display copy.
+	assert.equal("basis" in view, false);
+	assert.doesNotMatch(JSON.stringify(view), /ewma/);
+});
+
+test("spendRunRateView draws nothing for null, missing, non-finite, or negative figures", () => {
+	const invalidValues = [
+		null,
+		undefined,
+		"2.85",
+		42,
+		{},
+		{ daily_usd: 2.85 },
+		{ monthly_usd: 84.2 },
+		runRate({ daily_usd: Number.NaN }),
+		runRate({ daily_usd: Number.POSITIVE_INFINITY }),
+		runRate({ daily_usd: Number.NEGATIVE_INFINITY }),
+		runRate({ monthly_usd: Number.NaN }),
+		runRate({ monthly_usd: Number.POSITIVE_INFINITY }),
+		runRate({ daily_usd: -0.01 }),
+		runRate({ monthly_usd: -1 }),
+		runRate({ daily_usd: "2.85" }),
+		runRate({ monthly_usd: "84.20" }),
+	];
+	for (const spend_run_rate of invalidValues) {
+		const input = report({ spend_run_rate });
+		assert.equal(spendRunRateView(input), null, JSON.stringify(spend_run_rate));
+		const [block] = providerBlocks([input], NOW, NOW);
+		assert.equal(block.spendRunRate, null);
+	}
+
+	// Older cached payloads omit `spend_run_rate` altogether.
+	const { spend_run_rate: _absent, ...legacy } = report({
+		spend_run_rate: runRate(),
+	});
+	assert.equal(spendRunRateView(legacy), null);
+	assert.equal(providerBlocks([legacy], NOW, NOW)[0].spendRunRate, null);
+});
+
+test("limitRow localizes Radient spend labels by id and carries trimmed detail", () => {
+	const keySpend = limitRow(
+		limit({
+			id: "radient:key-spend",
+			label: "Server-side key label",
+			window: "monthly",
+			amount: amount({ used: 84.2, unit: "usd" }),
+			paid_fallback: false,
+			shared: false,
+			detail: "  Last 30 days · $84.20 own · $312.55 team  ",
+		}),
+		NOW,
+	);
+	assert.equal(keySpend.label, "Key spend");
+	assert.equal(keySpend.detail, "Last 30 days · $84.20 own · $312.55 team");
+	assert.equal(keySpend.amount, "84.20 USD");
+	assert.equal(keySpend.fraction, null);
+
+	const userSpend = limitRow(
+		limit({
+			id: "radient:user-spend",
+			label: "Server-side user label",
+			amount: amount({ used: 61.4, unit: "usd" }),
+		}),
+		NOW,
+	);
+	assert.equal(userSpend.label, "Your spend");
+	assert.equal(userSpend.detail, "");
+
+	// Unknown ids keep the vendor label and tolerate absent or non-string detail.
+	const vendor = limitRow(
+		limit({ id: "custom:row", label: "Vendor label" }),
+		NOW,
+	);
+	assert.equal(vendor.label, "Vendor label");
+	assert.equal(vendor.detail, "");
+	assert.equal(limitRow(limit({ detail: "   " }), NOW).detail, "");
+	assert.equal(limitRow(limit({ detail: 42 }), NOW).detail, "");
+	assert.equal(limitLabel(limit({ id: "radient:user-spend" })), "Your spend");
+});
+
+test("spend_run_rate leaves collectStats and bindingLimit identical", () => {
+	const limits = [
+		limit({
+			id: "five_hour",
+			label: "5-hour",
+			amount: amount({
+				used: 62,
+				limit: 100,
+				remaining: 38,
+				used_fraction: 0.62,
+				unit: "percent",
+			}),
+			shared: true,
+		}),
+		limit({
+			id: "radient:key-spend",
+			label: "Key spend",
+			amount: amount({ used: 84.2, unit: "usd" }),
+			window: "monthly",
+			shared: false,
+		}),
+	];
+	const withoutRate = report({ provider: "radient", limits });
+	const withRate = report({
+		provider: "radient",
+		limits,
+		spend_run_rate: runRate(),
+	});
+	assert.deepEqual(collectStats([withRate]), collectStats([withoutRate]));
+	assert.deepEqual(bindingLimit(withRate), bindingLimit(withoutRate));
+	assert.equal(bindingLimit(withRate)?.id, "five_hour");
+
+	const [bareBlock] = providerBlocks([withoutRate], NOW, NOW);
+	const [rateBlock] = providerBlocks([withRate], NOW, NOW);
+	assert.deepEqual(rateBlock.binding, bareBlock.binding);
+	assert.deepEqual(rateBlock.rows, bareBlock.rows);
+	assert.equal(rateBlock.spendRunRate?.monthlyText, "84.20 USD/mo");
+	assert.equal(bareBlock.spendRunRate, null);
 });

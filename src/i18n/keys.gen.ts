@@ -10035,8 +10035,11 @@ export type MessageParams = {
 	"ui.chat.pickers.usage_view.asking_providers": undefined;
 	"ui.chat.pickers.usage_view.checking_for_an_updated_usage_report": undefined;
 	"ui.chat.pickers.usage_view.checking_provider_usage": undefined;
+	"ui.chat.pickers.usage_view.daily_run_rate": undefined;
 	"ui.chat.pickers.usage_view.getting_fresh_usage_from_providers": undefined;
+	"ui.chat.pickers.usage_view.key_spend": undefined;
 	"ui.chat.pickers.usage_view.loading_provider_usage": undefined;
+	"ui.chat.pickers.usage_view.monthly_run_rate": undefined;
 	"ui.chat.pickers.usage_view.near_limit": undefined;
 	"ui.chat.pickers.usage_view.no_limit_reported": undefined;
 	"ui.chat.pickers.usage_view.no_usage_reports_sign_in_to_a_provider_that_publishes_quota_then_ask_pro": undefined;
@@ -10047,8 +10050,14 @@ export type MessageParams = {
 	"ui.chat.pickers.usage_view.report_list": undefined;
 	"ui.chat.pickers.usage_view.resets_in": undefined;
 	"ui.chat.pickers.usage_view.retrying": { errortext: string };
+	"ui.chat.pickers.usage_view.run_rate_account_hint": undefined;
+	"ui.chat.pickers.usage_view.run_rate_key_hint": undefined;
+	"ui.chat.pickers.usage_view.run_rate_per_day_amount": { amount: string };
+	"ui.chat.pickers.usage_view.run_rate_per_month_amount": { amount: string };
+	"ui.chat.pickers.usage_view.spend_run_rates": undefined;
 	"ui.chat.pickers.usage_view.usage_unavailable": undefined;
 	"ui.chat.pickers.usage_view.within_limit": undefined;
+	"ui.chat.pickers.usage_view.your_spend": undefined;
 	"ui.chat.pickers.usage_view_model.cached": undefined;
 	"ui.chat.pickers.usage_view_model.credits": undefined;
 	"ui.chat.pickers.usage_view_model.d_ago": { trunc: number };
