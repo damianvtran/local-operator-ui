@@ -228,10 +228,12 @@ for (const key of [
 	if (dom.window[key]) globalThis[key] = dom.window[key];
 }
 globalThis.getComputedStyle = dom.window.getComputedStyle.bind(dom.window);
-globalThis.requestAnimationFrame =
-	dom.window.requestAnimationFrame.bind(dom.window);
-globalThis.cancelAnimationFrame =
-	dom.window.cancelAnimationFrame.bind(dom.window);
+globalThis.requestAnimationFrame = dom.window.requestAnimationFrame.bind(
+	dom.window,
+);
+globalThis.cancelAnimationFrame = dom.window.cancelAnimationFrame.bind(
+	dom.window,
+);
 const noopObserver = class {
 	observe() {}
 	unobserve() {}
@@ -3352,12 +3354,19 @@ test("LimitRowView renders detail hint trigger only beside non-empty detail", ()
 		false,
 		"no native title tooltip stacks on the Radix tooltip",
 	);
-	assert.equal(trigger.hasAttribute("role"), false, "passive trigger has no button role");
+	assert.equal(
+		trigger.hasAttribute("role"),
+		false,
+		"passive trigger has no button role",
+	);
 	assert.ok(trigger.querySelector("svg"), "trigger draws an info icon");
 
 	const detailSpan = fundedLi.querySelector(":scope > span.col-span-4");
 	assert.ok(detailSpan, "detail wrapper renders");
-	assert.ok(detailSpan.contains(trigger), "hint icon sits inside the detail line");
+	assert.ok(
+		detailSpan.contains(trigger),
+		"hint icon sits inside the detail line",
+	);
 	const detailText = detailSpan.querySelector("span[title]");
 	assert.ok(detailText, "detail text span renders");
 	assert.equal(
@@ -3380,13 +3389,10 @@ test("detail hint tooltip opens on keyboard focus and dismisses on Escape", asyn
 	const host = document.createElement("div");
 	document.body.appendChild(host);
 	const root = createRoot(host);
-	const tooltipPanel = () =>
-		document.querySelector("[data-lo-tooltip-panel]");
+	const tooltipPanel = () => document.querySelector("[data-lo-tooltip-panel]");
 	const findPanelWithHint = () => {
 		const panel = tooltipPanel();
-		return panel && panel.textContent?.includes(DETAIL_HINT_TEXT)
-			? panel
-			: null;
+		return panel?.textContent?.includes(DETAIL_HINT_TEXT) ? panel : null;
 	};
 	const waitFor = async (predicate, label) => {
 		const deadline = Date.now() + 500;
@@ -3417,11 +3423,7 @@ test("detail hint tooltip opens on keyboard focus and dismisses on Escape", asyn
 
 		const trigger = host.querySelector(DETAIL_HINT_TRIGGER);
 		assert.ok(trigger, "mounted dialog renders the hint trigger");
-		assert.equal(
-			tooltipPanel(),
-			null,
-			"tooltip panel is closed before focus",
-		);
+		assert.equal(tooltipPanel(), null, "tooltip panel is closed before focus");
 
 		await act(async () => {
 			trigger.focus();
@@ -3429,7 +3431,10 @@ test("detail hint tooltip opens on keyboard focus and dismisses on Escape", asyn
 				new dom.window.FocusEvent("focusin", { bubbles: true }),
 			);
 		});
-		await waitFor(findPanelWithHint, "focus opens tooltip with detail_hint text");
+		await waitFor(
+			findPanelWithHint,
+			"focus opens tooltip with detail_hint text",
+		);
 		assert.equal(
 			document.activeElement,
 			trigger,
@@ -3439,7 +3444,9 @@ test("detail hint tooltip opens on keyboard focus and dismisses on Escape", asyn
 		const describedBy = trigger.getAttribute("aria-describedby");
 		if (describedBy) {
 			assert.ok(
-				document.getElementById(describedBy)?.textContent?.includes(DETAIL_HINT_TEXT),
+				document
+					.getElementById(describedBy)
+					?.textContent?.includes(DETAIL_HINT_TEXT),
 				"aria-describedby resolves to the open tooltip content",
 			);
 		}
