@@ -9,7 +9,7 @@ import type {
 	BackendUpdateErrorReport,
 } from "../../../../../main/update-service";
 import { CheckForUpdatesButton } from "./check-for-updates-button";
-import { FloatingAlert } from "./floating-alert";
+import { FloatingAlert, SUCCESS_TOAST_DURATION_MS } from "./floating-alert";
 
 // Initialize window.api if it doesn't exist
 if (typeof window.api === "undefined") {
@@ -799,7 +799,7 @@ export const BackendUpdateCompleted: Story = {
 
 					<FloatingAlert
 						open={snackbarOpen}
-						autoHideDuration={6000}
+						autoHideDuration={SUCCESS_TOAST_DURATION_MS}
 						onClose={() => setSnackbarOpen(false)}
 						variant="success"
 					>

@@ -1369,25 +1369,20 @@ export const CONTROLS = [
 	},
 	{
 		/*
-		 * THE FAILURE ALERT'S OWN CONTROL, which design round 2 (D10) found
-		 * unasserted while it was on screen in two palettes.
-		 *
 		 * A control painted ON a wash needs its own row: the rows above cover an
 		 * outlined control on the four grounds and callouts on `canvas`/`surface`,
 		 * and none of them says anything about an edge drawn against `dangerWash`.
-		 * The alert's retry was `outline` when this row was written, and an outlined
-		 * button's only boundary is `border-control` against that wash - 2.98:1 in
-		 * iceberg, under the 3:1 floor, with sage 3.09 and localOperatorLight 3.32
-		 * behind it. The alert's control is `primary` now, whose accent fill clears
-		 * the wash in all twelve palettes (edge 4.44-16.29, `on-accent` ink
-		 * 5.26-19.06), and THIS row is what keeps that true: moving it back to a
-		 * variant whose face collapses into the wash fails here rather than in a
-		 * theme nobody runs.
 		 *
-		 * THE NOTICE BANDS ARE NEW CONSUMERS OF THIS SAME PAIRING (the chat pane's
-		 * status strip and the backend compatibility banner, this branch's fix):
-		 * both draw their remedy as `primary sm` on the band's wash, and both are
-		 * pinned at the call site below. The warning-wash counterpart gets its own
+		 * Its consumers are the notice bands (`chat-status-strip.tsx` and the
+		 * backend compatibility banner), which paint `dangerWash` and draw their
+		 * remedy as `primary` on it. `UpdateErrorAlert` used to share this ground
+		 * before `FloatingAlert` moved every toast receipt to borderless `elevated`;
+		 * on `elevated` its `primary` retry is measured by the `primary button`
+		 * rows on `GROUNDS` above. It is still `primary` rather than `outline`
+		 * (`STRUCTURAL_CALL_SITES`), first chosen when its `outline` boundary on
+		 * `dangerWash` measured 2.98:1 in iceberg (design round 2, D10).
+		 * Both notice bands draw their remedy as `primary sm` on the band's wash,
+		 * and both are pinned at the call site below. The warning-wash counterpart gets its own
 		 * row right after this one rather than a `warningWash` entry here: the
 		 * wash role differs, so the measured pair differs, and one row cannot state
 		 * both.

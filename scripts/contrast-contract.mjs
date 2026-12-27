@@ -253,17 +253,18 @@ const STRUCTURAL_CALL_SITES = [
 	},
 	{
 		/*
-		 * WHY THIS PIN EXISTS ALONGSIDE THE PALETTE ROW. The row
-		 * "primary button on the danger wash" proves a filled control is legal on the
-		 * wash the failure alert is painted on; only this pin can see the edit that
-		 * moves the alert's retry back to `outline`, whose sole boundary would then be
-		 * `border-control` against that wash - 2.98:1 in iceberg, under the 3:1 floor,
-		 * with sage and localOperatorLight behind it (design round 2, D10).
+		 * WHY THIS PIN EXISTS ALONGSIDE THE PALETTE ROWS. The `primary button`
+		 * rows assert `accent`/`on-accent` on `elevated` (where `FloatingAlert` now
+		 * paints every receipt); only this pin can see the edit that changes which
+		 * variant the failure alert's retry uses. It was moved off `outline` when
+		 * the alert sat on `dangerWash`, whose `border-control` edge measured
+		 * 2.98:1 in iceberg (design round 2, D10), and stays the accent primary
+		 * action on the floating receipt (branding § 2).
 		 */
-		what: "the failure alert's retry is a filled control on the wash",
+		what: "the failure alert's retry stays a primary filled control",
 		file: "src/renderer/src/shared/components/common/update-error-alert.tsx",
 		must: 'variant="primary"',
-		why: "an outlined control's only boundary is its own edge against `dangerWash`, which is below the 3:1 floor in three palettes; the palette rows cannot see which variant a component uses, so green output about the pair would outlive the fix",
+		why: "the accent primary remedy is the surface's commit on `elevated` (the `primary button` rows hold its pair); no palette row sees which variant a component picks, so green output about the pair would outlive a variant swap",
 	},
 	{
 		/*

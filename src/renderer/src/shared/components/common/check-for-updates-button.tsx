@@ -1,4 +1,7 @@
-import { FloatingAlert } from "@shared/components/common/floating-alert";
+import {
+	FloatingAlert,
+	SUCCESS_TOAST_DURATION_MS,
+} from "@shared/components/common/floating-alert";
 import { Spinner } from "@shared/components/common/spinner";
 import { Button } from "@shared/components/ui";
 import { useElapsedSince } from "@shared/hooks/use-elapsed-since";
@@ -497,11 +500,11 @@ export const CheckForUpdatesButton = ({
 	 * Dismissal by the user or by the timer is also the end of the claim: a later
 	 * offer must not try to take back something nobody is showing.
 	 */
-	const handleSnackbarClose = () => {
+	const handleSnackbarClose = useCallback(() => {
 		showingAffirmationRef.current = false;
 		setSnackbarOpen(false);
 		setSnackbarMessage(null);
-	};
+	}, []);
 
 	return (
 		<>
@@ -609,7 +612,9 @@ export const CheckForUpdatesButton = ({
 			{snackbarMessage && snackbarSeverity !== "danger" && (
 				<FloatingAlert
 					open={snackbarOpen}
-					autoHideDuration={6000}
+					autoHideDuration={
+						snackbarSeverity === "success" ? SUCCESS_TOAST_DURATION_MS : 6000
+					}
 					onClose={handleSnackbarClose}
 					variant={snackbarSeverity}
 				>
