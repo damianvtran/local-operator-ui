@@ -66,6 +66,62 @@ test("reverse pages use source positions with backwards/equal timestamps, not ar
 	assert.deepEqual(ids(state), ["first", "recovery", "middle", "last"]);
 });
 
+test("a rotation keeps held history above the latest send through every partial order read", () => {
+	// The owner's rewrite remints the domain between send and reply. The first
+	// read has tail facts, then repairs arrive in separate, non-contiguous chunks.
+	const held = [2, 248, 249, 1194, 5328, 6093, 6717];
+	const history = held.map((n) => row(String(n), n));
+	let state = start(history.slice(-1));
+	// An earlier continuation can become an interior page when a later
+	// authoritative window spans the entire cut, including the opening row.
+	state = R.applyHistoryPage(state, page(history.slice(2, -1)), {
+		pagedBefore: "6717",
+	});
+	state = R.applyHistoryPage(state, page(history), { authoritative: true });
+	state = R.appendPendingUser(state, "6725", "new", [], 2000);
+	for (const message of [msg("6725"), msg("6728", "assistant")])
+		state = R.applyEvent(state, { type: "message_start", message });
+	const expected = [...held, 6725, 6728].map(String);
+	for (const batch of [
+		[1194, 6717, 6725],
+		[5328, 6093],
+		[2],
+		[248, 249],
+		[6728],
+	]) {
+		state = R.applyJournalOrderMetadata(
+			state,
+			page([row("6725", 7)], "scope-B", {
+				journal_ordinals: Object.fromEntries(
+					batch.map((n) => [n, expected.indexOf(String(n))]),
+				),
+			}),
+		);
+		assert.deepEqual(ids(state), expected, `repair ${batch}`);
+	}
+	assert.deepEqual(R.journalLookupIds(state), []);
+});
+
+test("a filtered replay cannot pin old journal facts behind a live reply", () => {
+	let state = start([row("tail", 70)]);
+	state = R.applyEvent(state, {
+		type: "message_start",
+		message: msg("reply", "assistant"),
+	});
+	state = R.applyEvent(state, {
+		type: "history_delta",
+		messages: [msg("opening"), msg("old")],
+	});
+	state = R.applyJournalOrderMetadata(
+		state,
+		page([], "scope-A", {
+			journal_ordinals: { opening: 0, old: 1 },
+		}),
+	);
+	assert.deepEqual(ids(state), ["opening", "old", "tail", "reply"]);
+	assert.deepEqual(R.journalLookupIds(state), ["reply"]);
+});
+
 test("quiet off-page echo heals from metadata only, survives seal/RPC failure, images stay on id", () => {
 	let state = start([row("before", 0, 0.1)]);
 	state = R.appendPendingUser(
@@ -502,6 +558,42 @@ const repairDeps = (getState, setState, read) => ({
 		if (R.currentOrderRevision(getState()) === revision)
 			setState(R.applyJournalOrderMetadata(getState(), response, orderRead));
 	},
+});
+
+test("journal repair seals only IDs the actual endpoint sends, with every inline UI and peer flag", async () => {
+	for (const kind of ["authority", "lookup", "payload"]) {
+		for (const login of [true, false]) {
+			const backlog = Array.from({ length: 837 }, (_, i) =>
+				String(i).padStart(i % 7 ? 32 : 36, "0"),
+			);
+			const sent = [];
+			const plan = R.journalRepairPlan(
+				kind,
+				"aaaaaaaaaaaa",
+				login,
+				kind !== "authority",
+				"domain-A",
+			);
+			while (sent.length < backlog.length) {
+				const orderIds = R.journalOrderIdBatch(
+					backlog.slice(sent.length),
+					plan.path,
+					plan.query,
+				);
+				assert.ok(orderIds.length);
+				const { path } = R.desktopEndpoint({ ...plan.request, orderIds });
+				assert.ok(Buffer.byteLength(path) <= R.JOURNAL_ORDER_QUERY_BYTES);
+				const query = new URL(path, "http://test.invalid").searchParams;
+				assert.equal(
+					query.has("inline_ui_provider_login"),
+					login && kind !== "lookup",
+				);
+				assert.deepEqual(query.getAll("order_ids"), orderIds);
+				sent.push(...orderIds);
+			}
+			assert.deepEqual(sent, backlog);
+		}
+	}
 });
 
 test("more than 512 cached identities resolve in bounded same-domain batches; missing IDs do not spin", async () => {

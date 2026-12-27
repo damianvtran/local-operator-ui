@@ -6655,6 +6655,10 @@ export function applyHistoryPage(
 		 * rules below). Absent means "a tail-type read".
 		 */
 		pagedBefore?: string;
+		/** A disjoint tail or one of its exclusive predecessor reads. Neither
+		 * asserts that the page precedes the reader's entire cached window. */
+		bridgeBefore?: string;
+		bridgeTail?: boolean;
 		/**
 		 * The caller's ASSERTION that this merge's rows are a CONTIGUOUS owner
 		 * window — a range of the owner's journal — and NOT a filtered set.
@@ -7981,6 +7985,42 @@ export function applyHistoryPage(
 			: [...byId.values()].map((record) =>
 					released.has(record.id) ? releaseHeldPosition(record) : record,
 				);
+	// A reconcile walks backward INSIDE the painted window, not before its
+	// oldest row. Insert just the new page rows before its exclusive cursor;
+	// overlapping rows keep their slots and the reader keeps the pager.
+	if (state.journalMode && (options.bridgeBefore || options.bridgeTail)) {
+		const cursor = options.bridgeBefore;
+		if (cursor) {
+			const at = merged.findIndex(
+				(row) =>
+					row.id === cursor ||
+					row.sourceEntryId === cursor ||
+					(row.kind === "collapsed_segment" && row.spanStartId === cursor),
+			);
+			// Map#set retains existing slots; only additions occupy the suffix.
+			const fresh = merged.findIndex((row) => !base.index.has(row.id));
+			if (at >= 0 && fresh > at) {
+				const additions = merged.splice(fresh);
+				merged.splice(at, 0, ...additions);
+			}
+		}
+		// The two pages and the cached prefix are journal members even
+		// without coordinates. Preserve their merge slots through partial
+		// order corrections, never treating a page as a burst of live arrivals.
+		if (!state.journalPeerSource) {
+			for (let i = 0; i < merged.length; i++) {
+				const row = merged[i];
+				if (
+					row.journalSeq === undefined &&
+					!row.sourcePrecedes &&
+					!row.sourceBridge &&
+					(row.sourceEntryId || row.kind === "collapsed_segment") &&
+					isDurableOwnerRow(row)
+				)
+					merged[i] = { ...row, sourceBridge: true };
+			}
+		}
+	}
 	const records = collapseSettledCompactions(
 		withTimeOrder(
 			merged,
@@ -8399,27 +8439,54 @@ export function isDurableOwnerRow(record: TranscriptRecord): boolean {
  * HELD row that survives instead is harmless — it is journal-older than the
  * edge, so the first page back returns it and the merge dedups by id.
  *
- * Returns the SAME state when nothing is disjoint.
+ * Returns the SAME state when nothing is disjoint, unless an unjoined
+ * snapshot explicitly needs a recovery cursor.
  */
 export function sealDisjointBlock(
 	state: TranscriptState,
-	oldest: { id: string; ts: number },
+	oldest: { id: string; ts: number; generation?: string; recover?: boolean },
 	fetched: ReadonlySet<string> = NO_OWNER_IDS,
 ): TranscriptState {
-	// Source positions already rank cached rows. A wall-clock disjoint seal
-	// cannot prove absence/coverage in this lane and must not delete them.
-	if (state.journalMode || oldest.ts <= 0) return state;
+	// A refused or bounded walk must leave the gap reachable. Never use a
+	// wall-clock seal in the journal lane: both sides need current positions
+	// and the continuation must name an actual boundary in the same source.
+	const edge =
+		oldest.generation && oldest.generation === state.journalGeneration
+			? state.journalPositions?.get(oldest.id)?.seq
+			: undefined;
+	// The owner cursor proves how to ask for more even when late order
+	// facts prove nothing about which rows are safe to remove.
+	const recover = () => {
+		if (
+			!state.journalMode ||
+			!oldest.recover ||
+			(state.hasMore && state.oldestId === oldest.id)
+		)
+			return state;
+		return {
+			...state,
+			oldestId: oldest.id,
+			oldestTs: oldest.ts,
+			hasMore: true,
+		};
+	};
+	if (state.journalMode ? edge === undefined : oldest.ts <= 0) return recover();
 	const records = state.records.filter(
 		(record) =>
 			!(
-				record.ts < oldest.ts &&
+				(state.journalMode
+					? record.journalGeneration === state.journalGeneration &&
+						record.journalSeq !== undefined &&
+						edge !== undefined &&
+						record.journalSeq < edge
+					: record.ts < oldest.ts) &&
 				isDurableOwnerRow(record) &&
 				// A row the walk itself fetched is in the chain by definition, even if a
 				// skewed journal clock stamps it before the chain's oldest entry.
 				!fetched.has(record.id)
 			),
 	);
-	if (records.length === state.records.length) return state;
+	if (records.length === state.records.length) return recover();
 	return {
 		...state,
 		records,

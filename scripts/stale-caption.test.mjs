@@ -149,6 +149,8 @@ const TRANSCRIPT = {
  */
 function renderPane({
 	stale,
+	syncingLatest,
+	loadingOlder = false,
 	missing = false,
 	remote = false,
 	records = RECORDS,
@@ -170,7 +172,8 @@ function renderPane({
 				transcript: { ...TRANSCRIPT, records },
 				gate: null,
 				waiting: false,
-				loadingOlder: false,
+				loadingOlder,
+				syncingLatest,
 				onLoadOlder: async () => true,
 				containerRef: { current: null },
 				isSmallView: false,
@@ -224,8 +227,18 @@ test("an authoritative paint states no caption at all", () => {
 });
 
 const FOOT_WITH_CAPTION = new RegExp(
-	`data-lo-transcript-foot="true"[^>]*>\\s*<div data-lo-stale-caption="true"><output[^>]*data-lo-conversation-loading="revalidating"[^>]*>[\\s\\S]*?${CAPTION}</span></output></div>`,
+	`data-lo-transcript-foot="true"[^>]*>\\s*<div[^>]*><div data-lo-stale-caption="true"[^>]*><output[^>]*data-lo-conversation-loading="revalidating"[^>]*>[\\s\\S]*?${CAPTION}</span></output></div>`,
 );
+
+test("the live snapshot can still owe newer rows, independently of older paging", () => {
+	const live = { stale: false, syncingLatest: true };
+	assert.match(renderPane(live), FOOT_WITH_CAPTION);
+	assert.equal(count(renderPane({ ...live, stale: true })), 1);
+	assert.equal(count(renderPane({ ...live, delayMs: 500 })), 0);
+	assert.equal(count(renderPane({ ...live, records: [] })), 0);
+	assert.equal(count(renderPane({ ...live, missing: true })), 0);
+	assert.equal(count(renderPane({ stale: false, loadingOlder: true })), 0);
+});
 
 test("the caption sits in the foot slot, the row reserved for the working line", () => {
 	// The placement that moves nothing: the foot slot exists for every
@@ -308,7 +321,7 @@ test("a peer's cached paint says it is syncing from the other device", () => {
 	});
 	assert.match(
 		markup,
-		/data-lo-stale-caption="true"><output[^>]*data-lo-conversation-loading="remote"/,
+		/data-lo-stale-caption="true"[^>]*><output[^>]*data-lo-conversation-loading="remote"/,
 	);
 	assert.ok(markup.includes("Syncing from your other device…"));
 	assert.equal(count(markup), 0, "one label per state, not both");
@@ -379,7 +392,7 @@ test("a peer's cached paint over proven history is a revalidation, not a sync", 
 	});
 	assert.match(
 		markup,
-		/data-lo-stale-caption="true"><output[^>]*data-lo-conversation-loading="revalidating"/,
+		/data-lo-stale-caption="true"[^>]*><output[^>]*data-lo-conversation-loading="revalidating"/,
 	);
 	assert.equal(markup.includes("Syncing from your other device…"), false);
 });

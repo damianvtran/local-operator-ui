@@ -1,3 +1,4 @@
+import { desktopEndpoint } from "../../../../../shared/desktop-contract";
 import type { DesktopHistoryPage } from "../../../../../shared/desktop-session-contract";
 import { journalOrderIdBatch } from "../../../../../shared/journal-order-query";
 import {
@@ -20,6 +21,42 @@ import type { TranscriptState } from "./transcript-reducer";
 export type JournalRepairSeal = (
 	kind: "authority" | "lookup" | "payload",
 ) => ReadonlySet<string>;
+
+/**
+ * Size and dispatch the same request. A shorter approximation here lets the
+ * endpoint drop the last IDs from every batch *after* the repair sealed them.
+ */
+export function journalRepairPlan(
+	kind: "authority" | "lookup" | "payload",
+	sessionId: string,
+	inlineUiProviderLogin: boolean,
+	peer: boolean,
+	generation?: string,
+) {
+	const common = {
+		sessionId,
+		journalOrder: true,
+		...(kind === "lookup" ? {} : { inlineUi: true, inlineUiProviderLogin }),
+	};
+	const request =
+		kind === "authority"
+			? {
+					...common,
+					op: "sessions.get" as const,
+					...(peer ? { peerJournalSource: true } : {}),
+				}
+			: {
+					...common,
+					op: "sessions.history" as const,
+					limit: 100,
+					peerJournalSource: true,
+					sourceRead:
+						kind === "payload" ? ("payload" as const) : ("metadata" as const),
+					expectedJournalGeneration: generation,
+				};
+	const [path, query] = desktopEndpoint(request).path.split("?");
+	return { kind, request, path, query: new URLSearchParams(query) };
+}
 
 /**
  * Resolve cached IDs in bounded same-source batches on the existing snapshot

@@ -42,6 +42,8 @@ export type JournalPosition = {
 	 * R1-M1). Keep both anchors from ever living on one row.
 	 */
 	sourcePrecedes?: string;
+	/** An interior page established this merge slot before order facts were available. */
+	sourceBridge?: true;
 };
 export type SourceCoordinate = { entryId: string; seq: number };
 /** A dispatch witness, not another source revision or an ordering of domains. */
@@ -56,6 +58,19 @@ export const journalOrderRead = (state: TranscriptState): JournalOrderRead => ({
 export const isJournalOrdinal = (value: unknown): value is number =>
 	typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 const ordinal = isJournalOrdinal;
+
+// Coordinates are comparable only within a generation. Across a rewrite the
+// old stamp witnesses membership in the held journal, never a numeric rank.
+// A disjoint snapshot and the pages inserted before it supply the same
+// membership evidence while the journal is still building its first index.
+const heldPosition = (
+	record: TranscriptRecord,
+	generation: string | undefined,
+) =>
+	(record.journalGeneration !== undefined &&
+		record.journalGeneration !== generation &&
+		ordinal(record.journalSeq)) ||
+	(record.sourceBridge === true && !ordinal(record.journalSeq));
 
 const LIVE_ONLY_ID = /^(?:local|notice|retry|subagent|compaction):/;
 /** Renderer-minted projections with no owner position under this identity. */
@@ -405,6 +420,7 @@ function stampArrival(
 	const ids = new Set(records.map((record) => record.id));
 	let changed = false;
 	let previous: TranscriptRecord | undefined;
+	let priorSeq: number | undefined;
 	// A partial read can lend a later press's visual rank to its neighbour.
 	// Once the block gets its real positions, its live reply belongs behind
 	// the last *source* user, not necessarily the last painted one. Repair
@@ -475,7 +491,19 @@ function stampArrival(
 		// A LOADED row is not an arrival (`JournalPosition.sourcePrecedes`): it
 		// never takes an arrival anchor, and one it already carries is dropped, so
 		// state written before this rule (a paint cache) heals on its next rank.
-		if (record.sourcePrecedes !== undefined) {
+		// A rewrite invalidates coordinates, not arrival order. The held
+		// page is not a burst of live arrivals. Likewise a filtered recovery
+		// can arrive behind a live gap even though the journal proves it
+		// belongs *before* the last placed row, not to that gap's right.
+		const seq = local && placed(record) ? record.journalSeq : undefined;
+		const inverted =
+			seq !== undefined && priorSeq !== undefined && seq < priorSeq;
+		if (seq !== undefined) priorSeq = seq;
+		if (
+			record.sourcePrecedes !== undefined ||
+			inverted ||
+			(local && heldPosition(record, state.journalGeneration))
+		) {
 			if (record.sourceAdmissionAnchor !== undefined) {
 				const {
 					sourceAdmissionAnchor: _arrival,
@@ -800,9 +828,11 @@ function gapSafeCoordinates(
 	raw: (record: TranscriptRecord | undefined) => number | undefined,
 	{
 		local = false,
+		generation,
 		callOwners,
 	}: {
 		local?: boolean;
+		generation?: string;
 		callOwners?: ReadonlyMap<string, string>;
 	} = {},
 ): (record: TranscriptRecord | undefined) => number | undefined {
@@ -816,6 +846,7 @@ function gapSafeCoordinates(
 		let at: TranscriptRecord | undefined = record;
 		let complete = true;
 		while (at) {
+			if (local && heldPosition(at, generation)) break;
 			if (ready.has(at.id)) {
 				complete = ready.get(at.id) === true;
 				break;
@@ -1290,9 +1321,11 @@ export function journalOrderedRecords(
 	// Read in the pass this lane already makes, so the cold path (no older
 	// page loaded) pays no extra scan for it (`LoadedOrder`, R2-m2).
 	let anyLoaded = false;
+	let hasHeld = false;
 	const records = input.map((record) => {
 		if (record.sourcePrecedes !== undefined) anyLoaded = true;
 		const next = resolveLocalFact(record, generation, positions);
+		if (heldPosition(next, generation)) hasHeld = true;
 		if (next !== record) changed = true;
 		return next;
 	});
@@ -1310,7 +1343,7 @@ export function journalOrderedRecords(
 			ordinal(record.journalSeq)
 				? record.journalSeq
 				: undefined,
-		{ local: true, callOwners: state.journalCallOwners },
+		{ local: true, generation, callOwners: state.journalCallOwners },
 	);
 	const rankPlaced = (record: TranscriptRecord) => seqOf(record) !== undefined;
 	const loaded = anyLoaded ? loadedOrder(records, seqOf) : undefined;
@@ -1396,6 +1429,25 @@ export function journalOrderedRecords(
 			rank: tuple,
 		};
 	});
+	if (hasHeld) {
+		// The prior journal order is the merge order. Keep an unresolved
+		// block immediately before its next placed neighbour until its own
+		// facts arrive, preserving ties by input index. Without a neighbour
+		// the unplaced suffix already preserves that order. A continuation
+		// appended by this merge belongs *before* the held cut, not after it.
+		let next: number | undefined;
+		for (let i = ranked.length - 1; i >= 0; i--) {
+			const item = ranked[i];
+			if (
+				item.record.sourcePrecedes !== undefined &&
+				!state.index.has(item.record.id)
+			)
+				continue;
+			if (heldPosition(item.record, generation)) {
+				if (next !== undefined) item.rank = [0, next, -1, 0, i];
+			} else if (item.rank[0] === 0) next = item.rank[1];
+		}
+	}
 	ranked.sort((a, b) => {
 		for (let i = 0; i < a.rank.length; i++) {
 			const difference = a.rank[i] - b.rank[i];

@@ -1095,13 +1095,11 @@ export type CanonicalTranscriptProps = {
 	 * a real row, and opacity is banned as a state signal in this system), and
 	 * what says "newer messages may be on the way" is ONE loading indicator in the
 	 * transcript's foot slot (`data-lo-stale-caption`), the row reserved for the
-	 * working line, so its removal moves nothing. The rows PAINT while the page
-	 * is owed - the pane no longer holds a placeholder over them. It is present
-	 * from the cached paint's first frame and goes in the same commit as the
-	 * reconciled rows, so the reader never sees reconciled rows still labelled
-	 * as being checked, or the reverse.
+	 * working line, so its removal moves nothing.
 	 */
 	stale?: boolean;
+	/** The owner can still owe newer rows after replacing the cached paint. */
+	syncingLatest?: boolean;
 	/**
 	 * How long the cached paint stands before `stale` says so, in ms.
 	 *
@@ -5800,6 +5798,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	hydrationProven = true,
 	historyReadPending = false,
 	stale = false,
+	syncingLatest = stale,
 	staleIndicatorDelayMs = STALE_INDICATOR_DELAY_MS,
 	paintRunning = false,
 	restoredScroll = null,
@@ -6939,8 +6938,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * the wait IS the sync, and the pane has nothing readable to hold it for.
 	 * See `use-stale-indicator-hold.ts` for the measurement behind the delay.
 	 */
+	// One hold across cached rows, snapshot and any outstanding tail repair.
+	// This is not `stale`: the pager and live rows must keep working meanwhile.
 	const showStaleCaption = useStaleIndicatorHold(
-		stale,
+		syncingLatest && !failure && !missing && transcript.records.length > 0,
 		remote && !hydrationProven ? 0 : staleIndicatorDelayMs,
 	);
 
@@ -9641,7 +9642,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const activityBar = chatEntries[activityIndex];
 	const tailEntry = chatEntries.at(-1);
 	const footWorking = activityBar ? null : working;
-	const showFootCaption = !working && stale && showStaleCaption;
 	// A terminal disclosure occupies the activity row even on the first cached
 	// paint. Only a separate working line needs another row below that bar.
 	const tailBarUsesFoot = tailEntry?.kind === "bar" && !footWorking;
@@ -11907,58 +11907,47 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 										onHandoff={rememberTodoPress}
 									/>
 								)}
-								{footWorking ? (
-									/*
-									 * THE WORKING LINE WINS THE SLOT (UX review, 2026-11-12, U4).
-									 * Both claims are true while a cached paint of a running turn
-									 * revalidates, and the run is the one that matters: "the agent is
-									 * working" outranks "this view is being checked", and the
-									 * snapshot withdraws the working line if the turn has ended. The
-									 * slot is the same box either way, so the order costs no layout.
-									 */
-									<WorkingLine
-										activity={footWorking.activity}
-										phase={footWorking.phase}
-										prose={prose}
-										startedAt={footWorking.startedAt}
-										clock={footWorking.clock}
-										enter={
-											paneIsLive &&
-											motionFeedReady &&
-											ledger.feedReady &&
-											workingLinePainted.current.session === foldKey &&
-											workingLinePainted.current.epoch ===
-												transcript.viewEpoch &&
-											workingLinePainted.current.painted
-										}
-									/>
-								) : showFootCaption ? (
-									/*
-									 * The cached paint's revalidation, as the shared loading
-									 * indicator (operator 2026-11-11: the faint `ink-dim`
-									 * sentence that stood here was easy to miss and did not read
-									 * as loading). Below a terminal bar its one line matches
-									 * the spinner's height to fit the bottom inset exactly.
-									 * `data-lo-stale-caption` stays as the
-									 * probe name the switch-latency rig and the tests read.
-									 * "Remote" behind the same proof gate as the cold slot and
-									 * the older slot, so the three never disagree.
-									 *
-									 * HELD FOR A MOMENT FIRST (operator report, 2026-11-12):
-									 * with the rows already readable, the indicator used to
-									 * flash on every switch to a conversation this window
-									 * already had - it read as a load that was not happening.
-									 * `showStaleCaption` is the hold; if the snapshot lands
-									 * first, this never renders at all.
-									 */
-									<div data-lo-stale-caption={true}>
-										<ConversationLoadingIndicator
-											variant={
-												remote && !hydrationProven ? "remote" : "revalidating"
+								{/* The agent can be working while this view is catching up. Keep
+								    both statements in the reserved row, never in the message flow.
+								    A trace bar owns its activity above this slot; only a separate
+								    working line needs to share the width. */}
+								<div className="flex min-w-0 items-center gap-2">
+									{footWorking && (
+										<WorkingLine
+											className="flex-1"
+											activity={footWorking.activity}
+											phase={footWorking.phase}
+											prose={prose}
+											startedAt={footWorking.startedAt}
+											clock={footWorking.clock}
+											enter={
+												paneIsLive &&
+												motionFeedReady &&
+												ledger.feedReady &&
+												workingLinePainted.current.session === foldKey &&
+												workingLinePainted.current.epoch ===
+													transcript.viewEpoch &&
+												workingLinePainted.current.painted
 											}
 										/>
-									</div>
-								) : null}
+									)}
+									{showStaleCaption && (
+										<div
+											data-lo-stale-caption={true}
+											className={
+												footWorking
+													? "max-w-1/2 shrink-0 @max-[481px]/chatcol:[&_[data-lo-loading-pill]]:sr-only"
+													: "min-w-0"
+											}
+										>
+											<ConversationLoadingIndicator
+												variant={
+													remote && !hydrationProven ? "remote" : "revalidating"
+												}
+											/>
+										</div>
+									)}
+								</div>
 							</div>
 						)}
 

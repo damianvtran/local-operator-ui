@@ -234,6 +234,7 @@ const mount = (records, initial = {}) => {
 					awaitingHydration: over.awaitingHydration ?? false,
 					onReconnect: () => {},
 					stale: over.stale ?? false,
+					syncingLatest: over.syncingLatest,
 					// The indicator's hold, so the caption cases render the
 					// post-threshold state without a clock.
 					staleIndicatorDelayMs: over.staleIndicatorDelayMs ?? 0,
@@ -443,7 +444,7 @@ for (const isSmallView of [false, true]) {
 		rerender({ ...held, remote: true, hydrationProven: false });
 		check("remote");
 		rerender({ isSmallView, stale: true, paintRunning: true });
-		check(null, true);
+		check("revalidating", true);
 		rerender({ isSmallView, waiting: true });
 		check(null, true);
 		rerender({ isSmallView });
@@ -462,7 +463,15 @@ for (const isSmallView of [false, true]) {
 		const slot = footSlot(container);
 		assert.ok(slot.classList.contains("min-h-8"));
 		assert.ok(slot.querySelector("[data-lo-working-line]"));
-		assert.equal(container.querySelector("[data-lo-stale-caption]"), null);
+		assert.ok(slot.querySelector("[data-lo-stale-caption] output"));
+		// Tailwind's max container query is strict; include the 480px pane floor.
+		assert.ok(
+			slot
+				.querySelector("[data-lo-stale-caption]")
+				.classList.contains(
+					"@max-[481px]/chatcol:[&_[data-lo-loading-pill]]:sr-only",
+				),
+		);
 	});
 }
 
@@ -531,11 +540,12 @@ test("a running cached paint paints the working line, not idle chrome", () => {
 		line,
 		"the working line is painted from the cache's claim about the turn",
 	);
-	assert.equal(
-		container.querySelector("[data-lo-stale-caption]"),
-		null,
-		"and the working line wins the slot over the revalidating caption (U4)",
+	const status = footSlot(container).querySelector(
+		"[data-lo-stale-caption] output",
 	);
+	assert.ok(status, "the agent working is not proof the view is current");
+	assert.equal(line.parentElement, status.parentElement.parentElement);
+	assert.equal(status.dataset.loConversationLoading, "revalidating");
 	assert.equal(
 		container.textContent?.includes("Ask anything") ?? false,
 		false,
