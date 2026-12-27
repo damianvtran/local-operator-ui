@@ -1,0 +1,17 @@
+{
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "i18n-auditor-runout-e2be7ca2-ru",
+  "namespace": "ui.chat.pickers",
+  "locale": "ru",
+  "status": "passed",
+  "result": "clean",
+  "sha256": {
+    "en": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+    "ru": "56d9b15454f49abf2e21ca3975bd0ce1da0842f32ee176bb8633df2b2654b437"
+  },
+  "findings": [],
+  "auditScope": "Independent i18n-auditor audit of ui.chat.pickers.usage_view.runout_eta and runout_hint (2 added keys, base 6bcfdc24a2 -> head e2be7ca205) on branch feat/quota-runout-eta; no MT service used.",
+  "auditorIdentity": "independent i18n-auditor (did not author translations), model openrouter/moonshotai/kimi-k3.2-flash, instance i18n-auditor-runout-e2be7ca2-ru; checked glossary, locale style guides, en context sidecar, sibling resets_in, real translate()+fribidi and Chromium rendered fit."
+}

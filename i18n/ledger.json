@@ -8240,8 +8240,26 @@
 				"instance": "i18n-translator-runout-r1-es",
 				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-es.json",
+					"receipt_sha256": "154b307ac73ca98dc8fb11ef07f9733b147196896098c32754383fd1613e36b0",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 85.80px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -31724,8 +31742,26 @@
 				"instance": "i18n-translator-runout-r1-fr",
 				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-fr.json",
+					"receipt_sha256": "e2c466074e093b53d4c9b3f8b49a00d9b435eb4fdfdd884ceb68cbbdfb10a6cf",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 79.20px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -55569,8 +55605,26 @@
 				"instance": "i18n-translator-runout-r1-hi",
 				"note": "Translated 2 new usage_view quota run-out keys; '~{value} में समाप्त' uses locale {value} में postposition order and fits 104px (~92px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-hi.json",
+					"receipt_sha256": "3776aeb37725fb67d2202df2716e9f9fd347e3d34b401f07f14531c7b0afc735",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.20px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -78985,8 +79039,26 @@
 				"instance": "i18n-translator-runout-r1-ru",
 				"note": "Translated 2 new usage_view quota run-out keys; compact 'до нуля ~' lead-in sized for 104px mono ('исчерпан ~' is 106px). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ru.json",
+					"receipt_sha256": "d59a695e284013448fcb08c6e79e6e4adc1c71ecfef25680c69208d65bffda50",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -102505,8 +102577,26 @@
 				"instance": "i18n-translator-runout-r1-ur",
 				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ur.json",
+					"receipt_sha256": "2c3572d181e0bfe040da4bcd96609ecad670eb6a6995de378dc22af04d0a6d3f",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -125945,8 +126035,26 @@
 				"instance": "i18n-translator-runout-r1-vi",
 				"note": "Translator audit remediation: applied auditor-verified capitalization fix for runout_hint."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-vi.json",
+					"receipt_sha256": "8323174b4037a4916f4b9124e1561bdb9229b6664f1e701ef81a016257166d0c",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -150133,8 +150241,26 @@
 				"instance": "i18n-translator-runout-r1-zh-CN",
 				"note": "Translated 2 new usage_view quota run-out keys; '~{value}后耗尽' matches locale {countdown}后… pattern and fits 104px (~79px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-zh-CN.json",
+					"receipt_sha256": "e41af4b04b1792023aef1c5c482a5213e9c3078e9258f5f7815a0f1870b38919",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 79.93px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "65f926679cefe21229f8d755f71d64381c5d6706c2d33c62cb63141e8f01352d",
@@ -171600,8 +171726,26 @@
 				"instance": "i18n-translator-runout-r1-ar",
 				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-ar",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ar.json",
+					"receipt_sha256": "6dfb8f72bdc20992661ec5465739262f050c8b18d08daf0cbe0dbcfe081e80b1",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
@@ -183415,8 +183559,26 @@
 				"instance": "i18n-translator-runout-r1-ko",
 				"note": "Translated 2 new usage_view quota run-out keys; '~{value} 후 소진' matches {time} 후 pattern and fits 104px (~88px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-ko",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ko.json",
+					"receipt_sha256": "e6bac332c66c081d617fdd5b8867807ff7ad7abb483763be8813773a760d19e5",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 87.95px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
@@ -195239,8 +195401,26 @@
 				"instance": "i18n-translator-runout-r1-pt",
 				"note": "Translated 2 new usage_view quota run-out keys; compact 'esgota ~' lead-in sized for 104px mono ('esgotada ~' is 105.6px). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-pt",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-pt.json",
+					"receipt_sha256": "609b93259636710c791bdc92bc90374f889ef8e5f55aa644201287b941491692",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
@@ -207015,8 +207195,26 @@
 				"instance": "i18n-translator-runout-r1-uk",
 				"note": "Translated 2 new usage_view quota run-out keys; compact 'до нуля ~' lead-in sized for 104px mono ('вичерпано ~' is 112px). Awaiting independent i18n-auditor pass."
 			},
-			"auditors": [],
-			"status": "pending",
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-uk",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-uk.json",
+					"receipt_sha256": "fad0f3e679969924f338a8395efc3199b8f95b98f0d6eb52c771a7dd6954aaf1",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
+				}
+			],
+			"status": "audited",
 			"superseded": [
 				{
 					"source_sha256": "64b8b9c0db621569ee6dfb42bf7466041a38aa5a22ca23a26686a17bfd20efa6",
