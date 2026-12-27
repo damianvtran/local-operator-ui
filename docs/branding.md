@@ -2418,11 +2418,16 @@ is the status); inside the older-history Button it drops the live region,
 because that slot's sr-only announcer already says the same words. `Reconnecting` is a transport statement, not a load, and
 keeps its own `text-body-sm text-ink-dim` line.
 
-**It never adds height.** Every case mounts into a slot that is already
-reserved: the foot slot is `min-h-[1lh]` of `text-mono-sm` (12px x 1.45 =
-17.4px) and the indicator's line box is one `text-meta` line (12px x 1.45 =
-17.4px, the 16px spinner centred inside it, and the pill has no vertical
-padding — only `px-2`, which widens the indicator and moves no row); the older-history slot is a fixed `h-7`
+**It never changes its slot's box.** Every case mounts into a slot that is
+already reserved: the foot slot's status row is a fixed `h-8` (32px) row
+under `GAP.item` (`mt-3`, 12px) or `GAP.turn` (`mt-8`, 32px) above a user tail,
+with the scroller's `pb-4` (16px) intact below — one box shared by idle,
+revalidating and working for a given tail row, never `-mb-4 h-4` eating the
+bottom inset. The indicator's line box is one natural `text-meta` line
+(`0.8125rem` x `1.38` = 17.94px at default scale, the 16px spinner centred
+beside it, and the pill has no vertical padding — only `px-2`, and no forced
+`leading-4`); any live todo list at the foot flows above that status row
+rather than sharing its height. The older-history slot is a fixed `h-7`
 in every arm; the cold indicator stands where the rows will land, in a pane
 that holds nothing else. A label change between consecutive loading states of
 one slot (cold to remote when the placement fact arrives) re-renders the same
@@ -2471,8 +2476,8 @@ label appears about 500 ms after the click and stays until the newest rows land.
 So the constant sits above the mock's whole distribution and below both real
 medians — no loader on a quick return, and on a real page a label that still
 says the view is a cache rather than looking settled when it is not. The slot
-is reserved either way (`min-h-[1lh]`), so the label's arrival and its removal
-move nothing. The cold and remote variants are never held: a cold open has no
+and its fixed `h-8` status row are reserved either way, so the label's arrival
+and its removal move nothing. The cold and remote variants are never held: a cold open has no
 rows to be quiet about, and a peer's unproven history is not readable yet, so
 that wait IS the sync.
 
