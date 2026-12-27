@@ -864,3 +864,114 @@ test("a peer older page read while the owner's index builds keeps an unanswered 
 		{ order: "y0 y1 y2 y3 t4 t5", placed: [0, 2, 3] },
 	);
 });
+
+test("a refused order-repair read backs off instead of re-asking at once; a new demand still asks now", async () => {
+	/*
+	 * THE LIVENESS BOUND on the repair loop's failure path (live incident
+	 * 2026-12-27 12:19 EST, host load ~90): the repair read hung the whole 20 s
+	 * deadline and the next one was dispatched the moment it failed - refusals
+	 * logged at 12:19:23.435, 12:19:43.519, 12:20:03.557. Driven through the
+	 * SHIPPED hook on the harness above with a clock and a timer this test owns.
+	 * The hook arms other timers on mount (the stream's 60 s snapshot deadline),
+	 * so the backoff timers are picked out by their own waits.
+	 */
+	const timers = [];
+	const realSetTimeout = globalThis.window.setTimeout;
+	const realClearTimeout = globalThis.window.clearTimeout;
+	const realNow = Date.now;
+	/*
+	 * The refusal warns with the thrown error, whose stack names the in-memory
+	 * esbuild bundle (`data:text/javascript;base64,<bundle>` per frame). Stub the
+	 * sink so the run's log stays small - the warn itself still fires and is
+	 * asserted below.
+	 */
+	const warnings = [];
+	const realWarn = console.warn;
+	let now = 1_000_000;
+	Date.now = () => now;
+	console.warn = (...args) => warnings.push(args.map(String).join(" "));
+	globalThis.window.setTimeout = (callback, ms) => {
+		timers.push({ callback, ms });
+		return timers.length;
+	};
+	globalThis.window.clearTimeout = () => {};
+	const armed = (ms) => timers.filter((timer) => timer.ms === ms);
+	try {
+		await peerMount({
+			history: page([messageRow(ROW_EARLY, "where am I?")], "peer-A"),
+			historyHandler: async (request) => {
+				if (request.sourceRead === "metadata")
+					throw new Error(
+						"The app waits up to 20 seconds for this read, and it was still running when the app stopped waiting. Nothing was read; ask again.",
+					);
+				return { entries: [], has_more: false, cursor_missing: false };
+			},
+		});
+		assert.equal(repairReads().length, 1, "the mount's one repair read");
+		assert.equal(armed(5000).length, 1, "the refusal armed exactly one timer");
+		const firstTimer = armed(5000)[0];
+		const timersAfterMount = timers.length;
+
+		/*
+		 * A transcript change during the window (an unplaced delta row) is the
+		 * SAME debt on the SAME authority: the effect runs, sees the backoff and
+		 * leaves the one armed timer standing - no second read, no second timer.
+		 */
+		deliver({
+			session_id: SESSION,
+			epoch: BRIDGE_EPOCH,
+			seq: 6,
+			type: "event",
+			payload: {
+				type: "history_delta",
+				messages: [
+					{
+						id: ROW_MISSED,
+						role: "user",
+						content: [{ type: "text", text: "unplaced while away" }],
+					},
+				],
+				journal_generation: "peer-A",
+			},
+		});
+		await pump();
+		assert.equal(repairReads().length, 1, "no immediate re-ask");
+		assert.equal(
+			timers.length,
+			timersAfterMount,
+			"one timer, not one per wake",
+		);
+
+		// The window closes: the one timer re-asks, and the second refusal doubles.
+		now += firstTimer.ms;
+		firstTimer.callback();
+		await pump();
+		assert.equal(repairReads().length, 2, "the timer's wake re-asked");
+		assert.equal(
+			armed(10000).length,
+			1,
+			"the second refusal waits twice as long",
+		);
+
+		/*
+		 * A NEW READY FACT is not the debt that failed: the wake mints a new
+		 * demand object and the repair asks at once, inside the open window.
+		 */
+		const beforeWake = repairReads().length;
+		deliver(readyWake(7));
+		await pump();
+		assert.ok(
+			repairReads().length > beforeWake,
+			"a new demand is never made to wait",
+		);
+		assert.ok(
+			warnings.some((line) => line.includes("source-order reconcile refused")),
+			"the refusal still warns",
+		);
+	} finally {
+		Date.now = realNow;
+		globalThis.window.setTimeout = realSetTimeout;
+		globalThis.window.clearTimeout = realClearTimeout;
+		console.warn = realWarn;
+	}
+});
