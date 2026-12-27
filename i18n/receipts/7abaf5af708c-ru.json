@@ -1,0 +1,15 @@
+{
+  "agent": "i18n-auditor",
+  "auditor": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "7abaf5af708c-ru",
+  "namespace": "ui.agents.pending_bulk",
+  "locale": "ru",
+  "status": "passed",
+  "result": "clean",
+  "sha256": {
+    "en": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+    "ru": "b1d705bc7422b2ecadffb34c908fbff3c0ef18cdbc9176779cd27ff2ecc8188d"
+  },
+  "findings": []
+}
