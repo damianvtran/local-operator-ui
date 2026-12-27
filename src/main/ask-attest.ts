@@ -155,7 +155,7 @@ export const ASK_BATCH_GAP_MS = 1_000;
  * the whole of `ASK_ATTEST_BOUND_MS` (20 s): 20 s bound + ~0.6 s forward + 4 x
  * ~1.6 s for the four asks between it and the last (a localhost `asks.list` read,
  * a ~0.5 s proof on a checked runtime, a ~0.6 s forward and the renderer's turn),
- * i.e. ~26.6 s. In `submitAll` (`scripts/ask-attest.test.mjs`, turn 20 ms, proof
+ * i.e. ~27.0 s. In `submitAll` (`scripts/ask-attest.test.mjs`, turn 20 ms, proof
  * 500 ms, forward 600 ms) the fifth ask's press check lands at `24_000 + 4 * readMs`
  * ms, so at the largest tested `readMs` (200 ms) it is 24.8 s and
  * `ASK_ATTEST_BOUND_MS + 12_000` (32 s) leaves 7.2 s of headroom (>= 1 s asserted

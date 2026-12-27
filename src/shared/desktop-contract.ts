@@ -9759,8 +9759,9 @@ export const DESKTOP_DEADLINE_MARGIN_MS = 5000;
  * covers a measured 12.6 s cold verify plus retry on a now-warm cache (~0.5-2 s).
  * (`minted=True` asks stamped `desktop` via capability even on a timeout, which was
  * the false premise of the old 8 s comment.) Renderer `desktopRequestTimeoutMs`
- * derives from this (`20 + 5 + 20 = 45 s` for `sessions.answer`), so it stays outside
- * main's bound plus the transport's 20 s + 5 s deadline.
+ * derives from this (`20 + 5 + 20 = 45 s` for `sessions.answer`), so it stays above
+ * main's bound plus the transport's 20 s deadline (20 + 20 = 40 s vs 45 s, with the
+ * 5 s margin on top).
  */
 export const ASK_ATTEST_BOUND_MS = 20_000;
 
