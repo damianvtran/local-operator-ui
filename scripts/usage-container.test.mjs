@@ -3006,6 +3006,360 @@ test("UsageDialog attaches OpenRouter key run rate after openrouter:spend and be
 	assert.doesNotMatch(rendered, /openrouter_key_windows|Monthly run rate/);
 });
 
+test("UsageDialog attaches generic key run rate after provider :key-spend row, never Credits balance or Total spend", () => {
+	const reportEntry = spendReport({
+		provider: "openai",
+		identity: null,
+		spend_run_rate: {
+			daily_usd: 12.34,
+			monthly_usd: 370.2,
+			scope: "key",
+			basis: "openai_key_windows",
+			sample_days: 7,
+			as_of_ms: NOW,
+		},
+		limits: [
+			spendLimit({
+				id: "openai:balance",
+				label: "Credits balance",
+				status: "ok",
+				window: "lifetime",
+				amount: { remaining: 50 },
+				// Non-empty detail traps any account-style detail fallback.
+				detail: "$50.00 available",
+			}),
+			spendLimit({
+				id: "openai:key-spend",
+				label: "API key spend",
+				amount: { used: 123.45 },
+				detail: "Last 30 days · $123.45",
+			}),
+			spendLimit({
+				id: "openai:total-spend",
+				label: "Total spend",
+				window: "lifetime",
+				amount: { used: 999.99 },
+			}),
+		],
+	});
+	const markup = renderDialog({
+		payload: spendPayload([reportEntry]),
+		now: NOW,
+	});
+	const doc = new JSDOM(markup).window.document;
+	const card = doc.querySelector("section");
+	const ul = card.querySelector("ul");
+	assert.ok(ul, "rows list must render");
+	// 3 meter rows + 1 attached run-rate lane, all <li> inside <ul>.
+	assert.equal(ul.children.length, 4);
+	assert.equal(ul.querySelectorAll(":scope > li").length, 4);
+	assert.ok([...ul.children].every((el) => el.tagName === "LI"));
+	assert.equal(card.querySelectorAll("li").length, 4);
+
+	const groups = card.querySelectorAll(RUN_RATE_GROUP);
+	assert.equal(groups.length, 1, "run rate renders exactly once");
+	const lane = runRateLaneAfter(ul, "API key spend");
+	assert.equal(lane.tagName, "LI");
+	assert.equal(
+		lane.parentElement,
+		ul,
+		"lane sits inside <ul>, not bottom <div>",
+	);
+	assert.equal(groups[0].closest("li"), lane);
+	assert.equal(groups[0].closest("ul"), ul);
+
+	// Immediately before Total spend, and never after Credits balance.
+	assert.equal(
+		lane.nextElementSibling.querySelectorAll(":scope > span")[1]?.textContent,
+		"Total spend",
+	);
+	const balanceRow = [...ul.querySelectorAll(":scope > li")].find(
+		(li) =>
+			li.querySelectorAll(":scope > span")[1]?.textContent ===
+			"Credits balance",
+	);
+	assert.notEqual(balanceRow.nextElementSibling, lane);
+	assert.equal(
+		balanceRow.nextElementSibling.querySelectorAll(":scope > span")[1]
+			?.textContent,
+		"API key spend",
+	);
+	assertRunRateGroup({
+		group: groups[0],
+		doc,
+		hint: KEY_RUN_RATE_HINT,
+		dailyText: "12.34 USD/day",
+		monthlyText: "370.20 USD/mo",
+	});
+});
+
+test("UsageDialog picks first :key-spend row in row order when multiple key-spend rows exist", () => {
+	const reportEntry = spendReport({
+		provider: "openai",
+		identity: null,
+		spend_run_rate: {
+			daily_usd: 4.2,
+			monthly_usd: 126,
+			scope: "key",
+			basis: "provider_key_windows",
+			sample_days: 6,
+			as_of_ms: NOW,
+		},
+		limits: [
+			spendLimit({
+				id: "vendor:balance",
+				label: "Credits balance",
+				window: "lifetime",
+				amount: { remaining: 20 },
+				detail: "$20.00 available",
+			}),
+			spendLimit({
+				id: "anthropic:key-spend",
+				label: "Anthropic key spend",
+				amount: { used: 40 },
+				detail: "Last 30 days · $40.00",
+			}),
+			spendLimit({
+				id: "google:key-spend",
+				label: "Google key spend",
+				amount: { used: 25 },
+				detail: "Last 30 days · $25.00",
+			}),
+			spendLimit({
+				id: "openai:total-spend",
+				label: "Total spend",
+				window: "lifetime",
+				amount: { used: 200 },
+			}),
+		],
+	});
+	const markup = renderDialog({
+		payload: spendPayload([reportEntry]),
+		now: NOW,
+	});
+	const doc = new JSDOM(markup).window.document;
+	const card = doc.querySelector("section");
+	const ul = card.querySelector("ul");
+	assert.ok(ul);
+	assert.equal(ul.querySelectorAll(":scope > li").length, 5);
+	assert.ok([...ul.children].every((el) => el.tagName === "LI"));
+
+	const lane = runRateLaneAfter(ul, "Anthropic key spend");
+	assert.equal(lane.tagName, "LI");
+	assert.equal(lane.parentElement, ul);
+	// Lane sits between the first and second :key-spend rows, nowhere else.
+	assert.equal(
+		lane.nextElementSibling.querySelectorAll(":scope > span")[1]?.textContent,
+		"Google key spend",
+	);
+	const balanceRow = [...ul.querySelectorAll(":scope > li")].find(
+		(li) =>
+			li.querySelectorAll(":scope > span")[1]?.textContent ===
+			"Credits balance",
+	);
+	const secondKeyRow = [...ul.querySelectorAll(":scope > li")].find(
+		(li) =>
+			li.querySelectorAll(":scope > span")[1]?.textContent ===
+			"Google key spend",
+	);
+	const totalRow = [...ul.querySelectorAll(":scope > li")].find(
+		(li) =>
+			li.querySelectorAll(":scope > span")[1]?.textContent === "Total spend",
+	);
+	assert.notEqual(balanceRow.nextElementSibling, lane);
+	assert.notEqual(secondKeyRow.nextElementSibling, lane);
+	assert.equal(secondKeyRow.nextElementSibling, totalRow);
+	assert.notEqual(totalRow.previousElementSibling, lane);
+	assert.equal(card.querySelectorAll(RUN_RATE_GROUP).length, 1);
+	assert.equal(card.querySelectorAll(RUN_RATE_GROUP)[0].closest("ul"), ul);
+});
+
+test("UsageDialog keeps explicit key anchors, no-key-spend fallback, and account anchor rules unchanged", () => {
+	const keyRate = (daily = 2.5) => ({
+		daily_usd: daily,
+		monthly_usd: daily * 30,
+		scope: "key",
+		basis: "key_windows",
+		sample_days: 5,
+		as_of_ms: NOW,
+	});
+	const labelOf = (li) => li?.querySelectorAll(":scope > span")[1]?.textContent;
+
+	// Explicit ids still win over an earlier generic :key-spend row, and a lone
+	// radient:key-spend or openrouter:spend still anchors its own lane.
+	const priorityCases = [
+		{
+			id: "radient:key-spend",
+			label: "Key spend",
+			limits: [
+				spendLimit({
+					id: "vendor:key-spend",
+					label: "Vendor key spend",
+					amount: { used: 10 },
+					detail: "Last 30 days",
+				}),
+				spendLimit({
+					id: "radient:key-spend",
+					label: "Key spend",
+					amount: { used: 84.2 },
+					detail: "Last 30 days",
+				}),
+			],
+		},
+		{
+			id: "openrouter:spend",
+			label: "Key spend",
+			limits: [
+				spendLimit({
+					id: "openrouter:balance",
+					label: "Credits balance",
+					amount: { remaining: 50 },
+				}),
+				spendLimit({
+					id: "openrouter:key-spend",
+					label: "OpenRouter key window spend",
+					amount: { used: 30 },
+				}),
+				spendLimit({
+					id: "openrouter:spend",
+					label: "Key spend",
+					amount: { used: 9187.69 },
+					detail: "$382.94 today",
+				}),
+			],
+		},
+	];
+	for (const { limits, label } of priorityCases) {
+		const markup = renderDialog({
+			payload: spendPayload([
+				spendReport({
+					spend_run_rate: keyRate(),
+					limits: [
+						...limits,
+						spendLimit({
+							id: "vendor:total-spend",
+							label: "Total spend",
+							amount: { used: 500 },
+						}),
+					],
+				}),
+			]),
+			now: NOW,
+		});
+		const doc = new JSDOM(markup).window.document;
+		const ul = doc.querySelector("section ul");
+		assert.equal(ul.querySelectorAll(":scope > li").length, limits.length + 2);
+		const lane = runRateLaneAfter(ul, label);
+		assert.equal(lane.tagName, "LI");
+		assert.equal(labelOf(lane.nextElementSibling), "Total spend");
+		for (const li of ul.querySelectorAll(":scope > li")) {
+			if (labelOf(li) !== label) assert.notEqual(li.nextElementSibling, lane);
+		}
+		assert.equal(doc.querySelectorAll(RUN_RATE_GROUP).length, 1);
+	}
+
+	// No exact :key-spend suffix (near-miss ids or Total spend do not qualify):
+	// lane falls back to a <div> outside <ul>.
+	const fallbackMarkup = renderDialog({
+		payload: spendPayload([
+			spendReport({
+				provider: "openai",
+				identity: null,
+				spend_run_rate: keyRate(1.75),
+				limits: [
+					spendLimit({
+						id: "openai:balance",
+						label: "Credits balance",
+						amount: { remaining: 12 },
+						detail: "$12.00 available",
+					}),
+					spendLimit({
+						id: "openai:total-spend",
+						label: "Total spend",
+						amount: { used: 300 },
+						detail: "$300.00 lifetime",
+					}),
+					spendLimit({
+						id: "openai:key-spend-monthly",
+						label: "Monthly key spend cap",
+						amount: { used: 40, limit: 100 },
+					}),
+				],
+			}),
+		]),
+		now: NOW,
+	});
+	const fallbackDoc = new JSDOM(fallbackMarkup).window.document;
+	const fallbackCard = fallbackDoc.querySelector("section");
+	const fallbackUl = fallbackCard.querySelector("ul");
+	assert.equal(fallbackUl.querySelectorAll(":scope > li").length, 3);
+	assert.equal(fallbackUl.querySelectorAll(RUN_RATE_GROUP).length, 0);
+	assert.equal(fallbackCard.querySelectorAll("li").length, 3);
+	const fallbackGroups = fallbackCard.querySelectorAll(RUN_RATE_GROUP);
+	assert.equal(fallbackGroups.length, 1);
+	const fallbackWrapper = fallbackGroups[0].parentElement;
+	assert.equal(fallbackWrapper.tagName, "DIV");
+	assert.equal(fallbackWrapper.closest("ul"), null);
+
+	// Account scope ignores :key-spend suffixes: prefers radient:user-spend, then
+	// first row with detail.
+	for (const [limits, expectedLabel] of [
+		[
+			[
+				spendLimit({
+					id: "openai:key-spend",
+					label: "OpenAI key spend",
+					amount: { used: 40 },
+					detail: "Last 30 days",
+				}),
+				spendLimit({
+					id: "radient:user-spend",
+					label: "Wire user label",
+					amount: { used: 61.4 },
+					detail: "Last 30 days",
+				}),
+			],
+			"Your spend",
+		],
+		[
+			[
+				spendLimit({
+					id: "openai:key-spend",
+					label: "OpenAI key spend",
+					amount: { used: 40 },
+					detail: "",
+				}),
+				spendLimit({
+					id: "openai:extra-spend",
+					label: "Extra spend",
+					amount: { used: 12 },
+					detail: "Last 7 days",
+				}),
+			],
+			"Extra spend",
+		],
+	]) {
+		const markup = renderDialog({
+			payload: spendPayload([
+				spendReport({
+					spend_run_rate: { ...keyRate(3.1), scope: "account" },
+					limits,
+				}),
+			]),
+			now: NOW,
+		});
+		const doc = new JSDOM(markup).window.document;
+		const ul = doc.querySelector("section ul");
+		const lane = runRateLaneAfter(ul, expectedLabel);
+		assert.equal(lane.tagName, "LI");
+		for (const li of ul.querySelectorAll(":scope > li")) {
+			if (labelOf(li) !== expectedLabel) {
+				assert.notEqual(li.nextElementSibling, lane);
+			}
+		}
+	}
+});
+
 test("UsageDialog binds Radient account run rate to Your spend, never Key spend, Credit balance, or card bottom", () => {
 	const reportEntry = spendReport({
 		identity: "damian@radienthq.com",
@@ -3139,7 +3493,7 @@ test("UsageDialog anchors DeepSeek balance_drawdown run rate under the balance d
 test("UsageDialog renders non-attached run-rate fallback once outside <ul> with strict list semantics", () => {
 	const cases = [
 		{
-			// Key scope with neither openrouter:spend nor radient:key-spend.
+			// Key scope with no openrouter:spend and no :key-spend suffix row.
 			reportEntry: spendReport({
 				provider: "openrouter",
 				spend_run_rate: {
