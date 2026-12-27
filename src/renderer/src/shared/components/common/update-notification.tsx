@@ -1,5 +1,8 @@
 import { useSuppressBrowserViewWhileIntersecting } from "@shared/browser-view-policy";
-import { FloatingAlert } from "@shared/components/common/floating-alert";
+import {
+	FloatingAlert,
+	SUCCESS_TOAST_DURATION_MS,
+} from "@shared/components/common/floating-alert";
 import { Button, Progress } from "@shared/components/ui";
 import { Disclosure } from "@shared/components/ui/disclosure";
 import { useElapsedSince } from "@shared/hooks/use-elapsed-since";
@@ -2425,15 +2428,13 @@ export const UpdateNotification = ({
 	);
 
 	// Both completion paths use the same nonmodal, non-focus-taking affirmation.
+	// Auto-dismiss is left to `FloatingAlert` alone: a second untracked setTimeout
+	// here used to race the toast's own timer and survive manual dismissal.
 	const affirmBackendUpdate = useCallback(
 		(sessionsOnOldBuild: number | null) => {
 			setBackendUpdateSessionsOnOldBuild(sessionsOnOldBuild);
 			setBackendUpdateCompleted(true);
 			setSnackbarOpen(true);
-			setTimeout(
-				() => setBackendUpdateCompleted(false),
-				completionSessionsLine(sessionsOnOldBuild) === null ? 6000 : 8000,
-			);
 		},
 		[],
 	);
@@ -3259,9 +3260,8 @@ export const UpdateNotification = ({
 				 * samples it at the re-engage window's end, and the notice draws the
 				 * counted line when it says 1 or more, nothing at a measured zero, and
 				 * the numberless sentence when it could not measure (or an older producer
-				 * never sent it). The duration follows the line count: an arm that carries
-				 * the second line holds for 8 s - the app's own affirmation-toast
-				 * duration, not a new number - and N = 0 keeps today's 6 s (design §2e).
+				 * never sent it). Every success toast holds one canonical lifetime,
+				 * `SUCCESS_TOAST_DURATION_MS`, whether or not the second line is up.
 				 */
 				const sessionsOnOldBuild =
 					typeof completion?.sessionsOnOldBuild === "number"
@@ -3486,7 +3486,7 @@ export const UpdateNotification = ({
 			{!combinedReview && installSucceeded !== null ? (
 				<FloatingAlert
 					open
-					autoHideDuration={8000}
+					autoHideDuration={SUCCESS_TOAST_DURATION_MS}
 					onClose={() => setInstallSucceeded(null)}
 					variant="success"
 				>
@@ -4243,7 +4243,7 @@ export const UpdateNotification = ({
 			/* The download's own confirmation, in the wrapper's notice slot (UX U6). */
 			<FloatingAlert
 				open={snackbarOpen}
-				autoHideDuration={6000}
+				autoHideDuration={SUCCESS_TOAST_DURATION_MS}
 				onClose={closeSnackbar}
 				variant="success"
 			>
@@ -4932,8 +4932,8 @@ export const UpdateNotification = ({
 		 * reading the attempt took - N sessions still on the old build, on their way
 		 * onto it when they next stop or go idle. N = 0 is today's toast; N >= 1 adds
 		 * the second line; an unmeasured count draws the numberless sentence (see
-		 * `completionSessionsLine`). The duration follows: a frame carrying the
-		 * second line holds for 8 s (design §2e), N = 0 keeps 6 s.
+		 * `completionSessionsLine`). Both line counts share the one canonical
+		 * `SUCCESS_TOAST_DURATION_MS` lifetime of every success toast.
 		 */
 		const sessionsLine = completionSessionsLine(
 			backendUpdateSessionsOnOldBuild,
@@ -4947,7 +4947,7 @@ export const UpdateNotification = ({
 			 */
 			<FloatingAlert
 				open={true}
-				autoHideDuration={sessionsLine === null ? 6000 : 8000}
+				autoHideDuration={SUCCESS_TOAST_DURATION_MS}
 				onClose={() => setBackendUpdateCompleted(false)}
 				variant="success"
 			>

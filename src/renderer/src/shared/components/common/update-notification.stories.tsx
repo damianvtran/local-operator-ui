@@ -1699,10 +1699,9 @@ export const Downloaded: Story = {
  * 09:03:12 on 2026-09-16, on a machine with continuous internet, as a red alert
  * over the chat screen.
  *
- * WHY IT IS HELD OPEN. `UpdateErrorAlert` renders through `FloatingAlert`, and
- * the app gives it a six-second lifetime - a still cannot photograph a message
- * that dismisses itself while the rig is resizing, so the frame holds it, the
- * same way the refusal story holds its own. The WIRING (event or invoke
+ * WHY IT CAN BE PHOTOGRAPHED. `UpdateErrorAlert` renders through `FloatingAlert`
+ * with no `autoHideDuration` (`danger` never defaults to a timer), so a still
+ * photographs the same held failure the user sees. The WIRING (event or invoke
  * rejection, one verdict, the sentence a person reads and the code beneath it)
  * is not what a still can prove; it is
  * `scripts/update-affirmation.test.mjs`, which drives the real component's
@@ -2178,10 +2177,10 @@ export const ServerBehindAppOwnedServerDown: Story = {
  * producer's own payload (`restarted: true` with `sessionsOnOldBuild`), the same
  * pattern `ServerBehindAppOwnedAfterRestart` uses above.
  *
- * A shutter must land inside the toast's own window: it self-closes at 6 s, or
- * 8 s once it carries the second line (`update-notification.tsx`). The frames are
- * the design round's to take, declared in `capture-evidence.mjs` with the claims
- * they are evidence for.
+ * A shutter must land inside the toast's own window: every success arm
+ * self-closes after `SUCCESS_TOAST_DURATION_MS` (5 s, `floating-alert.tsx`).
+ * The frames are the design round's to take, declared in `capture-evidence.mjs`
+ * with the claims they are evidence for.
  */
 const BackendUpdateCompletedWithCount = ({
 	sessionsOnOldBuild,

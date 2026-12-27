@@ -9463,9 +9463,9 @@ export const STORIES = [
 	 * will get the updates when they next stop or idle" - rendered where the
 	 * completion already lands: N = 0 draws the plain success, N = 1 and N >= 2 add
 	 * the counted second line, and an unmeasured count draws the numberless one.
-	 * ONE CAPTURE NOTE FOR THE SHOOTER: the toast self-closes (6 s, or 8 s once it
-	 * carries the second line), so a shutter that waits on the wrong cue lands on a
-	 * frame with no toast in it - these four want their shots inside that window.
+	 * ONE CAPTURE NOTE FOR THE SHOOTER: every success toast self-closes after
+	 * `SUCCESS_TOAST_DURATION_MS` (5 s), so a shutter that waits on the wrong cue
+	 * lands on a frame with no toast in it - these four want shots in that window.
 	 */
 	[
 		"common-updatenotification--backend-update-completed",
