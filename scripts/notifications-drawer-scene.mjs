@@ -85,6 +85,56 @@ export async function untilToastsGone(cdp, label, wait = until) {
 	}
 }
 
+/**
+ * A foreground chat now reads its observed revisions after a dwell. That write
+ * is real and wanted: only after its receipt can the same revisions be marked
+ * unread for manual triage without racing the reader. A reload starts a new
+ * visit, and a keyed revision earns its own dwell even within the same visit.
+ */
+export async function restoreDrawerUnread(
+	cdp,
+	patches,
+	since,
+	items,
+	wait = until,
+) {
+	const read = await wait(
+		() => patches.slice(since).find(({ request }) => request.op === "read"),
+		"foreground session read",
+	);
+	assert.equal(read.status, 200, "session read status");
+	assert.deepEqual(
+		new Set(read.request.ids),
+		new Set(items),
+		"session read tokens",
+	);
+	assert.deepEqual(
+		read.receipt.result.skipped,
+		[],
+		"session read skipped tokens",
+	);
+	const expected = items.map(({ id }) => id).sort();
+	assert.deepEqual(
+		[...read.receipt.result.changed].sort(),
+		expected,
+		"session read changes",
+	);
+	const unread = await cdp.evaluate(
+		`window.api.desktop.request({op:'notifications.read',verb:'unread',target:{items:${JSON.stringify(items)}}})`,
+	);
+	assert.equal(unread.status, 200, "drawer unread setup status");
+	assert.deepEqual(
+		unread.body.result.skipped,
+		[],
+		"drawer unread setup skipped tokens",
+	);
+	assert.deepEqual(
+		[...unread.body.result.changed].sort(),
+		expected,
+		"drawer unread setup changes",
+	);
+}
+
 /** Faults are opt-in and session-scoped; the original scene's negatives stay real. */
 export async function prepareDrawerRemediation({
 	base,
@@ -876,9 +926,11 @@ export async function runDrawerRemediationScene({
 	let handoverError = null;
 	try {
 		fixture.state.enabled = true;
-		await open();
-		await ready();
+		// Reload the first theme from the reel: a warm-up visit to this chat could
+		// already consume its ten unread rows before the first measured visit.
+		const unreadSeeds = fixture.seedRows.slice(2);
 		for (const theme of ["localOperatorDark", "localOperatorLight"]) {
+			const visit = fixture.state.patches.length;
 			// Reload the isolated profile through the SAME persistence seam as Settings;
 			// editing CSS attributes alone would not exercise the app's theme providers.
 			await cdp.evaluate(
@@ -887,6 +939,14 @@ export async function runDrawerRemediationScene({
 			await pause(1500);
 			await open();
 			await ready();
+			await restoreDrawerUnread(cdp, fixture.state.patches, visit, unreadSeeds);
+			await until(async () => {
+				const { rows, unread } = await stateOf(cdp);
+				return (
+					rows.length === unreadSeeds.length &&
+					unread?.endsWith(String(unreadSeeds.length))
+				);
+			}, "unread rows and count drawn after session read");
 			const before = await capture(`${theme}-populated`);
 			assert.equal(
 				before.theme,
@@ -950,10 +1010,22 @@ export async function runDrawerRemediationScene({
 				"Read history contains changed row",
 			);
 			await capture(`${theme}-history`);
+			const beforeUnread = fixture.state.patches.length;
 			await click(cdp, `[data-drawer-update="${id}"] [data-row-action="read"]`);
 			await until(
 				async () => !(await stateOf(cdp)).rows.some((row) => row.id === id),
 				"mark unread removes Read row",
+			);
+			// Optimistic removal alone cannot seed the next reload's dwell.
+			await until(
+				() =>
+					fixture.state.patches
+						.slice(beforeUnread)
+						.some(
+							({ request, receipt }) =>
+								request.op === "unread" && receipt.result?.changed.includes(id),
+						),
+				"row unread receipt before leaving history",
 			);
 			await click(cdp, '[data-drawer-read-view="unread"]');
 			receipt.matrix.push({
@@ -1029,7 +1101,7 @@ export async function runDrawerRemediationScene({
 		 * coming back - is asserted by the `until` above and carried in the matrix's own
 		 * `http` entry, which is a stronger statement than a duplicate frame. */
 		await capture("partial-receipt");
-		fixture.release();
+		const afterPartial = fixture.state.patches.length;
 		receipt.matrix.push({
 			surface: "partial receipt",
 			result: "PASS",
@@ -1047,6 +1119,9 @@ export async function runDrawerRemediationScene({
 			"Undo error with retry",
 		);
 		await capture("undo-refused-retry");
+		// Only now let the new revision reach the reader: its dwell must never
+		// consume the one-shot refusal intended for the inverse above.
+		fixture.release();
 		await click(cdp, '[data-sonner-toast][data-type="error"] [data-button]');
 		await until(
 			async () => (await stateOf(cdp)).rows.length > 1,
@@ -1072,6 +1147,9 @@ export async function runDrawerRemediationScene({
 		/* The row revised in the partial-receipt step must be drawn at its new
 		 * revision before this press, or the press names revision 1 and is refused
 		 * (see `untilRevisionRendered`). */
+		await restoreDrawerUnread(cdp, fixture.state.patches, afterPartial, [
+			{ id: stale.id, revision: stale.revision + 1 },
+		]);
 		await untilRevisionRendered(cdp, stale.id);
 		await click(cdp, "[data-drawer-mark-all-read]");
 		await until(
@@ -1128,7 +1206,11 @@ export async function runDrawerRemediationScene({
 		 * new-item cap is the product's own, and a conversation that carries three
 		 * digits of unread reached them over hours, not in one burst.
 		 */
-		const backlog = fixture.seedUnread(100);
+		// The transcript observes the first 100-row session page on entry. Leave
+		// three digits beyond it: the badge walks every unread page, while the
+		// reader only marks observed revisions, even across the dark reload.
+		const sessionPageSize = 100;
+		const backlog = fixture.seedUnread(sessionPageSize + 100);
 		assert.ok(
 			backlog.seeded >= 100,
 			`the drawer's conversation must carry at least 100 backlog rows: ${JSON.stringify(backlog)}`,
