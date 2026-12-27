@@ -8402,16 +8402,26 @@ export function isDurableOwnerRow(record: TranscriptRecord): boolean {
  */
 export function sealDisjointBlock(
 	state: TranscriptState,
-	oldest: { id: string; ts: number },
+	oldest: { id: string; ts: number; generation?: string },
 	fetched: ReadonlySet<string> = NO_OWNER_IDS,
 ): TranscriptState {
-	// Source positions already rank cached rows. A wall-clock disjoint seal
-	// cannot prove absence/coverage in this lane and must not delete them.
-	if (state.journalMode || oldest.ts <= 0) return state;
+	// A refused or bounded walk must leave the gap reachable. Never use a
+	// wall-clock seal in the journal lane: both sides need current positions
+	// and the continuation must name an actual boundary in the same source.
+	const edge =
+		oldest.generation && oldest.generation === state.journalGeneration
+			? state.journalPositions?.get(oldest.id)?.seq
+			: undefined;
+	if (state.journalMode ? edge === undefined : oldest.ts <= 0) return state;
 	const records = state.records.filter(
 		(record) =>
 			!(
-				record.ts < oldest.ts &&
+				(state.journalMode
+					? record.journalGeneration === state.journalGeneration &&
+						record.journalSeq !== undefined &&
+						edge !== undefined &&
+						record.journalSeq < edge
+					: record.ts < oldest.ts) &&
 				isDurableOwnerRow(record) &&
 				// A row the walk itself fetched is in the chain by definition, even if a
 				// skewed journal clock stamps it before the chain's oldest entry.
