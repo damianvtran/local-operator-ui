@@ -215534,30 +215534,29 @@
 			"locale": "ur",
 			"namespace": "ui.places",
 			"source_sha256": "e3b059bfa20f5c61e17228d130065ec7ce18a462728a88bf11ae64c9ef02c1bb",
-			"target_sha256": "b009f0eda19633a82f18c0520a107de1ee40aa5797203774de621f66c69143ff",
+			"target_sha256": "dfafbf7ebdf66eb12c66332be24b52c1a3a3c8d0767f7af2a5d24cb9ad908c9d",
 			"translator": {
-				"agent": "coder (team radientdev, model openrouter/moonshotai/kimi-k3.2-flash, Stage U1 Wave 1 remediation translator)",
+				"agent": "coder (job 33cb36b8cea1, UI #2734 B2 ur distance_m translator)",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-27",
-				"note": "Stage U1 translator provenance from i18n-u1-provenance.json (job 7421eb01218e)"
+				"note": "UI #2734 B2 distance_m native Urdu translation by coder job 33cb36b8cea1"
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
+					"agent": "reviewer",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
 					"date": "2026-12-27",
-					"result": "clean-with-findings",
-					"instance": "cec6c7c3b706-ur",
+					"result": "clean",
+					"instance": "dd385cddba2e",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/cec6c7c3b706-ur.json",
-					"receipt_sha256": "8b2dcacc9b6db8b164ecb65fa83cc0f4547ed24ba469aa5c29f0273682fce8ea",
-					"scope": "ui.places Wave 1 Maps/location consent strings (37 added + 2 changed EN keys + 60 unchanged)",
-					"note": "Stage U2 consolidated independent audit of UI #2734 Stage U1 ui.places changes"
+					"receipt": "i18n/receipts/dd385cddba2e.json",
+					"receipt_sha256": "b92a25e85038cf1806eef27e7e1f2a4217f999f449cfff1f9c490859a291d54f",
+					"scope": "ur ui.places re-audit after native distance_m translation (B2 CI fix)"
 				}
 			],
 			"status": "audited",
@@ -215581,6 +215580,30 @@
 							"receipt": "i18n/receipts/4b3920e0d76e-ur.json",
 							"receipt_sha256": "733e82f15f8c946bbcebeb6e382879024274af3492f013ee00d7054b8a9789ac",
 							"scope": "ui.places 62 keys: PlacesCard + LocationPrivacyControls (brief 09b)"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "e3b059bfa20f5c61e17228d130065ec7ce18a462728a88bf11ae64c9ef02c1bb",
+					"target_sha256": "b009f0eda19633a82f18c0520a107de1ee40aa5797203774de621f66c69143ff",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean-with-findings",
+							"instance": "cec6c7c3b706-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/cec6c7c3b706-ur.json",
+							"receipt_sha256": "8b2dcacc9b6db8b164ecb65fa83cc0f4547ed24ba469aa5c29f0273682fce8ea",
+							"scope": "ui.places Wave 1 Maps/location consent strings (37 added + 2 changed EN keys + 60 unchanged)",
+							"note": "Stage U2 consolidated independent audit of UI #2734 Stage U1 ui.places changes"
 						}
 					],
 					"status": "audited"

@@ -8,7 +8,7 @@
 	"ui.places.cost_line": "لاگت {amount}",
 	"ui.places.directions": "راستے",
 	"ui.places.distance_km": "{value} کلومیٹر",
-	"ui.places.distance_m": "{value} m",
+	"ui.places.distance_m": "{value} میٹر",
 	"ui.places.distance_mi": "{value} میل",
 	"ui.places.duration_hour": "{hours} گھنٹہ",
 	"ui.places.duration_hour_min": "{hours} گھنٹہ {min} منٹ",
