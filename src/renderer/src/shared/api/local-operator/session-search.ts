@@ -112,7 +112,15 @@ export function useChatSearch(
 			asked === settled &&
 			asked.length > 0 &&
 			!refused,
-		queryFn: async () => {
+		/*
+		 * Reading `signal` off the context also tells TanStack Query the signal was
+		 * consumed, so losing the last observer (query key change or unmount) cancels
+		 * the retryer and aborts it rather than letting the HTTP scan run to
+		 * completion for a question nobody is asking anymore. `desktopResult`
+		 * rejects on that abort before `applySearchAnswer` runs, and TanStack reverts
+		 * a cancelled query rather than putting it into `isError`.
+		 */
+		queryFn: async ({ signal }) => {
 			/*
 			 * THE ANSWER'S CURRENCY, taken here rather than where the answer is read. The
 			 * sequence describes the moment this request STARTS, so an answer that was in
@@ -126,17 +134,20 @@ export function useChatSearch(
 			 * made in the terminal stop reading archived here.
 			 */
 			const seq = useCanonicalSessionsStore.getState().beginAnswer();
-			const answer = await desktopResult<SessionSearchResult>({
-				op: "sessions.search",
-				q: asked,
-				limit: SESSION_SEARCH_DEFAULT_LIMIT,
-				/*
-				 * Omitted when false rather than sent as `false`: the route's default IS
-				 * false, so the ordinary search keeps the request it always sent, and a
-				 * backend that has not learned the flag keeps answering it.
-				 */
-				...(includeArchived ? { include_archived: true } : {}),
-			});
+			const answer = await desktopResult<SessionSearchResult>(
+				{
+					op: "sessions.search",
+					q: asked,
+					limit: SESSION_SEARCH_DEFAULT_LIMIT,
+					/*
+					 * Omitted when false rather than sent as `false`: the route's default IS
+					 * false, so the ordinary search keeps the request it always sent, and a
+					 * backend that has not learned the flag keeps answering it.
+					 */
+					...(includeArchived ? { include_archived: true } : {}),
+				},
+				{ signal },
+			);
 			useCanonicalSessionsStore
 				.getState()
 				.applySearchAnswer(seq, answer.sessions ?? []);
