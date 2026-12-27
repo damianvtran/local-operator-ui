@@ -20,6 +20,15 @@ public final class AgentCursorPanel: NSPanel {
             .union(UserCursorMirrorPanel.visibleIDs)
     }
 
+    /// Authoritative teardown: order out every overlay panel this process still has on
+    /// screen. AppKit keeps a visible window alive after its owner is gone, so a panel
+    /// whose overlay was released without a hide stays imprinted on the desktop for the
+    /// life of the process and no overlay can reach it any more. Only a process-wide
+    /// sweep removes those, which is what a hide must mean: zero on-screen panels.
+    static func orderOutAll() {
+        for panel in panels.allObjects where panel.isVisible { panel.orderOut(nil) }
+    }
+
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
@@ -731,11 +740,16 @@ public final class AgentCursorView: NSView {
     }
 }
 
-/// CADisplayLink retains its target. The proxy keeps the overlay's ownership acyclic:
-/// the run loop owns the link, the link owns the proxy, the proxy only weakly sees the overlay.
+/// CADisplayLink retains its target. The run loop owns the link, the link owns the proxy
+/// and the proxy owns the overlay for exactly as long as the animation runs — the same
+/// contract the frame Timer has through its block. A released lease's overlay is otherwise
+/// held only weakly (by `LeaseClients.tails`), so a weakly-seeing proxy let it deallocate
+/// on the very frame its tail began: the fade never painted and the panel, still ordered
+/// front, outlived its owner as a frozen copy. `stopFrameLink()` clears the owner with the
+/// link, so the cycle ends with the animation.
 @MainActor
 private final class CursorFrameLinkProxy: NSObject {
-    weak var owner: AgentCursorOverlay?
+    var owner: AgentCursorOverlay?
 
     init(owner: AgentCursorOverlay) {
         self.owner = owner
@@ -897,6 +911,15 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     @MainActor
     public var hasCreatedPanel: Bool {
         panel != nil
+    }
+
+    /// Window number of this overlay's own panel while it is ordered front — the exact
+    /// window a leak leaves on screen. Lets the teardown tests scope their on-screen
+    /// assertion to the panels they created instead of every panel the test process has.
+    @MainActor
+    package var visiblePanelNumberForTesting: String? {
+        guard let panel, panel.isVisible else { return nil }
+        return String(panel.windowNumber)
     }
 
     /// Pure multi-monitor coordinate conversion from top-left Quartz/CG global coordinates
@@ -1085,6 +1108,19 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     }
 
     public func hide() { hideImmediately() }
+
+    /// Sweep every agent-cursor panel still ordered front in this process, including one
+    /// an already-released overlay left behind. The per-overlay hides are asynchronous
+    /// when they come from an HTTP worker thread; this runs after them on main, so an
+    /// authoritative hide leaves zero on-screen companion overlay windows.
+    public static func orderOutEveryVisiblePanel() {
+        let sweep: @MainActor @Sendable () -> Void = { AgentCursorPanel.orderOutAll() }
+        if Thread.isMainThread {
+            MainActor.assumeIsolated { sweep() }
+        } else {
+            DispatchQueue.main.async { MainActor.assumeIsolated { sweep() } }
+        }
+    }
 
     public func hideImmediately() {
         let generation = stateGate.beginImmediateHide()
@@ -1384,6 +1420,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     private func stopFrameLink() {
         frameLink?.invalidate()
         frameLink = nil
+        frameLinkProxy?.owner = nil
         frameLinkProxy = nil
     }
 

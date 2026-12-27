@@ -158,6 +158,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         leaseClients.client(for: leaseId)?.overlay.snapshot
     }
 
+    package var unleasedCursorSnapshotForTesting: AgentCursorOverlay.StateSnapshot {
+        leaseClients.unleased.overlay.snapshot
+    }
+
     // Lock-protected hot snapshot for sub-millisecond off-MainActor `/status`.
     private let statusCacheLock = NSLock()
     private var cachedDisplays: [Display]?
@@ -1726,6 +1730,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // Companion hide: drop the passive pointer trail unless an active lease still owns it.
         if !keepEditing {
             physicalMonitor.clearPointerTrailIfIdle()
+            // Dismissing the widget (host `/hud/hide`, a failed summon, the hotkey toggle)
+            // ends the visible turn, so it is an authoritative cursor hide: every agent
+            // cursor overlay the companion owns leaves the screen with the widget. A hide
+            // that only ran on `userInitiated` left the turn's cursor imprinted on the
+            // desktop after the widget was gone, and the retired lease overlays were no
+            // longer reachable from any later hide.
+            leaseClients.hideAll()
         }
 
         guard stop else { return }
@@ -2528,8 +2539,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         // Legacy unleased manual endpoint has no target. It may never create a second
         // desktop pointer or hide a client-owned window receipt while any lease is active.
+        if params.mode == .hidden {
+            // A hide is authoritative and never silently dropped: with no lease in flight
+            // every companion overlay goes (including a release tail a retired lease left
+            // behind); with a lease active only the passive cues go, because the lease owns
+            // its own cursor and clears it when it ends.
+            if leaseManager.currentLease() == nil {
+                leaseClients.hideAll()
+            } else {
+                leaseClients.hidePassiveCues()
+            }
+            let snap = cursorOverlay.snapshot
+            return CursorStateResult(ok: true, visible: snap.visible, mode: snap.mode)
+        }
         guard leaseManager.currentLease() == nil else { return hidden }
-        if !options.isHeadless && params.mode != .hidden {
+        if !options.isHeadless {
             guard context.invocationSource == .directUI, context.hasValidControlKey else { return hidden }
             await ensureAppKitBooted()
             guard leaseManager.currentLease() == nil else { return hidden }

@@ -71,8 +71,11 @@ final class LeaseClients: @unchecked Sendable {
                 let previous = clients.values.compactMap(\.lease)
                 if !previous.contains(where: { $0.mode.controlsInput && live($0) }) { try arm() }
             }
-            clients[lease.leaseId] = Client(overlay: makeOverlay(headless), origin: origin, lease: lease)
+            // Re-registering the same lease must not drop its previous overlay's panel:
+            // retire it exactly like a conflicting tail so it is hidden and disposed.
             var replaced: [AgentCursorOverlay] = []
+            if let displaced = clients[lease.leaseId] { replaced.append(displaced.overlay) }
+            clients[lease.leaseId] = Client(overlay: makeOverlay(headless), origin: origin, lease: lease)
             tails.removeAll { tail in
                 guard let overlay = tail.overlay else { return true }
                 guard lease.conflicts(with: tail.lease) else { return false }
@@ -108,6 +111,27 @@ final class LeaseClients: @unchecked Sendable {
         }
         unleased.invalidateReads()
         unleased.overlay.hideImmediately()
+    }
+
+    /// Authoritative hide: every agent-cursor overlay this companion owns leaves the
+    /// screen — active lease clients, retired release tails and the unleased cue — and a
+    /// final sweep removes any panel an already-released overlay left ordered front.
+    /// Used where a hide must mean zero companion overlay windows (widget dismissed, turn
+    /// over, an explicit `mode: hidden` with no lease in flight). Leases are untouched: an
+    /// active lease re-presents its cursor on its next heartbeat or action.
+    func hideAll() {
+        let overlays = lock.withLock { () -> [AgentCursorOverlay] in
+            let tailed = tails.compactMap(\.overlay)
+            tails.removeAll()
+            return Array(clients.values.map(\.overlay)) + tailed
+        }
+        for overlay in overlays { overlay.hideImmediately() }
+        unleased.invalidateReads()
+        unleased.overlay.hideImmediately()
+        guard !headless else { return }
+        // Queued after the hides above when this runs off-main, so the sweep sees the
+        // panels those hides already ordered out and only removes what nothing owns.
+        AgentCursorOverlay.orderOutEveryVisiblePanel()
     }
 
     @discardableResult
