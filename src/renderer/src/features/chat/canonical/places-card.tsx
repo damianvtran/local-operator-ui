@@ -1088,12 +1088,12 @@ export function PlacesCard({
 										href={provider.uri}
 										target="_blank"
 										rel="noopener noreferrer"
-										className="text-xs text-accent underline underline-offset-2 [overflow-wrap:anywhere]"
+										className="text-meta text-accent underline underline-offset-2 [overflow-wrap:anywhere]"
 									>
 										{provider.name}
 									</a>
 								) : (
-									<span className="text-xs text-ink-muted [overflow-wrap:anywhere]">
+									<span className="text-meta text-ink-muted [overflow-wrap:anywhere]">
 										{provider.name}
 									</span>
 								)}
