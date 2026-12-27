@@ -77,6 +77,33 @@ export type UsageLimit = {
 	detail?: string;
 	/** Optional localized tooltip explaining `detail`; absent or `""` renders no icon. */
 	detail_hint?: string;
+	/**
+	 * Backend-computed run-out estimate (`providers/quota_runout.py`), or
+	 * `null`/absent on older backends and when burn data is insufficient.
+	 */
+	quota_runout?: QuotaRunoutEstimate | null;
+};
+
+/**
+ * Wire shape of `QuotaRunoutEstimate` (`dataclasses.asdict` on
+ * `GET /v1/desktop/usage`). `surface` is the backend's single visibility
+ * verdict: desktop reads it and formats `runout_at_ms - nowMs`, and never
+ * re-derives burn rates, reset margins or Schmitt-trigger thresholds.
+ */
+export type QuotaRunoutEstimate = {
+	window_key: string;
+	kind: string;
+	used_ratio: number;
+	burn_per_hour: number;
+	eta_seconds: number | null;
+	runout_at_ms: number | null;
+	time_until_reset_seconds: number | null;
+	will_exhaust_before_reset: boolean;
+	depleted: boolean;
+	surface: boolean;
+	as_of_ms: number;
+	samples_used?: number;
+	primary?: boolean;
 };
 
 /**
@@ -373,6 +400,53 @@ export const resetsInMs = (limit: UsageLimit, nowMs: number): number | null => {
 	if (limit.resets_at_ms === null) return null;
 	const remaining = limit.resets_at_ms - nowMs;
 	return remaining > 0 ? Math.trunc(remaining) : null;
+};
+
+/**
+ * Cached run-out estimates older than 30 minutes stop painting risk copy even
+ * if `nowMs` has not passed the window reset. Mirrors `MAX_ESTIMATE_AGE_MS` in
+ * `providers/quota_runout.py` (and `RUNOUT_MAX_AGE_MS` on mobile) — the wire
+ * estimate carries `as_of_ms` rather than the constant, so this bound is the
+ * one number renderers must keep in step with core.
+ */
+export const QUOTA_RUNOUT_MAX_AGE_MS = 30 * 60_000;
+
+/** Clock-skew allowance on `as_of_ms` and grace before a past run-out hides. */
+const RUNOUT_CLOCK_SKEW_MS = 5 * 60_000;
+
+/**
+ * Milliseconds until projected quota run-out when the backend says this row is
+ * a live surface risk, else `null`. Pure clock arithmetic only: no burn rate,
+ * `eta_seconds` or reset comparison is derived here. Paid fallbacks and
+ * unlimited windows never exhaust subscription quota, and degraded
+ * last-known blocks must not project current burn onto stale usage numbers.
+ * Clamped to at least one minute so the compact countdown never prints `""`.
+ */
+export const quotaRunoutRemainingMs = (
+	limit: Pick<UsageLimit, "quota_runout" | "paid_fallback" | "unlimited">,
+	nowMs: number,
+	degraded = false,
+): number | null => {
+	if (degraded || limit.paid_fallback || limit.unlimited) return null;
+	const est = limit.quota_runout;
+	if (!est || typeof est !== "object") return null;
+	if (est.surface !== true || est.depleted === true) return null;
+	if (
+		typeof est.runout_at_ms !== "number" ||
+		!Number.isFinite(est.runout_at_ms)
+	) {
+		return null;
+	}
+	if (typeof est.as_of_ms !== "number" || !Number.isFinite(est.as_of_ms)) {
+		return null;
+	}
+	const ageMs = nowMs - est.as_of_ms;
+	if (ageMs > QUOTA_RUNOUT_MAX_AGE_MS || ageMs < -RUNOUT_CLOCK_SKEW_MS) {
+		return null;
+	}
+	const remainingMs = est.runout_at_ms - nowMs;
+	if (remainingMs <= -RUNOUT_CLOCK_SKEW_MS) return null;
+	return Math.max(60_000, remainingMs);
 };
 
 /** Trailing zeros (and a bare point) in a mantissa, which `%g` does not print. */
@@ -1150,11 +1224,17 @@ export type LimitRow = {
 	reported: boolean;
 	eligibilityNote: string;
 	countdown: string;
+	/** Compact countdown (`"2h40m"`) to projected run-out, or `""` when hidden. */
+	runout: string;
 	/** A per-model cap is subordinate to the shared rows (SPEC rule 8). */
 	subordinate: boolean;
 };
 
-export const limitRow = (limit: UsageLimit, nowMs: number): LimitRow => {
+export const limitRow = (
+	limit: UsageLimit,
+	nowMs: number,
+	degraded = false,
+): LimitRow => {
 	const fraction = fractionOf(limit.amount);
 	const formatted = formatAmount(
 		limit.paid_fallback && limit.amount.remaining !== null
@@ -1183,6 +1263,7 @@ export const limitRow = (limit: UsageLimit, nowMs: number): LimitRow => {
 							? t("ui.chat.usage.unlimited")
 							: "",
 		countdown: formatCountdown(resetsInMs(limit, nowMs)),
+		runout: formatCountdown(quotaRunoutRemainingMs(limit, nowMs, degraded)),
 		subordinate: limit.tier !== "",
 	};
 };
@@ -1302,6 +1383,10 @@ export const providerBlocks = (
 				emptyNote: observation,
 			};
 		}
+		const degraded =
+			report.state === "reauth_required" ||
+			report.state === "unavailable" ||
+			isStale(report, headerMs);
 		return {
 			report,
 			binding: report.limits.some(paidUsable)
@@ -1331,17 +1416,14 @@ export const providerBlocks = (
 			note: [accountNote(report, nowMs, headerMs), creditContinuation(report)]
 				.filter(Boolean)
 				.join(" "),
-			rows: report.limits.map((limit) => limitRow(limit, nowMs)),
+			rows: report.limits.map((limit) => limitRow(limit, nowMs, degraded)),
 			spendRunRate: spendRunRateView(report),
 			// A healthy-green dot on a two-hour-old meter is the block's
 			// highest-contrast element saying "fine" while the note says otherwise.
 			// `state` is the authoritative field (SPEC "Data contract"); `available`
 			// and `partial` both mean the numbers are the vendor's current answer,
 			// and a failure streak alone is not staleness (SPEC rule 10).
-			degraded:
-				report.state === "reauth_required" ||
-				report.state === "unavailable" ||
-				isStale(report, headerMs),
+			degraded,
 			emptyNote:
 				report.limits.length ||
 				(hasMuseAllowanceNote(report) && report.state !== "reauth_required")

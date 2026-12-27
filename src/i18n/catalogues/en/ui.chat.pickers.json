@@ -789,5 +789,7 @@
 	"ui.chat.pickers.slash.row_slot.fast_off": "currently off",
 	"ui.chat.pickers.slash.row_slot.needs_value": "needs a value",
 	"ui.chat.pickers.slash.unknown_command": "Unknown command /{command}. Type / for the full list.",
-	"ui.chat.pickers.slash.unknown_command_suggest": "Unknown command /{command}. Did you mean {suggestions}? Type / for the full list."
+	"ui.chat.pickers.slash.unknown_command_suggest": "Unknown command /{command}. Did you mean {suggestions}? Type / for the full list.",
+	"ui.chat.pickers.usage_view.runout_eta": "run-out ~{value}",
+	"ui.chat.pickers.usage_view.runout_hint": "Estimated time until this window's quota runs out at current burn (resets separately)"
 }

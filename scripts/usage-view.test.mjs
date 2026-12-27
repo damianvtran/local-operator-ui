@@ -57,6 +57,8 @@ const {
 	limitLabel,
 	limitRow,
 	mergeResetUsage,
+	QUOTA_RUNOUT_MAX_AGE_MS,
+	quotaRunoutRemainingMs,
 	newestConfirmedMs,
 	pendingRedeemRequestId,
 	providerBlocks,
@@ -1991,4 +1993,225 @@ test("spend_run_rate leaves collectStats and bindingLimit identical", () => {
 	assert.deepEqual(rateBlock.rows, bareBlock.rows);
 	assert.equal(rateBlock.spendRunRate?.monthlyText, "84.20 USD/mo");
 	assert.equal(bareBlock.spendRunRate, null);
+});
+
+const quotaRunoutEst = (over = {}) => ({
+	window_key: "5h",
+	kind: "5h",
+	used_ratio: 0.62,
+	burn_per_hour: 0.3,
+	eta_seconds: 9_600,
+	runout_at_ms: NOW + 9_600_000,
+	time_until_reset_seconds: 14_400,
+	will_exhaust_before_reset: true,
+	depleted: false,
+	surface: true,
+	as_of_ms: NOW,
+	samples_used: 20,
+	primary: true,
+	...over,
+});
+
+test("quotaRunoutRemainingMs renders only fresh backend surface risks with no burn math on desktop", () => {
+	const good = limit({ quota_runout: quotaRunoutEst() });
+	assert.equal(quotaRunoutRemainingMs(good, NOW), 9_600_000);
+	assert.equal(limitRow(good, NOW).runout, "2h40m");
+
+	// Older backends omit the field or send null.
+	assert.equal(quotaRunoutRemainingMs(limit(), NOW), null);
+	assert.equal(
+		quotaRunoutRemainingMs(limit({ quota_runout: null }), NOW),
+		null,
+	);
+	assert.equal(limitRow(limit(), NOW).runout, "");
+	assert.equal(limitRow(limit({ quota_runout: null }), NOW).runout, "");
+
+	// `surface` is the single backend visibility verdict: never derived from
+	// will_exhaust_before_reset, burn_per_hour or eta_seconds on desktop.
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({
+				quota_runout: quotaRunoutEst({
+					surface: false,
+					will_exhaust_before_reset: true,
+				}),
+			}),
+			NOW,
+		),
+		null,
+	);
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({
+				quota_runout: quotaRunoutEst({
+					will_exhaust_before_reset: false,
+					burn_per_hour: 0,
+					eta_seconds: 50_000_000,
+				}),
+			}),
+			NOW,
+		),
+		9_600_000,
+	);
+
+	// Depleted windows and non-finite / missing runout_at_ms never paint.
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({ quota_runout: quotaRunoutEst({ depleted: true }) }),
+			NOW,
+		),
+		null,
+	);
+	for (const bad of [null, Number.NaN, Number.POSITIVE_INFINITY, "9600000"]) {
+		assert.equal(
+			quotaRunoutRemainingMs(
+				limit({ quota_runout: quotaRunoutEst({ runout_at_ms: bad }) }),
+				NOW,
+			),
+			null,
+		);
+	}
+
+	// Staleness matches backend MAX_ESTIMATE_AGE_MS (30 min) and +-5 min skew guard.
+	assert.equal(QUOTA_RUNOUT_MAX_AGE_MS, 30 * 60_000);
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({
+				quota_runout: quotaRunoutEst({
+					as_of_ms: NOW - QUOTA_RUNOUT_MAX_AGE_MS,
+				}),
+			}),
+			NOW,
+		),
+		9_600_000,
+	);
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({
+				quota_runout: quotaRunoutEst({
+					as_of_ms: NOW - QUOTA_RUNOUT_MAX_AGE_MS - 1,
+				}),
+			}),
+			NOW,
+		),
+		null,
+	);
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({
+				quota_runout: quotaRunoutEst({ as_of_ms: NOW + 5 * 60_000 }),
+			}),
+			NOW,
+		),
+		9_600_000,
+	);
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({
+				quota_runout: quotaRunoutEst({ as_of_ms: NOW + 5 * 60_000 + 1 }),
+			}),
+			NOW,
+		),
+		null,
+	);
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({ quota_runout: quotaRunoutEst({ as_of_ms: Number.NaN }) }),
+			NOW,
+		),
+		null,
+	);
+
+	// Past run-out grace (-5 min) and minimum one-minute clamp.
+	assert.equal(
+		quotaRunoutRemainingMs(
+			limit({
+				quota_runout: quotaRunoutEst({ runout_at_ms: NOW - 5 * 60_000 }),
+			}),
+			NOW,
+		),
+		null,
+	);
+	assert.equal(
+		limitRow(
+			limit({
+				quota_runout: quotaRunoutEst({ runout_at_ms: NOW - 4 * 60_000 }),
+			}),
+			NOW,
+		).runout,
+		"1m",
+	);
+	assert.equal(
+		limitRow(
+			limit({
+				quota_runout: quotaRunoutEst({ runout_at_ms: NOW + 10_000 }),
+			}),
+			NOW,
+		).runout,
+		"1m",
+	);
+	assert.equal(
+		limitRow(
+			limit({
+				quota_runout: quotaRunoutEst({ runout_at_ms: NOW + 65 * 60_000 }),
+			}),
+			NOW,
+		).runout,
+		"1h5m",
+	);
+
+	// Paid fallbacks, unlimited windows and degraded last-known blocks never paint.
+	assert.equal(
+		quotaRunoutRemainingMs({ ...good, paid_fallback: true }, NOW),
+		null,
+	);
+	assert.equal(quotaRunoutRemainingMs({ ...good, unlimited: true }, NOW), null);
+	assert.equal(quotaRunoutRemainingMs(good, NOW, true), null);
+});
+
+test("limitRow runout and reset countdowns tick down together on providerBlocks nowMs", () => {
+	const rep = report({
+		limits: [
+			limit({
+				id: "anthropic:5h",
+				label: "5 hour",
+				amount: amount({ used: 62, unit: "percent" }),
+				resets_at_ms: NOW + 4 * 3_600_000,
+				quota_runout: quotaRunoutEst(),
+			}),
+		],
+	});
+	const [atStart] = providerBlocks([rep], NOW, NOW);
+	assert.equal(atStart.rows[0].runout, "2h40m");
+	assert.equal(atStart.rows[0].countdown, "4h");
+
+	// Twenty minutes later on the ticking clock; headerMs stays at the last
+	// confirmation stamp (the backend has not re-polled), which keeps the
+	// report non-degraded while the estimate itself ages inside its 30m bound.
+	const laterMs = NOW + 20 * 60_000;
+	const [later] = providerBlocks([rep], laterMs, NOW);
+	assert.equal(later.rows[0].runout, "2h20m");
+	assert.equal(later.rows[0].countdown, "3h40m");
+
+	// Unrelated burn fields never move the formatted remaining time.
+	assert.equal(
+		limitRow(
+			limit({
+				...rep.limits[0],
+				quota_runout: quotaRunoutEst({ burn_per_hour: 42, eta_seconds: 1 }),
+			}),
+			NOW,
+		).runout,
+		"2h40m",
+	);
+
+	// Degraded report suppresses runout while keeping the reset countdown.
+	const [degradedBlock] = providerBlocks(
+		[{ ...rep, state: "unavailable" }],
+		NOW,
+		NOW,
+	);
+	assert.equal(degradedBlock.degraded, true);
+	assert.equal(degradedBlock.rows[0].runout, "");
+	assert.equal(degradedBlock.rows[0].countdown, "4h");
 });

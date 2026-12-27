@@ -39,6 +39,7 @@ const bundle = await build({
 			import { QueryClientProvider } from "@tanstack/react-query";
 			import {
 				UsageDialog,
+				UsageReports,
 				UsageView,
 			} from "./src/renderer/src/features/chat/pickers/usage-view";
 			/*
@@ -51,7 +52,9 @@ const bundle = await build({
 			export const loadingStoryArgs = Loading.args;
 			export const fetchingStoryArgs = Fetching.args;
 			export const checkingStoryArgs = Checking.args;
-			export { UsageDialog, UsageView };
+			export { UsageDialog, UsageView, UsageReports };
+			export const renderReports = (props) =>
+				renderToStaticMarkup(createElement(UsageReports, props));
 			export { QueryClient, QueryObserver } from "@tanstack/react-query";
 			export {
 				usageQueryOptions,
@@ -312,6 +315,8 @@ const {
 	fetchingStoryArgs,
 	loadingStoryArgs,
 	renderDialog,
+	renderReports,
+	UsageReports,
 	renderUsage,
 	nextUsageAskId,
 	resetResetAttempts,
@@ -3823,6 +3828,476 @@ test("detail hint tooltip opens on keyboard focus and dismisses on Escape", asyn
 			root.unmount();
 		});
 		host.remove();
+		client.clear();
+	}
+});
+
+const RUNOUT_HINT_SELECTOR = "[data-runout-hint]";
+const BASELINE_ROW_GRID_CLASS =
+	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem] items-center gap-x-2 py-0.5";
+const RUNOUT_TOOLTIP_TEXT =
+	"Estimated time until this window's quota runs out at current burn (resets separately)";
+
+const runoutEst = (over = {}) => ({
+	window_key: "5h",
+	kind: "5h",
+	used_ratio: 0.62,
+	burn_per_hour: 0.3,
+	eta_seconds: 9_600,
+	runout_at_ms: NOW + 9_600_000,
+	time_until_reset_seconds: 14_400,
+	will_exhaust_before_reset: true,
+	depleted: false,
+	surface: true,
+	as_of_ms: NOW,
+	samples_used: 20,
+	primary: true,
+	...over,
+});
+
+const runoutLimit = (id, over = {}) =>
+	spendLimit({
+		id,
+		label: "5 hour",
+		window: "five_hour",
+		shared: true,
+		resets_at_ms: NOW + 4 * 3_600_000,
+		...over,
+		amount: {
+			used: 62,
+			limit: 100,
+			used_fraction: 0.62,
+			unit: "percent",
+			...(over.amount ?? {}),
+		},
+	});
+
+const runoutReport = (limits, over = {}) =>
+	spendReport({
+		provider: "anthropic",
+		identity: "person@example.test",
+		limits,
+		...over,
+	});
+
+const renderTableDoc = (reports, now = NOW) =>
+	new JSDOM(renderReports({ reports, source: "live", now })).window.document;
+
+test("non-risk rows render DOM byte-identical to baseline with no extra nodes, classes or hints", () => {
+	const baseLimits = [
+		runoutLimit("anthropic:5h"),
+		runoutLimit("anthropic:7d", {
+			label: "7 day",
+			window: "weekly",
+			detail: "Weekly pool shared across models",
+		}),
+	];
+	const baseDoc = renderTableDoc([runoutReport(baseLimits)]);
+	const baselineHtml = baseDoc.body.innerHTML;
+	const baseLis = baseDoc.querySelectorAll("ul > li");
+	assert.equal(baseLis.length, 2);
+	assert.equal(baseLis[0].children.length, 5);
+	assert.equal(baseLis[1].children.length, 6, "five meter cells plus detail");
+	for (const li of baseLis) {
+		assert.equal(li.getAttribute("class"), BASELINE_ROW_GRID_CLASS);
+		assert.equal(li.getAttribute("title"), null);
+	}
+	assert.equal(baseDoc.querySelectorAll(RUNOUT_HINT_SELECTOR).length, 0);
+	assert.equal(baseDoc.querySelector("[class*='@container']"), null);
+
+	// Exact baseline classes on the fixed amount and countdown cells, pinned so
+	// any width/overflow styling regression on non-risk rows fails here.
+	const amountSpan = baseLis[0].children[3];
+	const countdownSpan = baseLis[0].children[4];
+	assert.equal(
+		amountSpan.getAttribute("class"),
+		"truncate text-right font-mono text-mono-sm tabular-nums text-ink-muted",
+	);
+	assert.equal(
+		countdownSpan.getAttribute("class"),
+		"truncate text-right text-ink-dim text-meta",
+	);
+	assert.equal(countdownSpan.textContent, "resets in 4h");
+
+	const quietVariants = [
+		{ quota_runout: null },
+		{ quota_runout: undefined },
+		{ quota_runout: runoutEst({ surface: false }) },
+		{
+			quota_runout: runoutEst({
+				surface: false,
+				will_exhaust_before_reset: false,
+			}),
+		},
+		{
+			quota_runout: runoutEst({
+				depleted: true,
+				surface: false,
+				runout_at_ms: null,
+			}),
+		},
+		{ quota_runout: runoutEst({ as_of_ms: NOW - 30 * 60_000 - 1 }) },
+		{ quota_runout: runoutEst({ runout_at_ms: NOW - 5 * 60_000 }) },
+		{ quota_runout: runoutEst({ runout_at_ms: Number.NaN }) },
+	];
+	for (const over of quietVariants) {
+		const quietLimits = [
+			runoutLimit("anthropic:5h", over),
+			runoutLimit("anthropic:7d", {
+				label: "7 day",
+				window: "weekly",
+				detail: "Weekly pool shared across models",
+				...over,
+			}),
+		];
+		const doc = renderTableDoc([runoutReport(quietLimits)]);
+		assert.equal(
+			doc.body.innerHTML,
+			baselineHtml,
+			`non-risk variant ${JSON.stringify(over)} changed innerHTML`,
+		);
+		assert.equal(doc.querySelectorAll("ul > li")[0].children.length, 5);
+		assert.equal(doc.querySelectorAll(RUNOUT_HINT_SELECTOR).length, 0);
+	}
+
+	// Paid fallback, unlimited and degraded reports also add zero DOM relative
+	// to their OWN baseline (same limits/report with quota_runout omitted).
+	const gatedBase = [
+		runoutLimit("anthropic:5h", { paid_fallback: true, available: true }),
+		runoutLimit("anthropic:7d", {
+			label: "7 day",
+			window: "weekly",
+			detail: "Weekly pool shared across models",
+			unlimited: true,
+		}),
+	];
+	const withRunout = (limits) =>
+		limits.map((l) => ({ ...l, quota_runout: runoutEst() }));
+	assert.equal(
+		renderTableDoc([runoutReport(withRunout(gatedBase))]).body.innerHTML,
+		renderTableDoc([runoutReport(gatedBase)]).body.innerHTML,
+	);
+	const degradedBase = [runoutReport(baseLimits, { state: "unavailable" })];
+	const degradedWith = [
+		runoutReport(withRunout(baseLimits), { state: "unavailable" }),
+	];
+	assert.equal(
+		renderTableDoc(degradedWith).body.innerHTML,
+		renderTableDoc(degradedBase).body.innerHTML,
+	);
+	assert.equal(
+		renderTableDoc(degradedWith).querySelectorAll(RUNOUT_HINT_SELECTOR).length,
+		0,
+	);
+});
+
+test("risk row renders one compact inline run-out fragment with tooltip and intact amount/countdown", () => {
+	const riskLimit = runoutLimit("anthropic:5h", { quota_runout: runoutEst() });
+	const calmLimit = runoutLimit("anthropic:7d", {
+		label: "7 day",
+		window: "weekly",
+		quota_runout: null,
+	});
+	const baseDoc = renderTableDoc([
+		runoutReport([
+			runoutLimit("anthropic:5h"),
+			runoutLimit("anthropic:7d", {
+				label: "7 day",
+				window: "weekly",
+			}),
+		]),
+	]);
+	const doc = renderTableDoc([runoutReport([riskLimit, calmLimit])]);
+
+	// Never an extra row, card, list item or divider: same element counts.
+	for (const tag of ["li", "ul", "section", "div", "hr"]) {
+		assert.equal(
+			doc.querySelectorAll(tag).length,
+			baseDoc.querySelectorAll(tag).length,
+			`element count for <${tag}> changed`,
+		);
+	}
+
+	const [riskLi, calmLi] = doc.querySelectorAll("ul > li");
+	const baseRiskLi = baseDoc.querySelectorAll("ul > li")[0];
+	// Non-risk row in a mixed panel emits ZERO extra child nodes and shares the
+	// exact same <li> class template as the risk row (columns stay aligned).
+	assert.equal(calmLi.children.length, baseRiskLi.children.length);
+	assert.equal(riskLi.getAttribute("class"), calmLi.getAttribute("class"));
+	assert.ok(
+		riskLi.getAttribute("class").includes("@min-[38rem]/usage:grid-cols-"),
+	);
+	assert.ok(
+		riskLi
+			.getAttribute("class")
+			.includes(
+				"grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem]",
+			),
+	);
+	for (const cls of ["grid", "items-center", "gap-x-2", "py-0.5"]) {
+		assert.ok(riskLi.classList.contains(cls), `row missing class ${cls}`);
+	}
+
+	const hints = doc.querySelectorAll(RUNOUT_HINT_SELECTOR);
+	assert.equal(hints.length, 1);
+	const hint = hints[0];
+	assert.equal(hint.tagName, "SPAN");
+	assert.equal(hint.textContent, "run-out ~2h40m");
+	assert.equal(hint.getAttribute("title"), RUNOUT_TOOLTIP_TEXT);
+	assert.equal(hint.parentElement, riskLi);
+	assert.equal(riskLi.children[5], hint);
+	for (const cls of [
+		"col-start-6",
+		"row-start-1",
+		"hidden",
+		"min-w-0",
+		"truncate",
+		"whitespace-nowrap",
+		"text-warning",
+		"tabular-nums",
+		"@min-[38rem]/usage:block",
+	]) {
+		assert.ok(hint.classList.contains(cls), `hint missing class ${cls}`);
+	}
+
+	// `used%` and reset countdown cells are byte-identical in class and text to
+	// baseline and precede the hint untouched.
+	assert.equal(
+		riskLi.children[3].getAttribute("class"),
+		baseRiskLi.children[3].getAttribute("class"),
+	);
+	assert.equal(riskLi.children[3].innerHTML, baseRiskLi.children[3].innerHTML);
+	assert.equal(
+		riskLi.children[4].getAttribute("class"),
+		baseRiskLi.children[4].getAttribute("class"),
+	);
+	assert.equal(riskLi.children[4].innerHTML, baseRiskLi.children[4].innerHTML);
+	assert.equal(calmLi.querySelector(RUNOUT_HINT_SELECTOR), null);
+
+	// `surface` is the sole backend verdict (not will_exhaust_before_reset), and
+	// the panel container is a named `usage` container only on risk tables.
+	const flagOnly = renderTableDoc([
+		runoutReport([
+			runoutLimit("anthropic:5h", {
+				quota_runout: runoutEst({ will_exhaust_before_reset: false }),
+			}),
+		]),
+	]);
+	assert.equal(
+		flagOnly.querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
+		"run-out ~2h40m",
+	);
+	assert.ok(
+		doc.querySelector("section").classList.contains("@container/usage"),
+	);
+	assert.ok(
+		!baseDoc.querySelector("section").classList.contains("@container/usage"),
+	);
+});
+
+test("multiple providers mixed risk render hints only on surfacing rows with shared columns", () => {
+	const doc = renderTableDoc([
+		runoutReport([
+			runoutLimit("anthropic:5h", { quota_runout: runoutEst() }),
+			runoutLimit("anthropic:7d", {
+				label: "7 day",
+				quota_runout: runoutEst({ surface: false }),
+			}),
+		]),
+		runoutReport(
+			[
+				runoutLimit("openai:5h", {
+					quota_runout: runoutEst({
+						surface: false,
+						will_exhaust_before_reset: true,
+					}),
+				}),
+			],
+			{ provider: "openai", identity: null },
+		),
+		runoutReport(
+			[
+				runoutLimit("deepseek:a", {
+					quota_runout: runoutEst({ runout_at_ms: NOW + 45 * 60_000 }),
+				}),
+				runoutLimit("deepseek:b", {
+					quota_runout: runoutEst({ runout_at_ms: NOW + 65 * 60_000 }),
+				}),
+			],
+			{ provider: "deepseek", identity: null },
+		),
+	]);
+
+	const lis = [...doc.querySelectorAll("ul > li")];
+	assert.equal(lis.length, 5);
+	assert.equal(doc.querySelectorAll("section").length, 3);
+	const classSet = new Set(lis.map((li) => li.getAttribute("class")));
+	assert.equal(classSet.size, 1, "every meter row shares one grid template");
+
+	const hints = [...doc.querySelectorAll(RUNOUT_HINT_SELECTOR)];
+	assert.deepEqual(
+		hints.map((h) => h.textContent),
+		["run-out ~2h40m", "run-out ~45m", "run-out ~1h5m"],
+	);
+	for (const li of lis) {
+		// Amount (4th span) and countdown (5th span) are never truncated or shifted
+		// into a different track on any row, risk or non-risk.
+		assert.equal(li.children[3].classList.contains("truncate"), true);
+		assert.match(li.children[3].textContent, /62%/);
+		assert.equal(li.children[4].textContent, "resets in 4h");
+	}
+});
+
+test("run-out countdown ticks on the shared now prop without remounting rows and reacts to runout_at_ms changes", async () => {
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	const mkReports = (runoutOffsetMs) => [
+		runoutReport([
+			runoutLimit("anthropic:5h", {
+				quota_runout: runoutEst({ runout_at_ms: NOW + runoutOffsetMs }),
+			}),
+		]),
+	];
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(UsageReports, {
+					reports: mkReports(9_600_000),
+					source: "live",
+					now: NOW,
+				}),
+			);
+		});
+		const liBefore = host.querySelector("ul > li");
+		assert.equal(
+			host.querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
+			"run-out ~2h40m",
+		);
+		assert.equal(liBefore.children[4].textContent, "resets in 4h");
+
+		const laterNow = NOW + 15 * 60_000;
+		await act(async () => {
+			root.render(
+				React.createElement(UsageReports, {
+					reports: mkReports(9_600_000),
+					source: "live",
+					now: laterNow,
+				}),
+			);
+		});
+		assert.equal(
+			host.querySelector("ul > li"),
+			liBefore,
+			"row DOM node is updated in place, never remounted by countdown",
+		);
+		assert.equal(
+			host.querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
+			"run-out ~2h25m",
+		);
+		assert.equal(liBefore.children[4].textContent, "resets in 3h45m");
+
+		// New backend estimate at the SAME clock value still repaints.
+		await act(async () => {
+			root.render(
+				React.createElement(UsageReports, {
+					reports: mkReports(12_000_000),
+					source: "live",
+					now: laterNow,
+				}),
+			);
+		});
+		assert.equal(
+			host.querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
+			"run-out ~3h5m",
+		);
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
+	}
+});
+
+test("UsageView's existing 30s clock tick advances run-out with reset and adds zero timers", async (t) => {
+	let fakeNow = NOW;
+	const realSetInterval = globalThis.setInterval;
+	const intervals = [];
+	t.mock.method(Date, "now", () => fakeNow);
+	t.mock.method(globalThis, "setInterval", (fn, ms, ...rest) => {
+		intervals.push({ fn, ms });
+		return realSetInterval(fn, ms, ...rest);
+	});
+
+	const client = newClient();
+	respond = async (request) => ({
+		status: 200,
+		body: {
+			result: {
+				...spendPayload([
+					runoutReport([
+						runoutLimit("anthropic:5h", { quota_runout: runoutEst() }),
+					]),
+				]),
+				source: request.live ? "live" : "cached",
+				fetched_at: fakeNow,
+			},
+		},
+	});
+	const beforeRisk = intervals.length;
+	const view = await mountUsage(client, "anthropic");
+	try {
+		await view.settle(80);
+		const riskAdded = intervals.slice(beforeRisk);
+		const clockIntervals = riskAdded.filter((entry) => entry.ms === 30_000);
+		assert.ok(
+			clockIntervals.length >= 1,
+			"container clock interval registered",
+		);
+
+		// A non-risk mount registers the exact same interval set: run-out adds
+		// zero timers of any cadence and rides the existing 30s clock.
+		const nonRiskClient = newClient();
+		respond = async (request) => ({
+			status: 200,
+			body: {
+				result: {
+					...spendPayload([runoutReport([runoutLimit("anthropic:5h")])]),
+					source: request.live ? "live" : "cached",
+					fetched_at: fakeNow,
+				},
+			},
+		});
+		const beforeNonRisk = intervals.length;
+		const nonRiskView = await mountUsage(nonRiskClient, "anthropic");
+		try {
+			await nonRiskView.settle(60);
+			const nonRiskAdded = intervals.slice(beforeNonRisk);
+			assert.deepEqual(
+				riskAdded.map((entry) => entry.ms).sort((a, b) => a - b),
+				nonRiskAdded.map((entry) => entry.ms).sort((a, b) => a - b),
+				"risk mount registers no extra intervals beyond non-risk mount",
+			);
+		} finally {
+			await nonRiskView.unmount();
+			nonRiskClient.clear();
+		}
+
+		assert.equal(
+			view.host().querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
+			"run-out ~2h40m",
+		);
+		fakeNow = NOW + 20 * 60_000;
+		await act(async () => {
+			for (const entry of clockIntervals) entry.fn();
+		});
+		await view.settle(30);
+		assert.equal(
+			view.host().querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
+			"run-out ~2h20m",
+			"run-out countdown ticks down on the container's 30s clock",
+		);
+		assert.match(view.text(), /resets in 3h40m/);
+	} finally {
+		await view.unmount();
 		client.clear();
 	}
 });

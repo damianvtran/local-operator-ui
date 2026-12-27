@@ -4750,5 +4750,21 @@
 			"command": "the word the user typed after the slash, verbatim",
 			"suggestions": "one or more command names, verbatim, joined with commas"
 		}
+	},
+	"ui.chat.pickers.usage_view.runout_eta": {
+		"role": "inline run-out ETA hint trailing a provider quota meter row",
+		"tone": "Compact, matter-of-fact projection; not an alarm and not a reset notice",
+		"length": "Short label plus one compact duration; must stay near 18 Latin characters so the trailing column never crowds the reset countdown.",
+		"note": "Rendered ONLY when backend quota_runout.surface is true. {value} is an already-formatted compact duration such as '2h40m', '45m' or '3d4h' — never translate or reformat {value}. Keep '~' (or locale's standard approximation mark) so it reads as a projection, and keep the run-out wording clearly distinct from the neighbouring 'resets in' countdown (run-out = quota exhausted at current burn; reset = window rollover).",
+		"placeholders": {
+			"value": "pre-formatted compact countdown string from desktop formatCountdown, e.g. '2h40m' or '45m' (verbatim machine token)"
+		}
+	},
+	"ui.chat.pickers.usage_view.runout_hint": {
+		"role": "hover tooltip (native title) explaining the inline run-out ETA hint",
+		"tone": "Clear, plain explanatory sentence fragment in sentence case",
+		"length": "One short phrase under ~110 characters.",
+		"note": "Native title tooltip on the inline 'run-out ~{value}' hint. Must make clear this is estimated time until quota is exhausted at current burn, and that window reset happens separately (this is NOT the reset countdown).",
+		"placeholders": {}
 	}
 }

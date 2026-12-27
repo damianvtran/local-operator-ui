@@ -205,6 +205,31 @@ const ROW_GRID =
 	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem] items-center gap-x-2";
 
 /**
+ * Column template for a table in which at least one window surfaces a run-out.
+ *
+ * Width budget (container width is `<section>`'s content box, which is `<li>`'s
+ * exact width — `<ul>` has no inline padding):
+ * - Below `38rem` (608px): base tracks are the exact five `ROW_GRID` tracks and
+ *   the hint span is `display: none`, so CSS Grid ignores it entirely — bar,
+ *   label, amount, countdown and scroll width are all identical to baseline.
+ * - At or above `38rem`: track 6 is a fixed `7rem` (112px) on EVERY row (risk
+ *   rows draw text in it, calm rows leave it empty), so columns have one shared
+ *   geometry across all blocks (SPEC rule 9). Its width is funded from the
+ *   label track's trailing slack (`minmax(3rem,8rem)` instead of `11rem`, which
+ *   leaves labels left-aligned at the same x and bars still starting on one
+ *   shared left edge) and from the flexible bar — measured in headless Chrome
+ *   this keeps the bar at ~105px on the default 768px dialog and ~57px at the
+ *   720px `Narrow` viewport rather than crushing it to its 24px floor. Amount
+ *   (`11rem`) and reset countdown (`7.5rem`) keep their full widths and never
+ *   truncate. The heading's binding cluster compensates with `me-30` (`7.5rem`
+ *   = `7rem` track + `0.5rem` column gap) at the same breakpoint so its amount
+ *   and countdown stay pixel-aligned over the rows'. Track minimums sum to
+ *   526px (< 608px), so the hint track can never introduce horizontal overflow.
+ */
+const ROW_GRID_RUNOUT =
+	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem] @min-[38rem]/usage:grid-cols-[0.375rem_minmax(3rem,8rem)_minmax(1.5rem,1fr)_11rem_7.5rem_7rem] items-center gap-x-2";
+
+/**
  * The amount and countdown column widths, as utilities, for the block heading.
  *
  * The heading is not in the grid — it is one flex row above it — but its
@@ -216,15 +241,16 @@ const ROW_GRID =
 const AMOUNT_COLUMN = "w-44";
 const COUNTDOWN_COLUMN = "w-30";
 
-/** One window: dot, label, bar, amount, countdown. */
-const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
-	row,
-	degraded,
-}) => {
+/** One window: dot, label, bar, amount, countdown (and inline run-out on risk). */
+const LimitRowView: FC<{
+	row: LimitRow;
+	degraded: boolean;
+	hasRunout?: boolean;
+}> = ({ row, degraded, hasRunout = false }) => {
 	useI18nLocale();
 	const tone = statusTone(row.status);
 	return (
-		<li className={cn(ROW_GRID, "py-0.5")}>
+		<li className={cn(hasRunout ? ROW_GRID_RUNOUT : ROW_GRID, "py-0.5")}>
 			<span
 				className={cn(
 					"size-1.5 shrink-0 rounded-full",
@@ -330,6 +356,23 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 					""
 				)}
 			</span>
+			{row.runout ? (
+				/* Trailing inline fragment on the SAME meter row — no extra row, card
+				   or divider. `title` follows the native-tooltip pattern of `detail`
+				   and `RunRateLane` above: hover explains burn-vs-reset without adding
+				   a portal node, tab stop or icon to the row. `tabular-nums` keeps
+				   digits from shifting width as the shared clock tick moves. */
+				<span
+					title={t("ui.chat.pickers.usage_view.runout_hint")}
+					data-runout-hint=""
+					className={cn(
+						"col-start-6 row-start-1 hidden min-w-0 truncate whitespace-nowrap text-right text-warning text-meta tabular-nums",
+						"@min-[38rem]/usage:block",
+					)}
+				>
+					{t("ui.chat.pickers.usage_view.runout_eta", { value: row.runout })}
+				</span>
+			) : null}
 			{row.detail && (
 				/* Vendor composition (period splits, own/team breakdowns) spans the
 				   tracks under the label rather than squeezing the label column or
@@ -480,7 +523,9 @@ const RESULT_TINT: Record<ResetTone, string> = {
 export const ProviderBlockView: FC<{
 	block: ProviderBlock;
 	reset?: UsageResetControls;
-}> = ({ block, reset }) => {
+	/** True when ANY row in the table shows a run-out hint (shared template). */
+	hasRunout?: boolean;
+}> = ({ block, reset, hasRunout = false }) => {
 	useI18nLocale();
 	/*
 	 * A report with no `credential_ref` has NO reset state: the map is keyed by
@@ -579,7 +624,10 @@ export const ProviderBlockView: FC<{
 	return (
 		<section
 			ref={sectionRef}
-			className="rounded-md border border-hairline bg-surface px-3 py-2.5"
+			className={cn(
+				"rounded-md border border-hairline bg-surface px-3 py-2.5",
+				hasRunout && "@container/usage",
+			)}
 		>
 			<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
 				{/* A focus FALLBACK, not a tab stop: when a definitive outcome takes the
@@ -671,7 +719,12 @@ export const ProviderBlockView: FC<{
 			    jumped horizontally and once changed which column it was in. That
 			    undercuts the one-table scan the layout is built for. */}
 				{block.binding && (
-					<span className={cn("ms-auto flex items-baseline gap-x-2")}>
+					<span
+						className={cn(
+							"ms-auto flex items-baseline gap-x-2",
+							hasRunout && "@min-[38rem]/usage:me-30",
+						)}
+					>
 						<span
 							className={cn(
 								AMOUNT_COLUMN,
@@ -855,7 +908,11 @@ export const ProviderBlockView: FC<{
 				<ul className={cn("pt-1.5")}>
 					{block.rows.map((row) => (
 						<Fragment key={row.limit.id}>
-							<LimitRowView row={row} degraded={block.degraded} />
+							<LimitRowView
+								row={row}
+								degraded={block.degraded}
+								hasRunout={hasRunout}
+							/>
 							{block.spendRunRate && runRateAnchorId === row.limit.id && (
 								<RunRateLane rr={block.spendRunRate} attached />
 							)}
@@ -912,6 +969,13 @@ export const UsageReports: FC<UsageReportsProps> = ({
 	// The baseline blocks are aged against is the set's newest CONFIRMATION, not
 	// the response's stamp. See `newestConfirmedMs` for what the difference cost.
 	const blocks = providerBlocks(reports, now, newestConfirmedMs(reports, now));
+	// One shared table template whenever ANY row surfaces a run-out, so blocks
+	// never disagree on where the amount and countdown columns sit. When no row
+	// has one, `hasRunout` is false and the rendered DOM is byte-identical to
+	// the pre-feature table.
+	const hasRunout = blocks.some((block) =>
+		block.rows.some((row) => row.runout !== ""),
+	);
 	return (
 		<div className={cn("flex flex-col gap-2")}>
 			{blocks.map((block, index) => (
@@ -925,6 +989,7 @@ export const UsageReports: FC<UsageReportsProps> = ({
 					key={`${block.report.provider}:${block.report.identity ?? index}`}
 					block={block}
 					reset={reset}
+					hasRunout={hasRunout}
 				/>
 			))}
 		</div>
