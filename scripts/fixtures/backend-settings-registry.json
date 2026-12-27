@@ -247,6 +247,12 @@
 			"description": "Your agent can exchange messages with other members' agents in your organization. Off by default; you can pause or turn it off at any time."
 		},
 		{
+			"name": "privacy",
+			"title": "Location access",
+			"scope": "live",
+			"description": "Controls when Local Operator may read your device location for maps and places. Applies immediately."
+		},
+		{
 			"name": "retired",
 			"title": "Retired",
 			"scope": "new launch",
@@ -5657,6 +5663,124 @@
 			"read_only": false,
 			"hotkey_scope": "",
 			"unit": ""
+		},
+		{
+			"key": "privacy.location_access",
+			"section": "privacy",
+			"label": "Location access",
+			"kind": "enum",
+			"help": "Ask before using your location, or allow remembered devices. Deny blocks all device location until you turn it back on.",
+			"value": "ask",
+			"default": "ask",
+			"is_default": true,
+			"minimum": null,
+			"maximum": null,
+			"members": [],
+			"choices": [
+				{
+					"value": "ask",
+					"label": "Ask",
+					"description": "Ask on this device before sharing its location unless that device already has an Allow receipt."
+				},
+				{
+					"value": "allow",
+					"label": "Allow",
+					"description": "Allow location on devices with an existing Allow receipt; does not approve new devices by itself."
+				},
+				{
+					"value": "deny",
+					"label": "Deny",
+					"description": "Block device location everywhere and cancel pending location requests immediately."
+				}
+			],
+			"empty_unsets": false,
+			"redacted": false,
+			"warning": "",
+			"placeholder": "",
+			"gated_by": null,
+			"state_note": "",
+			"read_only": false,
+			"hotkey_scope": "",
+			"clearable": false,
+			"unit": "",
+			"synonyms": ["location", "gps", "location access"]
+		},
+		{
+			"key": "privacy.location_precision",
+			"section": "privacy",
+			"label": "Location precision",
+			"kind": "enum",
+			"help": "Preferred GPS accuracy for nearby searches and routes on this device.",
+			"value": "balanced",
+			"default": "balanced",
+			"is_default": true,
+			"minimum": null,
+			"maximum": null,
+			"members": [],
+			"choices": [
+				{
+					"value": "coarse",
+					"label": "Coarse",
+					"description": "Neighborhood-level accuracy with lower battery use."
+				},
+				{
+					"value": "balanced",
+					"label": "Balanced",
+					"description": "Street-level accuracy suitable for most nearby searches and routes."
+				},
+				{
+					"value": "precise",
+					"label": "Precise",
+					"description": "Highest available GPS accuracy for walking or exact meeting points."
+				}
+			],
+			"empty_unsets": false,
+			"redacted": false,
+			"warning": "",
+			"placeholder": "",
+			"gated_by": null,
+			"state_note": "",
+			"read_only": false,
+			"hotkey_scope": "",
+			"clearable": false,
+			"unit": "",
+			"synonyms": ["precision", "accuracy"]
+		},
+		{
+			"key": "privacy.location_ip_fallback",
+			"section": "privacy",
+			"label": "Approximate network area",
+			"kind": "bool",
+			"help": "When device GPS is unavailable, estimate a city-level area from network location. May be wrong on cellular or VPN.",
+			"value": false,
+			"default": false,
+			"is_default": true,
+			"minimum": null,
+			"maximum": null,
+			"members": [],
+			"choices": [
+				{
+					"value": true,
+					"label": "on",
+					"description": "Allow approximate network-area estimates when device location is unavailable and the network-area consent scope is granted."
+				},
+				{
+					"value": false,
+					"label": "off",
+					"description": "Never estimate location from network IP; ask for device GPS or an explicit place instead."
+				}
+			],
+			"empty_unsets": false,
+			"redacted": false,
+			"warning": "",
+			"placeholder": "",
+			"gated_by": null,
+			"state_note": "",
+			"read_only": false,
+			"hotkey_scope": "",
+			"clearable": false,
+			"unit": "",
+			"synonyms": ["network approximate", "ip fallback", "approximate network"]
 		},
 		{
 			"key": "conversation_length",

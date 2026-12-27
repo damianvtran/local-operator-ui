@@ -69,6 +69,7 @@ import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
+import { postLocationCancel } from "@shared/api/local-operator/location-api";
 import { SpeechGateScope } from "@shared/components/common/speak-control";
 import { TextSelectionControls } from "@shared/components/common/text-selection-controls";
 import { Button } from "@shared/components/ui";
@@ -328,6 +329,8 @@ import {
 } from "./older-history-slot";
 import type { OpenFrameFacts } from "./open-frame";
 import { paintKeepsTopAnchor } from "./paint-top-anchor";
+import { PlacesCard } from "./places-card";
+import { isPlacesTool } from "./places-card-model";
 import {
 	type ProviderFailureDetails,
 	canSwitchModelOnNotice,
@@ -3012,6 +3015,25 @@ const ToolRow = memo(function ToolRow({
 		);
 	}
 	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
+	if (isPlacesTool(record.toolName) && !outcomeUnconfirmed) {
+		const isPlacesRunning = record.phase !== "done";
+		const placesSessionId = scope?.sessionId ?? null;
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<PlacesCard
+					entry={record}
+					scope={scope}
+					isRunning={isPlacesRunning}
+					onCancelPending={
+						placesSessionId
+							? async (requestId: string) =>
+									postLocationCancel(placesSessionId, requestId)
+							: undefined
+					}
+				/>
+			</MessageContainer>
+		);
+	}
 	if (isImageGenTool(record.toolName) && !outcomeUnconfirmed) {
 		/*
 		 * The mount's action rule (R4, contract §4.2): a video call's work is a

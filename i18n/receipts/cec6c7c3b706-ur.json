@@ -1,0 +1,26 @@
+{
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "cec6c7c3b706-ur",
+  "namespace": "ui.places",
+  "locale": "ur",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "e3b059bfa20f5c61e17228d130065ec7ce18a462728a88bf11ae64c9ef02c1bb",
+    "ur": "b009f0eda19633a82f18c0520a107de1ee40aa5797203774de621f66c69143ff"
+  },
+  "findings": [
+    {
+      "id": "U2-UR-N1",
+      "severity": "NIT",
+      "key": "ui.places.settings.revoked_devices_summary",
+      "current": "منسوخ شدہ آلات ({count})",
+      "problem": "Renders 'Revoked devices' with منسوخ ('cancelled', used in cancel_done 'منسوخ کر دی گئی') whereas revoke_device and revoked_badge in this namespace use اجازت واپس لیں / واپس لیا گیا. Still clearly distinct from Blocked (بلاک) and Declined (مسترد); terminology alignment only.",
+      "suggested": "واپس لیے گئے آلات ({count}) (or جس کے اجازت نامے واپس لیے گئے ہوں)"
+    }
+  ],
+  "auditScope": "Stage U2 independent consolidated audit of ui.places (99 keys: 37 added, 2 changed EN values, 60 unchanged EN keys) for UI PR #2734 at fba1a036",
+  "auditorIdentity": "reviewer (team radientdev, independent Stage U2 auditor instance cec6c7c3b706, distinct from Stage U1 translator job 7421eb01218e)"
+}
