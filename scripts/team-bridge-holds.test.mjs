@@ -1396,7 +1396,7 @@ const viewBundle = await build({
 			export { HeldMessagesView, TeamBridgeHeldMessages } from "./src/renderer/src/features/team-bridge/team-bridge-held-messages";
 			export { TeamBridgeRequestsView } from "./src/renderer/src/features/team-bridge/team-bridge-approvals";
 			export { needsLiteralHoldBody } from "./src/renderer/src/features/team-bridge/team-bridge-markdown";
-			export { useHeldMessages, useHeldMessageDetails, heldLookupRetry, heldLookupRetryDelay, isRetryableHoldLookupError, HOLD_DETAIL_ERROR_REFETCH_MS, isErroredHoldDetailQuery, useRetryHeldDetails } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
+			export { useHeldMessages, useHeldMessageDetails, heldLookupRetry, heldLookupRetryDelay, isRetryableHoldLookupError, HOLD_DETAIL_ERROR_REFETCH_MS, isErroredHoldDetailQuery, useRetryHeldDetails, useHoldDecide, supportsHoldBatchRelease } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
 			export { HOLD_LOOKUP_CONCURRENCY } from "./src/renderer/src/features/team-bridge/use-team-bridge-holds";
 			export { createLookupLimiter as createPureLookupLimiter } from "./src/renderer/src/features/team-bridge/team-bridge-retry";
 			export { createHeldHidePreference, visibleHeldCount, useVisibleHeldCount, publishHoldInboxProjection, HELD_HIDE_STORAGE_KEY } from "./src/renderer/src/features/team-bridge/team-bridge-held-hide-preference";
@@ -4922,4 +4922,917 @@ test("screening_failed rendered copy and buttons follow can_deliver: not_screene
 			assert.equal(holdDecisions(calls)[0].body_sha256, bodySha(bodyDeliver));
 		},
 	);
+});
+
+// ---------------------------------------------------------------------------
+// Held-message batch release (`team_bridge.holds.batch`, ≤100 items per call):
+// one Touch ID gesture over the frozen selection instead of one prompt per row.
+// ---------------------------------------------------------------------------
+
+const HB_SHA = "a".repeat(64);
+const HB_RECEIPT = "c".repeat(64);
+const HB_TOKEN_PREFIX = "decision-v1:";
+const hbToken = (index) =>
+	`${HB_TOKEN_PREFIX}${index.toString(16).padStart(64, "0")}`;
+const RE_NOT_READ_SENTENCE = /Nothing was read/;
+const RE_DECISION_TOKEN_SHAPE = /^decision-v1:[0-9a-f]{64}$/;
+
+const omitKey = (object, key) =>
+	Object.fromEntries(Object.entries(object).filter(([k]) => k !== key));
+
+const hbWireItem = (index, over = {}) => ({
+	message_id: `bcmsg_batch_${index}`,
+	conversation_id: `bcv_batch_${index}`,
+	decision_token: hbToken(index),
+	body_sha256: HB_SHA,
+	...over,
+});
+
+const hbEntry = (index, overItem = {}) => ({
+	item: hold({
+		message_id: `bcmsg_batch_${index}`,
+		conversation_id: `bcv_batch_${index}`,
+		decision_token: hbToken(index),
+		...overItem,
+	}),
+	proof: { body_sha256: HB_SHA },
+});
+
+const hbDiscardedReceipt = (messageId) => ({
+	message_id: messageId,
+	state: "discarded",
+	decided_at: "2026-12-27T00:00:00Z",
+	key_id: "key_hold_1",
+	outcome: "rejected",
+});
+
+const hbRefusal = (error, entry) =>
+	m.holdRefusalLabel(
+		error instanceof vh.DesktopControlError ? (error.code ?? null) : null,
+		"hold_receipt" in entry.proof,
+	);
+
+test("hold list parse keeps valid `decision_token` and reads absent/null/garbage tokens as null", () => {
+	const good = hbToken(42);
+	const page = api.parseHoldsPage({
+		enabled: true,
+		items: [
+			hold({ message_id: "bcmsg_dt_1", decision_token: good }),
+			hold({ message_id: "bcmsg_dt_2", decision_token: null }),
+			hold({ message_id: "bcmsg_dt_3" }),
+			hold({ message_id: "bcmsg_dt_4", decision_token: "garbage" }),
+			hold({
+				message_id: "bcmsg_dt_5",
+				decision_token: `${HB_TOKEN_PREFIX}${"B".repeat(64)}`,
+			}),
+			hold({ message_id: "bcmsg_dt_6", decision_token: "b".repeat(64) }),
+			hold({ message_id: "bcmsg_dt_7", decision_token: 12345 }),
+			hold({ message_id: "bcmsg_dt_8", decision_token: { token: good } }),
+		],
+	});
+	assert.equal(page.items.length, 8, "malformed tokens never drop the page");
+	assert.equal(page.items[0].decision_token, good);
+	for (const item of page.items.slice(1))
+		assert.equal(item.decision_token, null, item.message_id);
+});
+
+test("`team_bridge.holds.batch` contract: route, exact body projection, strict refusals, gesture timeout, write classification", () => {
+	const batchRequest = {
+		op: "team_bridge.holds.batch",
+		expected_account_id: "acct_1",
+		word: "discard",
+		items: [
+			hbWireItem(1),
+			omitKey(hbWireItem(2, { hold_receipt: HB_RECEIPT }), "body_sha256"),
+		],
+	};
+	const parsed = c.desktopRequestSchema.safeParse(batchRequest);
+	assert.equal(parsed.success, true);
+	const endpoint = c.desktopEndpoint(batchRequest);
+	assert.equal(endpoint.method, "POST");
+	assert.equal(endpoint.path, "/v1/desktop/team-bridge/holds/batch");
+	assert.deepEqual(endpoint.body, {
+		expected_account_id: "acct_1",
+		word: "discard",
+		items: [
+			{
+				message_id: "bcmsg_batch_1",
+				conversation_id: "bcv_batch_1",
+				decision_token: hbToken(1),
+				body_sha256: HB_SHA,
+			},
+			{
+				message_id: "bcmsg_batch_2",
+				conversation_id: "bcv_batch_2",
+				decision_token: hbToken(2),
+				hold_receipt: HB_RECEIPT,
+			},
+		],
+	});
+	for (const item of endpoint.body.items)
+		assert.ok(
+			Object.values(item).every((value) => value !== undefined),
+			"never serialize an undefined proof key",
+		);
+
+	// Deliver batch with body proofs is valid and maps to the same route.
+	const deliverBatch = {
+		...batchRequest,
+		word: "deliver",
+		items: [hbWireItem(3)],
+	};
+	assert.equal(c.desktopRequestSchema.safeParse(deliverBatch).success, true);
+	assert.equal(c.desktopEndpoint(deliverBatch).body.word, "deliver");
+
+	// Core's BATCH_MAX (100) passes; ids accept the wire `id` grammar.
+	assert.equal(
+		c.desktopRequestSchema.safeParse({
+			...batchRequest,
+			items: Array.from({ length: 100 }, (_, i) => hbWireItem(i)),
+		}).success,
+		true,
+	);
+
+	const dup = hbWireItem(2);
+	const malformedTokenItem = (token) => {
+		const item = hbWireItem(1);
+		if (token !== undefined) item.decision_token = token;
+		return item;
+	};
+	const withItem = (item, over = {}) => ({
+		...batchRequest,
+		items: [item],
+		...over,
+	});
+	const badRequests = [
+		{ ...batchRequest, all: true },
+		{ ...batchRequest, extra: true },
+		{ ...batchRequest, tenant_id: "tnt_1" },
+		withItem({ ...hbWireItem(1), unknown_key: 1 }),
+		{ ...batchRequest, items: [] },
+		{
+			...batchRequest,
+			items: Array.from({ length: 101 }, (_, i) => hbWireItem(i)),
+		},
+		{
+			...batchRequest,
+			items: [hbWireItem(5), { ...dup, message_id: hbWireItem(5).message_id }],
+		},
+		withItem(omitKey(hbWireItem(1), "decision_token")), // missing token
+		withItem(hbWireItem(1, { decision_token: undefined })), // undefined token
+		withItem(malformedTokenItem("abc")),
+		withItem(malformedTokenItem("")),
+		withItem(malformedTokenItem(`${"b".repeat(64)}`)), // no prefix
+		withItem(malformedTokenItem(`${HB_TOKEN_PREFIX}${"B".repeat(64)}`)), // uppercase hex
+		withItem(malformedTokenItem(`DECISION-V1:${"b".repeat(64)}`)), // uppercase prefix
+		withItem(malformedTokenItem(`${HB_TOKEN_PREFIX}${"b".repeat(63)}`)), // short hex
+		withItem({ ...hbWireItem(1), hold_receipt: HB_RECEIPT }), // both proofs
+		withItem({
+			message_id: "bcmsg_batch_1",
+			conversation_id: "bcv_batch_1",
+			decision_token: hbToken(1),
+		}), // neither proof
+		{
+			...batchRequest,
+			word: "deliver",
+			items: [
+				{
+					message_id: "bcmsg_batch_1",
+					conversation_id: "bcv_batch_1",
+					decision_token: hbToken(1),
+					hold_receipt: HB_RECEIPT,
+				},
+			],
+		},
+		{ ...batchRequest, word: "delete" },
+		{ ...batchRequest, word: "Discard" },
+		withItem({ ...hbWireItem(1), body_sha256: "A".repeat(64) }),
+		withItem({ ...hbWireItem(1), body_sha256: "a".repeat(63) }),
+		{ ...batchRequest, expected_account_id: "../bad" },
+	];
+	for (const [index, candidate] of badRequests.entries())
+		assert.equal(
+			c.desktopRequestSchema.safeParse(candidate).success,
+			false,
+			`bad batch shape #${index} must be refused before IPC`,
+		);
+
+	// Gesture deadline: same budget as single hold discard / approvals.approve
+	// (APPROVAL_APPROVE_DEADLINE_MS = 180 s signer + 15 s margin), never 20 s.
+	const approveBudget = c.desktopRequestDeadlineMs("approvals.approve");
+	assert.equal(
+		c.desktopRequestDeadlineMs("team_bridge.holds.batch"),
+		approveBudget,
+	);
+	assert.equal(c.desktopRequestDeadlineMs(batchRequest), approveBudget);
+	assert.equal(
+		c.desktopRequestDeadlineMs("team_bridge.holds.batch"),
+		c.desktopRequestDeadlineMs("team_bridge.holds.discard"),
+	);
+	assert.ok(approveBudget > c.desktopRequestDeadlineMs("config.get"));
+	assert.ok(
+		c.desktopRequestTimeoutMs("team_bridge.holds.batch") > approveBudget,
+	);
+	// Writes are NOT in READ_ONLY_OPS (never get the "Nothing was read" promise).
+	assert.doesNotMatch(
+		c.desktopRequestDeadlineDetail("team_bridge.holds.batch", 20_000).message,
+		RE_NOT_READ_SENTENCE,
+	);
+	assert.deepEqual(
+		c.desktopRequestDeadlineDetail("team_bridge.holds.batch", 20_000),
+		c.desktopRequestDeadlineDetail("team_bridge.holds.discard", 20_000),
+	);
+});
+
+test("`TeamBridgeHoldsApi.decideBatch` projects exact wire items, parses receipts, and refuses bad input before IPC", async () => {
+	const savedApi = Object.getOwnPropertyDescriptor(rootWindowDom.window, "api");
+	const sent = [];
+	let mode = "ok";
+	Object.defineProperty(rootWindowDom.window, "api", {
+		configurable: true,
+		value: {
+			desktop: {
+				request: async (request) => {
+					sent.push(request);
+					if (mode === "stale")
+						return {
+							status: 409,
+							body: {
+								detail: { code: "snapshot_stale", message: "Record changed" },
+							},
+						};
+					return {
+						status: 200,
+						body: {
+							result: {
+								batch_id: "d".repeat(64),
+								receipts: [
+									{
+										...hbDiscardedReceipt("bcmsg_batch_1"),
+										record_digest: "x".repeat(64),
+									},
+									{ ...hbDiscardedReceipt("bcmsg_batch_2") },
+								],
+							},
+						},
+					};
+				},
+			},
+		},
+	});
+	try {
+		const item1 = { ...hbWireItem(1), stray_field: "must not cross IPC" };
+		const item2 = {
+			message_id: "bcmsg_batch_2",
+			conversation_id: "bcv_batch_2",
+			decision_token: hbToken(2),
+			hold_receipt: HB_RECEIPT,
+		};
+		const result = await api.TeamBridgeHoldsApi.decideBatch(
+			"acct_1",
+			"discard",
+			[item1, item2],
+		);
+		assert.equal(sent.length, 1);
+		assert.equal(sent[0].op, "team_bridge.holds.batch");
+		assert.deepEqual(sent[0], {
+			op: "team_bridge.holds.batch",
+			expected_account_id: "acct_1",
+			word: "discard",
+			items: [
+				{
+					message_id: "bcmsg_batch_1",
+					conversation_id: "bcv_batch_1",
+					decision_token: hbToken(1),
+					body_sha256: HB_SHA,
+				},
+				{
+					message_id: "bcmsg_batch_2",
+					conversation_id: "bcv_batch_2",
+					decision_token: hbToken(2),
+					hold_receipt: HB_RECEIPT,
+				},
+			],
+		});
+		assert.equal(c.desktopRequestSchema.safeParse(sent[0]).success, true);
+		assert.equal(result.batch_id, "d".repeat(64));
+		assert.equal(result.receipts.length, 2);
+		assert.equal(result.receipts[0].message_id, "bcmsg_batch_1");
+		assert.equal("record_digest" in result.receipts[0], false);
+
+		// Core refusal code reaches `DesktopControlError.code` unchanged.
+		mode = "stale";
+		await assert.rejects(
+			api.TeamBridgeHoldsApi.decideBatch("acct_1", "discard", [hbWireItem(1)]),
+			(error) =>
+				error?.code === "snapshot_stale" &&
+				error?.status === 409 &&
+				error?.name === "DesktopControlError",
+		);
+		assert.equal(sent.length, 2);
+
+		// Every pre-send guard throws BEFORE any IPC request is made.
+		sent.length = 0;
+		const both = { ...hbWireItem(9), hold_receipt: HB_RECEIPT };
+		const neither = omitKey(hbWireItem(9), "body_sha256");
+		const noToken = omitKey(hbWireItem(9), "decision_token");
+		const invalidCalls = [
+			[
+				"deliver",
+				[
+					{
+						message_id: "bcmsg_batch_1",
+						conversation_id: "bcv_batch_1",
+						decision_token: hbToken(1),
+						hold_receipt: HB_RECEIPT,
+					},
+				],
+			],
+			["deliver", [hbWireItem(1, { hold_receipt: HB_RECEIPT })]],
+			["discard", []],
+			["discard", Array.from({ length: 101 }, (_, i) => hbWireItem(i))],
+			["discard", [noToken]],
+			["discard", [hbWireItem(1, { decision_token: "" })]],
+			[
+				"discard",
+				[hbWireItem(1, { decision_token: `decision-v1:${"B".repeat(64)}` })],
+			],
+			["discard", [hbWireItem(1, { decision_token: "wrong-prefix" })]],
+			[
+				"discard",
+				[hbWireItem(1), { ...hbWireItem(2), message_id: "bcmsg_batch_1" }],
+			],
+			["discard", [both]],
+			["discard", [neither]],
+			["discard", [hbWireItem(1, { body_sha256: "NOT-HEX" })]],
+		];
+		for (const [word, items] of invalidCalls)
+			await assert.rejects(
+				api.TeamBridgeHoldsApi.decideBatch("acct_1", word, items),
+				Error,
+			);
+		assert.equal(sent.length, 0, "no invalid batch ever crossed IPC");
+	} finally {
+		if (savedApi) Object.defineProperty(rootWindowDom.window, "api", savedApi);
+		else Reflect.deleteProperty(rootWindowDom.window, "api");
+	}
+});
+
+test("`supportsHoldBatchRelease` accepts live batch flag or version >= 2 only", () => {
+	const supported = vh.supportsHoldBatchRelease;
+	assert.equal(typeof supported, "function");
+	for (const features of [
+		{ team_bridge_hold_batch_release: 1 },
+		{ team_bridge_hold_batch_release: 2 },
+		{ team_bridge_hold_release: 2 },
+		{ team_bridge_hold_release: 3 },
+	])
+		assert.equal(supported(features), true, JSON.stringify(features));
+	for (const features of [
+		undefined,
+		null,
+		{},
+		{ team_bridge_hold_release: 1 },
+		{ team_bridge_hold_release: 0 },
+		{ team_bridge_hold_batch_release: 0 },
+		{ team_bridge_hold_batch_release: false },
+		{ team_bridge_hold_batch_release: "1" },
+		{ team_bridge_hold_release: "2" },
+		{ team_bridge_hold_release: false },
+		{ team_bridge_hold_batch_release: 0, team_bridge_hold_release: 1 },
+	])
+		assert.equal(supported(features), false, JSON.stringify(features));
+});
+
+test("`discardSnapshotBatched`: 100 items in ONE batch call with matching onResult/onReceipt", async () => {
+	assert.equal(batch.BATCH_CHUNK_SIZE, 100);
+	const entries = Array.from({ length: 100 }, (_, i) => hbEntry(i));
+	const calls = [];
+	const reported = [];
+	const receiptsSeen = [];
+	const results = await batch.discardSnapshotBatched(
+		entries,
+		async (items) => {
+			calls.push(items);
+			return {
+				batch_id: "e".repeat(64),
+				receipts: items.map((item) => hbDiscardedReceipt(item.message_id)),
+			};
+		},
+		() => true,
+		() => "Fixed refusal",
+		(result) => reported.push(result),
+		(entry, receipt) => receiptsSeen.push([entry, receipt]),
+	);
+	assert.equal(calls.length, 1, "100 entries issue ONE decideBatch call");
+	assert.equal(calls[0].length, 100);
+	for (const item of calls[0])
+		assert.match(item.decision_token, RE_DECISION_TOKEN_SHAPE);
+	assert.equal(results.length, 100);
+	assert.equal(reported.length, 100);
+	assert.equal(receiptsSeen.length, 100);
+	for (let i = 0; i < 100; i += 1) {
+		assert.equal(results[i].entry, entries[i]);
+		assert.equal(results[i].recorded, true);
+		assert.equal(results[i].error, null);
+		assert.equal(receiptsSeen[i][0], entries[i]);
+		assert.equal(receiptsSeen[i][1].message_id, entries[i].item.message_id);
+	}
+	assert.deepEqual(reported, results);
+});
+
+test("`discardSnapshotBatched`: 205 items chunk into [100, 100, 5], never 205 calls", async () => {
+	const entries = Array.from({ length: 205 }, (_, i) => hbEntry(i));
+	const sizes = [];
+	let reported = 0;
+	let receiptCount = 0;
+	const results = await batch.discardSnapshotBatched(
+		entries,
+		async (items) => {
+			sizes.push(items.length);
+			return {
+				batch_id: "e".repeat(64),
+				receipts: items.map((item) => hbDiscardedReceipt(item.message_id)),
+			};
+		},
+		() => true,
+		() => "Fixed refusal",
+		(result) => {
+			reported += 1;
+			assert.equal(result.recorded, true);
+		},
+		() => {
+			receiptCount += 1;
+		},
+	);
+	assert.deepEqual(sizes, [100, 100, 5]);
+	assert.equal(results.length, 205);
+	assert.equal(reported, 205);
+	assert.equal(receiptCount, 205);
+	assert.ok(results.every((result) => result.recorded));
+});
+
+test("`discardSnapshotBatched`: shuffled receipts match by id; missing/mismatched-state receipts never count as recorded", async () => {
+	const entries = Array.from({ length: 10 }, (_, i) => hbEntry(i));
+	let calls = 0;
+	const receiptsSeen = [];
+	const results = await batch.discardSnapshotBatched(
+		entries,
+		async (items) => {
+			calls += 1;
+			// Omit indices 2 and 7, give index 4 a non-discard state, shuffle rest,
+			// and include an unexpected extra receipt id that must never be recorded.
+			assert.equal(items.length, 10);
+			const receipts = items
+				.filter((_, index) => index !== 2 && index !== 7)
+				.map((item) => hbDiscardedReceipt(item.message_id))
+				.reverse();
+			// Index 4 gets a wrong ("released") state, never counted for Discard.
+			const fourth = receipts.find(
+				(r) => r.message_id === entries[4].item.message_id,
+			);
+			fourth.state = "released";
+			receipts.push(hbDiscardedReceipt("bcmsg_unrequested_extra"));
+			return { batch_id: "e".repeat(64), receipts };
+		},
+		() => true,
+		(error, entry) =>
+			error ? hbRefusal(error, entry) : m.holdRefusalLabel(null),
+		() => {},
+		(entry) => receiptsSeen.push(entry.item.message_id),
+	);
+	assert.equal(calls, 1);
+	const failed = results
+		.filter((result) => !result.recorded)
+		.map((result) => result.entry.item.message_id)
+		.sort();
+	const expectedFailed = [
+		entries[2].item.message_id,
+		entries[4].item.message_id,
+		entries[7].item.message_id,
+	].sort();
+	assert.deepEqual(failed, expectedFailed);
+	for (const result of results) {
+		if (result.recorded) {
+			assert.equal(result.error, null);
+			assert.ok(receiptsSeen.includes(result.entry.item.message_id));
+		} else {
+			assert.ok(result.error && result.error.length > 0);
+			assert.ok(!receiptsSeen.includes(result.entry.item.message_id));
+		}
+	}
+	assert.equal(receiptsSeen.length, 7);
+	assert.ok(!receiptsSeen.includes("bcmsg_unrequested_extra"));
+});
+
+test("`discardSnapshotBatched`: entries missing/invalid `decision_token` never enter IPC payload", async () => {
+	const entries = [
+		hbEntry(0),
+		hbEntry(1, { decision_token: null }),
+		hbEntry(2, { decision_token: undefined }),
+		hbEntry(3, { decision_token: "not-a-token" }),
+		hbEntry(4),
+	];
+	const calls = [];
+	const results = await batch.discardSnapshotBatched(
+		entries,
+		async (items) => {
+			calls.push(items);
+			return {
+				batch_id: "e".repeat(64),
+				receipts: items.map((item) => hbDiscardedReceipt(item.message_id)),
+			};
+		},
+		() => true,
+		() => "Fixed refusal",
+		() => {},
+	);
+	assert.equal(calls.length, 1);
+	assert.deepEqual(
+		calls[0].map((item) => item.message_id),
+		[entries[0].item.message_id, entries[4].item.message_id],
+	);
+	assert.deepEqual(
+		results.map((result) => result.recorded),
+		[true, false, false, false, true],
+	);
+
+	// A chunk where EVERY row lacks a token sends nothing at all.
+	calls.length = 0;
+	const allMissing = await batch.discardSnapshotBatched(
+		[hbEntry(10, { decision_token: null })],
+		async (items) => {
+			calls.push(items);
+			return { batch_id: "e".repeat(64), receipts: [] };
+		},
+		() => true,
+		() => "Fixed refusal",
+		() => {},
+	);
+	assert.equal(calls.length, 0);
+	assert.deepEqual(
+		allMissing.map((result) => result.recorded),
+		[false],
+	);
+});
+
+test("`discardSnapshotBatched`: chunk errors never fall back to per-item calls and stop remaining chunks", async () => {
+	for (const code of [
+		"snapshot_stale",
+		"state_unavailable",
+		"hold_release_off",
+		"release_signing_unavailable",
+	]) {
+		const entries = Array.from({ length: 150 }, (_, i) => hbEntry(i));
+		let calls = 0;
+		let reported = 0;
+		let receiptCount = 0;
+		const results = await batch.discardSnapshotBatched(
+			entries,
+			async () => {
+				calls += 1;
+				throw new vh.DesktopControlError(
+					409,
+					"private daemon detail",
+					undefined,
+					code,
+				);
+			},
+			() => true,
+			hbRefusal,
+			(result) => {
+				reported += 1;
+				assert.equal(result.recorded, false);
+			},
+			() => {
+				receiptCount += 1;
+			},
+		);
+		assert.equal(
+			calls,
+			1,
+			`${code}: ONE batch attempt, no chunk 2, no per-item retry`,
+		);
+		assert.equal(results.length, 150);
+		assert.equal(reported, 150);
+		assert.equal(receiptCount, 0);
+		const expectedLabel = m.holdRefusalLabel(code, false);
+		for (const result of results) {
+			assert.equal(result.recorded, false);
+			assert.equal(result.error, expectedLabel);
+			assert.ok(!result.error.includes("private daemon detail"));
+		}
+	}
+
+	// Null-code user dismissal also stops after the first failed chunk.
+	let nullCodeCalls = 0;
+	const cancelled = await batch.discardSnapshotBatched(
+		Array.from({ length: 120 }, (_, i) => hbEntry(i)),
+		async () => {
+			nullCodeCalls += 1;
+			throw new vh.DesktopControlError(null, "prompt dismissed");
+		},
+		() => true,
+		hbRefusal,
+		() => {},
+	);
+	assert.equal(nullCodeCalls, 1);
+	assert.equal(cancelled.length, 120);
+	assert.ok(
+		cancelled.every(
+			(result) =>
+				!result.recorded && result.error === m.holdRefusalLabel(null, false),
+		),
+	);
+});
+
+test("`discardSnapshotBatched`: owner fence stops all further chunks", async () => {
+	// Fence already false before start: zero requests.
+	let initialCalls = 0;
+	let initialReported = 0;
+	const refusedStart = await batch.discardSnapshotBatched(
+		Array.from({ length: 30 }, (_, i) => hbEntry(i)),
+		async () => {
+			initialCalls += 1;
+			return { batch_id: "e".repeat(64), receipts: [] };
+		},
+		() => false,
+		() => "Owner changed",
+		() => {
+			initialReported += 1;
+		},
+	);
+	assert.equal(initialCalls, 0);
+	assert.equal(initialReported, 30);
+	assert.ok(refusedStart.every((result) => !result.recorded));
+
+	// Fence flips false after chunk 1 resolves: chunk 2 is NEVER sent, remaining
+	// 50 entries are reported unrecorded once each.
+	let current = true;
+	const sizes = [];
+	const reported = [];
+	const midEntries = Array.from({ length: 150 }, (_, i) => hbEntry(i));
+	const midResults = await batch.discardSnapshotBatched(
+		midEntries,
+		async (items) => {
+			sizes.push(items.length);
+			const response = {
+				batch_id: "e".repeat(64),
+				receipts: items.map((item) => hbDiscardedReceipt(item.message_id)),
+			};
+			current = false;
+			return response;
+		},
+		() => current,
+		(error, entry) =>
+			error ? hbRefusal(error, entry) : m.holdRefusalLabel(null),
+		(result) => reported.push(result),
+	);
+	assert.deepEqual(sizes, [100], "chunk 2 never sent after owner change");
+	assert.equal(midResults.length, 150);
+	assert.equal(reported.length, 150);
+	assert.deepEqual(
+		midResults.map((result) => result.recorded),
+		[...Array(100).fill(true), ...Array(50).fill(false)],
+	);
+	assert.deepEqual(reported, midResults);
+});
+
+test("mounted `useHoldDecide().runBatch` sends one batch per chunk on batch cores, once-per-item on legacy cores, and maps HTTP refusal codes", async () => {
+	const { JSDOM } = await import("jsdom");
+	const { createRoot } = await import("react-dom/client");
+	const { act } = await import("react");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	let mountSeq = 0;
+
+	const runMounted = async (features, entries, routeBatch) => {
+		const dom = new JSDOM(
+			"<!doctype html><html><body><div id='root'></div></body></html>",
+			{ url: "http://localhost", pretendToBeVisual: true },
+		);
+		const values = {
+			window: dom.window,
+			document: dom.window.document,
+			HTMLElement: dom.window.HTMLElement,
+			MutationObserver: dom.window.MutationObserver,
+			getComputedStyle: dom.window.getComputedStyle,
+			requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+			cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+			IS_REACT_ACT_ENVIRONMENT: true,
+		};
+		const saved = new Map(
+			Object.keys(values).map((key) => [
+				key,
+				Object.getOwnPropertyDescriptor(globalThis, key),
+			]),
+		);
+		for (const [key, value] of Object.entries(values))
+			Object.defineProperty(globalThis, key, {
+				value,
+				configurable: true,
+				writable: true,
+			});
+		const calls = [];
+		const observed = [];
+		const batchRequests = [];
+		const singleRequests = [];
+		let listReads = 0;
+		dom.window.api = {
+			desktop: {
+				request: async (request) => {
+					calls.push(request);
+					if (request.op === "team_bridge.holds.batch") {
+						batchRequests.push(request);
+						return routeBatch(request, batchRequests.length);
+					}
+					if (
+						request.op === "team_bridge.holds.discard" ||
+						request.op === "team_bridge.holds.deliver"
+					) {
+						singleRequests.push(request);
+						return {
+							status: 200,
+							body: { result: hbDiscardedReceipt(request.message_id) },
+						};
+					}
+					if (request.op === "capabilities") {
+						return {
+							status: 200,
+							body: {
+								result: {
+									desktop_contract: 1,
+									desktop_available: true,
+									desktop_auth: "bearer",
+									features,
+								},
+							},
+						};
+					}
+					if (request.op === "team_bridge.holds.list") {
+						listReads += 1;
+						return {
+							status: 200,
+							body: {
+								result: { enabled: true, key_protection: null, items: [] },
+							},
+						};
+					}
+					return {
+						status: 404,
+						body: { detail: "synthetic route not stubbed" },
+					};
+				},
+			},
+		};
+		mountSeq += 1;
+		const mod = await import(
+			new URL(`../${viewOut}?hold-decide-batch=${mountSeq}`, import.meta.url)
+		);
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, gcTime: 0, staleTime: 60_000 },
+			},
+		});
+		client.setQueryData(mod.radientUserKeys.user(), {
+			account: { id: "account-a" },
+		});
+		client.setQueryData(mod.teamBridgeKeys.statusFor("account-a"), {
+			account_id: "account-a",
+			state: "ready",
+			local: { enabled: true },
+			status: { tenants: [] },
+		});
+		client.setQueryData(mod.desktopKeys.capabilities, {
+			desktop_contract: 1,
+			desktop_available: true,
+			desktop_auth: "bearer",
+			features,
+		});
+		let latest = null;
+		const Probe = () => {
+			latest = mod.useHoldDecide();
+			mod.useHeldMessages(true);
+			return null;
+		};
+		const root = createRoot(dom.window.document.getElementById("root"));
+		try {
+			await act(async () =>
+				root.render(
+					createElement(QueryClientProvider, { client }, createElement(Probe)),
+				),
+			);
+			await act(
+				async () => await new Promise((resolve) => setTimeout(resolve, 30)),
+			);
+			assert.ok(latest, "useHoldDecide mounted");
+			const listReadsBefore = listReads;
+			await act(async () => {
+				await latest.runBatch(entries, (result) => observed.push(result));
+			});
+			await act(
+				async () => await new Promise((resolve) => setTimeout(resolve, 30)),
+			);
+			return {
+				batchRequests,
+				observed,
+				listReadsAfterDelta: listReads - listReadsBefore,
+				state: latest,
+				singleRequests,
+			};
+		} finally {
+			await act(async () => root.unmount());
+			client.clear();
+			dom.window.close();
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	};
+
+	// 1. Batch-capable core: 120 items => 2 batch HTTP calls, ZERO single calls,
+	// one list refetch at most, local History updated from receipts.
+	const batched = await runMounted(
+		{
+			radient: 1,
+			team_bridge_hold_release: 1,
+			team_bridge_hold_batch_release: 1,
+		},
+		Array.from({ length: 120 }, (_, i) => hbEntry(i)),
+		async (request) => ({
+			status: 200,
+			body: {
+				result: {
+					batch_id: "e".repeat(64),
+					receipts: request.items
+						.map((item) => hbDiscardedReceipt(item.message_id))
+						.reverse(),
+				},
+			},
+		}),
+	);
+	assert.deepEqual(
+		batched.batchRequests.map((request) => request.items.length),
+		[100, 20],
+	);
+	for (const request of batched.batchRequests)
+		assert.equal(c.desktopRequestSchema.safeParse(request).success, true);
+	assert.equal(batched.singleRequests.length, 0, "zero per-item requests");
+	assert.equal(batched.observed.length, 120);
+	assert.ok(batched.observed.every((result) => result.recorded));
+	assert.equal(batched.state.recorded.length, 120);
+	assert.equal(batched.state.busy, null);
+	assert.ok(
+		batched.listReadsAfterDelta <= 1,
+		`at most one list refetch per batch, saw ${batched.listReadsAfterDelta}`,
+	);
+
+	// 2. Legacy core without batch flag: unchanged sequential per-item fallback.
+	const legacy = await runMounted(
+		{ radient: 1, team_bridge_hold_release: 1 },
+		Array.from({ length: 3 }, (_, i) => hbEntry(500 + i)),
+		async () => assert.fail("legacy core must not receive batch calls"),
+	);
+	assert.equal(legacy.batchRequests.length, 0);
+	assert.equal(legacy.singleRequests.length, 3);
+	assert.ok(legacy.observed.every((result) => result.recorded));
+	assert.equal(legacy.state.recorded.length, 3);
+	assert.equal(legacy.state.busy, null);
+
+	// 3. Batch HTTP refusal maps `detail.code` through `holdRefusalLabel` with
+	// zero per-item fallback requests through the real transport.
+	const refused = await runMounted(
+		{
+			radient: 1,
+			team_bridge_hold_release: 1,
+			team_bridge_hold_batch_release: 1,
+		},
+		Array.from({ length: 5 }, (_, i) => hbEntry(600 + i)),
+		async () => ({
+			status: 409,
+			body: {
+				detail: {
+					code: "release_signing_unavailable",
+					message: "Touch ID sheet cancelled by person",
+				},
+			},
+		}),
+	);
+	assert.equal(refused.batchRequests.length, 1);
+	assert.equal(
+		refused.singleRequests.length,
+		0,
+		"NO per-item retry after refusal",
+	);
+	assert.equal(refused.observed.length, 5);
+	for (const result of refused.observed) {
+		assert.equal(result.recorded, false);
+		assert.equal(
+			result.error,
+			m.holdRefusalLabel("release_signing_unavailable", false),
+		);
+	}
+	assert.equal(refused.state.busy, null);
 });

@@ -135,6 +135,7 @@ const TEAM_BRIDGE_APPROVAL_OPS: ReadonlySet<string> = new Set([
 	"team_bridge.holds.list",
 	"team_bridge.holds.deliver",
 	"team_bridge.holds.discard",
+	"team_bridge.holds.batch",
 	/* Account-scoped Team Bridge Crossing ops (summary, read-only channel
 	   listings/detail, requests, approvals): no tenant required when querying or
 	   acting across the signed-in account. */
@@ -5552,6 +5553,41 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
+	 * Held-message batch release: ONE owner gesture over an explicit frozen
+	 * selection (1..100, `BATCH_MAX`), never an `all` flag. Every item binds the
+	 * exact listed snapshot via `decision_token` plus exactly one proof, and
+	 * Deliver items carry only `body_sha256` (S-11). Cross-item uniqueness and
+	 * proof exclusivity live in the union's `superRefine` below so this member
+	 * stays a plain `ZodObject` for `z.discriminatedUnion("op", ...)`.
+	 */
+	z
+		.object({
+			op: z.literal("team_bridge.holds.batch"),
+			expected_account_id: id,
+			word: z.enum(["discard", "deliver"]),
+			items: z
+				.array(
+					z
+						.object({
+							message_id: id,
+							conversation_id: id,
+							decision_token: z.string().regex(/^decision-v1:[0-9a-f]{64}$/),
+							body_sha256: z
+								.string()
+								.regex(/^[0-9a-f]{64}$/)
+								.optional(),
+							hold_receipt: z
+								.string()
+								.regex(/^[0-9a-f]{64}$/)
+								.optional(),
+						})
+						.strict(),
+				)
+				.min(1)
+				.max(100),
+		})
+		.strict(),
+	/*
 	 * TEAM BRIDGE APPROVALS (local-operator #4099): the pending requests a
 	 * teammate's agent sent this operator, the two-step human batch decide, and the
 	 * decision ledger. The selection ops carry the operator's EXPLICIT list - the
@@ -7238,6 +7274,42 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 				message:
 					"A held-message discard binds exactly one of `body_sha256` or `hold_receipt`.", // i18n: ignore wire validation diagnostic
 				path: ["body_sha256"],
+			});
+		}
+		/* Batch mirrors the single-hold rules per item and adds unique message
+		 * ids: core refuses duplicates (`invalid_request`), and signing twice
+		 * over one selection id must never leave here. */
+		if (request.op === "team_bridge.holds.batch") {
+			const seen = new Set<string>();
+			request.items.forEach((item, index) => {
+				if (seen.has(item.message_id)) {
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						// i18n: ignore wire validation diagnostic
+						message: "Batch message ids must be unique.",
+						path: ["items", index, "message_id"],
+					});
+				}
+				seen.add(item.message_id);
+				if (
+					(item.body_sha256 === undefined) ===
+					(item.hold_receipt === undefined)
+				) {
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						// i18n: ignore wire validation diagnostic
+						message: "Batch item binds exactly one proof.",
+						path: ["items", index, "body_sha256"],
+					});
+				}
+				if (request.word === "deliver" && item.hold_receipt !== undefined) {
+					ctx.addIssue({
+						code: z.ZodIssueCode.custom,
+						// i18n: ignore wire validation diagnostic
+						message: "Deliver batch items cannot use a hold receipt.",
+						path: ["items", index, "hold_receipt"],
+					});
+				}
 			});
 		}
 		if (
@@ -9717,11 +9789,16 @@ export function desktopRequestDeadlineMs(
 	// until the person answers it, exactly like the typed approve above.
 	if (op === "team_bridge.requests.authorize")
 		return APPROVAL_APPROVE_DEADLINE_MS;
-	// A held message's Deliver/Discard is signed by the operator key off the
-	// daemon's loop, and that signer may wait on the key's own presence policy
-	// (desktop_team_bridge.py `_decide_hold`). The UI raises no prompt of its
-	// own (decision a-856f); it only must not time out before the signer does.
-	if (op === "team_bridge.holds.deliver" || op === "team_bridge.holds.discard")
+	// A held message's Deliver/Discard (and the batch route, which may raise ONE
+	// Touch ID prompt when its presence window is cold) is signed by the operator
+	// key off the daemon's loop, and that signer may wait on the key's presence
+	// policy (desktop_team_bridge.py `_decide_hold`). The UI raises no prompt of
+	// its own (decision a-856f); it must not time out before the signer does.
+	if (
+		op === "team_bridge.holds.deliver" ||
+		op === "team_bridge.holds.discard" ||
+		op === "team_bridge.holds.batch"
+	)
 		return APPROVAL_APPROVE_DEADLINE_MS;
 	/*
 	 * A PHONE PAIRING'S SIGNATURE, a phone's removal and turning approvals on all
@@ -14892,6 +14969,25 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/team-bridge/holds?${new URLSearchParams({ expected_account_id: request.expected_account_id })}`,
 				method: "GET",
+			};
+		case "team_bridge.holds.batch":
+			return {
+				path: "/v1/desktop/team-bridge/holds/batch",
+				method: "POST",
+				/* Explicit key projection: the route is `_Strict`, so never spread
+				   an item object or emit a `undefined` sibling proof key. */
+				body: {
+					expected_account_id: request.expected_account_id,
+					word: request.word,
+					items: request.items.map((item) => ({
+						message_id: item.message_id,
+						conversation_id: item.conversation_id,
+						decision_token: item.decision_token,
+						...(item.hold_receipt !== undefined
+							? { hold_receipt: item.hold_receipt }
+							: { body_sha256: item.body_sha256 }),
+					})),
+				},
 			};
 		case "team_bridge.holds.deliver":
 		case "team_bridge.holds.discard":

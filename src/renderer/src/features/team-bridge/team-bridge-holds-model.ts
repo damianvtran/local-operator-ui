@@ -65,6 +65,12 @@ export type HoldItem = {
 	 */
 	discard_receipt?: string | null;
 	/**
+	 * local-operator held-batch: core's frozen snapshot token binding exact
+	 * authorization fields for batch signing. Never a credential by itself; core
+	 * re-checks it before signing. Absent/null on older cores or unbound rows.
+	 */
+	decision_token?: string | null;
+	/**
 	 * local-operator #4546: the thread root when the held message is a REPLY.
 	 * Optional metadata only: the owner-audit join resolves the message by its
 	 * own id (`TeamBridgeOwnerAuditApi.message`), so it finds thread replies
@@ -107,6 +113,25 @@ export type HoldReceipt = {
 	decided_at: string | null;
 	outcome?: string;
 	key_id?: string | null;
+};
+
+/**
+ * One frozen hold decision in a batch release (`POST …/holds/batch`). Core's
+ * `decision_token` binds the exact displayed hold revision, while the proof
+ * binds the shown body hash (or, for Discard only, its local receipt). The
+ * contract schema enforces 64-hex proofs and `hold_receipt` on Discard only.
+ */
+export type HoldBatchItem = {
+	message_id: string;
+	conversation_id: string;
+	decision_token: string;
+	body_sha256?: string;
+	hold_receipt?: string;
+};
+
+export type HoldBatchResponse = {
+	batch_id: string;
+	receipts: HoldReceipt[];
 };
 
 // -- why it was held ----------------------------------------------------------
