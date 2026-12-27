@@ -17,6 +17,7 @@ import type { OwnerAuditMessage } from "../../../../shared/team-bridge-owner-aud
 import {
 	type DiscardBatchResult,
 	discardSnapshot,
+	discardSnapshotBatched,
 } from "./team-bridge-discard-batch";
 import { heldHidePreference } from "./team-bridge-held-hide-preference";
 import {
@@ -59,6 +60,26 @@ import {
 export function useHoldsSupported(): boolean {
 	const capabilities = useDesktopCapabilities();
 	return (capabilities.data?.features?.team_bridge_hold_release ?? 0) >= 1;
+}
+
+/**
+ * Whether core serves `POST /v1/desktop/team-bridge/holds/batch`.
+ *
+ * Core advertises `team_bridge_hold_batch_release: 1` from its live feature
+ * flags only while its batch writer is ready; `team_bridge_hold_release >= 2`
+ * is also accepted for cores that negotiate it as a version bump. When false
+ * (older cores, or a core whose batch writer is not ready) `runBatch` keeps the
+ * legacy sequential per-item path and never calls a route that would 404.
+ */
+export function supportsHoldBatchRelease(
+	features: Record<string, unknown> | undefined | null,
+): boolean {
+	return (
+		(typeof features?.team_bridge_hold_batch_release === "number" &&
+			features.team_bridge_hold_batch_release >= 1) ||
+		(typeof features?.team_bridge_hold_release === "number" &&
+			features.team_bridge_hold_release >= 2)
+	);
 }
 
 function pollInterval(): number {
@@ -354,6 +375,8 @@ function emptyDecisions(authority: DecisionAuthority): DecisionState {
 /** One Deliver / Discard per currently observed authority. */
 export function useHoldDecide() {
 	const client = useQueryClient();
+	const capabilities = useDesktopCapabilities();
+	const batchSupported = supportsHoldBatchRelease(capabilities.data?.features);
 	const { accountId, epoch } = useTeamBridgeAccount();
 	const owner = useRef<DecisionAuthority>({ accountId, epoch });
 	if (owner.current.accountId !== accountId || owner.current.epoch !== epoch)
@@ -482,47 +505,85 @@ export function useHoldDecide() {
 				busy: { id: "__batch_discard__", word: "discard" },
 			}));
 			try {
-				await discardSnapshot(
-					entries,
-					async (entry) => {
-						const receipt = await TeamBridgeHoldsApi.decide(
-							accountId,
-							"discard",
-							entry.item,
-							entry.proof,
-						);
-						record(captured, entry.item, "discard", receipt);
-						return receipt;
-					},
-					isCurrentOwner,
-					(error, entry) =>
-						holdRefusalLabel(
-							error instanceof DesktopControlError ? error.code : null,
-							"hold_receipt" in entry.proof,
-						),
-					(result) => {
-						if (!isCurrentOwner()) return;
-						onResult(result);
-						update(captured, (previous) => ({
-							...previous,
-							refusals: {
-								...previous.refusals,
-								[result.entry.item.message_id]: result.error ?? "",
-							},
-						}));
+				if (batchSupported) {
+					await discardSnapshotBatched(
+						entries,
+						(items) =>
+							TeamBridgeHoldsApi.decideBatch(accountId, "discard", items),
+						isCurrentOwner,
+						(error, entry) =>
+							holdRefusalLabel(
+								error instanceof DesktopControlError
+									? (error.code ?? null)
+									: null,
+								"hold_receipt" in entry.proof,
+							),
+						(result) => {
+							if (!isCurrentOwner()) return;
+							onResult(result);
+							update(captured, (previous) => ({
+								...previous,
+								refusals: {
+									...previous.refusals,
+									[result.entry.item.message_id]: result.error ?? "",
+								},
+							}));
+						},
+						(entry, receipt) => {
+							// Updates local History from the batch receipt itself; list
+							// refetch below happens ONCE, never per message.
+							record(captured, entry.item, "discard", receipt);
+						},
+					);
+					if (isCurrentOwner() && entries.length > 0)
 						void invalidateAfterDecision(
 							client,
 							accountId,
-							result.entry.item.message_id,
+							entries[0].item.message_id,
 						);
-					},
-				);
+				} else {
+					await discardSnapshot(
+						entries,
+						async (entry) => {
+							const receipt = await TeamBridgeHoldsApi.decide(
+								accountId,
+								"discard",
+								entry.item,
+								entry.proof,
+							);
+							record(captured, entry.item, "discard", receipt);
+							return receipt;
+						},
+						isCurrentOwner,
+						(error, entry) =>
+							holdRefusalLabel(
+								error instanceof DesktopControlError ? error.code : null,
+								"hold_receipt" in entry.proof,
+							),
+						(result) => {
+							if (!isCurrentOwner()) return;
+							onResult(result);
+							update(captured, (previous) => ({
+								...previous,
+								refusals: {
+									...previous.refusals,
+									[result.entry.item.message_id]: result.error ?? "",
+								},
+							}));
+							void invalidateAfterDecision(
+								client,
+								accountId,
+								result.entry.item.message_id,
+							);
+						},
+					);
+				}
 			} finally {
 				if (locked.current === captured) locked.current = null;
 				update(captured, (previous) => ({ ...previous, busy: null }));
 			}
 		},
-		[accountId, authority, client, isCurrent, record, update],
+		[accountId, authority, batchSupported, client, isCurrent, record, update],
 	);
 	const { busy, refusals, recorded } =
 		state.authority === authority ? state : emptyDecisions(authority);

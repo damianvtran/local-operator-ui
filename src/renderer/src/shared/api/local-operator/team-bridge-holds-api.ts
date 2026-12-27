@@ -12,6 +12,8 @@
  */
 import { z } from "zod";
 import type {
+	HoldBatchItem,
+	HoldBatchResponse,
 	HoldItem,
 	HoldProof,
 	HoldReceipt,
@@ -22,6 +24,8 @@ import { desktopResult } from "./desktop-api";
 
 const str = z.string().nullable();
 const SHA256_HEX = /^[0-9a-f]{64}$/;
+const DECISION_TOKEN = /^decision-v1:[0-9a-f]{64}$/;
+const BATCH_MAX = 100;
 
 const holdItem = z.object({
 	message_id: z.string(),
@@ -59,6 +63,17 @@ const holdItem = z.object({
 		.optional()
 		.transform((value) =>
 			typeof value === "string" && SHA256_HEX.test(value) ? value : null,
+		),
+	/*
+	 * Held-batch `decision_token` binds a batch signature to the exact hold
+	 * snapshot core listed. Absent on older cores; a malformed token reads as
+	 * `null` (row loses batch eligibility) rather than failing the whole list.
+	 */
+	decision_token: z
+		.unknown()
+		.optional()
+		.transform((value) =>
+			typeof value === "string" && DECISION_TOKEN.test(value) ? value : null,
 		),
 	/*
 	 * local-operator #4546, optional so an older core still parses: the thread
@@ -109,6 +124,11 @@ const receipt = z.object({
 	key_id: str.optional(),
 });
 
+const batchReceipt = z.object({
+	batch_id: z.string(),
+	receipts: z.array(receipt),
+});
+
 /** The list parse, exported so the wire test runs the shipped schema. */
 export function parseHoldsPage(value: unknown): HoldsPage {
 	return holdsPage.parse(value) satisfies { items: HoldItem[] };
@@ -157,5 +177,64 @@ export const TeamBridgeHoldsApi = {
 					: { body_sha256: proof.body_sha256 }),
 			}),
 		);
+	},
+	/**
+	 * One signed batch decision over the frozen items the owner confirmed.
+	 *
+	 * WHY ONE CALL: core signs the batch manifest once inside its shared
+	 * 15-minute presence window and commits every member atomically, whereas
+	 * looping `decide` would raise one Touch ID prompt and one HTTP write per
+	 * message. Items without a valid `decision_token` or with malformed proofs
+	 * are refused BEFORE IPC so a body-shaped mistake never reaches core, and
+	 * Deliver never carries a receipt proof (S-11, mirrored per item).
+	 */
+	async decideBatch(
+		accountId: string,
+		word: HoldWord,
+		items: readonly HoldBatchItem[],
+	): Promise<HoldBatchResponse> {
+		if (items.length < 1 || items.length > BATCH_MAX)
+			throw new Error("A hold batch must carry 1..100 items."); // i18n: ignore programming diagnostic, never shown
+		const seen = new Set<string>();
+		for (const item of items) {
+			if (!item.message_id || seen.has(item.message_id))
+				throw new Error("Batch message ids must be unique and non-empty."); // i18n: ignore programming diagnostic, never shown
+			seen.add(item.message_id);
+			if (
+				typeof item.decision_token !== "string" ||
+				!DECISION_TOKEN.test(item.decision_token)
+			)
+				throw new Error("A batch item requires a valid decision token."); // i18n: ignore programming diagnostic, never shown
+			if (
+				(item.body_sha256 === undefined) ===
+				(item.hold_receipt === undefined)
+			)
+				throw new Error("A batch item binds exactly one proof."); // i18n: ignore programming diagnostic, never shown
+			if (word === "deliver" && item.hold_receipt !== undefined)
+				throw new Error("A Deliver must bind the shown body."); // i18n: ignore programming-error diagnostic, never shown
+			if (
+				(item.body_sha256 !== undefined &&
+					!SHA256_HEX.test(item.body_sha256)) ||
+				(item.hold_receipt !== undefined && !SHA256_HEX.test(item.hold_receipt))
+			)
+				throw new Error("Batch proofs must be lowercase sha256 hex."); // i18n: ignore programming diagnostic, never shown
+		}
+		return batchReceipt.parse(
+			await desktopResult<unknown>({
+				op: "team_bridge.holds.batch",
+				expected_account_id: accountId,
+				word,
+				/* Project exact keys: never spread caller objects onto the wire, and
+				   never emit an undefined sibling proof key (the route is strict). */
+				items: items.map((item) => ({
+					message_id: item.message_id,
+					conversation_id: item.conversation_id,
+					decision_token: item.decision_token,
+					...(item.hold_receipt !== undefined
+						? { hold_receipt: item.hold_receipt }
+						: { body_sha256: item.body_sha256 }),
+				})),
+			}),
+		) satisfies HoldBatchResponse;
 	},
 };
