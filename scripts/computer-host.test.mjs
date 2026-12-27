@@ -21825,3 +21825,227 @@ test("Live voice HUD settle: a normal answered turn settles once through its ans
 		);
 	});
 });
+
+// Live-voice incident (session b78fd6119b59, 2026-12-26 22:08 local): the second
+// utterance ("go to the general channel") died mid-verification with `4503
+// upstream_error`. Stage A fell back, but the words already spoken were dropped:
+// the bridge had forwarded the PCM and kept nothing, so the operator saw nothing
+// happen and had to say it again 36 s later. The bridge now holds the ONE
+// in-flight utterance (plus a 300 ms pre-roll, memory only) and the desktop
+// replays it through the Stage A `/v1/desktop/voice/utterance` door once the
+// fallback is listening — the same STT + admission a companion Stage A take gets.
+// A replay that cannot be admitted shows the retry note; never silence.
+test("Stage B: a 4503 upstream_error while verifying replays the in-flight utterance to the Stage A utterance door", async () => {
+	const { host, cleanup: cleanupHost } = await loadModules();
+	let h = null;
+	try {
+		await withTempDir(async (dir) => {
+			h = await startLiveRound2Harness(host, dir, "unit-test-live-replay");
+			assert.equal(await h.manager.start(), true);
+
+			const forms = [];
+			let closeAtMs = 0;
+			let replayAtMs = 0;
+			const sse = [];
+			h.holdAnswer = (res) => sse.push(res);
+			h.utterance = (res, raw) => {
+				replayAtMs = Date.now();
+				forms.push(raw);
+				res.writeHead(200, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({
+						status: 200,
+						result: {
+							text: "go to the general channel",
+							admission: { admitted: true, status: "admitted" },
+						},
+					}),
+				);
+			};
+			// Companion Hop-1 PCM frames (8-byte sample offset + 16 kHz mono Int16 LE).
+			// ASCII-filled samples so the multipart body shows exactly which audio survived.
+			const pcmFrame = (offsetSamples, fill) => {
+				const payload = Buffer.alloc(8 + 640, fill);
+				payload.writeBigUInt64LE(BigInt(offsetSamples), 0);
+				return encodeVoiceStreamFrame(0x01, payload);
+			};
+			const frame = (payload) =>
+				`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+			const binding = "direct-live-4503-replay";
+			const conn = await h.startLive(binding);
+			h.reset();
+
+			// pre-roll before speech onset, then the utterance itself
+			h.activeStreamRes.write(pcmFrame(0, 0x5a)); // "Z" x 640
+			conn.sendJson({
+				type: "status",
+				state: "speech_detected",
+				episode_id: 1,
+			});
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().cue === "speech_detected",
+				2000,
+				"speech cue relayed",
+			);
+			h.activeStreamRes.write(pcmFrame(320, 0x41)); // "A" x 640
+			h.activeStreamRes.write(pcmFrame(640, 0x42)); // "B" x 640
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().cue === "verifying",
+				2000,
+				"verifying cue relayed",
+			);
+			await waitUntil(
+				() => conn.receivedBinary.length >= 3,
+				2000,
+				"pcm forwarded to the daemon",
+			);
+
+			closeAtMs = Date.now();
+			conn.sendJson({
+				type: "session.closed",
+				reason: "upstream_error",
+				close_code: 4503,
+				fallback: "stage_a",
+			});
+			conn.closeWithCode(4503, "upstream_error");
+
+			await waitUntil(
+				() => forms.length === 1,
+				3000,
+				"the in-flight utterance replayed to the Stage A utterance door",
+			);
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().mode === "stage_a_fallback",
+				3000,
+				"Stage A fallback listening",
+			);
+			assert.equal(
+				forms.length,
+				1,
+				"exactly ONE replay for the one dropped utterance",
+			);
+			const body = forms[0];
+			assert.ok(
+				body.includes('name="session_id"'),
+				"replay is bound to the live session",
+			);
+			assert.ok(
+				body.includes("b1b2c3d4e508"),
+				"replay carries the bound session id",
+			);
+			assert.ok(
+				body.includes("RIFF") && body.includes("WAVE"),
+				"replay is a WAV upload (the Stage A utterance door), not a text steer",
+			);
+			assert.ok(
+				body.includes("Z".repeat(640) + "A".repeat(640) + "B".repeat(640)),
+				"replay carries the pre-roll and every PCM frame of the utterance in order",
+			);
+			assert.equal(
+				body.includes("require_voiceprint"),
+				false,
+				"Stage A fallback replays without a voiceprint gate (the live check was the gate)",
+			);
+			assert.ok(
+				replayAtMs - closeAtMs < 750,
+				`replay posted ${replayAtMs - closeAtMs} ms after the 4503 close`,
+			);
+			// The words still become the turn: working cue -> observed answer card.
+			await waitUntil(
+				() => h.cues().includes("working"),
+				3000,
+				"the replay shows its working card",
+			);
+			await waitUntil(
+				() => sse.length === 1,
+				3000,
+				"replay turn observer attached",
+			);
+			sse[0].write(
+				frame({
+					type: "message_end",
+					message: {
+						role: "assistant",
+						id: "reply-replay",
+						content: "Opening #general.",
+					},
+				}) + frame({ type: "agent_end" }),
+			);
+			await waitUntil(
+				() => h.hudDisplayCalls.some((c) => c.text === "Opening #general."),
+				5000,
+				"the replayed turn's answer displayed",
+			);
+			await waitUntil(
+				() => h.manager.activeDirectTasks.size === 0,
+				5000,
+				"the replayed turn settled",
+			);
+			assert.equal(h.notices.length, 0, "no Voice Lock fail-closed notice");
+
+			// No replay of the same utterance twice: the bridge handed its one window over.
+			await new Promise((r) => setTimeout(r, 80));
+			assert.equal(
+				forms.length,
+				1,
+				"the utterance audio is taken exactly once",
+			);
+			await h.manager.toggleVoice({ enabled: false, bindingId: binding });
+
+			// --- Replay refused: the retry note is shown — a dropped utterance is never silent ---
+			const binding2 = "direct-live-4503-replay-refused";
+			const conn2 = await h.startLive(binding2);
+			h.reset();
+			const refusedForms = [];
+			h.utterance = (res) => {
+				refusedForms.push(1);
+				res.writeHead(409, { "content-type": "application/json" });
+				res.end(
+					JSON.stringify({ detail: { code: "duplicate_different_input" } }),
+				);
+			};
+			conn2.sendJson({
+				type: "status",
+				state: "speech_detected",
+				episode_id: 7,
+			});
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().cue === "speech_detected",
+				2000,
+				"speech cue relayed (refusal case)",
+			);
+			h.activeStreamRes.write(pcmFrame(0, 0x41));
+			conn2.sendJson({ type: "status", state: "verifying", episode_id: 7 });
+			await waitUntil(
+				() => conn2.receivedBinary.length >= 1,
+				2000,
+				"pcm forwarded (refusal case)",
+			);
+			conn2.sendJson({
+				type: "session.closed",
+				reason: "upstream_error",
+				close_code: 4503,
+				fallback: "stage_a",
+			});
+			conn2.closeWithCode(4503, "upstream_error");
+			await waitUntil(
+				() => h.cueCalls.some((c) => c.cue === "refused"),
+				3000,
+				"retry note shown for the refused replay",
+			);
+			assert.equal(refusedForms.length, 1);
+			const refused = h.cueCalls.filter((c) => c.cue === "refused").at(-1);
+			assert.equal(refused.code, "live_replay_failed");
+			assert.equal(refused.binding_id, binding2);
+			assert.ok(
+				h.cues().includes("working"),
+				"the replay still showed it was working",
+			);
+		});
+	} finally {
+		if (h) await h.close();
+		cleanupHost();
+	}
+});
