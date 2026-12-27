@@ -21,7 +21,6 @@
  * square-cornered and persists on its own condition rather than a timer.
  */
 
-import { Button } from "@shared/components/ui";
 import { type AlertProps, alertIcons } from "@shared/components/ui/alert";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
@@ -36,20 +35,29 @@ import {
 import { t } from "../../../../../i18n/messages";
 
 /**
- * One auto-dismiss lifetime for every success toast.
+ * Canonical auto-dismiss lifetime for ONE-LINE success affirmations.
  *
- * Success affirmations ("updated to vX", "ready to install", "up to date") are
- * short reading units, not actions: 5 s gives a reader a full look without
- * lingering like the old 6 s / 8 s arms did. Failure (`danger`) alerts are
- * deliberately excluded and keep no default timer.
+ * "Updated to vX", "ready to install" and "up to date" are short reading units,
+ * not actions: 5 s gives a full look without lingering. Failure (`danger`)
+ * alerts are deliberately excluded and keep no default timer. The server
+ * completion arm carrying the fleet sentence overrides this with
+ * `BACKEND_COMPLETION_DETAIL_DURATION_MS` below.
  */
 export const SUCCESS_TOAST_DURATION_MS = 5000;
 
+/**
+ * Bounded lifetime for the two-part server completion (`sessionsLine !== null`).
+ *
+ * The fleet sentence (~26 words, ~146 chars) wraps onto 3-4 lines in a 400px
+ * receipt and takes a measured ~6.9-8.4 s to read; 8 s covers that reading time
+ * while staying bounded so the reader never has to click to clear it.
+ */
+export const BACKEND_COMPLETION_DETAIL_DURATION_MS = 8000;
+
 /* Semantic identity lives on the icon mark alone. Every pair on this receipt is
- * already held by the theme contract on `elevated`: body `ink` by `INKS` x
- * `GROUNDS6` (7:1 floor), the marks by `GRAPHICS` on `elevated` (3:1 non-text
- * floor), ghost close rest `inkMuted` on `elevated` and hover `ink` on
- * `accentWash` by `INKS`, and `primary` retry by `CONTROLS` `primary button`. */
+ * already held by the theme contract on `elevated`: body and close-puck `ink` by
+ * `INKS` x `GROUNDS6` (7:1 floor), the marks by `GRAPHICS` on `elevated` (3:1
+ * non-text floor), and `primary` retry by `CONTROLS` `primary button`. */
 const MARK_TONE_CLASS: Record<NonNullable<AlertProps["variant"]>, string> = {
 	neutral: "[&_[data-alert-mark]]:text-ink",
 	success: "[&_[data-alert-mark]]:text-success",
@@ -80,8 +88,11 @@ export type FloatingAlertProps = {
 	onClose: () => void;
 	/**
 	 * Milliseconds before it dismisses itself. Defaults to
-	 * `SUCCESS_TOAST_DURATION_MS` for `variant="success"`; omit for other
-	 * variants to leave it up until dismissed (`danger` failures stay up).
+	 * `SUCCESS_TOAST_DURATION_MS` (5 s) for `variant="success"` - callers with a
+	 * longer reading unit (e.g. the server completion's fleet line) pass an
+	 * explicit window such as `BACKEND_COMPLETION_DETAIL_DURATION_MS` (8 s).
+	 * Omit for non-success variants to leave it up until dismissed (`danger`
+	 * failures stay up).
 	 *
 	 * The countdown starts when `open` becomes true and fires the LATEST `onClose`
 	 * once after this delay. It restarts only when `open`, the resolved duration,
@@ -127,10 +138,10 @@ export const FloatingAlert: FC<FloatingAlertProps> = ({
 	// biome-ignore lint/correctness/useExhaustiveDependencies: `contentKey` (the message's text) is a trigger, not a value the body reads - a replaced notice must restart its full reading window without restarting on JSX element identity churn.
 	useEffect(() => {
 		if (!open || duration === undefined) return;
-		const timer = window.setTimeout(() => onCloseRef.current(), duration);
+		const timer = setTimeout(() => onCloseRef.current(), duration);
 		// Cleared on unmount as well as on close, so a caller that unmounts mid
 		// countdown cannot have `onClose` fire into a tree that is gone.
-		return () => window.clearTimeout(timer);
+		return () => clearTimeout(timer);
 	}, [open, duration, contentKey]);
 
 	if (!open) return null;
@@ -147,7 +158,7 @@ export const FloatingAlert: FC<FloatingAlertProps> = ({
 				data-lo-floating=""
 				data-lo-toast-receipt=""
 				className={cn(
-					"relative pe-10 flex w-full gap-3 rounded-md p-3 text-body-sm text-ink shadow-overlay",
+					"relative flex w-full gap-3 rounded-md px-4 py-3 text-body-sm text-ink shadow-overlay",
 					MARK_TONE_CLASS[variant ?? "info"],
 				)}
 			>
@@ -166,15 +177,21 @@ export const FloatingAlert: FC<FloatingAlertProps> = ({
 					) : null}
 				</div>
 			</div>
-			<Button
-				variant="ghost"
-				size="icon-sm"
+			{/*
+			 * Corner-straddling close puck matching Sonner's `[data-close-button]`
+			 * (`[data-lo-toast-close]` in `styles/index.css`): sits on the wrapper,
+			 * NOT inside the card, so it wears no card sheen and never overlaps the
+			 * message text band. `px-4` card padding and no `pe-*` keep text clear of
+			 * its straddle footprint in LTR and RTL.
+			 */}
+			<button
+				type="button"
+				data-lo-toast-close=""
 				onClick={onClose}
 				aria-label={t("ui.common.connection.floating_alert.dismiss")}
-				className="absolute top-1.5 end-1.5"
 			>
-				<X />
-			</Button>
+				<X size={12} strokeWidth={1.5} aria-hidden={true} />
+			</button>
 		</div>
 	);
 };

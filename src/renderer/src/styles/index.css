@@ -4147,14 +4147,13 @@ html:not([data-glass]):has([data-workspace-inset])
 
 /* Inset content well and floating receipts share the composer's short ridge
  * and faint vertical wash. Beat Sonner's injected background shorthand without
- * replacing its geometry, transitions or close-button placement. FloatingAlert
+ * replacing its geometry or transitions. FloatingAlert
  * (`[data-lo-toast-receipt]`) is listed here so every toast receipt paints the
- * exact same ground and finish from ONE rule - they cannot drift apart. */
+ * exact same ground and finish from ONE rule - they cannot drift apart. The
+ * 20px corner close puck is excluded: a 1px ridge on a 20px circle reads as a
+ * stray tick and vanishes on hover, so the close gets a solid puck below. */
 [data-quick-picker] [data-picker-well],
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"],
-[data-sonner-toaster]
-	[data-sonner-toast][data-styled="true"]
-	[data-close-button],
 [data-lo-toast-receipt] {
 	background-color: var(--lo-elevated);
 	background-image: linear-gradient(
@@ -4176,10 +4175,53 @@ html:not([data-glass]):has([data-workspace-inset])
 	background-repeat: no-repeat;
 }
 
+/* One close control for Sonner toasts and FloatingAlert: 20px circle straddling
+ * the inline-end top corner (7px outset via the --toast-close-button-* vars),
+ * solid elevated puck (no card sheen on a 20px circle), 8% ink hover wash. */
 [data-sonner-toaster]
 	[data-sonner-toast][data-styled="true"]
-	[data-close-button] {
+	[data-close-button],
+[data-lo-toast-close] {
+	position: absolute;
+	top: 0;
+	left: var(--toast-close-button-start);
+	right: var(--toast-close-button-end);
+	width: 20px;
+	height: 20px;
+	padding: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	border: 0;
+	border-radius: 50%;
+	transform: var(--toast-close-button-transform);
+	background-color: var(--lo-elevated);
+	background-image: none;
+	color: var(--lo-ink);
+	cursor: pointer;
+	z-index: 1;
+}
+
+/* FloatingAlert reads dir from its nearest [dir] container (not locale store);
+ * Sonner already receives the same three vars inline from toastThemeFor. */
+[data-lo-toast-close] {
+	--toast-close-button-start: auto;
+	--toast-close-button-end: 0px;
+	--toast-close-button-transform: translate(35%, -35%);
+}
+[dir="rtl"] [data-lo-toast-close] {
+	--toast-close-button-start: 0px;
+	--toast-close-button-end: auto;
+	--toast-close-button-transform: translate(-35%, -35%);
+}
+
+[data-sonner-toaster]
+	[data-sonner-toast][data-styled="true"]:hover
+	[data-close-button]:hover,
+[data-lo-toast-close]:hover {
+	background-color: color-mix(in srgb, var(--lo-ink) 8%, var(--lo-elevated));
+	background-image: none;
+	border-color: transparent;
 }
 
 /* Sonner resets outlines and supplies a grey focus shadow. Use a theme
@@ -4187,13 +4229,15 @@ html:not([data-glass]):has([data-workspace-inset])
 [data-sonner-toaster] [data-sonner-toast][data-styled="true"]:focus-visible,
 [data-sonner-toaster]
 	[data-sonner-toast][data-styled="true"]
-	:is([data-close-button], [data-button]):focus-visible {
+	:is([data-close-button], [data-button]):focus-visible,
+[data-lo-toast-close]:focus-visible {
 	outline: 2px solid var(--color-accent);
 	outline-offset: 2px;
 }
 [data-sonner-toaster]
 	[data-sonner-toast][data-styled="true"]
-	:is([data-close-button], [data-button]):focus-visible {
+	:is([data-close-button], [data-button]):focus-visible,
+[data-lo-toast-close]:focus-visible {
 	box-shadow: none;
 }
 
@@ -4201,7 +4245,8 @@ html:not([data-glass]):has([data-workspace-inset])
 	[data-sonner-toaster] [data-sonner-toast][data-styled="true"],
 	[data-sonner-toaster]
 		[data-sonner-toast][data-styled="true"]
-		[data-close-button] {
+		[data-close-button],
+	[data-lo-toast-close] {
 		background-image: none;
 		outline: 1px solid CanvasText;
 	}

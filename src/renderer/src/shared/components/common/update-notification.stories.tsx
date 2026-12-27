@@ -2177,10 +2177,11 @@ export const ServerBehindAppOwnedServerDown: Story = {
  * producer's own payload (`restarted: true` with `sessionsOnOldBuild`), the same
  * pattern `ServerBehindAppOwnedAfterRestart` uses above.
  *
- * A shutter must land inside the toast's own window: every success arm
- * self-closes after `SUCCESS_TOAST_DURATION_MS` (5 s, `floating-alert.tsx`).
- * The frames are the design round's to take, declared in `capture-evidence.mjs`
- * with the claims they are evidence for.
+ * A shutter must land inside the toast's own window: one-line completions
+ * self-close after `SUCCESS_TOAST_DURATION_MS` (5 s) and arms carrying the
+ * fleet line after `BACKEND_COMPLETION_DETAIL_DURATION_MS` (8 s) from arrival
+ * (`floating-alert.tsx`). The frames are the design round's to take, declared
+ * in `capture-evidence.mjs` with the claims they are evidence for.
  */
 const BackendUpdateCompletedWithCount = ({
 	sessionsOnOldBuild,

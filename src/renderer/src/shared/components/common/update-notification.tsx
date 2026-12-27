@@ -1,5 +1,6 @@
 import { useSuppressBrowserViewWhileIntersecting } from "@shared/browser-view-policy";
 import {
+	BACKEND_COMPLETION_DETAIL_DURATION_MS,
 	FloatingAlert,
 	SUCCESS_TOAST_DURATION_MS,
 } from "@shared/components/common/floating-alert";
@@ -1574,20 +1575,50 @@ export const UpdateNotification = ({
 	const [backendUpdateAvailable, setBackendUpdateAvailable] = useState(false);
 	const [backendUpdateInfo, setBackendUpdateInfo] =
 		useState<BackendUpdateInfo | null>(null);
-	const [backendUpdateCompleted, setBackendUpdateCompleted] = useState(false);
 	/**
-	 * How many sessions were still on the old build when the last success
-	 * completion landed, or null when the producer could not measure it (design
-	 * §2d, 2026-09-29).
-	 *
-	 * Read from the completion payload's `sessionsOnOldBuild` when the success
-	 * notice paints: >= 1 draws the second line, 0 draws none, and null - or a
-	 * producer too old to send the field - draws the numberless sentence
-	 * (`completionSessionsLine`). Kept beside the completion flag because the
-	 * notice is the only surface that reads it.
+	 * The live server-update completion claim, if one is still inside its reading
+	 * window: `sessionsOnOldBuild` (>= 1 draws the counted line, 0 draws none, null
+	 * draws the numberless sentence via `completionSessionsLine`) plus a
+	 * monotonic `id` so a second identical completion still replaces the state
+	 * object and gets a full fresh window. Kept in ONE state atom with its count
+	 * so the text and the timer duration can never disagree.
 	 */
-	const [backendUpdateSessionsOnOldBuild, setBackendUpdateSessionsOnOldBuild] =
-		useState<number | null>(null);
+	const [backendCompletion, setBackendCompletion] = useState<{
+		id: number;
+		sessionsOnOldBuild: number | null;
+	} | null>(null);
+	const backendCompletionSeq = useRef(0);
+	const backendCompletionDurationMs =
+		backendCompletion === null
+			? null
+			: completionSessionsLine(backendCompletion.sessionsOnOldBuild) === null
+				? SUCCESS_TOAST_DURATION_MS
+				: BACKEND_COMPLETION_DETAIL_DURATION_MS;
+	const dismissBackendCompletion = useCallback(
+		() => setBackendCompletion(null),
+		[],
+	);
+	/*
+	 * ONE state-owned expiry for the completion claim, measured from arrival
+	 * (5 s for a one-line arm, 8 s for a fleet-line arm). It runs even while an
+	 * earlier return branch or the error notice keeps the toast's `FloatingAlert`
+	 * unmounted, so dismissing a failure later can never resurrect an expired
+	 * success. Cleanup clears the timer on dismissal, supersession or unmount, so
+	 * a manual close can never leave an orphan timer that kills a later notice.
+	 */
+	useEffect(() => {
+		if (backendCompletion === null || backendCompletionDurationMs === null)
+			return;
+		const timer = setTimeout(
+			dismissBackendCompletion,
+			backendCompletionDurationMs,
+		);
+		return () => clearTimeout(timer);
+	}, [
+		backendCompletion,
+		backendCompletionDurationMs,
+		dismissBackendCompletion,
+	]);
 	/**
 	 * The two readings a finished - or refused - update left behind.
 	 *
@@ -2428,12 +2459,15 @@ export const UpdateNotification = ({
 	);
 
 	// Both completion paths use the same nonmodal, non-focus-taking affirmation.
-	// Auto-dismiss is left to `FloatingAlert` alone: a second untracked setTimeout
-	// here used to race the toast's own timer and survive manual dismissal.
+	// Expiry belongs solely to the `backendCompletion` state effect above (measured
+	// from arrival); a fresh `id` makes even an identical payload a new notice.
 	const affirmBackendUpdate = useCallback(
 		(sessionsOnOldBuild: number | null) => {
-			setBackendUpdateSessionsOnOldBuild(sessionsOnOldBuild);
-			setBackendUpdateCompleted(true);
+			backendCompletionSeq.current += 1;
+			setBackendCompletion({
+				id: backendCompletionSeq.current,
+				sessionsOnOldBuild,
+			});
 			setSnackbarOpen(true);
 		},
 		[],
@@ -2539,7 +2573,7 @@ export const UpdateNotification = ({
 			if (dismissedSkewRef.current !== key) {
 				// A fresh warning can follow a verified update on another install;
 				// don't let the earlier toast mask the newly measured problem.
-				setBackendUpdateCompleted(false);
+				setBackendCompletion(null);
 				setBackendSkewNotice(notice);
 			}
 			// Even when the user already acknowledged this reading, measured skew
@@ -3180,7 +3214,7 @@ export const UpdateNotification = ({
 						version: readableVersion(completion.installVersion),
 						pressed,
 					};
-					setBackendUpdateCompleted(false);
+					setBackendCompletion(null);
 					setBackendSkewNotice(null);
 					setConvergingBackend(true);
 					return;
@@ -3260,8 +3294,9 @@ export const UpdateNotification = ({
 				 * samples it at the re-engage window's end, and the notice draws the
 				 * counted line when it says 1 or more, nothing at a measured zero, and
 				 * the numberless sentence when it could not measure (or an older producer
-				 * never sent it). Every success toast holds one canonical lifetime,
-				 * `SUCCESS_TOAST_DURATION_MS`, whether or not the second line is up.
+				 * never sent it). One-line arms hold `SUCCESS_TOAST_DURATION_MS` (5 s);
+				 * arms carrying the second line hold `BACKEND_COMPLETION_DETAIL_DURATION_MS`
+				 * (8 s) from arrival.
 				 */
 				const sessionsOnOldBuild =
 					typeof completion?.sessionsOnOldBuild === "number"
@@ -4924,19 +4959,23 @@ export const UpdateNotification = ({
 		);
 	}
 
-	// If a backend update has been completed
-	if (backendUpdateCompleted) {
+	// If a backend update has been completed and is still inside its window
+	if (backendCompletion !== null) {
 		/*
 		 * THE FLEET NEWS RIDES THIS NOTICE (design §2b, 2026-09-29). The completion
 		 * is the popup's one moment with nothing else on screen, and the count is a
 		 * reading the attempt took - N sessions still on the old build, on their way
-		 * onto it when they next stop or go idle. N = 0 is today's toast; N >= 1 adds
-		 * the second line; an unmeasured count draws the numberless sentence (see
-		 * `completionSessionsLine`). Both line counts share the one canonical
-		 * `SUCCESS_TOAST_DURATION_MS` lifetime of every success toast.
+		 * onto it when they next stop or go idle. N = 0 is today's one-line toast and
+		 * holds `SUCCESS_TOAST_DURATION_MS` (5 s); N >= 1 or an unmeasured count
+		 * adds the second line (see `completionSessionsLine`) and holds
+		 * `BACKEND_COMPLETION_DETAIL_DURATION_MS` (8 s). The expiry clock is owned
+		 * by the state effect above from arrival. `key={backendCompletion.id}`
+		 * remounts this mirror timer on any replacement (even an identical one)
+		 * so an older `FloatingAlert` timer can never fire `onClose` into a newer
+		 * completion, and unmount clears it on expiry, close or masking.
 		 */
 		const sessionsLine = completionSessionsLine(
-			backendUpdateSessionsOnOldBuild,
+			backendCompletion.sessionsOnOldBuild,
 		);
 		return withErrorToast(
 			null,
@@ -4946,9 +4985,12 @@ export const UpdateNotification = ({
 			 * if there is one (UX U6).
 			 */
 			<FloatingAlert
+				key={backendCompletion.id}
 				open={true}
-				autoHideDuration={SUCCESS_TOAST_DURATION_MS}
-				onClose={() => setBackendUpdateCompleted(false)}
+				autoHideDuration={
+					backendCompletionDurationMs ?? SUCCESS_TOAST_DURATION_MS
+				}
+				onClose={dismissBackendCompletion}
 				variant="success"
 			>
 				{t(
