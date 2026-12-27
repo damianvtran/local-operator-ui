@@ -61,6 +61,10 @@ export type SettingTier = "core" | "advanced";
  * reachable (`scripts/backend-settings-registry.mjs`).
  */
 export const KEY_TIER: Record<string, SettingTier> = {
+	// privacy (3) — all advanced; curated controls live in Settings → Privacy
+	"privacy.location_access": "advanced",
+	"privacy.location_precision": "advanced",
+	"privacy.location_ip_fallback": "advanced",
 	// model (3)
 	hosting: "core",
 	model_name: "core",
@@ -468,6 +472,14 @@ export const SECTION_TIER: Record<string, SettingTier> = {
 	 * fall-through — the same judgement the KEY_TIER line above records.
 	 */
 	desktop: "advanced",
+	/*
+	 * Backend `privacy.location_*` registry rows (access, precision, IP fallback)
+	 * are advanced registry dials; the curated controls + remembered device
+	 * receipts live in Settings → Privacy. Keeping `privacy` advanced also
+	 * guarantees `opensOnArrival` never opens the privacy registry section on
+	 * arrival (0/3 core) and the arrival region stays unchanged.
+	 */
+	privacy: "advanced",
 };
 
 /** The tier of one row: server, then key, then section, then `advanced`. */

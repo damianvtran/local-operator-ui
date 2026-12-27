@@ -1,0 +1,17 @@
+{
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "cec6c7c3b706-vi",
+  "namespace": "ui.places",
+  "locale": "vi",
+  "status": "passed",
+  "result": "clean",
+  "sha256": {
+    "en": "e3b059bfa20f5c61e17228d130065ec7ce18a462728a88bf11ae64c9ef02c1bb",
+    "vi": "f58d0c1ba9743c6bde6eb709b5592e00066ada81e8bd596fa0584a1de4cab99c"
+  },
+  "findings": [],
+  "auditScope": "Stage U2 independent consolidated audit of ui.places (99 keys: 37 added, 2 changed EN values, 60 unchanged EN keys) for UI PR #2734 at fba1a036",
+  "auditorIdentity": "reviewer (team radientdev, independent Stage U2 auditor instance cec6c7c3b706, distinct from Stage U1 translator job 7421eb01218e)"
+}

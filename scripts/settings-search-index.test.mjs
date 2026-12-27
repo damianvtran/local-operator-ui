@@ -135,21 +135,40 @@ test("a registry synonym is indexed, and a missing or empty list changes nothing
 			s.key === key ? { ...s, synonyms: ["interwebs", "recollection"] } : s,
 		),
 	};
-	assert.ok(hasKey(buildRegistryEntries(withSynonym), "interwebs", key));
+	const synonymIndex = buildRegistryEntries(withSynonym);
+	assert.ok(hasKey(synonymIndex, "interwebs", key));
+	assert.ok(hasKey(synonymIndex, "recollection", key));
 	assert.equal(hasKey(registry, "interwebs", key), false);
+
+	// Default fixture synonyms are indexed corpus too: Location access ships
+	// `synonyms` in the registry payload, so it is pinned as a positive case.
+	assert.ok(
+		hasKey(registry, "gps", "privacy.location_access"),
+		"default registry synonyms on Location access are indexed",
+	);
+
 	const withEmpty = {
 		...payload,
 		settings: payload.settings.map((s) => ({ ...s, synonyms: [] })),
 	};
+	const withAbsent = {
+		...payload,
+		settings: payload.settings.map((s) => {
+			const { synonyms: _synonyms, ...rest } = s;
+			return rest;
+		}),
+	};
 	/*
 	 * The field is read with `?? []`, so absent and `[]` are the same corpus —
 	 * asserted on the folded fields rather than on a count, so a future field
-	 * cannot make them differ without failing here.
+	 * cannot make them differ without failing here. Both sides drop `synonyms`
+	 * because `payload` now ships default synonyms on the location rows.
 	 */
 	const emptyIndex = buildRegistryEntries(withEmpty);
-	assert.equal(emptyIndex.length, registry.length);
-	for (let i = 0; i < registry.length; i += 1) {
-		assert.deepEqual(emptyIndex[i].fields, registry[i].fields);
+	const absentIndex = buildRegistryEntries(withAbsent);
+	assert.equal(emptyIndex.length, absentIndex.length);
+	for (let i = 0; i < absentIndex.length; i += 1) {
+		assert.deepEqual(emptyIndex[i].fields, absentIndex[i].fields);
 	}
 });
 

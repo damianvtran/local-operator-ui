@@ -27,12 +27,15 @@ import {
 	DESKTOP_MACHINE_DETAIL,
 	DESKTOP_REFUSAL_CODE,
 	type DesktopRefusalCode,
+	MAPS_STATICMAP_MAX_BODY_BYTES,
+	MAPS_STATICMAP_MAX_RESPONSE_BYTES,
 	REQUEST_ID_PATTERN,
 	type VoiceRefusalCode,
 	desktopRefusalCodeForStatus,
 	isDesktopRefusalCode,
 	isServeReloadFence,
 	isVoiceRefusalCode,
+	mapsStaticMapRequestSchema,
 } from "../shared/desktop-contract";
 import { LINK_PREVIEW_ARTIFACT_ID } from "../shared/link-preview";
 
@@ -110,6 +113,7 @@ const TEAM_BRIDGE_ATTACHMENT_TYPES: ReadonlySet<string> = new Set([
 	"image/jpeg",
 ]);
 const MAX_DOWNLOAD_BYTES = 32 * 1024 * 1024;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
 
 const profileScope = z.string().regex(/^[a-f0-9]{64}$/);
 const profileFields = z
@@ -182,6 +186,16 @@ const mediaRequestSchema = z.discriminatedUnion("op", [
 		.object({
 			op: z.literal("speech.create"),
 			request: z.record(z.unknown()),
+		})
+		.strict(),
+	// Static Maps PNG bytes from `serve` `POST /v1/desktop/maps/staticmap` (explicit
+	// user Refresh-map click only): the bearer and Radient key stay server-side,
+	// and main hands the renderer only PNG bytes (never a signed upstream URL).
+	// Closed inner schema blocks caller-supplied URLs/headers/extra fields.
+	z
+		.object({
+			op: z.literal("maps.staticmap"),
+			request: mapsStaticMapRequestSchema,
 		})
 		.strict(),
 	z
@@ -778,6 +792,8 @@ function endpoint(request: DesktopMediaRequest): {
 			};
 		case "speech.create":
 			return { path: "/v1/tools/speech", method: "POST" };
+		case "maps.staticmap":
+			return { path: "/v1/desktop/maps/staticmap", method: "POST" };
 		case "speech.agent":
 			return { path: `/v1/agents/${request.agentId}/speech`, method: "POST" };
 		case "stt.transcribe":
@@ -1058,6 +1074,11 @@ function imageCacheAddress(
 	};
 }
 
+/** True iff a serialized staticmap JSON body fits the 16 KiB pre-IPC budget. */
+export function isStaticMapJsonWithinCap(json: string): boolean {
+	return Buffer.byteLength(json, "utf8") <= MAPS_STATICMAP_MAX_BODY_BYTES;
+}
+
 export async function requestDesktopMediaOutcome(
 	input: unknown,
 	// ArrayBuffer-backed by contract: `Blob`, which this relay builds the
@@ -1241,9 +1262,23 @@ export async function requestDesktopMediaOutcome(
 	) {
 		// A GET/DELETE carries no body; `fetch` rejects one on GET outright.
 		body = undefined;
-	} else if (request.op === "stt.session.create") {
+	} else if (
+		request.op === "stt.session.create" ||
+		request.op === "maps.staticmap"
+	) {
 		body = JSON.stringify(request.request ?? {});
 		contentType = "application/json";
+		if (request.op === "maps.staticmap" && !isStaticMapJsonWithinCap(body)) {
+			// Never sent: refuse oversized JSON on this side of the socket.
+			return {
+				response: {
+					status: 413,
+					kind: "error",
+					detail: "This map request is too large.",
+				},
+				answered: false,
+			};
+		}
 	} else if (request.op === "stt.session.complete") {
 		// Optional `chat_session_id` travels in the query string; no JSON body is contracted.
 		body = undefined;
@@ -1530,7 +1565,9 @@ export async function requestDesktopMediaOutcome(
 					: request.op === "stt.session.chunk" ||
 							request.op === "stt.session.complete"
 						? STT_SESSION_LONG_TIMEOUT_MS
-						: 120000,
+						: request.op === "maps.staticmap"
+							? 20_000
+							: 120000,
 			),
 		});
 		answered = true;
@@ -1553,6 +1590,73 @@ export async function requestDesktopMediaOutcome(
 			// Bounded and header-checked BEFORE anything is buffered (25 MiB lane).
 			return {
 				response: await readMemberFileAttachment(response),
+				answered: true,
+			};
+		}
+		if (request.op === "maps.staticmap") {
+			// Static Maps is a paid PNG-only relay: never forward HTML/SVG/JSON as an
+			// image, and never allocate an unbounded body before checking size.
+			const mime = responseType.split(";")[0].trim().toLowerCase();
+			const refuse = (status: number): DesktopMediaOutcome => ({
+				response: {
+					kind: "error",
+					status,
+					detail: "Static map request failed.",
+				},
+				answered: true,
+			});
+			if (!response.ok || mime !== "image/png" || !response.body) {
+				await response.body?.cancel().catch(() => undefined);
+				return refuse(
+					!response.ok && response.status >= 400 ? response.status : 502,
+				);
+			}
+			const contentLength = Number(response.headers.get("content-length"));
+			if (
+				Number.isFinite(contentLength) &&
+				contentLength > MAPS_STATICMAP_MAX_RESPONSE_BYTES
+			) {
+				await response.body.cancel().catch(() => undefined);
+				return refuse(502);
+			}
+			const reader = response.body.getReader();
+			const chunks: Uint8Array[] = [];
+			let length = 0;
+			let aborted = false;
+			try {
+				for (;;) {
+					const { done, value } = await reader.read();
+					if (done) break;
+					length += value.byteLength;
+					if (length > MAPS_STATICMAP_MAX_RESPONSE_BYTES) {
+						aborted = true;
+						break;
+					}
+					chunks.push(value);
+				}
+			} catch {
+				aborted = true;
+			} finally {
+				if (aborted) await reader.cancel().catch(() => undefined);
+				reader.releaseLock();
+			}
+			if (aborted || length < PNG_SIGNATURE.length) return refuse(502);
+			const data = new Uint8Array(length);
+			let offset = 0;
+			for (const chunk of chunks) {
+				data.set(chunk, offset);
+				offset += chunk.byteLength;
+			}
+			for (let i = 0; i < PNG_SIGNATURE.length; i++) {
+				if (data[i] !== PNG_SIGNATURE[i]) return refuse(502);
+			}
+			return {
+				response: {
+					kind: "bytes",
+					status: response.status,
+					mimeType: "image/png",
+					data,
+				},
 				answered: true,
 			};
 		}

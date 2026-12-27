@@ -96,6 +96,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { AgentMessagesStatus } from "../../../../../shared/agent-messages-contract";
 import type { BackendSettings } from "../../../../../shared/desktop-contract";
 import { consentBridge } from "../../../shared/analytics/use-telemetry-consent";
+import { hasElectronLocationTransport } from "../../../shared/api/local-operator/location-api";
 import {
 	MODEL_EFFORT_SETTING_KEY,
 	TEAM_BRIDGE_ENABLED_SETTING_KEY,
@@ -127,6 +128,7 @@ import { ComputerSettingsSection } from "./computer-settings-section";
 import { DefaultEffortSelect } from "./default-effort-select";
 import { ImportSettingsSection } from "./import-settings-section";
 import { GeneralLanguageSetting } from "./language-dialog";
+import { LocationPrivacyControls } from "./location-privacy-controls";
 import { PrivacySection } from "./privacy-section";
 
 import { AgentAvatarSizeSetting } from "./agent-avatar-size-setting";
@@ -1942,12 +1944,12 @@ export const SettingsPage: FC = () => {
 				</SettingsPanel>
 
 				{visiblePanelIds.has("privacy") && (
-					<SettingsPanel id="privacy" active={panel === "privacy"}>
-						{/*
-						 * Opt-in usage statistics (default off). In the System group,
-						 * ahead of updates, so the rail's order matches the document.
-						 */}
-						<PrivacySection />
+					<SettingsPanel
+						id="privacy"
+						active={panel === "privacy"}
+						title={settingsPanel("privacy").label}
+					>
+						<PrivacyPanelContent />
 					</SettingsPanel>
 				)}
 
@@ -2007,3 +2009,15 @@ export const SettingsPage: FC = () => {
 		</div>,
 	);
 };
+
+/**
+ * Privacy panel blocks. Location consent uses `require_desktop` IPC, so it mounts
+ * only when Electron's preload bridge is present (matching `PrivacySection`) —
+ * pure web never shows a dead consent panel and never auto-captures GPS in Phase 1.
+ */
+export const PrivacyPanelContent: FC = () => (
+	<>
+		<PrivacySection />
+		{hasElectronLocationTransport() ? <LocationPrivacyControls /> : null}
+	</>
+);

@@ -41,6 +41,41 @@ const SOURCE_LOCALE = "en";
  * a UI token. An entry here is a claim that gets reviewed, not a silencer.
  */
 const IDENTICAL_OK = new Map([
+	// SI unit symbols (`km`, and `mi` in Latin-script locales) are unit notation,
+	// not untranslated prose — same convention as `{value}%`. Scoped per locale to
+	// the languages whose native unit label is literally `km` / `mi`.
+	[
+		"fr:ui.places.distance_km",
+		"SI kilometre symbol km in French (km) — unit notation, not prose",
+	],
+	[
+		"es:ui.places.distance_km",
+		"SI kilometre symbol km in Spanish (km) — unit notation, not prose",
+	],
+	[
+		"pt:ui.places.distance_km",
+		"SI kilometre symbol km in Portuguese (km) — unit notation, not prose",
+	],
+	[
+		"ko:ui.places.distance_km",
+		"SI kilometre symbol km in Korean — Latin SI unit label, not English prose",
+	],
+	[
+		"vi:ui.places.distance_km",
+		"SI kilometre symbol km in Vietnamese (km) — unit notation, not prose",
+	],
+	[
+		"fr:ui.places.distance_mi",
+		"Mile symbol mi in French route distances — unit notation, not prose",
+	],
+	[
+		"es:ui.places.distance_mi",
+		"Mile symbol mi in Spanish route distances — unit notation, not prose",
+	],
+	[
+		"pt:ui.places.distance_mi",
+		"Mile symbol mi in Portuguese route distances — unit notation, not prose",
+	],
 	[
 		"fr:ui.chat.voice.controls_volume",
 		'French "Volume" is the same word as English (a shared cognate; the voice strip\'s volume slider label, audited). Scoped to fr: every other locale must differ.',
@@ -3255,6 +3290,114 @@ const IDENTICAL_OK = new Map([
 	[
 		"zh-CN:ui.roles.librarian",
 		'Role title Librarian in Latin script for zh-CN per core wire.settings.librarian.title on origin/main ("Librarian" in zh-CN) and audited mobile.roles.librarian (DeepSeek audit 7c9677b3872c, 0 blocker/0 major). Scoped to zh-CN only.',
+	],
+	[
+		"ar:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in ar: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"es:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in es: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"fr:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in fr: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"hi:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in hi: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"ko:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in ko: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"pt:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in pt: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"ru:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in ru: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"uk:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in uk: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"ur:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in ur: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"vi:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in vi: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"zh-CN:ui.places.travel_chip",
+		"Pure ICU token template {mode} · {duration} in zh-CN: mode and duration arguments are already localized by modeLabelFor and formatDurationSecondsLocalized; middle-dot separator carries no English prose.",
+	],
+	[
+		"es:ui.places.distance_m",
+		"SI meter symbol m in es unit notation ({value} m), matching the locale's audited Latin m/km symbol convention; unit symbol, not English prose.",
+	],
+	[
+		"fr:ui.places.distance_m",
+		"SI meter symbol m in fr unit notation ({value} m), matching the locale's audited Latin m/km symbol convention; unit symbol, not English prose.",
+	],
+	[
+		"ko:ui.places.distance_m",
+		"SI meter symbol m in ko unit notation ({value} m), matching the locale's audited Latin m/km symbol convention and already-exempt distance_km which uses km in ko; unit symbol, not English prose.",
+	],
+	[
+		"pt:ui.places.distance_m",
+		"SI meter symbol m in pt unit notation ({value} m), matching the locale's audited Latin m/km symbol convention; unit symbol, not English prose.",
+	],
+	[
+		"vi:ui.places.distance_m",
+		"SI meter symbol m in vi unit notation ({value} m), matching the locale's audited Latin m/km symbol convention and already-exempt distance_km which uses km in vi; unit symbol, not English prose.",
+	],
+	[
+		"es:ui.places.duration_hour",
+		"Hour unit symbol h in es compact duration {hours} h — international/SI-derived time symbol used in es unit notation, not untranslated English prose.",
+	],
+	[
+		"fr:ui.places.duration_hour",
+		"Hour unit symbol h in fr compact duration {hours} h — international/SI-derived time symbol used in fr unit notation, not untranslated English prose.",
+	],
+	[
+		"pt:ui.places.duration_hour",
+		"Hour unit symbol h in pt compact duration {hours} h — international/SI-derived time symbol used in pt unit notation, not untranslated English prose.",
+	],
+	[
+		"es:ui.places.duration_min",
+		"Minute unit symbol min in es compact duration {min} min — international unit symbol used in es unit notation, not untranslated English prose.",
+	],
+	[
+		"fr:ui.places.duration_min",
+		"Minute unit symbol min in fr compact duration {min} min — international unit symbol used in fr unit notation, not untranslated English prose.",
+	],
+	[
+		"pt:ui.places.duration_min",
+		"Minute unit symbol min in pt compact duration {min} min — international unit symbol used in pt unit notation, not untranslated English prose.",
+	],
+	[
+		"es:ui.places.duration_s",
+		"Second unit symbol s in es compact duration {s} s — SI unit symbol used in es unit notation, not untranslated English prose.",
+	],
+	[
+		"fr:ui.places.duration_s",
+		"Second unit symbol s in fr compact duration {s} s — SI unit symbol used in fr unit notation, not untranslated English prose.",
+	],
+	[
+		"pt:ui.places.duration_s",
+		"Second unit symbol s in pt compact duration {s} s — SI unit symbol used in pt unit notation, not untranslated English prose.",
+	],
+	[
+		"es:ui.places.duration_hour_min",
+		"Hour and minute unit symbols h and min in es duration template {hours} h {min} min — matches this locale's duration_hour and duration_min symbol notation.",
+	],
+	[
+		"pt:ui.places.duration_hour_min",
+		"Hour and minute unit symbols h and min in pt duration template {hours} h {min} min — matches this locale's duration_hour and duration_min symbol notation.",
 	],
 ]);
 

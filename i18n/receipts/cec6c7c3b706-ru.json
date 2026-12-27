@@ -1,0 +1,26 @@
+{
+  "auditor": "i18n-auditor",
+  "agent": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "cec6c7c3b706-ru",
+  "namespace": "ui.places",
+  "locale": "ru",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "e3b059bfa20f5c61e17228d130065ec7ce18a462728a88bf11ae64c9ef02c1bb",
+    "ru": "971e888d5533f879f41165aab73b16a1384e48b0c712aa19cd5375046cb0e6f5"
+  },
+  "findings": [
+    {
+      "id": "U2-RU-N1",
+      "severity": "NIT",
+      "key": "ui.places.status.network_area_unavailable",
+      "current": "Приблизительный сетевой адрес местоположения для этого запроса недоступен. Вы можете искать вокруг известного района или адреса.",
+      "problem": "'сетевой адрес' is the set Russian term for a network address (e.g. IP address) and reads awkwardly before 'местоположения'; sibling network_approx_label in this namespace renders approximate network location as 'Примерное местоположение по сети'. Approximate (not GPS/precise) character and fallback guidance survive intact.",
+      "suggested": "Приблизительное местоположение по сети для этого запроса недоступно. Вы можете искать вокруг известного района или адреса."
+    }
+  ],
+  "auditScope": "Stage U2 independent consolidated audit of ui.places (99 keys: 37 added, 2 changed EN values, 60 unchanged EN keys) for UI PR #2734 at fba1a036",
+  "auditorIdentity": "reviewer (team radientdev, independent Stage U2 auditor instance cec6c7c3b706, distinct from Stage U1 translator job 7421eb01218e)"
+}

@@ -1,0 +1,21 @@
+{
+  "agent": "translation-auditor",
+  "auditor": "translation-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "4b3920e0d76e-zh-CN",
+  "namespace": "ui.places",
+  "locale": "zh-CN",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+    "zh-CN": "5e2a8daf42f53dcde861f7e13e48ce2f6077a82fc776b73205882479a4a8eec7"
+  },
+  "findings": [
+    {
+      "severity": "NIT",
+      "key": "ui.places.pending_capturing_gps",
+      "note": "Typography nit when fallback target is used (derived by substituting pending_default_target \"你的设备\"): template spaces around {target} render \"正在获取 你的设备 的 GPS…\" (space before 的), plus \"正在向 你的设备 请求位置…\" (pending_awaiting_os) and \"正在搜索 你的设备 附近的地点…\" (pending_querying_places). Spaces look fine for Latin target_label like \"Damian's iPhone\" but sit awkwardly around CJK 的 / 附近. Optional fix dropping inner template spaces: \"正在获取{target}的 GPS…\", \"正在向{target}请求位置…\", \"正在搜索{target}附近的地点…\"."
+    }
+  ]
+}

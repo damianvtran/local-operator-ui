@@ -7109,6 +7109,58 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 				.strict(),
 		})
 		.strict(),
+	/*
+	 * Location consent, session cancel/fix bridge ops and Maps detail refresh.
+	 * All hit `serve` `require_desktop` routes; main's relay holds the credential
+	 * and Radient tokens never enter this renderer. Phase 1 capture surfaces are
+	 * native `local_mac` and `mobile` only: renderer never mints `device_gps`
+	 * consent receipts (`location.consent.update` is `network_approx`-only), and
+	 * cancels go through `location.cancel` (`/v1/desktop/location-cancel`).
+	 */
+	z
+		.object({ op: z.literal("location.consent.get") })
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.consent.update"),
+			scope: z.literal("network_approx"),
+			enabled: z.boolean(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.consent.revoke"),
+			device_id: z.string().min(1).max(128).optional(),
+			block_all: z.boolean(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.sessionFix"),
+			sessionId: z.string().min(1).max(128),
+			request_id: z.string().min(1).max(128),
+			nonce: z.string().regex(/^[a-f0-9]{64}$/),
+			lat: z.number().min(-90).max(90),
+			lng: z.number().min(-180).max(180),
+			accuracy_m: z.number().min(0).max(100_000),
+			recorded_at_ms: z.number().int().positive(),
+			source: z.literal("browser_geolocation"),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("location.cancel"),
+			session_id: z.string().min(1).max(128),
+			request_id: z.string().min(1).max(128),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("maps.details"),
+			place_id: z.string().regex(/^[A-Za-z0-9_:-]{1,128}$/),
+			detail: z.enum(["pro", "rich", "address"]),
+		})
+		.strict(),
 ]);
 
 /**
@@ -10305,6 +10357,123 @@ export type DesktopOwnerAuditAttachmentScope = {
 	expectedAccountId: string;
 };
 
+export const MAPS_STATICMAP_MAX_BODY_BYTES = 16_384;
+export const MAPS_STATICMAP_MAX_RESPONSE_BYTES = 2_500_000;
+
+const staticMapLatSchema = z.number().min(-90).max(90);
+const staticMapLngSchema = z.number().min(-180).max(180);
+const mapsStaticCenterSchema = z
+	.object({ lat: staticMapLatSchema, lng: staticMapLngSchema })
+	.strict();
+const mapsStaticMarkerSchema = z
+	.object({
+		lat: staticMapLatSchema,
+		lng: staticMapLngSchema,
+		color: z.string().min(1).max(16).optional(),
+		label: z
+			.string()
+			.regex(/^[A-Z0-9]$/)
+			.optional(),
+	})
+	.strict();
+const mapsStaticWaypointSchema = z
+	.object({
+		lat: staticMapLatSchema.optional(),
+		lng: staticMapLngSchema.optional(),
+		place_id: z
+			.string()
+			.regex(/^[A-Za-z0-9_:-]{1,128}$/)
+			.optional(),
+		address: z.string().min(1).max(256).optional(),
+	})
+	.strict()
+	.superRefine((wp, ctx) => {
+		const hasLat = wp.lat !== undefined;
+		const hasLng = wp.lng !== undefined;
+		const hasPlace =
+			typeof wp.place_id === "string" && wp.place_id.trim() !== "";
+		const hasAddr = typeof wp.address === "string" && wp.address.trim() !== "";
+		if (hasLat !== hasLng) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: "waypoint lat and lng must be supplied together", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+		const kinds = (hasLat ? 1 : 0) + (hasPlace ? 1 : 0) + (hasAddr ? 1 : 0);
+		if (kinds === 0) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: "waypoint requires coordinates, place_id, or address", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		} else if (kinds > 1) {
+			// Go's validateWaypoint accepts exactly one waypoint kind; fail before IPC
+			// rather than pay a 400 round-trip on a malformed route overlay.
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message:
+					"waypoint must specify exactly one of {lat,lng}, place_id, or address", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+	});
+const mapsStaticRouteSchema = z
+	.object({
+		origin: mapsStaticWaypointSchema,
+		destination: mapsStaticWaypointSchema,
+		travel_mode: z.enum(["DRIVE", "WALK", "BICYCLE", "TRANSIT"]).optional(),
+	})
+	.strict();
+
+/**
+ * Closed `POST /v1/desktop/maps/staticmap` body shared by main's media relay and
+ * the renderer's `DesktopMediaRequest` type so main's `.strict()` validation and
+ * renderer compile-time types can never drift. Mirrors agent-server's
+ * `MapsStaticMapRequest` (`size`, `maptype`, `center`, `zoom`, `markers`,
+ * `route`, `language`, `region` — no `scale`/`format`/unknown keys) and its
+ * `center` <-> `zoom` and non-empty marker/route/center invariants.
+ */
+export const mapsStaticMapRequestSchema = z
+	.object({
+		size: z.enum(["compact", "card", "wide"]).optional(),
+		maptype: z.literal("roadmap").optional(),
+		center: mapsStaticCenterSchema.optional(),
+		zoom: z.number().int().min(1).max(20).optional(),
+		markers: z.array(mapsStaticMarkerSchema).max(8).optional(),
+		route: mapsStaticRouteSchema.optional(),
+		language: z.string().min(1).max(16).optional(),
+		region: z.string().min(1).max(8).optional(),
+	})
+	.strict()
+	.superRefine((req, ctx) => {
+		if (req.center && req.zoom === undefined) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["zoom"],
+				message: "zoom is required when center is present", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+		if (!req.center && req.zoom !== undefined) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["zoom"],
+				message: "zoom requires center", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+		if (
+			!req.center &&
+			!req.route &&
+			(!req.markers || req.markers.length === 0)
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["markers"],
+				message:
+					"staticmap requires at least one marker, route, or center+zoom", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+	});
+
+export type MapsStaticMapRequest = z.infer<typeof mapsStaticMapRequestSchema>;
+
 export type DesktopMediaRequest =
 	| ({
 			op: "team_bridge.owner_audit.attachment";
@@ -10313,6 +10482,7 @@ export type DesktopMediaRequest =
 			mode?: "image" | "file";
 	  } & DesktopOwnerAuditAttachmentScope)
 	| { op: "speech.create"; request: Record<string, unknown> }
+	| { op: "maps.staticmap"; request: MapsStaticMapRequest }
 	| { op: "speech.agent"; agentId: string; request: Record<string, unknown> }
 	| {
 			op: "transcription.create" | "stt.transcribe";
@@ -15145,6 +15315,57 @@ export function desktopEndpoint(request: DesktopRequest): {
 			};
 		case "settings.reset":
 			return { path: `/v1/settings/${request.key}/reset`, method: "POST" };
+		case "location.consent.get":
+			return { path: "/v1/desktop/location-consent", method: "GET" };
+		case "location.consent.update":
+			return {
+				path: "/v1/desktop/location-consent",
+				method: "POST",
+				body: {
+					scope: request.scope,
+					enabled: request.enabled,
+				},
+			};
+		case "location.consent.revoke":
+			return {
+				path: "/v1/desktop/location-consent/revoke",
+				method: "POST",
+				body: {
+					...(request.device_id !== undefined
+						? { device_id: request.device_id }
+						: {}),
+					block_all: request.block_all,
+				},
+			};
+		case "location.sessionFix":
+			return {
+				path: `/v1/desktop/sessions/${encodeURIComponent(request.sessionId)}/location`,
+				method: "POST",
+				body: {
+					request_id: request.request_id,
+					nonce: request.nonce,
+					lat: request.lat,
+					lng: request.lng,
+					accuracy_m: request.accuracy_m,
+					recorded_at_ms: request.recorded_at_ms,
+					source: request.source,
+				},
+			};
+		case "location.cancel":
+			return {
+				path: "/v1/desktop/location-cancel",
+				method: "POST",
+				body: {
+					session_id: request.session_id,
+					request_id: request.request_id,
+				},
+			};
+		case "maps.details":
+			return {
+				path: "/v1/desktop/maps/details",
+				method: "POST",
+				body: { place_id: request.place_id, detail: request.detail },
+			};
 		/*
 		 * The synthesis availability report. A plain GET with no query at all: the
 		 * resolver reads this machine's credential store, so there is no parameter a

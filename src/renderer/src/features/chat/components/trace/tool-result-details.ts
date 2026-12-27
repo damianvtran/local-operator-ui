@@ -108,6 +108,128 @@ function videoStatusDetails(
 	};
 }
 
+/* `places_card` v1 keys (`IMPLEMENTATION-ADDENDUM-P3` §8). Only these cross into
+ * transcript `record.details` — never arbitrary upstream fields. */
+const PLACES_DETAIL_KEYS = [
+	"kind",
+	"version",
+	"action",
+	"state",
+	"status",
+	"message",
+	"target_label",
+	"request_id",
+	"location_origin",
+	"origin_kind",
+	"accuracy_note",
+	"results",
+	"routes",
+	"modes_failed",
+	"matrix",
+	"warnings",
+	"tts_safe",
+	"voice_hint",
+	"cost",
+	"cost_usd",
+	"attribution",
+	"data_providers",
+	"map_image",
+	"card_stub",
+	"place_ids",
+	"elapsed_s",
+] as const;
+
+const PLACES_DETAILS_MAX_BYTES = 512 * 1024;
+
+function isPlacesDetailsLike(
+	value: Record<string, unknown> | null | undefined,
+): boolean {
+	if (!value) return false;
+	return (
+		value.kind === "places_card" ||
+		Array.isArray(value.results) ||
+		Array.isArray(value.routes) ||
+		Array.isArray(value.place_ids) ||
+		"location_progress" in value
+	);
+}
+
+/**
+ * `places` tool result + `AgentToolUpdate` partial carrier. Live partials put
+ * `location_progress` on `partial.details` (`AgentToolUpdate.details`), while
+ * settled results put `places_card` fields on `result.details`. Admit both into
+ * one merged record: canonical `location_progress` AND `partial.location_progress`
+ * are populated so existing readers of either find the same object.
+ */
+export function preferPlacesToolDetails(
+	raw: Record<string, unknown>,
+	previous: Record<string, unknown> | null | undefined,
+): Record<string, unknown> | null {
+	const fromNested =
+		raw.details &&
+		typeof raw.details === "object" &&
+		!Array.isArray(raw.details)
+			? (raw.details as Record<string, unknown>)
+			: null;
+	const candidate =
+		fromNested &&
+		(fromNested.kind === "places_card" ||
+			"results" in fromNested ||
+			"location_progress" in fromNested ||
+			"partial" in fromNested ||
+			"state" in fromNested)
+			? fromNested
+			: raw;
+
+	const nestedProgress =
+		candidate.partial &&
+		typeof candidate.partial === "object" &&
+		!Array.isArray(candidate.partial) &&
+		(candidate.partial as Record<string, unknown>).location_progress &&
+		typeof (candidate.partial as Record<string, unknown>).location_progress ===
+			"object"
+			? ((candidate.partial as Record<string, unknown>)
+					.location_progress as Record<string, unknown>)
+			: null;
+	const topProgress =
+		candidate.location_progress &&
+		typeof candidate.location_progress === "object" &&
+		!Array.isArray(candidate.location_progress)
+			? (candidate.location_progress as Record<string, unknown>)
+			: null;
+	const progress = topProgress ?? nestedProgress;
+
+	const base = isPlacesDetailsLike(previous) ? previous : null;
+	const next: Record<string, unknown> = base ? { ...base } : {};
+	let touched = false;
+	for (const key of PLACES_DETAIL_KEYS) {
+		if (key in candidate) {
+			next[key] = candidate[key];
+			touched = true;
+		}
+	}
+	if (progress && typeof progress.phase === "string") {
+		next.location_progress = progress;
+		next.partial = { location_progress: progress };
+		touched = true;
+	}
+	if (!touched) return previous ?? null;
+	try {
+		if (
+			new TextEncoder().encode(JSON.stringify(next)).byteLength >
+			PLACES_DETAILS_MAX_BYTES
+		) {
+			return previous ?? null;
+		}
+	} catch {
+		return previous ?? null;
+	}
+	if (previous && JSON.stringify(previous) === JSON.stringify(next)) {
+		return previous;
+	}
+	return next;
+}
+
 /**
  * Live settle and cold history must admit the same bounded metadata. Keeping this
  * below the view-model layer avoids pulling card/i18n rendering into the reducer.
@@ -122,6 +244,9 @@ export function preferToolResultDetails(
 ): Record<string, unknown> | null {
 	if (details && typeof details === "object" && !Array.isArray(details)) {
 		const raw = details as Record<string, unknown>;
+		if (toolName === "places") {
+			return preferPlacesToolDetails(raw, previous);
+		}
 		// Bounded, allowlisted `computer` tool error handoff receipt (live +
 		// cold history reload). Non-approvable refusals (`hard_denied_surface`,
 		// generic errors, non-error calls, foreign tools, oversized payloads)

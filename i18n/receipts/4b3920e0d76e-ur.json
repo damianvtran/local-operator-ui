@@ -1,0 +1,21 @@
+{
+  "agent": "translation-auditor",
+  "auditor": "translation-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "4b3920e0d76e-ur",
+  "namespace": "ui.places",
+  "locale": "ur",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "sha256": {
+    "en": "c9889e3f3dcbbaa01f6a61a99f76072c5b91c0c62c31bb861db4b7888c4a5544",
+    "ur": "92ee2a4631ae7f258c8dd3ae8078bea4284d614616830caf6f8a3d80d8b88120"
+  },
+  "findings": [
+    {
+      "severity": "MINOR",
+      "key": "ui.places.pending_default_target",
+      "note": "Cross-key case mismatch with {target} postpositional frames (derived by substituting fallback into progressLabelFor strings): direct case \"آپ کا آلہ\" yields \"آپ کا آلہ سے مقام کی درخواست ہو رہی ہے…\" (pending_awaiting_os and pending_capturing_gps with سے) and \"آپ کا آلہ کے قریب مقامات تلاش ہو رہے ہیں…\" (pending_querying_places with کے قریب), where Urdu postpositions require oblique possessive آپ کے and oblique noun آلے. Meaning stays clear, placeholder/ICU intact. One-key fix: set ui.places.pending_default_target to oblique \"آپ کے آلے\" — it renders grammatical \"آپ کے آلے سے\" and \"آپ کے آلے کے قریب\", and is only interpolated into {target} in progressLabelFor (never standalone)."
+    }
+  ]
+}
