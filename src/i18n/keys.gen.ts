@@ -10102,6 +10102,8 @@ export type MessageParams = {
 	"ui.chat.pickers.usage_view.run_rate_key_hint": undefined;
 	"ui.chat.pickers.usage_view.run_rate_per_day_amount": { amount: string };
 	"ui.chat.pickers.usage_view.run_rate_per_month_amount": { amount: string };
+	"ui.chat.pickers.usage_view.runout_eta": { value: string };
+	"ui.chat.pickers.usage_view.runout_hint": undefined;
 	"ui.chat.pickers.usage_view.spend_run_rates": undefined;
 	"ui.chat.pickers.usage_view.usage_unavailable": undefined;
 	"ui.chat.pickers.usage_view.within_limit": undefined;

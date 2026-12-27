@@ -8231,31 +8231,32 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "25fb8a92114f671bc877b0e9c9fa8d275e59f9e74d8844da678521a769b9186d",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "cb44c991c669e24f803a0810d75933c325808bb8992c0ff0716c52bcc9a4dc5f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-es",
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-es",
+					"instance": "i18n-auditor-runout-e2be7ca2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-es.json",
-					"receipt_sha256": "89259c7299b6f14284be811888383ac49cbb13eb483f846de50ea67ad980a51e",
-					"scope": "Nine-key PR #2723 delta (es): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and es style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): tú register, Gasto matches analytics & OpenRouter verbatim, /día & /mes match vault, ICU/placeholders & NFC verified. Receipt 74e8063c46eb-rr-es."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-es.json",
+					"receipt_sha256": "154b307ac73ca98dc8fb11ef07f9733b147196896098c32754383fd1613e36b0",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 85.80px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -8533,6 +8534,30 @@
 							"receipt_sha256": "7c77992b684d32fce747e97767a2bf1187ae4cf24eb8ec784bfa1930c6470550",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (384.78/217.35). NIT: 'tambien' dropped from set_current_default to fit; action intact."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "25fb8a92114f671bc877b0e9c9fa8d275e59f9e74d8844da678521a769b9186d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-es.json",
+							"receipt_sha256": "89259c7299b6f14284be811888383ac49cbb13eb483f846de50ea67ad980a51e",
+							"scope": "Nine-key PR #2723 delta (es): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and es style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): tú register, Gasto matches analytics & OpenRouter verbatim, /día & /mes match vault, ICU/placeholders & NFC verified. Receipt 74e8063c46eb-rr-es."
 						}
 					],
 					"status": "audited"
@@ -31708,31 +31733,32 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "6d33a220ae93bd008b618e4ea2ac3bc3a44ac4d6dfd6c8b5c3db5b9e55331760",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "38c466911ca62881a6d8b214390c0e8941347f02275a4c617c76f8e4f5b01223",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Remediated 2 MINOR orthography findings (Éstimé -> Estimé in usage_view.run_rate_key_hint and run_rate_account_hint) from audit 74e8063c46eb-rr-fr; other keys unchanged. Awaiting independent i18n-auditor re-audit."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-fr",
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "641015b900fc-rr2-fr",
+					"instance": "i18n-auditor-runout-e2be7ca2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/641015b900fc-rr2-fr.json",
-					"receipt_sha256": "407b1e7e2fb68ca333c6722aaf4b1b0bb2820023006bb64ceaafe38a8969d95e",
-					"scope": "Re-audit of 2 corrected fr run_rate_*_hint values (delta from 74e8063c46eb-rr-fr)",
-					"note": "Re-audit clean: 'Estimé' (not 'Éstimé') verified in run_rate_key_hint and run_rate_account_hint; meaning vs en source, vous register, U+2019 apostrophe, NFC, 0-placeholder parity OK. 0 blocker, 0 major, 0 minor, 0 nit. Receipt 641015b900fc-rr2-fr."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-fr.json",
+					"receipt_sha256": "e2c466074e093b53d4c9b3f8b49a00d9b435eb4fdfdd884ceb68cbbdfb10a6cf",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 79.20px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -32129,6 +32155,30 @@
 							"receipt_sha256": "974687ff34c2c9180974c6bf216ef9f9c2c4cb8c040409f3b7c55887d92f6fd4",
 							"scope": "Nine-key PR #2723 delta (fr): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and fr style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
 							"note": "2 MINOR orthography: 'Éstimé' -> 'Estimé' in run_rate_key_hint & run_rate_account_hint (stray acute on initial E; meaning/vous register intact). 0 BLOCKER/MAJOR; ICU/placeholders, NFC, key_spend verbatim, /jour & /mois OK. Receipt 74e8063c46eb-rr-fr."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "6d33a220ae93bd008b618e4ea2ac3bc3a44ac4d6dfd6c8b5c3db5b9e55331760",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "641015b900fc-rr2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/641015b900fc-rr2-fr.json",
+							"receipt_sha256": "407b1e7e2fb68ca333c6722aaf4b1b0bb2820023006bb64ceaafe38a8969d95e",
+							"scope": "Re-audit of 2 corrected fr run_rate_*_hint values (delta from 74e8063c46eb-rr-fr)",
+							"note": "Re-audit clean: 'Estimé' (not 'Éstimé') verified in run_rate_key_hint and run_rate_account_hint; meaning vs en source, vous register, U+2019 apostrophe, NFC, 0-placeholder parity OK. 0 blocker, 0 major, 0 minor, 0 nit. Receipt 641015b900fc-rr2-fr."
 						}
 					],
 					"status": "audited"
@@ -55546,31 +55596,32 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "453c4652cf25a3ffc7f3a4ed3be17d734437458a2bf3ee4335ed5d4bbc59bfbd",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "cc30b804492377c97c5c65fb0818179bacfc9375905d5529dc3f3d7b82ed778a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-hi",
+				"note": "Translated 2 new usage_view quota run-out keys; '~{value} में समाप्त' uses locale {value} में postposition order and fits 104px (~92px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-hi",
+					"instance": "i18n-auditor-runout-e2be7ca2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-hi.json",
-					"receipt_sha256": "f200fd3ccc3204c8bb7fcc692e0262448c40907e90f37adfdacae1d413779b47",
-					"scope": "Nine-key PR #2723 delta (hi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and hi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): खर्च की दर explicit rate, उपयोग glossary, Danda । & ASCII comma per hi.md, कुंजी का खर्च verbatim, /दिन & /माह match vault. Receipt 74e8063c46eb-rr-hi."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-hi.json",
+					"receipt_sha256": "3776aeb37725fb67d2202df2716e9f9fd347e3d34b401f07f14531c7b0afc735",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.20px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -55919,6 +55970,30 @@
 							"receipt_sha256": "77718f27c16338405ccec5ac4f2e954cc987c62fe924660ce78abac939138202",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Unchanged since b5bf30f79c; re-measured 245.84/138.88 px against the narrower 396/228 px switch-row label boxes. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "453c4652cf25a3ffc7f3a4ed3be17d734437458a2bf3ee4335ed5d4bbc59bfbd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-hi.json",
+							"receipt_sha256": "f200fd3ccc3204c8bb7fcc692e0262448c40907e90f37adfdacae1d413779b47",
+							"scope": "Nine-key PR #2723 delta (hi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and hi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): खर्च की दर explicit rate, उपयोग glossary, Danda । & ASCII comma per hi.md, कुंजी का खर्च verbatim, /दिन & /माह match vault. Receipt 74e8063c46eb-rr-hi."
 						}
 					],
 					"status": "audited"
@@ -78955,31 +79030,32 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "66118134ce4e174d2e29a1c1e30e19fa8c7d28b81be7045fac126984e84fd7e7",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "56d9b15454f49abf2e21ca3975bd0ce1da0842f32ee176bb8633df2b2654b437",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-ru",
+				"note": "Translated 2 new usage_view quota run-out keys; compact 'до нуля ~' lead-in sized for 104px mono ('исчерпан ~' is 106px). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-ru",
+					"instance": "i18n-auditor-runout-e2be7ca2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-ru.json",
-					"receipt_sha256": "6c1cc42c4496fef67ea9f447b5d1501331870ba5ecc6ace55b25f63c54404479",
-					"scope": "Nine-key PR #2723 delta (ru): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ru style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): темп расходов idiomatic, /день & /мес. match vault verbatim, Ваш label-initial case OK & вашего lowercase, lowercase вы rules followed. Receipt 74e8063c46eb-rr-ru."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ru.json",
+					"receipt_sha256": "d59a695e284013448fcb08c6e79e6e4adc1c71ecfef25680c69208d65bffda50",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -79330,6 +79406,30 @@
 							"receipt_sha256": "9edbc512f0f5defcaee18988d4a7d8fce7a4c5d050e7e78cb7a0ab48edaac422",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (388.88/223.94). NIT: 'Takzhe' (also) dropped from set_current_default to fit; action intact."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "66118134ce4e174d2e29a1c1e30e19fa8c7d28b81be7045fac126984e84fd7e7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-ru.json",
+							"receipt_sha256": "6c1cc42c4496fef67ea9f447b5d1501331870ba5ecc6ace55b25f63c54404479",
+							"scope": "Nine-key PR #2723 delta (ru): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ru style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): темп расходов idiomatic, /день & /мес. match vault verbatim, Ваш label-initial case OK & вашего lowercase, lowercase вы rules followed. Receipt 74e8063c46eb-rr-ru."
 						}
 					],
 					"status": "audited"
@@ -102468,31 +102568,32 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "8fa4cabff56f4af56d857ed01ea71812ecc8a36d64d74981ce6ef87ae4f6eb41",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "192f76af45ab8aa3f2a508dd0a8d5267e254d91d2d0e50eea4c29ec0f72c2b72",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-ur",
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-ur",
+					"instance": "i18n-auditor-runout-e2be7ca2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-ur.json",
-					"receipt_sha256": "89a4486513b0e70d357db87c24218f210f3d6144a34f23b521be90b49458780f",
-					"scope": "Nine-key PR #2723 delta (ur): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ur style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): اوسط روزانہ خرچ matches sidecar 'average daily spend rate' + روزانہ خرچ; ، and ۔ per ur.md; zero manual bidi; translate()+fribidi RTL order OK. Receipt 74e8063c46eb-rr-ur."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ur.json",
+					"receipt_sha256": "2c3572d181e0bfe040da4bcd96609ecad670eb6a6995de378dc22af04d0a6d3f",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -102843,6 +102944,30 @@
 							"receipt_sha256": "8a7ecf1f309ceb4d9f28db2d8dd68ec93607e73f52a6d8f1d990c0dfd6e0d902",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Unchanged since b5bf30f79c; re-measured 293.80/174.09 px against the narrower 396/228 px switch-row label boxes. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "8fa4cabff56f4af56d857ed01ea71812ecc8a36d64d74981ce6ef87ae4f6eb41",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-ur.json",
+							"receipt_sha256": "89a4486513b0e70d357db87c24218f210f3d6144a34f23b521be90b49458780f",
+							"scope": "Nine-key PR #2723 delta (ur): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ur style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): اوسط روزانہ خرچ matches sidecar 'average daily spend rate' + روزانہ خرچ; ، and ۔ per ur.md; zero manual bidi; translate()+fribidi RTL order OK. Receipt 74e8063c46eb-rr-ur."
 						}
 					],
 					"status": "audited"
@@ -125901,31 +126026,32 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "58233a28f1c036101c5f6dc3d7fe012e69da3c5342941134376bb531498d3825",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "803056fb7cfaae5cb5ec34d5b80a049881b53045d39cc722d3b4c2b756aa8d50",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-vi",
+				"note": "Translator audit remediation: applied auditor-verified capitalization fix for runout_hint."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-vi",
+					"instance": "i18n-auditor-runout-e2be7ca2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-vi.json",
-					"receipt_sha256": "f990168150131fbab431f226eb7a1a8a9fd15be7c5bb6ae6b8e5d9df825b8666",
-					"scope": "Nine-key PR #2723 delta (vi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and vi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): Chi tiêu matches OpenRouter card verbatim, NFC + khóa tone-mark rule OK, lượng sử dụng glossary, /ngày & /tháng match vault. Receipt 74e8063c46eb-rr-vi."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-vi.json",
+					"receipt_sha256": "8323174b4037a4916f4b9124e1561bdb9229b6664f1e701ef81a016257166d0c",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -126292,6 +126418,30 @@
 							"receipt_sha256": "21f5de4252a7b8a1a164f8bb7550217bddfa6cd5415d49fb96e0589d1d6e5f51",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Unchanged since b5bf30f79c; re-measured 378.49/207.22 px against the narrower 396/228 px switch-row label boxes. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "58233a28f1c036101c5f6dc3d7fe012e69da3c5342941134376bb531498d3825",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-vi.json",
+							"receipt_sha256": "f990168150131fbab431f226eb7a1a8a9fd15be7c5bb6ae6b8e5d9df825b8666",
+							"scope": "Nine-key PR #2723 delta (vi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and vi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): Chi tiêu matches OpenRouter card verbatim, NFC + khóa tone-mark rule OK, lượng sử dụng glossary, /ngày & /tháng match vault. Receipt 74e8063c46eb-rr-vi."
 						}
 					],
 					"status": "audited"
@@ -150082,31 +150232,32 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "4c94cb64a56b6ed8efe9074e1a842f2b7013c0f6a3eaaad2c22b710a59a9a839",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "ebae7e7058839c530f6d4d8b257ef69fd407d08aa973cfc150d8071017b12395",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-zh-CN",
+				"note": "Translated 2 new usage_view quota run-out keys; '~{value}后耗尽' matches locale {countdown}后… pattern and fits 104px (~79px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-zh-CN",
+					"instance": "i18n-auditor-runout-e2be7ca2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-zh-CN.json",
-					"receipt_sha256": "2ba1fa407283058cb744ce084aa252c00537e8ea0cd2fb94c819574aaa69349a",
-					"scope": "Nine-key PR #2723 delta (zh-CN): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and zh-CN style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): compact 日均/月均支出速率 per sidecar, 你 register, no spaces around Latin API per guide, 密钥支出 verbatim, 。 on sentences only. Receipt 74e8063c46eb-rr-zh-CN."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-zh-CN.json",
+					"receipt_sha256": "e41af4b04b1792023aef1c5c482a5213e9c3078e9258f5f7815a0f1870b38919",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 79.93px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -150473,6 +150624,30 @@
 							"receipt_sha256": "e16c5f170a36d5fe668a0aa180cca91d6220e56d3690666830a7720ff8b5c4a4",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Unchanged since b5bf30f79c; re-measured 214.74/120.80 px against the narrower 396/228 px switch-row label boxes. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "4c94cb64a56b6ed8efe9074e1a842f2b7013c0f6a3eaaad2c22b710a59a9a839",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-zh-CN.json",
+							"receipt_sha256": "2ba1fa407283058cb744ce084aa252c00537e8ea0cd2fb94c819574aaa69349a",
+							"scope": "Nine-key PR #2723 delta (zh-CN): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and zh-CN style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): compact 日均/月均支出速率 per sidecar, 你 register, no spaces around Latin API per guide, 密钥支出 verbatim, 。 on sentences only. Receipt 74e8063c46eb-rr-zh-CN."
 						}
 					],
 					"status": "audited"
@@ -171542,31 +171717,32 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "d0a66bb8c0d2b1bcef40efb037c1464a3c736b393840d15f9f60b524b9e71774",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "ea126113f34b8d90c42a5a9fafe229519707fc89a079f435f02abec3417fac11",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-ar",
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-ar",
+					"instance": "i18n-auditor-runout-e2be7ca2-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-ar.json",
-					"receipt_sha256": "d8660b308af77d2620f1c7527e8d1c296b856967207aeb677194c29a8c36a0ab",
-					"scope": "Nine-key PR #2723 delta (ar): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ar style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): معدل & التقديرية match corpus + agreement, ـك gender-neutral, مفتاح API هذا per 14 corpus precedents, ، & '.' per ar.md, translate()+fribidi OK. Receipt 74e8063c46eb-rr-ar."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ar.json",
+					"receipt_sha256": "6dfb8f72bdc20992661ec5465739262f050c8b18d08daf0cbe0dbcfe081e80b1",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -171637,6 +171813,30 @@
 							"receipt_sha256": "871f016e6f1fdcd591c2b97b942814ed5abc6234df45cc1e7a88acd551a03b2b",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
 							"note": "Clean: placeholders, ar CLDR plural arms (zero/one/two/few/many/other), NFC, no manual bidi controls, U+060C comma, key parity/order verified; labels 295.80/184.95 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "d0a66bb8c0d2b1bcef40efb037c1464a3c736b393840d15f9f60b524b9e71774",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-ar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-ar.json",
+							"receipt_sha256": "d8660b308af77d2620f1c7527e8d1c296b856967207aeb677194c29a8c36a0ab",
+							"scope": "Nine-key PR #2723 delta (ar): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ar style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): معدل & التقديرية match corpus + agreement, ـك gender-neutral, مفتاح API هذا per 14 corpus precedents, ، & '.' per ar.md, translate()+fribidi OK. Receipt 74e8063c46eb-rr-ar."
 						}
 					],
 					"status": "audited"
@@ -183350,31 +183550,32 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "93392bd643e877af85eb09693d983d1eeb2b5caa097466dab433ed7ea6b82a5b",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "5c44339ea5f791d4e8731df1f4b3cf08592da5a6f6d127c7d0796c340b95550d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-ko",
+				"note": "Translated 2 new usage_view quota run-out keys; '~{value} 후 소진' matches {time} 후 pattern and fits 104px (~88px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
-					"result": "clean-with-findings",
-					"instance": "74e8063c46eb-rr-ko",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-ko.json",
-					"receipt_sha256": "9d7ad4cb7d86e9a6f6cbb7a0159ca23a98e5f81e21ca15301c60983cca59b81a",
-					"scope": "Nine-key PR #2723 delta (ko): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ko style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "1 NIT: run-rate '지출' vs '사용 금액' on card (each matches its shipped family; recorded, not churned). '내' matches shipped Your labels (no 당신), 해요체 and coda OK, 0 BLOCKER/MAJOR/MINOR. Receipt 74e8063c46eb-rr-ko."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ko.json",
+					"receipt_sha256": "e6bac332c66c081d617fdd5b8867807ff7ad7abb483763be8813773a760d19e5",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 87.95px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -183445,6 +183646,30 @@
 							"receipt_sha256": "0d8fcc568cc4ab9a0dbb5153aee28790e0ea0909e2fe520ed1f5ac4c523cbd35",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
 							"note": "Clean: placeholders, ko other arm, NFC, key parity/order verified; labels 224.81/132.47 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "93392bd643e877af85eb09693d983d1eeb2b5caa097466dab433ed7ea6b82a5b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean-with-findings",
+							"instance": "74e8063c46eb-rr-ko",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-ko.json",
+							"receipt_sha256": "9d7ad4cb7d86e9a6f6cbb7a0159ca23a98e5f81e21ca15301c60983cca59b81a",
+							"scope": "Nine-key PR #2723 delta (ko): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ko style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "1 NIT: run-rate '지출' vs '사용 금액' on card (each matches its shipped family; recorded, not churned). '내' matches shipped Your labels (no 당신), 해요체 and coda OK, 0 BLOCKER/MAJOR/MINOR. Receipt 74e8063c46eb-rr-ko."
 						}
 					],
 					"status": "audited"
@@ -195167,31 +195392,32 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "1abb9e9855f2fa506e3856a54c58e08d35930e5bf92dad7bf8b9812730345073",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "09f8ff0e0ce5bd3f7d624df6578c9e437322e9d62485e6c7580169a4d8aa188a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-pt",
+				"note": "Translated 2 new usage_view quota run-out keys; compact 'esgota ~' lead-in sized for 104px mono ('esgotada ~' is 105.6px). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-pt",
+					"instance": "i18n-auditor-runout-e2be7ca2-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-pt.json",
-					"receipt_sha256": "17615067e6aeb62773fe1cb572022f0f28d289e9432e3c59b9df74713d6613bc",
-					"scope": "Nine-key PR #2723 delta (pt): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and pt style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): Seus gastos agreement per você rule & parallels Gastos da chave verbatim, contractions per guide, uso glossary, /dia & /mês match vault. Receipt 74e8063c46eb-rr-pt."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-pt.json",
+					"receipt_sha256": "609b93259636710c791bdc92bc90374f889ef8e5f55aa644201287b941491692",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -195262,6 +195488,30 @@
 							"receipt_sha256": "a8148102dbe08887d6cec45409cb89f3d6f86a9cf13f84fc71143e28af2aeabb",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
 							"note": "NIT: set_current_default omits 'também' to fit (faithful variants 411.33-417.28 px > 396 px), matching shipped es/ru. Labels 360.63/221.95 px fit. No style guide for pt; register from shipped catalogue."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "1abb9e9855f2fa506e3856a54c58e08d35930e5bf92dad7bf8b9812730345073",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-pt",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-pt.json",
+							"receipt_sha256": "17615067e6aeb62773fe1cb572022f0f28d289e9432e3c59b9df74713d6613bc",
+							"scope": "Nine-key PR #2723 delta (pt): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and pt style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): Seus gastos agreement per você rule & parallels Gastos da chave verbatim, contractions per guide, uso glossary, /dia & /mês match vault. Receipt 74e8063c46eb-rr-pt."
 						}
 					],
 					"status": "audited"
@@ -206936,31 +207186,32 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "8caf157908660893f4fb7ec647f109cdba1dbd66acd51ebdc3121a2b111752be",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "18bb10de26485275be50eb50a6e11e2939ab9c9d7677f258c4cd790568269b49",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-uk",
+				"note": "Translated 2 new usage_view quota run-out keys; compact 'до нуля ~' lead-in sized for 104px mono ('вичерпано ~' is 112px). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-uk",
+					"instance": "i18n-auditor-runout-e2be7ca2-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-uk.json",
-					"receipt_sha256": "16218775e7e38531587bce9e927afb4bd163d2dd06f117889d2ce666f93f5940",
-					"scope": "Nine-key PR #2723 delta (uk): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and uk style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): темп витрат & Оцінено -но form per guide, власного agreement & використання glossary, no Russicisms/NBSP, /місяць unshortened per guide. Receipt 74e8063c46eb-rr-uk."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-uk.json",
+					"receipt_sha256": "fad0f3e679969924f338a8395efc3199b8f95b98f0d6eb52c771a7dd6954aaf1",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -207031,6 +207282,30 @@
 							"receipt_sha256": "084d6e3157bc419de38d2ced4cf85f5af4cb763a1598da61e999c87e068e2f4b",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
 							"note": "NIT: set_default_compact is verbless 'Типово для нових сесій' (shortest finite-verb form 228.80 px > 228 px box), same pattern as shipped fr/es/ru. Labels 384.95/158.47 px fit. No style guide for uk."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "8caf157908660893f4fb7ec647f109cdba1dbd66acd51ebdc3121a2b111752be",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-uk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-uk.json",
+							"receipt_sha256": "16218775e7e38531587bce9e927afb4bd163d2dd06f117889d2ce666f93f5940",
+							"scope": "Nine-key PR #2723 delta (uk): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and uk style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): темп витрат & Оцінено -но form per guide, власного agreement & використання glossary, no Russicisms/NBSP, /місяць unshortened per guide. Receipt 74e8063c46eb-rr-uk."
 						}
 					],
 					"status": "audited"

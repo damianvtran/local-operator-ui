@@ -200,9 +200,17 @@ const statusWord = (row: LimitRow): string => {
  * `11rem` fits the widest real amount (`12.40 USD / 40.00 USD`) and `7.5rem`
  * the widest real countdown (`resets in 2d11h`) without wrapping; a wrapped
  * countdown costs the row two lines and breaks the scan.
+ *
+ * Track 6 is a fixed `6.5rem` (`104px`) slot reserved on EVERY row whether or
+ * not any row shows a run-out hint, leaving tracks 1–5 byte-identical to the
+ * five-track template. Because the slot never appears, disappears or changes
+ * width, run-out hints appearing/disappearing move labels, bars, amounts and
+ * countdowns by 0px horizontally. `104px` fits `out in ~12d18h` at 11px mono
+ * (`text-meta-sm`, `0.6875rem` = 11px on desktop — `text-mono-sm` is 13px here,
+ * which measures ~109.6px and clips) without truncating the duration.
  */
-const ROW_GRID =
-	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem] items-center gap-x-2";
+export const ROW_GRID =
+	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem_6.5rem] items-center gap-x-2";
 
 /**
  * The amount and countdown column widths, as utilities, for the block heading.
@@ -215,12 +223,13 @@ const ROW_GRID =
  */
 const AMOUNT_COLUMN = "w-44";
 const COUNTDOWN_COLUMN = "w-30";
+export const RUNOUT_COLUMN = "w-[6.5rem]";
 
-/** One window: dot, label, bar, amount, countdown. */
-const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
-	row,
-	degraded,
-}) => {
+/** One window: dot, label, bar, amount, countdown, and fixed run-out slot. */
+const LimitRowView: FC<{
+	row: LimitRow;
+	degraded: boolean;
+}> = ({ row, degraded }) => {
 	useI18nLocale();
 	const tone = statusTone(row.status);
 	return (
@@ -308,7 +317,9 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 						{row.eligibilityNote}
 					</span>
 				)}
-				<span className={cn("sr-only")}>, {statusWord(row)}</span>
+				<span
+					className={cn("sr-only")}
+				>{`, ${statusWord(row)}${row.runout ? `, ${row.runout}` : ""}`}</span>
 			</span>
 			{/* A window with no countdown still occupies its cell, so the rows that do
 			    have one stay in a column rather than starting wherever their numbers
@@ -330,6 +341,27 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 					""
 				)}
 			</span>
+			{row.runout ? (
+				/* Trailing inline fragment on the SAME meter row inside fixed track 6
+				   — no extra row, card, divider or conditional column. `title` sits on
+				   the inner text span so hover explains burn-vs-reset without adding a
+				   portal node or tab stop. `tabular-nums` keeps digits from shifting
+				   width as the shared clock tick moves. */
+				<span
+					data-runout-hint=""
+					className={cn(
+						RUNOUT_COLUMN,
+						"truncate text-left font-mono text-meta-sm text-warning tabular-nums",
+					)}
+				>
+					<span title={row.runoutHintTitle}>{row.runout}</span>
+				</span>
+			) : (
+				/* Non-risk rows still occupy track 6 with an empty fixed-width cell
+				   (never `display: none` or omitted), so tracks 1–5 never shift when
+				   a sibling row's hint appears or disappears. */
+				<span className={cn(RUNOUT_COLUMN, "shrink-0")} aria-hidden="true" />
+			)}
 			{row.detail && (
 				/* Vendor composition (period splits, own/team breakdowns) spans the
 				   tracks under the label rather than squeezing the label column or
@@ -337,7 +369,7 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 				   optional hint icon shares the line so it adds no row height. */
 				<span
 					className={cn(
-						"col-span-4 col-start-2 flex min-w-0 items-center gap-1 text-ink-dim text-meta",
+						"col-span-5 col-start-2 flex min-w-0 items-center gap-1 text-ink-dim text-meta",
 					)}
 				>
 					<span className={cn("min-w-0 truncate")} title={row.detail}>
@@ -579,7 +611,7 @@ export const ProviderBlockView: FC<{
 	return (
 		<section
 			ref={sectionRef}
-			className="rounded-md border border-hairline bg-surface px-3 py-2.5"
+			className={cn("rounded-md border border-hairline bg-surface px-3 py-2.5")}
 		>
 			<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
 				{/* A focus FALLBACK, not a tab stop: when a definitive outcome takes the
@@ -701,6 +733,12 @@ export const ProviderBlockView: FC<{
 								""
 							)}
 						</span>
+						{/* Reserve track 6 + gap so heading amount and countdown right
+						    edges land exactly over the rows' amount and countdown tracks. */}
+						<span
+							className={cn(RUNOUT_COLUMN, "shrink-0")}
+							aria-hidden="true"
+						/>
 					</span>
 				)}
 				{/* With no meters at all there is no binding window to protect, so the
@@ -998,6 +1036,7 @@ const UsageSkeleton: FC = () => {
 								<Skeleton className={cn("h-1.5")} />
 								<Skeleton className={cn("h-3 w-20 justify-self-end")} />
 								<Skeleton className={cn("h-3 w-16 justify-self-end")} />
+								<Skeleton className={cn(RUNOUT_COLUMN, "h-3")} />
 							</div>
 						))}
 					</div>
