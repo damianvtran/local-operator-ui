@@ -4752,19 +4752,19 @@
 		}
 	},
 	"ui.chat.pickers.usage_view.runout_eta": {
-		"role": "inline run-out ETA hint trailing a provider quota meter row",
+		"role": "inline run-out ETA hint in the fixed trailing 6.5rem column of a provider quota meter row",
 		"tone": "Compact, matter-of-fact projection; not an alarm and not a reset notice",
-		"length": "Short label plus one compact duration; must stay near 18 Latin characters so the trailing column never crowds the reset countdown.",
-		"note": "Rendered ONLY when backend quota_runout.surface is true. {value} is an already-formatted compact duration such as '2h40m', '45m' or '3d4h' — never translate or reformat {value}. Keep '~' (or locale's standard approximation mark) so it reads as a projection, and keep the run-out wording clearly distinct from the neighbouring 'resets in' countdown (run-out = quota exhausted at current burn; reset = window rollover).",
+		"length": "Short lead-in plus '~' plus one compact duration; English 'out in ~12d18h' is 14 characters (~92.7px in 11px mono) and must fit the fixed 104px (6.5rem) column without truncating the duration.",
+		"note": "Rendered ONLY when backend quota_runout.surface is true and the estimate passes clock freshness gates. 'out in' is short for 'runs out of quota in' (the quota window runs out / is exhausted — NEVER leaving, going out, signing out, or expiring credentials). {value} is the duration from now until projected quota exhaustion, an already-formatted compact countdown from formatCountdown such as '2h40m', '45m' or '12d18h' — never translate or reformat {value}. Desktop already wraps {value} in FSI/PDI (U+2068…U+2069) at runtime, so do NOT insert literal bidi control characters into the translation string. Keep '~' immediately before {value} (or the locale's standard approximation mark immediately adjacent to {value}) so it reads as a projection, and keep this clearly distinct from the neighbouring 'resets in' countdown (out in = projected time from now until quota exhaustion at current burn rate; resets in = time until the window allowance resets).",
 		"placeholders": {
-			"value": "pre-formatted compact countdown string from desktop formatCountdown, e.g. '2h40m' or '45m' (verbatim machine token)"
+			"value": "pre-formatted compact countdown duration from now via desktop formatCountdown (e.g. '2h40m', '45m', '12d18h'), already wrapped in Unicode FSI U+2068 and PDI U+2069 marks by desktop at runtime; interpolate {value} verbatim without translating or adding manual bidi marks"
 		}
 	},
 	"ui.chat.pickers.usage_view.runout_hint": {
-		"role": "hover tooltip (native title) explaining the inline run-out ETA hint",
+		"role": "hover tooltip (native title) on the inner span of the inline 'out in ~' run-out ETA hint",
 		"tone": "Clear, plain explanatory sentence fragment in sentence case",
-		"length": "One short phrase under ~110 characters.",
-		"note": "Native title tooltip on the inline 'run-out ~{value}' hint. Must make clear this is estimated time until quota is exhausted at current burn, and that window reset happens separately (this is NOT the reset countdown).",
+		"length": "One short phrase around 76–110 characters.",
+		"note": "Native title tooltip on the 'out in ~…' hint ('out in' is short for 'runs out of quota in'). Must make clear this is the projected time until quota runs out (is exhausted) at the current burn rate and explicitly say it is 'not the reset time', so users never confuse projected quota exhaustion with window reset/rollover.",
 		"placeholders": {}
 	}
 }

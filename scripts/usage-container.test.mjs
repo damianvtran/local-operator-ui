@@ -41,6 +41,8 @@ const bundle = await build({
 				UsageDialog,
 				UsageReports,
 				UsageView,
+				ROW_GRID,
+				RUNOUT_COLUMN,
 			} from "./src/renderer/src/features/chat/pickers/usage-view";
 			/*
 			 * The STORIES themselves, so the evidence frames are asserted against
@@ -52,7 +54,7 @@ const bundle = await build({
 			export const loadingStoryArgs = Loading.args;
 			export const fetchingStoryArgs = Fetching.args;
 			export const checkingStoryArgs = Checking.args;
-			export { UsageDialog, UsageView, UsageReports };
+			export { UsageDialog, UsageView, UsageReports, ROW_GRID, RUNOUT_COLUMN };
 			export const renderReports = (props) =>
 				renderToStaticMarkup(createElement(UsageReports, props));
 			export { QueryClient, QueryObserver } from "@tanstack/react-query";
@@ -310,6 +312,8 @@ const {
 	QueryObserver,
 	UsageDialog,
 	UsageView,
+	ROW_GRID,
+	RUNOUT_COLUMN,
 	checkingStoryArgs,
 	defaultQueryOptions,
 	fetchingStoryArgs,
@@ -3720,7 +3724,8 @@ test("LimitRowView renders detail hint trigger only beside non-empty detail", ()
 	);
 	assert.ok(trigger.querySelector("svg"), "trigger draws an info icon");
 
-	const detailSpan = fundedLi.querySelector(":scope > span.col-span-4");
+	const detailSpan = fundedLi.querySelector(":scope > span.col-span-5");
+	assert.ok(detailSpan.classList.contains("col-start-2"));
 	assert.ok(detailSpan, "detail wrapper renders");
 	assert.ok(
 		detailSpan.contains(trigger),
@@ -3740,7 +3745,15 @@ test("LimitRowView renders detail hint trigger only beside non-empty detail", ()
 	assert.equal(weeklyLi.querySelector(DETAIL_HINT_TRIGGER), null);
 	assert.match(weeklyLi.textContent, /~4,000 local messages per week/);
 	assert.equal(noDetailLi.querySelector(DETAIL_HINT_TRIGGER), null);
-	assert.equal(noDetailLi.querySelector("span.col-span-4"), null);
+	assert.equal(
+		noDetailLi.querySelector("span.col-span-4, span.col-span-5"),
+		null,
+	);
+	assert.equal(
+		noDetailLi.children.length,
+		6,
+		"five meter cells plus empty runout slot",
+	);
 });
 
 test("detail hint tooltip opens on keyboard focus and dismisses on Escape", async () => {
@@ -3833,10 +3846,14 @@ test("detail hint tooltip opens on keyboard focus and dismisses on Escape", asyn
 });
 
 const RUNOUT_HINT_SELECTOR = "[data-runout-hint]";
-const BASELINE_ROW_GRID_CLASS =
-	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem] items-center gap-x-2 py-0.5";
+const FIXED_ROW_GRID_TEMPLATE =
+	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem_6.5rem] items-center gap-x-2";
+const FIXED_ROW_GRID_CLASS = `${FIXED_ROW_GRID_TEMPLATE} py-0.5`;
 const RUNOUT_TOOLTIP_TEXT =
-	"Estimated time until this window's quota runs out at current burn (resets separately)";
+	"Projected time until quota runs out at current burn rate, not the reset time";
+const stripBidiMarks = (value) =>
+	value.replace(/[\u200e\u200f\u2066-\u2069]/g, "");
+const expectedRunoutText = (duration) => `out in ~\u2068${duration}\u2069`;
 
 const runoutEst = (over = {}) => ({
 	window_key: "5h",
@@ -3883,7 +3900,10 @@ const runoutReport = (limits, over = {}) =>
 const renderTableDoc = (reports, now = NOW) =>
 	new JSDOM(renderReports({ reports, source: "live", now })).window.document;
 
-test("non-risk rows render DOM byte-identical to baseline with no extra nodes, classes or hints", () => {
+test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint text/title, and unchanged tracks 1-5 and sr-only", () => {
+	assert.equal(ROW_GRID, FIXED_ROW_GRID_TEMPLATE);
+	assert.equal(RUNOUT_COLUMN, "w-[6.5rem]");
+
 	const baseLimits = [
 		runoutLimit("anthropic:5h"),
 		runoutLimit("anthropic:7d", {
@@ -3896,17 +3916,39 @@ test("non-risk rows render DOM byte-identical to baseline with no extra nodes, c
 	const baselineHtml = baseDoc.body.innerHTML;
 	const baseLis = baseDoc.querySelectorAll("ul > li");
 	assert.equal(baseLis.length, 2);
-	assert.equal(baseLis[0].children.length, 5);
-	assert.equal(baseLis[1].children.length, 6, "five meter cells plus detail");
+	assert.equal(
+		baseLis[0].children.length,
+		6,
+		"five meter cells plus empty 6th slot",
+	);
+	assert.equal(baseLis[1].children.length, 7, "six grid cells plus detail");
 	for (const li of baseLis) {
-		assert.equal(li.getAttribute("class"), BASELINE_ROW_GRID_CLASS);
+		assert.equal(li.getAttribute("class"), FIXED_ROW_GRID_CLASS);
 		assert.equal(li.getAttribute("title"), null);
+		assert.ok(!li.textContent.includes("out in"));
+		assert.ok(
+			![...li.querySelectorAll("[title]")].some(
+				(el) => el.getAttribute("title") === RUNOUT_TOOLTIP_TEXT,
+			),
+		);
+		// 6th direct grid child is an empty, aria-hidden fixed-width placeholder.
+		const slot = li.querySelector(":scope > span:nth-child(6)");
+		assert.ok(slot);
+		assert.equal(slot.classList.contains("w-[6.5rem]"), true);
+		assert.equal(slot.getAttribute("aria-hidden"), "true");
+		assert.equal(slot.textContent, "");
+		assert.equal(slot.getAttribute("title"), null);
+		assert.equal(slot.querySelector("[title]"), null);
 	}
+	assert.equal(
+		baseLis[0].querySelector(".sr-only")?.textContent,
+		", within limit",
+	);
 	assert.equal(baseDoc.querySelectorAll(RUNOUT_HINT_SELECTOR).length, 0);
 	assert.equal(baseDoc.querySelector("[class*='@container']"), null);
 
-	// Exact baseline classes on the fixed amount and countdown cells, pinned so
-	// any width/overflow styling regression on non-risk rows fails here.
+	// Exact baseline classes on the fixed amount and countdown cells (tracks 4
+	// and 5 untouched) and detail spanning tracks 2–6 (`col-span-5 col-start-2`).
 	const amountSpan = baseLis[0].children[3];
 	const countdownSpan = baseLis[0].children[4];
 	assert.equal(
@@ -3918,6 +3960,9 @@ test("non-risk rows render DOM byte-identical to baseline with no extra nodes, c
 		"truncate text-right text-ink-dim text-meta",
 	);
 	assert.equal(countdownSpan.textContent, "resets in 4h");
+	assert.ok(baseLis[1].children[6].classList.contains("col-span-5"));
+	assert.ok(baseLis[1].children[6].classList.contains("col-start-2"));
+	assert.ok(!baseLis[1].children[6].classList.contains("col-span-4"));
 
 	const quietVariants = [
 		{ quota_runout: null },
@@ -3932,11 +3977,13 @@ test("non-risk rows render DOM byte-identical to baseline with no extra nodes, c
 		{
 			quota_runout: runoutEst({
 				depleted: true,
+				will_exhaust_before_reset: true,
 				surface: false,
 				runout_at_ms: null,
 			}),
 		},
 		{ quota_runout: runoutEst({ as_of_ms: NOW - 30 * 60_000 - 1 }) },
+		{ quota_runout: runoutEst({ as_of_ms: NOW + 5 * 60_000 + 1 }) },
 		{ quota_runout: runoutEst({ runout_at_ms: NOW - 5 * 60_000 }) },
 		{ quota_runout: runoutEst({ runout_at_ms: Number.NaN }) },
 	];
@@ -3956,12 +4003,14 @@ test("non-risk rows render DOM byte-identical to baseline with no extra nodes, c
 			baselineHtml,
 			`non-risk variant ${JSON.stringify(over)} changed innerHTML`,
 		);
-		assert.equal(doc.querySelectorAll("ul > li")[0].children.length, 5);
+		const li0 = doc.querySelectorAll("ul > li")[0];
+		assert.equal(li0.children.length, 6);
+		assert.equal(li0.querySelector(".sr-only")?.textContent, ", within limit");
 		assert.equal(doc.querySelectorAll(RUNOUT_HINT_SELECTOR).length, 0);
 	}
 
-	// Paid fallback, unlimited and degraded reports also add zero DOM relative
-	// to their OWN baseline (same limits/report with quota_runout omitted).
+	// Paid fallback, unlimited, degraded, usage_unavailable and credential_invalid
+	// reports render the exact same DOM as the same rows with quota_runout omitted.
 	const gatedBase = [
 		runoutLimit("anthropic:5h", { paid_fallback: true, available: true }),
 		runoutLimit("anthropic:7d", {
@@ -3977,21 +4026,40 @@ test("non-risk rows render DOM byte-identical to baseline with no extra nodes, c
 		renderTableDoc([runoutReport(withRunout(gatedBase))]).body.innerHTML,
 		renderTableDoc([runoutReport(gatedBase)]).body.innerHTML,
 	);
-	const degradedBase = [runoutReport(baseLimits, { state: "unavailable" })];
-	const degradedWith = [
-		runoutReport(withRunout(baseLimits), { state: "unavailable" }),
+	for (const reportOver of [
+		{ state: "unavailable" },
+		{ state: "reauth_required" },
+		{ usage_unavailable: true },
+		{ credential_invalid: true },
+	]) {
+		const quietReport = [runoutReport(baseLimits, reportOver)];
+		const gatedReport = [runoutReport(withRunout(baseLimits), reportOver)];
+		assert.equal(
+			renderTableDoc(gatedReport).body.innerHTML,
+			renderTableDoc(quietReport).body.innerHTML,
+			`report flags ${JSON.stringify(reportOver)} leaked run-out DOM`,
+		);
+		assert.equal(
+			renderTableDoc(gatedReport).querySelectorAll(RUNOUT_HINT_SELECTOR).length,
+			0,
+		);
+	}
+
+	// Loading skeleton also renders 6 grid children on the same ROW_GRID.
+	const loadingDoc = new JSDOM(renderDialog({ loading: true, payload: null }))
+		.window.document;
+	const skeletonGrids = [
+		...loadingDoc.querySelectorAll("div[class*='grid-cols-']"),
 	];
-	assert.equal(
-		renderTableDoc(degradedWith).body.innerHTML,
-		renderTableDoc(degradedBase).body.innerHTML,
-	);
-	assert.equal(
-		renderTableDoc(degradedWith).querySelectorAll(RUNOUT_HINT_SELECTOR).length,
-		0,
-	);
+	assert.ok(skeletonGrids.length > 0, "skeleton grid rows render");
+	for (const grid of skeletonGrids) {
+		assert.ok(grid.className.includes(FIXED_ROW_GRID_TEMPLATE));
+		assert.equal(grid.children.length, 6);
+		assert.ok(grid.children[5].className.includes("w-[6.5rem]"));
+	}
 });
 
-test("risk row renders one compact inline run-out fragment with tooltip and intact amount/countdown", () => {
+test("risk row renders one compact inline run-out fragment with tooltip, sr-only run-out, fixed 6-track grid and intact tracks 1-5", () => {
 	const riskLimit = runoutLimit("anthropic:5h", { quota_runout: runoutEst() });
 	const calmLimit = runoutLimit("anthropic:7d", {
 		label: "7 day",
@@ -4020,20 +4088,14 @@ test("risk row renders one compact inline run-out fragment with tooltip and inta
 
 	const [riskLi, calmLi] = doc.querySelectorAll("ul > li");
 	const baseRiskLi = baseDoc.querySelectorAll("ul > li")[0];
-	// Non-risk row in a mixed panel emits ZERO extra child nodes and shares the
-	// exact same <li> class template as the risk row (columns stay aligned).
+	// Non-risk row in a mixed panel has the exact same child count and exact same
+	// fixed <li> grid template as the risk row (0px track shift, columns aligned).
+	assert.equal(calmLi.children.length, 6);
+	assert.equal(riskLi.children.length, 6);
 	assert.equal(calmLi.children.length, baseRiskLi.children.length);
+	assert.equal(riskLi.getAttribute("class"), FIXED_ROW_GRID_CLASS);
 	assert.equal(riskLi.getAttribute("class"), calmLi.getAttribute("class"));
-	assert.ok(
-		riskLi.getAttribute("class").includes("@min-[38rem]/usage:grid-cols-"),
-	);
-	assert.ok(
-		riskLi
-			.getAttribute("class")
-			.includes(
-				"grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem]",
-			),
-	);
+	assert.ok(!riskLi.getAttribute("class").includes("@min-"));
 	for (const cls of ["grid", "items-center", "gap-x-2", "py-0.5"]) {
 		assert.ok(riskLi.classList.contains(cls), `row missing class ${cls}`);
 	}
@@ -4042,40 +4104,87 @@ test("risk row renders one compact inline run-out fragment with tooltip and inta
 	assert.equal(hints.length, 1);
 	const hint = hints[0];
 	assert.equal(hint.tagName, "SPAN");
-	assert.equal(hint.textContent, "run-out ~2h40m");
-	assert.equal(hint.getAttribute("title"), RUNOUT_TOOLTIP_TEXT);
+	assert.equal(hint.textContent, expectedRunoutText("2h40m"));
+	assert.equal(stripBidiMarks(hint.textContent), "out in ~2h40m");
+	// Inner text span carries the native burn-vs-reset tooltip; outer cell span
+	// is the grid track cell itself.
+	assert.equal(hint.getAttribute("title"), null);
+	const inner = hint.querySelector(":scope > span");
+	assert.ok(inner);
+	assert.equal(inner.getAttribute("title"), RUNOUT_TOOLTIP_TEXT);
+	assert.equal(inner.textContent, expectedRunoutText("2h40m"));
 	assert.equal(hint.parentElement, riskLi);
 	assert.equal(riskLi.children[5], hint);
 	for (const cls of [
-		"col-start-6",
-		"row-start-1",
-		"hidden",
-		"min-w-0",
+		"w-[6.5rem]",
 		"truncate",
-		"whitespace-nowrap",
+		"text-left",
+		"font-mono",
+		"text-meta-sm",
 		"text-warning",
 		"tabular-nums",
-		"@min-[38rem]/usage:block",
 	]) {
 		assert.ok(hint.classList.contains(cls), `hint missing class ${cls}`);
 	}
+	for (const cls of ["hidden", "text-right", "text-meta", "text-mono-sm"]) {
+		assert.ok(!hint.classList.contains(cls), `hint must not have ${cls}`);
+	}
 
-	// `used%` and reset countdown cells are byte-identical in class and text to
-	// baseline and precede the hint untouched.
+	// Non-risk row's 6th child is the empty placeholder, and its `sr-only` is unchanged.
+	const calmSlot = calmLi.children[5];
+	assert.ok(calmSlot.classList.contains("w-[6.5rem]"));
+	assert.equal(calmSlot.getAttribute("aria-hidden"), "true");
+	assert.equal(calmSlot.textContent, "");
+	assert.equal(calmSlot.getAttribute("title"), null);
+	assert.equal(calmSlot.querySelector("[title]"), null);
+	assert.equal(calmLi.querySelector(RUNOUT_HINT_SELECTOR), null);
+	assert.ok(!calmLi.textContent.includes("out in"));
+	assert.equal(calmLi.querySelector(".sr-only").textContent, ", within limit");
+	assert.equal(
+		calmLi.querySelector(".sr-only").textContent,
+		baseRiskLi.querySelector(".sr-only").textContent,
+	);
+
+	// Risk row's `sr-only` appends the run-out hint to the spoken status.
+	assert.equal(
+		riskLi.querySelector(".sr-only").textContent,
+		`, within limit, ${expectedRunoutText("2h40m")}`,
+	);
+
+	// Tracks 1–5 classes and countdown markup are untouched; amount differs only
+	// inside its `.sr-only` (spoken run-out), never in visible text or classes.
 	assert.equal(
 		riskLi.children[3].getAttribute("class"),
 		baseRiskLi.children[3].getAttribute("class"),
 	);
-	assert.equal(riskLi.children[3].innerHTML, baseRiskLi.children[3].innerHTML);
+	const visibleAmount = (el) => {
+		const clone = el.cloneNode(true);
+		for (const n of clone.querySelectorAll(".sr-only")) n.remove();
+		return clone.innerHTML;
+	};
+	assert.equal(
+		visibleAmount(riskLi.children[3]),
+		visibleAmount(baseRiskLi.children[3]),
+	);
 	assert.equal(
 		riskLi.children[4].getAttribute("class"),
 		baseRiskLi.children[4].getAttribute("class"),
 	);
 	assert.equal(riskLi.children[4].innerHTML, baseRiskLi.children[4].innerHTML);
-	assert.equal(calmLi.querySelector(RUNOUT_HINT_SELECTOR), null);
 
-	// `surface` is the sole backend verdict (not will_exhaust_before_reset), and
-	// the panel container is a named `usage` container only on risk tables.
+	// Heading binding cluster keeps `ms-auto flex items-baseline gap-x-2` with the
+	// trailing fixed `w-[6.5rem]` spacer (and no conditional me-30 / container class).
+	const bindingCluster = doc.querySelector(
+		"section .ms-auto.flex.items-baseline",
+	);
+	assert.ok(bindingCluster);
+	const headingSpacer = bindingCluster.lastElementChild;
+	assert.ok(headingSpacer.classList.contains("w-[6.5rem]"));
+	assert.equal(headingSpacer.getAttribute("aria-hidden"), "true");
+	assert.ok(!bindingCluster.className.includes("me-30"));
+	assert.equal(doc.querySelector("[class*='@container/usage']"), null);
+
+	// `surface` is the sole backend verdict (not will_exhaust_before_reset).
 	const flagOnly = renderTableDoc([
 		runoutReport([
 			runoutLimit("anthropic:5h", {
@@ -4085,13 +4194,11 @@ test("risk row renders one compact inline run-out fragment with tooltip and inta
 	]);
 	assert.equal(
 		flagOnly.querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
-		"run-out ~2h40m",
+		expectedRunoutText("2h40m"),
 	);
-	assert.ok(
-		doc.querySelector("section").classList.contains("@container/usage"),
-	);
-	assert.ok(
-		!baseDoc.querySelector("section").classList.contains("@container/usage"),
+	assert.equal(
+		flagOnly.querySelector(RUNOUT_HINT_SELECTOR).getAttribute("class"),
+		hint.getAttribute("class"),
 	);
 });
 
@@ -4134,14 +4241,28 @@ test("multiple providers mixed risk render hints only on surfacing rows with sha
 	const classSet = new Set(lis.map((li) => li.getAttribute("class")));
 	assert.equal(classSet.size, 1, "every meter row shares one grid template");
 
+	assert.equal(
+		classSet.has(FIXED_ROW_GRID_CLASS),
+		true,
+		"every row uses the fixed unconditional 6-track ROW_GRID",
+	);
 	const hints = [...doc.querySelectorAll(RUNOUT_HINT_SELECTOR)];
 	assert.deepEqual(
+		hints.map((h) => stripBidiMarks(h.textContent)),
+		["out in ~2h40m", "out in ~45m", "out in ~1h5m"],
+	);
+	assert.deepEqual(
 		hints.map((h) => h.textContent),
-		["run-out ~2h40m", "run-out ~45m", "run-out ~1h5m"],
+		[
+			expectedRunoutText("2h40m"),
+			expectedRunoutText("45m"),
+			expectedRunoutText("1h5m"),
+		],
 	);
 	for (const li of lis) {
-		// Amount (4th span) and countdown (5th span) are never truncated or shifted
-		// into a different track on any row, risk or non-risk.
+		// Amount (4th span) and countdown (5th span) and 6 grid children are fixed
+		// on every row, risk or non-risk.
+		assert.equal(li.children.length, 6);
 		assert.equal(li.children[3].classList.contains("truncate"), true);
 		assert.match(li.children[3].textContent, /62%/);
 		assert.equal(li.children[4].textContent, "resets in 4h");
@@ -4172,7 +4293,7 @@ test("run-out countdown ticks on the shared now prop without remounting rows and
 		const liBefore = host.querySelector("ul > li");
 		assert.equal(
 			host.querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
-			"run-out ~2h40m",
+			expectedRunoutText("2h40m"),
 		);
 		assert.equal(liBefore.children[4].textContent, "resets in 4h");
 
@@ -4193,7 +4314,7 @@ test("run-out countdown ticks on the shared now prop without remounting rows and
 		);
 		assert.equal(
 			host.querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
-			"run-out ~2h25m",
+			expectedRunoutText("2h25m"),
 		);
 		assert.equal(liBefore.children[4].textContent, "resets in 3h45m");
 
@@ -4209,7 +4330,7 @@ test("run-out countdown ticks on the shared now prop without remounting rows and
 		});
 		assert.equal(
 			host.querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
-			"run-out ~3h5m",
+			expectedRunoutText("3h5m"),
 		);
 	} finally {
 		await act(async () => root.unmount());
@@ -4283,7 +4404,7 @@ test("UsageView's existing 30s clock tick advances run-out with reset and adds z
 
 		assert.equal(
 			view.host().querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
-			"run-out ~2h40m",
+			expectedRunoutText("2h40m"),
 		);
 		fakeNow = NOW + 20 * 60_000;
 		await act(async () => {
@@ -4292,7 +4413,7 @@ test("UsageView's existing 30s clock tick advances run-out with reset and adds z
 		await view.settle(30);
 		assert.equal(
 			view.host().querySelector(RUNOUT_HINT_SELECTOR)?.textContent,
-			"run-out ~2h20m",
+			expectedRunoutText("2h20m"),
 			"run-out countdown ticks down on the container's 30s clock",
 		);
 		assert.match(view.text(), /resets in 3h40m/);

@@ -418,16 +418,29 @@ const RUNOUT_CLOCK_SKEW_MS = 5 * 60_000;
  * Milliseconds until projected quota run-out when the backend says this row is
  * a live surface risk, else `null`. Pure clock arithmetic only: no burn rate,
  * `eta_seconds` or reset comparison is derived here. Paid fallbacks and
- * unlimited windows never exhaust subscription quota, and degraded
- * last-known blocks must not project current burn onto stale usage numbers.
- * Clamped to at least one minute so the compact countdown never prints `""`.
+ * unlimited windows never exhaust subscription quota, and degraded or
+ * unavailable/invalid-credential reports must not project current burn onto
+ * stale or non-reporting usage numbers (mirrors core's `unavailable` input to
+ * `_surface_freshness_ok`). Clamped to at least one minute so the compact
+ * countdown never prints `""`.
  */
 export const quotaRunoutRemainingMs = (
 	limit: Pick<UsageLimit, "quota_runout" | "paid_fallback" | "unlimited">,
 	nowMs: number,
 	degraded = false,
+	reportFlags?: Pick<
+		UsageReport,
+		"usage_unavailable" | "credential_invalid"
+	> | null,
 ): number | null => {
-	if (degraded || limit.paid_fallback || limit.unlimited) return null;
+	if (
+		degraded ||
+		reportFlags?.usage_unavailable ||
+		reportFlags?.credential_invalid ||
+		limit.paid_fallback ||
+		limit.unlimited
+	)
+		return null;
 	const est = limit.quota_runout;
 	if (!est || typeof est !== "object") return null;
 	if (est.surface !== true || est.depleted === true) return null;
@@ -1224,8 +1237,14 @@ export type LimitRow = {
 	reported: boolean;
 	eligibilityNote: string;
 	countdown: string;
-	/** Compact countdown (`"2h40m"`) to projected run-out, or `""` when hidden. */
+	/**
+	 * Localized `out in ~…` run-out hint with its duration wrapped in FSI/PDI
+	 * for RTL safety, or `""` when hidden. Empty on non-risk rows so callers
+	 * branch on truthiness without parsing copy.
+	 */
 	runout: string;
+	/** Native hover tooltip explaining `runout` (burn vs reset); `""` when `runout` is `""`. */
+	runoutHintTitle: string;
 	/** A per-model cap is subordinate to the shared rows (SPEC rule 8). */
 	subordinate: boolean;
 };
@@ -1234,8 +1253,23 @@ export const limitRow = (
 	limit: UsageLimit,
 	nowMs: number,
 	degraded = false,
+	reportFlags?: Pick<
+		UsageReport,
+		"usage_unavailable" | "credential_invalid"
+	> | null,
 ): LimitRow => {
 	const fraction = fractionOf(limit.amount);
+	const runoutDuration = formatCountdown(
+		quotaRunoutRemainingMs(limit, nowMs, degraded, reportFlags),
+	);
+	// Isolate the machine duration inside the prose frame so RTL catalogues do
+	// not detach '~' or reorder duration units around a Latin/Arabic boundary
+	// (D6; do not put `dir="auto"` on the whole fragment, which scrambles units).
+	const runout = runoutDuration
+		? t("ui.chat.pickers.usage_view.runout_eta", {
+				value: `\u2068${runoutDuration}\u2069`,
+			})
+		: "";
 	const formatted = formatAmount(
 		limit.paid_fallback && limit.amount.remaining !== null
 			? { ...limit.amount, used: null }
@@ -1263,7 +1297,8 @@ export const limitRow = (
 							? t("ui.chat.usage.unlimited")
 							: "",
 		countdown: formatCountdown(resetsInMs(limit, nowMs)),
-		runout: formatCountdown(quotaRunoutRemainingMs(limit, nowMs, degraded)),
+		runout,
+		runoutHintTitle: runout ? t("ui.chat.pickers.usage_view.runout_hint") : "",
 		subordinate: limit.tier !== "",
 	};
 };
@@ -1416,7 +1451,9 @@ export const providerBlocks = (
 			note: [accountNote(report, nowMs, headerMs), creditContinuation(report)]
 				.filter(Boolean)
 				.join(" "),
-			rows: report.limits.map((limit) => limitRow(limit, nowMs, degraded)),
+			rows: report.limits.map((limit) =>
+				limitRow(limit, nowMs, degraded, report),
+			),
 			spendRunRate: spendRunRateView(report),
 			// A healthy-green dot on a two-hour-old meter is the block's
 			// highest-contrast element saying "fine" while the note says otherwise.

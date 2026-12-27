@@ -2012,10 +2012,27 @@ const quotaRunoutEst = (over = {}) => ({
 	...over,
 });
 
+const RUNOUT_FSI = "\u2068";
+const RUNOUT_PDI = "\u2069";
+const stripBidiMarks = (value) =>
+	value.replace(/[\u200e\u200f\u2066-\u2069]/g, "");
+const expectedRunoutLabel = (duration) =>
+	`out in ~${RUNOUT_FSI}${duration}${RUNOUT_PDI}`;
+const COUNTDOWN_TOKEN_RE = /^\d+[mhd](?:\d+[mhd])?$/;
+const RUNOUT_HINT_TITLE =
+	"Projected time until quota runs out at current burn rate, not the reset time";
+
 test("quotaRunoutRemainingMs renders only fresh backend surface risks with no burn math on desktop", () => {
 	const good = limit({ quota_runout: quotaRunoutEst() });
 	assert.equal(quotaRunoutRemainingMs(good, NOW), 9_600_000);
-	assert.equal(limitRow(good, NOW).runout, "2h40m");
+	// formatCountdown itself is a clean ASCII machine token (no bidi marks);
+	// limitRow adds FSI/PDI isolation only around the interpolated duration.
+	assert.equal(formatCountdown(9_600_000), "2h40m");
+	assert.match(formatCountdown(9_600_000), COUNTDOWN_TOKEN_RE);
+	const goodRow = limitRow(good, NOW);
+	assert.equal(goodRow.runout, expectedRunoutLabel("2h40m"));
+	assert.equal(stripBidiMarks(goodRow.runout), "out in ~2h40m");
+	assert.equal(goodRow.runoutHintTitle, RUNOUT_HINT_TITLE);
 
 	// Older backends omit the field or send null.
 	assert.equal(quotaRunoutRemainingMs(limit(), NOW), null);
@@ -2024,6 +2041,7 @@ test("quotaRunoutRemainingMs renders only fresh backend surface risks with no bu
 		null,
 	);
 	assert.equal(limitRow(limit(), NOW).runout, "");
+	assert.equal(limitRow(limit(), NOW).runoutHintTitle, "");
 	assert.equal(limitRow(limit({ quota_runout: null }), NOW).runout, "");
 
 	// `surface` is the single backend visibility verdict: never derived from
@@ -2139,7 +2157,7 @@ test("quotaRunoutRemainingMs renders only fresh backend surface risks with no bu
 			}),
 			NOW,
 		).runout,
-		"1m",
+		expectedRunoutLabel("1m"),
 	);
 	assert.equal(
 		limitRow(
@@ -2148,7 +2166,7 @@ test("quotaRunoutRemainingMs renders only fresh backend surface risks with no bu
 			}),
 			NOW,
 		).runout,
-		"1m",
+		expectedRunoutLabel("1m"),
 	);
 	assert.equal(
 		limitRow(
@@ -2157,7 +2175,7 @@ test("quotaRunoutRemainingMs renders only fresh backend surface risks with no bu
 			}),
 			NOW,
 		).runout,
-		"1h5m",
+		expectedRunoutLabel("1h5m"),
 	);
 
 	// Paid fallbacks, unlimited windows and degraded last-known blocks never paint.
@@ -2167,6 +2185,24 @@ test("quotaRunoutRemainingMs renders only fresh backend surface risks with no bu
 	);
 	assert.equal(quotaRunoutRemainingMs({ ...good, unlimited: true }, NOW), null);
 	assert.equal(quotaRunoutRemainingMs(good, NOW, true), null);
+
+	// Report availability flags (usage_unavailable / credential_invalid) also
+	// suppress projection when passed, even if the caller's degraded flag is false.
+	assert.equal(
+		quotaRunoutRemainingMs(good, NOW, false, { usage_unavailable: true }),
+		null,
+	);
+	assert.equal(
+		quotaRunoutRemainingMs(good, NOW, false, { credential_invalid: true }),
+		null,
+	);
+	assert.equal(
+		quotaRunoutRemainingMs(good, NOW, false, {
+			usage_unavailable: false,
+			credential_invalid: false,
+		}),
+		9_600_000,
+	);
 });
 
 test("limitRow runout and reset countdowns tick down together on providerBlocks nowMs", () => {
@@ -2182,7 +2218,9 @@ test("limitRow runout and reset countdowns tick down together on providerBlocks 
 		],
 	});
 	const [atStart] = providerBlocks([rep], NOW, NOW);
-	assert.equal(atStart.rows[0].runout, "2h40m");
+	assert.equal(atStart.rows[0].runout, expectedRunoutLabel("2h40m"));
+	assert.equal(stripBidiMarks(atStart.rows[0].runout), "out in ~2h40m");
+	assert.equal(atStart.rows[0].runoutHintTitle, RUNOUT_HINT_TITLE);
 	assert.equal(atStart.rows[0].countdown, "4h");
 
 	// Twenty minutes later on the ticking clock; headerMs stays at the last
@@ -2190,7 +2228,7 @@ test("limitRow runout and reset countdowns tick down together on providerBlocks 
 	// report non-degraded while the estimate itself ages inside its 30m bound.
 	const laterMs = NOW + 20 * 60_000;
 	const [later] = providerBlocks([rep], laterMs, NOW);
-	assert.equal(later.rows[0].runout, "2h20m");
+	assert.equal(later.rows[0].runout, expectedRunoutLabel("2h20m"));
 	assert.equal(later.rows[0].countdown, "3h40m");
 
 	// Unrelated burn fields never move the formatted remaining time.
@@ -2202,7 +2240,7 @@ test("limitRow runout and reset countdowns tick down together on providerBlocks 
 			}),
 			NOW,
 		).runout,
-		"2h40m",
+		expectedRunoutLabel("2h40m"),
 	);
 
 	// Degraded report suppresses runout while keeping the reset countdown.
@@ -2213,5 +2251,33 @@ test("limitRow runout and reset countdowns tick down together on providerBlocks 
 	);
 	assert.equal(degradedBlock.degraded, true);
 	assert.equal(degradedBlock.rows[0].runout, "");
+	assert.equal(degradedBlock.rows[0].runoutHintTitle, "");
 	assert.equal(degradedBlock.rows[0].countdown, "4h");
+});
+
+test("providerBlocks suppresses runout on usage_unavailable and credential_invalid report flags", () => {
+	const rep = report({
+		state: "available",
+		limits: [
+			limit({
+				id: "anthropic:5h",
+				amount: amount({ used: 62, unit: "percent" }),
+				resets_at_ms: NOW + 4 * 3_600_000,
+				quota_runout: quotaRunoutEst(),
+			}),
+		],
+	});
+	for (const flags of [
+		{ usage_unavailable: true },
+		{ credential_invalid: true },
+	]) {
+		const [block] = providerBlocks([{ ...rep, ...flags }], NOW, NOW);
+		assert.equal(block.rows[0].runout, "", JSON.stringify(flags));
+		assert.equal(block.rows[0].runoutHintTitle, "");
+		assert.equal(block.rows[0].countdown, "4h");
+	}
+	// Healthy flags leave the run-out hint intact.
+	const [healthy] = providerBlocks([rep], NOW, NOW);
+	assert.equal(healthy.degraded, false);
+	assert.equal(healthy.rows[0].runout, expectedRunoutLabel("2h40m"));
 });
