@@ -210,7 +210,9 @@ package struct CursorExposure: Equatable, Sendable {
         return contains(start) && contains(end) && !covers.contains { $0.intersects(path) }
     }
 
-    private func fits(_ rect: CGRect) -> Bool {
+    /// True when `rect` lies wholly inside the exposed plane: inside the target window's
+    /// bounds and clear of every window covering it.
+    package func fits(_ rect: CGRect) -> Bool {
         bounds.contains(rect) && !covers.contains { $0.intersects(rect) }
     }
 
@@ -253,6 +255,15 @@ package struct CursorExposure: Equatable, Sendable {
 /// One absolute-time path for both the panel and its glyph. NSWindow's animator exposes
 /// the destination while still travelling, so start the next path at the last painted
 /// hotspot instead. Nothing is queued behind this path, including the arrival effect.
+///
+/// Motion is a cubic Hermite per segment: a smoothstep ease plus a cubic term that carries
+/// the velocity the cursor already had when a new target arrived mid-glide (`retargeted`),
+/// so a burst of fast actions reads as one continuous gesture instead of a series of eased
+/// hops that each stop and re-accelerate from rest. Travel time grows with distance so peak
+/// speed stays at `peakSpeed` (about 60 pt per 60 Hz frame) for hops up to 1,200 pt; beyond
+/// that `maximumTravel` caps the duration and peak speed grows linearly with distance (a
+/// 3,000 pt hop crosses at ~150 pt/frame), so a display-spanning hop still spreads over
+/// dozens of frames instead of jumping across the screen in three.
 package struct CursorMotion {
     package struct Frame {
         package let point: CGPoint?
@@ -261,19 +272,103 @@ package struct CursorMotion {
         package let animating: Bool
     }
 
+    /// Peak speed a fresh glide may reach, in points per second. A smoothstep eases at
+    /// 1.5 × distance / travel, so this sets how quickly a long hop crosses the display.
+    package static let peakSpeed: CGFloat = 3600
+    /// Floor for a visible hop: under ~7 frames at 60 Hz an ease reads as a jump.
+    package static let minimumTravel: TimeInterval = 0.11
+    /// Ceiling so a long hop still arrives quickly. It only takes over past
+    /// `peakSpeed * maximumTravel / 1.5` = 1,200 pt, where peak speed stops being bounded
+    /// by `peakSpeed` and grows linearly with distance.
+    package static let maximumTravel: TimeInterval = 0.5
+    /// Headroom for a carried velocity so the cubic term can never pass the destination:
+    /// the eased path stays monotone along the displacement while
+    /// `|velocity| * travel <= maximumCarry * distance` (monotonicity breaks at 3).
+    package static let maximumCarry: CGFloat = 2.5
+
     private let start: CGPoint?
     private let target: CGPoint?
-    package let mode: CursorMode
+    package private(set) var mode: CursorMode
     private let started: TimeInterval
     private let reduced: Bool
     private let tracking: Bool
+    private let entryVelocity: CGPoint
     package private(set) var travel: TimeInterval
 
+    /// Distance-proportional duration with a bounded peak speed.
+    package static func travelTime(forDistance distance: CGFloat) -> TimeInterval {
+        guard distance > 0 else { return 0 }
+        return min(maximumTravel, max(minimumTravel, 1.5 * TimeInterval(distance) / TimeInterval(peakSpeed)))
+    }
+
+    /// One display frame at the 60 Hz the panel paints at.
+    package static let frameInterval: TimeInterval = 1.0 / 60
+
+    /// How long the input event that announces a glide waits before it fires, given the
+    /// travel the panel committed to animate: one frame short of arrival, so the OS event
+    /// lands as the cursor reaches its target (and the arrival receipt lands one frame after
+    /// the event) instead of following a second, independent pacing curve. A snap commits
+    /// no travel and waits nothing.
+    package static func preEventWait(forTravel travel: TimeInterval) -> TimeInterval {
+        max(0, travel - frameInterval)
+    }
+
+    /// Uptime at which the painted path lands, or nil when the motion is a snap that never
+    /// glides (no visible start point, Reduce Motion, or a path its plane rejected). The
+    /// input path paces its pre-event wait from this committed landing rather than from a
+    /// glide it re-derives from last-known state.
+    package var landing: TimeInterval? {
+        travel > 0 ? started + travel : nil
+    }
+
+    /// Keep the glide only while the curve it will paint stays inside the exposed plane.
+    /// The Hermite term `v0 * travel * t(1-t)^2` bows the path off the straight segment by
+    /// up to `4/27 * |v0| * travel`, and that bow can leave the plane while both endpoints
+    /// and the straight box are clear; the panel would then be ordered out mid-hop and the
+    /// cursor would pop in at the destination. Check the area the curve really sweeps.
     package mutating func confine(to exposure: CursorExposure) {
-        if travel > 0, let start, let target, !exposure.allowsTravel(from: start, to: target) { travel = 0 }
+        guard travel > 0, let start, let target else { return }
+        guard exposure.allowsTravel(from: start, to: target),
+              exposure.fits(sweptBounds(from: start, to: target)) else {
+            travel = 0
+            return
+        }
+    }
+
+    /// The full area the painted curve covers between `start` and `target`: the per-axis
+    /// span of `paintedPoint` over the whole glide. The carried velocity bows the curve off
+    /// the straight segment, so an axis-aligned exposure (or occluder) has to be validated
+    /// against this span rather than the box of the straight line.
+    private func sweptBounds(from start: CGPoint, to target: CGPoint) -> CGRect {
+        func span(_ origin: CGFloat, _ delta: CGFloat, _ carry: CGFloat) -> ClosedRange<CGFloat> {
+            var lo = min(origin, origin + delta)
+            var hi = max(origin, origin + delta)
+            // d/dt [s + d(3t^2 - 2t^3) + v*t(1-t)^2] = (1-t) * [6dt + v(1 - 3t)], whose only
+            // interior root is t = v / (3v - 6d); the endpoints are the other extrema.
+            let slope = 3 * carry - 6 * delta
+            guard slope != 0 else { return lo...hi }
+            let t = carry / slope
+            guard t > 0, t < 1 else { return lo...hi }
+            let extreme = origin + delta * (3 * t * t - 2 * t * t * t) + carry * t * (1 - t) * (1 - t)
+            lo = min(lo, extreme)
+            hi = max(hi, extreme)
+            return lo...hi
+        }
+        let xs = span(start.x, target.x - start.x, entryVelocity.x * CGFloat(travel))
+        let ys = span(start.y, target.y - start.y, entryVelocity.y * CGFloat(travel))
+        return CGRect(x: xs.lowerBound, y: ys.lowerBound,
+                      width: xs.upperBound - xs.lowerBound, height: ys.upperBound - ys.lowerBound)
     }
 
     package init(from start: CGPoint?, to target: CGPoint?, mode: CursorMode, at now: TimeInterval,
+                 reducedMotion: Bool, trackingDrag: Bool = false) {
+        self.init(from: start, velocity: .zero, to: target, mode: mode, at: now,
+                  reducedMotion: reducedMotion, trackingDrag: trackingDrag)
+    }
+
+    /// `velocity` is the cursor's velocity (points per second) at `start`; a fresh show
+    /// passes zero so the glide eases in from rest.
+    package init(from start: CGPoint?, velocity: CGPoint, to target: CGPoint?, mode: CursorMode, at now: TimeInterval,
                  reducedMotion: Bool, trackingDrag: Bool = false) {
         self.start = start
         self.target = target
@@ -283,21 +378,80 @@ package struct CursorMotion {
         self.tracking = trackingDrag && mode == .dragClosed
         if !reducedMotion, let start, let target, start != target {
             // InputEngine already interpolates drag samples at ~16 ms. Chase them by
-            // one frame, not a complete ease-in on every sample. Even display-spanning
-            // discrete moves glide, leaving room for acknowledgment in a 200 ms beat.
+            // one frame, not a complete ease-in on every sample. Discrete moves take a
+            // distance-proportional glide so a long hop stays trackable and a short hop
+            // still lands inside a beat.
             let distance = hypot(start.x - target.x, start.y - target.y)
-            travel = tracking ? 1.0 / 60 : 0.075 + 0.075 * distance / (distance + 420)
+            travel = tracking ? Self.frameInterval : Self.travelTime(forDistance: distance)
+            entryVelocity = tracking ? .zero : Self.bounded(velocity, distance: distance, travel: travel)
         } else {
             travel = 0
+            entryVelocity = .zero
         }
+    }
+
+    /// Scales a carried velocity so `|v| * travel <= maximumCarry * distance`: the Hermite
+    /// term may bend the path but never overshoot along the displacement.
+    private static func bounded(_ velocity: CGPoint, distance: CGFloat, travel: TimeInterval) -> CGPoint {
+        let swing = hypot(velocity.x, velocity.y) * travel
+        let reach = maximumCarry * distance
+        guard swing > reach, swing > 0 else { return velocity }
+        let scale = reach / swing
+        return CGPoint(x: velocity.x * scale, y: velocity.y * scale)
+    }
+
+    /// Retargets without stopping the cursor: the new segment starts at the current
+    /// interpolated point and carries the current velocity, so an action arriving mid-glide
+    /// bends the remaining path instead of cutting it and re-easing from rest.
+    package func retargeted(to target: CGPoint?, mode: CursorMode, at now: TimeInterval,
+                            reducedMotion: Bool, trackingDrag: Bool = false) -> CursorMotion {
+        let elapsed = now - started
+        if !reducedMotion, !trackingDrag, travel > 0, elapsed < travel,
+           let currentTarget = self.target, let target,
+           hypot(target.x - currentTarget.x, target.y - currentTarget.y) < 0.01 {
+            // Same destination (a click receipt following its own pointer glide): keep the
+            // path's kinematics and arrival time and change only the glyph/arrival effect.
+            var continued = self
+            continued.mode = mode
+            return continued
+        }
+        return CursorMotion(from: frame(at: now).point, velocity: velocity(at: now), to: target,
+                            mode: mode, at: now, reducedMotion: reducedMotion, trackingDrag: trackingDrag)
+    }
+
+    /// Velocity of the painted path at `now`, in points per second (zero at rest or landed).
+    package func velocity(at now: TimeInterval) -> CGPoint {
+        guard let start, let target, travel > 0 else { return .zero }
+        let elapsed = now - started
+        guard elapsed >= 0, elapsed < travel else { return .zero }
+        let t = elapsed / travel
+        if tracking {
+            return CGPoint(x: (target.x - start.x) / travel, y: (target.y - start.y) / travel)
+        }
+        // Slopes of the smoothstep h(t) and of the carried-velocity term g(t) = t(1-t)^2.
+        let slope = 6 * t * (1 - t) / travel
+        let carry = (1 - t) * (1 - 3 * t)
+        return CGPoint(x: (target.x - start.x) * slope + entryVelocity.x * carry,
+                       y: (target.y - start.y) * slope + entryVelocity.y * carry)
+    }
+
+    /// Painted position at normalized progress `t` in 0...1.
+    private func paintedPoint(from start: CGPoint, to target: CGPoint, progress t: CGFloat) -> CGPoint {
+        if tracking {
+            return CGPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t)
+        }
+        // Cubic Hermite: smoothstep ease plus v0 * travel * t(1-t)^2, which matches
+        // the incoming velocity at t=0 and lands with zero slope.
+        let ease = t * t * (3 - 2 * t)
+        let carry = CGFloat(travel) * t * (1 - t) * (1 - t)
+        return CGPoint(x: start.x + (target.x - start.x) * ease + entryVelocity.x * carry,
+                       y: start.y + (target.y - start.y) * ease + entryVelocity.y * carry)
     }
 
     package func frame(at now: TimeInterval) -> Frame {
         let elapsed = max(0, now - started)
         if elapsed < travel, let start, let target {
-            let t = elapsed / travel
-            let f = tracking ? t : t * t * (3 - 2 * t)
-            let point = CGPoint(x: start.x + (target.x - start.x) * f, y: start.y + (target.y - start.y) * f)
+            let point = paintedPoint(from: start, to: target, progress: CGFloat(elapsed / travel))
             // An expanding ring in transit appears to click an unrelated control.
             let glyph: CursorMode = mode == .click || mode == .doubleClick ? .pointer : mode
             return Frame(point: point, mode: glyph, progress: 0, animating: true)
@@ -462,6 +616,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
     private var currentCGPoint: CGPoint?
     private var currentLabel: String?
     private var lastUpdateUptime: TimeInterval = 0
+    private var glideLanding: TimeInterval?
 
     public init() {}
 
@@ -482,6 +637,23 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
 
     public var lastPoint: CGPoint? {
         lock.withLock { currentCGPoint }
+    }
+
+    /// Uptime at which the glide the newest presentation committed lands, or nil when the
+    /// cursor snapped instead of gliding. The panel records the motion it really paints
+    /// (after exposure confinement); the input path waits until one frame before this, so
+    /// the OS event lands with the cursor and an event that announces a snap waits nothing.
+    public var committedGlideLanding: TimeInterval? {
+        lock.withLock { glideLanding }
+    }
+
+    /// Records the landing the panel committed to for `generation`; a late paint from a
+    /// superseded presentation can never lend its landing to the newer one.
+    package func recordGlideLanding(_ landing: TimeInterval?, generation: UInt64) {
+        lock.withLock {
+            guard stateGeneration == generation else { return }
+            glideLanding = landing
+        }
     }
 
     public func isCurrentGeneration(_ expectedGen: UInt64) -> Bool {
@@ -513,6 +685,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
             }
             stateGeneration &+= 1
             let gen = stateGeneration
+            glideLanding = nil
             let prevVis = currentVisible
             let prevPt = currentCGPoint
             let dt = now - lastUpdateUptime
@@ -562,6 +735,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         lock.withLock {
             guard currentVisible else { return nil }
             stateGeneration &+= 1
+            glideLanding = nil
             currentVisible = false
             currentMode = .hidden
             currentLabel = nil
@@ -575,6 +749,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
     public func beginImmediateHide() -> UInt64 {
         lock.withLock {
             stateGeneration &+= 1
+            glideLanding = nil
             currentCGPoint = nil
             currentMode = .hidden
             currentVisible = false
@@ -603,6 +778,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         lock.withLock {
             guard stateGeneration == generation else { return false }
             stateGeneration &+= 1
+            glideLanding = nil
             currentCGPoint = nil
             currentMode = .hidden
             currentVisible = false
@@ -619,6 +795,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
                 return nil
             }
             stateGeneration &+= 1
+            glideLanding = nil
             currentMode = .hidden
             currentVisible = false
             currentLabel = nil

@@ -731,6 +731,25 @@ public final class AgentCursorView: NSView {
     }
 }
 
+/// CADisplayLink retains its target. The proxy keeps the overlay's ownership acyclic:
+/// the run loop owns the link, the link owns the proxy, the proxy only weakly sees the overlay.
+@MainActor
+private final class CursorFrameLinkProxy: NSObject {
+    weak var owner: AgentCursorOverlay?
+
+    init(owner: AgentCursorOverlay) {
+        self.owner = owner
+    }
+
+    @objc func handleTick(_ link: CADisplayLink) {
+        guard let owner else {
+            link.invalidate()
+            return
+        }
+        owner.frameLinkTick(link)
+    }
+}
+
 /// Manages the lifecycle, smooth multi-monitor positioning, animations, TTL auto-hide,
 /// and human-first instant dismissal of the visible on-screen agent cursor overlay.
 ///
@@ -772,6 +791,11 @@ public final class AgentCursorOverlay: @unchecked Sendable {
     // The main run loop retains the animation through its last visible frame,
     // even after its lease is removed. The overlay must not own a timer cycle.
     @MainActor private weak var animTimer: Timer?
+    // A moving cursor is driven by the display's own vsync (CADisplayLink) so every painted
+    // origin lands on a refresh boundary. The timer above only covers slow resting rechecks
+    // and views that are not yet in a visible window.
+    @MainActor private var frameLink: CADisplayLink?
+    @MainActor private var frameLinkProxy: CursorFrameLinkProxy?
     private enum Purpose: Sendable {
         case explicit
         case action(CursorClickTarget?)
@@ -837,6 +861,14 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         return StateSnapshot(visible: s.visible, mode: s.mode, cgPoint: s.cgPoint, label: s.label)
     }
 
+    /// Uptime at which the glide the newest presentation committed lands, or nil when the
+    /// panel drew a snap (no painted point in this window to glide from, a path the window
+    /// plane rejects, Reduce Motion, headless or unmounted). Read by the input path on any
+    /// thread to pace the event that announces the glide.
+    package var committedGlideLanding: TimeInterval? {
+        stateGate.committedGlideLanding
+    }
+
     /// Keep only the latest eligible read with the receipt it would replace.
     /// Superseding or hiding playback discards it without a delayed callback.
     @MainActor
@@ -844,7 +876,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         let now = ProcessInfo.processInfo.systemUptime
         if playback?.receipt?.deferRead(show, at: now) == true {
             // A static glyph (including Reduce Motion) may have stopped ticking.
-            if animTimer == nil { updateAnimationOnMain(now: now) }
+            if animTimer == nil && frameLink == nil { updateAnimationOnMain(now: now) }
         } else {
             show()
         }
@@ -1235,9 +1267,17 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         let tracking = recentPoint != nil && transition.rapidStreamUpdate && cursorView?.mode == .dragClosed && snap.mode == .dragClosed
         // Drag samples can arrive faster than the display refresh. Advance the old
         // segment to this instant rather than continually restarting from one point.
-        let from = tracking ? playback?.motion.frame(at: now).point ?? recentPoint : recentPoint
-        let motion = CursorMotion(from: from, to: snap.cgPoint, mode: snap.mode, at: now,
+        // Any other target arriving mid-glide retargets from the current interpolated point
+        // and velocity: a fast loop of actions bends the remaining path instead of cutting
+        // it and restarting the ease from rest at every step.
+        let motion: CursorMotion
+        if recentPoint != nil, let previous = playback?.motion {
+            motion = previous.retargeted(to: snap.cgPoint, mode: snap.mode, at: now,
+                                         reducedMotion: reduced, trackingDrag: tracking)
+        } else {
+            motion = CursorMotion(from: recentPoint, to: snap.cgPoint, mode: snap.mode, at: now,
                                   reducedMotion: reduced, trackingDrag: tracking)
+        }
         playback = Playback(
             generation: transition.generation,
             mount: mount,
@@ -1280,25 +1320,78 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         defer { read?() }
         let animate = paintOnMain(now: now)
         if !animate {
-            animTimer?.invalidate()
-            animTimer = nil
+            stopFrameClock()
         } else {
             // Only visible motion, passive input monitoring and release tails
             // need a frame clock. Recheck static/covered app planes within one
             // fade instead, and stop altogether at TTL or interruption.
             let resting = playback?.mount != .desktop && playback?.tail == nil && playback?.passiveSince == nil
                 && (panel?.isVisible != true || playback?.motion.frame(at: now).animating == false)
-            let interval = resting ? CursorVisualTail.fadeDuration : 1.0 / 60
-            guard animTimer?.timeInterval != interval else { return }
-            animTimer?.invalidate()
-            let timer = Timer(timeInterval: interval, repeats: true) { _ in
-                MainActor.assumeIsolated {
-                    self.updateAnimationOnMain(now: ProcessInfo.processInfo.systemUptime)
-                }
+            if resting {
+                startFrameTimer(interval: CursorVisualTail.fadeDuration)
+            } else {
+                startFrameLink()
             }
-            RunLoop.main.add(timer, forMode: .common)
-            animTimer = timer
         }
+    }
+
+    /// A moving cursor is painted from the display's own vsync so each window-origin update
+    /// lands on a refresh boundary. A free-running 60 Hz `Timer` drifts in phase against the
+    /// display and is coalesced with whatever else the main thread is doing, so commits bunch
+    /// into doubled or skipped frames that read as stutter even when the path is smooth.
+    @MainActor
+    private func startFrameLink() {
+        guard let view = cursorView, view.window?.isVisible == true else {
+            // No visible window to sync to (headless snapshots, or a covered app plane):
+            // fall back to the timer for this state.
+            startFrameTimer(interval: 1.0 / 60)
+            return
+        }
+        animTimer?.invalidate()
+        animTimer = nil
+        guard frameLink == nil else { return }
+        let proxy = CursorFrameLinkProxy(owner: self)
+        let link = view.displayLink(target: proxy, selector: #selector(CursorFrameLinkProxy.handleTick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
+        link.add(to: .main, forMode: .common)
+        frameLink = link
+        frameLinkProxy = proxy
+    }
+
+    @MainActor
+    func frameLinkTick(_ link: CADisplayLink) {
+        // CADisplayLink timestamps are in the mach_absolute_time time base, the same domain as
+        // ProcessInfo.systemUptime (verified: CACurrentMediaTime() - systemUptime == 0). Paint
+        // for the vsync this commit lands on, not the instant the run loop woke from it.
+        updateAnimationOnMain(now: link.targetTimestamp)
+    }
+
+    @MainActor
+    private func startFrameTimer(interval: TimeInterval) {
+        stopFrameLink()
+        guard animTimer?.timeInterval != interval else { return }
+        animTimer?.invalidate()
+        let timer = Timer(timeInterval: interval, repeats: true) { _ in
+            MainActor.assumeIsolated {
+                self.updateAnimationOnMain(now: ProcessInfo.processInfo.systemUptime)
+            }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        animTimer = timer
+    }
+
+    @MainActor
+    private func stopFrameLink() {
+        frameLink?.invalidate()
+        frameLink = nil
+        frameLinkProxy = nil
+    }
+
+    @MainActor
+    private func stopFrameClock() {
+        animTimer?.invalidate()
+        animTimer = nil
+        stopFrameLink()
     }
 
     // Only idle durations, never input contents or an event tap.
@@ -1447,6 +1540,10 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         } else {
             lastPainted = nil
         }
+        // The glide this paint commits to, after exposure confinement: the motion's own
+        // landing (nil for a snap), so the event that announced it waits exactly what the
+        // panel animates instead of re-deriving a path from snapshot state.
+        stateGate.recordGlideLanding(playback.motion.landing, generation: playback.generation)
         // Static reads still yield to input; don't let Reduce Motion disable that check.
         return playback.mount != .desktop || frame.animating || playback.tail != nil || playback.passiveSince != nil
             || playback.receipt?.hasPendingRead == true
@@ -1477,8 +1574,7 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         if !keepPoint { lastPainted = nil }
         ttlTimer?.invalidate()
         ttlTimer = nil
-        animTimer?.invalidate()
-        animTimer = nil
+        stopFrameClock()
         panel?.orderOut(nil)
         panel?.alphaValue = 1.0
         cursorView?.configure(mode: .hidden, label: nil, animationProgress: 0.0)

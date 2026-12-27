@@ -147,7 +147,9 @@ struct CursorRenderingTests {
         let start = CGPoint(x: -1710, y: -880)
         let end = CGPoint(x: 1500, y: 400)
         let glide = CursorMotion(from: start, to: end, mode: mode, at: 0, reducedMotion: false)
-        #expect(glide.travel > 0 && glide.travel < 0.15)
+        // A display-spanning hop gets a distance-proportional glide under the peak-speed cap,
+        // never the old fixed 150 ms ceiling that crossed the screen in a handful of frames.
+        #expect(glide.travel > 0.15 && glide.travel <= CursorMotion.maximumTravel)
         var previous = start
         for step in 1...7 {
             let frame = glide.frame(at: glide.travel * Double(step) / 8)
@@ -159,9 +161,9 @@ struct CursorRenderingTests {
         }
         let landed = glide.frame(at: glide.travel)
         #expect(landed.mode == mode && landed.point == end && landed.progress == 0)
-        let pulse = glide.frame(at: 0.2)
+        let pulse = glide.frame(at: glide.travel + 0.09)
         #expect(pulse.point == end && pulse.progress > 0 && pulse.progress < 1)
-        #expect(!glide.frame(at: 1).animating)
+        #expect(!glide.frame(at: glide.travel + 0.6).animating)
     }
 
     @Test("Retarget from the painted point, cancel the old click and keep up with a drag stream")
@@ -293,7 +295,7 @@ struct CursorRenderingTests {
         let click = CursorClickTarget(anchor: anchor, status: "Sheets · Selecting tab")
         let motion = CursorMotion(from: .zero, to: point, mode: mode, at: 0, reducedMotion: false)
         #expect(!click.lost(at: motion.frame(at: 0.025), isVisible: { _ in Issue.record("In transit"); return false }))
-        for sample in [motion.travel, 0.175, 0.28, 0.80] {
+        for sample in [motion.travel, motion.travel + 0.05, motion.travel + 0.15, motion.travel + 0.7] {
             let frame = motion.frame(at: sample)
             #expect(!click.lost(at: frame, isVisible: { $0 == resolve([window]) }))
             for changed in [resolve([cover, window]), resolve([moved]), resolve([other]), resolve([window], front: 77)] {
