@@ -3310,3 +3310,128 @@ test("m2: useCanonicalSessionStream defaults inlineUiProviderLogin false (read-o
 	assert.equal(subscriptions.length, 3);
 	assert.equal(subscriptions[2].args.inlineUiProviderLogin, false);
 });
+
+test("a hydrated conversation's later tool-call sync never re-opens the cached-paint caption window", async (t) => {
+	// Operator report, 2026-12-27: the "Checking for new messages…" caption
+	// returned in a conversation already loaded and in view after a later
+	// tool-call update, stood ~8 s, went away, then showed again. The caption
+	// reads the transcript's `stale` (this window's cached paint, cleared in the
+	// snapshot's own commit); the handle's `syncingLatest` is the wider fact
+	// that also covers a reconnect, a cold attach and a tail-repair walk - the
+	// door the caption used to read through.
+	const mountHydrated = async () => {
+		resetHarness();
+		writePaint(SESSION, {
+			transcript: makePaintedTranscript(["e1"]),
+			cachedFrontend: makeFrontend(),
+		});
+		const mounted = mountStream();
+		// First entry: cached rows, snapshot owed - the caption's window is open.
+		assert.equal(mounted.latest().stale, true);
+		assert.equal(mounted.latest().syncingLatest, true);
+		deliver(openFrame(1, { gap: false }));
+		deliver(snapshotFrame(2, { entries: [makeDurableEntry("e1", "hello")] }));
+		await pump();
+		assert.equal(mounted.latest().status, "live");
+		assert.equal(mounted.latest().hydrated, true);
+		assert.equal(
+			mounted.latest().stale,
+			false,
+			"the authoritative snapshot closes the cached-paint window",
+		);
+		assert.equal(mounted.latest().syncingLatest, false);
+		return mounted;
+	};
+
+	// Later, in the loaded conversation: a tool execution ends without a label,
+	// so the label-settle walk runs. It is not newest-edge work, so the handle's
+	// `syncingLatest` stays false and the cached-paint window stays shut.
+	const labelWalk = await mountHydrated();
+	t.after(() => labelWalk.runtime.unmount());
+	let finishLabel;
+	historyResponder = () =>
+		new Promise((resolve) => {
+			finishLabel = resolve;
+		});
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "event",
+		payload: {
+			type: "tool_execution_end",
+			tool_call_id: "call-unlabelled",
+			tool_name: "bash",
+			result: { content: [{ type: "text", text: "Result" }] },
+		},
+	});
+	await pump();
+	assert.ok(finishLabel, "the unlabelled call owes a label-settle walk");
+	assert.equal(labelWalk.latest().historyReadPending, true);
+	assert.equal(
+		labelWalk.latest().syncingLatest,
+		false,
+		"a label-settle walk is not newest-edge work and must not raise syncingLatest",
+	);
+	assert.equal(labelWalk.latest().stale, false);
+	finishLabel({ entries: [], has_more: false, cursor_missing: false });
+	await pump();
+	labelWalk.runtime.unmount();
+
+	// A detached job settles and announces a cursor this pane has not painted,
+	// so the tool-call update fires a tail-repair walk behind it. That walk IS
+	// newest-edge work, and the handle reports it - but the cached-paint window
+	// the caption reads stays shut.
+	const jobUpdate = await mountHydrated();
+	t.after(() => jobUpdate.runtime.unmount());
+	let finishRead;
+	historyResponder = () =>
+		new Promise((resolve) => {
+			finishRead = resolve;
+		});
+	deliver({
+		session_id: SESSION,
+		epoch: "bridge-1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "owner-ep-1",
+			sequence: 11,
+			changes: {
+				history_cursor: "e-job-result",
+				jobs: [{ id: "job-1", status: "completed" }],
+			},
+			job_trajectory_appends: {},
+			job_trajectory_replacements: [],
+		},
+	});
+	await pump();
+	assert.ok(finishRead, "the settled job owes a tail read");
+	assert.equal(jobUpdate.latest().historyReadPending, true);
+	assert.equal(
+		jobUpdate.latest().syncingLatest,
+		true,
+		"the handle still reports the walk - the fact the caption used to read",
+	);
+	assert.equal(
+		jobUpdate.latest().stale,
+		false,
+		"but the cached-paint window the caption reads stays shut",
+	);
+	finishRead({ entries: [], has_more: false, cursor_missing: false });
+	await pump();
+	assert.equal(jobUpdate.latest().stale, false);
+	jobUpdate.runtime.unmount();
+
+	// A transient stream drop in the same view is the other way the caption used
+	// to come back: the handle says syncing (reconnecting) while `stale` stays
+	// shut, so the cached-paint caption cannot state it again.
+	const dropped = await mountHydrated();
+	t.after(() => dropped.runtime.unmount());
+	subscriptions.at(-1).onEvent({ kind: "error", detail: "stream ended" });
+	await pump();
+	assert.equal(dropped.latest().status, "reconnecting");
+	assert.equal(dropped.latest().syncingLatest, true);
+	assert.equal(dropped.latest().stale, false);
+	dropped.runtime.unmount();
+});
