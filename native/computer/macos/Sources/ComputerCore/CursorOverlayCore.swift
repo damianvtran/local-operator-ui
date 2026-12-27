@@ -253,6 +253,13 @@ package struct CursorExposure: Equatable, Sendable {
 /// One absolute-time path for both the panel and its glyph. NSWindow's animator exposes
 /// the destination while still travelling, so start the next path at the last painted
 /// hotspot instead. Nothing is queued behind this path, including the arrival effect.
+///
+/// Motion is a cubic Hermite per segment: a smoothstep ease plus a cubic term that carries
+/// the velocity the cursor already had when a new target arrived mid-glide (`retargeted`),
+/// so a burst of fast actions reads as one continuous gesture instead of a series of eased
+/// hops that each stop and re-accelerate from rest. Travel time grows with distance under a
+/// bounded peak speed, so a display-spanning hop spreads over tens of frames instead of
+/// jumping across the screen in three.
 package struct CursorMotion {
     package struct Frame {
         package let point: CGPoint?
@@ -261,19 +268,46 @@ package struct CursorMotion {
         package let animating: Bool
     }
 
+    /// Peak speed a fresh glide may reach, in points per second. A smoothstep eases at
+    /// 1.5 × distance / travel, so this sets how quickly a long hop crosses the display.
+    package static let peakSpeed: CGFloat = 3600
+    /// Floor for a visible hop: under ~7 frames at 60 Hz an ease reads as a jump.
+    package static let minimumTravel: TimeInterval = 0.11
+    /// Ceiling so a long hop still arrives quickly; the speed budget gives way first.
+    package static let maximumTravel: TimeInterval = 0.5
+    /// Headroom for a carried velocity so the cubic term can never pass the destination:
+    /// the eased path stays monotone along the displacement while
+    /// `|velocity| * travel <= maximumCarry * distance` (monotonicity breaks at 3).
+    package static let maximumCarry: CGFloat = 2.5
+
     private let start: CGPoint?
     private let target: CGPoint?
-    package let mode: CursorMode
+    package private(set) var mode: CursorMode
     private let started: TimeInterval
     private let reduced: Bool
     private let tracking: Bool
+    private let entryVelocity: CGPoint
     package private(set) var travel: TimeInterval
+
+    /// Distance-proportional duration with a bounded peak speed.
+    package static func travelTime(forDistance distance: CGFloat) -> TimeInterval {
+        guard distance > 0 else { return 0 }
+        return min(maximumTravel, max(minimumTravel, 1.5 * TimeInterval(distance) / TimeInterval(peakSpeed)))
+    }
 
     package mutating func confine(to exposure: CursorExposure) {
         if travel > 0, let start, let target, !exposure.allowsTravel(from: start, to: target) { travel = 0 }
     }
 
     package init(from start: CGPoint?, to target: CGPoint?, mode: CursorMode, at now: TimeInterval,
+                 reducedMotion: Bool, trackingDrag: Bool = false) {
+        self.init(from: start, velocity: .zero, to: target, mode: mode, at: now,
+                  reducedMotion: reducedMotion, trackingDrag: trackingDrag)
+    }
+
+    /// `velocity` is the cursor's velocity (points per second) at `start`; a fresh show
+    /// passes zero so the glide eases in from rest.
+    package init(from start: CGPoint?, velocity: CGPoint, to target: CGPoint?, mode: CursorMode, at now: TimeInterval,
                  reducedMotion: Bool, trackingDrag: Bool = false) {
         self.start = start
         self.target = target
@@ -283,21 +317,78 @@ package struct CursorMotion {
         self.tracking = trackingDrag && mode == .dragClosed
         if !reducedMotion, let start, let target, start != target {
             // InputEngine already interpolates drag samples at ~16 ms. Chase them by
-            // one frame, not a complete ease-in on every sample. Even display-spanning
-            // discrete moves glide, leaving room for acknowledgment in a 200 ms beat.
+            // one frame, not a complete ease-in on every sample. Discrete moves take a
+            // distance-proportional glide so a long hop stays trackable and a short hop
+            // still lands inside a beat.
             let distance = hypot(start.x - target.x, start.y - target.y)
-            travel = tracking ? 1.0 / 60 : 0.075 + 0.075 * distance / (distance + 420)
+            travel = tracking ? 1.0 / 60 : Self.travelTime(forDistance: distance)
+            entryVelocity = tracking ? .zero : Self.bounded(velocity, distance: distance, travel: travel)
         } else {
             travel = 0
+            entryVelocity = .zero
         }
+    }
+
+    /// Scales a carried velocity so `|v| * travel <= maximumCarry * distance`: the Hermite
+    /// term may bend the path but never overshoot along the displacement.
+    private static func bounded(_ velocity: CGPoint, distance: CGFloat, travel: TimeInterval) -> CGPoint {
+        let swing = hypot(velocity.x, velocity.y) * travel
+        let reach = maximumCarry * distance
+        guard swing > reach, swing > 0 else { return velocity }
+        let scale = reach / swing
+        return CGPoint(x: velocity.x * scale, y: velocity.y * scale)
+    }
+
+    /// Retargets without stopping the cursor: the new segment starts at the current
+    /// interpolated point and carries the current velocity, so an action arriving mid-glide
+    /// bends the remaining path instead of cutting it and re-easing from rest.
+    package func retargeted(to target: CGPoint?, mode: CursorMode, at now: TimeInterval,
+                            reducedMotion: Bool, trackingDrag: Bool = false) -> CursorMotion {
+        let elapsed = now - started
+        if !reducedMotion, !trackingDrag, travel > 0, elapsed < travel,
+           let currentTarget = self.target, let target,
+           hypot(target.x - currentTarget.x, target.y - currentTarget.y) < 0.01 {
+            // Same destination (a click receipt following its own pointer glide): keep the
+            // path's kinematics and arrival time and change only the glyph/arrival effect.
+            var continued = self
+            continued.mode = mode
+            return continued
+        }
+        return CursorMotion(from: frame(at: now).point, velocity: velocity(at: now), to: target,
+                            mode: mode, at: now, reducedMotion: reducedMotion, trackingDrag: trackingDrag)
+    }
+
+    /// Velocity of the painted path at `now`, in points per second (zero at rest or landed).
+    package func velocity(at now: TimeInterval) -> CGPoint {
+        guard let start, let target, travel > 0 else { return .zero }
+        let elapsed = now - started
+        guard elapsed >= 0, elapsed < travel else { return .zero }
+        let t = elapsed / travel
+        if tracking {
+            return CGPoint(x: (target.x - start.x) / travel, y: (target.y - start.y) / travel)
+        }
+        // Slopes of the smoothstep h(t) and of the carried-velocity term g(t) = t(1-t)^2.
+        let slope = 6 * t * (1 - t) / travel
+        let carry = (1 - t) * (1 - 3 * t)
+        return CGPoint(x: (target.x - start.x) * slope + entryVelocity.x * carry,
+                       y: (target.y - start.y) * slope + entryVelocity.y * carry)
     }
 
     package func frame(at now: TimeInterval) -> Frame {
         let elapsed = max(0, now - started)
         if elapsed < travel, let start, let target {
             let t = elapsed / travel
-            let f = tracking ? t : t * t * (3 - 2 * t)
-            let point = CGPoint(x: start.x + (target.x - start.x) * f, y: start.y + (target.y - start.y) * f)
+            let point: CGPoint
+            if tracking {
+                point = CGPoint(x: start.x + (target.x - start.x) * t, y: start.y + (target.y - start.y) * t)
+            } else {
+                // Cubic Hermite: smoothstep ease plus v0 * travel * t(1-t)^2, which matches
+                // the incoming velocity at t=0 and lands with zero slope.
+                let ease = t * t * (3 - 2 * t)
+                let carry = travel * t * (1 - t) * (1 - t)
+                point = CGPoint(x: start.x + (target.x - start.x) * ease + entryVelocity.x * carry,
+                                y: start.y + (target.y - start.y) * ease + entryVelocity.y * carry)
+            }
             // An expanding ring in transit appears to click an unrelated control.
             let glyph: CursorMode = mode == .click || mode == .doubleClick ? .pointer : mode
             return Frame(point: point, mode: glyph, progress: 0, animating: true)
