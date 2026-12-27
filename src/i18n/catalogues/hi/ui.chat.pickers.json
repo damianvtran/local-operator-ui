@@ -789,5 +789,7 @@
 	"ui.chat.pickers.slash.row_slot.fast_off": "अभी बंद",
 	"ui.chat.pickers.slash.row_slot.needs_value": "मान चाहिए",
 	"ui.chat.pickers.slash.unknown_command": "अज्ञात कमांड /{command}। पूरी सूची के लिए / टाइप करें।",
-	"ui.chat.pickers.slash.unknown_command_suggest": "अज्ञात कमांड /{command}। क्या आपका मतलब {suggestions} था? पूरी सूची के लिए / टाइप करें।"
+	"ui.chat.pickers.slash.unknown_command_suggest": "अज्ञात कमांड /{command}। क्या आपका मतलब {suggestions} था? पूरी सूची के लिए / टाइप करें।",
+	"ui.chat.pickers.usage_view.runout_eta": "~{value} में समाप्त",
+	"ui.chat.pickers.usage_view.runout_hint": "वर्तमान खर्च की दर पर कोटा समाप्त होने का अनुमानित समय, रीसेट का समय नहीं"
 }
