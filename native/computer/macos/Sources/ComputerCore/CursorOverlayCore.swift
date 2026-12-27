@@ -304,13 +304,21 @@ package struct CursorMotion {
     /// One display frame at the 60 Hz the panel paints at.
     package static let frameInterval: TimeInterval = 1.0 / 60
 
-    /// How long the input event that announces a glide waits before it fires: the same
-    /// travel law the panel animates, one frame short of arrival, so the OS event lands as
-    /// the cursor reaches its target (and the arrival receipt lands one frame after the
-    /// event) instead of following a second, independent pacing curve.
-    package static func preEventWait(forDistance distance: CGFloat) -> TimeInterval {
-        guard distance > 0 else { return 0 }
-        return max(0, travelTime(forDistance: distance) - frameInterval)
+    /// How long the input event that announces a glide waits before it fires, given the
+    /// travel the panel committed to animate: one frame short of arrival, so the OS event
+    /// lands as the cursor reaches its target (and the arrival receipt lands one frame after
+    /// the event) instead of following a second, independent pacing curve. A snap commits
+    /// no travel and waits nothing.
+    package static func preEventWait(forTravel travel: TimeInterval) -> TimeInterval {
+        max(0, travel - frameInterval)
+    }
+
+    /// Uptime at which the painted path lands, or nil when the motion is a snap that never
+    /// glides (no visible start point, Reduce Motion, or a path its plane rejected). The
+    /// input path paces its pre-event wait from this committed landing rather than from a
+    /// glide it re-derives from last-known state.
+    package var landing: TimeInterval? {
+        travel > 0 ? started + travel : nil
     }
 
     /// Keep the glide only while the curve it will paint stays inside the exposed plane.
@@ -608,6 +616,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
     private var currentCGPoint: CGPoint?
     private var currentLabel: String?
     private var lastUpdateUptime: TimeInterval = 0
+    private var glideLanding: TimeInterval?
 
     public init() {}
 
@@ -628,6 +637,23 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
 
     public var lastPoint: CGPoint? {
         lock.withLock { currentCGPoint }
+    }
+
+    /// Uptime at which the glide the newest presentation committed lands, or nil when the
+    /// cursor snapped instead of gliding. The panel records the motion it really paints
+    /// (after exposure confinement); the input path waits until one frame before this, so
+    /// the OS event lands with the cursor and an event that announces a snap waits nothing.
+    public var committedGlideLanding: TimeInterval? {
+        lock.withLock { glideLanding }
+    }
+
+    /// Records the landing the panel committed to for `generation`; a late paint from a
+    /// superseded presentation can never lend its landing to the newer one.
+    package func recordGlideLanding(_ landing: TimeInterval?, generation: UInt64) {
+        lock.withLock {
+            guard stateGeneration == generation else { return }
+            glideLanding = landing
+        }
     }
 
     public func isCurrentGeneration(_ expectedGen: UInt64) -> Bool {
@@ -659,6 +685,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
             }
             stateGeneration &+= 1
             let gen = stateGeneration
+            glideLanding = nil
             let prevVis = currentVisible
             let prevPt = currentCGPoint
             let dt = now - lastUpdateUptime
@@ -708,6 +735,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         lock.withLock {
             guard currentVisible else { return nil }
             stateGeneration &+= 1
+            glideLanding = nil
             currentVisible = false
             currentMode = .hidden
             currentLabel = nil
@@ -721,6 +749,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
     public func beginImmediateHide() -> UInt64 {
         lock.withLock {
             stateGeneration &+= 1
+            glideLanding = nil
             currentCGPoint = nil
             currentMode = .hidden
             currentVisible = false
@@ -749,6 +778,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
         lock.withLock {
             guard stateGeneration == generation else { return false }
             stateGeneration &+= 1
+            glideLanding = nil
             currentCGPoint = nil
             currentMode = .hidden
             currentVisible = false
@@ -765,6 +795,7 @@ public final class CursorOverlayStateGate: @unchecked Sendable {
                 return nil
             }
             stateGeneration &+= 1
+            glideLanding = nil
             currentMode = .hidden
             currentVisible = false
             currentLabel = nil

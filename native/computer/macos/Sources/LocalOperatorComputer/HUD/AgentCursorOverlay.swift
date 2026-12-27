@@ -861,6 +861,14 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         return StateSnapshot(visible: s.visible, mode: s.mode, cgPoint: s.cgPoint, label: s.label)
     }
 
+    /// Uptime at which the glide the newest presentation committed lands, or nil when the
+    /// panel drew a snap (no painted point in this window to glide from, a path the window
+    /// plane rejects, Reduce Motion, headless or unmounted). Read by the input path on any
+    /// thread to pace the event that announces the glide.
+    package var committedGlideLanding: TimeInterval? {
+        stateGate.committedGlideLanding
+    }
+
     /// Keep only the latest eligible read with the receipt it would replace.
     /// Superseding or hiding playback discards it without a delayed callback.
     @MainActor
@@ -1532,6 +1540,10 @@ public final class AgentCursorOverlay: @unchecked Sendable {
         } else {
             lastPainted = nil
         }
+        // The glide this paint commits to, after exposure confinement: the motion's own
+        // landing (nil for a snap), so the event that announced it waits exactly what the
+        // panel animates instead of re-deriving a path from snapshot state.
+        stateGate.recordGlideLanding(playback.motion.landing, generation: playback.generation)
         // Static reads still yield to input; don't let Reduce Motion disable that check.
         return playback.mount != .desktop || frame.animating || playback.tail != nil || playback.passiveSince != nil
             || playback.receipt?.hasPendingRead == true
