@@ -48,7 +48,7 @@ globalThis.localStorage = {
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export { answeredArchiveRows, visibleRows } from "./src/renderer/src/features/chat/chat-archived";',
+			'export { DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api"; export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export { answeredArchiveRows, visibleRows } from "./src/renderer/src/features/chat/chat-archived";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -96,6 +96,7 @@ export const desktopResult = request => globalThis.__canonicalRequest(request);`
 
 const {
 	useCanonicalSessionsStore: store,
+	DesktopControlError,
 	__resetSessionCatalogueRefreshForTests,
 	answeredArchiveRows,
 	visibleRows,
@@ -157,6 +158,7 @@ function resetState() {
 		drafts: {},
 		firstSends: {},
 		catalogueError: null,
+		catalogueTransportFailed: false,
 		scopes: {},
 		counts: null,
 		head: {
@@ -517,6 +519,151 @@ test("a pin and an archive made during an in-flight head read survive its stale 
 	} finally {
 		resetState();
 	}
+});
+
+const resetError = () =>
+	new DesktopControlError(503, "reset", undefined, "transport.failed");
+
+test("a first transport reset shares one confirmation, including newer scope and passive joiners", async () => {
+	resetState();
+	const { fetchSessions } = store.getState();
+	const states = [];
+	const off = store.subscribe((s) =>
+		states.push([s.error, s.catalogueError, s.loading]),
+	);
+	try {
+		const first = Promise.withResolvers();
+		listHandler = () =>
+			listCalls.length === 1
+				? first.promise
+				: Promise.resolve({ sessions: [wire("fresh")] });
+		const initial = fetchSessions(50, true, "ensure");
+		const joined = fetchSessions(50, false, "ensure");
+		store.setState({ temporaryChats: true, catalogueActivityHead: true });
+		const newer = fetchSessions(50, true, "refresh");
+		first.reject(resetError());
+		await Promise.all([initial, joined]);
+		assert.deepEqual(ids(), ["fresh"]);
+		await newer;
+		assert.equal(listCalls.length, 2);
+		assert.equal(listCalls[1].request.include_temporary, true);
+		assert.equal(listCalls[1].request.sort, "activity");
+		assert.equal(listCalls[1].request.with_counts, true);
+		assert.ok(states.every(([pane, sidebar]) => !pane && !sidebar));
+		assert.ok(states.slice(0, -1).every(([, , loading]) => loading));
+	} finally {
+		off();
+		resetState();
+	}
+});
+
+test("a cold catalogue reset retries without an invalidation or waiting for the safety poll", async () => {
+	resetState();
+	try {
+		listHandler = async () => {
+			if (listCalls.length === 1) throw resetError();
+			return { sessions: [wire("usable")] };
+		};
+		await store.getState().fetchSessions(50, true, "ensure");
+		assert.deepEqual(ids(), ["usable"]);
+		assert.equal(listCalls.length, 2);
+		assert.deepEqual(listCalls[0].request, listCalls[1].request);
+		assert.equal(store.getState().catalogueError, null);
+	} finally {
+		resetState();
+	}
+});
+
+test("a warm IPC miss recovers without flashing or dismissing an intervening pane error", async () => {
+	resetState();
+	const notices = [];
+	const off = store.subscribe((state) => notices.push(state.catalogueError));
+	try {
+		const poll = () => store.getState().fetchSessions(50, false, "ensure");
+		listHandler = async () => ({ sessions: [wire("old")] });
+		await poll();
+		listHandler = async () => {
+			if (listCalls.length === 2) {
+				store.setState({ error: "new pane error" });
+				throw new DesktopControlError(null, "offline");
+			}
+			assert.deepEqual(ids(), ["old"]);
+			return { sessions: [wire("new")] };
+		};
+		await poll();
+		assert.ok(notices.every((notice) => notice === null));
+		assert.equal(store.getState().error, "new pane error");
+		assert.deepEqual(ids(), ["new"]);
+		assert.equal(listCalls.length, 3);
+	} finally {
+		off();
+		resetState();
+	}
+});
+
+test("a sustained reset keeps usable rows and one stable sidebar remedy through polls until recovery", async () => {
+	resetState();
+	try {
+		const poll = () => store.getState().fetchSessions(50, false, "ensure");
+		listHandler = async () => ({ sessions: [wire("kept")] });
+		await poll();
+		listHandler = async () => {
+			throw resetError();
+		};
+		await poll();
+		const notice = store.getState().catalogueError;
+		assert.ok(notice);
+		assert.equal(store.getState().error, null, "no duplicate chat alert");
+		assert.deepEqual(ids(), ["kept"]);
+		assert.equal(listCalls.length, 3);
+		const retry = poll();
+		assert.equal(store.getState().catalogueError, notice);
+		await retry;
+		assert.equal(
+			listCalls.length,
+			4,
+			"a confirmed failure needs no more confirmations",
+		);
+		assert.equal(store.getState().catalogueError, notice);
+		listHandler = async () => ({ sessions: [wire("renewed")] });
+		const manual = store.getState().fetchSessions(50);
+		assert.equal(store.getState().catalogueError, notice);
+		store.setState({ error: "unrelated pane failure" });
+		await manual;
+		assert.equal(store.getState().catalogueError, null);
+		assert.equal(store.getState().error, "unrelated pane failure");
+		assert.deepEqual(ids(), ["renewed"]);
+	} finally {
+		resetState();
+	}
+});
+
+test("auth, full deadlines, update fences and stalled updates settle immediately", async () => {
+	for (const [status, code, detail] of [
+		[401],
+		[403],
+		[504, "deadline_exceeded"],
+		[null, "deadline_exceeded"],
+		[503, "transient.server-updating"],
+		[503, "transport.failed", { updating: true }],
+		[503, "transport.failed", { update_stalled: true }],
+	]) {
+		resetState();
+		listHandler = async () => {
+			throw new DesktopControlError(
+				status,
+				"rejected",
+				undefined,
+				code,
+				undefined,
+				detail,
+			);
+		};
+		await store.getState().fetchSessions();
+		assert.equal(listCalls.length, 1);
+		assert.ok(store.getState().catalogueError);
+	}
+	resetState();
 });
 
 test("transport errors report without a tight retry loop, clear loading, and leave subsequent reads working", async () => {

@@ -792,7 +792,10 @@ export async function probeIdentity(
 		let payload: unknown;
 		try {
 			payload = await response.json();
-		} catch {
+		} catch (error) {
+			// fetch resolves at headers. A body that never finished is still a
+			// transport miss, not an answered contradiction of our attachment.
+			if (!(error instanceof SyntaxError)) throw error;
 			return {
 				outcome: "not-a-daemon",
 				detail: `${HEALTH_PATH} answered 200 with a body that is not JSON`,
@@ -1165,7 +1168,10 @@ export async function probeUnidentified(
 				detail: `${HEALTH_PATH} answered ${response.status} and no record describes this address`,
 			};
 		}
-		const payload = await response.json().catch(() => null);
+		const payload = await response.json().catch((error) => {
+			if (!(error instanceof SyntaxError)) throw error;
+			return null;
+		});
 		const identity = readIdentity(payload);
 		if (identity) {
 			return {

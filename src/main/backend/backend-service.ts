@@ -1044,6 +1044,9 @@ export class BackendServiceManager {
 	 * the same daemon, and the next interval asks it again.
 	 */
 	private healthCheckInFlight = false;
+	// Retry/recovery can overtake a slow periodic probe. Only the latest
+	// probe against this attachment may change pairing or record a miss.
+	private probeGeneration = 0;
 	/** The only process this manager may terminate. Null means it owns nothing,
 	 * which is a reason to report "nothing to stop" - never to go looking. */
 	private ownedServe: OwnedServe | null = null;
@@ -1499,6 +1502,7 @@ export class BackendServiceManager {
 		options: { owned: boolean },
 		reason: SubstitutionReason = NO_SUBSTITUTION_REASON,
 	): void {
+		this.probeGeneration += 1;
 		this.daemonState.attach(identity, options);
 		this.syncServerUpdatingTimer();
 		// A re-claim alone does not prove the reloaded plane is serving admitted
@@ -3127,11 +3131,37 @@ export class BackendServiceManager {
 			 * hold the app off `detached`. The adoption path that follows an
 			 * `accepted` here publishes its own state through `attachTo`.
 			 */
-			const result = await requestDesktop(
-				{ op: "sessions.list", limit: 1 },
+			// A one-row session page still ranks the whole catalogue before the
+			// window can open. The layout GET has the same require_desktop gate
+			// and reads one preference. Only a missing route on older daemons
+			// warrants trying the old proof, never a refusal or transport fault.
+			let result = await requestDesktop(
+				{ op: "sidebar_layout.get" },
 				address,
 				token,
 			);
+			if (result.status === 404 || result.status === 405) {
+				result = await requestDesktop(
+					{ op: "sessions.list", limit: 1 },
+					address,
+					token,
+				);
+			} else if (classifyDesktopAnswer(result.status) === "accepted") {
+				// A generic 2xx from an unknown path is not proof. Check the wire
+				// shape, not destination IDs, which vary across desktop versions.
+				const layout = (
+					result.body as {
+						result?: { layout?: { visible?: unknown; more?: unknown } };
+					} | null
+				)?.result?.layout;
+				if (
+					result.status !== 200 ||
+					!Array.isArray(layout?.visible) ||
+					!Array.isArray(layout.more)
+				) {
+					return { verdict: "unusable", status: result.status };
+				}
+			}
 			const verdict = classifyDesktopAnswer(result.status);
 			return verdict === "accepted"
 				? { verdict }
@@ -4451,6 +4481,7 @@ export class BackendServiceManager {
 	}
 
 	private stopHealthCheck(): void {
+		this.probeGeneration += 1;
 		if (this.healthCheckInterval) clearInterval(this.healthCheckInterval);
 		this.healthCheckInterval = null;
 	}
@@ -4946,13 +4977,15 @@ export class BackendServiceManager {
 	 * whole change is about. Those statuses surface through `requestDesktop`, and
 	 * `DaemonStateMachine` records them BESIDE the state.
 	 */
-	private async probeAttachedDaemon(): Promise<ProbeObservation> {
+	private async probeAttachedDaemon(): Promise<ProbeObservation | null> {
+		const generation = ++this.probeGeneration;
 		const expected = this.daemonState.expectedInstanceId();
 		if (!expected) {
 			// No identity to compare against (only reachable through the
 			// deprecated pre-record path): a 200 is the most that can be known,
 			// and it is reported as what it is.
 			const ok = await this.checkHealth();
+			if (generation !== this.probeGeneration) return null;
 			if (ok) return { kind: "identified" };
 			/*
 			 * `checkHealth` cannot tell a refusal from an expired budget, so the cause it
@@ -4978,8 +5011,10 @@ export class BackendServiceManager {
 						: `No answer from ${this.backendUrl}${HEALTH_PATH}`,
 			};
 		}
-		const { probe, attempts } = await this.probeIdentityWithRetries(expected);
-		if (attempts > 1) {
+		const result = await this.probeIdentityWithRetries(expected, generation);
+		if (!result || generation !== this.probeGeneration) return null;
+		const { probe, attempts } = result;
+		if (attempts > 1 && probe.outcome === "identified") {
 			/*
 			 * A retry that ANSWERED is the whole point of change 1, so it is recorded -
 			 * once, and only when it happened. A daemon answering its first sample (the
@@ -5216,11 +5251,13 @@ export class BackendServiceManager {
 	 */
 	private async probeIdentityWithRetries(
 		expected: string,
-	): Promise<{ probe: IdentityProbe; attempts: number }> {
+		generation: number,
+	): Promise<{ probe: IdentityProbe; attempts: number } | null> {
 		for (let attempt = 1; attempt <= PROBE_ATTEMPTS; attempt += 1) {
 			if (attempt > 1) {
 				await new Promise((resolve) => setTimeout(resolve, PROBE_RETRY_GAP_MS));
 			}
+			if (generation !== this.probeGeneration) return null;
 			const probe = await probeIdentity(this.backendUrl, expected, {
 				timeoutMs: attempt === 1 ? PROBE_TIMEOUT_MS : PROBE_RETRY_TIMEOUT_MS,
 			});
@@ -5361,7 +5398,9 @@ export class BackendServiceManager {
 			return;
 		}
 
+		if (this.recoveryInFlight) return;
 		const observation = await this.probeAttachedDaemon();
+		if (!observation) return;
 		const before = this.daemonState.snapshot();
 		const next = this.daemonState.observe(observation);
 		this.syncServerUpdatingTimer();
@@ -5606,6 +5645,7 @@ export class BackendServiceManager {
 			// installs during a transient outage, especially with an active turn.
 			if (this.daemonState.expectedInstanceId()) {
 				const observation = await this.probeAttachedDaemon();
+				if (!observation) return;
 				/*
 				 * `reanchored` is folded on the SAME arm as `identified`, and for the same
 				 * reason: both are the app's own process answering, so both are the

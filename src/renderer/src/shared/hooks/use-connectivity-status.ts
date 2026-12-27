@@ -10,6 +10,7 @@ import { HealthApi } from "@shared/api/local-operator/health-api";
 import { apiConfig, setDiscoveredBackendUrl } from "@shared/config";
 import {
 	type QueryClient,
+	type QueryFunctionContext,
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
@@ -74,11 +75,22 @@ export const internetConnectivityQueryKey = ["internet-connectivity"];
  * set them last, so a passive observer with a stub would be a stub that could
  * answer a real refetch (`useServerOffline`).
  */
-const readServerHealth = async (): Promise<ServerHealthSignal> => {
+const readServerHealth = async ({
+	client,
+	signal,
+}: QueryFunctionContext): Promise<ServerHealthSignal> => {
 	const bridge = window.api?.backend;
 	if (bridge) {
+		// IPC replies can trail a status push, even in the same millisecond.
+		// Never roll the cache or the discovered address back over that push.
+		const revision =
+			client.getQueryState(serverHealthQueryKey)?.dataUpdateCount;
 		const snapshot = await bridge.getStatus();
-		setDiscoveredBackendUrl(snapshot.url);
+		const current =
+			client.getQueryState<ServerHealthSignal>(serverHealthQueryKey);
+		if (current?.data && current.dataUpdateCount !== revision)
+			return current.data;
+		if (!signal.aborted) setDiscoveredBackendUrl(snapshot.url);
 		// `degraded` is still a connection: one or two missed probes on a
 		// daemon that is there. Only `detached` and `wedged` are not.
 		return { online: isServerReachable(snapshot.state), snapshot };

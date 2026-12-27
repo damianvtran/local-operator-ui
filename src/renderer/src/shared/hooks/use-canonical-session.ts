@@ -3932,6 +3932,11 @@ export function useCanonicalSessionStream(
 		};
 		retireHistoryWorkRef.current = supersedeHistoryWork;
 		let verifiedResumeOpen: DesktopSessionFrame | undefined;
+		// A retry can retain the actual (unsanitized) live view. Its proof is
+		// local to this stream effect, never a paint-cache or cross-session fact.
+		let liveBridgeEpoch: string | undefined;
+		let liveRetry: DesktopStreamCursor | undefined;
+		let verifiedLiveOpen: DesktopSessionFrame | undefined;
 		let resumeEchoes:
 			| {
 					cutoff: DesktopStreamCursor;
@@ -5727,6 +5732,7 @@ export function useCanonicalSessionStream(
 					 * subscription's frames can no longer arrive here, so a fresh
 					 * connection is free to restate the world from its own replay.
 					 */
+					const liveResumed = frame === verifiedLiveOpen;
 					const isDeltaResumeOpen =
 						frame.type === "open" &&
 						!frame.payload.gap &&
@@ -5756,10 +5762,15 @@ export function useCanonicalSessionStream(
 						// `cutoff`) so strictly-newer replayed frames `after_seq < seq <=
 						// cutoff` apply in order while duplicate `<= after_seq` frames are
 						// rejected.
-						acceptedReceipt =
-							isDeltaResumeOpen && seedCursorRef.current !== null
-								? { epoch: frame.epoch, seq: seedCursorRef.current.afterSeq }
-								: null;
+						// A live resume keeps the already applied receipt, NOT the
+						// open watermark: frames up to that watermark still follow.
+						if (!liveResumed) {
+							liveBridgeEpoch = undefined;
+							acceptedReceipt =
+								isDeltaResumeOpen && seedCursorRef.current !== null
+									? { epoch: frame.epoch, seq: seedCursorRef.current.afterSeq }
+									: null;
+						}
 					} else if ("seq" in frame) {
 						// `"seq" in frame` is what narrows away the two cursor-less
 						// members (`gap`/`heartbeat`, both handled above); every remaining
@@ -5887,6 +5898,20 @@ export function useCanonicalSessionStream(
 								next = { ...next, status: "reconnecting" };
 							nextHydratedFromCold = false;
 							warmedFromCold = false;
+							snapshotted = false;
+						} else if (liveResumed) {
+							verifiedLiveOpen = undefined;
+							next = { ...next, status: "live", failure: null };
+						} else if (next.status === "reconnecting" && next.frontend) {
+							// An old server (or a declined resume) follows with a snapshot,
+							// even without a gap. Keep painting the old view but do not
+							// let it suppress that authoritative snapshot in the next batch.
+							next = {
+								...next,
+								verifiedSessionId: null,
+								heldFrontend: next.frontend,
+								frontend: null,
+							};
 							snapshotted = false;
 						} else if (isDeltaResumeOpen && next.cachedFrontend !== null) {
 							/*
@@ -6033,6 +6058,13 @@ export function useCanonicalSessionStream(
 							// A new snapshot's cursor must not attest to carried rows when
 							// its page is fenced, incomplete, or awaiting confirmation.
 							paintCursorProvenRef.current = pageProvesHistory;
+							liveBridgeEpoch =
+								pageProvesHistory &&
+								source?.identityVerified &&
+								source.connection === connectionRef.current &&
+								snapshot.cold === false
+									? frame.epoch
+									: undefined;
 							if (snapshot.frontend.snapshot.streaming === false) {
 								settleIdle = true;
 							} else if (
@@ -7046,6 +7078,7 @@ export function useCanonicalSessionStream(
 			const closing = dispose;
 			dispose = null;
 			verifiedResumeOpen = undefined;
+			verifiedLiveOpen = undefined;
 			resumeEchoes = undefined;
 			earlyEchoProbe = undefined;
 			/*
@@ -7347,10 +7380,24 @@ export function useCanonicalSessionStream(
 					viewRef.current.frontend === null &&
 					receiptRef.current === null
 				: switchSeed?.cachedFrontend != null;
+			// Consume the proof once. A retry that itself fails before the
+			// handshake, a projection switch, or a cursor advanced in backoff
+			// must get a new authoritative snapshot.
+			let awaitingLiveOpen =
+				sameStreamSession &&
+				liveRetry &&
+				liveRetry === acceptedReceipt &&
+				liveRetry === receiptRef.current &&
+				liveRetry.epoch === reconnect.epoch &&
+				liveRetry.seq === reconnect.afterSeq
+					? liveRetry
+					: undefined;
+			liveRetry = undefined;
 			const deltaResume =
-				hasReconnectCursor &&
-				reconnect.deltaResume === true &&
-				cachedFrontendReady;
+				awaitingLiveOpen !== undefined ||
+				(hasReconnectCursor &&
+					reconnect.deltaResume === true &&
+					cachedFrontendReady);
 			dispose = subscribeDesktopStream(
 				{
 					sessionId,
@@ -7598,7 +7645,32 @@ export function useCanonicalSessionStream(
 						// one. A stream that never opened has no receipt, and gating on it is
 						// what left the consumer waiting forever.
 						const receipt = receiptRef.current;
+						const live = viewRef.current;
 						if (receipt) {
+							if (
+								isSessionRef.current &&
+								live.status === "live" &&
+								live.subscriptionSessionId === sessionId &&
+								live.verifiedSessionId === sessionId &&
+								live.frontend?.session_id === sessionId &&
+								live.ownerEpoch &&
+								live.ownerEpoch === live.frontend.epoch &&
+								live.hydrated &&
+								!live.stale &&
+								!live.cold &&
+								!live.attaching &&
+								!live.liveUpdatesPaused &&
+								!live.liveUpdatesReloading &&
+								!live.historyReadPending &&
+								paintCursorProvenRef.current &&
+								pending.current.length === 0 &&
+								live.receipt === receipt &&
+								receipt.epoch &&
+								receipt.epoch === liveBridgeEpoch &&
+								Number.isSafeInteger(receipt.seq) &&
+								receipt.seq >= 0
+							)
+								liveRetry = receipt;
 							reconnectRef.current = {
 								epoch: receipt.epoch,
 								afterSeq: receipt.seq,
@@ -7631,6 +7703,8 @@ export function useCanonicalSessionStream(
 							raw.length >= OPEN_PARSE_MARK_MIN_BYTES && perfHudActive();
 						if (markParse) performance.mark("lop:open:parse:start");
 						const frame = JSON.parse(raw) as DesktopSessionFrame;
+						const retryCursor = awaitingLiveOpen;
+						awaitingLiveOpen = undefined;
 						const parseEnd = event.receipt ? performance.now() : 0;
 						if (markParse) {
 							performance.mark("lop:open:parse:end");
@@ -7804,16 +7878,25 @@ export function useCanonicalSessionStream(
 							frame.type === "open" &&
 							frame.payload.gap === false &&
 							frame.payload.delta_resumed === true &&
-							viewRef.current.frontend === null &&
-							viewRef.current.cachedFrontend !== null &&
-							seedCursorRef.current !== null &&
-							seedCursorRef.current.deltaResume === true &&
-							reconnectRef.current.deltaResume === true &&
-							seedCursorRef.current.epoch === frame.epoch
+							(retryCursor
+								? frame.session_id === sessionId &&
+									typeof frame.payload.subscription_id === "string" &&
+									frame.payload.subscription_id.length > 0 &&
+									frame.epoch === retryCursor.epoch &&
+									Number.isSafeInteger(frame.seq) &&
+									frame.seq >= retryCursor.seq &&
+									frame.payload.attaching !== true
+								: viewRef.current.frontend === null &&
+									viewRef.current.cachedFrontend !== null &&
+									seedCursorRef.current !== null &&
+									seedCursorRef.current.deltaResume === true &&
+									reconnectRef.current.deltaResume === true &&
+									seedCursorRef.current.epoch === frame.epoch)
 						) {
 							// Only this subscription's verified open may arm a probe.
 							// Queued paint frames themselves survive close by design.
-							verifiedResumeOpen = frame;
+							if (retryCursor) verifiedLiveOpen = frame;
+							else verifiedResumeOpen = frame;
 							openTrace.note(sessionId, "snapshot", openTraceToken);
 							attempt = 0;
 							clearSnapshotTimer();

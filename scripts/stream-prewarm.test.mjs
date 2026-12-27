@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { QueryClient } from "@tanstack/react-query";
 import { build } from "esbuild";
 
 /*
@@ -43,10 +44,13 @@ import { build } from "esbuild";
  * two `window`-level facts it talks to - the desktop transport and the missing
  * EventSource - are stubbed here, so the SHIPPED adoption code runs.
  */
+const QUERY_HOOKS =
+	/^@shared\/hooks\/use-optional-query-client$|^@tanstack\/react-query$/;
+const ANY_HOOK = /.*/;
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { prewarmSessionStream, prewarmedSessionStreamId, discardPrewarmedStream, subscribeDesktopStream } from "./src/renderer/src/shared/api/local-operator/desktop-api";\nexport { recordStreamCapabilityFlags, recordedStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";',
+			'export { prewarmSessionStream, prewarmedSessionStreamId, discardPrewarmedStream, subscribeDesktopStream } from "./src/renderer/src/shared/api/local-operator/desktop-api";\nexport { recordStreamCapabilityFlags, recordedStreamCapabilityFlags } from "./src/renderer/src/shared/api/local-operator/desktop-stream-capabilities";\nexport { useDesktopCapabilities } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -54,6 +58,25 @@ const bundle = await build({
 	platform: "node",
 	write: false,
 	loader: { ".png": "dataurl", ".svg": "dataurl" },
+	// Capture the hook's options without mounting a renderer. The real QueryClient
+	// below runs them against the same IPC seam the stream rig already uses.
+	plugins: [
+		{
+			name: "capture-capabilities-query",
+			setup(builder) {
+				builder.onResolve({ filter: QUERY_HOOKS }, ({ path }) => ({
+					path,
+					namespace: "hook",
+				}));
+				builder.onLoad({ filter: ANY_HOOK, namespace: "hook" }, () => ({
+					contents: `
+						export const useOptionalQueryClient = () => ({ client: window.queryClient, provided: true });
+						export const useQuery = options => options;
+					`,
+				}));
+			},
+		},
+	],
 });
 const {
 	prewarmSessionStream,
@@ -62,6 +85,7 @@ const {
 	subscribeDesktopStream,
 	recordStreamCapabilityFlags,
 	recordedStreamCapabilityFlags,
+	useDesktopCapabilities,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
@@ -388,20 +412,79 @@ test("the first click after app start adopts the prewarm", async () => {
  * feeds). This pins the producer: the capabilities query records the answer it
  * receives, through the one derivation the pane's own flags use.
  */
-const CAPABILITIES_RECORDED =
-	/const answer = await desktopResult<DesktopCapabilities>\(\{\s*op: "capabilities",\s*\}\);[\s\S]{0,2000}?recordStreamCapabilityFlags\(streamCapabilityFlags\(answer\)\);\s*return answer;/;
 const FLAGS_DERIVED =
 	/function streamCapabilityFlags\([\s\S]{0,600}?desktopFeatureEnabled\(capabilities, "open_frame"\)[\s\S]{0,300}?desktopFeatureEnabled\(\s*capabilities,\s*"journal_order",?\s*\)[\s\S]{0,300}?desktopFeatureEnabled\(\s*capabilities,\s*"peer_journal_source",?/;
 
-test("the capabilities read records the flags the pane derives", () => {
+test("the capabilities read records the flags the pane derives", async (t) => {
+	const r = rig();
+	const client = new QueryClient({
+		defaultOptions: { queries: { gcTime: 0 } },
+	});
+	t.after(() => client.clear());
+	window.queryClient = client;
+	const query = useDesktopCapabilities();
+	assert.deepEqual(query.queryKey, ["desktop", "capabilities"]);
+	const features = { open_frame: 1, journal_order: 1, peer_journal_source: 1 };
+	const answer = { desktop_available: true, features };
+	const requests = [];
+	const responses = [
+		{ status: 503, body: { detail: { code: "transport.failed" } } },
+		{ status: 200, body: { result: answer } },
+		{ status: 403, body: {} },
+		{ status: 200, body: { result: { ...answer, desktop_available: false } } },
+	];
+	window.api.desktop.request = async (input) => {
+		requests.push(input);
+		if (requests.length === 2) {
+			assert.equal(
+				recordedStreamCapabilityFlags(),
+				null,
+				"no negotiation before the confirmation answers",
+			);
+		}
+		return responses.shift();
+	};
+	// Execute the actual producer, not a regex over the spelling or distance
+	// between the request, optional confirmation and the recorder.
+	const read = () => client.fetchQuery({ ...query, staleTime: 0 });
+	assert.equal(recordedStreamCapabilityFlags(), null);
+	assert.equal(await read(), answer);
+	const enabled = {
+		openFrame: true,
+		journalOrder: true,
+		peerJournalSource: true,
+	};
+	assert.deepEqual(
+		recordedStreamCapabilityFlags(),
+		enabled,
+		"`useDesktopCapabilities` records the answer the prewarm reads",
+	);
+	prewarmSessionStream("negotiated", { remoteOwned: true });
+	assert.deepEqual(r.calls, [{ sessionId: "negotiated", ...enabled }]);
+	discardPrewarmedStream("negotiated");
+	await assert.rejects(read(), { status: 403 });
+	assert.deepEqual(
+		recordedStreamCapabilityFlags(),
+		enabled,
+		"a failed refetch cannot rewrite the pane's last good negotiation",
+	);
+	await read();
+	assert.deepEqual(
+		recordedStreamCapabilityFlags(),
+		{
+			openFrame: false,
+			journalOrder: false,
+			peerJournalSource: false,
+		},
+		"withdrawn pairing disables the same advertised flags for the next click",
+	);
+	assert.deepEqual(
+		requests,
+		Array.from({ length: 4 }, () => ({ op: "capabilities" })),
+	);
 	const hooks = readFileSync(
 		"src/renderer/src/shared/api/local-operator/desktop-hooks.ts",
 		"utf8",
-	);
-	assert.match(
-		hooks,
-		CAPABILITIES_RECORDED,
-		"`useDesktopCapabilities` records the answer the prewarm reads",
 	);
 	assert.match(
 		hooks,

@@ -98,6 +98,8 @@ const bundle = await build({
 			import { createElement } from "react";
 			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 			export { ConnectivityBanner } from "./src/renderer/src/shared/components/common/connectivity-banner";
+			export { apiConfig } from "./src/renderer/src/shared/config/api-config";
+			export { useDesktopCapabilities } from "./src/renderer/src/shared/api/local-operator/desktop-hooks";
 			export { createElement };
 		`,
 		resolveDir: process.cwd(),
@@ -150,8 +152,14 @@ process.on("exit", () => {
 	unlink(bundlePath).catch(() => {});
 });
 
-const { QueryClient, QueryClientProvider, ConnectivityBanner, createElement } =
-	await import(bundlePath.href);
+const {
+	QueryClient,
+	QueryClientProvider,
+	ConnectivityBanner,
+	createElement,
+	apiConfig,
+	useDesktopCapabilities,
+} = await import(bundlePath.href);
 
 const DARK = "http://127.0.0.1:1111";
 const FALLBACK = "http://127.0.0.1:8080";
@@ -236,7 +244,7 @@ const push = async (next) => {
 	});
 };
 
-const mount = async (t) => {
+const mount = async (t, component = ConnectivityBanner) => {
 	const mounted = {};
 	t.after(async () => {
 		await act(async () => {
@@ -269,7 +277,7 @@ const mount = async (t) => {
 				{ client: mounted.client },
 				// The 3 s poll is off: the stub answers the same snapshot forever, so
 				// polling adds nothing but a race with the assertions.
-				createElement(ConnectivityBanner, { autoCheck: false }),
+				createElement(component, { autoCheck: false }),
 			),
 		);
 	});
@@ -287,6 +295,61 @@ const dismiss = async () => {
 		);
 	});
 };
+
+test("a late status pull cannot repaint a recovered backend or change its address", async (t) => {
+	const { client } = await mount(t);
+	await until(() => text().includes("Back on"), "initial status");
+	const previous = window.api.backend.getStatus;
+	const { promise, resolve } = Promise.withResolvers();
+	window.api.backend.getStatus = () => promise;
+	t.after(() => {
+		window.api.backend.getStatus = previous;
+	});
+	const queryKey = ["server-health"];
+	const pending = client.refetchQueries({ queryKey });
+	const ready = snapshot({ url: FALLBACK });
+	await push(ready);
+	await act(async () => {
+		resolve(snapshot({ state: "detached", updatedAt: ready.updatedAt }));
+		await pending;
+	});
+	assert.deepEqual(client.getQueryData(queryKey), {
+		online: true,
+		snapshot: ready,
+	});
+	assert.equal(apiConfig.baseUrl, FALLBACK);
+	await until(() => text() === "", "the recovered snapshot to reach the DOM");
+});
+
+test("cold capability failure stays pending through one confirmation, but auth is immediate", async (t) => {
+	const previous = window.api.desktop.request;
+	t.after(() => {
+		window.api.desktop.request = previous;
+	});
+	for (const [statuses, expected] of [
+		[[503, 200], "success"],
+		[[503, 503], "error"],
+		[[403], "error"],
+	]) {
+		await t.test(statuses.join(" then "), async (subtest) => {
+			const renders = [];
+			let calls = 0;
+			window.api.desktop.request = async () => ({
+				status: statuses[calls++],
+				body: { result: { desktop_available: true, features: {} } },
+			});
+			function Gate() {
+				const { status } = useDesktopCapabilities();
+				renders.push(status);
+				return status;
+			}
+			await mount(subtest, Gate);
+			await until(() => text() === expected, "settled gate");
+			assert.equal(calls, statuses.length);
+			assert.deepEqual([...new Set(renders)], ["pending", expected]);
+		});
+	}
+});
 
 test("a dismissed return notice is re-armed when the app substitutes again", async (t) => {
 	await mount(t);

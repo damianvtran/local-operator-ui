@@ -154,7 +154,7 @@ export type ChatStatusInput = {
 	/**
 	 * `useConnectivityStatus().serverSnapshot`, main's own status record.
 	 *
-	 * Typed as the four fields this surface reads, with the two that a snapshot from
+	 * Typed as the fields this surface reads, with counters and details a snapshot from
 	 * an older build may not carry OPTIONAL - which is how `serverBannerCopy` reads
 	 * them too, and why a state file can describe a wedged daemon without having to
 	 * invent a detail line or a pairing record to say so.
@@ -162,6 +162,8 @@ export type ChatStatusInput = {
 	server:
 		| (Pick<DaemonStatusSnapshot, "state"> & {
 				reconnecting?: boolean;
+				failures?: number;
+				unanswered?: number;
 				updating?: boolean;
 				/** Startup phase is deliberately not read while `updating` is true. */
 				startup?: DaemonStatusSnapshot["startup"];
@@ -317,7 +319,13 @@ export function chatStatusDisplay(
 	if (
 		server !== null &&
 		isServerReachable(server.state) &&
-		(server.reconnecting === true || server.state === "degraded")
+		(server.reconnecting === true ||
+			// Main keeps diagnostics on the first tick. Announce only after a
+			// second missed tick, not a single stalled probe followed by a live
+			// answer. Counter-less snapshots retain the original behaviour.
+			(server.state === "degraded" &&
+				((server.failures === undefined && server.unanswered === undefined) ||
+					(server.failures ?? 0) + (server.unanswered ?? 0) >= 2)))
 	) {
 		return {
 			kind: "degraded",

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { QueryClient } from "@tanstack/react-query";
 import { build } from "esbuild";
 const ANY_MODULE_RE = /.*/;
 
@@ -64,7 +65,7 @@ globalThis.__canonicalEcho = () => {};
 const bundle = await build({
 	stdin: {
 		contents:
-			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract"; export {desktopFeatureEnabled} from "./src/renderer/src/shared/api/local-operator/desktop-hooks"; export {t} from "./src/i18n"; export {cataloguePlaceholder} from "./src/renderer/src/features/chat/sidebar-catalogue-gate"; export {scopePageChanges, groupChatsView, groupBadgeCount, groupBadgeLabel, scopeCensusTotal, catalogueTailView, catalogueTotalSentence, tailArrivalAnnouncement, tailExtendDue} from "./src/renderer/src/features/chat/sidebar-scope-paging";',
+			'export * from "./src/renderer/src/shared/store/canonical-sessions-store"; export {desktopRequestSchema, desktopEndpoint} from "./src/shared/desktop-contract"; export {desktopFeatureEnabled,desktopKeys} from "./src/renderer/src/shared/api/local-operator/desktop-hooks"; export {onCatalogueNegotiated} from "./src/renderer/src/features/chat/sidebar-catalogue-boot"; export {t} from "./src/i18n"; export {cataloguePlaceholder} from "./src/renderer/src/features/chat/sidebar-catalogue-gate"; export {scopePageChanges, groupChatsView, groupBadgeCount, groupBadgeLabel, scopeCensusTotal, catalogueTailView, catalogueTotalSentence, tailArrivalAnnouncement, tailExtendDue} from "./src/renderer/src/features/chat/sidebar-scope-paging";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -226,6 +227,84 @@ const scopeOf = (kind, name) =>
  * THE WIRE: what a paged request carries, and what the withdrawn one cannot.
  * ---------------------------------------------------------------------------
  */
+
+test("a paired negotiation starts the counted head before pane effects, once per boot", async (t) => {
+	reset();
+	const client = new QueryClient();
+	t.after(() => client.clear());
+	const queryKey = module.desktopKeys.capabilities;
+	const caps = Promise.withResolvers();
+	const head = Promise.withResolvers();
+	answer = () => head.promise;
+	const negotiated = client.fetchQuery({
+		queryKey,
+		queryFn: () => caps.promise,
+	});
+	let starts = 0;
+	const stop = module.onCatalogueNegotiated(client, () => starts++);
+	t.after(stop);
+	assert.equal(calls.length, 0);
+	caps.resolve({
+		desktop_available: true,
+		features: {
+			session_catalogue: 2,
+			session_catalogue_page: 1,
+			session_catalogue_sort: 1,
+			temporary_chats: 1,
+		},
+	});
+	const answerCaps = await negotiated;
+	assert.equal(starts, 1);
+	assert.deepEqual(calls, [
+		{
+			op: "sessions.list",
+			limit: 50,
+			include_archived: true,
+			include_temporary: true,
+			sort: "activity",
+			with_counts: true,
+		},
+	]);
+	const pane = store.getState().fetchSessions(undefined, false, "ensure");
+	head.resolve({ sessions: [wire("recent")] });
+	await pane;
+	client.setQueryData(queryKey, answerCaps);
+	assert.equal(
+		module.onCatalogueNegotiated(client, () => starts++),
+		undefined,
+	);
+	assert.equal(starts, 1);
+	assert.equal(calls.length, 1);
+	assert.deepEqual(ids(), ["recent"]);
+});
+
+test("negotiation never speculates on a withdrawn, obsolete or unmounted gate", async (t) => {
+	reset();
+	for (const [available, version, detached] of [
+		[false, 2, false],
+		[true, 1, false],
+		[true, 2, true],
+	]) {
+		const client = new QueryClient();
+		t.after(() => client.clear());
+		const caps = Promise.withResolvers();
+		const negotiated = client.fetchQuery({
+			queryKey: module.desktopKeys.capabilities,
+			queryFn: () => caps.promise,
+		});
+		const stop = module.onCatalogueNegotiated(client, () =>
+			assert.fail("closed gate"),
+		);
+		if (detached) stop();
+		caps.resolve({
+			desktop_available: available,
+			features: { session_catalogue: version },
+		});
+		await negotiated;
+		stop();
+	}
+	assert.deepEqual(calls, []);
+});
 
 test("cold-start readers share the original counted head and its request stamp", async () => {
 	reset();

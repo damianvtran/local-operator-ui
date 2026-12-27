@@ -131,6 +131,20 @@ test("no sentence or action label is a literal in the module", () => {
 	}
 });
 
+test("the slow-server strip needs consecutive failed ticks, not a single delayed health read", () => {
+	const reading = (unanswered, failures) =>
+		chatStatusDisplay({
+			connectivityIssue: null,
+			internetOffline: false,
+			server: { state: "degraded", unanswered, failures },
+		});
+	assert.equal(reading(1, 0), null);
+	assert.equal(reading(0, 1), null);
+	assert.equal(reading(2, 0)?.kind, "degraded");
+	assert.equal(reading(0, 2)?.kind, "degraded");
+	assert.equal(reading(1, 1)?.kind, "degraded");
+});
+
 test("the four states, their washes, their roles and their one action", () => {
 	const at = (over) =>
 		chatStatusDisplay({
