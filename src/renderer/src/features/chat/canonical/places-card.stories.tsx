@@ -84,22 +84,24 @@ function transcriptOf(records: TranscriptRecord[]): TranscriptState {
 
 function TranscriptFrame({
 	records,
-	height = 980,
+	height = 1120,
+	sessionId = null,
 }: {
 	records: TranscriptRecord[];
 	height?: number;
+	sessionId?: string | null;
 }) {
 	const containerRef = useRef<HTMLDivElement>(null);
 	return (
 		<div
 			ref={containerRef}
-			className="overflow-y-auto bg-canvas p-6"
-			style={{ width: 780, height }}
+			className="w-full overflow-y-auto bg-canvas p-3 sm:p-6"
+			style={{ maxWidth: 780, height }}
 		>
 			<CanonicalTranscript
 				transcript={transcriptOf(records)}
 				frontend={null}
-				attachmentScope={null}
+				attachmentScope={sessionId ? { sessionId, childId: null } : null}
 				gate={null}
 				waiting={false}
 				starting={false}
@@ -297,6 +299,7 @@ export const PendingLocation: Story = {
 	render: () => (
 		<TranscriptFrame
 			height={360}
+			sessionId="abcdef123456"
 			records={[
 				placesRecord(
 					{
@@ -314,7 +317,12 @@ export const PendingLocation: Story = {
 							request_id: "b".repeat(32),
 						},
 					},
-					{ phase: "running", images: [], endedAt: null },
+					{
+						phase: "running",
+						images: [],
+						endedAt: null,
+						startedAt: Date.now() - 4000,
+					},
 				),
 			]}
 		/>
@@ -416,13 +424,16 @@ export const EmptyBilledAndErrorVerbatim: Story = {
 		<TranscriptFrame
 			height={560}
 			records={[
-				placesRecord({
-					...BASE_DETAILS,
-					state: "empty",
-					results: [],
-					map_image: null,
-					cost: { amount_usd: 0.032, basis: "billed" },
-				}),
+				placesRecord(
+					{
+						...BASE_DETAILS,
+						state: "empty",
+						results: [],
+						map_image: null,
+						cost: { amount_usd: 0.032, basis: "billed" },
+					},
+					{ images: [] },
+				),
 				placesRecord(
 					{
 						kind: "places_card",
@@ -438,6 +449,270 @@ export const EmptyBilledAndErrorVerbatim: Story = {
 					},
 					{ id: "tool:places-err", toolCallId: "places-err", images: [] },
 				),
+			]}
+		/>
+	),
+};
+
+function fixturePngBlobUrl(): string {
+	const binary = atob(MAP_B64);
+	const bytes = new Uint8Array(binary.length);
+	for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+	return URL.createObjectURL(new Blob([bytes], { type: "image/png" }));
+}
+
+/** Live pending with a deterministic Cancel responder so story clicks exercise
+ * real `aria-busy` / `"Cancelling…"` / settled feedback without a daemon. */
+export const PendingLocationCancelFeedback: Story = {
+	render: () => {
+		const entry = placesRecord(
+			{
+				kind: "places_card",
+				version: 1,
+				action: "nearby",
+				state: "pending",
+				target_label: "Damian’s iPhone",
+				request_id: "b".repeat(32),
+				tts_safe: false,
+				location_progress: {
+					phase: "awaiting_os_permission",
+					elapsed_s: 4,
+					target_label: "Damian’s iPhone",
+					request_id: "b".repeat(32),
+				},
+			},
+			{ phase: "running", images: [], endedAt: null },
+		);
+		const onCancelPending = async () => {
+			await new Promise((resolve) => setTimeout(resolve, 900));
+			return { status: 200, body: { ok: true } };
+		};
+		return (
+			<div className="bg-canvas p-6" style={{ width: 680 }}>
+				<MessageContainer isUser={false} isSmallView={false}>
+					<PlacesCard
+						entry={entry}
+						scope={{ sessionId: "abcdef123456", childId: null }}
+						isRunning={true}
+						onCancelPending={onCancelPending}
+					/>
+				</MessageContainer>
+			</div>
+		);
+	},
+};
+
+/** Terminal `location_pending` tool result (tool row settled, `isRunning` false):
+ * calm awaiting-location copy, no Cancel, no live clock, no empty Google bar. */
+export const SettledAwaitingLocation: Story = {
+	render: () => (
+		<TranscriptFrame
+			height={360}
+			records={[
+				placesRecord(
+					{
+						kind: "places_card",
+						version: 1,
+						action: "nearby",
+						state: "pending",
+						status: "location_pending",
+						target_label: "Damian’s iPhone",
+						request_id: "b".repeat(32),
+						message: "Location request is still pending and did not complete.",
+						instruction: "Offer to search around a named neighborhood.",
+						results: [],
+						warnings: [],
+						tts_safe: false,
+					},
+					{ phase: "done", images: [], endedAt: TS + 30_000 },
+				),
+			]}
+		/>
+	),
+};
+
+/** Real LOP `location_declined` details carrying model imperative text in
+ * `message`/`instruction`: card renders status-keyed human copy only. */
+export const LocationDeclinedLop: Story = {
+	render: () => (
+		<TranscriptFrame
+			height={420}
+			records={[
+				placesRecord(
+					{
+						kind: "places_card",
+						version: 1,
+						action: "nearby",
+						state: "error",
+						status: "location_declined",
+						is_error: false,
+						instruction:
+							"Offer to search around a named neighborhood. Ask the user to allow location.",
+						message:
+							"Location sharing wasn’t enabled. Offer to search around a named neighborhood or address, or mention they can tap Allow next time.",
+						results: [],
+						warnings: [],
+						tts_safe: false,
+					},
+					{
+						id: "tool:places-declined-lop",
+						toolCallId: "places-declined-lop",
+						images: [],
+					},
+				),
+			]}
+		/>
+	),
+};
+
+export const NearbyRichRefreshSuccess: Story = {
+	render: () => {
+		const entry = placesRecord(
+			{
+				...BASE_DETAILS,
+				results: RICH_RESULTS,
+				map_image: {
+					digest: "c".repeat(32),
+					center: { lat: 43.6532, lng: -79.3832 },
+					zoom: 14,
+					aspect_w: 960,
+					aspect_h: 520,
+				},
+			},
+			{
+				images: [
+					{
+						id: "tool:places-1:0",
+						data: MAP_B64,
+						attachment: null,
+						mimeType: "image/png",
+					},
+				],
+			},
+		);
+		const onRefreshMap = async () => {
+			await new Promise((resolve) => setTimeout(resolve, 350));
+			return fixturePngBlobUrl();
+		};
+		return (
+			<div className="bg-canvas p-6" style={{ width: 780 }}>
+				<MessageContainer isUser={false} isSmallView={false}>
+					<PlacesCard
+						entry={entry}
+						scope={{ sessionId: "abcdef123456", childId: null }}
+						isRunning={false}
+						onRefreshMap={onRefreshMap}
+					/>
+				</MessageContainer>
+			</div>
+		);
+	},
+};
+
+export const NearbyRichRefreshFailure: Story = {
+	render: () => {
+		const entry = placesRecord(
+			{
+				...BASE_DETAILS,
+				results: RICH_RESULTS,
+				map_image: {
+					digest: "c".repeat(32),
+					center: { lat: 43.6532, lng: -79.3832 },
+					zoom: 14,
+					aspect_w: 960,
+					aspect_h: 520,
+				},
+			},
+			{
+				images: [
+					{
+						id: "tool:places-1:0",
+						data: MAP_B64,
+						attachment: null,
+						mimeType: "image/png",
+					},
+				],
+			},
+		);
+		const onRefreshMap = async (): Promise<string> => {
+			await new Promise((resolve) => setTimeout(resolve, 350));
+			throw new Error("Simulated Static Maps relay failure");
+		};
+		return (
+			<div className="bg-canvas p-6" style={{ width: 780 }}>
+				<MessageContainer isUser={false} isSmallView={false}>
+					<PlacesCard
+						entry={entry}
+						scope={{ sessionId: "abcdef123456", childId: null }}
+						isRunning={false}
+						onRefreshMap={onRefreshMap}
+					/>
+				</MessageContainer>
+			</div>
+		);
+	},
+};
+
+export const NarrowLongStrings390: Story = {
+	render: () => (
+		<div className="w-full bg-canvas p-3">
+			<MessageContainer isUser={false} isSmallView={false}>
+				<PlacesCard
+					entry={placesRecord(
+						{
+							...BASE_DETAILS,
+							action: "details",
+							results: [
+								{
+									place_id: "ChIJlong01",
+									name: "https://verylongunbrokendomainnameexampleforsubdomainsthatoverflow.example-coffee-shop.com/",
+									short_address:
+										"717 Bay Street North Unit 1402, Longdistrict-Neighbourhood-Without-Spaces Toronto, ON M5H 2A1 Canada",
+									address:
+										"717 Bay Street North Unit 1402, Longdistrict-Neighbourhood-Without-Spaces Toronto, ON M5H 2A1 Canada",
+									website:
+										"https://www.subdomain-averylongunbrokendomainnameforexamplewithoutanyhyphensatall.example.com/path/with/verylongsegments1234567890",
+									rating: 4.6,
+									review_count: 812,
+									price_level: "PRICE_LEVEL_MODERATE",
+									open_now: true,
+									travel: { mode: "WALK", duration_seconds: 600 },
+								},
+							],
+							warnings: [WALK_WARNING],
+						},
+						{ images: [] },
+					)}
+					scope={null}
+					isRunning={false}
+				/>
+			</MessageContainer>
+		</div>
+	),
+};
+
+export const ArabicNearby: Story = {
+	render: () => (
+		<TranscriptFrame
+			height={1250}
+			records={[
+				placesRecord({
+					...BASE_DETAILS,
+					results: [
+						{
+							place_id: "ChIJcafe001",
+							name: "Pilot Coffee Roasters",
+							short_address: "245 Queen St W",
+							rating: 4.6,
+							review_count: 812,
+							price_level: "$$",
+							open_now: true,
+							distance_meters: 1350,
+							distance_label: "1.35 km straight-line",
+						},
+						...RICH_RESULTS.slice(1),
+					],
+				}),
 			]}
 		/>
 	),

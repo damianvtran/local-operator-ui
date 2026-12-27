@@ -7110,10 +7110,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		})
 		.strict(),
 	/*
-	 * Location consent, browser geolocation uplink and Maps detail refresh.
+	 * Location consent, session cancel/fix bridge ops and Maps detail refresh.
 	 * All hit `serve` `require_desktop` routes; main's relay holds the credential
-	 * and Radient tokens never enter this renderer. Coordinates appear ONLY on
-	 * `location.sessionFix` / `location.provide` to this machine's own `serve`.
+	 * and Radient tokens never enter this renderer. Phase 1 capture surfaces are
+	 * native `local_mac` and `mobile` only: renderer never mints `device_gps`
+	 * consent receipts (`location.consent.update` is `network_approx`-only), and
+	 * cancels go through `location.cancel` (`/v1/desktop/location-cancel`).
 	 */
 	z
 		.object({ op: z.literal("location.consent.get") })
@@ -7121,9 +7123,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z
 		.object({
 			op: z.literal("location.consent.update"),
-			scope: z.enum(["device_gps", "network_approx"]),
+			scope: z.literal("network_approx"),
 			enabled: z.boolean(),
-			device_id: z.string().min(1).max(128).optional(),
 		})
 		.strict(),
 	z
@@ -7138,16 +7139,12 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("location.sessionFix"),
 			sessionId: z.string().min(1).max(128),
 			request_id: z.string().min(1).max(128),
-			nonce: z
-				.string()
-				.regex(/^[a-f0-9]{64}$/)
-				.optional(),
-			lat: z.number().min(-90).max(90).optional(),
-			lng: z.number().min(-180).max(180).optional(),
-			accuracy_m: z.number().min(0).max(100_000).optional(),
-			recorded_at_ms: z.number().int().positive().optional(),
-			source: z.literal("browser_geolocation").optional(),
-			cancel_reason: z.enum(["declined", "os_denied", "cancelled"]).optional(),
+			nonce: z.string().regex(/^[a-f0-9]{64}$/),
+			lat: z.number().min(-90).max(90),
+			lng: z.number().min(-180).max(180),
+			accuracy_m: z.number().min(0).max(100_000),
+			recorded_at_ms: z.number().int().positive(),
+			source: z.literal("browser_geolocation"),
 		})
 		.strict(),
 	z
@@ -7155,20 +7152,6 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			op: z.literal("location.cancel"),
 			session_id: z.string().min(1).max(128),
 			request_id: z.string().min(1).max(128),
-		})
-		.strict(),
-	z
-		.object({
-			op: z.literal("location.provide"),
-			session_id: z.string().min(1).max(128),
-			request_id: z.string().min(1).max(128),
-			nonce: z.string().regex(/^[a-f0-9]{64}$/),
-			lat: z.number().min(-90).max(90),
-			lng: z.number().min(-180).max(180),
-			accuracy_m: z.number().min(0).max(100_000),
-			recorded_at_ms: z.number().int().positive(),
-			source: z.literal("browser_geolocation"),
-			os_reduced_accuracy: z.boolean().optional(),
 		})
 		.strict(),
 	z
@@ -10359,6 +10342,123 @@ export type DesktopOwnerAuditAttachmentScope = {
 	expectedAccountId: string;
 };
 
+export const MAPS_STATICMAP_MAX_BODY_BYTES = 16_384;
+export const MAPS_STATICMAP_MAX_RESPONSE_BYTES = 2_500_000;
+
+const staticMapLatSchema = z.number().min(-90).max(90);
+const staticMapLngSchema = z.number().min(-180).max(180);
+const mapsStaticCenterSchema = z
+	.object({ lat: staticMapLatSchema, lng: staticMapLngSchema })
+	.strict();
+const mapsStaticMarkerSchema = z
+	.object({
+		lat: staticMapLatSchema,
+		lng: staticMapLngSchema,
+		color: z.string().min(1).max(16).optional(),
+		label: z
+			.string()
+			.regex(/^[A-Z0-9]$/)
+			.optional(),
+	})
+	.strict();
+const mapsStaticWaypointSchema = z
+	.object({
+		lat: staticMapLatSchema.optional(),
+		lng: staticMapLngSchema.optional(),
+		place_id: z
+			.string()
+			.regex(/^[A-Za-z0-9_:-]{1,128}$/)
+			.optional(),
+		address: z.string().min(1).max(256).optional(),
+	})
+	.strict()
+	.superRefine((wp, ctx) => {
+		const hasLat = wp.lat !== undefined;
+		const hasLng = wp.lng !== undefined;
+		const hasPlace =
+			typeof wp.place_id === "string" && wp.place_id.trim() !== "";
+		const hasAddr = typeof wp.address === "string" && wp.address.trim() !== "";
+		if (hasLat !== hasLng) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: "waypoint lat and lng must be supplied together", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+		const kinds = (hasLat ? 1 : 0) + (hasPlace ? 1 : 0) + (hasAddr ? 1 : 0);
+		if (kinds === 0) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message: "waypoint requires coordinates, place_id, or address", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		} else if (kinds > 1) {
+			// Go's validateWaypoint accepts exactly one waypoint kind; fail before IPC
+			// rather than pay a 400 round-trip on a malformed route overlay.
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				message:
+					"waypoint must specify exactly one of {lat,lng}, place_id, or address", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+	});
+const mapsStaticRouteSchema = z
+	.object({
+		origin: mapsStaticWaypointSchema,
+		destination: mapsStaticWaypointSchema,
+		travel_mode: z.enum(["DRIVE", "WALK", "BICYCLE", "TRANSIT"]).optional(),
+	})
+	.strict();
+
+/**
+ * Closed `POST /v1/desktop/maps/staticmap` body shared by main's media relay and
+ * the renderer's `DesktopMediaRequest` type so main's `.strict()` validation and
+ * renderer compile-time types can never drift. Mirrors agent-server's
+ * `MapsStaticMapRequest` (`size`, `maptype`, `center`, `zoom`, `markers`,
+ * `route`, `language`, `region` — no `scale`/`format`/unknown keys) and its
+ * `center` <-> `zoom` and non-empty marker/route/center invariants.
+ */
+export const mapsStaticMapRequestSchema = z
+	.object({
+		size: z.enum(["compact", "card", "wide"]).optional(),
+		maptype: z.literal("roadmap").optional(),
+		center: mapsStaticCenterSchema.optional(),
+		zoom: z.number().int().min(1).max(20).optional(),
+		markers: z.array(mapsStaticMarkerSchema).max(8).optional(),
+		route: mapsStaticRouteSchema.optional(),
+		language: z.string().min(1).max(16).optional(),
+		region: z.string().min(1).max(8).optional(),
+	})
+	.strict()
+	.superRefine((req, ctx) => {
+		if (req.center && req.zoom === undefined) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["zoom"],
+				message: "zoom is required when center is present", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+		if (!req.center && req.zoom !== undefined) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["zoom"],
+				message: "zoom requires center", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+		if (
+			!req.center &&
+			!req.route &&
+			(!req.markers || req.markers.length === 0)
+		) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["markers"],
+				message:
+					"staticmap requires at least one marker, route, or center+zoom", // i18n: ignore wire validation diagnostic, not rendered product copy
+			});
+		}
+	});
+
+export type MapsStaticMapRequest = z.infer<typeof mapsStaticMapRequestSchema>;
+
 export type DesktopMediaRequest =
 	| ({
 			op: "team_bridge.owner_audit.attachment";
@@ -10367,7 +10467,7 @@ export type DesktopMediaRequest =
 			mode?: "image" | "file";
 	  } & DesktopOwnerAuditAttachmentScope)
 	| { op: "speech.create"; request: Record<string, unknown> }
-	| { op: "maps.staticmap"; request: Record<string, unknown> }
+	| { op: "maps.staticmap"; request: MapsStaticMapRequest }
 	| { op: "speech.agent"; agentId: string; request: Record<string, unknown> }
 	| {
 			op: "transcription.create" | "stt.transcribe";
@@ -15209,9 +15309,6 @@ export function desktopEndpoint(request: DesktopRequest): {
 				body: {
 					scope: request.scope,
 					enabled: request.enabled,
-					...(request.device_id !== undefined
-						? { device_id: request.device_id }
-						: {}),
 				},
 			};
 		case "location.consent.revoke":
@@ -15231,19 +15328,12 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "POST",
 				body: {
 					request_id: request.request_id,
-					...(request.nonce !== undefined ? { nonce: request.nonce } : {}),
-					...(request.lat !== undefined ? { lat: request.lat } : {}),
-					...(request.lng !== undefined ? { lng: request.lng } : {}),
-					...(request.accuracy_m !== undefined
-						? { accuracy_m: request.accuracy_m }
-						: {}),
-					...(request.recorded_at_ms !== undefined
-						? { recorded_at_ms: request.recorded_at_ms }
-						: {}),
-					...(request.source !== undefined ? { source: request.source } : {}),
-					...(request.cancel_reason !== undefined
-						? { cancel_reason: request.cancel_reason }
-						: {}),
+					nonce: request.nonce,
+					lat: request.lat,
+					lng: request.lng,
+					accuracy_m: request.accuracy_m,
+					recorded_at_ms: request.recorded_at_ms,
+					source: request.source,
 				},
 			};
 		case "location.cancel":
@@ -15253,24 +15343,6 @@ export function desktopEndpoint(request: DesktopRequest): {
 				body: {
 					session_id: request.session_id,
 					request_id: request.request_id,
-				},
-			};
-		case "location.provide":
-			return {
-				path: "/v1/desktop/location-provide",
-				method: "POST",
-				body: {
-					session_id: request.session_id,
-					request_id: request.request_id,
-					nonce: request.nonce,
-					lat: request.lat,
-					lng: request.lng,
-					accuracy_m: request.accuracy_m,
-					recorded_at_ms: request.recorded_at_ms,
-					source: request.source,
-					...(request.os_reduced_accuracy !== undefined
-						? { os_reduced_accuracy: request.os_reduced_accuracy }
-						: {}),
 				},
 			};
 		case "maps.details":

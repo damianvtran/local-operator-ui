@@ -47,7 +47,7 @@ const componentBundle = await build({
 				}));
 				b.onLoad({ filter: /.*/, namespace: "places-stub" }, () => ({
 					contents:
-						"export const postMapsDetails = async () => ({}); export const postMapsStaticMap = async () => ({ blob: new Blob([]), contentType: 'image/png' }); export const postLocationCancel = async () => ({ status: 200 });",
+						"export const postMapsDetails = async () => ({}); export const fetchStaticMapObjectUrl = async () => { throw new Error('unconfigured'); }; export const hasElectronMediaTransport = () => false; export const hasElectronLocationTransport = () => true; export const postLocationCancel = async () => ({ status: 200 });",
 					loader: "js",
 				}));
 			},
@@ -349,4 +349,174 @@ test("mergeRefreshedDetails keeps place_ids order, sums real billed cost, never 
 	assert.deepEqual(merged.place_ids, ["B", "A", "C"]);
 
 	assert.equal(mergeRefreshedDetails({}, ["A"], [null]), null);
+});
+
+test("D6: real LOP location_declined renders localized human copy, never Offer to / model instruction / Google strip", () => {
+	const realLopDeclined = {
+		...base(),
+		state: "error",
+		status: "location_declined",
+		is_error: false,
+		instruction:
+			"Offer to search around a named neighborhood. Ask the user to allow location.",
+		message:
+			"Location sharing wasn't enabled. Offer to search around a named neighborhood or address, or mention they can tap Allow next time.",
+		results: [],
+	};
+	const html = render(realLopDeclined, { images: [] });
+	assert.ok(html.includes('data-places-card="error"'));
+	assert.ok(!html.includes("Offer to"), "model imperative never rendered");
+	assert.ok(!html.includes("Ask the user"), "model directive never rendered");
+	assert.ok(!html.includes("mention they can"));
+	assert.ok(
+		html.includes("Location sharing wasn&#x27;t allowed for this request.") ||
+			html.includes("Location sharing wasn't allowed for this request."),
+		"localized status copy rendered",
+	);
+	assert.ok(
+		!html.includes("data-places-brand"),
+		"no empty Google Maps strip on error",
+	);
+	assert.ok(!html.includes("data-places-google-container"));
+	assert.ok(!html.includes("data-places-cost"));
+});
+
+test("M3: settled location_pending tool result renders calm awaiting_location with no Cancel and no Google strip", () => {
+	const html = render(
+		{
+			...base(),
+			state: "pending",
+			status: "location_pending",
+			request_id: "req-pend-1",
+			target_label: "Damian’s iPhone",
+			results: [],
+		},
+		{ phase: "done", images: [] },
+	);
+	assert.ok(html.includes('data-places-card="awaiting_location"'));
+	assert.ok(html.includes("data-places-awaiting-location"));
+	assert.ok(html.includes("Location not shared yet"));
+	assert.ok(!html.includes("data-places-cancel"));
+	assert.ok(!html.includes("data-places-elapsed"));
+	assert.ok(!html.includes("data-places-brand"));
+});
+
+test("N1 / N3 / N5 / D9 / D13: price enum mapped, provider without uri plain text, aspect guarded, estimate clean, WALK icon", () => {
+	const html = render(
+		base({
+			data_providers: [
+				{ provider: "NoUriPartner" },
+				{ provider: "HttpsPartner", uri: "https://partner.example.com/data" },
+				{ provider: "BadScheme", uri: "javascript:alert(1)" },
+			],
+			results: [
+				{
+					place_id: "P1",
+					name: "Pricey Cafe",
+					price_level: "PRICE_LEVEL_MODERATE",
+				},
+				{ place_id: "P2", name: "Free Park", price_level: "PRICE_LEVEL_FREE" },
+				{
+					place_id: "P3",
+					name: "Unknown Price",
+					price_level: "PRICE_LEVEL_UNSPECIFIED",
+				},
+			],
+			map_image: { digest: "a".repeat(32), aspect_w: 0, aspect_h: -10 },
+			warnings: [WALK_WARNING],
+		}),
+	);
+	assert.ok(html.includes(">$$</span>"), "PRICE_LEVEL_MODERATE maps to $$");
+	assert.ok(!html.includes("PRICE_LEVEL_MODERATE"));
+	assert.ok(
+		html.includes(">Free</span>"),
+		"PRICE_LEVEL_FREE maps to localized Free",
+	);
+	assert.ok(!html.includes("PRICE_LEVEL_FREE"));
+	// N5: non-positive aspect dimensions never reach CSS aspect-ratio
+	assert.ok(!html.includes("aspect-ratio:0"), "no 0 aspect-ratio");
+	assert.ok(!html.includes("aspect-ratio:-"), "no negative aspect-ratio");
+	// N3: NoUriPartner renders as text without href, HttpsPartner renders as underlined link
+	const noUriIdx = html.indexOf("NoUriPartner");
+	assert.ok(noUriIdx > -1);
+	assert.ok(!html.includes('href="javascript:'));
+	assert.ok(html.includes('href="https://partner.example.com/data"'));
+	assert.ok(html.includes("underline"), "provider link styled as link");
+	// D9: WALK Alert renders default TriangleAlert svg icon
+	assert.ok(html.includes("data-places-warnings"));
+	assert.ok(html.includes("<svg"), "warning Alert includes icon svg");
+
+	// D13: stub estimate has single approximation cue (no ~ and no double About ~)
+	const stubHtml = render(
+		base({
+			state: "stub",
+			card_stub: true,
+			results: [],
+			place_ids: ["A", "B"],
+		}),
+		{ images: [] },
+	);
+	assert.ok(
+		stubHtml.includes("About $0.017 per place, billed to your balance"),
+	);
+	assert.ok(!stubHtml.includes("~"));
+});
+
+test("D12 / D9: URL name replaced by readable title, travel chip includes mode word, long strings have wrap", () => {
+	const html = render(
+		base({
+			results: [
+				{
+					place_id: "P1",
+					name: "https://verylongunbrokendomainnameexampleforsubdomainsthatoverflow.example-coffee-shop.com/",
+					short_address: "717 Bay St, Toronto",
+					website:
+						"https://www.subdomain-averylongunbrokendomainnameforexamplewithoutanyhyphensatall.example.com/",
+					travel: {
+						mode: "WALK",
+						duration_seconds: 600,
+						duration_human: "10 min",
+					},
+				},
+			],
+		}),
+	);
+	assert.ok(!html.includes(">https://verylongunbrokendomainname"));
+	assert.ok(html.includes("717 Bay St"));
+	assert.ok(html.includes("Walk"));
+	assert.ok(html.includes("10 min"));
+	assert.ok(html.includes("overflow-wrap:anywhere"));
+	assert.ok(html.includes("min-w-0"));
+});
+
+test("D14: empty card renders No matching places found with py-2.5, Cost $0.032, brand, and NO map image even with stale images", () => {
+	const html = render(
+		base({
+			state: "empty",
+			results: [],
+			map_image: null,
+			cost: { amount_usd: 0.032 },
+		}),
+		{
+			images: [
+				{
+					id: "stale",
+					data: "aGVsbG8=",
+					attachment: null,
+					mimeType: "image/png",
+				},
+			],
+		},
+	);
+	assert.ok(html.includes("No matching places found"));
+	assert.ok(
+		html.includes("px-3 py-2.5"),
+		"empty caption has symmetric vertical padding py-2.5",
+	);
+	assert.ok(html.includes("Cost $0.032"));
+	assert.ok(html.includes("data-places-brand"));
+	assert.ok(
+		!html.includes("data-places-map"),
+		"no map image rendered on empty card",
+	);
 });

@@ -1,15 +1,23 @@
 /**
  * Authenticated `serve` client helpers for location consent, Maps stub refresh,
- * Static Maps refresh and pure-web browser geolocation uplink.
+ * Static Maps refresh and live location-request cancel.
  *
  * SECURITY BOUNDARY: every call crosses the typed `desktopRequest` / `desktopMedia`
- * transport. In Electron main (and the `/__desktop` dev proxy) holds the bearer
- * and resolves the Radient token server-side — none of those credentials ever
- * reach this module. Never log request/response bodies here (location bodies
- * contain coordinates; consent refusals can carry server details).
+ * transport over Electron's preload bridge. In Electron main holds the desktop
+ * bearer and resolves Radient tokens server-side — none of those credentials ever
+ * reach this module. Phase 1 location capture surfaces are `local_mac` and
+ * `mobile` only: pure web has no `require_desktop` bearer and never auto-captures
+ * or uplinks browser geolocation from this module. Never log request/response
+ * bodies here (consent refusals can carry server details).
  */
 
-import type { DesktopResponse } from "../../../../../shared/desktop-contract";
+import {
+	type DesktopResponse,
+	MAPS_STATICMAP_MAX_BODY_BYTES,
+	MAPS_STATICMAP_MAX_RESPONSE_BYTES,
+	type MapsStaticMapRequest,
+	mapsStaticMapRequestSchema,
+} from "../../../../../shared/desktop-contract";
 import { desktopMedia, desktopRequest, desktopResult } from "./desktop-api";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -20,7 +28,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * `serve` routes in `/v1/desktop/*` return either a bare JSON object or a
  * `{ result: ... }` envelope (`desktopResult` assumes the latter). Accept both.
  */
-export function unwrapServeBody<T = unknown>(response: DesktopResponse): T {
+function unwrapServeBody<T = unknown>(response: DesktopResponse): T {
 	const body = response.body;
 	if (isRecord(body) && "result" in body && body.result !== undefined) {
 		return body.result as T;
@@ -28,7 +36,7 @@ export function unwrapServeBody<T = unknown>(response: DesktopResponse): T {
 	return body as T;
 }
 
-export function serveErrorDetail(response: DesktopResponse): string | null {
+function serveErrorDetail(response: DesktopResponse): string | null {
 	const body = response.body;
 	if (isRecord(body)) {
 		const detail = body.detail ?? body.message ?? body.error;
@@ -43,12 +51,27 @@ export function serveErrorDetail(response: DesktopResponse): string | null {
 	return null;
 }
 
-/** True only for FastAPI's bare route-miss body (never a domain refusal body). */
-export function isRouteNotFound(response: DesktopResponse): boolean {
+/**
+ * True only when Electron's preload bridge exposes `desktop.request` — the same
+ * condition `desktop-api.ts` checks before choosing IPC over the Vite-dev-only
+ * `/__desktop` HTTP proxy. Used to gate Electron-only location privacy controls
+ * so pure-web production never mounts a dead consent panel.
+ */
+export function hasElectronLocationTransport(): boolean {
 	return (
-		response.status === 404 &&
-		isRecord(response.body) &&
-		response.body.detail === "Not Found"
+		typeof window !== "undefined" &&
+		Boolean((window as { api?: { desktop?: unknown } }).api?.desktop)
+	);
+}
+
+/** True only when Electron's preload bridge exposes `desktop.media`. */
+export function hasElectronMediaTransport(): boolean {
+	return (
+		typeof window !== "undefined" &&
+		Boolean(
+			(window as { api?: { desktop?: { media?: unknown } } }).api?.desktop
+				?.media,
+		)
 	);
 }
 
@@ -60,14 +83,15 @@ export async function getLocationConsent(): Promise<unknown> {
 	return unwrapServeBody(response);
 }
 
+/** Network-area fallback scope only — `device_gps` grants require Layer-1 `person_only`. */
 export async function postLocationConsentUpdate(params: {
-	scope: "device_gps" | "network_approx";
+	scope: "network_approx";
 	enabled: boolean;
-	device_id?: string;
 }): Promise<unknown> {
 	const response = await desktopRequest({
 		op: "location.consent.update",
-		...params,
+		scope: "network_approx",
+		enabled: params.enabled,
 	});
 	if (response.status < 200 || response.status >= 300) {
 		throw new Error(serveErrorDetail(response) ?? String(response.status));
@@ -81,7 +105,8 @@ export async function postLocationConsentRevoke(params: {
 }): Promise<unknown> {
 	const response = await desktopRequest({
 		op: "location.consent.revoke",
-		...params,
+		...(params.device_id !== undefined ? { device_id: params.device_id } : {}),
+		block_all: params.block_all,
 	});
 	if (response.status < 200 || response.status >= 300) {
 		throw new Error(serveErrorDetail(response) ?? String(response.status));
@@ -111,29 +136,10 @@ export async function setLocationPrecisionSetting(
 	});
 }
 
-export type BrowserLocationFixBody = {
-	request_id: string;
-	nonce: string;
-	lat: number;
-	lng: number;
-	accuracy_m: number;
-	recorded_at_ms: number;
-	source: "browser_geolocation";
-};
-
-export type BrowserLocationCancelBody = {
-	request_id: string;
-	cancel_reason: "declined" | "os_denied" | "cancelled";
-};
-
-/**
- * Posts a browser geolocation fix (or cancellation) to `serve` for this session.
- * Never rejects on non-2xx: returns the HTTP status so the listener can treat
- * stale/closed prompts (404/409/410) as already settled and suppress retries.
- */
 /**
  * Cancel an active prompt (`POST /v1/desktop/location-cancel`, Phase A pinned
- * body `{session_id, request_id}`). Cancellation never writes a sticky denial.
+ * body `{session_id, request_id}`). Cancellation is idempotent and never writes
+ * a sticky denial.
  */
 export async function postLocationCancel(
 	sessionId: string,
@@ -144,40 +150,6 @@ export async function postLocationCancel(
 		session_id: sessionId,
 		request_id: requestId,
 	});
-}
-
-export async function postSessionLocation(
-	sessionId: string,
-	body: BrowserLocationFixBody | BrowserLocationCancelBody,
-): Promise<DesktopResponse> {
-	if ("cancel_reason" in body) {
-		// Declines / OS denials resolve through `location_cancel` on `serve`.
-		// `os_denied` intent is preserved by the caller's once-only claim; the
-		// wire cancel body is the closed `{session_id, request_id}` model.
-		return postLocationCancel(sessionId, body.request_id);
-	}
-	const response = await desktopRequest({
-		op: "location.sessionFix",
-		sessionId,
-		...body,
-	});
-	// Compatibility fallback for a backend that exposed P6's flat route instead
-	// of the nested `/sessions/{id}/location` route. NEVER retry a domain 404
-	// (unknown/closed request); only retry FastAPI's exact bare `"Not Found"`.
-	if (isRouteNotFound(response) && "nonce" in body && "lat" in body) {
-		return desktopRequest({
-			op: "location.provide",
-			session_id: sessionId,
-			request_id: body.request_id,
-			nonce: body.nonce,
-			lat: body.lat,
-			lng: body.lng,
-			accuracy_m: body.accuracy_m,
-			recorded_at_ms: body.recorded_at_ms,
-			source: "browser_geolocation",
-		});
-	}
-	return response;
 }
 
 /** Stub-card Refresh one place's live details (`POST /v1/desktop/maps/details`). */
@@ -196,26 +168,43 @@ export async function postMapsDetails(
 	return unwrapServeBody(response);
 }
 
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a] as const;
+
 /**
  * Explicit-click Static Maps fetch (`POST /v1/desktop/maps/staticmap`) returning
  * a local `blob:` object URL. Caller owns revocation on replace/unmount.
+ * Validates the closed staticmap body before IPC and forces `image/png` Blob
+ * MIME — never trusts a relay-reported MIME string or non-PNG bytes.
  */
 export async function fetchStaticMapObjectUrl(
-	body: Record<string, unknown>,
+	body: MapsStaticMapRequest,
 ): Promise<string> {
+	const parsed = mapsStaticMapRequestSchema.parse(body);
+	const serialized = JSON.stringify(parsed);
+	if (
+		new TextEncoder().encode(serialized).byteLength >
+		MAPS_STATICMAP_MAX_BODY_BYTES
+	) {
+		throw new Error("Static map request is too large");
+	}
 	const result = await desktopMedia(
-		{ op: "maps.staticmap", request: body },
+		{ op: "maps.staticmap", request: parsed },
 		null,
 	);
 	if (
 		result.status >= 200 &&
 		result.status < 300 &&
 		result.kind === "bytes" &&
-		result.data.byteLength > 0
+		result.data.byteLength >= PNG_SIGNATURE.length &&
+		result.data.byteLength <= MAPS_STATICMAP_MAX_RESPONSE_BYTES
 	) {
-		const blob = new Blob([result.data as BlobPart], {
-			type: result.mimeType || "image/png",
-		});
+		const bytes = result.data;
+		for (let i = 0; i < PNG_SIGNATURE.length; i++) {
+			if (bytes[i] !== PNG_SIGNATURE[i]) {
+				throw new Error("Static map response is not a PNG");
+			}
+		}
+		const blob = new Blob([bytes as BlobPart], { type: "image/png" });
 		return URL.createObjectURL(blob);
 	}
 	throw new Error("Static map request failed");

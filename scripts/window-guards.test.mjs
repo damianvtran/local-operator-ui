@@ -776,8 +776,8 @@ test("permissions: deny by default, grant only what the app's own documents use"
 });
 
 test("geolocation stays refused in Electron even for the main frame of a trusted document", () => {
-	// Pure-web `browser-location-listener` uses `navigator.geolocation` ONLY outside
-	// Electron; Electron's own window/session permissions must stay closed.
+	// Phase 1 location capture runs only on native `local_mac` and `mobile` surfaces;
+	// Electron window/session geolocation permissions must stay closed.
 	for (const requestingUrl of [
 		APP_FILE,
 		"file:///Applications/Local%20Operator.app/Contents/Resources/app.asar/out/renderer/index.html",

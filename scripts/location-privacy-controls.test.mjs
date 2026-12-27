@@ -181,14 +181,16 @@ test("rendered view shows Block location requests vs Allow asking again, devices
 			"Revoking on one device lets it ask for location again later",
 		),
 	);
-	assert.ok(askHtml.includes("desktop"));
+	assert.ok(askHtml.includes("Desktop"));
 
 	const denyHtml = renderToStaticMarkup(
 		h(LocationPrivacyControlsView, {
 			state: { kind: "ready", consent: { ...consent, setting: "deny" } },
 		}),
 	);
-	assert.ok(denyHtml.includes("Allow asking again"));
+	assert.ok(denyHtml.includes("Block location requests"));
+	assert.ok(!denyHtml.includes("Allow asking again"));
+	assert.ok(denyHtml.includes("Location requests are currently blocked."));
 
 	const unavail = renderToStaticMarkup(
 		h(LocationPrivacyControlsView, {
@@ -200,5 +202,66 @@ test("rendered view shows Block location requests vs Allow asking again, devices
 	);
 	assert.ok(
 		unavail.includes("Location settings are unavailable on this server."),
+	);
+	assert.ok(unavail.includes('role="alert"'));
+	assert.ok(unavail.includes("Retry"));
+});
+
+test("M4 / D2 / S-6 / D4: epoch seconds granted_at renders 2026, stable access labels and block-all danger weight", () => {
+	const fullSummary = {
+		this_device_id: "dev-mac-1",
+		privacy: {
+			location_access: "ask",
+			location_precision: "balanced",
+			location_ip_fallback: false,
+		},
+		network_approx: false,
+		devices: [
+			{
+				device_id: "dev-mac-1",
+				device_label: "MacBook Pro",
+				scopes: ["device_gps"],
+				granted_surface: "local_mac",
+				granted_at: 1798326807.708857,
+				revoked: false,
+			},
+			{
+				device_id: "dev-old-2",
+				device_label: "Old iPhone",
+				scopes: [],
+				granted_surface: "mobile",
+				granted_at: 1798326807.708857,
+				revoked: true,
+			},
+		],
+		consent_epoch: 3,
+	};
+	const vm = normalizeLocationConsent(fullSummary);
+	assert.equal(vm.devices[0].grantedAt, Math.round(1798326807.708857 * 1000));
+	const html = renderToStaticMarkup(
+		h(LocationPrivacyControlsView, {
+			state: { kind: "ready", consent: vm },
+			onSetAccess: () => {},
+			onSetPrecision: () => {},
+			onNetworkApproxChange: async () => {},
+			onRevokeDevice: () => {},
+			onRevokeAll: () => {},
+		}),
+	);
+	assert.ok(html.includes("2026"), "grant date includes 2026");
+	assert.ok(!html.includes("1970"), "grant date never renders 1970");
+	// S-6: accurate ask label; D4: stable labels, no morphing Allow asking again.
+	assert.ok(html.includes("Ask before sharing"));
+	assert.ok(!html.includes("Ask each time"));
+	assert.ok(!html.includes("Allow asking again"));
+	// D10: human surface label (Desktop, not raw lowercase local_mac in mono), This device badge.
+	assert.ok(html.includes("This device"));
+	assert.ok(!html.includes(">local_mac<"));
+	// D10: revoked receipt placed inside <details> progressive disclosure, without scope chips.
+	const detailsIdx = html.indexOf("<details");
+	const revokedIdx = html.indexOf("Old iPhone");
+	assert.ok(
+		detailsIdx > -1 && revokedIdx > detailsIdx,
+		"revoked receipt inside disclosure",
 	);
 });

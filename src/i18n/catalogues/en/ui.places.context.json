@@ -1,9 +1,30 @@
 {
+	"ui.places.cancel_done": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.cancel_failed": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
 	"ui.places.cancel_pending": {
 		"role": "button cancelling a pending location request on PlacesCard",
 		"tone": "verb, sentence case",
 		"length": "One short word.",
 		"note": "Calls POST /v1/desktop/location-cancel for this prompt only. Does not deny location permanently.",
+		"placeholders": {}
+	},
+	"ui.places.cancelling": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
 		"placeholders": {}
 	},
 	"ui.places.closed": {
@@ -47,6 +68,15 @@
 			"value": "numeric distance in kilometres, e.g. 1.5"
 		}
 	},
+	"ui.places.distance_m": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"value": "formatted number for distance value"
+		}
+	},
 	"ui.places.distance_mi": {
 		"role": "route distance value formatted in miles when distance_km absent",
 		"tone": "numeric value with unit symbol",
@@ -54,6 +84,52 @@
 		"note": "Keep unit symbol mi unchanged.",
 		"placeholders": {
 			"value": "numeric distance in miles, e.g. 0.9"
+		}
+	},
+	"ui.places.duration_hour": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"hours": "whole number of hours"
+		}
+	},
+	"ui.places.duration_hour_min": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"hours": "whole number of hours",
+			"min": "whole number of minutes"
+		}
+	},
+	"ui.places.duration_min": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"min": "whole number of minutes"
+		}
+	},
+	"ui.places.duration_s": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"s": "whole number of seconds"
+		}
+	},
+	"ui.places.elapsed_duration": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"duration": "preformatted localized duration string (or duration placeholder)"
 		}
 	},
 	"ui.places.elapsed_seconds": {
@@ -79,11 +155,32 @@
 		"note": "Only shown when route.traffic is true. Never mix with non-traffic duration.",
 		"placeholders": {}
 	},
+	"ui.places.location_pending_settled_body": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.location_pending_settled_title": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
 	"ui.places.map_alt": {
 		"role": "accessible alt text of the Static Maps image preview",
 		"tone": "noun phrase, sentence case",
 		"length": "Two words.",
 		"note": "Decorative-alt description of the map image; Google logo inside the image is not re-captioned.",
+		"placeholders": {}
+	},
+	"ui.places.map_refresh_error": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
 		"placeholders": {}
 	},
 	"ui.places.map_unavailable": {
@@ -128,6 +225,15 @@
 		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
 		"placeholders": {}
 	},
+	"ui.places.modes_unavailable": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"mode": "localized travel mode label"
+		}
+	},
 	"ui.places.network_approx_note": {
 		"role": "plain app line OUTSIDE the Google attribution block explaining network-derived origin",
 		"tone": "candid accuracy caveat plus helpful next step",
@@ -168,12 +274,12 @@
 		"placeholders": {}
 	},
 	"ui.places.pending_awaiting_os": {
-		"role": "pending card line while waiting on OS/browser geolocation permission",
-		"tone": "present continuous progress statement with ellipsis",
-		"length": "Short progress clause.",
-		"note": "target is the prompt target_label such as iPhone or this browser.",
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
 		"placeholders": {
-			"target": "target device label from location_progress.target_label"
+			"target": "localized name of the device being asked for location (e.g. iPhone)"
 		}
 	},
 	"ui.places.pending_capturing_gps": {
@@ -192,6 +298,22 @@
 		"note": "Fits grammatically after on / near in the pending strings; use a noun phrase, not a full clause.",
 		"placeholders": {}
 	},
+	"ui.places.pending_guidance_consent": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.pending_guidance_os": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"target": "localized name of the device being asked for location (e.g. iPhone)"
+		}
+	},
 	"ui.places.pending_querying_places": {
 		"role": "pending card line while wrapper places query is running",
 		"tone": "progress gerund with ellipsis",
@@ -206,6 +328,13 @@
 		"tone": "present continuous statement",
 		"length": "Four words.",
 		"note": "The consent itself is decided by the existing QuestionDock Allow / Not now gate; this line only reports that state.",
+		"placeholders": {}
+	},
+	"ui.places.price_free": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
 		"placeholders": {}
 	},
 	"ui.places.price_per_place_estimate": {
@@ -262,10 +391,17 @@
 		"placeholders": {}
 	},
 	"ui.places.settings.access_ask": {
-		"role": "Label or message on the Places transcript card or Settings location privacy section",
-		"tone": "Clear, direct product copy",
-		"length": "Compact UI label or one-sentence description",
-		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Mode 'ask' in LOP asks on unremembered devices; remembered Allow receipts still apply. Must NOT promise per-request prompting. Translate as 'Ask before sharing'.",
+		"placeholders": {}
+	},
+	"ui.places.settings.access_blocked_hint": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
 		"placeholders": {}
 	},
 	"ui.places.settings.access_deny": {
@@ -295,6 +431,22 @@
 		"length": "Compact UI label or one-sentence description",
 		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
 		"placeholders": {}
+	},
+	"ui.places.settings.block_all_confirm": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.settings.granted_at": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"date": "preformatted locale-aware medium date string"
+		}
 	},
 	"ui.places.settings.last_denied": {
 		"role": "Label or message on the Places transcript card or Settings location privacy section",
@@ -394,6 +546,15 @@
 		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
 		"placeholders": {}
 	},
+	"ui.places.settings.revoked_devices_summary": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {
+			"count": "number of revoked device receipts"
+		}
+	},
 	"ui.places.settings.save_failed": {
 		"role": "Label or message on the Places transcript card or Settings location privacy section",
 		"tone": "Clear, direct product copy",
@@ -429,11 +590,123 @@
 		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
 		"placeholders": {}
 	},
+	"ui.places.settings.surface_desktop": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.settings.surface_mobile": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.settings.surface_other": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.settings.surface_web": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.settings.this_device": {
+		"role": "user-facing Places/location privacy string",
+		"tone": "clear, calm, sentence case",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
 	"ui.places.settings.unavailable": {
 		"role": "Label or message on the Places transcript card or Settings location privacy section",
 		"tone": "Clear, direct product copy",
 		"length": "Compact UI label or one-sentence description",
 		"note": "Google Maps is a non-translated brand mark (never translate it). Location consent copy never promises precision.",
+		"placeholders": {}
+	},
+	"ui.places.status.device_capability_unavailable": {
+		"role": "localized human notice body on PlacesCard for status device_capability_unavailable",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.insufficient_credit": {
+		"role": "localized human notice body on PlacesCard for status insufficient_credit",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.invalid_input": {
+		"role": "localized human notice body on PlacesCard for status invalid_input",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.location_declined": {
+		"role": "localized human notice body on PlacesCard for status location_declined",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.location_expired": {
+		"role": "localized human notice body on PlacesCard for status location_expired",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.location_unavailable": {
+		"role": "localized human notice body on PlacesCard for status location_unavailable",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.maps_oauth_scope_required": {
+		"role": "localized human notice body on PlacesCard for status maps_oauth_scope_required",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.network_area_unavailable": {
+		"role": "localized human notice body on PlacesCard for status network_area_unavailable",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.permission_denied": {
+		"role": "localized human notice body on PlacesCard for status permission_denied",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.rate_limited": {
+		"role": "localized human notice body on PlacesCard for status rate_limited",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
+		"placeholders": {}
+	},
+	"ui.places.status.upstream_error": {
+		"role": "localized human notice body on PlacesCard for status upstream_error",
+		"tone": "calm, user-addressed declarative sentence(s); never address the model",
+		"length": "short UI string",
+		"note": "Keep ICU placeholders verbatim; Google Maps, Radient, GPS and URLs stay untranslated. Never include model-only instructions.",
 		"placeholders": {}
 	},
 	"ui.places.straight_line": {
@@ -457,6 +730,16 @@
 		"note": "count is place_ids.length (number of retained place IDs).",
 		"placeholders": {
 			"count": "number of retained place IDs"
+		}
+	},
+	"ui.places.travel_chip": {
+		"role": "travel chip label on a place row pairing travel mode and localized duration",
+		"tone": "terse label, middle-dot separator",
+		"length": "Short chip label.",
+		"note": "mode is localized mode word (e.g. Walk), duration is localized duration (e.g. 10 min). Keep middle dot separator or natural order per locale with both placeholders present.",
+		"placeholders": {
+			"duration": "localized duration text, e.g. 10 min",
+			"mode": "localized travel mode label, e.g. Walk"
 		}
 	}
 }

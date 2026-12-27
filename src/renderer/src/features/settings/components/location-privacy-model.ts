@@ -8,6 +8,8 @@
  *   network_approx, consent_epoch, devices: { [device_id]: {...} }}`
  */
 
+const NUMERIC_STAMP_RE = /^\d+(\.\d+)?$/;
+
 export type LocationAccessValue = "ask" | "allow" | "deny";
 export type LocationPrecisionValue = "coarse" | "balanced" | "precise";
 
@@ -28,6 +30,8 @@ export type LocationConsentVM = {
 	ipFallback: boolean;
 	epoch: number;
 	devices: LocationDeviceVM[];
+	/** Server-reported `this_device_id` when present, for `This device` badge. */
+	thisDeviceId?: string | null;
 };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -47,9 +51,20 @@ function isPrecision(value: unknown): value is LocationPrecisionValue {
 }
 
 function toStamp(value: unknown): string | number | null {
-	if (typeof value === "number" && Number.isFinite(value) && value > 0)
-		return value;
-	if (typeof value === "string" && value.trim()) return value;
+	if (typeof value === "number" && Number.isFinite(value) && value > 0) {
+		// LOP `consent.py` writes `granted_at`/`revoked_at`/`last_denied_at` with
+		// `time.time()` (epoch SECONDS). JS `Date` expects ms; `< 1e11` (~5138 in ms)
+		// separates epoch seconds (~1.79e9) from epoch ms (~1.79e12).
+		return value < 1e11 ? Math.round(value * 1000) : Math.round(value);
+	}
+	if (typeof value === "string" && value.trim()) {
+		const trimmed = value.trim();
+		if (NUMERIC_STAMP_RE.test(trimmed)) {
+			const num = Number(trimmed);
+			if (num > 0) return num < 1e11 ? Math.round(num * 1000) : Math.round(num);
+		}
+		return trimmed;
+	}
 	return null;
 }
 
@@ -171,6 +186,7 @@ export function normalizeLocationConsent(
 		ipFallback,
 		epoch,
 		devices,
+		thisDeviceId: str(raw.this_device_id),
 	};
 }
 

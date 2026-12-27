@@ -14,7 +14,7 @@ const bundle = await build({
 			'export { preferPlacesToolDetails, preferToolResultDetails } from "./src/renderer/src/features/chat/components/trace/tool-result-details";',
 			'export { EMPTY_TRANSCRIPT, applyEvent } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { ownsMaterialArtifact, ownsPlacesCard, isTraceFoldable, collapsePlan } from "./src/renderer/src/features/chat/canonical/turn-collapse-model";',
-			'export { desktopEndpoint, desktopRequestSchema } from "./src/shared/desktop-contract";',
+			'export { desktopEndpoint, desktopRequestSchema, mapsStaticMapRequestSchema } from "./src/shared/desktop-contract";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -37,10 +37,15 @@ const m = await import(
 
 const {
 	GOOGLE_MAPS_BRAND,
+	MAX_REFRESH_PLACE_IDS,
+	PLACE_ID_RE,
 	WALK_WARNING,
 	buildStaticMapBody,
 	desktopEndpoint,
 	desktopRequestSchema,
+	mapsStaticMapRequestSchema,
+	progressPhaseLabelForTest,
+	placesCardViewFromDetails,
 	isAllowedGoogleMapsUrl,
 	isPlacesTool,
 	isTraceFoldable,
@@ -89,7 +94,7 @@ test("isPlacesTool and brand/WALK constants are exact", () => {
 	assert.equal(GOOGLE_MAPS_BRAND, "Google Maps");
 	assert.equal(
 		WALK_WARNING,
-		"Walking routes are in beta and might sometimes be missing clear sidewalks or pedestrian paths.",
+		"Walking routes are in beta and may miss clear sidewalks or pedestrian paths.",
 	);
 });
 
@@ -206,7 +211,8 @@ test("travel chip wins; otherwise straight-line labelled; network_approx suppres
 			}),
 		),
 	);
-	assert.equal(v.places[0].distanceChipText, "12 min");
+	assert.equal(v.places[0].distanceChipText, "Walk · 12 min");
+	assert.equal(v.places[0].travelChipText, "Walk · 12 min");
 	assert.equal(v.places[0].travelText, "12 min");
 	assert.equal(v.places[1].travelText, null);
 	assert.ok(v.places[1].distanceChipText.includes("straight-line"));
@@ -295,9 +301,13 @@ test("WALK warnings verbatim, non-WALK never invented, ttsSafe always false, dat
 	);
 	assert.deepEqual(withWalk.warnings, [WALK_WARNING]);
 	assert.equal(withWalk.ttsSafe, false);
+	// N3: mandatory attribution providers are NEVER dropped — missing/non-https uri
+	// renders as plain text (`uri: null`), valid https uri links.
 	assert.deepEqual(withWalk.dataProviders, [
 		{ name: "Provider A", uri: "https://www.google.com/maps/p/a" },
 		{ name: "Provider B", uri: "https://maps.google.com/p/b" },
+		{ name: "Evil", uri: "https://evilgoogle.com/x" },
+		{ name: "NoUri", uri: null },
 	]);
 
 	const noWalk = placesCardModel(entryOf(baseDetails({ warnings: [] })));
@@ -608,18 +618,64 @@ test("desktopEndpoint maps location and maps ops to exact serve routes and bodie
 		source: "browser_geolocation",
 	});
 
-	const cancel = desktopEndpoint(
-		desktopRequestSchema.parse({
+	// S-6: cancel_reason is removed from location.sessionFix; missing fix fields refused.
+	assert.equal(
+		desktopRequestSchema.safeParse({
 			op: "location.sessionFix",
 			sessionId: "sess123",
 			request_id: "a".repeat(32),
 			cancel_reason: "os_denied",
-		}),
+		}).success,
+		false,
 	);
-	assert.deepEqual(cancel.body, {
-		request_id: "a".repeat(32),
-		cancel_reason: "os_denied",
-	});
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "location.sessionFix",
+			sessionId: "sess123",
+			request_id: "a".repeat(32),
+			nonce: "b".repeat(64),
+			lat: 43.65,
+			lng: -79.38,
+			accuracy_m: 10,
+			recorded_at_ms: 1798000000123,
+			source: "browser_geolocation",
+			cancel_reason: "declined",
+		}).success,
+		false,
+	);
+	// Orphan location.provide wrapper removed (S-6 / N4).
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "location.provide",
+			session_id: "sess123",
+			request_id: "r1",
+			nonce: "b".repeat(64),
+			lat: 1,
+			lng: 2,
+			accuracy_m: 10,
+			recorded_at_ms: 1798000000123,
+			source: "browser_geolocation",
+		}).success,
+		false,
+	);
+	// S-2: location.consent.update is network_approx-only, no device_id, no device_gps.
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "location.consent.update",
+			scope: "device_gps",
+			enabled: true,
+		}).success,
+		false,
+	);
+	assert.equal(
+		desktopRequestSchema.safeParse({
+			op: "location.consent.update",
+			scope: "network_approx",
+			enabled: true,
+			device_id: "arbitrary-device-xyz",
+		}).success,
+		false,
+	);
 
 	assert.deepEqual(desktopEndpoint({ op: "location.consent.get" }), {
 		path: "/v1/desktop/location-consent",
@@ -696,5 +752,251 @@ test("desktopEndpoint maps location and maps ops to exact serve routes and bodie
 			lat: 95,
 		}).success,
 		false,
+	);
+});
+
+test("M3: settled location_pending is calm awaiting_location, never live pending; clock from elapsed_s", () => {
+	// Real LOP terminal ToolResult.details from _status_result for location_pending:
+	const lopPending = {
+		kind: "places_card",
+		version: 1,
+		action: "nearby",
+		state: "pending",
+		status: "location_pending",
+		message: "Location is still pending.",
+		instruction: "Offer to ask again later.",
+		request_id: "req-pend-1",
+		target_label: "your phone",
+		handle: "handle:abc",
+		tts_safe: false,
+	};
+	const settled = placesCardModel(
+		entryOf(lopPending, { phase: "done", startedAt: 1, ts: 1 }),
+	);
+	assert.equal(settled.state, "awaiting_location");
+	assert.equal(settled.progress, null);
+	assert.equal(settled.progressLabel, null);
+	assert.equal(settled.progressElapsedLabel, null);
+	assert.ok(settled.message.includes("ended before permission"));
+	assert.ok(!settled.message.includes("Offer to"));
+
+	// Live running pending uses location_progress.elapsed_s for label, never startedAt/ts.
+	const live = placesCardModel(
+		entryOf(
+			{
+				...lopPending,
+				location_progress: {
+					phase: "capturing",
+					elapsed_s: 4,
+					target_label: "your phone",
+					request_id: "req-pend-1",
+				},
+			},
+			{ phase: "running", startedAt: 1, ts: 1 },
+		),
+	);
+	assert.equal(live.state, "pending");
+	assert.equal(live.requestId, "req-pend-1");
+	assert.ok(live.progressElapsedLabel.includes("4"));
+	// N2: broker's "capturing" alias maps to Capturing GPS copy, not awaiting OS.
+	assert.ok(
+		progressPhaseLabelForTest("capturing", "this Mac").includes(
+			"Capturing GPS",
+		),
+	);
+	assert.ok(
+		progressPhaseLabelForTest("capturing_gps", "this Mac").includes(
+			"Capturing GPS",
+		),
+	);
+});
+
+test("S-5: placeIds filtered by PLACE_ID_RE and capped at 10 on view and handleRefreshDetails", () => {
+	const ids = [
+		"bad id!",
+		"",
+		"x".repeat(129),
+		123,
+		null,
+		...Array.from({ length: 15 }, (_, i) => `ChIJ_${i}`),
+	];
+	const v = placesCardViewFromDetails({
+		action: "nearby",
+		state: "stub",
+		card_stub: true,
+		place_ids: ids,
+		results: [],
+	});
+	assert.ok(v.placeIds.every((id) => PLACE_ID_RE.test(id)));
+	assert.ok(v.placeIds.length <= MAX_REFRESH_PLACE_IDS);
+	assert.deepEqual(
+		v.placeIds,
+		Array.from({ length: 10 }, (_, i) => `ChIJ_${i}`),
+	);
+});
+
+test("N1, N5, D12 model guards: price_level enum, positive aspect only, URL name fallback, double-space trim", () => {
+	const view = placesCardModel(
+		entryOf(
+			baseDetails({
+				map_image: { aspect_w: 0, aspect_h: -100 },
+				results: [
+					{ place_id: "A", name: "A", price_level: "PRICE_LEVEL_MODERATE" },
+					{ place_id: "B", name: "B", price_level: "PRICE_LEVEL_FREE" },
+					{
+						place_id: "C",
+						name: "C",
+						price_level: "PRICE_LEVEL_VERY_EXPENSIVE",
+					},
+					{
+						place_id: "D",
+						name: "https://www.superlongunbrokendomainexamplefortest.com/abc",
+						short_address: "101 King St W, Toronto",
+						formatted_address: "101 King St W, Toronto, ON, Canada",
+					},
+					{
+						place_id: "E",
+						formatted_address: "101 King St W, Toronto, ON, Canada",
+					},
+				],
+			}),
+		),
+	);
+	assert.equal(view.places[0].priceLevel, "$$");
+	assert.equal(view.places[1].priceLevel, "Free");
+	assert.equal(view.places[2].priceLevel, "$$$$");
+	assert.equal(view.mapImageAspectW, null);
+	assert.equal(view.mapImageAspectH, null);
+	assert.equal(view.places[3].displayTitle, "101 King St W, Toronto");
+	assert.ok(!view.places[3].displayTitle.startsWith("http"));
+	// NIT 2: shortAddress fallback trims comma parts (no double space).
+	assert.equal(view.places[4].shortAddress, "101 King St W, Toronto");
+});
+
+test("D6: status-keyed localized copy never shows model Offer to / Ask the user / instruction", () => {
+	const declined = placesCardModel(
+		entryOf(
+			baseDetails({
+				state: "error",
+				status: "location_declined",
+				is_error: false,
+				message:
+					"Location sharing wasn't enabled. Offer to search around a named neighborhood or address, or mention they can tap Allow next time.",
+				instruction: "Ask the user to allow location.",
+			}),
+		),
+	);
+	assert.equal(declined.state, "error");
+	assert.equal(declined.isRefusal, true);
+	assert.ok(declined.message.includes("wasn't allowed"));
+	assert.ok(!declined.message.includes("Offer to"));
+	assert.ok(!declined.message.includes("Ask the user"));
+	assert.ok(!declined.message.includes("mention they can"));
+
+	const statuses = [
+		"permission_denied",
+		"device_capability_unavailable",
+		"location_unavailable",
+		"network_area_unavailable",
+		"insufficient_credit",
+		"rate_limited",
+		"location_expired",
+		"maps_oauth_scope_required",
+	];
+	for (const status of statuses) {
+		const v = placesCardModel(
+			entryOf(
+				baseDetails({
+					state: "error",
+					status,
+					message: "Offer to ask the user",
+				}),
+			),
+		);
+		assert.ok(v.message && v.message.length > 15, status);
+		assert.ok(!v.message.includes("Offer to"), status);
+	}
+	// Unknown status with model imperative in message falls back to error_fallback.
+	const unknownImperative = placesCardModel(
+		entryOf(
+			baseDetails({
+				state: "error",
+				status: "unknown_code",
+				message: "Ask the user to try something.",
+			}),
+		),
+	);
+	assert.equal(unknownImperative.message, "Location is unavailable right now.");
+});
+
+test("buildStaticMapBody + mapsStaticMapRequestSchema round-trip (fallback zoom 14, route, closed keys)", () => {
+	// LOP new map_image with attachment_id + center without zoom -> fallback zoom 14.
+	const b1 = buildStaticMapBody({
+		map_image: {
+			digest: "a".repeat(32),
+			attachment_id: "b".repeat(32),
+			center: { lat: 43.65, lng: -79.38, extra: "drop me" },
+			markers: Array.from({ length: 12 }, (_, i) => ({
+				lat: 43.65 + i * 0.01,
+				lng: -79.38,
+				color: "red",
+				label: "A",
+				bogus: 1,
+			})),
+		},
+	});
+	assert.ok(b1);
+	assert.equal(b1.zoom, 14);
+	assert.equal(b1.markers.length, 8);
+	assert.equal(mapsStaticMapRequestSchema.safeParse(b1).success, true);
+	// center without zoom in raw bridge request rejected before IPC; zoom without center rejected.
+	assert.equal(
+		mapsStaticMapRequestSchema.safeParse({
+			size: "card",
+			center: { lat: 43.65, lng: -79.38 },
+		}).success,
+		false,
+	);
+	assert.equal(
+		mapsStaticMapRequestSchema.safeParse({ size: "card", zoom: 12 }).success,
+		false,
+	);
+	assert.equal(
+		mapsStaticMapRequestSchema.safeParse({
+			markers: [{ lat: 43.65, lng: -79.38, label: "ab" }],
+		}).success,
+		false,
+	);
+	assert.equal(
+		mapsStaticMapRequestSchema.safeParse({
+			scale: 2,
+			markers: [{ lat: 43.65, lng: -79.38 }],
+		}).success,
+		false,
+	);
+	// Route alone is accepted; marker-only without center has no zoom.
+	const b2 = buildStaticMapBody({
+		map_image: {
+			route: {
+				origin: { lat: 43.65, lng: -79.38 },
+				destination: { place_id: "ChIJdest" },
+				travel_mode: "WALK",
+			},
+		},
+	});
+	assert.ok(b2);
+	assert.equal(b2.zoom, undefined);
+	assert.equal(mapsStaticMapRequestSchema.safeParse(b2).success, true);
+	// Only attachment_id/digest without geometry -> null (button hidden per D1/M1).
+	assert.equal(
+		buildStaticMapBody({
+			map_image: {
+				digest: "a".repeat(32),
+				attachment_id: "b".repeat(32),
+				aspect_w: 960,
+				aspect_h: 520,
+			},
+		}),
+		null,
 	);
 });
