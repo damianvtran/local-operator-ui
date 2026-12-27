@@ -879,8 +879,17 @@ test("a refused order-repair read backs off instead of re-asking at once; a new 
 	const realSetTimeout = globalThis.window.setTimeout;
 	const realClearTimeout = globalThis.window.clearTimeout;
 	const realNow = Date.now;
+	/*
+	 * The refusal warns with the thrown error, whose stack names the in-memory
+	 * esbuild bundle (`data:text/javascript;base64,<bundle>` per frame). Stub the
+	 * sink so the run's log stays small - the warn itself still fires and is
+	 * asserted below.
+	 */
+	const warnings = [];
+	const realWarn = console.warn;
 	let now = 1_000_000;
 	Date.now = () => now;
+	console.warn = (...args) => warnings.push(args.map(String).join(" "));
 	globalThis.window.setTimeout = (callback, ms) => {
 		timers.push({ callback, ms });
 		return timers.length;
@@ -955,9 +964,14 @@ test("a refused order-repair read backs off instead of re-asking at once; a new 
 			repairReads().length > beforeWake,
 			"a new demand is never made to wait",
 		);
+		assert.ok(
+			warnings.some((line) => line.includes("source-order reconcile refused")),
+			"the refusal still warns",
+		);
 	} finally {
 		Date.now = realNow;
 		globalThis.window.setTimeout = realSetTimeout;
 		globalThis.window.clearTimeout = realClearTimeout;
+		console.warn = realWarn;
 	}
 });
