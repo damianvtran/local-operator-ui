@@ -3,5 +3,9 @@
 	"ui.agents.pending_bulk.scope": "قبول جميع التغييرات الجاهزة للموافقة، بما فيها غير المعروضة.",
 	"ui.agents.pending_bulk.finish_editing": "أنهِ تعديلاتك أو ألغِها قبل قبول جميع التغييرات.",
 	"ui.agents.pending_bulk.accepted": "{count, plural, zero {تم قبول # تغييرات.} one {تم قبول تغيير.} two {تم قبول تغييرين.} few {تم قبول # تغييرات.} many {تم قبول # تغييرًا.} other {تم قبول # تغيير.}}",
-	"ui.agents.pending_bulk.unconfirmed": "تم تأكيد {accepted} من أصل {total} من التغييرات. راجع التغييرات التي لا تزال بانتظار القرار قبل إعادة المحاولة."
+	"ui.agents.pending_bulk.unconfirmed": "تم تأكيد {accepted} من أصل {total} من التغييرات. راجع التغييرات التي لا تزال بانتظار القرار قبل إعادة المحاولة.",
+	"ui.agents.pending_bulk.approve_untrusted": "الموافقة على جميع التغييرات الجاهزة، بما فيها التغييرات من مصدر غير موثوق. راجع diff أولًا عند الشك.",
+	"ui.agents.pending_bulk.deny_scope": "رفض جميع التغييرات التي لا تزال بانتظار القرار، بما في ذلك التغييرات القديمة والتغييرات من مصدر غير موثوق.",
+	"ui.agents.pending_bulk.denied": "{count, plural, zero {تم رفض # تغييرات.} one {تم رفض تغيير.} two {تم رفض تغييرين.} few {تم رفض # تغييرات.} many {تم رفض # تغييرًا.} other {تم رفض # تغيير.}}",
+	"ui.agents.pending_bulk.deny_unconfirmed": "تم رفض {denied} من أصل {total} من التغييرات. راجع التغييرات التي لا تزال بانتظار القرار قبل إعادة المحاولة."
 }

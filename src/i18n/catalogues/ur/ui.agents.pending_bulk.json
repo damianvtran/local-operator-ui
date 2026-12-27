@@ -3,5 +3,9 @@
 	"ui.agents.pending_bulk.scope": "منظوری کے لیے تیار تمام تبدیلیاں قبول کریں، وہ بھی جو نظر نہیں آ رہیں۔",
 	"ui.agents.pending_bulk.finish_editing": "تمام تبدیلیاں قبول کرنے سے پہلے اپنی ترمیم مکمل یا منسوخ کریں۔",
 	"ui.agents.pending_bulk.accepted": "{count, plural, one {# تبدیلی قبول کر لی گئی} other {# تبدیلیاں قبول کر لی گئیں}}۔",
-	"ui.agents.pending_bulk.unconfirmed": "تصدیق شدہ تبدیلیاں: {accepted}، کل تبدیلیاں: {total}۔ دوبارہ کوشش کرنے سے پہلے ان تبدیلیوں کا جائزہ لیں جو اب بھی منظوری کی منتظر ہیں۔"
+	"ui.agents.pending_bulk.unconfirmed": "تصدیق شدہ تبدیلیاں: {accepted}، کل تبدیلیاں: {total}۔ دوبارہ کوشش کرنے سے پہلے ان تبدیلیوں کا جائزہ لیں جو اب بھی منظوری کی منتظر ہیں۔",
+	"ui.agents.pending_bulk.approve_untrusted": "تیار تمام تبدیلیاں منظور کریں، بشمول غیر قابل اعتماد ماخذ سے آنے والی تبدیلیاں۔ شک ہونے پر پہلے diff کا جائزہ لیں۔",
+	"ui.agents.pending_bulk.deny_scope": "اب بھی فیصلے کی منتظر تمام تبدیلیاں مسترد کریں، چاہے وہ پرانی ہوں یا غیر قابل اعتماد ماخذ سے آئیں۔",
+	"ui.agents.pending_bulk.denied": "{count, plural, one {# تبدیلی مسترد کر دی گئی} other {# تبدیلیاں مسترد کر دی گئیں}}۔",
+	"ui.agents.pending_bulk.deny_unconfirmed": "مسترد شدہ تبدیلیاں: {denied}، کل تبدیلیاں: {total}۔ دوبارہ کوشش کرنے سے پہلے ان تبدیلیوں کا جائزہ لیں جو اب بھی فیصلے کی منتظر ہیں۔"
 }

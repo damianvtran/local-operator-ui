@@ -3,5 +3,9 @@
 	"ui.agents.pending_bulk.scope": "接受所有可批准的更改，包括未显示的更改。",
 	"ui.agents.pending_bulk.finish_editing": "先完成或取消编辑，再接受所有更改。",
 	"ui.agents.pending_bulk.accepted": "已接受{count, plural, other {#项更改}}。",
-	"ui.agents.pending_bulk.unconfirmed": "已确认{accepted}项更改，共{total}项。重试前，先审核仍待批准的更改。"
+	"ui.agents.pending_bulk.unconfirmed": "已确认{accepted}项更改，共{total}项。重试前，先审核仍待批准的更改。",
+	"ui.agents.pending_bulk.approve_untrusted": "批准所有已就绪的更改，包括来源不可信的更改。如有疑问，请先审核diff。",
+	"ui.agents.pending_bulk.deny_scope": "拒绝所有仍待决定的更改，包括已过期的更改和来源不可信的更改。",
+	"ui.agents.pending_bulk.denied": "已拒绝{count, plural, other {#项更改}}。",
+	"ui.agents.pending_bulk.deny_unconfirmed": "已拒绝{denied}项更改，共{total}项。重试前，先审核仍待决定的更改。"
 }

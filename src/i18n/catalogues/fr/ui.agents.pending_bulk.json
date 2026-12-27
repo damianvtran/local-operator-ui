@@ -3,5 +3,9 @@
 	"ui.agents.pending_bulk.scope": "Accepter toutes les modifications prêtes à être approuvées, même celles qui ne sont pas affichées.",
 	"ui.agents.pending_bulk.finish_editing": "Terminez ou annulez vos retouches avant d’accepter toutes les modifications.",
 	"ui.agents.pending_bulk.accepted": "{count, plural, one {# modification acceptée} many {# de modifications acceptées} other {# modifications acceptées}}.",
-	"ui.agents.pending_bulk.unconfirmed": "Modifications confirmées : {accepted} sur {total}. Avant de réessayer, examinez les modifications encore en attente."
+	"ui.agents.pending_bulk.unconfirmed": "Modifications confirmées : {accepted} sur {total}. Avant de réessayer, examinez les modifications encore en attente.",
+	"ui.agents.pending_bulk.approve_untrusted": "Approuver toutes les modifications prêtes, y compris celles d’origine non fiable. En cas de doute, examinez d’abord les diffs.",
+	"ui.agents.pending_bulk.deny_scope": "Refuser toutes les modifications encore en attente d’une décision, y compris celles obsolètes et celles d’origine non fiable.",
+	"ui.agents.pending_bulk.denied": "{count, plural, one {# modification refusée} many {# de modifications refusées} other {# modifications refusées}}.",
+	"ui.agents.pending_bulk.deny_unconfirmed": "Modifications refusées : {denied} sur {total}. Avant de réessayer, examinez les modifications encore en attente."
 }
