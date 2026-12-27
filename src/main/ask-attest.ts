@@ -59,9 +59,9 @@
  *
  * IT NEVER GATES. Any miss, refusal, timeout or error forwards the same body once,
  * as if this module were not here. Everything together is bounded by
- * `ASK_ATTEST_BOUND_MS`. The one cost is the proof: when the receipt says the answer
- * is not consent-bearing, main logs why (`AskAnswerProver`), never the words. A quit
- * ends the wait at once (`forwardWaiting`), so the answer leaves before the app does.
+ * `ASK_ATTEST_BOUND_MS` and at most `ASK_ATTEST_MAX_DIALS` dials. The one cost is
+ * the proof: when the receipt says the answer is not consent-bearing, main logs why
+ * (`AskAnswerProver`), never the words. A quit ends the wait at once (`forwardWaiting`), so the answer leaves before the app does.
  *
  * WHICH ACTS. Only `respond` and `revise`: they carry an answer the guard may read
  * as consent. Decline, dismiss and gate (`epoch`) answers are never touched.
@@ -100,6 +100,35 @@ export const ASK_ATTEST_FRAME_OP = "ask_attest";
 export const ASK_ATTEST_PROBE_WORLD_ID = 1_985;
 
 /**
+ * The most ONE dial to the attestation listener may take before it is cut and a
+ * retry considered, in ms. Every dial gets `min(remaining bound, this cap)`.
+ *
+ * WHY 14 s. One uncapped dial used to receive `deadline - now`, so a slow cold
+ * dial consumed the whole bound and no retry could ever run. 14 s sits above the
+ * measured ~12.6 s cold runtime verify in `a-ff11` (load ~30 + concurrent runtime
+ * boot and MCP spawns), so a normal cold verify still finishes on its first
+ * socket without a reconnect, and leaves `20_000 - 14_000 = 6_000` ms of the
+ * 20 s `ASK_ATTEST_BOUND_MS` after a max-length first dial for a retry on the
+ * runtime's now-warm or single-flighted static cache (~0.2-0.6 s warm, ~2 s
+ * under load). A third dial still fits inside that remaining budget if the
+ * second also fails fast. (`ATTEST_DIAL_TIMEOUT_MS` in `app-attest.ts` stays the
+ * default for callers that pass no `timeoutMs`; ask answers pass theirs here.)
+ */
+export const ASK_ATTEST_DIAL_CAP_MS = 14_000;
+
+/**
+ * The most attestation dials ONE answer may ever start, whatever fails.
+ *
+ * WHY 3. Retries exist for two transient states: a cold listener whose verify
+ * outran the first socket (`"timeout"`), and a listener still coming up
+ * (`"listener_unavailable"`, with `ensureListener` between dials). Three dials
+ * cover initial attempt, cold timeout retry and one spare, while hard-bounding
+ * a persistently timing-out or missing listener so it can never loop; every
+ * dial also stays inside `ASK_ATTEST_BOUND_MS` via its `timeoutMs`.
+ */
+export const ASK_ATTEST_MAX_DIALS = 3;
+
+/**
  * How recent the person's last press must be for a Send to be theirs.
  *
  * Chromium's own transient user activation lasts 5 s (`kActivationLifespan`), and
@@ -123,15 +152,17 @@ export const ASK_BATCH_GAP_MS = 1_000;
  *
  * WHY THIS NUMBER. The largest batch among 2,502 recorded answers was 5 (49 batches
  * in all, 2026-12-23), and the cap must still cover it when the first proof uses
- * the whole of `ASK_ATTEST_BOUND_MS`: 8 s bound + ~0.6 s forward + 4 x ~1.6 s for
- * the four asks between it and the last (a localhost `asks.list` read ~50 ms, a
- * ~0.5 s proof on a checked runtime, a ~0.6 s forward and the renderer's turn),
- * i.e. ~15 s. 12 s left no room for the read: the fifth ask's press check landed at
- * 12,000 ms before it and went unproven. At 15 s the headroom is ~2.7 s (asserted
- * in `scripts/ask-attest.test.mjs` `submitAll` with `readMs`). A longer or slower
- * batch still sends every answer; the ones past the cap go unproven.
+ * the whole of `ASK_ATTEST_BOUND_MS` (20 s): 20 s bound + ~0.6 s forward + 4 x
+ * ~1.6 s for the four asks between it and the last (a localhost `asks.list` read,
+ * a ~0.5 s proof on a checked runtime, a ~0.6 s forward and the renderer's turn),
+ * i.e. ~26.6 s. In `submitAll` (`scripts/ask-attest.test.mjs`, turn 20 ms, proof
+ * 500 ms, forward 600 ms) the fifth ask's press check lands at `24_000 + 4 * readMs`
+ * ms, so at the largest tested `readMs` (200 ms) it is 24.8 s and
+ * `ASK_ATTEST_BOUND_MS + 12_000` (32 s) leaves 7.2 s of headroom (>= 1 s asserted
+ * for every `readMs` there: 0, 50, 90, 200 ms). A longer or slower batch still
+ * sends every answer; the ones past the cap go unproven.
  */
-export const ASK_PRESS_CAP_MS = 15_000;
+export const ASK_PRESS_CAP_MS = ASK_ATTEST_BOUND_MS + 12_000;
 
 /**
  * How long a quit waits for an answer it just released to leave the process.
@@ -532,6 +563,8 @@ export type AskAttestHost = Pick<AskAnswerHost, "readAsks" | "nowMs"> & {
 	log?: (line: string) => void;
 	/** Override for `ASK_ATTEST_BOUND_MS` (tests). */
 	boundMs?: number;
+	/** Override for `ASK_ATTEST_DIAL_CAP_MS` (tests). */
+	dialCapMs?: number;
 	attest?: typeof dialAttest;
 };
 
@@ -714,29 +747,50 @@ export class AskAnswerProver {
 		if ("refusal" in read) return read.refusal;
 		if (answersSecret(answer, read.row)) return "secret_answer";
 
+		const perDialCapMs = host.dialCapMs ?? ASK_ATTEST_DIAL_CAP_MS;
 		const dial = async (): Promise<AskAttestMiss | null> => {
-			// Re-proved before EVERY dial: a wait for the runtime must not become a time
-			// in which the person left or the page navigated and main still vouches.
+			// Re-proved before EVERY dial: a wait for the runtime or a slow cold dial
+			// must not become a time in which the person left, DevTools opened or the
+			// page navigated and main still vouches.
 			const late = attestProvenanceRefusal(host.facts());
 			if (late) return late;
 			const current = host.document();
 			if (!current || !sameAttestDocument(document, current))
 				return "document_changed";
-			const timeoutMs = deadline - performance.now();
+			// Never cut past the whole bound: main stops vouching when the answer
+			// goes out plain. Capped per dial so one slow cold socket cannot starve
+			// a warm retry.
+			const timeoutMs = Math.min(deadline - performance.now(), perDialCapMs);
 			if (signal.aborted || timeoutMs <= 0) return "timeout";
-			// Cut at the bound, so main stops vouching once the answer has gone out plain.
 			return (host.attest ?? dialAttest)(
 				askAttestSocketPath(host.configDir(), answer.sessionId),
 				askAttestFrame(answer),
 				{ timeoutMs },
 			);
 		};
-		const first = await dial();
-		// Only a MISSING listener is worth a second dial; anything else is a verdict.
-		if (first !== "listener_unavailable" || !host.ensureListener) return first;
-		if (!(await host.ensureListener(answer.sessionId, signal)))
-			return "runtime_not_started";
-		return dial();
+
+		// Only transient cold/attach outcomes retry, at most `ASK_ATTEST_MAX_DIALS`
+		// times and never past `deadline` or an abort. Gate refusals, document
+		// changes, listener/frame refusals and errors are verdicts and return at once.
+		let lastFailure: AskAttestMiss = "timeout";
+		for (let attempt = 0; attempt < ASK_ATTEST_MAX_DIALS; attempt++) {
+			if (signal.aborted || deadline - performance.now() <= 0) return "timeout";
+			if (attempt > 0 && lastFailure === "listener_unavailable") {
+				// A genuinely missing listener needs its runtime engaged; a timeout
+				// does not (the runtime exists and its cold verify is finishing).
+				if (!host.ensureListener) return lastFailure;
+				if (!(await host.ensureListener(answer.sessionId, signal)))
+					return signal.aborted ? "app_quitting" : "runtime_not_started";
+				if (signal.aborted || deadline - performance.now() <= 0)
+					return "timeout";
+			}
+			const outcome = await dial();
+			if (outcome === null) return null;
+			if (outcome !== "timeout" && outcome !== "listener_unavailable")
+				return outcome;
+			lastFailure = outcome;
+		}
+		return lastFailure;
 	}
 }
 
