@@ -13,6 +13,7 @@ import {
 	click,
 	closeFleetDrawerBeforeHandover,
 	openDrawerViaHeaderMenu,
+	restoreDrawerUnread,
 	untilRevisionRendered,
 	untilToastsGone,
 } from "./notifications-drawer-scene.mjs";
@@ -50,6 +51,59 @@ const boundedWait = (polls) => async (check, label) => {
 	}
 	throw new Error(`${label}: timed out (${JSON.stringify(last)})`);
 };
+
+const SESSION_READ_TIMEOUT = /foreground session read: timed out/;
+const SESSION_READ_SKIPPED = /session read skipped/;
+const SESSION_READ_TOKENS = /session read tokens/;
+const SETUP_UNREAD_SKIPPED = /unread setup skipped/;
+
+test("drawer setup waits for this visit's confirmed read and restores only its exact revisions", async () => {
+	const items = [
+		{ id: "n_bbbb", revision: 1 },
+		{ id: "n_aaaa", revision: 2 },
+	];
+	const changed = items.map(({ id }) => id);
+	const read = {
+		status: 200,
+		request: { op: "read", ids: [...items].reverse() },
+		receipt: { result: { changed, skipped: [] } },
+	};
+	const patches = [read];
+	const writes = [];
+	const result = { changed, skipped: [] };
+	const cdp = {
+		async evaluate(expression) {
+			const request = (body) => {
+				writes.push(body);
+				return { status: 200, body: { result } };
+			};
+			return new Function("window", `return ${expression}`)({
+				api: { desktop: { request } },
+			});
+		},
+	};
+	const restore = () =>
+		restoreDrawerUnread(cdp, patches, 1, items, boundedWait(1));
+	await assert.rejects(restore, SESSION_READ_TIMEOUT);
+	patches.push({
+		...read,
+		receipt: { result: { changed: ["n_aaaa"], skipped: [{ id: "n_bbbb" }] } },
+	});
+	await assert.rejects(restore, SESSION_READ_SKIPPED);
+	patches[1] = {
+		...read,
+		request: { op: "read", ids: items.map(({ id }) => ({ id, revision: 1 })) },
+	};
+	await assert.rejects(restore, SESSION_READ_TOKENS);
+	assert.deepEqual(writes, []);
+	patches[1] = read;
+	await restore();
+	assert.deepEqual(writes, [
+		{ op: "notifications.read", verb: "unread", target: { items } },
+	]);
+	result.skipped.push({ id: "n_aaaa", reason: "stale_revision" });
+	await assert.rejects(restore, SETUP_UNREAD_SKIPPED);
+});
 
 test("waits until the revised revision is drawn, not just any row", async () => {
 	const cdp = fakeCdp([
