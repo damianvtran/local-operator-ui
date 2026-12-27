@@ -681,7 +681,9 @@ public final class InputEngine: @unchecked Sendable {
         // user literally sees the cursor arrive at the target and then click/scroll/press.
         func glideBeforeEvent(to point: CGPoint, anchor: CursorAnchor?, mode: CursorMode = .pointer) async throws {
             guard let overlay = cursorForLease(lease) else { return }
-            let prevPoint = overlay.snapshot.cgPoint ?? lastCursorPoint(for: lease.leaseId)
+            // The overlay glides from the point it last published, so that is the distance
+            // the pre-event wait below has to cover.
+            let glideFrom = overlay.snapshot.cgPoint
             recordCursorLocation(leaseId: lease.leaseId, point: point, anchor: anchor)
             _ = await showCursor(
                 mode: mode,
@@ -694,16 +696,7 @@ public final class InputEngine: @unchecked Sendable {
                 rippleCount: 1,
                 revalidateGeometry: false
             )
-            if !overlay.isHeadlessMode,
-               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-               let prev = prevPoint
-            {
-                let dist = hypot(point.x - prev.x, point.y - prev.y)
-                if dist > 24.0 {
-                    let glideMs = min(80, max(30, Int(30.0 + 50.0 * dist / (dist + 420.0))))
-                    try await sleepCheckingLease(lease: lease, durationMs: glideMs)
-                }
-            }
+            try await waitForGlideArrival(from: glideFrom, to: point, overlay: overlay, lease: lease)
         }
 
         // Resolving an AX anchor or waiting a pre-action glide can span a user interruption
@@ -1694,7 +1687,9 @@ public final class InputEngine: @unchecked Sendable {
             return axEngine.cursorAnchor(target: target, point: start, scope: scope, allowInteractiveOverlays: true)
         }
         if let overlay = leaseOverlay {
-            let prevPoint = overlay.snapshot.cgPoint ?? lastCursorPoint(for: lease.leaseId)
+            // Same pacing law as `glideBeforeEvent`: the overlay glides from its last
+            // published point, and the wait is that glide's own travel time.
+            let glideFrom = overlay.snapshot.cgPoint
             recordCursorLocation(leaseId: lease.leaseId, point: start, anchor: initialAnchor)
             await showCursor(
                 mode: .dragOpen,
@@ -1705,16 +1700,7 @@ public final class InputEngine: @unchecked Sendable {
                 lease: lease,
                 revalidateGeometry: false
             )
-            if !overlay.isHeadlessMode,
-               !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-               let prev = prevPoint
-            {
-                let dist = hypot(start.x - prev.x, start.y - prev.y)
-                if dist > 24.0 {
-                    let glideMs = min(80, max(30, Int(30.0 + 50.0 * dist / (dist + 420.0))))
-                    try await sleepCheckingLease(lease: lease, durationMs: glideMs)
-                }
-            }
+            try await waitForGlideArrival(from: glideFrom, to: start, overlay: overlay, lease: lease)
         }
         try Task.checkCancellation()
         _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
@@ -2262,6 +2248,33 @@ public final class InputEngine: @unchecked Sendable {
     }
 
     // MARK: - Wait & WaitUntil & Settle
+
+    /// Milliseconds an input event waits for the visible glide that announces it. Derived
+    /// from `CursorMotion`'s own travel law, one display frame short of arrival, so the OS
+    /// event lands as the cursor reaches its target and the arrival receipt (which starts on
+    /// arrival) follows immediately instead of a quarter-second later.
+    package static func preEventGlideWaitMs(from prev: CGPoint, to point: CGPoint) -> Int {
+        let distance = hypot(point.x - prev.x, point.y - prev.y)
+        return Int((CursorMotion.preEventWait(forDistance: distance) * 1000).rounded(.up))
+    }
+
+    /// Holds the OS input event until the glide just published has (nearly) landed. `prev`
+    /// is the overlay's last published point, which is where that glide starts; when it is
+    /// nil the cursor has no visible position to travel from (a fresh appearance snaps), so
+    /// there is nothing to wait for.
+    private func waitForGlideArrival(
+        from prev: CGPoint?,
+        to point: CGPoint,
+        overlay: AgentCursorOverlay,
+        lease: LeaseInfo
+    ) async throws {
+        guard !overlay.isHeadlessMode,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let prev else { return }
+        let waitMs = Self.preEventGlideWaitMs(from: prev, to: point)
+        guard waitMs > 0 else { return }
+        try await sleepCheckingLease(lease: lease, durationMs: waitMs)
+    }
 
     private func sleepCheckingLease(lease: LeaseInfo, durationMs: Int) async throws {
         guard durationMs > 0 else { return }

@@ -2,6 +2,7 @@ import CoreGraphics
 import Foundation
 import Testing
 @testable import ComputerCore
+@testable import LocalOperatorComputer
 
 /// Frame-level invariants for the agent cursor glide: the operator-visible failure was a
 /// cursor that reached its target quickly but read as steppy — a few very large per-frame
@@ -192,5 +193,78 @@ struct CursorMotionSmoothnessTests {
         retargeted.confine(to: try #require(CursorExposure(anchor: anchor, windows: [sheet, target], screen: screen)))
         #expect(retargeted.travel == 0 && retargeted.frame(at: 0.05).point == anchor.point)
         #expect(retargeted.velocity(at: 0.05) == .zero)
+    }
+
+    @Test("The pre-event wait is the glide's own travel law, one frame short of arrival")
+    func preEventWaitFollowsTravelLaw() throws {
+        let frame = CursorMotion.frameInterval
+        for distance in [1.0, 24, 150, 264, 400, 600, 900, 1200, 1500, 3000] as [CGFloat] {
+            let travel = CursorMotion.travelTime(forDistance: distance)
+            let wait = CursorMotion.preEventWait(forDistance: distance)
+            let waitMs = InputEngine.preEventGlideWaitMs(from: .zero, to: CGPoint(x: distance, y: 0))
+            // The wait is the travel law less one display frame: no second timing curve.
+            #expect(wait > 0 && wait < travel)
+            #expect(abs((travel - wait) - frame) < 1e-9)
+            #expect(abs(Double(waitMs) - wait * 1000) <= 1.0)
+            // The click receipt starts on arrival, so it trails the OS event by at most one
+            // frame even on a display-spanning hop (433 ms late under the old 30-80 ms sleep).
+            let receiptLagMs = travel * 1000 - Double(waitMs)
+            #expect(receiptLagMs >= 0 && receiptLagMs <= 80)
+            // When the event fires the cursor is already on its target, not a quarter along.
+            let motion = CursorMotion(from: .zero, to: CGPoint(x: distance, y: 0), mode: .pointer, at: 0,
+                                      reducedMotion: false)
+            let atEvent = try #require(motion.frame(at: wait).point)
+            #expect(atEvent.x >= distance * 0.93)
+        }
+        #expect(CursorMotion.preEventWait(forDistance: 0) == 0)
+        #expect(InputEngine.preEventGlideWaitMs(from: .zero, to: .zero) == 0)
+        // The old 30-80 ms sleep fired a 400 pt click at 54 ms with the cursor 25 % along.
+        let hop400 = InputEngine.preEventGlideWaitMs(from: .zero, to: CGPoint(x: 400, y: 0))
+        let hop1200 = InputEngine.preEventGlideWaitMs(from: .zero, to: CGPoint(x: 1200, y: 0))
+        #expect(hop400 >= 150 && hop400 <= 167)
+        #expect(hop1200 >= 480 && hop1200 <= 500)
+    }
+
+    @Test("A carried-velocity bow that leaves the exposed plane snaps instead of vanishing mid-hop")
+    func bowedPathConfinedToExposure() throws {
+        // Exposure 1600x1200 with a 24x24 occluder at (190, 502) that neither straight
+        // segment's box touches, while the bowed Hermite path crosses it (round-1 repro).
+        let screen = CGRect(x: 0, y: 0, width: 1600, height: 1200)
+        let target = CursorWindow(pid: 10, id: "10", bounds: screen)
+        let occluder = CursorWindow(pid: 20, id: "20", bounds: CGRect(x: 190, y: 502, width: 24, height: 24))
+        let anchor = CursorAnchor(point: CGPoint(x: 900, y: 600), window: target)
+        let exposure = try #require(CursorExposure(anchor: anchor, windows: [occluder, target], screen: screen))
+        let open = try #require(CursorExposure(anchor: anchor, windows: [target], screen: screen))
+
+        let glide = CursorMotion(from: CGPoint(x: 100, y: 600), to: CGPoint(x: 900, y: 600), mode: .pointer,
+                                 at: 0, reducedMotion: false)
+        #expect(abs(glide.travel - 1.5 * 800 / CursorMotion.peakSpeed) < 1e-9)
+        let now = 0.05
+        let origin = try #require(glide.frame(at: now).point)
+        #expect(abs(origin.x - 148.6) < 0.01 && origin.y == 600)
+        let destination = CGPoint(x: 189, y: 200)
+        var bowed = glide.retargeted(to: destination, mode: .pointer, at: now, reducedMotion: false)
+        #expect(abs(bowed.travel - 1.5 * hypot(destination.x - origin.x, destination.y - origin.y) / CursorMotion.peakSpeed) < 1e-9)
+        #expect(bowed.travel > 0.16 && bowed.travel < 0.17)
+        // The straight segment is clear of the occluder, so the straight-box test passed...
+        #expect(exposure.allowsTravel(from: origin, to: destination))
+        // ...but the carried-velocity bow reaches x = 207.3 and its frame at t = 50 ms
+        // (202.4, 514.4) lies inside the occluder at x >= 190, y >= 502.
+        let apex = try #require(bowed.frame(at: now + 0.083).point)
+        #expect(apex.x > 207 && apex.x < 208)
+        let occludedFrame = try #require(bowed.frame(at: now + 0.05).point)
+        #expect(abs(occludedFrame.x - 202.4) < 0.1 && abs(occludedFrame.y - 514.4) < 0.1)
+        #expect(!exposure.contains(occludedFrame))
+        bowed.confine(to: exposure)
+        #expect(bowed.travel == 0)
+        #expect(bowed.frame(at: now).point == destination)
+        #expect(bowed.velocity(at: now) == .zero)
+
+        // The same bowed path inside an unoccluded plane still glides: the check rejects the
+        // bow, not the retarget.
+        var clear = glide.retargeted(to: destination, mode: .pointer, at: now, reducedMotion: false)
+        let travel = clear.travel
+        clear.confine(to: open)
+        #expect(clear.travel == travel)
     }
 }
