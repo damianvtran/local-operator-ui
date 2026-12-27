@@ -187,7 +187,7 @@ const ROOT = resolve(import.meta.dirname, "..");
 const bundle = await build({
 	stdin: {
 		contents:
-			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\nexport { writePaint, writePaintScroll, readPaint, readCompatiblePaint, CONVERSATION_SCROLL_TTL_MS, __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";\nexport { applyEvent, applyHistoryPage, collapsedSegmentId, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { CanonicalTranscript } from "./src/renderer/src/features/chat/canonical/canonical-transcript";\nexport { writePaint, writePaintScroll, readPaint, readCompatiblePaint, CONVERSATION_SCROLL_TTL_MS, __resetPaintCache } from "./src/renderer/src/shared/store/paint-cache";\nexport { applyEvent, applyHistoryPage, applyJournalOrderMetadata, appendPendingUser, collapsedSegmentId, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 		resolveDir: ROOT,
 	},
 	bundle: true,
@@ -226,6 +226,8 @@ const {
 	CanonicalTranscript,
 	applyEvent,
 	applyHistoryPage,
+	applyJournalOrderMetadata,
+	appendPendingUser,
 	collapsedSegmentId,
 	EMPTY_TRANSCRIPT,
 	writePaint,
@@ -616,6 +618,77 @@ test("a return inside Show more keeps the saved turn visible from the restore co
 	t.after(wider.unmount);
 	assert.equal(hasToggle(wider.container.querySelector(user)), false);
 });
+
+for (const pinned of [true, false]) {
+	test(`partial journal rotation leaves the ${pinned ? "latest reply" : "reader's row"} in place`, (t) => {
+		normalFlow(t);
+		const held = [2, 248, 249, 1194, 5328, 6093, 6717];
+		const message = (id, role = "user") => ({
+			id: String(id),
+			role,
+			content: [{ type: "text", text: String(id) }],
+			tool_calls: [],
+		});
+		const row = (id, seq) => ({
+			id: String(id),
+			type: "message",
+			ts: TS - seq,
+			payload: message(id),
+			journal_seq: seq,
+		});
+		const page = {
+			entries: held.map(row),
+			has_more: true,
+			cursor_missing: false,
+			journal_generation: "a",
+			journal_order_state: "ready",
+		};
+		let state = applyHistoryPage(EMPTY_TRANSCRIPT, page, {
+			authoritative: true,
+		});
+		state = appendPendingUser(state, "6725", "6725", [], TS);
+		for (const next of [message(6725), message(6728, "assistant")]) {
+			state = applyEvent(state, { type: "message_start", message: next });
+			state = applyEvent(state, { type: "message_end", message: next });
+		}
+		const view = mount({
+			transcript: state,
+			restoredScroll: pinned
+				? { pinned }
+				: { pinned, id: "248", offsetPx: -16 },
+		});
+		t.after(view.unmount);
+		const offset = (id) =>
+			view.container
+				.querySelector(`[data-record-id="${id}"]`)
+				.getBoundingClientRect().top;
+		const check = () => {
+			deliverResize(view.scroller);
+			assert.equal(offset(pinned ? 6728 : 248), pinned ? 600 - 116 : -16);
+		};
+		check();
+		// Completion of one order read must not put old, still-unproven rows below the reply.
+		const ids = [...held, 6725, 6728];
+		for (const chunk of [
+			[1194, 6717, 6725],
+			[5328, 6093],
+			[2],
+			[248, 249],
+			[6728],
+		]) {
+			state = applyJournalOrderMetadata(state, {
+				...page,
+				entries: [row(6725, 7)],
+				journal_generation: "b",
+				journal_ordinals: Object.fromEntries(
+					chunk.map((id) => [id, ids.indexOf(id)]),
+				),
+			});
+			view.confirm(null, state);
+			check();
+		}
+	});
+}
 
 test("a deep cached row survives virtualization, measurement and a fresh same-id page before paint", (t) => {
 	let height = 116;

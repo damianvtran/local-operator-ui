@@ -2372,7 +2372,7 @@ with a different label:
 | Case | Where it mounts | Label |
 |---|---|---|
 | Cold open: no rows painted, the first page owed | the content column, where the rows will land | `Loading conversation…` |
-| Revalidate: rows painted from this window's cache, the owner's page owed | the transcript's foot slot (`data-lo-stale-caption`) | `Checking for new messages…` |
+| Revalidate: rows painted, the newest edge not yet confirmed | the transcript's foot slot (`data-lo-stale-caption`) | `Checking for new messages…` |
 | Older page: an earlier page in flight | the older-history slot's busy Button | `Loading earlier messages…` |
 | Remote: a peer's conversation whose history is not proven yet | whichever of the three slots above is waiting | `Syncing from your other device…` |
 
@@ -2434,7 +2434,7 @@ dimming, no scrim, and **no opacity**, which is banned as a state signal here
 for the reason § 6 gives: it is unreadable on some grounds and invisible on
 others. The indicator is removed in the same commit as the reconciled rows, so
 the two never disagree — and on a cached return it is held back for its first
-half-second (below), and never painted at all when the snapshot lands first.
+half-second (below), and never painted at all when the newest page settles first.
 
 The revalidate indicator lives in the transcript's FOOT slot, the row reserved
 at the newest edge of the scroller. Not at the oldest edge: inside a
@@ -2454,7 +2454,7 @@ reason (`OlderHistorySlotReserve`).
 **A cached return is quiet for its first half-second.** The revalidate label is
 held back `STALE_INDICATOR_DELAY_MS = 500`
 (`features/chat/canonical/use-stale-indicator-hold.ts`) once rows are already
-painted, so a return whose snapshot lands first never shows it at all. The
+painted, so a return that catches up first never shows it at all. The
 operator reported the opposite behaviour (2026-11-12: "when i switch between
 team bridge and session, it has some sort of loading mechanism to load
 conversation? looks like it always does this"): the rows were readable in the
@@ -2467,7 +2467,7 @@ loader at all. Real use is slower: this app's own snapshot wait is a median of
 and one machine's open-trace log of 294 settled opens puts the same wait at a
 median of about 1.3 s (p90 3.2 s, max 13 s) — a different trace of the same
 wait, not the same sample. On waits like those the hold hides nothing: the
-label appears about 500 ms after the click and stays until the snapshot lands.
+label appears about 500 ms after the click and stays until the newest rows land.
 So the constant sits above the mock's whole distribution and below both real
 medians — no loader on a quick return, and on a real page a label that still
 says the view is a cache rather than looking settled when it is not. The slot
@@ -2493,16 +2493,14 @@ frame instead of idle chrome for the length of the revalidate, and the snapshot
 the rows. The carried claim reads `thinking` with its number withheld (a number
 counted from the viewer's arrival would name a phase that began earlier) until
 the snapshot dates it, and a reader who leaves again before the snapshot lands
-carries the claim forward. Where both claims are true the working line wins the
-foot slot over the revalidating label ("the agent is working" outranks "this
-view is being checked"), and the slot is the same box either way, so the order
-costs no layout. While a running turn revalidates, the pane therefore shows the
-working line and no caption at all: the working line holds the foot slot, so
-the label has nowhere to be. On an idle revalidate the label takes that same
-slot, and a scrolled-up idle return leaves it at the newest edge, off screen by
-design rather than lost. A scrolled-up running return is the other way round:
-the working line holds the slot, so it is the working line that sits at the
-newest edge, off screen. The flag is presentation only, and the composer is
+carries the claim forward. The working line and the newest-edge check are independent: a live turn
+does not prove the view is current. They share the reserved row. Below a 480px
+chat column, the check beside a working line keeps its spinner and makes its
+label screen-reader-only. When the activity is already in a disclosure above,
+the full label still fits in the foot. The same delay covers the cached paint
+and any outstanding latest-page repair: opening the event stream or receiving
+a partial snapshot cannot clear it. Reading older messages scrolls this row off
+screen by design. The flag is presentation only, and the composer is
 where its account stops: in a return's first frames the idle placeholder and
 the stop affordance still read the live turn (`chat-page.tsx`'s `turnAlive`)
 until the snapshot lands. That is a disclosed gap, because seeding those would
