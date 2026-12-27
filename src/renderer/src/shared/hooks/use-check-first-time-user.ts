@@ -111,7 +111,14 @@ export const useCheckFirstTimeUser = () => {
 		legacy,
 		configuredHosting: defaultModel.hosting,
 		configuredModel: defaultModel.model,
-		configLoading: defaultModel.isLoading,
+		/*
+		 * A config read that FAILED with no cached answer is undecided, not
+		 * "no default": the same unknown as a read still in flight, so a local
+		 * user whose `/v1/config` timed out is not classified first-time and
+		 * shown the setup wizard over a machine that is already configured.
+		 */
+		configLoading:
+			defaultModel.isLoading || (defaultModel.isError && !defaultModel.hasData),
 		midOnboarding:
 			hasStartedOnboarding || currentStep !== OnboardingStep.CONNECT_PROVIDER,
 	});

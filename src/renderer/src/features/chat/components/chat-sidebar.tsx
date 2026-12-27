@@ -374,6 +374,7 @@ import {
 import { readAckCopy, readAckNoticeSentence } from "../read-ack-notice";
 import { onCatalogueNegotiated } from "../sidebar-catalogue-boot";
 import { catalogueGate, cataloguePlaceholder } from "../sidebar-catalogue-gate";
+import { sidebarErrorVoice } from "../sidebar-error-voice";
 import {
 	catalogueTailView,
 	catalogueTotalSentence,
@@ -1632,6 +1633,44 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const teams = useTeams(
 		ready && desktopFeatureEnabled(capabilities.data, "team_catalogue"),
 	);
+	/*
+	 * ONE VOICE PER MESSAGE (§F2 applied to CONTENT; see `sidebar-error-voice.ts`).
+	 *
+	 * The capabilities paragraph and the foot line both state a failed list read,
+	 * and under a slow server both reads time out on the SAME transport deadline
+	 * carrying the SAME sentence - the operator read it twice in one sidebar
+	 * ("The app waits up to 20 seconds for this read ... Nothing was read; ask
+	 * again.", 2026-12-27 12:19 EST, host load ~90), once at the top of the list
+	 * and once at the foot, each with its own Retry. When the two messages read
+	 * the same, the paragraph keeps the sentence (it adds "Showing the last
+	 * chats loaded.") and the foot line stands down; the paragraph's Retry then
+	 * re-asks the reads the foot would have refreshed, so no remedy is lost.
+	 *
+	 * The messages compared are the sentences each site would STATE, so the
+	 * updating window's one sentence - which both render in place of their own -
+	 * dedupes here too.
+	 */
+	const footErrorMessage =
+		visibleCatalogueError ||
+		profiles.error?.message ||
+		teams.error?.message ||
+		null;
+	const updatingSentence = t(
+		"ui.common.errors.desktop_refusal.server_updating",
+	);
+	const errorVoice = sidebarErrorVoice({
+		capabilities: visibleCapabilitiesError
+			? serverUpdating
+				? updatingSentence
+				: visibleCapabilitiesError.message
+			: null,
+		foot:
+			footErrorMessage === null
+				? null
+				: serverUpdating
+					? updatingSentence
+					: footErrorMessage,
+	});
 	/*
 	 * THE TEAM LABEL LOOKUP, built from the catalogue this component already
 	 * fetches and read by every surface that carries only a binding's SLUG: the
@@ -8766,12 +8805,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * re-negotiation, and a screen cannot offer two verbs for one re-read.
 			 */}
 			{visibleCapabilitiesError &&
+				errorVoice.capabilities &&
 				!stripSpeaksConnection &&
 				!coveredByCompatibilityBanner && (
 					<div className="space-y-1 text-meta text-ink-muted">
 						<p>
 							{serverUpdating
-								? t("ui.common.errors.desktop_refusal.server_updating")
+								? updatingSentence
 								: stale
 									? t("ui.chat.sidebar_notes.stale_list", {
 											message: visibleCapabilitiesError.message,
@@ -8782,7 +8822,15 @@ export const ChatSidebar = memo(function ChatSidebar({
 							<button
 								type="button"
 								className="underline"
-								onClick={() => void capabilities.refetch()}
+								onClick={() => {
+									void capabilities.refetch();
+									// The foot line stood down because it carried this same sentence: its
+									// refresh is the only one that re-asks these reads, so this press owns it.
+									if (!errorVoice.footJoins) return;
+									void refreshCatalogue();
+									void profiles.refetch();
+									void teams.refetch();
+								}}
 							>
 								{t("ui.chat.sidebar.list.retry_refresh")}
 							</button>
@@ -10806,12 +10854,13 @@ export const ChatSidebar = memo(function ChatSidebar({
 				 * predicate the capability paragraph above reads.
 				 */}
 				{(visibleCatalogueError || profiles.error || teams.error) &&
+					errorVoice.foot &&
 					!stripSpeaksConnection &&
 					!coveredByCompatibilityBanner && (
 						<div className="pt-2 text-meta text-ink-muted">
 							<p>
 								{serverUpdating
-									? t("ui.common.errors.desktop_refusal.server_updating")
+									? updatingSentence
 									: visibleCatalogueError ||
 										profiles.error?.message ||
 										teams.error?.message}
