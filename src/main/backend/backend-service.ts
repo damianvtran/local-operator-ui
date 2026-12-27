@@ -1047,6 +1047,9 @@ export class BackendServiceManager {
 	// Retry/recovery can overtake a slow periodic probe. Only the latest
 	// probe against this attachment may change pairing or record a miss.
 	private probeGeneration = 0;
+	// Unlike a probe, concurrent desktop reads do not supersede one another.
+	// Only confirmed death invalidates pending answers as liveness evidence.
+	private transportGeneration = 0;
 	/** The only process this manager may terminate. Null means it owns nothing,
 	 * which is a reason to report "nothing to stop" - never to go looking. */
 	private ownedServe: OwnedServe | null = null;
@@ -1333,9 +1336,8 @@ export class BackendServiceManager {
 			/** Known without reading the child: the refusal path's held port. */
 			category?: BackendStartupCategory;
 			/**
-			 * Whether to move the connection to `detached`. The refusal path has
-			 * already observed the more precise state for its holder, and this
-			 * record must not overwrite it.
+			 * Use `no-candidate` only when the caller has no stronger evidence
+			 * (a known port holder or an identified daemon's exit).
 			 */
 			observe?: boolean;
 		} = {},
@@ -1665,6 +1667,7 @@ export class BackendServiceManager {
 		// started before the fence that resolves 200 during drain carries the old
 		// generation and cannot close the update window. Media fence answers also
 		// reach `noteFenceAnswer` below and advance this same generation.
+		const generation = this.transportGeneration;
 		const requestFenceSeq = this.daemonState.currentFenceSeq();
 		const requestStartedAt = this.daemonState.nowMs();
 		return requestDesktopOutcome(
@@ -1673,6 +1676,9 @@ export class BackendServiceManager {
 			this.desktopToken,
 			signal,
 		).then(({ response, answered, serverUpdating, admittedPath }) => {
+			// An answer buffered before exit still belongs to its caller, but
+			// cannot supply liveness or reopen a dead child's reload window.
+			if (generation !== this.transportGeneration) return response;
 			if (serverUpdating) {
 				// The fence is a refusal, never an admitted answer: liveness only, and
 				// the server-update window opens (or extends). Past the window's cap
@@ -1810,6 +1816,7 @@ export class BackendServiceManager {
 		input: unknown,
 		bytes: Uint8Array<ArrayBuffer> | null,
 	): Promise<DesktopMediaResponse> {
+		const generation = this.transportGeneration;
 		return requestDesktopMediaOutcome(
 			input,
 			bytes,
@@ -1817,6 +1824,7 @@ export class BackendServiceManager {
 			this.desktopToken,
 			this.teamBridgeImages,
 		).then(({ response, answered, serverUpdating }) => {
+			if (generation !== this.transportGeneration) return response;
 			// A media answer is recorded as LIVENESS and nothing else, and the
 			// reason is structural rather than provisional: `desktopAnswerProvesPairing`
 			// parses its request against the JSON contract's op vocabulary, and the
@@ -4321,13 +4329,22 @@ export class BackendServiceManager {
 				!this.isAutoUpdating &&
 				this.startup?.phase === "ready"
 			) {
-				this.recordStartupFailure(
-					generation,
-					`The server stopped unexpectedly with exit code ${code}.`,
-					false,
-					undefined,
-					{ afterReady: true },
-				);
+				const message = `The server stopped unexpectedly with exit code ${code}.`;
+				const { owned, pid } = this.daemonState.snapshot();
+				// A confirmed exit outranks a recent answer, including a reload fence.
+				// Invalidate probes of that child, but keep the watchdog for recovery.
+				if (owned && pid !== null && pid > 0 && pid === child.pid) {
+					this.probeGeneration += 1;
+					this.transportGeneration += 1;
+					this.daemonState.observe({ kind: "pid-dead", detail: message });
+					this.syncServerUpdatingTimer();
+				}
+				// Keep the weaker observation for an unregistered child. Its exit
+				// says nothing about a different daemon this app has attached to.
+				this.recordStartupFailure(generation, message, false, undefined, {
+					afterReady: true,
+					observe: pid === null,
+				});
 			}
 		};
 		child.once("exit", exited);
@@ -5859,7 +5876,7 @@ export class BackendServiceManager {
 					: nowMs - finalSnapshot.lastTransportAt;
 			const evidenceClause =
 				evidenceAgeMs === null
-					? "none, this app made no answered request"
+					? "none for the current daemon"
 					: `${Math.round(evidenceAgeMs / 1000)}s old${evidenceAgeMs <= TRANSPORT_EVIDENCE_MS ? " (fresh)" : " (stale)"}`;
 			const nextWaitMs = Math.max(0, this.nextRecoveryAt - nowMs);
 			logger.info(
