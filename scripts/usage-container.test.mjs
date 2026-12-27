@@ -42,8 +42,11 @@ const bundle = await build({
 				UsageReports,
 				UsageView,
 				ROW_GRID,
+				ROW_GRID_WITH_RUNOUT,
+				ROW_SUBGRID,
 				RUNOUT_COLUMN,
 			} from "./src/renderer/src/features/chat/pickers/usage-view";
+			import { PickerHost } from "./src/renderer/src/features/chat/pickers/picker-host";
 			/*
 			 * The STORIES themselves, so the evidence frames are asserted against
 			 * the container rather than against a restatement of them here. A copy
@@ -54,7 +57,26 @@ const bundle = await build({
 			export const loadingStoryArgs = Loading.args;
 			export const fetchingStoryArgs = Fetching.args;
 			export const checkingStoryArgs = Checking.args;
-			export { UsageDialog, UsageView, UsageReports, ROW_GRID, RUNOUT_COLUMN };
+			export {
+				UsageDialog,
+				UsageView,
+				UsageReports,
+				ROW_GRID,
+				ROW_GRID_WITH_RUNOUT,
+				ROW_SUBGRID,
+				RUNOUT_COLUMN,
+			};
+			export const renderHost = (props) =>
+				renderToStaticMarkup(
+					createElement(PickerHost, {
+						open: true,
+						onClose: () => undefined,
+						title: "Other picker",
+						wide: true,
+						body: createElement("div"),
+						...props,
+					}),
+				);
 			export const renderReports = (props) =>
 				renderToStaticMarkup(createElement(UsageReports, props));
 			export { QueryClient, QueryObserver } from "@tanstack/react-query";
@@ -313,7 +335,10 @@ const {
 	UsageDialog,
 	UsageView,
 	ROW_GRID,
+	ROW_GRID_WITH_RUNOUT,
+	ROW_SUBGRID,
 	RUNOUT_COLUMN,
+	renderHost,
 	checkingStoryArgs,
 	defaultQueryOptions,
 	fetchingStoryArgs,
@@ -3724,9 +3749,10 @@ test("LimitRowView renders detail hint trigger only beside non-empty detail", ()
 	);
 	assert.ok(trigger.querySelector("svg"), "trigger draws an info icon");
 
-	const detailSpan = fundedLi.querySelector(":scope > span.col-span-5");
+	const detailSpan = fundedLi.querySelector(":scope > span.col-span-4");
+	assert.ok(detailSpan, "detail wrapper renders across tracks 2-5");
 	assert.ok(detailSpan.classList.contains("col-start-2"));
-	assert.ok(detailSpan, "detail wrapper renders");
+	assert.ok(!detailSpan.classList.contains("col-span-5"));
 	assert.ok(
 		detailSpan.contains(trigger),
 		"hint icon sits inside the detail line",
@@ -3751,8 +3777,8 @@ test("LimitRowView renders detail hint trigger only beside non-empty detail", ()
 	);
 	assert.equal(
 		noDetailLi.children.length,
-		6,
-		"five meter cells plus empty runout slot",
+		5,
+		"five meter cells and no run-out slot when no row has a hint",
 	);
 });
 
@@ -3846,9 +3872,103 @@ test("detail hint tooltip opens on keyboard focus and dismisses on Escape", asyn
 });
 
 const RUNOUT_HINT_SELECTOR = "[data-runout-hint]";
-const FIXED_ROW_GRID_TEMPLATE =
-	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem_6.5rem] items-center gap-x-2";
-const FIXED_ROW_GRID_CLASS = `${FIXED_ROW_GRID_TEMPLATE} py-0.5`;
+const ROW_GRID_TEMPLATE =
+	"grid grid-cols-[0.375rem_minmax(3rem,max-content)_minmax(6rem,1fr)_11rem_7.5rem] max-[700px]:grid-cols-[0.375rem_minmax(3rem,max-content)_minmax(3.5rem,1fr)_11rem_7.5rem] items-center gap-x-2";
+const ROW_GRID_WITH_RUNOUT_TEMPLATE =
+	"grid grid-cols-[0.375rem_minmax(3rem,max-content)_minmax(6rem,1fr)_11rem_7.5rem_6.5rem] max-[700px]:grid-cols-[0.375rem_minmax(3rem,max-content)_minmax(3.5rem,1fr)_11rem_7.5rem_6.5rem] items-center gap-x-2";
+const UL_GRID_CLASS = `${ROW_GRID_TEMPLATE} pt-1.5`;
+const UL_GRID_WITH_RUNOUT_CLASS = `${ROW_GRID_WITH_RUNOUT_TEMPLATE} pt-1.5`;
+const ROW_SUBGRID_CLASS = `${ROW_SUBGRID} min-w-0 py-0.5`;
+const COL_START_RE = /^col-start-(\d+)$/;
+const COL_SPAN_RE = /^col-span-(\d+)$/;
+
+/**
+ * Every `<ul>` in the table declares ONE shared grid template with the
+ * requested track count, every `<li>` inherits those tracks via subgrid
+ * (never its own independent track sizes), and every explicit `col-start-*`
+ * child satisfies `col-start + col-span <= N + 1` so CSS Grid never
+ * synthesizes an implicit track.
+ */
+const assertSingleGridTemplate = (doc, trackCount) => {
+	const template =
+		trackCount === 6 ? ROW_GRID_WITH_RUNOUT_TEMPLATE : ROW_GRID_TEMPLATE;
+	const expectedGridToken = template.split(" ")[1];
+	const uls = [...doc.querySelectorAll("ul")].filter((ul) =>
+		ul.querySelector(":scope > li"),
+	);
+	assert.ok(uls.length > 0, "table renders row lists");
+	const gridTokens = new Set();
+	for (const ul of uls) {
+		const gridToken = [...ul.classList].find((c) => c.startsWith("grid-cols-"));
+		gridTokens.add(gridToken);
+		assert.ok(ul.classList.contains("grid"));
+		assert.equal(gridToken, expectedGridToken);
+		assert.ok(ul.className.includes(template));
+		assert.equal(
+			ul.getAttribute("class"),
+			trackCount === 6 ? UL_GRID_WITH_RUNOUT_CLASS : UL_GRID_CLASS,
+		);
+		for (const li of ul.querySelectorAll(":scope > li")) {
+			for (const cls of ROW_SUBGRID.split(" ")) {
+				assert.ok(
+					li.classList.contains(cls),
+					`li missing subgrid class ${cls}`,
+				);
+			}
+			assert.ok(
+				![...li.classList].some(
+					(c) => c.startsWith("grid-cols-") && c !== "grid-cols-subgrid",
+				),
+				"li inherits ul tracks via subgrid instead of declaring its own tracks",
+			);
+			if (li.querySelector(":scope > [role='group']")) {
+				// Attached RunRateLane: one explicit `col-span-4 col-start-2` child.
+				assert.equal(li.children.length, 1);
+			} else {
+				const hasDetail = [...li.children].some((c) =>
+					c.classList.contains("col-start-2"),
+				);
+				const expectedCells = trackCount + (hasDetail ? 1 : 0);
+				assert.equal(li.children.length, expectedCells);
+			}
+			for (const cell of li.children) {
+				const startMatch = [...cell.classList]
+					.map((c) => COL_START_RE.exec(c))
+					.find(Boolean);
+				if (!startMatch) continue;
+				const colStart = Number(startMatch[1]);
+				const spanMatch = [...cell.classList]
+					.map((c) => COL_SPAN_RE.exec(c))
+					.find(Boolean);
+				assert.ok(spanMatch, "explicit col-start child declares col-span");
+				const colSpan = Number(spanMatch[1]);
+				assert.ok(
+					colStart + colSpan <= trackCount + 1,
+					`col-start-${colStart} + col-span-${colSpan} creates an implicit track in a ${trackCount}-track subgrid`,
+				);
+			}
+		}
+	}
+	assert.equal(
+		gridTokens.size,
+		1,
+		"every ul (meter block) shares one grid-cols template across the table",
+	);
+
+	for (const section of doc.querySelectorAll("section")) {
+		const cluster = section.querySelector(".ms-auto.flex.items-baseline");
+		if (!cluster) continue;
+		assert.equal(cluster.children.length, trackCount === 6 ? 3 : 2);
+		const last = cluster.lastElementChild;
+		if (trackCount === 6) {
+			assert.ok(last.classList.contains("w-[6.5rem]"));
+			assert.equal(last.getAttribute("aria-hidden"), "true");
+		} else {
+			assert.ok(last.classList.contains("w-30"));
+			assert.ok(!cluster.querySelector(".w-\\[6\\.5rem\\]"));
+		}
+	}
+};
 const RUNOUT_TOOLTIP_TEXT =
 	"Projected time until quota runs out at current burn rate, not the reset time";
 const stripBidiMarks = (value) =>
@@ -3900,8 +4020,9 @@ const runoutReport = (limits, over = {}) =>
 const renderTableDoc = (reports, now = NOW) =>
 	new JSDOM(renderReports({ reports, source: "live", now })).window.document;
 
-test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint text/title, and unchanged tracks 1-5 and sr-only", () => {
-	assert.equal(ROW_GRID, FIXED_ROW_GRID_TEMPLATE);
+test("non-risk rows use 5-track template with no track-6 slot, bounded content label, bar floor, and consistent col-span", () => {
+	assert.equal(ROW_GRID, ROW_GRID_TEMPLATE);
+	assert.equal(ROW_GRID_WITH_RUNOUT, ROW_GRID_WITH_RUNOUT_TEMPLATE);
 	assert.equal(RUNOUT_COLUMN, "w-[6.5rem]");
 
 	const baseLimits = [
@@ -3916,14 +4037,14 @@ test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint tex
 	const baselineHtml = baseDoc.body.innerHTML;
 	const baseLis = baseDoc.querySelectorAll("ul > li");
 	assert.equal(baseLis.length, 2);
+	assert.equal(baseLis[0].children.length, 5, "five meter cells, no 6th slot");
+	assert.equal(baseLis[1].children.length, 6, "five meter cells plus detail");
 	assert.equal(
-		baseLis[0].children.length,
-		6,
-		"five meter cells plus empty 6th slot",
+		baseDoc.querySelector("ul").getAttribute("class"),
+		UL_GRID_CLASS,
 	);
-	assert.equal(baseLis[1].children.length, 7, "six grid cells plus detail");
 	for (const li of baseLis) {
-		assert.equal(li.getAttribute("class"), FIXED_ROW_GRID_CLASS);
+		assert.equal(li.getAttribute("class"), ROW_SUBGRID_CLASS);
 		assert.equal(li.getAttribute("title"), null);
 		assert.ok(!li.textContent.includes("out in"));
 		assert.ok(
@@ -3931,14 +4052,10 @@ test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint tex
 				(el) => el.getAttribute("title") === RUNOUT_TOOLTIP_TEXT,
 			),
 		);
-		// 6th direct grid child is an empty, aria-hidden fixed-width placeholder.
-		const slot = li.querySelector(":scope > span:nth-child(6)");
-		assert.ok(slot);
-		assert.equal(slot.classList.contains("w-[6.5rem]"), true);
-		assert.equal(slot.getAttribute("aria-hidden"), "true");
-		assert.equal(slot.textContent, "");
-		assert.equal(slot.getAttribute("title"), null);
-		assert.equal(slot.querySelector("[title]"), null);
+		// Zero run-out space reserved anywhere on a non-risk row (no 6th cell,
+		// no `w-[6.5rem]` placeholder) and no extra tab stops.
+		assert.equal(li.querySelectorAll(".w-\\[6\\.5rem\\]").length, 0);
+		assert.equal(li.querySelectorAll("[tabindex], button, a").length, 0);
 	}
 	assert.equal(
 		baseLis[0].querySelector(".sr-only")?.textContent,
@@ -3947,8 +4064,19 @@ test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint tex
 	assert.equal(baseDoc.querySelectorAll(RUNOUT_HINT_SELECTOR).length, 0);
 	assert.equal(baseDoc.querySelector("[class*='@container']"), null);
 
+	// Label track hugs content within `3rem..11rem` (`minmax(3rem,max-content)` +
+	// `max-w-44` on the label span), bar floor is `minmax(6rem,1fr)`.
+	assert.ok(
+		ROW_GRID.includes("minmax(3rem,max-content)_minmax(6rem,1fr)_11rem_7.5rem"),
+	);
+	assert.ok(!ROW_GRID.includes("6.5rem]"));
+	const labelSpan = baseLis[0].children[1];
+	assert.ok(labelSpan.classList.contains("min-w-0"));
+	assert.ok(labelSpan.classList.contains("max-w-44"));
+	assert.ok(labelSpan.classList.contains("truncate"));
+
 	// Exact baseline classes on the fixed amount and countdown cells (tracks 4
-	// and 5 untouched) and detail spanning tracks 2–6 (`col-span-5 col-start-2`).
+	// and 5 untouched) and detail spanning tracks 2–5 (`col-span-4 col-start-2`).
 	const amountSpan = baseLis[0].children[3];
 	const countdownSpan = baseLis[0].children[4];
 	assert.equal(
@@ -3960,9 +4088,11 @@ test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint tex
 		"truncate text-right text-ink-dim text-meta",
 	);
 	assert.equal(countdownSpan.textContent, "resets in 4h");
-	assert.ok(baseLis[1].children[6].classList.contains("col-span-5"));
-	assert.ok(baseLis[1].children[6].classList.contains("col-start-2"));
-	assert.ok(!baseLis[1].children[6].classList.contains("col-span-4"));
+	const detailSpan = baseLis[1].children[5];
+	assert.ok(detailSpan.classList.contains("col-span-4"));
+	assert.ok(detailSpan.classList.contains("col-start-2"));
+	assert.ok(!detailSpan.classList.contains("col-span-5"));
+	assertSingleGridTemplate(baseDoc, 5);
 
 	const quietVariants = [
 		{ quota_runout: null },
@@ -4004,7 +4134,8 @@ test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint tex
 			`non-risk variant ${JSON.stringify(over)} changed innerHTML`,
 		);
 		const li0 = doc.querySelectorAll("ul > li")[0];
-		assert.equal(li0.children.length, 6);
+		assert.equal(li0.children.length, 5);
+		assertSingleGridTemplate(doc, 5);
 		assert.equal(li0.querySelector(".sr-only")?.textContent, ", within limit");
 		assert.equal(doc.querySelectorAll(RUNOUT_HINT_SELECTOR).length, 0);
 	}
@@ -4045,7 +4176,7 @@ test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint tex
 		);
 	}
 
-	// Loading skeleton also renders 6 grid children on the same ROW_GRID.
+	// Loading skeleton renders 5 grid children on the 5-track ROW_GRID.
 	const loadingDoc = new JSDOM(renderDialog({ loading: true, payload: null }))
 		.window.document;
 	const skeletonGrids = [
@@ -4053,10 +4184,32 @@ test("non-risk rows keep fixed 6-track template with empty 6th cell, no hint tex
 	];
 	assert.ok(skeletonGrids.length > 0, "skeleton grid rows render");
 	for (const grid of skeletonGrids) {
-		assert.ok(grid.className.includes(FIXED_ROW_GRID_TEMPLATE));
-		assert.equal(grid.children.length, 6);
-		assert.ok(grid.children[5].className.includes("w-[6.5rem]"));
+		assert.ok(grid.className.includes(ROW_GRID_TEMPLATE));
+		assert.equal(grid.children.length, 5);
+		assert.ok(!grid.querySelector(".w-\\[6\\.5rem\\]"));
 	}
+
+	// UsageDialog alone widens its PickerHost shell to 58rem bounded by viewport;
+	// other `wide` pickers keep `max-w-3xl` untouched.
+	const dialogDoc = new JSDOM(
+		renderDialog({
+			payload: spendPayload([runoutReport(baseLimits)]),
+			now: NOW,
+		}),
+	).window.document;
+	const shells = [...dialogDoc.querySelectorAll("div")].filter((el) =>
+		el.classList.contains("max-w-[58rem]"),
+	);
+	assert.equal(shells.length, 1, "usage dialog shell carries max-w-[58rem]");
+	assert.ok(shells[0].classList.contains("w-full"));
+	assert.ok(!shells[0].classList.contains("max-w-3xl"));
+	const otherShells = [
+		...new JSDOM(renderHost({})).window.document.querySelectorAll(
+			"div[class*='max-w-']",
+		),
+	].map((el) => el.className);
+	assert.ok(otherShells.some((cls) => cls.includes("max-w-3xl")));
+	assert.ok(otherShells.every((cls) => !cls.includes("max-w-[58rem]")));
 });
 
 test("risk row renders one compact inline run-out fragment with tooltip, sr-only run-out, fixed 6-track grid and intact tracks 1-5", () => {
@@ -4089,12 +4242,17 @@ test("risk row renders one compact inline run-out fragment with tooltip, sr-only
 	const [riskLi, calmLi] = doc.querySelectorAll("ul > li");
 	const baseRiskLi = baseDoc.querySelectorAll("ul > li")[0];
 	// Non-risk row in a mixed panel has the exact same child count and exact same
-	// fixed <li> grid template as the risk row (0px track shift, columns aligned).
+	// 6-track <li> grid template as the risk row (0px track shift, columns aligned),
+	// even though a pure non-risk panel omits track 6.
 	assert.equal(calmLi.children.length, 6);
 	assert.equal(riskLi.children.length, 6);
-	assert.equal(calmLi.children.length, baseRiskLi.children.length);
-	assert.equal(riskLi.getAttribute("class"), FIXED_ROW_GRID_CLASS);
+	assert.equal(baseRiskLi.children.length, 5);
+	assert.equal(riskLi.getAttribute("class"), ROW_SUBGRID_CLASS);
 	assert.equal(riskLi.getAttribute("class"), calmLi.getAttribute("class"));
+	assert.ok(
+		riskLi.parentElement.className.includes(ROW_GRID_WITH_RUNOUT_TEMPLATE),
+	);
+	assert.ok(baseRiskLi.parentElement.className.includes(ROW_GRID_TEMPLATE));
 	assert.ok(!riskLi.getAttribute("class").includes("@min-"));
 	for (const cls of ["grid", "items-center", "gap-x-2", "py-0.5"]) {
 		assert.ok(riskLi.classList.contains(cls), `row missing class ${cls}`);
@@ -4173,16 +4331,18 @@ test("risk row renders one compact inline run-out fragment with tooltip, sr-only
 	assert.equal(riskLi.children[4].innerHTML, baseRiskLi.children[4].innerHTML);
 
 	// Heading binding cluster keeps `ms-auto flex items-baseline gap-x-2` with the
-	// trailing fixed `w-[6.5rem]` spacer (and no conditional me-30 / container class).
+	// trailing fixed `w-[6.5rem]` spacer while track 6 exists (and no me-30 / @container).
 	const bindingCluster = doc.querySelector(
 		"section .ms-auto.flex.items-baseline",
 	);
 	assert.ok(bindingCluster);
+	assert.equal(bindingCluster.children.length, 3);
 	const headingSpacer = bindingCluster.lastElementChild;
 	assert.ok(headingSpacer.classList.contains("w-[6.5rem]"));
 	assert.equal(headingSpacer.getAttribute("aria-hidden"), "true");
 	assert.ok(!bindingCluster.className.includes("me-30"));
 	assert.equal(doc.querySelector("[class*='@container/usage']"), null);
+	assertSingleGridTemplate(doc, 6);
 
 	// `surface` is the sole backend verdict (not will_exhaust_before_reset).
 	const flagOnly = renderTableDoc([
@@ -4202,15 +4362,18 @@ test("risk row renders one compact inline run-out fragment with tooltip, sr-only
 	);
 });
 
-test("multiple providers mixed risk render hints only on surfacing rows with shared columns", () => {
-	const doc = renderTableDoc([
+test("multiple providers share ONE 6-track template iff ANY row has a runout hint (SPEC rule 9), dropping to ONE 5-track template when none do", () => {
+	const reportsWithRisk = [
 		runoutReport([
 			runoutLimit("anthropic:5h", { quota_runout: runoutEst() }),
 			runoutLimit("anthropic:7d", {
 				label: "7 day",
 				quota_runout: runoutEst({ surface: false }),
+				detail: "Weekly pool shared across models",
 			}),
 		]),
+		// Provider with zero run-out hints of its own must STILL use the shared
+		// 6-track template and heading spacer so columns align across the table.
 		runoutReport(
 			[
 				runoutLimit("openai:5h", {
@@ -4233,18 +4396,21 @@ test("multiple providers mixed risk render hints only on surfacing rows with sha
 			],
 			{ provider: "deepseek", identity: null },
 		),
-	]);
+	];
+	const doc = renderTableDoc(reportsWithRisk);
 
 	const lis = [...doc.querySelectorAll("ul > li")];
 	assert.equal(lis.length, 5);
 	assert.equal(doc.querySelectorAll("section").length, 3);
-	const classSet = new Set(lis.map((li) => li.getAttribute("class")));
-	assert.equal(classSet.size, 1, "every meter row shares one grid template");
-
+	const meterLis = lis.filter(
+		(li) => !li.querySelector(":scope > [role='group']"),
+	);
+	const classSet = new Set(meterLis.map((li) => li.getAttribute("class")));
+	assert.equal(classSet.size, 1, "every meter row shares one subgrid class");
 	assert.equal(
-		classSet.has(FIXED_ROW_GRID_CLASS),
+		classSet.has(ROW_SUBGRID_CLASS),
 		true,
-		"every row uses the fixed unconditional 6-track ROW_GRID",
+		"every row subgrids the shared 6-track ROW_GRID_WITH_RUNOUT <ul>",
 	);
 	const hints = [...doc.querySelectorAll(RUNOUT_HINT_SELECTOR)];
 	assert.deepEqual(
@@ -4259,13 +4425,174 @@ test("multiple providers mixed risk render hints only on surfacing rows with sha
 			expectedRunoutText("1h5m"),
 		],
 	);
-	for (const li of lis) {
-		// Amount (4th span) and countdown (5th span) and 6 grid children are fixed
-		// on every row, risk or non-risk.
-		assert.equal(li.children.length, 6);
+	for (const li of meterLis) {
+		// Amount (4th span) and countdown (5th span) and 6 meter grid cells (plus
+		// optional col-span-4 detail line) are fixed on every row, risk or not.
 		assert.equal(li.children[3].classList.contains("truncate"), true);
 		assert.match(li.children[3].textContent, /62%/);
 		assert.equal(li.children[4].textContent, "resets in 4h");
+	}
+	assertSingleGridTemplate(doc, 6);
+
+	// Same providers with NO surfacing hints anywhere: ONE 5-track template and
+	// zero run-out slots on every row and every heading (detail spans tracks 2-5).
+	const quietReports = reportsWithRisk.map((r) => ({
+		...r,
+		limits: r.limits.map(({ quota_runout: _ignored, ...l }) => l),
+	}));
+	const quietDoc = renderTableDoc(quietReports);
+	const quietMeterLis = [...quietDoc.querySelectorAll("ul > li")].filter(
+		(li) => !li.querySelector(":scope > [role='group']"),
+	);
+	assert.equal(quietMeterLis.length, 5);
+	for (const li of quietMeterLis)
+		assert.equal(li.getAttribute("class"), ROW_SUBGRID_CLASS);
+	for (const ul of quietDoc.querySelectorAll("ul"))
+		assert.equal(ul.getAttribute("class"), UL_GRID_CLASS);
+	assert.equal(quietDoc.querySelectorAll(".w-\\[6\\.5rem\\]").length, 0);
+	assertSingleGridTemplate(quietDoc, 5);
+});
+
+test("attached run-rate lanes follow the table's shared 5- or 6-track grid without creating implicit columns", () => {
+	const spendLimitWithDetail = (id, label, over = {}) =>
+		runoutLimit(id, {
+			label,
+			detail: "Spend on this key",
+			amount: { used: 12, limit: 100, used_fraction: 0.12, unit: "usd" },
+			...over,
+		});
+	const keyRate = {
+		daily_usd: 3.14,
+		monthly_usd: 92.75,
+		scope: "key",
+		basis: "test",
+		sample_days: 20,
+		as_of_ms: NOW,
+	};
+	const withRate = (limits) =>
+		spendReport({
+			provider: "openrouter",
+			identity: null,
+			limits,
+			spend_run_rate: keyRate,
+		});
+
+	const fiveDoc = renderTableDoc([
+		withRate([
+			spendLimitWithDetail("openrouter:spend", "API key spend"),
+			spendLimitWithDetail("openrouter:other", "Other window"),
+		]),
+	]);
+	assertSingleGridTemplate(fiveDoc, 5);
+	const fiveLane = fiveDoc.querySelector("li > [role='group']")?.parentElement;
+	assert.ok(fiveLane, "attached run-rate lane <li> renders");
+	assert.ok(fiveLane.classList.contains("grid-cols-subgrid"));
+	assert.ok(fiveLane.parentElement.className.includes(ROW_GRID_TEMPLATE));
+	assert.ok(fiveLane.classList.contains("pt-0"));
+	assert.ok(fiveLane.classList.contains("pb-0.5"));
+	const fiveLaneSpan = fiveLane.querySelector(":scope > [role='group']");
+	assert.ok(fiveLaneSpan.classList.contains("col-span-4"));
+	assert.ok(fiveLaneSpan.classList.contains("col-start-2"));
+
+	const sixDoc = renderTableDoc([
+		withRate([
+			spendLimitWithDetail("openrouter:spend", "API key spend"),
+			spendLimitWithDetail("openrouter:other", "Other window", {
+				quota_runout: runoutEst(),
+			}),
+		]),
+	]);
+	assertSingleGridTemplate(sixDoc, 6);
+	const sixLane = sixDoc.querySelector("li > [role='group']")?.parentElement;
+	assert.ok(sixLane, "attached run-rate lane <li> renders with runout");
+	assert.ok(sixLane.classList.contains("grid-cols-subgrid"));
+	assert.ok(
+		sixLane.parentElement.className.includes(ROW_GRID_WITH_RUNOUT_TEMPLATE),
+	);
+	const sixLaneSpan = sixLane.querySelector(":scope > [role='group']");
+	assert.ok(sixLaneSpan.classList.contains("col-span-4"));
+	assert.ok(sixLaneSpan.classList.contains("col-start-2"));
+});
+
+test("showRunout toggles between 6 and 5 tracks in place without remounting rows, and stays 6-track while any sibling hint remains", async () => {
+	const host = document.createElement("div");
+	document.body.appendChild(host);
+	const root = createRoot(host);
+	const renderWith = (hints) =>
+		root.render(
+			React.createElement(UsageReports, {
+				reports: [
+					runoutReport([
+						runoutLimit("anthropic:5h", {
+							quota_runout: hints.a ? runoutEst() : null,
+						}),
+						runoutLimit("anthropic:7d", {
+							label: "7 day",
+							window: "weekly",
+							quota_runout: hints.b
+								? runoutEst({ runout_at_ms: NOW + 86_400_000 })
+								: null,
+						}),
+					]),
+				],
+				source: "live",
+				now: NOW,
+			}),
+		);
+	try {
+		await act(async () => {
+			await renderWith({ a: false, b: false });
+		});
+		const ul = host.querySelector("ul");
+		const [liA, liB] = host.querySelectorAll("ul > li");
+		assert.ok(ul.className.includes(ROW_GRID_TEMPLATE));
+		assert.equal(liA.getAttribute("class"), ROW_SUBGRID_CLASS);
+
+		// First hint appears on row B: shared <ul> switches to 6 tracks in place.
+		await act(async () => {
+			await renderWith({ a: false, b: true });
+		});
+		assert.equal(host.querySelector("ul"), ul);
+		assert.equal(host.querySelectorAll("ul > li")[0], liA);
+		assert.equal(host.querySelectorAll("ul > li")[1], liB);
+		assert.ok(ul.className.includes(ROW_GRID_WITH_RUNOUT_TEMPLATE));
+		assert.equal(liB.getAttribute("class"), ROW_SUBGRID_CLASS);
+		assert.equal(liA.querySelectorAll(".w-\\[6\\.5rem\\]").length, 1);
+
+		// Second hint appears on row A while B also has one: still 6 tracks.
+		await act(async () => {
+			await renderWith({ a: true, b: true });
+		});
+		assert.ok(ul.className.includes(ROW_GRID_WITH_RUNOUT_TEMPLATE));
+		assert.equal(host.querySelectorAll(RUNOUT_HINT_SELECTOR).length, 2);
+
+		// Row B's hint clears while A still has one: template does NOT move.
+		await act(async () => {
+			await renderWith({ a: true, b: false });
+		});
+		assert.ok(ul.className.includes(ROW_GRID_WITH_RUNOUT_TEMPLATE));
+		assert.ok(
+			liB.parentElement.className.includes(ROW_GRID_WITH_RUNOUT_TEMPLATE),
+		);
+		assert.equal(liB.children.length, 6);
+		assert.ok(liB.children[5].classList.contains("w-[6.5rem]"));
+		assert.equal(liB.querySelectorAll("[data-runout-hint]").length, 0);
+
+		// Last hint clears: shared <ul> drops back to 5 tracks on the same nodes.
+		await act(async () => {
+			await renderWith({ a: false, b: false });
+		});
+		assert.equal(host.querySelector("ul"), ul);
+		assert.equal(host.querySelectorAll("ul > li")[0], liA);
+		assert.equal(host.querySelectorAll("ul > li")[1], liB);
+		assert.ok(ul.className.includes(ROW_GRID_TEMPLATE));
+		assert.equal(liA.getAttribute("class"), ROW_SUBGRID_CLASS);
+		assert.equal(liA.children.length, 5);
+		assert.equal(liB.children.length, 5);
+		assert.equal(host.querySelectorAll(".w-\\[6\\.5rem\\]").length, 0);
+	} finally {
+		await act(async () => root.unmount());
+		host.remove();
 	}
 });
 
