@@ -75,6 +75,8 @@ export type UsageLimit = {
 	 * absent when the fetcher has nothing to add; never parsed back.
 	 */
 	detail?: string;
+	/** Optional localized tooltip explaining `detail`; absent or `""` renders no icon. */
+	detail_hint?: string;
 };
 
 /**
@@ -1134,6 +1136,8 @@ export type LimitRow = {
 	label: string;
 	/** Trimmed secondary context line, or `""` when there is none to draw. */
 	detail: string;
+	/** Trimmed explanation of `detail` for the info tooltip; `""` draws no trigger. */
+	detailHint: string;
 	status: ReportedStatus;
 	/** 0..1 clamped, or null when unmeasurable — a null bar draws NO fill. */
 	fraction: number | null;
@@ -1164,6 +1168,8 @@ export const limitRow = (limit: UsageLimit, nowMs: number): LimitRow => {
 		amount: formatted || NOT_REPORTED(),
 		label: limitLabel(limit),
 		detail: typeof limit.detail === "string" ? limit.detail.trim() : "",
+		detailHint:
+			typeof limit.detail_hint === "string" ? limit.detail_hint.trim() : "",
 		reported: formatted !== "",
 		eligibilityNote: !limit.paid_fallback
 			? ""
