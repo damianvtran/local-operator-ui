@@ -2144,6 +2144,249 @@ for (const refused of [false, true])
 		assert.equal(second.latest().syncingLatest, false);
 	});
 
+// The snapshot, metadata repair and predecessor requests are independent. Let
+// each test choose their completion order, including across a cached remount.
+async function openDisjointCache(
+	t,
+	start,
+	{ building = false, pending = false, attention = false } = {},
+) {
+	resetHarness();
+	const rows = Array.from({ length: start + 24 }, (_, journal_seq) => {
+		const entry = makeDurableEntry(
+			`m${journal_seq}`,
+			"same",
+			1700020000 - journal_seq,
+		);
+		if (journal_seq % 2) entry.payload.role = "assistant";
+		return { ...entry, journal_seq };
+	});
+	const page = (at, generation = "B") => ({
+		entries: rows
+			.slice(at, at + 24)
+			.map(({ journal_seq, ...row }) =>
+				generation ? { ...row, journal_seq } : row,
+			),
+		has_more: at > 0,
+		cursor_missing: false,
+		condensed: true,
+		condensed_state: generation ? "indexed" : "streaming",
+		journal_order_state: generation ? "ready" : "building",
+		journal_generation: generation || undefined,
+		next_before_id: rows[at].id,
+	});
+	const original = globalThis.__spRequest;
+	const metadata = Promise.withResolvers();
+	const requests = [];
+	globalThis.__spRequest = async (request) => {
+		if (request.op === "sessions.get") {
+			await metadata.promise;
+			return {
+				payload: {
+					history: {
+						...page(start),
+						journal_ordinals: Object.fromEntries(
+							request.orderIds
+								.filter((id) => id.startsWith("m"))
+								.map((id) => [id, Number(id.slice(1))]),
+						),
+					},
+				},
+			};
+		}
+		if (request.op !== "sessions.history") return original(request);
+		const answer = Promise.withResolvers();
+		requests.push({ ...answer, before: request.beforeId });
+		return answer.promise;
+	};
+	let mounted;
+	let seq = 0;
+	const drain = async () => {
+		await pump();
+		await new Promise(setImmediate);
+	};
+	const open = async (at, generation, remount = true) => {
+		if (remount) {
+			mounted?.runtime.unmount();
+			mounted = mountStream(SESSION, condensedView);
+		}
+		deliver(openFrame(++seq, { gap: true }));
+		const frame = snapshotFrame(seq, {
+			cold: true,
+			frontendOverrides: { history_cursor: null },
+		});
+		frame.payload.history = page(at, generation);
+		deliver(frame);
+		if (at && attention)
+			deliver({
+				session_id: SESSION,
+				epoch: frame.epoch,
+				seq: ++seq,
+				type: "attention",
+				payload: {
+					conversation_id: `session/${SESSION}`,
+					completion_token: "token-1",
+					anchor_id: "unseen",
+					kind: "complete",
+					unseen: true,
+					revision: [1, 1],
+				},
+			});
+		await drain();
+	};
+	t.after(() => {
+		mounted?.runtime.unmount();
+		if (pending) discardPendingSends(SESSION);
+		globalThis.__spRequest = original;
+	});
+	await open(0, "A");
+	mounted.runtime.unmount();
+	mounted = null;
+	if (pending)
+		paintPendingSend(SESSION, { id: "held-send", text: "Pending", images: [] });
+	await open(start, building ? null : "B");
+	const latest = () => mounted.latest();
+	const ids = () => latest().transcript.records.map((r) => r.id);
+	assert.equal(latest().syncingLatest, true);
+	assert.ok(ids().includes(rows.at(-1).id));
+	return {
+		latest,
+		ids,
+		requests,
+		views: mounted.views,
+		correct: async (parity) => {
+			deliver({
+				session_id: SESSION,
+				epoch: "bridge-1",
+				seq: ++seq,
+				type: "event",
+				payload: {
+					type: "journal_order_ready",
+					journal_generation: "A",
+					rows: rows
+						.filter((row) => row.journal_seq % 2 === parity)
+						.map(({ id, journal_seq }) => ({ id, journal_seq })),
+				},
+			});
+			await drain();
+		},
+		install: async () => {
+			metadata.resolve();
+			await drain();
+		},
+		replace: (remount) => open(start, "B", remount),
+		reply: async (before, generation = "B") => {
+			const request = requests.shift();
+			assert.ok(request, `expected read before ${before}`);
+			assert.equal(request.before, before == null ? undefined : `m${before}`);
+			if (generation === "refused") request.reject(new Error("unavailable"));
+			else
+				request.resolve(page(before == null ? start : before - 24, generation));
+			await drain();
+		},
+		complete: () => {
+			assert.deepEqual(ids(), [
+				...rows.map((r) => r.id),
+				...(pending ? ["held-send"] : []),
+			]);
+			assert.equal(latest().syncingLatest, false);
+			assert.equal(latest().transcript.hasMore, false);
+			assert.equal(requests.length, 0);
+		},
+	};
+}
+
+// A provisional before-page can overlap cached rows while the journal is
+// still building. No committed frame may append it behind the newest row,
+// even between the users-first correction and the rest of that generation.
+for (const start of [40, 80])
+	test(`building bridge keeps every slot through ${start === 40 ? "one predecessor" : "stacked predecessors"}`, async (t) => {
+		const gap = await openDisjointCache(t, start, { building: true });
+		for (let before = start; before > 24; before -= 24) {
+			assert.equal(gap.latest().syncingLatest, true);
+			await gap.reply(before, null);
+			assert.equal(gap.ids().at(-1), `m${start + 23}`);
+		}
+		gap.complete();
+		assert.equal(gap.latest().transcript.records[24].journalSeq, undefined);
+		for (const parity of [0, 1]) {
+			await gap.correct(parity);
+			assert.equal(
+				gap.latest().transcript.records[24 + parity].journalSeq,
+				24 + parity,
+			);
+			gap.complete();
+		}
+		await gap.install();
+		gap.complete();
+		for (const { transcript } of gap.views) {
+			const order = transcript.records.map((r) => Number(r.id.slice(1)));
+			assert.deepEqual(
+				order,
+				order.toSorted((a, b) => a - b),
+			);
+		}
+	});
+
+for (const predecessor of [false, true])
+	test(`building gap: metadata wins against the ${predecessor ? "predecessor" : "head"} read`, async (t) => {
+		const gap = await openDisjointCache(t, 40, {
+			building: true,
+			attention: !predecessor,
+		});
+		await gap.install();
+		await gap.reply(predecessor ? 40 : null); // fenced, not confirmation
+		assert.equal(gap.latest().syncingLatest, true);
+		if (!predecessor) await gap.reply(null);
+		assert.equal(gap.latest().syncingLatest, true);
+		await gap.reply(40);
+		gap.complete();
+	});
+
+for (const route of ["replacement", "remount", "building remount"])
+	test(`unjoined pages cannot prove their own overlap on ${route}`, async (t) => {
+		const building = route === "building remount";
+		const gap = await openDisjointCache(t, 80, { building });
+		if (!building) {
+			await gap.install();
+			await gap.reply(80);
+		}
+		await gap.replace(route !== "replacement");
+		await gap.reply(building ? 80 : 56); // obsolete request
+		if (building) await gap.install();
+		for (const before of [80, 56, 32]) {
+			assert.equal(gap.latest().syncingLatest, true);
+			await gap.reply(before);
+		}
+		gap.complete();
+	});
+
+for (const refused of [true, false])
+	test(`late order facts: ${refused ? "two refusals" : "six pages"} leave a usable recovery cursor`, async (t) => {
+		const gap = await openDisjointCache(t, refused ? 48 : 240, {
+			pending: true,
+		});
+		if (refused) {
+			await gap.reply(48, "refused");
+			await gap.reply(48, "refused");
+		} else
+			for (const before of [240, 216, 192, 168, 144, 120])
+				await gap.reply(before);
+		assert.equal(gap.requests.length, 0);
+		assert.equal(gap.latest().syncingLatest, false);
+		assert.equal(gap.latest().transcript.hasMore, true);
+		assert.ok(gap.ids().includes("m0"), "unplaced rows are not safe to prune");
+		assert.equal(gap.ids().at(-1), "held-send");
+		await gap.install();
+		for (let before = refused ? 48 : 96; before > 0; before -= 24) {
+			assert.equal(gap.latest().transcript.oldestId, `m${before}`);
+			const paging = gap.latest().loadOlder();
+			await gap.reply(before);
+			await paging;
+		}
+		gap.complete();
+	});
+
 test("an A to B to A switch rejects the old visit's order repair and does not stall the new one", async (t) => {
 	resetHarness();
 	const original = globalThis.__spRequest;

@@ -1454,6 +1454,8 @@ type TailEdge = {
 	id: string;
 	ts: number;
 	generation?: string;
+	/** Connection debt exists before a building index publishes a generation. */
+	bridge?: boolean;
 	continueBefore?: boolean;
 };
 
@@ -3567,12 +3569,11 @@ export function useCanonicalSessionStream(
 	 * behave identically.
 	 *
 	 * Written where a flush folds replay events with no snapshot beside them
-	 * or a disjoint indexed snapshot still needs its bridge. Events AFTER a
-	 * snapshot ride a continuous stream and are deliberately not tracked, or an
-	 * up-to-date pane would stop deferring a connecting page. Cleared of an id when
-	 * a journal page names it (then it IS a journal row the pane holds), pruned of
-	 * ids no longer on the pane. A missed deletion costs one extra read and can
-	 * never paint a hole: the safe direction.
+	 * or a disjoint snapshot still needs its bridge. Events AFTER a snapshot
+	 * ride a continuous stream and are deliberately not tracked. Ordinarily a
+	 * journal page releases its ids; a disjoint walk instead carries the whole
+	 * chain until it joins or hands off to the pager. A missed deletion costs
+	 * one extra read and can never paint a hole: the safe direction.
 	 *
 	 * IT TRAVELS THROUGH THE PAINT CACHE (review round 1, R1-1). The cache stores
 	 * the settled rows a replay delivered like any others, and a mount that seeded
@@ -4464,8 +4465,11 @@ export function useCanonicalSessionStream(
 				emptySnapshotCut,
 			);
 			if (handedOff || !scope.canAdmitPage()) return handedOff;
-			if (batchEdge?.generation) {
+			// Only the current walk can retire its exclusions. An interrupted walk
+			// leaves every page untrusted across replacement or a cache handoff.
+			if (batchEdge?.bridge) {
 				for (const id of painted) replayBornIds.current.delete(id);
+				for (const id of seam.keys) replayBornIds.current.delete(id);
 			}
 			// Some snapshots owe the existing tail walk (e.g. an empty or
 			// cursor-missing page). Let the whole walk carry the echo first;
@@ -4524,7 +4528,7 @@ export function useCanonicalSessionStream(
 			const sealed = commitView((current) => {
 				const transcript = sealDisjointBlock(
 					current.transcript,
-					edge,
+					{ ...edge, recover: batchEdge?.bridge },
 					seam.keys,
 				);
 				return transcript === current.transcript
@@ -4832,22 +4836,18 @@ export function useCanonicalSessionStream(
 					currentOrderRevision(viewRef.current.transcript) !== orderAtDispatch
 				) {
 					/*
-					 * A PAGE READ UNDER A REPLACED DOMAIN IS NEVER MERGED, BUT AN UNHYDRATED
-					 * PANE IS STILL OWED ONE. A generation install landed while this read
-					 * was out, so the page may be ordered by the domain that install
-					 * replaced. Once something else has hydrated the pane, dropping it costs
-					 * nothing. Before that - a fenced snapshot page, a `cursor_missing` one,
-					 * a cold open - this walk is the only thing that can hydrate the
-					 * conversation, and returning here left `awaitingHydration` true until a
-					 * remount (PR #1130 review round 1, M1). So the same read is asked
-					 * again under the new revision.
+					 * Never merge across a replaced order domain. Hydration only proves
+					 * there are rows to show, not that a disjoint snapshot reached the
+					 * held block. A metadata GET can install the first generation while
+					 * either the head or a predecessor is out. Reissue that same cursor
+					 * under the new revision, just as for an unhydrated pane (#1130).
 					 *
 					 * BOUNDED BY THIS LOOP'S OWN `RECONCILE_WALK_MAX_REQUESTS`: the
 					 * re-dispatch is a `continue`, and `requests` was already charged for
 					 * the dropped read. A generation that keeps churning therefore costs at
 					 * most the walk's ordinary request budget, never an unbounded loop.
 					 */
-					if (!viewRef.current.hydrated || batchEdge?.generation) continue;
+					if (!viewRef.current.hydrated || batchEdge?.bridge) continue;
 					return false;
 				}
 				// An empty snapshot still owes a read. Withdraw the old paint only
@@ -4892,7 +4892,8 @@ export function useCanonicalSessionStream(
 				onSpend?.(page.entries.length);
 				// Merged even when it is the page we already have: durable rows win
 				// by id, so a repeat is free and a partial one is completed.
-				forgetReplayBorn(replayBornIds.current, page.entries);
+				if (!batchEdge?.bridge)
+					forgetReplayBorn(replayBornIds.current, page.entries);
 				markPageBorn(
 					pageBornIds.current,
 					page.entries,
@@ -4906,6 +4907,10 @@ export function useCanonicalSessionStream(
 						authoritative: true,
 						orderRead,
 						peerSource: streamDeclaredNow(),
+						bridgeBefore:
+							batchEdge?.bridge && !page.cursor_missing && !page.reconcile
+								? beforeId
+								: undefined,
 						...(emptyCut
 							? {
 									replace: true,
@@ -5140,8 +5145,13 @@ export function useCanonicalSessionStream(
 				// chain's oldest edge and whether the journal goes on behind it. Pages
 				// are contiguous (`beforeId` is exclusive), so the last non-empty
 				// page's first entry IS the chain's oldest.
-				for (const entry of page.entries) seam.keys.add(entryRecordKey(entry));
-				for (const seg of page.collapsed_segments ?? []) seam.keys.add(seg.id);
+				// A replacement cannot join against its own partially walked chain.
+				const remember = (id: string) => {
+					seam.keys.add(id);
+					if (batchEdge?.bridge && !held.has(id)) replayBornIds.current.add(id);
+				};
+				for (const entry of page.entries) remember(entryRecordKey(entry));
+				for (const seg of page.collapsed_segments ?? []) remember(seg.id);
 				const oldestSeg = page.collapsed_segments?.[0];
 				const nextCursor =
 					typeof page.next_before_id === "string" &&
@@ -5442,13 +5452,14 @@ export function useCanonicalSessionStream(
 						segments.some((seg) => heldIds.has(seg.id))
 					)
 						return true;
-					// A timestamp inside an indexed window is no proof of overlap.
-					// Start *before* the snapshot when its source and cursor are known;
-					// only a matching identity on a walked page can close this seam.
+					// The generation can still be building. Timestamp proximity is
+					// not continuity, and a later order install cannot prove overlap.
 					if (
 						history.has_more &&
-						history.journal_generation &&
-						!history.reconcile
+						!history.reconcile &&
+						(history.journal_generation ||
+							(history.journal_order_state &&
+								history.journal_order_state !== "unsupported"))
 					) {
 						bridgePage = history;
 						return false;
@@ -5486,14 +5497,20 @@ export function useCanonicalSessionStream(
 				: EMPTY_STRING_LIST;
 			for (const id of owedJobs)
 				jobResultReads.set(id, (jobResultReads.get(id) ?? 0) + 1);
-			const needsReconcile =
-				owedJobs.length > 0 ||
-				((hasSnapshot || hasAttention) &&
-					frames.some((frame) =>
-						frame.type === "attention"
-							? !paintedAnchor(frame.payload.anchor_id)
-							: frame.type === "snapshot" && !pageIsPaintedTail(frame),
-					));
+			// A coalesced job or attention read must not short-circuit the
+			// snapshot's independent obligation to connect to the held block.
+			let needsReconcile = owedJobs.length > 0;
+			if (hasSnapshot || hasAttention) {
+				for (const frame of frames) {
+					if (frame.type === "snapshot" && !pageIsPaintedTail(frame))
+						needsReconcile = true;
+					if (
+						frame.type === "attention" &&
+						!paintedAnchor(frame.payload.anchor_id)
+					)
+						needsReconcile = true;
+				}
+			}
 			const warmedUnproven =
 				viewRef.current.cold && !viewRef.current.hydrated && hasColdFalse;
 
@@ -6153,6 +6170,7 @@ export function useCanonicalSessionStream(
 									expandingSpans: spanInflightRef.current,
 									authoritative: true,
 									orderRead: source?.orderRead,
+									bridgeTail: snapshot.history === bridgePage,
 									peerSource: streamDeclaredNow(),
 									...(replaceProjection
 										? {
@@ -7066,18 +7084,20 @@ export function useCanonicalSessionStream(
 					const first = bridgePage.entries[0];
 					const cursor =
 						bridgePage.next_before_id ||
-						(!bridgePage.collapsed_segments?.length && first?.id);
-					if (
-						cursor &&
-						bridgePage.journal_generation ===
-							viewRef.current.transcript.journalGeneration
-					)
+						first?.id ||
+						bridgePage.collapsed_segments?.[0]?.span_start_id;
+					if (cursor)
 						batchEdge = {
 							id: cursor,
 							ts: Math.round((first?.ts ?? 0) * 1000),
 							generation: bridgePage.journal_generation,
-							// Other triggers may still need the latest page, not its predecessor.
+							bridge: true,
+							// The accepted snapshot already proves the head, even
+							// while building. Other triggers may still owe a tail read.
 							continueBefore:
+								(!bridgePage.journal_generation ||
+									bridgePage.journal_generation ===
+										viewRef.current.transcript.journalGeneration) &&
 								!warmedFromCold &&
 								!warmedUnproven &&
 								!hasAttention &&

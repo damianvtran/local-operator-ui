@@ -42,6 +42,8 @@ export type JournalPosition = {
 	 * R1-M1). Keep both anchors from ever living on one row.
 	 */
 	sourcePrecedes?: string;
+	/** An interior page established this merge slot before order facts were available. */
+	sourceBridge?: true;
 };
 export type SourceCoordinate = { entryId: string; seq: number };
 /** A dispatch witness, not another source revision or an ordering of domains. */
@@ -59,13 +61,16 @@ const ordinal = isJournalOrdinal;
 
 // Coordinates are comparable only within a generation. Across a rewrite the
 // old stamp witnesses membership in the held journal, never a numeric rank.
+// A disjoint snapshot and the pages inserted before it supply the same
+// membership evidence while the journal is still building its first index.
 const heldPosition = (
 	record: TranscriptRecord,
 	generation: string | undefined,
 ) =>
-	record.journalGeneration !== undefined &&
-	record.journalGeneration !== generation &&
-	ordinal(record.journalSeq);
+	(record.journalGeneration !== undefined &&
+		record.journalGeneration !== generation &&
+		ordinal(record.journalSeq)) ||
+	(record.sourceBridge === true && !ordinal(record.journalSeq));
 
 const LIVE_ONLY_ID = /^(?:local|notice|retry|subagent|compaction):/;
 /** Renderer-minted projections with no owner position under this identity. */

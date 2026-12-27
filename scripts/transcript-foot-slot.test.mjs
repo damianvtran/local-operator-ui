@@ -464,6 +464,14 @@ for (const isSmallView of [false, true]) {
 		assert.ok(slot.classList.contains("min-h-8"));
 		assert.ok(slot.querySelector("[data-lo-working-line]"));
 		assert.ok(slot.querySelector("[data-lo-stale-caption] output"));
+		// Tailwind's max container query is strict; include the 480px pane floor.
+		assert.ok(
+			slot
+				.querySelector("[data-lo-stale-caption]")
+				.classList.contains(
+					"@max-[481px]/chatcol:[&_[data-lo-loading-pill]]:sr-only",
+				),
+		);
 	});
 }
 

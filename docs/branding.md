@@ -2494,7 +2494,7 @@ the rows. The carried claim reads `thinking` with its number withheld (a number
 counted from the viewer's arrival would name a phase that began earlier) until
 the snapshot dates it, and a reader who leaves again before the snapshot lands
 carries the claim forward. The working line and the newest-edge check are independent: a live turn
-does not prove the view is current. They share the reserved row. Below a 480px
+does not prove the view is current. They share the reserved row. Below a 481px
 chat column, the check beside a working line keeps its spinner and makes its
 label screen-reader-only. When the activity is already in a disclosure above,
 the full label still fits in the foot. The same delay covers the cached paint

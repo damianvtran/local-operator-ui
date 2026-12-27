@@ -11914,7 +11914,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											data-lo-stale-caption={true}
 											className={
 												footWorking
-													? "max-w-1/2 shrink-0 @max-[480px]/chatcol:[&_[data-lo-loading-pill]]:sr-only"
+													? "max-w-1/2 shrink-0 @max-[481px]/chatcol:[&_[data-lo-loading-pill]]:sr-only"
 													: "min-w-0"
 											}
 										>
