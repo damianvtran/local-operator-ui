@@ -4273,6 +4273,32 @@ test("archived History rows cause zero detail GETs while only Waiting or badge r
 	);
 });
 
+// Advance fake time only for the actual retry/interval under test. Shown-body
+// bindings and local-hide revisions use real asynchronous WebCrypto: racing
+// those workers with virtual ticks could spend the entire recovery interval
+// (and even trigger the unrelated 30s capabilities poll) before a hash landed.
+function holdClock(t, act) {
+	t.mock.timers.enable({
+		apis: ["setTimeout", "setInterval", "Date"],
+		now: Date.now(),
+	});
+	return async (predicate, advanceMs = 0) => {
+		const deadline = performance.now() + 3000;
+		await act(async () => t.mock.timers.tick(advanceMs));
+		while (!predicate() && performance.now() < deadline) {
+			await act(async () => {
+				await new Promise((resolve) => setImmediate(resolve));
+				// Deliver Query's zero-delay notifications without advancing the clock.
+				t.mock.timers.tick(0);
+			});
+		}
+		assert.ok(
+			predicate(),
+			`held detail did not settle after advancing ${advanceMs}ms`,
+		);
+	};
+}
+
 test("errored detail queries auto-refetch on error-only interval and recover without touching ready details", async (t) => {
 	const { createRoot } = await import("react-dom/client");
 	const { act, createElement } = await import("react");
@@ -4346,31 +4372,18 @@ test("errored detail queries auto-refetch on error-only interval and recover wit
 		return null;
 	}
 	const root = createRoot(dom.window.document.getElementById("p"));
-	const pumpUntil = async (predicate, maxSteps = 120, stepMs = 25) => {
-		for (let i = 0; i < maxSteps && !predicate(); i++) {
-			await act(async () => {
-				t.mock.timers.tick(stepMs);
-				for (let j = 0; j < 8; j++) await new Promise((r) => setImmediate(r));
-			});
-		}
-		assert.ok(predicate(), "fake-timer pump reached expected detail state");
-	};
+	const settle = holdClock(t, act);
 	try {
-		t.mock.timers.enable({
-			apis: ["setTimeout", "setInterval", "Date"],
-		});
 		await act(async () =>
 			root.render(
 				createElement(QueryClientProvider, { client }, createElement(Probe)),
 			),
 		);
-		await pumpUntil(
+		await settle(
 			() =>
 				latestDetail &&
 				latestDetail(failItem).state === "unavailable" &&
 				latestDetail(okItem).state === "ready",
-			120,
-			25,
 		);
 		assert.equal(
 			attempts[failItem.message_id],
@@ -4382,10 +4395,9 @@ test("errored detail queries auto-refetch on error-only interval and recover wit
 		// Once transient retries exhaust, the error-only interval re-checks every
 		// HOLD_DETAIL_ERROR_REFETCH_MS; ready queries must not refetch on it.
 		backendHealthy = true;
-		await pumpUntil(
+		await settle(
 			() => latestDetail(failItem).state === "ready",
-			Math.ceil(vh.HOLD_DETAIL_ERROR_REFETCH_MS / 100) + 40,
-			100,
+			vh.HOLD_DETAIL_ERROR_REFETCH_MS,
 		);
 		assert.equal(attempts[failItem.message_id], 4);
 		assert.equal(
@@ -4443,34 +4455,30 @@ test("real container + badge: rate-limited hold filters from Waiting, self-heals
 		},
 		async ({ act, mount, setPage, badge, inbox, host }) => {
 			setPage(hidePage([failItem, okItem]));
-			const pumpUntil = async (predicate, maxSteps, stepMs) => {
-				for (let i = 0; i < maxSteps && !predicate(); i++) {
-					await act(async () => {
-						t.mock.timers.tick(stepMs);
-						for (let j = 0; j < 8; j++)
-							await new Promise((r) => setImmediate(r));
-					});
-				}
-				assert.ok(predicate(), "container reached expected recovery state");
-			};
+			const settle = holdClock(t, act);
 			try {
-				t.mock.timers.enable({
-					apis: ["setTimeout", "setInterval", "Date"],
-				});
 				await mount("container-error-recovery");
 				// Initial detail lookups in flight: show loading, never a flash of
 				// "No requests are waiting." with a zero badge.
 				assert.equal(inbox().count, 0);
 				assert.equal(inbox().waiting.props.listState, "loading");
 
-				await pumpUntil(
+				await settle(() => failAttempts === 1);
+				for (const count of [0, 1]) {
+					await settle(
+						() => failAttempts === count + 2,
+						vh.heldLookupRetryDelay(
+							count,
+							new vh.DesktopControlError(429, "rate limited"),
+						),
+					);
+				}
+				await settle(
 					() =>
 						failAttempts >= 3 &&
 						inbox().count === 1 &&
 						badge() === "1" &&
 						inbox().waiting.props.listState === "ready",
-					100,
-					100,
 				);
 				assert.equal(failAttempts, 3);
 				assert.equal(okAttempts, 1);
@@ -4487,7 +4495,10 @@ test("real container + badge: rate-limited hold filters from Waiting, self-heals
 				// Budget refilled: automatic error-only refetchInterval brings the
 				// first hold back into Waiting with sender/body and badge = waiting.
 				failHealthy = true;
-				await pumpUntil(() => inbox().count === 2 && badge() === "2", 120, 250);
+				await settle(
+					() => inbox().count === 2 && badge() === "2",
+					vh.HOLD_DETAIL_ERROR_REFETCH_MS,
+				);
 				assert.equal(inbox().waiting.props.items.length, 2);
 				assert.equal(inbox().waiting.props.listState, "ready");
 				assert.equal(badge(), String(inbox().count));
