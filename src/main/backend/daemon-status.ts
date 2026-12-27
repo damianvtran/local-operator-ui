@@ -340,7 +340,7 @@ export type ProbeObservation =
 			cause: UnreachableCause;
 			detail: string;
 	  }
-	| { kind: "pid-dead" }
+	| { kind: "pid-dead"; detail?: string }
 	| { kind: "no-candidate"; detail: string };
 
 export interface DaemonIdentity {
@@ -696,11 +696,13 @@ export class DaemonStateMachine {
 				this.detail = observation.detail;
 				break;
 			case "pid-dead":
-				// Corroborated absence, and the one path that bypasses the
-				// transport-evidence gate below: a process that is gone cannot be the
-				// process answering this app's requests, so no answered request
-				// contradicts this observation.
-				this.enterDetached("The daemon's process is gone.", true);
+				// The process that answered is gone. Retire its evidence too, or
+				// a failed recovery's `no-candidate` revives it as `degraded`.
+				this.lastTransportAt = null;
+				this.enterDetached(
+					observation.detail ?? "The daemon's process is gone.",
+					true,
+				);
 				break;
 			case "no-candidate":
 				this.enterDetached(observation.detail);

@@ -116,6 +116,10 @@ def main():
         subprocess.Popen([sys.executable, '-c', 'from local_operator.cli import main; main()', 'serve', '--port', durable], env=child_env, start_new_session=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
+            if mode == 'reload' and self.path.startswith('/v1/desktop/'):
+                self.send_response(503); self.end_headers()
+                self.wfile.write(b'{"detail":{"code":"serve_reloading"}}')
+                return
             self.send_response(200); self.end_headers()
             self.wfile.write(json.dumps({'pid': os.getpid(), 'name': 'local-operator serve python', 'mode': mode}).encode())
             if self.path == '/quit': threading.Thread(target=self.server.shutdown).start()
@@ -127,7 +131,7 @@ def main():
 /** The entry every fixture bundle builds: the manager and the launch plan under
  * test, with `electron`, `logger` and `config` replaced by stubs. */
 const FIXTURE_ENTRY =
-	'export * from "./src/main/backend/backend-service"; export * from "./src/main/backend/desktop-idle-update"; export * from "./src/main/backend/owned-serve-launch"; export * from "./src/main/quit-exit-deadline"; export { SHELL_PATH_TIMEOUT_MS, SHELL_PATH_ANSWER_GRACE_MS } from "./src/main/shell-path"; export { OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS } from "./src/main/backend/discovery"; export { createHeadlessFirstRunSetup } from "./src/main/window-mode";';
+	'export * from "./src/main/backend/backend-service"; export { isServerReachable } from "./src/shared/backend-status"; export * from "./src/main/backend/desktop-idle-update"; export * from "./src/main/backend/owned-serve-launch"; export * from "./src/main/quit-exit-deadline"; export { SHELL_PATH_TIMEOUT_MS, SHELL_PATH_ANSWER_GRACE_MS } from "./src/main/shell-path"; export { OWNED_RECORD_WINDOW_MS, PROBE_TIMEOUT_MS } from "./src/main/backend/discovery"; export { createHeadlessFirstRunSetup } from "./src/main/window-mode";';
 
 /**
  * The one substitution set the whole file shares.
@@ -183,6 +187,7 @@ async function buildFixture(plugins) {
 const bundle = await buildFixture([isolatedMain()]);
 const {
 	BackendServiceManager,
+	isServerReachable,
 	DesktopIdleUpdateChannel,
 	ownedServeLaunch,
 	consoleInterpreter,
@@ -481,22 +486,45 @@ test("a failed start publishes its cause, exit code and stderr for the start-up 
 	await ok.stop(false);
 });
 
+async function exitAfterDesktopRead(m, updating = false) {
+	const read = await m.requestDesktop({ op: "sessions.list", limit: 1 });
+	assert.equal(read.status, updating ? 503 : 200);
+	const before = m.getStatusSnapshot();
+	assert.equal(before.pid, m.process.pid);
+	assert.equal(before.owned, true);
+	assert.equal(before.updating, updating);
+	assert.ok(before.lastTransportAt);
+	const pushed = [];
+	m.onStatusChange((snapshot) => pushed.push(snapshot));
+	const exit = once(m.process, "exit");
+	// `/die` calls os._exit(3). Inspect the push and pull used by IPC at exit,
+	// before a watchdog tick can repair a stale online or updating signal.
+	await fetch(`http://127.0.0.1:${m.port}/die`, {
+		signal: AbortSignal.timeout(1000),
+	}).catch(() => null);
+	assert.deepEqual(await exit, [3, null]);
+	m.onStatusChange(null);
+	assert.deepEqual(pushed, [m.getStatusSnapshot()]);
+	const [snapshot] = pushed;
+	assert.deepEqual(
+		[snapshot.state, isServerReachable(snapshot.state), snapshot.updating],
+		["detached", false, false],
+	);
+	assert.equal(snapshot.lastTransportAt, null);
+	assert.equal(snapshot.detail, snapshot.startup.failure.message);
+	assert.equal(m.serverUpdatingTimer, null);
+	assert.equal(m.process, null, "the exit handler did not start a replacement");
+	return snapshot.startup;
+}
+
 test("a server that dies AFTER ready is recorded as stopped, not as a failed start (UX round 1, U2)", async () => {
 	const m = await manager();
 	assert.equal(await m.start(), true);
 	const ready = m.getStatusSnapshot().startup;
 	assert.equal(ready.phase, "ready");
 	assert.equal(ready.failuresInRow, 0);
-	const recorded = new Promise((resolve) => {
-		m.onStatusChange((snapshot) => {
-			if (snapshot.startup?.phase === "failed") resolve(snapshot.startup);
-		});
-	});
-	// The fixture answers `/die` with `os._exit(3)`: a non-zero exit after ready.
-	await fetch(`http://127.0.0.1:${m.port}/die`, {
-		signal: AbortSignal.timeout(1000),
-	}).catch(() => null);
-	const startup = await recorded;
+	const startup = await exitAfterDesktopRead(m);
+	assert.equal(startup.phase, "failed");
 	assert.equal(startup.failure.afterReady, true, "flagged as after ready");
 	assert.equal(startup.failure.exitCode, 3);
 	assert.equal(
@@ -514,6 +542,11 @@ test("a server that dies AFTER ready is recorded as stopped, not as a failed sta
 	m.shellEnv = { ...m.shellEnv, FIXTURE_MODE: "early" };
 	for (const failures of [1, 2]) {
 		assert.equal(await m.restart(), false, `restart ${failures} failed`);
+		assert.equal(
+			m.getStatusSnapshot().state,
+			"detached",
+			"a failed retry cannot revive the previous process",
+		);
 		const failed = m.getStatusSnapshot().startup;
 		assert.equal(failed.phase, "failed");
 		assert.equal(failed.failure.afterReady, false);
@@ -587,6 +620,21 @@ test("a port held by a program that is not a Local Operator server is a failed s
 	await m.stop(false);
 });
 
+test("a confirmed exit ends the reload fence and the next health tick can recover", async () => {
+	const m = await manager("reload");
+	assert.equal(await m.start(), true);
+	const failed = await exitAfterDesktopRead(m, true);
+	assert.equal(failed.failure.afterReady, true);
+	m.shellEnv.FIXTURE_MODE = "";
+	await m.checkBackendHealth();
+	const next = m.getStatusSnapshot();
+	assert.equal(next.state, "attached");
+	assert.equal(next.startup.phase, "ready");
+	assert.equal(next.startup.attempt, failed.attempt + 1);
+	assert.equal(next.pid, (await response(m.port)).pid);
+	await m.stop(false);
+});
+
 test("readiness polls fast while a start is young, then backs off to the flat second", () => {
 	/*
 	 * Measured (see `readinessPollDelayMs`): an owned serve answers 1.5-2.2 s after
@@ -644,6 +692,76 @@ function fakeChild(pid = 99123) {
 	});
 	return c;
 }
+
+function readyChild({ owned = true, pid = process.pid } = {}) {
+	const m = new BackendServiceManager();
+	// A live PID takes the normal watchdog path, not its dead-PID shortcut.
+	const child = fakeChild(process.pid);
+	const generation = m.captureServe(child);
+	m.startup = { phase: "ready", attempt: 1, startedAt: Date.now() };
+	if (pid !== null)
+		m.attachDaemon({ url: m.backendUrl, instanceId: "test", pid }, { owned });
+	return { m, child, generation };
+}
+
+test("a requested or retired child's exit cannot detach a ready server", async () => {
+	for (const scenario of ["stop", "closing", "update", "retired"]) {
+		const { m, child, generation } = readyChild();
+		const stopping =
+			scenario === "stop" ? m.stopGeneration(generation, true) : null;
+		if (scenario === "closing") m.isAppClosing = true;
+		if (scenario === "update") m.setAutoUpdating(true);
+		if (scenario === "retired") m.captureServe(fakeChild(child.pid));
+		const before = m.getStatusSnapshot();
+		child.emit("exit", 1, null);
+		await stopping;
+		assert.deepEqual(m.getStatusSnapshot(), before, scenario);
+	}
+});
+
+test("an exit cannot detach a different daemon or overrule a read without a registered PID", () => {
+	for (const identity of [
+		{ owned: false },
+		{ pid: process.pid + 1 },
+		{ pid: null },
+	]) {
+		const { m, child } = readyChild(identity);
+		if (identity.pid === null) m.daemonState.recordTransportSuccess();
+		child.emit("exit", 1, null);
+		const { state, startup } = m.getStatusSnapshot();
+		assert.equal(state, identity.pid === null ? "degraded" : "attached");
+		assert.equal(startup.failure.afterReady, true);
+	}
+});
+
+test("in-flight answers from an exited child cannot reopen its update window or reattach it", async (t) => {
+	const { m, child } = readyChild();
+	m.desktopToken = "synthetic";
+	const late = Promise.withResolvers();
+	t.mock.method(globalThis, "fetch", async (url) => {
+		await late.promise;
+		return String(url).endsWith("/health")
+			? Response.json({ result: { instance_id: "test", pid: child.pid } })
+			: Response.json({ detail: { code: "serve_reloading" } }, { status: 503 });
+	});
+	const tick = m.checkBackendHealth();
+	const read = m.requestDesktop({ op: "sessions.list", limit: 1 });
+	const media = m.requestDesktopMedia(
+		{ op: "speech.create", request: { text: "test" } },
+		null,
+	);
+	child.emit("exit", 1, null);
+	late.resolve();
+	await tick;
+	assert.equal((await read).status, 503);
+	assert.equal((await media).code, "transient.server-updating");
+	const { state, updating, lastTransportAt } = m.getStatusSnapshot();
+	assert.deepEqual(
+		[state, updating, lastTransportAt],
+		["detached", false, null],
+	);
+});
+
 test("stale exit/timer and reused PID never clear or signal replacement", async () => {
 	const m = await manager();
 	m.shutdownTimeoutMs = { normal: 15, restart: 15, force: 15 };
