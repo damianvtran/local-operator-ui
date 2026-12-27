@@ -91,6 +91,8 @@ try {
 }
 const {
 	ASK_ATTEST_BOUND_MS,
+	ASK_ATTEST_DIAL_CAP_MS,
+	ASK_ATTEST_MAX_DIALS,
 	ASK_ENGAGE_BEAT_MS,
 	ASK_INPUT_WINDOW_MS,
 	AskListenerWarmer,
@@ -516,14 +518,21 @@ async function submitAll(
 	const ids = Array.from({ length: count }, (_, n) => `a-000${n}`);
 	const outcomes = [];
 	const sentAt = [];
+	const charged = Array.from({ length: count }, () => 0);
 	const rig = app({
 		readAsks: async () => {
 			rig.input.clock.ms += readMs;
 			return listed(...ids.map((id) => askRow({ ask_id: id })));
 		},
 		attest: async (_path, frame) => {
-			const { ms, failure = null } = proof(ids.indexOf(frame.ask_id));
-			rig.input.clock.ms += ms;
+			const n = ids.indexOf(frame.ask_id);
+			const { ms, failure = null } = proof(n);
+			// One ask's proof budget is shared by its retries: the whole bound caps
+			// the proof of an ask, so retries after a timeout do not multiply the
+			// elapsed bound on the rig's clock.
+			const delta = Math.max(0, ms - charged[n]);
+			charged[n] = Math.max(charged[n], ms);
+			rig.input.clock.ms += delta;
 			if (failure === null) outcomes.push(frame.ask_id);
 			return failure;
 		},
@@ -563,6 +572,8 @@ test("Submit all: a slow first proof outlives the press, and every later ask is 
 test("Submit all: the largest real batch fits the cap with headroom even when the first proof uses the whole bound and each read costs a round trip", async () => {
 	for (const readMs of [0, 50, 90, 200]) {
 		const { ids, proven, sentAt } = await submitAll(5, {
+			// Ask 0 times out on EVERY dial (never proven); its whole-bound proof
+			// latency is charged once on the rig clock via `charged` above.
 			proof: (n) =>
 				n === 0 ? { ms: ASK_ATTEST_BOUND_MS, failure: "timeout" } : { ms: 500 },
 			readMs,
@@ -576,8 +587,13 @@ test("Submit all: the largest real batch fits the cap with headroom even when th
 });
 
 test("Submit all: the cap is the press's, so an endless batch cannot renew it", async () => {
+	// 3 s later proofs (3.62 s steps after a 7.6 s first forward) cross the 32 s
+	// ASK_PRESS_CAP_MS at the 9th Send (`sentAt[7]` 29.36 s, `sentAt[8]` 32.98 s)
+	// while every Send still lands 20 ms after the last forward (inside the 1 s
+	// batch gap) and `sentAt[2]` is past the 5 s input window: only the press's
+	// original time refuses the tail, never a renewed carry or the batch gap.
 	const long = await submitAll(9, {
-		proof: (n) => ({ ms: n === 0 ? 7_000 : 1_000 }),
+		proof: (n) => ({ ms: n === 0 ? 7_000 : 3_000 }),
 	});
 	const covered = long.ids.filter((_, n) => long.sentAt[n] <= ASK_PRESS_CAP_MS);
 	assert.deepEqual(long.proven, covered);
@@ -944,6 +960,421 @@ test("no listener: a session that cannot be started, or no way to start one, sen
 		await assertSentPlain(rig, String(ensureListener));
 		assert.equal(rig.logs.length, 1);
 	}
+});
+
+/* ------------------------------------- cold attach retry (a-ff11) */
+
+test("cold-attach budgets: 20 s bound, 14 s per-dial cap, 3 dials, 32 s press cap, 45 s renderer timeout", () => {
+	assert.equal(ASK_ATTEST_BOUND_MS, 20_000);
+	assert.equal(ASK_ATTEST_DIAL_CAP_MS, 14_000);
+	assert.equal(ASK_ATTEST_MAX_DIALS, 3);
+	// A max-length first dial leaves >= 6 s of the bound for a warm retry (~0.5-2 s).
+	assert.ok(ASK_ATTEST_BOUND_MS - ASK_ATTEST_DIAL_CAP_MS >= 5_000);
+	assert.equal(ASK_PRESS_CAP_MS, ASK_ATTEST_BOUND_MS + 12_000);
+	assert.equal(ASK_PRESS_CAP_MS, 32_000);
+	// Renderer: DESKTOP_CONTROL_DEADLINE_MS 20 s + margin 5 s + ASK_ATTEST_BOUND_MS 20 s.
+	assert.equal(desktopRequestTimeoutMs(plainSend()), 45_000);
+});
+
+test("a-ff11 over a real socket: inherited ask at cold attach retries a silent first socket and attests before forward", async () => {
+	const dir = join(scratch, "run", "attest");
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const path = join(dir, `${SID}.sock`);
+	rmSync(path, { force: true });
+	const events = [];
+	const sockets = new Set();
+	let connections = 0;
+	const server = createServer((socket) => {
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
+		socket.on("error", () => {});
+		const index = connections++;
+		socket.setEncoding("utf8");
+		let buffer = "";
+		// Connection 0 never gets a greeting inside its per-dial budget: the cold
+		// signature check runs on accept before core writes `{"ok":true}`.
+		if (index > 0) socket.write(`${JSON.stringify({ ok: true })}\n`);
+		socket.on("data", (chunk) => {
+			buffer += chunk;
+			let at = buffer.indexOf("\n");
+			while (at >= 0) {
+				const line = buffer.slice(0, at);
+				buffer = buffer.slice(at + 1);
+				const frame = JSON.parse(line);
+				assert.equal(frame.op, "ask_attest");
+				events.push("attest-frame");
+				socket.write(`${JSON.stringify({ ok: true })}\n`);
+				at = buffer.indexOf("\n");
+			}
+		});
+	});
+	await new Promise((resolve) => server.listen(path, resolve));
+	try {
+		const body = plainSend({ askId: "a-ff11" });
+		const rig = app({
+			attest: undefined, // the real dialAttest against the real AF_UNIX socket
+			dialCapMs: 150, // cut dial 1's cold greeting wait in 150 ms, not 14 s
+			boundMs: 600,
+			readAsks: async () => listed(askRow({ ask_id: "a-ff11" })),
+			// Core's rule: consent only when the frame landed BEFORE ask_respond.
+			forward: async () => {
+				assert.deepEqual(
+					events,
+					["attest-frame"],
+					"forward was not called before attestation finished",
+				);
+				events.push("forward");
+				return {
+					status: 200,
+					body: {
+						result: { consent_bearing: events.includes("attest-frame") },
+					},
+				};
+			},
+		});
+		const response = await rig.send(body);
+		assert.equal(response.status, 200);
+		assert.equal(response.body.result.consent_bearing, true);
+		assert.equal(
+			connections,
+			2,
+			"dial 1 timed out on the cold listener; dial 2 connected",
+		);
+		assert.deepEqual(
+			events,
+			["attest-frame", "forward"],
+			"the ask_attest frame arrived over the socket before forward ran",
+		);
+		assert.deepEqual(rig.forwarded, [body], "forwarded once, exact body");
+		assert.deepEqual(rig.logs, [], "no 'does not count as consent' warning");
+	} finally {
+		for (const socket of sockets) socket.destroy();
+		await new Promise((resolve) => server.close(resolve));
+		rmSync(path, { force: true });
+	}
+});
+
+test("a-ff11 with default boundMs: ~12.6 s cold verify timeout or per-dial cut is retried and a fast warm retry proves it", async () => {
+	for (const [label, firstMs, retryMs] of [
+		["dial 1 times out after ~12.6 s of cold verify latency", 12_600, 400],
+		["cold verify outlives dial 1's per-dial cut", null, 600],
+	]) {
+		const timeouts = [];
+		const frames = [];
+		let proven = false;
+		const rig = app({
+			// Default boundMs and default per-dial cap (no overrides).
+			attest: async (_path, frame, options) => {
+				const n = timeouts.length;
+				timeouts.push(options.timeoutMs);
+				frames.push(frame);
+				rig.order.push("attest");
+				if (n === 0) {
+					// Cold verify ~12.6 s hits a socket timeout, or runs longer than
+					// dial 1's `timeoutMs` cut and finishes on core's single-flight.
+					rig.input.clock.ms += firstMs ?? options.timeoutMs;
+					return "timeout";
+				}
+				// The runtime's _static_cache / in-flight check is now warm.
+				rig.input.clock.ms += retryMs;
+				proven = true;
+				return null;
+			},
+			forward: async () => ({
+				status: 200,
+				body: { result: { consent_bearing: proven } },
+			}),
+		});
+		const response = await rig.send(plainSend());
+		assert.equal(
+			response.body.result.consent_bearing,
+			true,
+			`${label}: consent-bearing`,
+		);
+		assert.equal(timeouts.length, 2, `${label}: exactly two dials`);
+		assert.ok(
+			timeouts[0] > 0 &&
+				timeouts[0] <= ASK_ATTEST_DIAL_CAP_MS &&
+				timeouts[0] < ASK_ATTEST_BOUND_MS,
+			`${label}: first dial timeoutMs ${timeouts[0]} within per-dial cap`,
+		);
+		assert.ok(
+			timeouts[1] > 0 && timeouts[1] <= ASK_ATTEST_DIAL_CAP_MS,
+			`${label}: retry still had budget (${timeouts[1]} ms)`,
+		);
+		assert.deepEqual(rig.order, ["attest", "attest", "forward"], label);
+		assert.deepEqual(rig.forwarded, [plainSend()], label);
+		assert.deepEqual(rig.logs, [], `${label}: nothing logged`);
+		assert.deepEqual(frames[1], frames[0], "same frame on the retry");
+	}
+});
+
+test("per-dial timeoutMs is min(remaining bound, per-dial cap), never the whole bound", async () => {
+	const seen = [];
+	const rig = app({
+		receipt: false,
+		attest: async (_path, _frame, options) => {
+			seen.push(options.timeoutMs);
+			return "timeout";
+		},
+	});
+	await rig.send(plainSend());
+	assert.equal(seen.length, ASK_ATTEST_MAX_DIALS);
+	assert.ok(
+		seen[0] <= ASK_ATTEST_DIAL_CAP_MS && seen[0] < ASK_ATTEST_BOUND_MS,
+		`first timeoutMs ${seen[0]} strictly below bound`,
+	);
+	assert.ok(seen[1] > 0, `retry still has budget: ${seen[1]}`);
+
+	const small = [];
+	const smallBound = app({
+		boundMs: 500,
+		receipt: false,
+		attest: async (_path, _frame, options) => {
+			small.push(options.timeoutMs);
+			return "timeout";
+		},
+	});
+	await smallBound.send(plainSend());
+	assert.ok(small.length >= 1);
+	for (const ms of small)
+		assert.ok(ms > 0 && ms <= 500, `bounded by small bound: ${ms}`);
+});
+
+test("persistent timeout dials exactly 3 times inside ASK_ATTEST_BOUND_MS and forwards exact body once", async () => {
+	const timeouts = [];
+	const rig = app({
+		// Default boundMs (20 s); per-dial cap scaled down so real timers advance
+		// realistically without a 20 s real-time test.
+		dialCapMs: 40,
+		receipt: false,
+		attest: (_path, _frame, options) => {
+			timeouts.push(options.timeoutMs);
+			return new Promise((resolve) =>
+				setTimeout(() => resolve("timeout"), options.timeoutMs),
+			);
+		},
+	});
+	const started = performance.now();
+	const response = await rig.send(plainSend());
+	const took = performance.now() - started;
+	assert.equal(response.status, 200);
+	assert.equal(timeouts.length, 3, "exactly 3 dials, never an unbounded loop");
+	assert.ok(
+		timeouts.every((ms) => ms > 0 && ms <= 40),
+		`each dial capped at 40 ms: ${timeouts}`,
+	);
+	assert.equal(ASK_ATTEST_MAX_DIALS, 3);
+	assert.ok(took < ASK_ATTEST_BOUND_MS, `finished inside bound: ${took} ms`);
+	assert.ok(took < 2_000, `all 3 timeouts fit well inside 2 s: ${took} ms`);
+	assert.deepEqual(rig.forwarded, [plainSend()]);
+	assert.equal(rig.logs.length, 1);
+	assert.match(rig.logs[0], /does not count as consent \(timeout\)/);
+});
+
+test("persistent listener_unavailable dials at most 3 times, honours ensureListener, and forwards once", async () => {
+	let dials = 0;
+	let engages = 0;
+	const rig = app({
+		receipt: false,
+		attest: async () => {
+			dials += 1;
+			return "listener_unavailable";
+		},
+		ensureListener: async () => {
+			engages += 1;
+			return true;
+		},
+	});
+	const started = performance.now();
+	await rig.send(plainSend());
+	const took = performance.now() - started;
+	assert.equal(dials, 3, "exactly 3 dials total");
+	assert.equal(engages, 2, "ensureListener before dials 2 and 3 only");
+	assert.ok(took < ASK_ATTEST_BOUND_MS && took < 1_000, `took ${took} ms`);
+	assert.deepEqual(rig.forwarded, [plainSend()]);
+	assert.match(rig.logs[0], /\(listener_unavailable\)/);
+
+	// When engage says no runtime came up, honour that at once as before.
+	let refusedDials = 0;
+	const failsEngage = app({
+		receipt: false,
+		attest: async () => {
+			refusedDials += 1;
+			return "listener_unavailable";
+		},
+		ensureListener: async () => false,
+	});
+	await failsEngage.send(plainSend());
+	assert.equal(
+		refusedDials,
+		1,
+		"no re-dial after ensureListener returned false",
+	);
+	assert.deepEqual(failsEngage.forwarded, [plainSend()]);
+	assert.match(failsEngage.logs[0], /\(runtime_not_started\)/);
+});
+
+test("only timeout and listener_unavailable retry; refusal verdicts do not", async () => {
+	for (const failure of ["listener_refused", "frame_refused"]) {
+		let dials = 0;
+		const rig = app({
+			receipt: false,
+			attest: async () => {
+				dials += 1;
+				return failure;
+			},
+		});
+		await rig.send(plainSend());
+		assert.equal(dials, 1, failure);
+		assert.deepEqual(rig.forwarded, [plainSend()]);
+		assert.ok(rig.logs[0].includes(`(${failure})`), rig.logs[0]);
+	}
+});
+
+test("gate refusal between a failed dial and its retry stops attestation before any further dial", async () => {
+	for (const [patch, expected] of [
+		[win({ focused: false }), "window_not_focused"],
+		[win({ devToolsOpened: true }), "devtools_open"],
+	]) {
+		for (const viaEngage of [false, true]) {
+			let facts = person();
+			let dials = 0;
+			let engages = 0;
+			const failFirst = () => {
+				facts = { ...person(), ...patch };
+			};
+			const rig = app({
+				facts: () => facts,
+				receipt: false,
+				attest: async () => {
+					dials += 1;
+					if (!viaEngage && dials === 1) failFirst();
+					return viaEngage ? "listener_unavailable" : "timeout";
+				},
+				ensureListener: async () => {
+					engages += 1;
+					if (viaEngage) failFirst();
+					return true;
+				},
+			});
+			await rig.send(plainSend());
+			assert.equal(dials, 1, `${expected}, viaEngage=${viaEngage}`);
+			assert.equal(engages, viaEngage ? 1 : 0);
+			assert.deepEqual(rig.forwarded, [plainSend()]);
+			assert.ok(rig.logs[0].includes(`(${expected})`), rig.logs[0]);
+		}
+	}
+});
+
+test("document change between a failed dial and its retry stops attestation with document_changed", async () => {
+	for (const change of [{ generation: 1 }, { frameToken: "frame-token-b" }]) {
+		let document = mainDocument();
+		let dials = 0;
+		const rig = app({
+			document: () => document,
+			receipt: false,
+			attest: async () => {
+				dials += 1;
+				document = mainDocument(change);
+				return "timeout";
+			},
+		});
+		await rig.send(plainSend());
+		assert.equal(dials, 1, JSON.stringify(change));
+		assert.deepEqual(rig.forwarded, [plainSend()]);
+		assert.match(rig.logs[0], /\(document_changed\)/);
+	}
+});
+
+test("press, secret and closed-ask refusals attest zero times and return immediately (no 20 s burn)", async () => {
+	const noPress = app({ press: false });
+	let started = performance.now();
+	await assertSentPlain(noPress, "no press");
+	assert.ok(performance.now() - started < 1_000);
+	assert.equal(noPress.reads.asks, 0);
+
+	const noActivation = app({ userActivation: async () => false });
+	started = performance.now();
+	await assertSentPlain(noActivation, "no user activation");
+	assert.ok(performance.now() - started < 1_000);
+
+	const secretBody = plainSend({
+		answers: { q1: [DELETE_IT], pw: ["hunter2-value"] },
+	});
+	const secret = app({ receipt: false });
+	started = performance.now();
+	await assertSentPlain(secret, "secret ask", secretBody);
+	assert.ok(performance.now() - started < 1_000);
+	assert.match(secret.logs[0], /\(secret_answer\)/);
+
+	const closed = app({
+		receipt: false,
+		readAsks: async () => listed(),
+	});
+	started = performance.now();
+	await assertSentPlain(closed, "closed ask");
+	assert.ok(performance.now() - started < 1_000);
+	assert.match(closed.logs[0], /\(ask_closed\)/);
+});
+
+test("forwardWaiting during a cold first dial starts no retry and forwards once", async () => {
+	let finishFirst;
+	let dials = 0;
+	const rig = app({
+		receipt: false,
+		attest: () => {
+			dials += 1;
+			return new Promise((resolve) => {
+				finishFirst = resolve;
+			});
+		},
+	});
+	const sent = rig.send(plainSend());
+	while (dials === 0) await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(rig.forwarded, [], "held while the first dial is in flight");
+	rig.prover.forwardWaiting();
+	for (let n = 0; n < 20; n++) await null;
+	assert.deepEqual(rig.forwarded, [plainSend()], "forwarded once on quit");
+	assert.match(rig.logs[0], /\(app_quitting\)/);
+	finishFirst("timeout"); // the abandoned dial settles late, after the forward
+	for (let n = 0; n < 20; n++) await null;
+	assert.equal(dials, 1, "no retry dial started after abort");
+	assert.deepEqual(
+		rig.forwarded,
+		[plainSend()],
+		"still forwarded exactly once",
+	);
+	assert.equal((await sent).status, 200);
+});
+
+test("forwardWaiting during ensureListener starts no further dial and forwards once", async () => {
+	let finishEngage;
+	let dials = 0;
+	let engages = 0;
+	const rig = app({
+		receipt: false,
+		attest: async () => {
+			dials += 1;
+			return "listener_unavailable";
+		},
+		ensureListener: () => {
+			engages += 1;
+			return new Promise((resolve) => {
+				finishEngage = () => resolve(true);
+			});
+		},
+	});
+	const sent = rig.send(plainSend());
+	while (engages === 0) await new Promise((resolve) => setImmediate(resolve));
+	rig.prover.forwardWaiting();
+	for (let n = 0; n < 20; n++) await null;
+	assert.deepEqual(rig.forwarded, [plainSend()]);
+	finishEngage();
+	for (let n = 0; n < 20; n++) await null;
+	assert.equal(dials, 1, "ensureListener finishing after abort never re-dials");
+	assert.deepEqual(rig.forwarded, [plainSend()]);
+	assert.equal((await sent).status, 200);
 });
 
 /* ------------------------------------------------------------- never gates */
