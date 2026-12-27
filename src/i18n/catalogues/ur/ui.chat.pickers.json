@@ -790,6 +790,6 @@
 	"ui.chat.pickers.slash.row_slot.needs_value": "قدر درکار ہے",
 	"ui.chat.pickers.slash.unknown_command": "نامعلوم کمانڈ /{command}۔ مکمل فہرست کے لیے / ٹائپ کریں۔",
 	"ui.chat.pickers.slash.unknown_command_suggest": "نامعلوم کمانڈ /{command}۔ کیا آپ کا مطلب {suggestions} تھا؟ مکمل فہرست کے لیے / ٹائپ کریں۔",
-	"ui.chat.pickers.usage_view.runout_eta": "~{value} میں ختم",
+	"ui.chat.pickers.usage_view.runout_eta": "ختم تک ~{value}",
 	"ui.chat.pickers.usage_view.runout_hint": "موجودہ استعمال کی رفتار پر کوٹہ ختم ہونے کا تخمینی وقت، ری سیٹ کا وقت نہیں"
 }

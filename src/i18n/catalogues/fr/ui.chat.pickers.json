@@ -790,6 +790,6 @@
 	"ui.chat.pickers.slash.row_slot.needs_value": "valeur requise",
 	"ui.chat.pickers.slash.unknown_command": "Commande inconnue /{command}. Saisissez / pour la liste complète.",
 	"ui.chat.pickers.slash.unknown_command_suggest": "Commande inconnue /{command}. Vouliez-vous dire {suggestions} ? Saisissez / pour la liste complète.",
-	"ui.chat.pickers.usage_view.runout_eta": "épuisé ~{value}",
+	"ui.chat.pickers.usage_view.runout_eta": "dans ~{value}",
 	"ui.chat.pickers.usage_view.runout_hint": "Temps prévu jusqu’à épuisement du quota au rythme actuel, et non l’heure de réinitialisation"
 }

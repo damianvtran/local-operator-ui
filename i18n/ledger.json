@@ -8232,13 +8232,13 @@
 			"locale": "es",
 			"namespace": "ui.chat.pickers",
 			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
-			"target_sha256": "052c02406372ad4ac8b7823f3a1b20fc8b7b382057d2309f54e5c35075f305f8",
+			"target_sha256": "cb44c991c669e24f803a0810d75933c325808bb8992c0ff0716c52bcc9a4dc5f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-27",
 				"instance": "i18n-translator-runout-r1-es",
-				"note": "Translated 2 new usage_view quota run-out keys; compact 'agotada ~' lead-in sized for the 104px mono column ('se agota ~' is 106px). Awaiting independent i18n-auditor pass."
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [],
 			"status": "pending",
@@ -31716,13 +31716,13 @@
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
 			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
-			"target_sha256": "d13d67cda942782071d93017769111adb7adeb9df6f8f314a2eb005b16933443",
+			"target_sha256": "38c466911ca62881a6d8b214390c0e8941347f02275a4c617c76f8e4f5b01223",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-27",
 				"instance": "i18n-translator-runout-r1-fr",
-				"note": "Translated 2 new usage_view quota run-out keys; compact 'épuisé ~' lead-in sized for the 104px mono column ('épuisé dans ~' would be 126px). Awaiting independent i18n-auditor pass."
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [],
 			"status": "pending",
@@ -102497,13 +102497,13 @@
 			"locale": "ur",
 			"namespace": "ui.chat.pickers",
 			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
-			"target_sha256": "f560ba21423c4afa9f516f227376482c866b370dc531bfd6546f62c0bcdafbe4",
+			"target_sha256": "192f76af45ab8aa3f2a508dd0a8d5267e254d91d2d0e50eea4c29ec0f72c2b72",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-27",
 				"instance": "i18n-translator-runout-r1-ur",
-				"note": "Translated 2 new usage_view quota run-out keys; '~{value} میں ختم' keeps logical ~ before {value} (FSI/PDI runtime), zero bidi marks, ~88px in 104px slot. Awaiting independent i18n-auditor pass."
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [],
 			"status": "pending",
@@ -125937,13 +125937,13 @@
 			"locale": "vi",
 			"namespace": "ui.chat.pickers",
 			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
-			"target_sha256": "55d7cd584fd714b1456c6ba5c46e79de667b3f3a53b0535f858cf5f3c70fec7f",
+			"target_sha256": "803056fb7cfaae5cb5ec34d5b80a049881b53045d39cc722d3b4c2b756aa8d50",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-27",
 				"instance": "i18n-translator-runout-r1-vi",
-				"note": "Translated 2 new usage_view quota run-out keys; 'hết sau ~{value}' parallels 'đặt lại sau' and fits 104px (~98.5px at 12d18h). Awaiting independent i18n-auditor pass."
+				"note": "Translator audit remediation: applied auditor-verified capitalization fix for runout_hint."
 			},
 			"auditors": [],
 			"status": "pending",
@@ -171592,13 +171592,13 @@
 			"locale": "ar",
 			"namespace": "ui.chat.pickers",
 			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
-			"target_sha256": "407a3ae8db85d3fc6f3746d755b0e2f4057aec225a0394c89854f42144e9c3e8",
+			"target_sha256": "ea126113f34b8d90c42a5a9fafe229519707fc89a079f435f02abec3417fac11",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
 				"date": "2026-12-27",
 				"instance": "i18n-translator-runout-r1-ar",
-				"note": "Translated 2 new usage_view quota run-out keys; 'تنفد بعد ~{value}' parallels 'تتجدد بعد', zero bidi marks, ~87px in 104px slot. Awaiting independent i18n-auditor pass."
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [],
 			"status": "pending",

@@ -791,5 +791,5 @@
 	"ui.chat.pickers.slash.unknown_command": "Lệnh /{command} không xác định. Nhập / để xem đầy đủ danh sách.",
 	"ui.chat.pickers.slash.unknown_command_suggest": "Lệnh /{command} không xác định. Ý bạn là {suggestions}? Nhập / để xem đầy đủ danh sách.",
 	"ui.chat.pickers.usage_view.runout_eta": "hết sau ~{value}",
-	"ui.chat.pickers.usage_view.runout_hint": "thời gian dự kiến đến khi hết hạn mức theo tốc độ tiêu hao hiện tại, không phải thời điểm đặt lại"
+	"ui.chat.pickers.usage_view.runout_hint": "Thời gian dự kiến đến khi hết hạn mức theo tốc độ tiêu hao hiện tại, không phải thời điểm đặt lại"
 }

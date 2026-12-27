@@ -790,6 +790,6 @@
 	"ui.chat.pickers.slash.row_slot.needs_value": "necesita un valor",
 	"ui.chat.pickers.slash.unknown_command": "Comando desconocido /{command}. Escribe / para ver la lista completa.",
 	"ui.chat.pickers.slash.unknown_command_suggest": "Comando desconocido /{command}. ¿Querías decir {suggestions}? Escribe / para ver la lista completa.",
-	"ui.chat.pickers.usage_view.runout_eta": "agotada ~{value}",
+	"ui.chat.pickers.usage_view.runout_eta": "acaba ~{value}",
 	"ui.chat.pickers.usage_view.runout_hint": "Tiempo previsto hasta que se agote la cuota al ritmo actual, no el tiempo de restablecimiento"
 }
