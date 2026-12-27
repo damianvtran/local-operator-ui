@@ -554,17 +554,23 @@ export const ProviderBlockView: FC<{
 	const busy = resetState.phase === "busy";
 	const credits = block.report.resets_available ?? 0;
 	/* Bind the estimated rate to the spend stream it estimates, never to an
-	 * adjacent balance or lifetime `Total spend` row. Account scope prefers
-	 * Radient's own `user-spend` and otherwise the first row carrying spend
-	 * context (`detail`, e.g. DeepSeek's paid/granted balance split); an unknown
-	 * anchor falls back below the list rather than guessing a row. */
+	 * adjacent balance or lifetime `Total spend` row. Key scope prefers
+	 * OpenRouter's `openrouter:spend` then Radient's `radient:key-spend`, and
+	 * otherwise the first row with a stable `:key-spend` id suffix. Account
+	 * scope prefers Radient's own `user-spend` and otherwise the first row
+	 * carrying spend context (`detail`, e.g. DeepSeek's paid/granted balance
+	 * split); an unknown anchor falls back below the list rather than guessing
+	 * a row. */
 	const runRateAnchorId = (() => {
 		if (!block.spendRunRate) return null;
 		const ids = new Set(block.rows.map((r) => r.limit.id));
 		if (block.spendRunRate.scope === "key") {
 			if (ids.has("openrouter:spend")) return "openrouter:spend";
 			if (ids.has("radient:key-spend")) return "radient:key-spend";
-			return null; // fallback at bottom of rows
+			const keySpend = block.rows.find((r) =>
+				r.limit.id.endsWith(":key-spend"),
+			);
+			return keySpend ? keySpend.limit.id : null; // fallback at bottom of rows
 		}
 		if (ids.has("radient:user-spend")) return "radient:user-spend";
 		const firstDetail = block.rows.find((r) => r.detail !== "");
