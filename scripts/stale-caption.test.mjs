@@ -154,6 +154,7 @@ function renderPane({
 	missing = false,
 	remote = false,
 	records = RECORDS,
+	isSmallView = false,
 	awaitingHydration = false,
 	hydrationProven = true,
 	status = "live",
@@ -176,7 +177,7 @@ function renderPane({
 				loadingOlder,
 				onLoadOlder: async () => true,
 				containerRef: { current: null },
-				isSmallView: false,
+				isSmallView,
 				status,
 				hydrated: true,
 				stale,
@@ -310,6 +311,82 @@ test("the caption sits in the foot slot, the row reserved for the working line",
 		"and it is empty of the caption",
 	);
 });
+
+const toolRecord = (id) => ({
+	kind: "tool",
+	id,
+	ts: TS,
+	toolCallId: id,
+	toolName: "bash",
+	intent: "Auditing untracked files",
+	args: { command: "git status --short" },
+	phase: "done",
+	argumentBytes: 20,
+	output: "ok",
+	isError: false,
+	durationS: 0.3,
+	startedAt: null,
+	images: [],
+	added: 0,
+	removed: 0,
+	diff: null,
+	stopped: false,
+});
+
+const BAR_TAIL_RECORDS = [
+	RECORDS[0],
+	toolRecord("tool:1"),
+	toolRecord("tool:2"),
+	toolRecord("tool:3"),
+];
+
+for (const [label, records] of [
+	["assistant group tail", RECORDS],
+	["terminal bar tail", BAR_TAIL_RECORDS],
+]) {
+	for (const isSmallView of [false, true]) {
+		test(`the caption's foot slot keeps real gap above and never cancels pb-4 below (${label}, small: ${isSmallView})`, () => {
+			const markup = renderPane({
+				stale: true,
+				records,
+				isSmallView,
+			});
+			const footTag =
+				markup.match(
+					/<div data-lo-transcript-foot="true" class="([^"]*)"/,
+				)?.[1] ?? "";
+			assert.ok(footTag, "foot slot rendered");
+			const tokens = footTag.split(/\s+/);
+			assert.ok(
+				tokens.includes("mt-3"),
+				`item-tier top gap on the caption's slot (not 0px below a bar): got \`${footTag}\``,
+			);
+			for (const banned of ["-mb-4", "h-4", "leading-4", "justify-center"]) {
+				assert.ok(
+					!tokens.includes(banned),
+					`foot slot must not carry \`${banned}\` (no eating pb-4, no 16px slot, no re-centring): \`${footTag}\``,
+				);
+			}
+			assert.ok(
+				!footTag.includes("leading-4"),
+				"no forced leading override on the pill",
+			);
+			assert.match(
+				markup,
+				/data-lo-canonical-transcript="true"[^>]*class="[^"]*\bpb-4\b/,
+				"scroller pb-4 bottom inset stays constant",
+			);
+			const captionClass =
+				markup.match(
+					/<div data-lo-stale-caption="true" class="([^"]*)">/,
+				)?.[1] ?? "";
+			assert.ok(
+				captionClass.split(/\s+/).includes("shrink-0"),
+				`caption wrapper cannot flex-shrink below content height: got \`${captionClass}\``,
+			);
+		});
+	}
+}
 
 test("the caption is the shared loading indicator, set in the reading face", () => {
 	// A sentence about state is not machine output: the foot slot's own

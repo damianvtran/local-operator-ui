@@ -82,10 +82,12 @@ import type { FC } from "react";
  * still clears 4.5:1 in every palette (the contract asserts it on the pill's
  * composite over `canvas`, `surface` and `elevated`). Short, sentence case, trailing ellipsis.
  *
- * NO HEIGHT OF ITS OWN. The row is `text-meta` (12px x 1.45 = 17.4px) and the
- * spinner is 16px centred beside it. The pill adds only horizontal padding.
- * Below a terminal tool bar, the scroller's bottom inset is exactly one spinner
- * high: use the same leading there without shrinking the type or the mark.
+ * NO HEIGHT OF ITS OWN. The row is one natural `text-meta` line (`--text-meta`
+ * 0.8125rem x 1.38 = 17.94px at the default font scale) and the spinner is 16px
+ * centred beside it. The pill adds only horizontal padding and keeps that
+ * natural line-height. In the transcript foot, callers place it in a fixed
+ * `h-8` (32px) status row under a `GAP` top margin, with the scroller's `pb-4`
+ * intact below — never inside a 16px `-mb-4` inset or with forced `leading-4`.
  *
  * STABLE ACROSS LABELS. A slot that moves from one loading state to another
  * (cold -> remote when the placement fact arrives) re-renders this same element

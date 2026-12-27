@@ -262,13 +262,48 @@ const hasBottomPadding = (container) =>
 		.querySelector("[data-lo-transcript-scroll]")
 		.classList.contains("pb-4");
 
-// The disclosure takes the activity row. Its foot fits the existing inset
-// without moving the bar or resizing the scrollport used by the prompt.
+// ONE reserved box per tail-row configuration: a GAP margin-top on the 4px ramp
+// and a fixed `h-8` status row, with the scroller's `pb-4` untouched below it.
+// The retired `-mb-4 h-4` bar inset ate the whole bottom inset, left 0px above
+// the caption and forced 16px leading onto the 17.94px `text-meta` pill.
+const assertFootBox = (container, gapClass = "mt-3") => {
+	const slot = footSlot(container);
+	assert.ok(slot, "the foot slot is mounted");
+	assert.ok(
+		hasBottomPadding(container),
+		"the scroller keeps its pb-4 bottom inset below the foot slot",
+	);
+	const tokens = new Set(slot.className.split(WHITESPACE));
+	assert.ok(
+		tokens.has(gapClass),
+		`the foot slot carries its item/turn gap on top: expected \`${gapClass}\`, got \`${slot.className}\``,
+	);
+	for (const banned of [
+		"-mb-4",
+		"h-4",
+		"leading-4",
+		"justify-center",
+		"[&_[data-lo-loading-pill]]:leading-4",
+	]) {
+		assert.ok(
+			!tokens.has(banned),
+			`the foot slot must not carry \`${banned}\` (inset cancellation, fixed 16px height or re-centring): \`${slot.className}\``,
+		);
+	}
+	const statusRow = slot.lastElementChild;
+	assert.ok(statusRow, "the foot slot ends in its status row");
+	const statusTokens = new Set(statusRow.className.split(WHITESPACE));
+	for (const token of ["h-8", "shrink-0", "items-center"]) {
+		assert.ok(
+			statusTokens.has(token),
+			`the status row keeps \`${token}\` so its 32px box never shrinks or grows: got \`${statusRow.className}\``,
+		);
+	}
+	return slot;
+};
+
 const assertBarInset = (container) => {
-	const classes = footSlot(container).classList;
-	assert.ok(hasBottomPadding(container));
-	assert.ok(classes.contains("h-4") && classes.contains("-mb-4"));
-	assert.ok(!classes.contains("min-h-8") && !classes.contains("mt-3"));
+	assertFootBox(container, "mt-3");
 };
 
 test("the idle pane reserves the working line's row", () => {
@@ -290,11 +325,21 @@ test("the idle pane reserves the working line's row", () => {
 	 */
 	assert.ok(hasBottomPadding(container));
 	const tokens = new Set(slot.className.split(WHITESPACE));
-	for (const token of ["mt-3", "min-h-8", "text-body-sm"])
+	for (const token of ["mt-3", "shrink-0", "text-body-sm"])
 		assert.ok(
 			tokens.has(token),
-			`the reserve fits a summary row on the item tier: expected \`${token}\` on the slot, got \`${slot.className}\``,
+			`the reserve carries the item-tier top gap and summary text tier on the slot: expected \`${token}\` on the slot, got \`${slot.className}\``,
 		);
+	assert.ok(
+		!tokens.has("-mb-4") && !tokens.has("h-4") && !tokens.has("justify-center"),
+	);
+	const statusRow = slot.firstElementChild;
+	assert.ok(
+		statusRow?.classList.contains("h-8") &&
+			statusRow.classList.contains("shrink-0") &&
+			statusRow.classList.contains("items-center"),
+		`the idle reserve's fixed 32px seat is its h-8 shrink-0 status row (separate from LiveTodoFoot flow): got \`${statusRow?.className}\``,
+	);
 	unmount();
 });
 
@@ -411,8 +456,14 @@ for (const isSmallView of [false, true]) {
 		const held = { isSmallView, stale: true, staleIndicatorDelayMs: 500 };
 		const { container, rerender, unmount } = mount(records, held);
 		t.after(unmount);
+		const invariantClass = footSlot(container).className;
 		const check = (variant = null, active = false) => {
 			assertBarInset(container);
+			assert.equal(
+				footSlot(container).className,
+				invariantClass,
+				"the bar-tail foot slot's box is invariant across hold, refresh, caption and work transitions",
+			);
 			const bar = container.querySelector("[data-turn-summary]");
 			assert.ok(bar?.querySelector("button[aria-expanded]"));
 			assert.equal(bar.hasAttribute("data-segment-active"), active);
@@ -425,10 +476,16 @@ for (const isSmallView of [false, true]) {
 			);
 			assert.equal(status?.dataset.loConversationLoading, variant);
 			assert.ok(status.querySelector("[data-lo-loading-pill]")?.textContent);
+			const captionBox = footSlot(container).querySelector(
+				"[data-lo-stale-caption]",
+			);
 			assert.ok(
-				footSlot(container).classList.contains(
-					"[&_[data-lo-loading-pill]]:leading-4",
-				),
+				captionBox?.classList.contains("shrink-0"),
+				"the caption wrapper cannot flex-shrink below its content height",
+			);
+			assert.ok(
+				!captionBox.className.includes("leading-4"),
+				"the caption keeps its natural text-meta leading (no forced leading-4)",
 			);
 		};
 		check(); // First cached frame, before the hold elapses.
@@ -460,7 +517,12 @@ for (const isSmallView of [false, true]) {
 			},
 		});
 		const slot = footSlot(container);
-		assert.ok(slot.classList.contains("min-h-8"));
+		assertFootBox(container, "mt-3");
+		assert.equal(
+			slot.className,
+			invariantClass,
+			"an unclaimed working line below a bar does not change the reserved box either",
+		);
 		assert.ok(slot.querySelector("[data-lo-working-line]"));
 		assert.ok(slot.querySelector("[data-lo-stale-caption] output"));
 		// Tailwind's max container query is strict; include the 480px pane floor.

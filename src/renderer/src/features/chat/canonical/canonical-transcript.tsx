@@ -191,7 +191,6 @@ import {
 	bridgeRowView as composeBridgeRowView,
 } from "../components/trace/bridge-row-model";
 import { CalmReceiptDisclosure } from "../components/trace/calm-receipt-disclosure";
-import { ACTIVITY_ROW_MIN_HEIGHT } from "../components/trace/intent-shimmer";
 import {
 	OPERATOR_ACTOR,
 	hubIdentity,
@@ -9649,10 +9648,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const activityBar = chatEntries[activityIndex];
 	const tailEntry = chatEntries.at(-1);
 	const footWorking = activityBar ? null : working;
-	// A terminal disclosure occupies the activity row even on the first cached
-	// paint. Only a separate working line needs another row below that bar.
-	const tailBarUsesFoot = tailEntry?.kind === "bar" && !footWorking;
-	// A new trace after a user row uses the same turn gap as the reserved foot.
+	// The foot slot's outer box depends ONLY on the tail row's configuration
+	// (user turn gap vs item gap), never on `working`, `footWorking`, `stale` or
+	// `showStaleCaption`. Deriving slot height from activity ownership made the
+	// reserved row oscillate between net-zero (`-mb-4 h-4`) and 44px outer flow
+	// on activity-bar dips during a single revalidation episode.
 	const footGap =
 		tailEntry?.kind === "group" && tailEntry.group.row.record.kind === "user"
 			? "turn"
@@ -11854,47 +11854,53 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						)}
 
 						{/*
-						 * THE FOOT SLOT IS RESERVED, NOT TOGGLED (operator report, 2026-09-27).
+						 * THE FOOT SLOT IS ONE RESERVED BOX PER TAIL ROW, IN EVERY STATE.
 						 *
 						 * "Sometimes the whole conversation including the leading edge shifts up
-						 * even though we're now in the scroll phase." Measured on the harness
-						 * (`scripts/scroll-shift-evidence.mjs`, a tall fixture at 1380x872):
-						 * while the transcript is anchored at the tail, this row MOUNTING moved
-						 * every settled row and the last row's bottom edge - the leading edge -
-						 * up 29.4px in one frame at the turn's start, and its unmount moved them
-						 * back down at the turn's end. The scroller is pinned at `scrollTop = 0`,
-						 * so anything that appears below the last row displaces the whole
-						 * conversation; the fix is that nothing appears: the line mounts into a
-						 * row that was already there.
+						 * even though we're now in the scroll phase" (operator, 2026-09-27) and
+						 * "the checking for new messages motif isn't properly spaced ... doesn't
+						 * jitter in place ... jitters against the very bottom" (operator, 2026-12-27).
 						 *
-						 * Reserve the same gap and height that the first activity bar uses.
-						 * When a bar takes that place at the very tail, it consumes the reserve:
-						 * keeping an empty slot after it would add a second row and move the
-						 * bottom-anchored conversation. Its caption fits in the scroller's
-						 * existing `pb-4`: `h-4 -mb-4` starts AFTER the disclosure and adds
-						 * no height to the column. Keep the padding itself constant: the
-						 * local prompt's 75% minimum is relative to that inner scrollport.
+						 * Geometry: `GAP[footGap]` top margin (`mt-3` = 12px item tier below a bar or
+						 * assistant prose, `mt-8` = 32px turn tier below a user row, matching the
+						 * first activity row's own gap) plus ONE fixed `h-8` (32px) status row below,
+						 * with NO negative margin-bottom. The scroller's `pb-4` (16px) stays fully
+						 * intact below the slot: caption bottom sits ~7px above the slot's bottom
+						 * edge, so the caption has >23px of air to the scroller's bottom edge and
+						 * >31px to the composer shelf at default band padding (measured at 1380x872).
+						 * Keep `pb-4` constant on the scroller: the local prompt's 75% minimum is
+						 * relative to that inner scrollport.
 						 *
-						 * This is the older-history slot's rule, one element down ("One
-						 * fixed-height slot for every state of both, so a state change above the
-						 * oldest row can never shift the conversation under the reader"), and it
-						 * is withheld on the same terms: the slot belongs to a CONVERSATION, not
-						 * to a turn, and the failure surfaces replace the rows rather than sit
-						 * above them. The settings hold is the third of those terms, for the
-						 * older-history slot's reason exactly: a working line speaks for the run
-						 * above it, and this pane has not painted that run yet.
+						 * Why not `-mb-4 h-4 [&_[data-lo-loading-pill]]:leading-4` (#2411): it placed
+						 * the caption flush against a tail bar (measured `captionTop - barBottom`
+						 * = 0px), ate all of `pb-4` with `-mb-4` so the caption's bottom sat AT or
+						 * past the scroller's bottom edge (measured -0.66px, 1.4px above the shelf
+						 * in the small view), squeezed the `text-meta` pill's 17.94px line box into
+						 * 16px `leading-4`, and still swapped to `mt-3 min-h-8` on `footWorking`
+						 * dips — a 44px outer-flow lurch of the bar and caption (measured 44px
+						 * max frame-to-frame `|Δtop|` over 4s while `stale` never cleared).
+						 * The reserve's no-shift-on-refresh goal still holds: the slot's box is
+						 * identical while idle, held, revalidating and working, so fast refreshes
+						 * change nothing and slow ones only change contents inside the 32px row.
+						 *
+						 * Why `LiveTodoFoot` sits OUTSIDE the status row in normal flow (no
+						 * `justify-center` on the outer column): its portal host and the `atFoot`
+						 * anchor are `display: contents`, so when the live plan's list lands in the
+						 * foot its `<section>` is a direct flex item here. A fixed-height
+						 * `justify-center` box centred that variable-height list WITH the caption,
+						 * re-centring the caption on every list change and overlapping neighbours.
+						 * Normal column flow puts todos above a `h-8 shrink-0` status row so the
+						 * caption's 32px seat never shares shrink or centring with the list.
+						 *
+						 * Withheld on the same terms as the older-history slot: it belongs to a
+						 * CONVERSATION with rows (`!missing && !holdFiltering`), not to a turn.
 						 */}
 						{transcript.records.length > 0 && !missing && !holdFiltering && (
 							<div
 								data-lo-transcript-foot={true}
 								className={cn(
-									tailBarUsesFoot
-										? "-mb-4 h-4 [&_[data-lo-loading-pill]]:leading-4"
-										: [
-												GAP[footGap][isSmallView ? 1 : 0],
-												ACTIVITY_ROW_MIN_HEIGHT,
-											],
-									"flex shrink-0 flex-col justify-center text-body-sm [overflow-anchor:none]",
+									GAP[footGap][isSmallView ? 1 : 0],
+									"flex shrink-0 flex-col text-body-sm [overflow-anchor:none]",
 								)}
 							>
 								{todos.current && (
@@ -11918,7 +11924,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 								    both statements in the reserved row, never in the message flow.
 								    A trace bar owns its activity above this slot; only a separate
 								    working line needs to share the width. */}
-								<div className="flex min-w-0 items-center gap-2">
+								<div className="flex h-8 min-w-0 shrink-0 items-center gap-2">
 									{footWorking && (
 										<WorkingLine
 											className="flex-1"
@@ -11944,7 +11950,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 											className={
 												footWorking
 													? "max-w-1/2 shrink-0 @max-[481px]/chatcol:[&_[data-lo-loading-pill]]:sr-only"
-													: "min-w-0"
+													: "min-w-0 shrink-0"
 											}
 										>
 											<ConversationLoadingIndicator
