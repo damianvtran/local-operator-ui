@@ -3,5 +3,9 @@
 	"ui.agents.pending_bulk.scope": "Accept all changes ready for approval, including those not shown.",
 	"ui.agents.pending_bulk.finish_editing": "Finish or cancel your edits before accepting all changes.",
 	"ui.agents.pending_bulk.accepted": "Accepted {count, plural, one {# change} other {# changes}}.",
-	"ui.agents.pending_bulk.unconfirmed": "Confirmed {accepted} of {total} changes. Review any changes still waiting before trying again."
+	"ui.agents.pending_bulk.unconfirmed": "Confirmed {accepted} of {total} changes. Review any changes still waiting before trying again.",
+	"ui.agents.pending_bulk.approve_untrusted": "Approve all ready changes, including untrusted-origin changes. Review diffs first if unsure.",
+	"ui.agents.pending_bulk.deny_scope": "Deny all changes still waiting for a decision, including out-of-date and untrusted-origin changes.",
+	"ui.agents.pending_bulk.denied": "Denied {count, plural, one {# change} other {# changes}}.",
+	"ui.agents.pending_bulk.deny_unconfirmed": "Denied {denied} of {total} changes. Review any changes still waiting before trying again."
 }

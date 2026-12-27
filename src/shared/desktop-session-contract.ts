@@ -876,6 +876,15 @@ export type PendingDesktopGate = {
 	 */
 	bridge_notice?: string;
 	/**
+	 * Profile proposal ids bound to this gate (`pp_...`), for single and batch
+	 * profile-proposal approval cards on cores that publish them.
+	 *
+	 * ADDITIVE and OPTIONAL: absent on older cores (and on gates not bound to a
+	 * proposal), where clients fall back to `parseProfileProposalCard` on
+	 * `detail` after lifting `bridge_notice`.
+	 */
+	profile_proposal_ids?: string[];
+	/**
 	 * The session's display name, for the notification banner only.
 	 *
 	 * ADDITIVE and OPTIONAL: absent on any backend older than the composed
@@ -3084,6 +3093,23 @@ export type DesktopFeedFrame =
 			seq: number;
 			type: "gap";
 			payload: { reason: string; subscription_id: string };
+	  }
+	/**
+	 * The profile-proposal store changed in ANY process (proposal doorbell on
+	 * `GET /v1/desktop/events`).
+	 *
+	 * A LEVEL, not a notification, like `catalogue` and `authoring`: machine-wide
+	 * (no required `session_id`), invalidation only. Main already forwards every
+	 * non-heartbeat, non-notification feed frame verbatim on `desktop-feed-frame`;
+	 * renderers invalidate their proposal list/badge queries on it and ignore it
+	 * in `DesktopNotifier`.
+	 */
+	| {
+			epoch: string;
+			seq: number;
+			type: "profile_proposals";
+			session_id?: string | null;
+			payload?: { changed?: boolean };
 	  };
 
 /** The outer bridge cursor a desktop frame carries, as the client records it. */

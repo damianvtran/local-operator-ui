@@ -3327,6 +3327,21 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		 * `desktopRequestSchema`, and the member form does not compile.
 		 */
 		.strict(),
+	/*
+	 * Batch gate answers (`features.session_answer_batch`): one round trip for
+	 * `Approve all` / `Deny all` over the snapshotted approval gates. Epoch is
+	 * required here because every item in a batch is a live gate (never a queued
+	 * ask), and `requestIds` mirrors the backend's 1..100 unique bound.
+	 */
+	z
+		.object({
+			op: z.literal("sessions.answerBatch"),
+			sessionId,
+			epoch: id,
+			requestIds: z.array(answerRequestId).min(1).max(100),
+			approved: z.boolean(),
+		})
+		.strict(),
 	z
 		.object({
 			op: z.literal("sessions.seen"),
@@ -6312,6 +6327,34 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			proposalId,
 			requestId,
 			note: z.string().max(2000).optional(),
+		})
+		.strict(),
+	/*
+	 * One batch decision per proposal on the click's snapshot (`requestId` is the
+	 * whole batch's idempotency key; core dedupes and CAS-checks per item and
+	 * reports per-item `ok` rather than aborting on one stale proposal).
+	 * `proposalId` uses the bounded opaque id rule rather than `proposalId`'s
+	 * path-segment hex pattern so callers are not split into two validators.
+	 */
+	z
+		.object({
+			op: z.literal("profileProposals.batchDecide"),
+			requestId,
+			decisions: z
+				.array(
+					z
+						.object({
+							proposalId: id,
+							action: z.enum(["accept", "reject"]),
+							after: z
+								.record(z.string().regex(/^[a-z][a-z0-9_]{0,63}$/), z.unknown())
+								.nullish(),
+							note: z.string().max(2000).nullish(),
+						})
+						.strict(),
+				)
+				.min(1)
+				.max(100),
 		})
 		.strict(),
 	z.object({ op: z.literal("approvals.list") }).strict(),
@@ -12367,6 +12410,28 @@ export function desktopEndpoint(request: DesktopRequest): {
 					...(request.note ? { note: request.note } : {}),
 				},
 			};
+		case "profileProposals.batchDecide":
+			return {
+				path: "/v1/desktop/profile-proposals/batch",
+				method: "POST",
+				body: {
+					request_id: request.requestId,
+					decisions: request.decisions.map((decision) => ({
+						proposal_id: decision.proposalId,
+						action: decision.action,
+						/*
+						 * Core's batch model is `extra="forbid"` and refuses `after` on a
+						 * reject: send each field only on its own action.
+						 */
+						...(decision.action === "accept" && decision.after != null
+							? { after: decision.after }
+							: {}),
+						...(decision.action === "reject" && decision.note
+							? { note: decision.note }
+							: {}),
+					})),
+				},
+			};
 		case "approvals.list":
 			return { path: "/v1/desktop/approvals", method: "GET" };
 		/*
@@ -13507,6 +13572,16 @@ export function desktopEndpoint(request: DesktopRequest): {
 					value: request.value,
 					approved: request.approved,
 					question_index: request.questionIndex,
+				},
+			};
+		case "sessions.answerBatch":
+			return {
+				path: `/v1/desktop/sessions/${request.sessionId}/answers/batch`,
+				method: "POST",
+				body: {
+					epoch: request.epoch,
+					request_ids: request.requestIds,
+					approved: request.approved,
 				},
 			};
 		case "sessions.seen":

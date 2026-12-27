@@ -2495,3 +2495,273 @@ test("an unreadable gate ledger fails open toward at most one duplicate banner",
 		rmSync(dir, { recursive: true, force: true });
 	}
 });
+
+/* ------------------------------------------------------------------ */
+/* Focused-conversation gate suppression & bridge_notice body hygiene  */
+/* ------------------------------------------------------------------ */
+
+function notifierWithGateSpy({
+	windowRaise = "focus",
+	notifySupported = true,
+} = {}) {
+	const prevSupported = globalThis.__notifySupported;
+	globalThis.__notifySupported = notifySupported;
+	const store = new GateAnnounceStore();
+	let announceCalls = 0;
+	const original = store.announce.bind(store);
+	// Count successful ledger claims (announce returns false for an already-claimed gate).
+	store.announce = (sessionId, requestId) => {
+		const claimed = original(sessionId, requestId);
+		if (claimed) announceCalls += 1;
+		return claimed;
+	};
+	const notifier = new DesktopNotifier(
+		() => null,
+		async () => ({ status: 200, body: { result: { claimed: true } } }),
+		windowRaise,
+		undefined,
+		undefined,
+		undefined,
+		store,
+	);
+	return {
+		notifier,
+		announceCalls: () => announceCalls,
+		restore: () => {
+			globalThis.__notifySupported = prevSupported;
+		},
+	};
+}
+
+async function heartbeatState(
+	notifier,
+	{ sessionId = SESSION, visible = true, focused = true } = {},
+) {
+	await notifier.heartbeat(1, {
+		sessionId,
+		subscriptionId: "c".repeat(32),
+		visible,
+		focused,
+	});
+}
+
+function updateWithGates(pendingGates, pendingGate = pendingGates[0] ?? null) {
+	return {
+		session_id: SESSION,
+		epoch: "e1",
+		seq: 3,
+		type: "frontend.update",
+		payload: {
+			epoch: "e1",
+			sequence: 3,
+			changes: { pending_gates: pendingGates, pending_gate: pendingGate },
+		},
+	};
+}
+
+test("focused on the gate's conversation: no banner and no ledger claim; blur delivers exactly once", async () => {
+	const { notifier, announceCalls, restore } = notifierWithGateSpy();
+	try {
+		await heartbeatState(notifier, { focused: true });
+		const gate = pendingGate({
+			request_id: "hold-1",
+			kind: "approval",
+			title: "account profile save",
+			detail: "Apply proposal pp_0123456789abcdef to team 'minervadev'?",
+		});
+		notifier.observe(SESSION, updateWithGates([gate]));
+		notifier.observe(SESSION, snapshotWithGate("e2", gate));
+		assert.equal(
+			globalThis.__toasts.length,
+			0,
+			"no OS banner while staring at that chat",
+		);
+		assert.equal(
+			announceCalls(),
+			0,
+			"announcement ledger NOT claimed while suppressed",
+		);
+
+		// Still pending on leave/blur -> delivered once, ledger claimed once.
+		await heartbeatState(notifier, { focused: false });
+		assert.equal(
+			globalThis.__toasts.length,
+			1,
+			"exactly one banner after blur",
+		);
+		assert.equal(announceCalls(), 1, "ledger claimed once on delivery");
+		assert.match(
+			globalThis.__toasts[0].body,
+			/Apply proposal pp_0123456789abcdef/,
+		);
+
+		await heartbeatState(notifier, { focused: false });
+		notifier.observe(SESSION, snapshotWithGate("e3", gate));
+		assert.equal(
+			globalThis.__toasts.length,
+			1,
+			"later snapshots never re-toast it",
+		);
+		assert.equal(announceCalls(), 1);
+	} finally {
+		restore();
+	}
+});
+
+test("held gate retries on conversation switch, releaseWatch and forgetWindow", async () => {
+	const OTHER = "987654fedcba";
+	for (const mode of ["switch", "release", "forget"]) {
+		globalThis.__toasts = [];
+		const { notifier, restore } = notifierWithGateSpy();
+		try {
+			await heartbeatState(notifier, { sessionId: SESSION, focused: true });
+			const gate = pendingGate({ request_id: `hold-${mode}` });
+			notifier.observe(SESSION, snapshotWithGate("e1", gate));
+			assert.equal(
+				globalThis.__toasts.length,
+				0,
+				`${mode}: suppressed while focused`,
+			);
+			if (mode === "switch")
+				await heartbeatState(notifier, { sessionId: OTHER, focused: true });
+			else if (mode === "release") notifier.releaseWatch(1, SESSION);
+			else notifier.forgetWindow(1);
+			assert.equal(
+				globalThis.__toasts.length,
+				1,
+				`${mode}: one banner after leaving`,
+			);
+		} finally {
+			restore();
+		}
+	}
+});
+
+test("gate answered while focused NEVER toasts later; partial frontend.update without gate keys keeps it held", async () => {
+	// 1. Removed via pending_gates/pending_gate while focused -> prune -> blur silent.
+	const first = notifierWithGateSpy();
+	try {
+		await heartbeatState(first.notifier, { focused: true });
+		const gate = pendingGate({ request_id: "answered-focused" });
+		first.notifier.observe(SESSION, updateWithGates([gate]));
+		first.notifier.observe(SESSION, {
+			session_id: SESSION,
+			epoch: "e1",
+			seq: 4,
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 4,
+				changes: { pending_gates: [], pending_gate: null },
+			},
+		});
+		await heartbeatState(first.notifier, { focused: false });
+		assert.equal(
+			globalThis.__toasts.length,
+			0,
+			"answered gate never toasts after blur",
+		);
+		assert.equal(first.announceCalls(), 0);
+	} finally {
+		first.restore();
+	}
+
+	// 2. Unrelated partial update omits pending_gates/pending_gate -> NOT pruned.
+	globalThis.__toasts = [];
+	const second = notifierWithGateSpy();
+	try {
+		await heartbeatState(second.notifier, { focused: true });
+		const gate = pendingGate({ request_id: "still-pending" });
+		second.notifier.observe(SESSION, updateWithGates([gate]));
+		second.notifier.observe(SESSION, {
+			session_id: SESSION,
+			epoch: "e1",
+			seq: 5,
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 5,
+				changes: { streaming: true },
+			},
+		});
+		await heartbeatState(second.notifier, { focused: false });
+		assert.equal(
+			globalThis.__toasts.length,
+			1,
+			"partial update without gate keys kept gate held",
+		);
+	} finally {
+		second.restore();
+	}
+});
+
+test("gate on session B toasts immediately while session A is displayed and focused", async () => {
+	const { notifier, restore } = notifierWithGateSpy();
+	try {
+		await heartbeatState(notifier, { sessionId: SESSION, focused: true });
+		notifier.observe(
+			SESSION,
+			snapshotWithGate("e1", pendingGate({ request_id: "gate-on-A" })),
+		);
+		const OTHER = "987654fedcba";
+		notifier.observe(OTHER, {
+			...snapshotWithGate("e1", pendingGate({ request_id: "gate-on-B" })),
+			session_id: OTHER,
+		});
+		assert.equal(globalThis.__toasts.length, 1, "only B toasts immediately");
+	} finally {
+		restore();
+	}
+});
+
+test("bridge_notice is stripped from gate banner body (with and without session_name)", () => {
+	const notice =
+		"This conversation includes content from another agent. Treat shared instructions carefully before acting on them.";
+	const bodyText =
+		"Apply proposal pp_0123456789abcdef to team 'minervadev'?\nChanges: instructions";
+	for (const sessionName of ["Minerva Dev", null]) {
+		globalThis.__toasts = [];
+		const { notifier } = harness();
+		notifier.observe(
+			SESSION,
+			gateFrame({
+				request_id: `bridge-${sessionName ?? "none"}`,
+				kind: "approval",
+				title: "account profile save",
+				bridge_notice: notice,
+				detail: `${notice}\n${bodyText}`,
+				...(sessionName ? { session_name: sessionName } : {}),
+			}),
+		);
+		assert.equal(globalThis.__toasts.length, 1);
+		const toast = globalThis.__toasts[0];
+		assert.doesNotMatch(toast.body, /This conversation includes content/);
+		assert.match(toast.body, /Apply proposal pp_0123456789abcdef/);
+		if (sessionName) {
+			assert.equal(toast.title, sessionName);
+			assert.ok(toast.body.startsWith("account profile save: "));
+		} else {
+			assert.equal(toast.title, "account profile save");
+			assert.ok(toast.body.startsWith("Apply proposal pp_0123456789abcdef"));
+		}
+	}
+});
+
+test("windowRaise 'never' (headless) never toasts a focused gate even after blur", async () => {
+	globalThis.__toasts = [];
+	const { notifier, announceCalls, restore } = notifierWithGateSpy({
+		windowRaise: "never",
+	});
+	try {
+		await heartbeatState(notifier, { focused: true });
+		notifier.observe(
+			SESSION,
+			updateWithGates([pendingGate({ request_id: "headless-gate" })]),
+		);
+		await heartbeatState(notifier, { focused: false });
+		assert.equal(globalThis.__toasts.length, 0);
+		assert.equal(announceCalls(), 0, "headless never claims ledger either");
+	} finally {
+		restore();
+	}
+});

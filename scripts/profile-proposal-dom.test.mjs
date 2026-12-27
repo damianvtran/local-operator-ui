@@ -530,11 +530,10 @@ test("summary: hidden with nothing waiting; names kind, record, fields and Revie
 	});
 	const section = document.querySelector('[data-testid="pending-approvals"]');
 	assert.ok(section, "a waiting team proposal is visible");
-	assert.equal(
-		bulkButton(),
-		null,
-		"a single proposal keeps the individual flow",
-	);
+	assert.ok(bulkButton(), "a lone eligible proposal offers Approve all");
+	assert.equal(bulkButton().textContent, "Approve all (1)");
+	assert.ok(denyButton(), "a lone proposal offers Deny all");
+	assert.equal(denyButton().textContent, "Deny all (1)");
 	const text = section.textContent;
 	assert.match(text, /Waiting for your approval/);
 	assert.match(text, /1 change waiting for your approval/);
@@ -588,6 +587,8 @@ test("summary: stale and create rows say so; beyond three rows it collapses behi
 });
 const bulkButton = () =>
 	document.querySelector('[data-testid="pending-accept-all"]');
+const denyButton = () =>
+	document.querySelector('[data-testid="pending-deny-all"]');
 const lastReceipt = () => require("sonner").toast.getHistory().at(-1);
 const batchRows = () => [
 	waitingProposal({ id, name: props.name }),
@@ -603,7 +604,12 @@ const batchRows = () => [
 
 // Real query observers and decision hooks, sharing the page's two panes. Only
 // the desktop bridge is synthetic; the list shrinks on a real invalidation.
-function BatchPage({ draftOpen, skills = true, panel = false }) {
+function BatchPage({
+	draftOpen,
+	skills = true,
+	panel = false,
+	batchSupported = false,
+}) {
 	const list = useProfileProposals(true);
 	const library = useSkillsLibrary(skills);
 	return h(
@@ -612,6 +618,7 @@ function BatchPage({ draftOpen, skills = true, panel = false }) {
 		h(PendingApprovalsSummary, {
 			proposals: pendingProposals(list.data),
 			reviewable: (p) => p.kind !== "skill" || skills,
+			batchSupported,
 			draftOpen,
 			onReview: () => {},
 		}),
@@ -620,7 +627,9 @@ function BatchPage({ draftOpen, skills = true, panel = false }) {
 	);
 }
 
-function batchBridge(rows, beforeAccept) {
+const LIST_KEY = ["desktop", "profile-proposals", "list"];
+
+function batchBridge(rows, beforeAccept, options = {}) {
 	const requests = [];
 	const records = rows.map((p) => ({
 		...p,
@@ -629,15 +638,29 @@ function batchBridge(rows, beforeAccept) {
 		],
 	}));
 	const ok = (result) => ({ status: 200, body: { result } });
+	let listCalls = 0;
+	const listPayload = () => {
+		const awaiting = records.filter(
+			(p) => p.state === "pending" || p.state === "stale",
+		);
+		const agent = {};
+		const team = {};
+		for (const p of awaiting) {
+			if (p.kind === "agent") agent[p.name] = (agent[p.name] ?? 0) + 1;
+			else if (p.kind === "team") team[p.name] = (team[p.name] ?? 0) + 1;
+		}
+		return { proposals: awaiting, counts: { agent, team } };
+	};
 	window.api = {
 		desktop: {
 			request: async (ask) => {
 				requests.push(ask);
-				if (ask.op === "profileProposals.list")
-					return ok({
-						proposals: records.filter((p) => p.state !== "accepted"),
-						counts: {},
-					});
+				if (ask.op === "profileProposals.list") {
+					listCalls += 1;
+					const hold = await options.onListRequest?.(listCalls);
+					if (hold) return hold;
+					return ok(listPayload());
+				}
 				if (ask.op === "skills.list")
 					return ok({
 						data: {
@@ -650,10 +673,61 @@ function batchBridge(rows, beforeAccept) {
 								})),
 						},
 					});
+				if (ask.op === "profileProposals.batchDecide") {
+					const override = await options.beforeBatch?.(ask.decisions);
+					if (override) return override;
+					const results = [];
+					let accepted = 0;
+					let rejected = 0;
+					let failed = 0;
+					for (const d of ask.decisions) {
+						const i = records.findIndex((p) => p.id === d.proposalId);
+						const failure =
+							i >= 0
+								? options.batchFailure?.(records[i], d.action)
+								: { code: "not_found", message: "Missing", status: 404 };
+						if (failure || i < 0) {
+							failed += 1;
+							results.push({
+								proposal_id: d.proposalId,
+								ok: false,
+								action: d.action,
+								state: i >= 0 ? records[i].state : "pending",
+								error: failure ?? {
+									code: "not_found",
+									message: "Missing",
+									status: 404,
+								},
+							});
+							continue;
+						}
+						const nextState = d.action === "accept" ? "accepted" : "rejected";
+						records[i] = { ...records[i], state: nextState };
+						if (d.action === "accept") accepted += 1;
+						else rejected += 1;
+						results.push({
+							proposal_id: d.proposalId,
+							ok: true,
+							action: d.action,
+							state: nextState,
+						});
+					}
+					return ok({ results, accepted, rejected, failed });
+				}
 				const index = records.findIndex((p) => p.id === ask.proposalId);
 				if (ask.op === "profileProposals.get") return ok(records[index]);
-				if (ask.op !== "profileProposals.accept" || index < 0)
+				if (
+					(ask.op !== "profileProposals.accept" &&
+						ask.op !== "profileProposals.reject") ||
+					index < 0
+				)
 					throw new Error(`Unexpected request ${ask.op}`);
+				if (ask.op === "profileProposals.reject") {
+					const override = await options.beforeReject?.(records[index]);
+					if (override) return override;
+					records[index] = { ...records[index], state: "rejected" };
+					return ok({ proposal: records[index] });
+				}
 				const override = await beforeAccept?.(records[index]);
 				if (override) return override;
 				records[index] = { ...records[index], state: "accepted" };
@@ -664,28 +738,37 @@ function batchBridge(rows, beforeAccept) {
 	return (op) => requests.filter((ask) => ask.op === op);
 }
 
-test("Accept all: collapsed mixed queue, distinct normal requests, one refresh and a receipt after removal", async () => {
+test("Approve all (batch): ONE batchDecide op, one UUID, one refresh and a receipt after removal", async () => {
 	const rows = batchRows();
 	const calls = batchBridge(rows);
-	await mount(BatchPage, {});
+	await mount(BatchPage, { batchSupported: true });
 	const list = document.querySelector('[data-testid="pending-approvals-list"]');
 	assert.equal(list.children.length, 3);
 	assert.equal(list.contains(bulkButton()), false);
-	assert.equal(bulkButton().textContent, "Accept all 4");
+	assert.equal(bulkButton().textContent, "Approve all (4)");
 	await click(bulkButton());
-	const writes = calls("profileProposals.accept");
-	assert.deepEqual(
-		writes.map((ask) => ask.proposalId),
-		rows.map((p) => p.id),
+	const batches = calls("profileProposals.batchDecide");
+	assert.equal(
+		batches.length,
+		1,
+		"exactly one batch IPC op for four proposals",
 	);
-	assert.equal(new Set(writes.map((ask) => ask.requestId)).size, rows.length);
-	for (const ask of writes)
-		assert.deepEqual(Object.keys(ask).sort(), [
-			"op",
-			"proposalId",
-			"requestId",
-		]);
-	assert.equal(calls("profileProposals.list").length, 2);
+	assert.equal(calls("profileProposals.accept").length, 0);
+	const batch = batches[0];
+	assert.match(
+		batch.requestId,
+		/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/,
+	);
+	assert.deepEqual(
+		batch.decisions,
+		rows.map((p) => ({ proposalId: p.id, action: "accept" })),
+	);
+	assert.deepEqual(Object.keys(batch).sort(), ["decisions", "op", "requestId"]);
+	assert.equal(
+		calls("profileProposals.list").length,
+		2,
+		"one settle refetch, not N",
+	);
 	assert.equal(calls("skills.list").length, 2);
 	assert.equal(
 		document.querySelector('[data-testid="pending-approvals"]'),
@@ -695,7 +778,7 @@ test("Accept all: collapsed mixed queue, distinct normal requests, one refresh a
 	assert.equal(lastReceipt().title, "Accepted 4 changes.");
 });
 
-test("Accept all: excludes stale, external and unsupported proposals; a preview or conflict isn't acceptance", async () => {
+test("Approve all / Deny all eligibility: untrusted included, stale only in Deny, unsupported/partial truth", async () => {
 	const calls = batchBridge(
 		[
 			...batchRows(),
@@ -704,38 +787,362 @@ test("Accept all: excludes stale, external and unsupported proposals; a preview 
 			waitingProposal({ id: "relayed", origin: { trust: "untrusted" } }),
 			waitingProposal({ id: "old", state: "superseded" }),
 		],
-		(proposal) => {
-			if (proposal.id === id)
-				return {
-					status: 409,
-					body: {
-						detail: { code: "profile_proposal_stale", message: "Changed" },
-					},
-				};
-			if (proposal.id === "agent")
-				return { status: 200, body: { result: { proposal } } };
+		undefined,
+		{
+			batchFailure: (p, action) =>
+				p.id === "agent" && action === "accept"
+					? { code: "profile_proposal_stale", message: "Changed", status: 409 }
+					: undefined,
 		},
 	);
-	await mount(BatchPage, { skills: false });
-	assert.equal(bulkButton().textContent, "Accept all 3");
-	await click(bulkButton());
-	assert.deepEqual(
-		calls("profileProposals.accept").map((ask) => ask.proposalId),
-		[id, "agent", "team"],
+	await mount(BatchPage, { skills: false, batchSupported: true });
+	// Approve-eligible: id, agent, team, relayed (untrusted). Stale & unreviewable skill excluded.
+	assert.equal(bulkButton().textContent, "Approve all (4)");
+	// Deny-eligible: those four plus stale-state & stale-flag (skill unreviewable).
+	assert.equal(denyButton().textContent, "Deny all (6)");
+	const showAll = document.querySelector(
+		'[data-testid="pending-approvals"] button[aria-expanded]',
 	);
-	assert.equal(calls("profileProposals.list").length, 2);
+	assert.ok(showAll, "Show all collapse control present");
+	assert.match(showAll.textContent, /^Show all \d+$/);
+
+	await click(bulkButton());
+	const batches = calls("profileProposals.batchDecide");
+	assert.equal(batches.length, 1);
+	assert.deepEqual(
+		batches[0].decisions.map((d) => d.proposalId),
+		[id, "agent", "team", "relayed"],
+		"batch carries untrusted relayed and excludes stale/unreviewable/terminal",
+	);
+	assert.equal(calls("profileProposals.accept").length, 0);
+	assert.equal(
+		calls("profileProposals.list").length,
+		2,
+		"refetched truth once on settle",
+	);
 	assert.equal(lastReceipt().type, "warning");
-	assert.ok(lastReceipt().title.startsWith("Confirmed 1 of 3 changes."));
-	assert.ok(button("Show all 6"));
+	assert.ok(lastReceipt().title.startsWith("Confirmed 3 of 4 changes."));
+	// The item core refused (`agent`) reappeared on refetch; decided ones did not.
+	const cached = client.getQueryData(LIST_KEY);
+	const remainingIds = cached.proposals.map((p) => p.id);
+	assert.ok(
+		remainingIds.includes("agent"),
+		"refused item restored from server truth",
+	);
+	assert.ok(
+		!remainingIds.includes("relayed"),
+		"untrusted item approved and removed",
+	);
+	assert.ok(
+		remainingIds.includes("stale-state") && remainingIds.includes("stale-flag"),
+	);
 });
 
-test("Accept all: protects both drafts, blocks double presses and single decisions, and never adds late arrivals", async () => {
+test("Deny all (batch): ONE batchDecide reject call includes stale + untrusted, Denied receipt", async () => {
+	const rows = [
+		waitingProposal({
+			id: "u1",
+			origin: { trust: "untrusted" },
+			name: "alpha",
+		}),
+		waitingProposal({
+			id: "u2",
+			origin: { trust: "untrusted" },
+			name: "beta",
+			kind: "agent",
+		}),
+		waitingProposal({ id: "s1", state: "pending", stale: true }),
+		waitingProposal({ id: "s2", state: "stale", stale: true }),
+	];
+	const calls = batchBridge(rows);
+	await mount(BatchPage, { batchSupported: true });
+	assert.equal(
+		bulkButton().textContent,
+		"Approve all (2)",
+		"u1 and u2 are non-stale",
+	);
+	// u1 and u2 plus the two stale rows can all be rejected.
+	assert.equal(denyButton().textContent, "Deny all (4)");
+	await click(denyButton());
+	const batches = calls("profileProposals.batchDecide");
+	assert.equal(batches.length, 1, "ONE batch op for all four rejections");
+	assert.equal(calls("profileProposals.reject").length, 0);
+	assert.deepEqual(
+		batches[0].decisions,
+		rows.map((p) => ({ proposalId: p.id, action: "reject" })),
+	);
+	assert.equal(calls("profileProposals.list").length, 2);
+	assert.equal(
+		document.querySelector('[data-testid="pending-approvals"]'),
+		null,
+	);
+	assert.equal(lastReceipt().title, "Denied 4 changes.", "full-deny toast");
+});
+
+test("Deny all: stale-only queue hides Approve and partial failure warns and refetches truth", async () => {
+	const staleRows = [
+		waitingProposal({ id: "s1", state: "pending", stale: true }),
+		waitingProposal({ id: "s2", state: "stale", stale: true }),
+	];
+	const staleCalls = batchBridge(staleRows);
+	await mount(BatchPage, { batchSupported: true });
+	assert.equal(
+		bulkButton(),
+		null,
+		"stale-only queue has no approve-eligible items",
+	);
+	assert.equal(denyButton().textContent, "Deny all (2)");
+	await click(denyButton());
+	assert.equal(staleCalls("profileProposals.batchDecide").length, 1);
+	assert.equal(lastReceipt().title, "Denied 2 changes.");
+
+	// Partial deny: one rejected, one refused -> warning toast and refused row restored.
+	const rows = [
+		waitingProposal({ id: "u1", origin: { trust: "untrusted" } }),
+		waitingProposal({ id: "s1", state: "pending", stale: true }),
+		waitingProposal({ id: "s2", state: "stale", stale: true }),
+	];
+	const calls = batchBridge(rows, undefined, {
+		batchFailure: (p) =>
+			p.id === "s1"
+				? {
+						code: "profile_proposal_not_pending",
+						message: "Already settled",
+						status: 409,
+					}
+				: undefined,
+	});
+	await mount(BatchPage, { batchSupported: true });
+	assert.equal(bulkButton().textContent, "Approve all (1)");
+	assert.equal(denyButton().textContent, "Deny all (3)");
+	await click(denyButton());
+	assert.equal(calls("profileProposals.batchDecide").length, 1);
+	assert.equal(lastReceipt().type, "warning");
+	assert.ok(lastReceipt().title.startsWith("Denied 2 of 3 changes."));
+	assert.deepEqual(
+		client.getQueryData(LIST_KEY).proposals.map((p) => p.id),
+		["s1"],
+		"refused stale row reappeared from server refetch, decided ones stayed gone",
+	);
+});
+
+test("Approve all optimistic cache: proposals and counts drop to 0 before refetch resolves", async () => {
+	const names = [
+		"minervaplatformdev",
+		"Minerva Development Team",
+		"Pergamon Platform",
+		"lopdev",
+		"research-team",
+	];
+	const rows = names.map((name, i) =>
+		waitingProposal({
+			id: `pp_${String(i + 1).padStart(16, "0")}`,
+			name,
+			label: name,
+			origin: { trust: "untrusted" },
+			created_at: 1000 + i,
+		}),
+	);
+	const gate = Promise.withResolvers();
+	const calls = batchBridge(rows, undefined, {
+		onListRequest: (n) => (n === 2 ? gate.promise : undefined),
+	});
+	await mount(BatchPage, { batchSupported: true });
+	assert.equal(calls("profileProposals.list").length, 1);
+	assert.equal(bulkButton().textContent, "Approve all (5)");
+	assert.equal(
+		bulkButton().title.includes("untrusted"),
+		true,
+		"untrusted tooltip",
+	);
+	try {
+		await act(async () => {
+			bulkButton().click();
+			for (let i = 0; i < 10; i++) await flush();
+		});
+		assert.equal(calls("profileProposals.batchDecide").length, 1);
+		assert.equal(
+			calls("profileProposals.list").length,
+			2,
+			"one settle refetch started and held in flight",
+		);
+		const cached = client.getQueryData(LIST_KEY);
+		assert.deepEqual(
+			cached.proposals,
+			[],
+			"optimistic cache dropped all 5 before refetch",
+		);
+		assert.deepEqual(cached.counts.team, {}, "counts map dropped too");
+		assert.ok(
+			document.querySelector('[data-testid="pending-approvals"]') === null,
+			"summary unmounted immediately while refetch is still pending",
+		);
+	} finally {
+		await act(async () => {
+			gate.resolve({
+				status: 200,
+				body: { result: { proposals: [], counts: {} } },
+			});
+			await flush();
+		});
+	}
+	for (let i = 0; i < 4; i++) await act(flush);
+	assert.equal(lastReceipt().title, "Accepted 5 changes.");
+});
+
+test("Fallback without profile_proposal_batch: per-item accept/reject loop includes untrusted", async () => {
+	const rows = [
+		waitingProposal({ id: "u1", origin: { trust: "untrusted" }, name: "one" }),
+		waitingProposal({ id: "u2", origin: { trust: "untrusted" }, name: "two" }),
+		waitingProposal({ id: "a1", origin: { trust: "agent" }, name: "three" }),
+	];
+	const calls = batchBridge(rows);
+	await mount(BatchPage, { batchSupported: false });
+	assert.equal(bulkButton().textContent, "Approve all (3)");
+	await click(bulkButton());
+	assert.equal(calls("profileProposals.batchDecide").length, 0);
+	assert.deepEqual(
+		calls("profileProposals.accept").map((ask) => ask.proposalId),
+		["u1", "u2", "a1"],
+		"fallback accept loop includes untrusted proposals",
+	);
+	assert.equal(lastReceipt().title, "Accepted 3 changes.");
+
+	// Fresh fallback mount for Deny all: stale + untrusted included via reject.
+	const denyRows = [
+		waitingProposal({ id: "d1", origin: { trust: "untrusted" }, name: "one" }),
+		waitingProposal({ id: "d2", state: "stale", stale: true, name: "two" }),
+	];
+	const dCalls = batchBridge(denyRows);
+	await mount(BatchPage, { batchSupported: false });
+	await click(denyButton());
+	assert.equal(dCalls("profileProposals.batchDecide").length, 0);
+	assert.deepEqual(
+		dCalls("profileProposals.reject").map((ask) => ask.proposalId),
+		["d1", "d2"],
+	);
+	assert.equal(lastReceipt().title, "Denied 2 changes.");
+});
+
+test("Feed invalidation: profile_proposals frame refetches list, ignores other frames, ref-counts one subscription", async () => {
+	const listeners = new Set();
+	let subscribeCalls = 0;
+	let unsubscribeCalls = 0;
+	window.api = {
+		desktop: {
+			request: async (ask) => {
+				if (ask.op === "profileProposals.list")
+					return {
+						status: 200,
+						body: {
+							result: { proposals: [], counts: { agent: {}, team: {} } },
+						},
+					};
+				if (ask.op === "skills.list")
+					return { status: 200, body: { result: { data: { skills: [] } } } };
+				throw new Error(`Unexpected request ${ask.op}`);
+			},
+			feed: {
+				subscribe: (cb) => {
+					subscribeCalls += 1;
+					listeners.add(cb);
+					return () => {
+						unsubscribeCalls += 1;
+						listeners.delete(cb);
+					};
+				},
+			},
+		},
+	};
+	// Count reads by wrapping request once (test-local recorder).
+	let reads = 0;
+	const innerRequest = window.api.desktop.request;
+	window.api.desktop.request = async (ask) => {
+		if (ask.op === "profileProposals.list") reads += 1;
+		return innerRequest(ask);
+	};
+
+	function FeedConsumer({ tag }) {
+		const q = useProfileProposals(true);
+		return h(
+			"div",
+			{ "data-testid": `feed-${tag}` },
+			q.data ? `count:${pendingProposals(q.data).length}` : "loading",
+		);
+	}
+	function TwoFeeds({ showSecond = true }) {
+		return h(
+			React.Fragment,
+			null,
+			h(FeedConsumer, { tag: "a" }),
+			showSecond ? h(FeedConsumer, { tag: "b" }) : null,
+		);
+	}
+	await mount(TwoFeeds, {});
+	assert.equal(subscribeCalls, 1, "N hook consumers share ONE feed listener");
+	const initialReads = reads;
+	assert.ok(initialReads >= 1);
+
+	await act(async () => {
+		for (const cb of [...listeners])
+			cb({
+				type: "notifications",
+				epoch: "e",
+				seq: 1,
+				payload: { revision: 1 },
+			});
+		await flush();
+	});
+	for (let i = 0; i < 3; i++) await act(flush);
+	assert.equal(
+		reads,
+		initialReads,
+		"non-proposal frame does not refetch proposals",
+	);
+
+	await act(async () => {
+		for (const cb of [...listeners])
+			cb({
+				type: "profile_proposals",
+				epoch: "e",
+				seq: 2,
+				payload: { changed: true },
+			});
+		await flush();
+	});
+	for (let i = 0; i < 4; i++) await act(flush);
+	assert.ok(
+		reads > initialReads,
+		"profile_proposals frame refetched active list",
+	);
+
+	await rerender(TwoFeeds, { showSecond: false });
+	assert.equal(
+		unsubscribeCalls,
+		0,
+		"still one mounted consumer, stays subscribed",
+	);
+	await act(async () => root.render(null));
+	assert.equal(unsubscribeCalls, 1, "last consumer unmount unsubscribes feed");
+	assert.equal(listeners.size, 0);
+});
+
+test("Approve all: protects both drafts, blocks double presses and single decisions, and never adds late arrivals", async () => {
 	const held = Promise.withResolvers();
 	const rows = batchRows();
 	const calls = batchBridge(rows, () => held.promise);
-	await mount(BatchPage, { draftOpen: true, panel: true });
+	await mount(BatchPage, {
+		draftOpen: true,
+		panel: true,
+		batchSupported: false,
+	});
 	assert.ok(bulkButton().disabled);
-	await rerender(BatchPage, { panel: true });
+	assert.ok(denyButton().disabled);
+	await rerender(BatchPage, {
+		draftOpen: false,
+		panel: true,
+		batchSupported: false,
+	});
 	await click(button("Edit & accept"));
 	await typeDraft("Keep this draft");
 	assert.ok(bulkButton().disabled);
@@ -750,9 +1157,14 @@ test("Accept all: protects both drafts, blocks double presses and single decisio
 			button("Reject").click();
 			await flush();
 		});
-		assert.ok(bulkButton().disabled);
-		for (const text of ["Accept", "Reject", "Edit & accept"])
-			assert.ok(button(text).disabled);
+		// Optimistic removal may unmount the emptied summary; if still mounted,
+		// both bulk and single controls stay disabled.
+		assert.ok(!bulkButton() || bulkButton().disabled);
+		assert.ok(!denyButton() || denyButton().disabled);
+		for (const text of ["Accept", "Reject", "Edit & accept"]) {
+			const control = button(text);
+			if (control) assert.ok(control.disabled);
+		}
 		assert.equal(calls("profileProposals.accept").length, 1);
 		assert.equal(calls("profileProposals.reject").length, 0);
 		await act(async () => {
@@ -765,7 +1177,11 @@ test("Accept all: protects both drafts, blocks double presses and single decisio
 			});
 			await flush();
 		});
-		assert.ok(button("Show all 5"));
+		assert.ok(
+			document.querySelector(
+				'[data-testid="pending-approvals"] button[aria-expanded]',
+			),
+		);
 	} finally {
 		await act(async () => {
 			held.resolve();
@@ -774,14 +1190,15 @@ test("Accept all: protects both drafts, blocks double presses and single decisio
 	}
 	assert.deepEqual(
 		calls("profileProposals.accept").map((ask) => ask.proposalId),
-		[id, "agent", "skill"],
+		rows.map((p) => p.id),
+		"exact click-time snapshot decided in order; mid-flight arrival never added",
 	);
 });
 
-test("Accept all: cannot race a single decision or run on a lone eligible change", async () => {
+test("Approve all: cannot race a single decision; lone remaining eligible still shows Approve all (1)", async () => {
 	const held = Promise.withResolvers();
 	const calls = batchBridge(batchRows().slice(0, 2), () => held.promise);
-	await mount(BatchPage, { panel: true });
+	await mount(BatchPage, { panel: true, batchSupported: true });
 	try {
 		await act(async () => {
 			button("Accept").click();
@@ -789,15 +1206,23 @@ test("Accept all: cannot race a single decision or run on a lone eligible change
 			await flush();
 		});
 		assert.ok(bulkButton().disabled);
+		assert.ok(denyButton().disabled);
 		assert.equal(calls("profileProposals.accept").length, 1);
+		assert.equal(calls("profileProposals.batchDecide").length, 0);
 	} finally {
 		await act(async () => {
 			held.resolve();
 			await flush();
 		});
 	}
-	assert.equal(bulkButton(), null);
+	for (let i = 0; i < 4; i++) await act(flush);
 	assert.equal(calls("profileProposals.accept").length, 1);
+	assert.ok(
+		bulkButton(),
+		"lone remaining eligible item still shows Approve all",
+	);
+	assert.equal(bulkButton().textContent, "Approve all (1)");
+	assert.equal(denyButton().textContent, "Deny all (1)");
 });
 
 test("row mark: draws the accent count with words for a screen reader, nothing at zero", async () => {

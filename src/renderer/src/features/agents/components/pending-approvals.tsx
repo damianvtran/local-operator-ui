@@ -14,9 +14,10 @@ import { rowCurrent } from "@features/chat/components/chat-sidebar";
  * - `PendingApprovalsSummary`: a compact list at the top of the page's roster
  *   column, on EVERY tab, naming each waiting proposal (kind, record, what it
  *   would do, which fields, whether it is out of date) with a Review action that
- *   opens the record's existing review panel at that proposal. Accept all
- *   applies eligible proposals as written via the same per-proposal route;
- *   reviewing the diff, editing and rejecting stay in the record panel.
+ *   opens the record's existing review panel at that proposal. Approve all
+ *   applies eligible proposals as written in one batch decision; Deny all
+ *   rejects every still-undecided eligible proposal (including stale and
+ *   untrusted ones). Editing stays in the record panel.
  * - `PendingProposalMark`: the per-row mark on agent, team and skill roster
  *   rows (the "tree-row dots" `profile-proposal-hooks.ts` promised).
  *
@@ -33,13 +34,14 @@ import { rowCurrent } from "@features/chat/components/chat-sidebar";
  *   drawn `aria-hidden` with the exact number stated in words beside it.
  */
 import {
-	useAcceptAllProposals,
+	useBatchDecideProposals,
 	useProposalDecisionGuard,
 } from "@shared/api/local-operator/profile-proposal-hooks";
 import {
 	type ProfileProposalKind,
 	type ProfileProposalSummary,
 	canBulkAccept,
+	canBulkReject,
 } from "@shared/api/local-operator/profile-proposals";
 import { AttentionBadge } from "@shared/components/ui/attention-badge";
 import { Badge } from "@shared/components/ui/badge";
@@ -52,7 +54,7 @@ import {
 	showWarningToast,
 } from "@shared/utils/toast-manager";
 import { Bot, Sparkles, Users } from "lucide-react";
-import { useId, useState } from "react";
+import { useId, useRef, useState } from "react";
 import { t } from "../../../../../i18n/messages";
 import { useProposalBarriers } from "./proposal-review-guard";
 
@@ -91,6 +93,7 @@ export function PendingApprovalsSummary({
 	currentProposalId = null,
 	reviewable = () => true,
 	bulkSupported = () => true,
+	batchSupported = false,
 	draftOpen = false,
 	onReview,
 }: {
@@ -107,6 +110,8 @@ export function PendingApprovalsSummary({
 	 */
 	reviewable?: (proposal: ProfileProposalSummary) => boolean;
 	bulkSupported?: (kind: ProfileProposalKind) => boolean;
+	/** `features.profile_proposal_batch`: one batch POST vs per-item fallback. */
+	batchSupported?: boolean;
 	/** Unsaved changes in the page's agent, team or skill editor. */
 	draftOpen?: boolean;
 	onReview: (proposal: ProfileProposalSummary) => void;
@@ -116,38 +121,103 @@ export function PendingApprovalsSummary({
 	const [expanded, setExpanded] = useState(false);
 	const barriers = useProposalBarriers();
 	const guard = useProposalDecisionGuard();
-	const bulk = useAcceptAllProposals();
+	const bulk = useBatchDecideProposals(batchSupported);
+	const approvePending = bulk.isPending && bulk.variables?.action === "accept";
+	const rejectPending = bulk.isPending && bulk.variables?.action === "reject";
+	const anyBulkPending = bulk.isPending;
+	// Synchronous click guard before React re-renders disabled controls: two
+	// presses in one task must never send two batch decisions.
+	const inFlight = useRef(false);
+	const lastCountsRef = useRef({ approve: 0, reject: 0 });
+	// Empty queue hides the card (badges/counts already read the same cache).
 	if (!proposals.length) return null;
 	const editing = draftOpen || [...barriers.values()].includes("editing");
 	// Never take the snapshot from `shown`: collapsed rows are part of the
 	// decision. Keep the count and click bound to the same distinct IDs.
-	const ready = new Map<string, ProfileProposalSummary>();
+	const approvable = new Map<string, ProfileProposalSummary>();
+	const rejectable = new Map<string, ProfileProposalSummary>();
 	for (const proposal of proposals) {
 		if (
-			canBulkAccept(proposal) &&
-			reviewable(proposal) &&
-			bulkSupported(proposal.kind) &&
-			barriers.get(proposal.id) !== "unavailable"
+			!reviewable(proposal) ||
+			!bulkSupported(proposal.kind) ||
+			barriers.get(proposal.id) === "unavailable"
 		)
-			ready.set(proposal.id, proposal);
+			continue;
+		if (canBulkAccept(proposal)) approvable.set(proposal.id, proposal);
+		if (canBulkReject(proposal)) rejectable.set(proposal.id, proposal);
 	}
-	const eligible = [...ready.values()];
-	const showBulk = eligible.length > 1 || bulk.isPending;
-	const acceptAll = async () => {
-		if (editing || guard.isBusy() || bulk.isPending || eligible.length < 2)
+	const approveEligible = [...approvable.values()];
+	const rejectEligible = [...rejectable.values()];
+	if (!anyBulkPending)
+		lastCountsRef.current = {
+			approve: approveEligible.length,
+			reject: rejectEligible.length,
+		};
+	const approveLabelCount = approveEligible.length
+		? approveEligible.length
+		: lastCountsRef.current.approve;
+	const rejectLabelCount = rejectEligible.length
+		? rejectEligible.length
+		: lastCountsRef.current.reject;
+	const showBulk =
+		approveEligible.length >= 1 || rejectEligible.length >= 1 || anyBulkPending;
+	const includesUntrusted = approveEligible.some(
+		(p) => p.origin.trust === "untrusted",
+	);
+	const approveAll = async () => {
+		if (
+			editing ||
+			guard.isBusy() ||
+			anyBulkPending ||
+			inFlight.current ||
+			approveEligible.length < 1
+		)
 			return;
-		// The last success removes this entire section. Deliver the receipt
-		// outside the list, even if the person has since navigated away.
-		const accepted = await bulk.mutateAsync(eligible).catch(() => 0);
-		if (accepted === eligible.length) {
+		inFlight.current = true;
+		// Snapshot at click time. The last success removes this entire section,
+		// so deliver the receipt outside the list even after unmount.
+		const snapshot = [...approveEligible];
+		const result = await bulk
+			.mutateAsync({ proposals: snapshot, action: "accept" })
+			.catch(() => ({ succeeded: 0, total: snapshot.length }));
+		inFlight.current = false;
+		if (result.succeeded === result.total) {
 			showSuccessToast(
-				t("ui.agents.pending_bulk.accepted", { count: accepted }),
+				t("ui.agents.pending_bulk.accepted", { count: result.succeeded }),
 			);
 		} else {
 			showWarningToast(
 				t("ui.agents.pending_bulk.unconfirmed", {
-					accepted: formatNumber(accepted),
-					total: formatNumber(eligible.length),
+					accepted: formatNumber(result.succeeded),
+					total: formatNumber(result.total),
+				}),
+			);
+		}
+	};
+	const denyAll = async () => {
+		if (
+			editing ||
+			guard.isBusy() ||
+			anyBulkPending ||
+			inFlight.current ||
+			rejectEligible.length < 1
+		)
+			return;
+		inFlight.current = true;
+		const snapshot = [...rejectEligible];
+		const result = await bulk
+			.mutateAsync({ proposals: snapshot, action: "reject" })
+			.catch(() => ({ succeeded: 0, total: snapshot.length }));
+		inFlight.current = false;
+		if (result.succeeded === result.total) {
+			showSuccessToast(
+				t("ui.agents.pending_bulk.denied", { count: result.succeeded }),
+			);
+		} else {
+			showWarningToast(
+				t("ui.agents.pending_bulk.deny_unconfirmed", {
+					denied: formatNumber(result.succeeded),
+					total: formatNumber(result.total),
 				}),
 			);
 		}
@@ -324,25 +394,52 @@ export function PendingApprovalsSummary({
 						</Button>
 					) : null}
 					{showBulk ? (
-						<Button
-							variant="outline"
-							size="sm"
-							className="ms-auto max-w-full whitespace-normal [overflow-wrap:anywhere]"
-							data-testid="pending-accept-all"
-							title={
-								editing
-									? t("ui.agents.pending_bulk.finish_editing")
-									: t("ui.agents.pending_bulk.scope")
-							}
-							disabled={editing || guard.busy || bulk.isPending}
-							onClick={() => void acceptAll()}
-						>
-							{bulk.isPending
-								? t("ui.agents.proposals.applying")
-								: t("ui.agents.pending_bulk.accept_all", {
-										count: formatNumber(eligible.length),
-									})}
-						</Button>
+						<div className="ms-auto flex flex-wrap items-center gap-1">
+							{approveEligible.length >= 1 || anyBulkPending ? (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="max-w-full whitespace-normal [overflow-wrap:anywhere]"
+									data-testid="pending-accept-all"
+									title={
+										editing
+											? t("ui.agents.pending_bulk.finish_editing")
+											: includesUntrusted
+												? t("ui.agents.pending_bulk.approve_untrusted")
+												: t("ui.agents.pending_bulk.scope")
+									}
+									disabled={editing || guard.busy || anyBulkPending}
+									onClick={() => void approveAll()}
+								>
+									{approvePending
+										? t("ui.chat.approval.bulk.approving")
+										: t("ui.chat.approval.bulk.approve_all", {
+												count: approveLabelCount,
+											})}
+								</Button>
+							) : null}
+							{rejectEligible.length >= 1 || anyBulkPending ? (
+								<Button
+									variant="ghost"
+									size="sm"
+									className="max-w-full whitespace-normal [overflow-wrap:anywhere]"
+									data-testid="pending-deny-all"
+									title={
+										editing
+											? t("ui.agents.pending_bulk.finish_editing")
+											: t("ui.agents.pending_bulk.deny_scope")
+									}
+									disabled={editing || guard.busy || anyBulkPending}
+									onClick={() => void denyAll()}
+								>
+									{rejectPending
+										? t("ui.chat.approval.bulk.denying")
+										: t("ui.chat.approval.bulk.deny_all", {
+												count: rejectLabelCount,
+											})}
+								</Button>
+							) : null}
+						</div>
 					) : null}
 				</div>
 			) : null}

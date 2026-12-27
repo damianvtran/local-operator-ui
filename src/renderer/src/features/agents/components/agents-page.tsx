@@ -1017,6 +1017,10 @@ function AgentsPageContent() {
 					<PendingApprovalsSummary
 						proposals={waiting}
 						draftOpen={editDirty}
+						batchSupported={desktopFeatureEnabled(
+							capabilities.data,
+							"profile_proposal_batch",
+						)}
 						bulkSupported={(kind) =>
 							proposalsEnabled &&
 							!proposalList.isError &&
