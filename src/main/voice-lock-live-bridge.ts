@@ -27,6 +27,23 @@ export const VOICE_STREAM_MAX_PCM_BYTES = 65_536;
 export const VOICE_STREAM_MAX_PAYLOAD_BYTES =
 	VOICE_STREAM_OFFSET_BYTES + VOICE_STREAM_MAX_PCM_BYTES;
 
+/** Format of Hop 1 PCM frames: 16 kHz mono Int16 LE (matches the daemon's `_LIVE_PCM_SAMPLE_RATE_HZ`). */
+export const VOICE_STREAM_PCM_SAMPLE_RATE_HZ = 16_000;
+export const VOICE_STREAM_PCM_BYTES_PER_SECOND =
+	VOICE_STREAM_PCM_SAMPLE_RATE_HZ * 2;
+/** Pre-roll kept before `speech_detected` so a truncated first phoneme still transcribes. */
+export const VOICE_LOCK_LIVE_UTTERANCE_PREROLL_BYTES = Math.round(
+	VOICE_STREAM_PCM_BYTES_PER_SECOND * 0.3,
+);
+/**
+ * Upper bound on the PCM the bridge holds for the in-flight utterance. Memory
+ * only, never written anywhere: 12 s is one spoken command, far past anything
+ * the operator says to the Pill in one breath. The window is dropped at the
+ * utterance's verdict, on a user discard/stop, and the moment the host takes it.
+ */
+export const VOICE_LOCK_LIVE_UTTERANCE_MAX_BYTES =
+	VOICE_STREAM_PCM_BYTES_PER_SECOND * 12;
+
 /** Clean user-initiated shutdown close code. */
 export const VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE = 1000;
 /** Live disabled: unlike a transport outage, this also suspends host routing. */
@@ -141,6 +158,18 @@ export interface VoiceLockLiveClosedOutcome {
 	fallbackToStageA: boolean;
 	normal: boolean;
 	initiator: VoiceLockLiveCloseInitiator;
+}
+
+/**
+ * The ONE utterance the live bridge was still carrying when the live service
+ * failed (e.g. `4503 upstream_error` while verifying). Handed to the host once
+ * so the Stage A fallback can transcribe and admit the words the operator
+ * already spoke instead of dropping them.
+ */
+export interface VoiceLockLiveInterruptedUtterance {
+	/** Raw 16 kHz mono Int16 LE PCM of the interrupted utterance. */
+	pcm: Uint8Array;
+	sampleRateHz: number;
 }
 
 export interface VoiceLockLiveNoticeMapping {
@@ -498,6 +527,15 @@ export class VoiceLockLiveBridge {
 		fallback: "stage_a" | null;
 	} | null = null;
 	private liveSessionId: string | null = null;
+	/**
+	 * Rolling PCM window of Hop 1 audio, capped to one utterance (plus pre-roll).
+	 * `utteranceOnsetBytes` is the cumulative byte count where the in-flight
+	 * utterance began (`null` between utterances, i.e. nothing to recover).
+	 */
+	private pcmWindow: Uint8Array[] = [];
+	private pcmWindowBytes = 0;
+	private pcmTotalBytes = 0;
+	private utteranceOnsetBytes: number | null = null;
 	private lastStatusCue: VoiceLockLiveStatusCue | null = null;
 	private lastPongAtMs: number | null = null;
 	private lastCompanionKeepaliveAtMs: number | null = null;
@@ -841,6 +879,93 @@ export class VoiceLockLiveBridge {
 		this.discardRequested = true;
 		this.cancelDrain?.();
 		this.streamController?.abort();
+		this.clearUtteranceAudio();
+	}
+
+	/**
+	 * The utterance the live service dropped mid-sentence, taken at most once.
+	 *
+	 * `null` between utterances, after a verdict (the words were already
+	 * admitted, refused, filtered or timed out), and after the host took it. The
+	 * returned PCM is a copy; the bridge's window is scrubbed as it is handed over.
+	 */
+	takeInterruptedUtteranceAudio(): VoiceLockLiveInterruptedUtterance | null {
+		if (this.utteranceOnsetBytes === null || this.pcmWindowBytes === 0) {
+			this.clearUtteranceAudio();
+			return null;
+		}
+		const retainedFrom = this.pcmTotalBytes - this.pcmWindowBytes;
+		const startOffset = Math.min(
+			this.pcmWindowBytes,
+			Math.max(0, this.utteranceOnsetBytes - retainedFrom),
+		);
+		const pcm = new Uint8Array(this.pcmWindowBytes - startOffset);
+		let written = 0;
+		let skipped = 0;
+		for (const chunk of this.pcmWindow) {
+			if (skipped + chunk.byteLength <= startOffset) {
+				skipped += chunk.byteLength;
+				continue;
+			}
+			const from = skipped < startOffset ? startOffset - skipped : 0;
+			const slice = chunk.subarray(from);
+			pcm.set(slice, written);
+			written += slice.byteLength;
+			skipped += chunk.byteLength;
+		}
+		this.clearUtteranceAudio();
+		return { pcm, sampleRateHz: VOICE_STREAM_PCM_SAMPLE_RATE_HZ };
+	}
+
+	/** Drops the held utterance audio (and its pre-roll) from memory. */
+	private clearUtteranceAudio(): void {
+		// Window and counters drop together so a stale byte offset can never
+		// index into the next utterance's audio.
+		this.pcmWindow = [];
+		this.pcmWindowBytes = 0;
+		this.pcmTotalBytes = 0;
+		this.utteranceOnsetBytes = null;
+	}
+
+	/**
+	 * Appends forwarded PCM to the rolling window and keeps it bounded: one
+	 * utterance (12 s) while an utterance is in flight, else only the pre-roll.
+	 * Memory only — the window is scrubbed at the utterance's verdict and never
+	 * leaves the process except as the Stage A replay of that one utterance.
+	 */
+	private appendUtteranceAudio(pcm: Uint8Array): void {
+		if (pcm.byteLength === 0) return;
+		this.pcmWindow.push(pcm);
+		this.pcmWindowBytes += pcm.byteLength;
+		this.pcmTotalBytes += pcm.byteLength;
+		const maxWindow =
+			this.utteranceOnsetBytes === null
+				? VOICE_LOCK_LIVE_UTTERANCE_PREROLL_BYTES
+				: VOICE_LOCK_LIVE_UTTERANCE_MAX_BYTES;
+		let excess = this.pcmWindowBytes - maxWindow;
+		while (excess > 0 && this.pcmWindow.length > 0) {
+			const head = this.pcmWindow[0];
+			if (head.byteLength <= excess) {
+				this.pcmWindow.shift();
+				this.pcmWindowBytes -= head.byteLength;
+				excess -= head.byteLength;
+			} else {
+				this.pcmWindow[0] = head.subarray(excess);
+				this.pcmWindowBytes -= excess;
+				excess = 0;
+			}
+		}
+	}
+
+	/**
+	 * Marks the start of an in-flight utterance, keeping a short pre-roll.
+	 * Idempotent: a repeated `speech_detected`/`verifying` for the same episode
+	 * must not move the onset forward and drop the head of the utterance.
+	 */
+	private startUtteranceAudio(): void {
+		if (this.utteranceOnsetBytes !== null) return;
+		this.utteranceOnsetBytes =
+			this.pcmTotalBytes - VOICE_LOCK_LIVE_UTTERANCE_PREROLL_BYTES;
 	}
 
 	/** Synchronous teardown for `process.on("exit")`. */
@@ -849,6 +974,7 @@ export class VoiceLockLiveBridge {
 		this.stopping = true;
 		this.clearPingTimer();
 		this.streamController?.abort();
+		this.clearUtteranceAudio();
 		this.closeWsQuietly(VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE, "normal");
 		this.finalizeClosed(VOICE_LOCK_LIVE_NORMAL_CLOSE_CODE, "normal");
 	}
@@ -1000,6 +1126,10 @@ export class VoiceLockLiveBridge {
 			this.lastSentOffset = sampleOffset;
 			try {
 				ws.send(payload);
+				// `payload` is [8-byte sample offset][pcm16le]; only the samples are
+				// the utterance. Held while an utterance is in flight so a live
+				// failure mid-sentence can replay those words to Stage A.
+				this.appendUtteranceAudio(payload.subarray(VOICE_STREAM_OFFSET_BYTES));
 				this.onFirstAudio?.();
 				this.onFirstAudio = undefined;
 			} catch {
@@ -1120,6 +1250,10 @@ export class VoiceLockLiveBridge {
 				};
 				this.liveSessionId = ready.live_session_id || null;
 				this.lastStatusCue = "listening";
+				// A resumed `session.ready` continues the same live turn, so an
+				// in-flight utterance stays held for a possible later fallback. A
+				// fresh (non-resumed) session has no inherited utterance.
+				if (!ready.resumed) this.clearUtteranceAudio();
 				if (
 					ready.heartbeat_interval_ms &&
 					Number.isFinite(ready.heartbeat_interval_ms) &&
@@ -1146,6 +1280,15 @@ export class VoiceLockLiveBridge {
 					typeof parsed.reason === "string" && parsed.reason.trim()
 						? parsed.reason.trim()
 						: null;
+				// The utterance window follows the same cues the Pill shows: it starts
+				// at speech onset and is dropped at the verdict that ends the check.
+				// A mid-utterance live failure leaves it in hand (`fallbackToStageA`)
+				// for the host to replay; every verdict clears it.
+				if (state === "speech_detected" || state === "verifying") {
+					this.startUtteranceAudio();
+				} else {
+					this.clearUtteranceAudio();
+				}
 				this.onStatus?.({
 					type: "status",
 					state,
@@ -1156,6 +1299,7 @@ export class VoiceLockLiveBridge {
 				return;
 			}
 			case "transcript.admitted": {
+				this.clearUtteranceAudio();
 				const admittedText = typeof parsed.text === "string" ? parsed.text : "";
 				const speakerIsolation =
 					parsed.speaker_isolation &&
@@ -1180,6 +1324,7 @@ export class VoiceLockLiveBridge {
 				return;
 			}
 			case "transcript.refused": {
+				this.clearUtteranceAudio();
 				this.onTranscriptRefused?.({
 					type: "transcript.refused",
 					segment_seq:
@@ -1307,6 +1452,9 @@ export class VoiceLockLiveBridge {
 			normal,
 			initiator: this.closeInitiator ?? "remote",
 		};
+		// Only a fall-through to Stage A can still use the in-flight utterance
+		// audio; a normal stop, discard or hardware failure scrubs it here.
+		if (!fallbackToStageA) this.clearUtteranceAudio();
 		this.settledOutcome = outcome;
 		this.closedResolve?.(outcome);
 		try {

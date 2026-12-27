@@ -25,7 +25,10 @@ import type {
 	ComputerVoiceUtteranceRequest,
 	ComputerVoiceUtteranceResponse,
 } from "../../shared/computer-use";
-import type { VoiceLockLiveTranscriptAdmittedEvent } from "../voice-lock-live-bridge";
+import type {
+	VoiceLockLiveInterruptedUtterance,
+	VoiceLockLiveTranscriptAdmittedEvent,
+} from "../voice-lock-live-bridge";
 import {
 	type BackendRelay,
 	type BoundSessionInfo,
@@ -48,6 +51,38 @@ export const THINKING_FALLBACK_DELAY_MS = 180;
  * for every code except `approval_pending`, so this adds no localized copy.
  */
 const VOICE_REPLY_TIMEOUT_NOTE_CODE = "reply_timeout";
+/**
+ * Diagnostic code for the retry note shown when an utterance the live bridge
+ * was carrying could not be replayed to the Stage A utterance door. Same note
+ * as the other "not sent, try again" outcomes: the companion renders
+ * `voice_lock.refused.generic` for every code except `approval_pending`.
+ */
+const VOICE_LIVE_REPLAY_FAILED_NOTE_CODE = "live_replay_failed";
+/**
+ * Voice Lock verdicts that return quietly to listening with no operator-facing
+ * note: ambient sound, an empty transcript, a filtered bystander and a clip too
+ * short to judge. Stage A takes ack them silently and keep continuous listening
+ * armed; the companion shows no card for them. Shared with `computer-host.ts`
+ * so a replayed utterance the utterance door refuses the same way stays quiet.
+ */
+export const QUIET_VOICE_REFUSALS: ReadonlySet<string> = new Set([
+	"computer_ambient",
+	"empty_transcript",
+	"voice_lock_filtered",
+	"voice_lock_insufficient_audio",
+]);
+
+/**
+ * The outcome code a refused replay surfaces with: the same refusal path a
+ * native Stage A take gets. A pending approval keeps its own copy and paused
+ * card, a quiet verdict (a bystander clip the live check was still verifying)
+ * stays silent, and every other refusal shows the existing retry note.
+ */
+export function replayRefusalNoteCode(errorCode: string | undefined): string {
+	if (errorCode === "approval_pending") return errorCode;
+	if (errorCode && QUIET_VOICE_REFUSALS.has(errorCode)) return errorCode;
+	return VOICE_LIVE_REPLAY_FAILED_NOTE_CODE;
+}
 
 export interface HudStepLabels {
 	thinking: string;
@@ -1670,6 +1705,177 @@ export class ComputerTurnDispatcher {
 	}
 
 	/**
+	 * Path 4: replay ONE utterance the live bridge was still carrying when the
+	 * live service failed mid-sentence (`4503 upstream_error` while verifying).
+	 *
+	 * The bridge holds only the in-flight utterance's PCM, only until its verdict,
+	 * so this is bounded to the words actually dropped. Stage A is already
+	 * listening on the same session and authority; uploading the recording to
+	 * `/v1/desktop/voice/utterance` is the SAME STT + admission the companion's
+	 * own Stage A recording takes, so the spoken command becomes the turn the
+	 * operator asked for. A replay the utterance door refuses is a turn that
+	 * ended with nothing to show: the working card settles and the refusal
+	 * follows the Stage A refusal path (`approval_pending` keeps its paused
+	 * card, quiet verdicts stay silent, anything else shows the existing retry
+	 * note) — a dropped utterance is never silent.
+	 */
+	replayInterruptedLiveUtterance(params: {
+		bindingId: string;
+		bound: BoundSessionInfo;
+		owner: TurnVoiceOwner;
+		audio: VoiceLockLiveInterruptedUtterance;
+		trace?: (stage: LiveTurnStage) => void;
+	}): void {
+		const { bindingId, bound, owner, trace } = params;
+		const requestId = randomUUID();
+		const audioBase64 = Buffer.from(
+			params.audio.pcm.buffer,
+			params.audio.pcm.byteOffset,
+			params.audio.pcm.byteLength,
+		).toString("base64");
+		// The replay supersedes any lingering Stage A utterance queue on this
+		// binding, and a late delta from a superseded turn must drop immediately.
+		this.abortQueuedStageAUtterances(bindingId);
+		this.deps.streamManager.advanceTurnSequence({ admitBargeIn: true });
+		this.deps.onMarkLiveCueConsumed();
+		// A dropped utterance is often the operator barging in on a running turn (the
+		// incident's own shape): derive `isSteer` the way Path 3 does BEFORE
+		// `launchDirectTask` replaces the active task, so the still-running turn's HUD
+		// frames cannot be accepted as this replay's answer. (`bargeInBuffer` is no
+		// help here: `switchToStageA` already released it.)
+		const isSteer =
+			this.deps.streamManager.isStreaming ||
+			this.deps.streamManager.activeWorkerId !== null ||
+			this.activeDirectTasks.has(bindingId);
+
+		this.launchDirectTask(bindingId, requestId, async (task) => {
+			task.voiceOwner = owner;
+			task.onFirstHud = () => trace?.("first_hud");
+			trace?.("dispatch");
+			task.sessionId = bound.sessionId;
+			this.markSubmitted(task, bound.sessionId);
+			const workingCuePromise = this.deps
+				.postVoiceCue(bindingId, "working", { requestId, task })
+				.then(
+					(result) => {
+						trace?.(`working_${result}`);
+						if (result === "stale") task.controller.abort();
+						return result;
+					},
+					() => "unsupported" as const,
+				);
+			let outcome: ObserveTurnOutcome = {
+				answered: false,
+				terminalRun: false,
+				timedOut: false,
+				terminalDisplayAttempted: false,
+			};
+			// Outcome code for a replay that ended with nothing to show. Shown after
+			// the settle, the order Path 3's reply timeout already uses.
+			let noteCode: string | null = null;
+			try {
+				// SEC-2: `failOpenToStageAWithUtterance` awaits the Stage A toggle and
+				// status refresh between the bind and this upload, so a session re-bound
+				// in that window must never receive the utterance audio on the old relay.
+				if (
+					!this.deps.leaseManager.isLeaseStillCurrent(
+						bound.lease,
+						bindingId,
+						bound.requestSeq,
+					)
+				) {
+					this.deps.log.warn(
+						"[computer] live utterance replay dropped: lease is no longer current",
+					);
+					outcome = { ...outcome, terminalRun: true };
+					noteCode = VOICE_LIVE_REPLAY_FAILED_NOTE_CODE;
+					return;
+				}
+				const relayRes = await this.deps.relayVoiceUtterance(
+					{
+						sessionId: bound.sessionId,
+						requestId,
+						text: "",
+						audioBase64,
+						sampleRate: params.audio.sampleRateHz,
+					},
+					task.controller.signal,
+					bound.relay,
+					owner,
+				);
+				if (!relayRes.ok || !isUtteranceAdmitted(relayRes.admission)) {
+					const refusalCode = relayRes.errorCode ?? "admission_failed";
+					this.deps.log.warn(
+						`[computer] live utterance replay not admitted status=${relayRes.status} code=${refusalCode}`,
+					);
+					// A refused replay is a turn that ended with nothing to show: mark the
+					// run terminal so the finally settles the working card (an unsettled
+					// `working` cue becomes Swift's persistent "Thinking…" fallback card)
+					// and post the note after that settle.
+					outcome = { ...outcome, terminalRun: true };
+					noteCode = replayRefusalNoteCode(relayRes.errorCode);
+					return;
+				}
+				const syncReply = extractSynchronousAssistantReply(
+					relayRes.admission,
+					relayRes.text,
+				);
+				outcome = await this.observeAndDisplayTurn({
+					bindingId,
+					requestId,
+					sessionId: bound.sessionId,
+					bound,
+					task,
+					userPrompt: relayRes.text,
+					syncReply,
+					isSteer,
+					owner,
+					beforeFirstDisplay: workingCuePromise,
+					beforeFinalDisplay: async () => (await workingCuePromise) !== "stale",
+				});
+			} finally {
+				const workingResult = await workingCuePromise.catch(
+					() => "unsupported" as const,
+				);
+				const aborted = task.controller.signal.aborted;
+				const current = this.activeDirectTasks.get(bindingId);
+				const settleDue = aborted
+					? outcome.terminalDisplayAttempted
+					: !outcome.answered && outcome.terminalRun;
+				if (
+					settleDue &&
+					workingResult !== "stale" &&
+					this.deps.leaseManager.getBindingSessionId(bindingId) ===
+						bound.sessionId &&
+					(current === undefined || current === task)
+				) {
+					// Same rule as the live admitted path: a turn that ends with nothing
+					// to show settles the working card instead of stranding it.
+					await this.deps.postVoiceCue(bindingId, "settled", {
+						requestId,
+						task,
+					});
+					if (!aborted && noteCode) {
+						// After the settle: Swift cancels the working card's delayed
+						// fallback on `settled`, so the note cannot be covered by a
+						// persistent "Thinking…" card (Path 3's reply-timeout order).
+						this.deps.noteVoiceOutcome?.(bindingId, noteCode);
+					}
+				}
+				if (!aborted && outcome.timedOut && !outcome.answered) {
+					this.deps.noteVoiceOutcome?.(
+						bindingId,
+						VOICE_REPLY_TIMEOUT_NOTE_CODE,
+					);
+				}
+				trace?.(
+					aborted ? "cancelled" : outcome.answered ? "terminal" : "undelivered",
+				);
+			}
+		});
+	}
+
+	/**
 	 * Path 3: Stage B Voice Lock live `transcript.admitted` turn.
 	 *
 	 * Collapses `listening` + `working` + `user_text` into ONE single non-blocking
@@ -1941,6 +2147,38 @@ export class ComputerTurnDispatcher {
 			}
 		});
 	}
+}
+
+const ADMITTED_UTTERANCE_STATUSES = new Set(["admitted", "queued"]);
+
+/**
+ * Validate `/v1/desktop/voice/utterance` admission objects before treating an
+ * HTTP 2xx as an admitted turn. Rejects missing/empty/malformed objects and any
+ * contradictory or unknown status so raw native transcripts cannot steer a worker.
+ */
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+export function isUtteranceAdmitted(admission: unknown): boolean {
+	if (!isPlainRecord(admission)) return false;
+	if ("admitted" in admission && typeof admission.admitted !== "boolean") {
+		return false;
+	}
+	if (admission.admitted === false) return false;
+	if ("status" in admission && admission.status !== undefined) {
+		return (
+			typeof admission.status === "string" &&
+			ADMITTED_UTTERANCE_STATUSES.has(admission.status)
+		);
+	}
+	if (admission.admitted === true) return true;
+	return (
+		(typeof admission.assistant_reply === "string" &&
+			admission.assistant_reply.trim().length > 0) ||
+		(typeof admission.response === "string" &&
+			admission.response.trim().length > 0)
+	);
 }
 
 function extractBodyErrorCode(body: Record<string, unknown>): string {

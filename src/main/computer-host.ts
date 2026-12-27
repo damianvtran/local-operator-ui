@@ -113,7 +113,9 @@ import {
 	type HudDisplayOptions,
 	type HudStepLabels,
 	type LiveTurnStage,
+	QUIET_VOICE_REFUSALS,
 	THINKING_FALLBACK_DELAY_MS,
+	isUtteranceAdmitted,
 	mapHudDisplayToSwift,
 } from "./computer/turn-dispatcher";
 import { quickSendConfigDir, readQuickSendValue } from "./local-config";
@@ -121,6 +123,7 @@ import {
 	VOICE_LOCK_LIVE_STAGE_A_FALLBACK_CODE,
 	VoiceLockLiveBridge,
 	type VoiceLockLiveClosedOutcome,
+	type VoiceLockLiveInterruptedUtterance,
 	type VoiceLockLiveStatusCue,
 	type VoiceLockLiveTranscriptRefusedEvent,
 	type VoiceLockLiveWebSocketFactory,
@@ -2192,13 +2195,6 @@ export function readHostDiscoveryRecord(
 	}
 }
 
-const QUIET_VOICE_REFUSALS = new Set([
-	"computer_ambient",
-	"empty_transcript",
-	"voice_lock_filtered",
-	"voice_lock_insufficient_audio",
-]);
-
 export const VOICE_LOCK_FAIL_CLOSED_CODES: ReadonlySet<string> = new Set([
 	"live_unavailable",
 	"voice_lock_not_configured",
@@ -2219,36 +2215,8 @@ export interface ComputerVoiceLockStats {
 	failClosedCount: number;
 }
 
-const ADMITTED_UTTERANCE_STATUSES = new Set(["admitted", "queued"]);
-
 function isPlainRecord(value: unknown): value is Record<string, unknown> {
 	return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/**
- * Validate `/v1/desktop/voice/utterance` admission objects before treating an
- * HTTP 2xx as an admitted turn. Rejects missing/empty/malformed objects and any
- * contradictory or unknown status so raw native transcripts cannot steer a worker.
- */
-function isUtteranceAdmitted(admission: unknown): boolean {
-	if (!isPlainRecord(admission)) return false;
-	if ("admitted" in admission && typeof admission.admitted !== "boolean") {
-		return false;
-	}
-	if (admission.admitted === false) return false;
-	if ("status" in admission && admission.status !== undefined) {
-		return (
-			typeof admission.status === "string" &&
-			ADMITTED_UTTERANCE_STATUSES.has(admission.status)
-		);
-	}
-	if (admission.admitted === true) return true;
-	return (
-		(typeof admission.assistant_reply === "string" &&
-			admission.assistant_reply.trim().length > 0) ||
-		(typeof admission.response === "string" &&
-			admission.response.trim().length > 0)
-	);
 }
 
 export interface ComputerVoiceDispatchMetrics {
@@ -2345,6 +2313,7 @@ type LiveStage =
 	| "first_gap"
 	| "input_failed"
 	| "reconnecting"
+	| "replay"
 	| "speech"
 	| "verifying"
 	| "filtered"
@@ -2431,6 +2400,17 @@ function liveTrace(
 			item.segment = counter(segment);
 			current = undefined;
 			record(stage, item, reason);
+			return (next: LiveTurnStage) => record(next, item);
+		},
+		/**
+		 * Continues the dropped in-flight utterance's attempt on a replay: the
+		 * `replay` row and every row of the replayed turn carry that utterance's
+		 * `attempt`/`attempt_ms`/`episode_id`, so diagnosis can join them to the
+		 * fallback that dropped it. Returns the turn's stage recorder.
+		 */
+		replay: () => {
+			const item = current;
+			record("replay", item);
 			return (next: LiveTurnStage) => record(next, item);
 		},
 		end: (stage: LiveStage) => record(stage, current),
@@ -6234,6 +6214,13 @@ export class ComputerHostManager {
 		code: string,
 		options: { throttle?: boolean } = {},
 	): void {
+		// Ambient sound, an empty transcript and a short or filtered clip return to
+		// listening without a retry hint, so they never reach the Pill: the same quiet
+		// outcome a Stage A take gets for that verdict. They are still counted.
+		if (QUIET_VOICE_REFUSALS.has(code)) {
+			this.recordQuietVoiceRefusal(code);
+			return;
+		}
 		const now = this.now();
 		if (
 			options.throttle !== false &&
@@ -6243,6 +6230,21 @@ export class ComputerHostManager {
 		}
 		this.voiceOutcomeNoteAtMs = now;
 		void this.postVoiceCue(bindingId, "refused", { code });
+	}
+
+	/** Counts a quiet Voice Lock refusal (no HUD card, listening stays armed). */
+	private recordQuietVoiceRefusal(code: string): void {
+		if (code === "voice_lock_filtered") {
+			this.voiceLockStats.filteredCount += 1;
+			this.log.info(
+				`[computer] voice_lock_filtered ${JSON.stringify(this.voiceLockStats)}`,
+			);
+		} else if (code === "voice_lock_insufficient_audio") {
+			this.voiceLockStats.insufficientAudioCount += 1;
+			this.log.info(
+				`[computer] voice_lock_insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
+			);
+		}
 	}
 
 	/**
@@ -6714,6 +6716,8 @@ export class ComputerHostManager {
 		const { sessionId, lease, requestSeq, relay } = bound;
 		const off = { enabled: false, sessionId: null };
 		let startupSettledOutcome: VoiceLockLiveClosedOutcome | null = null;
+		let startupInterruptedUtterance: VoiceLockLiveInterruptedUtterance | null =
+			null;
 		let startupActive = true;
 		const finishedEpisodes = new Set<number>();
 		const trace = liveTrace(
@@ -6849,11 +6853,25 @@ export class ComputerHostManager {
 				)
 					trace.end("input_failed");
 				else trace.end(outcome.fallbackToStageA ? "fallback" : "closed");
+				// Take the dropped utterance NOW, synchronously: the bridge holds it only
+				// until its verdict and hands it over exactly once, so the Stage A
+				// fallback can still turn the words into the turn the operator spoke.
+				const interrupted = outcome.fallbackToStageA
+					? bridge.takeInterruptedUtteranceAudio()
+					: null;
 				if (startupActive) {
 					startupSettledOutcome = outcome;
+					startupInterruptedUtterance = interrupted;
 					return;
 				}
-				void this.handleLiveBridgeClosed(bridge, owner, outcome, slotEpoch);
+				void this.handleLiveBridgeClosed(
+					bridge,
+					owner,
+					bound,
+					outcome,
+					slotEpoch,
+					interrupted,
+				);
 			},
 		});
 
@@ -6905,7 +6923,13 @@ export class ComputerHostManager {
 				return { enabled: false, sessionId: null };
 			}
 			if (outcome.fallbackToStageA) {
-				return await this.fallbackToStageAOrClose(owner, outcome, slotEpoch);
+				return await this.failOpenToStageAWithUtterance(
+					owner,
+					bound,
+					slotEpoch,
+					outcome,
+					startupInterruptedUtterance,
+				);
 			}
 			await this.handleNonVoiceLockLiveEnd(owner, outcome, slotEpoch);
 			return { enabled: false, sessionId: null };
@@ -6919,10 +6943,12 @@ export class ComputerHostManager {
 				this.clearVoiceLockLiveCue();
 			}
 			if (closedAfterStart.fallbackToStageA) {
-				return await this.fallbackToStageAOrClose(
+				return await this.failOpenToStageAWithUtterance(
 					owner,
-					closedAfterStart,
+					bound,
 					slotEpoch,
+					closedAfterStart,
+					startupInterruptedUtterance,
 				);
 			}
 			if (!closedAfterStart.normal) {
@@ -7050,11 +7076,56 @@ export class ComputerHostManager {
 		}
 	}
 
+	/**
+	 * Fails open to Stage A, keeping an utterance the live service dropped on the
+	 * way. Once Stage A is listening on the same session and authority, the PCM
+	 * the bridge was carrying for the ONE in-flight utterance is replayed through
+	 * the Stage A utterance door (`/v1/desktop/voice/utterance`) — the same STT
+	 * and admission the companion's own Stage A recording takes — so the words
+	 * the operator already spoke still become their turn. A replay that cannot
+	 * be dispatched (Stage A never came up, or the utterance door refused) shows
+	 * the existing retry note: a dropped utterance is never silent.
+	 */
+	private async failOpenToStageAWithUtterance(
+		owner: VoiceOwner,
+		bound: BoundSessionInfo,
+		slotEpoch: number,
+		outcome: VoiceLockLiveClosedOutcome,
+		interrupted: VoiceLockLiveInterruptedUtterance | null,
+	): Promise<ComputerVoiceToggleResponse> {
+		const response = await this.fallbackToStageAOrClose(
+			owner,
+			outcome,
+			slotEpoch,
+		);
+		if (!interrupted) return response;
+		const bindingId = owner.id.binding_id;
+		if (owner.controller.signal.aborted) return response;
+		if (!response.enabled) {
+			// Stage A never came up, so there is no utterance door to replay through.
+			this.postVoiceOutcomeNote(bindingId, "live_replay_failed", {
+				throttle: false,
+			});
+			return response;
+		}
+		const replayTrace = owner.trace?.replay();
+		this.turnDispatcher.replayInterruptedLiveUtterance({
+			bindingId,
+			bound,
+			owner,
+			audio: interrupted,
+			trace: replayTrace,
+		});
+		return response;
+	}
+
 	private async handleLiveBridgeClosed(
 		bridge: VoiceLockLiveBridge,
 		owner: VoiceOwner,
+		bound: BoundSessionInfo,
 		outcome: VoiceLockLiveClosedOutcome,
 		slotEpoch: number,
+		interrupted: VoiceLockLiveInterruptedUtterance | null = null,
 	): Promise<void> {
 		if (
 			this.voiceLockLiveBridge !== bridge ||
@@ -7084,7 +7155,13 @@ export class ComputerHostManager {
 			this.log.warn(
 				`[computer] voice_lock_live falling open to Stage A code=${outcome.closeCode} reason=${outcome.reason ?? "none"}`,
 			);
-			await this.fallbackToStageAOrClose(owner, outcome, slotEpoch);
+			await this.failOpenToStageAWithUtterance(
+				owner,
+				bound,
+				slotEpoch,
+				outcome,
+				interrupted,
+			);
 			return;
 		}
 
@@ -7853,17 +7930,7 @@ export class ComputerHostManager {
 			relayRes.errorCode &&
 			QUIET_VOICE_REFUSALS.has(relayRes.errorCode)
 		) {
-			if (relayRes.ignoredReason === "voice_lock_filtered") {
-				this.voiceLockStats.filteredCount += 1;
-				this.log.info(
-					`[computer] voice_lock_filtered ${JSON.stringify(this.voiceLockStats)}`,
-				);
-			} else if (relayRes.ignoredReason === "voice_lock_insufficient_audio") {
-				this.voiceLockStats.insufficientAudioCount += 1;
-				this.log.info(
-					`[computer] voice_lock_insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
-				);
-			}
+			this.recordQuietVoiceRefusal(relayRes.errorCode);
 			await this.ackDirectEvent(ackId, true, null, null);
 			return true;
 		}
