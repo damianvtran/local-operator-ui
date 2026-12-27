@@ -234,7 +234,6 @@ const mount = (records, initial = {}) => {
 					awaitingHydration: over.awaitingHydration ?? false,
 					onReconnect: () => {},
 					stale: over.stale ?? false,
-					syncingLatest: over.syncingLatest,
 					// The indicator's hold, so the caption cases render the
 					// post-threshold state without a clock.
 					staleIndicatorDelayMs: over.staleIndicatorDelayMs ?? 0,

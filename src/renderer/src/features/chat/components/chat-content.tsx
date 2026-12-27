@@ -3354,7 +3354,6 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												// the conversation rather than the owner's, or the
 												// conversation may not be on this machine at all.
 												stale={canonical.view.stale}
-												syncingLatest={canonical.view.syncingLatest}
 												/*
 												 * A peer's conversation: the pane's loading indicator says
 												 * it is syncing from the other device rather than loading

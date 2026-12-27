@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { test } from "node:test";
 import { build } from "esbuild";
@@ -149,7 +150,6 @@ const TRANSCRIPT = {
  */
 function renderPane({
 	stale,
-	syncingLatest,
 	loadingOlder = false,
 	missing = false,
 	remote = false,
@@ -157,6 +157,7 @@ function renderPane({
 	isSmallView = false,
 	awaitingHydration = false,
 	hydrationProven = true,
+	status = "live",
 	/**
 	 * The indicator's hold. `0` renders the post-threshold state in a server
 	 * render, which is the only way a markup test can reach it without a clock;
@@ -174,11 +175,10 @@ function renderPane({
 				gate: null,
 				waiting: false,
 				loadingOlder,
-				syncingLatest,
 				onLoadOlder: async () => true,
 				containerRef: { current: null },
 				isSmallView,
-				status: "live",
+				status,
 				hydrated: true,
 				stale,
 				missing,
@@ -231,14 +231,61 @@ const FOOT_WITH_CAPTION = new RegExp(
 	`data-lo-transcript-foot="true"[^>]*>\\s*<div[^>]*><div data-lo-stale-caption="true"[^>]*><output[^>]*data-lo-conversation-loading="revalidating"[^>]*>[\\s\\S]*?${CAPTION}</span></output></div>`,
 );
 
-test("the live snapshot can still owe newer rows, independently of older paging", () => {
-	const live = { stale: false, syncingLatest: true };
-	assert.match(renderPane(live), FOOT_WITH_CAPTION);
-	assert.equal(count(renderPane({ ...live, stale: true })), 1);
-	assert.equal(count(renderPane({ ...live, delayMs: 500 })), 0);
-	assert.equal(count(renderPane({ ...live, records: [] })), 0);
-	assert.equal(count(renderPane({ ...live, missing: true })), 0);
-	assert.equal(count(renderPane({ stale: false, loadingOlder: true })), 0);
+test("a hydrated conversation's later sync never states the caption", () => {
+	// Operator report, 2026-12-27: in a conversation ALREADY LOADED and in view
+	// the caption came back after a later tool-call update, stood ~8 s, went
+	// away, then showed again. Those were the live view's later sync facts - a
+	// stream reconnecting, a cold attach, a tail-repair walk fired behind a job
+	// result - which the pane used to read through the session handle's
+	// `syncingLatest`. Only the cached paint's own window (until the snapshot
+	// lands) may state the caption.
+	for (const later of [
+		{ status: "reconnecting" },
+		{ loadingOlder: true },
+		{ awaitingHydration: true, hydrationProven: false },
+	]) {
+		assert.equal(
+			count(renderPane({ stale: false, ...later })),
+			0,
+			`a hydrated pane stays quiet for ${JSON.stringify(later)}`,
+		);
+	}
+	// The controls: the same facts over a CACHED paint still say it once, and
+	// the hold, the empty transcript and the gone conversation still silence it.
+	assert.equal(count(renderPane({ stale: true })), 1);
+	assert.equal(count(renderPane({ stale: true, delayMs: 500 })), 0);
+	assert.equal(count(renderPane({ stale: true, records: [] })), 0);
+	assert.equal(count(renderPane({ stale: true, missing: true })), 0);
+});
+
+/*
+ * The gate's two spellings, hoisted for the same reason the other literals in
+ * this file are: the scanner charges a regex built inside a test function.
+ */
+const CACHED_PAINT_CAPTION_GATE =
+	/const showStaleCaption = useStaleIndicatorHold\(\s*stale && !failure && !missing && transcript\.records\.length > 0,/;
+const SYNCING_LATEST_CAPTION_GATE = /useStaleIndicatorHold\(\s*syncingLatest/;
+
+test("the caption's gate is the cached paint's own window", () => {
+	// The rendered cases above cannot pass a live view's sync facts to the pane
+	// any more, so this pins the gate itself: the hold reads `stale` (true only
+	// while rows came from this window's cache, cleared in the snapshot's own
+	// commit), never the session handle's `syncingLatest` (which also covers a
+	// reconnect, a cold attach and a later tail repair).
+	const transcript = readFileSync(
+		"src/renderer/src/features/chat/canonical/canonical-transcript.tsx",
+		"utf8",
+	);
+	assert.match(
+		transcript,
+		CACHED_PAINT_CAPTION_GATE,
+		"the stale caption is held on the cached paint, not on a later sync",
+	);
+	assert.doesNotMatch(
+		transcript,
+		SYNCING_LATEST_CAPTION_GATE,
+		"the handle's syncingLatest is not this caption's gate",
+	);
 });
 
 test("the caption sits in the foot slot, the row reserved for the working line", () => {

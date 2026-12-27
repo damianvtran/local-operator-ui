@@ -1097,8 +1097,6 @@ export type CanonicalTranscriptProps = {
 	 * working line, so its removal moves nothing.
 	 */
 	stale?: boolean;
-	/** The owner can still owe newer rows after replacing the cached paint. */
-	syncingLatest?: boolean;
 	/**
 	 * How long the cached paint stands before `stale` says so, in ms.
 	 *
@@ -5797,7 +5795,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	hydrationProven = true,
 	historyReadPending = false,
 	stale = false,
-	syncingLatest = stale,
 	staleIndicatorDelayMs = STALE_INDICATOR_DELAY_MS,
 	paintRunning = false,
 	restoredScroll = null,
@@ -6936,11 +6933,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * variant is never held: for a peer's conversation whose history is unproven
 	 * the wait IS the sync, and the pane has nothing readable to hold it for.
 	 * See `use-stale-indicator-hold.ts` for the measurement behind the delay.
+	 *
+	 * ONLY THE CACHED PAINT'S OWN WINDOW (operator report, 2026-12-27: the caption
+	 * reappeared in a conversation already loaded and in view after a later
+	 * tool-call update, stood ~8 s, left, and came back). `stale` is true only
+	 * while the rows came from THIS window's paint cache and ends in the commit
+	 * the authoritative snapshot lands; every fact that outlives that snapshot -
+	 * the stream reconnecting, a cold attach, a tail-repair walk behind a job
+	 * result (`syncingLatest` on the session handle) - is a later sync of a
+	 * conversation the reader is already looking at, and none of them is this
+	 * caption's claim. The pane used to read that handle fact here, so every
+	 * reconnect and every tail check repainted "Checking for new messages…" over
+	 * a loaded view. Keep this gate on `stale`.
 	 */
-	// One hold across cached rows, snapshot and any outstanding tail repair.
-	// This is not `stale`: the pager and live rows must keep working meanwhile.
 	const showStaleCaption = useStaleIndicatorHold(
-		syncingLatest && !failure && !missing && transcript.records.length > 0,
+		stale && !failure && !missing && transcript.records.length > 0,
 		remote && !hydrationProven ? 0 : staleIndicatorDelayMs,
 	);
 
