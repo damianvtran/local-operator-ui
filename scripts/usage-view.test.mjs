@@ -1941,6 +1941,18 @@ test("limitRow localizes Radient spend labels by id and carries trimmed detail",
 	assert.equal(limitLabel(limit({ id: "radient:user-spend" })), "Your spend");
 });
 
+test("limitRow trims detail_hint and treats absent, blank, or non-string hints as empty", () => {
+	assert.equal(
+		limitRow(limit({ detail_hint: "  Explanation here  " }), NOW).detailHint,
+		"Explanation here",
+	);
+	assert.equal(limitRow(limit(), NOW).detailHint, "");
+	assert.equal(limitRow(limit({ detail_hint: undefined }), NOW).detailHint, "");
+	assert.equal(limitRow(limit({ detail_hint: null }), NOW).detailHint, "");
+	assert.equal(limitRow(limit({ detail_hint: "   " }), NOW).detailHint, "");
+	assert.equal(limitRow(limit({ detail_hint: 42 }), NOW).detailHint, "");
+});
+
 test("spend_run_rate leaves collectStats and bindingLimit identical", () => {
 	const limits = [
 		limit({

@@ -9792,15 +9792,30 @@ export const DESKTOP_DEADLINE_MARGIN_MS = 5000;
  * The most main may add to an ask answer while it tries to prove the answer is the
  * operator's (`src/main/ask-attest.ts`). After it the answer goes out unproven.
  *
- * WHY THIS NUMBER. A running session needs ~0.2-0.6 s and never comes near it. A
- * PARKED one has two things to do first: start its runtime (1.07 s in a-f372) and let
- * that runtime check the app's signature for the first time (3.7, 4.3 and 4.6 s
- * against the installed 0.80.5 at load ~80, 2026-12-23), so 5 s was too close. Timed
- * end to end with a stand-in runtime, five of six runs took 3.0-4.4 s and one, with
- * cold disk caches at load ~108, still missed 8 s and went out unproven. It is a
- * ceiling, not a delay: the answer goes the moment the attempt settles either way.
+ * IT IS A CEILING, NEVER A DELAY. Warm verifies take ~0.2-0.6 s, and refusals
+ * (`no_recent_input`, `no_user_action`, `window_not_focused`, `secret_answer`,
+ * `ask_closed`, `listener_refused` and every other gate/ask check) return
+ * IMMEDIATELY: the answer goes out the moment the attempt settles, proven or not.
+ * Only a verification that is still genuinely progressing on a cold runtime waits.
+ *
+ * WHY THIS NUMBER (incident `a-ff11`, 2026-12-26). An inherited (`minted=False`)
+ * ask - one queued while unattached and answered when the interface attaches or
+ * after an idle-exit - gets NO core capability-proof fallback (`asks/surfaces.py`
+ * refuses to stamp `minted=False` from `conn` alone). Only core's `app-signature`
+ * row stamps it `desktop`. On a fresh runtime under load ~30 with concurrent boot
+ * and MCP spawns, core's cold `AppAttestVerifier` static check measured ~12.6 s from
+ * first dial (19:50:43.4 to verdict ok at 19:50:56.1). At an 8 s bound, desktop gave
+ * up at 8 s (`miss = "timeout"`), destroyed its sockets and forwarded plain, which
+ * irreversibly settled `a-ff11` `unverified` and closed the card. Core's single-
+ * flighting of cold static checks cuts duplicate warmer/prover verifies, and 20 s
+ * covers a measured 12.6 s cold verify plus retry on a now-warm cache (~0.5-2 s).
+ * (`minted=True` asks stamped `desktop` via capability even on a timeout, which was
+ * the false premise of the old 8 s comment.) Renderer `desktopRequestTimeoutMs`
+ * derives from this (`20 + 5 + 20 = 45 s` for `sessions.answer`), so it stays above
+ * main's bound plus the transport's 20 s deadline (20 + 20 = 40 s vs 45 s, with the
+ * 5 s margin on top).
  */
-export const ASK_ATTEST_BOUND_MS = 8000;
+export const ASK_ATTEST_BOUND_MS = 20_000;
 
 /** The renderer's own deadline for one request, derived from the transport's. */
 export function desktopRequestTimeoutMs(

@@ -334,7 +334,7 @@
 	line-height: inherit;
 	margin-block-start: max(0px, calc((1lh - 1.25rem) / 2));
 }
-.lo-checklist-row:hover > button {
+.lo-checklist-row:hover > button:not([data-disabled]) {
 	border-color: var(--lo-accent);
 }
 .lo-checklist-row > span {

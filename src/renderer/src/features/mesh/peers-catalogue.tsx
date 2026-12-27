@@ -47,11 +47,20 @@ import {
 } from "./mesh-store";
 import { toCatalogueRow } from "./mesh-types";
 
-export const PeersCatalogueSync: FC<{ enabled: boolean }> = ({ enabled }) => {
-	const membership = useMeshMembership(enabled);
-	const peers = usePeers(enabled && membership === "member", {
+export const PeersCatalogueSync: FC<{ enabled: boolean }> = ({
+	enabled: meshEnabled,
+}) => {
+	const membership = useMeshMembership(meshEnabled);
+	const peers = usePeers(meshEnabled && membership === "member", {
 		stamp: () => useCanonicalSessionsStore.getState().beginAnswer(),
 	});
+	// The federated list also ranks the LOCAL catalogue. Give the first local
+	// page the lane to itself; a failed head must release it too. Never pause
+	// the interval for routine refreshes or gate the Mesh tab's own request.
+	const starting = useCanonicalSessionsStore(
+		(state) => state.head.at === 0 && state.loading,
+	);
+	const enabled = meshEnabled && !starting;
 	const read = useMeshSessions(enabled && membership === "member", {
 		poll: true,
 		stamp: () => useCanonicalSessionsStore.getState().beginAnswer(),

@@ -141,7 +141,10 @@ import { desktopRefusalSentence } from "../api/local-operator/desktop-refusal-co
 // Relative, like the line above: the store's node suites bundle it without an
 // `@shared` alias and resolve only the `@shared` paths they stub, so a new
 // `@shared/...` import is unresolvable there (merge-gate run 42679243544).
-import { isServerUpdatingError } from "../api/local-operator/server-updating-error";
+import {
+	isServerUpdateStalledError,
+	isServerUpdatingError,
+} from "../api/local-operator/server-updating-error";
 import {
 	invokePrewarmSessionStream,
 	readPrewarmDisplayMode,
@@ -3004,9 +3007,9 @@ export function isSessionUnvalidated(
  *
  * IT CANNOT COMPOUND THE RENDERER'S OWN DEADLINE, which is the one reading that
  * would make it worse. `withDeadline` (`desktop-api.ts`) races every
- * `desktopRequest` against a fresh `desktopRequestTimeoutMs` - 33 s for
+ * `desktopRequest` against a fresh `desktopRequestTimeoutMs` - 45 s for
  * `sessions.answer` (`DESKTOP_CONTROL_DEADLINE_MS` 20 s + margin 5 s + main's
- * `ASK_ATTEST_BOUND_MS` 8 s) - so "4 x 33 s + 6 s = 138 s" looks like the cap. It is not one: an attempt that
+ * `ASK_ATTEST_BOUND_MS` 20 s) - so "4 x 45 s + 6 s = 186 s" looks like the cap. It is not one: an attempt that
  * reaches that timeout raises `deadline_exceeded`, which this loop does not
  * catch, so it is thrown on the FIRST attempt and only refusals the ROUTE
  * authored are ever repeated. The deadline is a ceiling on a single attempt, not
@@ -5804,11 +5807,13 @@ type CanonicalSessionsState = {
 	 */
 	loading: boolean;
 	/**
-	 * The unscoped first page's failure until the next fetchSessions starts.
+	 * The unscoped first page's failure. Confirmed transport failures stay
+	 * visible until a real answer; other errors retire when retry starts.
 	 * New Chat can clear the pane's `error` without requesting a page, and
 	 * `head.error` belongs to the tail extension, not this read.
 	 */
 	catalogueError: string | null;
+	catalogueTransportFailed: boolean;
 	truncated: boolean;
 	/**
 	 * The unscoped catalogue's own paging state (see `CatalogueHeadState`).
@@ -7509,10 +7514,24 @@ type CatalogueRead = {
 	temporaryChats: boolean;
 };
 
+// Only an unanswered transport is ambiguous. Auth, an ordinary HTTP 503,
+// update fences and an exhausted request deadline are already verdicts.
+function catalogueTransportMiss(error: unknown): boolean {
+	return (
+		error instanceof DesktopControlError &&
+		((error.status === null && !error.code) ||
+			((error.status === 503 || error.status === null) &&
+				error.code === DESKTOP_REFUSAL_CODE.transportFailed)) &&
+		!isServerUpdatingError(error) &&
+		!isServerUpdateStalledError(error)
+	);
+}
+
 type CatalogueReadExecutor = (read: CatalogueRead) => Promise<void>;
 
 type TrailingCatalogueBatch = {
 	read: CatalogueRead;
+	confirming?: boolean;
 	firstRequestedAt: number;
 	timer: ReturnType<typeof setTimeout> | null;
 	promise: Promise<void>;
@@ -7638,6 +7657,16 @@ function startCatalogueHttpRead(
 		const pendingBatch = trailingRefresh;
 		if (pendingBatch && pendingBatch.timer === null)
 			armTrailingCatalogueTimer(pendingBatch, execute);
+		// A confirmation completes this read for its original callers too.
+		// It cannot request another confirmation, so no caller follows an
+		// unbounded chain of invalidations.
+		if (pendingBatch?.confirming) {
+			void pendingBatch.promise.then(() => {
+				flight.settle(null);
+				batch?.settle();
+			});
+			return;
+		}
 		flight.settle(pendingBatch);
 		batch?.settle();
 	};
@@ -8289,6 +8318,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			readAckNotice: null,
 			loading: false,
 			catalogueError: null,
+			catalogueTransportFailed: false,
 			truncated: false,
 			// No page has been read yet, so there is no window, no cursor and nothing
 			// to extend. `complete: false` rather than true: a catalogue whose head has
@@ -8421,15 +8451,17 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					 * across a press cannot supersede that press - the pin's (`PinFact`) or
 					 * the archive's (`archiveFacts`).
 					 */
+					const flight = sessionRefresh;
 					const answerAt = get().answerSeq + 1;
-					// Retire the failure in the same transition that starts its retry.
-					set({
+					// Polls aren't proof of recovery. Retain the sidebar's Retry
+					// throughout an outage and leave unrelated pane errors alone.
+					set((state) => ({
 						answerSeq: answerAt,
 						loading: true,
-						catalogueError: null,
-						error: null,
-						errorUpdating: false,
-					});
+						...(state.catalogueTransportFailed || flight?.batch?.confirming
+							? {}
+							: { catalogueError: null, error: null, errorUpdating: false }),
+					}));
 					try {
 						const result = await desktopResult<{
 							sessions: BackendSessionRow[];
@@ -8538,6 +8570,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							 */
 							...(activityHead ? { sort: CATALOGUE_SORT_ACTIVITY } : {}),
 						});
+						if (sessionRefresh !== flight) return;
 						const rows = projectRows(result.sessions);
 						set((state) => {
 							// Commit on completion. Only a page genuinely older than a head
@@ -8774,6 +8807,8 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 									: { placementFacts, answerSeq: state.answerSeq + 1 }),
 								forgotten: tombstones,
 								loading: false,
+								catalogueError: null,
+								catalogueTransportFailed: false,
 								truncated: result.truncated === true,
 								/*
 								 * THE HEAD'S OWN PAGING STATE, taken from THIS answer.
@@ -8839,23 +8874,38 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							};
 						});
 					} catch (error) {
-						// The pane and sidebar share the app's localized refusal, not the
-						// daemon's raw message, but each owns its dismissal independently.
-						// Report as today and let any pending trailing batch run once.
+						if (sessionRefresh !== flight || answerAt < get().head.at) return;
+						const transport = catalogueTransportMiss(error);
+						if (
+							transport &&
+							flight &&
+							!flight.batch?.confirming &&
+							!get().catalogueTransportFailed
+						) {
+							// Reuse the paced trailing read, including a newer scope if
+							// one is already queued. Never overwrite it with the old page.
+							const next =
+								trailingRefresh ?? ensureTrailingBatch(flight.read, execute);
+							next.confirming = true;
+							return;
+						}
 						const message = storeErrorMessage(
 							error,
 							t("ui.common.errors.chats_refresh"),
 						);
-						set((state) =>
-							answerAt < state.head.at
+						set({
+							loading: false,
+							catalogueError: message,
+							catalogueTransportFailed: transport,
+							// A list reset belongs beside Retry refresh, not a second
+							// red alert above a still-working conversation.
+							...(transport
 								? {}
 								: {
-										loading: false,
-										catalogueError: message,
 										error: message,
 										errorUpdating: isServerUpdatingError(error),
-									},
-						);
+									}),
+						});
 					}
 				};
 				if (active) {

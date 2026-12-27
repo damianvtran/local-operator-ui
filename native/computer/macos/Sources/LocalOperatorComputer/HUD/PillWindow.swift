@@ -11,7 +11,29 @@ import ComputerCore
 /// - Pinned until dismissed; re-clamped on work-area change or display removal; NEVER follows pointer mid-task.
 /// - `top = min(V.maxY, screen.frame.maxY - screen.safeAreaInsets.top)`; origin `(V.midX - W/2, top - 8 - 40)` aligned to backing pixels.
 /// - NEVER created or ordered for `invocation_source == .agentTool`!
+/// - Present on every Space, including other apps' full-screen Spaces, so a Pill summoned on
+///   one Space stays overhead after the operator swipes to another (see `overlayCollectionBehavior`).
 public final class PillPanel: NSPanel {
+    /// Space policy shared by the Pill and the Response Card: the overlay is visible on every
+    /// Space — including other apps' full-screen Spaces — wherever it is placed, without
+    /// borrowing key focus or joining window cycling.
+    ///
+    /// `.moveToActiveSpace` only relocates a window at order-front time. A Pill summoned on the
+    /// desktop was therefore stranded there while the Response Card, ordered front after the
+    /// switch, stayed overhead: the operator could neither see nor stop/mute the Pill in a
+    /// full-screen Chrome Space. `.canJoinAllSpaces` keeps the window in every desktop Space,
+    /// `.fullScreenAuxiliary` lets it show with full-screen windows, and macOS 13+'
+    /// `.canJoinAllApplications` lets it join another app's full-screen set (Apple's documented
+    /// behavior for floating windows and system overlays). `.ignoresCycle`/`.stationary` keep it
+    /// out of Cmd-` ordering and Mission Control shuffling.
+    public static let overlayCollectionBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces,
+        .fullScreenAuxiliary,
+        .canJoinAllApplications,
+        .ignoresCycle,
+        .stationary,
+    ]
+
     public override var canBecomeKey: Bool { true }
     public override var canBecomeMain: Bool { false }
 
@@ -30,7 +52,7 @@ public final class PillPanel: NSPanel {
         level = .floating
         isMovable = false
         hidesOnDeactivate = false
-        collectionBehavior = [.fullScreenAuxiliary, .moveToActiveSpace]
+        collectionBehavior = Self.overlayCollectionBehavior
     }
 
     public override func cancelOperation(_ sender: Any?) {

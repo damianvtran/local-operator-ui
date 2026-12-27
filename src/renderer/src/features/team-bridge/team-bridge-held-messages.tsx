@@ -14,7 +14,8 @@
  *
  * Deliver binds the hash of the entire visible body; the row never clamps or
  * hides it. The daemon still owns allowed words, the signed disposition and
- * whether that disposition applied. Discard alone may use a no-body receipt.
+ * whether that disposition applied. Waiting shows only rows with loaded
+ * details, and Deliver and Discard bind body-hash proofs from what was shown.
  */
 import { Spinner } from "@shared/components/common/spinner";
 import { Badge } from "@shared/components/ui/badge";
@@ -25,6 +26,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useQueryClient } from "@tanstack/react-query";
 import { UserRound } from "lucide-react";
 import {
+	type ComponentProps,
 	type ReactNode,
 	useCallback,
 	useEffect,
@@ -58,6 +60,7 @@ import {
 	type HoldWord,
 	type HoldsPage,
 	canHideHoldLocally,
+	heldLookupCandidates,
 	holdAttachmentCounts,
 	holdDecideProof,
 	holdDecisionStatus,
@@ -581,9 +584,7 @@ function HeldRow({
 		affordance,
 		binding,
 		hidden,
-		unread,
 		armed: bodyArmed,
-		receipt,
 	} = holdRowProofs(item, detail, now);
 	const sender = heldSenderLine(message);
 	const storedName = message
@@ -686,7 +687,7 @@ function HeldRow({
 		// This handler, the rendered body, and the selected item come from the
 		// same committed render; core compares this exact proof to the current
 		// record before signing. A refresh never substitutes another proof here.
-		const proof = holdDecideProof(word, { armed, binding, receipt });
+		const proof = holdDecideProof(word, { armed, binding });
 		if (proof && !busy) onDecide?.(item, word, proof);
 	};
 
@@ -786,7 +787,7 @@ function HeldRow({
 					{decision ? (
 						<DecisionLine copy={decision} />
 					) : (
-						!historical && !unread && <p>{holdReasonLabel(holdReason(item))}</p>
+						!historical && <p>{holdReasonLabel(holdReason(item))}</p>
 					)}
 					{onDecide && showDeliver && until && (
 						<p>{t("ui.teamBridge.holds.deliver_until", { time: until })}</p>
@@ -799,31 +800,21 @@ function HeldRow({
 						!canHide && <p>{t("ui.teamBridge.holds.state.not_releasable")}</p>}
 					{onDecide &&
 						affordance.state === "deliver_expired" &&
-						!unread &&
 						armed.discard && (
 							<p>{t("ui.teamBridge.holds.state.deliver_expired")}</p>
 						)}
-					{unread && (
-						<p>
-							{affordance.state === "open" && affordance.deliver
-								? t("ui.teamBridge.holds.body_withheld")
-								: t("ui.teamBridge.holds.receipt_only")}
-						</p>
-					)}
 					{!message && detail.state !== "loading" && (
 						<p>{t("ui.teamBridge.holds.reference", { reference })}</p>
 					)}
 					{!item.decision && detail.state === "unavailable" && (
 						<div className="flex flex-wrap items-baseline gap-x-2">
-							{!unread && (
-								<p>
-									{t(
-										canHide
-											? "ui.teamBridge.holds.details_unavailable_hide"
-											: "ui.teamBridge.holds.details_unavailable",
-									)}
-								</p>
-							)}
+							<p>
+								{t(
+									canHide
+										? "ui.teamBridge.holds.details_unavailable_hide"
+										: "ui.teamBridge.holds.details_unavailable",
+								)}
+							</p>
 							{onRetryDetails && item.conversation_id && (
 								<Button size="sm" variant="link" onClick={onRetryDetails}>
 									{t("ui.teamBridge.list.retry")}
@@ -834,7 +825,7 @@ function HeldRow({
 					{offers && binding?.state === "mismatch" && (
 						<p>{t("ui.teamBridge.holds.cannot_verify")}</p>
 					)}
-					{offers && !unread && binding?.state === "none" && (
+					{offers && binding?.state === "none" && (
 						<p>
 							{t(
 								canHide
@@ -894,13 +885,7 @@ function HeldRow({
 								variant="secondary"
 								disabled={busy !== null}
 								onClick={() => press("discard")}
-								aria-label={
-									unread
-										? t("ui.teamBridge.holds.discard_unread_label", {
-												reference,
-											})
-										: t("ui.teamBridge.holds.discard_label", { sender })
-								}
+								aria-label={t("ui.teamBridge.holds.discard_label", { sender })}
 							>
 								{t("ui.teamBridge.holds.discard")}
 							</Button>
@@ -931,6 +916,55 @@ function HeldRow({
 	);
 }
 
+type HeldHistorySectionProps = Omit<
+	ComponentProps<typeof HeldMessagesView>,
+	"detail"
+> & {
+	holdItems: readonly HoldItem[];
+	archivedItems: readonly HoldItem[];
+	recordedItems: readonly HoldItem[];
+	revisions: ReadonlySet<string>;
+	fallbackDetail: (item: HoldItem) => HeldMessageDetail;
+};
+
+/**
+ * History's detail joins, mounted ONLY inside `inbox.history`.
+ *
+ * Radix `<TabsContent value="history">` unmounts inactive tab panels, so this
+ * component is mounted only while History is actually rendered. Keeping the
+ * `useHeldMessageDetails` hook here (instead of on `TeamBridgeHeldMessages`)
+ * means opening Approvals — or rendering only the nav badge — never fires
+ * lookups for up to 100 `archived` decision rows from core `_hold_history`.
+ */
+function HeldHistorySection({
+	holdItems,
+	archivedItems,
+	recordedItems,
+	revisions,
+	fallbackDetail,
+	...viewProps
+}: HeldHistorySectionProps) {
+	const historyCandidates = heldLookupCandidates(
+		holdItems,
+		revisions,
+		recordedItems,
+		archivedItems,
+		undefined,
+		"history",
+	);
+	const historyLookup = useHeldMessageDetails(historyCandidates);
+	const historyTargetById = new Map(
+		historyCandidates.map((item) => [item.message_id, item]),
+	);
+	const historyDetail = (item: HoldItem): HeldMessageDetail => {
+		const target = historyTargetById.get(item.message_id);
+		return target && target.conversation_id === item.conversation_id
+			? historyLookup(target)
+			: fallbackDetail(item);
+	};
+	return <HeldMessagesView {...viewProps} detail={historyDetail} />;
+}
+
 /** The section, wired: the hold list, the owner-audit join, the decide. */
 export function TeamBridgeHeldMessages({
 	hideWhenEmpty = false,
@@ -945,29 +979,31 @@ export function TeamBridgeHeldMessages({
 	const items = supported ? (holds.data?.items ?? []) : [];
 	const archived = supported ? (holds.data?.history ?? []) : [];
 	const decide = useHoldDecide();
-	// Do not crawl a conversation's newest page for old receipts whose signed
-	// record cannot locate the message. A sequence or root makes a join bounded
-	// to the right page/thread; active rows retain their existing lookup rules.
-	const lookupItems = new Map(items.map((item) => [item.message_id, item]));
-	for (const item of [...decide.recorded, ...archived]) {
-		if (
-			!lookupItems.has(item.message_id) &&
-			(item.seq !== null || item.thread_root_id)
-		)
-			lookupItems.set(item.message_id, item);
-	}
-	const lookup = useHeldMessageDetails([...lookupItems.values()]);
+	const { accountId, epoch } = useTeamBridgeAccount();
+	const client = useQueryClient();
+	const hiddenRevisions = useHeldHideRevisions();
+	const recoveryPending = useHeldHideRecoveryPending();
+	// Waiting-scope lookups ONLY: actionable undecided rows plus locally hidden
+	// rows for recovery. History detail joins live in `HeldHistorySection`.
+	const lookupItems = heldLookupCandidates(
+		items,
+		hiddenRevisions,
+		decide.recorded,
+		archived,
+		undefined,
+		"waiting",
+	);
+	const lookup = useHeldMessageDetails(lookupItems);
+	const lookupTargetById = new Map(
+		lookupItems.map((item) => [item.message_id, item]),
+	);
 	const detail = (item: HoldItem): HeldMessageDetail => {
-		const target = lookupItems.get(item.message_id);
+		const target = lookupTargetById.get(item.message_id);
 		return target && target.conversation_id === item.conversation_id
 			? lookup(target)
 			: { state: "unavailable" };
 	};
 	const retryDetails = useRetryHeldDetails();
-	const { accountId, epoch } = useTeamBridgeAccount();
-	const client = useQueryClient();
-	const hiddenRevisions = useHeldHideRevisions();
-	const recoveryPending = useHeldHideRecoveryPending();
 	const { waiting, history, hidden, recovered } = projectHeldMessages(
 		items,
 		hiddenRevisions,
@@ -989,16 +1025,16 @@ export function TeamBridgeHeldMessages({
 		if (!isCurrentAccount()) return;
 		if (recovered.length > 0) heldHidePreference.revealRecovered(recovered);
 		if (!accountId || !supported || !holds.data || holds.isError) return;
-		const historyIds = new Set(history.map((item) => item.message_id));
-		publishHoldInboxProjection(client, accountId, epoch, (before) => {
+		// Badge parity: every list row NOT shown in `waiting` is excluded, so
+		// `useVisibleHeldCount` always equals `waiting.length` (`inbox.count`).
+		const shownRevisions = new Set(
+			waiting.map((item) => holdInboxRevision(item)),
+		);
+		publishHoldInboxProjection(client, accountId, epoch, () => {
 			const excludes = new Set<string>();
 			for (const item of items) {
 				const revision = holdInboxRevision(item);
-				if (
-					historyIds.has(item.message_id) ||
-					(before.has(revision) && detail(item).state === "loading")
-				)
-					excludes.add(revision);
+				if (!shownRevisions.has(revision)) excludes.add(revision);
 			}
 			return excludes;
 		});
@@ -1008,46 +1044,86 @@ export function TeamBridgeHeldMessages({
 		: holds.isPending
 			? "loading"
 			: "ready";
-	const view = (tab: HoldTab) => (
-		<HeldMessagesView
-			key={`${accountId ?? "signed-out"}:${epoch}:${tab}`}
-			tab={tab}
-			listState={listState}
-			items={tab === "waiting" ? waiting : history}
-			localHide={{
-				hiddenItems: tab === "history" ? hidden : [],
-				recoveryPending,
-				onChange: (item, hide) => {
-					const revision = item.localHideRevision;
-					if (!revision || !isCurrentAccount()) return false;
-					const current = client
-						.getQueryData<HoldsPage>(holdsKey(accountId))
-						?.items.find((row) => row.localHideRevision === revision);
-					if (
-						!current ||
-						(hide && !canHideHoldLocally(current, detail(current)))
-					)
-						return false;
-					return hide
-						? heldHidePreference.hide(revision)
-						: heldHidePreference.restore(revision);
-				},
-			}}
-			enabled={holds.data?.enabled ?? true}
-			keyProtection={holds.data?.key_protection ?? null}
-			detail={detail}
-			busy={decide.busy}
-			refusals={decide.refusals}
-			recorded={tab === "waiting" ? history : undefined}
-			onDecide={(item, word, proof) => void decide.run(item, word, proof)}
-			onBatchDecide={tab === "waiting" ? decide.runBatch : undefined}
-			onRetry={() => void holds.refetch()}
-			onRetryDetails={() => void retryDetails()}
-			accountId={accountId ?? null}
-			authorityEpoch={epoch}
-			hideWhenEmpty={tab === "history" || hideWhenEmpty}
-		/>
-	);
+	// Avoid flashing "No requests are waiting." while Waiting's first detail
+	// lookups are still in flight; once they settle (ready or filtered out as
+	// unavailable/mismatch/none) render the rows or the genuine empty state.
+	const waitingListState: ListState =
+		listState === "ready" &&
+		waiting.length === 0 &&
+		lookupItems.some(
+			(item) => !item.decision && detail(item).state === "loading",
+		)
+			? "loading"
+			: listState;
+	const retryListAndErroredDetails = () => {
+		void holds.refetch();
+		void retryDetails();
+	};
+	const view = (tab: HoldTab) => {
+		const localHide = {
+			hiddenItems: tab === "history" ? hidden : [],
+			recoveryPending,
+			onChange: (item: HoldItem, hide: boolean) => {
+				const revision = item.localHideRevision;
+				if (!revision || !isCurrentAccount()) return false;
+				const current = client
+					.getQueryData<HoldsPage>(holdsKey(accountId))
+					?.items.find((row) => row.localHideRevision === revision);
+				if (!current || (hide && !canHideHoldLocally(current, detail(current))))
+					return false;
+				return hide
+					? heldHidePreference.hide(revision)
+					: heldHidePreference.restore(revision);
+			},
+		};
+		if (tab === "history")
+			return (
+				<HeldHistorySection
+					key={`${accountId ?? "signed-out"}:${epoch}:${tab}`}
+					tab="history"
+					listState={listState}
+					items={history}
+					localHide={localHide}
+					holdItems={items}
+					archivedItems={archived}
+					recordedItems={decide.recorded}
+					revisions={hiddenRevisions}
+					fallbackDetail={detail}
+					enabled={holds.data?.enabled ?? true}
+					keyProtection={holds.data?.key_protection ?? null}
+					busy={decide.busy}
+					refusals={decide.refusals}
+					onDecide={(item, word, proof) => void decide.run(item, word, proof)}
+					onRetry={retryListAndErroredDetails}
+					onRetryDetails={() => void retryDetails()}
+					accountId={accountId ?? null}
+					authorityEpoch={epoch}
+					hideWhenEmpty
+				/>
+			);
+		return (
+			<HeldMessagesView
+				key={`${accountId ?? "signed-out"}:${epoch}:${tab}`}
+				tab={tab}
+				listState={waitingListState}
+				items={waiting}
+				localHide={localHide}
+				enabled={holds.data?.enabled ?? true}
+				keyProtection={holds.data?.key_protection ?? null}
+				detail={detail}
+				busy={decide.busy}
+				refusals={decide.refusals}
+				recorded={history}
+				onDecide={(item, word, proof) => void decide.run(item, word, proof)}
+				onBatchDecide={decide.runBatch}
+				onRetry={retryListAndErroredDetails}
+				onRetryDetails={() => void retryDetails()}
+				accountId={accountId ?? null}
+				authorityEpoch={epoch}
+				hideWhenEmpty={hideWhenEmpty}
+			/>
+		);
+	};
 	if (!supported) return children?.() ?? null;
 	return children
 		? children({
@@ -1055,7 +1131,7 @@ export function TeamBridgeHeldMessages({
 				history: view("history"),
 				count: waiting.length,
 				hasHistory: history.length > 0 || hidden.length > 0,
-				waitingState: listState,
+				waitingState: waitingListState,
 			})
 		: view("waiting");
 }

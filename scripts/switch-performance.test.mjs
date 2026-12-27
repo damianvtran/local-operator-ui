@@ -116,7 +116,11 @@ const bundle = await build({
 					namespace: "perf-stub",
 				}));
 				b.onLoad({ filter: /.*/, namespace: "perf-stub" }, () => ({
+					// Team Bridge reads share the real abort classifier. The explicit
+					// extension avoids routing this import back through the stub.
+					resolveDir: process.cwd(),
 					contents: `
+						export { isDesktopAbortError } from "./src/renderer/src/shared/api/local-operator/desktop-api.ts";
 						export const DESKTOP_REFUSAL_PLACEHOLDER = "refused";
 						export class DesktopControlError extends Error {}
 						export class UserFacingError extends Error {}

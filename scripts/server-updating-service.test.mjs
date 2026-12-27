@@ -155,6 +155,33 @@ const list = { op: "sessions.list", limit: 1 };
 const realRecoverFromDetachment =
 	BackendServiceManager.prototype.recoverFromDetachment;
 
+test("an overtaken periodic probe cannot undo a newer successful Retry or its pairing", async () => {
+	const { manager } = scene();
+	manager.recoverFromDetachment = realRecoverFromDetachment.bind(manager);
+	const late = Promise.withResolvers();
+	let reads = 0;
+	await withFetch(
+		() =>
+			++reads === 1
+				? late.promise
+				: json(200, {
+						result: { instance_id: identity.instanceId, pid: process.pid },
+					}),
+		async () => {
+			const tick = manager.checkBackendHealth();
+			assert.equal(reads, 1);
+			const current = await manager.reconnectNow();
+			assert.equal(current.state, "attached");
+			late.resolve(
+				json(200, { result: { instance_id: "old", pid: process.pid + 1 } }),
+			);
+			await tick;
+			assert.equal(reads, 2);
+			assert.deepEqual(manager.getStatusSnapshot(), current);
+		},
+	);
+});
+
 test("requestDesktop: a fence opens the window with ONE push, and follow-on 503s carry the hint", async () => {
 	const { manager, pushes } = scene();
 	const first = await withFetch(
