@@ -113,6 +113,7 @@ import {
 	type HudDisplayOptions,
 	type HudStepLabels,
 	type LiveTurnStage,
+	QUIET_VOICE_REFUSALS,
 	THINKING_FALLBACK_DELAY_MS,
 	isUtteranceAdmitted,
 	mapHudDisplayToSwift,
@@ -2194,13 +2195,6 @@ export function readHostDiscoveryRecord(
 	}
 }
 
-const QUIET_VOICE_REFUSALS = new Set([
-	"computer_ambient",
-	"empty_transcript",
-	"voice_lock_filtered",
-	"voice_lock_insufficient_audio",
-]);
-
 export const VOICE_LOCK_FAIL_CLOSED_CODES: ReadonlySet<string> = new Set([
 	"live_unavailable",
 	"voice_lock_not_configured",
@@ -2406,6 +2400,17 @@ function liveTrace(
 			item.segment = counter(segment);
 			current = undefined;
 			record(stage, item, reason);
+			return (next: LiveTurnStage) => record(next, item);
+		},
+		/**
+		 * Continues the dropped in-flight utterance's attempt on a replay: the
+		 * `replay` row and every row of the replayed turn carry that utterance's
+		 * `attempt`/`attempt_ms`/`episode_id`, so diagnosis can join them to the
+		 * fallback that dropped it. Returns the turn's stage recorder.
+		 */
+		replay: () => {
+			const item = current;
+			record("replay", item);
 			return (next: LiveTurnStage) => record(next, item);
 		},
 		end: (stage: LiveStage) => record(stage, current),
@@ -6209,6 +6214,13 @@ export class ComputerHostManager {
 		code: string,
 		options: { throttle?: boolean } = {},
 	): void {
+		// Ambient sound, an empty transcript and a short or filtered clip return to
+		// listening without a retry hint, so they never reach the Pill: the same quiet
+		// outcome a Stage A take gets for that verdict. They are still counted.
+		if (QUIET_VOICE_REFUSALS.has(code)) {
+			this.recordQuietVoiceRefusal(code);
+			return;
+		}
 		const now = this.now();
 		if (
 			options.throttle !== false &&
@@ -6218,6 +6230,21 @@ export class ComputerHostManager {
 		}
 		this.voiceOutcomeNoteAtMs = now;
 		void this.postVoiceCue(bindingId, "refused", { code });
+	}
+
+	/** Counts a quiet Voice Lock refusal (no HUD card, listening stays armed). */
+	private recordQuietVoiceRefusal(code: string): void {
+		if (code === "voice_lock_filtered") {
+			this.voiceLockStats.filteredCount += 1;
+			this.log.info(
+				`[computer] voice_lock_filtered ${JSON.stringify(this.voiceLockStats)}`,
+			);
+		} else if (code === "voice_lock_insufficient_audio") {
+			this.voiceLockStats.insufficientAudioCount += 1;
+			this.log.info(
+				`[computer] voice_lock_insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
+			);
+		}
 	}
 
 	/**
@@ -7081,13 +7108,13 @@ export class ComputerHostManager {
 			});
 			return response;
 		}
-		owner.trace?.record("replay");
+		const replayTrace = owner.trace?.replay();
 		this.turnDispatcher.replayInterruptedLiveUtterance({
 			bindingId,
 			bound,
 			owner,
 			audio: interrupted,
-			trace: (stage) => owner.trace?.record(stage),
+			trace: replayTrace,
 		});
 		return response;
 	}
@@ -7903,17 +7930,7 @@ export class ComputerHostManager {
 			relayRes.errorCode &&
 			QUIET_VOICE_REFUSALS.has(relayRes.errorCode)
 		) {
-			if (relayRes.ignoredReason === "voice_lock_filtered") {
-				this.voiceLockStats.filteredCount += 1;
-				this.log.info(
-					`[computer] voice_lock_filtered ${JSON.stringify(this.voiceLockStats)}`,
-				);
-			} else if (relayRes.ignoredReason === "voice_lock_insufficient_audio") {
-				this.voiceLockStats.insufficientAudioCount += 1;
-				this.log.info(
-					`[computer] voice_lock_insufficient_audio ${JSON.stringify(this.voiceLockStats)}`,
-				);
-			}
+			this.recordQuietVoiceRefusal(relayRes.errorCode);
 			await this.ackDirectEvent(ackId, true, null, null);
 			return true;
 		}

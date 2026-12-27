@@ -957,8 +957,13 @@ export class VoiceLockLiveBridge {
 		}
 	}
 
-	/** Marks the start of an in-flight utterance, keeping a short pre-roll. */
+	/**
+	 * Marks the start of an in-flight utterance, keeping a short pre-roll.
+	 * Idempotent: a repeated `speech_detected`/`verifying` for the same episode
+	 * must not move the onset forward and drop the head of the utterance.
+	 */
 	private startUtteranceAudio(): void {
+		if (this.utteranceOnsetBytes !== null) return;
 		this.utteranceOnsetBytes =
 			this.pcmTotalBytes - VOICE_LOCK_LIVE_UTTERANCE_PREROLL_BYTES;
 	}
@@ -1279,10 +1284,8 @@ export class VoiceLockLiveBridge {
 				// at speech onset and is dropped at the verdict that ends the check.
 				// A mid-utterance live failure leaves it in hand (`fallbackToStageA`)
 				// for the host to replay; every verdict clears it.
-				if (state === "speech_detected") {
+				if (state === "speech_detected" || state === "verifying") {
 					this.startUtteranceAudio();
-				} else if (state === "verifying") {
-					if (this.utteranceOnsetBytes === null) this.startUtteranceAudio();
 				} else {
 					this.clearUtteranceAudio();
 				}

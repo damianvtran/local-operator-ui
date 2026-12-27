@@ -60,6 +60,8 @@ let cachedHostModulesPromise = null;
 let cachedHostOutDir = null;
 let cachedShortcutModulePromise = null;
 let cachedShortcutOutDir = null;
+let cachedBridgeModulePromise = null;
+let cachedBridgeOutDir = null;
 
 process.once("exit", () => {
 	if (cachedHostOutDir) {
@@ -69,6 +71,10 @@ process.once("exit", () => {
 	if (cachedShortcutOutDir) {
 		rmSync(cachedShortcutOutDir, { recursive: true, force: true });
 		cachedShortcutOutDir = null;
+	}
+	if (cachedBridgeOutDir) {
+		rmSync(cachedBridgeOutDir, { recursive: true, force: true });
+		cachedBridgeOutDir = null;
 	}
 });
 
@@ -21844,12 +21850,9 @@ test("Stage B: a 4503 upstream_error while verifying replays the in-flight utter
 			assert.equal(await h.manager.start(), true);
 
 			const forms = [];
-			let closeAtMs = 0;
-			let replayAtMs = 0;
 			const sse = [];
 			h.holdAnswer = (res) => sse.push(res);
 			h.utterance = (res, raw) => {
-				replayAtMs = Date.now();
 				forms.push(raw);
 				res.writeHead(200, { "content-type": "application/json" });
 				res.end(
@@ -21902,7 +21905,6 @@ test("Stage B: a 4503 upstream_error while verifying replays the in-flight utter
 				"pcm forwarded to the daemon",
 			);
 
-			closeAtMs = Date.now();
 			conn.sendJson({
 				type: "session.closed",
 				reason: "upstream_error",
@@ -21949,8 +21951,8 @@ test("Stage B: a 4503 upstream_error while verifying replays the in-flight utter
 				"Stage A fallback replays without a voiceprint gate (the live check was the gate)",
 			);
 			assert.ok(
-				replayAtMs - closeAtMs < 750,
-				`replay posted ${replayAtMs - closeAtMs} ms after the 4503 close`,
+				h.voiceToggleCalls.some((c) => (c.params ?? c).enabled === true),
+				"the replay follows the Stage A fallback enable (no timer waits on it)",
 			);
 			// The words still become the turn: working cue -> observed answer card.
 			await waitUntil(
@@ -21985,16 +21987,19 @@ test("Stage B: a 4503 upstream_error while verifying replays the in-flight utter
 			);
 			assert.equal(h.notices.length, 0, "no Voice Lock fail-closed notice");
 
-			// No replay of the same utterance twice: the bridge handed its one window over.
-			await new Promise((r) => setTimeout(r, 80));
+			// The utterance audio is taken exactly once: the bridge handed its one window
+			// over and `takeInterruptedUtteranceAudio` is the only reader. Taking it twice
+			// (a real second caller, not a sleep) is pinned by the bridge window test.
 			assert.equal(
 				forms.length,
 				1,
-				"the utterance audio is taken exactly once",
+				"no second replay after the replayed turn settled",
 			);
 			await h.manager.toggleVoice({ enabled: false, bindingId: binding });
 
-			// --- Replay refused: the retry note is shown — a dropped utterance is never silent ---
+			// --- Replay refused: the working card SETTLES first, then the retry note ---
+			// An unsettled `working` cue turns into Swift's persistent "Thinking…" card,
+			// which would cover the note; the note must land after the settle.
 			const binding2 = "direct-live-4503-replay-refused";
 			const conn2 = await h.startLive(binding2);
 			h.reset();
@@ -22031,21 +22036,746 @@ test("Stage B: a 4503 upstream_error while verifying replays the in-flight utter
 			});
 			conn2.closeWithCode(4503, "upstream_error");
 			await waitUntil(
-				() => h.cueCalls.some((c) => c.cue === "refused"),
+				() => h.cues().includes("refused"),
 				3000,
 				"retry note shown for the refused replay",
 			);
 			assert.equal(refusedForms.length, 1);
+			assert.deepEqual(
+				h.cues().slice(-3),
+				["working", "settled", "refused"],
+				"the refused replay settles its working card before the note",
+			);
 			const refused = h.cueCalls.filter((c) => c.cue === "refused").at(-1);
 			assert.equal(refused.code, "live_replay_failed");
 			assert.equal(refused.binding_id, binding2);
-			assert.ok(
-				h.cues().includes("working"),
-				"the replay still showed it was working",
+			assert.equal(
+				h.cueCalls.filter((c) => c.cue === "settled").length,
+				1,
+				"exactly one settle for the refused replay",
+			);
+
+			// --- Replay refused with a pending approval: its own copy, not the retry note ---
+			const binding3 = "direct-live-4503-replay-approval";
+			const conn3 = await h.startLive(binding3);
+			h.reset();
+			h.utterance = (res) => {
+				res.writeHead(409, { "content-type": "application/json" });
+				res.end(JSON.stringify({ detail: { code: "approval_pending" } }));
+			};
+			conn3.sendJson({
+				type: "status",
+				state: "speech_detected",
+				episode_id: 8,
+			});
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().cue === "speech_detected",
+				2000,
+				"speech cue relayed (approval case)",
+			);
+			h.activeStreamRes.write(pcmFrame(0, 0x41));
+			conn3.sendJson({ type: "status", state: "verifying", episode_id: 8 });
+			await waitUntil(
+				() => conn3.receivedBinary.length >= 1,
+				2000,
+				"pcm forwarded (approval case)",
+			);
+			conn3.sendJson({
+				type: "session.closed",
+				reason: "upstream_error",
+				close_code: 4503,
+				fallback: "stage_a",
+			});
+			conn3.closeWithCode(4503, "upstream_error");
+			await waitUntil(
+				() => h.cues().includes("refused"),
+				3000,
+				"approval note shown for the refused replay",
+			);
+			assert.deepEqual(h.cues().slice(-3), ["working", "settled", "refused"]);
+			assert.equal(
+				h.cueCalls.filter((c) => c.cue === "refused").at(-1).code,
+				"approval_pending",
+				"a pending approval keeps its own copy instead of the generic retry note",
+			);
+
+			// --- Replay refused as quiet (a filtered bystander clip): silent, like a Stage A take ---
+			const binding4 = "direct-live-4503-replay-quiet";
+			const conn4 = await h.startLive(binding4);
+			h.reset();
+			const filteredBefore = h.manager.getVoiceLockStats().filteredCount;
+			h.utterance = (res) => {
+				res.writeHead(422, { "content-type": "application/json" });
+				res.end(JSON.stringify({ detail: { code: "voice_lock_filtered" } }));
+			};
+			conn4.sendJson({
+				type: "status",
+				state: "speech_detected",
+				episode_id: 9,
+			});
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().cue === "speech_detected",
+				2000,
+				"speech cue relayed (quiet case)",
+			);
+			h.activeStreamRes.write(pcmFrame(0, 0x41));
+			conn4.sendJson({ type: "status", state: "verifying", episode_id: 9 });
+			await waitUntil(
+				() => conn4.receivedBinary.length >= 1,
+				2000,
+				"pcm forwarded (quiet case)",
+			);
+			conn4.sendJson({
+				type: "session.closed",
+				reason: "upstream_error",
+				close_code: 4503,
+				fallback: "stage_a",
+			});
+			conn4.closeWithCode(4503, "upstream_error");
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockStats().filteredCount === filteredBefore + 1,
+				3000,
+				"the quiet refusal is counted like a Stage A take",
+			);
+			assert.deepEqual(
+				h.cues().slice(-2),
+				["working", "settled"],
+				"a filtered replay stays quiet: no retry note",
+			);
+			assert.equal(
+				h.cues().includes("refused"),
+				false,
+				"a quiet verdict never shows a note",
 			);
 		});
 	} finally {
 		if (h) await h.close();
 		cleanupHost();
 	}
+});
+
+// ---------------------------------------------------------------------------
+// Live utterance replay (4503 mid-sentence fallback): bridge window invariants
+// and the dispatcher's replay decisions.
+// ---------------------------------------------------------------------------
+
+async function loadVoiceBridgeModule() {
+	if (!cachedBridgeModulePromise) {
+		cachedBridgeModulePromise = (async () => {
+			const cacheBase = join(REPO_ROOT, "node_modules", ".cache");
+			mkdirSync(cacheBase, { recursive: true });
+			const outDir = mkdtempSync(join(cacheBase, "lo-voice-bridge-build-"));
+			cachedBridgeOutDir = outDir;
+			const outFile = join(outDir, "voice-lock-live-bridge.mjs");
+			await esbuild.build({
+				entryPoints: [join(REPO_ROOT, "src/main/voice-lock-live-bridge.ts")],
+				outfile: outFile,
+				bundle: true,
+				format: "esm",
+				platform: "node",
+				packages: "external",
+			});
+			return await import(pathToFileURL(outFile).href);
+		})();
+	}
+	return cachedBridgeModulePromise;
+}
+
+/**
+ * `count` companion Hop-1 PCM frames starting at frame `fromFrame`: 8-byte
+ * sample offset + 640 ASCII-filled sample bytes, each distinguishable by
+ * `fill(index)` so a replay body shows exactly which frames survived.
+ */
+function hop1PcmFrames(fromFrame, count, fill) {
+	const frames = [];
+	for (let i = 0; i < count; i += 1) {
+		const index = fromFrame + i;
+		const payload = Buffer.alloc(8 + 640, fill(index));
+		payload.writeBigUInt64LE(BigInt(index * 320), 0);
+		frames.push(encodeVoiceStreamFrame(0x01, payload));
+	}
+	return frames;
+}
+
+/**
+ * Drives ONE VoiceLockLiveBridge against a fake daemon socket and a fake
+ * companion `/voice/stream` body, so the bridge's memory-only utterance window
+ * is exercised deterministically: no loopback, no sleeps, no wall clock.
+ */
+async function startFakeLiveBridge(bridgeMod, options = {}) {
+	const sessionId = options.sessionId ?? "synthetic-live-session";
+	const listeners = new Map();
+	const fire = (type, event) => {
+		for (const fn of [...(listeners.get(type) ?? [])]) fn(event);
+	};
+	const sent = [];
+	const ws = {
+		readyState: 0,
+		send(data) {
+			sent.push(data);
+		},
+		close(code = 1000, reason = "") {
+			if (ws.readyState === 3) return;
+			ws.readyState = 3;
+			fire("close", { code, reason });
+		},
+		addEventListener(type, fn, addOptions) {
+			if (!listeners.has(type)) listeners.set(type, new Set());
+			const entry =
+				addOptions?.once === true
+					? (event) => {
+							listeners.get(type)?.delete(entry);
+							fn(event);
+						}
+					: fn;
+			listeners.get(type).add(entry);
+		},
+	};
+	let streamController = null;
+	const body = new ReadableStream({
+		start(controller) {
+			streamController = controller;
+		},
+	});
+	const statuses = [];
+	const closed = [];
+	const bridge = new bridgeMod.VoiceLockLiveBridge({
+		bindingId: "fake-live-binding",
+		sessionId,
+		daemonBaseUrl: "http://127.0.0.1:9",
+		daemonToken: "test-token",
+		openCompanionStream: async () => new Response(body, { status: 200 }),
+		createWebSocket: () => ws,
+		flushDrainMs: 0,
+		onStatus: (event) => statuses.push(event),
+		onClosed: (outcome) => closed.push(outcome),
+	});
+	const starting = bridge.start();
+	ws.readyState = 1;
+	fire("open", {});
+	assert.deepEqual(await starting, { ok: true }, "fake live bridge starts");
+	const forwarded = () => sent.filter((d) => typeof d !== "string").length;
+	const daemonSend = (message) =>
+		fire("message", { data: JSON.stringify(message) });
+	const push = (...frames) => {
+		for (const frame of frames) streamController.enqueue(frame);
+	};
+	const waitForwarded = (count) =>
+		waitUntil(
+			() => forwarded() >= count,
+			2_000,
+			`${count} PCM frames forwarded to the daemon`,
+		);
+	/** Ends the live session the way a 4503 upstream_error does, mid-utterance. */
+	const closeWith4503 = async () => {
+		daemonSend({
+			type: "session.closed",
+			reason: "upstream_error",
+			close_code: 4503,
+			fallback: "stage_a",
+		});
+		ws.close(4503, "upstream_error");
+		await waitUntil(() => closed.length === 1, 2_000, "live bridge closed");
+		return closed[0];
+	};
+	return {
+		bridge,
+		ws,
+		statuses,
+		closed,
+		daemonSend,
+		push,
+		waitForwarded,
+		closeWith4503,
+	};
+}
+
+test("Live voice bridge window: the 300 ms pre-roll is trimmed and a repeated speech_detected keeps the utterance whole", async () => {
+	const mod = await loadVoiceBridgeModule();
+	const live = await startFakeLiveBridge(mod);
+
+	// 20 pre-roll frames before speech onset (12 800 bytes): the window keeps only
+	// the newest 300 ms (9 600 bytes = frames 5..19), so frames 0..4 are already gone.
+	live.push(...hop1PcmFrames(0, 20, (i) => 0x61 + i));
+	await live.waitForwarded(20);
+	live.daemonSend({ type: "status", state: "speech_detected", episode_id: 1 });
+	live.push(
+		...hop1PcmFrames(20, 1, () => 0x41), // "A" x 640
+		...hop1PcmFrames(21, 1, () => 0x42), // "B" x 640
+	);
+	await live.waitForwarded(22);
+	// A repeated speech_detected and the verifying cue for the same utterance must
+	// not move the onset forward and drop the head of the utterance.
+	live.daemonSend({ type: "status", state: "speech_detected", episode_id: 1 });
+	live.daemonSend({ type: "status", state: "verifying", episode_id: 1 });
+	live.push(...hop1PcmFrames(22, 1, () => 0x43)); // "C" x 640
+	await live.waitForwarded(23);
+
+	const outcome = await live.closeWith4503();
+	assert.equal(outcome.fallbackToStageA, true, "4503 fails open to Stage A");
+	const interrupted = live.bridge.takeInterruptedUtteranceAudio();
+	assert.ok(
+		interrupted,
+		"the in-flight utterance is handed over on the fallback",
+	);
+	assert.equal(interrupted.sampleRateHz, 16_000);
+	const expectedPreRoll = Array.from({ length: 15 }, (_, i) =>
+		String.fromCharCode(0x61 + 5 + i).repeat(640),
+	).join("");
+	assert.equal(
+		Buffer.from(interrupted.pcm).toString("latin1"),
+		expectedPreRoll + "A".repeat(640) + "B".repeat(640) + "C".repeat(640),
+		"the replay is the last 300 ms of pre-roll plus every utterance frame in order",
+	);
+});
+
+test("Live voice bridge window: what is retained never exceeds 12 s, pre-roll included", async () => {
+	const mod = await loadVoiceBridgeModule();
+	const live = await startFakeLiveBridge(mod);
+	const fill = (i) => 0x30 + (i % 10); // "0".."9"
+	live.push(...hop1PcmFrames(0, 20, fill));
+	await live.waitForwarded(20);
+	live.daemonSend({ type: "status", state: "speech_detected", episode_id: 1 });
+	// 700 utterance frames (700 * 640 = 448 000 bytes) is past the 12 s (384 000
+	// byte) cap, so the window has to trim its own head while the utterance runs.
+	live.push(...hop1PcmFrames(20, 700, fill));
+	await live.waitForwarded(720);
+	await live.closeWith4503();
+	const interrupted = live.bridge.takeInterruptedUtteranceAudio();
+	assert.ok(interrupted);
+	const pcm = Buffer.from(interrupted.pcm);
+	assert.equal(
+		pcm.byteLength,
+		384_000,
+		"12 s of 16 kHz mono Int16 LE, no more",
+	);
+	const expected = [];
+	for (let i = 120; i < 720; i += 1) {
+		expected.push(String.fromCharCode(fill(i)).repeat(640));
+	}
+	assert.equal(
+		pcm.toString("latin1"),
+		expected.join(""),
+		"the cap trims from the head: what remains is exactly the newest 12 s",
+	);
+});
+
+test("Live voice bridge window: the utterance is taken exactly once — a second caller gets nothing", async () => {
+	const mod = await loadVoiceBridgeModule();
+	const live = await startFakeLiveBridge(mod);
+	live.push(...hop1PcmFrames(0, 1, () => 0x5a));
+	live.daemonSend({ type: "status", state: "speech_detected", episode_id: 6 });
+	live.push(...hop1PcmFrames(1, 1, () => 0x41));
+	await live.waitForwarded(2);
+	await live.closeWith4503();
+	const first = live.bridge.takeInterruptedUtteranceAudio();
+	assert.ok(first, "the first caller gets the dropped utterance");
+	assert.equal(
+		Buffer.from(first.pcm).toString("latin1"),
+		"Z".repeat(640) + "A".repeat(640),
+	);
+	assert.equal(
+		live.bridge.takeInterruptedUtteranceAudio(),
+		null,
+		"a real second caller gets nothing: the window is scrubbed as it is handed over",
+	);
+});
+
+test("Live voice bridge window: every verdict scrubs the utterance, so a later 4503 replays nothing", async () => {
+	const mod = await loadVoiceBridgeModule();
+	const verdicts = [
+		[
+			"status listening",
+			(live) => live.daemonSend({ type: "status", state: "listening" }),
+		],
+		[
+			"transcript.admitted",
+			(live) =>
+				live.daemonSend({
+					type: "transcript.admitted",
+					episode_id: 3,
+					segment_seq: 1,
+					text: "Open the PR.",
+					admission: { admitted: true, status: "admitted" },
+				}),
+		],
+		[
+			"transcript.refused",
+			(live) =>
+				live.daemonSend({
+					type: "transcript.refused",
+					episode_id: 3,
+					segment_seq: 1,
+					status: 409,
+					code: "duplicate_different_input",
+				}),
+		],
+		["requestDiscard", (live) => live.bridge.requestDiscard()],
+		[
+			"a fresh session.ready",
+			(live) =>
+				live.daemonSend({
+					type: "session.ready",
+					session_id: "synthetic-live-session",
+					live_session_id: "fresh",
+					resumed: false,
+				}),
+		],
+	];
+	for (const [name, verdict] of verdicts) {
+		const live = await startFakeLiveBridge(mod);
+		live.push(...hop1PcmFrames(0, 20, () => 0x5a));
+		await live.waitForwarded(20);
+		live.daemonSend({
+			type: "status",
+			state: "speech_detected",
+			episode_id: 3,
+		});
+		live.push(...hop1PcmFrames(20, 2, () => 0x41));
+		await live.waitForwarded(22);
+		verdict(live);
+		const outcome = await live.closeWith4503();
+		assert.equal(
+			outcome.fallbackToStageA,
+			true,
+			`${name}: a 4503 still fails open`,
+		);
+		assert.equal(
+			live.bridge.takeInterruptedUtteranceAudio(),
+			null,
+			`${name}: the finished utterance is gone — nothing is replayed`,
+		);
+	}
+
+	// A close that is NOT a Stage A handoff (voice disabled) scrubs it too.
+	const disabled = await startFakeLiveBridge(mod);
+	disabled.push(...hop1PcmFrames(0, 1, () => 0x5a));
+	disabled.daemonSend({
+		type: "status",
+		state: "speech_detected",
+		episode_id: 4,
+	});
+	disabled.push(...hop1PcmFrames(1, 1, () => 0x41));
+	await disabled.waitForwarded(2);
+	disabled.daemonSend({
+		type: "session.closed",
+		reason: "voice_not_enabled",
+		close_code: 1000,
+		fallback: null,
+	});
+	disabled.ws.close(1000, "voice_not_enabled");
+	await waitUntil(
+		() => disabled.closed.length === 1,
+		2_000,
+		"non-fallback close settled",
+	);
+	assert.equal(
+		disabled.closed[0].fallbackToStageA,
+		false,
+		"voice disabled is not a Stage A handoff",
+	);
+	assert.equal(
+		disabled.bridge.takeInterruptedUtteranceAudio(),
+		null,
+		"a non-fallback close scrubs the window",
+	);
+
+	// stopNow (process exit) scrubs it as well.
+	const stopping = await startFakeLiveBridge(mod);
+	stopping.push(...hop1PcmFrames(0, 1, () => 0x5a));
+	stopping.daemonSend({
+		type: "status",
+		state: "speech_detected",
+		episode_id: 5,
+	});
+	stopping.push(...hop1PcmFrames(1, 1, () => 0x41));
+	await stopping.waitForwarded(2);
+	stopping.bridge.stopNow();
+	assert.equal(
+		stopping.bridge.takeInterruptedUtteranceAudio(),
+		null,
+		"stopNow scrubs the window",
+	);
+});
+
+/**
+ * Dispatcher-level replay rig: the real TurnDispatcher + SessionStreamManager
+ * from a live ComputerHostManager, with the utterance door, the cue poster and
+ * the note poster stubbed so one ordered `events` list shows exactly what the
+ * operator would see, and in which order.
+ */
+async function replayRig(t) {
+	const rig = await settlementRig(t);
+	const { dispatcher, bound } = rig;
+	const { deps } = dispatcher;
+	const events = [];
+	const notes = [];
+	const relayCalls = [];
+	const observeCalls = [];
+	let relayResult = {
+		ok: false,
+		status: 409,
+		errorCode: "duplicate_different_input",
+	};
+	deps.leaseManager.getBindingSessionId = () => bound.sessionId;
+	deps.leaseManager.isLeaseStillCurrent = () => true;
+	deps.onMarkLiveCueConsumed = () => {};
+	deps.postVoiceCue = async (_bindingId, cue) => {
+		events.push(`cue:${cue}`);
+		return "applied";
+	};
+	deps.noteVoiceOutcome = (_bindingId, code) => {
+		events.push(`note:${code}`);
+		notes.push(code);
+	};
+	deps.relayVoiceUtterance = async (req) => {
+		relayCalls.push(req);
+		return relayResult;
+	};
+	deps.streamManager.observeTurn = async (options) => {
+		observeCalls.push({
+			isSteer: options.isSteer,
+			userPrompt: options.userPrompt,
+		});
+		return await new Promise((resolve) => {
+			if (options.signal.aborted) {
+				resolve("");
+				return;
+			}
+			options.signal.addEventListener("abort", () => resolve(""), {
+				once: true,
+			});
+		});
+	};
+	const owner = { id: "owner-replay", controller: new AbortController() };
+	const replay = () =>
+		dispatcher.replayInterruptedLiveUtterance({
+			bindingId: "b",
+			bound,
+			owner,
+			audio: { pcm: new Uint8Array(1280).fill(0x41), sampleRateHz: 16_000 },
+		});
+	return {
+		...rig,
+		deps,
+		owner,
+		events,
+		notes,
+		relayCalls,
+		observeCalls,
+		replay,
+		setRelayResult: (next) => {
+			relayResult = next;
+		},
+	};
+}
+
+test("Live replay: a refused replay settles its working card BEFORE the retry note (no stranded Thinking… card)", async (t) => {
+	const rig = await replayRig(t);
+	rig.replay();
+	await waitUntil(
+		() => rig.events.includes("note:live_replay_failed"),
+		2_000,
+		"refusal note posted",
+	);
+	assert.deepEqual(
+		rig.events,
+		["cue:working", "cue:settled", "note:live_replay_failed"],
+		"the refused replay settles the working card first, then shows the retry note",
+	);
+	assert.equal(rig.relayCalls.length, 1, "one replay upload");
+	assert.equal(rig.observeCalls.length, 0, "a refused replay observes no turn");
+});
+
+test("Live replay: refusals follow the Stage A refusal path (approval_pending forwarded, a quiet verdict stays silent)", async (t) => {
+	const rig = await replayRig(t);
+
+	rig.setRelayResult({ ok: false, status: 409, errorCode: "approval_pending" });
+	rig.replay();
+	await waitUntil(
+		() => rig.events.includes("note:approval_pending"),
+		2_000,
+		"approval note posted",
+	);
+	assert.deepEqual(rig.events, [
+		"cue:working",
+		"cue:settled",
+		"note:approval_pending",
+	]);
+
+	rig.events.length = 0;
+	rig.setRelayResult({
+		ok: false,
+		status: 422,
+		errorCode: "voice_lock_filtered",
+		ignoredReason: "voice_lock_filtered",
+	});
+	rig.replay();
+	await waitUntil(
+		() => rig.events.includes("note:voice_lock_filtered"),
+		2_000,
+		"quiet verdict recorded",
+	);
+	assert.deepEqual(
+		rig.events,
+		["cue:working", "cue:settled", "note:voice_lock_filtered"],
+		"a quiet verdict forwards its own code (the host counts it and shows no note)",
+	);
+});
+
+test("Live replay: a lease re-bound between the bind and the upload never receives the utterance audio", async (t) => {
+	const rig = await replayRig(t);
+	rig.setRelayResult({
+		ok: true,
+		text: "Go to Slack.",
+		admission: { admitted: true, status: "admitted" },
+	});
+	rig.deps.leaseManager.isLeaseStillCurrent = () => false;
+	rig.replay();
+	await waitUntil(
+		() => rig.events.includes("note:live_replay_failed"),
+		2_000,
+		"retry note posted",
+	);
+	assert.equal(
+		rig.relayCalls.length,
+		0,
+		"no upload on a re-bound session's relay",
+	);
+	assert.equal(rig.observeCalls.length, 0);
+	assert.deepEqual(rig.events, [
+		"cue:working",
+		"cue:settled",
+		"note:live_replay_failed",
+	]);
+});
+
+for (const bargeIn of [false, true]) {
+	test(`Live replay: ${bargeIn ? "a barge-in replay derives isSteer (the still-running turn is superseded)" : "a replay with nothing running is not a steer"}`, async (t) => {
+		const rig = await replayRig(t);
+		rig.setRelayResult({
+			ok: true,
+			text: "Go to the general channel.",
+			admission: { admitted: true, status: "admitted" },
+		});
+		const previous = new AbortController();
+		if (bargeIn) {
+			rig.dispatcher.activeDirectTasks.set("b", {
+				bindingId: "b",
+				requestId: "previous-turn",
+				sessionId: rig.bound.sessionId,
+				controller: previous,
+				submitted: true,
+			});
+		}
+		rig.replay();
+		await waitUntil(
+			() => rig.observeCalls.length === 1,
+			2_000,
+			"replayed turn observes",
+		);
+		assert.equal(
+			rig.observeCalls[0].isSteer,
+			bargeIn,
+			"isSteer is derived before launchDirectTask, the way Path 3 does",
+		);
+		assert.equal(
+			previous.signal.aborted,
+			bargeIn,
+			"a barge-in replay aborts the turn it supersedes",
+		);
+		assert.equal(rig.observeCalls[0].userPrompt, "Go to the general channel.");
+		assert.deepEqual(rig.events, ["cue:working"]);
+	});
+}
+
+test("Live voice: a 4503 after the utterance's verdict replays nothing (an admitted utterance is never admitted twice)", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-live-verdict-then-4503";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+		const forms = [];
+		h.utterance = (res, raw) => {
+			forms.push(raw);
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					status: 200,
+					result: {
+						text: "Go to Slack.",
+						admission: { admitted: true, status: "admitted" },
+					},
+				}),
+			);
+		};
+		h.reset();
+		const pcm = (offsetSamples, fill) => {
+			const payload = Buffer.alloc(8 + 640, fill);
+			payload.writeBigUInt64LE(BigInt(offsetSamples), 0);
+			return encodeVoiceStreamFrame(0x01, payload);
+		};
+
+		h.activeStreamRes.write(pcm(0, 0x5a));
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 1 });
+		await waitUntil(
+			() => h.manager.getVoiceLockLiveState().cue === "speech_detected",
+			2_000,
+			"speech cue relayed (verdict case)",
+		);
+		h.activeStreamRes.write(pcm(320, 0x41));
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 1 });
+		await waitUntil(
+			() => conn.receivedBinary.length >= 2,
+			2_000,
+			"pcm forwarded (verdict case)",
+		);
+		// The live verdict admits the utterance: the words ARE the turn.
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 1,
+			segment_seq: 1,
+			text: "Go to Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(
+			() => h.cues().includes("working"),
+			5_000,
+			"the admitted utterance is the live turn",
+		);
+		await waitUntil(() => sse.length === 1, 5_000, "turn observer attached");
+		const task = h.manager.activeDirectTasks.get(binding);
+		assert.ok(task, "the admitted utterance owns the turn");
+
+		// Then the live service dies: the verdict already scrubbed the window, so the
+		// Stage A fallback listens but replays NOTHING — one utterance, one admission.
+		conn.sendJson({
+			type: "session.closed",
+			reason: "upstream_error",
+			close_code: 4503,
+			fallback: "stage_a",
+		});
+		conn.closeWithCode(4503, "upstream_error");
+		await waitUntil(
+			() => h.manager.getVoiceLockLiveState().mode === "stage_a_fallback",
+			3_000,
+			"Stage A fallback listening",
+		);
+		assert.equal(
+			forms.length,
+			0,
+			"a verdict-cleared utterance is never uploaded again",
+		);
+		assert.equal(
+			h.cueCalls.filter((c) => c.cue === "working").length,
+			1,
+			"one working cue: no double admission",
+		);
+		assert.equal(
+			h.manager.activeDirectTasks.get(binding),
+			task,
+			"the admitted turn still owns the binding",
+		);
+	});
 });
