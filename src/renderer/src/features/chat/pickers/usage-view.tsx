@@ -194,51 +194,31 @@ const statusWord = (row: LimitRow): string => {
  * each other, which reads as two tables that happen to be stacked.
  *
  * The bar is the flexible column, and that ordering is the layout rule:
- * an amount is exact and a countdown is words, while a bar is a redundant
- * picture of a number already on the row — so a narrow frame takes space from
- * the label (down to its `3rem` floor) and then the bar (down to its `6rem`
- * floor), never below either floor before fixed tracks force overflow.
- * `11rem` fits the widest real amount (`12.40 USD / 40.00 USD`) and `7.5rem`
- * the widest real countdown (`resets in 2d11h`) without wrapping; a wrapped
- * countdown costs the row two lines and breaks the scan.
- *
- * Track 2 is `minmax(3rem, max-content)` capped at `11rem` by `max-w-44` on the
- * label span: a box's `max-content` contribution is clamped by its own
- * `max-width`, so the label track hugs the widest visible label between `3rem`
- * and `11rem` instead of always claiming `11rem`. (`fit-content(11rem)` is a
- * `<track-size>`, not a valid `minmax()` max — browsers drop the whole
- * declaration — and bare `fit-content()` has an `auto` minimum that collapses
- * to 0px on `overflow: hidden` labels under narrow pressure.)
- *
- * The template sits on `<ul>` and each `<li>` is a `ROW_SUBGRID` spanning it:
- * all rows in a block therefore size track 2 from the SAME widest label, so
- * every bar in the block shares one left edge and one right edge (per-`<li>`
- * grids with `max-content` made bars start at a different x on every row).
- * Horizontal padding is zero on `<ul>` and `<li>`, so subgrid line positions
- * coincide 1:1 with `<ul>` tracks and narrow frames shrink track 2 toward `3rem`
- * uniformly across the block before the bar floor is touched. Below a `700px`
- * viewport (narrow-window band where 6 fixed tracks plus a `6rem` bar exceed the
- * card's inner width) the bar floor steps to `3.5rem` (`56px`) so even a 6-track
- * table with run-out hints never creates a horizontal scrollbar on `~640px`
- * windows — still more than double baseline's old `1.5rem` (`24px`) bar floor.
+ * `11rem` fits the widest real desktop amount (`12.40 USD / 40.00 USD`) and
+ * `7.5rem` the widest real countdown (`resets in 2d11h`) without wrapping; a
+ * wrapped countdown costs the row two lines and breaks the scan. Narrow viewports
+ * (`max-[767px]`, < 768px — including 720px windows whose rows are ~639px wide
+ * and cannot hold 9rem label + 11rem amount + 7.5rem countdown + 6.5rem run-out
+ * plus a 6rem bar) use smaller FIXED `rem` tracks (with a `3rem` bar
+ * floor) instead of `max-content`: every `<li>` has the same width inside equal
+ * cards, so fixed `rem` tracks put EVERY bar's left edge, right edge and width
+ * at the exact same pixels on every row of every card (`bar min == max`), rather
+ * than letting labels of different lengths resize the bar per row or per block.
  *
  * Track 6 is a fixed `6.5rem` (`104px`) slot that exists ONLY in
- * `ROW_GRID_WITH_RUNOUT`, shared by every row and block heading when at least
- * one row in the whole table has a run-out hint (`showRunout`). While
- * `showRunout` holds, the slot sits on every row (empty cell on non-risk rows),
- * so hints appearing/disappearing on individual rows move tracks 1–5 by 0px.
- * When NO row has a hint, `ROW_GRID` omits track 6 entirely — zero space is
+ * `ROW_GRID_WITH_RUNOUT`, applied on every `<li>` (and the heading spacer)
+ * whenever at least one row in the whole table has a run-out hint (`showRunout`).
+ * While `showRunout` holds, the slot sits on every row (empty cell on non-risk
+ * rows), so hints appearing/disappearing on individual rows move tracks 1–5 by
+ * 0px. When NO row has a hint, `ROW_GRID` omits track 6 entirely — zero space is
  * reserved and bars reclaim the `6.5rem` + `gap-x-2` (`112px`) that used to sit
  * idle. `104px` fits `out in ~12d18h` at 11px mono (`text-meta-sm`, `0.6875rem`
- * = 11px on desktop — `text-mono-sm` is 13px here, ~109.6px, which clips).
+ * = 11px on desktop) even with `ps-1.5` start spacing (`98px` content box).
  */
 export const ROW_GRID =
-	"grid grid-cols-[0.375rem_minmax(3rem,max-content)_minmax(6rem,1fr)_11rem_7.5rem] max-[700px]:grid-cols-[0.375rem_minmax(3rem,max-content)_minmax(3.5rem,1fr)_11rem_7.5rem] items-center gap-x-2";
+	"grid grid-cols-[0.375rem_9rem_minmax(6rem,1fr)_11rem_7.5rem] max-[767px]:grid-cols-[0.375rem_8rem_minmax(3rem,1fr)_9rem_6.5rem] items-center gap-x-2";
 export const ROW_GRID_WITH_RUNOUT =
-	"grid grid-cols-[0.375rem_minmax(3rem,max-content)_minmax(6rem,1fr)_11rem_7.5rem_6.5rem] max-[700px]:grid-cols-[0.375rem_minmax(3rem,max-content)_minmax(3.5rem,1fr)_11rem_7.5rem_6.5rem] items-center gap-x-2";
-/** One row of a `ROW_GRID`/`ROW_GRID_WITH_RUNOUT` `<ul>`: inherits its tracks via subgrid. */
-export const ROW_SUBGRID =
-	"col-span-full grid grid-cols-subgrid items-center gap-x-2";
+	"grid grid-cols-[0.375rem_9rem_minmax(6rem,1fr)_11rem_7.5rem_6.5rem] max-[767px]:grid-cols-[0.375rem_6.5rem_minmax(3rem,1fr)_9rem_6.5rem_6.5rem] items-center gap-x-2";
 
 /**
  * The amount and countdown column widths, as utilities, for the block heading.
@@ -246,11 +226,12 @@ export const ROW_SUBGRID =
  * The heading is not in the grid — it is one flex row above it — but its
  * binding percentage and countdown have to land in the SAME two columns as the
  * rows beneath, or the number jumps horizontally from block to block. `w-44` is
- * `11rem` and `w-30` is `7.5rem`, matching tracks 4 and 5 of BOTH row templates;
- * the `gap-x-2` between them matches too. Change one and change the other.
+ * `11rem` and `w-30` is `7.5rem` on desktop (`max-[767px]:` switches to `w-36` =
+ * `9rem` and `w-26` = `6.5rem` to match narrow tracks 4 and 5); the `gap-x-2`
+ * between them matches too. Change one and change the other.
  */
-const AMOUNT_COLUMN = "w-44";
-const COUNTDOWN_COLUMN = "w-30";
+const AMOUNT_COLUMN = "w-44 max-[767px]:w-36";
+const COUNTDOWN_COLUMN = "w-30 max-[767px]:w-26";
 export const RUNOUT_COLUMN = "w-[6.5rem]";
 
 /** One window: dot, label, bar, amount, countdown, and optional run-out slot. */
@@ -262,7 +243,7 @@ const LimitRowView: FC<{
 	useI18nLocale();
 	const tone = statusTone(row.status);
 	return (
-		<li className={cn(ROW_SUBGRID, "min-w-0 py-0.5")}>
+		<li className={cn(showRunout ? ROW_GRID_WITH_RUNOUT : ROW_GRID, "py-0.5")}>
 			<span
 				className={cn(
 					"size-1.5 shrink-0 rounded-full",
@@ -274,10 +255,11 @@ const LimitRowView: FC<{
 				)}
 			/>
 			<span
+				// Native tooltip on the ellipsizing label recovers the full text when
+				// a narrow or localized label truncates; no extra tab stop or portal.
+				title={row.label}
 				className={cn(
-					// `max-w-44` (`11rem`) caps both the text and the track's `max-content`
-					// contribution so track 2 never exceeds `11rem` (see `ROW_GRID`).
-					"min-w-0 max-w-44 truncate text-body-sm",
+					"min-w-0 max-w-full truncate text-body-sm",
 					// A per-model cap is subordinate: indented and dimmer, so a 100%
 					// family cap never reads as a dead account (SPEC rule 8).
 					row.subordinate ? "ps-3 text-ink-dim" : "text-ink-muted",
@@ -338,7 +320,7 @@ const LimitRowView: FC<{
 			)}
 			<span
 				className={cn(
-					"truncate text-right font-mono text-mono-sm tabular-nums",
+					"truncate text-end font-mono text-mono-sm tabular-nums",
 					row.fraction === null ? "text-ink-dim" : "text-ink-muted",
 				)}
 			>
@@ -360,7 +342,7 @@ const LimitRowView: FC<{
 			    countdown is machine voice. Branding § 4 forbids mono for prose, and
 			    the column still aligns because `tabular-nums` is on the numeral,
 			    which is where it was always doing the work. */}
-			<span className={cn("truncate text-right text-ink-dim text-meta")}>
+			<span className={cn("truncate text-end text-ink-dim text-meta")}>
 				{row.countdown ? (
 					<>
 						{t("ui.chat.pickers.usage_view.resets_in")}{" "}
@@ -375,15 +357,17 @@ const LimitRowView: FC<{
 			{showRunout &&
 				(row.runout ? (
 					/* Trailing inline fragment on the SAME meter row inside fixed track 6
-					   — no extra row, card, divider or implicit column. `title` sits on
-					   the inner text span so hover explains burn-vs-reset without adding a
-					   portal node or tab stop. `tabular-nums` keeps digits from shifting
-					   width as the shared clock tick moves. */
+					   (`w-full` fills the `6.5rem` grid track; `ps-1.5` adds 6px logical start
+					   padding so the glyph-to-glyph gap after `resets in …` is 14px (above the
+					   13px floor; `ps-1` measured 12px) while the 98px text box still fits
+					   `out in ~12d18h` without ellipsizing). `title` sits on the inner text
+					   span so hover explains burn-vs-reset with no portal or tab stop.
+					   `tabular-nums` keeps digits from shifting as the clock tick moves. */
 					<span
 						data-runout-hint=""
 						className={cn(
-							RUNOUT_COLUMN,
-							"truncate text-left font-mono text-meta-sm text-warning tabular-nums",
+							"w-full ps-1.5",
+							"truncate text-start font-mono text-meta-sm text-warning tabular-nums",
 						)}
 					>
 						<span title={row.runoutHintTitle}>{row.runout}</span>
@@ -459,10 +443,11 @@ const LimitRowView: FC<{
  * When `attached` is false the outer element is a `<div>` (never a stray `<li>`
  * outside `<ul>`) for the non-attached fallback after the rows list.
  */
-const RunRateLane: FC<{ rr: SpendRunRateView; attached: boolean }> = ({
-	rr,
-	attached,
-}) => {
+const RunRateLane: FC<{
+	rr: SpendRunRateView;
+	attached: boolean;
+	showRunout: boolean;
+}> = ({ rr, attached, showRunout }) => {
 	useI18nLocale();
 	const hintId = useId();
 	const hint =
@@ -503,7 +488,13 @@ const RunRateLane: FC<{ rr: SpendRunRateView; attached: boolean }> = ({
 		</span>
 	);
 	return attached ? (
-		<li className={cn(ROW_SUBGRID, "min-w-0 pt-0 pb-0.5")} title={hint}>
+		<li
+			className={cn(
+				showRunout ? ROW_GRID_WITH_RUNOUT : ROW_GRID,
+				"pt-0 pb-0.5",
+			)}
+			title={hint}
+		>
 			{content}
 		</li>
 	) : (
@@ -751,7 +742,7 @@ export const ProviderBlockView: FC<{
 						<span
 							className={cn(
 								AMOUNT_COLUMN,
-								"truncate text-right text-meta",
+								"truncate text-end text-meta",
 								TINT_CLASS[statusTone(block.binding.status)],
 							)}
 						>
@@ -763,7 +754,7 @@ export const ProviderBlockView: FC<{
 						<span
 							className={cn(
 								COUNTDOWN_COLUMN,
-								"truncate text-right text-ink-dim text-meta",
+								"truncate text-end text-ink-dim text-meta",
 							)}
 						>
 							{block.binding.countdown ? (
@@ -937,12 +928,7 @@ export const ProviderBlockView: FC<{
 				</p>
 			)}
 			{block.rows.length > 0 ? (
-				<ul
-					className={cn(
-						hasRunoutTrack ? ROW_GRID_WITH_RUNOUT : ROW_GRID,
-						"pt-1.5",
-					)}
-				>
+				<ul className={cn("pt-1.5")}>
 					{block.rows.map((row) => (
 						<Fragment key={row.limit.id}>
 							<LimitRowView
@@ -951,7 +937,11 @@ export const ProviderBlockView: FC<{
 								showRunout={hasRunoutTrack}
 							/>
 							{block.spendRunRate && runRateAnchorId === row.limit.id && (
-								<RunRateLane rr={block.spendRunRate} attached />
+								<RunRateLane
+									rr={block.spendRunRate}
+									attached
+									showRunout={hasRunoutTrack}
+								/>
 							)}
 						</Fragment>
 					))}
@@ -966,7 +956,11 @@ export const ProviderBlockView: FC<{
 				)
 			)}
 			{block.spendRunRate && runRateAnchorId === null && (
-				<RunRateLane rr={block.spendRunRate} attached={false} />
+				<RunRateLane
+					rr={block.spendRunRate}
+					attached={false}
+					showRunout={hasRunoutTrack}
+				/>
 			)}
 		</section>
 	);
@@ -1074,9 +1068,7 @@ export const UsageTally: FC<{ reports: UsageReport[] }> = ({ reports }) => {
  * `aria-hidden` with a live region beside it: a screen reader should hear
  * "loading provider usage" once, not a description of eleven grey rectangles.
  */
-const UsageSkeleton: FC<{ showRunout?: boolean }> = ({
-	showRunout = false,
-}) => {
+const UsageSkeleton: FC = () => {
 	useI18nLocale();
 	return (
 		<div className={cn("flex flex-col gap-2")}>
@@ -1094,18 +1086,12 @@ const UsageSkeleton: FC<{ showRunout?: boolean }> = ({
 					<Skeleton className={cn("h-3.5 w-40")} />
 					<div className={cn("flex flex-col gap-2 pt-3")}>
 						{[0, 1].map((row) => (
-							<div
-								key={row}
-								className={cn(showRunout ? ROW_GRID_WITH_RUNOUT : ROW_GRID)}
-							>
+							<div key={row} className={cn(ROW_GRID)}>
 								<Skeleton className={cn("size-1.5 rounded-full")} />
 								<Skeleton className={cn("h-3 w-24")} />
 								<Skeleton className={cn("h-1.5")} />
 								<Skeleton className={cn("h-3 w-20 justify-self-end")} />
 								<Skeleton className={cn("h-3 w-16 justify-self-end")} />
-								{showRunout && (
-									<Skeleton className={cn(RUNOUT_COLUMN, "h-3")} />
-								)}
 							</div>
 						))}
 					</div>
