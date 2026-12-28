@@ -412,9 +412,9 @@ export function PendingApprovalsSummary({
 			{showBulk ? (
 				<div
 					data-testid="pending-bulk-actions"
-					className="mt-1 flex shrink-0 items-center justify-end"
+					className="mt-1 flex shrink-0 flex-wrap items-center justify-end gap-x-2 gap-y-1"
 				>
-					<div className="flex shrink-0 items-center gap-2">
+					<div className="flex max-w-full flex-wrap items-center justify-end gap-x-2 gap-y-1">
 						{approveVisible ? (
 							<Button
 								variant="ghost"

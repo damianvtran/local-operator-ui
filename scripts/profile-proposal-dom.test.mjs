@@ -585,6 +585,42 @@ test("summary: stale and create rows say so; beyond three rows it collapses behi
 	await click(button("Show fewer"));
 	assert.equal(rows().length, 3);
 });
+test("summary D4: localized bulk footer wraps whole buttons inside card bounds (both groups wrap, inner never shrink-0)", async () => {
+	await mount(PendingApprovalsSummary, {
+		proposals: [
+			waitingProposal({ id: "w1", name: "alpha" }),
+			waitingProposal({ id: "w2", name: "beta" }),
+		],
+		batchSupported: true,
+		onReview: () => {},
+	});
+	const footer = document.querySelector('[data-testid="pending-bulk-actions"]');
+	assert.ok(footer);
+	const inner = footer.firstElementChild;
+	assert.ok(inner);
+	const tokens = (el) => new Set(el.className.split(/\s+/));
+	assert.ok(tokens(footer).has("flex-wrap"), "outer footer allows wrapping");
+	assert.ok(tokens(footer).has("justify-end"), "outer footer right-aligns");
+	assert.ok(!tokens(footer).has("ms-auto"), "no ms-auto stagger");
+	assert.ok(tokens(inner).has("flex-wrap"), "inner group allows wrapping");
+	assert.ok(tokens(inner).has("justify-end"), "inner group right-aligns");
+	assert.ok(
+		!tokens(inner).has("shrink-0"),
+		"inner group never forces past left edge",
+	);
+	assert.ok(tokens(inner).has("max-w-full"));
+	assert.ok(tokens(inner).has("gap-x-2"));
+	assert.ok(tokens(inner).has("gap-y-1"));
+	assert.ok(
+		tokens(bulkButton()).has("whitespace-nowrap"),
+		"Approve label never splits",
+	);
+	assert.ok(
+		tokens(denyButton()).has("whitespace-nowrap"),
+		"Deny label never splits",
+	);
+});
+
 const bulkButton = () =>
 	document.querySelector('[data-testid="pending-accept-all"]');
 const denyButton = () =>
@@ -1337,11 +1373,7 @@ test("summary D1/D2: 1-row bulk footer + persistent untrusted note with aria-des
 	});
 	const footer = document.querySelector('[data-testid="pending-bulk-actions"]');
 	assert.ok(footer, "bulk footer container rendered");
-	assert.doesNotMatch(
-		footer.className,
-		/flex-wrap/,
-		"bulk footer itself never wraps",
-	);
+	assert.match(footer.className, /flex-wrap/);
 	assert.match(bulkButton().className, /whitespace-nowrap/);
 	assert.match(denyButton().className, /whitespace-nowrap/);
 	const note = document.querySelector('[data-testid="pending-untrusted-note"]');
