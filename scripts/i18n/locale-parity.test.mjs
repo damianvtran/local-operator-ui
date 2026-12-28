@@ -2307,6 +2307,10 @@ const IDENTICAL_OK = new Map([
 		"French noun « Total » is spelled the same as English: the stacked tooltip's sum row and the donut's centre caption; audited in local-operator-ui #2137 (i18n/receipts/4294254e545e-inlinechart-fr.json). Scoped to this locale/key only.",
 	],
 	[
+		"fr:ui.chat.inline_chart.timeline_date",
+		"French noun « Date » is spelled identically to English: Date column header of the Timeline data table; matches core relay.chart.timeline_date (fr Date). Scoped to this locale/key only.",
+	],
+	[
 		"fr:ui.teamBridge.vault.card.status_active",
 		"French feminine adjective « Active » (agreeing with « carte virtuelle » and « Garder active ») has the same spelling as English; requested by independent Wave 1 i18n-auditor (FR-2 on PR #2283) and scoped to fr so other locales still translate it.",
 	],

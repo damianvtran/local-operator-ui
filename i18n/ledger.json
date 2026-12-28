@@ -7864,31 +7864,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "7d6dffb2c00b1a6cbeae766d1052651261c5a87254b86d4894f669b66bccd5f2",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "a311103798b5a627875715766393f98eb2a6525503b6d2122555933878ed34f4",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-es",
+					"instance": "ed1c0e133f33-timeline-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-es.json",
-					"receipt_sha256": "dc0ae78db2dc8427b0e70bb06fb1211588f8be1bee71ba6e77cec673e2e01946",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (es); English source + context sidecars, glossary, es style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-es.json",
+					"receipt_sha256": "216ada77db1789be3b8da7a83e8e5c75775875a4eb8472105af0b136133b3c25",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (es) at e9ca4a3b: en + context sidecars, glossary, es style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -7936,6 +7936,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "7d6dffb2c00b1a6cbeae766d1052651261c5a87254b86d4894f669b66bccd5f2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-es.json",
+							"receipt_sha256": "dc0ae78db2dc8427b0e70bb06fb1211588f8be1bee71ba6e77cec673e2e01946",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (es); English source + context sidecars, glossary, es style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -31366,31 +31390,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "4fcd59bf6205c6f45f4c85d6a4942a39e4288278ed5d5cc71894286f0ee46893",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "da889c4621965c621d147ee2a90862ff7e13414b3f8fddc114e502bb78e4ea0c",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-fr",
+					"instance": "ed1c0e133f33-timeline-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-fr.json",
-					"receipt_sha256": "529e2081d30a899bdc2b89ff3f43f3a91c77ccc8e3c5dd8f780700d4fd0a75ed",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (fr); English source + context sidecars, glossary, fr style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-fr.json",
+					"receipt_sha256": "eae4ad8c5014c04584198977a8998a38e0541cc45aee10971a5fc81924e643ed",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (fr) at e9ca4a3b: en + context sidecars, glossary, fr style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -31438,6 +31462,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "4fcd59bf6205c6f45f4c85d6a4942a39e4288278ed5d5cc71894286f0ee46893",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-fr.json",
+							"receipt_sha256": "529e2081d30a899bdc2b89ff3f43f3a91c77ccc8e3c5dd8f780700d4fd0a75ed",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (fr); English source + context sidecars, glossary, fr style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -55229,31 +55277,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "7c090ca5a4fe8f2aa911a7757648afec2cbe37c98f1b9eb41260a5f06005328c",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "667a6140cb96af098910078fcf59d26256d9aadb1ae40f142ba1af71ffd8a825",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-hi",
+					"instance": "ed1c0e133f33-timeline-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-hi.json",
-					"receipt_sha256": "c565df2d39061dd00fdff23b9ecd108b88059fb7eefbb79709301850bef7b2f3",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (hi); English source + context sidecars, glossary, hi style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-hi.json",
+					"receipt_sha256": "67f3d98d918d1b0467f0e09e1e2a418a9f132686de4a47795a2b1150b42234c5",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (hi) at e9ca4a3b: en + context sidecars, glossary, hi style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -55301,6 +55349,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "7c090ca5a4fe8f2aa911a7757648afec2cbe37c98f1b9eb41260a5f06005328c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-hi.json",
+							"receipt_sha256": "c565df2d39061dd00fdff23b9ecd108b88059fb7eefbb79709301850bef7b2f3",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (hi); English source + context sidecars, glossary, hi style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -78663,31 +78735,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "37121967494bb0515b936681aadadda77ebaede31145e7d4eadcb8795cd3d653",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "f4174a3e160a85b95661f57687e7c2d253f45e2c9788e163a1b6c47c21f4568f",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-ru",
+					"instance": "ed1c0e133f33-timeline-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ru.json",
-					"receipt_sha256": "0a9c05739692436d721ce8fd788abc2946d857574036d8b2ac4ce37b10a18c82",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ru); English source + context sidecars, glossary, ru style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-ru.json",
+					"receipt_sha256": "9730b49742fd243bfcb82f9a6e3775e157025ff12955c42b3cf832e48154d68c",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ru) at e9ca4a3b: en + context sidecars, glossary, ru style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -78735,6 +78807,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "37121967494bb0515b936681aadadda77ebaede31145e7d4eadcb8795cd3d653",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ru.json",
+							"receipt_sha256": "0a9c05739692436d721ce8fd788abc2946d857574036d8b2ac4ce37b10a18c82",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ru); English source + context sidecars, glossary, ru style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -102201,31 +102297,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "80ae4651d6ab92e8a0c8729b344a298200b372b11c822821f3713af48f42a0c4",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "362464e4ce9c064f3404656305b81ec48bc85c0a458a6f3d0f4640d73f021872",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-ur",
+					"instance": "ed1c0e133f33-timeline-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ur.json",
-					"receipt_sha256": "b0ff930e6884398574a1742089c4deb5e4e5c38aae56941540e8c3412ab6216b",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ur); English source + context sidecars, glossary, ur style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-ur.json",
+					"receipt_sha256": "692ba5c3ecc735d7a0f7214468c2265fd7df7acfdefca21ab5935bac1269f63b",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ur) at e9ca4a3b: en + context sidecars, glossary, ur style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -102273,6 +102369,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "80ae4651d6ab92e8a0c8729b344a298200b372b11c822821f3713af48f42a0c4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ur.json",
+							"receipt_sha256": "b0ff930e6884398574a1742089c4deb5e4e5c38aae56941540e8c3412ab6216b",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ur); English source + context sidecars, glossary, ur style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -125659,31 +125779,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "b363029a4d98e917da743a15fbe614af58ac4098a5aed0da258c7272fd9fbd81",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "f1013818da035db3e0280813df86bb546c1c38d7109c90d69eac2989e951d904",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-vi",
+					"instance": "ed1c0e133f33-timeline-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-vi.json",
-					"receipt_sha256": "1dea558e55e4ffa5e80f4078de4d5660a034a31dfbe53c0079faf0bb7f51fcf6",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (vi); English source + context sidecars, glossary, vi style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-vi.json",
+					"receipt_sha256": "bc5712451414f6a272161f5d38623b47ac0353aed5cec7d8ea175e63152add06",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (vi) at e9ca4a3b: en + context sidecars, glossary, vi style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -125731,6 +125851,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "b363029a4d98e917da743a15fbe614af58ac4098a5aed0da258c7272fd9fbd81",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-vi.json",
+							"receipt_sha256": "1dea558e55e4ffa5e80f4078de4d5660a034a31dfbe53c0079faf0bb7f51fcf6",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (vi); English source + context sidecars, glossary, vi style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -149865,31 +150009,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "0e7399b9d48308ebd866e7ab26547d3a29ec11e98703b9e70fb4e8a40f28b152",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "c2c7cbc568b7d6c302c652319328a0ce85e5e0860ea9056f6d7e6bd65962e631",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-zh-cn",
+					"instance": "ed1c0e133f33-timeline-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-zh-cn.json",
-					"receipt_sha256": "7b049e17269edfac1a95e57ad07784223eff5d4ddee5a262d83a7cb745d16ce0",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (zh-CN); English source + context sidecars, glossary, zh-CN style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-zh-CN.json",
+					"receipt_sha256": "6f03ea10560d72f12f18cd5f657f9fff32cbfcb5efdbe6192f10ef5df4c12bac",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (zh-CN) at e9ca4a3b: en + context sidecars, glossary, zh-CN style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -149937,6 +150081,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "0e7399b9d48308ebd866e7ab26547d3a29ec11e98703b9e70fb4e8a40f28b152",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-zh-cn.json",
+							"receipt_sha256": "7b049e17269edfac1a95e57ad07784223eff5d4ddee5a262d83a7cb745d16ce0",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (zh-CN); English source + context sidecars, glossary, zh-CN style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -171277,29 +171445,31 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "1b6655259bf9555852ec5bf78ce3528b4fed64df2ccd82bcb7205f2e5e0b273d",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "1d54b515b4ada3adc3f2acfd84236c0088fc7da6832d2baec056009ab887b8e5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_chat_inline_chart",
+					"instance": "ed1c0e133f33-timeline-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_inline_chart.json",
-					"receipt_sha256": "b6a7fdc20ea0c9ac70a9040243f077ba4e4b5befb5dc5b315bdfcf6bd11c16e0",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 8f97c0aa11bd… certified by d500b4018780-ui-ar-ui_chat_inline_chart.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-ar.json",
+					"receipt_sha256": "fe2b97e2f71c4a1c9dbe5f9dd683fee26c9df1a51c8e3ccf99964c7cbea08e9a",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ar) at e9ca4a3b: en + context sidecars, glossary, ar style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -171323,6 +171493,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_chat_inline_chart.json",
 							"receipt_sha256": "7ed9adc72fe86b4cc6ed10c9221c2846559c0e8622d55afa5c3f58b21a9f8846",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "1b6655259bf9555852ec5bf78ce3528b4fed64df2ccd82bcb7205f2e5e0b273d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_chat_inline_chart",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_inline_chart.json",
+							"receipt_sha256": "b6a7fdc20ea0c9ac70a9040243f077ba4e4b5befb5dc5b315bdfcf6bd11c16e0",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 8f97c0aa11bd… certified by d500b4018780-ui-ar-ui_chat_inline_chart.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -183110,29 +183303,31 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "2a3ae6a6e321127d5ef9ff2c9ff3da787b7c5bd4c056fdd37d3920981d9ad423",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "1b630e3732c323058d9cebe5380f68a0f342e4189ae81927d4f8b2eb6b276556",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_chat_inline_chart",
+					"instance": "ed1c0e133f33-timeline-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_inline_chart.json",
-					"receipt_sha256": "8abb7061a502928b6d0a0224551c2a1f898d51053c106965b950ab3ffa335d53",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 88a535ab388a… certified by d500b4018780-ui-ko-ui_chat_inline_chart.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-ko.json",
+					"receipt_sha256": "7547238b66c284b0d266dc921e01c0997fc77b91efe15697cd75b7f5adaeed7c",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ko) at e9ca4a3b: en + context sidecars, glossary, ko style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -183156,6 +183351,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_chat_inline_chart.json",
 							"receipt_sha256": "515a12869e518e9a6a4314607d8357f01aaccfe4c1d4d13f529dc378584ddc2b",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "2a3ae6a6e321127d5ef9ff2c9ff3da787b7c5bd4c056fdd37d3920981d9ad423",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_chat_inline_chart",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_inline_chart.json",
+							"receipt_sha256": "8abb7061a502928b6d0a0224551c2a1f898d51053c106965b950ab3ffa335d53",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 88a535ab388a… certified by d500b4018780-ui-ko-ui_chat_inline_chart.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -194952,29 +195170,31 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "1bc5ae8c13226d3e2e5795b2c622e1c1221226ba4df1abf633a7c5c25902f78a",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "14524e390db22c229dc720685cd6406dcdd17f47c2eef50f574be51ff14bfb39",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_chat_inline_chart",
+					"instance": "ed1c0e133f33-timeline-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_inline_chart.json",
-					"receipt_sha256": "7cdf47abe8b784bb05955c999cd77ecfeacaf17b143962232484415b175c75ff",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d74ae9f5ed71… certified by d500b4018780-ui-pt-ui_chat_inline_chart.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-pt.json",
+					"receipt_sha256": "4fe85b82146cee39b3928102147f00dbfee2e4048e8b3616cf905dd97f8b2074",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (pt) at e9ca4a3b: en + context sidecars, glossary, pt style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -194998,6 +195218,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_chat_inline_chart.json",
 							"receipt_sha256": "90ed7dae9749631546d2847a61aeb60f70577d900c4be2bc37b00f306fb6676c",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "1bc5ae8c13226d3e2e5795b2c622e1c1221226ba4df1abf633a7c5c25902f78a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_chat_inline_chart",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_inline_chart.json",
+							"receipt_sha256": "7cdf47abe8b784bb05955c999cd77ecfeacaf17b143962232484415b175c75ff",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d74ae9f5ed71… certified by d500b4018780-ui-pt-ui_chat_inline_chart.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -206746,29 +206989,31 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "5445f047fffc36bc0a3882631ede3c60210c877b5303836ff2be826d3f846aa0",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "c6a90c035f0fc632ddddb3b39effc0c90ce43779bd281f68327df566b6087c78",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_chat_inline_chart",
+					"instance": "ed1c0e133f33-timeline-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_inline_chart.json",
-					"receipt_sha256": "3c27d8d18021391aac3bed8ffb3899e39894a2723ca2003a5741bf24a1cd7c7e",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 7383c6fa25fd… certified by d500b4018780-ui-uk-ui_chat_inline_chart.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-uk.json",
+					"receipt_sha256": "711d0b277df841d0cdb35ee20c9e39d15aed6929a5d024363c73517fb194b503",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (uk) at e9ca4a3b: en + context sidecars, glossary, uk style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -206792,6 +207037,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_chat_inline_chart.json",
 							"receipt_sha256": "68842fa9d8490491851ec0570fc49915095e072775139ca24e2768240af350f4",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "5445f047fffc36bc0a3882631ede3c60210c877b5303836ff2be826d3f846aa0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_chat_inline_chart",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_inline_chart.json",
+							"receipt_sha256": "3c27d8d18021391aac3bed8ffb3899e39894a2723ca2003a5741bf24a1cd7c7e",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 7383c6fa25fd… certified by d500b4018780-ui-uk-ui_chat_inline_chart.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
