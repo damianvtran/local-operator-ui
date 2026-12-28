@@ -52,7 +52,9 @@ import {
 } from "@features/chat/canonical/journal-order";
 import {
 	type JournalRepairSeal,
+	type OrderRepairBackoff,
 	journalRepairPlan,
+	orderRepairRetryWaitMs,
 	repairJournalOrder,
 } from "@features/chat/canonical/journal-order-repair";
 import {
@@ -9040,6 +9042,15 @@ export function useCanonicalSessionStream(
 		fields: string;
 		demand: TranscriptState["orderDemand"];
 	} | null>(null);
+	/*
+	 * THE REFUSED-FLIGHT BACKOFF (see `orderRepairBackoffMs`): the last refused
+	 * repair read's authority, demand, count and time, plus the ONE timer that
+	 * turns the wait into a wake. Without it a refusal - a 20 s deadline under a
+	 * slow server - was re-dispatched the moment the next state change landed,
+	 * which measured as a 20.08 s loop in the 2026-12-27 incident.
+	 */
+	const orderRepairBackoff = useRef<OrderRepairBackoff | null>(null);
+	const orderRepairBackoffTimer = useRef(0);
 	const [orderRepairWake, setOrderRepairWake] = useState(0);
 	useEffect(() => {
 		const transcript = view.transcript;
@@ -9078,11 +9089,34 @@ export function useCanonicalSessionStream(
 			orderRepairStamp.current.demand === stamp.demand
 		)
 			return;
+		/*
+		 * A REFUSED FLIGHT IS NOT IMMEDIATELY RE-ASKED. Same authority, same
+		 * demand, inside the backoff window: arm ONE timer for the rest of the
+		 * wait and return, leaving the stamp unsealed so the timer's wake picks
+		 * the same debt up. A new authority (reconnect, gap boundary, view epoch)
+		 * or a new demand object (a distinct ready fact) waits 0 and asks now.
+		 */
+		const backoffWait = orderRepairRetryWaitMs({
+			backoff: orderRepairBackoff.current,
+			key: authority.key,
+			demand: transcript.orderDemand,
+			now: Date.now(),
+		});
+		if (backoffWait > 0) {
+			if (orderRepairBackoffTimer.current === 0) {
+				orderRepairBackoffTimer.current = window.setTimeout(() => {
+					orderRepairBackoffTimer.current = 0;
+					setOrderRepairWake((wake) => wake + 1);
+				}, backoffWait);
+			}
+			return;
+		}
 		orderRepairStamp.current = stamp;
 		const requested = sessionId;
 		const epoch = transcript.viewEpoch;
 		orderRepairFlight.current = authority.key;
 		let completed: TranscriptState | null = null;
+		let refused = false;
 		let lastDispatched = transcript;
 		/*
 		 * One sweep's response: the authoritative session GET's frame, or the
@@ -9362,15 +9396,40 @@ export function useCanonicalSessionStream(
 				completed = outcome.kind === "complete" ? outcome.transcript : null;
 			})
 			.catch((error: unknown) => {
+				refused = true;
 				console.warn("[canonical] source-order reconcile refused", error);
 			})
 			.finally(() => {
 				if (orderRepairFlight.current !== authority.key) return;
 				orderRepairFlight.current = null;
 				if (!authority.isCurrent()) return;
+				/*
+				 * A REFUSED FLIGHT RECORDS ITS BACKOFF AND WAKES THE EFFECT. The wake
+				 * runs the effect once; the backoff check above turns it into the one
+				 * timer that re-asks when the window closes (or asks at once when a new
+				 * demand arrived in the meantime). The demand recorded is the one the
+				 * flight OWED (`transcript`, the effect's own closure), so a distinct
+				 * wake that landed while the read hung stays a new fact. A flight that
+				 * was ANSWERED - `waiting` and `stale` included - clears the count: the
+				 * server is reachable.
+				 */
+				const latest = viewRef.current.transcript;
+				if (refused) {
+					const previous = orderRepairBackoff.current;
+					orderRepairBackoff.current = {
+						key: authority.key,
+						demand: transcript.orderDemand,
+						failures:
+							(previous?.key === authority.key ? previous.failures : 0) + 1,
+						failedAt: Date.now(),
+					};
+					setOrderRepairWake((wake) => wake + 1);
+					return;
+				}
+				if (orderRepairBackoff.current?.key === authority.key)
+					orderRepairBackoff.current = null;
 				// Source carriage can leave only unknown/missing cached IDs. Seal
 				// that final set too, so the next token cannot restart the sweep.
-				const latest = viewRef.current.transcript;
 				const seal = completed ?? lastDispatched;
 				if (
 					completed &&
@@ -9406,6 +9465,22 @@ export function useCanonicalSessionStream(
 		historyReadAuthority,
 		getSessionSignal,
 	]);
+	/*
+	 * THE BACKOFF TIMER DIES WITH THE MOUNT, like the wave timer before it: an
+	 * armed `setTimeout` that outlives its component is what keeps a Node test
+	 * event loop alive and what calls a state setter on an unmounted hook. The
+	 * repair effect itself re-runs on every transcript change, so its cleanup is
+	 * not the place for this - one unmount-only clear.
+	 */
+	useEffect(
+		() => () => {
+			if (orderRepairBackoffTimer.current) {
+				window.clearTimeout(orderRepairBackoffTimer.current);
+				orderRepairBackoffTimer.current = 0;
+			}
+		},
+		[],
+	);
 
 	const loadOlderForView = useCallback(
 		async (bootstrap = false) => {

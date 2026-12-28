@@ -3480,3 +3480,72 @@ test("M2: tryTailAppendFastPath matches full journalOrderedRecords when an orpha
 		["u0", "a0", "tool:eval-late", `tool:eval-late:${hexOrphan}`, "a-later"],
 	);
 });
+
+/*
+ * THE REFUSED-FLIGHT BACKOFF (`orderRepairRetryWaitMs`).
+ *
+ * Live incident 2026-12-27 12:19 EST (host load ~90): the repair read hung the
+ * full 20 s deadline and the effect re-dispatched it the moment it failed -
+ * refusals at 12:19:23.435, 12:19:43.519, 12:20:03.557 (a 20.08 s cadence). The
+ * wait is a pure decision over the recorded refusal, so it is driven directly.
+ */
+test("a refused order-repair flight backs off on the same debt, doubling to a cap", () => {
+	const demand = { generation: "g1" };
+	const backoff = { key: "k1", demand, failures: 1, failedAt: 10_000 };
+	// Same authority, same demand, the moment after: the base wait, whole.
+	assert.equal(
+		R.orderRepairRetryWaitMs({ backoff, key: "k1", demand, now: 10_000 }),
+		R.ORDER_REPAIR_BACKOFF_BASE_MS,
+	);
+	// Halfway through the window the answer is the REMAINDER, not a fresh window.
+	assert.equal(
+		R.orderRepairRetryWaitMs({
+			backoff,
+			key: "k1",
+			demand,
+			now: 10_000 + R.ORDER_REPAIR_BACKOFF_BASE_MS / 2,
+		}),
+		R.ORDER_REPAIR_BACKOFF_BASE_MS / 2,
+	);
+	// The window has closed: ask now.
+	assert.equal(
+		R.orderRepairRetryWaitMs({
+			backoff,
+			key: "k1",
+			demand,
+			now: 10_000 + R.ORDER_REPAIR_BACKOFF_BASE_MS,
+		}),
+		0,
+	);
+	// Consecutive refusals double the wait and stop at the cap.
+	assert.equal(R.orderRepairBackoffMs(1), R.ORDER_REPAIR_BACKOFF_BASE_MS);
+	assert.equal(R.orderRepairBackoffMs(2), R.ORDER_REPAIR_BACKOFF_BASE_MS * 2);
+	assert.equal(R.orderRepairBackoffMs(3), R.ORDER_REPAIR_BACKOFF_BASE_MS * 4);
+	assert.equal(R.orderRepairBackoffMs(50), R.ORDER_REPAIR_BACKOFF_MAX_MS);
+	assert.equal(R.orderRepairBackoffMs(0), 0);
+});
+
+test("a new causal fact or a new authority is never made to wait", () => {
+	const demand = { generation: "g1" };
+	const backoff = { key: "k1", demand, failures: 4, failedAt: 10_000 };
+	// A distinct demand object is a new ready fact (the loop's wake currency).
+	assert.equal(
+		R.orderRepairRetryWaitMs({
+			backoff,
+			key: "k1",
+			demand: { generation: "g2" },
+			now: 10_000,
+		}),
+		0,
+	);
+	// A new authority (reconnect, gap boundary, view epoch, another visit) asks now.
+	assert.equal(
+		R.orderRepairRetryWaitMs({ backoff, key: "k2", demand, now: 10_000 }),
+		0,
+	);
+	// And no recorded refusal is the ordinary no-wait.
+	assert.equal(
+		R.orderRepairRetryWaitMs({ backoff: null, key: "k1", demand, now: 10_000 }),
+		0,
+	);
+});

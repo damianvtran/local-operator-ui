@@ -21,8 +21,8 @@ import {
 	PROFILE_PROPOSAL_STALE,
 	type ProfileProposalDetail,
 	type ProfileProposalKind,
-	canBulkAccept,
 	editedAfterBody,
+	isAwaitingDecision,
 	proposalsFor,
 } from "@shared/api/local-operator/profile-proposals";
 import { UnifiedDiff } from "@shared/components/common/unified-diff";
@@ -95,7 +95,7 @@ function ProposalCard({
 			detail.data &&
 				(detail.data.kind !== kind ||
 					detail.data.name !== name ||
-					!canBulkAccept(detail.data)),
+					!isAwaitingDecision(detail.data)),
 		);
 	useProposalBarrier(
 		id,

@@ -273,6 +273,14 @@ export type PickerHostProps = {
 	 */
 	shell?: "dialog" | "panel";
 	/**
+	 * Extra classes on the non-quick dialog shell, merged last so `twMerge`
+	 * resolves `w-*`/`max-w-*` over the `wide`/`shell` defaults.
+	 *
+	 * Lets one data dialog carry its own table width rule (e.g. `/usage`'s meter
+	 * table) without widening `wide` or `panel` for every other picker.
+	 */
+	contentClassName?: string;
+	/**
 	 * The name of the panel's body region, announced when focus lands there.
 	 *
 	 * § 9's precedent is `/usage`'s "Provider usage region": the name says WHERE
@@ -1352,6 +1360,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 	busyLabel = t("ui.chat.pickers.picker_host.applying_the_changea9b670"),
 	wide = false,
 	shell = "dialog",
+	contentClassName,
 	bodyLabel,
 	toolbar,
 	filterBar,
@@ -2310,6 +2319,7 @@ export const PickerHost: FC<PickerHostProps> = ({
 							"gap-0 p-0",
 							shell === "panel" ? "max-w-5xl" : wide ? "max-w-3xl" : "max-w-xl",
 							"overflow-hidden rounded-lg",
+							contentClassName,
 						),
 			};
 	// Captures read this stable tone marker instead of guessing the outcome

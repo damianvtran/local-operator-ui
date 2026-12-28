@@ -38,6 +38,13 @@ export function useDefaultModel(): {
 	model: string | null;
 	isLoading: boolean;
 	isError: boolean;
+	/**
+	 * Whether the config read has answered at least once (a cached answer the
+	 * hook still holds). React Query keeps `data` across a failed REFETCH, so
+	 * `isError` alone cannot tell "never answered" from "answered once, then a
+	 * later poll failed".
+	 */
+	hasData: boolean;
 	error: unknown;
 	refetch: () => Promise<unknown>;
 } {
@@ -57,6 +64,7 @@ export function useDefaultModel(): {
 		model: values?.model_name || null,
 		isLoading: config.isLoading,
 		isError: config.isError,
+		hasData: config.data !== undefined,
 		error: config.error,
 		refetch: () => config.refetch(),
 	};
@@ -77,6 +85,21 @@ export function providerStatusFrom(input: {
 	censusEnabled: boolean;
 	censusLoaded: boolean;
 	configLoading: boolean;
+	/**
+	 * The config read FAILED and has no cached answer to fall back on.
+	 *
+	 * React Query's `isLoading` is false once a query has settled, error
+	 * included, so an ERRORED `/v1/config` read looked exactly like a
+	 * successful one that named no default: `hosting` null, `isKnown` true,
+	 * and a connected provider turned that into `needsModel` -- the composer
+	 * refused every send under "No model is chosen for this conversation"
+	 * while the model picker showed the chosen model (live incident,
+	 * 2026-12-27 12:19 EST, a 20 s transport timeout under host load).
+	 * A read that did not answer is UNKNOWN, the same as one still in
+	 * flight: the rule this function states is that nagging a user whose
+	 * setup this app could not read is the worse failure.
+	 */
+	configFailed?: boolean;
 	/** The configured default hosting, or null. */
 	hosting: string | null;
 	/**
@@ -92,8 +115,16 @@ export function providerStatusFrom(input: {
 	 */
 	rows: DesktopProvider[];
 }): { needsProvider: boolean; needsModel: boolean; isKnown: boolean } {
-	const { censusEnabled, censusLoaded, configLoading, hosting, rows } = input;
-	const isKnown = censusEnabled && censusLoaded && !configLoading;
+	const {
+		censusEnabled,
+		censusLoaded,
+		configLoading,
+		configFailed = false,
+		hosting,
+		rows,
+	} = input;
+	const isKnown =
+		censusEnabled && censusLoaded && !configLoading && !configFailed;
 	/*
 	 * A CONFIGURED `hosting` is not the same fact as a usable provider. Signing
 	 * out clears the credential (`auth.logout`) and leaves `hosting` in the
@@ -145,11 +176,12 @@ export function useProviderStatus(): {
 	const capabilities = useDesktopCapabilities();
 	const censusEnabled = desktopFeatureEnabled(capabilities.data, "auth");
 	const providers = useDesktopProviders(censusEnabled);
-	const { hosting, isLoading } = useDefaultModel();
+	const { hosting, isLoading, isError, hasData } = useDefaultModel();
 	return providerStatusFrom({
 		censusEnabled,
 		censusLoaded: providers.isSuccess,
 		configLoading: isLoading,
+		configFailed: isError && !hasData,
 		hosting,
 		rows: providers.data ?? [],
 	});

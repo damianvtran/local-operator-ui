@@ -180,3 +180,36 @@ test("while either read is pending - or the census is unsupported - it is unknow
 		false,
 	);
 });
+
+test("a config read that failed with no answer is unknown, not 'no model chosen'", () => {
+	/*
+	 * THE LIVE INCIDENT (2026-12-27 12:19 EST, host load ~90): `/v1/config`
+	 * timed out against the 20 s desktop read deadline. React Query settles an
+	 * errored query, so `isLoading` went false with no `data` - and this rule
+	 * read that as a successful read naming NO default: hosting null, census
+	 * loaded with a connected provider, `needsModel` true. The composer then
+	 * stated "No model is chosen for this conversation, so messages can't be
+	 * sent yet." under a model picker that showed the chosen model.
+	 *
+	 * A read that did not answer is unknown - exactly like one still pending
+	 * (`configLoading`), which the test above already pins.
+	 */
+	const rows = [row("anthropic", { has_credential: true })];
+	assert.deepEqual(providerStatusFrom({ ...base, configFailed: true, rows }), {
+		isKnown: false,
+		needsProvider: false,
+		needsModel: false,
+	});
+	/*
+	 * And the same holds for the connect-me branch: an unanswered config read
+	 * never turns a connected provider into "nothing is configured" either.
+	 */
+	assert.deepEqual(
+		providerStatusFrom({
+			...base,
+			configFailed: true,
+			rows: [row("anthropic")],
+		}),
+		{ isKnown: false, needsProvider: false, needsModel: false },
+	);
+});

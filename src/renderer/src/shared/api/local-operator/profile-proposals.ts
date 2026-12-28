@@ -114,6 +114,42 @@ export const profileProposalRejectSchema = z
 	.object({ proposal: profileProposalDetailSchema })
 	.passthrough();
 
+/**
+ * `POST /v1/desktop/profile-proposals/batch` inner `result` (`features.profile_proposal_batch`).
+ * Per-item fields beyond `proposal_id`/`ok` are lenient so one unusual error body
+ * never discards the other items' confirmed receipts; `onSettled` still refetches.
+ */
+export const profileProposalBatchDecideSchema = z
+	.object({
+		results: z.array(
+			z
+				.object({
+					proposal_id: z.string(),
+					ok: z.boolean(),
+					action: z.enum(["accept", "reject"]).optional().catch(undefined),
+					state: z.string().optional().catch(undefined),
+					error: z
+						.object({
+							code: z.string().optional(),
+							message: z.string().optional(),
+							status: z.number().optional(),
+						})
+						.passthrough()
+						.optional()
+						.catch(undefined),
+				})
+				.passthrough(),
+		),
+		accepted: z.number().optional(),
+		rejected: z.number().optional(),
+		failed: z.number().optional(),
+	})
+	.passthrough();
+
+export type ProfileProposalBatchDecideResult = z.infer<
+	typeof profileProposalBatchDecideSchema
+>;
+
 export type ProfileProposalSummary = z.infer<
 	typeof profileProposalSummarySchema
 >;
@@ -169,16 +205,59 @@ export function pendingProposals(
 }
 
 /**
- * The badge also counts stale proposals. Bulk acceptance is narrower: don't
- * bypass a stale base or the review warning on external/relayed proposals.
- * The caller additionally checks whether the page supports the record kind.
+ * Bulk Approve eligibility. Stale proposals stay out: accepting against a moved
+ * base is refused by CAS (409), and the operator must review the new base first.
+ *
+ * Untrusted origin is deliberately NOT excluded here (or in bulk Deny): single
+ * Accept already allows untrusted proposals on the bearer-authenticated desktop,
+ * so an explicit click on bulk Approve is the operator's consent for the clicked
+ * snapshot. `PendingApprovalsSummary` makes that choice informed without a modal:
+ * it renders a persistent untrusted-origin note (`aria-describedby` on Approve
+ * all) plus the untrusted tooltip, and the detail card shows its untrusted
+ * warning.
+ * The caller additionally checks reviewable / kind support / conflict barriers.
  */
 export function canBulkAccept(proposal: ProfileProposalSummary): boolean {
-	return (
-		proposal.state === "pending" &&
-		!proposal.stale &&
-		proposal.origin.trust !== "untrusted"
-	);
+	return proposal.state === "pending" && !proposal.stale;
+}
+
+/**
+ * Bulk Deny eligibility on a proposal itself: every still-undecided row, INCLUDING
+ * stale ones (rejection never touches the stale base) and untrusted ones. The
+ * caller still excludes `unavailable` conflict barriers, unreviewable rows and
+ * unsupported record kinds.
+ */
+export function canBulkReject(proposal: ProfileProposalSummary): boolean {
+	return isAwaitingDecision(proposal);
+}
+
+/**
+ * Remove decided proposal ids from a cached list AND recompute the per-record
+ * `counts` map from the remaining awaiting proposals, so both `proposals`
+ * readers (summary, row marks, tab counts) and `counts` readers (sidebar row
+ * marks via `pendingProposalCount`) drop on the same tick.
+ */
+export function removeProposalsFromList(
+	list: ProfileProposalList | undefined,
+	ids: Iterable<string>,
+): ProfileProposalList | undefined {
+	if (!list) return list;
+	const drop = new Set(ids);
+	if (drop.size === 0) return list;
+	const proposals = list.proposals.filter((p) => !drop.has(p.id));
+	if (proposals.length === list.proposals.length) return list;
+	const agent: Record<string, number> = {};
+	const team: Record<string, number> = {};
+	for (const p of proposals) {
+		if (!isAwaitingDecision(p)) continue;
+		if (p.kind === "agent") agent[p.name] = (agent[p.name] ?? 0) + 1;
+		else if (p.kind === "team") team[p.name] = (team[p.name] ?? 0) + 1;
+	}
+	return {
+		...list,
+		proposals,
+		counts: { ...list.counts, agent, team },
+	};
 }
 
 /** Every pending proposal, the number the Agents nav badge shows. */
