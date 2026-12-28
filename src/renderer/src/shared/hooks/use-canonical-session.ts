@@ -7595,6 +7595,21 @@ export function useCanonicalSessionStream(
 						if (event.kind === "error" && event.status === 404) {
 							// Unlike a transport close, a missing session retires history work.
 							commitView(replaceHistorySource);
+							// A cloud session's 404 comes from the remote bridge, not this host's
+							// registry: never tombstone the conversation as missing locally. Close
+							// the stream and mark it unavailable without `missing` or `accessEnded`.
+							if (isCloudStreamSession(sessionId)) {
+								commitView((current) => ({
+									...current,
+									subscriptionId: null,
+									status: "unavailable",
+									missing: false,
+									accessEnded: false,
+									failure: null,
+									attaching: false,
+								}));
+								return;
+							}
 							/*
 							 * A DRAFT'S BRIDGE IS NOT A CONVERSATION (the operator's report,
 							 * 2026-10-23). `isSession` is false when `sessionId` is the id a
@@ -7662,7 +7677,7 @@ export function useCanonicalSessionStream(
 								...current,
 								subscriptionId: null,
 								status: "unavailable",
-								missing: isCloudStreamSession(sessionId) === false,
+								missing: true,
 								failure: null,
 								...(current.liveUpdatesReloading
 									? { liveUpdatesReloadFailed: true }

@@ -1692,7 +1692,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * on the other's order).
 	 */
 	// Capability absence is the entire old-backend path: no fetch, menu or dialog.
-	const tagsAvailable = desktopFeatureEnabled(
+	const tagsFeatureAvailable = desktopFeatureEnabled(
 		capabilities.data,
 		"session_tags",
 	);
@@ -1721,8 +1721,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const [tagRow, setTagRow] = useState<CanonicalSessionRow | null>(null);
 	const tagsOriginId = useRef<string | null>(null);
 	useEffect(() => {
-		if (ready && tagsAvailable) void fetchTagCategories();
-	}, [ready, tagsAvailable, fetchTagCategories]);
+		if (ready && tagsFeatureAvailable) void fetchTagCategories();
+	}, [ready, tagsFeatureAvailable, fetchTagCategories]);
 	const returnTagsFocus = () => {
 		// A write can move the row into another bucket and remount its button.
 		// Resolve the stable identity after the popover has torn down, rather than
@@ -3506,7 +3506,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * every `setChatSidebarView({ ...view, ... })` below spreads it, so that
 	 * fallback is never written back (`drawnGroupBy` says why).
 	 */
-	const groupBy = drawnGroupBy(view, tagsAvailable);
+	const groupBy = drawnGroupBy(view, tagsFeatureAvailable);
 	const needsYouEnabled = isSectionShown(view, "needs_you");
 	const needsYouShown = groupBy === "section" && needsYouEnabled;
 	const unreadFirst = groupBy === "section" && isSectionShown(view, "unread");
@@ -3540,7 +3540,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * `tagRowsGrouped` below adds that term.
 	 */
 	const tagsGrouped =
-		tagsAvailable &&
+		tagsFeatureAvailable &&
 		(groupBy === "section" || groupBy === "tag") &&
 		tagSurfaceOn({ ...view, groupBy });
 	/*
@@ -3792,7 +3792,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		tagBucketRowIds(
 			orderedPinned,
 			tagCategories,
-			tagsAvailable &&
+			tagsFeatureAvailable &&
 				view.tagsEnabled &&
 				groupBy === "section" &&
 				!query.trim(),
@@ -5480,7 +5480,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				chatSidebarView={chatSidebarView}
 				pinsEnabled={pinsEnabled}
 				archiveEnabled={archiveEnabled}
-				tagsAvailable={tagsAvailable}
+				tagsAvailable={tagsFeatureAvailable}
 				narrowSidebar={narrowSidebar}
 				onChatRoute={location.pathname.startsWith("/chat")}
 				locale={locale}
@@ -5742,7 +5742,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		const menuEnabled =
 			pinsEnabled ||
 			archiveEnabled ||
-			tagsAvailable ||
+			tagsFeatureAvailable ||
 			deleteEnabled ||
 			Boolean(noticeHint);
 		const statusReplacesMeta = statusIndicatorReplacesMeta(row, openAsks);
@@ -8128,7 +8128,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		if (!event.currentTarget.contains(event.target as Node)) return;
 		const target = event.target as HTMLElement;
 		if (
-			tagsAvailable &&
+			tagsFeatureAvailable &&
 			chatTagsChord(event) &&
 			target.hasAttribute("data-chat-row")
 		) {
@@ -10315,7 +10315,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * `skipDelayDuration`, so sweeping from one row to the next would re-wait on
 			 * every one. Sharing it is what makes the panel's hover read as one surface.
 			 */}
-			{tagsAvailable && tagRow && (
+			{tagsFeatureAvailable && tagRow && (
 				<ChatTagPopover
 					key={tagRow.session_id}
 					row={tagRow}
@@ -10469,7 +10469,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								<ChatSidebarViewMenu
 									view={view}
 									counts={viewCounts}
-									tagsAvailable={tagsAvailable}
+									tagsAvailable={tagsFeatureAvailable}
 									autoTagAvailable={autoTagAvailable}
 									onView={setChatSidebarView}
 								/>
@@ -10919,6 +10919,10 @@ export const ChatSidebar = memo(function ChatSidebar({
 					const menuOpenState =
 						openSessionMenu !== null && activeMenuRow !== undefined;
 					const isMac = menuIsMac();
+					// Cloud sessions do not carry desktop session tags; scope the tag gate to
+					// this menu row so the items keep their single canonical tag gate shape.
+					const tagsAvailable =
+						tagsFeatureAvailable && activeMenuRow?.locality !== "cloud";
 					const menuPinned = activeMenuRow?.pinned === true;
 					const menuArchived = activeMenuRow
 						? (archiveFactValues[activeMenuRow.session_id] ??
@@ -11167,7 +11171,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											<span>{t("ui.chat.sidebar.row_menu.fork")}</span>
 										</DropdownMenuItem>
 									)}
-									{tagsAvailable && activeMenuRow.locality !== "cloud" && (
+									{tagsAvailable && (
 										<DropdownMenuItem
 											aria-disabled={activeMenuRow.locality === "remote"}
 											title={
@@ -11196,26 +11200,23 @@ export const ChatSidebar = memo(function ChatSidebar({
 											</span>
 										</DropdownMenuItem>
 									)}
-									{tagsAvailable &&
-										activeMenuRow.locality !== "cloud" &&
-										(activeMenuRow.tags?.length ?? 0) > 0 && (
-											<DropdownMenuItem
-												onSelect={() => {
-													void moveChatToTag(
-														activeMenuRow,
-														"untagged",
-														announcePinMove,
-													).catch(() => {});
-												}}
-											>
-												<X aria-hidden="true" />
-												{t("ui.chat.tags.remove_all", {
-													count: new Set(
-														activeMenuRow.tags?.map((tag) => tag.id),
-													).size,
-												})}
-											</DropdownMenuItem>
-										)}
+									{tagsAvailable && (activeMenuRow.tags?.length ?? 0) > 0 && (
+										<DropdownMenuItem
+											onSelect={() => {
+												void moveChatToTag(
+													activeMenuRow,
+													"untagged",
+													announcePinMove,
+												).catch(() => {});
+											}}
+										>
+											<X aria-hidden="true" />
+											{t("ui.chat.tags.remove_all", {
+												count: new Set(activeMenuRow.tags?.map((tag) => tag.id))
+													.size,
+											})}
+										</DropdownMenuItem>
+									)}
 									<DropdownMenuItem
 										onSelect={() =>
 											void copySessionId(activeMenuRow.session_id)

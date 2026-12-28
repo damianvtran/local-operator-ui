@@ -18,6 +18,7 @@
  *   never `held` as spent).
  */
 
+import { navigateOrOpenSettings } from "@features/settings/settings-dialog-store";
 import { cloudUpstreamSessionId, isCloudSessionRow } from "@shared/cloud-types";
 import {
 	Button,
@@ -336,7 +337,9 @@ export const CloudSessionShelf: FC<{
 				);
 				break;
 			case "sign-in":
-				navigate(RADIENT_ACCOUNT_SETTINGS_ROUTE);
+				// Settings is a dialog, not a route element: route the builder's
+				// /settings URL through the shared settings opener like every caller.
+				navigateOrOpenSettings(navigate, RADIENT_ACCOUNT_SETTINGS_ROUTE);
 				break;
 		}
 	};

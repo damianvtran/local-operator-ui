@@ -17,7 +17,8 @@ import {
 	DropdownMenuTrigger,
 	Input,
 } from "@shared/components/ui";
-import { t } from "@shared/i18n";
+import { formatBytes, t } from "@shared/i18n";
+import { useI18nLocale } from "@shared/i18n/use-locale";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { openConsolePage } from "@shared/utils/radient-account-copy";
 import { Check, FolderOpen, X } from "lucide-react";
@@ -208,6 +209,7 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 	repoLabel,
 	disabled = false,
 }) => {
+	const locale = useI18nLocale();
 	const [menuOpen, setMenuOpen] = useState(false);
 	const [cloneOpen, setCloneOpen] = useState(false);
 	const [repoInput, setRepoInput] = useState("");
@@ -483,10 +485,7 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 								<span className="shrink-0 text-meta text-ink-muted">
 									{t("ui.chat.attachments.file_meta", {
 										type: t("ui.canvas.files.size"),
-										size:
-											item.size === 0
-												? "0 B"
-												: `${(item.size / (1024 * 1024)).toFixed(1)} MB`,
+										size: formatBytes(item.size, locale),
 									})}
 								</span>
 							) : null}

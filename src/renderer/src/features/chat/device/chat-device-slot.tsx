@@ -39,15 +39,15 @@ import {
 	desktopFeatureState,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
-import { useRadientAuth } from "@shared/hooks";
+import { useRadientAuth } from "@shared/hooks/use-radient-auth";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
 	panelIdentityFor,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { type FC, useCallback, useMemo, useState } from "react";
-import { useNavigate } from "react-router-dom";
+import { type FC, useCallback, useContext, useMemo, useState } from "react";
+import { UNSAFE_NavigationContext } from "react-router-dom";
 import {
 	type WorkingSetConsent,
 	workingSetConsent,
@@ -187,7 +187,10 @@ export const ChatDeviceSlot: FC<{
 	 * `checking…` label on the chip would state a remote-compute fact on a control that
 	 * names where the conversation lives, and showing it first is what Q-002 forbids.
 	 */
-	const navigate = useNavigate();
+	// Device slots also mount on surfaces outside a Router (OverviewCard frames,
+	// Storybook): read the v6 navigation context directly instead of throwing in
+	// `useNavigate()`, while inside DesktopNavigationRouter `.push` is identical.
+	const routing = useContext(UNSAFE_NavigationContext);
 	const { isAuthenticated: radientSignedIn } = useRadientAuth();
 	const peers = useMeshPeers(peersEnabled, {
 		poll: false,
@@ -425,7 +428,7 @@ export const ChatDeviceSlot: FC<{
 				const key = st.stageDraft(draft?.target ?? undefined, true);
 				if (deviceId) st.setDraftPeer(key, deviceId);
 				st.setDraftComputeTarget(key, null);
-				navigate("/chat");
+				routing?.navigator.push("/chat");
 				onComposerFocus?.();
 				return "composer";
 			}
@@ -564,7 +567,7 @@ export const ChatDeviceSlot: FC<{
 		},
 		[
 			draft?.target,
-			navigate,
+			routing,
 			beginMove,
 			draftKey,
 			model,

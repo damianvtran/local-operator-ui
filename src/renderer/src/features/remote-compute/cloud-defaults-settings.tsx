@@ -36,6 +36,9 @@ export const CloudDefaultsSettings: FC = () => {
 	const capacity = capacityQuery.data ?? null;
 
 	const rateLine = (mode: CloudComputeMode): string | null => {
+		// Never quote fallback rates before the vendor's capacity rates answer:
+		// Settings shows a price only from the live capacity quote.
+		if (capacity === null) return null;
 		const rate = cloudModeDisplayRate(mode, capacity, locale);
 		if (rate === null) return null;
 		return mode === "cheap"

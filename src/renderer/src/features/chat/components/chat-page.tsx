@@ -478,7 +478,7 @@ function SessionPanel({
 	 * `draftKey` until the create hop (`panelIdentityFor`): this changes which
 	 * id the stream carries, never when the panel remounts.
 	 */
-	const streamId = sessionId ?? draft?.warmId;
+	const paneStreamTarget = sessionId ?? draft?.warmId;
 	const location = useLocation();
 	const askView = useRef<symbol | null>(null);
 	const autoAttempts = useRef(new Set<string>());
@@ -622,13 +622,15 @@ function SessionPanel({
 			row && (row.locality === "cloud" || row.host_kind === "radient_cloud"),
 		);
 	});
-	// Cloud panes NEVER open local `/v1/desktop/sessions/{id}/events` SSE: pass
-	// `undefined`/`enabled: false` to the local hook and use the dedicated cloud
-	// history + `/cloud-sessions/:id/stream` runtime instead (cross-lane v1 §3.2).
+	// The local desktop stream's id is undefined on a cloud pane: passing it to
+	// `useCanonicalSessionStream` makes both its id and `enabled` refuse a local
+	// `/v1/desktop/sessions/{id}/events` SSE subscription (cross-lane v1 §3.2),
+	// while the pane's cloud stream comes from `useCloudCanonicalSession` below.
+	const streamId = isCloudSessionPane ? undefined : paneStreamTarget;
 	const localCanonical = useCanonicalSessionStream(
-		isCloudSessionPane ? undefined : streamId,
-		Boolean(streamId) && !isCloudSessionPane,
-		Boolean(sessionId) && !isCloudSessionPane,
+		streamId,
+		Boolean(streamId),
+		Boolean(sessionId),
 		/*
 		 * The identity the pane SHOWS, which is not `streamId`: a fresh draft's
 		 * stream carries the minted warm (or nothing at all), while the row a press
@@ -1210,7 +1212,7 @@ function SessionPanel({
 	const { isFarFromBottom, hasNewActivity, scrollToBottom } = useScrollToBottom(
 		container,
 		{
-			contentKey: streamId,
+			contentKey: paneStreamTarget,
 			activity: newActivityFingerprint,
 		},
 	);

@@ -297,7 +297,8 @@ export const desktopResult = request => globalThis.__ack(request);
  * log about the control under test. mediaError is the shipped, pure one.
  */
 export const desktopControlResponse = async () => new Response(JSON.stringify({ result: { agents: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-export const desktopMedia = async () => ({ status: 404, kind: "error", detail: "no media in this fixture" });`,
+export const desktopMedia = async () => ({ status: 404, kind: "error", detail: "no media in this fixture" });
+export const desktopRequest = async () => ({ status: 503, body: { error: { code: "fixture_offline", message: "cloud BFF not in this fixture" } } });`,
 	/*
 	 * Capabilities: the one the CONTROL's own gate reads, so its key is present at
 	 * 1 — the absent-capability state is a frame of its own rather than a case
@@ -343,14 +344,14 @@ export const useTeams = () => ({ data: globalThis.__sidebarTeams ?? [], error: n
 	 * (the same shape the R2-1 note above records).
 	 */
 	"@shared/api/local-operator/backend-error":
-		"export const compatibilityBannerShown = () => false;\nexport const retryDesktopQuery = () => false;\nexport const backendLoadErrorMessage = (lead) => lead;",
+		"export const compatibilityBannerShown = () => false;\nexport const retryDesktopQuery = () => false;\nexport const retryDesktopMutation = () => false;\nexport const backendLoadErrorMessage = (lead) => lead;",
 	// `Link` as well as `useNavigate`: the hub mark draws the sign-in sentence as a
 	// link, and a stub that exports only the hook fails the BUNDLE rather than an
 	// assertion (agent review round 2, R2-1). `useLocation` for the same reason:
 	// the row menu's Fork item reads the route to decide whether to navigate to
 	// `/chat` (#739), and a missing export fails the bundle, not an assertion.
 	"react-router-dom":
-		'export const useNavigate = () => (path) => globalThis.__sidebarNavigate?.(path);\nexport const useLocation = () => ({ pathname: "/chat" });\nexport const Link = ({ children }) => children;',
+		'import { createContext } from "react";\nexport const UNSAFE_NavigationContext = createContext(null);\nexport const useNavigate = () => (path) => globalThis.__sidebarNavigate?.(path);\nexport const useLocation = () => ({ pathname: "/chat" });\nexport const Link = ({ children }) => children;',
 	"@shared/themes": `export const DEFAULT_THEME = "localOperatorDark";
 export const isThemeName = (id) => id === "localOperatorDark";`,
 	"@shared/hooks/use-canonical-session": `export const echoPendingUser = () => undefined;

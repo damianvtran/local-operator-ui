@@ -95,11 +95,11 @@ test("the sidebar row's sr-only clauses join with listSeparator, never a literal
 	assert.deepEqual(literal, [], "an sr-only clause still opens with ', '");
 	// The clause fragments the census named - remote host, unreachable owner,
 	// Pinned, opened-by, relative time - plus the remote row's detached-team
-	// line (PR #2313), which joins the same way.
+	// line (PR #2313), and the cloud row's host clause, all joining the same way.
 	const joined = srOnly.filter((body) =>
 		/^\s*\{listSeparator\(\)\}\s*\{/.test(body),
 	);
-	assert.equal(joined.length, 6, joined.join("\n---\n"));
+	assert.equal(joined.length, 7, joined.join("\n---\n"));
 	// What the reader hears, per locale, for one of them.
 	const spoken = (tag) => `${listSeparator(tag)}2 hours ago`;
 	assert.equal(spoken("en"), ", 2 hours ago");

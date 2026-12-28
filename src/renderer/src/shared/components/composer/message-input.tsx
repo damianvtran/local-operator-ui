@@ -2297,11 +2297,15 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				}
 			/>
 		) : undefined;
-		const cwdToShow =
-			cwd ??
-			(cwdWritePath?.kind === "move"
-				? undefined
-				: agentData?.current_working_directory);
+		// A cloud pane's directory control is CloudWorkspaceMenu, never a local path:
+		// leave cwdToShow undefined there so the local chip's gate stays purely "is a
+		// directory KNOWN" while cloudWorkspaceNode renders on its own below.
+		const cwdToShow = paneIsCloud
+			? undefined
+			: (cwd ??
+				(cwdWritePath?.kind === "move"
+					? undefined
+					: agentData?.current_working_directory));
 		// Admission can retire the staged row before the first spend snapshot.
 		// Keep the same reading through that gap, scoped to the opening echo;
 		// never restore a claim to the editor or carry it to a different prompt.
@@ -11422,7 +11426,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			localFallbackAtSend: false,
 			imagesCount: cloudImageCount,
 		});
-		const slotB = slotBRole({
+		const slotBBase = slotBRole({
 			dictation: dictationPhase,
 			alive: Boolean(canonicalStop?.active),
 			stopping: canonicalStop?.stopping === true,
@@ -11430,7 +11434,6 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			refused:
 				isInputDisabled ||
 				sendRefused ||
-				cloudImagesReason !== null ||
 				Boolean(
 					inline.active && (inlineDictating || inline.sending || serverOffline),
 				),
@@ -11440,6 +11443,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			// Dictated words are not sent unreviewed inside a masked capture.
 			reviewRequired: isTyping(capture) || Boolean(inline.active),
 		});
+		// v1 cloud sessions are text-only: block Send on a refused image attachment
+		// without widening the box-level `refused` input above - the textarea stays
+		// editable so the reader can remove the image that caused the refusal.
+		const slotB =
+			cloudImagesReason !== null ? { ...slotBBase, enabled: false } : slotBBase;
 		/*
 		 * Stop and its pressed face are ONE element (same key): the press flips
 		 * `stopping` while the pointer or the keyboard focus is still on it, and a
@@ -12242,6 +12250,10 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							 * case with nothing to render. An empty string means "known,
 							 * and empty" - a state the chip has an affordance for, and
 							 * the reason its `unset` branch is reachable again.
+							 *
+							 * Cloud locality renders its own workspace picker (`cloudWorkspaceNode`)
+							 * beside this gate rather than widening it: the local chip must never
+							 * mount on a fake placeholder path when a cloud chat has no local cwd.
 							 */}
 							{cloudImagesReason ? (
 								<output
@@ -12251,13 +12263,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 									{cloudImagesReason}
 								</output>
 							) : null}
-							{(paneIsCloud || cwdToShow !== undefined) && (
+							{cloudWorkspaceNode}
+							{cwdToShow !== undefined && (
 								<DirectoryIndicator
 									ref={cwdChipRef}
-									cloudNode={cloudWorkspaceNode}
-									currentWorkingDirectory={
-										cwdToShow ?? t("ui.chat.cloud_session.workspace.label")
-									}
+									currentWorkingDirectory={cwdToShow}
 									abbreviateHome={sessionStatus?.servingLocality !== "remote"}
 									writePath={cwdWritePath}
 									tooltipClassName="composer-dock-tooltip"

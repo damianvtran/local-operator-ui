@@ -166,6 +166,18 @@ export function openConversation(
 	replyToken?: string,
 	callout?: SidebarCallout,
 ): Promise<boolean> {
+	// Cloud conversations stream from Radient Cloud, not the local desktop stream
+	// plane: a desktop prewarm for them would open a connection nothing adopts.
+	// Resolve this before the trace block so the trace's pinned click -> request ->
+	// prewarm sequence stays intact; the guard itself sits outside `try` below.
+	const stForCloud = useCanonicalSessionsStore.getState();
+	const rowForCloud = stForCloud.sessions.find(
+		(r) => r.session_id === sessionId,
+	);
+	const isCloudTarget =
+		sessionId.startsWith("cloud:") ||
+		rowForCloud?.locality === "cloud" ||
+		rowForCloud?.host_kind === "radient_cloud";
 	// Before the store write, so the trace's zero is the click.
 	const traceId = beginOpenTrace(sessionId, entrance);
 	if (traceId !== null) {
@@ -207,22 +219,15 @@ export function openConversation(
 			clearTimeout(pendingHover);
 			hoverTimers.delete(sessionId);
 		}
-		const stForCloud = useCanonicalSessionsStore.getState();
-		const rowForCloud = stForCloud.sessions.find(
-			(r) => r.session_id === sessionId,
-		);
-		const isCloudTarget =
-			sessionId.startsWith("cloud:") ||
-			rowForCloud?.locality === "cloud" ||
-			rowForCloud?.host_kind === "radient_cloud";
-		try {
-			if (!isCloudTarget)
+		if (!isCloudTarget) {
+			try {
 				prewarmSessionStream(sessionId, {
 					...buildPrewarmOptions(sessionId, "click"),
 				});
-			watchPrewarmAbandonment();
-		} catch {
-			// The click proceeds: no prewarm simply means the pane asks for itself.
+				watchPrewarmAbandonment();
+			} catch {
+				// The click proceeds: no prewarm simply means the pane asks for itself.
+			}
 		}
 	}
 	const store = useCanonicalSessionsStore.getState();

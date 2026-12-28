@@ -16,14 +16,14 @@ import {
 	DropdownMenuSubContent,
 	DropdownMenuSubTrigger,
 } from "@shared/components/ui";
-import { useRadientAuth } from "@shared/hooks";
+import { useRadientAuth } from "@shared/hooks/use-radient-auth";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { Check, Cloud } from "lucide-react";
-import { type FC, useMemo } from "react";
-import { useNavigate } from "react-router-dom";
+import { type FC, useCallback, useContext, useMemo } from "react";
+import { UNSAFE_NavigationContext } from "react-router-dom";
 import type { DevicePlacement } from "../chat/device/chat-device-model";
 import { useMenuHandOff } from "../chat/device/menu-handoff";
 import {
@@ -38,6 +38,22 @@ import {
 	useCloudCapacity,
 	useCloudSwitchComputeMode,
 } from "./remote-compute-store";
+
+/**
+ * Cloud controls mount on device/composer surfaces that also render outside a
+ * Router in isolated frames and Storybook. Reading the v6 navigation context
+ * directly keeps `push` identical inside DesktopNavigationRouter without
+ * `useNavigate()` throwing outside it.
+ */
+function useCloudRoutePush(): (to: string) => void {
+	const routing = useContext(UNSAFE_NavigationContext);
+	return useCallback(
+		(to: string) => {
+			routing?.navigator.push(to);
+		},
+		[routing],
+	);
+}
 
 export const CloudComputeRow: FC<{
 	view: CloudRowView;
@@ -159,21 +175,21 @@ export const CloudComputeSpeedSub: FC<{
 	placement: DevicePlacement;
 	preferredMode: CloudComputeMode;
 	capacity: CloudCapacity | null | undefined;
-	sessionStatus?: string | null;
+	computeStatus?: string | null;
 	liveComputeMode?: CloudComputeMode;
 	onChoose: (mode: CloudComputeMode) => void;
 }> = ({
 	placement,
 	preferredMode,
 	capacity,
-	sessionStatus,
+	computeStatus,
 	liveComputeMode,
 	onChoose,
 }) => {
 	const intentKind = cloudSpeedChangeIntent({
 		placementKind: placement.kind,
 		mode: preferredMode,
-		sessionStatus: sessionStatus ?? null,
+		sessionStatus: computeStatus ?? null,
 	}).kind;
 	const nextWake = intentKind === "patch-next-wake";
 	const radio =
@@ -229,7 +245,7 @@ export const CloudComputeSection: FC<{
 	onComposerFocus,
 	onRequestSignIn,
 }) => {
-	const navigate = useNavigate();
+	const navigate = useCloudRoutePush();
 	const handOff = useMenuHandOff();
 	const locale = useI18nLocale();
 	const { isAuthenticated } = useRadientAuth();
@@ -247,7 +263,7 @@ export const CloudComputeSection: FC<{
 	const summary = useCanonicalSessionsStore((s) =>
 		sessionId ? s.cloudSummaries[sessionId] : undefined,
 	);
-	const sessionStatus = summary?.status ?? row?.cloud_status ?? undefined;
+	const computeStatus = summary?.status ?? row?.cloud_status ?? undefined;
 	const liveComputeMode =
 		summary?.computeMode ?? row?.cloud_compute_mode ?? undefined;
 
@@ -338,7 +354,7 @@ export const CloudComputeSection: FC<{
 		const intent = cloudSpeedChangeIntent({
 			placementKind: placement.kind,
 			mode,
-			sessionStatus: sessionStatus ?? null,
+			sessionStatus: computeStatus ?? null,
 		});
 		switch (intent.kind) {
 			case "update-draft-mode":
@@ -357,7 +373,7 @@ export const CloudComputeSection: FC<{
 					switchMode.mutate({
 						sessionId: upstream,
 						targetMode: mode,
-						currentStatus: sessionStatus ?? null,
+						currentStatus: computeStatus ?? null,
 						wakeNow: false,
 					});
 				}
@@ -380,7 +396,7 @@ export const CloudComputeSection: FC<{
 					placement={placement}
 					preferredMode={preferredMode}
 					capacity={capacity}
-					sessionStatus={sessionStatus ?? null}
+					computeStatus={computeStatus ?? null}
 					liveComputeMode={liveComputeMode}
 					onChoose={onChooseSpeed}
 				/>
@@ -411,7 +427,7 @@ export const CloudRowContextActions: FC<{
 		session_id: string;
 	};
 }> = ({ row }) => {
-	const navigate = useNavigate();
+	const navigate = useCloudRoutePush();
 	const switchMode = useCloudSwitchComputeMode();
 	const status = row.cloud_status ?? "running";
 	const nextWake = isSleepLikeStatus(status);
