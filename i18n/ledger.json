@@ -216819,6 +216819,347 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "ar",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "5029c22e3afad9dfe739250a43d1b7273ba2e42e55508943b75b92e8f4028aa9",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-ar",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-ar.json",
+					"receipt_sha256": "2ba99b58531355b63e958c6fed9e097682bd378de4c734d4fa08ac6ccb3eb92f",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in ar (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/ar/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-ar/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "925170a4c518267a90941b210dd35e2a697ff1cf07d0a7f6735bccd35068a19c",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-es.json",
+					"receipt_sha256": "1728fffd04928c84f30a64254c71871803477c4cb8efee490cc27e51b696ab6b",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in es (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/es/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-es/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "f2271d9e3755c36d6e6e26f7511b80429b6d51468bf5e91fb41c31c2b946784f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-fr.json",
+					"receipt_sha256": "14573f55f0e0736b88a57f2399f99da87eb46f4cd864aaeb012e7b57867635cc",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in fr (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/fr/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-fr/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "5c7ea9c4742217c6b2481107b4a6be28ee567535cf78bf92057b76c80f4fab1e",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-hi.json",
+					"receipt_sha256": "41d5b49bc654f29892469667eef1d84d7e0c5d706f2ec86cce7b35b14d33a172",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in hi (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/hi/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-hi/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ko",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "dca36b256f202ffee9d06f43b74df8760ea86048d75a2a27ca9c9a6e6d9c0605",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-ko",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-ko.json",
+					"receipt_sha256": "ad7d9bbd001062a7710b2b0695a494caae64e6d5c3dc3e6f28e114db52aa9d46",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in ko (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/ko/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-ko/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "pt",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "46b502190e6f2ba2bff4026e43d617446955cbe9b4f12479273bdb0a4379a13f",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-pt",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-pt.json",
+					"receipt_sha256": "66d8e41b89c571869a456dcf8224daf444a9e2021c4304526724ed2fda4c8df7",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in pt (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/pt/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-pt/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "f6e4dcf825f68db5d3f7a46331812bf1c36331a5f47079efb4f8f2753b8e83d0",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-ru.json",
+					"receipt_sha256": "dfc16d99ed617f44e08b51664bfc906680ebff21253d28c40b12c4bbe49a61f8",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in ru (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/ru/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-ru/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "uk",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "3713f720a4670b45df560657cd4fd842202c77a7c8c654314fbe47efaae89509",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-uk",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-uk.json",
+					"receipt_sha256": "1e0962e602670620236115a4ee3770b942adb11c40b0fb0ea90a64cde0091a79",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in uk (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/uk/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-uk/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "7d82a3919702d9a05a244465b23a59e4a4f0a73e7edbafb85b050413594739d7",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-ur.json",
+					"receipt_sha256": "d8d813ac3e3031cea3710b425348f08c592b27ed1762b7341224844a66a14c14",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in ur (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/ur/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-ur/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "05d56952f3725efb3ee9fecab8876fa7f0ea4a91d0a0c5bb3e75485155783c87",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-vi.json",
+					"receipt_sha256": "226397708460d5c01461b21a627cd8f6be7d4cc6db3c934c069480312d91d51c",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in vi (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/vi/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-vi/record.json"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.teamBridge.holdsApproveBatch",
+			"source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+			"target_sha256": "682bc9eb0896fd45043c065ffa653b34d7af2aee9e97ccb6f689eb1dd5562c90",
+			"translator": {
+				"agent": "i18n-translator",
+				"model": "deepseek/deepseek-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "deepseek/deepseek-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "5ea9eeb17cdf-ab-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/5ea9eeb17cdf-ab-zh-CN.json",
+					"receipt_sha256": "07f31ef518beaac0dffe106c147cae8e1e48a1c9e2725347948d4851d761d0bb",
+					"scope": "New namespace delta: all 7 keys of ui.teamBridge.holdsApproveBatch audited against the on-disk English source and context sidecar; Deliver/Approve terminology checked against ui.teamBridge.holds and sibling ui.teamBridge.holdsBatch.",
+					"note": "New 7-key namespace ui.teamBridge.holdsApproveBatch audited in zh-CN (PR #2789): 0 blocker/major/minor/nit. Evidence: i18n/audits/evidence/zh-CN/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-zh-CN/record.json"
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "Схвалити всі…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "Доставити перелічені повідомлення (кількість: {count})? Враховано лише повідомлення зі списку нижче, а не нові. Ваш агент прочитає кожне повідомлення й може діяти відповідно. Кожна доставка записується на цьому пристрої й не скасовується.",
+	"ui.teamBridge.holdsApproveBatch.submit": "Доставити перелічені повідомлення ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "Опрацьовано повідомлень: {done} з {total}.",
+	"ui.teamBridge.holdsApproveBatch.result": "Записано на цьому пристрої: {succeeded}. Не підтверджено: {failed}. Записи без підтвердження залишаються в цьому списку. Нові повідомлення не враховано.",
+	"ui.teamBridge.holdsApproveBatch.retry": "Повторити невдалі доставки…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "Доставку записано на цьому пристрої."
+}

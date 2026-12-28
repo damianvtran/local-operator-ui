@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "Phê duyệt tất cả…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "Chuyển các tin nhắn trong danh sách (số lượng: {count})? Chỉ áp dụng cho các tin nhắn trong danh sách bên dưới, không bao gồm tin nhắn mới đến. Tác nhân của bạn sẽ đọc từng tin nhắn và có thể hành động theo nó. Mỗi lần chuyển được ghi lại trên thiết bị này và không thể hoàn tác.",
+	"ui.teamBridge.holdsApproveBatch.submit": "Chuyển tin nhắn trong danh sách ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "Tin nhắn đã xử lý: {done} trên {total}.",
+	"ui.teamBridge.holdsApproveBatch.result": "Đã ghi lại trên thiết bị này: {succeeded}. Chưa xác nhận: {failed}. Các bản ghi chưa có xác nhận vẫn nằm trong danh sách này. Không bao gồm tin nhắn mới đến.",
+	"ui.teamBridge.holdsApproveBatch.retry": "Thử lại các tin nhắn bị lỗi…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "Đã ghi lại việc chuyển trên thiết bị này."
+}
