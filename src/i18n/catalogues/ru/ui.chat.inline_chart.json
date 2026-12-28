@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · правая ось",
 	"ui.chat.inline_chart.role": "диаграмма",
 	"ui.chat.inline_chart.share_of_total": "{share} от общего",
+	"ui.chat.inline_chart.timeline_data": "Данные хронологии",
+	"ui.chat.inline_chart.timeline_date": "Дата",
+	"ui.chat.inline_chart.timeline_details": "Подробности",
+	"ui.chat.inline_chart.timeline_event": "Событие",
+	"ui.chat.inline_chart.timeline_next": "Следующие события",
+	"ui.chat.inline_chart.timeline_prev": "Предыдущие события",
+	"ui.chat.inline_chart.timeline_spacing": "Равномерное расположение в хронологическом порядке",
 	"ui.chat.inline_chart.total": "Итого"
 }

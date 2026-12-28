@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · права вісь",
 	"ui.chat.inline_chart.role": "діаграма",
 	"ui.chat.inline_chart.share_of_total": "{share} від загальної суми",
+	"ui.chat.inline_chart.timeline_data": "Дані часової шкали",
+	"ui.chat.inline_chart.timeline_date": "Дата",
+	"ui.chat.inline_chart.timeline_details": "Подробиці",
+	"ui.chat.inline_chart.timeline_event": "Подія",
+	"ui.chat.inline_chart.timeline_next": "Наступні події",
+	"ui.chat.inline_chart.timeline_prev": "Попередні події",
+	"ui.chat.inline_chart.timeline_spacing": "Рівномірні інтервали в хронологічному порядку",
 	"ui.chat.inline_chart.total": "Разом"
 }
