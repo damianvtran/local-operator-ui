@@ -202,7 +202,9 @@ test("grouping is suspended under Agent and team, In one list, and while searchi
 	 */
 	assert.match(
 		source,
-		/const tagsGrouped =\s*tagsAvailable &&\s*\(groupBy === "section" \|\| groupBy === "tag"\) &&\s*tagSurfaceOn\(\{ \.\.\.view, groupBy \}\);/,
+		// `tagsFeatureAvailable` is the backend `session_tags` capability gate;
+		// `tagsAvailable` below names narrower per-row/menu locality gates.
+		/const tagsGrouped =\s*tagsFeatureAvailable &&\s*\(groupBy === "section" \|\| groupBy === "tag"\) &&\s*tagSurfaceOn\(\{ \.\.\.view, groupBy \}\);/,
 	);
 	assert.match(
 		source,
