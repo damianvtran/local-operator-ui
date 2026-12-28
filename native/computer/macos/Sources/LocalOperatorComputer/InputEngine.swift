@@ -28,6 +28,10 @@ final class LockedPID: @unchecked Sendable {
 ///   (all synthetic events carry `PhysicalInputMonitor.syntheticEventTag`; explicit `⌘.`,
 ///   HUD Stop/Esc, or `/interrupt` revokes leases immediately)
 /// - Clean release of any held modifiers/buttons on error or cancellation
+///
+/// Event synthesis intentionally stays on CoreGraphics (`CGEventPost` / `CGEventPostToPid`):
+/// the reference desktop app only reaches for IOHIDSystem (`IOHIDPostEvent`) when granted,
+/// and falls back to exactly this CGEvent path otherwise, so no HID-level path is required here.
 public final class InputEngine: @unchecked Sendable {
     private let policy: PolicyEngine
     private let leaseManager: LeaseManager
@@ -235,8 +239,41 @@ public final class InputEngine: @unchecked Sendable {
 
     /// Read-only Input / Accessibility synthesis capability check.
     public func inputPermissionState() -> PermissionState {
-        // On macOS, CGEventPost requires Accessibility trust (`AXIsProcessTrusted()`).
-        AXIsProcessTrusted() ? .granted : .denied
+        let trust = SystemPermissionProbe.accessibilityTrust()
+        let block = DesktopInputPolicy.desktopInputBlock(
+            trust: trust,
+            postEventAccess: SystemPermissionProbe.postEventAccess.value(),
+            version: ProcessInfo.processInfo.operatingSystemVersion
+        )
+        return block == nil ? .granted : .denied
+    }
+
+    /// Maps a desktop-input preflight block to the actionable API error. Without the
+    /// `CGPreflightPostEventAccess()` check a denial used to surface as a generic event failure.
+    static func desktopInputError(for block: DesktopInputPolicy.DesktopInputBlock) -> ComputerAPIError {
+        switch block {
+        case .accessibilityRequired:
+            return ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "Accessibility permission is required to send desktop input.",
+                details: ["permission": .string("accessibility")]
+            )
+        case .deviceControlRequired:
+            return ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "Device Control and Data Access permission is required to send desktop input. Turn on Local Operator Computer in System Settings → Privacy & Security → Device Control and Data Access, then try again.",
+                details: ["permission": .string("device_control")]
+            )
+        case .postEventBlocked:
+            return ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "macOS is blocking keyboard and mouse events. Allow Local Operator Computer in System Settings → Privacy & Security → Accessibility, then try again.",
+                details: ["permission": .string("accessibility"), "reason": .string("post_event_blocked")]
+            )
+        }
     }
 
     /// Only release keys/buttons actually held by this lease. A semantic-only
@@ -530,13 +567,17 @@ public final class InputEngine: @unchecked Sendable {
         let target = try lease.dispatchTarget(requestedTarget)
         try lease.validateActions([action], observations: observations, requestedTarget: requestedTarget)
 
-        guard AXIsProcessTrusted() else {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "permission_denied",
-                message: "Accessibility permission is required to send desktop input.",
-                details: ["permission": .string("accessibility")]
-            )
+        // Preflight what macOS actually enforces for `CGEventPost`: Accessibility trust (incl.
+        // the macOS 27.3+ all-applications "Device Control and Data Access" grant) and
+        // post-event access. `postEventAccess` is a non-blocking cached probe (CG preflights
+        // round-trip tccd for seconds).
+        let trust = SystemPermissionProbe.accessibilityTrust()
+        if let block = DesktopInputPolicy.desktopInputBlock(
+            trust: trust,
+            postEventAccess: SystemPermissionProbe.postEventAccess.value(),
+            version: ProcessInfo.processInfo.operatingSystemVersion
+        ) {
+            throw Self.desktopInputError(for: block)
         }
 
         if action.isDirectPointerAction, lease.cursorScope != .desktop {

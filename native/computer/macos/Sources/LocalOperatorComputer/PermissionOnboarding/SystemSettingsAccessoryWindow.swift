@@ -7,6 +7,10 @@ public enum OnboardingStep: String, Codable, Equatable, Sendable {
     case accessibility
     case screenRecording = "screen_recording"
     case microphone
+    /// macOS 27.3+ "Device Control and Data Access" (autonomous control).
+    case deviceControl = "device_control"
+    /// Input Monitoring (`Privacy_ListenEvent`) for listen-only event taps.
+    case input
 }
 
 public enum OnboardingStepDisplayState: Equatable, Sendable {
@@ -656,7 +660,8 @@ public final class SystemSettingsAccessoryContentView: NSView {
             trailingFullWidthLeading?.isActive = false
             trailingSplitLeading?.isActive = true
 
-        case (.screenRecording, .granted), (.microphone, .granted):
+        case (.screenRecording, .granted), (.microphone, .granted),
+             (.deviceControl, .granted), (.input, .granted):
             leadingButton.isHidden = true
             trailingButton.isHidden = false
             trailingButton.title = L10n.t("perm.btn.finish_setup")
@@ -755,6 +760,8 @@ public final class SystemSettingsAccessoryContentView: NSView {
         case .accessibility: return Self.controlPaneTitle()
         case .screenRecording: return L10n.t("perm.title.screen_recording")
         case .microphone: return L10n.t("perm.title.microphone")
+        case .deviceControl: return L10n.t("perm.title.device_control")
+        case .input: return L10n.t("perm.title.input")
         }
     }
 
@@ -767,6 +774,8 @@ public final class SystemSettingsAccessoryContentView: NSView {
         case .accessibility: return L10n.t("perm.body.accessibility")
         case .screenRecording: return L10n.t("perm.body.screen_recording")
         case .microphone: return L10n.t("perm.body.microphone")
+        case .deviceControl: return L10n.t("perm.body.device_control")
+        case .input: return L10n.t("perm.body.input")
         }
     }
 }

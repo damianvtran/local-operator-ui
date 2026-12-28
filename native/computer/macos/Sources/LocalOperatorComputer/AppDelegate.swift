@@ -168,6 +168,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var cachedFrontmostAppId: String?
     private var cachedScreenRecordingPerm: PermissionState = .unknown
     private var cachedMicrophonePerm: PermissionState = .unknown
+    private var cachedInputPerm: PermissionState = .unknown
+    private var cachedDeviceControlPerm: PermissionState = .unknown
     private var permsCachedAt: TimeInterval = 0
     private var permsRefreshInFlight = false
     private let permsCacheTTLSeconds: TimeInterval = 2.0
@@ -582,10 +584,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             guard let self else { return }
             let sr = PermissionCoordinator.permissionState(for: .screenRecording)
             let mic = PermissionCoordinator.permissionState(for: .microphone)
+            let input = PermissionCoordinator.permissionState(for: .input)
+            let deviceControl = PermissionCoordinator.permissionState(for: .deviceControl)
             let ts = ProcessInfo.processInfo.systemUptime
             self.statusCacheLock.withLock {
                 self.cachedScreenRecordingPerm = sr
                 self.cachedMicrophonePerm = mic
+                self.cachedInputPerm = input
+                self.cachedDeviceControlPerm = deviceControl
                 self.permsCachedAt = ts
                 self.permsRefreshInFlight = false
             }
@@ -596,27 +602,43 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // AXIsProcessTrusted() takes ~0.001 ms (live every call!).
         let axState: PermissionState = AXIsProcessTrusted() ? .granted : .denied
         let now = ProcessInfo.processInfo.systemUptime
-        let (sr, mic, stale, neverPopulated) = statusCacheLock.withLock { () -> (PermissionState, PermissionState, Bool, Bool) in
+        let (sr, mic, input, deviceControl, stale, neverPopulated) = statusCacheLock.withLock { () -> (PermissionState, PermissionState, PermissionState, PermissionState, Bool, Bool) in
             let never = (permsCachedAt == 0)
             let isStale = never || ((now - permsCachedAt) >= permsCacheTTLSeconds)
-            return (cachedScreenRecordingPerm, cachedMicrophonePerm, isStale, never)
+            return (cachedScreenRecordingPerm, cachedMicrophonePerm, cachedInputPerm, cachedDeviceControlPerm, isStale, never)
         }
         if neverPopulated {
             // Only on a cold race before startup prime finishes: populate once synchronously.
             let liveSR = PermissionCoordinator.permissionState(for: .screenRecording)
             let liveMic = PermissionCoordinator.permissionState(for: .microphone)
+            let liveInput = PermissionCoordinator.permissionState(for: .input)
+            let liveDeviceControl = PermissionCoordinator.permissionState(for: .deviceControl)
             let ts = ProcessInfo.processInfo.systemUptime
             statusCacheLock.withLock {
                 cachedScreenRecordingPerm = liveSR
                 cachedMicrophonePerm = liveMic
+                cachedInputPerm = liveInput
+                cachedDeviceControlPerm = liveDeviceControl
                 permsCachedAt = ts
             }
-            return PermissionsSnapshot(accessibility: axState, screenRecording: liveSR, microphone: liveMic, input: axState)
+            return PermissionsSnapshot(
+                accessibility: axState,
+                screenRecording: liveSR,
+                microphone: liveMic,
+                input: liveInput,
+                deviceControl: liveDeviceControl
+            )
         }
         if stale {
             triggerAsyncPermissionsRefresh(force: false)
         }
-        return PermissionsSnapshot(accessibility: axState, screenRecording: sr, microphone: mic, input: axState)
+        return PermissionsSnapshot(
+            accessibility: axState,
+            screenRecording: sr,
+            microphone: mic,
+            input: input,
+            deviceControl: deviceControl
+        )
     }
 
     private func updateCachedPermission(kind: PermissionKind, state: PermissionState) {
@@ -628,7 +650,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             case .microphone:
                 cachedMicrophonePerm = state
                 if permsCachedAt == 0 { permsCachedAt = ProcessInfo.processInfo.systemUptime }
-            case .accessibility, .input:
+            case .input:
+                cachedInputPerm = state
+                if permsCachedAt == 0 { permsCachedAt = ProcessInfo.processInfo.systemUptime }
+            case .deviceControl:
+                cachedDeviceControlPerm = state
+                if permsCachedAt == 0 { permsCachedAt = ProcessInfo.processInfo.systemUptime }
+            case .accessibility:
                 break
             }
         }
@@ -906,7 +934,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     self.cachedMicrophonePerm = .granted
                 case .screenRecording:
                     self.cachedScreenRecordingPerm = .granted
-                case .accessibility:
+                case .accessibility, .deviceControl, .input:
                     break
                 }
                 self.permsCachedAt = ProcessInfo.processInfo.systemUptime

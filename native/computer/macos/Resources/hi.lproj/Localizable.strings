@@ -59,10 +59,13 @@
 "perm.title.device_control" = "डिवाइस नियंत्रण और डेटा ऐक्सेस";
 "perm.title.screen_recording" = "स्क्रीन और सिस्टम ऑडियो रिकॉर्डिंग";
 "perm.title.microphone" = "माइक्रोफ़ोन";
+"perm.title.input" = "इनपुट मॉनिटरिंग";
 
 "perm.body.accessibility" = "स्क्रीनशॉट लिए बिना ऐप्स नियंत्रित करें।";
 "perm.body.screen_recording" = "वैकल्पिक। ज़रूरत होने पर स्क्रीनशॉट की अनुमति दें। इससे रिकॉर्डिंग शुरू नहीं होगी।";
 "perm.body.microphone" = "वैकल्पिक। माइक्रोफ़ोन चालू करने पर ही आवाज़ सुनना चालू करें।";
+"perm.body.device_control" = "Local Operator Computer को इस Mac पर कीबोर्ड और माउस नियंत्रित करने दें।";
+"perm.body.input" = "वैकल्पिक। Local Operator Computer को पता चलता है कि आपने कीबोर्ड या माउस अपने हाथ में लिया है।";
 
 /* Drag Tile */
 "perm.drag.app_name" = "Local Operator Computer";
@@ -111,6 +114,7 @@
 "perm.guide.accessibility" = "सिस्टम सेटिंग → गोपनीयता और सुरक्षा → %@ खोलें और Local Operator Computer चालू करें। अगर यह सूची में नहीं है, तो इसे खींचकर सूची में डालें।";
 "perm.guide.screen_recording" = "सिस्टम सेटिंग → गोपनीयता और सुरक्षा → स्क्रीन और सिस्टम ऑडियो रिकॉर्डिंग खोलें, Local Operator Computer को सूची में खींचकर डालें, उसे चालू करें और केवल Local Operator Computer को फिर से शुरू होने की अनुमति दें।";
 "perm.guide.microphone" = "पूछे जाने पर माइक्रोफ़ोन ऐक्सेस की अनुमति दें, या सिस्टम सेटिंग → गोपनीयता और सुरक्षा → माइक्रोफ़ोन में Local Operator Computer चालू करें।";
+"perm.guide.input" = "सिस्टम सेटिंग → गोपनीयता और सुरक्षा → इनपुट मॉनिटरिंग खोलें और Local Operator Computer चालू करें।";
 
 /* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
 "cursor.launch" = "ऐप खोल रहा है";
