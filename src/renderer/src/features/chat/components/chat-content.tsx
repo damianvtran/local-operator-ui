@@ -1628,15 +1628,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		const conversationUnavailable =
 			sessionGone ||
 			(canonical?.view.missing === true && !isCloudSessionForView);
-		const canonicalRetryForCloud = canonical?.view.reloadFromHistory;
-		useEffect(() => {
-			if (!isCloudSessionForView || !sessionId || !canonicalRetryForCloud)
-				return;
-			const timer = window.setInterval(() => {
-				canonicalRetryForCloud();
-			}, 8000);
-			return () => window.clearInterval(timer);
-		}, [isCloudSessionForView, sessionId, canonicalRetryForCloud]);
+
 		/*
 		 * A MEMOISED STOP, for the reason the credential probe above is memoised at
 		 * its source: this object is handed to the composer, whose memo boundary

@@ -500,7 +500,7 @@
 	"ui.chat.cloud_session.settings.policy_auto": {
 		"length": "9 characters in English",
 		"maxCells": 32,
-		"note": "Context: desktop Radient Cloud (settings.policy_auto). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"note": "Context: desktop Radient Cloud (settings.policy_auto). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text. Where shown, `(default)` marks the option new chats use unless changed; translate it as a short localized equivalent in parentheses.",
 		"placeholders": {},
 		"role": "Radient Cloud surface label or message (settings.policy_auto) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
 		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"

@@ -10,7 +10,7 @@
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import type { Meta, StoryObj } from "@storybook/react";
 import { type ReactNode, useLayoutEffect } from "react";
-import "../../../styles/index.css";
+import "../../styles/index.css";
 import {
 	type CloudRefusalActionId,
 	cloudRefusalView,
@@ -56,7 +56,7 @@ export const RefusalInsufficientCredits: Story = {
 };
 
 export const RefusalCapacityUnavailable: Story = {
-	name: "Refusal — capacity unavailable (Try again + Switch to Faster)",
+	name: "Refusal — capacity unavailable (Try again; priced Switch on banner)",
 	render: () => (
 		<CardFrame>
 			<CloudRefusalCard

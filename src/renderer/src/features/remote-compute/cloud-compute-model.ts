@@ -50,9 +50,9 @@ export function cloudCompactRate(
 ): string | null {
 	const rate = cloudModeDisplayRate(mode, capacity, locale);
 	if (rate === null) return null;
-	// Unit suffix assembled outside JSX so literal scanners see no prose literal.
-	const suffix = ["/", "hr"].join("");
-	return `${rate}${suffix}`;
+	// Plain compact unit suffix (`/hr`), never obfuscated via join(); RFC D2 locks
+	// the `$0.04/hr` / `$0.13/hr` compact trailing rate form.
+	return `${rate}/hr`; // i18n: ignore RFC D2 locked compact hourly unit suffix
 }
 
 /**
@@ -85,7 +85,10 @@ export function localFallbackAtSend(input: {
 	if (input.cloudTargetIsCloud || input.connected || input.offline)
 		return false;
 	const c = input.capacity;
-	return Boolean(c?.enabled && c.offered && c.eligible && c.funded);
+	// RFC §7.3 L448: readiness gate is cloudAvailable (`enabled`/`offered`/`eligible`),
+	// never `funded` — an unfunded user still reaches the insufficient-credits card
+	// rather than being told to reconnect a computer they do not have.
+	return Boolean(c?.enabled && c.offered && c.eligible);
 }
 
 /** Whether image attachments may be submitted on the chosen target (§7.3 images rule). */
@@ -327,6 +330,8 @@ export type CloudRefusalView = {
 	silentRefetch?: boolean;
 	/** True when call must NOT be made at all (PATCH 409 → compute.next_wake hint). */
 	nextWakeOnly?: boolean;
+	/** True when the outcome must render NO banner/body/CTA (`session_deleting`). */
+	silent?: boolean;
 };
 
 function extractRefusalFacts(err: unknown): {
@@ -334,6 +339,7 @@ function extractRefusalFacts(err: unknown): {
 	code: string;
 	retryAfterMs: number | null;
 	limit: number | null;
+	silent: boolean;
 } {
 	const facts = cloudRefusalFacts(err);
 	return {
@@ -341,6 +347,7 @@ function extractRefusalFacts(err: unknown): {
 		code: facts.code ?? "",
 		retryAfterMs: facts.retryAfterMs,
 		limit: facts.limit,
+		silent: facts.silent,
 	};
 }
 
@@ -348,6 +355,7 @@ export function cloudRefusalView(
 	err: unknown,
 	opts: {
 		sessionStatus?: string | null;
+		computeMode?: CloudComputeMode;
 		phase?:
 			| "create"
 			| "steer"
@@ -359,7 +367,8 @@ export function cloudRefusalView(
 			| "upload";
 	} = {},
 ): CloudRefusalView {
-	const { status, code, retryAfterMs, limit } = extractRefusalFacts(err);
+	const { status, code, retryAfterMs, limit, silent } =
+		extractRefusalFacts(err);
 	const tryAgain: CloudRefusalAction = {
 		id: "try-again",
 		label: t("ui.chat.cloud_session.remedy.try_again"),
@@ -370,11 +379,6 @@ export function cloudRefusalView(
 		label: t("ui.chat.cloud_session.remedy.add_credits"),
 		primary: true,
 	};
-	const switchFast: CloudRefusalAction = {
-		id: "switch-faster",
-		label: t("ui.chat.cloud_session.spot.switch_fast"),
-		primary: true,
-	};
 	const base = {
 		slug: "general",
 		ariaLabel: "",
@@ -383,10 +387,31 @@ export function cloudRefusalView(
 		retryAfterMs,
 	};
 
+	// `session_deleting` is silent on every phase (RFC §7.4 L570): user is already
+	// deleting the session, so never paint generic copy or a retry CTA.
+	if (
+		code === "session_deleting" ||
+		(code === "session_running" && opts.phase !== "patch") ||
+		(silent && code !== "session_running")
+	) {
+		return {
+			slug: "session-deleting",
+			ariaLabel: "",
+			title: null,
+			body: "",
+			actions: [],
+			retryAfterMs: null,
+			silent: true,
+			silentRefetch: true,
+		};
+	}
 	// PATCH 409 session_running → NEVER retry in a loop: offer `compute.next_wake` only.
+	// Narrow to `session_running` (or uncoded conflict on compute patch) so
+	// `session_terminal`/`run_limit` 409s are not swallowed as next-wake hints.
 	if (
 		opts.phase === "patch" &&
-		(code === "session_running" || status === 409)
+		(code === "session_running" ||
+			(status === 409 && (!code || code === "conflict")))
 	) {
 		return {
 			...base,
@@ -399,7 +424,12 @@ export function cloudRefusalView(
 		};
 	}
 	// A 409 from /wake means another tab already started the wake: quiet refetch only.
-	if (opts.phase === "wake" && status === 409 && code !== "session_terminal") {
+	if (
+		opts.phase === "wake" &&
+		status === 409 &&
+		code !== "session_terminal" &&
+		code !== "run_limit"
+	) {
 		return {
 			...base,
 			slug: "already-waking",
@@ -409,12 +439,12 @@ export function cloudRefusalView(
 			silentRefetch: true,
 		};
 	}
-	if (status === 401) {
+	if (status === 401 || code === "login_required") {
 		return {
 			...base,
 			slug: "sign-in",
 			ariaLabel: t("ui.chat.cloud_session.row.sign_in"),
-			title: t("ui.chat.cloud_session.row.sign_in"),
+			title: null,
 			body: t("ui.chat.cloud_session.row.sign_in"),
 			actions: [
 				{
@@ -435,20 +465,9 @@ export function cloudRefusalView(
 			actions: [addCredits],
 		};
 	}
-	if (code === "insufficient_credits" || status === 402) {
-		const running =
-			opts.sessionStatus === "running" && code === "billing_exhausted_running";
-		const body = running
-			? t("ui.chat.cloud_session.refusal.billing_exhausted_running")
-			: t("ui.chat.cloud_session.refusal.insufficient_credits");
-		return {
-			...base,
-			slug: "credits",
-			ariaLabel: body,
-			body,
-			actions: [addCredits],
-		};
-	}
+	// Check `billing_inactive` BEFORE `insufficient_credits` and scope
+	// `insufficient_credits` to its exact machine code only (RFC §7.4 3f): an
+	// unmapped 402 must never claim "Nothing was started or charged".
 	if (code === "billing_inactive") {
 		return {
 			...base,
@@ -464,11 +483,29 @@ export function cloudRefusalView(
 			],
 		};
 	}
+	if (code === "insufficient_credits") {
+		return {
+			...base,
+			slug: "credits",
+			ariaLabel: t("ui.chat.cloud_session.refusal.insufficient_credits"),
+			body: t("ui.chat.cloud_session.refusal.insufficient_credits"),
+			actions: [addCredits],
+		};
+	}
 	if (
 		code === "preview_not_enabled" ||
 		(status === 403 &&
-			code !== "capacity_unavailable" &&
-			code !== "admission_unavailable")
+			![
+				"capacity_unavailable",
+				"admission_unavailable",
+				"attestation_unavailable",
+				"not_configured",
+				"invalid_compute_mode",
+				"invalid_size",
+				"budget_scope",
+				"cloud_images_unsupported",
+				"images_unsupported",
+			].includes(code))
 	) {
 		return {
 			...base,
@@ -489,16 +526,17 @@ export function cloudRefusalView(
 			retryAfterMs: null,
 		};
 	}
+	// RFC §7.4 L570 mapping: `refusal.capacity_unavailable` + `remedy.try_again`
+	// (`id: "try-again"`, works on both drafts and live sessions). The unpriced
+	// `switch-faster` button belongs ONLY on the live shelf capacity banner that
+	// displays the Faster hourly rate line beside it, never in this card.
 	if (code === "capacity_unavailable" || code === "spot_unavailable") {
 		return {
 			...base,
 			slug: "capacity",
 			ariaLabel: t("ui.chat.cloud_session.refusal.capacity_unavailable"),
 			body: t("ui.chat.cloud_session.refusal.capacity_unavailable"),
-			actions: [
-				{ ...tryAgain, id: "wake" },
-				{ ...switchFast, primary: false },
-			],
+			actions: [tryAgain],
 		};
 	}
 	if (
@@ -539,13 +577,40 @@ export function cloudRefusalView(
 			actions: [tryAgain],
 		};
 	}
-	if (code === "budget_scope") {
+	// RFC §7.4 L570: wire codes `invalid_compute_mode` / `invalid_size` map to
+	// `refusal.budget_scope` (contract mismatch — retry cannot fix it).
+	if (
+		code === "invalid_compute_mode" ||
+		code === "invalid_size" ||
+		code === "budget_scope"
+	) {
 		return {
 			...base,
 			slug: "budget-scope",
 			ariaLabel: t("ui.chat.cloud_session.refusal.budget_scope"),
 			body: t("ui.chat.cloud_session.refusal.budget_scope"),
 			actions: [],
+			retryAfterMs: null,
+		};
+	}
+	if (code === "session_terminal") {
+		const body = t("ui.chat.cloud_session.refusal.generic");
+		return {
+			...base,
+			slug: "session-terminal",
+			ariaLabel: body,
+			body,
+			// Terminal `failed`/`deleting` rows can never be woken (`/wake` 409s); offer
+			// the RFC §5 L282 real path: open a new chat draft on the chosen speed.
+			actions: [
+				{
+					id: "new-chat",
+					label: t("ui.chat.cloud_session.compute.new_chat", {
+						speed: cloudModeLabel(opts.computeMode ?? "cheap"),
+					}),
+					primary: true,
+				},
+			],
 			retryAfterMs: null,
 		};
 	}
@@ -682,6 +747,19 @@ export function cloudSessionBannerModel(
 			};
 		case "hibernated":
 		case "sleeping":
+			if (summary.restoreState === "history_only") {
+				// RFC §7.4 3e L535: chat history is saved, file delta after last verified
+				// snapshot was lost. On a HIBERNATED session `/wake` (Restart compute /
+				// Start from saved changes) genuinely restarts compute from disk/snapshot.
+				return {
+					...base,
+					kind: "unsaved",
+					text: t("ui.chat.cloud_session.spot.unsaved"),
+					tone: "warning",
+					showRestartCompute: true,
+					showStartFromSaved: Boolean(opts.lastSnapshotAt),
+				};
+			}
 			return {
 				...base,
 				kind: "sleeping",
@@ -696,33 +774,34 @@ export function cloudSessionBannerModel(
 				showTryAgain: true,
 				showSwitchFaster: true,
 			};
-		case "failed":
-			if (opts.restoreVerified && summary.restoreState === "restored") {
+		case "failed": {
+			// P3 `IsCloudTerminalStatus` = {failed, deleting}: `failed` never wakes or
+			// steers (`/wake` and `/steer` return 409 `session_terminal`), and RFC §5 L282
+			// removes mid-session restart (`PATCH` 409s). Never emit a CTA that PATCHes
+			// or wakes a terminal `failed` row, and never claim file loss on a verified
+			// restore receipt.
+			if (summary.restoreState === "restored") {
 				return {
 					...base,
-					kind: "unsaved",
-					text: t("ui.chat.cloud_session.spot.unsaved"),
-					tone: "warning",
+					kind: "resumed",
+					text: t("ui.chat.cloud_session.resume.resumed"),
 				};
 			}
-			// Truth-gated resume copy (RFC C2): never claim workspace restored unless verified.
 			if (summary.restoreState === "history_only") {
+				// P3 treats `failed` as terminal (`/wake` and `PATCH` both 409
+				// `session_terminal`), so state the honest loss copy WITHOUT buttons
+				// that cannot wake a terminal VM (never a silent no-op CTA).
 				return {
 					...base,
 					kind: "unsaved",
 					text: t("ui.chat.cloud_session.spot.unsaved"),
 					tone: "warning",
-					showRestartCompute: !opts.lastSnapshotAt,
-					showStartFromSaved: Boolean(opts.lastSnapshotAt),
+					showRestartCompute: false,
+					showStartFromSaved: false,
 				};
 			}
-			return {
-				...base,
-				kind: "unsaved",
-				text: t("ui.chat.cloud_session.refusal.generic"),
-				tone: "warning",
-				showRestartCompute: true,
-			};
+			return { kind: "none" };
+		}
 		case "running":
 			if (opts.restoreVerified && summary.restoreState === "restored") {
 				return {
@@ -739,13 +818,17 @@ export function cloudSessionBannerModel(
 
 /** Map server summary status to canonical row `status.code` so `sectionOf` files it correctly. */
 export function cloudRowStatusFields(
-	summary: Pick<CloudSessionSummary, "status" | "computeMode">,
+	summary: Pick<CloudSessionSummary, "status" | "computeMode"> & {
+		busy?: boolean | null;
+		turnRunning?: boolean | null;
+	},
 ): {
 	status: { code: string; label: string };
 	backgroundWork: boolean;
 } {
 	switch (summary.status) {
 		case "provisioning":
+			// RFC §7.1 L399: `Starting…` sits in `Running` while first setup runs.
 			return {
 				status: {
 					code: "busy",
@@ -753,15 +836,21 @@ export function cloudRowStatusFields(
 				},
 				backgroundWork: true,
 			};
-		case "running":
-		case "hibernating":
-		case "reclaiming":
+		case "running": {
+			// Cross-lane v1 §2: an awake VM between turns (`busy`/`turn_running` false)
+			// is NOT `Running` section membership; it belongs in Today/Yesterday.
+			const activeTurn = summary.busy === true || summary.turnRunning === true;
 			return {
-				status: { code: "busy", label: cloudModeLabel(summary.computeMode) },
+				status: {
+					code: activeTurn ? "busy" : "done",
+					label: activeTurn ? cloudModeLabel(summary.computeMode) : "",
+				},
 				backgroundWork: false,
 			};
+		}
 		default:
-			// hibernated / sleeping / capacity_unavailable / failed / deleting -> Today/Yesterday buckets
+			// hibernating / reclaiming / hibernated / sleeping / capacity_unavailable /
+			// failed / deleting are never `Running` (v1 §2) and never carry background work.
 			return {
 				status: { code: "done", label: "" },
 				backgroundWork: false,
@@ -795,7 +884,7 @@ export async function runSwitchComputeModeAndWake(input: {
 		const view = cloudRefusalView(err, { phase: "patch" });
 		if (view.silentRefetch) {
 			await input.refetch();
-			return "next-wake-hint";
+			return view.silent ? "patch-only" : "next-wake-hint";
 		}
 		throw err;
 	}
@@ -813,7 +902,7 @@ export async function runSwitchComputeModeAndWake(input: {
 		const view = cloudRefusalView(err, { phase: "wake" });
 		if (view.silentRefetch) {
 			await input.refetch();
-			return "wake-requested";
+			return view.silent ? "patch-only" : "wake-requested";
 		}
 		throw err;
 	}

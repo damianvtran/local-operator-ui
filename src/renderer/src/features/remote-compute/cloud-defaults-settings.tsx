@@ -54,7 +54,7 @@ export const CloudDefaultsSettings: FC = () => {
 	return (
 		<div
 			data-cloud-defaults-settings=""
-			className="mt-8 rounded-md border border-hairline bg-surface p-4"
+			className="mt-8 rounded-md bg-surface p-4"
 		>
 			<h3 className="text-body-sm font-medium text-ink">
 				{t("ui.chat.cloud_session.row.name")}
@@ -64,7 +64,6 @@ export const CloudDefaultsSettings: FC = () => {
 					{t("ui.chat.cloud_session.settings.compute_label")}
 				</legend>
 				<RadioGroup
-					aria-label={t("ui.chat.cloud_session.settings.compute_label")}
 					value={preferredMode}
 					onValueChange={(next) => {
 						if (next === "cheap" || next === "fast") {
@@ -77,15 +76,13 @@ export const CloudDefaultsSettings: FC = () => {
 						const id = `cloud-default-mode-${mode}`; // i18n: ignore DOM element id, not visible copy
 						const rate = rateLine(mode);
 						return (
-							<div
+							<label
 								key={mode}
-								className="flex items-start gap-3 rounded-sm border border-hairline px-3 py-2.5"
+								htmlFor={id}
+								className="flex cursor-pointer items-start gap-3 rounded-sm px-2 py-2.5 hover:bg-row-hover"
 							>
 								<RadioGroupItem value={mode} id={id} className="mt-0.5" />
-								<label
-									htmlFor={id}
-									className="flex min-w-0 flex-col gap-1 cursor-pointer"
-								>
+								<span className="flex min-w-0 flex-1 flex-col gap-1">
 									<span className="flex items-center gap-2 text-body-sm text-ink">
 										<span>{cloudModeLabel(mode)}</span>
 										{mode === "cheap" ? (
@@ -102,8 +99,8 @@ export const CloudDefaultsSettings: FC = () => {
 											? t("ui.chat.cloud_session.tier.cheaper_desc")
 											: t("ui.chat.cloud_session.tier.faster_desc")}
 									</span>
-								</label>
-							</div>
+								</span>
+							</label>
 						);
 					})}
 				</RadioGroup>

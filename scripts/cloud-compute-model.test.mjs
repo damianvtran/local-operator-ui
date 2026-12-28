@@ -379,7 +379,7 @@ test("P4 BFF {error:{code,message,refusal_key,retry_after}} refusal never leaks 
 	assert.equal(raErr.retryAfterMs, 25000);
 });
 
-test("capacity_unavailable refusal offers Try again (/wake) and Switch to Faster", () => {
+test("capacity_unavailable refusal offers RFC L564 Try again (try-again) without unpriced Switch to Faster", () => {
 	const view = m.cloudRefusalView(
 		{ status: 503, code: "capacity_unavailable" },
 		{ phase: "wake" },
@@ -388,12 +388,14 @@ test("capacity_unavailable refusal offers Try again (/wake) and Switch to Faster
 		view.body,
 		"No cloud machines are free right now. Try again in a few minutes.",
 	);
+	// RFC L564 maps 503 capacity_unavailable to refusal.capacity_unavailable +
+	// remedy.try_again ONLY; the priced Switch to Faster lives on the capacity
+	// banner with its on-demand rate beside it, never as an unpriced card button.
 	assert.deepEqual(
 		view.actions.map((a) => a.id),
-		["wake", "switch-faster"],
+		["try-again"],
 	);
 	assert.equal(view.actions[0].label, "Try again");
-	assert.equal(view.actions[1].label, "Switch to Faster");
 });
 
 test("refusal_key hint maps generic P4 codes to localized copy without reading message", () => {
@@ -448,7 +450,12 @@ test("no raw server text ever leaks across a sweep of refusal codes/statuses", (
 			{ phase: "create" },
 		);
 		assert.ok(!JSON.stringify(view).includes(LEAK), `leak in ${code}`);
-		assert.ok(view.body.length > 0);
+		if (view.silent) {
+			// session_deleting (and silent session_running on non-patch) renders NO body.
+			assert.equal(view.body, "", `silent refusal ${code} painted copy`);
+		} else {
+			assert.ok(view.body.length > 0, `non-silent refusal ${code} had no copy`);
+		}
 	}
 });
 
@@ -487,7 +494,17 @@ test("cloud_images_unsupported and composer image gate use exact images.unsuppor
 	);
 });
 
-test("localFallbackAtSend requires disconnected non-offline home with funded eligible capacity", () => {
+test("localFallbackAtSend requires disconnected non-offline home with eligible capacity (not gated on funded)", () => {
+	// RFC §7.3 L448 forbids gating send/fallback readiness on `funded`.
+	assert.equal(
+		m.localFallbackAtSend({
+			cloudTargetIsCloud: false,
+			connected: false,
+			offline: false,
+			capacity: { ...CAP, funded: false },
+		}),
+		true,
+	);
 	assert.equal(
 		m.localFallbackAtSend({
 			cloudTargetIsCloud: false,

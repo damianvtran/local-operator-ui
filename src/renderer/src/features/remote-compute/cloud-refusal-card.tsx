@@ -26,10 +26,12 @@ export const CloudRefusalCard: FC<CloudRefusalCardProps> = ({
 	onAction,
 	busy = false,
 }) => {
+	if (view.silent || view.silentRefetch) return null;
 	return (
 		<div
 			role="alert"
 			data-cloud-refusal={view.slug}
+			data-radient-refusal={view.slug}
 			aria-busy={busy || undefined}
 			className="flex flex-col gap-2 rounded-lg bg-sunken px-3 py-2.5"
 		>
@@ -60,6 +62,7 @@ export const CloudRefusalCard: FC<CloudRefusalCardProps> = ({
 /** Localized next-wake hint shown in place of a 409 error toast (quiet, non-error). */
 export const CloudNextWakeHint: FC = () => (
 	<output
+		aria-live="polite"
 		data-cloud-next-wake-hint=""
 		className="rounded-lg bg-sunken px-3 py-2 text-meta text-ink-muted"
 	>

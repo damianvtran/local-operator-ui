@@ -742,26 +742,21 @@ const CloudDeviceMount = ({
 	return (
 		<div className="flex flex-col bg-canvas" data-cloud-device-story={scenario}>
 			<Band width={980}>
-				<ChatHeader
-					agentName={live ? "Cloud data audit" : "New chat"}
-					identity={{
-						sessionId: live ? CLOUD_SESSION_ID : CLOUD_DRAFT_KEY,
-						activeAgent: "local-operator",
-						activeTeam: null,
-						boundAgent: null,
-						boundTeam: null,
-					}}
-					onOpenOptions={() => undefined}
-					onToggleBrowser={() => undefined}
-					onOpenConsole={() => undefined}
-					deviceSlot={
-						live ? (
-							<ChatDeviceSlot sessionId={CLOUD_SESSION_ID} />
-						) : (
-							<ChatDeviceSlot draftKey={CLOUD_DRAFT_KEY} />
-						)
-					}
-				/>
+				<div className="flex h-14 items-center justify-end gap-3 border-b border-hairline bg-canvas px-4">
+					{live ? (
+						<ChatDeviceSlot
+							sessionId={CLOUD_SESSION_ID}
+							draftKey={CLOUD_DRAFT_KEY}
+							surface="header"
+						/>
+					) : (
+						<ChatDeviceSlot
+							sessionId={undefined}
+							draftKey={CLOUD_DRAFT_KEY}
+							surface="header"
+						/>
+					)}
+				</div>
 			</Band>
 		</div>
 	);

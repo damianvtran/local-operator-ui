@@ -6275,7 +6275,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			clientRequestId: z.string().uuid().optional(),
 			model: z.string().min(1).max(512).optional(),
 			repoUrl: z.string().max(2048).optional(),
-			repoSha: z.string().max(64).optional(),
+			repoSha: z.string().max(200).optional(),
 			budgetUsd: z.number().nonnegative().optional(),
 		})
 		.strict(),
@@ -9946,6 +9946,7 @@ export function desktopRequestDeadlineMs(
 	if (op === "devices.remove" || op === "operator.setup.run")
 		return APPROVAL_APPROVE_DEADLINE_MS;
 	if (op === "legacy.agent.editFile") return INLINE_EDIT_DEADLINE_MS;
+	if (op === "cloud_sessions.upload") return DESKTOP_LONG_READ_DEADLINE_MS;
 	if (op === "tunnel.setup.run") return PHONE_SETUP_RUN_DEADLINE_MS;
 	if (op === "tunnel.setup.plan") return PHONE_SETUP_PLAN_DEADLINE_MS;
 	if (COLD_OPEN_SETUP_OPS.has(op)) return DESKTOP_COLD_OPEN_DEADLINE_MS;

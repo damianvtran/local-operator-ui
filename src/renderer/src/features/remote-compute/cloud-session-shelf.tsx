@@ -11,8 +11,9 @@
  *   `Switch to Faster` (`PATCH {compute_mode:"fast"}` then `/wake`);
  * - localized refusal cards (`cloudRefusalView`) with `Add credits` / billing /
  *   retry actions - NEVER raw `refusal.message`;
- * - speed chip on the shelf (`Cheaper` / `Faster` + `Start new chat with ...` on
- *   running, `Compute speed on next wake` on hibernated) and `CloudWorkspaceMenu`;
+ * - speed chip on live cloud sessions (`Cheaper` / `Faster` + `Start new chat with ...`
+ *   on running, `Compute speed on next wake` on hibernated). The workspace chip lives
+ *   ONCE in the composer's `DirectoryIndicator` (`CloudWorkspaceMenu`), not here;
  * - cost basis line (`billed` vs `estimated` using existing session_spend keys,
  *   never `held` as spent).
  */
@@ -51,7 +52,6 @@ import {
 } from "./cloud-compute-model";
 import type { CloudRefusalActionId } from "./cloud-compute-model";
 import { CloudNextWakeHint, CloudRefusalCard } from "./cloud-refusal-card";
-import { CloudWorkspaceMenu } from "./cloud-workspace-menu";
 import {
 	useCloudCapacity,
 	useCloudSessionDetail,
@@ -84,7 +84,9 @@ export function formatSnapshotTime(
 export const CloudSessionShelf: FC<{
 	sessionId?: string;
 	draftKey?: string;
-}> = ({ sessionId, draftKey }) => {
+	/** Re-runs a failed unborn draft's retained payload from the still-editable composer. */
+	onRetryDraft?: (text: string, attachments: string[]) => void;
+}> = ({ sessionId, draftKey, onRetryDraft }) => {
 	const navigate = useNavigate();
 	const locale = useI18nLocale();
 
@@ -111,7 +113,6 @@ export const CloudSessionShelf: FC<{
 		}
 		return undefined;
 	});
-	const setCloudRefusal = useCanonicalSessionsStore((s) => s.setCloudRefusal);
 
 	const isDraftCloud = cloudTargetIsCloud(draft);
 	const isLiveCloud =
@@ -213,8 +214,20 @@ export const CloudSessionShelf: FC<{
 	const [actionRefusal, setActionRefusal] = useState<ReturnType<
 		typeof cloudRefusalView
 	> | null>(null);
+	const [actionRefusalKind, setActionRefusalKind] = useState<
+		"wake" | "other" | null
+	>(null);
+	// Retained failed send text on this pane/draft/session so `Try again` on a
+	// non-wake steer/upload refusal re-sends the real message rather than firing a
+	// promptless `/wake` no-op on an already-running VM (reviewer M3).
+	const retryDraft = useCanonicalSessionsStore((s) => {
+		if (draft?.submittedText !== undefined) return draft;
+		if (!sessionId) return undefined;
+		return Object.values(s.drafts).find(
+			(d) => d.sessionId === sessionId && d.submittedText !== undefined,
+		);
+	});
 	const [nextWakeHint, setNextWakeHint] = useState(false);
-	const [switchErrorHint, setSwitchErrorHint] = useState(false);
 
 	const banner = cloudSessionBannerModel(summaryForBanner, {
 		capacity: capacityQuery.data ?? null,
@@ -231,18 +244,20 @@ export const CloudSessionShelf: FC<{
 
 	const clearActionErrors = () => {
 		setActionRefusal(null);
+		setActionRefusalKind(null);
 		setNextWakeHint(false);
-		setSwitchErrorHint(false);
 	};
 
 	const doWake = () => {
 		if (!upstreamId) return;
 		clearActionErrors();
 		wakeMutation.mutate(upstreamId, {
-			onError: (err) =>
+			onError: (err) => {
+				setActionRefusalKind("wake");
 				setActionRefusal(
 					cloudRefusalView(err, { sessionStatus: status, phase: "wake" }),
-				),
+				);
+			},
 		});
 	};
 
@@ -260,10 +275,12 @@ export const CloudSessionShelf: FC<{
 				onSuccess: (outcome) => {
 					if (outcome === "next-wake-hint") setNextWakeHint(true);
 				},
-				onError: (err) =>
+				onError: (err) => {
+					setActionRefusalKind("wake");
 					setActionRefusal(
 						cloudRefusalView(err, { sessionStatus: status, phase: "wake" }),
-					),
+					);
+				},
 			},
 		);
 	};
@@ -282,15 +299,33 @@ export const CloudSessionShelf: FC<{
 				openConsolePage(RADIENT_BILLING_URL);
 				break;
 			case "try-again":
-			case "wake":
-				if (upstreamId) {
+			case "wake": {
+				const isWakeOrigin =
+					(refusalView !== null &&
+						refusalView === actionRefusal &&
+						actionRefusalKind === "wake") ||
+					refusalView?.slug === "capacity";
+				if (upstreamId && (isWakeOrigin || isSleepLikeStatus(status ?? null))) {
 					doWake();
-				} else if (draftKey) {
-					// Unborn draft create refusal: user sends again from the still-editable composer.
-					if (sessionId)
-						setCloudRefusal(cloudRefusalKey(sessionId, draftKey), null);
+				} else if (retryDraft?.submittedText !== undefined && onRetryDraft) {
+					// Non-wake refusal on a live session (steer/upload/admission):
+					// retry the user's retained payload with Send, never promptless /wake.
+					setActionRefusal(null);
+					setActionRefusalKind(null);
+					onRetryDraft(
+						retryDraft.submittedText,
+						retryDraft.submittedAttachments ?? [],
+					);
+				} else if (upstreamId) {
+					void detailQuery.refetch();
+				} else if (draft?.submittedText && onRetryDraft) {
+					// Unborn draft create refusal: re-run the retained text from the
+					// still-editable composer via the page's real `send` callback.
+					setActionRefusal(null);
+					onRetryDraft(draft.submittedText, draft.submittedAttachments ?? []);
 				}
 				break;
+			}
 			case "switch-faster":
 				doSwitchFast();
 				break;
@@ -310,16 +345,45 @@ export const CloudSessionShelf: FC<{
 
 	// On an unborn draft refusal, `try-again` / `wake` buttons need a live session id;
 	// omit them rather than render buttons that cannot act (never grey unexplained items).
-	const shownRefusal = refusalView
-		? {
-				...refusalView,
-				actions: upstreamId
-					? refusalView.actions
-					: refusalView.actions.filter(
-							(a) => a.id !== "try-again" && a.id !== "wake",
-						),
-			}
-		: null;
+	const canRetryDraft = Boolean(
+		(retryDraft?.submittedText ?? draft?.submittedText) !== undefined &&
+			onRetryDraft,
+	);
+	const isWakeOrigin =
+		(refusalView !== null &&
+			refusalView === actionRefusal &&
+			actionRefusalKind === "wake") ||
+		refusalView?.slug === "capacity";
+	const shownRefusal =
+		refusalView &&
+		// Never stack a second capacity card on top of the capacity banner (which
+		// already shows the priced Switch to Faster + Try again) (designer M5).
+		!(banner.kind === "capacity" && refusalView.slug === "capacity")
+			? {
+					...refusalView,
+					actions: upstreamId
+						? refusalView.actions.filter((a) => {
+								if (a.id === "switch-faster" && computeMode === "fast")
+									return false;
+								if (a.id === "try-again" || a.id === "wake") {
+									return (
+										isWakeOrigin ||
+										isSleepLikeStatus(status ?? null) ||
+										canRetryDraft
+									);
+								}
+								return true;
+							})
+						: refusalView.actions.filter((a) => {
+								// Never render dead `Switch to Faster` (or wake/retry with no
+								// target and no retained draft) on an unborn draft (C4/M4).
+								if (a.id === "switch-faster") return false;
+								if (a.id === "try-again" || a.id === "wake")
+									return canRetryDraft;
+								return true;
+							}),
+				}
+			: null;
 
 	const sleepLike = isSleepLikeStatus(status ?? null);
 	const startingProgress =
@@ -357,22 +421,43 @@ export const CloudSessionShelf: FC<{
 						</span>
 					) : null}
 					{banner.kind === "unsaved" &&
-					banner.showRestartCompute &&
+					banner.showStartFromSaved &&
+					summaryForBanner?.verifiedSnapshotAt ? (
+						<span className="text-meta text-ink-muted">
+							{t("ui.chat.cloud_session.spot.saved", {
+								time:
+									formatSnapshotTime(
+										summaryForBanner.verifiedSnapshotAt,
+										locale,
+									) ?? "",
+							})}
+						</span>
+					) : null}
+					{banner.kind === "unsaved" &&
+					(banner.showStartFromSaved || banner.showRestartCompute) &&
 					upstreamId ? (
 						<div className="flex flex-wrap items-center gap-2 pt-1">
-							<Button
-								size="sm"
-								onClick={() =>
-									switchMode.mutate({
-										sessionId: upstreamId,
-										targetMode: computeMode,
-										currentStatus: "hibernated",
-										wakeNow: true,
-									})
-								}
-							>
-								{t("ui.chat.cloud_session.spot.retry")}
-							</Button>
+							{banner.showStartFromSaved ? (
+								<Button
+									size="sm"
+									disabled={wakeMutation.isPending}
+									data-cloud-start-from=""
+									onClick={doWake}
+								>
+									{t("ui.chat.cloud_session.spot.start_from")}
+								</Button>
+							) : null}
+							{banner.showRestartCompute ? (
+								<Button
+									size="sm"
+									variant={banner.showStartFromSaved ? "ghost" : "primary"}
+									disabled={wakeMutation.isPending}
+									data-cloud-restart-compute=""
+									onClick={doWake}
+								>
+									{t("ui.chat.cloud_session.spot.retry")}
+								</Button>
+							) : null}
 						</div>
 					) : null}
 					{banner.showCancelStart && upstreamId ? (
@@ -386,13 +471,15 @@ export const CloudSessionShelf: FC<{
 									stopMutation.mutate(
 										{ sessionId: upstreamId, mode: "interrupt" },
 										{
-											onError: (err) =>
-												setActionRefusal(
-													cloudRefusalView(err, {
-														sessionStatus: status,
-														phase: "steer",
-													}),
-												),
+											onError: (err) => {
+												const v = cloudRefusalView(err, {
+													sessionStatus: status,
+													phase: "stop",
+												});
+												if (v.silent) return;
+												setActionRefusalKind("other");
+												setActionRefusal(v);
+											},
 										},
 									)
 								}
@@ -445,93 +532,91 @@ export const CloudSessionShelf: FC<{
 				/>
 			) : null}
 
-			{nextWakeHint || switchErrorHint ? <CloudNextWakeHint /> : null}
+			{nextWakeHint ? <CloudNextWakeHint /> : null}
 
-			<div className="flex flex-wrap items-center gap-2">
-				{upstreamId ? (
-					<DropdownMenu>
-						<DropdownMenuTrigger asChild>
-							<Button
-								type="button"
-								variant="ghost"
-								size="sm"
-								data-cloud-speed-chip=""
-								className="h-7 rounded-sm px-2 text-meta text-ink-muted"
-							>
-								{cloudModeLabel(computeMode)}
-							</Button>
-						</DropdownMenuTrigger>
-						<DropdownMenuContent align="start" side="top" className="w-64 p-1">
-							<DropdownMenuLabel className="text-meta text-ink-dim">
-								{sleepLike
-									? t("ui.chat.cloud_session.compute.next_wake")
-									: t("ui.chat.cloud_session.compute.label")}
-							</DropdownMenuLabel>
-							{sleepLike ? (
-								<DropdownMenuRadioGroup
-									value={computeMode}
-									onValueChange={(next) => {
-										if (upstreamId && (next === "cheap" || next === "fast")) {
-											patchMutation.mutate(
-												{ sessionId: upstreamId, computeMode: next },
-												{
-													onError: (err) => {
-														const v = cloudRefusalView(err, {
-															sessionStatus: status,
-															phase: "patch",
-														});
-														if (v.silentRefetch) setSwitchErrorHint(true);
-														else setActionRefusal(v);
-													},
-												},
-											);
-										}
-									}}
+			{upstreamId || costLine ? (
+				<div className="flex flex-wrap items-center gap-2">
+					{upstreamId ? (
+						<DropdownMenu>
+							<DropdownMenuTrigger asChild>
+								<Button
+									type="button"
+									variant="ghost"
+									size="sm"
+									data-cloud-speed-chip=""
+									className="h-7 rounded-sm px-2 text-meta text-ink-muted"
 								>
-									<DropdownMenuRadioItem
-										value="cheap"
-										data-cloud-next-mode="cheap"
+									{cloudModeLabel(computeMode)}
+								</Button>
+							</DropdownMenuTrigger>
+							<DropdownMenuContent
+								align="start"
+								side="top"
+								className="w-64 p-1"
+							>
+								<DropdownMenuLabel className="text-meta text-ink-dim">
+									{sleepLike
+										? t("ui.chat.cloud_session.compute.next_wake")
+										: t("ui.chat.cloud_session.compute.label")}
+								</DropdownMenuLabel>
+								{sleepLike ? (
+									<DropdownMenuRadioGroup
+										value={computeMode}
+										onValueChange={(next) => {
+											if (upstreamId && (next === "cheap" || next === "fast")) {
+												patchMutation.mutate(
+													{ sessionId: upstreamId, computeMode: next },
+													{
+														onError: (err) => {
+															const v = cloudRefusalView(err, {
+																sessionStatus: status,
+																phase: "patch",
+															});
+															if (!v.silent && !v.silentRefetch)
+																setActionRefusal(v);
+														},
+													},
+												);
+											}
+										}}
 									>
-										{cloudModeLabel("cheap")}
-									</DropdownMenuRadioItem>
-									<DropdownMenuRadioItem
-										value="fast"
-										data-cloud-next-mode="fast"
-									>
-										{cloudModeLabel("fast")}
-									</DropdownMenuRadioItem>
-								</DropdownMenuRadioGroup>
-							) : (
-								(["cheap", "fast"] as const).map((m) => (
-									<DropdownMenuItem
-										key={m}
-										data-cloud-new-chat-speed={m}
-										className="text-body-sm text-ink"
-										onSelect={() => openNewDraftWithMode(m)}
-									>
-										{t("ui.chat.cloud_session.compute.new_chat", {
-											speed: cloudModeLabel(m),
-										})}
-									</DropdownMenuItem>
-								))
-							)}
-						</DropdownMenuContent>
-					</DropdownMenu>
-				) : null}
-				<CloudWorkspaceMenu
-					draftKey={draftKey}
-					sessionId={sessionId}
-					upstreamSessionId={upstreamId ?? undefined}
-					repoLabel={
-						detail?.repoLabel ?? storeSummary?.repoLabel ?? row?.repo_label
-					}
-				/>
-				{costLine ? (
-					<span data-cloud-cost-basis="" className="text-meta text-ink-dim">
-						{costLine}
-					</span>
-				) : null}
-			</div>
+										<DropdownMenuRadioItem
+											value="cheap"
+											data-cloud-next-mode="cheap"
+										>
+											{cloudModeLabel("cheap")}
+										</DropdownMenuRadioItem>
+										<DropdownMenuRadioItem
+											value="fast"
+											data-cloud-next-mode="fast"
+										>
+											{cloudModeLabel("fast")}
+										</DropdownMenuRadioItem>
+									</DropdownMenuRadioGroup>
+								) : (
+									(["cheap", "fast"] as const).map((m) => (
+										<DropdownMenuItem
+											key={m}
+											data-cloud-new-chat-speed={m}
+											className="text-body-sm text-ink"
+											onSelect={() => openNewDraftWithMode(m)}
+										>
+											{t("ui.chat.cloud_session.compute.new_chat", {
+												speed: cloudModeLabel(m),
+											})}
+										</DropdownMenuItem>
+									))
+								)}
+							</DropdownMenuContent>
+						</DropdownMenu>
+					) : null}
+					{costLine ? (
+						<span data-cloud-cost-basis="" className="text-meta text-ink-dim">
+							{costLine}
+						</span>
+					) : null}
+				</div>
+			) : null}
 		</div>
 	);
 };

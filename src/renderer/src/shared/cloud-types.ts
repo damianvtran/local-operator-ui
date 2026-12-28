@@ -132,6 +132,7 @@ export class CloudRefusal extends Error {
 	readonly retryAfterMs: number | null;
 	readonly limit: number | null;
 	readonly httpStatus: number | null;
+	readonly silent: boolean;
 
 	constructor(input: {
 		status: number;
@@ -139,6 +140,7 @@ export class CloudRefusal extends Error {
 		retryAfterMs?: number | null;
 		limit?: number | null;
 		httpStatus?: number | null;
+		silent?: boolean;
 	}) {
 		const code =
 			typeof input.code === "string" && input.code.trim()
@@ -162,6 +164,7 @@ export class CloudRefusal extends Error {
 				? Math.floor(input.limit)
 				: null;
 		this.httpStatus = input.httpStatus ?? null;
+		this.silent = input.silent === true;
 	}
 
 	/**
@@ -177,6 +180,7 @@ export class CloudRefusal extends Error {
 			code: facts.code ?? undefined,
 			retryAfterMs: facts.retryAfterMs,
 			limit: facts.limit,
+			silent: facts.silent,
 		});
 	}
 }
@@ -195,6 +199,7 @@ export function cloudRefusalFacts(
 	code: string | null;
 	retryAfterMs: number | null;
 	limit: number | null;
+	silent: boolean;
 } {
 	if (error instanceof CloudRefusal) {
 		return {
@@ -202,6 +207,7 @@ export function cloudRefusalFacts(
 			code: error.code,
 			retryAfterMs: error.retryAfterMs,
 			limit: error.limit,
+			silent: error.silent,
 		};
 	}
 	let status: number =
@@ -211,6 +217,7 @@ export function cloudRefusalFacts(
 	let code: string | null = null;
 	let retryAfterMs: number | null = null;
 	let limit: number | null = null;
+	let silent = false;
 	let refusalKeyHint: string | null = null;
 
 	const readObj = (obj: Record<string, unknown> | null) => {
@@ -229,7 +236,14 @@ export function cloudRefusalFacts(
 			/^[a-z][a-z0-9_]{0,63}$/.test(obj.code.trim())
 		) {
 			code = obj.code.trim();
+		} else if (
+			code === null &&
+			typeof obj.error === "string" &&
+			/^[a-z][a-z0-9_]{0,63}$/.test(obj.error.trim())
+		) {
+			code = obj.error.trim();
 		}
+		if (obj.silent === true) silent = true;
 		if (typeof obj.refusal_key === "string") {
 			refusalKeyHint = obj.refusal_key;
 		}
@@ -278,6 +292,7 @@ export function cloudRefusalFacts(
 		code: effectiveCode,
 		retryAfterMs,
 		limit,
+		silent,
 	};
 }
 
@@ -564,12 +579,18 @@ export function normalizeCloudSession(
 		pinned: r.pinned === true,
 		createdAt,
 		updatedAt,
+		// Cross-lane v1 §2 carries `turn_running` and mirrors it into `busy`; read both
+		// so active-turn truth survives even when only one field is present.
 		busy:
-			typeof r.busy === "boolean"
-				? r.busy
-				: typeof r.active_turn === "boolean"
-					? r.active_turn
-					: null,
+			r.busy === true || r.turn_running === true
+				? true
+				: typeof r.busy === "boolean"
+					? r.busy
+					: typeof r.turn_running === "boolean"
+						? r.turn_running
+						: typeof r.active_turn === "boolean"
+							? r.active_turn
+							: null,
 		model: asStr(r.model),
 		expectedStartSeconds:
 			asNum(r.expected_start_seconds) ??

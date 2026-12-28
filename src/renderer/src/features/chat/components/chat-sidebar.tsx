@@ -202,6 +202,7 @@ import {
 	peerUncertainLabel,
 } from "../../mesh/peer-presence";
 import { CloudRowContextActions } from "../../remote-compute/cloud-compute-row";
+import { useCloudCatalogueSync } from "../../remote-compute/remote-compute-store";
 import { activityRefreshDelay } from "../activity-refresh";
 import { focusRowAfterRemoval } from "../archive-confirm";
 import { ARCHIVE_FAILURE_TOAST_MS } from "../archive-undo";
@@ -3989,6 +3990,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
 	};
 	const settlePinDrag = (commit: boolean, point?: { x: number; y: number }) => {
+		useCloudCatalogueSync();
 		if (point) previewPinTarget(point.x, point.y);
 		const live = pinDragRef.current;
 		pinDragRef.current = null;

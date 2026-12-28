@@ -33,7 +33,7 @@ const bundle = await build({
 			'export { panePlacement, placementLabel, placementSentence } from "./src/renderer/src/features/chat/device/chat-device-model";',
 			'export { askAgentPlacement } from "./src/renderer/src/features/chat/ask-command";',
 			'export { desktopRequestSchema, desktopEndpoint, desktopRequestByteBudget } from "./src/shared/desktop-contract";',
-			'export { CLOUD_SESSION_PREFIX, cloudCanonicalSessionId, cloudUpstreamSessionId, isCloudSessionRow } from "./src/renderer/src/shared/cloud-types";',
+			'export { CLOUD_SESSION_PREFIX, cloudCanonicalSessionId, cloudUpstreamSessionId, isCloudSessionRow, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
 			'export { registerCatalogue } from "./src/i18n/messages";',
 			'export { setLocale } from "./src/renderer/src/shared/i18n/index";',
 		].join("\n"),
@@ -67,6 +67,32 @@ test.after(async () => {
 	await unlink(bundlePath).catch(() => {});
 });
 const m = await import(bundlePath.href);
+
+const {
+	useCanonicalSessionsStore,
+	cloudSummaryToCanonicalRow,
+	mergeCloudCatalogueRows,
+	sectionOf,
+	sectionRows,
+	pinnedRows,
+	pageFrontierMs,
+	remoteDeviceLabel,
+	remoteClause,
+	panePlacement,
+	placementLabel,
+	placementSentence,
+	askAgentPlacement,
+	desktopRequestSchema,
+	desktopEndpoint,
+	desktopRequestByteBudget,
+	CLOUD_SESSION_PREFIX,
+	cloudCanonicalSessionId,
+	cloudUpstreamSessionId,
+	isCloudSessionRow,
+	registerCatalogue,
+	setLocale,
+} = m;
+const normalizeSummaryHelper = m.normalizeCloudSession;
 
 const summary = (over = {}) => ({
 	session_id: "cs_running1",
@@ -206,36 +232,41 @@ test("cloud rows merge into Pinned, Running, Today and Yesterday with server-aut
 
 	const rows = [
 		m.cloudSummaryToCanonicalRow(
-			m.normalizeSummaryHelper({
-				...summary({ session_id: "cs_run", status: "running" }),
-				updatedAt: todaySec,
-				createdAt: todaySec,
-				lastActivityAt: todaySec,
+			m.normalizeCloudSession({
+				...summary({
+					session_id: "cs_run",
+					status: "running",
+					busy: true,
+					turn_running: true,
+				}),
+				updated_at: todaySec,
+				created_at: todaySec,
+				last_activity_at: todaySec,
 			}),
 		),
 		m.cloudSummaryToCanonicalRow(
-			m.normalizeSummaryHelper({
+			m.normalizeCloudSession({
 				...summary({ session_id: "cs_prov", status: "provisioning" }),
-				updatedAt: todaySec,
-				createdAt: todaySec,
-				lastActivityAt: todaySec,
+				updated_at: todaySec,
+				created_at: todaySec,
+				last_activity_at: todaySec,
 			}),
 		),
 		m.cloudSummaryToCanonicalRow(
-			m.normalizeSummaryHelper({
+			m.normalizeCloudSession({
 				...summary({ session_id: "cs_today", status: "hibernated" }),
-				updatedAt: todaySec,
-				createdAt: todaySec,
-				lastActivityAt: todaySec,
+				updated_at: todaySec,
+				created_at: todaySec,
+				last_activity_at: todaySec,
 				pinned: true,
 			}),
 		),
 		m.cloudSummaryToCanonicalRow(
-			m.normalizeSummaryHelper({
+			m.normalizeCloudSession({
 				...summary({ session_id: "cs_yest", status: "hibernated" }),
-				updatedAt: yesterdaySec,
-				createdAt: yesterdaySec,
-				lastActivityAt: yesterdaySec,
+				updated_at: yesterdaySec,
+				created_at: yesterdaySec,
+				last_activity_at: yesterdaySec,
 			}),
 		),
 	];
@@ -294,9 +325,7 @@ test("capacity off-switch (enabled:false) removes cloud rows and leaves local/re
 			pinned: false,
 		},
 	];
-	const summaryObj = m.normalizeSummaryHelper(
-		summary({ session_id: "cs_off" }),
-	);
+	const summaryObj = m.normalizeCloudSession(summary({ session_id: "cs_off" }));
 	const on = mergeCloudCatalogueRows(baseLocal, [summaryObj], {
 		capacityEnabled: true,
 	});

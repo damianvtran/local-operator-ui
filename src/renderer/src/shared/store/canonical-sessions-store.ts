@@ -144,8 +144,9 @@ import {
 	cloudTargetIsCloud,
 } from "../../features/remote-compute/cloud-compute-model";
 import {
-	cloudUploadRelativePath,
+	cloudUploadItems,
 	fileToBase64,
+	markCloudUploadItem,
 	peekQueuedCloudUploads,
 	removeQueuedCloudUpload,
 } from "../../features/remote-compute/cloud-upload-queue";
@@ -3986,30 +3987,70 @@ function draftModelsEqual(
  * deletes work that may already have been admitted by the owner. */
 
 /**
- * Cloud BFF calls go through `desktopResult` (not a second transport import) so
- * existing store harnesses that stub `desktop-api`'s `desktopResult` keep working.
- * Refusals map to HTTP status + machine code only; raw server messages never cross.
+ * Cloud BFF calls go through `desktopResult` so store harnesses that stub
+ * `desktop-api`'s `desktopResult` keep working, and `desktopResult` now returns
+ * bare `_ok` JSON objects verbatim and carries P4 `{error: ...}` bodies on
+ * `DesktopControlError.detail`. This wrapper normalizes the outcome back into
+ * `{status, body}` for `CloudRefusal.fromResponse`, preserving upstream machine
+ * `code`, `retry_after`/`retry_after_ms`, and `limit` (never server prose).
  */
 async function cloudBffEnvelope(
 	request: Parameters<typeof desktopResult>[0],
 ): Promise<{ status: number; body: unknown }> {
 	try {
 		const value = await desktopResult<unknown>(request);
+		// P4 `cloud_refusal_mapping` silent codes come back as HTTP 200 `{silent:true, code}`.
+		if (
+			value &&
+			typeof value === "object" &&
+			(value as { silent?: unknown }).silent === true
+		) {
+			const sc = (value as { code?: unknown }).code;
+			return {
+				status: 409,
+				body: {
+					error: {
+						...(value as Record<string, unknown>),
+						silent: true,
+						code: typeof sc === "string" ? sc : "conflict",
+					},
+				},
+			};
+		}
 		return { status: 200, body: value };
 	} catch (error) {
 		if (error instanceof DesktopControlError) {
-			const carriedBody = (error as { body?: unknown }).body;
-			return {
-				status: error.status ?? 0,
-				body:
-					carriedBody && typeof carriedBody === "object"
-						? carriedBody
-						: { error: { code: error.code }, code: error.code },
-			};
+			const detailBody =
+				error.detail && typeof error.detail === "object"
+					? (error.detail as Record<string, unknown>)
+					: undefined;
+			const body =
+				detailBody &&
+				(detailBody.error ||
+					detailBody.code ||
+					detailBody.retry_after ||
+					detailBody.retry_after_ms ||
+					detailBody.limit ||
+					detailBody.silent)
+					? detailBody
+					: {
+							error: {
+								code: error.code ?? "transport",
+								...(typeof error.retryAfterMs === "number"
+									? { retry_after_ms: error.retryAfterMs }
+									: {}),
+							},
+						};
+			return { status: error.status ?? 0, body };
 		}
+		const e = error as { status?: unknown; code?: unknown } | null;
 		return {
-			status: 0,
-			body: { error: { code: "transport" }, code: "transport" },
+			status: typeof e?.status === "number" ? e.status : 0,
+			body: {
+				error: {
+					code: typeof e?.code === "string" ? e.code : "transport",
+				},
+			},
 		};
 	}
 }
@@ -4590,6 +4631,11 @@ export async function admitChatDraft(
 					status: 400,
 					code: "cloud_invalid_session_id",
 				});
+			// Cross-lane v1 §5.4: staged files must ALL upload before any prompt steer.
+			// Also runs on retry after a failed upload on an already-bound draft.
+			if (peekQueuedCloudUploads(draft.key).length > 0) {
+				await drainQueuedCloudDraftUploads(draft.key, upstreamSid);
+			}
 			const steerRes = await cloudBffEnvelope({
 				op: "cloud_sessions.steer",
 				sessionId: upstreamSid,
@@ -4866,19 +4912,44 @@ export async function admitChatDraft(
 			) || cloudTargetIsCloud(useCanonicalSessionsStore.getState().drafts[key]);
 		if (cloudInStore) {
 			const phase = inFlight === "sessions.create" ? "create" : "steer";
-			const view = cloudRefusalView(error, { phase });
-			store.setCloudRefusal(cloudRefusalKey(id ?? null, key), view);
+			const liveBoundId =
+				id ?? useCanonicalSessionsStore.getState().drafts[key]?.sessionId;
+			const view = cloudRefusalView(error, {
+				phase,
+				sessionStatus: liveBoundId
+					? (useCanonicalSessionsStore.getState().cloudSummaries[liveBoundId]
+							?.status ?? null)
+					: null,
+			});
+			// `session_deleting` (and other silent outcomes) paint NO banner/body and
+			// trigger only a quiet summary refetch (RFC §7.4 L570).
+			if (view.silent) {
+				store.setCloudRefusal(cloudRefusalKey(liveBoundId ?? null, key), null);
+				store.updateDraft(key, {
+					pending: false,
+					admissionAttempted: false,
+					error: undefined,
+					errorCode: undefined,
+					errorUpdating: undefined,
+					errorRetry: undefined,
+				});
+				void quietRefetchCloudSummary(liveBoundId);
+				return null;
+			}
+			store.setCloudRefusal(cloudRefusalKey(liveBoundId ?? null, key), view);
 			const localised =
 				view.nextWakeOnly === true
 					? t("ui.chat.cloud_session.compute.next_wake")
 					: view.body;
 			store.updateDraft(key, {
 				pending: false,
+				// Proven non-admission on coded cloud refusals (P3 undoes queued command on
+				// refusal, create refusals start nothing): allow immediate retry.
 				admissionAttempted: false,
 				errorCode: undefined,
 				errorUpdating: undefined,
 				error: localised,
-				errorRetry: false,
+				errorRetry: view.actions.some((a) => a.id === "try-again"),
 			});
 			return null;
 		}
@@ -6719,7 +6790,7 @@ type CanonicalSessionsState = {
 	cloudSummaries: Record<string, CloudSessionSummary>;
 	settleCloudCatalogue: (
 		summaries: CloudSessionSummary[],
-		options?: { capacityEnabled?: boolean },
+		options?: { capacityEnabled?: boolean; complete?: boolean },
 	) => void;
 	cloudRefusals: Record<string, CloudRefusalView>;
 	setCloudRefusal: (key: string, view: CloudRefusalView | null) => void;
@@ -7502,6 +7573,7 @@ export function mergeCloudCatalogueRows(
 	incoming: readonly CloudSessionSummary[],
 	options: {
 		capacityEnabled: boolean;
+		complete?: boolean;
 		tombstones?: Readonly<Record<string, unknown>>;
 		previousSummaries?: Readonly<Record<string, CloudSessionSummary>>;
 	},
@@ -7521,7 +7593,22 @@ export function mergeCloudCatalogueRows(
 	const summaries: Record<string, CloudSessionSummary> = {
 		...options.previousSummaries,
 	};
-	const merged = currentSessions.map((row) => row);
+	const incomingIds = new Set<string>();
+	for (const summary of incoming) {
+		incomingIds.add(summary.canonicalId);
+	}
+	// Complete authoritative list read: drop cloud rows deleted on another device
+	// (phone/TUI) rather than keeping them forever via `fetchSessions` `keepIds`.
+	const merged = options.complete
+		? currentSessions.filter(
+				(row) => !isCloudSessionRow(row) || incomingIds.has(row.session_id),
+			)
+		: currentSessions.map((row) => row);
+	if (options.complete) {
+		for (const key of Object.keys(summaries)) {
+			if (!incomingIds.has(key)) delete summaries[key];
+		}
+	}
 	for (const summary of incoming) {
 		const projected = cloudSummaryToCanonicalRow(summary);
 		if (tombstones[projected.session_id]) continue;
@@ -7538,6 +7625,150 @@ export function mergeCloudCatalogueRows(
 	};
 }
 
+const CLOUD_UPLOAD_POLL_DEFAULTS = { intervalMs: 2_000, timeoutMs: 180_000 };
+/** Mutable only by unit tests so cold-start polling runs on ms clocks. */
+export const cloudUploadFlowTiming = { ...CLOUD_UPLOAD_POLL_DEFAULTS };
+
+const UUID_RE =
+	/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+async function quietRefetchCloudSummary(
+	canonicalOrBareId: string | null | undefined,
+): Promise<void> {
+	const upstream = canonicalOrBareId
+		? (cloudUpstreamSessionId(canonicalOrBareId) ?? canonicalOrBareId)
+		: null;
+	if (!upstream) return;
+	const res = await cloudBffEnvelope({
+		op: "cloud_sessions.get",
+		sessionId: upstream,
+	}).catch(() => null);
+	if (!res || res.status < 200 || res.status >= 300) return;
+	const raw = unwrapCloudBody(res.body) as Record<string, unknown> | null;
+	if (!raw || typeof raw !== "object") return;
+	const detail =
+		raw.session && typeof raw.session === "object"
+			? (raw.session as Record<string, unknown>)
+			: raw;
+	const summary = normalizeCloudSession(detail);
+	if (summary) {
+		useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
+	}
+}
+
+/**
+ * Cross-lane v1 §5.4 step 2: P3 `/files/upload` requires `status === "running"`.
+ * Poll `GET .../cloud-sessions/:sid` (bounded <=180 s, ~2 s interval) until running;
+ * abort on `capacity_unavailable`/`failed` with coded refusal so remedy UI shows.
+ */
+export async function waitForCloudSessionRunning(
+	upstreamSessionId: string,
+): Promise<CloudSessionSummary | null> {
+	const deadline = Date.now() + cloudUploadFlowTiming.timeoutMs;
+	let lastSummary: CloudSessionSummary | null = null;
+	for (;;) {
+		const res = await cloudBffEnvelope({
+			op: "cloud_sessions.get",
+			sessionId: upstreamSessionId,
+		});
+		if (res.status < 200 || res.status >= 300) {
+			throw CloudRefusal.fromResponse(res.status, res.body);
+		}
+		const raw = unwrapCloudBody(res.body) as Record<string, unknown> | null;
+		const sessionField = raw?.session;
+		const detail = (
+			sessionField && typeof sessionField === "object" ? sessionField : raw
+		) as Record<string, unknown> | null;
+		const summary = detail ? normalizeCloudSession(detail) : null;
+		if (summary) lastSummary = summary;
+		const st =
+			summary?.status ??
+			(detail && typeof detail.status === "string" ? detail.status : null);
+		if (st === "running") {
+			if (summary) {
+				useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
+			}
+			return summary ?? lastSummary;
+		}
+		if (st === "capacity_unavailable") {
+			throw new CloudRefusal({ status: 503, code: "capacity_unavailable" });
+		}
+		if (st === "failed") {
+			throw new CloudRefusal({
+				status: 409,
+				code: summary?.reasonCode ?? "session_terminal",
+			});
+		}
+		if (st === "deleting" || st === "deleting_session") {
+			throw new CloudRefusal({ status: 409, code: "session_deleting" });
+		}
+		if (Date.now() >= deadline) {
+			throw new CloudRefusal({
+				status: 503,
+				code: "admission_unavailable",
+				retryAfterMs: 5_000,
+			});
+		}
+		await new Promise((resolve) =>
+			setTimeout(resolve, cloudUploadFlowTiming.intervalMs),
+		);
+	}
+}
+
+/**
+ * Drain staged cloud upload items sequentially BEFORE the first prompt steer.
+ * Keeps failed items in the queue with `status: "failed"` so the composer dock and
+ * retry queue can show them and retry (re-upload same `path` = atomic overwrite)
+ * or remove them to proceed.
+ */
+export async function drainQueuedCloudDraftUploads(
+	key: string,
+	upstreamSessionId: string,
+): Promise<void> {
+	const pending = cloudUploadItems(key).filter(
+		(item) => !item.intake && item.status !== "done",
+	);
+	if (pending.length === 0) return;
+	await waitForCloudSessionRunning(upstreamSessionId);
+	for (const item of pending) {
+		// Another concurrent caller may have finished it meanwhile.
+		const stillThere = cloudUploadItems(key).find((i) => i.id === item.id);
+		if (!stillThere) continue;
+		markCloudUploadItem(key, item.id, "uploading");
+		const contentBase64 = await fileToBase64(item.file);
+		const upRes = await cloudBffEnvelope({
+			op: "cloud_sessions.upload",
+			sessionId: upstreamSessionId,
+			path: item.path,
+			contentBase64,
+		});
+		const bodyObj =
+			upRes.body && typeof upRes.body === "object"
+				? (upRes.body as { ok?: unknown; error?: unknown })
+				: undefined;
+		const innerBody = unwrapCloudBody(upRes.body) as
+			| { ok?: unknown }
+			| undefined;
+		if (
+			upRes.status < 200 ||
+			upRes.status >= 300 ||
+			bodyObj?.ok === false ||
+			innerBody?.ok === false
+		) {
+			const refusal = CloudRefusal.fromResponse(upRes.status, upRes.body);
+			markCloudUploadItem(
+				key,
+				item.id,
+				"failed",
+				refusal.code ?? "upload_failed",
+			);
+			throw refusal;
+		}
+		// Dequeue ONLY on verified 2xx + ok !== false.
+		removeQueuedCloudUpload(key, item.file);
+	}
+}
+
 async function createCloudSessionForDraft(
 	draft: ChatDraft,
 ): Promise<string | undefined> {
@@ -7545,13 +7776,18 @@ async function createCloudSessionForDraft(
 		draft.computeTarget?.kind === "cloud"
 			? draft.computeTarget.mode
 			: useCanonicalSessionsStore.getState().preferredCloudMode;
+	const branch = draft.cloudRepoBranch?.trim();
 	const createRes = await cloudBffEnvelope({
 		op: "cloud_sessions.create",
 		computeMode: mode,
 		idempotencyKey: draft.createRequestId,
-		clientRequestId: draft.createRequestId,
+		clientRequestId: UUID_RE.test(draft.createRequestId)
+			? draft.createRequestId
+			: crypto.randomUUID(),
 		...(draft.model?.model_id ? { model: draft.model.model_id } : {}),
 		...(draft.cloudRepoUrl ? { repoUrl: draft.cloudRepoUrl } : {}),
+		// Cross-lane v1 §1: branch/ref travels in `repo_sha` (<=200 chars).
+		...(branch ? { repoSha: branch.slice(0, 200) } : {}),
 	});
 	if (createRes.status < 200 || createRes.status >= 300) {
 		throw CloudRefusal.fromResponse(createRes.status, createRes.body);
@@ -7563,7 +7799,11 @@ async function createCloudSessionForDraft(
 	const rawSid =
 		createBody && typeof createBody.session_id === "string"
 			? createBody.session_id
-			: "";
+			: createBody &&
+					typeof createBody.id === "string" &&
+					createBody.id.startsWith(CLOUD_SESSION_PREFIX)
+				? createBody.id.slice(CLOUD_SESSION_PREFIX.length)
+				: "";
 	if (!rawSid) {
 		throw new CloudRefusal({
 			status: 502,
@@ -7596,26 +7836,17 @@ async function createCloudSessionForDraft(
 			session_id: rawSid,
 			compute_mode: mode,
 		}) ?? fallbackSummary;
+	const canonicalId = summary.canonicalId;
+	// Bind the session on the draft IMMEDIATELY after create resolves (before the
+	// cold-start readiness poll or any upload). If an upload later fails, the draft
+	// still points at the live billing session instead of orphaning it (B3).
 	useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
-	// Drain staged draft uploads BEFORE first steer is sent so first turn sees files.
-	// Upload staged files BEFORE the prompt steer so the first model turn sees them
-	// (RFC §7.1). Dequeue each file ONLY after 2xx so a failed upload stays queued
-	// and a retry (same Idempotency-Key create + remaining uploads) never drops files.
-	const queuedUploads = [...peekQueuedCloudUploads(draft.key)];
-	for (const file of queuedUploads) {
-		const contentBase64 = await fileToBase64(file);
-		const upRes = await cloudBffEnvelope({
-			op: "cloud_sessions.upload",
-			sessionId: summary.sessionId,
-			path: cloudUploadRelativePath(file.name),
-			contentBase64,
-		});
-		if (upRes.status < 200 || upRes.status >= 300) {
-			throw CloudRefusal.fromResponse(upRes.status, upRes.body);
-		}
-		removeQueuedCloudUpload(draft.key, file);
-	}
-	return summary.canonicalId;
+	useCanonicalSessionsStore
+		.getState()
+		.updateDraft(draft.key, { sessionId: canonicalId });
+	// Drain staged uploads BEFORE first steer is sent (after session reaches running).
+	await drainQueuedCloudDraftUploads(draft.key, summary.sessionId);
+	return canonicalId;
 }
 
 function fallbackSummaryWireFields(summary: CloudSessionSummary) {
@@ -7764,12 +7995,58 @@ function draftsWithoutTombstonedPointers(
  * the translation is how one of the three reads ends up sorting by `undefined`.
  */
 function projectRows(raw: BackendSessionRow[]): CanonicalSessionRow[] {
-	return raw.map(({ id, name, mtime, ...rest }) => ({
-		...rest,
-		session_id: id,
-		title: name,
-		updated_at: mtime,
-	}));
+	return raw.map(({ id, name, mtime, ...rest }) => {
+		const r = rest as Record<string, unknown>;
+		const isCloud =
+			id.startsWith(CLOUD_SESSION_PREFIX) ||
+			r.locality === "cloud" ||
+			r.host_kind === CLOUD_HOST_KIND;
+		if (!isCloud) {
+			return {
+				...rest,
+				session_id: id,
+				title: name,
+				updated_at: mtime,
+			};
+		}
+		const rawMode = r.cloud_compute_mode ?? r.compute_mode;
+		const computeMode: CloudComputeMode = rawMode === "fast" ? "fast" : "cheap";
+		const cloudStatus =
+			typeof r.cloud_status === "string"
+				? r.cloud_status
+				: typeof r.status === "string"
+					? r.status
+					: "running";
+		const busy =
+			r.turn_running === true || r.busy === true
+				? true
+				: typeof r.busy === "boolean"
+					? r.busy
+					: null;
+		const sessionId = id.startsWith(CLOUD_SESSION_PREFIX)
+			? id
+			: cloudCanonicalSessionId(id);
+		const { status, backgroundWork } = cloudRowStatusFields({
+			status: cloudStatus,
+			computeMode,
+			busy,
+		});
+		return {
+			...rest,
+			session_id: sessionId,
+			title: name || t("ui.chat.cloud_session.row.name"),
+			updated_at: mtime,
+			id: sessionId,
+			locality: "cloud",
+			host_kind: CLOUD_HOST_KIND,
+			owner_device: "",
+			owner_device_name: t("ui.chat.cloud_session.row.name"),
+			cloud_status: cloudStatus,
+			cloud_compute_mode: computeMode,
+			status,
+			background_work: backgroundWork,
+		} as CanonicalSessionRow;
+	});
 }
 
 /**
@@ -10012,9 +10289,15 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 							response.status,
 							response.body,
 						);
+						const view = cloudRefusalView(refusal, { phase: "stop" });
+						if (view.silent) {
+							// `session_deleting`: user is already deleting it — silent no-op.
+							set((state) => forgetSession(state, sessionId));
+							return { ok: true };
+						}
 						return {
 							ok: false,
-							detail: cloudRefusalView(refusal, { phase: "stop" }).body,
+							detail: view.body,
 							guarded: false,
 						};
 					} catch {
@@ -11120,6 +11403,7 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					mergeCloudCatalogueRows(state.sessions, summaries, {
 						capacityEnabled:
 							options?.capacityEnabled ?? state.cloudCatalogueEnabled,
+						complete: options?.complete === true,
 						tombstones: state.forgotten,
 						previousSummaries: state.cloudSummaries,
 					}),

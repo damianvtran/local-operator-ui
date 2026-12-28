@@ -57,6 +57,7 @@ import {
 	retractLocalEcho,
 	useCanonicalSessionStream,
 } from "@shared/hooks/use-canonical-session";
+import { useCloudCanonicalSession } from "@shared/hooks/use-cloud-canonical-session";
 import {
 	type ServerHealthSignal,
 	useServerHealthSelector,
@@ -609,10 +610,21 @@ function SessionPanel({
 	 * (`useCanonicalSessionStream`'s own note carries why the hook cannot tell
 	 * them apart). A draft's stream is a bridge, not a page (UX round 1, U1).
 	 */
-	const canonical = useCanonicalSessionStream(
-		streamId,
-		Boolean(streamId),
-		Boolean(sessionId),
+	const isCloudSessionPane = useCanonicalSessionsStore((state) => {
+		if (!sessionId) return false;
+		if (sessionId.startsWith("cloud:")) return true;
+		const row = state.sessions.find((r) => r.session_id === sessionId);
+		return Boolean(
+			row && (row.locality === "cloud" || row.host_kind === "radient_cloud"),
+		);
+	});
+	// Cloud panes NEVER open local `/v1/desktop/sessions/{id}/events` SSE: pass
+	// `undefined`/`enabled: false` to the local hook and use the dedicated cloud
+	// history + `/cloud-sessions/:id/stream` runtime instead (cross-lane v1 §3.2).
+	const localCanonical = useCanonicalSessionStream(
+		isCloudSessionPane ? undefined : streamId,
+		Boolean(streamId) && !isCloudSessionPane,
+		Boolean(sessionId) && !isCloudSessionPane,
 		/*
 		 * The identity the pane SHOWS, which is not `streamId`: a fresh draft's
 		 * stream carries the minted warm (or nothing at all), while the row a press
@@ -662,7 +674,16 @@ function SessionPanel({
 			),
 		},
 	);
-	useDesktopWatchLease(streamId, canonical.subscriptionId);
+	const cloudSession = useCloudCanonicalSession(
+		isCloudSessionPane ? sessionId : undefined,
+		isCloudSessionPane,
+		localCanonical,
+	);
+	const canonical = isCloudSessionPane ? cloudSession.handle : localCanonical;
+	useDesktopWatchLease(
+		isCloudSessionPane ? undefined : streamId,
+		isCloudSessionPane ? null : (canonical.subscriptionId ?? null),
+	);
 	/*
 	 * THE SESSION'S ASK FRAME, RESOLVED ONCE HERE (the resumed-ask fix).
 	 *
@@ -5871,7 +5892,7 @@ function SessionPanel({
 			view,
 			asks: sessionAskFrame,
 			sentAsk,
-			turnAlive,
+			turnAlive: isCloudSessionPane ? cloudSession.turnRunning : turnAlive,
 			busyDefaultMode,
 			stopOutcome,
 			idleDisputed,
@@ -5880,9 +5901,11 @@ function SessionPanel({
 			startingAfterId,
 			startingSession,
 			startingSince,
-			onStop: stop,
-			onConfirmedStop: dispatchStop,
-			stopAvailable: interruptAvailable,
+			onStop: isCloudSessionPane ? cloudSession.onStop : stop,
+			onConfirmedStop: isCloudSessionPane ? cloudSession.onStop : dispatchStop,
+			stopAvailable: isCloudSessionPane
+				? cloudSession.turnRunning
+				: interruptAvailable,
 			stopNotice: stopNoticeText,
 			onAnswer: stableOnAnswer,
 			onBatchAnswer: stableOnBatchAnswer,
@@ -5904,6 +5927,9 @@ function SessionPanel({
 		}),
 		[
 			view,
+			isCloudSessionPane,
+			cloudSession.turnRunning,
+			cloudSession.onStop,
 			sessionAskFrame,
 			sentAsk,
 			turnAlive,
@@ -6089,6 +6115,9 @@ function SessionPanel({
 							<CloudSessionShelf
 								sessionId={sessionId ?? undefined}
 								draftKey={draftKey ?? undefined}
+								onRetryDraft={(retryText, retryAttachments) => {
+									void send(retryText, [...retryAttachments]);
+								}}
 							/>
 						</>
 					}

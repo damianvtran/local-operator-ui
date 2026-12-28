@@ -55,6 +55,7 @@ import {
 import {
 	type CloudComputeMode,
 	CloudRefusal,
+	type CloudSessionSummary,
 	normalizeCloudCapacity,
 	normalizeCloudDownloadUrl,
 	normalizeCloudFiles,
@@ -63,7 +64,9 @@ import {
 	unwrapCloudBody,
 } from "@shared/cloud-types";
 import { t } from "@shared/i18n";
+import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import type { DesktopRequest } from "../../../../shared/desktop-contract";
 import { runSwitchComputeModeAndWake } from "./cloud-compute-model";
 import {
@@ -558,11 +561,35 @@ export async function cloudCall<T = unknown>(
 		response = await desktopRequest(request);
 	} catch (error) {
 		if (error instanceof CloudRefusal) throw error;
-		const e = error as { status?: unknown; code?: unknown } | null;
-		throw new CloudRefusal({
-			status: typeof e?.status === "number" ? e.status : 0,
-			code: typeof e?.code === "string" ? e.code : "transport",
-		});
+		const e = error as {
+			status?: unknown;
+			code?: unknown;
+			retryAfterMs?: unknown;
+			detail?: unknown;
+		} | null;
+		const status = typeof e?.status === "number" ? e.status : 0;
+		const d =
+			e?.detail && typeof e.detail === "object"
+				? (e.detail as Record<string, unknown>)
+				: undefined;
+		const body =
+			d &&
+			(d.error ||
+				d.code ||
+				d.retry_after ||
+				d.retry_after_ms ||
+				d.limit ||
+				d.silent)
+				? d
+				: {
+						error: {
+							code: typeof e?.code === "string" ? e.code : "transport",
+							...(typeof e?.retryAfterMs === "number"
+								? { retry_after_ms: e.retryAfterMs }
+								: {}),
+						},
+					};
+		throw CloudRefusal.fromResponse(status, body);
 	}
 	if (response.status >= 200 && response.status < 300) {
 		const inner = unwrapCloudBody(response.body);
@@ -600,7 +627,15 @@ export function useCloudCapacity(
 			normalizeCloudCapacity(await cloudCall({ op: "cloud_capacity.read" })),
 		staleTime: 5_000,
 		retry: false,
-		refetchInterval: enabled ? pollMs : false,
+		// Off-switch (`enabled:false` / `offered:false`) is a group that does not
+		// exist: stop polling immediately once answered (reviewer m3), and honor
+		// retry-after backoff on repeated failures via `pollDelay`.
+		refetchInterval: (query) => {
+			if (!enabled) return false;
+			const d = query.state.data;
+			if (d && (d.enabled === false || d.offered === false)) return false;
+			return pollDelay(query.state, pollMs);
+		},
 		refetchIntervalInBackground: false,
 	});
 }
@@ -612,15 +647,69 @@ export function useCloudSessions(
 	return useQuery({
 		queryKey: cloudKeys.sessions,
 		enabled,
-		queryFn: async () =>
-			normalizeCloudSessionList(
+		queryFn: async (): Promise<{
+			items: CloudSessionSummary[];
+			complete: boolean;
+		}> => {
+			const res = normalizeCloudSessionList(
 				await cloudCall({ op: "cloud_sessions.list", limit: 50 }),
-			),
+			);
+			// No `next_cursor` means the server has no further pages, so absence from
+			// `items` is authoritative (prune cloud rows deleted from phone/TUI).
+			return { items: res.sessions, complete: !res.nextCursor };
+		},
 		staleTime: 3_000,
 		retry: false,
-		refetchInterval: enabled ? pollMs : false,
+		refetchInterval: (query) =>
+			enabled ? pollDelay(query.state, pollMs) : false,
 		refetchIntervalInBackground: false,
 	});
+}
+
+/**
+ * Canonical sidebar cloud catalogue sync (reviewer M1.2, cross-lane v1 §2).
+ * Mounted ONCE in `ChatSidebar`. Drives `cloudCatalogueEnabled` from Radient Cloud
+ * `/cloud-capacity` (`enabled !== false && offered !== false`; `false` on 401/403/404
+ * so signed-out / preview-disabled / rolled-back off-switch drops cloud rows at
+ * once) and reconciles `cloud_sessions.list` into the sidebar (pruning rows deleted
+ * on other devices only on complete list answers).
+ */
+export function useCloudCatalogueSync(): void {
+	const capacityQuery = useCloudCapacity(true, { pollMs: 30_000 });
+	const capErrStatus =
+		(capacityQuery.error as { status?: number | null } | null)?.status ?? null;
+	const capacityAllows = capacityQuery.data
+		? capacityQuery.data.enabled !== false &&
+			capacityQuery.data.offered !== false
+		: !(capErrStatus === 401 || capErrStatus === 403 || capErrStatus === 404);
+
+	useEffect(() => {
+		const st = useCanonicalSessionsStore.getState();
+		if (!capacityAllows) {
+			if (st.cloudCatalogueEnabled) {
+				st.settleCloudCatalogue([], { capacityEnabled: false });
+			}
+		} else if (!st.cloudCatalogueEnabled) {
+			st.settleCloudCatalogue([], { capacityEnabled: true });
+		}
+	}, [capacityAllows]);
+
+	const catalogueEnabled = useCanonicalSessionsStore(
+		(s) => s.cloudCatalogueEnabled,
+	);
+	const listQuery = useCloudSessions(catalogueEnabled && capacityAllows, {
+		pollMs: CLOUD_SESSIONS_POLL_MS,
+	});
+
+	useEffect(() => {
+		if (!capacityAllows || !listQuery.data) return;
+		useCanonicalSessionsStore
+			.getState()
+			.settleCloudCatalogue(listQuery.data.items, {
+				capacityEnabled: true,
+				complete: listQuery.data.complete,
+			});
+	}, [listQuery.data, capacityAllows]);
 }
 
 export function useCloudSessionDetail(

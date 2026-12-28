@@ -5,6 +5,7 @@ import {
 	cloudUpstreamSessionId,
 } from "@shared/cloud-types";
 import {
+	Badge,
 	DropdownMenuItem,
 	DropdownMenuLabel,
 	DropdownMenuPortal,
@@ -107,15 +108,15 @@ export const SpeedChoices: FC<{
 							key={mode}
 							value={mode}
 							data-cloud-speed={mode}
-							className="items-start py-1.5"
+							className="items-start py-1.5 [&>span:first-child]:top-2"
 						>
 							<div className="flex flex-col gap-0.5">
 								<span className="flex items-center gap-2 text-body-sm text-ink">
 									{cloudModeLabel(mode)}
 									{mode === "cheap" ? (
-										<span className="rounded-xs bg-accent-wash px-1.5 py-0.5 text-meta text-ink">
+										<Badge variant="neutral" className="text-meta-sm">
 											{t("ui.chat.cloud_session.tier.recommended")}
-										</span>
+										</Badge>
 									) : null}
 								</span>
 								{rateLabel ? (
@@ -387,7 +388,7 @@ export const CloudComputeSection: FC<{
 			{onOpenRunOnce && isAuthenticated ? (
 				<DropdownMenuItem
 					data-radient-run-once=""
-					className="text-meta text-ink-muted"
+					className="pl-[30px] text-meta text-ink-muted"
 					onSelect={(event) => {
 						event.preventDefault();
 						handOff.handOff(() => onOpenRunOnce());
@@ -432,35 +433,42 @@ export const CloudRowContextActions: FC<{
 			</DropdownMenuSubTrigger>
 			<DropdownMenuPortal>
 				<DropdownMenuSubContent className="w-64 p-1">
-					{nextWake
-						? (["cheap", "fast"] as const).map((mode) => (
-								<DropdownMenuItem
+					{nextWake ? (
+						<DropdownMenuRadioGroup
+							value={row.cloud_compute_mode ?? "cheap"}
+							onValueChange={(next) => {
+								if (!upstream || (next !== "cheap" && next !== "fast")) return;
+								switchMode.mutate({
+									sessionId: upstream,
+									targetMode: next,
+									currentStatus: status,
+									wakeNow: false,
+								});
+							}}
+						>
+							{(["cheap", "fast"] as const).map((mode) => (
+								<DropdownMenuRadioItem
 									key={mode}
+									value={mode}
 									data-cloud-next-mode={mode}
-									onSelect={() => {
-										if (!upstream) return;
-										switchMode.mutate({
-											sessionId: upstream,
-											targetMode: mode,
-											currentStatus: status,
-											wakeNow: false,
-										});
-									}}
 								>
 									{cloudModeLabel(mode)}
-								</DropdownMenuItem>
-							))
-						: (["cheap", "fast"] as const).map((mode) => (
-								<DropdownMenuItem
-									key={mode}
-									data-cloud-new-chat={mode}
-									onSelect={() => openDraft(mode)}
-								>
-									{t("ui.chat.cloud_session.compute.new_chat", {
-										speed: cloudModeLabel(mode),
-									})}
-								</DropdownMenuItem>
+								</DropdownMenuRadioItem>
 							))}
+						</DropdownMenuRadioGroup>
+					) : (
+						(["cheap", "fast"] as const).map((mode) => (
+							<DropdownMenuItem
+								key={mode}
+								data-cloud-new-chat={mode}
+								onSelect={() => openDraft(mode)}
+							>
+								{t("ui.chat.cloud_session.compute.new_chat", {
+									speed: cloudModeLabel(mode),
+								})}
+							</DropdownMenuItem>
+						))
+					)}
 				</DropdownMenuSubContent>
 			</DropdownMenuPortal>
 		</DropdownMenuSub>
