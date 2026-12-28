@@ -11430,6 +11430,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			refused:
 				isInputDisabled ||
 				sendRefused ||
+				cloudImagesReason !== null ||
 				Boolean(
 					inline.active && (inlineDictating || inline.sending || serverOffline),
 				),

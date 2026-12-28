@@ -230,7 +230,7 @@
 	"ui.chat.cloud_session.refusal.insufficient_credits": {
 		"length": "115 characters in English",
 		"maxCells": 184,
-		"note": "Context: desktop Radient Cloud (refusal.insufficient_credits). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"note": "Pre-admission 402 insufficient_credits refusal only — nothing was started or charged; pair with remedy.add_credits.",
 		"placeholders": {},
 		"role": "Radient Cloud surface label or message (refusal.insufficient_credits) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
 		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
@@ -296,7 +296,7 @@
 	"ui.chat.cloud_session.resume.resumed": {
 		"length": "53 characters in English",
 		"maxCells": 84,
-		"note": "Context: desktop Radient Cloud (resume.resumed). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"note": "Shown ONLY when server restore_state == \"restored\" (verified snapshot receipt) confirms the workspace was restored.",
 		"placeholders": {},
 		"role": "Radient Cloud surface label or message (resume.resumed) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
 		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
@@ -500,7 +500,7 @@
 	"ui.chat.cloud_session.settings.policy_auto": {
 		"length": "9 characters in English",
 		"maxCells": 32,
-		"note": "Context: desktop Radient Cloud (settings.policy_auto). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text. Where shown, `(default)` marks the option new chats use unless changed; translate it as a short localized equivalent in parentheses.",
+		"note": "Default option for `When my computer is unreachable`; `(default)` is noted in context only and is intentionally omitted from the visible `Automatic` label.",
 		"placeholders": {},
 		"role": "Radient Cloud surface label or message (settings.policy_auto) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
 		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
@@ -558,7 +558,7 @@
 	"ui.chat.cloud_session.spot.saved": {
 		"length": "53 characters in English",
 		"maxCells": 84,
-		"note": "Context: desktop Radient Cloud (spot.saved). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"note": "Shown ONLY on a verified snapshot receipt; {time} is the localized snapshot timestamp.",
 		"placeholders": {
 			"time": "localized timestamp of the last verified workspace snapshot"
 		},
@@ -704,7 +704,7 @@
 	"ui.chat.cloud_session.tier.recommended": {
 		"length": "11 characters in English",
 		"maxCells": 32,
-		"note": "Context: desktop Radient Cloud (tier.recommended). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"note": "Badge shown on the desktop Cheaper compute-speed option only, never on Faster.",
 		"placeholders": {},
 		"role": "Radient Cloud surface label or message (tier.recommended) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
 		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
