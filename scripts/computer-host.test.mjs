@@ -512,6 +512,90 @@ test("macOS staging verifies codesign + cdhash atomically and rejects tampered b
 	}
 });
 
+test("Linux staging copies the bundled binary to the per-user path and restages on version or digest change", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const bundled = join(
+				dir,
+				"resources",
+				"computer",
+				"local-operator-computer",
+			);
+			mkdirSync(dirname(bundled), { recursive: true });
+			writeFileSync(bundled, "#!/bin/sh\necho v1\n");
+			chmodSync(bundled, 0o755);
+			const homeDir = join(dir, "home");
+			const expectedStaged = join(
+				homeDir,
+				".local",
+				"share",
+				"lop",
+				"computer",
+				"local-operator-computer",
+			);
+
+			const staged1 = host.stageLinuxCompanion({
+				bundledPath: bundled,
+				appVersion: "0.83.12",
+				home: homeDir,
+			});
+			assert.equal(staged1.updated, true);
+			assert.equal(staged1.stagedPath, expectedStaged);
+			assert.equal(
+				readFileSync(staged1.stagedPath, "utf8"),
+				"#!/bin/sh\necho v1\n",
+			);
+			assert.ok(
+				(statSync(staged1.stagedPath).mode & 0o111) !== 0,
+				"staged binary must be executable",
+			);
+
+			// Same binary and app version: no redundant re-copy.
+			const staged2 = host.stageLinuxCompanion({
+				bundledPath: bundled,
+				appVersion: "0.83.12",
+				home: homeDir,
+			});
+			assert.equal(staged2.updated, false);
+
+			// A new app version restages even when the bytes are identical.
+			const staged3 = host.stageLinuxCompanion({
+				bundledPath: bundled,
+				appVersion: "0.83.13",
+				home: homeDir,
+			});
+			assert.equal(staged3.updated, true);
+
+			// Changed bundled bytes restage under the same app version.
+			writeFileSync(bundled, "#!/bin/sh\necho v2\n");
+			const staged4 = host.stageLinuxCompanion({
+				bundledPath: bundled,
+				appVersion: "0.83.13",
+				home: homeDir,
+			});
+			assert.equal(staged4.updated, true);
+			assert.equal(
+				readFileSync(staged4.stagedPath, "utf8"),
+				"#!/bin/sh\necho v2\n",
+			);
+
+			// Missing bundled binary refuses instead of leaving a stale copy behind.
+			assert.throws(
+				() =>
+					host.stageLinuxCompanion({
+						bundledPath: join(dir, "missing"),
+						appVersion: "0.83.13",
+						home: homeDir,
+					}),
+				/not found/,
+			);
+		});
+	} finally {
+		cleanup();
+	}
+});
+
 test("ComputerHostManager enforces private control-key isolation, never leaks controlKey, and preserves V7/V13 on voice relay", async () => {
 	const { host, cleanup } = await loadModules();
 	let companionServer = null;
