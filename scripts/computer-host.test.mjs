@@ -6778,6 +6778,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 			}
 			if (req.url === "/voice/toggle") {
 				h.voiceToggleCalls.push(params);
+				if (h.voiceToggleOverride?.(params, res)) return;
 				if (h.holdDisable && !params.enabled) {
 					h.holdDisable(() => reply(res, env, { enabled: false }));
 					return;
@@ -8359,13 +8360,11 @@ test("Stage B M1: an unclaimed event cannot take ownership of a running capture"
 	});
 });
 
-test("Stage B D1: live probe outage or unsupported fails open to Stage A, while missing relay/session releases the press", async () => {
+test("Stage B D1: unknown or unsupported live support fails open to Stage A, while missing relay/session releases the press", async () => {
 	await withRoutedMic(async (h, press) => {
-		for (const failure of ["503", "reset", "unknown", "unsupported"]) {
+		for (const failure of ["unknown", "unsupported"]) {
 			h.reset();
 			h.probe = (res) => {
-				if (failure === "reset") return res.destroy();
-				if (failure === "503") res.writeHead(503);
 				res.end(
 					JSON.stringify({
 						result: {
@@ -8417,6 +8416,146 @@ test("Stage B D1: live probe outage or unsupported fails open to Stage A, while 
 		h.noRelay = false;
 		h.noSession = false;
 	});
+});
+
+test("Stage B D1: a routed press keeps live through a probe outage after retry, and logs the probe failure", async () => {
+	await withRoutedMic(async (h, press) => {
+		for (const failure of ["503", "403", "reset"]) {
+			h.reset();
+			h.wsConnections.length = 0;
+			h.streamRequests.length = 0;
+			let probeAttempts = 0;
+			h.probe = (res) => {
+				probeAttempts += 1;
+				if (failure === "reset") return res.destroy();
+				res.writeHead(Number(failure), {
+					"content-type": "application/json",
+				});
+				res.end(
+					JSON.stringify({
+						detail: failure === "403" ? "peer_uid_unknown" : "peer_uid_timeout",
+					}),
+				);
+			};
+			const event = press();
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "live" &&
+					h.wsConnections.length === 1 &&
+					h.streamRequests.length === 1,
+				5_000,
+				`live kept after a probe outage (${failure})`,
+			);
+			assert.equal(probeAttempts, 2, `probe retried once on ${failure}`);
+			assert.equal(
+				h.voiceToggleCalls.length,
+				0,
+				`no Stage A downgrade on ${failure}`,
+			);
+			assert.ok(
+				h.warns.some(
+					(line) =>
+						line.includes("live voice probe failed (") &&
+						line.includes("keeping last known live=true"),
+				),
+				`probe failure is logged for ${failure}`,
+			);
+			await h.manager.toggleVoice({
+				enabled: false,
+				bindingId: event.binding_id,
+			});
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().mode === "idle",
+				3_000,
+				`idle after stopping ${failure} live session`,
+			);
+		}
+		h.probe = null;
+	});
+});
+
+test("Stage B D1: a single transient 403 loopback peer-uid refusal on the live probe retries once and opens live", async () => {
+	await withRoutedMic(async (h, press) => {
+		let probeAttempts = 0;
+		h.probe = (res) => {
+			probeAttempts += 1;
+			if (probeAttempts === 1) {
+				// The daemon's peer-uid check could not see our socket's owner yet.
+				res.writeHead(403, { "content-type": "application/json" });
+				res.end(JSON.stringify({ detail: "peer_uid_unknown" }));
+				return;
+			}
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ result: { voice_lock_live_supported: true } }));
+		};
+		const event = press();
+		await waitUntil(
+			() =>
+				h.manager.getVoiceLockLiveState().mode === "live" &&
+				h.wsConnections.length === 1 &&
+				h.streamRequests.length === 1,
+			5_000,
+			"live recovery after a 403 peer-uid refusal",
+		);
+		assert.equal(probeAttempts, 2);
+		assert.equal(h.voiceToggleCalls.length, 0, "no Stage A downgrade");
+		assert.equal(h.streamRequests[0]?.stream_mode, true);
+		await h.manager.toggleVoice({
+			enabled: false,
+			bindingId: event.binding_id,
+		});
+		await waitUntil(
+			() => h.manager.getVoiceLockLiveState().mode === "idle",
+			3_000,
+		);
+	});
+});
+
+test("Stage B D1: a routed press whose probe failed with no live reading falls back to Stage A with a warning and a retry note", async () => {
+	await withRoutedMic(async (h, press) => {
+		let probeAttempts = 0;
+		h.probe = (res) => {
+			probeAttempts += 1;
+			res.writeHead(503, { "content-type": "application/json" });
+			res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+		};
+		press();
+		await waitUntil(
+			() =>
+				h.voiceToggleCalls.some(
+					(p) => p.enabled === true && p.stream_mode === false,
+				),
+			5_000,
+			"Stage A fallback after a probe outage with no live reading",
+		);
+		assert.ok(probeAttempts >= 2, "the probe retried before giving up");
+		assert.equal(h.wsConnections.length, 0);
+		assert.equal(h.manager.getVoiceLockLiveState().mode, "stage_a_fallback");
+		assert.ok(
+			h.warns.some(
+				(line) =>
+					line.includes("live voice probe failed (http_503)") &&
+					line.includes("keeping last known live=false"),
+			),
+			"the probe failure is logged",
+		);
+		assert.ok(
+			h.warns.some((line) =>
+				line.includes(
+					"routed voice press falling back to Stage A (live probe failed: http_503)",
+				),
+			),
+			"the Stage A fallback decision is logged",
+		);
+		await waitUntil(
+			() =>
+				h.cueCalls.some(
+					(c) => c.cue === "refused" && c.code === "live_unavailable",
+				),
+			3_000,
+			"a retry note is posted instead of dropping the press silently",
+		);
+	}, false);
 });
 
 test("Stage B D1: single transient 503 or socket reset on live probe retries once and opens Live instead of downgrading to Stage A", async () => {
@@ -8581,6 +8720,7 @@ test("Stage B D1: caller cancel/revoke during live probe or retry backoff aborts
 			assert.deepEqual(result, {
 				liveSupported: null,
 				activeSlotSessionId: null,
+				failure: "aborted",
 			});
 			assert.ok(
 				abortedAt > 0 && abortReturnMs < 80,
@@ -12336,6 +12476,38 @@ test("Voice cold start: unknown live support fails open smoothly to Stage A with
 		assert.deepEqual(h.wsConnections, []);
 		assert.deepEqual(h.notices, []);
 		assert.deepEqual(h.cueCalls, []);
+	});
+});
+
+test("Voice cold start: a live hand-off whose Stage A fallback also fails posts a retry note instead of staying silent", async () => {
+	await withRoutedMic(async (h) => {
+		h.voiceToggleOverride = (params, res) => {
+			if (params.enabled === false) return false;
+			res.writeHead(500, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					ok: false,
+					error: { code: "synthetic_refused", message: "synthetic" },
+				}),
+			);
+			return true;
+		};
+		h.manager.createWebSocket = () => {
+			throw new Error("synthetic startup transport failure");
+		};
+		const result = await h.manager.toggleVoice({
+			enabled: true,
+			bindingId: "handoff-failed",
+		});
+		assert.equal(result.enabled, false);
+		await waitUntil(
+			() =>
+				h.cueCalls.some(
+					(c) => c.cue === "refused" && c.code === "live_unavailable",
+				),
+			3_000,
+			"retry note posted when neither live nor Stage A comes up",
+		);
 	});
 });
 
