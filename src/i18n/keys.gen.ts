@@ -221,6 +221,7 @@ import arUiTeamBridgeApprovals from "./catalogues/ar/ui.teamBridge.approvals.jso
 import arUiTeamBridgeArchive from "./catalogues/ar/ui.teamBridge.archive.json";
 import arUiTeamBridgeEdit from "./catalogues/ar/ui.teamBridge.edit.json";
 import arUiTeamBridgeHolds from "./catalogues/ar/ui.teamBridge.holds.json";
+import arUiTeamBridgeHoldsApproveBatch from "./catalogues/ar/ui.teamBridge.holdsApproveBatch.json";
 import arUiTeamBridgeHoldsBatch from "./catalogues/ar/ui.teamBridge.holdsBatch.json";
 import arUiTeamBridge from "./catalogues/ar/ui.teamBridge.json";
 import arUiTeamBridgeLeave from "./catalogues/ar/ui.teamBridge.leave.json";
@@ -650,6 +651,7 @@ import esUiTeamBridgeApprovals from "./catalogues/es/ui.teamBridge.approvals.jso
 import esUiTeamBridgeArchive from "./catalogues/es/ui.teamBridge.archive.json";
 import esUiTeamBridgeEdit from "./catalogues/es/ui.teamBridge.edit.json";
 import esUiTeamBridgeHolds from "./catalogues/es/ui.teamBridge.holds.json";
+import esUiTeamBridgeHoldsApproveBatch from "./catalogues/es/ui.teamBridge.holdsApproveBatch.json";
 import esUiTeamBridgeHoldsBatch from "./catalogues/es/ui.teamBridge.holdsBatch.json";
 import esUiTeamBridge from "./catalogues/es/ui.teamBridge.json";
 import esUiTeamBridgeLeave from "./catalogues/es/ui.teamBridge.leave.json";
@@ -864,6 +866,7 @@ import frUiTeamBridgeApprovals from "./catalogues/fr/ui.teamBridge.approvals.jso
 import frUiTeamBridgeArchive from "./catalogues/fr/ui.teamBridge.archive.json";
 import frUiTeamBridgeEdit from "./catalogues/fr/ui.teamBridge.edit.json";
 import frUiTeamBridgeHolds from "./catalogues/fr/ui.teamBridge.holds.json";
+import frUiTeamBridgeHoldsApproveBatch from "./catalogues/fr/ui.teamBridge.holdsApproveBatch.json";
 import frUiTeamBridgeHoldsBatch from "./catalogues/fr/ui.teamBridge.holdsBatch.json";
 import frUiTeamBridge from "./catalogues/fr/ui.teamBridge.json";
 import frUiTeamBridgeLeave from "./catalogues/fr/ui.teamBridge.leave.json";
@@ -1078,6 +1081,7 @@ import hiUiTeamBridgeApprovals from "./catalogues/hi/ui.teamBridge.approvals.jso
 import hiUiTeamBridgeArchive from "./catalogues/hi/ui.teamBridge.archive.json";
 import hiUiTeamBridgeEdit from "./catalogues/hi/ui.teamBridge.edit.json";
 import hiUiTeamBridgeHolds from "./catalogues/hi/ui.teamBridge.holds.json";
+import hiUiTeamBridgeHoldsApproveBatch from "./catalogues/hi/ui.teamBridge.holdsApproveBatch.json";
 import hiUiTeamBridgeHoldsBatch from "./catalogues/hi/ui.teamBridge.holdsBatch.json";
 import hiUiTeamBridge from "./catalogues/hi/ui.teamBridge.json";
 import hiUiTeamBridgeLeave from "./catalogues/hi/ui.teamBridge.leave.json";
@@ -1292,6 +1296,7 @@ import koUiTeamBridgeApprovals from "./catalogues/ko/ui.teamBridge.approvals.jso
 import koUiTeamBridgeArchive from "./catalogues/ko/ui.teamBridge.archive.json";
 import koUiTeamBridgeEdit from "./catalogues/ko/ui.teamBridge.edit.json";
 import koUiTeamBridgeHolds from "./catalogues/ko/ui.teamBridge.holds.json";
+import koUiTeamBridgeHoldsApproveBatch from "./catalogues/ko/ui.teamBridge.holdsApproveBatch.json";
 import koUiTeamBridgeHoldsBatch from "./catalogues/ko/ui.teamBridge.holdsBatch.json";
 import koUiTeamBridge from "./catalogues/ko/ui.teamBridge.json";
 import koUiTeamBridgeLeave from "./catalogues/ko/ui.teamBridge.leave.json";
@@ -1506,6 +1511,7 @@ import ptUiTeamBridgeApprovals from "./catalogues/pt/ui.teamBridge.approvals.jso
 import ptUiTeamBridgeArchive from "./catalogues/pt/ui.teamBridge.archive.json";
 import ptUiTeamBridgeEdit from "./catalogues/pt/ui.teamBridge.edit.json";
 import ptUiTeamBridgeHolds from "./catalogues/pt/ui.teamBridge.holds.json";
+import ptUiTeamBridgeHoldsApproveBatch from "./catalogues/pt/ui.teamBridge.holdsApproveBatch.json";
 import ptUiTeamBridgeHoldsBatch from "./catalogues/pt/ui.teamBridge.holdsBatch.json";
 import ptUiTeamBridge from "./catalogues/pt/ui.teamBridge.json";
 import ptUiTeamBridgeLeave from "./catalogues/pt/ui.teamBridge.leave.json";
@@ -1720,6 +1726,7 @@ import ruUiTeamBridgeApprovals from "./catalogues/ru/ui.teamBridge.approvals.jso
 import ruUiTeamBridgeArchive from "./catalogues/ru/ui.teamBridge.archive.json";
 import ruUiTeamBridgeEdit from "./catalogues/ru/ui.teamBridge.edit.json";
 import ruUiTeamBridgeHolds from "./catalogues/ru/ui.teamBridge.holds.json";
+import ruUiTeamBridgeHoldsApproveBatch from "./catalogues/ru/ui.teamBridge.holdsApproveBatch.json";
 import ruUiTeamBridgeHoldsBatch from "./catalogues/ru/ui.teamBridge.holdsBatch.json";
 import ruUiTeamBridge from "./catalogues/ru/ui.teamBridge.json";
 import ruUiTeamBridgeLeave from "./catalogues/ru/ui.teamBridge.leave.json";
@@ -1934,6 +1941,7 @@ import ukUiTeamBridgeApprovals from "./catalogues/uk/ui.teamBridge.approvals.jso
 import ukUiTeamBridgeArchive from "./catalogues/uk/ui.teamBridge.archive.json";
 import ukUiTeamBridgeEdit from "./catalogues/uk/ui.teamBridge.edit.json";
 import ukUiTeamBridgeHolds from "./catalogues/uk/ui.teamBridge.holds.json";
+import ukUiTeamBridgeHoldsApproveBatch from "./catalogues/uk/ui.teamBridge.holdsApproveBatch.json";
 import ukUiTeamBridgeHoldsBatch from "./catalogues/uk/ui.teamBridge.holdsBatch.json";
 import ukUiTeamBridge from "./catalogues/uk/ui.teamBridge.json";
 import ukUiTeamBridgeLeave from "./catalogues/uk/ui.teamBridge.leave.json";
@@ -2148,6 +2156,7 @@ import urUiTeamBridgeApprovals from "./catalogues/ur/ui.teamBridge.approvals.jso
 import urUiTeamBridgeArchive from "./catalogues/ur/ui.teamBridge.archive.json";
 import urUiTeamBridgeEdit from "./catalogues/ur/ui.teamBridge.edit.json";
 import urUiTeamBridgeHolds from "./catalogues/ur/ui.teamBridge.holds.json";
+import urUiTeamBridgeHoldsApproveBatch from "./catalogues/ur/ui.teamBridge.holdsApproveBatch.json";
 import urUiTeamBridgeHoldsBatch from "./catalogues/ur/ui.teamBridge.holdsBatch.json";
 import urUiTeamBridge from "./catalogues/ur/ui.teamBridge.json";
 import urUiTeamBridgeLeave from "./catalogues/ur/ui.teamBridge.leave.json";
@@ -2362,6 +2371,7 @@ import viUiTeamBridgeApprovals from "./catalogues/vi/ui.teamBridge.approvals.jso
 import viUiTeamBridgeArchive from "./catalogues/vi/ui.teamBridge.archive.json";
 import viUiTeamBridgeEdit from "./catalogues/vi/ui.teamBridge.edit.json";
 import viUiTeamBridgeHolds from "./catalogues/vi/ui.teamBridge.holds.json";
+import viUiTeamBridgeHoldsApproveBatch from "./catalogues/vi/ui.teamBridge.holdsApproveBatch.json";
 import viUiTeamBridgeHoldsBatch from "./catalogues/vi/ui.teamBridge.holdsBatch.json";
 import viUiTeamBridge from "./catalogues/vi/ui.teamBridge.json";
 import viUiTeamBridgeLeave from "./catalogues/vi/ui.teamBridge.leave.json";
@@ -2576,6 +2586,7 @@ import zhCNUiTeamBridgeApprovals from "./catalogues/zh-CN/ui.teamBridge.approval
 import zhCNUiTeamBridgeArchive from "./catalogues/zh-CN/ui.teamBridge.archive.json";
 import zhCNUiTeamBridgeEdit from "./catalogues/zh-CN/ui.teamBridge.edit.json";
 import zhCNUiTeamBridgeHolds from "./catalogues/zh-CN/ui.teamBridge.holds.json";
+import zhCNUiTeamBridgeHoldsApproveBatch from "./catalogues/zh-CN/ui.teamBridge.holdsApproveBatch.json";
 import zhCNUiTeamBridgeHoldsBatch from "./catalogues/zh-CN/ui.teamBridge.holdsBatch.json";
 import zhCNUiTeamBridge from "./catalogues/zh-CN/ui.teamBridge.json";
 import zhCNUiTeamBridgeLeave from "./catalogues/zh-CN/ui.teamBridge.leave.json";
@@ -3015,6 +3026,7 @@ export const bundledCatalogues: Readonly<
 		...arUiTeamBridgeArchive,
 		...arUiTeamBridgeEdit,
 		...arUiTeamBridgeHolds,
+		...arUiTeamBridgeHoldsApproveBatch,
 		...arUiTeamBridgeHoldsBatch,
 		...arUiTeamBridge,
 		...arUiTeamBridgeLeave,
@@ -3232,6 +3244,7 @@ export const bundledCatalogues: Readonly<
 		...esUiTeamBridgeArchive,
 		...esUiTeamBridgeEdit,
 		...esUiTeamBridgeHolds,
+		...esUiTeamBridgeHoldsApproveBatch,
 		...esUiTeamBridgeHoldsBatch,
 		...esUiTeamBridge,
 		...esUiTeamBridgeLeave,
@@ -3448,6 +3461,7 @@ export const bundledCatalogues: Readonly<
 		...frUiTeamBridgeArchive,
 		...frUiTeamBridgeEdit,
 		...frUiTeamBridgeHolds,
+		...frUiTeamBridgeHoldsApproveBatch,
 		...frUiTeamBridgeHoldsBatch,
 		...frUiTeamBridge,
 		...frUiTeamBridgeLeave,
@@ -3664,6 +3678,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiTeamBridgeArchive,
 		...hiUiTeamBridgeEdit,
 		...hiUiTeamBridgeHolds,
+		...hiUiTeamBridgeHoldsApproveBatch,
 		...hiUiTeamBridgeHoldsBatch,
 		...hiUiTeamBridge,
 		...hiUiTeamBridgeLeave,
@@ -3880,6 +3895,7 @@ export const bundledCatalogues: Readonly<
 		...koUiTeamBridgeArchive,
 		...koUiTeamBridgeEdit,
 		...koUiTeamBridgeHolds,
+		...koUiTeamBridgeHoldsApproveBatch,
 		...koUiTeamBridgeHoldsBatch,
 		...koUiTeamBridge,
 		...koUiTeamBridgeLeave,
@@ -4096,6 +4112,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiTeamBridgeArchive,
 		...ptUiTeamBridgeEdit,
 		...ptUiTeamBridgeHolds,
+		...ptUiTeamBridgeHoldsApproveBatch,
 		...ptUiTeamBridgeHoldsBatch,
 		...ptUiTeamBridge,
 		...ptUiTeamBridgeLeave,
@@ -4312,6 +4329,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiTeamBridgeArchive,
 		...ruUiTeamBridgeEdit,
 		...ruUiTeamBridgeHolds,
+		...ruUiTeamBridgeHoldsApproveBatch,
 		...ruUiTeamBridgeHoldsBatch,
 		...ruUiTeamBridge,
 		...ruUiTeamBridgeLeave,
@@ -4528,6 +4546,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiTeamBridgeArchive,
 		...ukUiTeamBridgeEdit,
 		...ukUiTeamBridgeHolds,
+		...ukUiTeamBridgeHoldsApproveBatch,
 		...ukUiTeamBridgeHoldsBatch,
 		...ukUiTeamBridge,
 		...ukUiTeamBridgeLeave,
@@ -4744,6 +4763,7 @@ export const bundledCatalogues: Readonly<
 		...urUiTeamBridgeArchive,
 		...urUiTeamBridgeEdit,
 		...urUiTeamBridgeHolds,
+		...urUiTeamBridgeHoldsApproveBatch,
 		...urUiTeamBridgeHoldsBatch,
 		...urUiTeamBridge,
 		...urUiTeamBridgeLeave,
@@ -4960,6 +4980,7 @@ export const bundledCatalogues: Readonly<
 		...viUiTeamBridgeArchive,
 		...viUiTeamBridgeEdit,
 		...viUiTeamBridgeHolds,
+		...viUiTeamBridgeHoldsApproveBatch,
 		...viUiTeamBridgeHoldsBatch,
 		...viUiTeamBridge,
 		...viUiTeamBridgeLeave,
@@ -5176,6 +5197,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiTeamBridgeArchive,
 		...zhCNUiTeamBridgeEdit,
 		...zhCNUiTeamBridgeHolds,
+		...zhCNUiTeamBridgeHoldsApproveBatch,
 		...zhCNUiTeamBridgeHoldsBatch,
 		...zhCNUiTeamBridge,
 		...zhCNUiTeamBridgeLeave,

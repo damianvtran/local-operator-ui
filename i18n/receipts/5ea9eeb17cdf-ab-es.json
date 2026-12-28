@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "auditor": {
+    "agent": "i18n-auditor",
+    "role": "independent translation auditor (team lopdev); authored or edited none of the reviewed copy",
+    "team": "lopdev",
+    "harness": "Local Operator",
+    "session": "5ea9eeb17cdf",
+    "instance": "5ea9eeb17cdf-ab-es",
+    "model": "deepseek/deepseek-flash",
+    "actual_model": "deepseek/deepseek-flash",
+    "actual_model_source": "Harness session header for this run reports 'Model: deepseek/deepseek-flash'; no fallback selected or observed.",
+    "fallback": null,
+    "independent_from_translator": true,
+    "independence_basis": "Separate i18n-auditor agent run launched by the lopdev manager; i18n-translator wrote the 11 target files in another agent run (job 38e016d94db7, model deepseek/deepseek-flash confirmed by the manager). This auditor edited no catalogue, context sidecar, English source or keys.gen.ts; it wrote only receipts, evidence records and ledger rows."
+  },
+  "agent": "i18n-auditor",
+  "instance": "5ea9eeb17cdf-ab-es",
+  "model": "deepseek/deepseek-flash",
+  "date": "2026-12-28",
+  "locale": "es",
+  "namespace": "ui.teamBridge.holdsApproveBatch",
+  "branch": "feat/team-bridge-approve-all",
+  "head": "e6368ca3b1062831a1b73c32cae6c3fbe9bf3052",
+  "pr": 2789,
+  "status": "passed",
+  "sha256": {
+    "en": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+    "es": "925170a4c518267a90941b210dd35e2a697ff1cf07d0a7f6735bccd35068a19c"
+  },
+  "en_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+  "source_sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9",
+  "target_sha256": "925170a4c518267a90941b210dd35e2a697ff1cf07d0a7f6735bccd35068a19c",
+  "context_sha256": "ca1987ba69165fb3332399d04332cbe31f504673c50b74f064904c511c18e971",
+  "findings": [],
+  "keys_audited": 7,
+  "scope": "New namespace ui.teamBridge.holdsApproveBatch: all 7 keys in es audited against the English source and context sidecar; Deliver terminology cross-checked against ui.teamBridge.holds and Dismiss/Discard wording absence checked against sibling ui.teamBridge.holdsBatch.",
+  "method": "Independent native-speaker review of all 7 values plus mechanical checks (key parity, placeholders, ICU parse, bidi scan) and the repository i18n validators; verdict passed with zero findings.",
+  "report": "i18n/audits/evidence/es/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-es/report.md"
+}

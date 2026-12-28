@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "الموافقة على الكل…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "تسليم الرسائل المدرجة (العدد: {count})؟ لا يشمل ذلك سوى الرسائل المدرجة أدناه، لا الرسائل التي ستصل لاحقًا. سيقرأ وكيلك كل رسالة وقد يتصرف بناءً عليها. يُسجَّل كل تسليم على هذا الجهاز ولا يمكن التراجع عنه.",
+	"ui.teamBridge.holdsApproveBatch.submit": "تسليم الرسائل المدرجة ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "الرسائل التي تمت معالجتها: {done} من {total}.",
+	"ui.teamBridge.holdsApproveBatch.result": "المسجَّل على هذا الجهاز: {succeeded}. غير المؤكد: {failed}. تبقى السجلات غير المؤكدة في هذه القائمة. لا تشمل النتيجة الرسائل التي وصلت لاحقًا.",
+	"ui.teamBridge.holdsApproveBatch.retry": "إعادة محاولة الرسائل الفاشلة…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "تم تسجيل التسليم على هذا الجهاز."
+}

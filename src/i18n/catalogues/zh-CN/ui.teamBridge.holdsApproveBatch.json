@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "全部批准……",
+	"ui.teamBridge.holdsApproveBatch.confirm": "要送达列出的消息（数量：{count}）吗？仅包含下方列出的消息，不包含新收到的消息。你的智能体将阅读每条消息并可能据此行动。每次送达都会记录在此设备上，且无法撤销。",
+	"ui.teamBridge.holdsApproveBatch.submit": "送达列出的消息（{count}）",
+	"ui.teamBridge.holdsApproveBatch.progress": "已处理消息：{done}，共{total}。",
+	"ui.teamBridge.holdsApproveBatch.result": "已在此设备上记录：{succeeded}。未确认：{failed}。未获确认的记录仍保留在此列表中。不包含新收到的消息。",
+	"ui.teamBridge.holdsApproveBatch.retry": "重试失败的消息……",
+	"ui.teamBridge.holdsApproveBatch.recorded": "已在此设备上记录送达。"
+}
