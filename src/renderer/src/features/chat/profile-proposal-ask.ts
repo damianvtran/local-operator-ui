@@ -115,6 +115,47 @@ export const parseProfileProposalCard = (
 	};
 };
 
+/**
+ * Every profile proposal id bound to a gate, for cross-surface list updates when
+ * the gate is answered in chat:
+ *
+ * 1. `profile_proposal_ids` from cores that publish structured ids (including
+ *    multi-proposal batch cards whose headline matches no single-id regex), then
+ * 2. the single-id card parsed from `detail` (after lifting a leading
+ *    `bridge_notice` line out of it, the way `splitApprovalBridgeNotice` does)
+ *    or from `title`, reusing `parseProfileProposalCard` rather than a second
+ *    copy of the regex.
+ */
+const LEADING_NEWLINE_RE = /^\r?\n/;
+
+export const proposalIdsForGate = (gate: {
+	detail?: string | null;
+	title?: string | null;
+	bridge_notice?: string | null;
+	profile_proposal_ids?: readonly string[] | null;
+}): string[] => {
+	const ids: string[] = [];
+	const seen = new Set<string>();
+	const add = (value: unknown) => {
+		if (typeof value === "string" && value.length > 0 && !seen.has(value)) {
+			seen.add(value);
+			ids.push(value);
+		}
+	};
+	for (const id of gate.profile_proposal_ids ?? []) add(id);
+	const rawDetail = gate.detail ?? "";
+	const notice = gate.bridge_notice;
+	const detail =
+		notice && rawDetail.startsWith(notice)
+			? rawDetail.slice(notice.length).replace(LEADING_NEWLINE_RE, "")
+			: rawDetail;
+	const card =
+		parseProfileProposalCard(detail) ??
+		parseProfileProposalCard(gate.title ?? null);
+	if (card) add(card.id);
+	return ids;
+};
+
 /** The first text that carries a proposal card, or `null`. */
 export const profileProposalOf = (
 	...texts: Array<string | null | undefined>

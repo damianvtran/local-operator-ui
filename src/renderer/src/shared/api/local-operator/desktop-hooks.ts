@@ -1277,6 +1277,18 @@ export type DesktopFeature =
 	 * no proposal panel, no "Review in Agents" link - today's UI unchanged.
 	 */
 	| "profile_proposals"
+	/**
+	 * One-call profile proposal decisions (`features.profile_proposal_batch`):
+	 * `POST /v1/desktop/profile-proposals/batch`. Absent on older cores -> the
+	 * Agents bulk buttons fall back to per-item accept/reject calls.
+	 */
+	| "profile_proposal_batch"
+	/**
+	 * One-call batch gate answers (`features.session_answer_batch`):
+	 * `POST /v1/desktop/sessions/{session_id}/answers/batch`. Absent on older
+	 * cores -> chat `Approve all` / `Deny all` keeps the sequential loop.
+	 */
+	| "session_answer_batch"
 	/*
 	 * AIDA'S CONTROL PLANE (`features.aida`): the read and the control op the
 	 * sidebar's row and the composer's `/aida` share. ITS OWN KEY rather than a

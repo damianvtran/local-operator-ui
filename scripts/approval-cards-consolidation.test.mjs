@@ -105,7 +105,7 @@ const bundle = await build({
 			'export { askBarClaimsExternalDigitKey } from "./src/renderer/src/features/chat/components/asks/ask-bar-model";',
 			'export { AskBar } from "./src/renderer/src/features/chat/components/asks/ask-bar";',
 			'export { askQueueView, pendingApprovalGates } from "./src/renderer/src/features/chat/ask-queue";',
-			'export { answerForGateKey, answerGateBatch, createSendLock, gateKeyOf, isApprovalStillPendingError, runApprovalBatchAnswer } from "./src/renderer/src/features/chat/ask-answer";',
+			'export { answerForGateKey, answerGateBatch, answerGateOption, createSendLock, gateKeyOf, isApprovalStillPendingError, runApprovalBatchAnswer } from "./src/renderer/src/features/chat/ask-answer"; export { proposalIdsForGate } from "./src/renderer/src/features/chat/profile-proposal-ask";',
 			'export { DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api";',
 			'export { QuestionDock, questionDockHint } from "./src/renderer/src/features/chat/components/trace/question-dock";',
 			'export { registerComposerFocus } from "./src/renderer/src/features/chat/composer-field";',
@@ -904,6 +904,389 @@ test("answerGateBatch: FIFO snapshot, late-arrival exclusion, single lock, 422/4
 	assert.equal(resNet.status, "partial");
 	assert.equal(resNet.failedRequestId, "b1");
 	assert.equal(resNet.done, 0);
+});
+
+test("proposalIdsForGate: structured ids first plus card fallback with bridge_notice stripped", () => {
+	const ids = M.proposalIdsForGate({
+		profile_proposal_ids: [
+			"pp_1111111111111111",
+			"pp_2222222222222222",
+			"pp_1111111111111111",
+		],
+		bridge_notice: "Bridge warning line",
+		detail:
+			"Bridge warning line\nApply proposal pp_3333333333333333 to team 'alpha'?\nChanges: a",
+	});
+	assert.deepEqual(ids, [
+		"pp_1111111111111111",
+		"pp_2222222222222222",
+		"pp_3333333333333333",
+	]);
+	assert.deepEqual(
+		M.proposalIdsForGate({
+			title: "Apply proposal pp_4444444444444444 to agent 'scout'?",
+			detail: "body",
+		}),
+		["pp_4444444444444444"],
+	);
+	assert.deepEqual(M.proposalIdsForGate({ title: "bash", detail: "ls" }), []);
+});
+
+test("answerGateBatch with sendBatch: ONE batch call, verdict boolean, proposal callback; fallback on 404", async () => {
+	const g1 = makeGate({
+		request_id: "sb-1",
+		kind: "approval",
+		bridge_notice: "Team Bridge warning",
+		detail:
+			"Team Bridge warning\nApply proposal pp_aaaaaaaaaaaaaaaa to team 'alpha'?",
+	});
+	const g2 = makeGate({
+		request_id: "sb-2",
+		kind: "approval",
+		detail: "Apply 2 proposals: pp_bbbbbbbbbbbbbbbb, pp_cccccccccccccc?",
+		profile_proposal_ids: ["pp_bbbbbbbbbbbbbbbb", "pp_cccccccccccccc"],
+	});
+	const batchCalls = [];
+	const singleCalls = [];
+	const notified = [];
+	const progress = [];
+	const lock = M.createSendLock();
+	const outcome = await M.answerGateBatch(
+		{
+			gates: [g1, g2, g2, makeGate({ request_id: "ask-1", kind: "ask" })],
+			sessionId: "sess-1",
+			epoch: "epoch-9",
+			verdict: false,
+			lock,
+			onProgress: (done, total) => progress.push([done, total]),
+			sendBatch: async (input) => {
+				batchCalls.push(input);
+				return {
+					epoch: "epoch-9",
+					answered: 2,
+					results: [
+						{ request_id: "sb-1", ok: true, status: 200 },
+						{ request_id: "sb-2", ok: true, status: 200 },
+					],
+				};
+			},
+			onProposalsAnswered: (ids) => notified.push(ids),
+		},
+		async (req) => singleCalls.push(req),
+	);
+	assert.deepEqual(outcome, { status: "sent", done: 2, total: 2 });
+	assert.equal(batchCalls.length, 1, "exactly ONE batch invocation");
+	assert.deepEqual(batchCalls[0], {
+		sessionId: "sess-1",
+		epoch: "epoch-9",
+		requestIds: ["sb-1", "sb-2"],
+		verdict: false,
+	});
+	assert.equal(singleCalls.length, 0, "zero per-item sends when batch answers");
+	assert.deepEqual(notified, [
+		["pp_aaaaaaaaaaaaaaaa", "pp_bbbbbbbbbbbbbbbb", "pp_cccccccccccccc"],
+	]);
+	assert.deepEqual(progress, [
+		[0, 2],
+		[2, 2],
+	]);
+	assert.equal(lock.held, false);
+
+	// 404 from batch route -> falls back to sequential loop for the snapshot.
+	const fallbackSingle = [];
+	let fallbackBatchCount = 0;
+	const fbOutcome = await M.answerGateBatch(
+		{
+			gates: [g1, g2],
+			sessionId: "sess-1",
+			epoch: "epoch-9",
+			verdict: true,
+			lock: M.createSendLock(),
+			sendBatch: async () => {
+				fallbackBatchCount += 1;
+				throw new M.DesktopControlError(404, "Not found");
+			},
+		},
+		async (req) => {
+			fallbackSingle.push(req.requestId);
+		},
+	);
+	assert.equal(fallbackBatchCount, 1);
+	assert.deepEqual(fallbackSingle, ["sb-1", "sb-2"]);
+	assert.deepEqual(fbOutcome, { status: "sent", done: 2, total: 2 });
+});
+
+test("runApprovalBatchAnswer with sendBatch partial: failed gates stay interactive, answered held until SSE, partial_refusal shown", async () => {
+	const g1 = makeGate({
+		request_id: "p-1",
+		detail: "Apply proposal pp_1111111111111111 to agent 'one'?",
+	});
+	const g2 = makeGate({
+		request_id: "p-2",
+		profile_proposal_ids: ["pp_2222222222222222"],
+		detail: "Apply proposal pp_2222222222222222 to agent 'two'?",
+	});
+	const g3 = makeGate({
+		request_id: "p-3",
+		title: "bash",
+		detail: "rm -rf build",
+	});
+	let state = null;
+	const batchStatus = [];
+	const selected = [];
+	const notified = [];
+	let singleSends = 0;
+	const outcome = await M.runApprovalBatchAnswer(
+		{
+			gates: [g1, g2, g3],
+			sessionId: "sess-p",
+			epoch: "epoch-p",
+			verdict: true,
+			lock: M.createSendLock(),
+			fallbackErrorMessage: "Request failed",
+			setAnswerState: (s) => {
+				state = s;
+			},
+			setBatchStatus: (s) => batchStatus.push(s),
+			onSelectFailedGate: (c) => selected.push(c),
+			sendBatch: async () => ({
+				epoch: "epoch-p",
+				answered: 1,
+				results: [
+					{ request_id: "p-1", ok: true },
+					{
+						request_id: "p-2",
+						ok: false,
+						status: 422,
+						code: "approval_detail_review_required",
+						detail: "Review changes before approving.",
+					},
+					{
+						request_id: "p-3",
+						ok: false,
+						status: 503,
+						detail: "Backend unavailable",
+					},
+				],
+			}),
+			onProposalsAnswered: (ids) => notified.push(ids),
+		},
+		async () => {
+			singleSends += 1;
+		},
+	);
+	assert.equal(outcome.status, "partial");
+	assert.equal(outcome.done, 1);
+	assert.equal(outcome.total, 3);
+	assert.equal(outcome.failedRequestId, "p-2");
+	assert.equal(singleSends, 0);
+	assert.ok(batchStatus.some((s) => s && s.done === 0 && s.total === 3));
+	assert.ok(
+		batchStatus.some((s) => s && s.done === 1 && s.total === 3),
+		"final progress reports okCount",
+	);
+	assert.equal(batchStatus.at(-1), null);
+	assert.deepEqual(selected, [{ index: 1, requestId: "p-2" }]);
+	assert.deepEqual(
+		notified,
+		[["pp_1111111111111111"]],
+		"only confirmed gates optimistically drop their proposal ids",
+	);
+
+	const k1 = M.gateKeyOf(g1);
+	const k2 = M.gateKeyOf(g2);
+	const k3 = M.gateKeyOf(g3);
+	const failedAnswer = M.answerForGateKey(state, k2);
+	assert.equal(
+		failedAnswer.keepInteractive,
+		true,
+		"failed gate stays interactive",
+	);
+	assert.match(failedAnswer.refused, /Review changes before approving\./);
+	assert.match(
+		failedAnswer.refused,
+		/1 of 3/,
+		"partial refusal sentence surfaces done/total",
+	);
+	const otherFailed = M.answerForGateKey(state, k3);
+	assert.equal(
+		otherFailed.keepInteractive,
+		true,
+		"second failed gate also interactive",
+	);
+	const succeededAnswer = M.answerForGateKey(state, k1);
+	assert.equal(
+		succeededAnswer.keepInteractive,
+		false,
+		"answered gate held disabled until SSE removes it",
+	);
+	assert.equal(succeededAnswer.refused, null);
+});
+
+test("answerGateOption proposal sync: approves and denies notify ids, failures and non-proposals do not", async () => {
+	const cardGate = makeGate({
+		request_id: "opt-1",
+		detail: "Apply proposal pp_1234567890abcdef to agent 'scout'?",
+	});
+	const structuredGate = makeGate({
+		request_id: "opt-2",
+		profile_proposal_ids: ["pp_fedcba0987654321"],
+	});
+	for (const [label, gate, expectedIds] of [
+		["Approve", cardGate, ["pp_1234567890abcdef"]],
+		["Deny", cardGate, ["pp_1234567890abcdef"]],
+		["Approve", structuredGate, ["pp_fedcba0987654321"]],
+		["Deny", structuredGate, ["pp_fedcba0987654321"]],
+	]) {
+		const calls = [];
+		const outcome = await M.answerGateOption(
+			{
+				gate,
+				sessionId: "s",
+				epoch: "e",
+				label,
+				lock: M.createSendLock(),
+				onProposalsAnswered: (ids) => calls.push(ids),
+			},
+			async () => ({}),
+		);
+		assert.deepEqual(outcome, { status: "sent" });
+		assert.deepEqual(calls, [expectedIds]);
+	}
+	// Failed send never notifies.
+	const failCalls = [];
+	await M.answerGateOption(
+		{
+			gate: cardGate,
+			sessionId: "s",
+			epoch: "e",
+			label: "Approve",
+			lock: M.createSendLock(),
+			onProposalsAnswered: (ids) => failCalls.push(ids),
+		},
+		async () => {
+			throw new Error("network down");
+		},
+	);
+	assert.equal(failCalls.length, 0);
+});
+
+test("D3: multi-failure batch gives EVERY failed key non-null own refusal and keeps succeeded keys held cleanly", async () => {
+	const g1 = makeGate({ request_id: "mf-ok1" });
+	const g2 = makeGate({ request_id: "mf-f1" });
+	const g3 = makeGate({ request_id: "mf-f2" });
+	const g4 = makeGate({ request_id: "mf-ok2" });
+	let state = null;
+	const outcome = await M.runApprovalBatchAnswer(
+		{
+			gates: [g1, g2, g3, g4],
+			sessionId: "sess-d3",
+			epoch: "epoch-d3",
+			verdict: true,
+			lock: M.createSendLock(),
+			fallbackErrorMessage: "Request failed",
+			setAnswerState: (s) => {
+				state = s;
+			},
+			setBatchStatus: () => {},
+			onSelectFailedGate: () => {},
+			sendBatch: async () => ({
+				epoch: "epoch-d3",
+				answered: 2,
+				results: [
+					{ request_id: "mf-ok1", ok: true },
+					{
+						request_id: "mf-f1",
+						ok: false,
+						status: 422,
+						code: "approval_detail_review_required",
+						detail: "First detail needs review.",
+					},
+					{
+						request_id: "mf-f2",
+						ok: false,
+						status: 422,
+						code: "approval_detail_review_required",
+						detail: "Second detail differs entirely.",
+					},
+					{ request_id: "mf-ok2", ok: true },
+				],
+			}),
+		},
+		async () => {},
+	);
+	assert.equal(outcome.status, "partial");
+	assert.equal(outcome.done, 2);
+
+	const f1 = M.answerForGateKey(state, M.gateKeyOf(g2));
+	const f2 = M.answerForGateKey(state, M.gateKeyOf(g3));
+	assert.equal(f1?.keepInteractive, true);
+	assert.equal(f1?.sending, false);
+	assert.ok(f1?.refused);
+	assert.equal(f2?.keepInteractive, true);
+	assert.equal(f2?.sending, false);
+	assert.ok(f2?.refused, "sibling failed gate also has non-null refusal");
+	assert.match(f1.refused, /First detail needs review\./);
+	assert.match(f2.refused, /Second detail differs entirely\./);
+	assert.doesNotMatch(
+		f2.refused,
+		/First detail needs review\./,
+		"sibling gets its OWN detail, not the first failure's",
+	);
+
+	for (const okGate of [g1, g4]) {
+		const okProj = M.answerForGateKey(state, M.gateKeyOf(okGate));
+		assert.deepEqual(
+			{
+				sending: okProj.sending,
+				refused: okProj.refused,
+				keepInteractive: okProj.keepInteractive,
+			},
+			{ sending: false, refused: null, keepInteractive: false },
+			"succeeded gate stays held non-interactive with no refusal text",
+		);
+	}
+});
+
+test("R1-n1: proposalIdsForGate throw after lock acquisition still releases lock in finally", async () => {
+	const good1 = makeGate({ request_id: "lk-1" });
+	const bad = makeGate({ request_id: "lk-2", profile_proposal_ids: 42 });
+	const lock = M.createSendLock();
+	await assert.rejects(
+		M.answerGateBatch(
+			{
+				gates: [good1, bad],
+				sessionId: "sess-lk",
+				epoch: "epoch-lk",
+				verdict: true,
+				lock,
+				sendBatch: async () => ({
+					epoch: "epoch-lk",
+					answered: 0,
+					results: [],
+				}),
+			},
+			async () => {},
+		),
+	);
+	assert.equal(
+		lock.held,
+		false,
+		"send lock released even when proposalIdsForGate throws",
+	);
+	// Lock remains usable immediately for a subsequent answer.
+	const outcome = await M.answerGateOption(
+		{
+			gate: good1,
+			sessionId: "sess-lk",
+			epoch: "epoch-lk",
+			label: "Approve",
+			lock,
+		},
+		async () => ({}),
+	);
+	assert.deepEqual(outcome, { status: "sent" });
+	assert.equal(lock.held, false);
 });
 
 /* ------------------------------------------------------------------ */

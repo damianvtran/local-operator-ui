@@ -166726,212 +166726,569 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "589a23deea2feccfc6d7c32a5a99e5020a0ccabcb509dcfebfb72f65f2d45a75",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "30600459d8cb0b0e073d1ceb729d353d7ea3ab7b34591a507f71026b594ab3a3",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "60d5705c2d44-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/60d5705c2d44-fr.json",
+					"receipt_sha256": "90b22e1d2bbc0a1c15a3ec614d226da8d6131f8557d9e0f4cf493433dc83a1bb",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "589a23deea2feccfc6d7c32a5a99e5020a0ccabcb509dcfebfb72f65f2d45a75",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "e88ef9c066d414b4ec88e378a4113ea0065a464549f7175699949befd0fd7a21",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "f314c89e1bc9-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f314c89e1bc9-fr.json",
+							"receipt_sha256": "315f19c8cc9f41b3ef97fcb5feb768cdcfeffa819037a6a5ef378baa84a09bd1",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "b760dcaee6d7ad9652d028bc3cf6774c6f5f487bd7eeb9ac6a0d83d891b886d7",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "3dadeb23d6e53639156b386cdba91d56c0825d7b599edaefde4d27de703f6a00",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "8d83c7776d06-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/8d83c7776d06-es.json",
+					"receipt_sha256": "6584ce6732da8e6ed9eac7cf6d298cec06a80cfcbc38163263d7a19fd6b9b849",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "b760dcaee6d7ad9652d028bc3cf6774c6f5f487bd7eeb9ac6a0d83d891b886d7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "008efa434488003186ccb34a8daeb93fa8238acfec09863aa9cbb58e0af06ca3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "072c7db2a4f9-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/072c7db2a4f9-es.json",
+							"receipt_sha256": "da65f338b1310a9b9e69206d39a444b3fe88509c23b27072cf295d78e5fe11cb",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "9f09319f487cd6df6f2848a3b9df31407d10845e8cfb2c9015dee59fb3997284",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "c46ce561309df525f2d0ae42b47e96e6a8b212f6740c9f71155d3b31e955ceb5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "e6b468939751-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/e6b468939751-zh-CN.json",
+					"receipt_sha256": "684585072c32736326f0e3d6c60a212c4b52dc7774ed3e4e2f4d60d48cc85f24",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "9f09319f487cd6df6f2848a3b9df31407d10845e8cfb2c9015dee59fb3997284",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "39275c297e5b8365fa2adf49257817e7e6dee801bb9f9524b3711fc6431cc42e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "46875fd77a20-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/46875fd77a20-zh-CN.json",
+							"receipt_sha256": "7fb8dbf6c67fdb85ad619f5848d2f172f100e897b99a57df8be3d2832f557e48",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "c7037352b22588b1fc0aae8c0588bffa9c5d156a37b68fc0b6c18af7a6d1880e",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "828444827f21f6c13e09ec1e74d4f313490b5e5e0db5b8074932fd2faa9b8440",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "1d1521fcc4b7-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/1d1521fcc4b7-ru.json",
+					"receipt_sha256": "aff77cc2ee277c69ab289ee5fc3bb77ab19067e357e0746808a0a379492ecdb2",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "c7037352b22588b1fc0aae8c0588bffa9c5d156a37b68fc0b6c18af7a6d1880e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "b1d705bc7422b2ecadffb34c908fbff3c0ef18cdbc9176779cd27ff2ecc8188d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "7abaf5af708c-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7abaf5af708c-ru.json",
+							"receipt_sha256": "683e4c8124b2fcbb3e0b14fee72c95e28ab885f6a9f9d256a2adb719699f6a69",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "c9120c1ffdbbbe13726c2ff13293849c0b0b2cd3e22458896f860f24cd1ada7b",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "bccf04810e7a64c40c7cba3b0da3c9c5a0de2101f05428e08430e94d0680032f",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "41cc3964f603-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/41cc3964f603-vi.json",
+					"receipt_sha256": "19556e432c05f6034af475de3b3b2c1d56d4479ed8e07599464d08e40317c7c9",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "c9120c1ffdbbbe13726c2ff13293849c0b0b2cd3e22458896f860f24cd1ada7b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "6adb5f7517f60725d012d7e7c9085d8933e597f011afee6eb0ab2970c276144a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "cf57e66038ce-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf57e66038ce-vi.json",
+							"receipt_sha256": "a0af4396118453ee0329692d74dcd3f91def7ba7945738e96eab7bf7d8989ed7",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "55a454544a402c80f5c93c880b88cc804ed3a71e4e3a76c200cc88e8630538dc",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "9bad0e89196c55c48ce7f165cafd6462d2802ada271049d859477a2c22f45d27",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "90a871cf7c85-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/90a871cf7c85-ur.json",
+					"receipt_sha256": "ad5c4588bedfc97039c222657ee54612ab4dd7018a0b0bb06589b1658c96f3c9",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "55a454544a402c80f5c93c880b88cc804ed3a71e4e3a76c200cc88e8630538dc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "ec55839465da7fbeb057dadc1a675e954366b1bd7b849893a40c854d8c0fab75",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "112979aa8666-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/112979aa8666-ur.json",
+							"receipt_sha256": "e6a3b84f490dc65a19d7b2a6ca9a37c3427cfd4d8a9559e529bf4d04de48250a",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "61718d7e7e9fc2e693797e6a8b90a9804d1deed8ea5df49c49008d997fe68d6b",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "c6017273c2939021adb3d8ab4bff6f5e6b09e1a01fa8c4b02605ebc568818cc9",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "a25c745a891e-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/a25c745a891e-hi.json",
+					"receipt_sha256": "497adb52ea0b283044a3226c8f7253b6f55e8ebda340d8c7bdc381a3f1fe4717",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "61718d7e7e9fc2e693797e6a8b90a9804d1deed8ea5df49c49008d997fe68d6b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "aa7eb60a48e82b15a03e7c1fc992d4bdf2d4134003b9c1d50727a4d3d053388c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "4f294b1115c4-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f294b1115c4-hi.json",
+							"receipt_sha256": "7d27ad9c5a9b86fb47ddca33db4ecaefdbc17efa06b7f6512048435dcec39e3e",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
@@ -168426,29 +168783,31 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "de38531104e9081dd4bcc99281e7ac365b07496356fc2410bfcdc50e33d4379b",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "8c7770f5528df0cc25ace273b3886b4d3b4a1b5e11d8f43c3dba5fc3e469b9b5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_agents_pending_bulk",
+					"instance": "602d7caaf348-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_agents_pending_bulk.json",
-					"receipt_sha256": "ea6536e7d803f4b1ed11aaea63e0a5b249b8fac84524579510a848b0fa2a2d5d",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 12e585e24412… certified by d500b4018780-ui-ar-ui_agents_pending_bulk.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/602d7caaf348-ar.json",
+					"receipt_sha256": "ae46a53ee75c5325a612a009038a3fe43c320cd90d2b5d04ec72f6dfbe4aa257",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
 			"status": "audited",
@@ -168472,6 +168831,53 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_agents_pending_bulk.json",
 							"receipt_sha256": "1d0368e06b885d8ad2b5aa0f715b75a3ad6d9cd2a42ec75165f87cf8e7813d80",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "de38531104e9081dd4bcc99281e7ac365b07496356fc2410bfcdc50e33d4379b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_agents_pending_bulk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_agents_pending_bulk.json",
+							"receipt_sha256": "ea6536e7d803f4b1ed11aaea63e0a5b249b8fac84524579510a848b0fa2a2d5d",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 12e585e24412… certified by d500b4018780-ui-ar-ui_agents_pending_bulk.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "3559987f57465c837ffa959ee42da93a569d1899839069dead584e17fc726e2a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "22c09a626077-ar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22c09a626077-ar.json",
+							"receipt_sha256": "9b50176537b4897ca605f6c9da87a0b02b9fc7e656c2e9ee0e053b0c5a58b728",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
 						}
 					],
 					"status": "audited"
@@ -180266,29 +180672,31 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "876967f3ce555143a6ba2608c40832d08ecc20faf441432576a8cf8d5e19e2b5",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "c263529f3c4e8f8d690a84b5d82ce4fa83ff154ca3b55b9715cb7f674d689424",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_agents_pending_bulk",
+					"instance": "6584b5f8caf0-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_agents_pending_bulk.json",
-					"receipt_sha256": "b507aee715adccff0c210c30f5f3f3d81d636f1257c89d298b9c1197e210a0b3",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 99d7307a9ba0… certified by d500b4018780-ui-ko-ui_agents_pending_bulk.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/6584b5f8caf0-ko.json",
+					"receipt_sha256": "039217008ef810dea85f2f2e5157678fe6b252c5ac61df26f6c6ab0cfec3168b",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
 			"status": "audited",
@@ -180312,6 +180720,53 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_agents_pending_bulk.json",
 							"receipt_sha256": "29c4991aea66a0f6be6c87ff5eaffb614535c784fd45e6b8d66c9a4fa647c7f3",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "876967f3ce555143a6ba2608c40832d08ecc20faf441432576a8cf8d5e19e2b5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_agents_pending_bulk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_agents_pending_bulk.json",
+							"receipt_sha256": "b507aee715adccff0c210c30f5f3f3d81d636f1257c89d298b9c1197e210a0b3",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 99d7307a9ba0… certified by d500b4018780-ui-ko-ui_agents_pending_bulk.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "5912765b86142f5f79c1c105d28412778e08d12dd9efb238e97e980b3afd1eaf",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "efe7cd27c144-ko",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/efe7cd27c144-ko.json",
+							"receipt_sha256": "e5fa64870509124fb22ccc5355d1c78034bdd567306be59ea3401556a0b6fbf3",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
 						}
 					],
 					"status": "audited"
@@ -192147,29 +192602,31 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "63cfde4ae4e81769ab0865c392785d30533059dd2dcd0281cbad229f1a73fb72",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "b3c86adbc8a957de77d0ebe914066577c6afb16599693e3339641d82a79a0f46",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_agents_pending_bulk",
+					"instance": "3c81f702dcd4-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_agents_pending_bulk.json",
-					"receipt_sha256": "179d36687e4bdd0da7a499f410dd7d1cbb7980b91548a3061794266d44cd74ea",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 ac897087e401… certified by d500b4018780-ui-pt-ui_agents_pending_bulk.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/3c81f702dcd4-pt.json",
+					"receipt_sha256": "38369fcf9064eff2c70c9b28aa8ecb42d6104c6678c2f40ce08b9441b0aff871",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
 			"status": "audited",
@@ -192193,6 +192650,53 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_agents_pending_bulk.json",
 							"receipt_sha256": "4b9f482aaef3fedb4ee00600f6ce77c9fb697c9465b8cea670ff37ddb73726c5",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "63cfde4ae4e81769ab0865c392785d30533059dd2dcd0281cbad229f1a73fb72",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_agents_pending_bulk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_agents_pending_bulk.json",
+							"receipt_sha256": "179d36687e4bdd0da7a499f410dd7d1cbb7980b91548a3061794266d44cd74ea",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 ac897087e401… certified by d500b4018780-ui-pt-ui_agents_pending_bulk.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "ef074f58b9a47af05bc22ccdd684abd8615c7ac4c9d549e04cc3ccd9b95cb900",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "3c177d233e4b-pt",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3c177d233e4b-pt.json",
+							"receipt_sha256": "e86e5d18fd5f2a6607e8ea03e4e282a30c1362ac9c969571b371f5fdf6579d56",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
 						}
 					],
 					"status": "audited"
@@ -203895,29 +204399,31 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "fe19647cb73b093f21da228be4a058f4ed7c0e5c2236588de9c9110158a3e8bc",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "3c82e27d3bf5c23d011b1236ab7131d62efa999e36b05c66e72d73d97b49d0e5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_agents_pending_bulk",
+					"instance": "db503dcc705a-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_agents_pending_bulk.json",
-					"receipt_sha256": "d616c2c0e52a4b7b74c3ffb188a047a9447a1598495ca181c64352ffe9215c0c",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d4c0d5f69e83… certified by d500b4018780-ui-uk-ui_agents_pending_bulk.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/db503dcc705a-uk.json",
+					"receipt_sha256": "4a2c3342c8e4a622768f5eadffb8833d26daaa09105700cfd0348ca9266f3797",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
 			"status": "audited",
@@ -203941,6 +204447,53 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_agents_pending_bulk.json",
 							"receipt_sha256": "6fb8f659c1add79147b8459b6ca9ea0ac832d7dc22b91a91381f884b6eb28223",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "fe19647cb73b093f21da228be4a058f4ed7c0e5c2236588de9c9110158a3e8bc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_agents_pending_bulk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_agents_pending_bulk.json",
+							"receipt_sha256": "d616c2c0e52a4b7b74c3ffb188a047a9447a1598495ca181c64352ffe9215c0c",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d4c0d5f69e83… certified by d500b4018780-ui-uk-ui_agents_pending_bulk.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "92e1224b7c0929ca339ccc686805eadbb0b3c47afa3c33466f973c8f7f5df70b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "e3a432d861fd-uk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3a432d861fd-uk.json",
+							"receipt_sha256": "712346d70a60f4e808e2b958ea422ff02643beddb60d4a719bf7d619cdf56ed2",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
 						}
 					],
 					"status": "audited"

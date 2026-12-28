@@ -3,5 +3,10 @@
 	"ui.agents.pending_bulk.scope": "Aceite todas as alterações prontas para aprovação, inclusive as que não estão sendo exibidas.",
 	"ui.agents.pending_bulk.finish_editing": "Conclua ou cancele suas edições antes de aceitar todas as alterações.",
 	"ui.agents.pending_bulk.accepted": "{count, plural, one {# alteração aceita} other {# alterações aceitas}}.",
-	"ui.agents.pending_bulk.unconfirmed": "Confirmadas: {accepted} de {total} alterações. Revise as alterações que ainda estão pendentes antes de tentar novamente."
+	"ui.agents.pending_bulk.unconfirmed": "Confirmadas: {accepted} de {total} alterações. Revise as alterações que ainda estão pendentes antes de tentar novamente.",
+	"ui.agents.pending_bulk.approve_untrusted": "Aprove todas as alterações prontas, inclusive as de origem não confiável. Revise os diffs primeiro se tiver dúvidas.",
+	"ui.agents.pending_bulk.deny_scope": "Negue todas as alterações que ainda aguardam uma decisão, inclusive as desatualizadas e as de origem não confiável.",
+	"ui.agents.pending_bulk.denied": "{count, plural, one {# alteração negada} other {# alterações negadas}}.",
+	"ui.agents.pending_bulk.deny_unconfirmed": "Negadas: {denied} de {total} alterações. Revise as alterações que ainda estão pendentes antes de tentar novamente.",
+	"ui.agents.pending_bulk.untrusted_included": "Inclui alterações de origem não confiável"
 }

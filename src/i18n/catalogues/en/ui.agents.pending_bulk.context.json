@@ -28,5 +28,32 @@
 			"accepted": "Localized number of confirmed acceptances, possibly 0.",
 			"total": "Localized number of changes selected by Accept all, at least 2."
 		}
+	},
+	"ui.agents.pending_bulk.approve_untrusted": {
+		"role": "Tooltip for the Approve all button when untrusted-origin proposals are included",
+		"note": "The operator can click once to approve all ready changes. Untrusted origin means external or relayed content; single Accept already permits these and the tooltip reminds the operator to review diffs if unsure."
+	},
+	"ui.agents.pending_bulk.untrusted_included": {
+		"role": "Persistent status note on the summary card above the bulk buttons when untrusted-origin proposals are included in Approve all",
+		"tone": "factual",
+		"note": "Always visible (not only on hover) whenever untrusted-origin proposals are included in Approve all, and referenced by that button via aria-describedby. Untrusted means external or relayed content; keep concise enough for one or two short lines and imply review the diffs before approving."
+	},
+	"ui.agents.pending_bulk.deny_scope": {
+		"role": "Tooltip for the Deny all button on the Agents page",
+		"note": "Rejects every still-undecided proposal in the clicked list, including rows hidden by Show all, out-of-date (stale) proposals, and untrusted-origin proposals. Out-of-date proposals can be rejected even though they cannot be approved."
+	},
+	"ui.agents.pending_bulk.denied": {
+		"role": "Success notification after denying a batch of proposals on the Agents page",
+		"placeholders": {
+			"count": "Number of proposals whose rejection was confirmed by the server."
+		}
+	},
+	"ui.agents.pending_bulk.deny_unconfirmed": {
+		"role": "Warning after a partial or unconfirmed Deny all batch on the Agents page",
+		"note": "Only some rejections were confirmed by the server. Do not claim that unconfirmed proposals were rejected.",
+		"placeholders": {
+			"denied": "Localized number of confirmed denials, possibly 0.",
+			"total": "Localized number of changes selected by Deny all."
+		}
 	}
 }

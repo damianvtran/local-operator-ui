@@ -239,6 +239,10 @@ const SILENT_HOST: DesktopNotifierHost = {
  */
 const RENDERER_REPORT_TTL_MS = 45_000;
 
+/** Bound on gates held back while their conversation is displayed + focused. */
+const MAX_HELD_GATES = 200;
+const LEADING_NEWLINE_RE = /^\r?\n/;
+
 type WatchState = {
 	visible: boolean;
 	focused: boolean;
@@ -435,6 +439,18 @@ export class DesktopNotifier {
 		private readonly gateAnnounce: GateAnnounceStore = new GateAnnounceStore(),
 	) {}
 
+	/**
+	 * Gates suppressed because the operator is staring at that conversation in a
+	 * focused window. NOT YET announced (`gateAnnounce` unclaimed): held in memory
+	 * only, delivered once via `gate()` if the operator leaves, blurs or switches
+	 * while the gate is still pending, and dropped if it settles meanwhile.
+	 * Insertion order is oldest-first so overflow evicts the oldest held entry.
+	 */
+	private readonly heldGates = new Map<
+		string,
+		{ sessionId: string; gate: PendingDesktopGate }
+	>();
+
 	get canNotify(): boolean {
 		return Notification.isSupported();
 	}
@@ -608,6 +624,9 @@ export class DesktopNotifier {
 		// bookkeeping, and making them wait on a round trip would tie them to the
 		// backend's availability for no reason.
 		this.host.noteDisplayed(args.sessionId);
+		// After `this.windows` reflects the new focus/session state, any held gate
+		// for a conversation we are no longer focused on can now be announced.
+		this.retryHeldGates();
 		return this.request({
 			op: "sessions.watch",
 			sessionId: args.sessionId,
@@ -630,6 +649,7 @@ export class DesktopNotifier {
 	 */
 	forgetWindow(windowId: number): void {
 		this.windows.delete(windowId);
+		this.retryHeldGates();
 	}
 
 	/**
@@ -663,6 +683,7 @@ export class DesktopNotifier {
 		 */
 		if (!sessionId || state.session !== sessionId) return;
 		this.windows.set(windowId, { ...state, session: "" });
+		this.retryHeldGates();
 	}
 
 	/**
@@ -780,6 +801,12 @@ export class DesktopNotifier {
 		if (frame.type === "snapshot" || frame.type === "frontend.replace") {
 			this.epochs.set(sessionId, frame.payload.frontend.epoch);
 			const snapshot = frame.payload.frontend.snapshot;
+			// A snapshot/replace is a full projection: prune held gates no longer pending.
+			this.pruneHeldGates(
+				sessionId,
+				snapshot.pending_gate,
+				snapshot.pending_gates,
+			);
 			const gate = snapshot.pending_gate ?? snapshot.pending_gates?.[0] ?? null;
 			if (gate) this.gate(sessionId, gate);
 			return;
@@ -787,6 +814,19 @@ export class DesktopNotifier {
 		if (frame.type === "frontend.update") {
 			this.epochs.set(sessionId, frame.payload.epoch);
 			const changes = frame.payload.changes;
+			/*
+			 * A `frontend.update` is a PARTIAL delta: `pending_gate` can be the
+			 * non-blocking mirror head whose change (or clearing to null) leaves
+			 * the blocking `pending_gates` queue unchanged on core. Only the
+			 * authoritative `pending_gates` array proves which queued gates are
+			 * still pending; a `pending_gate`-only delta never prunes held gates.
+			 */
+			if (Array.isArray(changes.pending_gates))
+				this.pruneHeldGates(
+					sessionId,
+					changes.pending_gate,
+					changes.pending_gates,
+				);
 			const gate = changes.pending_gate ?? changes.pending_gates?.[0] ?? null;
 			if (gate) this.gate(sessionId, gate);
 			return;
@@ -849,10 +889,12 @@ export class DesktopNotifier {
 		// resets on reconnect, so any locally derived key re-toasts a completion
 		// that was merely re-delivered.
 		if (!this.claim(n.dedupe_key)) return;
-		// A gate arrives as `always` because the user may be reading another
-		// conversation in the same window; a completion is only news when nobody
-		// is looking at THAT conversation. The backend decides which; this app does
-		// not second-guess it.
+		// A composed gate notification arrives with its backend `focus_policy` (and
+		// gate banners raised from `pending_gate` in `gate()` apply the same
+		// rule directly): toasting a gate while its own conversation is on screen
+		// and focused duplicates the card the operator is already reading, while
+		// gates on other conversations still toast. A completion is only news
+		// when nobody is looking at THAT conversation.
 		if (
 			n.focus_policy === "when_unfocused" &&
 			this.anyDisplayingFocused(sessionId)
@@ -1135,8 +1177,15 @@ export class DesktopNotifier {
 	/**
 	 * Raise the banner for a pending approval or question.
 	 *
-	 * A gate is worth a toast even when the window is focused: the user may be
-	 * reading another conversation in the same window.
+	 * A gate on a conversation the operator is NOT currently viewing focused
+	 * toasts immediately — even when another conversation is open in a focused
+	 * window. A gate on the conversation currently displayed AND focused in a
+	 * window is HELD without announcing: the card is already on screen in front
+	 * of them, so an OS banner would only duplicate it. If the operator leaves,
+	 * blurs or switches away while the gate is still pending, `retryHeldGates`
+	 * calls back into here and announces it exactly once (the `gateAnnounce`
+	 * ledger is claimed only at delivery, never while held). A gate answered
+	 * while focused is pruned from `heldGates` and never toasts.
 	 *
 	 * When the backend supplies `session_name`, the banner takes the SHAPE of a
 	 * completion banner — session name as the title, the gate's own title
@@ -1173,7 +1222,33 @@ export class DesktopNotifier {
 	 */
 	private gate(sessionId: string, gate: PendingDesktopGate): void {
 		const { request_id: requestId, kind, title, detail } = gate;
+		if (!this.canNotify || this.windowRaise === "never") return;
+		const heldKey = `${sessionId}:${requestId}`;
+		if (this.anyDisplayingFocused(sessionId)) {
+			this.heldGates.delete(heldKey);
+			this.heldGates.set(heldKey, { sessionId, gate });
+			while (this.heldGates.size > MAX_HELD_GATES) {
+				const oldest = this.heldGates.keys().next().value;
+				if (oldest === undefined) break;
+				this.heldGates.delete(oldest);
+			}
+			return;
+		}
+		this.heldGates.delete(heldKey);
 		if (!this.gateAnnounce.announce(sessionId, requestId)) return;
+		/*
+		 * Team Bridge's taint warning is prepended to `detail` for older clients.
+		 * On a toast (sliced to 240 chars downstream) a ~180-char warning would eat
+		 * the body and hide `Apply proposal pp_...`: lift it for the banner ONLY.
+		 * `gateBody` itself stays byte-identical to `compose.py::gate_body` (T-U17).
+		 */
+		const rawDetail = detail ?? "";
+		const detailForBody =
+			gate.bridge_notice && rawDetail.startsWith(gate.bridge_notice)
+				? rawDetail
+						.slice(gate.bridge_notice.length)
+						.replace(LEADING_NEWLINE_RE, "")
+				: rawDetail;
 		// The fallback is kind-aware because an untitled `ask` used to announce
 		// "Approval needed" — the wrong promise entirely: the user goes looking
 		// for a yes/no button and finds a question. `kind` is already on the wire.
@@ -1196,7 +1271,7 @@ export class DesktopNotifier {
 				sessionId,
 				title.trim() || fallback,
 				"",
-				gateBody(kind, "", detail),
+				gateBody(kind, "", detailForBody),
 			);
 			return;
 		}
@@ -1214,8 +1289,41 @@ export class DesktopNotifier {
 			sessionId,
 			sessionName,
 			"",
-			gateBody(kind, title.trim() || fallback, detail),
+			gateBody(kind, title.trim() || fallback, detailForBody),
 		);
+	}
+
+	/** Drop held gates for a session whose `request_id`s are no longer pending. */
+	private pruneHeldGates(
+		sessionId: string,
+		pendingGate: PendingDesktopGate | null | undefined,
+		pendingGates: readonly PendingDesktopGate[] | null | undefined,
+	): void {
+		const pendingIds = new Set<string>();
+		if (Array.isArray(pendingGates))
+			for (const item of pendingGates)
+				if (item?.request_id) pendingIds.add(item.request_id);
+		if (pendingGate?.request_id) pendingIds.add(pendingGate.request_id);
+		for (const [key, entry] of this.heldGates) {
+			if (entry.sessionId !== sessionId) continue;
+			if (!pendingIds.has(entry.gate.request_id)) this.heldGates.delete(key);
+		}
+	}
+
+	/**
+	 * Re-evaluate held gates after a focus / session / window change. Only
+	 * delivers when this run may banner (`canNotify && windowRaise !== "never"`)
+	 * and the gate's conversation is no longer displayed + focused. Because
+	 * `announce()` was never called while held, `gate()` delivers exactly once.
+	 */
+	private retryHeldGates(): void {
+		if (!this.canNotify || this.windowRaise === "never") return;
+		if (this.heldGates.size === 0) return;
+		for (const [key, entry] of [...this.heldGates]) {
+			if (this.anyDisplayingFocused(entry.sessionId)) continue;
+			this.heldGates.delete(key);
+			this.gate(entry.sessionId, entry.gate);
+		}
 	}
 
 	/**

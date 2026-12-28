@@ -5744,9 +5744,14 @@ export type MessageParams = {
 	"ui.agents.pending.tab_title": { tab: string; waiting: string };
 	"ui.agents.pending_bulk.accept_all": { count: string };
 	"ui.agents.pending_bulk.accepted": { count: number };
+	"ui.agents.pending_bulk.approve_untrusted": undefined;
+	"ui.agents.pending_bulk.denied": { count: number };
+	"ui.agents.pending_bulk.deny_scope": undefined;
+	"ui.agents.pending_bulk.deny_unconfirmed": { denied: string; total: string };
 	"ui.agents.pending_bulk.finish_editing": undefined;
 	"ui.agents.pending_bulk.scope": undefined;
 	"ui.agents.pending_bulk.unconfirmed": { accepted: string; total: string };
+	"ui.agents.pending_bulk.untrusted_included": undefined;
 	"ui.agents.proposals.accept": undefined;
 	"ui.agents.proposals.accept_edits": undefined;
 	"ui.agents.proposals.accepted": { name: string };
