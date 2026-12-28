@@ -1837,10 +1837,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             if lease.mode == .background {
                 try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: target), window: metadata?.windowId)
             }
-            if case let .deny(code, message) = policyEngine.evaluateInput(
-                bundleId: target.appId,
+            if case let .deny(code, message) = policyEngine.evaluateControlAccess(
+                target: target,
                 windowTitle: metadata?.title,
-                isSecureInputEnabled: IsSecureEventInputEnabled(),
                 paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: target)
             ) {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -2139,7 +2138,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             var ocrBlocks: [OCRTextBlock]?
             var ocrLatencyMs: Double?
             if params.includeOcr == true, let cgImage = captured.cgImage {
-                let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
+                let ocrOut = try await runVisionOCR(cgImage: cgImage, geometry: captured.frame.geometry)
                 ocrBlocks = ocrOut.blocks
                 ocrLatencyMs = ocrOut.latencyMs
             }
@@ -2213,7 +2212,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     retryable: true
                 )
             }
-            let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
+            let ocrOut = try await runVisionOCR(cgImage: cgImage, geometry: captured.frame.geometry)
             if let target = params.target {
                 await showReadingCue(
                     context: context, target: target,
@@ -2266,20 +2265,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
     }
 
-    private func runVisionOCRWithSecureFence(
+    /// Vision OCR over a captured frame. OCR is read-only observation of pixels the
+    /// capture path already allowed, so macOS Secure Event Input does not gate it:
+    /// secure fields stay redacted in AX output and are refused for AX value reads.
+    private func runVisionOCR(
         cgImage: CGImage,
         geometry: FrameGeometry
     ) async throws -> VisionOCREngine.OCRResult {
-        if IsSecureEventInputEnabled() {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "secure_input_active",
-                message: "Vision OCR refused while macOS Secure Event Input (password entry) is active."
-            )
-        }
-        let ocrResult: VisionOCREngine.OCRResult
         do {
-            ocrResult = try await VisionOCREngine.recognizeText(cgImage: cgImage, geometry: geometry)
+            return try await VisionOCREngine.recognizeText(cgImage: cgImage, geometry: geometry)
         } catch {
             throw ComputerAPIError(
                 httpStatus: 500,
@@ -2288,16 +2282,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 retryable: true
             )
         }
-        // Final post-OCR Secure Input fence so a password dialog that appeared while OCR
-        // was running can never leak recognized characters into the response.
-        if IsSecureEventInputEnabled() {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "secure_input_active",
-                message: "Vision OCR refused while macOS Secure Event Input (password entry) is active."
-            )
-        }
-        return ocrResult
     }
 
     public func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
@@ -2592,9 +2576,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                                            message: "A running application and exact window are required for background control.")
                 }
                 backgroundPID = pid
-                if case let .deny(code, message) = policyEngine.evaluateInput(
+                // A background lease is semantic-only (AX, no synthetic events): Secure
+                // Event Input does not gate it, only the protected-surface rules do.
+                if case let .deny(code, message) = policyEngine.evaluateControlAccess(
                     target: target, windowTitle: window.title,
-                    isSecureEventInputEnabled: IsSecureEventInputEnabled(),
                     paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: target)
                 ) {
                     throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -2783,17 +2768,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     message: "No active capture stream to resume on this lease."
                 )
             }
-            // Re-verify visual policy (including live window title & Secure Input) before resuming stream frames.
+            // Re-verify visual policy (including live window title) before resuming stream frames.
             let liveTitle = axEngine.findWindowMetadata(target: active.target)?.title
             let decision = policyEngine.evaluateVisualObservation(
                 bundleId: active.target.appId,
-                windowTitle: liveTitle,
-                secureInputActive: IsSecureEventInputEnabled()
+                windowTitle: liveTitle
             )
             if case let .deny(code, message) = decision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
-            try captureEngine.resumeStream()
+            captureEngine.resumeStream()
             return LeaseUpdateResult(
                 leaseId: active.leaseId,
                 lease: active,

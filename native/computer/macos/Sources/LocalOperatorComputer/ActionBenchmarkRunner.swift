@@ -877,7 +877,7 @@ public enum ActionBenchmarkRunner {
         // 5d. watch_and_act_frame_to_click (W = 5, N = 50: push CVPixelBuffer -> NSCondition wake -> lazy JPEG frame -> frame_id coordinate map -> CGEvent click)
         let wnaRing = HFRFrameRingBuffer(maxMemoryBytes: HFRFrameRingBuffer.maxMemoryBudgetBytes)
         wnaRing.configure(config: CaptureStreamConfig(enabled: true, targetFps: 30, maxEdge: 960, format: "jpeg", jpegQuality: 0.78, ringCapacity: 16))
-        let captureEngine = ScreenCaptureEngine(policy: PolicyEngine(), focusEpoch: focusEpoch, secureInputProvider: { false })
+        let captureEngine = ScreenCaptureEngine(policy: PolicyEngine(), focusEpoch: focusEpoch)
         var seqCursor: UInt64 = 0
         let watchAndActSamples = try measure(warmup: 5, iterations: 50) {
             let pushedSeq = wnaRing.push(

@@ -100,8 +100,9 @@ public struct UserPolicyConfig: Codable, Equatable, Sendable {
 ///    actual security agent processes stay blocked.
 /// 3. Password / secure text fields (`AXSecureTextField`, `AXSubrole == AXSecureTextField`)
 ///    are strictly redacted during AX observation and refused for all keyboard/AX input.
-///    Secure Event Input scopes to typing/set_value; it is not a global observation or
-///    screenshot gate.
+///    Secure Event Input gates input injection only (keystrokes, clicks, typing, set_value);
+///    it never blocks read-only observation/capture or non-typing control such as app
+///    activation and window management (`evaluateControlAccess`).
 /// 4. Blanket access with user blocklist: missing `computer-use-policy.json`
 ///    means an empty user blocklist (all non-hard-denied apps allowed, and
 ///    `com.apple.systempreferences` remains user-blockable via `blocked_apps`). An
@@ -518,14 +519,15 @@ public final class PolicyEngine: @unchecked Sendable {
         return .allow
     }
 
-    /// Evaluates whether synthetic input or AX actions may be sent to a target.
-    public func evaluateInput(
+    /// Protected-surface denials shared by every operation that targets an application,
+    /// whether or not it injects input: malformed identifier, hard deny-list, sensitive or
+    /// unverified System Settings pane, and OS permission/consent sheets. `action` only
+    /// names the refused capability in the human message ("Input to", "Activation of").
+    private func evaluateProtectedSurface(
         bundleId: String,
-        windowTitle: String? = nil,
-        focusedRole: String? = nil,
-        focusedSubrole: String? = nil,
-        secureInputActive: Bool = false,
-        paneIdentifier: String? = nil
+        windowTitle: String?,
+        paneIdentifier: String?,
+        action: String
     ) -> PolicyDecision {
         if let invalid = validateBundleId(bundleId) {
             return invalid
@@ -534,23 +536,82 @@ public final class PolicyEngine: @unchecked Sendable {
         if isHardDenied(bundleId: normalized) {
             return .deny(
                 code: "policy_denied",
-                message: "Input to protected security surface '\(bundleId)' is prohibited."
+                message: "\(action) protected security surface '\(bundleId)' is prohibited."
             )
         }
-        // Sensitive System Settings panes are blocked from automated input based on the
-        // locale-independent AX pane identifier; ordinary panes remain accessible.
+        // Sensitive System Settings panes are blocked based on the locale-independent AX
+        // pane identifier; ordinary panes remain accessible.
         if isSensitiveSystemSettingsPane(bundleId: normalized, paneIdentifier: paneIdentifier) {
             return .deny(
                 code: "policy_denied",
-                message: "Automated input to a sensitive or unverified System Settings security, privacy, or credential pane is prohibited."
+                message: "\(action) a sensitive or unverified System Settings security, privacy, or credential pane is prohibited."
             )
         }
         if isSensitiveConsentWindow(bundleId: normalized, windowTitle: windowTitle) {
             return .deny(
                 code: "policy_denied",
-                message: "Automated input to permission, authentication, or keychain dialogs is prohibited."
+                message: "\(action) permission, authentication, or keychain dialogs is prohibited."
             )
         }
+        return .allow
+    }
+
+    /// Evaluates whether the companion may perform non-typing control of an application
+    /// surface: app activation (`apps focus` / `apps launch`), AX window management
+    /// (`apps move`/`minimize`/...) and semantic background leases.
+    ///
+    /// None of these inject keystrokes, clicks or text — activation is a LaunchServices /
+    /// window-server operation (`NSRunningApplication.activate` / `NSWorkspace.openApplication`,
+    /// the same path as `open -a`) — so macOS Secure Event Input and a focused secure field
+    /// do not gate them. The protected-surface rules still apply unchanged — malformed
+    /// identifiers, the hard deny-list, sensitive or unverified System Settings panes, OS
+    /// consent sheets, the user blocklist and a fail-closed policy file all deny exactly as
+    /// they do for input.
+    public func evaluateControlAccess(
+        bundleId: String,
+        windowTitle: String? = nil,
+        paneIdentifier: String? = nil
+    ) -> PolicyDecision {
+        let surface = evaluateProtectedSurface(
+            bundleId: bundleId, windowTitle: windowTitle,
+            paneIdentifier: paneIdentifier, action: "Control of"
+        )
+        if case .deny = surface { return surface }
+        if let denial = checkUserAndSensitivePolicy(normalized: normalizeBundleId(bundleId), original: bundleId) {
+            return denial
+        }
+        return .allow
+    }
+
+    /// Convenience overload accepting a `Target`.
+    public func evaluateControlAccess(
+        target: Target,
+        windowTitle: String? = nil,
+        paneIdentifier: String? = nil
+    ) -> PolicyDecision {
+        evaluateControlAccess(bundleId: target.appId, windowTitle: windowTitle, paneIdentifier: paneIdentifier)
+    }
+
+    /// Evaluates whether synthetic input or AX actions may be sent to a target.
+    ///
+    /// `secureInputActive` / a secure focused field are opt-in fail-closed refusals for callers
+    /// that want them; the companion's keyboard dispatch instead borrows secure-input focus
+    /// (`SecureInputFocus`), so typing still works while a password field is focused. Non-typing
+    /// control (app activation, window management) uses `evaluateControlAccess` and never
+    /// consults Secure Event Input.
+    public func evaluateInput(
+        bundleId: String,
+        windowTitle: String? = nil,
+        focusedRole: String? = nil,
+        focusedSubrole: String? = nil,
+        secureInputActive: Bool = false,
+        paneIdentifier: String? = nil
+    ) -> PolicyDecision {
+        let surface = evaluateProtectedSurface(
+            bundleId: bundleId, windowTitle: windowTitle,
+            paneIdentifier: paneIdentifier, action: "Input to"
+        )
+        if case .deny = surface { return surface }
         if secureInputActive {
             return .deny(
                 code: "secure_input_active",
@@ -563,7 +624,7 @@ public final class PolicyEngine: @unchecked Sendable {
                 message: "Input to password/secure text fields (AXSecureTextField) is prohibited."
             )
         }
-        if let denial = checkUserAndSensitivePolicy(normalized: normalized, original: bundleId) {
+        if let denial = checkUserAndSensitivePolicy(normalized: normalizeBundleId(bundleId), original: bundleId) {
             return denial
         }
         return .allow

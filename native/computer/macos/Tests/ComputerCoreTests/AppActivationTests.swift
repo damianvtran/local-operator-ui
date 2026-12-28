@@ -65,25 +65,21 @@ struct AppActivationTests {
         let activation = AccessibilityEngine.Activation(target: target, policy: PolicyEngine()) {
             _ = try leases.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
         }
-        try activation.authorize(secureInput: false)
+        try activation.authorize()
         _ = leases.interruptByUser(reason: "yield")
-        #expect(throws: LeaseError.userInterrupted(reason: "yield")) { try activation.authorize(secureInput: false) }
+        #expect(throws: LeaseError.userInterrupted(reason: "yield")) { try activation.authorize() }
     }
 
-    @Test("Dispatch refuses live Secure Input, consent sheets and forbidden apps before activation")
+    @Test("Activation ignores Secure Event Input while still refusing consent sheets, sensitive panes and forbidden apps")
     func dispatchPolicy() async throws {
         let activation = AccessibilityEngine.Activation(target: target, policy: PolicyEngine(), checkLease: {})
-        try activation.authorize(secureInput: false)
-        do {
-            try activation.authorize(secureInput: true)
-            Issue.record("Secure Input must be sampled again at dispatch")
-        } catch let error as ComputerAPIError {
-            #expect(error.code == "secure_input_active")
-        }
+        // A focused secure field (global Secure Event Input) never gates app activation:
+        // activation is a LaunchServices / window-server operation that types nothing.
+        try activation.authorize()
         // OS consent agent sheets MUST refuse activation, while normal apps viewing documents
         // titled "Enter your password" and localized System Settings window titles are NOT
         // falsely blocked (sensitive panes are gated by AX pane identifiers, not titles).
-        try activation.authorize(title: "Enter your password", secureInput: false)
+        try activation.authorize(title: "Enter your password")
         // System Settings fails closed without a positively identified ordinary pane;
         // localized titles never allow or deny on their own.
         let settingsActivation = AccessibilityEngine.Activation(
@@ -92,7 +88,7 @@ struct AppActivationTests {
             checkLease: {}
         )
         #expect(throws: ComputerAPIError.self) {
-            try settingsActivation.authorize(title: "Privacy & Security", secureInput: false)
+            try settingsActivation.authorize(title: "Privacy & Security")
         }
         let ordinarySettingsActivation = AccessibilityEngine.Activation(
             target: Target(appId: "com.apple.systempreferences"),
@@ -100,7 +96,7 @@ struct AppActivationTests {
             checkLease: {},
             paneIdentifier: { "com.apple.settings.appearance" }
         )
-        try ordinarySettingsActivation.authorize(title: "Privacy & Security", secureInput: false)
+        try ordinarySettingsActivation.authorize(title: "Privacy & Security")
         let sensitiveSettingsActivation = AccessibilityEngine.Activation(
             target: Target(appId: "com.apple.systempreferences"),
             policy: PolicyEngine(),
@@ -108,7 +104,7 @@ struct AppActivationTests {
             paneIdentifier: { "com.apple.settings.privacyAndSecurity" }
         )
         #expect(throws: ComputerAPIError.self) {
-            try sensitiveSettingsActivation.authorize(title: "Appearance", secureInput: false)
+            try sensitiveSettingsActivation.authorize(title: "Appearance")
         }
         let consentAgentActivation = AccessibilityEngine.Activation(
             target: Target(appId: "com.apple.coreservices.uiagent"),
@@ -116,7 +112,7 @@ struct AppActivationTests {
             checkLease: {}
         )
         #expect(throws: ComputerAPIError.self) {
-            try consentAgentActivation.authorize(title: "Enter your password", secureInput: false)
+            try consentAgentActivation.authorize(title: "Enter your password")
         }
         let engine = AccessibilityEngine(policy: PolicyEngine(), diffEngine: AXDiffEngine())
         let denied = Target(appId: ComputerProtocol.bundleID)
@@ -131,15 +127,14 @@ struct AppActivationTests {
         }
     }
 
-    @Test("Launch rechecks both the foreground process and secure input immediately before dispatch")
+    @Test("Launch rechecks both the foreground process and protected surfaces immediately before dispatch")
     func renewedForegroundPolicy() throws {
         typealias Source = AccessibilityEngine.Activation.Foreground
         let from = Source(pid: 11, bundleId: "com.example.Editor")
         let action = AccessibilityEngine.Activation(target: target, policy: PolicyEngine(), checkLease: {})
-        func authorize(_ source: Source, _ current: Source?, title: String? = nil,
-                       secure: Bool = false, focused: Bool = false) throws {
+        func authorize(_ source: Source, _ current: Source?, title: String? = nil) throws {
             try action.authorizeDispatch(from: source, current: current, sourceTitle: title,
-                                         targetTitle: nil, focusedSecure: focused, secureInput: secure)
+                                         targetTitle: nil)
         }
         try authorize(from, from)
         let protected = Source(pid: 12, bundleId: ComputerProtocol.bundleID)
@@ -152,29 +147,18 @@ struct AppActivationTests {
         #expect(throws: ComputerAPIError.self) { try authorize(consentAgent, consentAgent, title: "Enter your password") }
         // System Settings as the source surface fails closed without a verified pane; consent agents still deny.
         #expect(throws: ComputerAPIError.self) { try authorize(sensitiveSettings, sensitiveSettings, title: "Privacy & Security") }
-        #expect(throws: ComputerAPIError.self) { try authorize(from, from, secure: true) }
-        #expect(throws: ComputerAPIError.self) { try authorize(from, from, focused: true) }
+        // A focused secure field / global Secure Event Input never gates the activation dispatch.
+        try authorize(from, from)
 
         // Direct-activation fallback also allows the exact target PID already becoming frontmost,
-        // while still rejecting unrelated processes, sibling PIDs, and Secure Input.
+        // while still rejecting unrelated processes and sibling PIDs.
         let targetFg = Source(pid: 99, bundleId: target.appId)
         try action.authorizeDispatch(from: from, current: targetFg, sourceTitle: nil, targetTitle: nil,
-                                     allowPendingTargetWindow: true, allowTargetForeground: targetFg,
-                                     focusedSecure: false, secureInput: false)
+                                     allowPendingTargetWindow: true, allowTargetForeground: targetFg)
         #expect(throws: ComputerAPIError.self) {
             try action.authorizeDispatch(from: from, current: Source(pid: 100, bundleId: target.appId),
                                          sourceTitle: nil, targetTitle: nil, allowPendingTargetWindow: true,
-                                         allowTargetForeground: targetFg, focusedSecure: false, secureInput: false)
-        }
-        #expect(throws: ComputerAPIError.self) {
-            try action.authorizeDispatch(from: from, current: targetFg, sourceTitle: nil, targetTitle: nil,
-                                         allowPendingTargetWindow: true, allowTargetForeground: targetFg,
-                                         focusedSecure: true, secureInput: false)
-        }
-        #expect(throws: ComputerAPIError.self) {
-            try action.authorizeDispatch(from: from, current: targetFg, sourceTitle: nil, targetTitle: nil,
-                                         allowPendingTargetWindow: true, allowTargetForeground: targetFg,
-                                         focusedSecure: false, secureInput: true)
+                                         allowTargetForeground: targetFg)
         }
     }
 
@@ -443,7 +427,7 @@ struct AppActivationTests {
         )
         for title in [nil, "", "   ", "Displays", "Privacy & Security", "Sicherheit & Datenschutz"] as [String?] {
             #expect(throws: ComputerAPIError.self) {
-                try unverified.authorize(title: title, allowPendingWindow: false, secureInput: false)
+                try unverified.authorize(title: title, allowPendingWindow: false)
             }
         }
 
@@ -456,8 +440,8 @@ struct AppActivationTests {
             paneIdentifier: { "com.apple.settings.appearance" }
         )
         for title in [nil, "", "   ", "Privacy & Security", "Sicherheit & Datenschutz"] as [String?] {
-            try ordinary.authorize(title: title, allowPendingWindow: true, secureInput: false)
-            try ordinary.authorize(title: title, allowPendingWindow: false, secureInput: false)
+            try ordinary.authorize(title: title, allowPendingWindow: true)
+            try ordinary.authorize(title: title, allowPendingWindow: false)
         }
 
         // Sensitive or unverified pane identifiers deny regardless of title.
@@ -467,24 +451,25 @@ struct AppActivationTests {
             checkLease: {},
             paneIdentifier: { "com.apple.settings.privacyAndSecurity" }
         )
-        #expect(throws: ComputerAPIError.self) { try sensitive.authorize(title: "Appearance", secureInput: false) }
+        #expect(throws: ComputerAPIError.self) { try sensitive.authorize(title: "Appearance") }
         let genericWindowId = AccessibilityEngine.Activation(
             target: Target(appId: "com.apple.systempreferences"),
             policy: PolicyEngine(),
             checkLease: {},
             paneIdentifier: { "Main" }
         )
-        #expect(throws: ComputerAPIError.self) { try genericWindowId.authorize(title: "Displays", secureInput: false) }
+        #expect(throws: ComputerAPIError.self) { try genericWindowId.authorize(title: "Displays") }
 
-        // The real boundaries still hold: user blocklist and Secure Input refuse activation.
+        // The real boundaries still hold: the user blocklist refuses activation.
         let blocked = AccessibilityEngine.Activation(
             target: Target(appId: "com.apple.systempreferences"),
             policy: PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.apple.systempreferences"])),
             checkLease: {},
             paneIdentifier: { "com.apple.settings.appearance" }
         )
-        #expect(throws: ComputerAPIError.self) { try blocked.authorize(title: "Displays", secureInput: false) }
-        #expect(throws: ComputerAPIError.self) { try ordinary.authorize(title: "Displays", secureInput: true) }
+        #expect(throws: ComputerAPIError.self) { try blocked.authorize(title: "Displays") }
+        // An allowed activation still succeeds.
+        try ordinary.authorize(title: "Displays")
     }
 
     @Test("HTTPServer delivers X-Lop-Cursor-Intent on POST /lease ONLY for acquire + input and strips it otherwise")
@@ -604,12 +589,12 @@ struct AppActivationTests {
 
         // Unpinned launch accepts verified same-vendor helper and returns its live window receipt.
         let allowed = AccessibilityEngine.Activation(target: steamTarget, policy: PolicyEngine(), checkLease: {})
-        let receipt = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+        let receipt = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: true)
         #expect(receipt == AppsResult(apps: [helperApp], focusedWindowId: "510"))
 
         // Without allowChildHelper, helper bundle mismatch fails with 409 stale_observation.
         #expect {
-            _ = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: false, secureInput: false)
+            _ = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: false)
         } throws: { err in
             (err as? ComputerAPIError)?.httpStatus == 409
         }
@@ -621,7 +606,7 @@ struct AppActivationTests {
             checkLease: {}
         )
         #expect {
-            _ = try pinned.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+            _ = try pinned.receipt(helperSnapshot, pid: 12338, allowChildHelper: true)
         } throws: { err in
             (err as? ComputerAPIError)?.httpStatus == 409
         }
@@ -630,17 +615,13 @@ struct AppActivationTests {
         let blockedHelperPolicy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["com.valvesoftware.steam.helper"]))
         let blockedActivation = AccessibilityEngine.Activation(target: steamTarget, policy: blockedHelperPolicy, checkLease: {})
         #expect {
-            _ = try blockedActivation.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: false)
+            _ = try blockedActivation.receipt(helperSnapshot, pid: 12338, allowChildHelper: true)
         } throws: { err in
             (err as? ComputerAPIError)?.httpStatus == 403
         }
 
-        // Secure Input active MUST fail closed with 403 even on an allowed child helper.
-        #expect {
-            _ = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: true, secureInput: true)
-        } throws: { err in
-            (err as? ComputerAPIError)?.httpStatus == 403
-        }
+        // An allowed child-helper activation receipt still succeeds.
+        _ = try allowed.receipt(helperSnapshot, pid: 12338, allowChildHelper: true)
 
         // Hard-denied child helper prefix (e.g. parent com.apple -> child com.apple.keychainaccess) fails closed with 403.
         let keychainApp = AppInfo(
@@ -653,7 +634,7 @@ struct AppActivationTests {
         let keychainSnapshot = AppsResult(apps: [keychainApp], focusedWindowId: "700")
         let appleParent = AccessibilityEngine.Activation(target: Target(appId: "com.apple"), policy: PolicyEngine(), checkLease: {})
         #expect {
-            _ = try appleParent.receipt(keychainSnapshot, pid: 9991, allowChildHelper: true, secureInput: false)
+            _ = try appleParent.receipt(keychainSnapshot, pid: 9991, allowChildHelper: true)
         } throws: { err in
             (err as? ComputerAPIError)?.httpStatus == 403
         }
@@ -669,12 +650,12 @@ struct AppActivationTests {
         )
         let wineSnapshot = AppsResult(apps: [wineApp], focusedWindowId: "812")
         let crossOverAllowed = AccessibilityEngine.Activation(target: crossOverTarget, policy: PolicyEngine(), checkLease: {})
-        #expect(try crossOverAllowed.receipt(wineSnapshot, pid: 22440, allowChildHelper: true, secureInput: false) == wineSnapshot)
+        #expect(try crossOverAllowed.receipt(wineSnapshot, pid: 22440, allowChildHelper: true) == wineSnapshot)
 
         let blockedWinePolicy = PolicyEngine(userConfig: UserPolicyConfig(blockedApps: ["unbundled.wineloader"]))
         let crossOverBlocked = AccessibilityEngine.Activation(target: crossOverTarget, policy: blockedWinePolicy, checkLease: {})
         #expect {
-            _ = try crossOverBlocked.receipt(wineSnapshot, pid: 22440, allowChildHelper: true, secureInput: false)
+            _ = try crossOverBlocked.receipt(wineSnapshot, pid: 22440, allowChildHelper: true)
         } throws: { err in
             (err as? ComputerAPIError)?.httpStatus == 403
         }
@@ -702,61 +683,36 @@ struct AppActivationTests {
             try activation.authorizeRetryDispatch(
                 current: nil,
                 sourceTitle: nil,
-                targetTitle: nil,
-                focusedSecure: false,
-                secureInput: false
+                targetTitle: nil
             )
         } throws: { err in
             (err as? ComputerAPIError)?.httpStatus == 409 && (err as? ComputerAPIError)?.code == "stale_observation"
         }
 
         let benignForeground = Act.Foreground(pid: 55, bundleId: "com.apple.Finder")
-        // Focused secure field MUST fail closed with 403 secure_input_active.
-        #expect {
-            try activation.authorizeRetryDispatch(
-                current: benignForeground,
-                sourceTitle: "Desktop",
-                targetTitle: nil,
-                focusedSecure: true,
-                secureInput: false
-            )
-        } throws: { err in
-            (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "secure_input_active"
-        }
-
-        // Global Secure Input MUST fail closed with 403 secure_input_active.
-        #expect {
-            try activation.authorizeRetryDispatch(
-                current: benignForeground,
-                sourceTitle: "Desktop",
-                targetTitle: nil,
-                focusedSecure: false,
-                secureInput: true
-            )
-        } throws: { err in
-            (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "secure_input_active"
-        }
+        // A focused secure field / global Secure Event Input never refuses the retry dispatch.
+        try activation.authorizeRetryDispatch(
+            current: benignForeground,
+            sourceTitle: "Desktop",
+            targetTitle: nil
+        )
 
         // Hard-denied security prompt foreground MUST fail closed with 403 policy_denied.
         #expect {
             try activation.authorizeRetryDispatch(
                 current: Act.Foreground(pid: 99, bundleId: "com.apple.SecurityAgent"),
                 sourceTitle: "Authenticate",
-                targetTitle: nil,
-                focusedSecure: false,
-                secureInput: false
+                targetTitle: nil
             )
         } throws: { err in
             (err as? ComputerAPIError)?.httpStatus == 403 && (err as? ComputerAPIError)?.code == "policy_denied"
         }
 
-        // Ordinary foreground with no secure input authorizes cleanly.
+        // Ordinary foreground authorizes cleanly.
         try activation.authorizeRetryDispatch(
             current: benignForeground,
             sourceTitle: "Desktop",
-            targetTitle: nil,
-            focusedSecure: false,
-            secureInput: false
+            targetTitle: nil
         )
 
         // Error fallback classifier: ONLY benign 409 stale_observation may fall back to directResult;
