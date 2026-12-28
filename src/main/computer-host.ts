@@ -9,7 +9,10 @@
  * 2. On macOS, stage atomically into `~/.local/share/lop/computer/Local Operator Computer.app`
  *    with `codesign --verify --deep --strict` and Mach-O `cdhash` verification
  *    so TCC grants survive outer Electron app updates while never mutating the
- *    signed outer `.app`.
+ *    signed outer `.app`. On Linux, stage a 0755 copy of the bundled binary into
+ *    `~/.local/share/lop/computer/local-operator-computer` so the Electron host
+ *    and the Python CLI (`lop computer status/start/stop`) verify and launch the
+ *    same per-user path.
  * 3. `controlKey` (sent via `X-Local-Operator-Computer-Control-Key`) is minted
  *    in main, passed exclusively to our spawned child via private env (direct
  *    spawn) or a `0600` one-shot `--control-key-file` (macOS LaunchServices
@@ -29,7 +32,9 @@ import {
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
 	constants,
+	chmodSync,
 	closeSync,
+	copyFileSync,
 	cpSync,
 	existsSync,
 	fstatSync,
@@ -41,6 +46,7 @@ import {
 	realpathSync,
 	renameSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -1957,13 +1963,109 @@ export function resolveBundledCompanionPath(options: {
 	return null;
 }
 
+/** Stable per-user staging root shared by the native companions. */
+export function computerStagingRoot(home: string = homedir()): string {
+	return join(home, ".local", "share", "lop", "computer");
+}
+
 /** Stable user-local macOS staging directory so TCC grants survive outer app updates. */
 export function macosStagingRoot(home: string = homedir()): string {
-	return join(home, ".local", "share", "lop", "computer");
+	return computerStagingRoot(home);
 }
 
 export function macosStagedAppPath(home: string = homedir()): string {
 	return join(macosStagingRoot(home), COMPUTER_MACOS_APP_NAME);
+}
+
+/**
+ * Per-user staged Linux companion path; identical to Python's
+ * `default_staged_companion_path()` on Linux so both sides agree.
+ */
+export function linuxStagedBinaryPath(home: string = homedir()): string {
+	return join(computerStagingRoot(home), COMPUTER_RUST_BINARY_UNIX);
+}
+
+/** Receipt for the staged Linux binary: what was copied, its digest, and for which app version. */
+export interface LinuxStagedReceipt {
+	version: string;
+	sha256: string;
+	size: number;
+	stagedAt: number;
+	sourcePath: string;
+}
+
+/**
+ * Stage the bundled Linux companion binary into the stable per-user path
+ * `~/.local/share/lop/computer/local-operator-computer`.
+ *
+ * WHY: the host used to run the binary straight from the Electron resources
+ * directory (`stagedPath = bundledPath`) at a version-specific path, while the
+ * Python CLI verifies and launches the per-user staged path. The two then
+ * disagreed on whether a companion exists and what version it is. A 0755 copy
+ * with an atomic rename keeps both on the same binary, as macOS staging does
+ * for its signed `.app`. Re-copies when the app version, source digest or
+ * executable bit differs from the receipt.
+ */
+export function stageLinuxCompanion(options: {
+	bundledPath: string;
+	appVersion: string;
+	home?: string;
+}): { stagedPath: string; updated: boolean } {
+	const home = options.home ?? homedir();
+	if (!existsSync(options.bundledPath)) {
+		throw new Error(
+			`Bundled Linux companion not found at ${options.bundledPath}`,
+		);
+	}
+	const source = statSync(options.bundledPath);
+	const sourceSha256 = createHash("sha256")
+		.update(readFileSync(options.bundledPath))
+		.digest("hex");
+	const root = computerStagingRoot(home);
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	const dest = linuxStagedBinaryPath(home);
+	const receiptPath = join(root, "receipt-linux.json");
+
+	if (existsSync(dest)) {
+		try {
+			const receipt = JSON.parse(
+				readFileSync(receiptPath, "utf8"),
+			) as LinuxStagedReceipt;
+			const staged = statSync(dest);
+			if (
+				receipt.version === options.appVersion &&
+				receipt.sha256 === sourceSha256 &&
+				staged.size === source.size &&
+				(staged.mode & 0o111) !== 0
+			) {
+				return { stagedPath: dest, updated: false };
+			}
+		} catch {
+			// Missing/invalid receipt or unreadable staged file: restage below.
+		}
+	}
+
+	const tmp = join(root, `.staging-linux-${process.pid}-${randomUUID()}`);
+	try {
+		copyFileSync(options.bundledPath, tmp);
+		chmodSync(tmp, 0o755);
+		// Same directory, same filesystem: rename atomically replaces any old copy.
+		renameSync(tmp, dest);
+	} finally {
+		if (existsSync(tmp)) rmSync(tmp, { force: true });
+	}
+
+	const receipt: LinuxStagedReceipt = {
+		version: options.appVersion,
+		sha256: sourceSha256,
+		size: source.size,
+		stagedAt: Date.now(),
+		sourcePath: options.bundledPath,
+	};
+	const tmpReceipt = join(root, `.receipt-linux-${process.pid}.tmp`);
+	writeFileSync(tmpReceipt, JSON.stringify(receipt, null, 2), { mode: 0o600 });
+	renameSync(tmpReceipt, receiptPath);
+	return { stagedPath: dest, updated: true };
 }
 
 /** Extract `CDHash=<hex>` from `codesign -dvv <bundle>` stderr/stdout output. */
@@ -3260,6 +3362,21 @@ export class ComputerHostManager {
 				this.executablePath = staged.executablePath;
 				this.log.info(
 					`[computer] staged macOS companion at ${staged.stagedAppPath} (updated=${staged.updated})`,
+				);
+			} else if (this.platform === "linux") {
+				// Linux stages a 0755 copy at the per-user path the Python CLI verifies
+				// and launches (`~/.local/share/lop/computer/local-operator-computer`),
+				// so `lop computer status/start/stop` and this host agree on one binary.
+				const staged = stageLinuxCompanion({
+					bundledPath: this.bundledPath,
+					appVersion: this.appVersion,
+					home: this.home,
+				});
+				this.stagedPath = staged.stagedPath;
+				this.stagedBundlePath = null;
+				this.executablePath = staged.stagedPath;
+				this.log.info(
+					`[computer] staged Linux companion at ${staged.stagedPath} (updated=${staged.updated})`,
 				);
 			} else {
 				this.stagedPath = this.bundledPath;

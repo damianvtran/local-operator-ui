@@ -40,6 +40,30 @@ pub fn runtime_arch() -> &'static str {
     }
 }
 
+/// Compile-time version stamp injected by the packaging builds (electron-builder
+/// `after-pack` -> `computer-pack.mjs` and the publish workflow set
+/// `LOCAL_OPERATOR_COMPUTER_VERSION` to the Electron app version).
+const STAMPED_APP_VERSION: Option<&str> = option_env!("LOCAL_OPERATOR_COMPUTER_VERSION");
+
+/// Version the companion reports in the probe marker, `host.json` and `/status`.
+///
+/// WHY: this used to be the crate's own `CARGO_PKG_VERSION` (0.1.0, never
+/// stamped), so the host's version-drift check (`host.json` app_version vs the
+/// probe version) compared the app's 0.x against a constant 0.1.0 and always
+/// believed a running companion was stale. The packaged build stamps the app
+/// version; a bare `cargo build` / `cargo test` falls back to the crate version.
+pub fn companion_app_version() -> String {
+    resolve_companion_version(STAMPED_APP_VERSION, env!("CARGO_PKG_VERSION"))
+}
+
+fn resolve_companion_version(stamped: Option<&str>, crate_version: &str) -> String {
+    stamped
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(crate_version)
+        .to_string()
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum InvocationSource {
@@ -1309,5 +1333,17 @@ mod tests {
         assert_eq!(encoded["kind"], "voice_onset");
         assert_eq!(encoded["voice_metrics"]["onset_detect_ms"], 18.5);
         assert!(encoded["voice_metrics"].get("eos_detect_ms").is_none());
+    }
+
+    #[test]
+    fn companion_version_prefers_the_stamped_app_version_and_falls_back_to_the_crate() {
+        assert_eq!(resolve_companion_version(Some("0.83.12"), "0.1.0"), "0.83.12");
+        assert_eq!(resolve_companion_version(Some("  0.83.12 "), "0.1.0"), "0.83.12");
+        // An empty or whitespace stamp (an unset workflow variable) is not a version.
+        assert_eq!(resolve_companion_version(Some(""), "0.1.0"), "0.1.0");
+        assert_eq!(resolve_companion_version(Some("  "), "0.1.0"), "0.1.0");
+        assert_eq!(resolve_companion_version(None, "0.1.0"), "0.1.0");
+        // The live value is never empty, stamped or not.
+        assert!(!companion_app_version().trim().is_empty());
     }
 }

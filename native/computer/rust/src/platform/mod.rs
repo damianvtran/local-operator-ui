@@ -4,6 +4,15 @@ pub mod mock;
 // Platform-independent on purpose (no `cfg`): target resolution is a security
 // boundary and must be compiled and unit-tested on every host.
 pub mod resolve;
+// The X11 slice's decision logic is also platform-independent so it is compiled
+// and unit-tested on every host, not only where the X11 backend builds: the
+// keyboard-mapping column rule (`keymap`), `.desktop` Exec parsing and desktop-id
+// resolution (`desktop_entry`), window-state mapping and per-app grouping
+// (`x11_windows`), and which capabilities X11 may advertise (`capabilities`).
+pub mod capabilities;
+pub mod desktop_entry;
+pub mod keymap;
+pub mod x11_windows;
 
 #[cfg(target_os = "windows")]
 pub mod windows;

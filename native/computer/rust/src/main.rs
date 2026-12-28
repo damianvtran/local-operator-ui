@@ -15,7 +15,8 @@ use local_operator_computer::discovery::{
 use local_operator_computer::lease::now_unix_s;
 use local_operator_computer::platform::create_default_backend;
 use local_operator_computer::protocol::{
-    runtime_arch, runtime_platform, ProbeResponse, BUNDLE_ID, PROTO_VERSION,
+    companion_app_version, runtime_arch, runtime_platform, ProbeResponse, BUNDLE_ID,
+    PROTO_VERSION,
 };
 use local_operator_computer::server::{start_loopback_server, ServerConfig};
 use uuid::Uuid;
@@ -57,7 +58,7 @@ fn parse_args() -> CliArgs {
 
 fn main() {
     let cli = parse_args();
-    let app_version = env!("CARGO_PKG_VERSION").to_string();
+    let app_version = companion_app_version();
 
     if cli.probe {
         // Strictly inert probe: zero windows, zero hotkeys, zero permission prompts, zero file I/O.
