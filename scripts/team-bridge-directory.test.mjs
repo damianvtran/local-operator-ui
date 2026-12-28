@@ -2046,6 +2046,161 @@ test("the throttle's refetch interval is stable for one answer and differs betwe
 	);
 });
 
+test("a transient status failure retries on a bounded, per-state-stable backoff", () => {
+	const at = Date.parse("2026-12-28T00:03:31.000Z");
+	// The incident's state: a cached READY answer, then the background refetch
+	// failed while the backend was swapped (503, not a throttle).
+	const failedRead = (patch = {}) => ({
+		data: status({ account_id: "acct_self" }),
+		error: { status: 503, message: "Server is offline" },
+		dataUpdatedAt: at - 60_000,
+		errorUpdatedAt: at,
+		dataUpdateCount: 1,
+		errorUpdateCount: 1,
+		...patch,
+	});
+	const first = model.teamBridgeStatusRefetchInterval(failedRead());
+	assert.ok(
+		first >= model.TEAM_BRIDGE_STATUS_RETRY_BASE_MS &&
+			first <=
+				model.TEAM_BRIDGE_STATUS_RETRY_BASE_MS +
+					model.TEAM_BRIDGE_STATUS_RETRY_JITTER_MAX_MS,
+		`first retry ${first}ms is the 3-4 s base step`,
+	);
+	for (let i = 0; i < 20; i += 1)
+		assert.equal(
+			model.teamBridgeStatusRefetchInterval(failedRead()),
+			first,
+			"one query state names one deadline on every render",
+		);
+	// Each further failed read doubles the wait, bounded by the 30 s cap.
+	const waits = [1, 2, 3, 4, 5, 6].map((errorUpdateCount) =>
+		model.teamBridgeStatusRefetchInterval(failedRead({ errorUpdateCount })),
+	);
+	const bands = [
+		[3_000, 4_000],
+		[6_000, 7_000],
+		[12_000, 13_000],
+		[24_000, 25_000],
+		[30_000, 30_000],
+		[30_000, 30_000],
+	];
+	waits.forEach((wait, i) => {
+		assert.ok(
+			wait >= bands[i][0] && wait <= bands[i][1],
+			`step ${i}: ${wait}ms within ${bands[i].join("-")}ms`,
+		);
+		assert.ok(wait <= model.TEAM_BRIDGE_STATUS_RETRY_MAX_MS);
+	});
+	// An "unavailable" answer with no throttle/MFA keeps the same backoff,
+	// grown by the entry's own answer count.
+	const unavailable = (patch = {}) => ({
+		data: status({
+			state: "unavailable",
+			error: { code: "messaging_unavailable", message: "Service unreachable" },
+		}),
+		error: null,
+		dataUpdatedAt: at,
+		errorUpdatedAt: 0,
+		dataUpdateCount: 1,
+		errorUpdateCount: 0,
+		...patch,
+	});
+	const answer = model.teamBridgeStatusRefetchInterval(unavailable());
+	assert.ok(answer >= 3_000 && answer <= 4_000);
+	assert.equal(model.teamBridgeStatusRefetchInterval(unavailable()), answer);
+	assert.ok(
+		model.teamBridgeStatusRefetchInterval(
+			unavailable({ dataUpdateCount: 3 }),
+		) >= 12_000,
+		"repeated unavailable answers back off",
+	);
+	// A throttle in the answer keeps the throttle's own wait and jitter,
+	// never the 3 s retry (incident 2026-11-17 protections stand).
+	const throttledAnswer = unavailable({
+		data: throttled({
+			error: { code: "rate_limited", retry_after_seconds: 300 },
+		}),
+	});
+	assert.equal(
+		model.teamBridgeStatusRefetchInterval(throttledAnswer),
+		model.teamBridgeRateLimitRetryMs(
+			300_000,
+			model.teamBridgeRateLimitJitter(at),
+		),
+	);
+	// A healthy answer adds no polling loop; nor does a gate a retry cannot clear.
+	assert.equal(
+		model.teamBridgeStatusRefetchInterval({
+			data: status({ account_id: "acct_self" }),
+			error: null,
+			dataUpdatedAt: at,
+			errorUpdatedAt: 0,
+			dataUpdateCount: 7,
+			errorUpdateCount: 7,
+		}),
+		false,
+	);
+	for (const data of [
+		status({ state: "signed_out" }),
+		status({ state: "update_required" }),
+		status({
+			state: "unavailable",
+			error: { code: "org_mfa_enrollment_required" },
+		}),
+	])
+		assert.equal(
+			model.teamBridgeStatusRefetchInterval(
+				unavailable({ data, errorUpdateCount: 0 }),
+			),
+			false,
+			`${data.state}/${data.error?.code ?? "-"} schedules nothing`,
+		);
+});
+
+test("the transient retry wait is deterministic per state and spread per answer", () => {
+	// Injected randomness bounds the spread: step waits plus 0..1 s, capped.
+	assert.equal(
+		model.teamBridgeStatusRetryMs(0, () => 0),
+		3_000,
+	);
+	assert.equal(
+		model.teamBridgeStatusRetryMs(0, () => 1),
+		4_000,
+	);
+	assert.equal(
+		model.teamBridgeStatusRetryMs(3, () => 0),
+		24_000,
+	);
+	assert.equal(
+		model.teamBridgeStatusRetryMs(4, () => 0),
+		30_000,
+	);
+	assert.equal(
+		model.teamBridgeStatusRetryMs(50, () => 1),
+		30_000,
+	);
+	for (let i = 0; i < 50; i += 1) {
+		const wait = model.teamBridgeStatusRetryMs(1, () => i / 50);
+		assert.ok(wait >= 6_000 && wait <= 7_000);
+	}
+	// Clients whose answers land a millisecond apart get different deadlines,
+	// but one answer keeps its own on every render (same stable-jitter seed).
+	const at = Date.parse("2026-12-28T00:03:31.000Z");
+	const spread = new Set(
+		Array.from({ length: 200 }, (_, i) =>
+			model.teamBridgeStatusRefetchInterval({
+				data: undefined,
+				error: { status: 503 },
+				dataUpdatedAt: 0,
+				errorUpdatedAt: at + i,
+				errorUpdateCount: 2,
+			}),
+		),
+	);
+	assert.ok(spread.size > 150, `jitter collapsed: ${spread.size}/200`);
+});
+
 test("re-rendering an observer does not postpone the throttled retry (real query-core)", async (t) => {
 	// Review M1, reproduced against the pinned query-core: `useBaseQuery` calls
 	// `setOptions` on every render, and the observer restarts its interval

@@ -6391,9 +6391,32 @@ const TeamBridgeOwnedPage: FC<{
 							message: auth.error.message || null,
 						}
 					: null;
-	const eligibility =
-		(status.data ? teamBridgeEligibility(status.data) : null) ??
-		(mfaRefusalError
+	/*
+	 * PRECEDENCE: a status answer in hand outranks transient query errors.
+	 *
+	 * `status.data` is the verdict the runtime gave: a gate string shows that
+	 * gate, and `null` (usable) means the page works. While that usable answer
+	 * is in hand, a failed BACKGROUND refetch (`status.isError` with `data`
+	 * still present - e.g. the backend restarting under a `lop` update),
+	 * `auth.error` or `capabilities.isError` must not turn the page into the
+	 * terminal "unavailable" screen; the status query retries on its own
+	 * (`teamBridgeStatusRefetchInterval`) and the first healthy answer clears
+	 * the error. Only two explicit facts outrank a usable answer: an org MFA
+	 * refusal, and an answered capabilities read without the owner guard
+	 * (`update_required`).
+	 *
+	 * With no status answer yet, the fallback ladder stands: those explicit
+	 * facts first, then a throttle as "rate_limited", then any error or
+	 * unreachable read as "unavailable".
+	 */
+	const eligibility = status.data
+		? (teamBridgeEligibility(status.data) ??
+			(mfaRefusalError
+				? "mfa_required"
+				: capabilities.data && !ownerGuard
+					? "update_required"
+					: null))
+		: mfaRefusalError
 			? "mfa_required"
 			: !accountId && auth.accountRead === "signed-out"
 				? "signed_out"
@@ -6406,7 +6429,7 @@ const TeamBridgeOwnedPage: FC<{
 							? "unavailable"
 							: capabilities.data && !ownerGuard
 								? "update_required"
-								: null);
+								: null;
 	const gatePending =
 		eligibility === null &&
 		(!accountId || status.isPending || capabilities.isPending);

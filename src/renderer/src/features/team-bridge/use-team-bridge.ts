@@ -954,8 +954,15 @@ export function useTeamBridgeStatus(
 		 * Rate-limited (in the answer or as the read's own 429), the read comes
 		 * back after the named wait plus jitter — the "retrying" state the page
 		 * shows is true — and is never retried at once: an immediate retry is
-		 * exactly what kept the edge's per-address block alive. Anything else
-		 * keeps the one quick retry and no interval.
+		 * exactly what kept the edge's per-address block alive.
+		 *
+		 * A NON-THROTTLE FAILURE OR AN "UNAVAILABLE" ANSWER ALSO SELF-HEALS:
+		 * the unavailable gate offers no control, so when the read fails (e.g.
+		 * the backend restarting under an update) or the runtime answers
+		 * unavailable without naming a throttle or an MFA refusal, the status
+		 * query re-reads on a bounded deterministic backoff (3 s doubling to the
+		 * 30 s cap) and stops on the first healthy answer. A healthy answer and
+		 * every other gate schedule nothing.
 		 */
 		// Stable per answer: a fresh random value per call restarted the timer
 		// on every render and postponed the retry (review round 1, M1).

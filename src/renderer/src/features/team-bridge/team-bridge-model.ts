@@ -2843,27 +2843,136 @@ export function teamBridgeRateLimitJitter(updatedAt: number): () => number {
 	return () => value;
 }
 
+/*
+ * TRANSIENT STATUS RECOVERY. A status read that fails without a throttle, or
+ * an answer that says `unavailable` without naming a throttle or an org MFA
+ * refusal, is an outage the page can wait out: the terminal unavailable gate
+ * offers no control, so the query re-reads on its own — 3 s, 6 s, 12 s, 24 s,
+ * then the 30 s cap — and stops the moment a healthy answer lands. A throttle
+ * keeps its own, longer wait (incident 2026-11-17) and is always classified
+ * first, so a throttled client is never retried at this cadence.
+ */
+
+/** The first wait after a transient (non-throttle) status failure. */
+export const TEAM_BRIDGE_STATUS_RETRY_BASE_MS = 3_000;
+/** The longest wait between automatic reads of a transient status failure. */
+export const TEAM_BRIDGE_STATUS_RETRY_MAX_MS = 30_000;
+/** The upper bound on the per-answer spread added to that wait. */
+export const TEAM_BRIDGE_STATUS_RETRY_JITTER_MAX_MS = 1_000;
+
+/** The status answer's own outage facts: `state` and its `error.code`. */
+type TeamBridgeStatusRetryAnswer = {
+	state?: unknown;
+	error?: { code?: unknown } | null;
+};
+
 /**
- * The status query's `refetchInterval`, given the query's state: after a
- * throttle (in the answer or as the read's own 429), the named wait plus
- * jitter that is stable for that answer; otherwise no interval. Lives here,
- * not inline in the hook, so the "same answer, same deadline" property is
- * testable against the real query-core observer.
+ * Whether a status answer is the transient outage gate: `state: "unavailable"`
+ * with no more specific verdict. A throttle has its own wait and an org MFA
+ * refusal is a gate the reader must clear, so neither auto-retries here.
+ */
+function isTransientUnavailableAnswer(
+	data: TeamBridgeStatusRetryAnswer | null | undefined,
+): boolean {
+	return (
+		data?.state === "unavailable" &&
+		!isRateLimitedCode(data.error?.code) &&
+		!isOrgMfaRefusalCode(data.error?.code)
+	);
+}
+
+/**
+ * The wait before the next automatic status read after a transient failure,
+ * `step` being how many transient answers/failures the query state has
+ * recorded: 3 s, 6 s, 12 s, 24 s, then the 30 s cap, plus up to
+ * `TEAM_BRIDGE_STATUS_RETRY_JITTER_MAX_MS` of spread from the injected `rand`
+ * (seeded per answer by the caller, so re-renders keep one deadline).
+ */
+export function teamBridgeStatusRetryMs(
+	step: number,
+	rand: () => number = Math.random,
+): number {
+	const exponent = Math.min(
+		Math.max(Number.isFinite(step) ? Math.trunc(step) : 0, 0),
+		5,
+	);
+	const scheduled = Math.min(
+		TEAM_BRIDGE_STATUS_RETRY_BASE_MS * 2 ** exponent,
+		TEAM_BRIDGE_STATUS_RETRY_MAX_MS,
+	);
+	const spread = Math.min(Math.max(rand(), 0), 1);
+	return Math.min(
+		TEAM_BRIDGE_STATUS_RETRY_MAX_MS,
+		scheduled + Math.round(spread * TEAM_BRIDGE_STATUS_RETRY_JITTER_MAX_MS),
+	);
+}
+
+/**
+ * How many transient status answers/failures the query state has recorded, or
+ * null when the state is not a transient failure.
+ *
+ * A failed read is transient (a throttle was already handled by the caller):
+ * query-core's `errorUpdateCount` grows with every failed read, so the wait
+ * doubles per failure. An `unavailable` answer is the outage gate unless it
+ * names a throttle or an org MFA refusal; the entry's `dataUpdateCount` is how
+ * many answers it has taken (a fresh entry starts at one), so the same
+ * doubling applies there. Both counters live on the query's own state — never
+ * a fresh random per call — so `refetchInterval` names one deadline for one
+ * state and a busy observer cannot push the retry back (review round 1, M1).
+ * They do not reset on a healthy answer (query-core keeps them per entry), so
+ * a long-lived entry starts nearer the cap; the cap keeps the worst case at
+ * 30 s and a healthy answer clears the interval outright.
+ */
+function transientStatusRetryStep(state: {
+	data?: TeamBridgeStatusRetryAnswer | null;
+	error?: unknown;
+	dataUpdateCount?: number;
+	errorUpdateCount?: number;
+}): number | null {
+	if (state.error != null) {
+		const failures = state.errorUpdateCount ?? 1;
+		return Math.max(failures - 1, 0);
+	}
+	if (isTransientUnavailableAnswer(state.data)) {
+		const answers = state.dataUpdateCount ?? 1;
+		return Math.max(answers - 1, 0);
+	}
+	return null;
+}
+
+/**
+ * The status query's `refetchInterval`, given the query's state:
+ * - a throttle (in the answer or as the read's own 429) keeps the named wait
+ *   plus per-answer stable jitter, exactly as before (incident 2026-11-17);
+ * - a non-throttle read failure, or an `unavailable` answer with no throttle
+ *   or org MFA refusal, retries on a bounded deterministic backoff (3 s
+ *   doubling to the 30 s cap), stable for one query state;
+ * - a healthy answer, or any explicit gate that no retry can clear, returns
+ *   false — no polling loop is added to the working page.
+ * Lives here, not inline in the hook, so the "same answer, same deadline"
+ * property is testable against the real query-core observer.
  */
 export function teamBridgeStatusRefetchInterval(state: {
 	data?: Parameters<typeof teamBridgeRateLimit>[0];
 	error?: unknown;
 	dataUpdatedAt: number;
 	errorUpdatedAt: number;
+	dataUpdateCount?: number;
+	errorUpdateCount?: number;
 }): number | false {
-	const limit = teamBridgeRateLimit(state.data, state.error);
-	if (!limit) return false;
-	return teamBridgeRateLimitRetryMs(
-		limit.retryAfterMs,
-		teamBridgeRateLimitJitter(
-			Math.max(state.dataUpdatedAt, state.errorUpdatedAt),
-		),
+	const jitter = teamBridgeRateLimitJitter(
+		Math.max(state.dataUpdatedAt, state.errorUpdatedAt),
 	);
+	const limit = teamBridgeRateLimit(state.data, state.error);
+	if (limit) return teamBridgeRateLimitRetryMs(limit.retryAfterMs, jitter);
+	const step = transientStatusRetryStep({
+		data: state.data as TeamBridgeStatusRetryAnswer | null | undefined,
+		error: state.error,
+		dataUpdateCount: state.dataUpdateCount,
+		errorUpdateCount: state.errorUpdateCount,
+	});
+	if (step === null) return false;
+	return teamBridgeStatusRetryMs(step, jitter);
 }
 
 /**
