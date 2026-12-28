@@ -2,10 +2,13 @@
 
 `docs/design-kit/` is this app's pinned slice of the Local Operator design kit —
 [`damianvtran/local-operator-design`](https://github.com/damianvtran/local-operator-design)
-(public, MIT), tag `v1.3.0`. The kit is the **home of record** for the brand: a
-colour or role change lands there first, with its measurement, and arrives here
-by a deliberate pin bump. This directory records exactly which kit revision
-this app is built against, and lets `pnpm check-themes` prove it.
+(public, source-available under MITNC-1.1), tag `v1.4.0` — pinned there because
+that release relicensed the kit's `LICENSE` to MITNC-1.1 (`app-family.json` and
+`divergences.json` are byte-identical to `v1.3.0`). The kit is the **home of
+record** for the brand: a colour or role change lands there first, with its
+measurement, and arrives here by a deliberate pin bump. This directory records
+exactly which kit revision this app is built against, and lets
+`pnpm check-themes` prove it.
 
 The app-side rules that sit *around* the kit — how a desktop app should behave —
 live in [`../branding.md`](../branding.md); the kit wins on brand values, that
@@ -17,7 +20,7 @@ file wins on behaviour.
 | --- | --- |
 | `app-family.json` | The kit's snapshot of this app's two brand palettes (`localOperatorDark`, `localOperatorLight`) and the `ThemePalette` role contract. The parity gate re-derives both from this tree and compares against it. |
 | `divergences.json` | The kit's sanctioned-difference register. The escape hatch: a departure from the kit is recorded here *first*, never invented locally. |
-| `LICENSE` | The kit's MIT licence, kept beside the files it covers. |
+| `LICENSE` | The kit's MITNC-1.1 licence, kept beside the files it covers. |
 | `lock.json` | The pin: kit, version, ref, and a sha256 per consumed file, taken from the kit's `digests.json`. |
 
 The three consumed files are byte copies and are never edited here — `lock.json`

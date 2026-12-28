@@ -7,7 +7,7 @@
   "bin": {
     "local-operator-ui": "./bin/local-operator-ui.js"
   },
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "author": {
     "name": "Radient Inc.",
     "email": "contact@radienthq.com",

@@ -13,7 +13,7 @@
   <a href="https://github.com/damianvtran/local-operator-ui/releases/latest"><img alt="Latest release" src="https://img.shields.io/github/v/release/damianvtran/local-operator-ui"></a>
   <a href="https://github.com/damianvtran/local-operator-ui/actions/workflows/ci.yml"><img alt="CI status" src="https://img.shields.io/github/actions/workflow/status/damianvtran/local-operator-ui/ci.yml?branch=main"></a>
   <a href="https://www.npmjs.com/package/local-operator-ui"><img alt="npm version" src="https://img.shields.io/npm/v/local-operator-ui"></a>
-  <a href="./LICENSE"><img alt="License: MIT" src="https://img.shields.io/github/license/damianvtran/local-operator-ui"></a>
+  <a href="./LICENSE"><img alt="License: MITNC-1.1" src="https://img.shields.io/badge/License-MITNC--1.1-red.svg"></a>
   <img alt="Platforms: macOS, Windows, and Linux" src="https://img.shields.io/badge/platform-macOS%20%7C%20Windows%20%7C%20Linux-lightgrey">
 </p>
 
@@ -268,4 +268,4 @@ Licence texts for what the app redistributes are in [THIRD_PARTY_NOTICES.md](THI
 
 ## License
 
-This project is licensed under the MIT License — see the [LICENSE](LICENSE) file for details. It is open source because AI tools should be accessible to everyone, and your contributions and feedback help make that real.
+This project is source-available under the [MIT + No Capture License 1.1 (MITNC-1.1)](LICENSE) — see the [LICENSE](LICENSE) file for the full terms. It is not OSI-approved open source: the license grants MIT-style permissions to everyone except AI labs that restrict public AI research or VIP-gate frontier models. AI tools should be accessible to everyone, and your contributions and feedback help make that real.
