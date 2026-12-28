@@ -2281,3 +2281,133 @@ test("providerBlocks suppresses runout on usage_unavailable and credential_inval
 	assert.equal(healthy.degraded, false);
 	assert.equal(healthy.rows[0].runout, expectedRunoutLabel("2h40m"));
 });
+
+test("table-wide run-out track predicate is true iff ANY visible LimitRow across reports has non-empty runout", () => {
+	// Mirrors `UsageReports`'s `showRunout` switch over `providerBlocks` rows so
+	// the predicate's inputs (non-empty `LimitRow.runout`, never raw wire fields)
+	// are pinned at the model layer too.
+	const tableShowsRunout = (reports) => {
+		const blocks = providerBlocks(
+			reports,
+			NOW,
+			newestConfirmedMs(reports, NOW),
+		);
+		return blocks.some((block) => block.rows.some((row) => row.runout !== ""));
+	};
+	const healthyLimit = (id, over = {}) =>
+		limit({
+			id,
+			label: "5-hour",
+			amount: amount({ used: 20, unit: "percent" }),
+			resets_at_ms: NOW + 4 * 3_600_000,
+			...over,
+		});
+
+	// All healthy rows: every `row.runout` is `""` with an empty hint title, and
+	// no track is reserved.
+	const allHealthy = [
+		report({
+			limits: [healthyLimit("anthropic:5h"), healthyLimit("anthropic:7d")],
+		}),
+		report({ provider: "openai", limits: [healthyLimit("openai:5h")] }),
+	];
+	const healthyBlocks = providerBlocks(
+		allHealthy,
+		NOW,
+		newestConfirmedMs(allHealthy, NOW),
+	);
+	for (const block of healthyBlocks) {
+		for (const row of block.rows) {
+			assert.equal(row.runout, "");
+			assert.equal(row.runoutHintTitle, "");
+		}
+	}
+	assert.equal(tableShowsRunout(allHealthy), false);
+
+	// Non-surfacing wire estimates never set `row.runout`, so never flip the track on.
+	for (const quiet of [
+		{ quota_runout: null },
+		{ quota_runout: quotaRunoutEst({ surface: false }) },
+		{ quota_runout: quotaRunoutEst({ depleted: true }) },
+		{ quota_runout: quotaRunoutEst({ as_of_ms: NOW - 60 * 60_000 }) },
+		// Beyond the model's 5-minute clock-skew grace (`RUNOUT_CLOCK_SKEW_MS`).
+		{ quota_runout: quotaRunoutEst({ runout_at_ms: NOW - 10 * 60_000 }) },
+	]) {
+		assert.equal(
+			tableShowsRunout([
+				report({ limits: [healthyLimit("anthropic:5h", quiet)] }),
+			]),
+			false,
+			JSON.stringify(quiet),
+		);
+	}
+	// Inside the grace window the model still surfaces a clamped `1m` hint, which
+	// is non-empty `row.runout` and therefore reserves track 6 like any other hint.
+	assert.equal(
+		tableShowsRunout([
+			report({
+				limits: [
+					healthyLimit("anthropic:5h", {
+						quota_runout: quotaRunoutEst({ runout_at_ms: NOW - 60_000 }),
+					}),
+				],
+			}),
+		]),
+		true,
+	);
+
+	// Report-level suppression keeps `row.runout` empty even with a fresh estimate.
+	for (const flags of [
+		{ usage_unavailable: true },
+		{ credential_invalid: true },
+		{ state: "unavailable" },
+	]) {
+		assert.equal(
+			tableShowsRunout([
+				report({
+					limits: [
+						healthyLimit("anthropic:5h", { quota_runout: quotaRunoutEst() }),
+					],
+					...flags,
+				}),
+			]),
+			false,
+			JSON.stringify(flags),
+		);
+	}
+
+	// ONE surfacing row in a secondary provider flips the whole table's predicate
+	// to true while non-risk rows keep `runout === ""` (their sr-only status stays
+	// `, within limit`) and `runoutHintTitle === ""`.
+	const mixed = [
+		report({
+			limits: [healthyLimit("anthropic:5h"), healthyLimit("anthropic:7d")],
+		}),
+		report({
+			provider: "openai",
+			limits: [
+				healthyLimit("openai:5h"),
+				healthyLimit("openai:7d", {
+					quota_runout: quotaRunoutEst({
+						runout_at_ms: NOW + 12 * 86_400_000 + 18 * 3_600_000,
+					}),
+				}),
+			],
+		}),
+	];
+	assert.equal(tableShowsRunout(mixed), true);
+	const mixedBlocks = providerBlocks(mixed, NOW, newestConfirmedMs(mixed, NOW));
+	assert.equal(
+		mixedBlocks[0].rows.every((r) => r.runout === ""),
+		true,
+	);
+	assert.equal(mixedBlocks[1].rows[0].runout, "");
+	assert.equal(mixedBlocks[1].rows[0].runoutHintTitle, "");
+	assert.notEqual(mixedBlocks[1].rows[1].runout, "");
+	assert.equal(mixedBlocks[1].rows[1].runoutHintTitle, RUNOUT_HINT_TITLE);
+	for (const block of mixedBlocks) {
+		for (const row of block.rows) {
+			assert.equal(row.runoutHintTitle !== "", row.runout !== "");
+		}
+	}
+});
