@@ -111,6 +111,23 @@ impl Keymap {
                 .map(|stroke| stroke.keycode)
         })
     }
+
+    /// Whether this keymap has the modifier keys every stroke needs to reach
+    /// its column: `Shift_L` for columns 1 and 3, the AltGr key
+    /// (`ISO_Level3_Shift` or `Mode_switch`) for columns 2 and 3. A layout that
+    /// maps a symbol at a column it has no key for cannot type that symbol.
+    pub fn has_modifiers_for(&self, strokes: &[KeyStroke]) -> bool {
+        let shift = self.plain_keycode(&[KEYSYM_SHIFT_L]).is_some();
+        let altgr = self
+            .plain_keycode(&[KEYSYM_ISO_LEVEL3_SHIFT, KEYSYM_MODE_SWITCH])
+            .is_some();
+        strokes.iter().all(|stroke| match stroke.column {
+            0 => true,
+            1 => shift,
+            2 => altgr,
+            _ => shift && altgr,
+        })
+    }
 }
 
 /// Plan a whole string against the active keymap.
@@ -118,8 +135,8 @@ impl Keymap {
 /// Returns `Some(strokes)` when every character that has an X11 keysym maps to
 /// a keycode (control characters with no keysym are skipped, exactly as the
 /// old per-character loop did). Returns `None` as soon as one scalar has no
-/// mapping — the signal to send the text through the clipboard instead, since
-/// XTest can only press keys the keymap actually has.
+/// mapping — the signal that XTest cannot press it, since XTest can only press
+/// keys the keymap actually has.
 pub fn plan_text(keymap: &Keymap, text: &str) -> Option<Vec<KeyStroke>> {
     let mut strokes = Vec::new();
     for ch in text.chars() {
@@ -132,11 +149,30 @@ pub fn plan_text(keymap: &Keymap, text: &str) -> Option<Vec<KeyStroke>> {
     Some(strokes)
 }
 
-/// True when `text` needs a held modifier (Shift or AltGr) to type: the
-/// clipboard paste path is preferred for those strings, and for anything with
-/// scalars the keymap cannot type at all.
-pub fn needs_clipboard_paste(strokes: &[KeyStroke]) -> bool {
-    strokes.iter().any(|stroke| stroke.column != 0)
+/// How `type` delivers `text` on X11.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TextRoute {
+    /// Synthesize these key strokes with XTest, holding Shift/AltGr for the
+    /// column each stroke was found in.
+    Keystrokes(Vec<KeyStroke>),
+    /// At least one scalar has no pressable mapping (e.g. emoji, or a column
+    /// whose modifier key the layout lacks): only the clipboard can deliver it.
+    Clipboard,
+}
+
+/// Decide how `text` is typed.
+///
+/// Keymap-column XTest is the route whenever every character maps to a
+/// pressable key — Shift/AltGr columns included, because holding the column's
+/// modifier is exact by construction. The clipboard is the fallback only for
+/// scalars XTest cannot press at all; it is never used merely because a
+/// character needs a modifier (a terminal drops Ctrl+V, and typed text must
+/// not sit on the user's clipboard).
+pub fn route_text(keymap: &Keymap, text: &str) -> TextRoute {
+    match plan_text(keymap, text) {
+        Some(strokes) if keymap.has_modifiers_for(&strokes) => TextRoute::Keystrokes(strokes),
+        _ => TextRoute::Clipboard,
+    }
 }
 
 /// Whether two 32-byte `QueryKeymap` samples show a key that went down between
@@ -281,20 +317,54 @@ mod tests {
     }
 
     #[test]
-    fn text_is_planned_per_column_and_unmapped_scalars_ask_for_the_clipboard() {
+    fn text_is_planned_per_column_and_every_mapped_character_uses_the_keyboard() {
         let keymap = us_keymap();
-        let strokes = plan_text(&keymap, "Aq1!").expect("every character is mapped");
-        let plan: Vec<(u8, u8)> = strokes.iter().map(|s| (s.keycode, s.column)).collect();
-        assert_eq!(plan, vec![(38, 1), (24, 0), (10, 0), (10, 1)]);
-        assert!(needs_clipboard_paste(&strokes));
-        let plain = plan_text(&keymap, "a1;").expect("plain characters map");
-        assert!(!needs_clipboard_paste(&plain));
-        // An unmapped scalar cannot be synthesized: the caller must paste.
+        // Shifted and plain characters both resolve to strokes; a string whose
+        // characters all map never routes through the clipboard, so the user's
+        // clipboard is untouched and a terminal's Ctrl+V quirk cannot eat it.
+        assert_eq!(
+            route_text(&keymap, "Aq1!"),
+            TextRoute::Keystrokes(vec![
+                KeyStroke { keycode: 38, column: 1 },
+                KeyStroke { keycode: 24, column: 0 },
+                KeyStroke { keycode: 10, column: 0 },
+                KeyStroke { keycode: 10, column: 1 },
+            ])
+        );
+        assert_eq!(
+            route_text(&keymap, "a1;"),
+            TextRoute::Keystrokes(vec![
+                KeyStroke { keycode: 38, column: 0 },
+                KeyStroke { keycode: 10, column: 0 },
+                KeyStroke { keycode: 47, column: 0 },
+            ])
+        );
+        // AltGr letters are typed by holding the AltGr key, not pasted.
+        assert_eq!(
+            route_text(&keymap, "aé"),
+            TextRoute::Keystrokes(vec![
+                KeyStroke { keycode: 38, column: 0 },
+                KeyStroke { keycode: 26, column: 2 },
+            ])
+        );
+        // An unmapped scalar cannot be synthesized: only that goes to the clipboard.
+        assert_eq!(route_text(&keymap, "aq 😀"), TextRoute::Clipboard);
         assert!(plan_text(&keymap, "aq 😀").is_none());
-        // Something needing shift or AltGr asks for the paste default.
-        let altgr = plan_text(&keymap, "aé").expect("é is on column 2");
-        assert!(needs_clipboard_paste(&altgr));
-        assert_eq!(altgr.last().unwrap().column, 2);
+        // A layout whose keymap maps a column-2 symbol without an AltGr key
+        // cannot press it: the clipboard is the remaining route.
+        let mut rows = vec![(10u8, vec![b'a' as u32, b'A' as u32, 0xe9, 0xc9])];
+        let mut keysyms = Vec::new();
+        for (keycode, row) in rows.drain(..) {
+            let mut padded = row;
+            padded.resize(4, 0);
+            let _ = keycode;
+            keysyms.extend(padded);
+        }
+        let no_altgr = Keymap::new(10, 4, keysyms);
+        assert!(no_altgr.plan(0xe9).is_some());
+        assert!(!no_altgr.has_modifiers_for(&[KeyStroke { keycode: 10, column: 2 }]));
+        assert_eq!(route_text(&no_altgr, "aé"), TextRoute::Clipboard);
+        assert!(no_altgr.has_modifiers_for(&[KeyStroke { keycode: 10, column: 0 }]));
     }
 
     #[test]

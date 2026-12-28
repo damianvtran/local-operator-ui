@@ -52,7 +52,7 @@ use crate::platform::desktop_entry::{
     find_desktop_entry, load_desktop_entries, xdg_application_dirs, DesktopEntry,
 };
 use crate::platform::keymap::{
-    keymap_new_presses, needs_clipboard_paste, plan_text, HeldModifier, KeyStroke, Keymap,
+    keymap_new_presses, route_text, HeldModifier, KeyStroke, Keymap, TextRoute,
     KEYSYM_ISO_LEVEL3_SHIFT, KEYSYM_MODE_SWITCH, KEYSYM_SHIFT_L,
 };
 use crate::platform::resolve::{resolve_target, AccessibleApp, AccessibleBinding};
@@ -113,7 +113,13 @@ pub struct LinuxBackend {
     clipboard: Mutex<Option<Arc<X11Clipboard>>>,
     /// Installed `.desktop` entries, cached briefly so `/apps` is not a filesystem scan.
     installed_apps: Mutex<Option<(Instant, Vec<DesktopEntry>)>>,
+    /// Short-TTL cache of `org.a11y.Status.IsEnabled` so a `/status` poll does
+    /// not open a fresh session-bus connection every time.
+    atspi_status: Mutex<Option<(Instant, Option<bool>)>>,
 }
+
+/// How long a `/status` poll may reuse the accessibility-bus state.
+const ATSPI_STATUS_TTL: Duration = Duration::from_secs(15);
 
 impl LinuxBackend {
     pub fn new() -> Self {
@@ -128,7 +134,26 @@ impl LinuxBackend {
             last_keymap: Mutex::new(None),
             clipboard: Mutex::new(None),
             installed_apps: Mutex::new(None),
+            atspi_status: Mutex::new(None),
         }
+    }
+
+    /// `org.a11y.Status.IsEnabled` for `/status`: cached for [`ATSPI_STATUS_TTL`]
+    /// so polling the status does not open a new D-Bus session connection every
+    /// time. `permissions_guide` reads it fresh instead.
+    fn cached_atspi_status_is_enabled(&self) -> Option<bool> {
+        if let Ok(slot) = self.atspi_status.lock() {
+            if let Some((at, value)) = *slot {
+                if at.elapsed() < ATSPI_STATUS_TTL {
+                    return value;
+                }
+            }
+        }
+        let value = atspi_status_is_enabled();
+        if let Ok(mut slot) = self.atspi_status.lock() {
+            *slot = Some((Instant::now(), value));
+        }
+        value
     }
 
     fn ensure_persistent_hud(&self) -> Result<Arc<PersistentX11Hud>, BackendError> {
@@ -286,7 +311,6 @@ impl LinuxBackend {
             "UTF8_STRING",
             "CLIPBOARD",
             "TARGETS",
-            "TIMESTAMP",
             "text/plain;charset=utf-8",
             "text/plain",
         ];
@@ -840,16 +864,15 @@ fn read_keymap(conn: &RustConnection) -> Result<Keymap, BackendError> {
 
 /// Keycode of a keysym at its lowest mapping column, for chord modifiers and
 /// keys that are always plain (`Shift_L`, `Control_L`, letters of a chord).
-fn keysym_to_keycode(conn: &RustConnection, keysym: u32) -> Result<u8, BackendError> {
-    read_keymap(conn)?
-        .plan(keysym)
-        .map(|stroke| stroke.keycode)
-        .ok_or_else(|| {
-            BackendError::bad_request(
-                "unmapped_key",
-                format!("keysym 0x{keysym:x} is not mapped in active X11 keymap"),
-            )
-        })
+/// Takes the keymap already read for the action: one `GetKeyboardMapping` per
+/// action, not one per key.
+fn keysym_to_keycode(keymap: &Keymap, keysym: u32) -> Result<u8, BackendError> {
+    keymap.plan(keysym).map(|stroke| stroke.keycode).ok_or_else(|| {
+        BackendError::bad_request(
+            "unmapped_key",
+            format!("keysym 0x{keysym:x} is not mapped in active X11 keymap"),
+        )
+    })
 }
 
 fn button_number(button: &str) -> u8 {
@@ -1106,11 +1129,14 @@ fn draw_x11_answer_text(conn: &RustConnection, answer: u32, text: &str) {
 }
 
 /// Atoms the in-process CLIPBOARD owner serves.
+///
+/// No `TIMESTAMP` target: answering it would need the real server time the
+/// selection was taken at, and a requestor that gets a fabricated time is
+/// worse off than one that gets `None` and asks for `UTF8_STRING` directly.
 #[derive(Debug, Clone, Copy)]
 struct ClipboardAtoms {
     clipboard: u32,
     targets: u32,
-    timestamp: u32,
     utf8_string: u32,
     text_plain_utf8: u32,
     text_plain: u32,
@@ -1148,7 +1174,6 @@ impl X11Clipboard {
         let atoms = ClipboardAtoms {
             clipboard: atoms_map["CLIPBOARD"],
             targets: atoms_map["TARGETS"],
-            timestamp: atoms_map["TIMESTAMP"],
             utf8_string: atoms_map["UTF8_STRING"],
             text_plain_utf8: atoms_map["text/plain;charset=utf-8"],
             text_plain: atoms_map["text/plain"],
@@ -1251,7 +1276,6 @@ fn serve_selection_request(
             if request.target == atoms.targets {
                 let targets = [
                     atoms.targets,
-                    atoms.timestamp,
                     atoms.utf8_string,
                     atoms.text_plain_utf8,
                     atoms.text_plain,
@@ -1262,15 +1286,6 @@ fn serve_selection_request(
                     property,
                     AtomEnum::ATOM,
                     &targets,
-                )
-                .is_ok()
-            } else if request.target == atoms.timestamp {
-                conn.change_property32(
-                    PropMode::REPLACE,
-                    request.requestor,
-                    property,
-                    AtomEnum::INTEGER,
-                    &[x11rb::CURRENT_TIME],
                 )
                 .is_ok()
             } else if request.target == atoms.utf8_string
@@ -1476,6 +1491,10 @@ fn atspi_status_is_enabled() -> Option<bool> {
     })
 }
 
+/// Default paste chord when `type` falls back to the clipboard for scalars no
+/// keymap entry can press (e.g. emoji).
+const DEFAULT_PASTE_KEYS: [&str; 2] = ["ctrl", "v"];
+
 /// Modifier keycodes a `KeyStroke` needs held, resolved from the active
 /// keymap: Shift_L for columns 1 and 3, the AltGr key (`ISO_Level3_Shift` or
 /// `Mode_switch` on Mod5) for columns 2 and 3. A layout with no AltGr key
@@ -1539,7 +1558,7 @@ impl ComputerBackend for LinuxBackend {
                     // Accessibility on X11 is only real when the desktop's
                     // AT-SPI2 bus is switched on (Cinnamon/GNOME "Desktop
                     // Accessibility" toggle, org.a11y.Status.IsEnabled).
-                    let accessibility = match atspi_status_is_enabled() {
+                    let accessibility = match self.cached_atspi_status_is_enabled() {
                         Some(true) => PermissionState::Granted,
                         Some(false) => PermissionState::NotDetermined,
                         None => PermissionState::Unknown,
@@ -1790,9 +1809,10 @@ impl ComputerBackend for LinuxBackend {
                 button,
                 modifiers,
             } => {
+                let keymap = read_keymap(&conn)?;
                 let mod_codes: Vec<u8> = modifiers
                     .iter()
-                    .map(|m| canonical_key_to_keysym(m).and_then(|ks| keysym_to_keycode(&conn, ks)))
+                    .map(|m| canonical_key_to_keysym(m).and_then(|ks| keysym_to_keycode(&keymap, ks)))
                     .collect::<Result<_, _>>()?;
                 let btn = button_number(button);
                 for &kc in &mod_codes {
@@ -1884,47 +1904,33 @@ impl ComputerBackend for LinuxBackend {
                 // Resolve every character against the active X11 keyboard
                 // mapping: the (keycode, column) pair decides whether Shift or
                 // AltGr is held (column 1/2/3) instead of guessing from ASCII
-                // case, which typed "Hello!" as "Hello1".
+                // case, which typed "Hello!" as "Hello1". The keyboard path is
+                // exact by construction, so it types shifted and AltGr text; the
+                // clipboard is only for scalars XTest cannot press at all.
                 let keymap = read_keymap(&conn)?;
-                let Some(strokes) = plan_text(&keymap, text) else {
-                    // A scalar with no keysym in the keymap cannot be pressed
-                    // with XTEST at all: the clipboard is the only way to type it.
-                    return self.paste_text_action(
-                        target,
-                        text,
-                        &["ctrl".to_string(), "v".to_string()],
-                    );
-                };
-                if !needs_clipboard_paste(&strokes) {
-                    for stroke in &strokes {
-                        xtest_stroke(&conn, root, &keymap, *stroke)?;
-                    }
-                    let _ = conn.flush();
-                    return Ok(json!({ "chars": text.chars().count() }));
-                }
-                // Shifted symbols, uppercase and AltGr accents: clipboard paste
-                // is the default (exact under any layout). XTEST from the keymap
-                // column stays as the fallback for a session with no clipboard.
-                match self.paste_text_action(
-                    target,
-                    text,
-                    &["ctrl".to_string(), "v".to_string()],
-                ) {
-                    Ok(value) => Ok(value),
-                    Err(err) if err.code == "capability_unsupported" => {
+                match route_text(&keymap, text) {
+                    TextRoute::Keystrokes(strokes) => {
                         for stroke in &strokes {
                             xtest_stroke(&conn, root, &keymap, *stroke)?;
                         }
                         let _ = conn.flush();
                         Ok(json!({ "chars": text.chars().count() }))
                     }
-                    Err(err) => Err(err),
+                    TextRoute::Clipboard => {
+                        // No keymap entry for at least one scalar (e.g. emoji):
+                        // the clipboard is the only way to deliver it.
+                        let keys: Vec<String> =
+                            DEFAULT_PASTE_KEYS.iter().map(|key| key.to_string()).collect();
+                        self.paste_text_action(target, text, &keys)?;
+                        Ok(json!({ "chars": text.chars().count(), "via": "clipboard" }))
+                    }
                 }
             }
             ResolvedAction::Key { keys } => {
+                let keymap = read_keymap(&conn)?;
                 let codes: Vec<u8> = keys
                     .iter()
-                    .map(|k| canonical_key_to_keysym(k).and_then(|ks| keysym_to_keycode(&conn, ks)))
+                    .map(|k| canonical_key_to_keysym(k).and_then(|ks| keysym_to_keycode(&keymap, ks)))
                     .collect::<Result<_, _>>()?;
                 for &kc in &codes {
                     let _ = conn.xtest_fake_input(2, kc, 0, root, 0, 0, 0);
@@ -2139,7 +2145,7 @@ impl ComputerBackend for LinuxBackend {
             mods = mods | ModMask::M4;
         }
         let ks = canonical_key_to_keysym(&parsed.key)?;
-        let kc = keysym_to_keycode(&hud.conn, ks)?;
+        let kc = keysym_to_keycode(&read_keymap(&hud.conn)?, ks)?;
         hud.conn
             .grab_key(true, hud.root, mods, kc, GrabMode::ASYNC, GrabMode::ASYNC)
             .map_err(|e| BackendError::conflict("shortcut_taken", format!("XGrabKey failed: {e}"), false))?

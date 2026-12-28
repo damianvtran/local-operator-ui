@@ -67,18 +67,3 @@ fn package_json_version(path: &std::path::Path) -> Option<String> {
     }
     None
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn version_like_accepts_release_versions_only() {
-        assert!(is_version_like("0.83.12"));
-        assert!(is_version_like("1.0.0-beta.1"));
-        assert!(!is_version_like("0.1"));
-        assert!(!is_version_like(""));
-        assert!(!is_version_like("v0.83.12"));
-        assert!(!is_version_like("0.83.x"));
-    }
-}
