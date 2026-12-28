@@ -35,7 +35,7 @@ const bundle = await build({
 			'export { parseCloudHistoryPage, applyCloudHistoryPageToState, applyCloudSseFrameToState, CloudSseByteDecoder, createCloudTranscriptState, acceptCloudStreamVersion } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";',
 			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
-			'export { cloudRefusalView, cloudSessionBannerModel } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
+			'export { cloudRefusalView, cloudSessionBannerModel, uploadFailureBody, uploadItemStatusLabel, normalizePublicRepoUrl } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
 			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
@@ -713,4 +713,83 @@ test("C4/C5: capacity_unavailable carries try-again (no unpriced switch-faster) 
 	assert.ok(shelfSrc.includes("ui.chat.cloud_session.spot.start_from"));
 	// Duplicate workspace chip removed from shelf (single mount in composer).
 	assert.ok(!shelfSrc.includes("<CloudWorkspaceMenu"));
+});
+
+test("C10: uploadFailureBody returns null on silent upload refusals and upload-scoped copy otherwise", () => {
+	for (const err of [
+		{
+			status: 409,
+			body: { error: { code: "session_deleting", silent: true } },
+		},
+		m.CloudRefusal.fromResponse(409, {
+			error: { code: "session_deleting", silent: true },
+		}),
+		{ status: 409, body: { error: { code: "session_running", silent: true } } },
+		m.CloudRefusal.fromResponse(409, { error: { code: "session_running" } }),
+		new m.CloudRefusal({ status: 409, code: "custom_quiet", silent: true }),
+	]) {
+		assert.equal(
+			m.uploadFailureBody(err),
+			null,
+			`silent refusal must not emit banner text: ${JSON.stringify(err)}`,
+		);
+	}
+
+	assert.equal(
+		m.uploadFailureBody({
+			status: 500,
+			body: { error: { code: "internal_error" } },
+		}),
+		"Upload failed",
+	);
+	assert.equal(
+		m.uploadFailureBody({ status: 503, code: "capacity_unavailable" }),
+		"Upload failed",
+	);
+
+	const creditsErr = {
+		status: 402,
+		body: { error: { code: "insufficient_credits" } },
+	};
+	const creditsMsg = m.uploadFailureBody(creditsErr);
+	assert.equal(creditsMsg, m.cloudRefusalView(creditsErr).body);
+	assert.notEqual(creditsMsg, "Upload failed");
+	assert.ok(creditsMsg.includes("Add credits"));
+
+	const menuSrc = readFileSync(
+		"src/renderer/src/features/remote-compute/cloud-workspace-menu.tsx",
+		"utf8",
+	);
+	assert.ok(menuSrc.includes("if (msg !== null) setUploadError(msg);"));
+	assert.ok(!menuSrc.includes("ui.canvas.files.prepareError"));
+});
+
+test("D1: uploadItemStatusLabel maps queued/uploading/failed/intake without false failures", () => {
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "queued", intake: false }),
+		"Attached",
+	);
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "uploading", intake: false }),
+		"Uploading file…",
+	);
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "failed", intake: false }),
+		"Upload failed",
+	);
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "failed", intake: true }),
+		"Not uploaded",
+	);
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "queued", intake: true }),
+		"Not uploaded",
+	);
+
+	const menuSrc = readFileSync(
+		"src/renderer/src/features/remote-compute/cloud-workspace-menu.tsx",
+		"utf8",
+	);
+	assert.ok(menuSrc.includes("{uploadItemStatusLabel(item)}"));
+	assert.ok(menuSrc.includes('item.status === "failed" && !item.intake'));
 });

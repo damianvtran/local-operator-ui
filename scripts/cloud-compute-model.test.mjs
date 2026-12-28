@@ -16,6 +16,9 @@ import { test } from "node:test";
 import { build } from "esbuild";
 
 const MASK = "[" + "red" + "acted]";
+const REPO_PLACEHOLDER_LITERAL_RE = /const repoPlaceholderText = "([^"]+)"/;
+const INVALID_REPO_ALERT_RE =
+	/\{invalidRepo \? \([\s\S]*?role="alert"[\s\S]*?ui\.canvas\.insert_link_dialog\.url[\s\S]*?ownerRepoFormatText[\s\S]*?repoPlaceholderText[\s\S]*?\) : null\}/;
 
 const bundle = await build({
 	stdin: {
@@ -642,4 +645,94 @@ test("P4 BFF list payload ({sessions: desktop rows, summaries: raw}) normalizes 
 		),
 		false,
 	);
+});
+
+test("C11: 403 preview_not_enabled requires machine code; unknown/uncoded 403 get generic + try-again", () => {
+	const genericBody =
+		"We could not start your session on Radient Cloud. Try again in a moment.";
+	const previewBody = "Radient Cloud is not available for your account yet.";
+
+	for (const err of [
+		m.CloudRefusal.fromResponse(403, {
+			error: { code: "edge_forbidden", message: "x" },
+		}),
+		{ status: 403, body: { error: { code: "edge_forbidden", message: "x" } } },
+		{ status: 403, body: {} },
+		m.CloudRefusal.fromResponse(403, {}),
+		{ status: 403, code: "attestation_failed" },
+	]) {
+		const view = m.cloudRefusalView(err, { phase: "create" });
+		assert.equal(view.slug, "generic");
+		assert.equal(view.body, genericBody);
+		assert.deepEqual(
+			view.actions.map((a) => a.id),
+			["try-again"],
+		);
+		assert.equal(view.actions[0].label, "Try again");
+	}
+
+	const previewViews = [
+		m.cloudRefusalView(
+			{ status: 403, body: { error: { code: "preview_not_enabled" } } },
+			{ phase: "create" },
+		),
+		m.cloudRefusalView(
+			{
+				status: 403,
+				refusal_key: "ui.chat.cloud_session.refusal.preview_not_enabled",
+			},
+			{ phase: "create" },
+		),
+		m.cloudRefusalView(
+			m.CloudRefusal.fromResponse(403, {
+				refusal_key: "ui.chat.cloud_session.refusal.preview_not_enabled",
+			}),
+			{ phase: "create" },
+		),
+		m.cloudRefusalView(
+			m.CloudRefusal.fromResponse(403, {
+				error: {
+					code: "cloud_request_failed",
+					refusal_key: "ui.chat.cloud_session.refusal.preview_not_enabled",
+				},
+			}),
+			{ phase: "create" },
+		),
+	];
+	for (const view of previewViews) {
+		assert.equal(view.slug, "preview");
+		assert.equal(view.body, previewBody);
+	}
+
+	// Specific coded branches below 403 still win by machine code.
+	assert.equal(
+		m.cloudRefusalView({ status: 403, code: "attestation_unavailable" }).slug,
+		"attestation",
+	);
+	assert.equal(
+		m.cloudRefusalView({ status: 403, code: "not_configured" }).slug,
+		"not-configured",
+	);
+});
+
+test("D2: clone alert example passes repo validator and CTA uses clone action key", () => {
+	const menuSrc = readFileSync(
+		"src/renderer/src/features/remote-compute/cloud-workspace-menu.tsx",
+		"utf8",
+	);
+	const phMatch = menuSrc.match(REPO_PLACEHOLDER_LITERAL_RE);
+	assert.ok(phMatch, "repoPlaceholderText literal present");
+	const normalized = m.normalizePublicRepoUrl(phMatch[1]);
+	assert.ok(normalized !== null, `placeholder passes validator: ${phMatch[1]}`);
+
+	assert.ok(
+		INVALID_REPO_ALERT_RE.test(menuSrc),
+		"invalidRepo alert must use URL label + ownerRepoFormatText + repoPlaceholderText",
+	);
+	assert.ok(
+		!menuSrc.includes("enter_a_full_url_like_https_mcp_example_com_mcp"),
+	);
+	assert.ok(!menuSrc.includes("mcp.example.com"));
+	assert.ok(!menuSrc.includes("confirmation_modal.confirm"));
+	assert.ok(menuSrc.includes('t("ui.chat.cloud_session.workspace.clone")'));
 });

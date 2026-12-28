@@ -19,6 +19,7 @@ import {
 	cloudRefusalFacts,
 	isCloudSessionRow,
 } from "../../shared/cloud-types";
+import type { CloudUploadItem } from "./cloud-upload-queue";
 
 export const DESKTOP_CLOUD_DEFAULT_MODE: CloudComputeMode = "cheap";
 
@@ -492,21 +493,7 @@ export function cloudRefusalView(
 			actions: [addCredits],
 		};
 	}
-	if (
-		code === "preview_not_enabled" ||
-		(status === 403 &&
-			![
-				"capacity_unavailable",
-				"admission_unavailable",
-				"attestation_unavailable",
-				"not_configured",
-				"invalid_compute_mode",
-				"invalid_size",
-				"budget_scope",
-				"cloud_images_unsupported",
-				"images_unsupported",
-			].includes(code))
-	) {
+	if (code === "preview_not_enabled") {
 		return {
 			...base,
 			slug: "preview",
@@ -638,6 +625,28 @@ export function cloudRefusalView(
 		body: generic,
 		actions: [tryAgain],
 	};
+}
+
+// Silent upload refusals (session deleting, session running elsewhere, quiet
+// refetch) must never paint an alert banner; generic/capacity refusals use the
+// upload-scoped failure key rather than canvas local-copy preparation copy.
+export function uploadFailureBody(err: unknown): string | null {
+	const view = cloudRefusalView(err, { phase: "upload" });
+	if (view.silent || view.silentRefetch) return null;
+	if (view.body && view.slug !== "generic" && view.slug !== "capacity")
+		return view.body;
+	return t("ui.teamBridge.files.failed");
+}
+
+// Non-intake `queued`/`uploading` rows are healthy in-flight/staged work, not
+// failures; only `failed` rows may claim "Upload failed".
+export function uploadItemStatusLabel(
+	item: Pick<CloudUploadItem, "status" | "intake">,
+): string {
+	if (item.intake) return t("ui.teamBridge.files.not_uploaded");
+	if (item.status === "failed") return t("ui.teamBridge.files.failed");
+	if (item.status === "uploading") return t("ui.teamBridge.files.uploading");
+	return t("ui.teamBridge.files.attached");
 }
 
 /* ------------------------------------------------------------ state banners */

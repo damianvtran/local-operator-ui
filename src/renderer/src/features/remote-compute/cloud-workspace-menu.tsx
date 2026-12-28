@@ -26,6 +26,8 @@ import {
 	cloudRefusalView,
 	normalizePublicRepoUrl,
 	repoShortLabelFromUrl,
+	uploadFailureBody,
+	uploadItemStatusLabel,
 } from "./cloud-compute-model";
 import {
 	type CloudUploadItem,
@@ -63,8 +65,8 @@ export type CloudWorkspaceMenuProps = {
 
 // Non-prose format tokens (URL / branch examples), explicitly pragma-exempt for
 // i18n literal gates; all prose labels/errors/buttons come from `t(...)`.
-const repoPlaceholderText = "https://github.com/owner/repo"; // i18n: ignore public repository URL format example, not prose
-const ownerRepoFormatText = "owner/repo"; // i18n: ignore owner/repo format token, not prose
+export const repoPlaceholderText = "https://github.com/owner/repo"; // i18n: ignore public repository URL format example, not prose
+export const ownerRepoFormatText = "owner/repo"; // i18n: ignore owner/repo format token, not prose
 const branchPlaceholderText = "main"; // i18n: ignore default branch name example, not prose
 
 /** Open a dialog strictly AFTER the dropdown has closed and Radix restored focus. */
@@ -82,12 +84,10 @@ function openDialogAfterMenu(
 	}
 }
 
-function uploadFailureBody(err: unknown): string {
-	const view = cloudRefusalView(err, { phase: "upload" });
-	if (view.body && view.slug !== "generic") return view.body;
-	return t("ui.canvas.files.prepareError");
-}
-
+export {
+	uploadFailureBody,
+	uploadItemStatusLabel,
+} from "./cloud-compute-model";
 function refusalCodeOf(err: unknown): string | undefined {
 	const code = (err as { code?: unknown } | null)?.code;
 	return typeof code === "string" ? code : undefined;
@@ -300,7 +300,12 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 					removeCloudUploadItem(queueKey, item.id);
 				} catch (err) {
 					markCloudUploadItem(queueKey, item.id, "failed", refusalCodeOf(err));
-					setUploadError(uploadFailureBody(err));
+					const msg = uploadFailureBody(err);
+					if (msg !== null) setUploadError(msg);
+					const view = cloudRefusalView(err, { phase: "upload" });
+					// Session is deleting (or quiet-refetching): remaining files in the
+					// batch would hit the same silent refusal — stop without alerts.
+					if (view.silent || view.silentRefetch) break;
 					// Continue uploading the rest rather than aborting remaining files.
 				}
 			}
@@ -472,9 +477,7 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 								{item.name}
 							</span>
 							<span className="shrink-0 text-meta text-ink-muted">
-								{item.intake
-									? t("ui.teamBridge.files.not_uploaded")
-									: t("ui.teamBridge.files.failed")}
+								{uploadItemStatusLabel(item)}
 							</span>
 							{item.intake ? (
 								<span className="shrink-0 text-meta text-ink-muted">
@@ -607,9 +610,17 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 						</div>
 						{invalidRepo ? (
 							<p role="alert" className="text-meta text-warning">
-								{t(
-									"ui.settings.integrations.integration_model.enter_a_full_url_like_https_mcp_example_com_mcp",
-								)}
+								{t("ui.canvas.insert_link_dialog.url")}
+								{" · "}
+								<span className="font-mono text-mono-sm">
+									{
+										ownerRepoFormatText /* i18n: ignore owner/repo format token, not prose */
+									}
+								</span>
+								{" · "}
+								<span className="font-mono text-mono-sm">
+									{repoPlaceholderText /* i18n: ignore URL token */}
+								</span>
 							</p>
 						) : null}
 					</div>
@@ -625,7 +636,7 @@ export const CloudWorkspaceMenu: FC<CloudWorkspaceMenuProps> = ({
 							{t("ui.chat.dialogs.cancel")}
 						</Button>
 						<Button size="sm" onClick={submitClone}>
-							{t("ui.common.actions.confirmation_modal.confirm")}
+							{t("ui.chat.cloud_session.workspace.clone")}
 						</Button>
 					</DialogFooter>
 				</DialogContent>
