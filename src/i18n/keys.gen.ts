@@ -5751,6 +5751,7 @@ export type MessageParams = {
 	"ui.agents.pending_bulk.finish_editing": undefined;
 	"ui.agents.pending_bulk.scope": undefined;
 	"ui.agents.pending_bulk.unconfirmed": { accepted: string; total: string };
+	"ui.agents.pending_bulk.untrusted_included": undefined;
 	"ui.agents.proposals.accept": undefined;
 	"ui.agents.proposals.accept_edits": undefined;
 	"ui.agents.proposals.accepted": { name: string };

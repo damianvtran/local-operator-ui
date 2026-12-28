@@ -53,7 +53,7 @@ import {
 	showSuccessToast,
 	showWarningToast,
 } from "@shared/utils/toast-manager";
-import { Bot, Sparkles, Users } from "lucide-react";
+import { Bot, Sparkles, TriangleAlert, Users } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { t } from "../../../../../i18n/messages";
 import { useProposalBarriers } from "./proposal-review-guard";
@@ -118,6 +118,7 @@ export function PendingApprovalsSummary({
 }) {
 	useI18nLocale();
 	const headingId = useId();
+	const untrustedNoteId = useId();
 	const [expanded, setExpanded] = useState(false);
 	const barriers = useProposalBarriers();
 	const guard = useProposalDecisionGuard();
@@ -128,7 +129,6 @@ export function PendingApprovalsSummary({
 	// Synchronous click guard before React re-renders disabled controls: two
 	// presses in one task must never send two batch decisions.
 	const inFlight = useRef(false);
-	const lastCountsRef = useRef({ approve: 0, reject: 0 });
 	// Empty queue hides the card (badges/counts already read the same cache).
 	if (!proposals.length) return null;
 	const editing = draftOpen || [...barriers.values()].includes("editing");
@@ -148,22 +148,22 @@ export function PendingApprovalsSummary({
 	}
 	const approveEligible = [...approvable.values()];
 	const rejectEligible = [...rejectable.values()];
-	if (!anyBulkPending)
-		lastCountsRef.current = {
-			approve: approveEligible.length,
-			reject: rejectEligible.length,
-		};
-	const approveLabelCount = approveEligible.length
-		? approveEligible.length
-		: lastCountsRef.current.approve;
-	const rejectLabelCount = rejectEligible.length
-		? rejectEligible.length
-		: lastCountsRef.current.reject;
-	const showBulk =
-		approveEligible.length >= 1 || rejectEligible.length >= 1 || anyBulkPending;
-	const includesUntrusted = approveEligible.some(
+	// Only the pending action borrows its click-time snapshot count while its
+	// optimistic removal is in flight; a non-pending sibling uses live counts.
+	const approveLabelCount = approvePending
+		? (bulk.variables?.proposals.length ?? approveEligible.length)
+		: approveEligible.length;
+	const rejectLabelCount = rejectPending
+		? (bulk.variables?.proposals.length ?? rejectEligible.length)
+		: rejectEligible.length;
+	const approveVisible = approveEligible.length >= 1 || approvePending;
+	const rejectVisible = rejectEligible.length >= 1 || rejectPending;
+	const showBulk = approveVisible || rejectVisible;
+	const untrustedInApprove = approveEligible.filter(
 		(p) => p.origin.trust === "untrusted",
-	);
+	).length;
+	const includesUntrusted = untrustedInApprove > 0;
+	const showUntrustedNote = untrustedInApprove > 0;
 	const approveAll = async () => {
 		if (
 			editing ||
@@ -237,18 +237,19 @@ export function PendingApprovalsSummary({
 			 * accent; the panel itself stays quiet so it reads as part of the column.
 			 */
 			/*
-			 * BOUNDED (PR #2026 round 1, D1/U3): at most 30% of the column, and it
+			 * BOUNDED (PR #2026 round 1, D1/U3): at most 36% of the column, and it
 			 * shrinks first (`min-h-0`) when the column is short; the roster below
-			 * keeps a floor (`min-h-32`). Only the list scrolls, so the heading and
-			 * footer actions stay put. Unbounded, five rows cost 307 px collapsed
-			 * and 449 px expanded, and at the 600 px window minimum the roster got
-			 * 0 px and "Add agent manually" fell off-screen.
+			 * keeps a floor (`min-h-32`) and the majority of the column. Only the
+			 * list scrolls, so heading, untrusted note and bulk footer stay put.
+			 * 36% (was 30%) keeps the untruncated heading and leaves room for the
+			 * disclosure link, persistent untrusted note and single-row bulk
+			 * footer while row 3 still peeks (PR #2770 round 1, D1/D2).
 			 */
-			className="flex max-h-[30%] min-h-0 flex-col rounded-md border border-hairline bg-sunken p-2"
+			className="flex max-h-[36%] min-h-0 flex-col rounded-md border border-hairline bg-sunken p-2"
 		>
 			<h2
 				id={headingId}
-				className="flex items-center gap-2 px-1 pb-1 font-medium text-body-sm text-ink"
+				className="flex shrink-0 items-center gap-2 px-1 pb-1 font-medium text-body-sm text-ink"
 			>
 				<span className="min-w-0 truncate">
 					{t("ui.agents.pending.heading")}
@@ -376,71 +377,92 @@ export function PendingApprovalsSummary({
 					);
 				})}
 			</ul>
-			{overflow || showBulk ? (
-				<div className="mt-1 flex shrink-0 flex-wrap items-center gap-1">
-					{overflow ? (
-						<Button
-							variant="ghost"
-							size="sm"
-							className="max-w-full whitespace-normal [overflow-wrap:anywhere]"
-							aria-expanded={expanded}
-							onClick={() => setExpanded((open) => !open)}
-						>
-							{expanded
-								? t("ui.agents.pending.show_fewer")
-								: t("ui.agents.pending.show_all", {
-										count: formatNumber(proposals.length),
-									})}
-						</Button>
-					) : null}
-					{showBulk ? (
-						<div className="ms-auto flex flex-wrap items-center gap-1">
-							{approveEligible.length >= 1 || anyBulkPending ? (
-								<Button
-									variant="ghost"
-									size="sm"
-									className="max-w-full whitespace-normal [overflow-wrap:anywhere]"
-									data-testid="pending-accept-all"
-									title={
-										editing
-											? t("ui.agents.pending_bulk.finish_editing")
-											: includesUntrusted
-												? t("ui.agents.pending_bulk.approve_untrusted")
-												: t("ui.agents.pending_bulk.scope")
-									}
-									disabled={editing || guard.busy || anyBulkPending}
-									onClick={() => void approveAll()}
-								>
-									{approvePending
-										? t("ui.chat.approval.bulk.approving")
-										: t("ui.chat.approval.bulk.approve_all", {
-												count: approveLabelCount,
-											})}
-								</Button>
-							) : null}
-							{rejectEligible.length >= 1 || anyBulkPending ? (
-								<Button
-									variant="ghost"
-									size="sm"
-									className="max-w-full whitespace-normal [overflow-wrap:anywhere]"
-									data-testid="pending-deny-all"
-									title={
-										editing
-											? t("ui.agents.pending_bulk.finish_editing")
-											: t("ui.agents.pending_bulk.deny_scope")
-									}
-									disabled={editing || guard.busy || anyBulkPending}
-									onClick={() => void denyAll()}
-								>
-									{rejectPending
-										? t("ui.chat.approval.bulk.denying")
-										: t("ui.chat.approval.bulk.deny_all", {
-												count: rejectLabelCount,
-											})}
-								</Button>
-							) : null}
-						</div>
-					) : null}
+			{overflow ? (
+				<div className="flex shrink-0 items-center pt-1">
+					<Button
+						variant="ghost"
+						size="sm"
+						className="h-6 min-h-6 whitespace-nowrap px-1"
+						aria-expanded={expanded}
+						onClick={() => setExpanded((open) => !open)}
+					>
+						{expanded
+							? t("ui.agents.pending.show_fewer")
+							: t("ui.agents.pending.show_all", {
+									count: formatNumber(proposals.length),
+								})}
+					</Button>
+				</div>
+			) : null}
+			{showUntrustedNote ? (
+				<div className="flex shrink-0 items-start gap-1.5 pt-1 text-xs text-warning">
+					<TriangleAlert
+						className="mt-0.5 size-3.5 shrink-0"
+						aria-hidden="true"
+					/>
+					<p
+						id={untrustedNoteId}
+						data-testid="pending-untrusted-note"
+						className="min-w-0"
+					>
+						{t("ui.agents.pending_bulk.untrusted_included")}
+					</p>
+				</div>
+			) : null}
+			{showBulk ? (
+				<div
+					data-testid="pending-bulk-actions"
+					className="mt-1 flex shrink-0 items-center justify-end"
+				>
+					<div className="flex shrink-0 items-center gap-2">
+						{approveVisible ? (
+							<Button
+								variant="ghost"
+								size="sm"
+								className="whitespace-nowrap px-1.5"
+								data-testid="pending-accept-all"
+								aria-describedby={
+									showUntrustedNote ? untrustedNoteId : undefined
+								}
+								title={
+									editing
+										? t("ui.agents.pending_bulk.finish_editing")
+										: includesUntrusted
+											? t("ui.agents.pending_bulk.approve_untrusted")
+											: t("ui.agents.pending_bulk.scope")
+								}
+								disabled={editing || guard.busy || anyBulkPending}
+								onClick={() => void approveAll()}
+							>
+								{approvePending
+									? t("ui.chat.approval.bulk.approving")
+									: t("ui.chat.approval.bulk.approve_all", {
+											count: approveLabelCount,
+										})}
+							</Button>
+						) : null}
+						{rejectVisible ? (
+							<Button
+								variant="ghost"
+								size="sm"
+								className="whitespace-nowrap px-1.5"
+								data-testid="pending-deny-all"
+								title={
+									editing
+										? t("ui.agents.pending_bulk.finish_editing")
+										: t("ui.agents.pending_bulk.deny_scope")
+								}
+								disabled={editing || guard.busy || anyBulkPending}
+								onClick={() => void denyAll()}
+							>
+								{rejectPending
+									? t("ui.chat.approval.bulk.denying")
+									: t("ui.chat.approval.bulk.deny_all", {
+											count: rejectLabelCount,
+										})}
+							</Button>
+						) : null}
+					</div>
 				</div>
 			) : null}
 		</section>

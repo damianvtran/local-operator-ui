@@ -815,15 +815,17 @@ export class DesktopNotifier {
 			this.epochs.set(sessionId, frame.payload.epoch);
 			const changes = frame.payload.changes;
 			/*
-			 * A `frontend.update` is a PARTIAL delta: only prune when the frame
-			 * explicitly carries `pending_gates` (or `pending_gate`), never on an
-			 * unrelated field delta that merely omitted the gates.
+			 * A `frontend.update` is a PARTIAL delta: `pending_gate` can be the
+			 * non-blocking mirror head whose change (or clearing to null) leaves
+			 * the blocking `pending_gates` queue unchanged on core. Only the
+			 * authoritative `pending_gates` array proves which queued gates are
+			 * still pending; a `pending_gate`-only delta never prunes held gates.
 			 */
-			if ("pending_gates" in changes || "pending_gate" in changes)
+			if (Array.isArray(changes.pending_gates))
 				this.pruneHeldGates(
 					sessionId,
 					changes.pending_gate,
-					"pending_gates" in changes ? changes.pending_gates : undefined,
+					changes.pending_gates,
 				);
 			const gate = changes.pending_gate ?? changes.pending_gates?.[0] ?? null;
 			if (gate) this.gate(sessionId, gate);

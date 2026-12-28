@@ -1177,6 +1177,8 @@ export type BatchAnswerOutcome =
 			error: unknown;
 			/** All unconfirmed item ids from a batch call (kept interactive). */
 			failedRequestIds?: readonly string[];
+			/** Per-request error for each failed item in a batch call (`request_id` -> error). */
+			failureErrors?: Readonly<Record<string, unknown>>;
 	  };
 
 /**
@@ -1248,13 +1250,14 @@ export const answerGateBatch = async (
 	if (!lock.tryAcquire()) return { status: "refused" };
 	const total = snapshot.length;
 	const proposalIdsByRequest = new Map<string, string[]>();
-	for (const gate of snapshot) {
-		const ids = proposalIdsForGate(gate);
-		if (ids.length) proposalIdsByRequest.set(gate.request_id, ids);
-	}
 	const answeredRequestIds = new Set<string>();
 	let done = 0;
 	try {
+		// Inside `try` so `lock.release()` is unconditional even if id extraction throws.
+		for (const gate of snapshot) {
+			const ids = proposalIdsForGate(gate);
+			if (ids.length) proposalIdsByRequest.set(gate.request_id, ids);
+		}
 		if (sendBatch) {
 			let batchBody: BatchAnswerResponse | null = null;
 			let fallBackToSequential = false;
@@ -1335,6 +1338,8 @@ export const answerGateBatch = async (
 				}
 				onProgress?.(done, total);
 				if (failed.length === 0) return { status: "sent", done, total };
+				const failureErrors: Record<string, unknown> = {};
+				for (const item of failed) failureErrors[item.request_id] = item.error;
 				return {
 					status: "partial",
 					done,
@@ -1342,6 +1347,7 @@ export const answerGateBatch = async (
 					failedRequestId: failed[0].request_id,
 					error: failed[0].error,
 					failedRequestIds: failed.map((item) => item.request_id),
+					failureErrors,
 				};
 			}
 		}
@@ -1436,6 +1442,8 @@ export type ApprovalGateAnswerState = {
 	 * succeeded siblings stay held until SSE removes them).
 	 */
 	interactiveKeys?: readonly string[];
+	/** Per-gate refusal copy keyed by `gateKey` for failed keys in `interactiveKeys`. */
+	refusedByKey?: Readonly<Record<string, string>>;
 	sending: boolean;
 	refused: string | null;
 	retryable: boolean;
@@ -1463,7 +1471,7 @@ export const answerForGateKey = (
 	if (state.interactiveKeys?.includes(gateKey)) {
 		return {
 			sending: false,
-			refused: state.key === gateKey ? state.refused : null,
+			refused: state.refusedByKey?.[gateKey] ?? state.refused,
 			retryable: true,
 			muted: state.muted,
 			keepInteractive: true,
@@ -1473,14 +1481,14 @@ export const answerForGateKey = (
 		/*
 		 * Batch partial projection: `interactiveKeys` is the failed subset, so any
 		 * other key in `keys` SUCCEEDED and only waits for SSE to remove it — hold
-		 * it disabled without painting the failed siblings' refusal onto it.
+		 * it disabled and clean (`refused: null`) until SSE removes it.
 		 */
 		return {
 			sending: false,
-			refused: state.key === gateKey ? state.refused : null,
+			refused: null,
 			retryable: state.retryable,
 			muted: state.muted,
-			keepInteractive: state.interactiveKeys.includes(gateKey),
+			keepInteractive: false,
 		};
 	}
 	return {
@@ -1628,10 +1636,34 @@ export const runApprovalBatchAnswer = async (
 				.filter((item) => !failedSet.has(item.request_id))
 				.map((item) => gateKeyOf(item));
 			const primaryKey = gateKeyOf(failedGate);
+			// Concurrent `/answers/batch` refusals can fail several items with
+			// DIFFERENT reasons: give every failed gate its own non-null message
+			// from its item error, never a bare `refused: null` on siblings.
+			const refusedByKey: Record<string, string> = {};
+			for (const item of approvalGates) {
+				if (!failedSet.has(item.request_id)) continue;
+				const itemError =
+					outcome.failureErrors?.[item.request_id] ??
+					(item.request_id === outcome.failedRequestId
+						? outcome.error
+						: undefined);
+				const itemDetail = itemError
+					? userFacingMessage(itemError, fallbackErrorMessage)
+					: detail;
+				refusedByKey[gateKeyOf(item)] =
+					outcome.done > 0
+						? t("ui.chat.approval.bulk.partial_refusal", {
+								done: outcome.done,
+								total: outcome.total,
+								detail: itemDetail,
+							})
+						: itemDetail;
+			}
 			setAnswerState({
 				key: primaryKey,
 				keys: [...new Set([...failedKeys, ...settledKeys])],
 				interactiveKeys: failedKeys,
+				refusedByKey,
 				sending: false,
 				refused,
 				retryable: true,

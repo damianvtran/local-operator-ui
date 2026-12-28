@@ -2765,3 +2765,95 @@ test("windowRaise 'never' (headless) never toasts a focused gate even after blur
 		restore();
 	}
 });
+
+test("R1-m1: pending_gate-only and pending_gate:null-only deltas do NOT prune held gates; blur delivers once each", async () => {
+	for (const kind of ["null-only", "mirror-swap"]) {
+		globalThis.__toasts = [];
+		const { notifier, announceCalls, restore } = notifierWithGateSpy();
+		try {
+			await heartbeatState(notifier, { focused: true });
+			const g1 = pendingGate({
+				request_id: `held-g1-${kind}`,
+				detail: "Apply proposal pp_0123456789abcdef to team 'minervadev'?",
+			});
+			const g2 = pendingGate({
+				request_id: `mirror-g2-${kind}`,
+			});
+			const partial = (overrides, seq) => ({
+				session_id: SESSION,
+				epoch: "e1",
+				seq,
+				type: "frontend.update",
+				payload: { epoch: "e1", sequence: seq, changes: overrides },
+			});
+			// g1 arrives as head and is held while focused.
+			notifier.observe(SESSION, updateWithGates([g1], g1));
+			assert.equal(globalThis.__toasts.length, 0, "g1 held while focused");
+			assert.equal(announceCalls(), 0);
+
+			if (kind === "null-only") {
+				// Mirror `front` cleared to null while blocking queue unchanged on core.
+				notifier.observe(SESSION, partial({ pending_gate: null }, 6));
+			} else {
+				// Mirror `front` moves to g2 without `pending_gates` changing on core.
+				notifier.observe(SESSION, partial({ pending_gate: g2 }, 6));
+				// Later authoritative queue list [g1] arrives -> prunes mirror g2 only.
+				notifier.observe(SESSION, updateWithGates([g1], g1));
+			}
+			assert.equal(
+				globalThis.__toasts.length,
+				0,
+				"partial delta never toasts while focused",
+			);
+
+			await heartbeatState(notifier, { focused: false });
+			assert.equal(
+				globalThis.__toasts.length,
+				1,
+				`${kind}: held gate g1 still delivered once on blur`,
+			);
+			assert.equal(announceCalls(), 1, `${kind}: ledger claimed once`);
+			assert.match(globalThis.__toasts[0].body, /pp_0123456789abcdef/);
+
+			notifier.observe(SESSION, updateWithGates([g1], g1));
+			assert.equal(
+				globalThis.__toasts.length,
+				1,
+				`${kind}: no duplicate banners on later frames`,
+			);
+		} finally {
+			restore();
+		}
+	}
+});
+
+test("R1-m1: partial update carrying pending_gates array still prunes answered held siblings", async () => {
+	globalThis.__toasts = [];
+	const { notifier, announceCalls, restore } = notifierWithGateSpy();
+	try {
+		await heartbeatState(notifier, { focused: true });
+		const g1 = pendingGate({ request_id: "still-held-1" });
+		const g2 = pendingGate({ request_id: "answered-2" });
+		notifier.observe(SESSION, updateWithGates([g1, g2], g1));
+		notifier.observe(SESSION, {
+			session_id: SESSION,
+			epoch: "e1",
+			seq: 7,
+			type: "frontend.update",
+			payload: {
+				epoch: "e1",
+				sequence: 7,
+				changes: { pending_gates: [g1], pending_gate: g1 },
+			},
+		});
+		await heartbeatState(notifier, { focused: false });
+		assert.equal(
+			globalThis.__toasts.length,
+			1,
+			"only still-pending g1 toasts; answered g2 pruned",
+		);
+		assert.equal(announceCalls(), 1);
+	} finally {
+		restore();
+	}
+});

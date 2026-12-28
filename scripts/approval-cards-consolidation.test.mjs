@@ -1171,6 +1171,124 @@ test("answerGateOption proposal sync: approves and denies notify ids, failures a
 	assert.equal(failCalls.length, 0);
 });
 
+test("D3: multi-failure batch gives EVERY failed key non-null own refusal and keeps succeeded keys held cleanly", async () => {
+	const g1 = makeGate({ request_id: "mf-ok1" });
+	const g2 = makeGate({ request_id: "mf-f1" });
+	const g3 = makeGate({ request_id: "mf-f2" });
+	const g4 = makeGate({ request_id: "mf-ok2" });
+	let state = null;
+	const outcome = await M.runApprovalBatchAnswer(
+		{
+			gates: [g1, g2, g3, g4],
+			sessionId: "sess-d3",
+			epoch: "epoch-d3",
+			verdict: true,
+			lock: M.createSendLock(),
+			fallbackErrorMessage: "Request failed",
+			setAnswerState: (s) => {
+				state = s;
+			},
+			setBatchStatus: () => {},
+			onSelectFailedGate: () => {},
+			sendBatch: async () => ({
+				epoch: "epoch-d3",
+				answered: 2,
+				results: [
+					{ request_id: "mf-ok1", ok: true },
+					{
+						request_id: "mf-f1",
+						ok: false,
+						status: 422,
+						code: "approval_detail_review_required",
+						detail: "First detail needs review.",
+					},
+					{
+						request_id: "mf-f2",
+						ok: false,
+						status: 422,
+						code: "approval_detail_review_required",
+						detail: "Second detail differs entirely.",
+					},
+					{ request_id: "mf-ok2", ok: true },
+				],
+			}),
+		},
+		async () => {},
+	);
+	assert.equal(outcome.status, "partial");
+	assert.equal(outcome.done, 2);
+
+	const f1 = M.answerForGateKey(state, M.gateKeyOf(g2));
+	const f2 = M.answerForGateKey(state, M.gateKeyOf(g3));
+	assert.equal(f1?.keepInteractive, true);
+	assert.equal(f1?.sending, false);
+	assert.ok(f1?.refused);
+	assert.equal(f2?.keepInteractive, true);
+	assert.equal(f2?.sending, false);
+	assert.ok(f2?.refused, "sibling failed gate also has non-null refusal");
+	assert.match(f1.refused, /First detail needs review\./);
+	assert.match(f2.refused, /Second detail differs entirely\./);
+	assert.doesNotMatch(
+		f2.refused,
+		/First detail needs review\./,
+		"sibling gets its OWN detail, not the first failure's",
+	);
+
+	for (const okGate of [g1, g4]) {
+		const okProj = M.answerForGateKey(state, M.gateKeyOf(okGate));
+		assert.deepEqual(
+			{
+				sending: okProj.sending,
+				refused: okProj.refused,
+				keepInteractive: okProj.keepInteractive,
+			},
+			{ sending: false, refused: null, keepInteractive: false },
+			"succeeded gate stays held non-interactive with no refusal text",
+		);
+	}
+});
+
+test("R1-n1: proposalIdsForGate throw after lock acquisition still releases lock in finally", async () => {
+	const good1 = makeGate({ request_id: "lk-1" });
+	const bad = makeGate({ request_id: "lk-2", profile_proposal_ids: 42 });
+	const lock = M.createSendLock();
+	await assert.rejects(
+		M.answerGateBatch(
+			{
+				gates: [good1, bad],
+				sessionId: "sess-lk",
+				epoch: "epoch-lk",
+				verdict: true,
+				lock,
+				sendBatch: async () => ({
+					epoch: "epoch-lk",
+					answered: 0,
+					results: [],
+				}),
+			},
+			async () => {},
+		),
+	);
+	assert.equal(
+		lock.held,
+		false,
+		"send lock released even when proposalIdsForGate throws",
+	);
+	// Lock remains usable immediately for a subsequent answer.
+	const outcome = await M.answerGateOption(
+		{
+			gate: good1,
+			sessionId: "sess-lk",
+			epoch: "epoch-lk",
+			label: "Approve",
+			lock,
+		},
+		async () => ({}),
+	);
+	assert.deepEqual(outcome, { status: "sent" });
+	assert.equal(lock.held, false);
+});
+
 /* ------------------------------------------------------------------ */
 /* 4. Shipped <QuestionDock> DOM & interaction tests                  */
 /* ------------------------------------------------------------------ */

@@ -1299,11 +1299,114 @@ test("summary: bounded, the list scrolls inside it (D1/U3)", async () => {
 		onReview: () => {},
 	});
 	const section = document.querySelector('[data-testid="pending-approvals"]');
-	assert.match(section.className, /max-h-\[30%\]/);
+	assert.match(section.className, /max-h-\[36%\]/);
 	assert.match(section.className, /min-h-0/);
 	const list = document.querySelector('[data-testid="pending-approvals-list"]');
 	assert.match(list.className, /overflow-y-auto/);
 	assert.match(list.className, /min-h-0/);
+});
+
+test("summary D1/D2: 1-row bulk footer + persistent untrusted note with aria-describedby only when untrusted in Approve", async () => {
+	const untrusted = [
+		waitingProposal({
+			id: "u1",
+			origin: { trust: "untrusted" },
+			name: "alpha",
+		}),
+		waitingProposal({
+			id: "u2",
+			origin: { trust: "untrusted" },
+			name: "beta",
+			kind: "agent",
+		}),
+		waitingProposal({
+			id: "u3",
+			state: "stale",
+			stale: true,
+			origin: { trust: "untrusted" },
+			name: "stale-u",
+		}),
+	];
+	await mount(PendingApprovalsSummary, {
+		proposals: [
+			...untrusted,
+			waitingProposal({ id: "t1", origin: { trust: "agent" }, name: "gamma" }),
+		],
+		batchSupported: true,
+		onReview: () => {},
+	});
+	const footer = document.querySelector('[data-testid="pending-bulk-actions"]');
+	assert.ok(footer, "bulk footer container rendered");
+	assert.doesNotMatch(
+		footer.className,
+		/flex-wrap/,
+		"bulk footer itself never wraps",
+	);
+	assert.match(bulkButton().className, /whitespace-nowrap/);
+	assert.match(denyButton().className, /whitespace-nowrap/);
+	const note = document.querySelector('[data-testid="pending-untrusted-note"]');
+	assert.ok(note, "persistent untrusted note visible");
+	assert.equal(note.textContent, "Includes untrusted-origin changes");
+	assert.ok(note.id.length > 0);
+	assert.equal(
+		bulkButton().getAttribute("aria-describedby"),
+		note.id,
+		"Approve all describes untrusted note",
+	);
+	assert.equal(denyButton().getAttribute("aria-describedby"), null);
+	// Approve count excludes stale untrusted (u3), Deny includes all four.
+	assert.equal(bulkButton().textContent, "Approve all (3)");
+	assert.equal(denyButton().textContent, "Deny all (4)");
+	const showAll = document.querySelector(
+		'[data-testid="pending-approvals"] button[aria-expanded]',
+	);
+	assert.ok(showAll, "Show all control still rendered for overflow");
+	assert.equal(
+		footer.contains(showAll),
+		false,
+		"Show all sits outside bulk footer so footer stays one row",
+	);
+
+	// All-trusted queue: no note, no aria-describedby.
+	await rerender(PendingApprovalsSummary, {
+		proposals: [
+			waitingProposal({ id: "a1", origin: { trust: "agent" }, name: "one" }),
+			waitingProposal({ id: "a2", origin: { trust: "local" }, name: "two" }),
+		],
+		batchSupported: true,
+		onReview: () => {},
+	});
+	assert.ok(
+		document.querySelector('[data-testid="pending-untrusted-note"]') === null,
+		"no untrusted note on all-trusted queue",
+	);
+	assert.equal(bulkButton().getAttribute("aria-describedby"), null);
+
+	// Untrusted ONLY on stale rows (not in Approve eligibility): note must NOT render.
+	await rerender(PendingApprovalsSummary, {
+		proposals: [
+			waitingProposal({
+				id: "su1",
+				state: "stale",
+				stale: true,
+				origin: { trust: "untrusted" },
+				name: "stale-only",
+			}),
+			waitingProposal({ id: "t2", origin: { trust: "agent" }, name: "fresh" }),
+		],
+		batchSupported: true,
+		onReview: () => {},
+	});
+	assert.ok(
+		document.querySelector('[data-testid="pending-untrusted-note"]') === null,
+		"stale-only untrusted is not approved in bulk so no note",
+	);
+	assert.equal(bulkButton().getAttribute("aria-describedby"), null);
+	assert.equal(
+		denyButton().textContent,
+		"Deny all (2)",
+		"Deny all still includes stale untrusted",
+	);
 });
 test("summary: a proposal the page cannot open says so instead of a dead Review (R5/U2/D2)", async () => {
 	const reviewed = [];

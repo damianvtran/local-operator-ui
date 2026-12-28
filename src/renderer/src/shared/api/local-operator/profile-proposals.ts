@@ -210,8 +210,11 @@ export function pendingProposals(
  *
  * Untrusted origin is deliberately NOT excluded here (or in bulk Deny): single
  * Accept already allows untrusted proposals on the bearer-authenticated desktop,
- * and an explicit click on Approve all after seeing the untrusted badge is the
- * same human consent applied to the clicked snapshot.
+ * so an explicit click on bulk Approve is the operator's consent for the clicked
+ * snapshot. `PendingApprovalsSummary` makes that choice informed without a modal:
+ * it renders a persistent untrusted-origin note (`aria-describedby` on Approve
+ * all) plus the untrusted tooltip, and the detail card shows its untrusted
+ * warning.
  * The caller additionally checks reviewable / kind support / conflict barriers.
  */
 export function canBulkAccept(proposal: ProfileProposalSummary): boolean {
