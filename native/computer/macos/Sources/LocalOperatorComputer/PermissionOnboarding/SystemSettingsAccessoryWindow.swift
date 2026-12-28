@@ -760,7 +760,7 @@ public final class SystemSettingsAccessoryContentView: NSView {
         case .accessibility: return Self.controlPaneTitle()
         case .screenRecording: return L10n.t("perm.title.screen_recording")
         case .microphone: return L10n.t("perm.title.microphone")
-        case .deviceControl: return L10n.t("perm.title.device_control")
+        case .deviceControl: return Self.controlPaneTitle()
         case .input: return L10n.t("perm.title.input")
         }
     }

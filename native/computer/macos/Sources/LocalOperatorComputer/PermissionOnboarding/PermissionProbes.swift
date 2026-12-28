@@ -1,4 +1,5 @@
 import ApplicationServices
+import ComputerCore
 import CoreGraphics
 import Foundation
 
@@ -31,6 +32,32 @@ public enum DesktopInputPolicy {
         case postEventBlocked
     }
 
+    /// Which grant a `ComputerAction` needs before the companion may run it.
+    public enum ActionInputRequirement: Equatable, Sendable {
+        /// Synthesises keyboard/mouse events: Accessibility/Device Control trust + post-event.
+        case desktopInput
+        /// Accessibility API only (`ax_action`): any Accessibility grant suffices.
+        case accessibilityOnly
+        /// Observation-only (`wait`, `wait_until`): no input grant at all.
+        case none
+    }
+
+    /// Action-class gate: `validateLeaseAndSafety` runs for every action (including
+    /// background leases, which only admit `wait`/`wait_until`/`ax_action`), so the
+    /// desktop-input grants must only gate actions that actually synthesise input.
+    /// The switch is exhaustive over `ComputerAction` so a new action cannot escape it.
+    public static func inputRequirement(for action: ComputerAction) -> ActionInputRequirement {
+        switch action {
+        case .click, .doubleClick, .tripleClick, .hover, .mouseDown, .mouseUp, .drag, .scroll,
+             .type, .key, .pasteText:
+            return .desktopInput
+        case .axAction:
+            return .accessibilityOnly
+        case .wait, .waitUntil:
+            return .none
+        }
+    }
+
     /// macOS 27.3 introduced the separate "Device Control and Data Access" all-applications grant.
     public static func requiresAllApplications(_ version: OperatingSystemVersion) -> Bool {
         version.majorVersion > 27 || (version.majorVersion == 27 && version.minorVersion >= 3)
@@ -50,8 +77,17 @@ public enum DesktopInputPolicy {
     public static func desktopInputBlock(
         trust: AccessibilityTrust,
         postEventAccess: Bool?,
-        version: OperatingSystemVersion
+        version: OperatingSystemVersion,
+        requirement: ActionInputRequirement = .desktopInput
     ) -> DesktopInputBlock? {
+        switch requirement {
+        case .none:
+            return nil
+        case .accessibilityOnly:
+            return trust == .denied ? .accessibilityRequired : nil
+        case .desktopInput:
+            break
+        }
         switch trust {
         case .denied:
             return .accessibilityRequired
@@ -64,6 +100,12 @@ public enum DesktopInputPolicy {
             return .postEventBlocked
         }
         return nil
+    }
+
+    /// English pane name for the desktop-input grant on `version` (matches the macOS pane
+    /// label; used in API error copy, which is English like the rest of the companion errors).
+    public static func controlPaneName(_ version: OperatingSystemVersion) -> String {
+        version.majorVersion >= 27 ? "Device Control and Data Access" : "Accessibility"
     }
 
     /// System Settings anchor for the desktop-input pane on `version`.
@@ -86,11 +128,12 @@ public enum DesktopInputPolicy {
     )!
 }
 
-/// Latest known result of a slow TCC preflight.
+/// Latest known result of a TCC preflight that round-trips `tccd`.
 ///
-/// `CGPreflightPostEventAccess()` / `CGPreflightListenEventAccess()` round-trip `tccd` and can
-/// take seconds (measured ~2 s on macOS 27.3), so they must never run on an action's critical
-/// path. Reading `value` returns immediately; a stale entry schedules a background refresh.
+/// `CGPreflightPostEventAccess()` measured ~20–60 ms per call in a LaunchServices-launched
+/// app on macOS 27.3 (and several seconds when the same binary is launched straight from a
+/// shell), so it must never run on an action's critical path. Reading `value` returns
+/// immediately; a missing or stale entry schedules a background refresh.
 public final class CachedPermissionProbe: @unchecked Sendable {
     private let probe: @Sendable () -> Bool
     private let ttl: TimeInterval
@@ -129,16 +172,6 @@ public final class CachedPermissionProbe: @unchecked Sendable {
             }
         }
         return lock.withLock { cached }
-    }
-
-    /// Blocking read for background/status-refresh callers that can afford the round-trip.
-    public func refreshNow() -> Bool {
-        let fresh = probe()
-        lock.withLock {
-            cached = fresh
-            refreshedAt = ProcessInfo.processInfo.systemUptime
-        }
-        return fresh
     }
 
     /// Test hook: seed the cached value without touching TCC.

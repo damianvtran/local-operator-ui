@@ -64,12 +64,47 @@ struct PermissionScopeParityTests {
         #expect(DesktopInputPolicy.desktopInputBlock(trust: .trusted, postEventAccess: nil, version: version(27, 3)) == .deviceControlRequired)
     }
 
+    @Test("Desktop-input grants gate only actions that synthesise desktop input")
+    func actionClassGating() {
+        let synthesising: [ComputerAction] = [
+            .click(observationId: nil, frameId: nil, x: 1, y: 2, button: .left, modifiers: []),
+            .doubleClick(observationId: nil, frameId: nil, x: 1, y: 2, button: .left, modifiers: []),
+            .tripleClick(observationId: nil, frameId: nil, x: 1, y: 2, button: .left, modifiers: []),
+            .hover(observationId: nil, frameId: nil, x: 1, y: 2),
+            .mouseDown(observationId: nil, frameId: nil, x: 1, y: 2, button: .left, modifiers: []),
+            .mouseUp(observationId: nil, frameId: nil, x: 1, y: 2, button: .left, modifiers: []),
+            .drag(observationId: nil, frameId: nil, startX: 1, startY: 2, endX: 3, endY: 4, button: .left, durationMs: 100, modifiers: []),
+            .scroll(observationId: nil, frameId: nil, x: 1, y: 2, deltaX: 0, deltaY: 5, modifiers: []),
+            .type(observationId: nil, text: "hi"),
+            .key(observationId: nil, keys: ["return"]),
+            .pasteText(observationId: "o1", text: "hi", keys: [], clipboardPolicy: "restore"),
+        ]
+        for action in synthesising {
+            #expect(DesktopInputPolicy.inputRequirement(for: action) == .desktopInput, "\(action.kind)")
+        }
+        #expect(DesktopInputPolicy.inputRequirement(for: .axAction(observationId: "o1", ref: "e1", axOp: .press, value: nil)) == .accessibilityOnly)
+        #expect(DesktopInputPolicy.inputRequirement(for: .wait(observationId: "o1", durationMs: 10)) == .none)
+        #expect(DesktopInputPolicy.inputRequirement(for: .waitUntil(observationId: "o1", until: .axChange, match: nil, timeoutMs: 100)) == .none)
+
+        // Observation-only actions never gate (background leases admit only wait/wait_until/ax_action).
+        #expect(DesktopInputPolicy.desktopInputBlock(trust: .denied, postEventAccess: false, version: version(27, 3), requirement: .none) == nil)
+        #expect(DesktopInputPolicy.desktopInputBlock(trust: .denied, postEventAccess: false, version: version(26, 4), requirement: .none) == nil)
+        // AX-only actions need any Accessibility trust, never the all-applications grant or post-event.
+        #expect(DesktopInputPolicy.desktopInputBlock(trust: .denied, postEventAccess: false, version: version(27, 3), requirement: .accessibilityOnly) == .accessibilityRequired)
+        #expect(DesktopInputPolicy.desktopInputBlock(trust: .trusted, postEventAccess: false, version: version(27, 3), requirement: .accessibilityOnly) == nil)
+        #expect(DesktopInputPolicy.desktopInputBlock(trust: .allApplications, postEventAccess: false, version: version(27, 3), requirement: .accessibilityOnly) == nil)
+        #expect(DesktopInputPolicy.desktopInputBlock(trust: .trusted, postEventAccess: false, version: version(26, 4), requirement: .accessibilityOnly) == nil)
+    }
+
     @Test("System Settings deep link follows the macOS 27.3 pane anchor")
     func controlPaneDeepLink() {
         #expect(DesktopInputPolicy.controlPaneAnchor(version(26, 4)) == "privacy-accessibility")
         #expect(DesktopInputPolicy.controlPaneAnchor(version(27, 0)) == "privacy-accessibility")
         #expect(DesktopInputPolicy.controlPaneAnchor(version(27, 3)) == "privacy-autonomous-control")
         #expect(DesktopInputPolicy.controlPaneAnchor(version(28, 0)) == "privacy-autonomous-control")
+        #expect(DesktopInputPolicy.controlPaneName(version(26, 4)) == "Accessibility")
+        #expect(DesktopInputPolicy.controlPaneName(version(27, 0)) == "Device Control and Data Access")
+        #expect(DesktopInputPolicy.controlPaneName(version(27, 3)) == "Device Control and Data Access")
 
         #expect(DesktopInputPolicy.controlPaneURL(version(27, 0)) == DesktopInputPolicy.legacyAccessibilityURL)
         #expect(DesktopInputPolicy.controlPaneURL(version(26, 4)) == DesktopInputPolicy.legacyAccessibilityURL)
@@ -82,26 +117,31 @@ struct PermissionScopeParityTests {
 
     @Test("Blocked synthetic input maps to actionable, non-generic errors")
     func actionableInputErrors() throws {
-        let accessibility = InputEngine.desktopInputError(for: .accessibilityRequired)
-        #expect(accessibility.httpStatus == 403)
-        #expect(accessibility.code == "permission_denied")
-        #expect(accessibility.details["permission"] == .string("accessibility"))
-        #expect(accessibility.message.contains("Accessibility"))
+        let accessibilityOld = InputEngine.desktopInputError(for: .accessibilityRequired, version: version(26, 4))
+        #expect(accessibilityOld.httpStatus == 403)
+        #expect(accessibilityOld.code == "permission_denied")
+        #expect(accessibilityOld.details["permission"] == .string("accessibility"))
+        #expect(accessibilityOld.message == "Accessibility permission is required to send desktop input.")
+        let accessibilityNew = InputEngine.desktopInputError(for: .accessibilityRequired, version: version(27, 3))
+        #expect(accessibilityNew.message.contains("Device Control and Data Access"))
+        #expect(!accessibilityNew.message.contains("Accessibility"))
 
-        let deviceControl = InputEngine.desktopInputError(for: .deviceControlRequired)
+        let deviceControl = InputEngine.desktopInputError(for: .deviceControlRequired, version: version(27, 3))
         #expect(deviceControl.httpStatus == 403)
         #expect(deviceControl.code == "permission_denied")
         #expect(deviceControl.details["permission"] == .string("device_control"))
         #expect(deviceControl.message.contains("Device Control and Data Access"))
         #expect(deviceControl.message.contains("System Settings"))
 
-        let postEvent = InputEngine.desktopInputError(for: .postEventBlocked)
-        #expect(postEvent.httpStatus == 403)
-        #expect(postEvent.code == "permission_denied")
-        #expect(postEvent.message.contains("macOS is blocking keyboard and mouse events"))
-        #expect(postEvent.message.contains("Privacy & Security"))
-        #expect(postEvent.message.contains("Accessibility"))
-        #expect(postEvent.details["reason"] == .string("post_event_blocked"))
+        let postEventOld = InputEngine.desktopInputError(for: .postEventBlocked, version: version(26, 4))
+        #expect(postEventOld.httpStatus == 403)
+        #expect(postEventOld.code == "permission_denied")
+        #expect(postEventOld.message.contains("macOS is blocking keyboard and mouse events"))
+        #expect(postEventOld.message.contains("Privacy & Security → Accessibility, then try again."))
+        #expect(postEventOld.details["reason"] == .string("post_event_blocked"))
+        let postEventNew = InputEngine.desktopInputError(for: .postEventBlocked, version: version(27, 3))
+        #expect(postEventNew.message.contains("Privacy & Security → Device Control and Data Access, then try again."))
+        #expect(!postEventNew.message.contains("Accessibility"))
     }
 
     // MARK: - Runtime probes
@@ -216,7 +256,7 @@ struct PermissionScopeParityTests {
 
         let deviceTitle = SystemSettingsAccessoryContentView.title(for: .deviceControl)
         let inputTitle = SystemSettingsAccessoryContentView.title(for: .input)
-        #expect(deviceTitle == L10n.t("perm.title.device_control"))
+        #expect(deviceTitle == SystemSettingsAccessoryContentView.controlPaneTitle(), "pre-27 and 27+ follow the macOS pane name")
         #expect(!deviceTitle.isEmpty && inputTitle != deviceTitle)
         #expect(!SystemSettingsAccessoryContentView.explanation(for: .deviceControl).isEmpty)
         #expect(!SystemSettingsAccessoryContentView.explanation(for: .input).isEmpty)

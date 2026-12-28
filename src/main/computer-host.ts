@@ -90,6 +90,8 @@ import {
 	isForbiddenComputerAppId,
 	isHardDeniedComputerApp,
 	normalizeComputerAppId,
+	permissionSatisfied,
+	requiresDeviceControlGrant,
 	validateComputerShortcut,
 } from "../shared/computer-use";
 import {
@@ -359,6 +361,7 @@ const VALID_PERMISSION_NAMES = new Set<ComputerPermissionName>([
 	"screen_recording",
 	"microphone",
 	"input",
+	"device_control",
 ]);
 const STALE_HEARTBEAT_S = 45;
 const UUID_RE =
@@ -4386,10 +4389,16 @@ export class ComputerHostManager {
 			requiredPermissions.push("accessibility");
 		}
 
+		const deviceControlRequired = requiresDeviceControlGrant(
+			process.platform,
+			process.getSystemVersion?.(),
+		);
 		const computeMissing = (
 			perms: Partial<ComputerPermissionsSnapshot> | null | undefined,
 		): ComputerPermissionName[] =>
-			requiredPermissions.filter((perm) => perms?.[perm] !== "granted");
+			requiredPermissions.filter(
+				(perm) => !permissionSatisfied(perm, perms, { deviceControlRequired }),
+			);
 
 		const readLivePermissions = async (): Promise<{
 			running: boolean;

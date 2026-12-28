@@ -582,6 +582,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         permsRefreshQueue.async { [weak self] in
             guard let self else { return }
+            // Prime the non-blocking post-event probe here so the first synthesising action
+            // already sees a cached value instead of skipping the post-event gate.
+            _ = SystemPermissionProbe.postEventAccess.value()
             let sr = PermissionCoordinator.permissionState(for: .screenRecording)
             let mic = PermissionCoordinator.permissionState(for: .microphone)
             let input = PermissionCoordinator.permissionState(for: .input)

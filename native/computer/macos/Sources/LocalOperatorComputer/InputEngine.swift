@@ -237,40 +237,35 @@ public final class InputEngine: @unchecked Sendable {
         return source
     }
 
-    /// Read-only Input / Accessibility synthesis capability check.
-    public func inputPermissionState() -> PermissionState {
-        let trust = SystemPermissionProbe.accessibilityTrust()
-        let block = DesktopInputPolicy.desktopInputBlock(
-            trust: trust,
-            postEventAccess: SystemPermissionProbe.postEventAccess.value(),
-            version: ProcessInfo.processInfo.operatingSystemVersion
-        )
-        return block == nil ? .granted : .denied
-    }
-
     /// Maps a desktop-input preflight block to the actionable API error. Without the
     /// `CGPreflightPostEventAccess()` check a denial used to surface as a generic event failure.
-    static func desktopInputError(for block: DesktopInputPolicy.DesktopInputBlock) -> ComputerAPIError {
+    /// Pane names are version-aware: macOS 27 renamed Accessibility to "Device Control and
+    /// Data Access", so naming the old pane would send users to a label that no longer exists.
+    static func desktopInputError(
+        for block: DesktopInputPolicy.DesktopInputBlock,
+        version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> ComputerAPIError {
+        let pane = DesktopInputPolicy.controlPaneName(version)
         switch block {
         case .accessibilityRequired:
             return ComputerAPIError(
                 httpStatus: 403,
                 code: "permission_denied",
-                message: "Accessibility permission is required to send desktop input.",
+                message: "\(pane) permission is required to send desktop input.",
                 details: ["permission": .string("accessibility")]
             )
         case .deviceControlRequired:
             return ComputerAPIError(
                 httpStatus: 403,
                 code: "permission_denied",
-                message: "Device Control and Data Access permission is required to send desktop input. Turn on Local Operator Computer in System Settings → Privacy & Security → Device Control and Data Access, then try again.",
+                message: "\(pane) permission is required to send desktop input. Turn on Local Operator Computer in System Settings → Privacy & Security → \(pane), then try again.",
                 details: ["permission": .string("device_control")]
             )
         case .postEventBlocked:
             return ComputerAPIError(
                 httpStatus: 403,
                 code: "permission_denied",
-                message: "macOS is blocking keyboard and mouse events. Allow Local Operator Computer in System Settings → Privacy & Security → Accessibility, then try again.",
+                message: "macOS is blocking keyboard and mouse events. Allow Local Operator Computer in System Settings → Privacy & Security → \(pane), then try again.",
                 details: ["permission": .string("accessibility"), "reason": .string("post_event_blocked")]
             )
         }
@@ -567,17 +562,23 @@ public final class InputEngine: @unchecked Sendable {
         let target = try lease.dispatchTarget(requestedTarget)
         try lease.validateActions([action], observations: observations, requestedTarget: requestedTarget)
 
-        // Preflight what macOS actually enforces for `CGEventPost`: Accessibility trust (incl.
-        // the macOS 27.3+ all-applications "Device Control and Data Access" grant) and
-        // post-event access. `postEventAccess` is a non-blocking cached probe (CG preflights
-        // round-trip tccd for seconds).
-        let trust = SystemPermissionProbe.accessibilityTrust()
-        if let block = DesktopInputPolicy.desktopInputBlock(
-            trust: trust,
-            postEventAccess: SystemPermissionProbe.postEventAccess.value(),
-            version: ProcessInfo.processInfo.operatingSystemVersion
-        ) {
-            throw Self.desktopInputError(for: block)
+        // Preflight only what this action class needs: synthesis actions must satisfy the
+        // grants macOS enforces for `CGEventPost` (Accessibility trust incl. the macOS 27.3+
+        // all-applications "Device Control and Data Access" grant, plus post-event access);
+        // AX-only actions need Accessibility trust; observation-only waits need nothing.
+        // `postEventAccess` is a non-blocking cached probe (it round-trips tccd).
+        let requirement = DesktopInputPolicy.inputRequirement(for: action)
+        if requirement != .none {
+            let version = ProcessInfo.processInfo.operatingSystemVersion
+            let trust = SystemPermissionProbe.accessibilityTrust()
+            if let block = DesktopInputPolicy.desktopInputBlock(
+                trust: trust,
+                postEventAccess: requirement == .desktopInput ? SystemPermissionProbe.postEventAccess.value() : nil,
+                version: version,
+                requirement: requirement
+            ) {
+                throw Self.desktopInputError(for: block, version: version)
+            }
         }
 
         if action.isDirectPointerAction, lease.cursorScope != .desktop {
