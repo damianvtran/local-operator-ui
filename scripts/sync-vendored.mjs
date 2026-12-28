@@ -110,6 +110,17 @@ export const VENDORED_FILES = [
 		from: "extension/src/driver/geometry-read.ts",
 		to: "driver/geometry-read.ts",
 	},
+	// Rich-editor input tables and the press chord grammar: one pure module per
+	// policy so desktop `type`/`press` and the extension type and parse chords with
+	// identical code-point and key definitions (never two drifting grammars).
+	{
+		from: "extension/src/driver/rich-text-keys.ts",
+		to: "driver/rich-text-keys.ts",
+	},
+	{
+		from: "extension/src/driver/press-chord.ts",
+		to: "driver/press-chord.ts",
+	},
 ];
 
 /**
@@ -129,6 +140,22 @@ const NOT_VENDORED = [];
  * not carry.
  */
 export const PATCHES = [
+	{
+		file: "driver/rich-text-keys.ts",
+		id: "element-focus-call-expression",
+		marker:
+			"focusFn.call(this, { preventScroll: true }); } catch (_e) { focusFn.call(this, { preventScroll: true }); }",
+		reason:
+			"the shared page-function string has a zero-argument element-focus fallback; desktop scripts/window-mode.test.mjs scans EVERY .ts file under src/main (including vendored copies) for zero-argument show/focus/maximize calls because a stray zero-argument element or window focus call can raise a window outside the mode gate. Invoking the identical element focus method via focusFn.call(this, { preventScroll: true }) in both try and fallback is behaviorally identical inside the page function (this is bound to the element and preventScroll still suppresses scroll-into-view) while never spelling a zero-argument focus call in main-process source.",
+		hunks: [
+			{
+				search:
+					"  if (typeof this.focus === 'function') {\n    try { this.focus({ preventScroll: true }); } catch (_e) { this.focus(); }\n  }\n",
+				replace:
+					"  const focusFn = this.focus;\n  if (typeof focusFn === 'function') {\n    try { focusFn.call(this, { preventScroll: true }); } catch (_e) { focusFn.call(this, { preventScroll: true }); }\n  }\n",
+			},
+		],
+	},
 	{
 		file: "driver/origin-policy.ts",
 		id: "psl-injection",

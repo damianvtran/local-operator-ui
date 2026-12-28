@@ -148,6 +148,11 @@ export const METHODS = [
 	// refuses it on a host that predates it instead of a version bump (an additive
 	// method must not close an already-released peer with `proto_mismatch`).
 	"copy",
+	// Trusted clipboard paste into an editing host (OS clipboard write, caret
+	// focus, then the native paste command). APPENDED at the end so `press` stays
+	// immediately after `type` and no existing method's index moves; Python's
+	// `protocol.py` also appends `"paste"` to `METHODS` and capability-gates it.
+	"paste",
 ] as const;
 
 export type Method = (typeof METHODS)[number];
@@ -186,6 +191,9 @@ export const COMMAND_TIMEOUTS_S: Record<Method, number> = {
 	// One selector resolution, one isolated-world read and one synchronous
 	// clipboard write: the cheapest shape in this table, and it waits on nothing.
 	copy: 20.0,
+	// One clipboard write, a native paste key pair, a bounded settle and a
+	// read-back: the same 25 s envelope `protocol.py` COMMAND_TIMEOUTS carries.
+	paste: 25.0,
 	read: 20.0,
 	snapshot: 20.0,
 	screenshot: 20.0,
@@ -384,7 +392,8 @@ export type HostCapabilityToken =
 	| "press_chord"
 	| "record_size"
 	| "record_quality"
-	| "agent_presence";
+	| "agent_presence"
+	| "rich_text_input";
 
 /**
  * The methods THIS host build serves, as it advertises them.
@@ -474,6 +483,20 @@ export const HOST_CAPABILITIES: readonly (Method | HostCapabilityToken)[] = [
 	// diagnostic only - it gates nothing: an older harness ignores the keys and
 	// reads the two refusals as the plain `busy` it already retries once.
 	"agent_presence",
+	// Trusted paste into an editing host: `paste` is in `METHODS` and in Python's
+	// `CAPABILITY_GATED_METHODS`, so it MUST also be advertised in this list —
+	// `HostCapabilities.serves("paste")` is a membership test on `capabilities`
+	// from the discovery record. Appended at the END so no existing adjacency
+	// (`press`->`press_chord`->`hover`, `hover`->`select`) moves.
+	"paste",
+	// Rich-editor text input: `type` on a contenteditable editing host inserts at
+	// the caret via trusted per-code-point key events (`mode`, `budget_s`,
+	// `chars_typed`, `complete`), never `textContent` or select-all. A capability
+	// TOKEN, not a wire method (`rich_text_input` is deliberately NOT in
+	// `METHODS`): Python gates sending `mode`/`budget_s` and slice continuation on
+	// `capabilities.serves("rich_text_input")`, and sends legacy fill shape to a
+	// host lacking this token so an older host never wipes a rich draft.
+	"rich_text_input",
 ];
 
 export interface Request {

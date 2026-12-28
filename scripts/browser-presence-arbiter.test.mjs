@@ -502,6 +502,7 @@ test("acting verbs are held and refused; close is refused under takeover but nev
 		"download",
 		"goto",
 		"hover",
+		"paste",
 		"press",
 		"scroll",
 		"select",
