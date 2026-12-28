@@ -14,7 +14,6 @@
  * with `capabilities=frozenset()`). Never hand-edit spans in it.
  */
 
-const CSS_TOKEN_SPLIT_RE = /[\s,/]+/;
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import {
@@ -113,13 +112,34 @@ Object.defineProperty(window.navigator, "clipboard", {
 	},
 });
 
+const baseGetComputedStyle = window.getComputedStyle.bind(window);
+// jsdom loads no Tailwind stylesheet, so mirror `px-4` on the timeline inner
+// track (`relative w-max px-4 pb-2`) for code reading computed paddingInlineEnd.
+function simulatedGetComputedStyle(element) {
+	const style = baseGetComputedStyle(element);
+	if (
+		element?.parentElement?.hasAttribute?.("data-lo-timeline-scroller") &&
+		!Number.parseFloat(style.paddingInlineEnd || "0")
+	) {
+		return new Proxy(style, {
+			get(target, prop) {
+				if (prop === "paddingInlineEnd") return "16px";
+				const value = target[prop];
+				return typeof value === "function" ? value.bind(target) : value;
+			},
+		});
+	}
+	return style;
+}
+window.getComputedStyle = simulatedGetComputedStyle;
+
 const shims = {
 	window,
 	document: window.document,
 	navigator: window.navigator,
 	localStorage: window.localStorage,
 	sessionStorage: window.sessionStorage,
-	getComputedStyle: window.getComputedStyle.bind(window),
+	getComputedStyle: simulatedGetComputedStyle,
 	requestAnimationFrame: (cb) => setTimeout(cb, 0),
 	cancelAnimationFrame: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
@@ -163,7 +183,7 @@ const bundle = await build({
 			'export { readInlineUi, decodeTimeline } from "./src/renderer/src/features/chat/canonical/inline-ui-parts";',
 			'export { InlineUiHost } from "./src/renderer/src/features/chat/canonical/inline-ui-host";',
 			'export { parseReplies } from "./src/renderer/src/features/chat/utils/reply-utils";',
-			'export { InlineTimeline, timelinePageStep, timelinePageLeft, timelineCardBounds, timelineCenterLeft, timelineInitialScrollLeft, firstHighlightedEventIndex, timelineHighlightLabels, TIMELINE_PITCH, TIMELINE_WIDE_MIN_WIDTH } from "./src/renderer/src/features/chat/canonical/inline-timeline";',
+			'export { InlineTimeline, timelinePageStep, timelinePageLeft, timelineCardBounds, timelineCenterLeft, timelineInitialScrollLeft, timelineMaxScroll, timelineTrailingGutter, firstHighlightedEventIndex, timelineHighlightLabels, TIMELINE_PITCH, TIMELINE_WIDE_MIN_WIDTH, TIMELINE_REVEAL_MARGIN } from "./src/renderer/src/features/chat/canonical/inline-timeline";',
 			'export { MarkdownRenderer } from "./src/renderer/src/features/chat/components/markdown-renderer";',
 			'export { setLocale } from "./src/renderer/src/shared/i18n";',
 			'export { tableToMarkdown } from "./src/renderer/src/features/chat/canonical/inline-ui-export";',
@@ -219,6 +239,9 @@ const {
 	timelineCardBounds,
 	timelineCenterLeft,
 	timelineInitialScrollLeft,
+	timelineMaxScroll,
+	timelineTrailingGutter,
+	TIMELINE_REVEAL_MARGIN,
 	firstHighlightedEventIndex,
 	timelineHighlightLabels,
 	TIMELINE_PITCH,
@@ -1255,23 +1278,23 @@ test("keyboard on scroller: arrows/Home/End/Escape handled, ArrowUp/ArrowDown ne
 
 test("pager pages by pitch-rounded steps, disables at both ends via disabled state, non-trapping wheel releases at ends", async () => {
 	reducedMotion = false;
-	const container = await mountTimeline(SAMPLE, 960); // scrollWidth 1232, clientWidth 960 -> maxScroll 272
+	const container = await mountTimeline(SAMPLE, 960); // scrollWidth 1232, clientWidth 960, gutter 16 -> effective maxScroll 256
 	const figure = container.querySelector("figure");
 	const scroller = figure.querySelector("[data-lo-timeline-scroller]");
 	const prev = figure.querySelector('button[aria-label="Previous events"]');
 	const next = figure.querySelector('button[aria-label="Next events"]');
 	assert.ok(prev.disabled && !next.disabled);
 
-	// Click next: target = min(0 + pageStep(960)=720, maxScroll 272) = 272 -> reaches end.
+	// Click next: target = min(0 + pageStep(960)=720, effective maxScroll 256) = 256 -> reaches last card flush, never into the 16px gutter.
 	scroller.__scrollCalls = [];
 	await act(async () => next.click());
 	assert.deepEqual(scroller.__scrollCalls.at(-1), {
-		left: 272,
+		left: 256,
 		behavior: "smooth",
 	});
 	// Simulate scroll position update at end.
 	act(() => {
-		scroller.scrollLeft = 272;
+		scroller.scrollLeft = 256;
 		scroller.dispatchEvent(new window.Event("scroll"));
 	});
 	assert.equal(prev.disabled, false);
@@ -1638,4 +1661,178 @@ test("locale switch refreshes localized timeline headers and disclosure summary"
 	} finally {
 		setLocale("en");
 	}
+});
+
+/* ------------------------------------------- Wave 1 remediation regressions */
+
+test("pure scroll model excludes trailing gutter and uses minimal initial highlight reveal", () => {
+	const scrollW16 = 16 * 240 + 32; // 3872
+	// Timeline n=4 at clientWidth 976: cards all fit once the 16px track gutter is excluded.
+	assert.equal(timelineMaxScroll(976, 4 * 240 + 32, 16), 0);
+	assert.equal(timelineMaxScroll(960, 5 * 240 + 32, 16), 256);
+	assert.equal(timelineMaxScroll(760, 4 * 240 + 32, 16), 216);
+	assert.equal(timelineMaxScroll(760, 4 * 240 + 32), 232); // default keeps raw scrollWidth behaviour
+	assert.equal(timelinePageLeft(10_000, 960, scrollW16, 1, 16), 2896);
+
+	// Near-start highlight at index 3 ([744, 968]) in 960px viewport: tiny edge reveal,
+	// never a centre yank that hides event 0 or slices card 1.
+	const near = timelineInitialScrollLeft(3, 960, scrollW16, 0, 16);
+	assert.ok(near !== null && near > 0 && near <= 48, `near target ${near}`);
+	const b0 = timelineCardBounds(0);
+	const b3 = timelineCardBounds(3);
+	assert.ok(
+		b0.left - near >= 0,
+		`card 0 left edge ${b0.left - near} inside viewport`,
+	);
+	assert.ok(
+		b3.left - near >= 0 && b3.right - near <= 960,
+		"card 3 fully visible",
+	);
+	// Index 0 (earliest event) in DOM order visible before highlight -> first visible card is index 0.
+	const visibleIndices = Array.from({ length: 16 }, (_, i) => i).filter((i) => {
+		const b = timelineCardBounds(i);
+		return b.right > near && b.left < near + 960;
+	});
+	assert.equal(visibleIndices[0], 0);
+
+	// Already visible (index 1) or absent highlight leaves scrollLeft at 0.
+	assert.equal(timelineInitialScrollLeft(1, 960, scrollW16, 0, 16), null);
+	assert.equal(timelineInitialScrollLeft(0, 960, scrollW16, 0, 16), null);
+	assert.equal(timelineInitialScrollLeft(-1, 960, scrollW16, 0, 16), null);
+
+	// Far-offscreen highlight at index 12 of 24 comes fully into view without overscroll,
+	// and re-evaluating at the target is a no-op (idempotent minimal reveal).
+	const scrollW24 = 24 * 240 + 32;
+	const maxScroll24 = timelineMaxScroll(960, scrollW24, 16);
+	const far = timelineInitialScrollLeft(12, 960, scrollW24, 0, 16);
+	assert.ok(far !== null && far > 0 && far < maxScroll24);
+	const b12 = timelineCardBounds(12);
+	assert.ok(b12.left - far >= 0 && b12.right - far <= 960);
+	assert.equal(timelineInitialScrollLeft(12, 960, scrollW24, far, 16), null);
+
+	// Last event highlight clamps cleanly to effective maxScroll (never into gutter).
+	const last = timelineInitialScrollLeft(23, 960, scrollW24, 0, 16);
+	assert.equal(last, maxScroll24);
+	const b23 = timelineCardBounds(23);
+	assert.ok(b23.right - last <= 960);
+
+	assert.equal(TIMELINE_REVEAL_MARGIN, 8);
+});
+
+test("component: near-start initial highlight leaves card 0 unclipped and scrolls only minimally", async () => {
+	const twentyFour = manyEvents(24);
+	// Highlight index 3 ("Event 4") at 960px viewport: minimal 16px scroll, card 0 & card 3 both unclipped.
+	const c3 = await mountTimeline(
+		{ ...twentyFour, highlight: ["Event 4"] },
+		960,
+	);
+	const sc3 = c3.querySelector("[data-lo-timeline-scroller]");
+	assert.ok(
+		(sc3.__scrollCalls?.length ?? 0) >= 1,
+		"near-start index 3 performs one mount reveal",
+	);
+	assert.equal(sc3.__scrollCalls.at(-1).behavior, "auto");
+	assert.ok(
+		sc3.scrollLeft > 0 && sc3.scrollLeft <= 48,
+		`tiny scroll (${sc3.scrollLeft})`,
+	);
+	assert.equal(sc3.scrollLeft, 16);
+	const b0 = timelineCardBounds(0);
+	const b3 = timelineCardBounds(3);
+	assert.ok(
+		b0.left - sc3.scrollLeft >= 0,
+		"card 0 fully visible on left (not sliced)",
+	);
+	assert.ok(
+		b3.right - sc3.scrollLeft <= 960,
+		"highlight card 3 fully visible on right",
+	);
+	assert.ok(b0.right - sc3.scrollLeft <= sc3.clientWidth);
+
+	// Already-visible early highlights (index 0 and 1) and no highlight never scroll on mount.
+	for (const highlight of [["Event 1"], ["Event 2"], undefined]) {
+		const c = await mountTimeline({ ...twentyFour, highlight }, 960);
+		const sc = c.querySelector("[data-lo-timeline-scroller]");
+		assert.equal(sc.scrollLeft, 0);
+		assert.equal(sc.__scrollCalls?.length ?? 0, 0);
+	}
+});
+
+test("M1 + Fold-in 3: pager caption min-h-8, all-fit n=4 at 976 has no pager, real overflow pages to effective maxScroll", async () => {
+	reducedMotion = false;
+	// n=4 at 976: all cards fit inside viewport -> no pager, not tabbable, no horizontal scrollbar class.
+	const c4fit = await mountTimeline(
+		basePayload({
+			title: "Workers' rights",
+			events: SAMPLE.events.slice(0, 4),
+			highlight: undefined,
+		}),
+		976,
+	);
+	const scFit = c4fit.querySelector("[data-lo-timeline-scroller]");
+	assert.ok(scFit);
+	assert.equal(
+		c4fit.querySelector('button[aria-label="Previous events"]'),
+		null,
+	);
+	assert.equal(c4fit.querySelector('button[aria-label="Next events"]'), null);
+	assert.equal(scFit.getAttribute("tabindex"), null);
+	assert.ok(scFit.className.includes("overflow-x-hidden"));
+	assert.equal(timelineTrailingGutter(scFit), 16);
+	assert.ok(!c4fit.querySelector("figcaption").className.includes("min-h-8"));
+
+	// Narrow header also never carries min-h-8 (no pager on narrow rail).
+	const cNarrow = await mountTimeline(
+		basePayload({ title: "Workers' rights" }),
+		420,
+	);
+	assert.ok(!cNarrow.querySelector("figcaption").className.includes("min-h-8"));
+
+	// n=5 at 960 genuinely overflows -> min-h-8 on caption, Next pages to effective maxScroll 256, never 272.
+	const c5 = await mountTimeline(
+		basePayload({
+			title: "Workers' rights",
+			events: SAMPLE.events,
+			highlight: undefined,
+		}),
+		960,
+	);
+	assert.ok(c5.querySelector("figcaption").className.includes("min-h-8"));
+	const sc5 = c5.querySelector("[data-lo-timeline-scroller]");
+	const prev5 = c5.querySelector('button[aria-label="Previous events"]');
+	const next5 = c5.querySelector('button[aria-label="Next events"]');
+	assert.ok(next5 && prev5);
+	await act(async () => next5.click());
+	assert.deepEqual(sc5.__scrollCalls.at(-1), { left: 256, behavior: "smooth" });
+	// Within 1px of effective maxScroll Next disables (no dead click), Prev enables.
+	act(() => {
+		sc5.scrollLeft = 255.5;
+		sc5.dispatchEvent(new window.Event("scroll"));
+	});
+	assert.equal(next5.disabled, true);
+	assert.equal(prev5.disabled, false);
+	// Prev from end clamps back to 0.
+	await act(async () => prev5.click());
+	assert.deepEqual(sc5.__scrollCalls.at(-1), { left: 0, behavior: "smooth" });
+
+	// n=4 at 760 genuinely overflows (effective maxScroll 216) -> pager shown, Next reaches 216.
+	const c4overflow = await mountTimeline(
+		basePayload({
+			title: "Workers' rights",
+			events: SAMPLE.events.slice(0, 4),
+			highlight: undefined,
+		}),
+		760,
+	);
+	const sc4o = c4overflow.querySelector("[data-lo-timeline-scroller]");
+	const next4o = c4overflow.querySelector('button[aria-label="Next events"]');
+	assert.ok(next4o && !next4o.disabled);
+	assert.ok(
+		c4overflow.querySelector("figcaption").className.includes("min-h-8"),
+	);
+	await act(async () => next4o.click());
+	assert.deepEqual(sc4o.__scrollCalls.at(-1), {
+		left: 216,
+		behavior: "smooth",
+	});
 });

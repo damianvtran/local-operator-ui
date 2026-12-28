@@ -1064,6 +1064,7 @@ export function ChartHeader({
 	start,
 	end,
 	reserveEnd,
+	className,
 }: {
 	title: string;
 	titleId: string;
@@ -1075,6 +1076,12 @@ export function ChartHeader({
 	 * the default covers the two export actions every chart carries.
 	 */
 	reserveEnd?: number;
+	/**
+	 * Optional caption classes for callers whose `end` row holds interactive
+	 * buttons next to the floating toolbar. Omitted by other charts so their
+	 * header markup and classes stay unchanged.
+	 */
+	className?: string;
 }) {
 	const reserve = reserveEnd ?? inlineToolbarWidth(2);
 	const [captionRef, captionStyle] = useCaptionClearance<HTMLElement>(reserve);
@@ -1088,7 +1095,7 @@ export function ChartHeader({
 			<figcaption
 				id={titleId}
 				ref={captionRef}
-				className="wrap-anywhere font-semibold text-ink"
+				className={cn("wrap-anywhere font-semibold text-ink", className)}
 				style={captionStyle}
 			>
 				{title}

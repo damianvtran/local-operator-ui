@@ -65,11 +65,24 @@ const COLOR_TRANSITION =
 const clamp = (value: number, min: number, max: number) =>
 	Math.min(max, Math.max(min, value));
 
+/**
+ * Trailing `px-4` gutter on the inner track is empty space, not cards: exclude
+ * it from the scrollable range so an all-fit row never grows a pager and `Next`
+ * never scrolls into dead gutter. Read from CSS so it stays in sync with `px-4`.
+ */
+export function timelineTrailingGutter(scroller: HTMLElement): number {
+	const track = scroller.firstElementChild as HTMLElement | null;
+	if (!track || typeof getComputedStyle !== "function") return 0;
+	const parsed = Number.parseFloat(getComputedStyle(track).paddingInlineEnd);
+	return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+}
+
 export function timelineMaxScroll(
 	clientWidth: number,
 	scrollWidth: number,
+	trailingGutter = 0,
 ): number {
-	return Math.max(0, scrollWidth - clientWidth);
+	return Math.max(0, scrollWidth - trailingGutter - clientWidth);
 }
 
 /** Pitch-rounded page step: 80% of the viewport snapped to whole slots. */
@@ -85,11 +98,12 @@ export function timelinePageLeft(
 	clientWidth: number,
 	scrollWidth: number,
 	direction: -1 | 1,
+	trailingGutter = 0,
 ): number {
 	return clamp(
 		currentLeft + direction * timelinePageStep(clientWidth),
 		0,
-		timelineMaxScroll(clientWidth, scrollWidth),
+		timelineMaxScroll(clientWidth, scrollWidth, trailingGutter),
 	);
 }
 
@@ -108,32 +122,52 @@ export function timelineCenterLeft(
 	index: number,
 	clientWidth: number,
 	scrollWidth: number,
+	trailingGutter = 0,
 ): number {
 	const nodeX =
 		TIMELINE_TRACK_PAD + index * TIMELINE_PITCH + TIMELINE_PITCH / 2;
 	return clamp(
 		nodeX - clientWidth / 2,
 		0,
-		timelineMaxScroll(clientWidth, scrollWidth),
+		timelineMaxScroll(clientWidth, scrollWidth, trailingGutter),
 	);
 }
 
 /**
+ * Minimum breathing margin kept around an initial-revealed highlight card. 8px
+ * is also `TIMELINE_CARD_GUTTER`: for a near-start highlight (index 3 at
+ * `[744, 968]` in a 960px viewport) it yields `scrollLeft = 16` so card 0's left
+ * edge sits at `24 - 16 = 8px` inside the viewport — every earlier card stays
+ * completely unclipped instead of being sliced to expose a centred highlight.
+ */
+export const TIMELINE_REVEAL_MARGIN = 8;
+
+/**
  * Initial mount position for `highlight`: `null` (leave `scrollLeft` alone)
  * when there is no highlight, no viewport, or the first highlighted card is
- * already fully visible; otherwise an instant target offset. Pure so tests can
- * pin "index 0 never scrolls" and "index 12 centres on mount" without layout.
+ * already fully visible with `TIMELINE_REVEAL_MARGIN` to spare; otherwise the
+ * MINIMAL edge-reveal offset (never a yank to centre) clamped to effective
+ * `maxScroll`. Pure and idempotent so tests pin offsets without layout.
  */
 export function timelineInitialScrollLeft(
 	firstHighlightIndex: number,
 	clientWidth: number,
 	scrollWidth: number,
 	currentLeft = 0,
+	trailingGutter = 0,
 ): number | null {
 	if (firstHighlightIndex < 0 || clientWidth <= 0) return null;
 	const { left, right } = timelineCardBounds(firstHighlightIndex);
-	if (left >= currentLeft && right <= currentLeft + clientWidth) return null;
-	return timelineCenterLeft(firstHighlightIndex, clientWidth, scrollWidth);
+	const margin = TIMELINE_REVEAL_MARGIN;
+	if (
+		left >= currentLeft + margin &&
+		right <= currentLeft + clientWidth - margin
+	)
+		return null;
+	const maxScroll = timelineMaxScroll(clientWidth, scrollWidth, trailingGutter);
+	return left < currentLeft + margin
+		? clamp(left - margin, 0, maxScroll)
+		: clamp(right - clientWidth + margin, 0, maxScroll);
 }
 
 export function firstHighlightedEventIndex(
@@ -212,10 +246,15 @@ function HorizontalTimeline({
 	const readScrollState = useCallback(() => {
 		const el = scrollerRef.current;
 		if (!el) return;
+		const maxScroll = timelineMaxScroll(
+			el.clientWidth,
+			el.scrollWidth,
+			timelineTrailingGutter(el),
+		);
 		const next = {
-			overflows: el.scrollWidth > el.clientWidth + 1,
+			overflows: maxScroll > 1,
 			canPrev: el.scrollLeft > 1,
-			canNext: el.scrollLeft + el.clientWidth < el.scrollWidth - 1,
+			canNext: el.scrollLeft < maxScroll - 1,
 		};
 		setScrollState((previous) =>
 			previous.overflows === next.overflows &&
@@ -240,8 +279,10 @@ function HorizontalTimeline({
 				el.clientWidth,
 				el.scrollWidth,
 				el.scrollLeft,
+				timelineTrailingGutter(el),
 			);
-			if (target !== null) scrollElementTo(el, target, "auto");
+			if (target !== null && Math.abs(target - el.scrollLeft) > 0.5)
+				scrollElementTo(el, target, "auto");
 		}
 		readScrollState();
 		// Mount-only by design: `firstHighlightIndex`/`readScrollState` changes
@@ -259,14 +300,24 @@ function HorizontalTimeline({
 			const el = scrollerRef.current;
 			if (!el || el.clientWidth <= 0) return;
 			let left: number;
+			const trailingGutter = timelineTrailingGutter(el);
 			if (mode === "center") {
-				left = timelineCenterLeft(index, el.clientWidth, el.scrollWidth);
+				left = timelineCenterLeft(
+					index,
+					el.clientWidth,
+					el.scrollWidth,
+					trailingGutter,
+				);
 			} else {
 				const { left: cardLeft, right: cardRight } = timelineCardBounds(index);
 				const viewLeft = el.scrollLeft;
 				const viewRight = viewLeft + el.clientWidth;
 				if (cardLeft >= viewLeft + 16 && cardRight <= viewRight - 16) return;
-				const maxScroll = timelineMaxScroll(el.clientWidth, el.scrollWidth);
+				const maxScroll = timelineMaxScroll(
+					el.clientWidth,
+					el.scrollWidth,
+					trailingGutter,
+				);
 				left =
 					cardLeft < viewLeft
 						? clamp(cardLeft - 24, 0, maxScroll)
@@ -304,7 +355,11 @@ function HorizontalTimeline({
 		const onWheel = (event: WheelEvent) => {
 			if (event.deltaY === 0 || Math.abs(event.deltaX) > Math.abs(event.deltaY))
 				return;
-			const maxScroll = el.scrollWidth - el.clientWidth;
+			const maxScroll = timelineMaxScroll(
+				el.clientWidth,
+				el.scrollWidth,
+				timelineTrailingGutter(el),
+			);
 			const canPrevNow = el.scrollLeft > 1;
 			const canNextNow = el.scrollLeft < maxScroll - 1;
 			if (
@@ -380,6 +435,7 @@ function HorizontalTimeline({
 			el.clientWidth,
 			el.scrollWidth,
 			direction,
+			timelineTrailingGutter(el),
 		);
 		scrollElementTo(el, left, prefersReducedMotion() ? "auto" : "smooth");
 	};
@@ -441,6 +497,11 @@ function HorizontalTimeline({
 			<ChartHeader
 				title={value.title}
 				titleId={titleId}
+				// Fixed 32px caption box + mt-2.5 (10px) puts pager row top at >=42px
+				// below figure top at every font scale, leaving 10px clear of the
+				// 32px floating toolbar so a focused Next button's 2px outline
+				// (offset 1px) never sits under toolbar bg-canvas/90.
+				className={overflows ? "min-h-8" : undefined}
 				start={
 					<span id={spacingId}>
 						{t("ui.chat.inline_chart.timeline_spacing")}
@@ -463,7 +524,10 @@ function HorizontalTimeline({
 				   `dir="auto"`. `-outline-offset-2` carries `!` because the global
 				   unlayered `html :focus-visible` sets `outline-offset: 2px`. */
 				style={{ direction: "ltr", scrollPaddingInline: 24 }}
-				className="overflow-x-auto rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2! focus-visible:outline-accent"
+				className={cn(
+					"rounded-md focus-visible:outline-2 focus-visible:-outline-offset-2! focus-visible:outline-accent",
+					overflows ? "overflow-x-auto" : "overflow-x-hidden",
+				)}
 				onScroll={readScrollState}
 				onKeyDown={onKeyDown}
 				onFocus={onFocus}
