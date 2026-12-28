@@ -14,7 +14,7 @@ ESTE DOCUMENTO CONTÉM INFORMAÇÕES LEGAIS IMPORTANTES. POR FAVOR, LEIA-O ATENT
 CONCESSÃO DE LICENÇA
 2.1 Licença do Instalador Sujeito aos termos e condições deste EULA, o Licenciador concede a você uma licença limitada, não exclusiva e não transferível para usar o instalador do Software com o único propósito de instalar a aplicação Local Operator em seu(s) dispositivo(s).
 
-2.2 Licença MIT A aplicação Local Operator que será instalada por este Software é licenciada sob a Licença MIT, uma cópia da qual pode ser encontrada em https://opensource.org/licenses/MIT. Seus direitos de usar, copiar, modificar e distribuir a aplicação Local Operator após a instalação são regidos pela licença MIT.
+2.2 MIT + No Capture License (MITNC-1.1) A aplicação Local Operator que será instalada por este Software é disponibilizada como código-fonte (source-available) sob a licença MIT + No Capture License 1.1 (MITNC-1.1), cuja cópia acompanha a aplicação como seu arquivo LICENSE e é publicada em https://github.com/damianvtran/local-operator-ui/blob/main/LICENSE. Seus direitos de usar, copiar, modificar e distribuir a aplicação Local Operator após a instalação são regidos por essa licença.
 
 2.3 Reserva de Direitos Todos os direitos não expressamente concedidos a você neste EULA são reservados pelo Licenciador e seus licenciadores.
 

@@ -17,8 +17,8 @@ THIS DOCUMENT CONTAINS IMPORTANT LEGAL INFORMATION. PLEASE READ IT CAREFULLY BEF
 2.1 Installer License
 Subject to the terms and conditions of this EULA, Licensor hereby grants you a limited, non-exclusive, non-transferable license to use the Software installer for the sole purpose of installing the Local Operator application on your device(s).
 
-2.2 MIT License
-The Local Operator application that will be installed by this Software is licensed under the MIT License, a copy of which can be found at https://opensource.org/licenses/MIT. Your rights to use, copy, modify, and distribute the Local Operator application after installation are governed by the MIT license.
+2.2 MIT + No Capture License (MITNC-1.1)
+The Local Operator application that will be installed by this Software is source-available under the MIT + No Capture License 1.1 (MITNC-1.1), a copy of which ships with the application as its LICENSE file and is published at https://github.com/damianvtran/local-operator-ui/blob/main/LICENSE. Your rights to use, copy, modify, and distribute the Local Operator application after installation are governed by that license.
 
 2.3 Reservation of Rights
 All rights not expressly granted to you in this EULA are reserved by Licensor and its licensors.
