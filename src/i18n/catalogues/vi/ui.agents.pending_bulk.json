@@ -7,5 +7,6 @@
 	"ui.agents.pending_bulk.approve_untrusted": "Phê duyệt tất cả thay đổi sẵn sàng, kể cả thay đổi từ nguồn không đáng tin cậy. Nếu không chắc chắn, hãy xem lại diff trước.",
 	"ui.agents.pending_bulk.deny_scope": "Từ chối tất cả thay đổi vẫn đang chờ quyết định, kể cả thay đổi đã lỗi thời và thay đổi từ nguồn không đáng tin cậy.",
 	"ui.agents.pending_bulk.denied": "Đã từ chối {count, plural, other {# thay đổi}}.",
-	"ui.agents.pending_bulk.deny_unconfirmed": "Đã từ chối {denied} trong số {total} thay đổi. Xem lại các thay đổi còn chờ quyết định trước khi thử lại."
+	"ui.agents.pending_bulk.deny_unconfirmed": "Đã từ chối {denied} trong số {total} thay đổi. Xem lại các thay đổi còn chờ quyết định trước khi thử lại.",
+	"ui.agents.pending_bulk.untrusted_included": "Bao gồm thay đổi từ nguồn không đáng tin cậy"
 }

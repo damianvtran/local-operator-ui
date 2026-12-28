@@ -7,5 +7,6 @@
 	"ui.agents.pending_bulk.approve_untrusted": "Approuver toutes les modifications prêtes, y compris celles d’origine non fiable. En cas de doute, examinez d’abord les diffs.",
 	"ui.agents.pending_bulk.deny_scope": "Refuser toutes les modifications encore en attente d’une décision, y compris celles obsolètes et celles d’origine non fiable.",
 	"ui.agents.pending_bulk.denied": "{count, plural, one {# modification refusée} many {# de modifications refusées} other {# modifications refusées}}.",
-	"ui.agents.pending_bulk.deny_unconfirmed": "Modifications refusées : {denied} sur {total}. Avant de réessayer, examinez les modifications encore en attente."
+	"ui.agents.pending_bulk.deny_unconfirmed": "Modifications refusées : {denied} sur {total}. Avant de réessayer, examinez les modifications encore en attente.",
+	"ui.agents.pending_bulk.untrusted_included": "Inclut des modifications d’origine non fiable"
 }
