@@ -12,18 +12,73 @@ import type { MenuItemConstructorOptions, PopupOptions } from "electron";
  * It records what was written so a test can assert the BYTES landed, and it never
  * prints them — the same rule the shipped action follows.
  */
+type StubClipboardDataValue = string | Blob | { title: string; url: string };
+
+/** Minimal stand-in for Electron 45's `ClipboardItem` class, which `paste`
+ * snapshots and writes through the promise-only async clipboard. */
+export class ClipboardItem {
+	readonly types: string[];
+	readonly #items: Record<string, StubClipboardDataValue>;
+	constructor(items: Record<string, StubClipboardDataValue>) {
+		this.#items = { ...items };
+		this.types = Object.keys(items);
+	}
+	async getType(type: string): Promise<StubClipboardDataValue> {
+		if (!this.types.includes(type)) {
+			throw new Error(`type ${type} is not in this ClipboardItem`);
+		}
+		return this.#items[type];
+	}
+}
+
+const plainClipboardItem = (text: string) =>
+	new ClipboardItem({ "text/plain": String(text) });
+
 export const clipboard = {
 	text: "",
 	failWrite: null as string | null,
+	items: [] as ClipboardItem[],
+	/** Tracks `text` when a test assigns `clipboard.text = ...` directly, so
+	 * `read()` and `readText()` see the same bytes either way. */
+	syncedText: "",
 	/** Async like the real one: Electron 45 made the clipboard promise-only. */
 	async writeText(value: string): Promise<void> {
 		if (clipboard.failWrite) {
 			throw new Error(clipboard.failWrite);
 		}
 		clipboard.text = String(value);
+		clipboard.syncedText = clipboard.text;
+		clipboard.items = [plainClipboardItem(clipboard.text)];
 	},
 	async readText(): Promise<string> {
+		if (clipboard.text !== clipboard.syncedText) {
+			clipboard.items = clipboard.text
+				? [plainClipboardItem(clipboard.text)]
+				: [];
+			clipboard.syncedText = clipboard.text;
+		}
 		return clipboard.text;
+	},
+	async read(): Promise<ClipboardItem[]> {
+		await clipboard.readText();
+		return [...clipboard.items];
+	},
+	async write(items: ClipboardItem[]): Promise<void> {
+		if (clipboard.failWrite) {
+			throw new Error(clipboard.failWrite);
+		}
+		clipboard.items = [...items];
+		const first = items[0];
+		const plain = first?.types.includes("text/plain")
+			? String(await first.getType("text/plain"))
+			: "";
+		clipboard.text = plain;
+		clipboard.syncedText = plain;
+	},
+	clear(): void {
+		clipboard.text = "";
+		clipboard.syncedText = "";
+		clipboard.items = [];
 	},
 };
 

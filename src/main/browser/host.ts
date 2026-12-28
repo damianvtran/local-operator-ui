@@ -134,6 +134,9 @@ const DOCUMENT_SCOPED: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+	// `paste` writes text into an editing host on the CURRENT document and
+	// reports its read-back, exactly like `type`.
+	"paste",
 	// `hover` dispatches page events at the CURRENT document and reports its hit
 	// stack, so it is authorized on entry and on the result exactly like `click`.
 	"hover",
@@ -200,6 +203,7 @@ const NAVIGATING_ACTIONS: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+	"paste",
 	// `hover` cannot navigate by ITSELF, but the page's own `mouseenter`/`mouseover`
 	// handler can (menus and router links do exactly that), and measured against the
 	// built app (scripts/browser-hover-press-proof.mjs, `/navhover`) a hover whose
@@ -269,6 +273,9 @@ const NAVIGATION_ACTIONS: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+	// Like `type`, pasting can fire a page `paste` handler that submits a form or
+	// navigates, so the per-hop Document gate applies on the same terms.
+	"paste",
 ]);
 
 /**
@@ -306,6 +313,7 @@ const NOTED_METHODS: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+	"paste",
 	"select",
 	"setvalue",
 	"hover",
@@ -339,6 +347,7 @@ const CDP_ACTIONS: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+	"paste",
 	"hover",
 	"select",
 	"setvalue",
@@ -360,6 +369,7 @@ const TAB_SCOPED: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+	"paste",
 	"hover",
 	"select",
 	"setvalue",
@@ -1253,7 +1263,10 @@ export class BrowserHost implements BrowserActionContext {
 		params: Record<string, unknown>,
 		requestId: string,
 	): Promise<Record<string, unknown>> {
-		if (!this.nativeAuth || !["click", "press", "type"].includes(method))
+		if (
+			!this.nativeAuth ||
+			!["click", "press", "type", "paste"].includes(method)
+		)
 			return this.performOnAuthorizedDocument(method, params, requestId);
 		const record = this.registry.requireSurface(params.tab);
 		const epoch = record.documentEpoch;
@@ -1562,6 +1575,8 @@ export class BrowserHost implements BrowserActionContext {
 				return inputActions.click(this, params);
 			case "type":
 				return inputActions.type(this, params);
+			case "paste":
+				return inputActions.paste(this, params);
 			case "press":
 				return inputActions.press(this, params);
 			case "hover":

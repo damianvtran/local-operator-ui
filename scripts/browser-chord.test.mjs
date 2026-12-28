@@ -11,6 +11,8 @@ const RAW_KEY_EVENT_DISPATCH = /Input\.dispatchKeyEvent/;
 const TYPE_ENTRY = /^async function type\(/m;
 const TYPE_INTO_ENTRY = /^async function typeInto\(/m;
 const PRESS_BODY = /^async function press\([^\n]*\) \{\n[\s\S]*?^\}/m;
+const DISPATCH_KEY_EVENTS_BODY =
+	/^async function dispatchKeyEvents\([^\n]*\) \{\n[\s\S]*?^\}/m;
 const TYPE_INTO_BODY = /^async function typeInto\([^\n]*\) \{\n[\s\S]*?^\}/m;
 
 function compiledInput(source) {
@@ -20,10 +22,16 @@ function compiledInput(source) {
 	return transformSync(source, { loader: "ts", format: "esm" }).code;
 }
 
-function assertTextTypingUsesNoRawKeyEvents(source) {
+function assertRawKeyEventsComeOnlyFromClosedFunnels(source) {
 	const code = compiledInput(source);
-	// Pin both entries independently; a rename/removal must not silently retire
-	// coverage. Exempt only press(), guarding all other code regardless of order.
+	// Raw Input.dispatchKeyEvent is permitted in exactly TWO bounded functions:
+	// - `press()` (its own closed chord grammar from parsePressChord), and
+	// - `dispatchKeyEvents(ctx, contents, sessionId, events)` (the batch funnel
+	//   that types `typeInto`'s prebuilt `buildKeyBatches` code-point events and
+	//   `paste`'s fixed Meta/Control+V pair — never a caller `key`/`text` field
+	//   interpolated into a raw event).
+	// Pin `type()` and `typeInto()` independently so a rename/removal fails
+	// closed, and check the REST of the file regardless of declaration order.
 	assert.match(code, TYPE_ENTRY, "type() must exist");
 	assert.match(code, TYPE_INTO_ENTRY, "typeInto() must exist");
 	assert.match(
@@ -31,7 +39,40 @@ function assertTextTypingUsesNoRawKeyEvents(source) {
 		PRESS_BODY,
 		"press() must have an explicitly bounded body",
 	);
-	assert.doesNotMatch(code.replace(PRESS_BODY, ""), RAW_KEY_EVENT_DISPATCH);
+	assert.match(
+		code,
+		DISPATCH_KEY_EVENTS_BODY,
+		"dispatchKeyEvents() must have an explicitly bounded body",
+	);
+	const funnel = code.match(DISPATCH_KEY_EVENTS_BODY)?.[0] ?? "";
+	assert.match(
+		funnel,
+		/sendIn\(\s*ctx,\s*contents,\s*sessionId,\s*"Input\.dispatchKeyEvent",\s*event\s*\)/,
+		"dispatchKeyEvents() only forwards its prebuilt event array entries",
+	);
+	const stripped = code
+		.replace(PRESS_BODY, "")
+		.replace(DISPATCH_KEY_EVENTS_BODY, "");
+	assert.doesNotMatch(stripped, RAW_KEY_EVENT_DISPATCH);
+	// Typing's key pairs must come from the shared vendored rich-text key table
+	// (`buildKeyBatches`), never ad-hoc `key: text` objects inside type/typeInto.
+	const typeBody =
+		code.match(/^async function type\([^\n]*\) \{\n[\s\S]*?^\}/m)?.[0] ?? "";
+	const typeIntoBody = code.match(TYPE_INTO_BODY)?.[0] ?? "";
+	assert.ok(
+		typeIntoBody.includes("buildKeyBatches("),
+		"typeInto() builds its key events from the vendored buildKeyBatches table",
+	);
+	for (const [name, body] of [
+		["type", typeBody],
+		["typeInto", typeIntoBody],
+	]) {
+		assert.doesNotMatch(
+			body,
+			/key:\s*text\b/,
+			`${name}() must never pass caller text as a raw KeyboardEvent.key`,
+		);
+	}
 }
 
 // In-memory compilation exercises shipped TypeScript without writing generated
@@ -891,26 +932,39 @@ test("owned menu aliases replace destructive roles; suppression is per input and
 		/show !== "focus"\s*\|\|\s*window\.isDestroyed\(\)\s*\|\|\s*!window\.isFocused\(\)/,
 	);
 	// Raw key events can invoke browser shortcuts instead of inserting text.
-	// The named-key press body is the only exception, regardless of declaration
-	// order; typing and every other helper remain behind the whole-file guard.
-	assertTextTypingUsesNoRawKeyEvents(
+	// Only `press` (closed chord grammar) and the `dispatchKeyEvents` batch
+	// funnel are exempt, regardless of declaration order; every other helper
+	// stays behind the whole-file guard.
+	assertRawKeyEventsComeOnlyFromClosedFunnels(
 		readFileSync("src/main/browser/actions/input.ts", "utf8"),
 	);
 });
 
-test("typing key-event guard fails closed under renames and helper reordering", async () => {
+test("raw key-event guard fails closed under renames, raw injection and helper reordering", async () => {
 	const source = readFileSync("src/main/browser/actions/input.ts", "utf8");
-	assertTextTypingUsesNoRawKeyEvents(source);
-	for (const name of ["type", "typeInto"]) {
+	assertRawKeyEventsComeOnlyFromClosedFunnels(source);
+	for (const name of ["type", "typeInto", "dispatchKeyEvents"]) {
 		assert.throws(
 			() =>
-				assertTextTypingUsesNoRawKeyEvents(
+				assertRawKeyEventsComeOnlyFromClosedFunnels(
 					source.replace(`function ${name}(`, `function renamed_${name}(`),
 				),
 			{ code: "ERR_ASSERTION" },
 			`renaming ${name} must fail closed`,
 		);
 	}
+	// Injecting an ad-hoc raw key dispatch inside type/typeInto fails closed.
+	for (const name of ["type", "typeInto"]) {
+		const injected = source.replace(
+			new RegExp(`async function ${name}\\(`),
+			`async function injectedRaw_${name}(ctx, contents, text) { await ctx.cdp.send(contents, "Input.dispatchKeyEvent", { type: "keyDown", key: text }); }\nasync function ${name}(`,
+		);
+		await transform(injected, { loader: "ts" });
+		assert.throws(() => assertRawKeyEventsComeOnlyFromClosedFunnels(injected), {
+			code: "ERR_ASSERTION",
+		});
+	}
+	// Relocating a mutated typeInto() ahead of type() still trips the guard.
 	const code = compiledInput(source);
 	const helper = code.match(TYPE_INTO_BODY)?.[0];
 	assert.ok(helper, "the mutation must find the complete typeInto() body");
@@ -919,8 +973,6 @@ test("typing key-event guard fails closed under renames and helper reordering", 
 	const bodyStart = helper.indexOf("{\n") + 2;
 	const helperSource =
 		helper.slice(0, bodyStart) + dispatch + helper.slice(bodyStart);
-	// Remove the helper first, then relocate it by the entry's name rather than
-	// offsets that would change when declarations move.
 	const reordered = code
 		.replace(TYPE_INTO_BODY, "")
 		.replace(TYPE_ENTRY, `${helperSource}\nasync function type(`);
@@ -929,10 +981,8 @@ test("typing key-event guard fails closed under renames and helper reordering", 
 		reordered.indexOf("function typeInto(") <
 			reordered.indexOf("function type("),
 	);
-	// Keep the attack syntactically valid; a parser rejection is not evidence
-	// that the raw-dispatch invariant caught a reordered typing helper.
 	await transform(reordered, { loader: "ts" });
-	assert.throws(() => assertTextTypingUsesNoRawKeyEvents(reordered), {
+	assert.throws(() => assertRawKeyEventsComeOnlyFromClosedFunnels(reordered), {
 		code: "ERR_ASSERTION",
 	});
 });

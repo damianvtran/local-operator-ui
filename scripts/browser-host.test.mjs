@@ -78,6 +78,7 @@ const bundle = await build({
 			'export * from "./src/shared/browser-tab-actions-menu";',
 			'export * from "./src/main/browser/ownership";',
 			'export * from "./src/main/browser/extensions/auth-request";',
+			'export { clipboard as TEST_CLIPBOARD, ClipboardItem as TEST_CLIPBOARD_ITEM } from "electron";',
 			'export * from "./src/main/browser/host";',
 			'export * from "./src/main/browser/native-passkey-notice";',
 			// The continue-in-user-tab link's completion predicate, tested on its own.
@@ -4396,10 +4397,11 @@ function installHeldValue(cdp) {
 		if (method === "Input.insertText") held = params.text;
 		if (
 			method === "Runtime.callFunctionOn" &&
-			params.functionDeclaration.includes("return 'not_editable'")
+			params.functionDeclaration.includes("'not_editable'") &&
+			params.functionDeclaration.includes("'not_focused'")
 		) {
 			cdp.calls.push({ method, params });
-			return { result: { value: "ready" } };
+			return { result: { value: { status: "ready", kind: "input" } } };
 		}
 		if (
 			method === "Runtime.callFunctionOn" &&
@@ -9131,6 +9133,10 @@ test("/health carries the capabilities this build serves", async () => {
 		// The presence overlay and the human/agent cooperation keys; see
 		// `HOST_CAPABILITIES`.
 		"agent_presence",
+		// Trusted paste method and rich-text caret-typing capability token,
+		// appended at the end of HOST_CAPABILITIES.
+		"paste",
+		"rich_text_input",
 	]);
 });
 
@@ -10721,25 +10727,1101 @@ test("type refuses redirected focus before a targetless insert", async () => {
 	);
 });
 
-for (const kind of ["textarea", "contenteditable"]) {
-	test(`type preserves the ${kind} setter fallback`, async () => {
-		const { host, cdp } = makeHost();
-		const { owner, tab } = await openApprovedTab(host);
-		const target =
-			kind === "textarea" ? new FakeInputElement() : new FakeFrameElement();
-		target.tagName = kind === "textarea" ? "TEXTAREA" : "DIV";
-		target.isContentEditable = kind === "contenteditable";
-		target.getRootNode = FakeInputElement.prototype.getRootNode;
-		executingCdp(cdp, target);
-		const result = await host.dispatch(
-			"type",
-			{ ...owner, tab, selector: "#target", text: "hello" },
-			"type",
-		);
-		assert.equal(result.value, "hello");
-		assert.equal(result.via, "value_setter");
+test("type preserves the textarea setter fallback", async () => {
+	const { host, cdp } = makeHost();
+	const { owner, tab } = await openApprovedTab(host);
+	const target = new FakeInputElement();
+	target.tagName = "TEXTAREA";
+	target.isContentEditable = false;
+	target.getRootNode = FakeInputElement.prototype.getRootNode;
+	executingCdp(cdp, target);
+	const result = await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#target", text: "hello" },
+		"type",
+	);
+	assert.equal(result.value, "hello");
+	assert.equal(result.via, "value_setter");
+});
+
+const { TEST_CLIPBOARD, TEST_CLIPBOARD_ITEM } = mod;
+
+/**
+ * Real-JSDOM editing fixture with a caret/selection model driven by the key
+ * events `input.ts` dispatches. `Runtime.callFunctionOn` executes the SHIPPED
+ * page function string (`fn.apply(node, args)`) in the JSDOM window's realm, so
+ * `FOCUS_CARET_FUNCTION`'s real Range/Selection logic and the paste probe
+ * listener/cleanup run for real, never mocked by string matching.
+ */
+async function richTypeRig({
+	markup = '<div id="ed" contenteditable="true">hello world</div>',
+	selector = "#ed",
+	simulateInsertText = true,
+	simulateTrustedPaste = true,
+	onTrustedPaste, // optional (ev) => void extra listener before default action
+	onAnyPaste, // optional (ev) => void page-level paste handler for untrusted events
+	nativeAuth, // optional BrowserHost nativeAuth override
+} = {}) {
+	const { JSDOM } = await import("jsdom");
+	const dom = new JSDOM(`<!doctype html><body>${markup}</body>`, {
+		runScripts: "outside-only",
+		pretendToBeVisual: true,
+		url: "https://approved.example/",
 	});
+	const win = dom.window;
+	const doc = win.document;
+	class FakeDataTransfer {
+		constructor() {
+			this.map = new Map();
+		}
+		setData(type, value) {
+			this.map.set(type, String(value));
+		}
+		getData(type) {
+			return this.map.get(type) ?? "";
+		}
+		get types() {
+			return [...this.map.keys()];
+		}
+	}
+	class FakeClipboardEvent extends win.Event {
+		constructor(type, init = {}) {
+			super(type, init);
+			this.clipboardData = init.clipboardData ?? null;
+		}
+	}
+	win.DataTransfer = FakeDataTransfer;
+	win.ClipboardEvent = FakeClipboardEvent;
+	for (const el of doc.querySelectorAll(
+		"[contenteditable], [contenteditable] *",
+	)) {
+		Object.defineProperty(el, "isContentEditable", {
+			configurable: true,
+			value: true,
+		});
+	}
+	const node = doc.querySelector(selector);
+	// jsdom pins `isTrusted` as a non-configurable own getter on each Event
+	// instance. Wrap ONLY paste listeners on `node` so the real page functions
+	// (probe, page handlers, editor handlers) receive a Proxy over the real
+	// jsdom event with `isTrusted`/`clipboardData` reflecting our simulated OS
+	// paste, while `preventDefault()` and `defaultPrevented` stay the real
+	// jsdom Event methods/slots. Non-paste events pass straight to jsdom.
+	let pasteCurrentTrusted = false;
+	let pasteCurrentData = null;
+	const pasteRegs = new Map();
+	const origNodeAdd = node.addEventListener.bind(node);
+	const origNodeRemove = node.removeEventListener.bind(node);
+	const captureOf = (opts) =>
+		typeof opts === "boolean" ? opts : Boolean(opts?.capture);
+	node.addEventListener = (type, fn, opts) => {
+		if (type !== "paste" || !fn) return origNodeAdd(type, fn, opts);
+		const cap = captureOf(opts);
+		let byCap = pasteRegs.get(fn);
+		if (!byCap) {
+			byCap = new Map();
+			pasteRegs.set(fn, byCap);
+		}
+		if (byCap.has(cap)) return undefined;
+		const wrapped = (ev) => {
+			const proxy = new Proxy(ev, {
+				get(target, prop) {
+					if (prop === "isTrusted") return pasteCurrentTrusted;
+					if (prop === "clipboardData")
+						return (
+							pasteCurrentData ?? Reflect.get(target, "clipboardData", target)
+						);
+					const v = Reflect.get(target, prop, target);
+					return typeof v === "function" ? v.bind(target) : v;
+				},
+			});
+			return typeof fn === "function"
+				? fn.call(node, proxy)
+				: fn.handleEvent(proxy);
+		};
+		byCap.set(cap, wrapped);
+		return origNodeAdd(type, wrapped, opts);
+	};
+	node.removeEventListener = (type, fn, opts) => {
+		if (type !== "paste" || !fn) return origNodeRemove(type, fn, opts);
+		const cap = captureOf(opts);
+		const wrapped = pasteRegs.get(fn)?.get(cap);
+		if (!wrapped) return undefined;
+		pasteRegs.get(fn).delete(cap);
+		return origNodeRemove(type, wrapped, opts);
+	};
+	const isInput = node.tagName === "INPUT" || node.tagName === "TEXTAREA";
+	const keyEvents = [];
+	const insertEvents = [];
+	const htmlAtTrustedPaste = [];
+	let clipboardTouches = 0;
+	const origWrite = TEST_CLIPBOARD.write;
+	const origWriteText = TEST_CLIPBOARD.writeText;
+	const origClear = TEST_CLIPBOARD.clear;
+	// `input.ts` reads clipboard via `require("electron")`, which in this bundle
+	// resolves to TEST_CLIPBOARD — count writes by wrapping its methods in place
+	// and restore them in `dispose()` (`t.after` unwinds nested rigs LIFO).
+	TEST_CLIPBOARD.write = async (...args) => {
+		clipboardTouches += 1;
+		return origWrite.apply(TEST_CLIPBOARD, args);
+	};
+	TEST_CLIPBOARD.writeText = async (...args) => {
+		clipboardTouches += 1;
+		return origWriteText.apply(TEST_CLIPBOARD, args);
+	};
+	TEST_CLIPBOARD.clear = () => {
+		clipboardTouches += 1;
+		return origClear.call(TEST_CLIPBOARD);
+	};
+
+	const endRange = () => {
+		const r = doc.createRange();
+		r.selectNodeContents(node);
+		r.collapse(false);
+		return r;
+	};
+	const currentRange = () => {
+		const sel = doc.getSelection();
+		return sel && sel.rangeCount > 0
+			? sel.getRangeAt(0).cloneRange()
+			: endRange();
+	};
+	const setRange = (r) => {
+		const sel = doc.getSelection();
+		sel.removeAllRanges();
+		sel.addRange(r);
+	};
+	const insertAtCaret = (rawText) => {
+		const text = String(rawText);
+		if (isInput) {
+			const v = String(node.value ?? "");
+			const s = node.selectionStart ?? v.length;
+			const e = node.selectionEnd ?? s;
+			node.value = v.slice(0, s) + text + v.slice(e);
+			node.setSelectionRange(s + text.length, s + text.length);
+			return;
+		}
+		const r = currentRange();
+		r.deleteContents();
+		const t = doc.createTextNode(text);
+		r.insertNode(t);
+		const after = doc.createRange();
+		after.setStartAfter(t);
+		after.collapse(true);
+		setRange(after);
+	};
+	const handleKeyDown = (ev) => {
+		const mod = ev.modifiers ?? 0;
+		if (ev.key === "a" && (mod & 6) !== 0) {
+			if (isInput) {
+				node.setSelectionRange(0, String(node.value ?? "").length);
+			} else {
+				const r = doc.createRange();
+				r.selectNodeContents(node);
+				setRange(r);
+			}
+			return;
+		}
+		if (ev.key === "Backspace") {
+			if (isInput) {
+				const s = node.selectionStart ?? 0;
+				const e = node.selectionEnd ?? s;
+				const v = String(node.value ?? "");
+				if (s !== e) {
+					node.value = v.slice(0, s) + v.slice(e);
+					node.setSelectionRange(s, s);
+				} else if (s > 0) {
+					node.value = v.slice(0, s - 1) + v.slice(s);
+					node.setSelectionRange(s - 1, s - 1);
+				}
+				return;
+			}
+			const r = currentRange();
+			if (!r.collapsed) {
+				r.deleteContents();
+				const c = doc.createRange();
+				if (r.startContainer === node || node.contains(r.startContainer)) {
+					c.setStart(r.startContainer, r.startOffset);
+					c.collapse(true);
+					setRange(c);
+				} else {
+					setRange(endRange());
+				}
+			} else if (r.startContainer?.nodeType === 3 && r.startOffset > 0) {
+				const t = r.startContainer;
+				const off = r.startOffset;
+				// Code-point safe delete of one preceding code point.
+				const head = t.data.slice(0, off);
+				const cps = [...head];
+				cps.pop();
+				const next = cps.join("") + t.data.slice(off);
+				t.data = next;
+				const nr = doc.createRange();
+				const charsLen = cps.join("").length;
+				nr.setStart(t, charsLen);
+				nr.collapse(true);
+				setRange(nr);
+			}
+			return;
+		}
+		if (typeof ev.text === "string" && ev.text.length > 0 && (mod & 7) === 0) {
+			if (isInput && ev.key === "Enter") return;
+			insertAtCaret(ev.text === "\r" ? "\n" : ev.text);
+		}
+	};
+
+	const { host, cdp, registry } = makeHost(nativeAuth ? { nativeAuth } : {});
+	const { owner, tab } = await openApprovedTab(host);
+	cdp.calls.length = 0;
+	const nodeById = new Map([[1, doc]]);
+	const elByObjectId = new Map();
+	let nextMockNodeId = 100;
+	cdp.send = async (contents, method, params, opts) => {
+		cdp.calls.push({ method, params, sessionId: opts?.sessionId });
+		if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
+		if (method === "DOM.querySelector") {
+			const el = doc.querySelector(params.selector);
+			if (!el) return { nodeId: 0 };
+			const id = ++nextMockNodeId;
+			nodeById.set(id, el);
+			return { nodeId: id };
+		}
+		if (method === "DOM.resolveNode") {
+			const el = nodeById.get(params.nodeId) || node;
+			const objectId = `obj-rich-${params.nodeId}`;
+			elByObjectId.set(objectId, el);
+			return { object: { objectId } };
+		}
+		if (method === "DOM.describeNode") {
+			const el = nodeById.get(params.nodeId);
+			return el
+				? {
+						node: {
+							nodeName: el.tagName,
+							attributes: [],
+						},
+					}
+				: { node: { nodeName: "DIV", attributes: [] } };
+		}
+		if (method === "Runtime.callFunctionOn") {
+			const fn = new win.Function(`return (${params.functionDeclaration})`)();
+			const args = (params.arguments ?? []).map((arg) => arg.value);
+			const targetEl = elByObjectId.get(params.objectId) || node;
+			return { result: { value: fn.apply(targetEl, args) } };
+		}
+		if (method === "Input.insertText") {
+			insertEvents.push(params.text);
+			if (simulateInsertText) insertAtCaret(params.text);
+			return {};
+		}
+		if (method === "Input.dispatchKeyEvent") {
+			keyEvents.push(params);
+			if (params.type === "keyDown") {
+				if (params.commands?.includes("paste")) {
+					const plain = await TEST_CLIPBOARD.readText();
+					let html = "";
+					const first = TEST_CLIPBOARD.items[0];
+					if (first?.types.includes("text/html")) {
+						html = String(await first.getType("text/html"));
+					}
+					htmlAtTrustedPaste.push(html);
+					pasteCurrentTrusted = true;
+					pasteCurrentData = {
+						types: html ? ["text/plain", "text/html"] : ["text/plain"],
+						getData: (mime) =>
+							mime === "text/plain" ? plain : mime === "text/html" ? html : "",
+					};
+					try {
+						onTrustedPaste?.({
+							isTrusted: true,
+							clipboardData: pasteCurrentData,
+						});
+						const pasteEv = new win.Event("paste", {
+							bubbles: true,
+							cancelable: true,
+							composed: true,
+						});
+						const notPrevented = node.dispatchEvent(pasteEv);
+						await Promise.resolve();
+						if (
+							simulateTrustedPaste &&
+							notPrevented &&
+							!pasteEv.defaultPrevented
+						) {
+							insertAtCaret(plain);
+						}
+					} finally {
+						pasteCurrentTrusted = false;
+						pasteCurrentData = null;
+					}
+				} else {
+					handleKeyDown(params);
+				}
+			}
+			return {};
+		}
+		return {};
+	};
+	// Attach page-level paste handler for Approach B tests.
+	if (onAnyPaste) node.addEventListener("paste", onAnyPaste);
+
+	return {
+		host,
+		cdp,
+		registry,
+		owner,
+		tab,
+		node,
+		doc,
+		win,
+		keyEvents,
+		insertEvents,
+		htmlAtTrustedPaste,
+		clipboardCalls: () => clipboardTouches,
+		dispose() {
+			TEST_CLIPBOARD.write = origWrite;
+			TEST_CLIPBOARD.writeText = origWriteText;
+			TEST_CLIPBOARD.clear = origClear;
+			TEST_CLIPBOARD.failWrite = null;
+			dom.window.close();
+		},
+	};
 }
+
+function placeCaretInText(doc, node, textNodeIndex, offset) {
+	const walker = doc.createTreeWalker(
+		node,
+		node.ownerDocument.defaultView.NodeFilter.SHOW_TEXT,
+	);
+	let current = null;
+	for (let i = 0; i <= textNodeIndex; i += 1) current = walker.nextNode();
+	assert.ok(current, "text node exists");
+	const r = doc.createRange();
+	r.setStart(current, offset);
+	r.collapse(true);
+	const sel = doc.getSelection();
+	sel.removeAllRanges();
+	sel.addRange(r);
+}
+
+function keyCallsOf(cdp) {
+	return cdp.calls.filter((c) => c.method === "Input.dispatchKeyEvent");
+}
+
+test("type on contenteditable inserts at caret via pipelined Input.dispatchKeyEvent and never insertText or setter", async (t) => {
+	const rig = await richTypeRig();
+	t.after(() => rig.dispose());
+	const { host, cdp, owner, tab, node, doc, keyEvents } = rig;
+	node.focus();
+	placeCaretInText(doc, node, 0, 5); // between "hello" and " world"
+	cdp.calls.length = 0;
+	const result = await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#ed", text: " XYZ" },
+		"type",
+	);
+	assert.equal(result.via, "keys");
+	assert.equal(result.complete, true);
+	assert.equal(result.chars_typed, 4);
+	assert.equal(result.chars_total, 4);
+	assert.equal(node.textContent, "hello XYZ world");
+	assert.equal(result.value, "hello XYZ world");
+	assert.equal(
+		cdp.calls.some((c) => c.method === "Input.insertText"),
+		false,
+		"contenteditable never receives Input.insertText",
+	);
+	assert.equal(
+		cdp.calls.some(
+			(c) =>
+				c.method === "Runtime.callFunctionOn" &&
+				(c.params.functionDeclaration.includes("setter.call") ||
+					c.params.functionDeclaration.includes("execCommand")),
+		),
+		false,
+		"contenteditable never runs value setter or execCommand",
+	);
+	assert.ok(keyEvents.length === 8, "4 code points -> 4 keyDown + 4 keyUp");
+	assert.equal(keyEvents[0].type, "keyDown");
+	assert.equal(keyEvents[0].key, " ");
+	assert.equal(keyEvents[1].type, "keyUp");
+	assert.equal(keyEvents[1].text, undefined, "keyUp never carries text");
+	// Selection stayed inside host after typing.
+	assert.ok(node.contains(doc.getSelection().anchorNode));
+});
+
+test("type on contenteditable preserves h1/p structure at caret inside body and collapses outside selection to end", async (t) => {
+	const rig = await richTypeRig({
+		markup:
+			'<div id="out" tabindex="-1">outside</div><div id="ed" contenteditable="true"><h1>Title</h1><p>Body</p></div>',
+	});
+	t.after(() => rig.dispose());
+	const { host, owner, tab, node, doc } = rig;
+	const bodyText = node.querySelector("p").firstChild;
+	const r = doc.createRange();
+	r.setStart(bodyText, 4);
+	r.collapse(true);
+	node.focus();
+	const sel = doc.getSelection();
+	sel.removeAllRanges();
+	sel.addRange(r);
+	const inserted = await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#ed", text: " more" },
+		"type1",
+	);
+	assert.equal(inserted.via, "keys");
+	assert.equal(node.querySelector("h1").textContent, "Title");
+	assert.equal(node.querySelector("p").textContent, "Body more");
+	assert.equal(node.querySelectorAll("h1").length, 1);
+
+	// Selection outside the host collapses caret to END of host (never wipes).
+	const out = doc.getElementById("out");
+	out.focus();
+	const or = doc.createRange();
+	or.selectNodeContents(out);
+	sel.removeAllRanges();
+	sel.addRange(or);
+	const appended = await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#ed", text: "!" },
+		"type2",
+	);
+	assert.equal(appended.complete, true);
+	assert.ok(
+		node.textContent.endsWith("Body more!"),
+		`caret collapsed to end of host content after outside selection (got ${node.textContent})`,
+	);
+	assert.equal(node.querySelector("p").textContent, "Body more");
+	assert.equal(node.querySelector("h1").textContent, "Title");
+	assert.equal(node.querySelectorAll("h1, p").length, 2);
+});
+
+test("type emits exact Enter and uppercase keyDown/keyUp CDP tables", async (t) => {
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true"></div>',
+	});
+	t.after(() => rig.dispose());
+	const { host, owner, tab, keyEvents } = rig;
+	await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#ed", text: "A\n" },
+		"type",
+	);
+	assert.equal(keyEvents.length, 4);
+	assert.deepEqual(keyEvents[0], {
+		type: "keyDown",
+		key: "A",
+		code: "KeyA",
+		windowsVirtualKeyCode: 65,
+		text: "A",
+		unmodifiedText: "a",
+		modifiers: 8,
+	});
+	assert.equal(keyEvents[1].type, "keyUp");
+	assert.equal(keyEvents[1].text, undefined);
+	assert.equal(keyEvents[2].key, "Enter");
+	assert.equal(keyEvents[2].code, "Enter");
+	assert.equal(keyEvents[2].windowsVirtualKeyCode, 13);
+	assert.equal(keyEvents[2].text, "\r");
+	assert.equal(keyEvents[3].type, "keyUp");
+	assert.equal("text" in keyEvents[3], false);
+});
+
+test("type mode=replace on contenteditable sends trusted select-all + Backspace keyboard events then types", async (t) => {
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true"><p>Old draft</p></div>',
+	});
+	t.after(() => rig.dispose());
+	const { host, owner, tab, node, keyEvents } = rig;
+	const result = await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#ed", text: "New", mode: "replace" },
+		"replace",
+	);
+	assert.equal(result.via, "keys");
+	assert.equal(result.chars_typed, 3);
+	assert.equal(result.complete, true);
+	assert.equal(node.textContent, "New");
+	// First four events: select-all keyDown/keyUp then Backspace keyDown/keyUp.
+	const [saDown, saUp, bsDown, bsUp] = keyEvents.slice(0, 4);
+	assert.equal(saDown.type, "keyDown");
+	assert.equal(saDown.key, "a");
+	assert.equal(saDown.code, "KeyA");
+	assert.equal(saDown.windowsVirtualKeyCode, 65);
+	assert.equal(saDown.modifiers, process.platform === "darwin" ? 4 : 2);
+	assert.equal("text" in saDown, false, "shortcut keyDown carries no text");
+	assert.equal(saUp.type, "keyUp");
+	assert.equal("text" in saUp, false);
+	assert.equal(bsDown.type, "keyDown");
+	assert.equal(bsDown.key, "Backspace");
+	assert.equal(bsDown.code, "Backspace");
+	assert.equal(bsDown.windowsVirtualKeyCode, 8);
+	assert.equal(bsUp.type, "keyUp");
+	// Remaining 6 events are N/e/w pairs.
+	assert.equal(keyEvents.length, 10);
+	assert.equal(keyEvents[4].key, "N");
+	assert.equal(keyEvents[6].key, "e");
+	assert.equal(keyEvents[8].key, "w");
+	assert.ok(!node.textContent.includes("Old"));
+});
+
+test("type budget_s stops at batch boundary with code-point-exact chars_typed on emoji/flags and continues cleanly", async (t) => {
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true"></div>',
+	});
+	t.after(() => rig.dispose());
+	const { host, owner, tab, node } = rig;
+	// Mix code points (1 UTF-16 unit) and astral code points (2 UTF-16 units) so
+	// any UTF-16 indexing bug produces wrong chars_typed and wrong slices.
+	const unit = "ab🙂🇺🇸é"; // 6 code points, 9 UTF-16 units (flag = 2 code points)
+	const text = unit.repeat(50); // 300 code points
+	const cps = [...text];
+	assert.equal(cps.length, 300);
+	assert.ok(text.length > cps.length);
+
+	const realNow = Date.now;
+	let fakeNow = 50_000;
+	Date.now = () => fakeNow;
+	// Advance fake clock 2.5 ms per key event -> 100 events/batch = 250 ms/batch.
+	// budget_s: 1 (1000 ms floor) allows batches starting at 0, 250, 500, 750 ms
+	// and stops before the batch at 1000 ms: exactly 4 batches = 200 code points.
+	let seen = 0;
+	const send = rig.cdp.send;
+	rig.cdp.send = async (contents, method, params, opts) => {
+		if (method === "Input.dispatchKeyEvent") {
+			seen += 1;
+			fakeNow += 2.5;
+		}
+		return send(contents, method, params, opts);
+	};
+	let first;
+	try {
+		first = await host.dispatch(
+			"type",
+			{ ...owner, tab, selector: "#ed", text, budget_s: 1 },
+			"budget-1",
+		);
+	} finally {
+		Date.now = realNow;
+	}
+	assert.equal(first.via, "keys");
+	assert.equal(first.complete, false);
+	assert.equal(first.chars_typed, 200);
+	assert.equal(first.chars_total, 300);
+	assert.equal(
+		seen,
+		400,
+		"exactly 4 batches of 50 code points (100 events) sent",
+	);
+	assert.equal(first.value.length <= 500, true);
+	assert.deepEqual([...node.textContent], cps.slice(0, 200));
+
+	// Continuation with ONLY the untyped code-point remainder (Python slice).
+	const remainder = cps.slice(first.chars_typed).join("");
+	const second = await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#ed", text: remainder, budget_s: 20 },
+		"budget-2",
+	);
+	assert.equal(second.complete, true);
+	assert.equal(second.chars_typed, 100);
+	assert.equal(node.textContent, text, "no lost and no duplicated code points");
+
+	// Clamp floor: budget_s 0.01 must clamp UP to 1 s, so 100 ms-per-batch slices
+	// still finish completely rather than stopping after one batch.
+	const rig2 = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true"></div>',
+	});
+	t.after(() => rig2.dispose());
+	let clock = 0;
+	Date.now = () => clock;
+	try {
+		const send2 = rig2.cdp.send;
+		rig2.cdp.send = async (contents, method, params, opts) => {
+			if (method === "Input.dispatchKeyEvent") clock += 1; // 100 ms per batch
+			return send2(contents, method, params, opts);
+		};
+		const clamped = await rig2.host.dispatch(
+			"type",
+			{
+				...rig2.owner,
+				tab: rig2.tab,
+				selector: "#ed",
+				text: "x".repeat(120),
+				budget_s: 0.01,
+			},
+			"clamp-floor",
+		);
+		assert.equal(clamped.complete, true);
+		assert.equal(clamped.chars_typed, 120);
+	} finally {
+		Date.now = realNow;
+	}
+});
+
+test("type mode and budget_s defensive handling: invalid mode refused before page work, input insert mode inserts at caret", async (t) => {
+	const rig = await richTypeRig();
+	t.after(() => rig.dispose());
+	const { host, cdp, owner, tab } = rig;
+	cdp.calls.length = 0;
+	// Count only target-resolution and input-dispatch commands: `host.dispatch`'s
+	// own origin-gate/presence bookkeeping is outside `input.type`.
+	const targetCommands = () =>
+		cdp.calls.filter((c) =>
+			[
+				"DOM.getDocument",
+				"DOM.querySelector",
+				"DOM.resolveNode",
+				"Input.insertText",
+				"Input.dispatchKeyEvent",
+			].includes(c.method),
+		).length;
+	for (const badMode of ["replaceAll", "INSERT", 42, {}]) {
+		await assert.rejects(
+			() =>
+				host.dispatch(
+					"type",
+					{ ...owner, tab, selector: "#ed", text: "x", mode: badMode },
+					"bad-mode",
+				),
+			(error) =>
+				error.code === "internal" &&
+				error.data?.reason === "invalid_arguments" &&
+				error.data?.param === "mode",
+		);
+	}
+	assert.equal(
+		targetCommands(),
+		0,
+		"invalid mode touches no target-resolution or input command",
+	);
+
+	// `<input>` default fill is unchanged; mode="insert" uses keys at caret.
+	const inputRig = await richTypeRig({
+		markup: '<input id="in" value="abcdef">',
+		selector: "#in",
+	});
+	t.after(() => inputRig.dispose());
+	const fill = await inputRig.host.dispatch(
+		"type",
+		{ ...inputRig.owner, tab: inputRig.tab, selector: "#in", text: "filled" },
+		"fill",
+	);
+	assert.equal(fill.via, "insert_text");
+	assert.equal(inputRig.node.value, "filled");
+
+	inputRig.node.focus();
+	inputRig.node.setSelectionRange(3, 3); // "fil|led"
+	const ins = await inputRig.host.dispatch(
+		"type",
+		{
+			...inputRig.owner,
+			tab: inputRig.tab,
+			selector: "#in",
+			text: "XY",
+			mode: "insert",
+		},
+		"insert",
+	);
+	assert.equal(ins.via, "keys");
+	assert.equal(ins.chars_typed, 2);
+	assert.equal(inputRig.node.value, "filXYled");
+});
+
+test("type refuses redirected focus on contenteditable before sending any key event", async (t) => {
+	const rig = await richTypeRig({
+		markup:
+			'<input id="other" value="untouched"><div id="ed" contenteditable="true">draft</div>',
+	});
+	t.after(() => rig.dispose());
+	const { host, cdp, owner, tab, node, doc } = rig;
+	const other = doc.getElementById("other");
+	node.focus = () => other.focus(); // page handler / trap redirects focus
+	await assert.rejects(
+		() =>
+			host.dispatch(
+				"type",
+				{ ...owner, tab, selector: "#ed", text: "secret" },
+				"redirect",
+			),
+		(error) =>
+			error.code === "element_not_found" &&
+			/could not retain focus/.test(error.message),
+	);
+	assert.equal(other.value, "untouched");
+	assert.equal(node.textContent, "draft");
+	assert.equal(keyCallsOf(cdp).length, 0);
+	assert.equal(
+		cdp.calls.some((c) => c.method === "Input.insertText"),
+		false,
+	);
+});
+
+test("type keys loop checks auth-prompt guard before each batch with zero keys dispatched on violation", async (t) => {
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true"></div>',
+	});
+	t.after(() => rig.dispose());
+	const { host, cdp, registry, owner, tab } = rig;
+	const contents = registry.activeTab.view.webContents;
+	let promptUrl = "https://approved.example/";
+	Object.defineProperty(contents, "focusedFrame", {
+		get: () => (promptUrl === null ? null : { url: promptUrl }),
+		configurable: true,
+	});
+	registry.authPromptPresent = () => true;
+	let dispatchedKeys = 0;
+	const send = cdp.send;
+	cdp.send = async (c, method, params, opts) => {
+		if (method === "Input.dispatchKeyEvent") {
+			dispatchedKeys += 1;
+			if (dispatchedKeys === 100) {
+				// After batch 0 (50 code points = 100 events) completes, a prompt steals focus.
+				promptUrl = "chrome-extension://ext-id/inline/notification.html";
+			}
+		}
+		return send(c, method, params, opts);
+	};
+	await assert.rejects(
+		() =>
+			host.dispatch(
+				"type",
+				{ ...owner, tab, selector: "#ed", text: "a".repeat(120) },
+				"auth-mid",
+			),
+		(error) =>
+			error.data?.reason !== undefined &&
+			error.data?.action === "key" &&
+			error.data?.chars_typed === 50,
+	);
+	assert.equal(dispatchedKeys, 100, "batch 1 never dispatched a single key");
+
+	// Guard failing before batch 0 sends zero key events.
+	const rig0 = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true"></div>',
+	});
+	t.after(() => rig0.dispose());
+	const c0 = rig0.registry.activeTab.view.webContents;
+	Object.defineProperty(c0, "focusedFrame", {
+		get: () => ({ url: "chrome-extension://ext-id/inline/menu.html" }),
+		configurable: true,
+	});
+	rig0.registry.authPromptPresent = () => true;
+	await assert.rejects(
+		() =>
+			rig0.host.dispatch(
+				"type",
+				{ ...rig0.owner, tab: rig0.tab, selector: "#ed", text: "abc" },
+				"auth-first",
+			),
+		(error) => error.data?.action === "key",
+	);
+	assert.equal(keyCallsOf(rig0.cdp).length, 0);
+});
+
+test("type on contenteditable inside a cross-origin frame dispatches keys to the frame session", async () => {
+	const { FRAMES_ACTIONS } = await frameActions();
+	const { page } = cardPage();
+	// Replace the frame's single field with a contenteditable editing host.
+	const ce = new FakeFrameElement();
+	ce.tagName = "DIV";
+	ce.isContentEditable = true;
+	ce.getRootNode = FakeInputElement.prototype.getRootNode;
+	ce.textContent = "hi";
+	page.docs.get("F1").nodes.set(21, { selectors: ["#ce"], element: ce });
+	const { pool, contents } = await framePool(page);
+	const origSend = contents.debugger.sendCommand.bind(contents.debugger);
+	const keySessions = [];
+	contents.debugger.sendCommand = async (...args) => {
+		const [method, params = {}, sessionId] = args;
+		if (method === "Input.dispatchKeyEvent") {
+			keySessions.push(sessionId);
+			if (
+				sessionId === "S1" &&
+				params.type === "keyDown" &&
+				typeof params.text === "string"
+			) {
+				ce.textContent += params.text === "\r" ? "\n" : params.text;
+			}
+			return {};
+		}
+		return origSend(...args);
+	};
+	const res = await FRAMES_ACTIONS.type(frameCtx(pool, contents), {
+		tab: "t",
+		selector: "iframe#card >>> #ce",
+		text: "!",
+	});
+	assert.equal(res.via, "keys");
+	assert.equal(res.chars_typed, 1);
+	assert.equal(res.complete, true);
+	assert.equal(ce.textContent, "hi!");
+	assert.equal(res.frame_origin, "https://pay.example");
+	assert.ok(keySessions.length === 2 && keySessions.every((s) => s === "S1"));
+});
+
+test("paste is admitted on the wire, advertised in capabilities, and gated by nativeAuth like type", async (t) => {
+	assert.ok(METHODS.includes("paste"));
+	assert.ok(isMethod("paste"));
+	assert.equal(METHODS.indexOf("paste"), METHODS.length - 1);
+	assert.equal(COMMAND_TIMEOUTS_S.paste, 25);
+	assert.ok(HOST_CAPABILITIES.includes("paste"));
+	assert.ok(HOST_CAPABILITIES.includes("rich_text_input"));
+	assert.equal(HOST_CAPABILITIES.at(-2), "paste");
+	assert.equal(HOST_CAPABILITIES.at(-1), "rich_text_input");
+
+	const pending = [{ requestId: "native-1", tabId: 7 }];
+	const rig = await richTypeRig({
+		nativeAuth: { pendingFor: () => pending },
+	});
+	t.after(() => rig.dispose());
+	await TEST_CLIPBOARD.writeText("PRIOR");
+	const pasted = await rig.host.dispatch(
+		"paste",
+		{ ...rig.owner, tab: rig.tab, selector: "#ed", text: "ok" },
+		"paste-native-auth",
+	);
+	assert.deepEqual(pasted.auth_pending, pending);
+	// Negative control: a non-gated action on the same nativeAuth host gets no auth_pending.
+	const readRes = await rig.host.dispatch(
+		"read",
+		{ ...rig.owner, tab: rig.tab },
+		"read-native-auth",
+	);
+	assert.equal("auth_pending" in readRes, false);
+});
+
+test("paste via trusted OS clipboard sends commands:[paste], inserts at caret, and restores prior clipboard", async (t) => {
+	const rig = await richTypeRig();
+	t.after(() => rig.dispose());
+	const { host, owner, tab, node, doc, keyEvents } = rig;
+	await TEST_CLIPBOARD.writeText("PRIOR-SENTINEL-CLIPBOARD");
+	node.focus();
+	placeCaretInText(doc, node, 0, 5); // "hello| world"
+	const result = await host.dispatch(
+		"paste",
+		{ ...owner, tab, selector: "#ed", text: "Line A\r\nLine B" },
+		"paste-plain",
+	);
+	assert.equal(result.via, "paste");
+	assert.equal(result.trusted, true);
+	assert.equal(result.handled, true);
+	assert.equal(result.clipboard_restored, true);
+	assert.equal(result.value.length <= 500, true);
+	assert.equal(typeof result.url, "string");
+	assert.equal(typeof result.title, "string");
+	assert.ok(node.textContent.includes("Line A\nLine B"));
+	assert.ok(node.textContent.startsWith("hello"));
+	// Exact CDP key pair for paste: keyDown carries commands:['paste'], keyUp does not.
+	const pasteDowns = keyEvents.filter(
+		(e) => e.type === "keyDown" && e.commands,
+	);
+	assert.equal(pasteDowns.length, 1);
+	assert.deepEqual(pasteDowns[0].commands, ["paste"]);
+	assert.equal(pasteDowns[0].key, "v");
+	assert.equal(pasteDowns[0].code, "KeyV");
+	assert.equal(pasteDowns[0].windowsVirtualKeyCode, 86);
+	assert.equal("text" in pasteDowns[0], false);
+	const pasteUps = keyEvents.filter((e) => e.type === "keyUp" && e.key === "v");
+	assert.equal(pasteUps.length, 1);
+	assert.equal("commands" in pasteUps[0], false);
+	// Prior clipboard restored and temporary probe listener removed from element.
+	assert.equal(await TEST_CLIPBOARD.readText(), "PRIOR-SENTINEL-CLIPBOARD");
+	assert.equal(Symbol.for("lop.paste.probe") in node, false);
+	const countBefore = keyEvents.length;
+	void countBefore;
+	// A second paste still sees its own fresh listener (no stale state leaked).
+	const second = await host.dispatch(
+		"paste",
+		{ ...owner, tab, selector: "#ed", text: " again" },
+		"paste-plain-2",
+	);
+	assert.equal(second.handled, true);
+	assert.equal(Symbol.for("lop.paste.probe") in node, false);
+	assert.equal(await TEST_CLIPBOARD.readText(), "PRIOR-SENTINEL-CLIPBOARD");
+});
+
+test("paste replaces a non-collapsed selection at caret and round-trips multi-format and empty prior clipboards", async (t) => {
+	const rig = await richTypeRig();
+	t.after(() => rig.dispose());
+	const { host, owner, tab, node, doc } = rig;
+
+	// Multi-format prior clipboard must come back with BOTH formats intact.
+	await TEST_CLIPBOARD.write([
+		new TEST_CLIPBOARD_ITEM({
+			"text/plain": "Prior plain",
+			"text/html": "<p>Prior <b>html</b></p>",
+		}),
+	]);
+	node.focus();
+	const sel = doc.getSelection();
+	const textNode = node.firstChild;
+	const r = doc.createRange();
+	r.setStart(textNode, 6);
+	r.setEnd(textNode, 11); // select "world"
+	sel.removeAllRanges();
+	sel.addRange(r);
+	const html = "<p><strong>Bold</strong> paste</p>";
+	const res = await host.dispatch(
+		"paste",
+		{ ...owner, tab, selector: "#ed", text: "Bold paste", html },
+		"paste-html",
+	);
+	assert.equal(res.handled, true);
+	assert.equal(res.trusted, true);
+	assert.equal(res.via, "paste");
+	assert.equal(node.textContent, "hello Bold paste");
+	assert.deepEqual(rig.htmlAtTrustedPaste, [html]);
+	assert.equal(res.clipboard_restored, true);
+	const restored = await TEST_CLIPBOARD.read();
+	assert.equal(restored.length, 1);
+	assert.deepEqual([...restored[0].types].sort(), ["text/html", "text/plain"]);
+	assert.equal(await restored[0].getType("text/plain"), "Prior plain");
+	assert.equal(
+		await restored[0].getType("text/html"),
+		"<p>Prior <b>html</b></p>",
+	);
+
+	// Genuinely empty prior clipboard is restored via clear() with lossless flag true.
+	TEST_CLIPBOARD.clear();
+	const res2 = await host.dispatch(
+		"paste",
+		{ ...owner, tab, selector: "#ed", text: "z" },
+		"paste-empty-prior",
+	);
+	assert.equal(res2.handled, true);
+	assert.equal(res2.clipboard_restored, true);
+	assert.equal(await TEST_CLIPBOARD.readText(), "");
+	assert.deepEqual(await TEST_CLIPBOARD.read(), []);
+});
+
+test("paste refuses non-editable targets before touching clipboard, and ignores secret_ref on the wire", async (t) => {
+	const rig = await richTypeRig({
+		markup:
+			'<div id="plain">not editable</div><div id="host" contenteditable="true"><button id="btn">Pay</button></div><div id="ed" contenteditable="true">ok</div>',
+	});
+	t.after(() => rig.dispose());
+	const { host, owner, tab, doc } = rig;
+	await TEST_CLIPBOARD.writeText("PRIOR-KEEP");
+	for (const selector of ["#plain", "#btn"]) {
+		const before = rig.clipboardCalls();
+		await assert.rejects(
+			() =>
+				host.dispatch(
+					"paste",
+					{ ...owner, tab, selector, text: "nope" },
+					"paste-nonedit",
+				),
+			(error) => error.code === "element_not_found",
+		);
+		assert.equal(
+			rig.clipboardCalls(),
+			before,
+			`${selector}: zero clipboard writes on non-editable refusal`,
+		);
+		assert.equal(await TEST_CLIPBOARD.readText(), "PRIOR-KEEP");
+	}
+	assert.equal(doc.getElementById("btn").textContent, "Pay");
+
+	// secret_ref on wire host is never read or resolved: only text/html are used.
+	const okRes = await host.dispatch(
+		"paste",
+		{
+			...owner,
+			tab,
+			selector: "#ed",
+			text: "plain words",
+			secret_ref: "lop-secret-ref-must-never-appear",
+		},
+		"paste-secret-ref",
+	);
+	assert.equal(okRes.handled, true);
+	assert.equal(
+		JSON.stringify(okRes).includes("lop-secret-ref-must-never-appear"),
+		false,
+	);
+	assert.ok(doc.getElementById("ed").textContent.includes("plain words"));
+});
+
+test("paste returns honest handled:false (normal result) when page rejects paste, and never trusts defaultPrevented alone", async (t) => {
+	// Editor calls preventDefault() on EVERY paste and inserts nothing.
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true">draft</div>',
+		onAnyPaste: (ev) => ev.preventDefault(),
+	});
+	t.after(() => rig.dispose());
+	await TEST_CLIPBOARD.writeText("PRIOR-SENTINEL");
+	const result = await rig.host.dispatch(
+		"paste",
+		{ ...rig.owner, tab: rig.tab, selector: "#ed", text: "Should not land" },
+		"paste-rejected",
+	);
+	assert.equal(result.handled, false);
+	assert.equal(result.trusted, false);
+	assert.equal(typeof result.via, "string");
+	assert.equal(result.clipboard_restored, true);
+	assert.equal(rig.node.textContent, "draft");
+	assert.equal(await TEST_CLIPBOARD.readText(), "PRIOR-SENTINEL");
+	assert.equal(Symbol.for("lop.paste.probe") in rig.node, false);
+
+	// Trap case: trusted insert disabled and page calls preventDefault() ONLY on
+	// untrusted paste without inserting — B sees defaultPrevented:true, yet
+	// nothing changed in read-back so handled MUST be false.
+	const rig2 = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true">untouched</div>',
+		simulateTrustedPaste: false,
+		onAnyPaste: (ev) => {
+			if (!ev.isTrusted) ev.preventDefault();
+		},
+	});
+	t.after(() => rig2.dispose());
+	const res2 = await rig2.host.dispatch(
+		"paste",
+		{
+			...rig2.owner,
+			tab: rig2.tab,
+			selector: "#ed",
+			text: "Still not landing",
+		},
+		"paste-untrusted-prevented",
+	);
+	assert.equal(res2.via, "paste_event");
+	assert.equal(res2.trusted, false);
+	assert.equal(
+		res2.handled,
+		false,
+		"preventDefault alone with no change is NOT handled",
+	);
+	assert.equal(rig2.node.textContent, "untouched");
+});
+
+test("paste falls back to via:paste_event (trusted:false) only when trusted paste inserted nothing, never double-inserting", async (t) => {
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true">start </div>',
+		simulateTrustedPaste: false, // trusted paste yields zero insertion
+		onAnyPaste: (ev) => {
+			if (ev.isTrusted) return; // page ignores trusted paste
+			const text = ev.clipboardData?.getData("text/plain") ?? "";
+			if (!text) return;
+			rig.node.textContent += text;
+			ev.preventDefault();
+		},
+	});
+	t.after(() => rig.dispose());
+	await TEST_CLIPBOARD.writeText("PRIOR");
+	const result = await rig.host.dispatch(
+		"paste",
+		{ ...rig.owner, tab: rig.tab, selector: "#ed", text: "PASTED" },
+		"paste-fallback",
+	);
+	assert.equal(result.via, "paste_event");
+	assert.equal(result.trusted, false);
+	assert.equal(result.handled, true);
+	assert.equal(rig.node.textContent, "start PASTED");
+	assert.equal(result.clipboard_restored, true);
+	assert.equal(await TEST_CLIPBOARD.readText(), "PRIOR");
+});
 
 test("type DOM guards refuse non-editors and recheck before the setter", async () => {
 	const { JSDOM } = await import("jsdom");
@@ -14238,24 +15320,29 @@ test("press with a selector focuses the element first, refuses one that will not
 test("hover is in the wire vocabulary, advertised beside press, lane-scoped, and not a navigating action", async () => {
 	assert.ok(METHODS.includes("hover"));
 	assert.ok(isMethod("hover"));
-	// `hover` was APPENDED when it landed, then main appended `setvalue`, then this
-	// branch appended `copy`, so the pin is that no append moved an existing index:
-	// the tail is hover, select, setvalue, copy in that order.
+	// `hover` was APPENDED when it landed, then main appended `setvalue`, then
+	// `copy`, then `paste` — the pin is that no append moved an existing index.
 	assert.deepEqual(
-		METHODS.slice(-4),
-		["hover", "select", "setvalue", "copy"],
+		METHODS.slice(-5),
+		["hover", "select", "setvalue", "copy", "paste"],
 		"appends only: no existing method's index moved",
 	);
 	assert.equal(
-		METHODS.at(-4),
+		METHODS.at(-5),
 		"hover",
-		"copy was appended last: no existing method's index moved",
+		"hover's index never moved when later methods were appended",
 	);
 	assert.equal(
 		METHODS.at(-1),
-		"copy",
-		"copy was appended after setvalue: no existing method's index moved",
+		"paste",
+		"paste was appended last: no existing method's index moved",
 	);
+	assert.equal(METHODS.indexOf("press"), METHODS.indexOf("type") + 1);
+	assert.equal(COMMAND_TIMEOUTS_S.paste, 25);
+	assert.equal(HOST_CAPABILITIES.at(-2), "paste");
+	assert.equal(HOST_CAPABILITIES.at(-1), "rich_text_input");
+	assert.ok(!METHODS.includes("rich_text_input"));
+	assert.ok(!isMethod("rich_text_input"));
 	assert.ok(HOST_CAPABILITIES.includes("hover"));
 	// The harness gates extended press on this exact token; `press` alone is true of
 	// every older desktop build, so it is not evidence of chord support.
@@ -16281,6 +17368,7 @@ test("take over: acting verbs and close are refused, reads answer with control: 
 	for (const [method, extra] of [
 		["press", { key: "Tab" }],
 		["type", { selector: "#q", text: "x" }],
+		["paste", { selector: "#q", text: "x" }],
 		["click", { selector: "#q" }],
 		["hover", { selector: "#q" }],
 		["scroll", { direction: "down" }],
