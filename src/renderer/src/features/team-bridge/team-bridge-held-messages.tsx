@@ -44,8 +44,12 @@ import {
 	type AuditReviewState,
 } from "./attachments/audit-attachment-group";
 import { auditAttachmentAction } from "./attachments/audit-attachment-scope";
-import type { DiscardBatchResult } from "./team-bridge-discard-batch";
-import { type BatchPreview, HeldMessagesBatch } from "./team-bridge-held-batch";
+import type { HoldBatchResult } from "./team-bridge-discard-batch";
+import {
+	type BatchAction,
+	type BatchPreview,
+	HeldMessagesBatch,
+} from "./team-bridge-held-batch";
 import {
 	heldHidePreference,
 	publishHoldInboxProjection,
@@ -73,7 +77,8 @@ import {
 	sortHoldInbox,
 } from "./team-bridge-holds-model";
 import {
-	type DiscardSnapshotEntry,
+	type HoldSnapshotEntry,
+	captureApproveSnapshot,
 	captureDiscardSnapshot,
 } from "./team-bridge-holds-model";
 import {
@@ -156,7 +161,9 @@ export function HeldMessagesView({
 	tab = "waiting",
 	recorded,
 	onBatchDecide,
+	onApproveDecide,
 	initialBatch,
+	batchSupported = true,
 	localHide,
 }: {
 	listState: ListState;
@@ -184,14 +191,24 @@ export function HeldMessagesView({
 	/** Only an actual signed POST receipt (reconciled with the list) is feedback. */
 	recorded?: readonly HoldItem[];
 	onBatchDecide?: (
-		entries: readonly DiscardSnapshotEntry[],
-		onResult: (result: DiscardBatchResult) => void,
+		entries: readonly HoldSnapshotEntry[],
+		onResult: (result: HoldBatchResult) => void,
+	) => Promise<void>;
+	/** Bulk Deliver (Approve all); absent hides the action. */
+	onApproveDecide?: (
+		entries: readonly HoldSnapshotEntry[],
+		onResult: (result: HoldBatchResult) => void,
 	) => Promise<void>;
 	initialBatch?: BatchPreview;
+	/** When false core has no batch route, so rows without a decision token
+	 * remain eligible for the sequential single-Deliver fallback. */
+	batchSupported?: boolean;
 	localHide?: LocalHideControls;
 }) {
 	useI18nLocale();
-	const [batchBlocking, setBatchBlocking] = useState(Boolean(initialBatch));
+	const [batchBlocking, setBatchBlocking] = useState<HoldWord | null>(
+		initialBatch ? (initialBatch.word ?? "discard") : null,
+	);
 	const [batchStarted, setBatchStarted] = useState(Boolean(initialBatch));
 	const hiddenItems = localHide?.hiddenItems ?? [];
 	const [hideFailed, setHideFailed] = useState(false);
@@ -268,6 +285,37 @@ export function HeldMessagesView({
 		return null;
 	const historical = tab === "history";
 	const ordered = sortHoldInbox(items, tab);
+	const batchActions: BatchAction[] = [];
+	if (onApproveDecide)
+		batchActions.push({
+			word: "deliver",
+			candidates:
+				listState === "ready" && enabled
+					? captureApproveSnapshot(items, detail, now, {
+							requireDecisionToken: batchSupported,
+						})
+					: [],
+			onDecide: async (entries, onResult) => {
+				setBatchStarted(true);
+				await onApproveDecide(entries, onResult);
+			},
+			initialPreview:
+				initialBatch?.word === "deliver" ? initialBatch : undefined,
+		});
+	if (onBatchDecide)
+		batchActions.push({
+			word: "discard",
+			candidates:
+				listState === "ready" && enabled
+					? captureDiscardSnapshot(items, detail, now)
+					: [],
+			onDecide: async (entries, onResult) => {
+				setBatchStarted(true);
+				await onBatchDecide(entries, onResult);
+			},
+			initialPreview:
+				initialBatch?.word !== "deliver" ? initialBatch : undefined,
+		});
 	return (
 		<section
 			className="flex flex-col gap-3"
@@ -300,20 +348,11 @@ export function HeldMessagesView({
 			)}
 			{/* Keep key/policy disclosures before every decision control, including
 			    a long batch confirmation that could push them offscreen. */}
-			{onBatchDecide && (
+			{batchActions.length > 0 && (
 				<HeldMessagesBatch
-					candidates={
-						listState === "ready" && enabled
-							? captureDiscardSnapshot(items, detail, now)
-							: []
-					}
+					actions={batchActions}
 					disabled={busy !== null || !enabled || listState !== "ready"}
-					onDecide={async (entries, onResult) => {
-						setBatchStarted(true);
-						await onBatchDecide(entries, onResult);
-					}}
 					onBlockingChange={setBatchBlocking}
-					initialPreview={initialBatch}
 				/>
 			)}
 			{onBatchDecide && listState === "error" && items.length > 0 && (
@@ -373,7 +412,7 @@ export function HeldMessagesView({
 							detail={detail(item)}
 							busy={
 								busy ??
-								(batchBlocking ? { id: "batch", word: "discard" } : null)
+								(batchBlocking ? { id: "batch", word: batchBlocking } : null)
 							}
 							refusal={refusals[item.message_id] ?? null}
 							onDecide={
@@ -1116,6 +1155,8 @@ export function TeamBridgeHeldMessages({
 				recorded={history}
 				onDecide={(item, word, proof) => void decide.run(item, word, proof)}
 				onBatchDecide={decide.runBatch}
+				onApproveDecide={decide.runApproveBatch}
+				batchSupported={decide.batchSupported}
 				onRetry={retryListAndErroredDetails}
 				onRetryDetails={() => void retryDetails()}
 				accountId={accountId ?? null}

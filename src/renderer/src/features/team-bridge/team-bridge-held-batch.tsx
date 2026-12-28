@@ -1,51 +1,71 @@
 import { Button } from "@shared/components/ui/button";
 import { formatNumber, t } from "@shared/i18n";
 import { useEffect, useRef, useState } from "react";
-import type { DiscardBatchResult } from "./team-bridge-discard-batch";
+import type { HoldBatchResult } from "./team-bridge-discard-batch";
 import {
-	type DiscardSnapshotEntry,
+	type HoldSnapshotEntry,
+	type HoldWord,
 	holdReference,
 } from "./team-bridge-holds-model";
 
 export type BatchPreview = {
 	phase: "confirm" | "busy" | "result";
-	entries: DiscardSnapshotEntry[];
-	results?: DiscardBatchResult[];
+	entries: HoldSnapshotEntry[];
+	results?: HoldBatchResult[];
+	/** Storybook only: which bulk word the preview belongs to (default discard). */
+	word?: HoldWord;
 };
 
-/** The second step names a closed snapshot, not an ever-changing count. Keep
- * the receipt/hash with each row until its result settles: fetching the live
- * list inside the operation would silently spend consent on unseen arrivals.
- */
-export function HeldMessagesBatch({
-	candidates,
-	disabled,
-	onDecide,
-	onBlockingChange,
-	initialPreview,
-}: {
-	candidates: DiscardSnapshotEntry[];
-	disabled: boolean;
+/** One bulk word's shipped operation and its frozen candidate snapshot. */
+export type BatchAction = {
+	word: HoldWord;
+	candidates: readonly HoldSnapshotEntry[];
 	onDecide: (
-		entries: readonly DiscardSnapshotEntry[],
-		onResult: (result: DiscardBatchResult) => void,
+		entries: readonly HoldSnapshotEntry[],
+		onResult: (result: HoldBatchResult) => void,
 	) => Promise<void>;
-	onBlockingChange: (blocked: boolean) => void;
 	/** Storybook only: production always starts idle. */
 	initialPreview?: BatchPreview;
+};
+
+/**
+ * The second step names a closed snapshot, not an ever-changing count. Keep
+ * the receipt/hash with each row until its result settles: fetching the live
+ * list inside the operation would silently spend consent on unseen arrivals.
+ *
+ * One dialog serves every bulk word (Approve all / Dismiss all): only one
+ * confirmation or operation can be open at a time (the blocked state), and the
+ * copy follows the active word so Deliver never borrows Discard wording.
+ */
+export function HeldMessagesBatch({
+	actions,
+	disabled,
+	onBlockingChange,
+}: {
+	actions: readonly BatchAction[];
+	disabled: boolean;
+	onBlockingChange: (blocked: HoldWord | null) => void;
 }) {
-	const [snapshot, setSnapshot] = useState<DiscardSnapshotEntry[] | null>(
+	const initialAction = actions.find((action) => action.initialPreview);
+	const initialPreview = initialAction?.initialPreview;
+	const [snapshot, setSnapshot] = useState<HoldSnapshotEntry[] | null>(
 		initialPreview?.entries ?? null,
 	);
 	const [phase, setPhase] = useState<"idle" | "confirm" | "busy" | "result">(
 		initialPreview?.phase ?? "idle",
 	);
-	const [results, setResults] = useState<DiscardBatchResult[]>(
+	const [results, setResults] = useState<HoldBatchResult[]>(
 		initialPreview?.results ?? [],
+	);
+	const [activeWord, setActiveWord] = useState<HoldWord | null>(
+		initialAction?.word ?? null,
 	);
 	const locked = useRef(false);
 	const confirmRef = useRef<HTMLButtonElement>(null);
-	const actionRef = useRef<HTMLButtonElement>(null);
+	const actionRefs = useRef<
+		Partial<Record<HoldWord, HTMLButtonElement | null>>
+	>({});
+	const lastWord = useRef<HoldWord | null>(initialAction?.word ?? null);
 	const previousPhase = useRef(phase);
 	const statusRef = useRef<HTMLDivElement>(null);
 	const [recordedIds, setRecordedIds] = useState(
@@ -57,33 +77,54 @@ export function HeldMessagesBatch({
 			),
 	);
 	// A successful record must not be offered twice while its query refresh is
-	// still in flight. Refreshed list data alone is not a submission lock.
-	const eligible = candidates.filter(
-		(entry) => !recordedIds.has(entry.item.message_id),
-	);
+	// still in flight. Refreshed list data alone is not a submission lock, and
+	// a message recorded under one bulk word is excluded from the other too.
+	const eligibleOf = (action: BatchAction) =>
+		action.candidates.filter(
+			(entry) => !recordedIds.has(entry.item.message_id),
+		);
+	const activeAction =
+		activeWord === null
+			? null
+			: (actions.find((action) => action.word === activeWord) ?? null);
 	const blocked = phase === "confirm" || phase === "busy";
 	useEffect(() => {
-		onBlockingChange(blocked);
-	}, [blocked, onBlockingChange]);
+		onBlockingChange(blocked ? activeWord : null);
+	}, [activeWord, blocked, onBlockingChange]);
 	useEffect(() => {
 		if (phase === "confirm") confirmRef.current?.focus();
 		if (phase === "result") statusRef.current?.focus();
 		if (phase === "idle" && previousPhase.current === "confirm")
-			actionRef.current?.focus();
+			actionRefs.current[lastWord.current ?? "discard"]?.focus();
 		previousPhase.current = phase;
 	}, [phase]);
-	const open = (entries: DiscardSnapshotEntry[]) => {
+	const open = (action: BatchAction, entries: readonly HoldSnapshotEntry[]) => {
 		if (disabled || locked.current || entries.length === 0) return;
-		setSnapshot(entries);
+		lastWord.current = action.word;
+		setActiveWord(action.word);
+		setSnapshot([...entries]);
 		setResults([]);
 		setPhase("confirm");
 	};
+	const cancel = () => {
+		setPhase("idle");
+		setSnapshot(null);
+	};
 	const submit = async () => {
-		if (!snapshot || disabled || locked.current || phase !== "confirm") return;
+		if (
+			!snapshot ||
+			!activeAction ||
+			disabled ||
+			locked.current ||
+			phase !== "confirm"
+		)
+			return;
+		const action = activeAction;
+		const confirmed = snapshot;
 		locked.current = true;
 		setPhase("busy");
 		try {
-			await onDecide(snapshot, (result) => {
+			await action.onDecide(confirmed, (result) => {
 				setResults((current) => [...current, result]);
 				if (result.recorded)
 					setRecordedIds(
@@ -102,40 +143,61 @@ export function HeldMessagesBatch({
 	);
 	// Retry is another explicit confirmation, restricted to failed identities.
 	// It may capture refreshed proofs, but never silently includes new messages.
-	const retry = eligible.filter((entry) =>
-		failedIds.has(entry.item.message_id),
-	);
+	const retry = activeAction
+		? eligibleOf(activeAction).filter((entry) =>
+				failedIds.has(entry.item.message_id),
+			)
+		: [];
 	const total = snapshot?.length ?? 0;
 	const succeeded = results.filter((result) => result.recorded).length;
 	const failed = total - succeeded;
+	const copyWord: HoldWord = activeWord ?? "discard";
 	return (
 		<div
 			className="flex flex-col items-start gap-2"
 			onKeyDown={(event) => {
 				if (event.key === "Escape" && phase === "confirm" && !locked.current) {
 					event.stopPropagation();
-					setPhase("idle");
-					setSnapshot(null);
+					cancel();
 				}
 			}}
 		>
 			{phase !== "confirm" && phase !== "busy" && (
-				<Button
-					size="sm"
-					variant="secondary"
-					ref={actionRef}
-					disabled={disabled || eligible.length === 0}
-					onClick={() => open(eligible)}
-				>
-					{t("ui.teamBridge.holdsBatch.action")}
-				</Button>
+				<div className="flex flex-wrap items-center gap-2">
+					{actions.map((action) => {
+						const eligible = eligibleOf(action);
+						return (
+							<Button
+								key={action.word}
+								size="sm"
+								variant="secondary"
+								ref={(node) => {
+									actionRefs.current[action.word] = node;
+								}}
+								disabled={disabled || eligible.length === 0}
+								onClick={() => open(action, eligible)}
+							>
+								{t(
+									action.word === "deliver"
+										? "ui.teamBridge.holdsApproveBatch.action"
+										: "ui.teamBridge.holdsBatch.action",
+								)}
+							</Button>
+						);
+					})}
+				</div>
 			)}
 			{phase === "confirm" && (
 				<>
 					<p className="max-w-prose text-body-sm text-ink">
-						{t("ui.teamBridge.holdsBatch.confirm", {
-							count: formatNumber(total),
-						})}
+						{t(
+							copyWord === "deliver"
+								? "ui.teamBridge.holdsApproveBatch.confirm"
+								: "ui.teamBridge.holdsBatch.confirm",
+							{
+								count: formatNumber(total),
+							},
+						)}
 					</p>
 					<ul className="flex flex-wrap gap-x-3 text-meta text-ink-muted">
 						{snapshot?.map(({ item }) => (
@@ -152,18 +214,16 @@ export function HeldMessagesBatch({
 							disabled={disabled}
 							onClick={() => void submit()}
 						>
-							{t("ui.teamBridge.holdsBatch.submit", {
-								count: formatNumber(total),
-							})}
+							{t(
+								copyWord === "deliver"
+									? "ui.teamBridge.holdsApproveBatch.submit"
+									: "ui.teamBridge.holdsBatch.submit",
+								{
+									count: formatNumber(total),
+								},
+							)}
 						</Button>
-						<Button
-							size="sm"
-							variant="ghost"
-							onClick={() => {
-								setPhase("idle");
-								setSnapshot(null);
-							}}
-						>
+						<Button size="sm" variant="ghost" onClick={cancel}>
 							{t("ui.teamBridge.holds.confirm.cancel")}
 						</Button>
 					</div>
@@ -171,10 +231,15 @@ export function HeldMessagesBatch({
 			)}
 			{phase === "busy" && (
 				<output className="text-body-sm text-ink-muted">
-					{t("ui.teamBridge.holdsBatch.progress", {
-						done: formatNumber(results.length),
-						total: formatNumber(total),
-					})}
+					{t(
+						copyWord === "deliver"
+							? "ui.teamBridge.holdsApproveBatch.progress"
+							: "ui.teamBridge.holdsBatch.progress",
+						{
+							done: formatNumber(results.length),
+							total: formatNumber(total),
+						},
+					)}
 				</output>
 			)}
 			{phase === "result" && (
@@ -185,10 +250,15 @@ export function HeldMessagesBatch({
 					className="flex flex-col gap-2 text-body-sm text-ink-muted"
 				>
 					<p>
-						{t("ui.teamBridge.holdsBatch.result", {
-							succeeded: formatNumber(succeeded),
-							failed: formatNumber(failed),
-						})}
+						{t(
+							copyWord === "deliver"
+								? "ui.teamBridge.holdsApproveBatch.result"
+								: "ui.teamBridge.holdsBatch.result",
+							{
+								succeeded: formatNumber(succeeded),
+								failed: formatNumber(failed),
+							},
+						)}
 					</p>
 					<ul className="flex flex-col gap-1">
 						{results.map((result) => (
@@ -198,7 +268,11 @@ export function HeldMessagesBatch({
 								</span>
 								{" — "}
 								{result.recorded
-									? t("ui.teamBridge.holdsBatch.recorded")
+									? t(
+											copyWord === "deliver"
+												? "ui.teamBridge.holdsApproveBatch.recorded"
+												: "ui.teamBridge.holdsBatch.recorded",
+										)
 									: result.error}
 							</li>
 						))}
@@ -208,9 +282,15 @@ export function HeldMessagesBatch({
 							size="sm"
 							variant="secondary"
 							disabled={disabled}
-							onClick={() => open(retry)}
+							onClick={() => {
+								if (activeAction) open(activeAction, retry);
+							}}
 						>
-							{t("ui.teamBridge.holdsBatch.retry")}
+							{t(
+								copyWord === "deliver"
+									? "ui.teamBridge.holdsApproveBatch.retry"
+									: "ui.teamBridge.holdsBatch.retry",
+							)}
 						</Button>
 					)}
 				</div>

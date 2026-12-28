@@ -435,6 +435,7 @@ import enUiTeamBridgeApprovals from "./catalogues/en/ui.teamBridge.approvals.jso
 import enUiTeamBridgeArchive from "./catalogues/en/ui.teamBridge.archive.json";
 import enUiTeamBridgeEdit from "./catalogues/en/ui.teamBridge.edit.json";
 import enUiTeamBridgeHolds from "./catalogues/en/ui.teamBridge.holds.json";
+import enUiTeamBridgeHoldsApproveBatch from "./catalogues/en/ui.teamBridge.holdsApproveBatch.json";
 import enUiTeamBridgeHoldsBatch from "./catalogues/en/ui.teamBridge.holdsBatch.json";
 import enUiTeamBridge from "./catalogues/en/ui.teamBridge.json";
 import enUiTeamBridgeLeave from "./catalogues/en/ui.teamBridge.leave.json";
@@ -2792,6 +2793,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiTeamBridgeArchive,
 	...enUiTeamBridgeEdit,
 	...enUiTeamBridgeHolds,
+	...enUiTeamBridgeHoldsApproveBatch,
 	...enUiTeamBridgeHoldsBatch,
 	...enUiTeamBridge,
 	...enUiTeamBridgeLeave,
@@ -18105,6 +18107,16 @@ export type MessageParams = {
 	"ui.teamBridge.holds.unknown_sender": undefined;
 	"ui.teamBridge.holds.unscreened": undefined;
 	"ui.teamBridge.holds.waiting_total": { count: number };
+	"ui.teamBridge.holdsApproveBatch.action": undefined;
+	"ui.teamBridge.holdsApproveBatch.confirm": { count: string };
+	"ui.teamBridge.holdsApproveBatch.progress": { done: string; total: string };
+	"ui.teamBridge.holdsApproveBatch.recorded": undefined;
+	"ui.teamBridge.holdsApproveBatch.result": {
+		succeeded: string;
+		failed: string;
+	};
+	"ui.teamBridge.holdsApproveBatch.retry": undefined;
+	"ui.teamBridge.holdsApproveBatch.submit": { count: string };
 	"ui.teamBridge.holdsBatch.action": undefined;
 	"ui.teamBridge.holdsBatch.confirm": { count: string };
 	"ui.teamBridge.holdsBatch.local_unconfirmed": undefined;
