@@ -324,6 +324,14 @@ const APP_SPAWN_SITES = [
 		/withTelemetryOff\(env\);/,
 	),
 	guarded(
+		"scripts/browser-rich-text-proof.mjs",
+		"spawn",
+		1,
+		/(?:\{|,)\s*env\s*,/,
+		"Boots the built app which can carry a live PostHog key; telemetry kill switch rides launch env.",
+		/withTelemetryOff\(env\);/,
+	),
+	guarded(
 		"scripts/browser-focus-stability-proof.mjs",
 		"spawn",
 		2,

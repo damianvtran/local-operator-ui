@@ -1949,16 +1949,18 @@ const READ_PASTE_PROBE_FUNCTION = `function (plain, html) {
   }
   const fold = (t) => String(t || '').replace(/\\s+/g, '');
   const afterRaw = (this.type !== 'password' && 'value' in this && typeof this.value === 'string') ? this.value : String(this.textContent || '');
-  let expected = String(plain || '');
-  if (!expected && html) {
+  const expPlainFold = fold(String(plain || ''));
+  let htmlPlainText = '';
+  if (html) {
     try {
       const doc = this.ownerDocument || document;
       const tmp = doc.createElement('div');
       tmp.innerHTML = String(html);
-      expected = tmp.textContent || '';
+      htmlPlainText = tmp.textContent || '';
     } catch (_e) {}
   }
-  const expFold = fold(expected);
+  const expHtmlFold = fold(htmlPlainText);
+  const expFold = expPlainFold.length > 0 ? expPlainFold : expHtmlFold;
   const afterFold = fold(afterRaw);
   const beforeFold = fold(s.beforeFull);
   const countOcc = (hay, needle) => {
@@ -1967,13 +1969,15 @@ const READ_PASTE_PROBE_FUNCTION = `function (plain, html) {
     while ((idx = hay.indexOf(needle, idx)) !== -1) { n += 1; idx += needle.length; }
     return n;
   };
-  // Positive insertion evidence: expected content must appear MORE OFTEN than
-  // it did before (never satisfied by pre-existing text already containing
-  // the pasted string), or for whitespace-only text by a real text change.
+  // Positive insertion evidence: expected content (plain OR html text — editors
+  // such as ProseMirror prefer text/html over text/plain when both are given)
+  // must appear MORE OFTEN than before, never satisfied by pre-existing text.
   // Unrelated text from a clipboard race growing read-back does NOT count.
-  const insertedExpected = expFold.length > 0
-    ? countOcc(afterFold, expFold) > countOcc(beforeFold, expFold)
-    : afterRaw !== s.beforeFull;
+  const changed = afterRaw !== s.beforeFull;
+  const plainInserted = expPlainFold.length > 0 && countOcc(afterFold, expPlainFold) > countOcc(beforeFold, expPlainFold);
+  const htmlInserted = expHtmlFold.length > 0 && countOcc(afterFold, expHtmlFold) > countOcc(beforeFold, expHtmlFold);
+  const insertedExpected = (plainInserted || htmlInserted) ||
+    (expPlainFold.length === 0 && expHtmlFold.length === 0 && changed);
   const cps = Array.from(afterRaw);
   const value = cps.length <= 500 ? afterRaw : cps.slice(cps.length - 500).join('');
   return {
@@ -2009,16 +2013,17 @@ const DISPATCH_PASTE_EVENT_FUNCTION = `function (plain, html) {
   const notPrevented = this.dispatchEvent(ev);
   const defaultPrevented = !notPrevented || ev.defaultPrevented;
   const afterRaw = (this.type !== 'password' && 'value' in this && typeof this.value === 'string') ? this.value : String(this.textContent || '');
-  let expected = String(plain || '');
-  if (!expected && html) {
+  const expPlainFold = fold(String(plain || ''));
+  let htmlPlainText = '';
+  if (html) {
     try {
       const doc = this.ownerDocument || document;
       const tmp = doc.createElement('div');
       tmp.innerHTML = String(html);
-      expected = tmp.textContent || '';
+      htmlPlainText = tmp.textContent || '';
     } catch (_e) {}
   }
-  const expFold = fold(expected);
+  const expHtmlFold = fold(htmlPlainText);
   const afterFold = fold(afterRaw);
   const beforeFold = fold(beforeRaw);
   const countOcc = (hay, needle) => {
@@ -2028,9 +2033,13 @@ const DISPATCH_PASTE_EVENT_FUNCTION = `function (plain, html) {
     return n;
   };
   const changed = afterRaw !== beforeRaw;
-  const insertedExpected = expFold.length > 0
-    ? countOcc(afterFold, expFold) > countOcc(beforeFold, expFold)
-    : changed;
+  // Accept occurrence growth of either plain or HTML text representation (page
+  // handlers commonly insert text/html when text/plain is only a fallback),
+  // while still requiring real growth over pre-existing text.
+  const plainInserted = expPlainFold.length > 0 && countOcc(afterFold, expPlainFold) > countOcc(beforeFold, expPlainFold);
+  const htmlInserted = expHtmlFold.length > 0 && countOcc(afterFold, expHtmlFold) > countOcc(beforeFold, expHtmlFold);
+  const insertedExpected = (plainInserted || htmlInserted) ||
+    (expPlainFold.length === 0 && expHtmlFold.length === 0 && changed);
   const cps = Array.from(afterRaw);
   const value = cps.length <= 500 ? afterRaw : cps.slice(cps.length - 500).join('');
   return {

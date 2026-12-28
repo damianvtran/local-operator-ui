@@ -520,6 +520,7 @@ body { font-family: -apple-system, sans-serif; margin: 16px; }
 <input id="focus-decoy" value="">
 <div id="ce-eq-rej" contenteditable="true"><p>hello</p></div>
 <div id="ce-eq-ok" contenteditable="true"><p>hello</p></div>
+<div id="plain-paste-diff" contenteditable="true"><p>Alpha Omega</p></div>
 <script>`;
 
 // ---- app process ------------------------------------------------------------
@@ -1815,6 +1816,108 @@ async function main() {
 				p4bReading.docCheck === null,
 			pasteFindings[pasteFindings.length - 1],
 		);
+
+		// F5 native regressions: text ("Plain fallback") differs from html text
+		// ("Rich bold content"). Editors insert text/html; paste must report
+		// handled:true once with <strong> intact and never run fallback too.
+		const f5Html = "<p>Rich <strong>bold</strong> content</p>";
+		if (isDarwin) pbcopy(SENTINEL);
+		await evaluateOnTarget(
+			urlPart,
+			"window.__pmReset('pm-paste-html', '<p>Alpha Omega</p>')",
+		);
+		await evaluateOnTarget(
+			urlPart,
+			"window.__pmSelectBlockOffset('pm-paste-html', 0, 6)",
+		);
+		const f5PmRes = await call("paste", {
+			tab,
+			selector: "#pm-paste-html",
+			text: "Plain fallback",
+			html: f5Html,
+			requester: "session:proof",
+		});
+		const f5PmReading = await pmReading(urlPart, "pm-paste-html");
+		const f5PmText = f5PmReading.blocks.map((b) => b.text).join("\n");
+		const f5PmOcc = f5PmText.split("Rich bold content").length - 1;
+		const f5PmDetail = {
+			ok: f5PmRes.ok,
+			result: f5PmRes.result,
+			error: f5PmRes.error,
+			blocks: f5PmReading.blocks.map((b) => b.text),
+			domHasStrong: f5PmReading.domHasStrong,
+			docCheck: f5PmReading.docCheck,
+			occurrences: f5PmOcc,
+		};
+		check(
+			"F5 PM paste text != html (native inserts HTML) reports handled:true, <strong> present once, no double insert",
+			f5PmRes.ok &&
+				f5PmRes.result.via === "paste" &&
+				f5PmRes.result.trusted === true &&
+				f5PmRes.result.handled === true &&
+				f5PmRes.result.clipboard_restored === true &&
+				f5PmReading.domHasStrong === true &&
+				f5PmOcc === 1 &&
+				!f5PmText.includes("Plain fallback") &&
+				f5PmReading.docCheck === null,
+			f5PmDetail,
+		);
+
+		if (isDarwin) pbcopy(SENTINEL);
+		await evaluateOnTarget(
+			urlPart,
+			`(() => {
+        const el = document.getElementById('plain-paste-diff');
+        el.innerHTML = '<p>Alpha Omega</p>';
+        const r = document.createRange();
+        r.setStart(el.querySelector('p').firstChild, 6);
+        r.collapse(true);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        el.focus();
+        return true;
+      })()`,
+		);
+		const f5PlainRes = await call("paste", {
+			tab,
+			selector: "#plain-paste-diff",
+			text: "Plain fallback",
+			html: f5Html,
+			requester: "session:proof",
+		});
+		const f5PlainDom = JSON.parse(
+			await evaluateOnTarget(
+				urlPart,
+				`(() => {
+          const el = document.getElementById('plain-paste-diff');
+          const t = el.textContent || '';
+          return JSON.stringify({
+            text: t,
+            hasStrong: Boolean(el.querySelector('strong')),
+            richOcc: t.split('Rich bold content').length - 1,
+            plainOcc: t.split('Plain fallback').length - 1,
+          });
+        })()`,
+			),
+		);
+		const f5PlainDetail = {
+			ok: f5PlainRes.ok,
+			result: f5PlainRes.result,
+			error: f5PlainRes.error,
+			dom: f5PlainDom,
+		};
+		check(
+			"F5 plain contenteditable paste text != html reports handled:true, <strong> present once, clipboard restored",
+			f5PlainRes.ok &&
+				f5PlainRes.result.via === "paste" &&
+				f5PlainRes.result.trusted === true &&
+				f5PlainRes.result.handled === true &&
+				f5PlainRes.result.clipboard_restored === true &&
+				f5PlainDom.hasStrong === true &&
+				f5PlainDom.richOcc === 1 &&
+				f5PlainDom.plainOcc === 0,
+			f5PlainDetail,
+		);
+		measurements.pasteF5 = { pm: f5PmDetail, plain: f5PlainDetail };
 
 		// 4c. Rejecting editor -> handled:false normal result (no throw).
 		if (isDarwin) pbcopy(SENTINEL);

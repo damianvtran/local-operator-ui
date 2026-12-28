@@ -1,9 +1,9 @@
 {
   "source_repo": "damianvtran/local-operator",
-  "source_ref": "4f8a0e646244f9630d127dc5142643e14df75f5a",
+  "source_ref": "b80e743842a5d37a644081b0630775a66232eca5",
   "proto_version": 1,
   "app_proto_version": 1,
-  "inputs_sha256": "c7ff4638eb22a9c5fd0dcbe62c0052ef966ebfcaa324b54205f2b53a0413bd3d",
+  "inputs_sha256": "2e81354cc89e0b6876bdd43b3cdf8187f6cbe33c3f2d1f91ee94eba2dd2e9723",
   "generator": "scripts/sync-vendored.mjs",
   "patches": [
     {

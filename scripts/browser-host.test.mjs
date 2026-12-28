@@ -12151,6 +12151,126 @@ function nodeFocusEnd(doc, node) {
 	sel.addRange(r);
 }
 
+test("paste F5: text different from html — native HTML insertion and paste_event fallback report handled:true without double-inserting; F1 still holds", async (t) => {
+	const html = "<p>Rich <strong>bold</strong> content</p>";
+	// (a) Native trusted paste inserts text/html (not text/plain fallback) — must
+	// report via:paste, trusted:true, handled:true and NEVER also run fallback B.
+	let untrustedSeen = 0;
+	const rigA = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true">Alpha Omega</div>',
+		simulateTrustedPaste: false,
+		onAnyPaste: (ev) => {
+			if (!ev.isTrusted) {
+				untrustedSeen += 1;
+				return;
+			}
+			const htmlData = ev.clipboardData?.getData("text/html") || "";
+			if (!htmlData) return;
+			const tmp = rigA.doc.createElement("div");
+			tmp.innerHTML = htmlData;
+			for (const child of Array.from(tmp.childNodes)) {
+				rigA.node.appendChild(child);
+			}
+			ev.preventDefault();
+		},
+	});
+	t.after(() => rigA.dispose());
+	nodeFocusEnd(rigA.doc, rigA.node);
+	const resA = await rigA.host.dispatch(
+		"paste",
+		{
+			...rigA.owner,
+			tab: rigA.tab,
+			selector: "#ed",
+			text: "Plain fallback",
+			html,
+		},
+		"paste-f5-native-html",
+	);
+	assert.equal(resA.via, "paste");
+	assert.equal(resA.trusted, true);
+	assert.equal(
+		resA.handled,
+		true,
+		"HTML insertion from our payload counts even when text differs",
+	);
+	assert.equal(resA.clipboard_restored, true);
+	assert.equal(
+		untrustedSeen,
+		0,
+		"fallback paste_event never ran after HTML landed",
+	);
+	assert.ok(rigA.node.querySelector("strong"));
+	assert.equal(
+		rigA.node.textContent.split("Rich bold content").length - 1,
+		1,
+		"inserted exactly once",
+	);
+	assert.equal(rigA.node.textContent.includes("Plain fallback"), false);
+
+	// (b) paste_event fallback (native prevented with no change, page handles
+	// untrusted paste by inserting clipboardData text/html): handled:true.
+	const rigB = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true">U </div>',
+		simulateTrustedPaste: false,
+		onAnyPaste: (ev) => {
+			if (ev.isTrusted) {
+				ev.preventDefault();
+				return;
+			}
+			const htmlData = ev.clipboardData?.getData("text/html") || "";
+			if (!htmlData) return;
+			const tmp = rigB.doc.createElement("div");
+			tmp.innerHTML = htmlData;
+			for (const child of Array.from(tmp.childNodes)) {
+				rigB.node.appendChild(child);
+			}
+			ev.preventDefault();
+		},
+	});
+	t.after(() => rigB.dispose());
+	nodeFocusEnd(rigB.doc, rigB.node);
+	const resB = await rigB.host.dispatch(
+		"paste",
+		{
+			...rigB.owner,
+			tab: rigB.tab,
+			selector: "#ed",
+			text: "Plain fallback",
+			html,
+		},
+		"paste-f5-event-html",
+	);
+	assert.equal(resB.via, "paste_event");
+	assert.equal(resB.trusted, false);
+	assert.equal(resB.handled, true);
+	assert.ok(rigB.node.querySelector("strong"));
+	assert.equal(rigB.node.textContent.split("Rich bold content").length - 1, 1);
+
+	// (c) F1 negative guarantee still holds on HTML representation: pre-existing
+	// HTML text equal to pasted html text on a rejecting page -> handled:false.
+	const rigC = await richTypeRig({
+		markup:
+			'<div id="ed" contenteditable="true"><p>Rich bold content</p></div>',
+		onAnyPaste: (ev) => ev.preventDefault(),
+	});
+	t.after(() => rigC.dispose());
+	nodeFocusEnd(rigC.doc, rigC.node);
+	const resC = await rigC.host.dispatch(
+		"paste",
+		{
+			...rigC.owner,
+			tab: rigC.tab,
+			selector: "#ed",
+			text: "Plain fallback",
+			html,
+		},
+		"paste-f5-html-f1-negative",
+	);
+	assert.equal(resC.handled, false);
+	assert.equal(rigC.node.textContent, "Rich bold content");
+});
+
 test("type DOM guards refuse non-editors and recheck before the setter", async () => {
 	const { JSDOM } = await import("jsdom");
 	const dom = new JSDOM(
