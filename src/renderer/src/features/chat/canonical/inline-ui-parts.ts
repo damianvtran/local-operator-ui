@@ -936,6 +936,16 @@ export function readInlineUi(
 	previous?: InlineUiOverlay,
 	allowEmptySeed = false,
 ): InlineUiOverlay | undefined {
+	// An ABSENT row envelope (undefined: the message map has no entry for this
+	// id) is not a removal. A frame or page that omits the optional sidecar for
+	// an unchanged row keeps the overlay already validated for that exact text.
+	// An explicit tombstone (null), a malformed envelope or changed prose all
+	// fall through to fail closed: offsets are relative to the text they were
+	// validated against, so a stale placement must never survive a text change.
+	if (input === undefined)
+		return previous && previous.text === text && Array.isArray(previous.widgets)
+			? previous
+			: undefined;
 	if (!input || typeof input !== "object") return;
 	const overlay = input as Record<string, unknown>;
 	if (
