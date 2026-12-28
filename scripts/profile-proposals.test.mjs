@@ -313,3 +313,152 @@ test("proposedNewProfiles: a skill create the library lacks is new; one it lists
 		["research-brief"],
 	);
 });
+
+test("canBulkAccept admits untrusted pending non-stale, excludes stale and terminal; canBulkReject admits stale + untrusted", () => {
+	assert.equal(
+		m.canBulkAccept(proposal({ origin: { trust: "untrusted" } })),
+		true,
+		"untrusted pending non-stale is bulk-approvable on explicit human click",
+	);
+	assert.equal(m.canBulkAccept(proposal({ origin: { trust: "agent" } })), true);
+	assert.equal(
+		m.canBulkAccept(proposal({ state: "stale", stale: false })),
+		false,
+		"stale state excluded from Approve all",
+	);
+	assert.equal(
+		m.canBulkAccept(proposal({ state: "pending", stale: true })),
+		false,
+		"stale flag excluded from Approve all even when state is pending",
+	);
+	for (const terminal of ["accepted", "rejected", "superseded", "expired"])
+		assert.equal(m.canBulkAccept(proposal({ state: terminal })), false);
+
+	assert.equal(
+		m.canBulkReject(proposal({ origin: { trust: "untrusted" } })),
+		true,
+	);
+	assert.equal(
+		m.canBulkReject(proposal({ state: "stale", stale: true })),
+		true,
+		"stale can be rejected",
+	);
+	assert.equal(
+		m.canBulkReject(proposal({ state: "pending", stale: true })),
+		true,
+	);
+	for (const terminal of ["accepted", "rejected", "superseded", "expired"])
+		assert.equal(m.canBulkReject(proposal({ state: terminal })), false);
+});
+
+test("removeProposalsFromList drops ids from proposals and recomputes counts in the same shape", () => {
+	const list = m.profileProposalListSchema.parse({
+		proposals: [
+			proposal({ id: "t1", name: "alpha", kind: "team" }),
+			proposal({ id: "t2", name: "alpha", kind: "team", state: "stale" }),
+			proposal({ id: "a1", name: "scout", kind: "agent" }),
+			proposal({ id: "s1", name: "research", kind: "skill" }),
+		],
+		counts: { agent: { scout: 1, old: 3 }, team: { alpha: 2 } },
+	});
+	const next = m.removeProposalsFromList(list, ["t1", "a1"]);
+	assert.deepEqual(
+		next.proposals.map((p) => p.id),
+		["t2", "s1"],
+	);
+	assert.deepEqual(
+		next.counts.team,
+		{ alpha: 1 },
+		"counts.team decremented from remaining awaiting rows",
+	);
+	assert.deepEqual(
+		next.counts.agent,
+		{},
+		"stale counts map keys with no remaining rows drop",
+	);
+	assert.equal(m.totalPendingProposals(next), 2);
+	assert.equal(m.pendingProposalCount(next, "team", "alpha"), 1);
+	assert.equal(
+		m.removeProposalsFromList(next, ["missing"]),
+		next,
+		"no-op returns same reference",
+	);
+	assert.equal(m.removeProposalsFromList(undefined, ["x"]), undefined);
+});
+
+test("profileProposals.batchDecide and sessions.answerBatch compose exact wire routes and bodies", () => {
+	const batchAsk = m.desktopRequestSchema.parse({
+		op: "profileProposals.batchDecide",
+		requestId,
+		decisions: [
+			{ proposalId: id, action: "accept", after: { tools: ["read"] } },
+			{
+				proposalId: "pp_fedcba9876543210",
+				action: "reject",
+				after: null,
+				note: "No",
+			},
+		],
+	});
+	const endpoint = m.desktopEndpoint(batchAsk);
+	assert.equal(endpoint.method, "POST");
+	assert.equal(endpoint.path, "/v1/desktop/profile-proposals/batch");
+	assert.deepEqual(endpoint.body, {
+		request_id: requestId,
+		decisions: [
+			{ proposal_id: id, action: "accept", after: { tools: ["read"] } },
+			{ proposal_id: "pp_fedcba9876543210", action: "reject", note: "No" },
+		],
+	});
+	// Accept without `after` omits the key entirely.
+	const plain = m.desktopRequestSchema.parse({
+		op: "profileProposals.batchDecide",
+		requestId,
+		decisions: [{ proposalId: id, action: "accept" }],
+	});
+	assert.deepEqual(m.desktopEndpoint(plain).body.decisions, [
+		{ proposal_id: id, action: "accept" },
+	]);
+	// Bounds and strictness: 1..100 items, valid action, no unknown keys.
+	for (const bad of [
+		{ op: "profileProposals.batchDecide", requestId, decisions: [] },
+		{
+			op: "profileProposals.batchDecide",
+			requestId,
+			decisions: Array.from({ length: 101 }, (_, i) => ({
+				proposalId: `pp_${String(i).padStart(16, "0")}`,
+				action: "accept",
+			})),
+		},
+		{
+			op: "profileProposals.batchDecide",
+			requestId,
+			decisions: [{ proposalId: id, action: "approve" }],
+		},
+	]) {
+		assert.equal(m.desktopRequestSchema.safeParse(bad).success, false);
+	}
+
+	const answerBatch = m.desktopRequestSchema.parse({
+		op: "sessions.answerBatch",
+		sessionId: "0123456789ab",
+		epoch: "epoch-1",
+		requestIds: ["req-1", "req-2"],
+		approved: true,
+	});
+	assert.deepEqual(m.desktopEndpoint(answerBatch), {
+		path: "/v1/desktop/sessions/0123456789ab/answers/batch",
+		method: "POST",
+		body: { epoch: "epoch-1", request_ids: ["req-1", "req-2"], approved: true },
+	});
+	assert.equal(
+		m.desktopRequestSchema.safeParse({
+			op: "sessions.answerBatch",
+			sessionId: "0123456789ab",
+			epoch: "epoch-1",
+			requestIds: [],
+			approved: false,
+		}).success,
+		false,
+	);
+});

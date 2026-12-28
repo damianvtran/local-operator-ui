@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · 右轴",
 	"ui.chat.inline_chart.role": "图表",
 	"ui.chat.inline_chart.share_of_total": "占总数的 {share}",
+	"ui.chat.inline_chart.timeline_data": "时间线数据",
+	"ui.chat.inline_chart.timeline_date": "日期",
+	"ui.chat.inline_chart.timeline_details": "详情",
+	"ui.chat.inline_chart.timeline_event": "事件",
+	"ui.chat.inline_chart.timeline_next": "之后的事件",
+	"ui.chat.inline_chart.timeline_prev": "之前的事件",
+	"ui.chat.inline_chart.timeline_spacing": "时间顺序等距排列",
 	"ui.chat.inline_chart.total": "总计"
 }

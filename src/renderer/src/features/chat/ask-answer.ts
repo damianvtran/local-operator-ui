@@ -124,6 +124,7 @@ import {
 	answerRefusedByAppContract,
 	answerRefusedByAppContractMessage,
 } from "./ask-queue";
+import { proposalIdsForGate } from "./profile-proposal-ask";
 
 export { answerBusyMessage, answerOwnerIsBusy };
 
@@ -1015,13 +1016,88 @@ export type AnswerOutcome =
  * index, because the wire for this kind takes a boolean alone and the daemon
  * route rejects `question_index` on it.
  */
+/** Gate fields the answer paths read (callers with full gates pass them whole). */
+export type GateAnswerTarget = Pick<
+	PendingDesktopGate,
+	"kind" | "request_id" | "question_index"
+> &
+	Partial<
+		Pick<
+			PendingDesktopGate,
+			"detail" | "title" | "bridge_notice" | "profile_proposal_ids"
+		>
+	>;
+
+/** Inner payload of `POST /v1/desktop/sessions/{id}/answers/batch`. */
+export type BatchAnswerResponse = {
+	epoch?: string;
+	results: Array<{
+		request_id: string;
+		ok: boolean;
+		status?: number;
+		code?: string;
+		detail?: string;
+	}>;
+	answered?: number;
+};
+
+export type SendGateAnswerBatch = (input: {
+	sessionId: string;
+	epoch: string;
+	requestIds: string[];
+	verdict: boolean;
+}) => Promise<unknown>;
+
+function parseBatchAnswerResponse(value: unknown): BatchAnswerResponse | null {
+	if (!value || typeof value !== "object") return null;
+	const obj = value as {
+		epoch?: unknown;
+		results?: unknown;
+		answered?: unknown;
+	};
+	if (!Array.isArray(obj.results)) return null;
+	const results: BatchAnswerResponse["results"] = [];
+	for (const raw of obj.results) {
+		if (!raw || typeof raw !== "object") return null;
+		const item = raw as Record<string, unknown>;
+		if (typeof item.request_id !== "string" || typeof item.ok !== "boolean")
+			return null;
+		results.push({
+			request_id: item.request_id,
+			ok: item.ok,
+			...(typeof item.status === "number" ? { status: item.status } : {}),
+			...(typeof item.code === "string" ? { code: item.code } : {}),
+			...(typeof item.detail === "string" ? { detail: item.detail } : {}),
+		});
+	}
+	return {
+		...(typeof obj.epoch === "string" ? { epoch: obj.epoch } : {}),
+		...(typeof obj.answered === "number" ? { answered: obj.answered } : {}),
+		results,
+	};
+}
+
+/* A cache callback must never turn an already-sent answer into a failed one. */
+function notifyProposalsAnswered(
+	callback: ((ids: string[]) => void) | undefined,
+	ids: string[],
+): void {
+	if (!callback) return;
+	try {
+		callback(ids);
+	} catch {
+		// List invalidation is best-effort; feed + poll still converge.
+	}
+}
+
 export const answerGateOption = async (
 	deps: {
-		gate: Pick<PendingDesktopGate, "kind" | "request_id" | "question_index">;
+		gate: GateAnswerTarget;
 		sessionId?: string | null;
 		epoch?: string | null;
 		label: string;
 		lock: SendLock;
+		onProposalsAnswered?: (ids: string[]) => void;
 	},
 	send: (request: GateAnswerRequest) => Promise<unknown>,
 ): Promise<AnswerOutcome> => {
@@ -1077,6 +1153,11 @@ export const answerGateOption = async (
 		 * reaches `answerReport`.
 		 */
 		await withBusyResends(() => send(request));
+		if (gate.kind === "approval" && deps.onProposalsAnswered) {
+			const proposalIds = proposalIdsForGate(gate);
+			if (proposalIds.length)
+				notifyProposalsAnswered(deps.onProposalsAnswered, proposalIds);
+		}
 		return { status: "sent" };
 	} catch (error) {
 		return { status: "failed", request, error };
@@ -1094,6 +1175,10 @@ export type BatchAnswerOutcome =
 			total: number;
 			failedRequestId: string;
 			error: unknown;
+			/** All unconfirmed item ids from a batch call (kept interactive). */
+			failedRequestIds?: readonly string[];
+			/** Per-request error for each failed item in a batch call (`request_id` -> error). */
+			failureErrors?: Readonly<Record<string, unknown>>;
 	  };
 
 /**
@@ -1129,28 +1214,143 @@ export const isApprovalStillPendingError = (error: unknown): boolean =>
 
 export const answerGateBatch = async (
 	deps: {
-		gates: readonly Pick<
-			PendingDesktopGate,
-			"kind" | "request_id" | "question_index"
-		>[];
+		gates: readonly GateAnswerTarget[];
 		sessionId?: string | null;
 		epoch?: string | null;
 		verdict: boolean;
 		lock: SendLock;
 		onProgress?: (done: number, total: number) => void;
 		getLiveEpoch?: () => string | null;
+		sendBatch?: SendGateAnswerBatch;
+		onProposalsAnswered?: (ids: string[]) => void;
 	},
 	send: (request: GateAnswerRequest) => Promise<unknown>,
 ): Promise<BatchAnswerOutcome> => {
-	const { sessionId, epoch, verdict, lock, onProgress, getLiveEpoch } = deps;
-	const snapshot = deps.gates
-		.filter((gate) => gate.kind === "approval")
-		.map((gate) => ({ request_id: gate.request_id }));
+	const {
+		sessionId,
+		epoch,
+		verdict,
+		lock,
+		onProgress,
+		getLiveEpoch,
+		sendBatch,
+		onProposalsAnswered,
+	} = deps;
+	// Distinct request ids on the click-time snapshot: a multi-question or
+	// repeated queue projection never posts one gate twice in one batch (core's
+	// `request_ids` is unique-only).
+	const seenIds = new Set<string>();
+	const snapshot: GateAnswerTarget[] = [];
+	for (const gate of deps.gates) {
+		if (gate.kind !== "approval" || seenIds.has(gate.request_id)) continue;
+		seenIds.add(gate.request_id);
+		snapshot.push(gate);
+	}
 	if (snapshot.length < 2 || !sessionId || !epoch) return { status: "refused" };
 	if (!lock.tryAcquire()) return { status: "refused" };
 	const total = snapshot.length;
+	const proposalIdsByRequest = new Map<string, string[]>();
+	const answeredRequestIds = new Set<string>();
 	let done = 0;
 	try {
+		// Inside `try` so `lock.release()` is unconditional even if id extraction throws.
+		for (const gate of snapshot) {
+			const ids = proposalIdsForGate(gate);
+			if (ids.length) proposalIdsByRequest.set(gate.request_id, ids);
+		}
+		if (sendBatch) {
+			let batchBody: BatchAnswerResponse | null = null;
+			let fallBackToSequential = false;
+			try {
+				onProgress?.(0, total);
+				const raw = await sendBatch({
+					sessionId,
+					epoch,
+					requestIds: snapshot.map((gate) => gate.request_id),
+					verdict,
+				});
+				batchBody = parseBatchAnswerResponse(raw);
+			} catch (error) {
+				// Route absent (version skew or stale capability cache): the only
+				// failure that proves NO item ran, so sequential is still exact.
+				if (error instanceof DesktopControlError && error.status === 404)
+					fallBackToSequential = true;
+				else {
+					return {
+						status: "partial",
+						done: 0,
+						total,
+						failedRequestId: snapshot[0].request_id,
+						error,
+						failedRequestIds: snapshot.map((gate) => gate.request_id),
+					};
+				}
+			}
+			if (!fallBackToSequential) {
+				if (!batchBody) {
+					const error = new Error(t("ui.chat.ask_answer.request_failed"));
+					return {
+						status: "partial",
+						done: 0,
+						total,
+						failedRequestId: snapshot[0].request_id,
+						error,
+						failedRequestIds: snapshot.map((gate) => gate.request_id),
+					};
+				}
+				const byRequest = new Map<
+					string,
+					BatchAnswerResponse["results"][number]
+				>();
+				for (const row of batchBody.results)
+					if (!byRequest.has(row.request_id))
+						byRequest.set(row.request_id, row);
+				const failed: Array<{ request_id: string; error: unknown }> = [];
+				const epochMoved =
+					getLiveEpoch !== undefined && getLiveEpoch() !== epoch;
+				for (const gate of snapshot) {
+					const row = byRequest.get(gate.request_id);
+					if (row?.ok) {
+						done += 1;
+						answeredRequestIds.add(gate.request_id);
+						continue;
+					}
+					// Same-epoch 409 means already settled elsewhere: hold until SSE
+					// removes it, exactly like the sequential loop's bare 409 skip.
+					if (row?.status === 409 && !epochMoved) {
+						answeredRequestIds.add(gate.request_id);
+						continue;
+					}
+					const status = row?.status ?? null;
+					failed.push({
+						request_id: gate.request_id,
+						error: new DesktopControlError(
+							status,
+							row?.detail ||
+								row?.code ||
+								t("ui.chat.ask_answer.request_failed"),
+							undefined,
+							row?.code,
+							undefined,
+							status === 422 ? { still_pending: true } : undefined,
+						),
+					});
+				}
+				onProgress?.(done, total);
+				if (failed.length === 0) return { status: "sent", done, total };
+				const failureErrors: Record<string, unknown> = {};
+				for (const item of failed) failureErrors[item.request_id] = item.error;
+				return {
+					status: "partial",
+					done,
+					total,
+					failedRequestId: failed[0].request_id,
+					error: failed[0].error,
+					failedRequestIds: failed.map((item) => item.request_id),
+					failureErrors,
+				};
+			}
+		}
 		for (const item of snapshot) {
 			const request: GateAnswerRequest = {
 				op: "sessions.answer",
@@ -1162,6 +1362,7 @@ export const answerGateBatch = async (
 			try {
 				await withBusyResends(() => send(request));
 				done += 1;
+				answeredRequestIds.add(item.request_id);
 				onProgress?.(done, total);
 			} catch (error) {
 				const is422 =
@@ -1184,6 +1385,7 @@ export const answerGateBatch = async (
 					const epochMoved =
 						getLiveEpoch !== undefined && getLiveEpoch() !== epoch;
 					if (!epochMoved && error.code === undefined) {
+						answeredRequestIds.add(item.request_id);
 						continue;
 					}
 					return {
@@ -1205,6 +1407,14 @@ export const answerGateBatch = async (
 		}
 		return { status: "sent", done, total };
 	} finally {
+		if (proposalIdsByRequest.size > 0 && onProposalsAnswered) {
+			const ids: string[] = [];
+			for (const [requestId, list] of proposalIdsByRequest)
+				if (answeredRequestIds.has(requestId)) ids.push(...list);
+			// Also reconciles (invalidates) when a proposal-bound batch partially
+			// failed: `ids` holds only confirmed items, list refetch restores truth.
+			notifyProposalsAnswered(onProposalsAnswered, ids);
+		}
 		lock.release();
 	}
 };
@@ -1226,6 +1436,14 @@ export type ApprovalGateAnswerState = {
 	key: string;
 	/** Additional gate keys settled together (e.g. a completed batch awaiting SSE removal). */
 	keys?: readonly string[];
+	/**
+	 * Subset of `key`/`keys` that stay interactive despite a non-null `refused`
+	 * (per-item refusals from a batch answer: failed gates stay answerable while
+	 * succeeded siblings stay held until SSE removes them).
+	 */
+	interactiveKeys?: readonly string[];
+	/** Per-gate refusal copy keyed by `gateKey` for failed keys in `interactiveKeys`. */
+	refusedByKey?: Readonly<Record<string, string>>;
 	sending: boolean;
 	refused: string | null;
 	retryable: boolean;
@@ -1250,6 +1468,29 @@ export const answerForGateKey = (
 } | null => {
 	if (!gateKey || !state) return null;
 	if (state.key !== gateKey && !state.keys?.includes(gateKey)) return null;
+	if (state.interactiveKeys?.includes(gateKey)) {
+		return {
+			sending: false,
+			refused: state.refusedByKey?.[gateKey] ?? state.refused,
+			retryable: true,
+			muted: state.muted,
+			keepInteractive: true,
+		};
+	}
+	if (state.interactiveKeys) {
+		/*
+		 * Batch partial projection: `interactiveKeys` is the failed subset, so any
+		 * other key in `keys` SUCCEEDED and only waits for SSE to remove it — hold
+		 * it disabled and clean (`refused: null`) until SSE removes it.
+		 */
+		return {
+			sending: false,
+			refused: null,
+			retryable: state.retryable,
+			muted: state.muted,
+			keepInteractive: false,
+		};
+	}
 	return {
 		sending: state.sending,
 		refused: state.refused,
@@ -1277,6 +1518,10 @@ export type ApprovalBatchController = {
 	onSelectFailedGate: (cursor: { index: number; requestId: string }) => void;
 	onFallbackError?: (refused: string, muted: boolean) => void;
 	onSent?: () => void;
+	/** Present only when `features.session_answer_batch` is advertised. */
+	sendBatch?: SendGateAnswerBatch;
+	/** Cross-surface proposal list sync for answered `profile_proposal` gates. */
+	onProposalsAnswered?: (ids: string[]) => void;
 };
 
 /**
@@ -1313,6 +1558,8 @@ export const runApprovalBatchAnswer = async (
 		onSelectFailedGate,
 		onFallbackError,
 		onSent,
+		sendBatch,
+		onProposalsAnswered,
 	} = controller;
 	if (!epoch || !sessionId || lock.held) return { status: "refused" };
 	const approvalGates = gates.filter((item) => item.kind === "approval");
@@ -1331,6 +1578,8 @@ export const runApprovalBatchAnswer = async (
 				lock,
 				onProgress: (done, total) => setBatchStatus({ verdict, done, total }),
 				getLiveEpoch,
+				...(sendBatch ? { sendBatch } : {}),
+				...(onProposalsAnswered ? { onProposalsAnswered } : {}),
 			},
 			send,
 		);
@@ -1375,7 +1624,53 @@ export const runApprovalBatchAnswer = async (
 					})
 				: detail;
 		const muted = answerOwnerIsBusy(outcome.error);
-		if (failedGate) {
+		if (outcome.failedRequestIds && failedGate) {
+			const failedSet = new Set([
+				...outcome.failedRequestIds,
+				outcome.failedRequestId,
+			]);
+			const failedKeys = approvalGates
+				.filter((item) => failedSet.has(item.request_id))
+				.map((item) => gateKeyOf(item));
+			const settledKeys = approvalGates
+				.filter((item) => !failedSet.has(item.request_id))
+				.map((item) => gateKeyOf(item));
+			const primaryKey = gateKeyOf(failedGate);
+			// Concurrent `/answers/batch` refusals can fail several items with
+			// DIFFERENT reasons: give every failed gate its own non-null message
+			// from its item error, never a bare `refused: null` on siblings.
+			const refusedByKey: Record<string, string> = {};
+			for (const item of approvalGates) {
+				if (!failedSet.has(item.request_id)) continue;
+				const itemError =
+					outcome.failureErrors?.[item.request_id] ??
+					(item.request_id === outcome.failedRequestId
+						? outcome.error
+						: undefined);
+				const itemDetail = itemError
+					? userFacingMessage(itemError, fallbackErrorMessage)
+					: detail;
+				refusedByKey[gateKeyOf(item)] =
+					outcome.done > 0
+						? t("ui.chat.approval.bulk.partial_refusal", {
+								done: outcome.done,
+								total: outcome.total,
+								detail: itemDetail,
+							})
+						: itemDetail;
+			}
+			setAnswerState({
+				key: primaryKey,
+				keys: [...new Set([...failedKeys, ...settledKeys])],
+				interactiveKeys: failedKeys,
+				refusedByKey,
+				sending: false,
+				refused,
+				retryable: true,
+				muted,
+				keepInteractive: false,
+			});
+		} else if (failedGate) {
 			const stillPending = isApprovalStillPendingError(outcome.error);
 			setAnswerState({
 				key: gateKeyOf(failedGate),

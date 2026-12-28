@@ -193,16 +193,32 @@ const statusWord = (row: LimitRow): string => {
  * provider, two blocks would each be internally aligned and misaligned with
  * each other, which reads as two tables that happen to be stacked.
  *
- * The bar is the only flexible column, and that ordering is the layout rule:
- * an amount is exact and a countdown is words, while a bar is a redundant
- * picture of a number already on the row — so it is what a narrow frame takes
- * space from first, exactly as `_measure_columns` gives it whatever is left.
- * `11rem` fits the widest real amount (`12.40 USD / 40.00 USD`) and `7.5rem`
- * the widest real countdown (`resets in 2d11h`) without wrapping; a wrapped
- * countdown costs the row two lines and breaks the scan.
+ * The bar is the flexible column, and that ordering is the layout rule:
+ * `11rem` fits the widest real desktop amount (`12.40 USD / 40.00 USD`) and
+ * `7.5rem` the widest real countdown (`resets in 2d11h`) without wrapping; a
+ * wrapped countdown costs the row two lines and breaks the scan. Narrow viewports
+ * (`max-[767px]`, < 768px — including 720px windows whose rows are ~639px wide
+ * and cannot hold 9rem label + 11rem amount + 7.5rem countdown + 6.5rem run-out
+ * plus a 6rem bar) use smaller FIXED `rem` tracks (with a `3rem` bar
+ * floor) instead of `max-content`: every `<li>` has the same width inside equal
+ * cards, so fixed `rem` tracks put EVERY bar's left edge, right edge and width
+ * at the exact same pixels on every row of every card (`bar min == max`), rather
+ * than letting labels of different lengths resize the bar per row or per block.
+ *
+ * Track 6 is a fixed `6.5rem` (`104px`) slot that exists ONLY in
+ * `ROW_GRID_WITH_RUNOUT`, applied on every `<li>` (and the heading spacer)
+ * whenever at least one row in the whole table has a run-out hint (`showRunout`).
+ * While `showRunout` holds, the slot sits on every row (empty cell on non-risk
+ * rows), so hints appearing/disappearing on individual rows move tracks 1–5 by
+ * 0px. When NO row has a hint, `ROW_GRID` omits track 6 entirely — zero space is
+ * reserved and bars reclaim the `6.5rem` + `gap-x-2` (`112px`) that used to sit
+ * idle. `104px` fits `out in ~12d18h` at 11px mono (`text-meta-sm`, `0.6875rem`
+ * = 11px on desktop) even with `ps-1.5` start spacing (`98px` content box).
  */
-const ROW_GRID =
-	"grid grid-cols-[0.375rem_minmax(3rem,11rem)_minmax(1.5rem,1fr)_11rem_7.5rem] items-center gap-x-2";
+export const ROW_GRID =
+	"grid grid-cols-[0.375rem_9rem_minmax(6rem,1fr)_11rem_7.5rem] max-[767px]:grid-cols-[0.375rem_8rem_minmax(3rem,1fr)_9rem_6.5rem] items-center gap-x-2";
+export const ROW_GRID_WITH_RUNOUT =
+	"grid grid-cols-[0.375rem_9rem_minmax(6rem,1fr)_11rem_7.5rem_6.5rem] max-[767px]:grid-cols-[0.375rem_6.5rem_minmax(3rem,1fr)_9rem_6.5rem_6.5rem] items-center gap-x-2";
 
 /**
  * The amount and countdown column widths, as utilities, for the block heading.
@@ -210,21 +226,24 @@ const ROW_GRID =
  * The heading is not in the grid — it is one flex row above it — but its
  * binding percentage and countdown have to land in the SAME two columns as the
  * rows beneath, or the number jumps horizontally from block to block. `w-44` is
- * `11rem` and `w-30` is `7.5rem`, matching `ROW_GRID`'s last two tracks; the
- * `gap-x-2` between them matches too. Change one and change the other.
+ * `11rem` and `w-30` is `7.5rem` on desktop (`max-[767px]:` switches to `w-36` =
+ * `9rem` and `w-26` = `6.5rem` to match narrow tracks 4 and 5); the `gap-x-2`
+ * between them matches too. Change one and change the other.
  */
-const AMOUNT_COLUMN = "w-44";
-const COUNTDOWN_COLUMN = "w-30";
+const AMOUNT_COLUMN = "w-44 max-[767px]:w-36";
+const COUNTDOWN_COLUMN = "w-30 max-[767px]:w-26";
+export const RUNOUT_COLUMN = "w-[6.5rem]";
 
-/** One window: dot, label, bar, amount, countdown. */
-const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
-	row,
-	degraded,
-}) => {
+/** One window: dot, label, bar, amount, countdown, and optional run-out slot. */
+const LimitRowView: FC<{
+	row: LimitRow;
+	degraded: boolean;
+	showRunout: boolean;
+}> = ({ row, degraded, showRunout }) => {
 	useI18nLocale();
 	const tone = statusTone(row.status);
 	return (
-		<li className={cn(ROW_GRID, "py-0.5")}>
+		<li className={cn(showRunout ? ROW_GRID_WITH_RUNOUT : ROW_GRID, "py-0.5")}>
 			<span
 				className={cn(
 					"size-1.5 shrink-0 rounded-full",
@@ -236,8 +255,11 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 				)}
 			/>
 			<span
+				// Native tooltip on the ellipsizing label recovers the full text when
+				// a narrow or localized label truncates; no extra tab stop or portal.
+				title={row.label}
 				className={cn(
-					"min-w-0 truncate text-body-sm",
+					"min-w-0 max-w-full truncate text-body-sm",
 					// A per-model cap is subordinate: indented and dimmer, so a 100%
 					// family cap never reads as a dead account (SPEC rule 8).
 					row.subordinate ? "ps-3 text-ink-dim" : "text-ink-muted",
@@ -298,7 +320,7 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 			)}
 			<span
 				className={cn(
-					"truncate text-right font-mono text-mono-sm tabular-nums",
+					"truncate text-end font-mono text-mono-sm tabular-nums",
 					row.fraction === null ? "text-ink-dim" : "text-ink-muted",
 				)}
 			>
@@ -308,7 +330,9 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 						{row.eligibilityNote}
 					</span>
 				)}
-				<span className={cn("sr-only")}>, {statusWord(row)}</span>
+				<span
+					className={cn("sr-only")}
+				>{`, ${statusWord(row)}${row.runout ? `, ${row.runout}` : ""}`}</span>
 			</span>
 			{/* A window with no countdown still occupies its cell, so the rows that do
 			    have one stay in a column rather than starting wherever their numbers
@@ -318,7 +342,7 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 			    countdown is machine voice. Branding § 4 forbids mono for prose, and
 			    the column still aligns because `tabular-nums` is on the numeral,
 			    which is where it was always doing the work. */}
-			<span className={cn("truncate text-right text-ink-dim text-meta")}>
+			<span className={cn("truncate text-end text-ink-dim text-meta")}>
 				{row.countdown ? (
 					<>
 						{t("ui.chat.pickers.usage_view.resets_in")}{" "}
@@ -330,14 +354,41 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
 					""
 				)}
 			</span>
+			{showRunout &&
+				(row.runout ? (
+					/* Trailing inline fragment on the SAME meter row inside fixed track 6
+					   (`w-full` fills the `6.5rem` grid track; `ps-1.5` adds 6px logical start
+					   padding so the glyph-to-glyph gap after `resets in …` is 14px (above the
+					   13px floor; `ps-1` measured 12px) while the 98px text box still fits
+					   `out in ~12d18h` without ellipsizing). `title` sits on the inner text
+					   span so hover explains burn-vs-reset with no portal or tab stop.
+					   `tabular-nums` keeps digits from shifting as the clock tick moves. */
+					<span
+						data-runout-hint=""
+						className={cn(
+							"w-full ps-1.5",
+							"truncate text-start font-mono text-meta-sm text-warning tabular-nums",
+						)}
+					>
+						<span title={row.runoutHintTitle}>{row.runout}</span>
+					</span>
+				) : (
+					/* While `showRunout` holds, non-risk rows still occupy track 6 with an
+					   empty fixed-width cell (never `display: none` or omitted), so tracks
+					   1–5 never shift when a sibling row's hint appears or disappears. */
+					<span className={cn(RUNOUT_COLUMN, "shrink-0")} aria-hidden="true" />
+				))}
 			{row.detail && (
-				/* Vendor composition (period splits, own/team breakdowns) spans the
-				   tracks under the label rather than squeezing the label column or
-				   competing with the fixed-width amount and countdown columns. The
-				   optional hint icon shares the line so it adds no row height. */
+				/* Vendor composition (period splits, own/team breakdowns) spans tracks
+				   2..last under the label rather than squeezing the label column or
+				   competing with the fixed-width amount and countdown columns. The span
+				   stops at track 5 or 6 to match `showRunout` so CSS Grid never creates
+				   an implicit track. The optional hint icon shares the line so it adds
+				   no row height. */
 				<span
 					className={cn(
-						"col-span-4 col-start-2 flex min-w-0 items-center gap-1 text-ink-dim text-meta",
+						"col-start-2 flex min-w-0 items-center gap-1 text-ink-dim text-meta",
+						showRunout ? "col-span-5" : "col-span-4",
 					)}
 				>
 					<span className={cn("min-w-0 truncate")} title={row.detail}>
@@ -392,10 +443,11 @@ const LimitRowView: FC<{ row: LimitRow; degraded: boolean }> = ({
  * When `attached` is false the outer element is a `<div>` (never a stray `<li>`
  * outside `<ul>`) for the non-attached fallback after the rows list.
  */
-const RunRateLane: FC<{ rr: SpendRunRateView; attached: boolean }> = ({
-	rr,
-	attached,
-}) => {
+const RunRateLane: FC<{
+	rr: SpendRunRateView;
+	attached: boolean;
+	showRunout: boolean;
+}> = ({ rr, attached, showRunout }) => {
 	useI18nLocale();
 	const hintId = useId();
 	const hint =
@@ -412,7 +464,9 @@ const RunRateLane: FC<{ rr: SpendRunRateView; attached: boolean }> = ({
 			className={cn(
 				"min-w-0 items-baseline",
 				attached
-					? "col-span-4 col-start-2 flex gap-x-3 text-meta"
+					? // Tracks 2..5 in BOTH templates: never reaches track 6, so it never
+						// creates an implicit column when track 6 is omitted.
+						"col-span-4 col-start-2 flex gap-x-3 text-meta"
 					: "flex w-full justify-between gap-x-3 text-meta",
 			)}
 		>
@@ -434,7 +488,13 @@ const RunRateLane: FC<{ rr: SpendRunRateView; attached: boolean }> = ({
 		</span>
 	);
 	return attached ? (
-		<li className={cn(ROW_GRID, "pt-0 pb-0.5")} title={hint}>
+		<li
+			className={cn(
+				showRunout ? ROW_GRID_WITH_RUNOUT : ROW_GRID,
+				"pt-0 pb-0.5",
+			)}
+			title={hint}
+		>
 			{content}
 		</li>
 	) : (
@@ -480,8 +540,15 @@ const RESULT_TINT: Record<ResetTone, string> = {
 export const ProviderBlockView: FC<{
 	block: ProviderBlock;
 	reset?: UsageResetControls;
-}> = ({ block, reset }) => {
+	/**
+	 * Table-wide run-out track switch. `UsageReports` passes the shared value so
+	 * ONE table keeps ONE grid; standalone blocks fall back to their own rows.
+	 */
+	showRunout?: boolean;
+}> = ({ block, reset, showRunout }) => {
 	useI18nLocale();
+	const hasRunoutTrack =
+		showRunout ?? block.rows.some((row) => row.runout !== "");
 	/*
 	 * A report with no `credential_ref` has NO reset state: the map is keyed by
 	 * the account a spend would name, and a block that cannot name one is not
@@ -579,7 +646,7 @@ export const ProviderBlockView: FC<{
 	return (
 		<section
 			ref={sectionRef}
-			className="rounded-md border border-hairline bg-surface px-3 py-2.5"
+			className={cn("rounded-md border border-hairline bg-surface px-3 py-2.5")}
 		>
 			<div className="flex flex-wrap items-baseline gap-x-2 gap-y-1">
 				{/* A focus FALLBACK, not a tab stop: when a definitive outcome takes the
@@ -675,7 +742,7 @@ export const ProviderBlockView: FC<{
 						<span
 							className={cn(
 								AMOUNT_COLUMN,
-								"truncate text-right text-meta",
+								"truncate text-end text-meta",
 								TINT_CLASS[statusTone(block.binding.status)],
 							)}
 						>
@@ -687,7 +754,7 @@ export const ProviderBlockView: FC<{
 						<span
 							className={cn(
 								COUNTDOWN_COLUMN,
-								"truncate text-right text-ink-dim text-meta",
+								"truncate text-end text-ink-dim text-meta",
 							)}
 						>
 							{block.binding.countdown ? (
@@ -701,6 +768,15 @@ export const ProviderBlockView: FC<{
 								""
 							)}
 						</span>
+						{/* When track 6 is rendered, reserve it + gap here too so heading
+						    amount and countdown right edges land exactly over tracks 4 and 5.
+						    When track 6 is omitted, omitting this spacer aligns them without it. */}
+						{hasRunoutTrack && (
+							<span
+								className={cn(RUNOUT_COLUMN, "shrink-0")}
+								aria-hidden="true"
+							/>
+						)}
 					</span>
 				)}
 				{/* With no meters at all there is no binding window to protect, so the
@@ -855,9 +931,17 @@ export const ProviderBlockView: FC<{
 				<ul className={cn("pt-1.5")}>
 					{block.rows.map((row) => (
 						<Fragment key={row.limit.id}>
-							<LimitRowView row={row} degraded={block.degraded} />
+							<LimitRowView
+								row={row}
+								degraded={block.degraded}
+								showRunout={hasRunoutTrack}
+							/>
 							{block.spendRunRate && runRateAnchorId === row.limit.id && (
-								<RunRateLane rr={block.spendRunRate} attached />
+								<RunRateLane
+									rr={block.spendRunRate}
+									attached
+									showRunout={hasRunoutTrack}
+								/>
 							)}
 						</Fragment>
 					))}
@@ -872,7 +956,11 @@ export const ProviderBlockView: FC<{
 				)
 			)}
 			{block.spendRunRate && runRateAnchorId === null && (
-				<RunRateLane rr={block.spendRunRate} attached={false} />
+				<RunRateLane
+					rr={block.spendRunRate}
+					attached={false}
+					showRunout={hasRunoutTrack}
+				/>
 			)}
 		</section>
 	);
@@ -912,6 +1000,11 @@ export const UsageReports: FC<UsageReportsProps> = ({
 	// The baseline blocks are aged against is the set's newest CONFIRMATION, not
 	// the response's stamp. See `newestConfirmedMs` for what the difference cost.
 	const blocks = providerBlocks(reports, now, newestConfirmedMs(reports, now));
+	// SPEC rule 9 (ONE table) applies to track 6 too: reserve the run-out column
+	// for every block iff ANY row across all blocks shows a run-out hint.
+	const showRunout = blocks.some((block) =>
+		block.rows.some((row) => row.runout !== ""),
+	);
 	return (
 		<div className={cn("flex flex-col gap-2")}>
 			{blocks.map((block, index) => (
@@ -925,6 +1018,7 @@ export const UsageReports: FC<UsageReportsProps> = ({
 					key={`${block.report.provider}:${block.report.identity ?? index}`}
 					block={block}
 					reset={reset}
+					showRunout={showRunout}
 				/>
 			))}
 		</div>
@@ -1151,6 +1245,11 @@ export const UsageDialog: FC<UsageDialogProps> = ({
 			onClose={onClose}
 			title={t("ui.chat.pickers.usage_view.provider_usage")}
 			wide
+			// `58rem` (`928px`) gives meter bars room alongside `11rem` amounts and
+			// `7.5rem` countdowns; `w-full` (`100%` of viewport) keeps narrow windows
+			// inside the viewport, as `DialogContent`'s default does. Scoped to this
+			// dialog via `contentClassName` — `wide` is unchanged.
+			contentClassName="w-full max-w-[58rem]"
 			// At four or more accounts the table is taller than the body, which is
 			// the DEFAULT state for anyone with several logins rather than an edge
 			// case, so the fold needs to read as a fold.

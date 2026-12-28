@@ -1369,25 +1369,20 @@ export const CONTROLS = [
 	},
 	{
 		/*
-		 * THE FAILURE ALERT'S OWN CONTROL, which design round 2 (D10) found
-		 * unasserted while it was on screen in two palettes.
-		 *
 		 * A control painted ON a wash needs its own row: the rows above cover an
 		 * outlined control on the four grounds and callouts on `canvas`/`surface`,
 		 * and none of them says anything about an edge drawn against `dangerWash`.
-		 * The alert's retry was `outline` when this row was written, and an outlined
-		 * button's only boundary is `border-control` against that wash - 2.98:1 in
-		 * iceberg, under the 3:1 floor, with sage 3.09 and localOperatorLight 3.32
-		 * behind it. The alert's control is `primary` now, whose accent fill clears
-		 * the wash in all twelve palettes (edge 4.44-16.29, `on-accent` ink
-		 * 5.26-19.06), and THIS row is what keeps that true: moving it back to a
-		 * variant whose face collapses into the wash fails here rather than in a
-		 * theme nobody runs.
 		 *
-		 * THE NOTICE BANDS ARE NEW CONSUMERS OF THIS SAME PAIRING (the chat pane's
-		 * status strip and the backend compatibility banner, this branch's fix):
-		 * both draw their remedy as `primary sm` on the band's wash, and both are
-		 * pinned at the call site below. The warning-wash counterpart gets its own
+		 * Its consumers are the notice bands (`chat-status-strip.tsx` and the
+		 * backend compatibility banner), which paint `dangerWash` and draw their
+		 * remedy as `primary` on it. `UpdateErrorAlert` used to share this ground
+		 * before `FloatingAlert` moved every toast receipt to borderless `elevated`;
+		 * on `elevated` its `primary` retry is measured by the `primary button`
+		 * rows on `GROUNDS` above. It is still `primary` rather than `outline`
+		 * (`STRUCTURAL_CALL_SITES`), first chosen when its `outline` boundary on
+		 * `dangerWash` measured 2.98:1 in iceberg (design round 2, D10).
+		 * Both notice bands draw their remedy as `primary sm` on the band's wash,
+		 * and both are pinned at the call site below. The warning-wash counterpart gets its own
 		 * row right after this one rather than a `warningWash` entry here: the
 		 * wash role differs, so the measured pair differs, and one row cannot state
 		 * both.
@@ -4998,6 +4993,20 @@ export const ARRIVAL_BAND_ALPHA = 0.12;
  * `PANEL_SEAM_ALPHA` pattern.
  */
 export const LOADING_PILL_ALPHA = 0.1;
+
+/*
+ * THE TIMELINE HIGHLIGHTED CARD (`inline-timeline.tsx`, `border-accent bg-accent/10`):
+ * `accent` at `TIMELINE_HIGHLIGHT_ALPHA` over the transcript grounds (`canvas`
+ * and `surface`). The highlighted label wears `chartBarHover` (`HIGHLIGHT_INK`,
+ * the same ink highlighted chart labels already wear), NOT `accent`: `accent`
+ * text on this 10% tint measures 4.13-4.43:1 in several palettes (rosePineDawn,
+ * duskfox, autumn), below the 4.5:1 text floor, while `chartBarHover` clears
+ * 5.89:1 on every authored palette and >5.5:1 on composed presets. Date ink is
+ * `ink` and details ink is `inkMuted`; the `border-accent` edge is `accent`,
+ * already in `STRUCTURAL` at >=3:1 on every ground. The alpha is read back from
+ * the component by `contrast-contract.mjs`, the `LOADING_PILL_ALPHA` pattern.
+ */
+export const TIMELINE_HIGHLIGHT_ALPHA = 0.1;
 
 /** The (drawn-on, faces) pair each panel seam can produce, per palette. */
 export const SEAM_PAIRS = [

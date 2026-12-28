@@ -5768,9 +5768,14 @@ export type MessageParams = {
 	"ui.agents.pending.tab_title": { tab: string; waiting: string };
 	"ui.agents.pending_bulk.accept_all": { count: string };
 	"ui.agents.pending_bulk.accepted": { count: number };
+	"ui.agents.pending_bulk.approve_untrusted": undefined;
+	"ui.agents.pending_bulk.denied": { count: number };
+	"ui.agents.pending_bulk.deny_scope": undefined;
+	"ui.agents.pending_bulk.deny_unconfirmed": { denied: string; total: string };
 	"ui.agents.pending_bulk.finish_editing": undefined;
 	"ui.agents.pending_bulk.scope": undefined;
 	"ui.agents.pending_bulk.unconfirmed": { accepted: string; total: string };
+	"ui.agents.pending_bulk.untrusted_included": undefined;
 	"ui.agents.proposals.accept": undefined;
 	"ui.agents.proposals.accept_edits": undefined;
 	"ui.agents.proposals.accepted": { name: string };
@@ -8791,6 +8796,13 @@ export type MessageParams = {
 	"ui.chat.inline_chart.right_axis": { label: string };
 	"ui.chat.inline_chart.role": undefined;
 	"ui.chat.inline_chart.share_of_total": { share: string };
+	"ui.chat.inline_chart.timeline_data": undefined;
+	"ui.chat.inline_chart.timeline_date": undefined;
+	"ui.chat.inline_chart.timeline_details": undefined;
+	"ui.chat.inline_chart.timeline_event": undefined;
+	"ui.chat.inline_chart.timeline_next": undefined;
+	"ui.chat.inline_chart.timeline_prev": undefined;
+	"ui.chat.inline_chart.timeline_spacing": undefined;
 	"ui.chat.inline_chart.total": undefined;
 	"ui.chat.interrupt.idle": undefined;
 	"ui.chat.interrupt.idle_disputed": undefined;
@@ -10217,6 +10229,8 @@ export type MessageParams = {
 	"ui.chat.pickers.usage_view.run_rate_key_hint": undefined;
 	"ui.chat.pickers.usage_view.run_rate_per_day_amount": { amount: string };
 	"ui.chat.pickers.usage_view.run_rate_per_month_amount": { amount: string };
+	"ui.chat.pickers.usage_view.runout_eta": { value: string };
+	"ui.chat.pickers.usage_view.runout_hint": undefined;
 	"ui.chat.pickers.usage_view.spend_run_rates": undefined;
 	"ui.chat.pickers.usage_view.usage_unavailable": undefined;
 	"ui.chat.pickers.usage_view.within_limit": undefined;

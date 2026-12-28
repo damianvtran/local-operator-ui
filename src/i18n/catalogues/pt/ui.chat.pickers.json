@@ -789,5 +789,7 @@
 	"ui.chat.pickers.slash.row_slot.fast_off": "no momento desligado",
 	"ui.chat.pickers.slash.row_slot.needs_value": "requer um valor",
 	"ui.chat.pickers.slash.unknown_command": "Comando desconhecido /{command}. Digite / para ver a lista completa.",
-	"ui.chat.pickers.slash.unknown_command_suggest": "Comando desconhecido /{command}. Você quis dizer {suggestions}? Digite / para ver a lista completa."
+	"ui.chat.pickers.slash.unknown_command_suggest": "Comando desconhecido /{command}. Você quis dizer {suggestions}? Digite / para ver a lista completa.",
+	"ui.chat.pickers.usage_view.runout_eta": "esgota ~{value}",
+	"ui.chat.pickers.usage_view.runout_hint": "Duração estimada até a cota se esgotar no ritmo atual, e não o tempo de redefinição"
 }

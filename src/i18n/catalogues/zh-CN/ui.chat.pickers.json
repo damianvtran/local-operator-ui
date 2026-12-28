@@ -789,5 +789,7 @@
 	"ui.chat.pickers.slash.row_slot.fast_off": "当前已关闭",
 	"ui.chat.pickers.slash.row_slot.needs_value": "需要输入值",
 	"ui.chat.pickers.slash.unknown_command": "未知命令：/{command}。输入/可查看完整列表。",
-	"ui.chat.pickers.slash.unknown_command_suggest": "未知命令：/{command}。你是不是想输入{suggestions}？输入/可查看完整列表。"
+	"ui.chat.pickers.slash.unknown_command_suggest": "未知命令：/{command}。你是不是想输入{suggestions}？输入/可查看完整列表。",
+	"ui.chat.pickers.usage_view.runout_eta": "~{value}后耗尽",
+	"ui.chat.pickers.usage_view.runout_hint": "按当前消耗速率估算的从现在至额度耗尽的时间，而非重置时间"
 }

@@ -121,7 +121,12 @@ test("update cards, floating alerts and filter rows mirror", () => {
 		"src/renderer/src/shared/components/common/floating-alert.tsx",
 	);
 	assert.match(alert, /fixed end-4 bottom-4/);
-	assert.match(alert, /relative pe-10/);
+	// Corner-straddle close puck is placed by logical `end` in LTR and mirrored by
+	// the `[dir="rtl"]` rule on `index.css`, with symmetric `px-4` card padding.
+	assert.match(alert, /relative flex w-full gap-3 rounded-md px-4 py-3/);
+	assert.match(alert, /data-lo-toast-close=""/);
+	const styles = source("src/renderer/src/styles/index.css");
+	assert.match(styles, /\[dir="rtl"\] \[data-lo-toast-close\]/);
 	const filters = source(
 		"src/renderer/src/features/library/components/library-filters-popover.tsx",
 	);

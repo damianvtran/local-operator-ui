@@ -76,6 +76,10 @@ const selectPagePairingCause = (signal: ServerHealthSignal | undefined) =>
 		? (signal.snapshot.pairing.cause ?? "unpaired")
 		: null;
 import { readBrowserProjection } from "@features/browser/model/browser-projection-store";
+import {
+	profileProposalKeys,
+	removeProposalsFromCache,
+} from "@shared/api/local-operator/profile-proposal-hooks";
 import { useDesktopWatchLease } from "@shared/hooks/use-desktop-watch-lease";
 import { useDraftWarmIntent } from "@shared/hooks/use-draft-warm-intent";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
@@ -3705,6 +3709,7 @@ function SessionPanel({
 					epoch: canonical.ownerEpoch,
 					label,
 					lock: sendLock,
+					onProposalsAnswered: handleProposalsAnswered,
 				},
 				(request) => desktopResult(request),
 			);
@@ -3727,12 +3732,46 @@ function SessionPanel({
 		});
 	};
 
+	const handleProposalsAnswered = useCallback(
+		(ids: string[]) => {
+			// Optimistically drop decided proposals from Agents/badges, then
+			// invalidate so core's post-answer state (and feed push) converges truth.
+			removeProposalsFromCache(queryClient, ids);
+			void queryClient.invalidateQueries({
+				queryKey: profileProposalKeys.all,
+			});
+		},
+		[queryClient],
+	);
+
 	const answerWithBatch = async (
 		verdict: boolean,
 		gates: readonly PendingDesktopGate[],
 	) => {
+		const batchCapable = desktopFeatureEnabled(
+			capabilities.data,
+			"session_answer_batch",
+		);
 		await runApprovalBatchAnswer(
 			{
+				onProposalsAnswered: handleProposalsAnswered,
+				...(batchCapable
+					? {
+							sendBatch: (input: {
+								sessionId: string;
+								epoch: string;
+								requestIds: string[];
+								verdict: boolean;
+							}) =>
+								desktopResult({
+									op: "sessions.answerBatch",
+									sessionId: input.sessionId,
+									epoch: input.epoch,
+									requestIds: input.requestIds,
+									approved: input.verdict,
+								}),
+						}
+					: {}),
 				gates,
 				activeGateKey: gateKey,
 				sessionId,

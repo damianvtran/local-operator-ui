@@ -11,6 +11,10 @@ import {
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import {
+	profileProposalKeys,
+	removeProposalsFromCache,
+} from "@shared/api/local-operator/profile-proposal-hooks";
+import {
 	MessageInput,
 	type MessageInputHandle,
 	type MessageInputProps,
@@ -349,6 +353,16 @@ function SideSession({
 	const { sessionId } = tab;
 	const navigate = useNavigate();
 	const capabilities = useDesktopCapabilities();
+	const queryClient = useQueryClient();
+	const onProposalsAnswered = useCallback(
+		(ids: string[]) => {
+			removeProposalsFromCache(queryClient, ids);
+			void queryClient.invalidateQueries({
+				queryKey: profileProposalKeys.all,
+			});
+		},
+		[queryClient],
+	);
 	const providerLoginEnabled = desktopInlineUiProviderLoginEnabled(
 		capabilities.data,
 	);
@@ -549,7 +563,14 @@ function SideSession({
 		setGateAnswer(null);
 		const result = await answer(() =>
 			answerGateOption(
-				{ sessionId, gate: active, epoch: view.ownerEpoch, label, lock },
+				{
+					sessionId,
+					gate: active,
+					epoch: view.ownerEpoch,
+					label,
+					lock,
+					onProposalsAnswered,
+				},
 				(request) => desktopResult(request),
 			),
 		);
@@ -570,8 +591,30 @@ function SideSession({
 		gates: readonly PendingDesktopGate[],
 	) {
 		if (action) return;
+		const batchCapable = desktopFeatureEnabled(
+			capabilities.data,
+			"session_answer_batch",
+		);
 		await runApprovalBatchAnswer(
 			{
+				onProposalsAnswered,
+				...(batchCapable
+					? {
+							sendBatch: (input: {
+								sessionId: string;
+								epoch: string;
+								requestIds: string[];
+								verdict: boolean;
+							}) =>
+								desktopResult({
+									op: "sessions.answerBatch",
+									sessionId: input.sessionId,
+									epoch: input.epoch,
+									requestIds: input.requestIds,
+									approved: input.verdict,
+								}),
+						}
+					: {}),
 				gates,
 				activeGateKey: gate ? gateKeyOf(gate) : null,
 				sessionId,

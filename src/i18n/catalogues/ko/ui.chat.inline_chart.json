@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · 오른쪽 축",
 	"ui.chat.inline_chart.role": "차트",
 	"ui.chat.inline_chart.share_of_total": "전체의 {share}",
+	"ui.chat.inline_chart.timeline_data": "타임라인 데이터",
+	"ui.chat.inline_chart.timeline_date": "날짜",
+	"ui.chat.inline_chart.timeline_details": "세부 정보",
+	"ui.chat.inline_chart.timeline_event": "이벤트",
+	"ui.chat.inline_chart.timeline_next": "다음 이벤트",
+	"ui.chat.inline_chart.timeline_prev": "이전 이벤트",
+	"ui.chat.inline_chart.timeline_spacing": "시간 순서대로 균등 간격 배치",
 	"ui.chat.inline_chart.total": "합계"
 }

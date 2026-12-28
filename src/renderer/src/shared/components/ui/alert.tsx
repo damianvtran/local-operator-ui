@@ -21,9 +21,10 @@ import { type HTMLAttributes, type ReactNode, forwardRef } from "react";
  * The body is `ink`, not the semantic colour. The semantic colour on its own
  * wash does pass the contract, but the contract measures it as a *badge*
  * colour — a short label, at 12px, on its own tint. An Alert body is a
- * sentence or two of prose, rendered at 18 call sites across 15 components,
- * two of which (`FloatingAlert`, the connectivity banner) are themselves
- * shared. Measured on `bg-*-wash` across every palette, the semantic inks
+ * sentence or two of prose, rendered across the in-flow callout call sites
+ * (the floating toast `FloatingAlert` shares `alertIcons` and the
+ * `data-alert-mark` slot rather than this card's wash and border).
+ * Measured on `bg-*-wash` across every palette, the semantic inks
  * floor at
  * 4.50:1 (`warning`, rosePineDawn) while `ink` on the same washes floors at
  * 4.78:1 (`success`, catppuccinMocha; everforestLight is where the semantic
@@ -73,7 +74,7 @@ const alertVariants = cva(
 	},
 );
 
-const DEFAULT_ICONS: Record<
+export const alertIcons: Record<
 	NonNullable<VariantProps<typeof alertVariants>["variant"]>,
 	LucideIcon | null
 > = {
@@ -93,7 +94,7 @@ export type AlertProps = HTMLAttributes<HTMLDivElement> &
 export const Alert = forwardRef<HTMLDivElement, AlertProps>(
 	({ className, variant, icon, children, ...props }, ref) => {
 		const resolved = variant ?? "info";
-		const DefaultIcon = DEFAULT_ICONS[resolved];
+		const DefaultIcon = alertIcons[resolved];
 		const glyph =
 			icon === undefined ? (
 				DefaultIcon ? (

@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · दायाँ अक्ष",
 	"ui.chat.inline_chart.role": "चार्ट",
 	"ui.chat.inline_chart.share_of_total": "कुल का {share}",
+	"ui.chat.inline_chart.timeline_data": "टाइमलाइन का डेटा",
+	"ui.chat.inline_chart.timeline_date": "तारीख़",
+	"ui.chat.inline_chart.timeline_details": "विवरण",
+	"ui.chat.inline_chart.timeline_event": "घटना",
+	"ui.chat.inline_chart.timeline_next": "अगली घटनाएँ",
+	"ui.chat.inline_chart.timeline_prev": "पिछली घटनाएँ",
+	"ui.chat.inline_chart.timeline_spacing": "समय क्रम में बराबर अंतराल पर",
 	"ui.chat.inline_chart.total": "कुल"
 }

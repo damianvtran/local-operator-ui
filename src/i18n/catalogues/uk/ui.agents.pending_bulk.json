@@ -3,5 +3,10 @@
 	"ui.agents.pending_bulk.scope": "Прийняти всі зміни, готові до схвалення, зокрема не показані.",
 	"ui.agents.pending_bulk.finish_editing": "Завершіть або скасуйте свої зміни, перш ніж приймати всі зміни.",
 	"ui.agents.pending_bulk.accepted": "{count, plural, one {Прийнято # зміну.} few {Прийнято # зміни.} many {Прийнято # змін.} other {Прийнято # зміни.}}",
-	"ui.agents.pending_bulk.unconfirmed": "Підтверджено {accepted} із {total} змін. Перегляньте зміни, що досі очікують, перш ніж повторювати спробу."
+	"ui.agents.pending_bulk.unconfirmed": "Підтверджено {accepted} із {total} змін. Перегляньте зміни, що досі очікують, перш ніж повторювати спробу.",
+	"ui.agents.pending_bulk.approve_untrusted": "Схвалити всі готові зміни, зокрема від ненадійних джерел. У разі сумнівів спочатку перегляньте diff.",
+	"ui.agents.pending_bulk.deny_scope": "Відхилити всі зміни, що досі очікують рішення, зокрема застарілі зміни та зміни від ненадійних джерел.",
+	"ui.agents.pending_bulk.denied": "{count, plural, one {Відхилено # зміну.} few {Відхилено # зміни.} many {Відхилено # змін.} other {Відхилено # зміни.}}",
+	"ui.agents.pending_bulk.deny_unconfirmed": "Відхилено {denied} із {total} змін. Перегляньте зміни, що досі очікують, перш ніж повторювати спробу.",
+	"ui.agents.pending_bulk.untrusted_included": "Включає зміни від ненадійних джерел"
 }

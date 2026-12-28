@@ -789,5 +789,7 @@
 	"ui.chat.pickers.slash.row_slot.fast_off": "معطّل حاليًا",
 	"ui.chat.pickers.slash.row_slot.needs_value": "يحتاج إلى قيمة",
 	"ui.chat.pickers.slash.unknown_command": "أمر غير معروف /{command}. اكتب / لعرض القائمة الكاملة.",
-	"ui.chat.pickers.slash.unknown_command_suggest": "أمر غير معروف /{command}. هل المقصود {suggestions}؟ اكتب / لعرض القائمة الكاملة."
+	"ui.chat.pickers.slash.unknown_command_suggest": "أمر غير معروف /{command}. هل المقصود {suggestions}؟ اكتب / لعرض القائمة الكاملة.",
+	"ui.chat.pickers.usage_view.runout_eta": "للنفاد ~{value}",
+	"ui.chat.pickers.usage_view.runout_hint": "الوقت التقديري من الآن حتى نفاد الحصة بمعدل الاستهلاك الحالي، وليس وقت التجديد"
 }

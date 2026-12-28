@@ -789,5 +789,7 @@
 	"ui.chat.pickers.slash.row_slot.fast_off": "зараз вимкнено",
 	"ui.chat.pickers.slash.row_slot.needs_value": "потрібне значення",
 	"ui.chat.pickers.slash.unknown_command": "Невідома команда /{command}. Введіть /, щоб побачити повний список.",
-	"ui.chat.pickers.slash.unknown_command_suggest": "Невідома команда /{command}. Можливо, ви мали на увазі {suggestions}? Введіть /, щоб побачити повний список."
+	"ui.chat.pickers.slash.unknown_command_suggest": "Невідома команда /{command}. Можливо, ви мали на увазі {suggestions}? Введіть /, щоб побачити повний список.",
+	"ui.chat.pickers.usage_view.runout_eta": "до нуля ~{value}",
+	"ui.chat.pickers.usage_view.runout_hint": "Прогнозований час до вичерпання квоти за поточного темпу споживання, а не час скидання"
 }

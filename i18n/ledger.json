@@ -7887,31 +7887,31 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "7d6dffb2c00b1a6cbeae766d1052651261c5a87254b86d4894f669b66bccd5f2",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "a311103798b5a627875715766393f98eb2a6525503b6d2122555933878ed34f4",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-es",
+					"instance": "ed1c0e133f33-timeline-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-es.json",
-					"receipt_sha256": "dc0ae78db2dc8427b0e70bb06fb1211588f8be1bee71ba6e77cec673e2e01946",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (es); English source + context sidecars, glossary, es style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-es.json",
+					"receipt_sha256": "216ada77db1789be3b8da7a83e8e5c75775875a4eb8472105af0b136133b3c25",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (es) at e9ca4a3b: en + context sidecars, glossary, es style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -7959,6 +7959,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "7d6dffb2c00b1a6cbeae766d1052651261c5a87254b86d4894f669b66bccd5f2",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-es.json",
+							"receipt_sha256": "dc0ae78db2dc8427b0e70bb06fb1211588f8be1bee71ba6e77cec673e2e01946",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (es); English source + context sidecars, glossary, es style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -8254,31 +8278,32 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "25fb8a92114f671bc877b0e9c9fa8d275e59f9e74d8844da678521a769b9186d",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "cb44c991c669e24f803a0810d75933c325808bb8992c0ff0716c52bcc9a4dc5f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-es",
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-es",
+					"instance": "i18n-auditor-runout-e2be7ca2-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-es.json",
-					"receipt_sha256": "89259c7299b6f14284be811888383ac49cbb13eb483f846de50ea67ad980a51e",
-					"scope": "Nine-key PR #2723 delta (es): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and es style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): tú register, Gasto matches analytics & OpenRouter verbatim, /día & /mes match vault, ICU/placeholders & NFC verified. Receipt 74e8063c46eb-rr-es."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-es.json",
+					"receipt_sha256": "154b307ac73ca98dc8fb11ef07f9733b147196896098c32754383fd1613e36b0",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 85.80px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -8556,6 +8581,30 @@
 							"receipt_sha256": "7c77992b684d32fce747e97767a2bf1187ae4cf24eb8ec784bfa1930c6470550",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (384.78/217.35). NIT: 'tambien' dropped from set_current_default to fit; action intact."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "25fb8a92114f671bc877b0e9c9fa8d275e59f9e74d8844da678521a769b9186d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-es.json",
+							"receipt_sha256": "89259c7299b6f14284be811888383ac49cbb13eb483f846de50ea67ad980a51e",
+							"scope": "Nine-key PR #2723 delta (es): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and es style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): tú register, Gasto matches analytics & OpenRouter verbatim, /día & /mes match vault, ICU/placeholders & NFC verified. Receipt 74e8063c46eb-rr-es."
 						}
 					],
 					"status": "audited"
@@ -31387,31 +31436,31 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "4fcd59bf6205c6f45f4c85d6a4942a39e4288278ed5d5cc71894286f0ee46893",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "da889c4621965c621d147ee2a90862ff7e13414b3f8fddc114e502bb78e4ea0c",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-fr",
+					"instance": "ed1c0e133f33-timeline-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-fr.json",
-					"receipt_sha256": "529e2081d30a899bdc2b89ff3f43f3a91c77ccc8e3c5dd8f780700d4fd0a75ed",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (fr); English source + context sidecars, glossary, fr style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-fr.json",
+					"receipt_sha256": "eae4ad8c5014c04584198977a8998a38e0541cc45aee10971a5fc81924e643ed",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (fr) at e9ca4a3b: en + context sidecars, glossary, fr style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -31459,6 +31508,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "4fcd59bf6205c6f45f4c85d6a4942a39e4288278ed5d5cc71894286f0ee46893",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-fr.json",
+							"receipt_sha256": "529e2081d30a899bdc2b89ff3f43f3a91c77ccc8e3c5dd8f780700d4fd0a75ed",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (fr); English source + context sidecars, glossary, fr style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -31754,31 +31827,32 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "6d33a220ae93bd008b618e4ea2ac3bc3a44ac4d6dfd6c8b5c3db5b9e55331760",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "38c466911ca62881a6d8b214390c0e8941347f02275a4c617c76f8e4f5b01223",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Remediated 2 MINOR orthography findings (Éstimé -> Estimé in usage_view.run_rate_key_hint and run_rate_account_hint) from audit 74e8063c46eb-rr-fr; other keys unchanged. Awaiting independent i18n-auditor re-audit."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-fr",
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "641015b900fc-rr2-fr",
+					"instance": "i18n-auditor-runout-e2be7ca2-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/641015b900fc-rr2-fr.json",
-					"receipt_sha256": "407b1e7e2fb68ca333c6722aaf4b1b0bb2820023006bb64ceaafe38a8969d95e",
-					"scope": "Re-audit of 2 corrected fr run_rate_*_hint values (delta from 74e8063c46eb-rr-fr)",
-					"note": "Re-audit clean: 'Estimé' (not 'Éstimé') verified in run_rate_key_hint and run_rate_account_hint; meaning vs en source, vous register, U+2019 apostrophe, NFC, 0-placeholder parity OK. 0 blocker, 0 major, 0 minor, 0 nit. Receipt 641015b900fc-rr2-fr."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-fr.json",
+					"receipt_sha256": "e2c466074e093b53d4c9b3f8b49a00d9b435eb4fdfdd884ceb68cbbdfb10a6cf",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 79.20px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -32175,6 +32249,30 @@
 							"receipt_sha256": "974687ff34c2c9180974c6bf216ef9f9c2c4cb8c040409f3b7c55887d92f6fd4",
 							"scope": "Nine-key PR #2723 delta (fr): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and fr style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
 							"note": "2 MINOR orthography: 'Éstimé' -> 'Estimé' in run_rate_key_hint & run_rate_account_hint (stray acute on initial E; meaning/vous register intact). 0 BLOCKER/MAJOR; ICU/placeholders, NFC, key_spend verbatim, /jour & /mois OK. Receipt 74e8063c46eb-rr-fr."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "6d33a220ae93bd008b618e4ea2ac3bc3a44ac4d6dfd6c8b5c3db5b9e55331760",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "641015b900fc-rr2-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/641015b900fc-rr2-fr.json",
+							"receipt_sha256": "407b1e7e2fb68ca333c6722aaf4b1b0bb2820023006bb64ceaafe38a8969d95e",
+							"scope": "Re-audit of 2 corrected fr run_rate_*_hint values (delta from 74e8063c46eb-rr-fr)",
+							"note": "Re-audit clean: 'Estimé' (not 'Éstimé') verified in run_rate_key_hint and run_rate_account_hint; meaning vs en source, vous register, U+2019 apostrophe, NFC, 0-placeholder parity OK. 0 blocker, 0 major, 0 minor, 0 nit. Receipt 641015b900fc-rr2-fr."
 						}
 					],
 					"status": "audited"
@@ -55248,31 +55346,31 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "7c090ca5a4fe8f2aa911a7757648afec2cbe37c98f1b9eb41260a5f06005328c",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "667a6140cb96af098910078fcf59d26256d9aadb1ae40f142ba1af71ffd8a825",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-hi",
+					"instance": "ed1c0e133f33-timeline-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-hi.json",
-					"receipt_sha256": "c565df2d39061dd00fdff23b9ecd108b88059fb7eefbb79709301850bef7b2f3",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (hi); English source + context sidecars, glossary, hi style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-hi.json",
+					"receipt_sha256": "67f3d98d918d1b0467f0e09e1e2a418a9f132686de4a47795a2b1150b42234c5",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (hi) at e9ca4a3b: en + context sidecars, glossary, hi style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -55320,6 +55418,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "7c090ca5a4fe8f2aa911a7757648afec2cbe37c98f1b9eb41260a5f06005328c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-hi.json",
+							"receipt_sha256": "c565df2d39061dd00fdff23b9ecd108b88059fb7eefbb79709301850bef7b2f3",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (hi); English source + context sidecars, glossary, hi style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -55615,31 +55737,32 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "453c4652cf25a3ffc7f3a4ed3be17d734437458a2bf3ee4335ed5d4bbc59bfbd",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "cc30b804492377c97c5c65fb0818179bacfc9375905d5529dc3f3d7b82ed778a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-hi",
+				"note": "Translated 2 new usage_view quota run-out keys; '~{value} में समाप्त' uses locale {value} में postposition order and fits 104px (~92px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-hi",
+					"instance": "i18n-auditor-runout-e2be7ca2-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-hi.json",
-					"receipt_sha256": "f200fd3ccc3204c8bb7fcc692e0262448c40907e90f37adfdacae1d413779b47",
-					"scope": "Nine-key PR #2723 delta (hi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and hi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): खर्च की दर explicit rate, उपयोग glossary, Danda । & ASCII comma per hi.md, कुंजी का खर्च verbatim, /दिन & /माह match vault. Receipt 74e8063c46eb-rr-hi."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-hi.json",
+					"receipt_sha256": "3776aeb37725fb67d2202df2716e9f9fd347e3d34b401f07f14531c7b0afc735",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.20px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -55988,6 +56111,30 @@
 							"receipt_sha256": "77718f27c16338405ccec5ac4f2e954cc987c62fe924660ce78abac939138202",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Unchanged since b5bf30f79c; re-measured 245.84/138.88 px against the narrower 396/228 px switch-row label boxes. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "453c4652cf25a3ffc7f3a4ed3be17d734437458a2bf3ee4335ed5d4bbc59bfbd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-hi.json",
+							"receipt_sha256": "f200fd3ccc3204c8bb7fcc692e0262448c40907e90f37adfdacae1d413779b47",
+							"scope": "Nine-key PR #2723 delta (hi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and hi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): खर्च की दर explicit rate, उपयोग glossary, Danda । & ASCII comma per hi.md, कुंजी का खर्च verbatim, /दिन & /माह match vault. Receipt 74e8063c46eb-rr-hi."
 						}
 					],
 					"status": "audited"
@@ -78680,31 +78827,31 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "37121967494bb0515b936681aadadda77ebaede31145e7d4eadcb8795cd3d653",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "f4174a3e160a85b95661f57687e7c2d253f45e2c9788e163a1b6c47c21f4568f",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-ru",
+					"instance": "ed1c0e133f33-timeline-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ru.json",
-					"receipt_sha256": "0a9c05739692436d721ce8fd788abc2946d857574036d8b2ac4ce37b10a18c82",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ru); English source + context sidecars, glossary, ru style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-ru.json",
+					"receipt_sha256": "9730b49742fd243bfcb82f9a6e3775e157025ff12955c42b3cf832e48154d68c",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ru) at e9ca4a3b: en + context sidecars, glossary, ru style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -78752,6 +78899,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "37121967494bb0515b936681aadadda77ebaede31145e7d4eadcb8795cd3d653",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ru.json",
+							"receipt_sha256": "0a9c05739692436d721ce8fd788abc2946d857574036d8b2ac4ce37b10a18c82",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ru); English source + context sidecars, glossary, ru style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -79047,31 +79218,32 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "66118134ce4e174d2e29a1c1e30e19fa8c7d28b81be7045fac126984e84fd7e7",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "56d9b15454f49abf2e21ca3975bd0ce1da0842f32ee176bb8633df2b2654b437",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-ru",
+				"note": "Translated 2 new usage_view quota run-out keys; compact 'до нуля ~' lead-in sized for 104px mono ('исчерпан ~' is 106px). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-ru",
+					"instance": "i18n-auditor-runout-e2be7ca2-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-ru.json",
-					"receipt_sha256": "6c1cc42c4496fef67ea9f447b5d1501331870ba5ecc6ace55b25f63c54404479",
-					"scope": "Nine-key PR #2723 delta (ru): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ru style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): темп расходов idiomatic, /день & /мес. match vault verbatim, Ваш label-initial case OK & вашего lowercase, lowercase вы rules followed. Receipt 74e8063c46eb-rr-ru."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ru.json",
+					"receipt_sha256": "d59a695e284013448fcb08c6e79e6e4adc1c71ecfef25680c69208d65bffda50",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -79422,6 +79594,30 @@
 							"receipt_sha256": "9edbc512f0f5defcaee18988d4a7d8fce7a4c5d050e7e78cb7a0ab48edaac422",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c) and the es/fr/ru label-fit fix (70b605b56c) for set_current_default/set_default_compact; both re-measured against the 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Re-audit after 70b605b56c: both labels fit 396/228 px (388.88/223.94). NIT: 'Takzhe' (also) dropped from set_current_default to fit; action intact."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "66118134ce4e174d2e29a1c1e30e19fa8c7d28b81be7045fac126984e84fd7e7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-ru.json",
+							"receipt_sha256": "6c1cc42c4496fef67ea9f447b5d1501331870ba5ecc6ace55b25f63c54404479",
+							"scope": "Nine-key PR #2723 delta (ru): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ru style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): темп расходов idiomatic, /день & /мес. match vault verbatim, Ваш label-initial case OK & вашего lowercase, lowercase вы rules followed. Receipt 74e8063c46eb-rr-ru."
 						}
 					],
 					"status": "audited"
@@ -102216,31 +102412,31 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "80ae4651d6ab92e8a0c8729b344a298200b372b11c822821f3713af48f42a0c4",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "362464e4ce9c064f3404656305b81ec48bc85c0a458a6f3d0f4640d73f021872",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-ur",
+					"instance": "ed1c0e133f33-timeline-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ur.json",
-					"receipt_sha256": "b0ff930e6884398574a1742089c4deb5e4e5c38aae56941540e8c3412ab6216b",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ur); English source + context sidecars, glossary, ur style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-ur.json",
+					"receipt_sha256": "692ba5c3ecc735d7a0f7214468c2265fd7df7acfdefca21ab5935bac1269f63b",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ur) at e9ca4a3b: en + context sidecars, glossary, ur style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -102288,6 +102484,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "80ae4651d6ab92e8a0c8729b344a298200b372b11c822821f3713af48f42a0c4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-ur.json",
+							"receipt_sha256": "b0ff930e6884398574a1742089c4deb5e4e5c38aae56941540e8c3412ab6216b",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (ur); English source + context sidecars, glossary, ur style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -102583,31 +102803,32 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "8fa4cabff56f4af56d857ed01ea71812ecc8a36d64d74981ce6ef87ae4f6eb41",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "192f76af45ab8aa3f2a508dd0a8d5267e254d91d2d0e50eea4c29ec0f72c2b72",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-ur",
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-ur",
+					"instance": "i18n-auditor-runout-e2be7ca2-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-ur.json",
-					"receipt_sha256": "89a4486513b0e70d357db87c24218f210f3d6144a34f23b521be90b49458780f",
-					"scope": "Nine-key PR #2723 delta (ur): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ur style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): اوسط روزانہ خرچ matches sidecar 'average daily spend rate' + روزانہ خرچ; ، and ۔ per ur.md; zero manual bidi; translate()+fribidi RTL order OK. Receipt 74e8063c46eb-rr-ur."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ur.json",
+					"receipt_sha256": "2c3572d181e0bfe040da4bcd96609ecad670eb6a6995de378dc22af04d0a6d3f",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -102958,6 +103179,30 @@
 							"receipt_sha256": "8a7ecf1f309ceb4d9f28db2d8dd68ec93607e73f52a6d8f1d990c0dfd6e0d902",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Unchanged since b5bf30f79c; re-measured 293.80/174.09 px against the narrower 396/228 px switch-row label boxes. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "8fa4cabff56f4af56d857ed01ea71812ecc8a36d64d74981ce6ef87ae4f6eb41",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-ur.json",
+							"receipt_sha256": "89a4486513b0e70d357db87c24218f210f3d6144a34f23b521be90b49458780f",
+							"scope": "Nine-key PR #2723 delta (ur): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ur style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): اوسط روزانہ خرچ matches sidecar 'average daily spend rate' + روزانہ خرچ; ، and ۔ per ur.md; zero manual bidi; translate()+fribidi RTL order OK. Receipt 74e8063c46eb-rr-ur."
 						}
 					],
 					"status": "audited"
@@ -125672,31 +125917,31 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "b363029a4d98e917da743a15fbe614af58ac4098a5aed0da258c7272fd9fbd81",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "f1013818da035db3e0280813df86bb546c1c38d7109c90d69eac2989e951d904",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-vi",
+					"instance": "ed1c0e133f33-timeline-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-vi.json",
-					"receipt_sha256": "1dea558e55e4ffa5e80f4078de4d5660a034a31dfbe53c0079faf0bb7f51fcf6",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (vi); English source + context sidecars, glossary, vi style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-vi.json",
+					"receipt_sha256": "bc5712451414f6a272161f5d38623b47ac0353aed5cec7d8ea175e63152add06",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (vi) at e9ca4a3b: en + context sidecars, glossary, vi style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -125744,6 +125989,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "b363029a4d98e917da743a15fbe614af58ac4098a5aed0da258c7272fd9fbd81",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-vi.json",
+							"receipt_sha256": "1dea558e55e4ffa5e80f4078de4d5660a034a31dfbe53c0079faf0bb7f51fcf6",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (vi); English source + context sidecars, glossary, vi style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -126039,31 +126308,32 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "58233a28f1c036101c5f6dc3d7fe012e69da3c5342941134376bb531498d3825",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "803056fb7cfaae5cb5ec34d5b80a049881b53045d39cc722d3b4c2b756aa8d50",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-vi",
+				"note": "Translator audit remediation: applied auditor-verified capitalization fix for runout_hint."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-vi",
+					"instance": "i18n-auditor-runout-e2be7ca2-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-vi.json",
-					"receipt_sha256": "f990168150131fbab431f226eb7a1a8a9fd15be7c5bb6ae6b8e5d9df825b8666",
-					"scope": "Nine-key PR #2723 delta (vi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and vi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): Chi tiêu matches OpenRouter card verbatim, NFC + khóa tone-mark rule OK, lượng sử dụng glossary, /ngày & /tháng match vault. Receipt 74e8063c46eb-rr-vi."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-vi.json",
+					"receipt_sha256": "8323174b4037a4916f4b9124e1561bdb9229b6664f1e701ef81a016257166d0c",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -126430,6 +126700,30 @@
 							"receipt_sha256": "21f5de4252a7b8a1a164f8bb7550217bddfa6cd5415d49fb96e0589d1d6e5f51",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Unchanged since b5bf30f79c; re-measured 378.49/207.22 px against the narrower 396/228 px switch-row label boxes. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "58233a28f1c036101c5f6dc3d7fe012e69da3c5342941134376bb531498d3825",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-vi.json",
+							"receipt_sha256": "f990168150131fbab431f226eb7a1a8a9fd15be7c5bb6ae6b8e5d9df825b8666",
+							"scope": "Nine-key PR #2723 delta (vi): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and vi style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): Chi tiêu matches OpenRouter card verbatim, NFC + khóa tone-mark rule OK, lượng sử dụng glossary, /ngày & /tháng match vault. Receipt 74e8063c46eb-rr-vi."
 						}
 					],
 					"status": "audited"
@@ -149876,31 +150170,31 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "0e7399b9d48308ebd866e7ab26547d3a29ec11e98703b9e70fb4e8a40f28b152",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "c2c7cbc568b7d6c302c652319328a0ce85e5e0860ea9056f6d7e6bd65962e631",
 			"translator": {
-				"agent": "coder",
-				"model": "openai/gpt-6.2-sol",
-				"date": "2026-11-30",
-				"note": "Axis delta translated by coder session cd6216746373 and independently audited by reviewer session 3502a24913f3; same served model, no fallback."
+				"agent": "i18n-translator",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-12-24",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "e3c0d1490d0b-inline-chart-zh-cn",
+					"instance": "ed1c0e133f33-timeline-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-zh-cn.json",
-					"receipt_sha256": "7b049e17269edfac1a95e57ad07784223eff5d4ddee5a262d83a7cb745d16ce0",
-					"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (zh-CN); English source + context sidecars, glossary, zh-CN style guide, shipped chart and image-action precedents; zero findings.",
-					"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-zh-CN.json",
+					"receipt_sha256": "6f03ea10560d72f12f18cd5f657f9fff32cbfcb5efdbe6192f10ef5df4c12bac",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (zh-CN) at e9ca4a3b: en + context sidecars, glossary, zh-CN style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -149948,6 +150242,30 @@
 							"receipt": "i18n/receipts/3502a24913f3.json",
 							"receipt_sha256": "c7cf19fc69addee0eeb0788d8acfe5620a9733ac2f68a84ebc419ee7413f3e25",
 							"scope": "Three axis disclosure keys: axis_break, axis_range, named_axis_range"
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "0e7399b9d48308ebd866e7ab26547d3a29ec11e98703b9e70fb4e8a40f28b152",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-12-24",
+							"result": "clean",
+							"instance": "e3c0d1490d0b-inline-chart-zh-cn",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3c0d1490d0b-inline-chart-zh-cn.json",
+							"receipt_sha256": "7b049e17269edfac1a95e57ad07784223eff5d4ddee5a262d83a7cb745d16ce0",
+							"scope": "Delta audit of the 5 added ui.chat.inline_chart.* keys at b72b3ae8e0 (zh-CN); English source + context sidecars, glossary, zh-CN style guide, shipped chart and image-action precedents; zero findings.",
+							"note": "Independent auditor, read-only; prior audits archived under superseded by the byte re-pin; existing keys byte-identical to base dcf61b5274."
 						}
 					],
 					"status": "audited"
@@ -150243,31 +150561,32 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "4c94cb64a56b6ed8efe9074e1a842f2b7013c0f6a3eaaad2c22b710a59a9a839",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "ebae7e7058839c530f6d4d8b257ef69fd407d08aa973cfc150d8071017b12395",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-zh-CN",
+				"note": "Translated 2 new usage_view quota run-out keys; '~{value}后耗尽' matches locale {countdown}后… pattern and fits 104px (~79px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-zh-CN",
+					"instance": "i18n-auditor-runout-e2be7ca2-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-zh-CN.json",
-					"receipt_sha256": "2ba1fa407283058cb744ce084aa252c00537e8ea0cd2fb94c819574aaa69349a",
-					"scope": "Nine-key PR #2723 delta (zh-CN): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and zh-CN style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): compact 日均/月均支出速率 per sidecar, 你 register, no spaces around Latin API per guide, 密钥支出 verbatim, 。 on sentences only. Receipt 74e8063c46eb-rr-zh-CN."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-zh-CN.json",
+					"receipt_sha256": "e41af4b04b1792023aef1c5c482a5213e9c3078e9258f5f7815a0f1870b38919",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 79.93px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -150634,6 +150953,30 @@
 							"receipt_sha256": "e16c5f170a36d5fe668a0aa180cca91d6220e56d3690666830a7720ff8b5c4a4",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys (b5bf30f79c), unchanged since; re-measured against the narrower 396/228 px switch-row label boxes (system-ui 14px/400).",
 							"note": "Unchanged since b5bf30f79c; re-measured 214.74/120.80 px against the narrower 396/228 px switch-row label boxes. No findings."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "4c94cb64a56b6ed8efe9074e1a842f2b7013c0f6a3eaaad2c22b710a59a9a839",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-zh-CN.json",
+							"receipt_sha256": "2ba1fa407283058cb744ce084aa252c00537e8ea0cd2fb94c819574aaa69349a",
+							"scope": "Nine-key PR #2723 delta (zh-CN): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and zh-CN style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): compact 日均/月均支出速率 per sidecar, 你 register, no spaces around Latin API per guide, 密钥支出 verbatim, 。 on sentences only. Receipt 74e8063c46eb-rr-zh-CN."
 						}
 					],
 					"status": "audited"
@@ -166712,212 +167055,569 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "589a23deea2feccfc6d7c32a5a99e5020a0ccabcb509dcfebfb72f65f2d45a75",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "30600459d8cb0b0e073d1ceb729d353d7ea3ab7b34591a507f71026b594ab3a3",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "60d5705c2d44-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/60d5705c2d44-fr.json",
+					"receipt_sha256": "90b22e1d2bbc0a1c15a3ec614d226da8d6131f8557d9e0f4cf493433dc83a1bb",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "589a23deea2feccfc6d7c32a5a99e5020a0ccabcb509dcfebfb72f65f2d45a75",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "e88ef9c066d414b4ec88e378a4113ea0065a464549f7175699949befd0fd7a21",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "f314c89e1bc9-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/f314c89e1bc9-fr.json",
+							"receipt_sha256": "315f19c8cc9f41b3ef97fcb5feb768cdcfeffa819037a6a5ef378baa84a09bd1",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "b760dcaee6d7ad9652d028bc3cf6774c6f5f487bd7eeb9ac6a0d83d891b886d7",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "3dadeb23d6e53639156b386cdba91d56c0825d7b599edaefde4d27de703f6a00",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "8d83c7776d06-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/8d83c7776d06-es.json",
+					"receipt_sha256": "6584ce6732da8e6ed9eac7cf6d298cec06a80cfcbc38163263d7a19fd6b9b849",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "b760dcaee6d7ad9652d028bc3cf6774c6f5f487bd7eeb9ac6a0d83d891b886d7",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "008efa434488003186ccb34a8daeb93fa8238acfec09863aa9cbb58e0af06ca3",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "072c7db2a4f9-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/072c7db2a4f9-es.json",
+							"receipt_sha256": "da65f338b1310a9b9e69206d39a444b3fe88509c23b27072cf295d78e5fe11cb",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "9f09319f487cd6df6f2848a3b9df31407d10845e8cfb2c9015dee59fb3997284",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "c46ce561309df525f2d0ae42b47e96e6a8b212f6740c9f71155d3b31e955ceb5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "e6b468939751-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/e6b468939751-zh-CN.json",
+					"receipt_sha256": "684585072c32736326f0e3d6c60a212c4b52dc7774ed3e4e2f4d60d48cc85f24",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "9f09319f487cd6df6f2848a3b9df31407d10845e8cfb2c9015dee59fb3997284",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "39275c297e5b8365fa2adf49257817e7e6dee801bb9f9524b3711fc6431cc42e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "46875fd77a20-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/46875fd77a20-zh-CN.json",
+							"receipt_sha256": "7fb8dbf6c67fdb85ad619f5848d2f172f100e897b99a57df8be3d2832f557e48",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "c7037352b22588b1fc0aae8c0588bffa9c5d156a37b68fc0b6c18af7a6d1880e",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "828444827f21f6c13e09ec1e74d4f313490b5e5e0db5b8074932fd2faa9b8440",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "1d1521fcc4b7-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/1d1521fcc4b7-ru.json",
+					"receipt_sha256": "aff77cc2ee277c69ab289ee5fc3bb77ab19067e357e0746808a0a379492ecdb2",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "c7037352b22588b1fc0aae8c0588bffa9c5d156a37b68fc0b6c18af7a6d1880e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "b1d705bc7422b2ecadffb34c908fbff3c0ef18cdbc9176779cd27ff2ecc8188d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "7abaf5af708c-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/7abaf5af708c-ru.json",
+							"receipt_sha256": "683e4c8124b2fcbb3e0b14fee72c95e28ab885f6a9f9d256a2adb719699f6a69",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "c9120c1ffdbbbe13726c2ff13293849c0b0b2cd3e22458896f860f24cd1ada7b",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "bccf04810e7a64c40c7cba3b0da3c9c5a0de2101f05428e08430e94d0680032f",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "41cc3964f603-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/41cc3964f603-vi.json",
+					"receipt_sha256": "19556e432c05f6034af475de3b3b2c1d56d4479ed8e07599464d08e40317c7c9",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "c9120c1ffdbbbe13726c2ff13293849c0b0b2cd3e22458896f860f24cd1ada7b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "6adb5f7517f60725d012d7e7c9085d8933e597f011afee6eb0ab2970c276144a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "cf57e66038ce-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/cf57e66038ce-vi.json",
+							"receipt_sha256": "a0af4396118453ee0329692d74dcd3f91def7ba7945738e96eab7bf7d8989ed7",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "55a454544a402c80f5c93c880b88cc804ed3a71e4e3a76c200cc88e8630538dc",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "9bad0e89196c55c48ce7f165cafd6462d2802ada271049d859477a2c22f45d27",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "90a871cf7c85-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/90a871cf7c85-ur.json",
+					"receipt_sha256": "ad5c4588bedfc97039c222657ee54612ab4dd7018a0b0bb06589b1658c96f3c9",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "55a454544a402c80f5c93c880b88cc804ed3a71e4e3a76c200cc88e8630538dc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "ec55839465da7fbeb057dadc1a675e954366b1bd7b849893a40c854d8c0fab75",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "112979aa8666-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/112979aa8666-ur.json",
+							"receipt_sha256": "e6a3b84f490dc65a19d7b2a6ca9a37c3427cfd4d8a9559e529bf4d04de48250a",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "61718d7e7e9fc2e693797e6a8b90a9804d1deed8ea5df49c49008d997fe68d6b",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "c6017273c2939021adb3d8ab4bff6f5e6b09e1a01fa8c4b02605ebc568818cc9",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openai/gpt-6.3-astra",
-				"date": "2026-12-17"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openai/gpt-6.3-astra",
-					"date": "2026-12-17",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "b7e9a82a10f0",
+					"instance": "a25c745a891e-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/b7e9a82a10f0.json",
-					"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
-					"scope": "All five new pending approval batch controls and feedback messages."
+					"receipt": "i18n/receipts/a25c745a891e-hi.json",
+					"receipt_sha256": "497adb52ea0b283044a3226c8f7253b6f55e8ebda340d8c7bdc381a3f1fe4717",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "61718d7e7e9fc2e693797e6a8b90a9804d1deed8ea5df49c49008d997fe68d6b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openai/gpt-6.3-astra",
+							"date": "2026-12-17",
+							"result": "clean",
+							"instance": "b7e9a82a10f0",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/b7e9a82a10f0.json",
+							"receipt_sha256": "ade0f834f9b6d1ad7df3fcba5e8d2e4b98274b535f5c3627030cdf41296723ed",
+							"scope": "All five new pending approval batch controls and feedback messages."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "aa7eb60a48e82b15a03e7c1fc992d4bdf2d4134003b9c1d50727a4d3d053388c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "4f294b1115c4-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/4f294b1115c4-hi.json",
+							"receipt_sha256": "7d27ad9c5a9b86fb47ddca33db4ecaefdbc17efa06b7f6512048435dcec39e3e",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
@@ -168412,29 +169112,31 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "de38531104e9081dd4bcc99281e7ac365b07496356fc2410bfcdc50e33d4379b",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "8c7770f5528df0cc25ace273b3886b4d3b4a1b5e11d8f43c3dba5fc3e469b9b5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_agents_pending_bulk",
+					"instance": "602d7caaf348-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_agents_pending_bulk.json",
-					"receipt_sha256": "ea6536e7d803f4b1ed11aaea63e0a5b249b8fac84524579510a848b0fa2a2d5d",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 12e585e24412… certified by d500b4018780-ui-ar-ui_agents_pending_bulk.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/602d7caaf348-ar.json",
+					"receipt_sha256": "ae46a53ee75c5325a612a009038a3fe43c320cd90d2b5d04ec72f6dfbe4aa257",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
 			"status": "audited",
@@ -168458,6 +169160,53 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_agents_pending_bulk.json",
 							"receipt_sha256": "1d0368e06b885d8ad2b5aa0f715b75a3ad6d9cd2a42ec75165f87cf8e7813d80",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "de38531104e9081dd4bcc99281e7ac365b07496356fc2410bfcdc50e33d4379b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_agents_pending_bulk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_agents_pending_bulk.json",
+							"receipt_sha256": "ea6536e7d803f4b1ed11aaea63e0a5b249b8fac84524579510a848b0fa2a2d5d",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 12e585e24412… certified by d500b4018780-ui-ar-ui_agents_pending_bulk.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "3559987f57465c837ffa959ee42da93a569d1899839069dead584e17fc726e2a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "22c09a626077-ar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/22c09a626077-ar.json",
+							"receipt_sha256": "9b50176537b4897ca605f6c9da87a0b02b9fc7e656c2e9ee0e053b0c5a58b728",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
 						}
 					],
 					"status": "audited"
@@ -171286,29 +172035,31 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "1b6655259bf9555852ec5bf78ce3528b4fed64df2ccd82bcb7205f2e5e0b273d",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "1d54b515b4ada3adc3f2acfd84236c0088fc7da6832d2baec056009ab887b8e5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_chat_inline_chart",
+					"instance": "ed1c0e133f33-timeline-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_inline_chart.json",
-					"receipt_sha256": "b6a7fdc20ea0c9ac70a9040243f077ba4e4b5befb5dc5b315bdfcf6bd11c16e0",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 8f97c0aa11bd… certified by d500b4018780-ui-ar-ui_chat_inline_chart.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-ar.json",
+					"receipt_sha256": "fe2b97e2f71c4a1c9dbe5f9dd683fee26c9df1a51c8e3ccf99964c7cbea08e9a",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ar) at e9ca4a3b: en + context sidecars, glossary, ar style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -171332,6 +172083,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_chat_inline_chart.json",
 							"receipt_sha256": "7ed9adc72fe86b4cc6ed10c9221c2846559c0e8622d55afa5c3f58b21a9f8846",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "1b6655259bf9555852ec5bf78ce3528b4fed64df2ccd82bcb7205f2e5e0b273d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_chat_inline_chart",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_inline_chart.json",
+							"receipt_sha256": "b6a7fdc20ea0c9ac70a9040243f077ba4e4b5befb5dc5b315bdfcf6bd11c16e0",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 8f97c0aa11bd… certified by d500b4018780-ui-ar-ui_chat_inline_chart.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -171726,31 +172500,32 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "d0a66bb8c0d2b1bcef40efb037c1464a3c736b393840d15f9f60b524b9e71774",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "ea126113f34b8d90c42a5a9fafe229519707fc89a079f435f02abec3417fac11",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-ar",
+				"note": "Translator audit remediation: applied auditor-verified replacement for runout_eta."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-ar",
+					"instance": "i18n-auditor-runout-e2be7ca2-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-ar.json",
-					"receipt_sha256": "d8660b308af77d2620f1c7527e8d1c296b856967207aeb677194c29a8c36a0ab",
-					"scope": "Nine-key PR #2723 delta (ar): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ar style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): معدل & التقديرية match corpus + agreement, ـك gender-neutral, مفتاح API هذا per 14 corpus precedents, ، & '.' per ar.md, translate()+fribidi OK. Receipt 74e8063c46eb-rr-ar."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ar.json",
+					"receipt_sha256": "6dfb8f72bdc20992661ec5465739262f050c8b18d08daf0cbe0dbcfe081e80b1",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -171821,6 +172596,30 @@
 							"receipt_sha256": "871f016e6f1fdcd591c2b97b942814ed5abc6234df45cc1e7a88acd551a03b2b",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
 							"note": "Clean: placeholders, ar CLDR plural arms (zero/one/two/few/many/other), NFC, no manual bidi controls, U+060C comma, key parity/order verified; labels 295.80/184.95 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "d0a66bb8c0d2b1bcef40efb037c1464a3c736b393840d15f9f60b524b9e71774",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-ar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-ar.json",
+							"receipt_sha256": "d8660b308af77d2620f1c7527e8d1c296b856967207aeb677194c29a8c36a0ab",
+							"scope": "Nine-key PR #2723 delta (ar): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ar style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): معدل & التقديرية match corpus + agreement, ـك gender-neutral, مفتاح API هذا per 14 corpus precedents, ، & '.' per ar.md, translate()+fribidi OK. Receipt 74e8063c46eb-rr-ar."
 						}
 					],
 					"status": "audited"
@@ -180250,29 +181049,31 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "876967f3ce555143a6ba2608c40832d08ecc20faf441432576a8cf8d5e19e2b5",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "c263529f3c4e8f8d690a84b5d82ce4fa83ff154ca3b55b9715cb7f674d689424",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_agents_pending_bulk",
+					"instance": "6584b5f8caf0-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_agents_pending_bulk.json",
-					"receipt_sha256": "b507aee715adccff0c210c30f5f3f3d81d636f1257c89d298b9c1197e210a0b3",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 99d7307a9ba0… certified by d500b4018780-ui-ko-ui_agents_pending_bulk.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/6584b5f8caf0-ko.json",
+					"receipt_sha256": "039217008ef810dea85f2f2e5157678fe6b252c5ac61df26f6c6ab0cfec3168b",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
 			"status": "audited",
@@ -180296,6 +181097,53 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_agents_pending_bulk.json",
 							"receipt_sha256": "29c4991aea66a0f6be6c87ff5eaffb614535c784fd45e6b8d66c9a4fa647c7f3",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "876967f3ce555143a6ba2608c40832d08ecc20faf441432576a8cf8d5e19e2b5",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_agents_pending_bulk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_agents_pending_bulk.json",
+							"receipt_sha256": "b507aee715adccff0c210c30f5f3f3d81d636f1257c89d298b9c1197e210a0b3",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 99d7307a9ba0… certified by d500b4018780-ui-ko-ui_agents_pending_bulk.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "5912765b86142f5f79c1c105d28412778e08d12dd9efb238e97e980b3afd1eaf",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "efe7cd27c144-ko",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/efe7cd27c144-ko.json",
+							"receipt_sha256": "e5fa64870509124fb22ccc5355d1c78034bdd567306be59ea3401556a0b6fbf3",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
 						}
 					],
 					"status": "audited"
@@ -183117,29 +183965,31 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "2a3ae6a6e321127d5ef9ff2c9ff3da787b7c5bd4c056fdd37d3920981d9ad423",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "1b630e3732c323058d9cebe5380f68a0f342e4189ae81927d4f8b2eb6b276556",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_chat_inline_chart",
+					"instance": "ed1c0e133f33-timeline-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_inline_chart.json",
-					"receipt_sha256": "8abb7061a502928b6d0a0224551c2a1f898d51053c106965b950ab3ffa335d53",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 88a535ab388a… certified by d500b4018780-ui-ko-ui_chat_inline_chart.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-ko.json",
+					"receipt_sha256": "7547238b66c284b0d266dc921e01c0997fc77b91efe15697cd75b7f5adaeed7c",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ko) at e9ca4a3b: en + context sidecars, glossary, ko style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -183163,6 +184013,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_chat_inline_chart.json",
 							"receipt_sha256": "515a12869e518e9a6a4314607d8357f01aaccfe4c1d4d13f529dc378584ddc2b",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "2a3ae6a6e321127d5ef9ff2c9ff3da787b7c5bd4c056fdd37d3920981d9ad423",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_chat_inline_chart",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_inline_chart.json",
+							"receipt_sha256": "8abb7061a502928b6d0a0224551c2a1f898d51053c106965b950ab3ffa335d53",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 88a535ab388a… certified by d500b4018780-ui-ko-ui_chat_inline_chart.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -183557,31 +184430,32 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "93392bd643e877af85eb09693d983d1eeb2b5caa097466dab433ed7ea6b82a5b",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "5c44339ea5f791d4e8731df1f4b3cf08592da5a6f6d127c7d0796c340b95550d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-ko",
+				"note": "Translated 2 new usage_view quota run-out keys; '~{value} 후 소진' matches {time} 후 pattern and fits 104px (~88px at 12d18h). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
-					"result": "clean-with-findings",
-					"instance": "74e8063c46eb-rr-ko",
+					"date": "2026-12-27",
+					"result": "clean",
+					"instance": "i18n-auditor-runout-e2be7ca2-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-ko.json",
-					"receipt_sha256": "9d7ad4cb7d86e9a6f6cbb7a0159ca23a98e5f81e21ca15301c60983cca59b81a",
-					"scope": "Nine-key PR #2723 delta (ko): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ko style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "1 NIT: run-rate '지출' vs '사용 금액' on card (each matches its shipped family; recorded, not churned). '내' matches shipped Your labels (no 당신), 해요체 and coda OK, 0 BLOCKER/MAJOR/MINOR. Receipt 74e8063c46eb-rr-ko."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-ko.json",
+					"receipt_sha256": "e6bac332c66c081d617fdd5b8867807ff7ad7abb483763be8813773a760d19e5",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 87.95px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -183652,6 +184526,30 @@
 							"receipt_sha256": "0d8fcc568cc4ab9a0dbb5153aee28790e0ea0909e2fe520ed1f5ac4c523cbd35",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
 							"note": "Clean: placeholders, ko other arm, NFC, key parity/order verified; labels 224.81/132.47 px fit 396/228. No style guide exists for ar/ko/pt/uk; register judged from the shipped pickers catalogue."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "93392bd643e877af85eb09693d983d1eeb2b5caa097466dab433ed7ea6b82a5b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean-with-findings",
+							"instance": "74e8063c46eb-rr-ko",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-ko.json",
+							"receipt_sha256": "9d7ad4cb7d86e9a6f6cbb7a0159ca23a98e5f81e21ca15301c60983cca59b81a",
+							"scope": "Nine-key PR #2723 delta (ko): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and ko style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "1 NIT: run-rate '지출' vs '사용 금액' on card (each matches its shipped family; recorded, not churned). '내' matches shipped Your labels (no 당신), 해요체 and coda OK, 0 BLOCKER/MAJOR/MINOR. Receipt 74e8063c46eb-rr-ko."
 						}
 					],
 					"status": "audited"
@@ -192129,29 +193027,31 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "63cfde4ae4e81769ab0865c392785d30533059dd2dcd0281cbad229f1a73fb72",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "b3c86adbc8a957de77d0ebe914066577c6afb16599693e3339641d82a79a0f46",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_agents_pending_bulk",
+					"instance": "3c81f702dcd4-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_agents_pending_bulk.json",
-					"receipt_sha256": "179d36687e4bdd0da7a499f410dd7d1cbb7980b91548a3061794266d44cd74ea",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 ac897087e401… certified by d500b4018780-ui-pt-ui_agents_pending_bulk.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/3c81f702dcd4-pt.json",
+					"receipt_sha256": "38369fcf9064eff2c70c9b28aa8ecb42d6104c6678c2f40ce08b9441b0aff871",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
 			"status": "audited",
@@ -192175,6 +193075,53 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_agents_pending_bulk.json",
 							"receipt_sha256": "4b9f482aaef3fedb4ee00600f6ce77c9fb697c9465b8cea670ff37ddb73726c5",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "63cfde4ae4e81769ab0865c392785d30533059dd2dcd0281cbad229f1a73fb72",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_agents_pending_bulk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_agents_pending_bulk.json",
+							"receipt_sha256": "179d36687e4bdd0da7a499f410dd7d1cbb7980b91548a3061794266d44cd74ea",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 ac897087e401… certified by d500b4018780-ui-pt-ui_agents_pending_bulk.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "ef074f58b9a47af05bc22ccdd684abd8615c7ac4c9d549e04cc3ccd9b95cb900",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "3c177d233e4b-pt",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/3c177d233e4b-pt.json",
+							"receipt_sha256": "e86e5d18fd5f2a6607e8ea03e4e282a30c1362ac9c969571b371f5fdf6579d56",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
 						}
 					],
 					"status": "audited"
@@ -194957,29 +195904,31 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "1bc5ae8c13226d3e2e5795b2c622e1c1221226ba4df1abf633a7c5c25902f78a",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "14524e390db22c229dc720685cd6406dcdd17f47c2eef50f574be51ff14bfb39",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_chat_inline_chart",
+					"instance": "ed1c0e133f33-timeline-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_inline_chart.json",
-					"receipt_sha256": "7cdf47abe8b784bb05955c999cd77ecfeacaf17b143962232484415b175c75ff",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d74ae9f5ed71… certified by d500b4018780-ui-pt-ui_chat_inline_chart.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-pt.json",
+					"receipt_sha256": "4fe85b82146cee39b3928102147f00dbfee2e4048e8b3616cf905dd97f8b2074",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (pt) at e9ca4a3b: en + context sidecars, glossary, pt style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -195003,6 +195952,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_chat_inline_chart.json",
 							"receipt_sha256": "90ed7dae9749631546d2847a61aeb60f70577d900c4be2bc37b00f306fb6676c",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "1bc5ae8c13226d3e2e5795b2c622e1c1221226ba4df1abf633a7c5c25902f78a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_chat_inline_chart",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_inline_chart.json",
+							"receipt_sha256": "7cdf47abe8b784bb05955c999cd77ecfeacaf17b143962232484415b175c75ff",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d74ae9f5ed71… certified by d500b4018780-ui-pt-ui_chat_inline_chart.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -195397,31 +196369,32 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "1abb9e9855f2fa506e3856a54c58e08d35930e5bf92dad7bf8b9812730345073",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "09f8ff0e0ce5bd3f7d624df6578c9e437322e9d62485e6c7580169a4d8aa188a",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-pt",
+				"note": "Translated 2 new usage_view quota run-out keys; compact 'esgota ~' lead-in sized for 104px mono ('esgotada ~' is 105.6px). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-pt",
+					"instance": "i18n-auditor-runout-e2be7ca2-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-pt.json",
-					"receipt_sha256": "17615067e6aeb62773fe1cb572022f0f28d289e9432e3c59b9df74713d6613bc",
-					"scope": "Nine-key PR #2723 delta (pt): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and pt style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): Seus gastos agreement per você rule & parallels Gastos da chave verbatim, contractions per guide, uso glossary, /dia & /mês match vault. Receipt 74e8063c46eb-rr-pt."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-pt.json",
+					"receipt_sha256": "609b93259636710c791bdc92bc90374f889ef8e5f55aa644201287b941491692",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 92.41px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -195492,6 +196465,30 @@
 							"receipt_sha256": "a8148102dbe08887d6cec45409cb89f3d6f86a9cf13f84fc71143e28af2aeabb",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
 							"note": "NIT: set_current_default omits 'também' to fit (faithful variants 411.33-417.28 px > 396 px), matching shipped es/ru. Labels 360.63/221.95 px fit. No style guide for pt; register from shipped catalogue."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "1abb9e9855f2fa506e3856a54c58e08d35930e5bf92dad7bf8b9812730345073",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-pt",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-pt.json",
+							"receipt_sha256": "17615067e6aeb62773fe1cb572022f0f28d289e9432e3c59b9df74713d6613bc",
+							"scope": "Nine-key PR #2723 delta (pt): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and pt style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): Seus gastos agreement per você rule & parallels Gastos da chave verbatim, contractions per guide, uso glossary, /dia & /mês match vault. Receipt 74e8063c46eb-rr-pt."
 						}
 					],
 					"status": "audited"
@@ -203875,29 +204872,31 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.agents.pending_bulk",
-			"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
-			"target_sha256": "fe19647cb73b093f21da228be4a058f4ed7c0e5c2236588de9c9110158a3e8bc",
+			"source_sha256": "49474ba1585d0e9938444ada841dc07d43a18e176d81bd91ec78c4601a88855f",
+			"target_sha256": "3c82e27d3bf5c23d011b1236ab7131d62efa999e36b05c66e72d73d97b49d0e5",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "Translated ui.agents.pending_bulk.untrusted_included across 11 locales in commit ae258aad (kimi-k3.2-flash); concise status note aligned with untrusted-origin terms, no trailing period."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_agents_pending_bulk",
+					"instance": "db503dcc705a-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_agents_pending_bulk.json",
-					"receipt_sha256": "d616c2c0e52a4b7b74c3ffb188a047a9447a1598495ca181c64352ffe9215c0c",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d4c0d5f69e83… certified by d500b4018780-ui-uk-ui_agents_pending_bulk.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/db503dcc705a-uk.json",
+					"receipt_sha256": "4a2c3342c8e4a622768f5eadffb8833d26daaa09105700cfd0348ca9266f3797",
+					"scope": "ui.agents.pending_bulk untrusted_included 1-key delta (11 locales)",
+					"note": "Delta audit of untrusted_included in 11 locales: 0 BLOCKER/MAJOR/MINOR/NIT. Meaning/scope exact, terms match approve_untrusted/deny_scope, concise note fits 1-2 lines, no trailing period/placeholders/bidi chars, ICU parse OK; prior 9 values unchanged."
 				}
 			],
 			"status": "audited",
@@ -203921,6 +204920,53 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_agents_pending_bulk.json",
 							"receipt_sha256": "6fb8f659c1add79147b8459b6ca9ea0ac832d7dc22b91a91381f884b6eb28223",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "a1c93a8a700b8edbc9f2a942200ec2573ab75110faf37973ea2bc5dc7dc947fe",
+					"target_sha256": "fe19647cb73b093f21da228be4a058f4ed7c0e5c2236588de9c9110158a3e8bc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_agents_pending_bulk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_agents_pending_bulk.json",
+							"receipt_sha256": "d616c2c0e52a4b7b74c3ffb188a047a9447a1598495ca181c64352ffe9215c0c",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d4c0d5f69e83… certified by d500b4018780-ui-uk-ui_agents_pending_bulk.json); parsed JSON verified identical."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "8d0ab716c3832a523a70e6902e2947751a103794683f3a01e3960f914a3410d6",
+					"target_sha256": "92e1224b7c0929ca339ccc686805eadbb0b3c47afa3c33466f973c8f7f5df70b",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-27",
+							"result": "clean",
+							"instance": "e3a432d861fd-uk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/e3a432d861fd-uk.json",
+							"receipt_sha256": "712346d70a60f4e808e2b958ea422ff02643beddb60d4a719bf7d619cdf56ed2",
+							"scope": "ui.agents.pending_bulk 4-key bulk approve/deny delta",
+							"note": "Independent audit of 4 new ui.agents.pending_bulk keys: 0 BLOCKER/MAJOR/MINOR/NIT. Checked meaning/safety notes, approve_all/deny_all button verbs, pending.stale terms, glossary/style guides, ICU+CLDR arms/renders, RTL no bidi chars, file sha256."
 						}
 					],
 					"status": "audited"
@@ -206749,29 +207795,31 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.inline_chart",
-			"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
-			"target_sha256": "5445f047fffc36bc0a3882631ede3c60210c877b5303836ff2be826d3f846aa0",
+			"source_sha256": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+			"target_sha256": "c6a90c035f0fc632ddddb3b39effc0c90ce43779bd281f68327df566b6087c78",
 			"translator": {
 				"agent": "i18n-translator",
-				"model": "openrouter/anthropic/claude-sonnet-5.5",
-				"date": "2026-12-25"
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-27",
+				"note": "7 timeline_* keys translated by i18n-translator session 8528998533d9 on 2026-12-27 with model openrouter/moonshotai/kimi-k3.2-flash; byte-aligned with core relay.chart.timeline_* and distinct from data_toggle."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_chat_inline_chart",
+					"instance": "ed1c0e133f33-timeline-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_inline_chart.json",
-					"receipt_sha256": "3c27d8d18021391aac3bed8ffb3899e39894a2723ca2003a5741bf24a1cd7c7e",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 7383c6fa25fd… certified by d500b4018780-ui-uk-ui_chat_inline_chart.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/ed1c0e133f33-timeline-uk.json",
+					"receipt_sha256": "711d0b277df841d0cdb35ee20c9e39d15aed6929a5d024363c73517fb194b503",
+					"scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (uk) at e9ca4a3b: en + context sidecars, glossary, uk style guide, core relay.chart parity.",
+					"note": "Auditor session ed1c0e133f33 independent of translator 8528998533d9; shared model openrouter/moonshotai/kimi-k3.2-flash disclosed. 0 findings (NFC, no bidi/apostrophe/backtick, fit OK); prior audits archived in superseded."
 				}
 			],
 			"status": "audited",
@@ -206795,6 +207843,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_chat_inline_chart.json",
 							"receipt_sha256": "68842fa9d8490491851ec0570fc49915095e072775139ca24e2768240af350f4",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "b7924ef8a70f7bfa4ba9418756dd0ecb72b9043c7d9028d10b01eae6dc47fe45",
+					"target_sha256": "5445f047fffc36bc0a3882631ede3c60210c877b5303836ff2be826d3f846aa0",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_chat_inline_chart",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_inline_chart.json",
+							"receipt_sha256": "3c27d8d18021391aac3bed8ffb3899e39894a2723ca2003a5741bf24a1cd7c7e",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 7383c6fa25fd… certified by d500b4018780-ui-uk-ui_chat_inline_chart.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -207189,31 +208260,32 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.pickers",
-			"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
-			"target_sha256": "8caf157908660893f4fb7ec647f109cdba1dbd66acd51ebdc3121a2b111752be",
+			"source_sha256": "41f1d1d5a63024034edd41a8d013b1fdb777c31459d9da8925256bea757b4c03",
+			"target_sha256": "18bb10de26485275be50eb50a6e11e2939ab9c9d7677f258c4cd790568269b49",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-26",
-				"note": "Session 0a784929258b translated the 9 new ui.chat.pickers.usage_view.* run-rate/spend keys; other 782 keys unchanged from prior translator (radient/auto, 2026-12-26). Awaiting independent i18n-auditor pass."
+				"date": "2026-12-27",
+				"instance": "i18n-translator-runout-r1-uk",
+				"note": "Translated 2 new usage_view quota run-out keys; compact 'до нуля ~' lead-in sized for 104px mono ('вичерпано ~' is 112px). Awaiting independent i18n-auditor pass."
 			},
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
 					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-26",
+					"date": "2026-12-27",
 					"result": "clean",
-					"instance": "74e8063c46eb-rr-uk",
+					"instance": "i18n-auditor-runout-e2be7ca2-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/74e8063c46eb-rr-uk.json",
-					"receipt_sha256": "16218775e7e38531587bce9e927afb4bd163d2dd06f117889d2ce666f93f5940",
-					"scope": "Nine-key PR #2723 delta (uk): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and uk style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
-					"note": "Clean (0/0/0/0): темп витрат & Оцінено -но form per guide, власного agreement & використання glossary, no Russicisms/NBSP, /місяць unshortened per guide. Receipt 74e8063c46eb-rr-uk."
+					"receipt": "i18n/receipts/i18n-auditor-runout-e2be7ca2-uk.json",
+					"receipt_sha256": "fad0f3e679969924f338a8395efc3199b8f95b98f0d6eb52c771a7dd6954aaf1",
+					"scope": "ui.chat.pickers 2-key runout delta (runout_eta, runout_hint)",
+					"note": "Independent audit of 2-key runout delta: semantic/runout-vs-reset, sibling resets_in parallel, RTL/fribidi+NFC+placeholder checks, Chromium 11px Geist Mono 99.00px at 12d18h (no truncation in 104px)."
 				}
 			],
 			"status": "audited",
@@ -207284,6 +208356,30 @@
 							"receipt_sha256": "084d6e3157bc419de38d2ced4cf85f5af4cb763a1598da61e999c87e068e2f4b",
 							"scope": "Delta audit of the 11 new ui.chat.pickers.models.* keys added at a2f009a975 for the newly supported locales ar/ko/pt/uk after the origin/main merge (a0a47edee0); both default labels re-measured against the 396 px / 228 px boxes.",
 							"note": "NIT: set_default_compact is verbless 'Типово для нових сесій' (shortest finite-verb form 228.80 px > 228 px box), same pattern as shipped fr/es/ru. Labels 384.95/158.47 px fit. No style guide for uk."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "96a6bd7d2763a64efa30a8fdcbbca2fe4d3eb5fabf57f34fe7c431d5def3aa4e",
+					"target_sha256": "8caf157908660893f4fb7ec647f109cdba1dbd66acd51ebdc3121a2b111752be",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-26",
+							"result": "clean",
+							"instance": "74e8063c46eb-rr-uk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/74e8063c46eb-rr-uk.json",
+							"receipt_sha256": "16218775e7e38531587bce9e927afb4bd163d2dd06f117889d2ce666f93f5940",
+							"scope": "Nine-key PR #2723 delta (uk): ui.chat.pickers.usage_view.* run-rate/spend keys (usage_view.daily_run_rate, usage_view.monthly_run_rate, usage_view.run_rate_per_day_amount, usage_view.run_rate_per_month_amount, usage_view.key_spend, usage_view.your_spend, usage_view.spend_run_rates, usage_view.run_rate_key_hint, usage_view.run_rate_account_hint) audited against on-disk en source and context sidecar at c62531ffcb7b96c7637e789259495aeeeb230f93, core glossary and uk style guide; other 782 pre-existing keys verified byte-identical to base 392a4882407c72aaa1781f4bd062ba56a954d23d, not re-audited.",
+							"note": "Clean (0/0/0/0): темп витрат & Оцінено -но form per guide, власного agreement & використання glossary, no Russicisms/NBSP, /місяць unshortened per guide. Receipt 74e8063c46eb-rr-uk."
 						}
 					],
 					"status": "audited"

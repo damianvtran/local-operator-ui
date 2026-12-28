@@ -22,18 +22,20 @@ import {
 	useQuery,
 	useQueryClient,
 } from "@tanstack/react-query";
+import { useEffect } from "react";
+import type { DesktopFeedFrame } from "../../../../../shared/desktop-session-contract";
 import { retryDesktopQuery } from "./backend-error";
 import { desktopResult } from "./desktop-api";
 import {
 	PROFILE_PROPOSAL_POLL_MS,
-	type ProfileProposalDetail,
 	type ProfileProposalList,
 	type ProfileProposalSummary,
-	canBulkAccept,
 	profileProposalAcceptSchema,
+	profileProposalBatchDecideSchema,
 	profileProposalDetailSchema,
 	profileProposalListSchema,
 	profileProposalRejectSchema,
+	removeProposalsFromList,
 } from "./profile-proposals";
 import { skillDetailKey } from "./skills-library-keys";
 
@@ -44,7 +46,68 @@ export const profileProposalKeys = {
 		["desktop", "profile-proposals", "detail", id] as const,
 };
 
+/*
+ * ONE machine-wide feed listener shared by every mounted `useProfileProposals`
+ * observer (sidebar badges, Agents page, panel, other surfaces). Core publishes
+ * `profile_proposals` whenever the proposal store changes in ANY process - a
+ * chat card answered in a conversation, another window, or a CLI write - so an
+ * open Agents page converges at feed latency instead of the 15 s poll.
+ * Ref-counted per QueryClient and torn down on the last unmount; optional-chained
+ * for browser dev / storybook bridges that expose no `feed` object.
+ */
+const proposalFeedClients = new Map<QueryClient, number>();
+let unsubscribeProposalFeed: (() => void) | null = null;
+let subscribedProposalFeed: unknown;
+
+function retainProposalFeed(client: QueryClient): () => void {
+	proposalFeedClients.set(client, (proposalFeedClients.get(client) ?? 0) + 1);
+	const feed = globalThis.window?.api?.desktop?.feed;
+	if (subscribedProposalFeed !== feed) {
+		unsubscribeProposalFeed?.();
+		unsubscribeProposalFeed = null;
+		subscribedProposalFeed = feed;
+		if (feed && typeof feed.subscribe === "function") {
+			const unsubscribe = feed.subscribe((frame: DesktopFeedFrame) => {
+				if (frame?.type !== "profile_proposals") return;
+				for (const target of proposalFeedClients.keys())
+					void target.invalidateQueries({
+						queryKey: profileProposalKeys.all,
+					});
+			});
+			unsubscribeProposalFeed =
+				typeof unsubscribe === "function" ? unsubscribe : () => {};
+		}
+	}
+	return () => {
+		const remaining = (proposalFeedClients.get(client) ?? 1) - 1;
+		if (remaining <= 0) proposalFeedClients.delete(client);
+		else proposalFeedClients.set(client, remaining);
+		if (proposalFeedClients.size === 0) {
+			unsubscribeProposalFeed?.();
+			unsubscribeProposalFeed = null;
+			subscribedProposalFeed = undefined;
+		}
+	};
+}
+
+/** Optimistically drop proposal ids from the cached list (and its `counts`). */
+export function removeProposalsFromCache(
+	client: QueryClient,
+	ids: readonly string[],
+): void {
+	if (!ids.length) return;
+	client.setQueryData<ProfileProposalList | undefined>(
+		profileProposalKeys.list,
+		(current) => removeProposalsFromList(current, ids),
+	);
+}
+
 export function useProfileProposals(enabled: boolean) {
+	const client = useQueryClient();
+	useEffect(() => {
+		if (!enabled) return;
+		return retainProposalFeed(client);
+	}, [enabled, client]);
 	return useQuery({
 		queryKey: profileProposalKeys.list,
 		enabled,
@@ -136,59 +199,179 @@ async function refreshAfterAccept(
 	await client.invalidateQueries({ queryKey: profileProposalKeys.all });
 }
 
+type OptimisticListContext = {
+	previous?: ProfileProposalList;
+};
+
+async function beginOptimisticRemoval(
+	client: QueryClient,
+	ids: readonly string[],
+): Promise<OptimisticListContext> {
+	await client.cancelQueries({ queryKey: profileProposalKeys.list });
+	const previous = client.getQueryData<ProfileProposalList>(
+		profileProposalKeys.list,
+	);
+	removeProposalsFromCache(client, ids);
+	return { previous };
+}
+
+function rollbackOptimisticRemoval(
+	client: QueryClient,
+	context?: OptimisticListContext,
+): void {
+	if (context?.previous !== undefined)
+		client.setQueryData(profileProposalKeys.list, context.previous);
+}
+
 export function useAcceptProposal() {
 	const client = useQueryClient();
 	return useMutation({
 		...decision,
 		retry: false,
 		mutationFn: (input: AcceptInput) => acceptProposal(client, input),
+		onMutate: ({ id }: AcceptInput) => beginOptimisticRemoval(client, [id]),
+		onError: (_error, _input, context) =>
+			rollbackOptimisticRemoval(client, context),
 		onSettled: (answer) =>
 			refreshAfterAccept(client, answer ? [answer.proposal] : []),
 	});
 }
 
-export function useAcceptAllProposals() {
+async function rejectProposal(
+	client: QueryClient,
+	{ id, note }: { id: string; note?: string },
+) {
+	const answer = profileProposalRejectSchema.parse(
+		await desktopResult<unknown>({
+			op: "profileProposals.reject",
+			proposalId: id,
+			requestId: crypto.randomUUID(),
+			...(note ? { note } : {}),
+		}),
+	);
+	if (answer.proposal.id === id)
+		client.setQueryData(profileProposalKeys.detail(id), answer.proposal);
+	return answer;
+}
+
+export type BatchDecideProposalsInput = {
+	/** The eligible items snapshotted at click time (never re-read mid-flight). */
+	proposals: readonly ProfileProposalSummary[];
+	action: "accept" | "reject";
+};
+
+export type BatchDecideProposalsResult = {
+	succeeded: number;
+	total: number;
+	action: "accept" | "reject";
+};
+
+/** Core bounds `decisions` at 100; ordinary queues fit in ONE call. */
+const PROPOSAL_BATCH_MAX = 100;
+
+async function decideProposals(
+	client: QueryClient,
+	batchSupported: boolean,
+	{ proposals, action }: BatchDecideProposalsInput,
+): Promise<BatchDecideProposalsResult> {
+	const total = proposals.length;
+	if (batchSupported) {
+		const confirmed = new Set<string>();
+		for (let start = 0; start < proposals.length; start += PROPOSAL_BATCH_MAX) {
+			const chunk = proposals.slice(start, start + PROPOSAL_BATCH_MAX);
+			const chunkIds = new Set(chunk.map((p) => p.id));
+			const answer = profileProposalBatchDecideSchema.parse(
+				await desktopResult<unknown>({
+					op: "profileProposals.batchDecide",
+					requestId: crypto.randomUUID(),
+					decisions: chunk.map((p) => ({ proposalId: p.id, action })),
+				}),
+			);
+			// Count per-item `ok` receipts rather than trusting the header totals;
+			// core verifies per proposal and reports stale/conflict refusals inline.
+			for (const row of answer.results)
+				if (row.ok && chunkIds.has(row.proposal_id))
+					confirmed.add(row.proposal_id);
+		}
+		return { succeeded: confirmed.size, total, action };
+	}
+
+	// Older core without `profile_proposal_batch`: sequential fallback over the
+	// same click-time snapshot, still counting only confirmed terminal states.
+	let succeeded = 0;
+	for (const { id, kind, name } of proposals) {
+		try {
+			if (action === "accept") {
+				const { proposal } = await acceptProposal(client, { id });
+				if (
+					proposal.id === id &&
+					proposal.kind === kind &&
+					proposal.name === name &&
+					proposal.state === "accepted"
+				)
+					succeeded += 1;
+			} else {
+				const { proposal } = await rejectProposal(client, { id });
+				if (
+					proposal.id === id &&
+					proposal.kind === kind &&
+					proposal.name === name &&
+					proposal.state === "rejected"
+				)
+					succeeded += 1;
+			}
+		} catch {
+			// One refusal (stale / conflict / bad reply) never aborts the rest of
+			// the batch; `onSettled` refreshes server truth once for all of them.
+		}
+	}
+	return { succeeded, total, action };
+}
+
+export function useBatchDecideProposals(batchSupported = false) {
 	const client = useQueryClient();
 	return useMutation({
 		...decision,
 		retry: false,
-		mutationFn: async (snapshot: readonly ProfileProposalSummary[]) => {
-			let accepted = 0;
-			// Serialize in displayed order, newest first. A poll can remove or
-			// disqualify an ID mid-batch, but never extend the operator's consent.
-			for (const { id, kind, name } of snapshot) {
-				const list = client.getQueryData<ProfileProposalList>(
-					profileProposalKeys.list,
-				);
-				const current = list?.proposals.find((p) => p.id === id);
-				const detail = client.getQueryState<ProfileProposalDetail>(
-					profileProposalKeys.detail(id),
-				);
-				if (
-					(list && (!current || !canBulkAccept(current))) ||
-					detail?.status === "error" ||
-					(detail?.data && !canBulkAccept(detail.data))
-				)
-					continue;
-				try {
-					const { proposal } = await acceptProposal(client, { id });
-					// A preview or an unrelated terminal answer isn't a receipt.
-					if (
-						proposal.id === id &&
-						proposal.kind === kind &&
-						proposal.name === name &&
-						proposal.state === "accepted"
-					)
-						accepted++;
-				} catch {
-					// A refusal (including stale), bad reply or lost reply affects only
-					// this ID. Never retry or rebase it; refresh once for the batch.
-				}
-			}
-			return accepted;
-		},
+		mutationFn: (input: BatchDecideProposalsInput) =>
+			decideProposals(client, batchSupported, input),
+		onMutate: ({ proposals }: BatchDecideProposalsInput) =>
+			beginOptimisticRemoval(
+				client,
+				proposals.map((p) => p.id),
+			),
+		onError: (_error, _input, context) =>
+			rollbackOptimisticRemoval(client, context),
+		onSettled: (_result, _error, input) =>
+			refreshAfterAccept(client, input?.proposals ?? []),
+	});
+}
+
+/**
+ * Kept for existing imports: bulk accept via `useBatchDecideProposals`'s core
+ * path, resolving to the confirmed count like the legacy hook.
+ */
+export function useAcceptAllProposals(batchSupported = false) {
+	const client = useQueryClient();
+	return useMutation({
+		...decision,
+		retry: false,
+		mutationFn: async (snapshot: readonly ProfileProposalSummary[]) =>
+			(
+				await decideProposals(client, batchSupported, {
+					proposals: snapshot,
+					action: "accept",
+				})
+			).succeeded,
+		onMutate: (snapshot: readonly ProfileProposalSummary[]) =>
+			beginOptimisticRemoval(
+				client,
+				snapshot.map((p) => p.id),
+			),
+		onError: (_error, _snapshot, context) =>
+			rollbackOptimisticRemoval(client, context),
 		onSettled: (_accepted, _error, snapshot) =>
-			refreshAfterAccept(client, snapshot),
+			refreshAfterAccept(client, snapshot ?? []),
 	});
 }
 
@@ -197,21 +380,12 @@ export function useRejectProposal() {
 	return useMutation({
 		retry: false,
 		...decision,
-		mutationFn: async ({ id, note }: { id: string; note?: string }) =>
-			profileProposalRejectSchema.parse(
-				await desktopResult<unknown>({
-					op: "profileProposals.reject",
-					proposalId: id,
-					requestId: crypto.randomUUID(),
-					...(note ? { note } : {}),
-				}),
-			),
-		onSuccess: (answer) => {
-			client.setQueryData(
-				profileProposalKeys.detail(answer.proposal.id),
-				answer.proposal,
-			);
-		},
+		mutationFn: ({ id, note }: { id: string; note?: string }) =>
+			rejectProposal(client, { id, note }),
+		onMutate: ({ id }: { id: string; note?: string }) =>
+			beginOptimisticRemoval(client, [id]),
+		onError: (_error, _input, context) =>
+			rollbackOptimisticRemoval(client, context),
 		onSettled: () =>
 			client.invalidateQueries({ queryKey: profileProposalKeys.all }),
 	});

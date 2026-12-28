@@ -3,5 +3,10 @@
 	"ui.agents.pending_bulk.scope": "Принять все изменения, готовые к одобрению, в том числе скрытые.",
 	"ui.agents.pending_bulk.finish_editing": "Прежде чем принять все изменения, завершите или отмените редактирование.",
 	"ui.agents.pending_bulk.accepted": "Принято {count, plural, one {# изменение} few {# изменения} many {# изменений} other {# изменения}}.",
-	"ui.agents.pending_bulk.unconfirmed": "Подтверждено изменений: {accepted} из {total}. Перед повторной попыткой проверьте изменения, которые ещё ждут одобрения."
+	"ui.agents.pending_bulk.unconfirmed": "Подтверждено изменений: {accepted} из {total}. Перед повторной попыткой проверьте изменения, которые ещё ждут одобрения.",
+	"ui.agents.pending_bulk.approve_untrusted": "Одобрить все готовые изменения, включая изменения из ненадёжного источника. При сомнениях сначала проверьте diff.",
+	"ui.agents.pending_bulk.deny_scope": "Отклонить все изменения, которые ещё ждут решения, в том числе устаревшие и поступившие из ненадёжного источника.",
+	"ui.agents.pending_bulk.denied": "Отклонено {count, plural, one {# изменение} few {# изменения} many {# изменений} other {# изменения}}.",
+	"ui.agents.pending_bulk.deny_unconfirmed": "Отклонено изменений: {denied} из {total}. Перед повторной попыткой проверьте изменения, которые ещё ждут решения.",
+	"ui.agents.pending_bulk.untrusted_included": "Включает изменения из ненадёжного источника"
 }
