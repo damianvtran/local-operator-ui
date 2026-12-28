@@ -395,7 +395,7 @@ export function PendingApprovalsSummary({
 				</div>
 			) : null}
 			{showUntrustedNote ? (
-				<div className="flex shrink-0 items-start gap-1.5 pt-1 text-xs text-warning">
+				<div className="flex shrink-0 items-start gap-1.5 pt-1 text-meta text-warning">
 					<TriangleAlert
 						className="mt-0.5 size-3.5 shrink-0"
 						aria-hidden="true"
