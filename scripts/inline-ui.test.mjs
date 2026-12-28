@@ -11,10 +11,10 @@ const root = import.meta.dirname.replace(/\/scripts$/, "");
 const { outputFiles } = await build({
 	stdin: {
 		contents: `
-export { applyEvent, applyHistoryPage, EMPTY_TRANSCRIPT } from './src/renderer/src/features/chat/canonical/transcript-reducer';
+export { applyEvent, applyHistoryPage, applyHistorySpan, EMPTY_TRANSCRIPT } from './src/renderer/src/features/chat/canonical/transcript-reducer';
 export { copyMarkdownForRecord } from './src/renderer/src/features/chat/canonical/transcript-copy';
 export { paintsSomething } from './src/renderer/src/features/chat/canonical/transcript-rows';
-export { readInlineUi } from './src/renderer/src/features/chat/canonical/inline-ui-parts';
+export { inlineUiForRow, readInlineUi } from './src/renderer/src/features/chat/canonical/inline-ui-parts';
 export { InlineUiHost } from './src/renderer/src/features/chat/canonical/inline-ui-host';
 export { MarkdownRenderer } from './src/renderer/src/features/chat/components/markdown-renderer';
 export { DesktopStreamRelay } from './src/main/desktop-stream';
@@ -55,12 +55,14 @@ new Function("require", "module", "exports", outputFiles[0].text)(
 const {
 	applyEvent,
 	applyHistoryPage,
+	applyHistorySpan,
 	copyMarkdownForRecord,
 	desktopRequest,
 	DesktopStreamRelay,
 	EMPTY_TRANSCRIPT,
 	InlineUiHost,
 	MarkdownRenderer,
+	inlineUiForRow,
 	paintsSomething,
 	readInlineUi,
 	recordStreamCapabilityFlags,
@@ -167,6 +169,226 @@ test("a widget-only update can paint, old cursors cannot attach, and end tombsto
 	);
 	assert.equal(end.records[0].inlineUi, undefined);
 	assert.equal(paintsSomething(end.records[0]), false);
+});
+
+test("omitted row envelopes keep the validated overlay while tombstones and changed prose clear it", () => {
+	// Direct readInlineUi contract: absent row input is not a removal, an
+	// explicit null tombstone is, and every unsafe envelope still fails closed.
+	const overlay = readInlineUi(sidecar(text).messages[id], text);
+	assert.ok(overlay);
+	const rowEnvelope = sidecar(text);
+	assert.strictEqual(inlineUiForRow(rowEnvelope, id), rowEnvelope.messages[id]);
+	assert.equal(inlineUiForRow(rowEnvelope, "missing-row"), undefined);
+	assert.equal(
+		inlineUiForRow({ version: 1, messages: { [id]: null } }, id),
+		null,
+	);
+	assert.strictEqual(readInlineUi(undefined, text, overlay), overlay);
+	assert.equal(readInlineUi(null, text, overlay), undefined);
+	assert.equal(readInlineUi(undefined, `${text} more`, overlay), undefined);
+	assert.equal(
+		readInlineUi(sidecar(`${text} more`).messages[id], text, overlay),
+		undefined,
+	);
+	assert.equal(
+		readInlineUi({ version: 2, text, widgets: [] }, text, overlay),
+		undefined,
+	);
+	assert.equal(readInlineUi(undefined, text, undefined), undefined);
+
+	const south = { type: "bar", title: "South", data: [["South", 3]] };
+	const southWidget = () => [{ ...widget, payload: south }];
+
+	// Durable history pages: a page without the optional envelope, or with an
+	// envelope that has no row for this id, keeps the validated overlay.
+	const seeded = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		history(text, sidecar(text)),
+	);
+	const seededOverlay = seeded.records[0].inlineUi;
+	assert.deepEqual(seededOverlay.widgets, [
+		{ offset: before.length, value: bar },
+	]);
+	assert.strictEqual(
+		applyHistoryPage(seeded, history(text)).records[0].inlineUi,
+		seededOverlay,
+	);
+	const otherRowEnvelope = {
+		version: 1,
+		messages: { "someone-else": sidecar(text).messages[id] },
+	};
+	assert.strictEqual(
+		applyHistoryPage(seeded, history(text, otherRowEnvelope)).records[0]
+			.inlineUi,
+		seededOverlay,
+	);
+	assert.equal(
+		applyHistoryPage(
+			seeded,
+			history(text, { version: 1, messages: { [id]: null } }),
+		).records[0].inlineUi,
+		undefined,
+		"the null tombstone clears the durable overlay",
+	);
+	const replaced = applyHistoryPage(
+		seeded,
+		history(text, sidecar(text, southWidget())),
+	);
+	assert.deepEqual(replaced.records[0].inlineUi.widgets, [
+		{ offset: before.length, value: south },
+	]);
+	const changedPage = applyHistoryPage(seeded, history(`${text} more`));
+	assert.equal(changedPage.records[0].inlineUi, undefined);
+
+	// Live events: the same absent / tombstone / changed-text / replaced rules.
+	const live = applyEvent(
+		EMPTY_TRANSCRIPT,
+		{
+			type: "message_update",
+			message: message(),
+			delta: text,
+			inline_ui: sidecar(text),
+		},
+		100,
+		{ frame: { epoch: "inline-ui-test", seq: 1 } },
+	);
+	const liveOverlay = live.records[0].inlineUi;
+	assert.deepEqual(liveOverlay.widgets, [
+		{ offset: before.length, value: bar },
+	]);
+	const kept = apply(live, "message_update", "", { delta: "" }, 2);
+	assert.strictEqual(kept.records[0].inlineUi, liveOverlay);
+	const ended = apply(kept, "message_end", text, {}, 3);
+	assert.equal(ended.records[0].streaming, false);
+	assert.strictEqual(ended.records[0].inlineUi, liveOverlay);
+	const settled = apply(kept, "agent_end", "", { aborted: true }, 4);
+	assert.equal(settled.records[0].streaming, false);
+	assert.strictEqual(settled.records[0].inlineUi, liveOverlay);
+	const cleared = apply(
+		live,
+		"message_update",
+		"",
+		{ delta: "", inline_ui: { version: 1, messages: { [id]: null } } },
+		5,
+	);
+	assert.equal(cleared.records[0].inlineUi, undefined);
+	const drifted = apply(live, "message_update", "", { delta: " trailing" }, 6);
+	assert.equal(drifted.records[0].text, `${text} trailing`);
+	assert.equal(drifted.records[0].inlineUi, undefined);
+	const replacedLive = apply(
+		live,
+		"message_update",
+		"",
+		{ delta: "", inline_ui: sidecar(text, southWidget()) },
+		7,
+	);
+	assert.deepEqual(replacedLive.records[0].inlineUi.widgets, [
+		{ offset: before.length, value: south },
+	]);
+	const changedEnd = apply(live, "message_end", `${text} changed`, {}, 8);
+	assert.equal(changedEnd.records[0].inlineUi, undefined);
+});
+
+test("scroll paging, condensed windows, span expansion and resets keep the validated overlay", () => {
+	const seeded = applyHistoryPage(
+		EMPTY_TRANSCRIPT,
+		history(text, sidecar(text)),
+	);
+	const overlay = seeded.records[0].inlineUi;
+	assert.deepEqual(overlay.widgets, [{ offset: before.length, value: bar }]);
+	const assistantEntry = { id, type: "message", ts: 2, payload: message(text) };
+	const olderEntry = {
+		id: "older-user",
+		type: "message",
+		ts: 1,
+		payload: {
+			id: "older-user",
+			role: "user",
+			content: [{ type: "text", text: "older question" }],
+		},
+	};
+
+	// Load-older continuation (before_id walk): the older page overlaps the
+	// boundary row and omits the optional envelope for it.
+	const older = applyHistoryPage(
+		seeded,
+		{
+			entries: [olderEntry, assistantEntry],
+			cursor_missing: false,
+			has_more: true,
+		},
+		{ pagedBefore: id },
+	);
+	assert.ok(older.records.some((record) => record.id === "older-user"));
+	assert.strictEqual(
+		older.records.find((record) => record.id === id).inlineUi,
+		overlay,
+	);
+
+	// around_id condensed window: the row is re-served inside a marked window
+	// without the envelope. Unchanged prose keeps the widget placement.
+	const windowed = applyHistoryPage(seeded, {
+		entries: [olderEntry, assistantEntry],
+		cursor_missing: false,
+		has_more: true,
+		has_newer: true,
+		condensed: true,
+		condensed_state: "indexed",
+	});
+	assert.strictEqual(
+		windowed.records.find((record) => record.id === id).inlineUi,
+		overlay,
+	);
+
+	// A replace rebuild (history_delta reset / view rebuild) consults the rows
+	// it held: same prose keeps the overlay, a tombstone or new prose clears it.
+	const rebuilt = applyHistoryPage(
+		seeded,
+		{ entries: [assistantEntry], cursor_missing: false, has_more: false },
+		{ replace: true },
+	);
+	assert.strictEqual(rebuilt.records[0].inlineUi, overlay);
+	const resetDelta = applyEvent(
+		seeded,
+		{ type: "history_delta", messages: [message(text)], reset: true },
+		200,
+	);
+	assert.strictEqual(resetDelta.records[0].inlineUi, overlay);
+	const rewritten = applyHistoryPage(
+		seeded,
+		{
+			entries: [
+				{ id, type: "message", ts: 2, payload: message(`${text} more`) },
+			],
+			cursor_missing: false,
+			has_more: false,
+		},
+		{ replace: true },
+	);
+	assert.equal(rewritten.records[0].inlineUi, undefined);
+
+	// Lazy historySpan expansion re-validates the same row it already holds.
+	const spanned = applyHistorySpan(seeded, "span-start", {
+		entries: [assistantEntry],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: null,
+	});
+	assert.strictEqual(
+		spanned.records.find((record) => record.id === id).inlineUi,
+		overlay,
+	);
+	// A row the view never validated cannot get an overlay from prose alone.
+	const unknownSpan = applyHistorySpan(EMPTY_TRANSCRIPT, "span-start", {
+		entries: [assistantEntry],
+		has_more_in_span: false,
+		next_after_id: null,
+		remaining_rows: null,
+	});
+	assert.equal(
+		unknownSpan.records.find((record) => record.id === id)?.inlineUi,
+		undefined,
+	);
 });
 
 test("a verified reconnect seed can advance a known prefix, not a divergent one", () => {
