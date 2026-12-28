@@ -1746,7 +1746,7 @@ struct DogfoodFixesTests {
 
         // 1. Secure Input is scoped to typing/AX input: it is NOT a global screenshot/OCR gate.
         //    The preflight never returns secure_input_active or policy_denied for an ordinary app.
-        let secureEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { true })
+        let secureEngine = ScreenCaptureEngine(policy: policy)
         for includeData in [false, true] {
             do {
                 _ = try await secureEngine.captureSingleFrame(
@@ -1765,7 +1765,7 @@ struct DogfoodFixesTests {
 
         // 2. Hard-denied OS security surfaces & user-blocked apps MUST refuse fail-closed with
         //    403 policy_denied on both OCR-only and screenshot+OCR paths.
-        let normalEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
+        let normalEngine = ScreenCaptureEngine(policy: policy)
         for deniedBundle in [
             "com.apple.SecurityAgent",
             "com.apple.Passwords",
@@ -2094,7 +2094,7 @@ struct DogfoodFixesTests {
         #expect(policy.shouldExcludeFromDisplayCapture(bundleId: "com.example.SafeApp", windowTitle: "Release Notes") == false)
 
         // 2. ScreenCaptureEngine with target == nil + windowScoped == true refuses with 400 invalid_params.
-        let normalEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
+        let normalEngine = ScreenCaptureEngine(policy: policy)
         do {
             _ = try await normalEngine.captureSingleFrame(
                 observationId: "obs_win_nil",
@@ -2128,7 +2128,7 @@ struct DogfoodFixesTests {
         } else {
             Issue.record("Expected policy_denied for corrupt policy file")
         }
-        let corruptEngine = ScreenCaptureEngine(policy: corruptPolicy, secureInputProvider: { false })
+        let corruptEngine = ScreenCaptureEngine(policy: corruptPolicy)
         do {
             _ = try await corruptEngine.captureSingleFrame(
                 observationId: "obs_disp_corrupt",

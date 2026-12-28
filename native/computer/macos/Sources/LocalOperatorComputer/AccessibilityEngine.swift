@@ -814,16 +814,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
         func authorize(
             bundleId: String? = nil,
             title: String? = nil,
-            allowPendingWindow: Bool = false,
-            secureInput: Bool = IsSecureEventInputEnabled()
+            allowPendingWindow: Bool = false
         ) throws {
             try Task.checkCancellation()
             let effectiveBundleId = bundleId ?? target.appId
             if effectiveBundleId != target.appId {
                 // Always enforce policy on the requested parent target as well as the child helper.
-                if case let .deny(code, message) = policy.evaluateAppAccess(
-                    bundleId: target.appId,
-                    secureInputActive: secureInput
+                if case let .deny(code, message) = policy.evaluateControlAccess(
+                    bundleId: target.appId
                 ) {
                     throw ComputerAPIError(httpStatus: 403, code: code, message: message)
                 }
@@ -831,11 +829,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
             let effectiveTarget = effectiveBundleId == target.appId
                 ? target
                 : Target(appId: effectiveBundleId, windowId: nil)
-            // One input-policy evaluation for every activation: hard deny-list, user blocklist
-            // and Secure Input always apply; localized/empty window titles never gate.
+            // One activation-policy evaluation for every activation: hard deny-list, user
+            // blocklist, sensitive System Settings panes and OS consent sheets apply;
+            // localized/empty window titles never gate. Activation is a LaunchServices /
+            // window-server operation that never types into the focused element, so the
+            // global Secure Event Input flag and a focused secure field do not gate it.
             _ = allowPendingWindow
-            let decision = policy.evaluateInput(
-                target: effectiveTarget, windowTitle: title, isSecureEventInputEnabled: secureInput,
+            let decision = policy.evaluateControlAccess(
+                target: effectiveTarget, windowTitle: title,
                 paneIdentifier: effectiveTarget.appId == target.appId ? paneIdentifier() : nil
             )
             if case let .deny(code, message) = decision {
@@ -862,41 +863,30 @@ public final class AccessibilityEngine: @unchecked Sendable {
         /// the same bundle ID. Check the source surface as well as the destination.
         /// When falling back directly after an `openApplication` attempt on an already-running
         /// `allowTargetForeground`, also accept the case where that exact target PID is already
-        /// frontmost while still enforcing full policy, Secure Input, and lease checks.
+        /// frontmost while still enforcing full policy and lease checks.
         func authorizeDispatch(from source: Foreground, current: Foreground?, sourceTitle: String?,
                                targetTitle: String?, allowPendingTargetWindow: Bool = false,
-                               allowTargetForeground: Foreground? = nil,
-                               focusedSecure: Bool, secureInput: Bool) throws {
+                               allowTargetForeground: Foreground? = nil) throws {
             let matchesSource = (current == source)
             let matchesTarget = (allowTargetForeground != nil && current == allowTargetForeground)
             guard matchesSource || matchesTarget else { throw Self.stale }
             if matchesSource {
-                if case let .deny(code, message) = policy.evaluateInput(
+                if case let .deny(code, message) = policy.evaluateControlAccess(
                     bundleId: source.bundleId, windowTitle: sourceTitle,
-                    isSecureInputEnabled: secureInput, isFocusedFieldSecure: focusedSecure,
                     paneIdentifier: source.bundleId == target.appId ? paneIdentifier() : nil
                 ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
-            } else if focusedSecure {
-                throw ComputerAPIError(
-                    httpStatus: 403,
-                    code: "secure_input_active",
-                    message: "Focused input element is a secure password field."
-                )
             }
-            try authorize(title: targetTitle, allowPendingWindow: allowPendingTargetWindow, secureInput: secureInput)
+            try authorize(title: targetTitle, allowPendingWindow: allowPendingTargetWindow)
         }
 
         /// Authorizes a LaunchServices reopen retry against the live foreground process.
         /// Fails closed with `stale_observation` whenever foreground identity is unavailable
         /// (for example, when a denied unbundled security prompt like `SecurityAgent` or
-        /// `coreautha` takes focus) and always enforces source-surface policy, Secure Input,
-        /// and focused secure-field checks.
+        /// `coreautha` takes focus) and always enforces source-surface policy and lease checks.
         func authorizeRetryDispatch(
             current: Foreground?,
             sourceTitle: String?,
-            targetTitle: String?,
-            focusedSecure: Bool,
-            secureInput: Bool = IsSecureEventInputEnabled()
+            targetTitle: String?
         ) throws {
             guard let current else {
                 throw Self.stale
@@ -906,9 +896,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 current: current,
                 sourceTitle: sourceTitle,
                 targetTitle: targetTitle,
-                allowPendingTargetWindow: true,
-                focusedSecure: focusedSecure,
-                secureInput: secureInput
+                allowPendingTargetWindow: true
             )
         }
 
@@ -1025,8 +1013,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         func receipt(
             _ snapshot: AppsResult,
             pid: pid_t,
-            allowChildHelper: Bool = false,
-            secureInput: Bool = IsSecureEventInputEnabled()
+            allowChildHelper: Bool = false
         ) throws -> AppsResult {
             guard let app = snapshot.apps.first(where: { $0.pid == pid }), app.frontmost else {
                 throw Self.stale
@@ -1048,8 +1035,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 try authorize(
                     bundleId: app.appId,
                     title: focusedTitle,
-                    allowPendingWindow: app.windows.isEmpty,
-                    secureInput: secureInput
+                    allowPendingWindow: app.windows.isEmpty
                 )
             }
             let focusedID = app.windows.first(where: \.focused)?.windowId
@@ -1168,16 +1154,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
     private func authorizeActivation(_ activation: Activation, from source: Activation.Foreground,
                                      title: String?, allowPendingTargetWindow: Bool = false,
-                                     allowTargetForeground: Activation.Foreground? = nil,
-                                     focusedSecure: Bool) throws {
+                                     allowTargetForeground: Activation.Foreground? = nil) throws {
         // WindowServer metadata must belong to this PID, not another instance.
         let sourceTitle = findWindowMetadata(pid: source.pid, windowId: nil, bundleId: source.bundleId)?.title
         try activation.authorizeDispatch(from: source, current: .current, sourceTitle: sourceTitle,
                                          targetTitle: title,
                                          allowPendingTargetWindow: allowPendingTargetWindow,
-                                         allowTargetForeground: allowTargetForeground,
-                                         focusedSecure: focusedSecure,
-                                         secureInput: IsSecureEventInputEnabled())
+                                         allowTargetForeground: allowTargetForeground)
     }
 
     public func focusApp(
@@ -1195,15 +1178,14 @@ public final class AccessibilityEngine: @unchecked Sendable {
         let app = try resolveRunningApp(target: target)
         let pid = app.processIdentifier
         let title = findWindowMetadata(target: target)?.title
-        try authorizeActivation(activation, from: source, title: title, focusedSecure: false)
+        try authorizeActivation(activation, from: source, title: title)
         let finishIntent = scope == .desktop ? await onStarting() : nil
         defer { finishIntent?() }
-        // Keep AX messaging off the main thread. Recheck owner, title, Secure Input
-        // and the input lease on main after the final potentially slow AX read.
-        let secureField = isFocusedElementSecureField()
+        // Keep AX messaging off the main thread. Recheck owner, title and the input
+        // lease on main after the final potentially slow AX read.
         let activated = try await MainActor.run {
             try activation.verify(app)
-            try authorizeActivation(activation, from: source, title: title, focusedSecure: secureField)
+            try authorizeActivation(activation, from: source, title: title)
             if app.isHidden {
                 app.unhide()
                 try activation.authorize(title: title)
@@ -1233,14 +1215,13 @@ public final class AccessibilityEngine: @unchecked Sendable {
     ) async throws {
         let pid = app.processIdentifier
         let targetForeground = Activation.Foreground(pid: pid, bundleId: activation.target.appId)
-        // Re-sample live window metadata and Secure Input / focused secure field immediately
-        // before MainActor activation rather than reusing stale pre-openApplication snapshots.
+        // Re-sample live window metadata immediately before MainActor activation rather
+        // than reusing stale pre-openApplication snapshots.
         let initialMeta = findWindowMetadata(
             pid: pid,
             windowId: activation.target.windowId,
             bundleId: activation.target.appId
         )
-        let secureField = isFocusedElementSecureField()
         let activated = try await MainActor.run {
             try activation.verify(app)
             try authorizeActivation(
@@ -1248,8 +1229,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 from: source,
                 title: initialMeta?.title,
                 allowPendingTargetWindow: initialMeta == nil,
-                allowTargetForeground: targetForeground,
-                focusedSecure: secureField
+                allowTargetForeground: targetForeground
             )
             if app.isHidden {
                 app.unhide()
@@ -1330,7 +1310,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         )
         try activation.authorize(allowPendingWindow: true)
         guard target.windowId == nil, let source = Activation.Foreground.current else { throw Activation.stale }
-        try authorizeActivation(activation, from: source, title: nil, allowPendingTargetWindow: true, focusedSecure: false)
+        try authorizeActivation(activation, from: source, title: nil, allowPendingTargetWindow: true)
         let finishIntent = scope == .desktop ? await onStarting() : nil
         defer { finishIntent?() }
         let existing = findRunningApp(bundleId: target.appId)
@@ -1338,7 +1318,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
 
         if let existing {
             try activation.verify(existing)
-            let secureField = isFocusedElementSecureField()
             let existingMeta = findWindowMetadata(
                 pid: existing.processIdentifier,
                 windowId: target.windowId,
@@ -1348,8 +1327,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 activation,
                 from: source,
                 title: existingMeta?.title,
-                allowPendingTargetWindow: existingMeta == nil,
-                focusedSecure: secureField
+                allowPendingTargetWindow: existingMeta == nil
             )
             let launchURL = Activation.resolveLaunchBundleURL(
                 targetAppId: target.appId,
@@ -1412,7 +1390,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 // came forward without any visible window: try openApplication so LaunchServices
                 // delivers kAEReopenApplication and reopens closed windows cleanly.
                 if let launchURL, let config = try? activation.launchConfiguration(at: launchURL) {
-                    let retrySecureField = isFocusedElementSecureField()
                     guard let retryForeground = Activation.Foreground.current else {
                         throw Activation.stale
                     }
@@ -1420,8 +1397,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                         activation,
                         from: retryForeground,
                         title: nil,
-                        allowPendingTargetWindow: true,
-                        focusedSecure: retrySecureField
+                        allowPendingTargetWindow: true
                     )
                     let reopened: NSRunningApplication?
                     do {
@@ -1458,7 +1434,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 guard let launchURL, let config = try? activation.launchConfiguration(at: launchURL) else {
                     throw error
                 }
-                let retrySecureField = isFocusedElementSecureField()
                 guard let retryForeground = Activation.Foreground.current else {
                     throw Activation.stale
                 }
@@ -1466,8 +1441,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                     activation,
                     from: retryForeground,
                     title: nil,
-                    allowPendingTargetWindow: true,
-                    focusedSecure: retrySecureField
+                    allowPendingTargetWindow: true
                 )
                 let reopened: NSRunningApplication
                 do {
@@ -1501,13 +1475,11 @@ public final class AccessibilityEngine: @unchecked Sendable {
                                    message: "No installed macOS application found for bundle ID '\(target.appId)'.")
         }
         let config = try activation.launchConfiguration(at: installedURL)
-        let secureField = isFocusedElementSecureField()
         try authorizeActivation(
             activation,
             from: source,
             title: nil,
-            allowPendingTargetWindow: true,
-            focusedSecure: secureField
+            allowPendingTargetWindow: true
         )
         let opened: NSRunningApplication
         do {
@@ -1830,10 +1802,9 @@ public final class AccessibilityEngine: @unchecked Sendable {
             }
 
             let liveTitle = self.copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)
-            if case let .deny(code, message) = self.policy.evaluateInput(
+            if case let .deny(code, message) = self.policy.evaluateControlAccess(
                 bundleId: target.appId,
                 windowTitle: liveTitle,
-                isSecureInputEnabled: IsSecureEventInputEnabled(),
                 paneIdentifier: self.systemSettingsPaneIdentifier(window: window)
             ) {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -2388,7 +2359,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             frontmost: NSWorkspace.shared.frontmostApplication?.processIdentifier,
             focusedWindow: String(winID),
             title: copyStringAttribute(window, attribute: kAXTitleAttribute as CFString),
-            secure: IsSecureEventInputEnabled() || isFocusedElementSecure(target: target),
+            secure: isFocusedElementSecure(target: target),
             windows: windows,
             displays: Self.activeDisplayBounds(),
             bar: bar,
@@ -2494,7 +2465,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             maxNodes: budget.maxNodes,
             deadlineUptime: budget.deadlineUptime
         )
-        guard !rows.isEmpty, isFocusedInputWindow(target: target), !IsSecureEventInputEnabled() else { return capture }
+        guard !rows.isEmpty, isFocusedInputWindow(target: target) else { return capture }
         var nodes = capture.nodes
         var controls = capture.controls
         // Keep the document root first, but don't bury the menu behind an
@@ -2516,8 +2487,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
         guard let control = diffEngine.menuControl(target: target, observationId: observationId, ref: ref),
               let menu = applicationMenu(target: target), let anchor = menu.resolve(control),
               diffEngine.menuControl(target: target, observationId: observationId, ref: ref) == control,
-              NSWorkspace.shared.frontmostApplication?.processIdentifier == anchor.window.pid,
-              !IsSecureEventInputEnabled() else {
+              NSWorkspace.shared.frontmostApplication?.processIdentifier == anchor.window.pid else {
             throw ComputerAPIError(httpStatus: 409, code: "stale_ref", message: "Observe the visible menu again.", retryable: true)
         }
         return anchor
@@ -2539,11 +2509,12 @@ public final class AccessibilityEngine: @unchecked Sendable {
         scope: CursorScope = .app
     ) throws -> CursorAnchor? {
         let windowMeta = findWindowMetadata(target: target)
-        let secureEnabled = IsSecureEventInputEnabled()
+        // AX press/setValue is not keyboard injection: Secure Event Input does not gate it.
+        // Secure password fields stay refused below via `isSecureAXField`, and every
+        // protected-surface rule still applies.
         if case let .deny(code, msg) = policy.evaluateInput(
             target: target,
             windowTitle: windowMeta?.title,
-            isSecureEventInputEnabled: (background || operation == .setValue) ? secureEnabled : false,
             paneIdentifier: systemSettingsPaneIdentifier(target: target)
         ) {
             throw ComputerAPIError(httpStatus: 403, code: code, message: msg)
@@ -2604,7 +2575,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if case let .deny(code, message) = policy.evaluateInput(
                 target: target,
                 windowTitle: Self.nonEmptyTitle(copyStringAttribute(window, attribute: kAXTitleAttribute as CFString)),
-                isSecureEventInputEnabled: IsSecureEventInputEnabled(),
                 paneIdentifier: policy.isSystemSettings(bundleId: target.appId)
                     ? systemSettingsPaneIdentifier(window: window) : nil
             ) { throw ComputerAPIError(httpStatus: 403, code: code, message: message) }
@@ -2623,7 +2593,6 @@ public final class AccessibilityEngine: @unchecked Sendable {
             if case let .deny(code, message) = policy.evaluateInput(
                 target: target,
                 windowTitle: owningTitle,
-                isSecureEventInputEnabled: operation == .setValue ? IsSecureEventInputEnabled() : false,
                 paneIdentifier: paneIdentifier
             ) {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -3977,7 +3946,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
             hotspotHitPID: Self.systemWideHitTestPID,
             onDisplay: Self.onDisplay,
             policy: policy,
-            secureInputActive: IsSecureEventInputEnabled(),
+            secureInputActive: false,
             frontmostBundleId: frontmostAppId(),
             paneIdentifier: { [weak self] bundleId, window in
                 self?.systemSettingsPaneIdentifier(target: Target(appId: bundleId, windowId: window.id))
@@ -4189,8 +4158,7 @@ public final class AccessibilityEngine: @unchecked Sendable {
                 let overlayBundle = overlay.ownerBundleId ?? target.appId
                 if case let .deny(code, message) = policy.evaluateInput(
                     bundleId: overlayBundle,
-                    windowTitle: overlay.title,
-                    isSecureInputEnabled: IsSecureEventInputEnabled()
+                    windowTitle: overlay.title
                 ) {
                     return .policyDenied(code: code, message: message)
                 }

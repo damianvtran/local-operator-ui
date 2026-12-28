@@ -460,7 +460,7 @@ struct SkydiveParityTests {
         )
 
         // InputEngine.resolveDesktopPoint accepts display frame (target == nil) ONLY in .desktop scope.
-        let capture = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
+        let capture = ScreenCaptureEngine(policy: policy)
         let geom = FrameGeometry(
             native: try FrameSize(width: 2880, height: 1800),
             modelVisible: try FrameSize(width: 1440, height: 900),
@@ -762,10 +762,10 @@ struct SkydiveParityTests {
         return try #require(ctx.makeImage())
     }
 
-    @Test("waitForVisualTrigger falls back to single-shot polling when no HFR stream is active and respects Secure Input")
+    @Test("waitForVisualTrigger falls back to single-shot polling when no HFR stream is active and is never Secure-Event-Input gated")
     func singleShotVisualTriggerFallback() async throws {
         let policy = PolicyEngine()
-        let engine = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
+        let engine = ScreenCaptureEngine(policy: policy)
         let black = try Self.makeSolidCGImage(gray: 10)
         let white = try Self.makeSolidCGImage(gray: 245)
 
@@ -803,24 +803,25 @@ struct SkydiveParityTests {
         #expect(stopOutcome.matched == true)
         #expect(stopOutcome.framesScanned == 3)
 
-        // 3. Secure Input active immediately fails closed with 403 secure_input_active.
-        let secureEngine = ScreenCaptureEngine(policy: policy, secureInputProvider: { true })
-        do {
-            _ = try await secureEngine.waitForVisualTrigger(
-                kind: .visualChange,
-                target: Target(appId: "com.lemon.lvoverseas"),
-                region: nil,
-                threshold: 0.05,
-                timeoutMs: 1_000,
-                pollIntervalMs: 15,
-                singleShotSampler: { white },
-                shouldContinue: { true }
-            )
-            Issue.record("Expected 403 secure_input_active")
-        } catch let err as ComputerAPIError {
-            #expect(err.httpStatus == 403)
-            #expect(err.code == "secure_input_active")
-        }
+        // 3. Read-only visual waits are never Secure-Event-Input gated: the single-shot
+        //    fallback keeps polling and returns a structured result instead of refusing.
+        let gatedLock = NSLock()
+        nonisolated(unsafe) var gatedCalls = 0
+        let gatedOutcome = try await ScreenCaptureEngine(policy: policy).waitForVisualTrigger(
+            kind: .visualChange,
+            target: Target(appId: "com.lemon.lvoverseas"),
+            region: nil,
+            threshold: 0.05,
+            timeoutMs: 1_000,
+            pollIntervalMs: 15,
+            singleShotSampler: {
+                let n = gatedLock.withLock { () -> Int in gatedCalls += 1; return gatedCalls }
+                return n < 2 ? black : white
+            },
+            shouldContinue: { true }
+        )
+        #expect(gatedOutcome.matched == true)
+        #expect(gatedOutcome.framesScanned == 2)
     }
 
     @Test("InlineScreenshotDeduplicator omits image_base64 on unchanged pixel hash and 1024px maxEdge preserves Retina mapping")
@@ -1092,7 +1093,7 @@ struct SkydiveParityTests {
         // 5. End-to-end InputEngine.resolveDesktopPoint against cached Electron + negative-display frames.
         let policy = PolicyEngine()
         let focusEpoch = FocusEpochTracker()
-        let capture = ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false })
+        let capture = ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch)
         let leaseMgr = LeaseManager()
         let target = Target(appId: "com.electron.Example", windowId: "42")
         let lease = try leaseMgr.acquire(
@@ -1252,7 +1253,6 @@ struct SkydiveParityTests {
         // 4. ScreenCaptureEngine bypasses 500 ms cachedFilter whenever System Settings is targeted OR on screen.
         let engineNoSettings = ScreenCaptureEngine(
             policy: policy,
-            secureInputProvider: { false },
             systemSettingsOnScreenProbe: { false }
         )
         #expect(engineNoSettings.shouldBypassFilterCache(target: Target(appId: "com.apple.Safari")) == false)
@@ -1262,7 +1262,6 @@ struct SkydiveParityTests {
 
         let engineWithSettingsOnScreen = ScreenCaptureEngine(
             policy: policy,
-            secureInputProvider: { false },
             systemSettingsOnScreenProbe: { true }
         )
         #expect(engineWithSettingsOnScreen.shouldBypassFilterCache(target: Target(appId: "com.apple.Safari")) == true)
@@ -1396,7 +1395,7 @@ struct SkydiveParityTests {
             policy: policy,
             leaseManager: leaseMgr,
             axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch),
-            captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false }),
+            captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch),
             physicalMonitor: PhysicalInputMonitor(),
             focusEpoch: focusEpoch,
             destinationDiagnoser: { _, pt in
@@ -1485,7 +1484,7 @@ struct SkydiveParityTests {
             policy: policy,
             leaseManager: leaseMgr,
             axEngine: AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch),
-            captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false }),
+            captureEngine: ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch),
             physicalMonitor: PhysicalInputMonitor(),
             focusEpoch: focusEpoch,
             destinationDiagnoser: { _, _ in
@@ -1568,7 +1567,7 @@ struct SkydiveParityTests {
         #expect(ScreenCaptureEngine.cachedFrameTarget(requestedTarget: capcut, windowScoped: true) == capcut)
 
         // 3. Cached desktop inline frame stays clickable anywhere on the display (even for another target app).
-        let capture = ScreenCaptureEngine(policy: policy, secureInputProvider: { false })
+        let capture = ScreenCaptureEngine(policy: policy)
         let geom = FrameGeometry(
             native: try FrameSize(width: 2880, height: 1800),
             modelVisible: try FrameSize(width: 1280, height: 800),
@@ -1679,7 +1678,7 @@ struct SkydiveParityTests {
         #expect(names.contains("cursor-states-sheet.png"))
 
         // R-MINOR-5: Single-shot visual wait honors caller timeoutMs > 60_000 and stops cleanly on shouldContinue() == false.
-        let engine = ScreenCaptureEngine(policy: PolicyEngine(), secureInputProvider: { false })
+        let engine = ScreenCaptureEngine(policy: PolicyEngine())
         let black = try Self.makeSolidCGImage(gray: 20)
         let stopLock = NSLock()
         nonisolated(unsafe) var polls = 0
@@ -1705,7 +1704,7 @@ struct SkydiveParityTests {
         let policy = PolicyEngine()
         let leaseMgr = LeaseManager()
         let focusEpoch = FocusEpochTracker()
-        let capture = ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch, secureInputProvider: { false })
+        let capture = ScreenCaptureEngine(policy: policy, focusEpoch: focusEpoch)
         let ax = AccessibilityEngine(policy: policy, diffEngine: AXDiffEngine(), focusEpoch: focusEpoch)
         let monitor = PhysicalInputMonitor()
         let input = InputEngine(
