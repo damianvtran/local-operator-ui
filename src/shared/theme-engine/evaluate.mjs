@@ -117,6 +117,7 @@ import {
 	SYNTAX_COMMENT_FLOOR,
 	SYNTAX_HUE_ROLES,
 	TERMINAL_PAIRS,
+	TIMELINE_HIGHLIGHT_ALPHA,
 } from "./contract-tables.mjs";
 
 /**
@@ -2175,6 +2176,30 @@ export const evaluatePalette = (run, entry) => {
 				if (got >= floor) continue;
 				fail(
 					`${id}: ${label} — ${role} ${fg} on the loading pill ${pill} (accent ${LOADING_PILL_ALPHA} over ${ground}) = ${got}:1, need ${floor}:1`,
+				);
+			}
+		}
+		/*
+		 * THE TIMELINE HIGHLIGHTED CARD (`border-accent bg-accent/10`): the
+		 * highlighted label (`chartBarHover`), date (`ink`) and details
+		 * (`inkMuted`) on the 10% accent wash composited over the grounds the
+		 * transcript paints under a figure. `text-accent` fails here (4.13:1 on
+		 * rosePineDawn/canvas), which is why the label wears `HIGHLIGHT_INK`.
+		 */
+		for (const ground of ["canvas", "surface"]) {
+			const card = over(p.accent, p[ground], TIMELINE_HIGHLIGHT_ALPHA);
+			for (const [role, label] of [
+				["chartBarHover", "timeline highlighted card label"],
+				["ink", "timeline highlighted card date"],
+				["inkMuted", "timeline highlighted card details"],
+			]) {
+				const fg = p[role];
+				if (!isHex(fg)) continue;
+				run.assertions++;
+				const got = r2(ratio(fg, card));
+				if (got >= FLOOR.text) continue;
+				fail(
+					`${id}: ${label} — ${role} ${fg} on the highlighted card ${card} (accent ${TIMELINE_HIGHLIGHT_ALPHA} over ${ground}) = ${got}:1, need ${FLOOR.text}:1`,
 				);
 			}
 		}

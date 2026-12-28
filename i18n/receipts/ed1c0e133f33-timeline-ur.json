@@ -1,0 +1,17 @@
+{
+  "auditor": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "ed1c0e133f33-timeline-ur",
+  "status": "passed",
+  "namespace": "ui.chat.inline_chart",
+  "locale": "ur",
+  "date": "2026-12-27",
+  "sha256": {
+    "en": "47ca50a4cc8a0130624e55218afca40d5540a41fc26f83f3a2eeaf13cd9b5d2b",
+    "ur": "362464e4ce9c064f3404656305b81ec48bc85c0a458a6f3d0f4640d73f021872"
+  },
+  "findings": [],
+  "scope": "Independent audit of the 7 added ui.chat.inline_chart.timeline_* keys plus unchanged namespace re-verification (ur) at e9ca4a3b: en + context sidecars, glossary, ur style guide, core relay.chart parity.",
+  "independence": "Auditor session ed1c0e133f33 is a different agent instance from translator session 8528998533d9 (i18n-translator); auditor edited zero non-en catalogue values. Same served model openrouter/moonshotai/kimi-k3.2-flash disclosed.",
+  "notes": "Verified: meaning/idiom/register vs en context, glossary & locale style guide (sha256 match); ordinal even spacing (not alphabetical/elapsed years); timeline vs chart data; NFC; 0 ASCII ' or backtick; 0 bidi/C0/C1/BOM; 0 braces; 0 trailing full stops; core relay.chart 4/4 byte-identical; vi U+1EDD slice exact."
+}

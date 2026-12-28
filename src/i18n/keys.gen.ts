@@ -8681,6 +8681,13 @@ export type MessageParams = {
 	"ui.chat.inline_chart.right_axis": { label: string };
 	"ui.chat.inline_chart.role": undefined;
 	"ui.chat.inline_chart.share_of_total": { share: string };
+	"ui.chat.inline_chart.timeline_data": undefined;
+	"ui.chat.inline_chart.timeline_date": undefined;
+	"ui.chat.inline_chart.timeline_details": undefined;
+	"ui.chat.inline_chart.timeline_event": undefined;
+	"ui.chat.inline_chart.timeline_next": undefined;
+	"ui.chat.inline_chart.timeline_prev": undefined;
+	"ui.chat.inline_chart.timeline_spacing": undefined;
 	"ui.chat.inline_chart.total": undefined;
 	"ui.chat.interrupt.idle": undefined;
 	"ui.chat.interrupt.idle_disputed": undefined;

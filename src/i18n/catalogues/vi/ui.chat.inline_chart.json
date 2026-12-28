@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · trục phải",
 	"ui.chat.inline_chart.role": "biểu đồ",
 	"ui.chat.inline_chart.share_of_total": "{share} trên tổng",
+	"ui.chat.inline_chart.timeline_data": "Dữ liệu dòng thời gian",
+	"ui.chat.inline_chart.timeline_date": "Ngày",
+	"ui.chat.inline_chart.timeline_details": "Chi tiết",
+	"ui.chat.inline_chart.timeline_event": "Sự kiện",
+	"ui.chat.inline_chart.timeline_next": "Sự kiện tiếp theo",
+	"ui.chat.inline_chart.timeline_prev": "Sự kiện trước",
+	"ui.chat.inline_chart.timeline_spacing": "Cách đều theo thứ tự thời gian",
 	"ui.chat.inline_chart.total": "Tổng"
 }

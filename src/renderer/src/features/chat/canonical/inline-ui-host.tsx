@@ -16,6 +16,7 @@ import { InlineProviderLoginSettingsFallback } from "./inline-provider-login-set
 import { InlineScatterChart } from "./inline-scatter-chart";
 import { InlineSeriesChart } from "./inline-series-chart";
 import { InlineTable } from "./inline-table";
+import { InlineTimeline } from "./inline-timeline";
 import { InlineActionsCard } from "./inline-ui-actions-card";
 import { InlineComputerSetupCard } from "./inline-ui-computer-setup-card";
 import { useInlineUiContext } from "./inline-ui-context";
@@ -151,6 +152,8 @@ export const InlineUiHost = memo(function InlineUiHost({
 			return <ProviderLoginGate value={value} />;
 		case "image_grid":
 			return <InlineImageGrid value={value} localImages={localImages} />;
+		case "timeline":
+			return <InlineTimeline value={value} />;
 		default: {
 			const exhaustive: never = value;
 			return exhaustive;

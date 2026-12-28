@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · axe de droite",
 	"ui.chat.inline_chart.role": "graphique",
 	"ui.chat.inline_chart.share_of_total": "{share} du total",
+	"ui.chat.inline_chart.timeline_data": "Données de la chronologie",
+	"ui.chat.inline_chart.timeline_date": "Date",
+	"ui.chat.inline_chart.timeline_details": "Détails",
+	"ui.chat.inline_chart.timeline_event": "Événement",
+	"ui.chat.inline_chart.timeline_next": "Événements suivants",
+	"ui.chat.inline_chart.timeline_prev": "Événements précédents",
+	"ui.chat.inline_chart.timeline_spacing": "Espacement régulier dans l’ordre chronologique",
 	"ui.chat.inline_chart.total": "Total"
 }

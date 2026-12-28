@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · المحور الأيمن",
 	"ui.chat.inline_chart.role": "مخطط",
 	"ui.chat.inline_chart.share_of_total": "{share} من الإجمالي",
+	"ui.chat.inline_chart.timeline_data": "بيانات الجدول الزمني",
+	"ui.chat.inline_chart.timeline_date": "التاريخ",
+	"ui.chat.inline_chart.timeline_details": "التفاصيل",
+	"ui.chat.inline_chart.timeline_event": "الحدث",
+	"ui.chat.inline_chart.timeline_next": "الأحداث التالية",
+	"ui.chat.inline_chart.timeline_prev": "الأحداث السابقة",
+	"ui.chat.inline_chart.timeline_spacing": "بمسافات متساوية حسب الترتيب الزمني",
 	"ui.chat.inline_chart.total": "الإجمالي"
 }

@@ -493,6 +493,18 @@
 	margin: 0;
 }
 
+/* Timeline cards and rails own their spacing and list markers; this file is
+   unlayered so prose `p`/`ol`/`li` margins and `ol` markers/padding would beat
+   plain Tailwind utilities. Paragraph offsets opt back in with `mt-*!`. */
+.lo-markdown [data-lo-inline-ui="timeline"] :is(p, ol, li) {
+	margin: 0;
+}
+
+.lo-markdown [data-lo-inline-ui="timeline"] ol {
+	padding-inline-start: 0;
+	list-style: none;
+}
+
 /* Chart marks fade in ONCE, when the figure mounts: 180ms, opacity only - no
    growing bars, line draw-on or slice sweep. A re-render, resize or theme
    change keeps the same element, so it never re-runs; reduced motion skips it. */

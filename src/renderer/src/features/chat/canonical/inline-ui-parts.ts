@@ -172,6 +172,18 @@ export type InlineImageGrid = {
 	images: InlineImageGridItem[];
 };
 
+export type TimelineEvent = {
+	date: string;
+	label: string;
+	description?: string;
+};
+export type Timeline = {
+	type: "timeline";
+	title: string;
+	events: TimelineEvent[];
+	highlight?: string[];
+};
+
 export type InlineUi =
 	| CategoryChart
 	| Scatter
@@ -183,7 +195,8 @@ export type InlineUi =
 	| InlinePreferences
 	| InlineComputerSetup
 	| InlineProviderLogin
-	| InlineImageGrid;
+	| InlineImageGrid
+	| Timeline;
 export type InlineUiPlacement = {
 	offset: number;
 	value: InlineUi;
@@ -605,6 +618,71 @@ export function decodeImageGrid(
 	return { type: "image_grid", title, columns, images: items };
 }
 
+const TIMELINE_KEYS = new Set(["type", "title", "events", "highlight"]);
+const TIMELINE_EVENT_KEYS = new Set(["date", "label", "description"]);
+
+/**
+ * Closed `timeline` payload, kept byte-identical to Python's
+ * `_validate_timeline` normalized output: every stored string is trimmed,
+ * blank `description` is omitted, and `highlight` (1..8) checks the TRIMMED
+ * length (<= 64 UTF-16 units) while `date`/`label` cap the RAW length.
+ */
+export function decodeTimeline(
+	record: Record<string, unknown>,
+	title: string,
+): Timeline | null {
+	if (
+		record.type !== "timeline" ||
+		!isLabel(title) ||
+		!Object.keys(record).every((k) => TIMELINE_KEYS.has(k))
+	)
+		return null;
+	const { events, highlight: rawHighlight } = record;
+	if (!Array.isArray(events) || events.length < 1 || events.length > MAX_ROWS)
+		return null;
+	let highlight: string[] | undefined;
+	if (rawHighlight !== undefined) {
+		if (
+			!Array.isArray(rawHighlight) ||
+			rawHighlight.length < 1 ||
+			rawHighlight.length > MAX_HIGHLIGHT_ITEMS ||
+			!rawHighlight.every(
+				(entry) =>
+					typeof entry === "string" &&
+					entry.trim().length > 0 &&
+					entry.trim().length <= MAX_HIGHLIGHT_LABEL_LENGTH,
+			)
+		)
+			return null;
+		highlight = rawHighlight.map((entry) => (entry as string).trim());
+	}
+	const cleanEvents: TimelineEvent[] = [];
+	for (const raw of events) {
+		if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+		const item = raw as Record<string, unknown>;
+		if (
+			!Object.keys(item).every((k) => TIMELINE_EVENT_KEYS.has(k)) ||
+			!isShortLabel(item.date) ||
+			!isShortLabel(item.label) ||
+			(item.description !== undefined && !isText(item.description))
+		)
+			return null;
+		const description =
+			typeof item.description === "string" ? item.description.trim() : "";
+		cleanEvents.push({
+			date: (item.date as string).trim(),
+			label: (item.label as string).trim(),
+			...(description ? { description } : {}),
+		});
+	}
+	return {
+		type: "timeline",
+		title: title.trim(),
+		events: cleanEvents,
+		...(highlight !== undefined ? { highlight } : {}),
+	};
+}
+
 function hasExactOwnKeys(
 	record: Record<string, unknown>,
 	expected: readonly string[],
@@ -725,6 +803,7 @@ function decode(value: unknown): InlineUi | null {
 	if (type === "provider-login") return decodeProviderLogin(record);
 	if (!isLabel(title)) return null;
 	if (type === "image_grid") return decodeImageGrid(record, title);
+	if (type === "timeline") return decodeTimeline(record, title);
 	if (type === "actions") return decodeActions(title, record);
 	if (type === "preferences") return decodePreferences(title, record);
 	if (type === "computer_setup") return decodeComputerSetup(title, record);
@@ -905,10 +984,12 @@ export function readInlineUi(
 			continue;
 		const value = decode(payload);
 		if (!value) continue;
-		// Only `image_grid` owns a span (replacing its fallback `F`): a grid with
-		// omitted or zero span would paint the grid AND `F`, while a forged span on
-		// a point widget would swallow prose (or `F`) it never owned.
-		if (value.type === "image_grid" ? !span : span !== undefined) continue;
+		// Only `image_grid` and `timeline` own a span (replacing their fallback
+		// `F`): a span-owner with omitted or zero span would paint both the widget
+		// AND `F`, while a forged span on a point widget would swallow prose (or
+		// `F`) it never owned.
+		const ownsSpan = value.type === "image_grid" || value.type === "timeline";
+		if (ownsSpan ? !span : span !== undefined) continue;
 		lastEnd = offset + (span ?? 0);
 		// Fixed key order keeps JSON.stringify equality stable across deltas.
 		widgets.push({

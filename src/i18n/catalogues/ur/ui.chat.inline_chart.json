@@ -17,5 +17,12 @@
 	"ui.chat.inline_chart.right_axis": "{label} · دایاں محور",
 	"ui.chat.inline_chart.role": "چارٹ",
 	"ui.chat.inline_chart.share_of_total": "کل کا {share}",
+	"ui.chat.inline_chart.timeline_data": "ٹائم لائن کا ڈیٹا",
+	"ui.chat.inline_chart.timeline_date": "تاریخ",
+	"ui.chat.inline_chart.timeline_details": "تفصیلات",
+	"ui.chat.inline_chart.timeline_event": "واقعہ",
+	"ui.chat.inline_chart.timeline_next": "اگلے واقعات",
+	"ui.chat.inline_chart.timeline_prev": "پچھلے واقعات",
+	"ui.chat.inline_chart.timeline_spacing": "وقت کی ترتیب میں برابر فاصلے پر",
 	"ui.chat.inline_chart.total": "کل"
 }
