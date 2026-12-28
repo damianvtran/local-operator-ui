@@ -4994,6 +4994,20 @@ export const ARRIVAL_BAND_ALPHA = 0.12;
  */
 export const LOADING_PILL_ALPHA = 0.1;
 
+/*
+ * THE TIMELINE HIGHLIGHTED CARD (`inline-timeline.tsx`, `border-accent bg-accent/10`):
+ * `accent` at `TIMELINE_HIGHLIGHT_ALPHA` over the transcript grounds (`canvas`
+ * and `surface`). The highlighted label wears `chartBarHover` (`HIGHLIGHT_INK`,
+ * the same ink highlighted chart labels already wear), NOT `accent`: `accent`
+ * text on this 10% tint measures 4.13-4.43:1 in several palettes (rosePineDawn,
+ * duskfox, autumn), below the 4.5:1 text floor, while `chartBarHover` clears
+ * 5.89:1 on every authored palette and >5.5:1 on composed presets. Date ink is
+ * `ink` and details ink is `inkMuted`; the `border-accent` edge is `accent`,
+ * already in `STRUCTURAL` at >=3:1 on every ground. The alpha is read back from
+ * the component by `contrast-contract.mjs`, the `LOADING_PILL_ALPHA` pattern.
+ */
+export const TIMELINE_HIGHLIGHT_ALPHA = 0.1;
+
 /** The (drawn-on, faces) pair each panel seam can produce, per palette. */
 export const SEAM_PAIRS = [
 	["surface", "canvas"],

@@ -858,24 +858,44 @@ function DataTable({
 	columns,
 	rows,
 	emphasisRows,
+	wrap = false,
 }: {
 	columns: DataColumn[];
 	rows: string[][];
 	emphasisRows?: readonly number[];
+	/** Prose cells wrap inside bounded columns instead of forcing a wide grid. */
+	wrap?: boolean;
 }) {
 	const emphasised = new Set(emphasisRows ?? []);
 	return (
-		<table className="w-full min-w-max text-meta tabular-nums">
+		<table
+			className={
+				wrap
+					? "w-full min-w-0 text-meta tabular-nums"
+					: "w-full min-w-max text-meta tabular-nums"
+			}
+		>
 			<thead>
 				<tr className="h-7 text-ink-muted">
 					{columns.map((column, index) => (
 						<th
 							key={`${index}-${column.label}`}
 							scope="col"
-							className={cn(
-								"whitespace-nowrap px-2 font-medium first:ps-0",
-								column.numeric ? "text-end" : "text-start",
-							)}
+							className={
+								wrap
+									? cn(
+											// Reserve a real minimum for column 0 so `wrap-anywhere`
+											// never collapses short labels like "Date"/"1802" to 1 char.
+											index === 0
+												? "w-20 px-2 align-top font-medium first:ps-0 wrap-anywhere"
+												: "px-2 align-top font-medium first:ps-0 wrap-anywhere",
+											column.numeric ? "text-end" : "text-start",
+										)
+									: cn(
+											"whitespace-nowrap px-2 font-medium first:ps-0",
+											column.numeric ? "text-end" : "text-start",
+										)
+							}
 						>
 							<bdi>{column.label}</bdi>
 						</th>
@@ -889,30 +909,49 @@ function DataTable({
 						data-lo-chart-highlight-row={
 							emphasised.has(rowIndex) ? "true" : undefined
 						}
-						className="h-7 border-hairline border-t"
+						className={
+							wrap ? "border-hairline border-t" : "h-7 border-hairline border-t"
+						}
 					>
 						{row.map((cell, index) =>
 							index === 0 ? (
 								<th
 									key={`${index}-${cell}`}
 									scope="row"
-									className={cn(
-										"whitespace-nowrap pe-2 text-start",
-										emphasised.has(rowIndex)
-											? "font-semibold text-ink"
-											: "font-normal text-ink-muted",
-									)}
+									className={
+										wrap
+											? cn(
+													"max-w-48 pe-2 align-top text-start wrap-anywhere",
+													emphasised.has(rowIndex)
+														? "font-semibold text-ink"
+														: "font-normal text-ink-muted",
+												)
+											: cn(
+													"whitespace-nowrap pe-2 text-start",
+													emphasised.has(rowIndex)
+														? "font-semibold text-ink"
+														: "font-normal text-ink-muted",
+												)
+									}
 								>
 									<bdi>{cell}</bdi>
 								</th>
 							) : (
 								<td
 									key={`${index}-${cell}`}
-									className={cn(
-										"whitespace-nowrap px-2 text-ink",
-										emphasised.has(rowIndex) && "font-semibold",
-										columns[index]?.numeric ? "text-end" : "text-start",
-									)}
+									className={
+										wrap
+											? cn(
+													"max-w-80 px-2 align-top wrap-anywhere text-ink",
+													emphasised.has(rowIndex) && "font-semibold",
+													columns[index]?.numeric ? "text-end" : "text-start",
+												)
+											: cn(
+													"whitespace-nowrap px-2 text-ink",
+													emphasised.has(rowIndex) && "font-semibold",
+													columns[index]?.numeric ? "text-end" : "text-start",
+												)
+									}
 								>
 									<bdi>{cell}</bdi>
 								</td>
@@ -945,30 +984,42 @@ export const ChartData = memo(function ChartData({
 	columns,
 	rows,
 	emphasisRows,
+	summary,
+	wrap = false,
 }: {
 	describedById: string;
 	columns: DataColumn[];
 	rows: string[][];
 	/** Row indices emphasised (bold) because the chart highlights them. */
 	emphasisRows?: readonly number[];
+	/** Disclosure label; defaults to the shared "Chart data" label. */
+	summary?: string;
+	/** Wrap prose cells inside the figure instead of scrolling a wide grid. */
+	wrap?: boolean;
 }) {
 	return (
 		<div className="mt-3" data-lo-chart-data="">
 			<Disclosure
 				chevronClassName="text-ink-dim"
 				triggerClassName="text-ink-muted text-meta"
-				summary={t("ui.chat.inline_chart.data_toggle")}
+				summary={summary ?? t("ui.chat.inline_chart.data_toggle")}
 			>
 				<div className="max-w-full overflow-x-auto">
 					<DataTable
 						columns={columns}
 						rows={rows}
 						emphasisRows={emphasisRows}
+						wrap={wrap}
 					/>
 				</div>
 			</Disclosure>
 			<div id={describedById} hidden>
-				<DataTable columns={columns} rows={rows} emphasisRows={emphasisRows} />
+				<DataTable
+					columns={columns}
+					rows={rows}
+					emphasisRows={emphasisRows}
+					wrap={wrap}
+				/>
 			</div>
 		</div>
 	);

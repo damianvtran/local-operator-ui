@@ -1,0 +1,275 @@
+{
+	"mixed": {
+		"source": "Opening prose with café ☕ and emoji 😀.\n\n```lop-ui\n{\"type\": \"timeline\", \"title\": \"  Factory reform  \", \"events\": [{\"date\": \" 1802 \", \"label\": \" First Act \", \"description\": \"   \"}, {\"date\": \"1833\", \"label\": \"Factory Act + inspectors\", \"description\": \"Inspectors enter mills\"}, {\"date\": \"1847\", \"label\": \"Ten Hours Act\"}, {\"date\": \"1871\", \"label\": \"Trade Union Act\", \"description\": \"Unions legalised\"}], \"highlight\": [\" Factory Act + inspectors \", \"Ten Hours Act\"]}\n```\n\nBetween the figures.\n\n```lop-ui\n{\"type\": \"bar\", \"title\": \"Inspectors\", \"data\": [[\"1833\", 4], [\"1847\", 12]]}\n```\n\n```lop-ui\n{\"type\": \"image_grid\", \"title\": \"Mill photos\", \"columns\": 2, \"images\": [{\"src\": \"/tmp/mill-one.png\", \"label\": \"Mill exterior\"}]}\n```\n\nClosing paragraph stays.\n",
+		"text": "Opening prose with café ☕ and emoji 😀.\n\n\n\n**Factory reform**\n\n- 1802 — First Act\n- 1833 — **Factory Act &#43; inspectors** — Inspectors enter mills\n- 1847 — **Ten Hours Act**\n- 1871 — Trade Union Act — Unions legalised\n\n\n\nBetween the figures.\n\n\n\n\n\n**Mill photos**\n\n![Mill exterior](/tmp/mill-one.png)\n\n\n\nClosing paragraph stays.\n",
+		"inlineUi": {
+			"version": 1,
+			"widgets": [
+				{
+					"offset": 41,
+					"payload": {
+						"type": "timeline",
+						"title": "Factory reform",
+						"events": [
+							{
+								"date": "1802",
+								"label": "First Act"
+							},
+							{
+								"date": "1833",
+								"label": "Factory Act + inspectors",
+								"description": "Inspectors enter mills"
+							},
+							{
+								"date": "1847",
+								"label": "Ten Hours Act"
+							},
+							{
+								"date": "1871",
+								"label": "Trade Union Act",
+								"description": "Unions legalised"
+							}
+						],
+						"highlight": ["Factory Act + inspectors", "Ten Hours Act"]
+					},
+					"span": 180
+				},
+				{
+					"offset": 245,
+					"payload": {
+						"type": "bar",
+						"title": "Inspectors",
+						"data": [["1833", 4], ["1847", 12]]
+					}
+				}
+			]
+		}
+	},
+	"late_highlight_at_eof": {
+		"source": "Lead-in sentence.\n\n```lop-ui\n{\"type\": \"timeline\", \"title\": \"Twenty milestones\", \"events\": [{\"date\": \"Y1\", \"label\": \"Event 1\", \"description\": \"Detail 1\"}, {\"date\": \"Y2\", \"label\": \"Event 2\", \"description\": \"Detail 2\"}, {\"date\": \"Y3\", \"label\": \"Event 3\", \"description\": \"Detail 3\"}, {\"date\": \"Y4\", \"label\": \"Event 4\", \"description\": \"Detail 4\"}, {\"date\": \"Y5\", \"label\": \"Event 5\", \"description\": \"Detail 5\"}, {\"date\": \"Y6\", \"label\": \"Event 6\", \"description\": \"Detail 6\"}, {\"date\": \"Y7\", \"label\": \"Event 7\", \"description\": \"Detail 7\"}, {\"date\": \"Y8\", \"label\": \"Event 8\", \"description\": \"Detail 8\"}, {\"date\": \"Y9\", \"label\": \"Event 9\", \"description\": \"Detail 9\"}, {\"date\": \"Y10\", \"label\": \"Event 10\", \"description\": \"Detail 10\"}, {\"date\": \"Y11\", \"label\": \"Event 11\", \"description\": \"Detail 11\"}, {\"date\": \"Y12\", \"label\": \"Event 12\", \"description\": \"Detail 12\"}, {\"date\": \"Y13\", \"label\": \"Event 13\", \"description\": \"Detail 13\"}, {\"date\": \"Y14\", \"label\": \"Event 14\", \"description\": \"Detail 14\"}, {\"date\": \"Y15\", \"label\": \"Event 15\", \"description\": \"Detail 15\"}, {\"date\": \"Y16\", \"label\": \"Event 16\", \"description\": \"Detail 16\"}, {\"date\": \"Y17\", \"label\": \"Event 17\", \"description\": \"Detail 17\"}, {\"date\": \"Y18\", \"label\": \"Event 18\", \"description\": \"Detail 18\"}, {\"date\": \"Y19\", \"label\": \"Event 19\", \"description\": \"Detail 19\"}, {\"date\": \"Y20\", \"label\": \"Event 20\", \"description\": \"Detail 20\"}], \"highlight\": [\"Event 13\"]}\n```\n",
+		"text": "Lead-in sentence.\n\n\n\n**Twenty milestones**\n\n- Y1 — Event 1 — Detail 1\n- Y2 — Event 2 — Detail 2\n- Y3 — Event 3 — Detail 3\n- Y4 — Event 4 — Detail 4\n- Y5 — Event 5 — Detail 5\n- Y6 — Event 6 — Detail 6\n- Y7 — Event 7 — Detail 7\n- Y8 — Event 8 — Detail 8\n- Y9 — Event 9 — Detail 9\n- Y10 — Event 10 — Detail 10\n- Y11 — Event 11 — Detail 11\n- Y12 — Event 12 — Detail 12\n- Y13 — **Event 13** — Detail 13\n- Y14 — Event 14 — Detail 14\n- Y15 — Event 15 — Detail 15\n- Y16 — Event 16 — Detail 16\n- Y17 — Event 17 — Detail 17\n- Y18 — Event 18 — Detail 18\n- Y19 — Event 19 — Detail 19\n- Y20 — Event 20 — Detail 20\n\n\n",
+		"inlineUi": {
+			"version": 1,
+			"widgets": [
+				{
+					"offset": 19,
+					"payload": {
+						"type": "timeline",
+						"title": "Twenty milestones",
+						"events": [
+							{
+								"date": "Y1",
+								"label": "Event 1",
+								"description": "Detail 1"
+							},
+							{
+								"date": "Y2",
+								"label": "Event 2",
+								"description": "Detail 2"
+							},
+							{
+								"date": "Y3",
+								"label": "Event 3",
+								"description": "Detail 3"
+							},
+							{
+								"date": "Y4",
+								"label": "Event 4",
+								"description": "Detail 4"
+							},
+							{
+								"date": "Y5",
+								"label": "Event 5",
+								"description": "Detail 5"
+							},
+							{
+								"date": "Y6",
+								"label": "Event 6",
+								"description": "Detail 6"
+							},
+							{
+								"date": "Y7",
+								"label": "Event 7",
+								"description": "Detail 7"
+							},
+							{
+								"date": "Y8",
+								"label": "Event 8",
+								"description": "Detail 8"
+							},
+							{
+								"date": "Y9",
+								"label": "Event 9",
+								"description": "Detail 9"
+							},
+							{
+								"date": "Y10",
+								"label": "Event 10",
+								"description": "Detail 10"
+							},
+							{
+								"date": "Y11",
+								"label": "Event 11",
+								"description": "Detail 11"
+							},
+							{
+								"date": "Y12",
+								"label": "Event 12",
+								"description": "Detail 12"
+							},
+							{
+								"date": "Y13",
+								"label": "Event 13",
+								"description": "Detail 13"
+							},
+							{
+								"date": "Y14",
+								"label": "Event 14",
+								"description": "Detail 14"
+							},
+							{
+								"date": "Y15",
+								"label": "Event 15",
+								"description": "Detail 15"
+							},
+							{
+								"date": "Y16",
+								"label": "Event 16",
+								"description": "Detail 16"
+							},
+							{
+								"date": "Y17",
+								"label": "Event 17",
+								"description": "Detail 17"
+							},
+							{
+								"date": "Y18",
+								"label": "Event 18",
+								"description": "Detail 18"
+							},
+							{
+								"date": "Y19",
+								"label": "Event 19",
+								"description": "Detail 19"
+							},
+							{
+								"date": "Y20",
+								"label": "Event 20",
+								"description": "Detail 20"
+							}
+						],
+						"highlight": ["Event 13"]
+					},
+					"span": 583
+				}
+			]
+		}
+	},
+	"at_start": {
+		"source": "```lop-ui\n{\"type\": \"timeline\", \"title\": \"  Factory reform  \", \"events\": [{\"date\": \" 1802 \", \"label\": \" First Act \", \"description\": \"   \"}, {\"date\": \"1833\", \"label\": \"Factory Act + inspectors\", \"description\": \"Inspectors enter mills\"}, {\"date\": \"1847\", \"label\": \"Ten Hours Act\"}, {\"date\": \"1871\", \"label\": \"Trade Union Act\", \"description\": \"Unions legalised\"}], \"highlight\": [\" Factory Act + inspectors \", \"Ten Hours Act\"]}\n```\n\nTail after the first block.",
+		"text": "\n\n**Factory reform**\n\n- 1802 — First Act\n- 1833 — **Factory Act &#43; inspectors** — Inspectors enter mills\n- 1847 — **Ten Hours Act**\n- 1871 — Trade Union Act — Unions legalised\n\n\n\nTail after the first block.",
+		"inlineUi": {
+			"version": 1,
+			"widgets": [
+				{
+					"offset": 0,
+					"payload": {
+						"type": "timeline",
+						"title": "Factory reform",
+						"events": [
+							{
+								"date": "1802",
+								"label": "First Act"
+							},
+							{
+								"date": "1833",
+								"label": "Factory Act + inspectors",
+								"description": "Inspectors enter mills"
+							},
+							{
+								"date": "1847",
+								"label": "Ten Hours Act"
+							},
+							{
+								"date": "1871",
+								"label": "Trade Union Act",
+								"description": "Unions legalised"
+							}
+						],
+						"highlight": ["Factory Act + inspectors", "Ten Hours Act"]
+					},
+					"span": 180
+				}
+			]
+		}
+	},
+	"invalid_timeline": {
+		"source": "Before invalid.\n\n```lop-ui\n{\"type\": \"timeline\", \"title\": \"Bad\", \"events\": [{\"date\": \"1\", \"label\": \"A\"}], \"highlight\": []}\n```\n\nAfter invalid.",
+		"text": "Before invalid.\n\n\n\nAfter invalid.",
+		"inlineUi": {
+			"version": 1,
+			"widgets": []
+		}
+	},
+	"mixed_all_caps": {
+		"source": "Opening prose with café ☕ and emoji 😀.\n\n```lop-ui\n{\"type\": \"timeline\", \"title\": \"  Factory reform  \", \"events\": [{\"date\": \" 1802 \", \"label\": \" First Act \", \"description\": \"   \"}, {\"date\": \"1833\", \"label\": \"Factory Act + inspectors\", \"description\": \"Inspectors enter mills\"}, {\"date\": \"1847\", \"label\": \"Ten Hours Act\"}, {\"date\": \"1871\", \"label\": \"Trade Union Act\", \"description\": \"Unions legalised\"}], \"highlight\": [\" Factory Act + inspectors \", \"Ten Hours Act\"]}\n```\n\nBetween the figures.\n\n```lop-ui\n{\"type\": \"bar\", \"title\": \"Inspectors\", \"data\": [[\"1833\", 4], [\"1847\", 12]]}\n```\n\n```lop-ui\n{\"type\": \"image_grid\", \"title\": \"Mill photos\", \"columns\": 2, \"images\": [{\"src\": \"/tmp/mill-one.png\", \"label\": \"Mill exterior\"}]}\n```\n\nClosing paragraph stays.\n",
+		"text": "Opening prose with café ☕ and emoji 😀.\n\n\n\n**Factory reform**\n\n- 1802 — First Act\n- 1833 — **Factory Act &#43; inspectors** — Inspectors enter mills\n- 1847 — **Ten Hours Act**\n- 1871 — Trade Union Act — Unions legalised\n\n\n\nBetween the figures.\n\n\n\n\n\n**Mill photos**\n\n![Mill exterior](/tmp/mill-one.png)\n\n\n\nClosing paragraph stays.\n",
+		"inlineUi": {
+			"version": 1,
+			"widgets": [
+				{
+					"offset": 41,
+					"payload": {
+						"type": "timeline",
+						"title": "Factory reform",
+						"events": [
+							{
+								"date": "1802",
+								"label": "First Act"
+							},
+							{
+								"date": "1833",
+								"label": "Factory Act + inspectors",
+								"description": "Inspectors enter mills"
+							},
+							{
+								"date": "1847",
+								"label": "Ten Hours Act"
+							},
+							{
+								"date": "1871",
+								"label": "Trade Union Act",
+								"description": "Unions legalised"
+							}
+						],
+						"highlight": ["Factory Act + inspectors", "Ten Hours Act"]
+					},
+					"span": 180
+				},
+				{
+					"offset": 245,
+					"payload": {
+						"type": "bar",
+						"title": "Inspectors",
+						"data": [["1833", 4], ["1847", 12]]
+					}
+				},
+				{
+					"offset": 247,
+					"payload": {
+						"type": "image_grid",
+						"title": "Mill photos",
+						"columns": 2,
+						"images": [
+							{
+								"src": "/tmp/mill-one.png",
+								"label": "Mill exterior"
+							}
+						]
+					},
+					"span": 56
+				}
+			]
+		}
+	}
+}

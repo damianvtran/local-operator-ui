@@ -150,6 +150,7 @@ import {
 	SYNTAX_HUE_ROLES,
 	TERMINAL_ANSI,
 	TERMINAL_PAIRS,
+	TIMELINE_HIGHLIGHT_ALPHA,
 } from "../src/shared/theme-engine/contract-tables.mjs";
 import { applyContrast } from "../src/shared/theme-engine/contrast.mjs";
 import {
@@ -211,7 +212,22 @@ const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 const COMPOSED = contrastPresetFromEnv() !== 0;
 const PALETTE_DIR = join(ROOT, "src/renderer/src/shared/themes/palettes");
 
+const TIMELINE_BG_ACCENT_RE = /\bbg-accent\/(\d+)\b/g;
+
 const STRUCTURAL_CALL_SITES = [
+	{
+		what: "timeline highlighted card wears its measured accent wash, edge and label ink",
+		file: "src/renderer/src/features/chat/canonical/inline-timeline.tsx",
+		must: '"border-accent bg-accent/10"',
+		also: ['"border-control bg-surface"', '"border-transparent bg-surface"'],
+		why: "the highlighted-card floor loop asserts chartBarHover, ink and inkMuted on accent at TIMELINE_HIGHLIGHT_ALPHA over canvas/surface, and STRUCTURAL asserts accent and borderControl edges; moving the card to another fill or border would leave those assertions green about classes the component no longer wears",
+	},
+	{
+		what: "timeline highlighted label uses HIGHLIGHT_INK (chartBarHover) on its accent wash",
+		file: "src/renderer/src/features/chat/canonical/inline-timeline.tsx",
+		must: 'cn("font-semibold", HIGHLIGHT_INK)',
+		why: "text-accent on the 10% accent wash measures under 4.5:1 in several palettes; the label must keep chartBarHover (HIGHLIGHT_INK), which the wash floor loop measures",
+	},
 	{
 		/*
 		 * THE REACTION PILLS WEAR THE FILLS THEIR CONTRACT ROWS MEASURE.
@@ -1398,6 +1414,31 @@ for (const entry of palettes) evaluatePalette(run, entry);
 					? "no `bg-accent/<alpha>` class"
 					: `\`bg-accent/${alphas.join(", ")}\``
 			} but this gate measures \`LOADING_PILL_ALPHA ${LOADING_PILL_ALPHA}\` - the class that ships and the number every pill assertion used must be one value`,
+		);
+	}
+}
+
+/*
+ * The timeline highlighted card's accent wash alpha, read back the same way:
+ * exactly one `bg-accent/<alpha>` utility in the component, at the pinned alpha.
+ */
+{
+	const source = readFileSync(
+		join(ROOT, "src/renderer/src/features/chat/canonical/inline-timeline.tsx"),
+		"utf8",
+	);
+	const alphas = [...source.matchAll(TIMELINE_BG_ACCENT_RE)].map((m) =>
+		Number(m[1]),
+	);
+	run.assertions++;
+	const shipped = alphas.length === 1 ? alphas[0] : null;
+	if (shipped !== Math.round(TIMELINE_HIGHLIGHT_ALPHA * 100)) {
+		fail(
+			`inline-timeline.tsx paints ${
+				alphas.length === 0
+					? "no `bg-accent/<alpha>` class"
+					: `\`bg-accent/${alphas.join(", ")}\``
+			} but this gate measures \`TIMELINE_HIGHLIGHT_ALPHA ${TIMELINE_HIGHLIGHT_ALPHA}\` - the class that ships and the number every highlighted-card assertion used must be one value`,
 		);
 	}
 }

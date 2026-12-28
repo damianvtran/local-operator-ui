@@ -151,6 +151,55 @@
 			"share": "formatted percentage including its percent sign"
 		}
 	},
+	"ui.chat.inline_chart.timeline_data": {
+		"role": "button that expands the exact dated events behind an inline timeline as a table",
+		"tone": "noun phrase, sentence case, no verb",
+		"length": "Two or three words; sits under the timeline beside a chevron.",
+		"note": "Collapsed by default, like 'Chart data' on charts; the expanded table has Date, Event and Details columns.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.timeline_date": {
+		"role": "column header for the date column in the expanded Timeline data table",
+		"tone": "plain noun, sentence case",
+		"length": "One word.",
+		"note": "Labels the first column of the Timeline data table holding each event's authored date label (e.g. '1802', 'c. 1760'); not a calendar date-picker control.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.timeline_details": {
+		"role": "column header for the description/details column in the expanded Timeline data table",
+		"tone": "plain noun, sentence case",
+		"length": "One word.",
+		"note": "Labels the table column holding each event's optional notes; not a chart axis title.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.timeline_event": {
+		"role": "column header for the event name column in the expanded Timeline data table",
+		"tone": "plain noun, sentence case",
+		"length": "One word.",
+		"note": "Labels the table column holding each milestone's short name; not a chart axis title.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.timeline_next": {
+		"role": "accessible name and tooltip of the button that scrolls a horizontal timeline forward to later events",
+		"tone": "plain noun phrase, sentence case",
+		"length": "Two words.",
+		"note": "Pager button beside a left-chevron 'Previous events' button above the horizontal timeline; disabled (dimmed ink, not opacity) when already at the last events.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.timeline_prev": {
+		"role": "accessible name and tooltip of the button that scrolls a horizontal timeline back to earlier events",
+		"tone": "plain noun phrase, sentence case",
+		"length": "Two words.",
+		"note": "Pager button with a left chevron above the horizontal timeline, paired with a right-chevron 'Next events' button; disabled (dimmed ink, not opacity) when already at the first events.",
+		"placeholders": {}
+	},
+	"ui.chat.inline_chart.timeline_spacing": {
+		"role": "visible note under a horizontal timeline's title explaining how events are positioned along it",
+		"tone": "plain explanatory phrase, sentence case, no full stop",
+		"length": "One short phrase (up to about six words).",
+		"note": "Dates are display labels, so cards sit at equal horizontal spacing in chronological order; positions are ordinal, NOT linear in elapsed time (a century gap and a one-year gap take the same horizontal step). Also read as a description of the timeline region.",
+		"placeholders": {}
+	},
 	"ui.chat.inline_chart.total": {
 		"role": "label for a sum: the centre of a donut at rest and the last row of a stacked-bar tooltip",
 		"tone": "plain noun",
