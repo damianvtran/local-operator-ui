@@ -137,6 +137,18 @@ import {
 	mergePeerDeviceFacts,
 	reconcilePeerDeviceSnapshot,
 } from "../../features/mesh/peer-presence";
+import {
+	type CloudRefusalView,
+	cloudRefusalView,
+	cloudRowStatusFields,
+	cloudTargetIsCloud,
+} from "../../features/remote-compute/cloud-compute-model";
+import {
+	cloudUploadRelativePath,
+	fileToBase64,
+	peekQueuedCloudUploads,
+	removeQueuedCloudUpload,
+} from "../../features/remote-compute/cloud-upload-queue";
 import { desktopRefusalSentence } from "../api/local-operator/desktop-refusal-copy";
 // Relative, like the line above: the store's node suites bundle it without an
 // `@shared` alias and resolve only the `@shared` paths they stub, so a new
@@ -149,6 +161,20 @@ import {
 	invokePrewarmSessionStream,
 	readPrewarmDisplayMode,
 } from "../api/local-operator/stream-prewarm-seam";
+import {
+	CLOUD_HOST_KIND,
+	CLOUD_SESSION_PREFIX,
+	type CloudComputeMode,
+	type CloudComputeTarget,
+	CloudRefusal,
+	type CloudSessionSummary,
+	PREFERRED_CLOUD_MODE_STORAGE_KEY,
+	cloudCanonicalSessionId,
+	cloudUpstreamSessionId,
+	isCloudSessionRow,
+	normalizeCloudSession,
+	unwrapCloudBody,
+} from "../cloud-types";
 import {
 	documentsOf,
 	isChatImageRef,
@@ -503,7 +529,17 @@ export type CanonicalSessionRow = {
 	 * and `reachable`/`unreachable_reason` are the owner's answer to the poll
 	 * that produced the row.
 	 */
-	locality?: "local" | "remote";
+	locality?: "local" | "remote" | "cloud";
+	/** `"radient_cloud"` on Radient Cloud sessions. */
+	host_kind?: string;
+	/** Upstream cloud session id for `/v1/desktop/cloud-sessions/<id>` BFF calls. */
+	cloud_session_id?: string;
+	cloud_status?: string;
+	cloud_compute_mode?: CloudComputeMode;
+	cloud_restore_state?: string | null;
+	cloud_reason_code?: string | null;
+	cloud_verified_snapshot_at?: string | null;
+	repo_label?: string | null;
 	owner_device?: string;
 	owner_device_name?: string;
 	reachable?: boolean;
@@ -946,6 +982,10 @@ export type ChatDraft = {
 	 * screen.
 	 */
 	peer?: string;
+	/** Radient Cloud target on an unborn draft. Mutually exclusive with `peer`. */
+	computeTarget?: CloudComputeTarget | null;
+	cloudRepoUrl?: string;
+	cloudRepoBranch?: string;
 	/**
 	 * Start this conversation as a TEMPORARY chat (`features.temporary_chats`):
 	 * the header's dashed toggle, Ctrl+Shift+N and the palette's "New temporary
@@ -3944,6 +3984,43 @@ function draftModelsEqual(
 /** Create and admission are intentionally separate receipts. A response lost
  * between them retains its exact IDs and payload; retry never reallocates or
  * deletes work that may already have been admitted by the owner. */
+
+/**
+ * Cloud BFF calls go through `desktopResult` (not a second transport import) so
+ * existing store harnesses that stub `desktop-api`'s `desktopResult` keep working.
+ * Refusals map to HTTP status + machine code only; raw server messages never cross.
+ */
+async function cloudBffEnvelope(
+	request: Parameters<typeof desktopResult>[0],
+): Promise<{ status: number; body: unknown }> {
+	try {
+		const value = await desktopResult<unknown>(request);
+		return { status: 200, body: value };
+	} catch (error) {
+		if (error instanceof DesktopControlError) {
+			const carriedBody = (error as { body?: unknown }).body;
+			return {
+				status: error.status ?? 0,
+				body:
+					carriedBody && typeof carriedBody === "object"
+						? carriedBody
+						: { error: { code: error.code }, code: error.code },
+			};
+		}
+		return {
+			status: 0,
+			body: { error: { code: "transport" }, code: "transport" },
+		};
+	}
+}
+
+function draftCreatesTemporaryOrUndefined(
+	draft: ChatDraft,
+	store: { temporaryChats: boolean },
+): true | undefined {
+	return draftCreatesTemporary(draft, store.temporaryChats) ? true : undefined;
+}
+
 export async function admitChatDraft(
 	key: string,
 	input: {
@@ -4287,39 +4364,63 @@ export async function admitChatDraft(
 	 */
 	let inFlight: "sessions.create" | "sessions.message" | null = null;
 	try {
+		const cloudTargetAtStart =
+			cloudTargetIsCloud(draft) ||
+			(typeof id === "string" && id.startsWith(CLOUD_SESSION_PREFIX)) ||
+			(!!id &&
+				isCloudSessionRow(
+					useCanonicalSessionsStore
+						.getState()
+						.sessions.find((r) => r.session_id === id),
+					id,
+				));
+		if (cloudTargetAtStart && images.length > 0) {
+			store.setCloudRefusal(
+				cloudRefusalKey(sessionId, key),
+				cloudRefusalView(
+					{ status: 400, code: "cloud_images_unsupported" },
+					{ phase: "create" },
+				),
+			);
+			return null;
+		}
 		if (!id) {
 			inFlight = "sessions.create";
-			id =
-				(await store.createSession(
-					input.cwd,
-					draft.target,
-					draft.createRequestId,
-					/*
-					 * The pane's own pick, or nothing at all: a draft that was never
-					 * picked from omits the field from the create body entirely.
-					 *
-					 * AND FILTERED WITH THE ROW'S DIAL WHEN THE BACKEND CANNOT CARRY IT
-					 * (round 2's F1 follow-up). The field is `extra="forbid"` on the
-					 * core, so replaying a persisted `fast_mode` at a daemon that
-					 * predates it refuses the model, the effort rung and the send with
-					 * it - which is why the strip happens here rather than only at the
-					 * picker. The ROW keeps the dial (the user's choice; a capable
-					 * backend restores it) and the pane says so.
-					 */
-					draftModelForWire(draft.model ?? null, store.draftFastCarries),
-					// The pre-engaged runtime, when the first keystroke's mint adopted
-					// one. `undefined` here is the ordinary path — an older backend, a
-					// send before the mint answered — and the create then mints fresh
-					// exactly as it always did.
-					draft.warmId,
-					// The device the pane's own control picked, if it picked one. `undefined`
-					// for every draft nobody aimed at a peer, which is what keeps the body
-					// of an ordinary create byte-identical to what it was before the control.
-					draft.peer,
-					// Only under the capability, and never toward a peer (§8 deferred): see
-					// `draftCreatesTemporary`.
-					draftCreatesTemporary(draft, store.temporaryChats) ? true : undefined,
-				)) ?? undefined;
+			if (cloudTargetIsCloud(draft)) {
+				id = await createCloudSessionForDraft(draft);
+			} else {
+				id =
+					(await store.createSession(
+						input.cwd,
+						draft.target,
+						draft.createRequestId,
+						/*
+						 * The pane's own pick, or nothing at all: a draft that was never
+						 * picked from omits the field from the create body entirely.
+						 *
+						 * AND FILTERED WITH THE ROW'S DIAL WHEN THE BACKEND CANNOT CARRY IT
+						 * (round 2's F1 follow-up). The field is `extra="forbid"` on the
+						 * core, so replaying a persisted `fast_mode` at a daemon that
+						 * predates it refuses the model, the effort rung and the send with
+						 * it - which is why the strip happens here rather than only at the
+						 * picker. The ROW keeps the dial (the user's choice; a capable
+						 * backend restores it) and the pane says so.
+						 */
+						draftModelForWire(draft.model ?? null, store.draftFastCarries),
+						// The pre-engaged runtime, when the first keystroke's mint adopted
+						// one. `undefined` here is the ordinary path — an older backend, a
+						// send before the mint answered — and the create then mints fresh
+						// exactly as it always did.
+						draft.warmId,
+						// The device the pane's own control picked, if it picked one. `undefined`
+						// for every draft nobody aimed at a peer, which is what keeps the body
+						// of an ordinary create byte-identical to what it was before the control.
+						draft.peer,
+						// Only under the capability, and never toward a peer (§8 deferred): see
+						// `draftCreatesTemporary`.
+						draftCreatesTemporaryOrUndefined(draft, store),
+					)) ?? undefined;
+			}
 			if (!id)
 				throw new UserFacingError(
 					useCanonicalSessionsStore.getState().error ??
@@ -4356,6 +4457,7 @@ export async function admitChatDraft(
 			// resolves after the user switched to another conversation/draft does
 			// not evict the active navigation's prewarm or leak an unclaimed stream.
 			if (
+				!id.startsWith(CLOUD_SESSION_PREFIX) &&
 				liveAfterCreate.activeDraftKey === key &&
 				liveDraft &&
 				liveDraft.warmId !== id
@@ -4428,10 +4530,12 @@ export async function admitChatDraft(
 		 * writes the memory, and a caller that offers no seam has already been handed
 		 * its composed payload.
 		 */
+		const cloudRowForSend = id ? id.startsWith(CLOUD_SESSION_PREFIX) : false;
 		const seam =
 			beforeAdmission ?? (replay ? lastAdmissionSeam.get(key) : undefined);
-		const rendered =
-			replay && previous?.submittedRendered !== undefined
+		const rendered = cloudRowForSend
+			? text
+			: replay && previous?.submittedRendered !== undefined
 				? previous.submittedRendered
 				: seam
 					? ((await seam(id)) ?? text)
@@ -4479,6 +4583,30 @@ export async function admitChatDraft(
 		// Explicit retry reuses `admissionRequestId` for backend receipt dedup;
 		// drop any stale verdict left by the previous attempt so Retry #1 sends HTTP.
 		if (replay) earlyAdmissionVerdicts.delete(admissionRequestId);
+		if (cloudRowForSend && id) {
+			const upstreamSid = cloudUpstreamSessionId(id);
+			if (!upstreamSid)
+				throw new CloudRefusal({
+					status: 400,
+					code: "cloud_invalid_session_id",
+				});
+			const steerRes = await cloudBffEnvelope({
+				op: "cloud_sessions.steer",
+				sessionId: upstreamSid,
+				text: rendered,
+				requestId: admissionRequestId,
+			});
+			if (steerRes.status < 200 || steerRes.status >= 300) {
+				throw CloudRefusal.fromResponse(steerRes.status, steerRes.body);
+			}
+			// Durable acceptance into `cloud_session_commands` (unique request_id dedup).
+			confirmDurableAdmission(admissionRequestId);
+			store.setCloudRefusal(cloudRefusalKey(id, key), null);
+			await adoptPendingConsole(key, id);
+			store.finishDraft(key, id);
+			useCanonicalSessionsStore.setState({ error: null, errorUpdating: false });
+			return id;
+		}
 		const admitted = await messageWithBusyResend({
 			op: "sessions.message",
 			sessionId: id,
@@ -4725,6 +4853,35 @@ export async function admitChatDraft(
 		 * resolves the same way - nothing delivered, nothing removed - and the
 		 * pane's reconciliation re-reads the verdict when a panel mounts.
 		 */
+		const cloudInStore =
+			!!(
+				id &&
+				(isCloudSessionRow(
+					useCanonicalSessionsStore
+						.getState()
+						.sessions.find((r) => r.session_id === id),
+					id,
+				) ||
+					id.startsWith(CLOUD_SESSION_PREFIX))
+			) || cloudTargetIsCloud(useCanonicalSessionsStore.getState().drafts[key]);
+		if (cloudInStore) {
+			const phase = inFlight === "sessions.create" ? "create" : "steer";
+			const view = cloudRefusalView(error, { phase });
+			store.setCloudRefusal(cloudRefusalKey(id ?? null, key), view);
+			const localised =
+				view.nextWakeOnly === true
+					? t("ui.chat.cloud_session.compute.next_wake")
+					: view.body;
+			store.updateDraft(key, {
+				pending: false,
+				admissionAttempted: false,
+				errorCode: undefined,
+				errorUpdating: undefined,
+				error: localised,
+				errorRetry: false,
+			});
+			return null;
+		}
 		let delivered = false;
 		/*
 		 * THE ROW LIVES UNDER THE IDENTITY THE PAINT USED, and at the catch that is
@@ -6552,6 +6709,20 @@ type CanonicalSessionsState = {
 	 * this device, and choosing this device after picking a peer is a change too.
 	 */
 	setDraftPeer: (key: string, peer: string | null) => void;
+	setDraftComputeTarget: (
+		key: string,
+		target: CloudComputeTarget | null,
+	) => void;
+	preferredCloudMode: CloudComputeMode;
+	setPreferredCloudMode: (mode: CloudComputeMode) => void;
+	cloudCatalogueEnabled: boolean;
+	cloudSummaries: Record<string, CloudSessionSummary>;
+	settleCloudCatalogue: (
+		summaries: CloudSessionSummary[],
+		options?: { capacityEnabled?: boolean },
+	) => void;
+	cloudRefusals: Record<string, CloudRefusalView>;
+	setCloudRefusal: (key: string, view: CloudRefusalView | null) => void;
 	finishDraft: (key: string, sessionId: string) => void;
 	/**
 	 * Abandon a stuck send. The retained payload is the user's own text, so the
@@ -7262,8 +7433,208 @@ function restoreRetiredDraftPayload(
 		});
 }
 
+function readPreferredCloudMode(): CloudComputeMode {
+	try {
+		const raw = globalThis.localStorage?.getItem(
+			PREFERRED_CLOUD_MODE_STORAGE_KEY,
+		);
+		return raw === "fast" ? "fast" : "cheap";
+	} catch {
+		return "cheap";
+	}
+}
+
+function persistPreferredCloudMode(mode: CloudComputeMode): void {
+	try {
+		globalThis.localStorage?.setItem(PREFERRED_CLOUD_MODE_STORAGE_KEY, mode);
+	} catch {
+		// Non-fatal: private-mode storage refusal leaves in-memory preference working.
+	}
+}
+
+/** Stable key for pane-scoped cloud refusal state. */
+export function cloudRefusalKey(
+	sessionId: string | null | undefined,
+	draftKey?: string | null,
+): string {
+	if (sessionId?.startsWith(CLOUD_SESSION_PREFIX))
+		return `session:${sessionId}`; // i18n: ignore internal lookup key namespace, never rendered
+	if (draftKey) return `draft:${draftKey}`; // i18n: ignore internal lookup key namespace, never rendered
+	return `session:${sessionId ?? ""}`; // i18n: ignore internal lookup key namespace, never rendered
+}
+
+/** Project a server cloud summary into the canonical sidebar row shape (§7.2). */
+export function cloudSummaryToCanonicalRow(
+	summary: CloudSessionSummary,
+): CanonicalSessionRow {
+	const { status, backgroundWork } = cloudRowStatusFields(summary);
+	return {
+		id: summary.canonicalId,
+		session_id: summary.canonicalId,
+		cloud_session_id: summary.sessionId,
+		host_kind: CLOUD_HOST_KIND,
+		locality: "cloud",
+		title: summary.title || t("ui.chat.cloud_session.row.name"),
+		created_at: summary.createdAt,
+		updated_at: summary.updatedAt,
+		owner_device: "",
+		owner_device_name: t("ui.chat.cloud_session.row.name"),
+		pinned: summary.pinned,
+		status,
+		background_work: backgroundWork,
+		cloud_status: summary.status,
+		cloud_compute_mode: summary.computeMode,
+		cloud_restore_state: summary.restoreState,
+		cloud_reason_code: summary.reasonCode,
+		cloud_verified_snapshot_at: summary.verifiedSnapshotAt,
+		repo_label: summary.repoLabel,
+	};
+}
+
+/**
+ * Merge incoming cloud summaries into canonical rows. Pure over its inputs so
+ * section placement (Pinned / Running / Today / Yesterday) is unit-tested
+ * without mounting React. Tombstones (`forgotten`) and active server pins win
+ * over optimistic local writes; local pin index (`pinFacts`) is ignored.
+ */
+export function mergeCloudCatalogueRows(
+	currentSessions: readonly CanonicalSessionRow[],
+	incoming: readonly CloudSessionSummary[],
+	options: {
+		capacityEnabled: boolean;
+		tombstones?: Readonly<Record<string, unknown>>;
+		previousSummaries?: Readonly<Record<string, CloudSessionSummary>>;
+	},
+): {
+	sessions: CanonicalSessionRow[];
+	cloudCatalogueEnabled: boolean;
+	cloudSummaries: Record<string, CloudSessionSummary>;
+} {
+	if (!options.capacityEnabled) {
+		return {
+			sessions: currentSessions.filter((row) => !isCloudSessionRow(row)),
+			cloudCatalogueEnabled: false,
+			cloudSummaries: {},
+		};
+	}
+	const tombstones = options.tombstones ?? {};
+	const summaries: Record<string, CloudSessionSummary> = {
+		...options.previousSummaries,
+	};
+	const merged = currentSessions.map((row) => row);
+	for (const summary of incoming) {
+		const projected = cloudSummaryToCanonicalRow(summary);
+		if (tombstones[projected.session_id]) continue;
+		summaries[projected.session_id] = summary;
+		const idx = merged.findIndex((r) => r.session_id === projected.session_id);
+		if (idx === -1) merged.push(projected);
+		else
+			merged[idx] = { ...merged[idx], ...projected, pinned: projected.pinned };
+	}
+	return {
+		sessions: merged,
+		cloudCatalogueEnabled: true,
+		cloudSummaries: summaries,
+	};
+}
+
+async function createCloudSessionForDraft(
+	draft: ChatDraft,
+): Promise<string | undefined> {
+	const mode =
+		draft.computeTarget?.kind === "cloud"
+			? draft.computeTarget.mode
+			: useCanonicalSessionsStore.getState().preferredCloudMode;
+	const createRes = await cloudBffEnvelope({
+		op: "cloud_sessions.create",
+		computeMode: mode,
+		idempotencyKey: draft.createRequestId,
+		clientRequestId: draft.createRequestId,
+		...(draft.model?.model_id ? { model: draft.model.model_id } : {}),
+		...(draft.cloudRepoUrl ? { repoUrl: draft.cloudRepoUrl } : {}),
+	});
+	if (createRes.status < 200 || createRes.status >= 300) {
+		throw CloudRefusal.fromResponse(createRes.status, createRes.body);
+	}
+	const createBody = (unwrapCloudBody(createRes.body) ?? {}) as Record<
+		string,
+		unknown
+	>;
+	const rawSid =
+		createBody && typeof createBody.session_id === "string"
+			? createBody.session_id
+			: "";
+	if (!rawSid) {
+		throw new CloudRefusal({
+			status: 502,
+			code: "cloud_create_missing_session",
+		});
+	}
+	const fallbackSummary: CloudSessionSummary = {
+		sessionId: rawSid,
+		canonicalId: cloudCanonicalSessionId(rawSid),
+		title: "",
+		status: "provisioning",
+		computeMode: mode,
+		observedPool: mode === "cheap" ? "spot" : "on_demand",
+		restoreState: null,
+		reasonCode: null,
+		repoLabel: null,
+		pinned: false,
+		createdAt: Date.now() / 1000,
+		updatedAt: Date.now() / 1000,
+		busy: null,
+		model: draft.model?.model_id ?? null,
+		expectedStartSeconds: null,
+		verifiedSnapshotAt: null,
+		cost: null,
+	};
+	const summary =
+		normalizeCloudSession({
+			...fallbackSummaryWireFields(fallbackSummary),
+			...createBody,
+			session_id: rawSid,
+			compute_mode: mode,
+		}) ?? fallbackSummary;
+	useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
+	// Drain staged draft uploads BEFORE first steer is sent so first turn sees files.
+	// Upload staged files BEFORE the prompt steer so the first model turn sees them
+	// (RFC §7.1). Dequeue each file ONLY after 2xx so a failed upload stays queued
+	// and a retry (same Idempotency-Key create + remaining uploads) never drops files.
+	const queuedUploads = [...peekQueuedCloudUploads(draft.key)];
+	for (const file of queuedUploads) {
+		const contentBase64 = await fileToBase64(file);
+		const upRes = await cloudBffEnvelope({
+			op: "cloud_sessions.upload",
+			sessionId: summary.sessionId,
+			path: cloudUploadRelativePath(file.name),
+			contentBase64,
+		});
+		if (upRes.status < 200 || upRes.status >= 300) {
+			throw CloudRefusal.fromResponse(upRes.status, upRes.body);
+		}
+		removeQueuedCloudUpload(draft.key, file);
+	}
+	return summary.canonicalId;
+}
+
+function fallbackSummaryWireFields(summary: CloudSessionSummary) {
+	return {
+		session_id: summary.sessionId,
+		status: summary.status,
+		compute_mode: summary.computeMode,
+		created_at: summary.createdAt,
+		updated_at: summary.updatedAt,
+	};
+}
+
 function hasDraftChoices(draft: ChatDraft | undefined): boolean {
-	return !!(draft?.model !== undefined || draft?.peer || draft?.temporary);
+	return !!(
+		draft?.model !== undefined ||
+		draft?.peer ||
+		draft?.computeTarget ||
+		draft?.temporary
+	);
 }
 
 function canRetargetDraft(
@@ -7294,6 +7665,7 @@ export function needsDraftWarm(key: string) {
 		!draft.pending &&
 		!draft.sessionId &&
 		!draft.peer &&
+		!draft.computeTarget &&
 		(!draft.draftRequestId ||
 			draftWarmInFlight.get(key) !== draft.draftRequestId)
 	);
@@ -8340,6 +8712,10 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 			statusUnavailable: [],
 			archiveFacts: {},
 			placementFacts: {},
+			preferredCloudMode: readPreferredCloudMode(),
+			cloudCatalogueEnabled: true,
+			cloudSummaries: {},
+			cloudRefusals: {},
 			peerDeviceFacts: {},
 			peerDeviceSnapshotAt: 0,
 			forgotten: {},
@@ -8750,6 +9126,14 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 											: [],
 									),
 									...placementHeldIds(state.placementFacts),
+									...state.sessions
+										.filter(
+											(row) =>
+												row.locality === "cloud" &&
+												state.cloudCatalogueEnabled &&
+												state.forgotten[row.session_id] === undefined,
+										)
+										.map((row) => row.session_id),
 								],
 								/*
 								 * AN ANSWER THAT SAYS IT IS THE WHOLE CATALOGUE DISCARDS THE TAIL.
@@ -9601,6 +9985,46 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				}
 			},
 			deleteSession: async (sessionId) => {
+				const targetDeleteRow = get().sessions.find(
+					(row) => row.session_id === sessionId,
+				);
+				if (isCloudSessionRow(targetDeleteRow, sessionId)) {
+					const upstream = cloudUpstreamSessionId(targetDeleteRow ?? sessionId);
+					if (!upstream) {
+						return {
+							ok: false,
+							detail: t("ui.chat.cloud_session.refusal.generic"),
+							guarded: false,
+						};
+					}
+					try {
+						const response = await cloudBffEnvelope({
+							op: "cloud_sessions.delete",
+							sessionId: upstream,
+						});
+						if (response.status >= 200 && response.status < 300) {
+							set((state) => forgetSession(state, sessionId));
+							forgetInlineCardDismissals(sessionId);
+							get().retireDraftsForSession(sessionId);
+							return { ok: true };
+						}
+						const refusal = CloudRefusal.fromResponse(
+							response.status,
+							response.body,
+						);
+						return {
+							ok: false,
+							detail: cloudRefusalView(refusal, { phase: "stop" }).body,
+							guarded: false,
+						};
+					} catch {
+						return {
+							ok: false,
+							detail: t("ui.chat.cloud_session.refusal.generic"),
+							guarded: false,
+						};
+					}
+				}
 				try {
 					await desktopResult<{ session_id: string; deleted: boolean }>({
 						op: "sessions.delete",
@@ -10645,45 +11069,24 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 				}),
 			setDraftPeer: (key, peer) =>
 				set((state) => {
-					/*
-					 * A pick on a pane whose row is gone records nothing: the pane was
-					 * discarded while the picker was open, and this must not resurrect it
-					 * (the same rule `updateDraft` and `setDraftModel` state).
-					 */
 					const present = state.drafts[key];
 					if (!present) return {};
 					const next = peer ?? undefined;
-					/*
-					 * AN UNCHANGED DESTINATION IS NOT A CHANGE. The self row is a real press
-					 * that means "this device", so without this guard a press that picked
-					 * nothing new would re-mint the create id and drop a warm intent for a
-					 * request that is still the same one.
-					 */
-					if ((present.peer ?? undefined) === next) return {};
+					// Picking a peer OR local ("this device") clears any cloud target:
+					// `peer` and `computeTarget` are mutually exclusive on a draft.
+					if ((present.peer ?? undefined) === next && !present.computeTarget)
+						return {};
 					return {
 						drafts: {
 							...state.drafts,
 							[key]: {
 								...present,
 								peer: next,
-								/*
-								 * THE SAME REWRITE `setDraftModel` MAKES, on the same condition: only while
-								 * there is still no session. Once one exists the create has already been
-								 * made and its id must stay pinned so a replay of that request stays an
-								 * idempotent replay. The admission id is NOT re-minted — it addresses the
-								 * message, not the create body.
-								 */
+								computeTarget: undefined,
 								...(present.sessionId
 									? {}
 									: {
 											createRequestId: crypto.randomUUID(),
-											/*
-											 * AND THE WARM INTENT GOES WITH IT: the mint engaged a runtime on THIS
-											 * device (`sessions.draft`) and v1 does not re-aim one at a peer. The
-											 * mint's own request id is dropped for the reason `setDraftModel` gives:
-											 * a receipt replays the FIRST answer, so re-asking under the old key
-											 * would hand the pane back a draft id for the old destination.
-											 */
 											warmId: undefined,
 											draftRequestId: crypto.randomUUID(),
 										}),
@@ -10691,6 +11094,45 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 						},
 					};
 				}),
+			setDraftComputeTarget: (key, target) => {
+				const nextTarget = target ?? null;
+				const state = get();
+				const present = state.drafts[key];
+				if (!present) return;
+				state.updateDraft(key, {
+					computeTarget: nextTarget,
+					...(nextTarget?.kind === "cloud"
+						? { peer: undefined, warmId: undefined }
+						: {}),
+					...(present.sessionId
+						? {}
+						: { createRequestId: crypto.randomUUID() }),
+				});
+				if (nextTarget?.kind === "cloud")
+					get().setPreferredCloudMode(nextTarget.mode);
+			},
+			setPreferredCloudMode: (mode) => {
+				persistPreferredCloudMode(mode);
+				set({ preferredCloudMode: mode });
+			},
+			settleCloudCatalogue: (summaries, options) => {
+				set((state) =>
+					mergeCloudCatalogueRows(state.sessions, summaries, {
+						capacityEnabled:
+							options?.capacityEnabled ?? state.cloudCatalogueEnabled,
+						tombstones: state.forgotten,
+						previousSummaries: state.cloudSummaries,
+					}),
+				);
+			},
+			setCloudRefusal: (key, view) => {
+				set((state) => {
+					const next = { ...state.cloudRefusals };
+					if (view === null) delete next[key];
+					else next[key] = view;
+					return { cloudRefusals: next };
+				});
+			},
 			setDraftModel: (key, model) =>
 				set((state) => {
 					/*
@@ -11508,6 +11950,37 @@ export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 					};
 				}),
 			setSessionPin: async (sessionId, pinned, seed) => {
+				const cloudTargetRow = get().sessions.find(
+					(row) => row.session_id === sessionId,
+				);
+				if (isCloudSessionRow(cloudTargetRow, sessionId)) {
+					const upstream = cloudUpstreamSessionId(cloudTargetRow ?? sessionId);
+					if (!upstream) return false;
+					const heldBefore = cloudTargetRow?.pinned === true;
+					set((state) => ({
+						sessions: state.sessions.map((row) =>
+							row.session_id === sessionId ? { ...row, pinned } : row,
+						),
+					}));
+					try {
+						const response = await cloudBffEnvelope({
+							op: "cloud_sessions.patch",
+							sessionId: upstream,
+							pinned,
+						});
+						if (response.status >= 200 && response.status < 300) return true;
+					} catch {
+						// Fall through to revert.
+					}
+					set((state) => ({
+						sessions: state.sessions.map((row) =>
+							row.session_id === sessionId
+								? { ...row, pinned: heldBefore }
+								: row,
+						),
+					}));
+					return false;
+				}
 				const before = get().sessions.find(
 					(row) => row.session_id === sessionId,
 				);

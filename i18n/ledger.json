@@ -7126,8 +7126,8 @@
 		{
 			"locale": "es",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "e3fce0d505a14525185c8971ca94431588016200df314b43a010926019b768fc",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "f17fa478453e4851e2573ca6f5c8c62645ee3aad8fe7cf51f115e9de3414eaa8",
 			"translator": {
 				"agent": "coder",
 				"model": "deepseek/deepseek-flash",
@@ -7137,20 +7137,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-18",
-					"result": "clean-with-findings",
-					"instance": "pr1971-r2-es-device-3b3df24653ea",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-dev-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1971-r2-es-device-3b3df24653ea.json",
-					"receipt_sha256": "c7750f58280bce16d9399a64d71e685814a17db9f1262232c898de63041700fe",
-					"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
-					"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/es/ui.chat.device/pr1971-r2-es-device-3b3df24653ea/record.json"
+					"receipt": "i18n/receipts/c296bf07082a-dev-es.json",
+					"receipt_sha256": "00b47f8ea949ba70fe68579598878a9f39a71f1ba1130fb8d4ab0ce3f69e7151",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -7223,6 +7222,30 @@
 							"receipt_sha256": "2e8466fb2fa602f6cd2ee49dc89149bff0a55e0e7b2e30014fee7dd6813846b2",
 							"scope": "ui.chat.device: the 89 keys added in 930c8ec2d1, delta audit at the final head",
 							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "e3fce0d505a14525185c8971ca94431588016200df314b43a010926019b768fc",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-18",
+							"result": "clean-with-findings",
+							"instance": "pr1971-r2-es-device-3b3df24653ea",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/pr1971-r2-es-device-3b3df24653ea.json",
+							"receipt_sha256": "c7750f58280bce16d9399a64d71e685814a17db9f1262232c898de63041700fe",
+							"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
+							"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/es/ui.chat.device/pr1971-r2-es-device-3b3df24653ea/record.json"
 						}
 					],
 					"status": "audited"
@@ -30577,8 +30600,8 @@
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "148664c69f51e8876dabca9e6fb076fbcd7bb85838babc7259e892966dd5d13e",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "ae7bdb8b0dfda3b11d69ff306330371fbc79e9286dd7b4a034e6c71663f98460",
 			"translator": {
 				"agent": "coder",
 				"model": "deepseek/deepseek-flash",
@@ -30588,20 +30611,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-18",
-					"result": "clean-with-findings",
-					"instance": "pr1971-r2-fr-device-3b3df24653ea",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-dev-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1971-r2-fr-device-3b3df24653ea.json",
-					"receipt_sha256": "895686b3013f49b3059799452d416157c809dd107432d847205b86fbf13543d2",
-					"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
-					"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/fr/ui.chat.device/pr1971-r2-fr-device-3b3df24653ea/record.json"
+					"receipt": "i18n/receipts/c296bf07082a-dev-fr.json",
+					"receipt_sha256": "e41b600f870021a77c1bb6dce5aec9b7f2fbde8bf19ee39b28a25daca0dcd579",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -30674,6 +30696,30 @@
 							"receipt_sha256": "6649136f08be868848f662a94ab8607c3756dbcac7239ac9e6bf8df7cbcd5e16",
 							"scope": "ui.chat.device: the 89 keys added in 930c8ec2d1, delta audit at the final head",
 							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "148664c69f51e8876dabca9e6fb076fbcd7bb85838babc7259e892966dd5d13e",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-18",
+							"result": "clean-with-findings",
+							"instance": "pr1971-r2-fr-device-3b3df24653ea",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/pr1971-r2-fr-device-3b3df24653ea.json",
+							"receipt_sha256": "895686b3013f49b3059799452d416157c809dd107432d847205b86fbf13543d2",
+							"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
+							"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/fr/ui.chat.device/pr1971-r2-fr-device-3b3df24653ea/record.json"
 						}
 					],
 					"status": "audited"
@@ -54416,8 +54462,8 @@
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "50bd8b7c10399e7390e83d73851c43c8d072dcdd7d41bf5a1e9740c4a211dcef",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "6408a23a4a33c90f6b16a3473f7851fa4e0502b4c3a39cf26d322c24970d01b1",
 			"translator": {
 				"agent": "coder",
 				"model": "deepseek/deepseek-flash",
@@ -54427,20 +54473,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-18",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
 					"result": "clean",
-					"instance": "pr1971-r2-hi-device-3b3df24653ea",
+					"instance": "c296bf07082a-dev-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1971-r2-hi-device-3b3df24653ea.json",
-					"receipt_sha256": "7513e64fc5bbe7649749d79b32b507f5ad0901788c3795127cecb4a162e6e402",
-					"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
-					"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/hi/ui.chat.device/pr1971-r2-hi-device-3b3df24653ea/record.json"
+					"receipt": "i18n/receipts/c296bf07082a-dev-hi.json",
+					"receipt_sha256": "8f7371c63afe9729ce56acb82b4ed21001934143f06b98d3e96e02deec6f0df1",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -54513,6 +54558,30 @@
 							"receipt_sha256": "0d49d1b581464c3c5eac0ef67a93984a788b6d051ceddbe30cc23f6a1a039ed5",
 							"scope": "ui.chat.device: the 89 keys added in 930c8ec2d1, delta audit at the final head",
 							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "50bd8b7c10399e7390e83d73851c43c8d072dcdd7d41bf5a1e9740c4a211dcef",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1971-r2-hi-device-3b3df24653ea",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1971-r2-hi-device-3b3df24653ea.json",
+							"receipt_sha256": "7513e64fc5bbe7649749d79b32b507f5ad0901788c3795127cecb4a162e6e402",
+							"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
+							"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/hi/ui.chat.device/pr1971-r2-hi-device-3b3df24653ea/record.json"
 						}
 					],
 					"status": "audited"
@@ -77847,8 +77916,8 @@
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "6cb5d52ca8ef72ef4587fc2a443f749f70e3d35e238c31e1955713d5f747189a",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "0b87aff54d39538bc65a7a8114811c53d21015e6d14ce480a74606776329ce4b",
 			"translator": {
 				"agent": "coder",
 				"model": "deepseek/deepseek-flash",
@@ -77858,20 +77927,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-18",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
 					"result": "clean",
-					"instance": "pr1971-r2-ru-device-3b3df24653ea",
+					"instance": "c296bf07082a-dev-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1971-r2-ru-device-3b3df24653ea.json",
-					"receipt_sha256": "deb2e8c6020aa5894b5d8647d690d992a2021a29e1aed1943612e78d50c177b6",
-					"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
-					"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/ru/ui.chat.device/pr1971-r2-ru-device-3b3df24653ea/record.json"
+					"receipt": "i18n/receipts/c296bf07082a-dev-ru.json",
+					"receipt_sha256": "b66bde25040f9d7eeaf6992da97b43d40093c2b876bd660418ceabc6be27974c",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -77944,6 +78012,30 @@
 							"receipt_sha256": "9111b90ae562405349dce2bad2522025bc525182c4d0fd57979129ce27b7fb25",
 							"scope": "ui.chat.device: the 89 keys added in 930c8ec2d1, delta audit at the final head",
 							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "6cb5d52ca8ef72ef4587fc2a443f749f70e3d35e238c31e1955713d5f747189a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-18",
+							"result": "clean",
+							"instance": "pr1971-r2-ru-device-3b3df24653ea",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/pr1971-r2-ru-device-3b3df24653ea.json",
+							"receipt_sha256": "deb2e8c6020aa5894b5d8647d690d992a2021a29e1aed1943612e78d50c177b6",
+							"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
+							"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/ru/ui.chat.device/pr1971-r2-ru-device-3b3df24653ea/record.json"
 						}
 					],
 					"status": "audited"
@@ -101362,8 +101454,8 @@
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "eb2bd1330d7677ad90b1c37242b2fb2729dee12969428fad89cef73956fd981a",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "c26e01748d07eda1a816255a930ec8f6877b5c67c3f0c595c95a43d1ede6224b",
 			"translator": {
 				"agent": "coder",
 				"model": "deepseek/deepseek-flash",
@@ -101373,20 +101465,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-18",
-					"result": "clean-with-findings",
-					"instance": "pr1971-r2-ur-device-3b3df24653ea",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-dev-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1971-r2-ur-device-3b3df24653ea.json",
-					"receipt_sha256": "cbdb541681884e1a7e8883ef857a5fa0d3e38b6b887a7ffa14f4a28696e38bb2",
-					"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
-					"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/ur/ui.chat.device/pr1971-r2-ur-device-3b3df24653ea/record.json"
+					"receipt": "i18n/receipts/c296bf07082a-dev-ur.json",
+					"receipt_sha256": "6d3f41ce6cbd967b06f7e0ac16a25b68c8f3a9b27f4913e01479f3a1dfa45c8b",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -101459,6 +101550,30 @@
 							"receipt_sha256": "de15eb15600b56e8737e0787a17e9d8e6d86a531d6bd729c8cfdb4250ccbc33b",
 							"scope": "ui.chat.device: the 89 keys added in 930c8ec2d1, delta audit at the final head",
 							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "eb2bd1330d7677ad90b1c37242b2fb2729dee12969428fad89cef73956fd981a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-18",
+							"result": "clean-with-findings",
+							"instance": "pr1971-r2-ur-device-3b3df24653ea",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/pr1971-r2-ur-device-3b3df24653ea.json",
+							"receipt_sha256": "cbdb541681884e1a7e8883ef857a5fa0d3e38b6b887a7ffa14f4a28696e38bb2",
+							"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
+							"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/ur/ui.chat.device/pr1971-r2-ur-device-3b3df24653ea/record.json"
 						}
 					],
 					"status": "audited"
@@ -124760,8 +124875,8 @@
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "f248fffecc9f002f00bb677e9c1063eafdec10a96b6917b762d806e515af6ce4",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "462c1ab91ca677c27dbbe64f083eac90fc99a05b0b6354e602e99139e4cf8930",
 			"translator": {
 				"agent": "coder",
 				"model": "deepseek/deepseek-flash",
@@ -124771,20 +124886,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-18",
-					"result": "clean-with-findings",
-					"instance": "pr1971-r2-vi-device-3b3df24653ea",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-dev-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1971-r2-vi-device-3b3df24653ea.json",
-					"receipt_sha256": "2fc5f39c050dce1b4b27a1bde3f61633cd18e6f1b70213fff346238986ba02f0",
-					"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
-					"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/vi/ui.chat.device/pr1971-r2-vi-device-3b3df24653ea/record.json"
+					"receipt": "i18n/receipts/c296bf07082a-dev-vi.json",
+					"receipt_sha256": "6cf4ea2245bdf559896f7976f578754c48ef1fd6771ba35f2b27c63539eaf28e",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -124874,6 +124988,30 @@
 							"receipt_sha256": "07d6bd8e99e0977b8cebe934f13b8ab8c170073110b367228285e89ef6f18978",
 							"scope": "ui.chat.device: the 89 keys added in 930c8ec2d1, delta audit at the final head",
 							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "f248fffecc9f002f00bb677e9c1063eafdec10a96b6917b762d806e515af6ce4",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-18",
+							"result": "clean-with-findings",
+							"instance": "pr1971-r2-vi-device-3b3df24653ea",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/pr1971-r2-vi-device-3b3df24653ea.json",
+							"receipt_sha256": "2fc5f39c050dce1b4b27a1bde3f61633cd18e6f1b70213fff346238986ba02f0",
+							"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
+							"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/vi/ui.chat.device/pr1971-r2-vi-device-3b3df24653ea/record.json"
 						}
 					],
 					"status": "audited"
@@ -148941,8 +149079,8 @@
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "3b770edffea7179dc288fbdad47c31411437cefef754b8bcfd0a6fb999e091e9",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "3dcb1d33191c8874c21817b4301d2b0601da9b6c6d51a1d1705370bff3d51afc",
 			"translator": {
 				"agent": "coder",
 				"model": "deepseek/deepseek-flash",
@@ -148952,20 +149090,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "deepseek/deepseek-flash",
-					"date": "2026-11-18",
-					"result": "clean-with-findings",
-					"instance": "pr1971-r2-zh-CN-device-3b3df24653ea",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-dev-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
-						"nit": 1
+						"nit": 0
 					},
-					"receipt": "i18n/receipts/pr1971-r2-zh-CN-device-3b3df24653ea.json",
-					"receipt_sha256": "f58f90968d929e17c2cffc9c7ab4ddf545e1d3434acae989d38d0af171f1d4c0",
-					"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
-					"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/zh-CN/ui.chat.device/pr1971-r2-zh-CN-device-3b3df24653ea/record.json"
+					"receipt": "i18n/receipts/c296bf07082a-dev-zh-CN.json",
+					"receipt_sha256": "14e6f000a75a0b2d43469dea018f530559dab16cfd785b7b32778bc42eb453d8",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -149055,6 +149192,30 @@
 							"receipt_sha256": "71554f9616f33c2f9aaf8423737f7db7a36e35cd6796281da6aeee5615dde51c",
 							"scope": "ui.chat.device: the 89 keys added in 930c8ec2d1, delta audit at the final head",
 							"note": "PR: final renderer copy wave. Delta audit scope; whole-file hashes bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "3b770edffea7179dc288fbdad47c31411437cefef754b8bcfd0a6fb999e091e9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "deepseek/deepseek-flash",
+							"date": "2026-11-18",
+							"result": "clean-with-findings",
+							"instance": "pr1971-r2-zh-CN-device-3b3df24653ea",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 1
+							},
+							"receipt": "i18n/receipts/pr1971-r2-zh-CN-device-3b3df24653ea.json",
+							"receipt_sha256": "f58f90968d929e17c2cffc9c7ab4ddf545e1d3434acae989d38d0af171f1d4c0",
+							"scope": "PR #1971 round 2: ui.chat.device.footer.move_deletes_copy re-audited in this locale on bec0906c52 - the one device-footer key the round-1 remediation changed",
+							"note": "PR #1971 r2: independent re-audit of the round-1 copy delta; translator = the PR's coder (deepseek/deepseek-flash). Evidence: i18n/audits/evidence/zh-CN/ui.chat.device/pr1971-r2-zh-CN-device-3b3df24653ea/record.json"
 						}
 					],
 					"status": "audited"
@@ -170607,8 +170768,8 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "2dee00fa207ba211d8756c24ef20f1831766843b332db3d1eef5a3166a2f507d",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "3f4ef901277fe5eb78d7f1d66ded641a27d7501fd8cec99bad6e9d74d491299f",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -170617,19 +170778,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ar-ui_chat_device",
+					"instance": "c296bf07082a-dev-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_device.json",
-					"receipt_sha256": "e6229c08caf5895410041bd6b4d71adc2bad2bec6c15fc59aebc8cdc0e0ac02c",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 6b4b80d465f1… certified by d500b4018780-ui-ar-ui_chat_device.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/c296bf07082a-dev-ar.json",
+					"receipt_sha256": "17473dd0c0ba4f3c549273676178f1523dfc06666f4e9f6d888db1da70222637",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -170653,6 +170814,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ar-ui_chat_device.json",
 							"receipt_sha256": "275bda70d443119a25646275b385e670727bac872817762241e3aaeed174793b",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "2dee00fa207ba211d8756c24ef20f1831766843b332db3d1eef5a3166a2f507d",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ar-ui_chat_device",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ar-ui_chat_device.json",
+							"receipt_sha256": "e6229c08caf5895410041bd6b4d71adc2bad2bec6c15fc59aebc8cdc0e0ac02c",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 6b4b80d465f1… certified by d500b4018780-ui-ar-ui_chat_device.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -182415,8 +182599,8 @@
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "cb8d49f742bf714a75b40d26e3501e51f29861c3ec121f1cac0a756edc9e9a0a",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "e87b9109e8a8245dc01e94302168e13ec231df4f067c3eb044e0766bb2b4e17d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -182425,19 +182609,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
 					"result": "clean",
-					"instance": "d500b4018780-rb-ko-ui_chat_device",
+					"instance": "c296bf07082a-dev-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_device.json",
-					"receipt_sha256": "862030d5e627c3fb07b7d37dd73f2384514d58ab8074dd14a1a1b33e9c29669d",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 de84d5092e9e… certified by d500b4018780-ui-ko-ui_chat_device.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/c296bf07082a-dev-ko.json",
+					"receipt_sha256": "3dbf62af834f82582f0a223def5fb662d44687f489d18c6440f4288b79d5f317",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -182461,6 +182645,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-ko-ui_chat_device.json",
 							"receipt_sha256": "c52425b3e9213c8ed06057343fd61d829e0408863bc916fc4b926d4288683ac0",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "cb8d49f742bf714a75b40d26e3501e51f29861c3ec121f1cac0a756edc9e9a0a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-ko-ui_chat_device",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-ko-ui_chat_device.json",
+							"receipt_sha256": "862030d5e627c3fb07b7d37dd73f2384514d58ab8074dd14a1a1b33e9c29669d",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 de84d5092e9e… certified by d500b4018780-ui-ko-ui_chat_device.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -194232,8 +194439,8 @@
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "1cceae40ba95752fc19542418f8ed3a119298625dce57c90f5788194b82a637a",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "d928c10aef118f1b86076751870b8276897f9f3266a4cf035e841136f04a1f4d",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -194242,19 +194449,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
 					"result": "clean",
-					"instance": "d500b4018780-rb-pt-ui_chat_device",
+					"instance": "c296bf07082a-dev-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_device.json",
-					"receipt_sha256": "4b6da89e5b468303ab78d323ff8df62d0562c49b7c85218ba3f7bc38bcdfc4c6",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 aae6aba40396… certified by d500b4018780-ui-pt-ui_chat_device.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/c296bf07082a-dev-pt.json",
+					"receipt_sha256": "7cd6fcd0b48428c2ef18676c3a2f5d2aa573ff7bad59081b1d2a52b463c1fabf",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -194278,6 +194485,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-pt-ui_chat_device.json",
 							"receipt_sha256": "c07e01f69ac7aaeaaf76539a6404be51490941381dd46b6ce88d28542e912ca2",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "1cceae40ba95752fc19542418f8ed3a119298625dce57c90f5788194b82a637a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-pt-ui_chat_device",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-pt-ui_chat_device.json",
+							"receipt_sha256": "4b6da89e5b468303ab78d323ff8df62d0562c49b7c85218ba3f7bc38bcdfc4c6",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 aae6aba40396… certified by d500b4018780-ui-pt-ui_chat_device.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -206001,8 +206231,8 @@
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.device",
-			"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
-			"target_sha256": "2ee3a536e17a1c945efaceb28e6b20bf24f2c5f9e8e3210fcd29ab227e72a092",
+			"source_sha256": "60dcbc839f529a0c6970b92e226b1dedb2ae278cac192d955c103c01ec25b72a",
+			"target_sha256": "a5cbf9cc340462c39d4c34d922d9106a576122c81861692fcfb0699fac73c60b",
 			"translator": {
 				"agent": "i18n-translator",
 				"model": "openrouter/anthropic/claude-sonnet-5.5",
@@ -206011,19 +206241,19 @@
 			"auditors": [
 				{
 					"agent": "i18n-auditor",
-					"model": "openrouter/openai/gpt-6.1-sol",
-					"date": "2026-12-25",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
 					"result": "clean",
-					"instance": "d500b4018780-rb-uk-ui_chat_device",
+					"instance": "c296bf07082a-dev-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_device.json",
-					"receipt_sha256": "f7bd43a3f7c5ccf0474601dde623971c9099dad99735043f3316ccb582e0a6ab",
-					"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d1213507898d… certified by d500b4018780-ui-uk-ui_chat_device.json); parsed JSON verified identical."
+					"receipt": "i18n/receipts/c296bf07082a-dev-uk.json",
+					"receipt_sha256": "6956900094bd801feaf2792fd962c042e832c95e1550ecb0b111bd579c316e31",
+					"scope": "New-key delta: ui.chat.device.sentence.cloud and ui.chat.device.sentence.draft_cloud (2 keys); other keys unchanged on byte identity, full-file hashes bound"
 				}
 			],
 			"status": "audited",
@@ -206047,6 +206277,29 @@
 							"receipt": "i18n/receipts/d500b4018780-ui-uk-ui_chat_device.json",
 							"receipt_sha256": "caaa4c800b9da0eebd0e7643647f09f436d1a14248a857909e0a884c75cad329",
 							"note": "Post-remediation independent native audit clean (0 blocker, 0 major, 0 unapplied minor) across full key set vs origin/main EN; target sha256 bound."
+						}
+					],
+					"status": "audited"
+				},
+				{
+					"source_sha256": "1701342d4ece5b5c0574fad743cc93f1209d037589178339cd597cd2df8a2171",
+					"target_sha256": "2ee3a536e17a1c945efaceb28e6b20bf24f2c5f9e8e3210fcd29ab227e72a092",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/openai/gpt-6.1-sol",
+							"date": "2026-12-25",
+							"result": "clean",
+							"instance": "d500b4018780-rb-uk-ui_chat_device",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/d500b4018780-rb-uk-ui_chat_device.json",
+							"receipt_sha256": "f7bd43a3f7c5ccf0474601dde623971c9099dad99735043f3316ccb582e0a6ab",
+							"note": "Re-bound to Biome-formatted bytes of unchanged strings (deep-equal to sha256 d1213507898d… certified by d500b4018780-ui-uk-ui_chat_device.json); parsed JSON verified identical."
 						}
 					],
 					"status": "audited"
@@ -215723,6 +215976,336 @@
 					"status": "audited"
 				}
 			]
+		},
+		{
+			"locale": "ar",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "d09969398d84096467de1a4e5a5c99db732a2749400a81ba88cf27cdf8acc961",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-ar",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-ar.json",
+					"receipt_sha256": "73466cddd16b02f7154c65b9a38f03e893e54c578e8de6d5f1a63221016e921b",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "es",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "52d66ddf00b78376578a61887940a80ae9a7320dfd27b3b40dc8fe44890f1f4c",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-es.json",
+					"receipt_sha256": "6093ac97afee40c5646ddb14914967ae5da6e3a57b2eb8d589dbc4d32d807123",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "fr",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "b073b02a5f306aa028b885059cae1f1babbc5bc627fa29e7949fc6bc4fd97601",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-fr.json",
+					"receipt_sha256": "902052c5cd6cd1e2949eadde5a70a055fd19a627ccc57c8c11243cf6204339f2",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "hi",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "5dc97736988099fc7412673c633fdc10174686e38d67a8cc64958db7662da4bf",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-hi.json",
+					"receipt_sha256": "b2a698673bab2af4bbc745360c02cae62a294b90f88351767c3db07278c31632",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ko",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "e5a45b06dd4a1dd4175edaf2b721251ddd551d15f4035ed3e10ea9f0a31425b9",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-ko",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-ko.json",
+					"receipt_sha256": "f22c475641f6284a92fb09fc80253d2652258323f6c4934274241a30a53c65fd",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "pt",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "58e487d6b4bcc60c578f4d102c5bdb4709d2f8f32de2d991015c944e3f8774bd",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-pt",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-pt.json",
+					"receipt_sha256": "7e0c4773ff4ec4fd6f934a77403c240ce5277d24c79561c262d816744c7c0c34",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ru",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "6a5df957fb745e153dfe31159c2f1c2c4d1829216e967fc78d735812eaf2a8f6",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-ru.json",
+					"receipt_sha256": "00bd3d5993ad9c09665fa130c9573d256004b074f9567399f221dc8d12ace34b",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "uk",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "d00c81c8601f2945193725e9aaf6bae5585d9e6216123286541531fc887027cb",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-uk",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-uk.json",
+					"receipt_sha256": "edffe1e7f4913fba02dedad004d871bfccaf4ea0b564ff921494b0dbbc3c9e15",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "ur",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "779c76e8dfa13f404e76622b85ad9fe55521c5584654d70155bf182758c88017",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-ur.json",
+					"receipt_sha256": "d6e0609b75cedbb3b18c70767f1ecb409a41cd030d74902a9794eda300796ff9",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "vi",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "15ad38e78a9650797352c3ff0a7663c4853e0c030656f3beb6b918c8cab9ac3a",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-vi.json",
+					"receipt_sha256": "2091a125bef4736d348cf5e6e5209d55f6ec3c6a6cbede84e6e574eb71417b66",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
+		},
+		{
+			"locale": "zh-CN",
+			"namespace": "ui.chat.cloud_session",
+			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+			"target_sha256": "43b1035efd2a2f524c000f71f59f1566b70fd6fd9d68a80d0ee4193fe84bac9f",
+			"translator": {
+				"agent": "coder",
+				"model": "openrouter/moonshotai/kimi-k3.2-flash",
+				"date": "2026-12-28"
+			},
+			"auditors": [
+				{
+					"agent": "i18n-auditor",
+					"model": "openrouter/moonshotai/kimi-k3.2-flash",
+					"date": "2026-12-28",
+					"result": "clean",
+					"instance": "c296bf07082a-cs-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/c296bf07082a-cs-zh-CN.json",
+					"receipt_sha256": "9a50f3eb949aafe86782791547bb6c91eee8c22b23f20bdff10390f758f608ea",
+					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+				}
+			],
+			"status": "audited"
 		}
 	]
 }

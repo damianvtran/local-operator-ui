@@ -19,8 +19,21 @@
  * change with it.
  */
 
+import {
+	DropdownMenu,
+	DropdownMenuContent,
+	DropdownMenuTrigger,
+} from "@shared/components/ui";
+import { Button } from "@shared/components/ui";
+import { t } from "@shared/i18n";
 import type { Meta, StoryObj } from "@storybook/react";
 import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
+import {
+	DESKTOP_CLOUD_DEFAULT_MODE,
+	cloudModeLabel,
+	radientCloudRowView,
+} from "./cloud-compute-model";
+import { CloudComputeRow, SpeedChoices } from "./cloud-compute-row";
 import "../../styles/index.css";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
@@ -695,4 +708,195 @@ export const RunsUnknownToken: Story = {
 /** Nothing has been run yet. */
 export const RunsEmpty: Story = {
 	render: () => <List remote={runsList([], "ok")} />,
+};
+
+/* ---------------------------------------------------------------- Radient Cloud rows */
+
+const STORY_CAP = {
+	enabled: true,
+	offered: true,
+	eligible: true,
+	funded: true,
+	reasonCode: null,
+	expectedStartSeconds: 30,
+	modes: {
+		cheap: {
+			id: "cheap" as const,
+			pool: "spot",
+			ready: true,
+			priceUsdPerHour: "0.03981717",
+			displayPrice: "$0.04",
+			expectedStartSeconds: 30,
+			idleTimeoutSeconds: 600,
+		},
+		fast: {
+			id: "fast" as const,
+			pool: "on_demand",
+			ready: true,
+			priceUsdPerHour: "0.13029",
+			displayPrice: "$0.13",
+			expectedStartSeconds: 20,
+			idleTimeoutSeconds: 1800,
+		},
+	},
+	freeHours: null,
+};
+
+const CloudRowFrame = ({
+	view,
+}: { view: ReturnType<typeof radientCloudRowView> }) => (
+	<div className="min-h-64 bg-canvas p-8">
+		<DropdownMenu open>
+			<DropdownMenuTrigger asChild>
+				<Button variant="secondary">
+					{t("ui.chat.cloud_session.row.name")}
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent className="w-80 p-1" sideOffset={8}>
+				<CloudComputeRow view={view} onSelect={() => undefined} />
+			</DropdownMenuContent>
+		</DropdownMenu>
+	</div>
+);
+
+const cloudRowState = (input: Parameters<typeof radientCloudRowView>[0]) =>
+	radientCloudRowView(input);
+
+export const CloudRowReadyCheaper: Story = {
+	name: "Radient Cloud row — ready (Cheaper default $0.04/hr)",
+	render: () => (
+		<CloudRowFrame
+			view={cloudRowState({
+				signedIn: true,
+				capacity: STORY_CAP,
+				pending: false,
+				placementKind: "cloud-draft",
+				preferredMode: DESKTOP_CLOUD_DEFAULT_MODE,
+			})}
+		/>
+	),
+};
+
+export const CloudRowReadyFaster: Story = {
+	name: "Radient Cloud row — ready Faster $0.13/hr",
+	render: () => (
+		<CloudRowFrame
+			view={cloudRowState({
+				signedIn: true,
+				capacity: STORY_CAP,
+				pending: false,
+				placementKind: "cloud-draft",
+				preferredMode: "fast",
+			})}
+		/>
+	),
+};
+
+export const CloudRowChecking: Story = {
+	name: "Radient Cloud row — Checking… (optimistic pickable)",
+	render: () => (
+		<CloudRowFrame
+			view={cloudRowState({
+				signedIn: true,
+				capacity: null,
+				pending: true,
+				placementKind: "cloud-draft",
+				preferredMode: "cheap",
+			})}
+		/>
+	),
+};
+
+export const CloudRowUnavailableError: Story = {
+	name: "Radient Cloud row — Unavailable right now (Check again)",
+	render: () => (
+		<CloudRowFrame
+			view={cloudRowState({
+				signedIn: true,
+				capacity: null,
+				pending: false,
+				errorStatus: 503,
+				placementKind: "cloud-draft",
+				preferredMode: "cheap",
+			})}
+		/>
+	),
+};
+
+export const CloudRowPreviewNotEligible: Story = {
+	name: "Radient Cloud row — Not available for your account yet",
+	render: () => (
+		<CloudRowFrame
+			view={cloudRowState({
+				signedIn: true,
+				capacity: {
+					...STORY_CAP,
+					eligible: false,
+					reasonCode: "preview_not_enabled",
+				},
+				pending: false,
+				placementKind: "cloud-draft",
+				preferredMode: "cheap",
+			})}
+		/>
+	),
+};
+
+export const CloudRowLowBalance: Story = {
+	name: "Radient Cloud row — Low balance",
+	render: () => (
+		<CloudRowFrame
+			view={cloudRowState({
+				signedIn: true,
+				capacity: { ...STORY_CAP, funded: false },
+				pending: false,
+				placementKind: "cloud-draft",
+				preferredMode: "cheap",
+			})}
+		/>
+	),
+};
+
+export const CloudRowSignedOut: Story = {
+	name: "Radient Cloud row — Sign in with Radient",
+	render: () => (
+		<CloudRowFrame
+			view={cloudRowState({
+				signedIn: false,
+				capacity: null,
+				placementKind: "cloud-draft",
+				preferredMode: "cheap",
+			})}
+		/>
+	),
+};
+
+const CloudSpeedFrame = ({ mode }: { mode: "cheap" | "fast" }) => (
+	<div className="min-h-72 bg-canvas p-8">
+		<DropdownMenu open>
+			<DropdownMenuTrigger asChild>
+				<Button variant="secondary">
+					{`${t("ui.chat.cloud_session.compute.label")}: ${cloudModeLabel(mode)}`}
+				</Button>
+			</DropdownMenuTrigger>
+			<DropdownMenuContent className="w-72 p-1" sideOffset={8}>
+				<SpeedChoices
+					radio
+					value={mode}
+					capacity={STORY_CAP}
+					onSelectMode={() => undefined}
+				/>
+			</DropdownMenuContent>
+		</DropdownMenu>
+	</div>
+);
+
+export const CloudSpeedSelectorCheaper: Story = {
+	name: "Compute speed radio — Cheaper (Recommended badge, $0.04)",
+	render: () => <CloudSpeedFrame mode="cheap" />,
+};
+
+export const CloudSpeedSelectorFaster: Story = {
+	name: "Compute speed radio — Faster ($0.13)",
+	render: () => <CloudSpeedFrame mode="fast" />,
 };

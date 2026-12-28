@@ -207,10 +207,19 @@ export function openConversation(
 			clearTimeout(pendingHover);
 			hoverTimers.delete(sessionId);
 		}
+		const stForCloud = useCanonicalSessionsStore.getState();
+		const rowForCloud = stForCloud.sessions.find(
+			(r) => r.session_id === sessionId,
+		);
+		const isCloudTarget =
+			sessionId.startsWith("cloud:") ||
+			rowForCloud?.locality === "cloud" ||
+			rowForCloud?.host_kind === "radient_cloud";
 		try {
-			prewarmSessionStream(sessionId, {
-				...buildPrewarmOptions(sessionId, "click"),
-			});
+			if (!isCloudTarget)
+				prewarmSessionStream(sessionId, {
+					...buildPrewarmOptions(sessionId, "click"),
+				});
 			watchPrewarmAbandonment();
 		} catch {
 			// The click proceeds: no prewarm simply means the pane asks for itself.
@@ -307,7 +316,8 @@ export function prewarmConversationNow(sessionId: string): void {
 	if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
 		return;
 	try {
-		prewarmSessionStream(sessionId, buildPrewarmOptions(sessionId, "hover"));
+		if (!sessionId.startsWith("cloud:"))
+			prewarmSessionStream(sessionId, buildPrewarmOptions(sessionId, "hover"));
 	} catch {
 		// Speculative prewarm failures are silent; the click path opens normally.
 	}
@@ -324,7 +334,11 @@ export function scheduleHoverPrewarm(sessionId: string): void {
 		if (useCanonicalSessionsStore.getState().activeSessionId === sessionId)
 			return;
 		try {
-			prewarmSessionStream(sessionId, buildPrewarmOptions(sessionId, "hover"));
+			if (!sessionId.startsWith("cloud:"))
+				prewarmSessionStream(
+					sessionId,
+					buildPrewarmOptions(sessionId, "hover"),
+				);
 		} catch {
 			// Ignore speculative failures.
 		}

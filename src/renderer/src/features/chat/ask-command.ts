@@ -1,3 +1,4 @@
+import { t } from "@shared/i18n";
 /**
  * A SUGGESTED COMMAND ON AN ASK: what the card may offer, decided as pure rules.
  *
@@ -137,6 +138,7 @@ export function isLoopbackBackendUrl(url: string | null | undefined): boolean {
 type PlacementRow = {
 	session_id: string;
 	locality?: unknown;
+	host_kind?: unknown;
 	owner_device?: unknown;
 	owner_device_name?: unknown;
 };
@@ -180,6 +182,11 @@ export function askAgentPlacement(input: {
 	if (!sessionId) return { kind: "unknown" };
 	const row = sessions.find((entry) => entry.session_id === sessionId);
 	const fact = placementFacts[sessionId];
+	if (row?.locality === "cloud" || row?.host_kind === "radient_cloud") {
+		// Cloud approvals belong to the cloud session itself (rendered on the viewing client),
+		// never routed to a non-existent `owner_device` peer or run locally via `agent`.
+		return { kind: "elsewhere", device: t("ui.chat.cloud_session.row.name") };
+	}
 	if (fact?.locality === "remote" || row?.locality === "remote") {
 		return { kind: "elsewhere", device: deviceLabelOf(row, fact) };
 	}
@@ -204,6 +211,7 @@ export function askApprovalIsRemote(
 	const locality =
 		placementFacts[sessionId]?.locality ??
 		sessions.find((row) => row.session_id === sessionId)?.locality;
+	if (locality === "cloud") return false;
 	if (locality === "remote") return true;
 	if (!backendUrl) return false;
 	try {

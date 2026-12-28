@@ -1585,7 +1585,20 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		 * catalogue lists it: its row can outlive the access, and the row is what
 		 * names the owner. A delete still outranks it, as the truer statement.
 		 */
-		const accessEnded = !sessionGone && canonical?.view.accessEnded === true;
+		const isCloudSessionForView = useCanonicalSessionsStore((st) => {
+			const r = sessionId
+				? st.sessions.find((x) => x.session_id === sessionId)
+				: undefined;
+			return Boolean(
+				sessionId?.startsWith("cloud:") ||
+					r?.locality === "cloud" ||
+					r?.host_kind === "radient_cloud",
+			);
+		});
+		const accessEnded =
+			!isCloudSessionForView &&
+			!sessionGone &&
+			canonical?.view.accessEnded === true;
 		const gone =
 			sessionGone ||
 			accessEnded ||
@@ -1613,7 +1626,17 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				? (lastOwner.current?.name ?? null)
 				: null;
 		const conversationUnavailable =
-			sessionGone || canonical?.view.missing === true;
+			sessionGone ||
+			(canonical?.view.missing === true && !isCloudSessionForView);
+		const canonicalRetryForCloud = canonical?.view.reloadFromHistory;
+		useEffect(() => {
+			if (!isCloudSessionForView || !sessionId || !canonicalRetryForCloud)
+				return;
+			const timer = window.setInterval(() => {
+				canonicalRetryForCloud();
+			}, 8000);
+			return () => window.clearInterval(timer);
+		}, [isCloudSessionForView, sessionId, canonicalRetryForCloud]);
 		/*
 		 * A MEMOISED STOP, for the reason the credential probe above is memoised at
 		 * its source: this object is handed to the composer, whose memo boundary

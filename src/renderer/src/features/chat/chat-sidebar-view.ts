@@ -1024,7 +1024,7 @@ export function pageFrontierMs(
 ): number | null {
 	for (let index = rows.length - 1; index >= 0; index -= 1) {
 		const row = rows[index];
-		if (row.locality === "remote") continue;
+		if (row.locality === "remote" || row.locality === "cloud") continue;
 		if (row.pinned === true || inActiveBand(row)) continue;
 		const at = rowTimeMs(row, "active");
 		if (at !== null) return at;
@@ -1117,7 +1117,7 @@ export function withholdPastHorizon<T extends CanonicalSessionRow>(
 	const withheld: T[] = [];
 	for (const row of rows) {
 		if (
-			row.locality !== "remote" ||
+			(row.locality !== "remote" && row.locality !== "cloud") ||
 			isRunningRow(row) ||
 			needsSidebarAttention(row) ||
 			isNeedsYouRow(row)

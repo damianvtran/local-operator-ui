@@ -266,7 +266,11 @@ export type SessionCatalogueRow = {
 	 * never as "remote" or "unreachable". The Mesh tab is the one reader, and it
 	 * normalises rather than casts (`features/mesh/mesh-types.ts`).
 	 */
-	locality?: "local" | "remote";
+	locality?: "local" | "remote" | "cloud";
+	/** Cloud-only discriminator: present on Radient Cloud rows (`locality === "cloud"`). */
+	host_kind?: string;
+	/** Upstream cloud session id for `/v1/desktop/cloud-sessions/...` calls (canonical `session_id` is `cloud:<id>`). */
+	cloud_session_id?: string;
 	/** The device that holds it; `""` on a local row's own catalogue entry. */
 	owner_device?: string;
 	owner_device_name?: string;

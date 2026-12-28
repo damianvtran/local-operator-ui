@@ -52,9 +52,20 @@ import {
 	desktopRequest,
 	userFacingMessage,
 } from "@shared/api/local-operator/desktop-api";
+import {
+	type CloudComputeMode,
+	CloudRefusal,
+	normalizeCloudCapacity,
+	normalizeCloudDownloadUrl,
+	normalizeCloudFiles,
+	normalizeCloudSession,
+	normalizeCloudSessionList,
+	unwrapCloudBody,
+} from "@shared/cloud-types";
 import { t } from "@shared/i18n";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { DesktopRequest } from "../../../../shared/desktop-contract";
+import { runSwitchComputeModeAndWake } from "./cloud-compute-model";
 import {
 	type RemoteComputeRead,
 	type RemoteRun,
@@ -516,4 +527,253 @@ export function remoteComputeServed(
 	read: RemoteComputeRead | undefined,
 ): boolean {
 	return read?.enabled === true;
+}
+
+/* ------------------------------------------------------------------ *
+ * Radient Cloud session family (`/v1/desktop/cloud-sessions...` BFF)   *
+ * ------------------------------------------------------------------ */
+
+export const CLOUD_CAPACITY_POLL_MS = 15_000;
+export const CLOUD_SESSIONS_POLL_MS = 8_000;
+export const CLOUD_SESSION_DETAIL_POLL_MS = 5_000;
+
+export const cloudKeys = {
+	capacity: ["desktop", "cloud_capacity", "read"] as const,
+	sessions: ["desktop", "cloud_sessions"] as const,
+	session: (id: string) => ["desktop", "cloud_sessions", "detail", id] as const,
+	files: (id: string) => ["desktop", "cloud_sessions", "files", id] as const,
+};
+
+/**
+ * Calls the local daemon's Radient Cloud BFF (`Depends(require_desktop)`; the
+ * daemon holds the Radient OAuth token - the renderer never sees one). Raises
+ * `CloudRefusal` whose `message` is only a machine code; callers render
+ * `cloudRefusalView` so server prose never reaches the screen.
+ */
+export async function cloudCall<T = unknown>(
+	request: DesktopRequest,
+): Promise<T> {
+	let response: { status: number; body: unknown };
+	try {
+		response = await desktopRequest(request);
+	} catch (error) {
+		if (error instanceof CloudRefusal) throw error;
+		const e = error as { status?: unknown; code?: unknown } | null;
+		throw new CloudRefusal({
+			status: typeof e?.status === "number" ? e.status : 0,
+			code: typeof e?.code === "string" ? e.code : "transport",
+		});
+	}
+	if (response.status >= 200 && response.status < 300) {
+		const inner = unwrapCloudBody(response.body);
+		// P4 BFF maps `session_running`/`session_deleting` to HTTP 200 `{silent:true, code}`:
+		// surface as a typed 409 machine refusal so callers refetch quietly (never paint a card).
+		if (
+			inner &&
+			typeof inner === "object" &&
+			(inner as { silent?: unknown }).silent === true
+		) {
+			const sc = (inner as { code?: unknown }).code;
+			throw new CloudRefusal({
+				status: 409,
+				code: typeof sc === "string" ? sc : "conflict",
+			});
+		}
+		return inner as T;
+	}
+	throw CloudRefusal.fromResponse(response.status, response.body);
+}
+
+function invalidateCloudData(queryClient: ReturnType<typeof useQueryClient>) {
+	void queryClient.invalidateQueries({ queryKey: cloudKeys.sessions });
+	void queryClient.invalidateQueries({ queryKey: cloudKeys.capacity });
+}
+
+export function useCloudCapacity(
+	enabled: boolean,
+	{ pollMs = CLOUD_CAPACITY_POLL_MS }: { pollMs?: number } = {},
+) {
+	return useQuery({
+		queryKey: cloudKeys.capacity,
+		enabled,
+		queryFn: async () =>
+			normalizeCloudCapacity(await cloudCall({ op: "cloud_capacity.read" })),
+		staleTime: 5_000,
+		retry: false,
+		refetchInterval: enabled ? pollMs : false,
+		refetchIntervalInBackground: false,
+	});
+}
+
+export function useCloudSessions(
+	enabled: boolean,
+	{ pollMs = CLOUD_SESSIONS_POLL_MS }: { pollMs?: number } = {},
+) {
+	return useQuery({
+		queryKey: cloudKeys.sessions,
+		enabled,
+		queryFn: async () =>
+			normalizeCloudSessionList(
+				await cloudCall({ op: "cloud_sessions.list", limit: 50 }),
+			),
+		staleTime: 3_000,
+		retry: false,
+		refetchInterval: enabled ? pollMs : false,
+		refetchIntervalInBackground: false,
+	});
+}
+
+export function useCloudSessionDetail(
+	sessionId: string | null,
+	enabled: boolean,
+) {
+	return useQuery({
+		queryKey: cloudKeys.session(sessionId ?? ""),
+		enabled: enabled && Boolean(sessionId),
+		queryFn: async () => {
+			const body = await cloudCall<unknown>({
+				op: "cloud_sessions.get",
+				sessionId: sessionId as string,
+			});
+			// Detail may be `{ session: ... }` or the session fields directly.
+			const b =
+				body && typeof body === "object" && "session" in body
+					? (body as { session: unknown }).session
+					: body;
+			return normalizeCloudSession(b);
+		},
+		staleTime: 2_000,
+		retry: false,
+		refetchInterval:
+			enabled && sessionId ? CLOUD_SESSION_DETAIL_POLL_MS : false,
+		refetchIntervalInBackground: false,
+	});
+}
+
+export function useCloudSessionFiles(
+	sessionId: string | null,
+	enabled: boolean,
+) {
+	return useQuery({
+		queryKey: cloudKeys.files(sessionId ?? ""),
+		enabled: enabled && Boolean(sessionId),
+		queryFn: async () =>
+			normalizeCloudFiles(
+				await cloudCall({
+					op: "cloud_sessions.files",
+					sessionId: sessionId as string,
+				}),
+			),
+		staleTime: 5_000,
+		retry: false,
+		refetchInterval: false,
+	});
+}
+
+export function useCloudSessionPatch() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (vars: {
+			sessionId: string;
+			pinned?: boolean;
+			title?: string;
+			computeMode?: CloudComputeMode;
+			idleTimeoutSeconds?: number;
+		}) =>
+			cloudCall({
+				op: "cloud_sessions.patch",
+				sessionId: vars.sessionId,
+				...(vars.pinned !== undefined ? { pinned: vars.pinned } : {}),
+				...(vars.title !== undefined ? { title: vars.title } : {}),
+				...(vars.computeMode ? { computeMode: vars.computeMode } : {}),
+				...(vars.idleTimeoutSeconds !== undefined
+					? { idleTimeoutSeconds: vars.idleTimeoutSeconds }
+					: {}),
+			}),
+		onSuccess: () => invalidateCloudData(queryClient),
+	});
+}
+
+export function useCloudSessionWake() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (sessionId: string) =>
+			cloudCall({ op: "cloud_sessions.wake", sessionId }),
+		onSuccess: () => invalidateCloudData(queryClient),
+	});
+}
+
+export function useCloudSessionStop() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (vars: {
+			sessionId: string;
+			mode: "interrupt" | "hibernate";
+		}) =>
+			cloudCall({
+				op: "cloud_sessions.stop",
+				sessionId: vars.sessionId,
+				mode: vars.mode,
+			}),
+		onSuccess: () => invalidateCloudData(queryClient),
+	});
+}
+
+/**
+ * Switch to Faster (`Compute speed on next wake` on asleep sessions): PATCH
+ * `{compute_mode}` first, then `/wake` only when still sleeping. A 409 from PATCH
+ * refetches quietly and never calls `/wake`.
+ */
+export function useCloudSwitchComputeMode() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (vars: {
+			sessionId: string;
+			targetMode: CloudComputeMode;
+			currentStatus?: string | null;
+			wakeNow?: boolean;
+		}) =>
+			runSwitchComputeModeAndWake({
+				wakeNow: vars.wakeNow,
+				sessionId: vars.sessionId,
+				targetMode: vars.targetMode,
+				currentStatus: vars.currentStatus ?? null,
+				patch: (a) => cloudCall({ op: "cloud_sessions.patch", ...a }),
+				wake: (a) => cloudCall({ op: "cloud_sessions.wake", ...a }),
+				refetch: async () => {
+					await queryClient.refetchQueries({ queryKey: cloudKeys.sessions });
+				},
+			}),
+		onSettled: () => invalidateCloudData(queryClient),
+	});
+}
+
+export function useCloudSessionUpload() {
+	const queryClient = useQueryClient();
+	return useMutation({
+		mutationFn: async (vars: {
+			sessionId: string;
+			path: string;
+			contentBase64: string;
+		}) =>
+			cloudCall({
+				op: "cloud_sessions.upload",
+				sessionId: vars.sessionId,
+				path: vars.path,
+				contentBase64: vars.contentBase64,
+			}),
+		onSuccess: () => invalidateCloudData(queryClient),
+	});
+}
+
+export async function requestCloudDownloadUrl(
+	sessionId: string,
+	path: string,
+): Promise<string | null> {
+	const body = await cloudCall({
+		op: "cloud_sessions.download",
+		sessionId,
+		path,
+	});
+	return normalizeCloudDownloadUrl(body);
 }

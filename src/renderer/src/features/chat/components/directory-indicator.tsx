@@ -147,6 +147,8 @@ type DirectoryIndicatorProps = {
 	 * the sentence that is true from the commit.
 	 */
 	pendingAccepted?: boolean;
+	/** When set, renders this cloud workspace control instead of the local path picker. */
+	cloudNode?: React.ReactNode;
 };
 
 /** Imperative handle: how `/move` reaches the one chooser there is. */
@@ -499,6 +501,7 @@ const DirectoryIndicatorBase = forwardRef<
 	{
 		currentWorkingDirectory,
 		abbreviateHome = true,
+		cloudNode,
 		writePath,
 		tooltipClassName,
 		readOnlyReason,
@@ -1056,6 +1059,8 @@ const DirectoryIndicatorBase = forwardRef<
 			</div>
 		);
 	}
+
+	if (cloudNode !== undefined) return <>{cloudNode}</>;
 
 	return (
 		<div

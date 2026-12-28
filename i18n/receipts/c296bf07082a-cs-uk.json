@@ -1,0 +1,14 @@
+{
+  "agent": "i18n-auditor",
+  "model": "openrouter/moonshotai/kimi-k3.2-flash",
+  "instance": "c296bf07082a-cs-uk",
+  "namespace": "ui.chat.cloud_session",
+  "locale": "uk",
+  "status": "passed",
+  "result": "clean",
+  "sha256": {
+    "en": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+    "uk": "d00c81c8601f2945193725e9aaf6bae5585d9e6216123286541531fc887027cb"
+  },
+  "findings": []
+}

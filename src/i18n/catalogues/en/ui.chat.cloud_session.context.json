@@ -1,0 +1,752 @@
+{
+	"ui.chat.cloud_session.allowance.exhausted": {
+		"length": "89 characters in English",
+		"maxCells": 142,
+		"note": "Context: desktop Radient Cloud (allowance.exhausted). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"rate": "formatted USD hourly rate string such as $0.04 or $0.13; keep the dollar figure verbatim"
+		},
+		"role": "Radient Cloud surface label or message (allowance.exhausted) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.allowance.mixed": {
+		"length": "115 characters in English",
+		"maxCells": 184,
+		"note": "Context: desktop Radient Cloud (allowance.mixed). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"hours": "number of remaining free compute hours in the current month; keep # inside plural branches",
+			"rate": "formatted USD hourly rate string such as $0.04 or $0.13; keep the dollar figure verbatim"
+		},
+		"role": "Radient Cloud surface label or message (allowance.mixed) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.allowance.model_note": {
+		"length": "57 characters in English",
+		"maxCells": 91,
+		"note": "Context: desktop Radient Cloud (allowance.model_note). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (allowance.model_note) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.allowance.remaining": {
+		"length": "81 characters in English",
+		"maxCells": 129,
+		"note": "Context: desktop Radient Cloud (allowance.remaining). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"hours": "number of remaining free compute hours in the current month; keep # inside plural branches"
+		},
+		"role": "Radient Cloud surface label or message (allowance.remaining) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.allowance.reset": {
+		"length": "35 characters in English",
+		"maxCells": 56,
+		"note": "Context: desktop Radient Cloud (allowance.reset). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"date": "localized month reset date"
+		},
+		"role": "Radient Cloud surface label or message (allowance.reset) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.allowance.title": {
+		"length": "36 characters in English",
+		"maxCells": 57,
+		"note": "Context: desktop Radient Cloud (allowance.title). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (allowance.title) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.compute.default_hint": {
+		"length": "25 characters in English",
+		"maxCells": 40,
+		"note": "Context: desktop Radient Cloud (compute.default_hint). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (compute.default_hint) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.compute.label": {
+		"length": "7 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (compute.label). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (compute.label) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.compute.new_chat": {
+		"length": "27 characters in English",
+		"maxCells": 43,
+		"note": "Context: desktop Radient Cloud (compute.new_chat). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"speed": "localized compute speed label: Cheaper or Faster"
+		},
+		"role": "Radient Cloud surface label or message (compute.new_chat) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.compute.next_wake": {
+		"length": "26 characters in English",
+		"maxCells": 41,
+		"note": "Context: desktop Radient Cloud (compute.next_wake). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (compute.next_wake) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.delete_confirm.body": {
+		"length": "61 characters in English",
+		"maxCells": 97,
+		"note": "Context: desktop Radient Cloud (delete_confirm.body). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (delete_confirm.body) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.fallback.ask_body": {
+		"length": "67 characters in English",
+		"maxCells": 107,
+		"note": "Context: desktop Radient Cloud (fallback.ask_body). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"computer": "the user's home computer display name",
+			"mode": "compute speed label (Cheaper or Faster)"
+		},
+		"role": "Radient Cloud surface label or message (fallback.ask_body) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.fallback.body": {
+		"length": "62 characters in English",
+		"maxCells": 99,
+		"note": "Context: desktop Radient Cloud (fallback.body). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"computer": "the user's home computer display name"
+		},
+		"role": "Radient Cloud surface label or message (fallback.body) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.fallback.connecting": {
+		"length": "25 characters in English",
+		"maxCells": 40,
+		"note": "Context: desktop Radient Cloud (fallback.connecting). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"computer": "the user's home computer display name"
+		},
+		"role": "Radient Cloud surface label or message (fallback.connecting) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.fallback.switch": {
+		"length": "20 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (fallback.switch). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"computer": "the user's home computer display name"
+		},
+		"role": "Radient Cloud surface label or message (fallback.switch) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.fallback.title": {
+		"length": "33 characters in English",
+		"maxCells": 52,
+		"note": "Context: desktop Radient Cloud (fallback.title). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (fallback.title) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.fallback.use_now": {
+		"length": "21 characters in English",
+		"maxCells": 33,
+		"note": "Context: desktop Radient Cloud (fallback.use_now). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (fallback.use_now) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.fallback.wait_local": {
+		"length": "12 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (fallback.wait_local). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (fallback.wait_local) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.images.unsupported": {
+		"length": "95 characters in English",
+		"maxCells": 152,
+		"note": "Context: desktop Radient Cloud (images.unsupported). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (images.unsupported) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.reclaim.restarting": {
+		"length": "49 characters in English",
+		"maxCells": 78,
+		"note": "Context: desktop Radient Cloud (reclaim.restarting). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (reclaim.restarting) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.attestation_unavailable": {
+		"length": "75 characters in English",
+		"maxCells": 120,
+		"note": "Context: desktop Radient Cloud (refusal.attestation_unavailable). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.attestation_unavailable) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.billing_exhausted_running": {
+		"length": "118 characters in English",
+		"maxCells": 188,
+		"note": "Context: desktop Radient Cloud (refusal.billing_exhausted_running). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.billing_exhausted_running) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.billing_inactive": {
+		"length": "100 characters in English",
+		"maxCells": 160,
+		"note": "Context: desktop Radient Cloud (refusal.billing_inactive). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.billing_inactive) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.budget_scope": {
+		"length": "107 characters in English",
+		"maxCells": 171,
+		"note": "Context: desktop Radient Cloud (refusal.budget_scope). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.budget_scope) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.capacity_unavailable": {
+		"length": "65 characters in English",
+		"maxCells": 104,
+		"note": "Context: desktop Radient Cloud (refusal.capacity_unavailable). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.capacity_unavailable) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.generic": {
+		"length": "72 characters in English",
+		"maxCells": 115,
+		"note": "Context: desktop Radient Cloud (refusal.generic). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.generic) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.insufficient_credits": {
+		"length": "115 characters in English",
+		"maxCells": 184,
+		"note": "Context: desktop Radient Cloud (refusal.insufficient_credits). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.insufficient_credits) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.not_configured": {
+		"length": "77 characters in English",
+		"maxCells": 123,
+		"note": "Context: desktop Radient Cloud (refusal.not_configured). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.not_configured) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.preview_not_enabled": {
+		"length": "52 characters in English",
+		"maxCells": 83,
+		"note": "Context: desktop Radient Cloud (refusal.preview_not_enabled). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.preview_not_enabled) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.run_limit": {
+		"length": "105 characters in English",
+		"maxCells": 168,
+		"note": "Context: desktop Radient Cloud (refusal.run_limit). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"limit": "maximum concurrent active cloud sessions allowed for the account"
+		},
+		"role": "Radient Cloud surface label or message (refusal.run_limit) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.refusal.try_again_later": {
+		"length": "60 characters in English",
+		"maxCells": 96,
+		"note": "Context: desktop Radient Cloud (refusal.try_again_later). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (refusal.try_again_later) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.remedy.add_credits": {
+		"length": "11 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (remedy.add_credits). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (remedy.add_credits) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.remedy.open_billing": {
+		"length": "20 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (remedy.open_billing). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (remedy.open_billing) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.remedy.try_again": {
+		"length": "9 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (remedy.try_again). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (remedy.try_again) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.resume.resumed": {
+		"length": "53 characters in English",
+		"maxCells": 84,
+		"note": "Context: desktop Radient Cloud (resume.resumed). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (resume.resumed) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.balance_low": {
+		"length": "11 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (row.balance_low). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.balance_low) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.capacity": {
+		"length": "21 characters in English",
+		"maxCells": 33,
+		"note": "Context: desktop Radient Cloud (row.capacity). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.capacity) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.checking": {
+		"length": "9 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (row.checking). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.checking) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.name": {
+		"length": "13 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (row.name). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.name) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.new_chat_subtitle": {
+		"length": "33 characters in English",
+		"maxCells": 52,
+		"note": "Context: desktop Radient Cloud (row.new_chat_subtitle). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.new_chat_subtitle) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.not_offered": {
+		"length": "28 characters in English",
+		"maxCells": 44,
+		"note": "Context: desktop Radient Cloud (row.not_offered). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.not_offered) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.preview": {
+		"length": "34 characters in English",
+		"maxCells": 54,
+		"note": "Context: desktop Radient Cloud (row.preview). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.preview) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.ready": {
+		"length": "5 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (row.ready). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.ready) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.retry": {
+		"length": "11 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (row.retry). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.retry) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.run_once": {
+		"length": "9 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (row.run_once). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.run_once) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.sentence_balance_low": {
+		"length": "64 characters in English",
+		"maxCells": 102,
+		"note": "Context: desktop Radient Cloud (row.sentence_balance_low). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.sentence_balance_low) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.sentence_capacity": {
+		"length": "74 characters in English",
+		"maxCells": 118,
+		"note": "Context: desktop Radient Cloud (row.sentence_capacity). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.sentence_capacity) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.sentence_checking": {
+		"length": "37 characters in English",
+		"maxCells": 59,
+		"note": "Context: desktop Radient Cloud (row.sentence_checking). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.sentence_checking) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.sentence_not_offered": {
+		"length": "44 characters in English",
+		"maxCells": 70,
+		"note": "Context: desktop Radient Cloud (row.sentence_not_offered). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.sentence_not_offered) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.sentence_ready": {
+		"length": "63 characters in English",
+		"maxCells": 100,
+		"note": "Context: desktop Radient Cloud (row.sentence_ready). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.sentence_ready) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.sentence_sign_in": {
+		"length": "60 characters in English",
+		"maxCells": 96,
+		"note": "Context: desktop Radient Cloud (row.sentence_sign_in). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.sentence_sign_in) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.sign_in": {
+		"length": "20 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (row.sign_in). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.sign_in) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.row.starting": {
+		"length": "9 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (row.starting). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (row.starting) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.running.label": {
+		"length": "24 characters in English",
+		"maxCells": 38,
+		"note": "Context: desktop Radient Cloud (running.label). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (running.label) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.compute_label": {
+		"length": "13 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (settings.compute_label). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (settings.compute_label) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.idle_label": {
+		"length": "10 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (settings.idle_label). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (settings.idle_label) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.idle_option": {
+		"length": "51 characters in English",
+		"maxCells": 81,
+		"note": "Context: desktop Radient Cloud (settings.idle_option). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"minutes": "idle timeout duration in minutes; keep # inside plural branches"
+		},
+		"role": "Radient Cloud surface label or message (settings.idle_option) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.idle_template": {
+		"length": "45 characters in English",
+		"maxCells": 72,
+		"note": "Context: desktop Radient Cloud (settings.idle_template). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"minutes": "idle timeout duration in minutes; keep # inside plural branches"
+		},
+		"role": "Radient Cloud surface label or message (settings.idle_template) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.policy_ask": {
+		"length": "12 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (settings.policy_ask). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (settings.policy_ask) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.policy_auto": {
+		"length": "9 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (settings.policy_auto). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (settings.policy_auto) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.spot_fallback_help": {
+		"length": "64 characters in English",
+		"maxCells": 102,
+		"note": "Context: desktop Radient Cloud (settings.spot_fallback_help). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (settings.spot_fallback_help) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.spot_fallback_label": {
+		"length": "35 characters in English",
+		"maxCells": 56,
+		"note": "Context: desktop Radient Cloud (settings.spot_fallback_label). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (settings.spot_fallback_label) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.settings.unreachable_label": {
+		"length": "31 characters in English",
+		"maxCells": 49,
+		"note": "Context: desktop Radient Cloud (settings.unreachable_label). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (settings.unreachable_label) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.sleeping.label": {
+		"length": "52 characters in English",
+		"maxCells": 83,
+		"note": "Context: desktop Radient Cloud (sleeping.label). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (sleeping.label) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.spot.fallback_prompt": {
+		"length": "92 characters in English",
+		"maxCells": 147,
+		"note": "Context: desktop Radient Cloud (spot.fallback_prompt). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"rate": "formatted USD hourly rate string such as $0.04 or $0.13; keep the dollar figure verbatim"
+		},
+		"role": "Radient Cloud surface label or message (spot.fallback_prompt) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.spot.retry": {
+		"length": "15 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (spot.retry). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (spot.retry) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.spot.saved": {
+		"length": "53 characters in English",
+		"maxCells": 84,
+		"note": "Context: desktop Radient Cloud (spot.saved). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"time": "localized timestamp of the last verified workspace snapshot"
+		},
+		"role": "Radient Cloud surface label or message (spot.saved) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.spot.start_from": {
+		"length": "24 characters in English",
+		"maxCells": 38,
+		"note": "Context: desktop Radient Cloud (spot.start_from). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (spot.start_from) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.spot.stopping": {
+		"length": "47 characters in English",
+		"maxCells": 75,
+		"note": "Context: desktop Radient Cloud (spot.stopping). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (spot.stopping) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.spot.switch_fast": {
+		"length": "16 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (spot.switch_fast). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (spot.switch_fast) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.spot.unsaved": {
+		"length": "77 characters in English",
+		"maxCells": 123,
+		"note": "Context: desktop Radient Cloud (spot.unsaved). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (spot.unsaved) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.starting.body": {
+		"length": "88 characters in English",
+		"maxCells": 140,
+		"note": "Context: desktop Radient Cloud (starting.body). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (starting.body) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.starting.cancel": {
+		"length": "12 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (starting.cancel). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (starting.cancel) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.starting.estimate": {
+		"length": "26 characters in English",
+		"maxCells": 41,
+		"note": "Context: desktop Radient Cloud (starting.estimate). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"seconds": "integer seconds count (estimate remaining or elapsed start time)"
+		},
+		"role": "Radient Cloud surface label or message (starting.estimate) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.starting.overdue": {
+		"length": "27 characters in English",
+		"maxCells": 43,
+		"note": "Context: desktop Radient Cloud (starting.overdue). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"seconds": "integer seconds count (estimate remaining or elapsed start time)"
+		},
+		"role": "Radient Cloud surface label or message (starting.overdue) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.starting.title": {
+		"length": "26 characters in English",
+		"maxCells": 41,
+		"note": "Context: desktop Radient Cloud (starting.title). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (starting.title) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.tier.billing_note": {
+		"length": "102 characters in English",
+		"maxCells": 163,
+		"note": "Context: desktop Radient Cloud (tier.billing_note). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (tier.billing_note) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.tier.cheaper_desc": {
+		"length": "89 characters in English",
+		"maxCells": 142,
+		"note": "Context: desktop Radient Cloud (tier.cheaper_desc). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (tier.cheaper_desc) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.tier.cheaper_rate": {
+		"length": "26 characters in English",
+		"maxCells": 41,
+		"note": "Context: desktop Radient Cloud (tier.cheaper_rate). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"rate": "formatted USD hourly rate string such as $0.04 or $0.13; keep the dollar figure verbatim"
+		},
+		"role": "Radient Cloud surface label or message (tier.cheaper_rate) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.tier.cheaper_title": {
+		"length": "7 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (tier.cheaper_title). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (tier.cheaper_title) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.tier.faster_desc": {
+		"length": "84 characters in English",
+		"maxCells": 134,
+		"note": "Context: desktop Radient Cloud (tier.faster_desc). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (tier.faster_desc) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.tier.faster_rate": {
+		"length": "31 characters in English",
+		"maxCells": 49,
+		"note": "Context: desktop Radient Cloud (tier.faster_rate). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {
+			"rate": "formatted USD hourly rate string such as $0.04 or $0.13; keep the dollar figure verbatim"
+		},
+		"role": "Radient Cloud surface label or message (tier.faster_rate) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.tier.faster_title": {
+		"length": "6 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (tier.faster_title). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (tier.faster_title) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.tier.recommended": {
+		"length": "11 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (tier.recommended). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (tier.recommended) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.workspace.clone": {
+		"length": "19 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (workspace.clone). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (workspace.clone) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.workspace.download": {
+		"length": "14 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (workspace.download). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (workspace.download) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.workspace.empty": {
+		"length": "21 characters in English",
+		"maxCells": 33,
+		"note": "Context: desktop Radient Cloud (workspace.empty). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (workspace.empty) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.workspace.label": {
+		"length": "15 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (workspace.label). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (workspace.label) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	},
+	"ui.chat.cloud_session.workspace.upload": {
+		"length": "12 characters in English",
+		"maxCells": 32,
+		"note": "Context: desktop Radient Cloud (workspace.upload). Brand names `Radient Cloud`, `Radient`, `Cheaper`/`Faster` speed labels are product terms: translate Cheaper and Faster as natural comparatives, keep `Radient Cloud` brand verbatim. Never add promises about billing or workspace persistence beyond this text.",
+		"placeholders": {},
+		"role": "Radient Cloud surface label or message (workspace.upload) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
+		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
+	}
+}

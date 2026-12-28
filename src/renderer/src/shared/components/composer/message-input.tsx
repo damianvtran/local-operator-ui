@@ -140,6 +140,8 @@ import {
 	stagedImagePreviewPromise,
 } from "@features/chat/utils/attachment-encode";
 import { CONFIG_QUERY_KEY } from "@features/providers/use-provider-status";
+import { cloudImagesDisabledReason } from "@features/remote-compute/cloud-compute-model";
+import { CloudWorkspaceMenu } from "@features/remote-compute/cloud-workspace-menu";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import {
 	ComposerVoiceButton,
@@ -164,6 +166,7 @@ import type {
 	ConfigResponse,
 	RadientTranscriptionResponseData,
 } from "@shared/api/local-operator/types";
+import { cloudUpstreamSessionId } from "@shared/cloud-types";
 import { ErrorBoundary } from "@shared/components/common/error-boundary";
 import { Spinner } from "@shared/components/common/spinner";
 import { DictationTakeRow } from "@shared/components/composer/dictation-take-row";
@@ -2258,6 +2261,42 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * default, so the two agree by construction - and the read-only chip keeps it
 		 * for the same reason: it displays, and cannot commit.
 		 */
+		const paneIsCloud = useCanonicalSessionsStore((state) => {
+			if (!conversationId) return false;
+			if (conversationId.startsWith("cloud:")) return true;
+			const row = state.sessions.find((r) => r.session_id === conversationId);
+			if (
+				row &&
+				(row.locality === "cloud" || row.host_kind === "radient_cloud")
+			)
+				return true;
+			const d = state.drafts[conversationId];
+			if (d?.computeTarget?.kind === "cloud") return true;
+			for (const key of Object.keys(state.drafts)) {
+				const cand = state.drafts[key];
+				if (
+					cand?.sessionId === conversationId &&
+					cand.computeTarget?.kind === "cloud"
+				)
+					return true;
+			}
+			return false;
+		});
+		const cloudWorkspaceNode = paneIsCloud ? (
+			<CloudWorkspaceMenu
+				sessionId={conversationId}
+				draftKey={
+					conversationId && !conversationId.startsWith("cloud:")
+						? conversationId
+						: undefined
+				}
+				upstreamSessionId={
+					conversationId?.startsWith("cloud:")
+						? (cloudUpstreamSessionId(conversationId) ?? undefined)
+						: undefined
+				}
+			/>
+		) : undefined;
 		const cwdToShow =
 			cwd ??
 			(cwdWritePath?.kind === "move"
@@ -2308,6 +2347,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const shelfHasContent = Boolean(
 			shelfStart ||
+				paneIsCloud ||
 				cwdToShow !== undefined ||
 				sessionStatus?.frontend ||
 				draftTakes?.length,
@@ -10084,6 +10124,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				if (!dictated) void inline.submit();
 				return !dictated;
 			}
+			// v1 cloud sessions are text-only (RFC §7.3 images.unsupported).
+			if (cloudImagesReason) return false;
 			if (!newMessage.trim() && attachments.length === 0) return false;
 			/*
 			 * THE CAPTURE IS ASKED FIRST, exactly as the key handler asks it, so the
@@ -11370,6 +11412,16 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const showLongTranscriptCard =
 			!inline.active &&
 			shouldCollapseLongTranscript(newMessage, hasDictatedDraft);
+		const cloudImageCount = attachments.filter((a) =>
+			a.mimeType
+				? a.mimeType.startsWith("image/")
+				: /\.(png|jpe?g|gif|webp|bmp)$/i.test(a.path),
+		).length;
+		const cloudImagesReason = cloudImagesDisabledReason({
+			cloudTargetIsCloud: paneIsCloud,
+			localFallbackAtSend: false,
+			imagesCount: cloudImageCount,
+		});
 		const slotB = slotBRole({
 			dictation: dictationPhase,
 			alive: Boolean(canonicalStop?.active),
@@ -12190,10 +12242,21 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							 * and empty" - a state the chip has an affordance for, and
 							 * the reason its `unset` branch is reachable again.
 							 */}
-							{cwdToShow !== undefined && (
+							{cloudImagesReason ? (
+								<output
+									data-cloud-images-hint=""
+									className="basis-full px-2 pb-1 text-meta text-warning"
+								>
+									{cloudImagesReason}
+								</output>
+							) : null}
+							{(paneIsCloud || cwdToShow !== undefined) && (
 								<DirectoryIndicator
 									ref={cwdChipRef}
-									currentWorkingDirectory={cwdToShow}
+									cloudNode={cloudWorkspaceNode}
+									currentWorkingDirectory={
+										cwdToShow ?? t("ui.chat.cloud_session.workspace.label")
+									}
 									abbreviateHome={sessionStatus?.servingLocality !== "remote"}
 									writePath={cwdWritePath}
 									tooltipClassName="composer-dock-tooltip"
@@ -13888,6 +13951,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 														type="submit"
 														onPointerDown={holdCaretOnSendPress}
 														disabled={!slotB.enabled}
+														title={cloudImagesReason ?? undefined}
+														aria-description={cloudImagesReason ?? undefined}
 														className="rounded-full disabled:bg-ink/8"
 														aria-label={
 															inline.preferences

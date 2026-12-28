@@ -39,14 +39,15 @@ import {
 	desktopFeatureState,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
+import { useRadientAuth } from "@shared/hooks";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
 	panelIdentityFor,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { useQueryClient } from "@tanstack/react-query";
 import { type FC, useCallback, useMemo, useState } from "react";
+import { useNavigate } from "react-router-dom";
 import {
 	type WorkingSetConsent,
 	workingSetConsent,
@@ -57,18 +58,16 @@ import {
 	useMeshTransfer,
 } from "../../mesh/mesh-store";
 import type { NetworkSummary, PeerRow } from "../../mesh/mesh-types";
+import { radientCloudRowView } from "../../remote-compute/cloud-compute-model";
+import { CloudComputeSection } from "../../remote-compute/cloud-compute-row";
 import { remoteSheetDirectory } from "../../remote-compute/remote-compute-model";
-import { RemoteComputePicker } from "../../remote-compute/remote-compute-picker";
-import {
-	remoteComputeKeys,
-	useRemoteComputeRead,
-} from "../../remote-compute/remote-compute-store";
+import { useCloudCapacity } from "../../remote-compute/remote-compute-store";
 import {
 	type RemoteComputeSurface,
 	RemoteComputeSurfaces,
 } from "../../remote-compute/remote-compute-surfaces";
-import type { RemoteComputeRead } from "../../remote-compute/remote-compute-types";
 import { useRemoteRunPins } from "../../remote-compute/remote-run-pins";
+import { RemoteSignIn } from "../../remote-compute/remote-sign-in";
 import {
 	type DevicePickerModel,
 	type DeviceRow,
@@ -188,20 +187,8 @@ export const ChatDeviceSlot: FC<{
 	 * `checking…` label on the chip would state a remote-compute fact on a control that
 	 * names where the conversation lives, and showing it first is what Q-002 forbids.
 	 */
-	const queryClient = useQueryClient();
-	const cachedOffer = queryClient.getQueryData<RemoteComputeRead>(
-		remoteComputeKeys.read,
-	);
-	const remoteOffer = useRemoteComputeRead(
-		!peersEnabled && cachedOffer?.enabled !== false,
-	);
-	const remoteEnabled = remoteOffer.data?.enabled === true;
-	/*
-	 * ONE READ PER WINDOW. The keys are the mesh store's own, so an open Mesh tab
-	 * shares these entries instead of doubling them; `poll: false` is what keeps a
-	 * device control from becoming a background poller on every conversation - the
-	 * defect the rail's own always-mounted observer caused (review round 2, R2-1).
-	 */
+	const navigate = useNavigate();
+	const { isAuthenticated: radientSignedIn } = useRadientAuth();
 	const peers = useMeshPeers(peersEnabled, {
 		poll: false,
 		stamp: () => useCanonicalSessionsStore.getState().beginAnswer(),
@@ -268,6 +255,7 @@ export const ChatDeviceSlot: FC<{
 	 */
 	const [remoteSurface, setRemoteSurface] =
 		useState<RemoteComputeSurface>("none");
+	const [cloudSignInOpen, setCloudSignInOpen] = useState(false);
 	const settlePlacement = useCanonicalSessionsStore(
 		(state) => state.settlePlacement,
 	);
@@ -331,6 +319,12 @@ export const ChatDeviceSlot: FC<{
 						: { deviceId: null, name: "" },
 				host,
 				move,
+				computeTarget: sessionId ? null : (draft?.computeTarget ?? null),
+				cloudHost: Boolean(
+					sessionId &&
+						row &&
+						(row.locality === "cloud" || row.host_kind === "radient_cloud"),
+				),
 				reachableFor: (deviceId) => {
 					const peer = peerList.find((row) => row.device_id === deviceId);
 					if (peer) return peer.reachable;
@@ -347,6 +341,8 @@ export const ChatDeviceSlot: FC<{
 			destination,
 			destinationName,
 			sessionId,
+			draft?.computeTarget,
+			row,
 			move,
 			host,
 			peerList,
@@ -381,8 +377,58 @@ export const ChatDeviceSlot: FC<{
 		],
 	);
 
+	const isLiveCloudRow = Boolean(
+		row && (row.locality === "cloud" || row.host_kind === "radient_cloud"),
+	);
+	const cloudCapacity = useCloudCapacity(radientSignedIn || isLiveCloudRow);
+	const preferredCloudMode = useCanonicalSessionsStore(
+		(s) => s.preferredCloudMode,
+	);
+	const cloudRowView = useMemo(
+		() =>
+			radientCloudRowView({
+				signedIn: radientSignedIn,
+				capacity: cloudCapacity.data ?? null,
+				pending: cloudCapacity.isPending,
+				errorStatus:
+					cloudCapacity.isError && !cloudCapacity.data
+						? ((cloudCapacity.error as { status?: number | null } | null)
+								?.status ?? 503)
+						: null,
+				placementKind: placement.kind,
+				preferredMode: preferredCloudMode,
+				locale,
+			}),
+		[
+			radientSignedIn,
+			cloudCapacity.data,
+			cloudCapacity.isPending,
+			cloudCapacity.isError,
+			cloudCapacity.error,
+			placement.kind,
+			preferredCloudMode,
+			locale,
+		],
+	);
+	const chipVisible =
+		peersEnabled ||
+		cloudRowView.visible ||
+		isLiveCloudRow ||
+		placement.kind === "cloud-draft";
+
 	const onPick = useCallback(
 		(deviceId: string | null, keep: boolean, consent?: WorkingSetConsent) => {
+			// Live cloud sessions cannot be moved onto a mesh device: picking a device
+			// opens a fresh draft on that device and preserves this cloud conversation.
+			if (placement.kind === "cloud") {
+				const st = useCanonicalSessionsStore.getState();
+				const key = st.stageDraft(draft?.target ?? undefined, true);
+				if (deviceId) st.setDraftPeer(key, deviceId);
+				st.setDraftComputeTarget(key, null);
+				navigate("/chat");
+				onComposerFocus?.();
+				return "composer";
+			}
 			const row = deviceId ? findRow(model, deviceId) : null;
 			const name = row ? row.name : t("ui.mesh.mesh_drop.this_device");
 			/*
@@ -517,6 +563,8 @@ export const ChatDeviceSlot: FC<{
 			);
 		},
 		[
+			draft?.target,
+			navigate,
 			beginMove,
 			draftKey,
 			model,
@@ -531,13 +579,13 @@ export const ChatDeviceSlot: FC<{
 		],
 	);
 
-	if (!peersEnabled && !remoteEnabled) return null;
+	if (!chipVisible) return null;
 	if (
 		(surface === "splash" || surface === "overview-row") &&
 		peerList.length === 0 &&
 		destination === null &&
 		host === null &&
-		!remoteEnabled
+		!cloudRowView.visible
 	) {
 		return null;
 	}
@@ -549,12 +597,16 @@ export const ChatDeviceSlot: FC<{
 	 * such directory here - the path on that row is where the session runs on the peer
 	 * - so the group is absent for that pane (agent review m4).
 	 */
-	const remoteGroup = identity ? (
-		<RemoteComputePicker
-			onOpenSheet={() => setRemoteSurface("sheet")}
-			hostedElsewhere={host !== null}
+	const cloudGroup = (
+		<CloudComputeSection
+			placement={placement}
+			draftKey={draftKey}
+			sessionId={sessionId}
+			onOpenRunOnce={identity ? () => setRemoteSurface("sheet") : undefined}
+			onComposerFocus={onComposerFocus}
+			onRequestSignIn={() => setCloudSignInOpen(true)}
 		/>
-	) : undefined;
+	);
 	return (
 		<>
 			<ChatHeaderDevice
@@ -563,7 +615,11 @@ export const ChatDeviceSlot: FC<{
 				sessionId={sessionId}
 				busy={move?.kind === "moving"}
 				onPick={onPick}
-				remoteGroup={remoteGroup}
+				cloudGroup={cloudGroup}
+				cloudBusy={
+					row?.cloud_status === "provisioning" ||
+					row?.cloud_status === "reclaiming"
+				}
 				surface={surface}
 				onCheckAgain={() => {
 					void peers.refetch();
@@ -590,6 +646,14 @@ export const ChatDeviceSlot: FC<{
 							: draftCwd
 					}
 					onSubmitted={(run) => pinRun(identity, run.id)}
+				/>
+			) : null}
+			{cloudSignInOpen ? (
+				<RemoteSignIn
+					onSettled={() => {
+						setCloudSignInOpen(false);
+						void cloudCapacity.refetch();
+					}}
 				/>
 			) : null}
 		</>

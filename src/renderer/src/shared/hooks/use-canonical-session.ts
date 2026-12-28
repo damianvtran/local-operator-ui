@@ -350,6 +350,10 @@ function turnReadingsForPaint(
  * Strictly scoped to `subordinate === true`: once the live owner binds
  * (`cold: false` or `attaching: false`), its fields apply verbatim.
  */
+function isCloudStreamSession(sessionId: string | null | undefined): boolean {
+	return typeof sessionId === "string" && sessionId.startsWith("cloud:");
+}
+
 export function subordinateColdMetadata(
 	prior: CanonicalFrontendState | null | undefined,
 	incoming: CanonicalFrontendState,
@@ -7276,8 +7280,8 @@ export function useCanonicalSessionStream(
 				...current,
 				subscriptionId: null,
 				status: "unavailable",
-				missing: true,
-				accessEnded: true,
+				missing: isCloudStreamSession(sessionId) === false,
+				accessEnded: isCloudStreamSession(sessionId) === false,
 				failure: null,
 				verifiedSessionId: null,
 				frontend: null,
@@ -7656,7 +7660,7 @@ export function useCanonicalSessionStream(
 								...current,
 								subscriptionId: null,
 								status: "unavailable",
-								missing: true,
+								missing: isCloudStreamSession(sessionId) === false,
 								failure: null,
 								...(current.liveUpdatesReloading
 									? { liveUpdatesReloadFailed: true }

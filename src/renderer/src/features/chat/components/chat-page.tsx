@@ -145,6 +145,7 @@ import type {
 	PendingAsk,
 	PendingDesktopGate,
 } from "../../../../../shared/desktop-session-contract";
+import { CloudSessionShelf } from "../../remote-compute/cloud-session-shelf";
 import { RemoteRunCards } from "../../remote-compute/remote-run-card";
 import { TURN_AVATAR_BOX, parseAgentAvatarSize } from "../agent-avatar-size";
 import {
@@ -5949,9 +5950,24 @@ function SessionPanel({
 	 * element's props change with; the child's own store subscriptions still
 	 * repaint it on their own schedule.
 	 */
+	const isCloudPaneForHold = useCanonicalSessionsStore((st) => {
+		const r = sessionId
+			? st.sessions.find((x) => x.session_id === sessionId)
+			: undefined;
+		const d = draftKey ? st.drafts[draftKey] : undefined;
+		return Boolean(
+			sessionId?.startsWith("cloud:") ||
+				r?.locality === "cloud" ||
+				r?.host_kind === "radient_cloud" ||
+				d?.computeTarget?.kind === "cloud",
+		);
+	});
 	const deviceHold = useMemo(
-		() => <ChatDeviceHold sessionId={sessionId ?? undefined} />,
-		[sessionId],
+		() =>
+			isCloudPaneForHold ? null : (
+				<ChatDeviceHold sessionId={sessionId ?? undefined} />
+			),
+		[sessionId, isCloudPaneForHold],
 	);
 
 	return (
@@ -6067,7 +6083,15 @@ function SessionPanel({
 							/>
 						) : null
 					}
-					deviceNotice={<ChatDeviceNotice sessionId={sessionId ?? undefined} />}
+					deviceNotice={
+						<>
+							<ChatDeviceNotice sessionId={sessionId ?? undefined} />
+							<CloudSessionShelf
+								sessionId={sessionId ?? undefined}
+								draftKey={draftKey ?? undefined}
+							/>
+						</>
+					}
 					/*
 					 * THE RUNS THIS PANE BOUGHT, keyed by the same pane identity the device
 					 * control pins them under (`panelIdentityFor`), so the card appears in the

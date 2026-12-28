@@ -40,6 +40,10 @@ import { deviceName } from "./device/chat-device-model";
  * carries the id, so it is a guard rather than a state the backend produces.
  */
 export function remoteDeviceLabel(row: CanonicalSessionRow): string {
+	// Radient Cloud rows belong to the Radient account, not to any mesh device:
+	// they must never fall into `deviceName` (which names peer tails or "another device").
+	if (row.locality === "cloud" || row.host_kind === "radient_cloud")
+		return t("ui.chat.cloud_session.row.name");
 	return (
 		deviceName(
 			typeof row.owner_device_name === "string" ? row.owner_device_name : "",
@@ -94,6 +98,10 @@ export function remoteClause(
 	networkName: string | null | undefined,
 ): string {
 	const label = remoteDeviceLabel(row);
+	// `on Radient Cloud` (no `· <network>` clause: Radient Cloud is an account
+	// destination, never a mesh network).
+	if (row.locality === "cloud" || row.host_kind === "radient_cloud")
+		return t("ui.chat.sidebar_notes.remote_on_device", { device: label });
 	const network = (networkName ?? "").trim();
 	return network
 		? t("ui.chat.sidebar_notes.remote_on_device_network", {

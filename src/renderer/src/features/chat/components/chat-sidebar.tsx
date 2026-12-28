@@ -152,6 +152,7 @@ import {
 	ChevronRight,
 	ChevronUp,
 	CircleAlert,
+	Cloud,
 	Copy,
 	FileText,
 	FolderPlus,
@@ -200,6 +201,7 @@ import {
 	peerLinkDownVisibleLabel,
 	peerUncertainLabel,
 } from "../../mesh/peer-presence";
+import { CloudRowContextActions } from "../../remote-compute/cloud-compute-row";
 import { activityRefreshDelay } from "../activity-refresh";
 import { focusRowAfterRemoval } from "../archive-confirm";
 import { ARCHIVE_FAILURE_TOAST_MS } from "../archive-undo";
@@ -5537,6 +5539,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 					),
 				)
 			: "";
+		const isCloudRow = row.locality === "cloud";
+		const cloudHost = isCloudRow ? remoteClause(row, null) : "";
 		const remoteUnreachable = remote ? remoteUnreachableClause(row) : "";
 		/*
 		 * THE DETACHED-TEAM LINE (operator, 2026-12-07): a remote session whose
@@ -5919,6 +5923,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				    sentence. The unreachable line is the split form (design review
 				    round 1, D2), never fused onto the device clause. */}
 				{remote && <span className="block">{remoteHost}</span>}
+				{isCloudRow && <span className="block">{cloudHost}</span>}
 				{remoteUnreachable && (
 					<span className="block">{remoteUnreachable}</span>
 				)}
@@ -6042,7 +6047,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				onPointerDown={(event) => {
 					if (event.button === 0) prewarmConversationNow(row.session_id);
 					// Remote assignments are refused before a gesture can arm (v3 §5).
-					if (!remote) rowTagDrag.start(row.session_id, event);
+					if (!remote && row.locality !== "cloud")
+						rowTagDrag.start(row.session_id, event);
 				}}
 				onClick={(event) => {
 					if (rowTagDrag.consumeClick(row.session_id, event.detail)) {
@@ -6130,6 +6136,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 						)}
 						{archiveEnabled && archived && (
 							<Archive
+								aria-hidden="true"
+								className="size-3 shrink-0 text-ink-dim"
+							/>
+						)}
+						{row.locality === "cloud" && (
+							<Cloud
 								aria-hidden="true"
 								className="size-3 shrink-0 text-ink-dim"
 							/>
@@ -6235,6 +6247,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 					<span className="sr-only">
 						{listSeparator()}
 						{remoteHost}
+					</span>
+				)}
+				{isCloudRow && (
+					<span className="sr-only">
+						{listSeparator()}
+						{cloudHost}
 					</span>
 				)}
 				{remoteUnreachable && (
@@ -8005,6 +8023,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			title: row.title ?? undefined,
 			updated_at: row.updated_at ?? undefined,
 		});
+		if (row.locality === "cloud") return;
 		if (!isPinned) appendPin(row.session_id);
 		if (isPinned && view.pins.includes(row.session_id)) {
 			setChatSidebarView({
@@ -8024,6 +8043,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			sourceEl: HTMLElement | null;
 		},
 	) => {
+		if (row.locality === "cloud") return;
 		if (!archiveEnabled) return;
 		const press = archivePressOutcome(
 			lastArchivePress.current,
@@ -8080,6 +8100,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				event.preventDefault();
 				if (row.locality === "remote")
 					announcePinMove(t("ui.chat.tags.remote"));
+				else if (row.locality === "cloud")
+					announcePinMove(t("ui.chat.cloud_session.row.name"));
 				else openTagsPopover(row);
 			}
 			return;
@@ -8097,7 +8119,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 				if (act === "pin" && pinsEnabled && row.pinned !== undefined) {
 					event.preventDefault();
 					handleToggleRowPin(row, { follow: true, pointer: null });
-				} else if (act === "archive" && archiveEnabled) {
+				} else if (
+					act === "archive" &&
+					archiveEnabled &&
+					row.locality !== "cloud"
+				) {
 					event.preventDefault();
 					handleArchiveRow(row, { pointer: null, sourceEl: target });
 				}
@@ -10848,7 +10874,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 							activeMenuRow.archived === true)
 						: false;
 					const menuForkable = activeMenuRow
-						? !unstarted.has(activeMenuRow.session_id)
+						? !unstarted.has(activeMenuRow.session_id) &&
+							activeMenuRow.locality !== "cloud"
 						: false;
 					const menuUnread = activeMenuRow
 						? markReadEnabled &&
@@ -10856,7 +10883,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 							Boolean(sidebarReadToken(activeMenuRow.attention))
 						: false;
 					const menuOffersMove =
-						activeMenuRow !== undefined && openSessionMenu !== null
+						activeMenuRow !== undefined &&
+						activeMenuRow.locality !== "cloud" &&
+						openSessionMenu !== null
 							? offersPinnedMove(
 									activeMenuRow.session_id,
 									openSessionMenu.nested,
@@ -10870,7 +10899,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						: false;
 					const menuShowDelete =
 						activeMenuRow !== undefined &&
-						deleteEnabled &&
+						(deleteEnabled || activeMenuRow.locality === "cloud") &&
 						activeMenuRow.locality !== "remote";
 					return (
 						<DropdownMenu
@@ -10993,6 +11022,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 											</span>
 										</DropdownMenuItem>
 									)}
+									{activeMenuRow.locality === "cloud" ? (
+										<CloudRowContextActions row={activeMenuRow} />
+									) : null}
 									{hasAgentNotice(activeMenuRow) && (
 										<DropdownMenuItem
 											onSelect={() => {
@@ -11032,7 +11064,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											<span>{t("ui.chat.sidebar.row_menu.mark_read")}</span>
 										</DropdownMenuItem>
 									)}
-									{archiveEnabled && (
+									{archiveEnabled && activeMenuRow.locality !== "cloud" && (
 										<DropdownMenuItem
 											onSelect={() => {
 												if (!menuArchived) {
@@ -11084,7 +11116,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											<span>{t("ui.chat.sidebar.row_menu.fork")}</span>
 										</DropdownMenuItem>
 									)}
-									{tagsAvailable && (
+									{tagsAvailable && activeMenuRow.locality !== "cloud" && (
 										<DropdownMenuItem
 											aria-disabled={activeMenuRow.locality === "remote"}
 											title={
@@ -11113,23 +11145,26 @@ export const ChatSidebar = memo(function ChatSidebar({
 											</span>
 										</DropdownMenuItem>
 									)}
-									{tagsAvailable && (activeMenuRow.tags?.length ?? 0) > 0 && (
-										<DropdownMenuItem
-											onSelect={() => {
-												void moveChatToTag(
-													activeMenuRow,
-													"untagged",
-													announcePinMove,
-												).catch(() => {});
-											}}
-										>
-											<X aria-hidden="true" />
-											{t("ui.chat.tags.remove_all", {
-												count: new Set(activeMenuRow.tags?.map((tag) => tag.id))
-													.size,
-											})}
-										</DropdownMenuItem>
-									)}
+									{tagsAvailable &&
+										activeMenuRow.locality !== "cloud" &&
+										(activeMenuRow.tags?.length ?? 0) > 0 && (
+											<DropdownMenuItem
+												onSelect={() => {
+													void moveChatToTag(
+														activeMenuRow,
+														"untagged",
+														announcePinMove,
+													).catch(() => {});
+												}}
+											>
+												<X aria-hidden="true" />
+												{t("ui.chat.tags.remove_all", {
+													count: new Set(
+														activeMenuRow.tags?.map((tag) => tag.id),
+													).size,
+												})}
+											</DropdownMenuItem>
+										)}
 									<DropdownMenuItem
 										onSelect={() =>
 											void copySessionId(activeMenuRow.session_id)
