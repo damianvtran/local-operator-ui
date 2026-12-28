@@ -1498,25 +1498,35 @@ async function typeInto(
 			0,
 		);
 		let charsTyped = 0;
+		let focusLost = false;
+		let interruptedAuthPrompt = false;
 		for (const batch of batches) {
 			// Budget is checked BEFORE a batch, never mid-code-point and never
 			// mid-batch. `charsTyped > 0` guarantees a non-empty call types at
 			// least one batch, so Python's slice-continuation loop can never
 			// spin on a zero-progress `complete: false` reply.
 			if (charsTyped > 0 && Date.now() - startMs >= budgetMs) break;
+			// Focus retention is checked BEFORE every batch so a page timer or
+			// user click moving activeElement elsewhere stops typing within one
+			// batch (<= KEY_BATCH_CODEPOINTS stray characters) and NEVER refocuses.
+			// After this `await`, the auth-prompt guard and dispatch have zero
+			// awaits between them.
+			if (!(await hasTargetFocus(ctx, contents, node))) {
+				focusLost = true;
+				break;
+			}
 			try {
 				// Synchronous, with ZERO awaits between this guard and this
 				// batch's Input.dispatchKeyEvent sends below.
 				assertKeyNotIntoAuthPrompt(ctx, record);
 			} catch (error) {
-				// Never silently discard partial progress into a bare error: carry
-				// the exact code points already dispatched in `data.chars_typed`
-				// while preserving the typed auth-prompt refusal code.
+				// Option A (cross-repo parity with PR #6023 builtin.py): partial
+				// progress is returned as a normal keys result carrying exact
+				// `chars_typed` rather than a bridge error whose details could be
+				// dropped and re-sent on retry. Only rethrow when nothing typed yet.
 				if (error instanceof BrowserHostError && charsTyped > 0) {
-					throw new BrowserHostError(error.code, error.message, {
-						...error.data,
-						chars_typed: charsTyped,
-					});
+					interruptedAuthPrompt = true;
+					break;
 				}
 				throw error;
 			}
@@ -1527,9 +1537,12 @@ async function typeInto(
 		return {
 			via: "keys",
 			chars_typed: charsTyped,
-			complete: charsTyped === totalCodePoints,
+			complete:
+				charsTyped === totalCodePoints && !focusLost && !interruptedAuthPrompt,
 			chars_total: totalCodePoints,
 			value,
+			...(focusLost ? { focus_lost: true } : {}),
+			...(interruptedAuthPrompt ? { interrupted: "auth_prompt" } : {}),
 		};
 	});
 }
@@ -1550,8 +1563,42 @@ async function dispatchKeyEvents(
 	);
 }
 
+/** Focus probe for the keys loop: returns a plain boolean read of the element's
+ * active-element containment, never focusing or mutating selection. */
+const HAS_TARGET_FOCUS_FUNCTION = `function () {
+  const root = typeof this.getRootNode === 'function' ? this.getRootNode() : this.ownerDocument;
+  const active = (root && root.activeElement) || (this.ownerDocument && this.ownerDocument.activeElement);
+  return active === this;
+}`;
+
+async function hasTargetFocus(
+	ctx: BrowserActionContext,
+	contents: DriveableView["webContents"],
+	node: ResolvedNode,
+): Promise<boolean> {
+	const out = await sendIn<{ result?: { value?: unknown } }>(
+		ctx,
+		contents,
+		node.sessionId,
+		"Runtime.callFunctionOn",
+		{
+			objectId: node.objectId,
+			functionDeclaration: HAS_TARGET_FOCUS_FUNCTION,
+			returnByValue: true,
+		},
+	);
+	// Explicit `false` is a measured focus loss; undefined/non-boolean fallbacks
+	// from minimal test doubles do not override the synchronous auth-prompt gate.
+	return out?.result?.value !== false;
+}
+
 /** Select-all chord + Backspace as pure keyboard events (never a DOM write or
- * exec command), for `mode="replace"` on a contenteditable host. */
+ * exec command), for `mode="replace"` on a contenteditable host.
+ * `commands: ["selectAll"]` is REQUIRED on keyDown: on macOS Chromium's synthetic
+ * keyDown with `key:"a"` + Meta modifiers alone does NOT trigger native selectAll
+ * outside a JS Mod-a keymap (verified in Electron 45 — plain contenteditable
+ * otherwise deleted only one character on Backspace and interleaved new text).
+ * `keyUp` never carries `commands`. */
 function keyboardReplaceEvents(): Array<Record<string, unknown>> {
 	const isMac = process.platform === "darwin";
 	const modifiers = isMac ? 4 : 2;
@@ -1564,6 +1611,7 @@ function keyboardReplaceEvents(): Array<Record<string, unknown>> {
 			windowsVirtualKeyCode: 65,
 			...(isMac ? { nativeVirtualKeyCode: 0 } : {}),
 			modifiers,
+			commands: ["selectAll"],
 		},
 		{
 			type: "keyUp",
@@ -1725,8 +1773,10 @@ async function readClipboardSnapshot(
 						break;
 					}
 				}
-				if (mime === "text/plain" && typeof value === "string") {
-					plainText = value;
+				if (mime === "text/plain") {
+					// Electron 45 `getType('text/plain')` returns a Blob, not a string.
+					const captured = await readClipboardValueText(value);
+					if (captured || !plainText) plainText = captured;
 				}
 				values[mime] = value as string | Blob | Electron.ClipboardBookmark;
 			}
@@ -1756,14 +1806,69 @@ async function readClipboardSnapshot(
 	}
 }
 
-/** Restore the prior clipboard contents. Never throws (a clipboard restore
- * failure must not mask the action's own result or error), and reports `false`
- * unless every captured item was written back or an empty clipboard cleared. */
+/** Read plain text from a ClipboardItem.getType result (Electron 45 returns a
+ * Blob; tests or older paths may return a string). */
+async function readClipboardValueText(value: unknown): Promise<string> {
+	if (typeof value === "string") return value;
+	if (value && typeof (value as Blob).text === "function") {
+		try {
+			return await (value as Blob).text();
+		} catch {
+			return "";
+		}
+	}
+	return "";
+}
+
+/** Current OS clipboard plain text, or null when unreadable. */
+async function readCurrentPlainText(api: ClipboardApi): Promise<string | null> {
+	try {
+		return await api.clipboard.readText();
+	} catch {
+		try {
+			for (const item of await api.clipboard.read()) {
+				if (item.types.includes("text/plain")) {
+					return readClipboardValueText(await item.getType("text/plain"));
+				}
+			}
+		} catch {
+			/* fall through to null */
+		}
+		return null;
+	}
+}
+
+async function writePastePayload(
+	api: ClipboardApi,
+	text: string,
+	html: string,
+): Promise<void> {
+	if (html) {
+		await api.clipboard.write([
+			new api.ClipboardItem({
+				"text/plain": text,
+				"text/html": html,
+			}),
+		]);
+	} else {
+		await api.clipboard.writeText(text);
+	}
+}
+
+/** Restore the prior clipboard contents ONLY when the current OS clipboard
+ * still holds the payload `paste` wrote (`expectedPlainText`). If the user or
+ * another app copied in between, never overwrite their newer clipboard — skip
+ * restore and report `false` (checked before `clear()` too). Never throws. */
 async function restoreClipboard(
 	api: ClipboardApi,
 	snapshot: ClipboardSnapshot,
+	expectedPlainText: string,
 ): Promise<boolean> {
 	try {
+		const currentPlain = await readCurrentPlainText(api);
+		if (currentPlain === null || currentPlain !== expectedPlainText) {
+			return false;
+		}
 		if (snapshot.items.length === 0) {
 			api.clipboard.clear();
 			return snapshot.lossless;
@@ -1830,9 +1935,7 @@ interface PasteProbeRead {
 	htmlChars?: number;
 	defaultPrevented?: boolean;
 	expectedFoldLen?: number;
-	containsExpected?: boolean;
-	grewFold?: boolean;
-	grewRaw?: boolean;
+	insertedExpected?: boolean;
 	unchanged?: boolean;
 }
 
@@ -1857,6 +1960,20 @@ const READ_PASTE_PROBE_FUNCTION = `function (plain, html) {
   }
   const expFold = fold(expected);
   const afterFold = fold(afterRaw);
+  const beforeFold = fold(s.beforeFull);
+  const countOcc = (hay, needle) => {
+    if (!needle) return 0;
+    let n = 0, idx = 0;
+    while ((idx = hay.indexOf(needle, idx)) !== -1) { n += 1; idx += needle.length; }
+    return n;
+  };
+  // Positive insertion evidence: expected content must appear MORE OFTEN than
+  // it did before (never satisfied by pre-existing text already containing
+  // the pasted string), or for whitespace-only text by a real text change.
+  // Unrelated text from a clipboard race growing read-back does NOT count.
+  const insertedExpected = expFold.length > 0
+    ? countOcc(afterFold, expFold) > countOcc(beforeFold, expFold)
+    : afterRaw !== s.beforeFull;
   const cps = Array.from(afterRaw);
   const value = cps.length <= 500 ? afterRaw : cps.slice(cps.length - 500).join('');
   return {
@@ -1867,9 +1984,7 @@ const READ_PASTE_PROBE_FUNCTION = `function (plain, html) {
     htmlChars: s.htmlChars,
     defaultPrevented: s.defaultPrevented,
     expectedFoldLen: expFold.length,
-    containsExpected: expFold.length > 0 ? afterFold.includes(expFold) : false,
-    grewFold: afterFold.length > String(s.beforeFull || '').replace(/\\s+/g, '').length,
-    grewRaw: afterRaw.length > String(s.beforeFull || '').length,
+    insertedExpected,
     unchanged: afterRaw === s.beforeFull,
   };
 }`;
@@ -1906,18 +2021,24 @@ const DISPATCH_PASTE_EVENT_FUNCTION = `function (plain, html) {
   const expFold = fold(expected);
   const afterFold = fold(afterRaw);
   const beforeFold = fold(beforeRaw);
-  const containsExpected = expFold.length > 0 ? afterFold.includes(expFold) : false;
-  const grewRaw = afterRaw.length > beforeRaw.length;
+  const countOcc = (hay, needle) => {
+    if (!needle) return 0;
+    let n = 0, idx = 0;
+    while ((idx = hay.indexOf(needle, idx)) !== -1) { n += 1; idx += needle.length; }
+    return n;
+  };
   const changed = afterRaw !== beforeRaw;
+  const insertedExpected = expFold.length > 0
+    ? countOcc(afterFold, expFold) > countOcc(beforeFold, expFold)
+    : changed;
   const cps = Array.from(afterRaw);
   const value = cps.length <= 500 ? afterRaw : cps.slice(cps.length - 500).join('');
   return {
     editable: true,
-    // (!dispatchEvent(...) OR verified insertion) AND the target read-back
-    // actually changed: a page that calls preventDefault() on !isTrusted and
-    // inserts NOTHING has defaultPrevented === true with an unchanged target
-    // — reporting handled: true there would fake a paste receipt.
-    handled: (defaultPrevented || containsExpected || grewRaw) && changed,
+    // Handled requires BOTH a real read-back change AND positive evidence that
+    // THIS payload landed (never merely defaultPrevented, pre-existing text
+    // matching the pasted string, or unrelated growth in the target).
+    handled: changed && insertedExpected,
     value,
   };
 }`;
@@ -1939,8 +2060,10 @@ const DISPATCH_PASTE_EVENT_FUNCTION = `function (plain, html) {
  * Clipboard safety: prior clipboard items are snapshotted with `clipboard.read()`
  * before our write and restored in `finally` after dispatch and read-back
  * resolve (the native paste default action runs synchronously during `keyDown`,
- * verified in scripts/browser-rich-text-proof.mjs). `clipboard_restored` is true
- * only when a lossless restore succeeded. `trusted` is true ONLY when `via` is
+ * verified in scripts/browser-rich-text-proof.mjs) ONLY IF the OS clipboard still
+ * holds our written payload when `restoreClipboard` runs — an intervening user
+ * or app clipboard write is NEVER overwritten (`clipboard_restored: false`).
+ * `clipboard_restored` is true only when a lossless restore succeeded. `trusted` is true ONLY when `via` is
  * `"paste"` and a trusted `paste` event with non-empty `clipboardData` actually
  * fired. Fallback to Approach B (`via: "paste_event"`, `trusted: false`, DataTransfer)
  * runs ONLY when Approach A verifiably inserted NOTHING (`unchanged`), so a
@@ -2073,30 +2196,13 @@ async function pasteInto(
 	const api = loadClipboardApi();
 	const snapshot = await readClipboardSnapshot(api);
 	let clipboardRestored = false;
+	let wroteClipboard = false;
 	let outcome: Record<string, unknown> = {};
 	try {
 		outcome = await runWithFocus(async () => {
-			try {
-				if (html) {
-					await api.clipboard.write([
-						new api.ClipboardItem({
-							"text/plain": text,
-							"text/html": html,
-						}),
-					]);
-				} else {
-					await api.clipboard.writeText(text);
-				}
-			} catch (error) {
-				throw new BrowserHostError(
-					"clipboard_write_failed",
-					`paste could not write to the OS clipboard: ${error instanceof Error ? error.message : String(error)}`,
-					{ reason: "clipboard_write_failed" },
-				);
-			}
-
-			// Clipboard write awaited main-process promises: re-verify target focus
-			// and caret placement right before arming the probe and dispatching.
+			// Focus/caret AND probe arm run BEFORE the OS clipboard write so
+			// the window where our payload sits on the pasteboard is as short
+			// as possible (no CDP round-trips between write and key dispatch).
 			const refocus = await callTarget<{ status?: string }>(
 				FOCUS_CARET_FUNCTION,
 				["paste"],
@@ -2113,13 +2219,45 @@ async function pasteInto(
 					"the editable target could not retain focus, so nothing was pasted",
 				);
 			}
-
 			await callTarget<boolean>(ARM_PASTE_PROBE_FUNCTION);
 			try {
+				try {
+					await writePastePayload(api, text, html);
+					wroteClipboard = true;
+				} catch (error) {
+					throw new BrowserHostError(
+						"clipboard_write_failed",
+						`paste could not write to the OS clipboard: ${error instanceof Error ? error.message : String(error)}`,
+						{ reason: "clipboard_write_failed" },
+					);
+				}
+
+				// Verify the OS clipboard still holds OUR payload right before
+				// dispatching paste keys. If an external copy raced in, never
+				// paste foreign clipboard text: re-write ours once, and if it
+				// still differs abort cleanly with handled:false (outer finally
+				// also skips clobbering the external copy on restore).
+				let currentPlain = await readCurrentPlainText(api);
+				if (currentPlain !== text) {
+					await writePastePayload(api, text, html);
+					wroteClipboard = true;
+					currentPlain = await readCurrentPlainText(api);
+				}
+				if (currentPlain !== text) {
+					return {
+						via: "paste",
+						trusted: false,
+						handled: false,
+						clipboard_interrupted: true,
+						value: await readBackTail(ctx, node, contents),
+					};
+				}
+
 				const [down, up] = pasteKeyEvents();
-				// Synchronous guard with ZERO awaits before Input.dispatchKeyEvent.
-				assertKeyNotIntoAuthPrompt(ctx, record);
 				ctx.presence?.markActuation(record, params);
+				// Synchronous guard with ZERO awaits (or any other calls) before
+				// Input.dispatchKeyEvent.
+				assertKeyNotIntoAuthPrompt(ctx, record);
 				await dispatchKeyEvents(ctx, contents, node.sessionId, [down]);
 				await dispatchKeyEvents(ctx, contents, node.sessionId, [up]);
 
@@ -2130,12 +2268,17 @@ async function pasteInto(
 				const hasClipboardData =
 					(probe?.plainChars ?? 0) > 0 || (probe?.htmlChars ?? 0) > 0;
 				const trustedRan = (probe?.trustedCount ?? 0) > 0 && hasClipboardData;
-				const inserted =
-					(probe?.expectedFoldLen ?? 0) > 0
-						? Boolean(probe?.containsExpected || probe?.grewFold)
-						: Boolean(probe?.grewRaw);
-				const handledA = trustedRan && inserted;
-				if (handledA || !probe || !probe.unchanged) {
+				// handled:true ONLY on positive insertion evidence in a changed
+				// target — never pre-existing text matching params.text on a
+				// preventDefault page, never unrelated growth from a clipboard
+				// race, and never when the page prevented default with no change.
+				const handledA = Boolean(
+					trustedRan &&
+						probe &&
+						!probe.unchanged &&
+						probe.insertedExpected === true,
+				);
+				if (!probe || probe.unchanged !== true) {
 					return {
 						via: "paste",
 						trusted: trustedRan,
@@ -2163,7 +2306,11 @@ async function pasteInto(
 			}
 		});
 	} finally {
-		clipboardRestored = await restoreClipboard(api, snapshot);
+		if (wroteClipboard) {
+			clipboardRestored = await restoreClipboard(api, snapshot, text);
+		} else {
+			clipboardRestored = true;
+		}
 	}
 	return { ...outcome, clipboard_restored: clipboardRestored };
 }

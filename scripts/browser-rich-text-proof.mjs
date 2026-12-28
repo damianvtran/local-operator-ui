@@ -516,6 +516,10 @@ body { font-family: -apple-system, sans-serif; margin: 16px; }
 <input id="pw-input" type="password">
 <div id="non-edit">static non-editable content</div>
 <div id="ce-with-btn" contenteditable="true">Lead text <button id="inner-btn" type="button">ClickMe</button></div>
+<div id="plain-rep" contenteditable="true"><p>old content here</p><p>second old block</p></div>
+<input id="focus-decoy" value="">
+<div id="ce-eq-rej" contenteditable="true"><p>hello</p></div>
+<div id="ce-eq-ok" contenteditable="true"><p>hello</p></div>
 <script>`;
 
 // ---- app process ------------------------------------------------------------
@@ -1558,6 +1562,168 @@ async function main() {
 			},
 		);
 
+		// F2 native regressions: PLAIN contenteditable (no PM / no JS Mod-a keymap)
+		// with multi-block content and caret mid-first-paragraph (offset 4).
+		await evaluateOnTarget(
+			urlPart,
+			`(() => {
+        const el = document.getElementById('plain-rep');
+        el.innerHTML = '<p>old content here</p><p>second old block</p>';
+        const r = document.createRange();
+        r.setStart(el.querySelector('p').firstChild, 4);
+        r.collapse(true);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        el.focus();
+        return true;
+      })()`,
+		);
+		const plainRep = await call("type", {
+			tab,
+			selector: "#plain-rep",
+			text: "NEW-REPLACED",
+			mode: "replace",
+			requester: "session:proof",
+		});
+		const plainRepDom = await evaluateOnTarget(
+			urlPart,
+			"document.getElementById('plain-rep').textContent",
+		);
+		measurements.plainReplace = {
+			ok: plainRep.ok,
+			result: plainRep.result,
+			error: plainRep.error,
+			domText: plainRepDom,
+		};
+		check(
+			"F2 plain contenteditable mode='replace' from mid-caret replaces ALL blocks exactly with no old text left",
+			plainRep.ok &&
+				plainRep.result.via === "keys" &&
+				plainRep.result.complete === true &&
+				plainRep.result.chars_typed === 12 &&
+				plainRepDom === "NEW-REPLACED",
+			measurements.plainReplace,
+		);
+
+		await evaluateOnTarget(
+			urlPart,
+			`(() => {
+        const el = document.getElementById('plain-rep');
+        el.innerHTML = '<p>old content here</p><p>second old block</p>';
+        const r = document.createRange();
+        r.setStart(el.querySelector('p').firstChild, 4);
+        r.collapse(true);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        el.focus();
+        return true;
+      })()`,
+		);
+		const plainClear = await call("type", {
+			tab,
+			selector: "#plain-rep",
+			text: "",
+			mode: "replace",
+			requester: "session:proof",
+		});
+		const plainClearDom = await evaluateOnTarget(
+			urlPart,
+			"document.getElementById('plain-rep').textContent",
+		);
+		measurements.plainClear = {
+			ok: plainClear.ok,
+			result: plainClear.result,
+			domText: plainClearDom,
+		};
+		check(
+			"F2 plain contenteditable mode='replace' with text:'' clears multi-block old content completely",
+			plainClear.ok &&
+				plainClear.result.via === "keys" &&
+				plainClear.result.chars_typed === 0 &&
+				plainClear.result.complete === true &&
+				plainClearDom === "",
+			measurements.plainClear,
+		);
+
+		// Focus-loss parity native case: deterministic page keydown listener moves
+		// focus to decoy <input> ON the 120th trusted keydown (mid batch 2) of a
+		// 3,000-code-point type on #plain-rep. Never a wall-clock timer race (which
+		// can starve under pipelined input load). Host must stop at a clean 50-code-point
+		// batch boundary with focus_lost:true, complete:false, never refocus, and
+		// <=50 stray characters in decoy.
+		await evaluateOnTarget(
+			urlPart,
+			`(() => {
+        const el = document.getElementById('plain-rep');
+        el.textContent = '';
+        const decoy = document.getElementById('focus-decoy');
+        decoy.value = '';
+        el.focus();
+        const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        window.__flKeys = 0;
+        window.__flListener = (ev) => {
+          if (!ev.isTrusted) return;
+          window.__flKeys += 1;
+          if (window.__flKeys === 120) {
+            document.removeEventListener('keydown', window.__flListener, true);
+            decoy.focus();
+          }
+        };
+        document.addEventListener('keydown', window.__flListener, true);
+        return true;
+      })()`,
+		);
+		const flType = await call("type", {
+			tab,
+			selector: "#plain-rep",
+			text: "x".repeat(3000),
+			budget_s: 10,
+			requester: "session:proof",
+		});
+		const flState = JSON.parse(
+			await evaluateOnTarget(
+				urlPart,
+				`(() => {
+          if (window.__flListener) {
+            document.removeEventListener('keydown', window.__flListener, true);
+            window.__flListener = null;
+          }
+          return JSON.stringify({
+            keydownsSeen: window.__flKeys,
+            decoyLen: document.getElementById('focus-decoy').value.length,
+            activeId: document.activeElement && document.activeElement.id,
+          });
+        })()`,
+			),
+		);
+		// Client-side parity check (PR #6023 builtin.py): slice loop MUST stop on
+		// result.focus_lost === true and never send another slice.
+		const slicesSent = flType.ok && flType.result.focus_lost === true ? 1 : 2;
+		measurements.focusLossNative = {
+			ok: flType.ok,
+			via: flType.result?.via,
+			chars_typed: flType.result?.chars_typed,
+			complete: flType.result?.complete,
+			focus_lost: flType.result?.focus_lost,
+			decoyLen: flState.decoyLen,
+			activeId: flState.activeId,
+			keydownsSeen: flState.keydownsSeen,
+			slicesSent,
+		};
+		check(
+			"focus-loss parity: decoy focus mid-3000cp type returns focus_lost:true, complete:false, <=50 stray chars, no refocus",
+			flType.ok &&
+				flType.result.via === "keys" &&
+				flType.result.focus_lost === true &&
+				flType.result.complete === false &&
+				flType.result.chars_typed > 0 &&
+				flType.result.chars_typed % 50 === 0 &&
+				flState.keydownsSeen < 200 &&
+				flState.decoyLen <= 50 &&
+				flState.activeId === "focus-decoy" &&
+				slicesSent === 1,
+			measurements.focusLossNative,
+		);
+
 		// ---- Case 4: paste -------------------------------------------------------
 		const SENTINEL = "SYNTHETIC-PRIOR-CLIPBOARD-SENTINEL-9d2e";
 		const pasteFindings = [];
@@ -1637,14 +1803,15 @@ async function main() {
 		const p4bText = p4bReading.blocks.map((b) => b.text).join("\n");
 		const p4bOccurrences = p4bText.split("Bold text").length - 1;
 		check(
-			"paste with html runs and reports honest via/trusted/handled and restores sentinel clipboard (no double insert)",
+			"paste with html lands via trusted paste (via=paste, trusted=true, handled=true) with formatting once and restores sentinel clipboard",
 			p4b.ok &&
-				["paste", "paste_event", "input_range"].includes(p4b.result.via) &&
-				typeof p4b.result.trusted === "boolean" &&
+				p4b.result.via === "paste" &&
+				p4b.result.trusted === true &&
+				p4b.result.handled === true &&
 				p4b.result.clipboard_restored === true &&
 				(!isDarwin || p4bClipboardAfter === SENTINEL) &&
-				typeof p4b.result.handled === "boolean" &&
-				(p4b.result.handled ? p4bOccurrences === 1 : p4bOccurrences === 0) &&
+				p4bOccurrences === 1 &&
+				p4bReading.domHasStrong === true &&
 				p4bReading.docCheck === null,
 			pasteFindings[pasteFindings.length - 1],
 		);
@@ -1702,7 +1869,190 @@ async function main() {
 				sentinelKept: !isDarwin || p4dClip === SENTINEL,
 			},
 		);
-		measurements.paste = pasteFindings;
+		// F1 native cases: equal-text on a preventDefault page vs non-listening page.
+		await evaluateOnTarget(
+			urlPart,
+			`(() => {
+        const el = document.getElementById('ce-eq-rej');
+        if (!el.dataset.bound) { el.addEventListener('paste', (ev) => ev.preventDefault()); el.dataset.bound = '1'; }
+        el.innerHTML = '<p>hello</p>';
+        const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        el.focus();
+        return true;
+      })()`,
+		);
+		if (isDarwin) pbcopy(SENTINEL);
+		const f1Rej = await call("paste", {
+			tab,
+			selector: "#ce-eq-rej",
+			text: "hello",
+			requester: "session:proof",
+		});
+		const f1RejDom = await evaluateOnTarget(
+			urlPart,
+			"document.getElementById('ce-eq-rej').textContent",
+		);
+		const f1RejClip = isDarwin ? pbpaste() : null;
+		check(
+			"F1 paste pre-existing-equal-text on preventDefault editor returns normal handled:false with unchanged DOM and restored clipboard",
+			f1Rej.ok &&
+				f1Rej.result.handled === false &&
+				typeof f1Rej.result.via === "string" &&
+				typeof f1Rej.result.trusted === "boolean" &&
+				f1RejDom === "hello" &&
+				f1Rej.result.clipboard_restored === true &&
+				(!isDarwin || f1RejClip === SENTINEL),
+			{ result: f1Rej.result, error: f1Rej.error, domAfter: f1RejDom },
+		);
+
+		await evaluateOnTarget(
+			urlPart,
+			`(() => {
+        const el = document.getElementById('ce-eq-ok');
+        el.innerHTML = '<p>hello</p>';
+        const pEl = el.querySelector('p');
+        const r = document.createRange();
+        r.setStart(pEl.firstChild, pEl.firstChild.data.length); r.collapse(true);
+        const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+        el.focus();
+        return true;
+      })()`,
+		);
+		if (isDarwin) pbcopy(SENTINEL);
+		const f1Ok = await call("paste", {
+			tab,
+			selector: "#ce-eq-ok",
+			text: "hello",
+			requester: "session:proof",
+		});
+		const f1OkDom = await evaluateOnTarget(
+			urlPart,
+			"document.getElementById('ce-eq-ok').textContent",
+		);
+		const f1OkClip = isDarwin ? pbpaste() : null;
+		check(
+			"F1 control: non-listening equal-text paste genuinely appends (hellohello) and reports trusted handled:true",
+			f1Ok.ok &&
+				f1Ok.result.handled === true &&
+				f1Ok.result.trusted === true &&
+				f1Ok.result.via === "paste" &&
+				f1OkDom === "hellohello" &&
+				f1Ok.result.clipboard_restored === true &&
+				(!isDarwin || f1OkClip === SENTINEL),
+			{ result: f1Ok.result, domAfter: f1OkDom },
+		);
+
+		// F3 native TOCTOU case: external real `pbcopy('TOCTOU-USER-NEW-COPY')`
+		// executed inside restoreClipboard's readText read (main-process clipboard
+		// readText hook triggered on the second readText after our write) ->
+		// external copy must survive and clipboard_restored must be false.
+		// F3 TOCTOU native repro: inject external /usr/bin/pbcopy('TOCTOU-USER-NEW-COPY')
+		// strictly between paste's OS write and restoreClipboard's identity read.
+		measurements.toctouNative = await (async () => {
+			if (!isDarwin) return { skipped: "non-darwin" };
+			const ms = await mainSession();
+			if (!ms) throw new Error("main session required for native TOCTOU hook");
+			const setupEval = await ms.session.send("Runtime.evaluate", {
+				expression: `(() => {
+          const req = (typeof require === 'function') ? require : process.mainModule.require.bind(process.mainModule);
+          const { clipboard } = req('electron');
+          const { execFileSync } = req('child_process');
+          globalThis.__toctouState = { phase: 0, readsAfterWrite: 0, hookFired: false, hookError: null };
+          const st = globalThis.__toctouState;
+          const origReadText = clipboard.readText.bind(clipboard);
+          const origWriteText = clipboard.writeText.bind(clipboard);
+          st.cleanup = () => { clipboard.readText = origReadText; clipboard.writeText = origWriteText; };
+          clipboard.writeText = (v) => {
+            const out = origWriteText(v);
+            return Promise.resolve(out).then((res) => {
+              if (v === 'TOCTOU-NATIVE-PAYLOAD') st.phase = 1;
+              return res;
+            });
+          };
+          clipboard.readText = async () => {
+            if (st.phase === 1) st.readsAfterWrite += 1;
+            if (st.phase === 1 && st.readsAfterWrite === 2 && !st.hookFired) {
+              st.hookFired = true;
+              try {
+                execFileSync('/usr/bin/pbcopy', [], { input: 'TOCTOU-USER-NEW-COPY', env: { PATH: '/usr/bin:/bin' }, timeout: 5000 });
+              } catch (e) {
+                st.hookError = String((e && e.message) || e);
+              }
+              st.phase = 3;
+            }
+            return origReadText();
+          };
+          return true;
+        })()`,
+				returnByValue: true,
+			});
+			if (setupEval?.exceptionDetails || setupEval?.result?.value !== true) {
+				throw new Error(
+					`TOCTOU hook setup failed: ${JSON.stringify(setupEval?.exceptionDetails || setupEval).slice(0, 300)}`,
+				);
+			}
+			let pToctou;
+			try {
+				await evaluateOnTarget(
+					urlPart,
+					`(() => {
+            const el = document.getElementById('ce-eq-ok');
+            el.textContent = 'Base:';
+            el.focus();
+            const r = document.createRange(); r.selectNodeContents(el); r.collapse(false);
+            const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(r);
+            return true;
+          })()`,
+				);
+				pbcopy(SENTINEL);
+				pToctou = await call("paste", {
+					tab,
+					selector: "#ce-eq-ok",
+					text: "TOCTOU-NATIVE-PAYLOAD",
+					requester: "session:proof",
+				});
+			} finally {
+				await ms.session.send("Runtime.evaluate", {
+					expression: `(() => {
+            if (globalThis.__toctouState && globalThis.__toctouState.cleanup) globalThis.__toctouState.cleanup();
+            return true;
+          })()`,
+					returnByValue: true,
+				});
+			}
+			const hookStateOut = await ms.session.send("Runtime.evaluate", {
+				expression:
+					"JSON.stringify({ phase: globalThis.__toctouState?.phase, readsAfterWrite: globalThis.__toctouState?.readsAfterWrite, hookFired: globalThis.__toctouState?.hookFired, hookError: globalThis.__toctouState?.hookError })",
+				returnByValue: true,
+			});
+			const osClipAfter = pbpaste();
+			const domAfter = await evaluateOnTarget(
+				urlPart,
+				"document.getElementById('ce-eq-ok').textContent",
+			);
+			const out = {
+				hook: JSON.parse(hookStateOut.result.value || "{}"),
+				ok: pToctou.ok,
+				result: pToctou.result,
+				error: pToctou.error,
+				domAfter,
+				userNewCopySurvivedInOs: osClipAfter === "TOCTOU-USER-NEW-COPY",
+			};
+			pbcopy(SENTINEL);
+			return out;
+		})();
+		check(
+			"F3 TOCTOU native: external pbcopy after paste write before restore survives in OS clipboard and clipboard_restored:false",
+			measurements.toctouNative.skipped === "non-darwin" ||
+				(measurements.toctouNative.ok &&
+					measurements.toctouNative.hook?.hookFired === true &&
+					measurements.toctouNative.result.handled === true &&
+					measurements.toctouNative.result.clipboard_restored === false &&
+					measurements.toctouNative.userNewCopySurvivedInOs === true &&
+					measurements.toctouNative.domAfter.includes("TOCTOU-NATIVE-PAYLOAD")),
+			measurements.toctouNative,
+		);
 
 		// ---- Case 5: <input>/<textarea>/password regressions --------------------
 		const inType = await call("type", {

@@ -14,13 +14,28 @@ import type { MenuItemConstructorOptions, PopupOptions } from "electron";
  */
 type StubClipboardDataValue = string | Blob | { title: string; url: string };
 
+/** Read a getType value whether it is a Blob (Electron 45) or a raw string. */
+export async function clipboardValueToText(value: unknown): Promise<string> {
+	if (typeof value === "string") return value;
+	if (value && typeof (value as Blob).text === "function") {
+		return (value as Blob).text();
+	}
+	return "";
+}
+
 /** Minimal stand-in for Electron 45's `ClipboardItem` class, which `paste`
- * snapshots and writes through the promise-only async clipboard. */
+ * snapshots and writes through the promise-only async clipboard. Mirrors real
+ * Electron 45 `getType`, which resolves string MIME payloads as `Blob` objects
+ * rather than strings. */
 export class ClipboardItem {
 	readonly types: string[];
 	readonly #items: Record<string, StubClipboardDataValue>;
 	constructor(items: Record<string, StubClipboardDataValue>) {
-		this.#items = { ...items };
+		this.#items = {};
+		for (const [mime, value] of Object.entries(items)) {
+			this.#items[mime] =
+				typeof value === "string" ? new Blob([value], { type: mime }) : value;
+		}
 		this.types = Object.keys(items);
 	}
 	async getType(type: string): Promise<StubClipboardDataValue> {
@@ -70,7 +85,7 @@ export const clipboard = {
 		clipboard.items = [...items];
 		const first = items[0];
 		const plain = first?.types.includes("text/plain")
-			? String(await first.getType("text/plain"))
+			? await clipboardValueToText(await first.getType("text/plain"))
 			: "";
 		clipboard.text = plain;
 		clipboard.syncedText = plain;

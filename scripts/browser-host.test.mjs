@@ -10761,6 +10761,7 @@ async function richTypeRig({
 	onTrustedPaste, // optional (ev) => void extra listener before default action
 	onAnyPaste, // optional (ev) => void page-level paste handler for untrusted events
 	nativeAuth, // optional BrowserHost nativeAuth override
+	jsSelectAllKeymap = false, // simulate a ProseMirror-style JS Mod-a keydown handler
 } = {}) {
 	const { JSDOM } = await import("jsdom");
 	const dom = new JSDOM(`<!doctype html><body>${markup}</body>`, {
@@ -10913,6 +10914,10 @@ async function richTypeRig({
 	const handleKeyDown = (ev) => {
 		const mod = ev.modifiers ?? 0;
 		if (ev.key === "a" && (mod & 6) !== 0) {
+			// Real Chromium native editing pipeline (unlike a JS Mod-a keymap):
+			// synthetic Meta/Control+a ONLY runs selectAll natively when the CDP
+			// event carries commands:['selectAll'] (verified F2 in Electron 45).
+			if (!ev.commands?.includes("selectAll") && !jsSelectAllKeymap) return;
 			if (isInput) {
 				node.setSelectionRange(0, String(node.value ?? "").length);
 			} else {
@@ -10940,13 +10945,18 @@ async function richTypeRig({
 			if (!r.collapsed) {
 				r.deleteContents();
 				const c = doc.createRange();
-				if (r.startContainer === node || node.contains(r.startContainer)) {
-					c.setStart(r.startContainer, r.startOffset);
-					c.collapse(true);
-					setRange(c);
-				} else {
-					setRange(endRange());
-				}
+				const sc = r.startContainer || node;
+				const maxOff =
+					sc.nodeType === 3
+						? (sc.data || "").length
+						: sc.childNodes
+							? sc.childNodes.length
+							: 0;
+				// Clamp after jsdom deleteContents on multi-block selections so a
+				// stale boundary offset never throws 'Offset out of bound'.
+				c.setStart(sc, Math.min(r.startOffset || 0, maxOff));
+				c.collapse(true);
+				setRange(c);
 			} else if (r.startContainer?.nodeType === 3 && r.startOffset > 0) {
 				const t = r.startContainer;
 				const off = r.startOffset;
@@ -11022,7 +11032,13 @@ async function richTypeRig({
 					let html = "";
 					const first = TEST_CLIPBOARD.items[0];
 					if (first?.types.includes("text/html")) {
-						html = String(await first.getType("text/html"));
+						const hv = await first.getType("text/html");
+						html =
+							typeof hv === "string"
+								? hv
+								: typeof hv?.text === "function"
+									? await hv.text()
+									: "";
 					}
 					htmlAtTrustedPaste.push(html);
 					pasteCurrentTrusted = true;
@@ -11251,19 +11267,67 @@ test("type mode=replace on contenteditable sends trusted select-all + Backspace 
 	assert.equal(saDown.windowsVirtualKeyCode, 65);
 	assert.equal(saDown.modifiers, process.platform === "darwin" ? 4 : 2);
 	assert.equal("text" in saDown, false, "shortcut keyDown carries no text");
+	assert.deepEqual(saDown.commands, ["selectAll"]);
 	assert.equal(saUp.type, "keyUp");
 	assert.equal("text" in saUp, false);
+	assert.equal("commands" in saUp, false, "keyUp never carries commands");
 	assert.equal(bsDown.type, "keyDown");
 	assert.equal(bsDown.key, "Backspace");
 	assert.equal(bsDown.code, "Backspace");
 	assert.equal(bsDown.windowsVirtualKeyCode, 8);
+	assert.equal("commands" in bsDown, false);
 	assert.equal(bsUp.type, "keyUp");
+	assert.equal("commands" in bsUp, false);
 	// Remaining 6 events are N/e/w pairs.
 	assert.equal(keyEvents.length, 10);
 	assert.equal(keyEvents[4].key, "N");
 	assert.equal(keyEvents[6].key, "e");
 	assert.equal(keyEvents[8].key, "w");
 	assert.ok(!node.textContent.includes("Old"));
+
+	// Plain multi-block contenteditable (NO JS Mod-a keymap): caret mid-first-p
+	// at offset 4 — mode=replace must replace EVERY block, and text:"" must
+	// clear the host completely.
+	const plainRig = await richTypeRig({
+		markup:
+			'<div id="ed" contenteditable="true"><p>old content here</p><p>second para</p></div>',
+		jsSelectAllKeymap: false,
+	});
+	t.after(() => plainRig.dispose());
+	placeCaretInText(plainRig.doc, plainRig.node, 0, 4);
+	const replaced = await plainRig.host.dispatch(
+		"type",
+		{
+			...plainRig.owner,
+			tab: plainRig.tab,
+			selector: "#ed",
+			text: "NEW-REPLACED",
+			mode: "replace",
+		},
+		"replace-plain",
+	);
+	assert.equal(replaced.via, "keys");
+	assert.equal(replaced.complete, true);
+	assert.equal(replaced.chars_typed, 12);
+	assert.equal(plainRig.node.textContent, "NEW-REPLACED");
+
+	plainRig.node.innerHTML = "<p>old content here</p><p>second old block</p>";
+	placeCaretInText(plainRig.doc, plainRig.node, 0, 4);
+	const cleared = await plainRig.host.dispatch(
+		"type",
+		{
+			...plainRig.owner,
+			tab: plainRig.tab,
+			selector: "#ed",
+			text: "",
+			mode: "replace",
+		},
+		"replace-plain-empty",
+	);
+	assert.equal(cleared.via, "keys");
+	assert.equal(cleared.chars_typed, 0);
+	assert.equal(cleared.complete, true);
+	assert.equal(plainRig.node.textContent, "");
 });
 
 test("type budget_s stops at batch boundary with code-point-exact chars_typed on emoji/flags and continues cleanly", async (t) => {
@@ -11458,7 +11522,7 @@ test("type refuses redirected focus on contenteditable before sending any key ev
 	);
 });
 
-test("type keys loop checks auth-prompt guard before each batch with zero keys dispatched on violation", async (t) => {
+test("type keys loop checks auth-prompt guard before each batch: Option A partial result after batch 0, refusal with zero keys at chars_typed=0", async (t) => {
 	const rig = await richTypeRig({
 		markup: '<div id="ed" contenteditable="true"></div>',
 	});
@@ -11483,19 +11547,38 @@ test("type keys loop checks auth-prompt guard before each batch with zero keys d
 		}
 		return send(c, method, params, opts);
 	};
+	// Option A: mid-loop refusal after charsTyped > 0 returns a NORMAL partial
+	// keys result carrying exact chars_typed (so Python advances cursor by it
+	// instead of dropping error data and re-sending on retry).
+	const partial = await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#ed", text: "a".repeat(120) },
+		"auth-mid",
+	);
+	assert.equal(partial.via, "keys");
+	assert.equal(partial.chars_typed, 50);
+	assert.equal(partial.complete, false);
+	assert.equal(partial.interrupted, "auth_prompt");
+	assert.equal(partial.focus_lost, undefined);
+	assert.equal(dispatchedKeys, 100, "batch 1 never dispatched a single key");
+	assert.equal(rig.node.textContent.length, 50);
+
+	// Continuation slice while prompt still focused: charsTyped === 0 -> typed
+	// refusal thrown BEFORE any further key is dispatched.
 	await assert.rejects(
 		() =>
 			host.dispatch(
 				"type",
-				{ ...owner, tab, selector: "#ed", text: "a".repeat(120) },
-				"auth-mid",
+				{ ...owner, tab, selector: "#ed", text: "a".repeat(70) },
+				"auth-mid-next",
 			),
-		(error) =>
-			error.data?.reason !== undefined &&
-			error.data?.action === "key" &&
-			error.data?.chars_typed === 50,
+		(error) => error.data?.action === "key",
 	);
-	assert.equal(dispatchedKeys, 100, "batch 1 never dispatched a single key");
+	assert.equal(
+		dispatchedKeys,
+		100,
+		"zero further keys after chars_typed=0 refusal",
+	);
 
 	// Guard failing before batch 0 sends zero key events.
 	const rig0 = await richTypeRig({
@@ -11677,11 +11760,14 @@ test("paste replaces a non-collapsed selection at caret and round-trips multi-fo
 	const restored = await TEST_CLIPBOARD.read();
 	assert.equal(restored.length, 1);
 	assert.deepEqual([...restored[0].types].sort(), ["text/html", "text/plain"]);
-	assert.equal(await restored[0].getType("text/plain"), "Prior plain");
-	assert.equal(
-		await restored[0].getType("text/html"),
-		"<p>Prior <b>html</b></p>",
+	const restoredPlain = await restored[0].getType("text/plain");
+	const restoredHtml = await restored[0].getType("text/html");
+	assert.ok(
+		typeof restoredPlain?.text === "function",
+		"stub getType returns Blob like Electron 45",
 	);
+	assert.equal(await restoredPlain.text(), "Prior plain");
+	assert.equal(await restoredHtml.text(), "<p>Prior <b>html</b></p>");
 
 	// Genuinely empty prior clipboard is restored via clear() with lossless flag true.
 	TEST_CLIPBOARD.clear();
@@ -11822,6 +11908,248 @@ test("paste falls back to via:paste_event (trusted:false) only when trusted past
 	assert.equal(result.clipboard_restored, true);
 	assert.equal(await TEST_CLIPBOARD.readText(), "PRIOR");
 });
+
+test("paste F1: pre-existing equal text on a rejecting page returns handled:false and unchanged DOM; non-listening equal text returns handled:true", async (t) => {
+	// Rejecting page: <p>hello</p> + text "hello" + preventDefault() on paste.
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true"><p>hello</p></div>',
+		onAnyPaste: (ev) => ev.preventDefault(),
+	});
+	t.after(() => rig.dispose());
+	await TEST_CLIPBOARD.writeText("PRIOR-SENTINEL-F1");
+	nodeFocusEnd(rig.doc, rig.node);
+	const rejected = await rig.host.dispatch(
+		"paste",
+		{ ...rig.owner, tab: rig.tab, selector: "#ed", text: "hello" },
+		"paste-f1-equal-reject",
+	);
+	assert.equal(typeof rejected.via, "string");
+	assert.equal(typeof rejected.trusted, "boolean");
+	assert.equal(
+		rejected.handled,
+		false,
+		"pre-existing text matching params.text on a preventDefault page is NOT handled",
+	);
+	assert.equal(rig.node.textContent, "hello", "DOM left completely unchanged");
+	assert.equal(rejected.clipboard_restored, true);
+	assert.equal(await TEST_CLIPBOARD.readText(), "PRIOR-SENTINEL-F1");
+	assert.equal(Symbol.for("lop.paste.probe") in rig.node, false);
+
+	// Non-listening equal text: native paste genuinely appends -> "hellohello".
+	const okRig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true">hello</div>',
+	});
+	t.after(() => okRig.dispose());
+	nodeFocusEnd(okRig.doc, okRig.node);
+	const appended = await okRig.host.dispatch(
+		"paste",
+		{ ...okRig.owner, tab: okRig.tab, selector: "#ed", text: "hello" },
+		"paste-f1-equal-append",
+	);
+	assert.equal(appended.via, "paste");
+	assert.equal(appended.trusted, true);
+	assert.equal(appended.handled, true);
+	assert.equal(appended.clipboard_restored, true);
+	assert.equal(okRig.node.textContent, "hellohello");
+});
+
+test("paste F1: unrelated text from clipboard race never counts as insertedExpected and never triggers fallback double-write", async (t) => {
+	let targetNode = null;
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true">draft</div>',
+		simulateTrustedPaste: false, // we simulate a clipboard race inserting OTHER instead
+		onAnyPaste: (ev) => {
+			if (!ev.isTrusted) return; // B must not even run when target already changed
+			targetNode.textContent += "OTHER";
+			ev.preventDefault();
+		},
+	});
+	t.after(() => rig.dispose());
+	targetNode = rig.node;
+	nodeFocusEnd(rig.doc, rig.node);
+	const result = await rig.host.dispatch(
+		"paste",
+		{ ...rig.owner, tab: rig.tab, selector: "#ed", text: "hello" },
+		"paste-f1-race-other",
+	);
+	assert.equal(
+		result.handled,
+		false,
+		"unrelated growth is not our pasted text",
+	);
+	assert.equal(result.via, "paste");
+	assert.equal(
+		rig.node.textContent,
+		"draftOTHER",
+		"fallback B not run on top of unrelated target change",
+	);
+});
+
+test("paste F3: TOCTOU external clipboard write before restore survives with clipboard_restored:false (non-empty and empty prior snapshots)", async (t) => {
+	for (const prior of ["PRIOR-TOCTOU-SNAPSHOT", ""]) {
+		const rig = await richTypeRig();
+		t.after(() => rig.dispose());
+		if (prior) await TEST_CLIPBOARD.writeText(prior);
+		else TEST_CLIPBOARD.clear();
+		nodeFocusEnd(rig.doc, rig.node);
+		const userNewCopy = "TOCTOU-USER-NEW-COPY";
+		let injected = false;
+		const send0 = rig.cdp.send;
+		rig.cdp.send = async (c, method, params, opts) => {
+			const out = await send0(c, method, params, opts);
+			if (
+				method === "Input.dispatchKeyEvent" &&
+				params.type === "keyUp" &&
+				params.key === "v" &&
+				!injected
+			) {
+				// External copy lands AFTER paste's write+dispatch and BEFORE
+				// restoreClipboard's `finally` runs.
+				injected = true;
+				await TEST_CLIPBOARD.writeText(userNewCopy);
+			}
+			return out;
+		};
+		const res = await rig.host.dispatch(
+			"paste",
+			{ ...rig.owner, tab: rig.tab, selector: "#ed", text: "OUR-PAYLOAD" },
+			"paste-f3-toctou",
+		);
+		assert.equal(injected, true);
+		assert.equal(
+			res.clipboard_restored,
+			false,
+			`external write must yield clipboard_restored:false (prior=${JSON.stringify(prior)})`,
+		);
+		assert.equal(
+			await TEST_CLIPBOARD.readText(),
+			userNewCopy,
+			`external write must survive, never overwritten/cleared (prior=${JSON.stringify(prior)})`,
+		);
+	}
+});
+
+test("paste F3: external clipboard write before Meta+V is detected before key dispatch so foreign text is never pasted", async (t) => {
+	const rig = await richTypeRig({
+		markup: '<div id="ed" contenteditable="true">draft:</div>',
+	});
+	t.after(() => rig.dispose());
+	nodeFocusEnd(rig.doc, rig.node);
+	const baseWriteText = TEST_CLIPBOARD.writeText;
+	let injectedOnce = false;
+	TEST_CLIPBOARD.writeText = async (v) => {
+		await baseWriteText(v);
+		if (!injectedOnce && v === "RACE-PAYLOAD") {
+			injectedOnce = true;
+			// Simulate an external copy racing in right after our write.
+			await baseWriteText("EXTERNAL-FOREIGN-CLIP");
+		}
+	};
+	try {
+		const res = await rig.host.dispatch(
+			"paste",
+			{ ...rig.owner, tab: rig.tab, selector: "#ed", text: "RACE-PAYLOAD" },
+			"paste-f3-pre-dispatch",
+		);
+		assert.equal(injectedOnce, true);
+		// Host re-wrote our payload before dispatch and restored prior clipboard.
+		assert.equal(res.handled, true);
+		assert.equal(res.clipboard_restored, true);
+		assert.equal(rig.node.textContent, "draft:RACE-PAYLOAD");
+		assert.equal(rig.node.textContent.includes("EXTERNAL-FOREIGN-CLIP"), false);
+	} finally {
+		TEST_CLIPBOARD.writeText = baseWriteText;
+	}
+});
+
+test("type focus-loss parity: focus moving to another input mid-typing stops at a clean batch with focus_lost:true and <=50 stray chars", async (t) => {
+	const rig = await richTypeRig({
+		markup:
+			'<div id="ed" contenteditable="true"></div><input id="decoy" value="">',
+	});
+	t.after(() => rig.dispose());
+	const { host, cdp, doc, node, owner, tab } = rig;
+	const decoy = doc.getElementById("decoy");
+	node.focus();
+	let typedKeyDowns = 0;
+	const send0 = cdp.send;
+	cdp.send = async (c, method, params, opts) => {
+		if (
+			method === "Input.dispatchKeyEvent" &&
+			doc.activeElement !== node &&
+			params.type === "keyDown" &&
+			typeof params.text === "string" &&
+			params.text.length > 0 &&
+			params.key !== "Enter"
+		) {
+			// Model real browser routing: key events go to activeElement (decoy),
+			// never to our detached-from-focus contenteditable node.
+			cdp.calls.push({ method, params });
+			decoy.value += params.text === "\r" ? "\n" : params.text;
+			return {};
+		}
+		// Increment BEFORE calling send0 because dispatchKeyEvents pipelines the
+		// whole batch concurrently (all send() calls fire in the same tick before
+		// the first promise resolves).
+		if (
+			method === "Input.dispatchKeyEvent" &&
+			params.type === "keyDown" &&
+			typeof params.text === "string"
+		) {
+			typedKeyDowns += 1;
+			if (typedKeyDowns === 25) {
+				// Page timer / user click moves focus to another input mid-batch 0.
+				decoy.focus();
+			}
+		}
+		return send0(c, method, params, opts);
+	};
+	const result = await host.dispatch(
+		"type",
+		{ ...owner, tab, selector: "#ed", text: "a".repeat(300) },
+		"focus-loss-mid",
+	);
+	assert.equal(result.via, "keys");
+	assert.equal(result.focus_lost, true);
+	assert.equal(result.complete, false);
+	assert.equal(
+		result.chars_typed % 50,
+		0,
+		"stops at clean code-point batch boundary",
+	);
+	assert.equal(
+		result.chars_typed,
+		50,
+		"one 50-code-point batch typed before stop",
+	);
+	assert.ok(
+		decoy.value.length <= 50 && decoy.value.length > 0,
+		`stray chars in decoy (${decoy.value.length}) bounded by one batch (<=50)`,
+	);
+	assert.equal(
+		doc.activeElement,
+		decoy,
+		"host never refocused target after focus loss",
+	);
+	const keyCountAtReturn = cdp.calls.filter(
+		(c) => c.method === "Input.dispatchKeyEvent",
+	).length;
+	assert.equal(
+		keyCountAtReturn,
+		100,
+		"no batch 1 key events dispatched after focus loss",
+	);
+});
+
+function nodeFocusEnd(doc, node) {
+	node.focus();
+	const r = doc.createRange();
+	r.selectNodeContents(node);
+	r.collapse(false);
+	const sel = doc.getSelection();
+	sel.removeAllRanges();
+	sel.addRange(r);
+}
 
 test("type DOM guards refuse non-editors and recheck before the setter", async () => {
 	const { JSDOM } = await import("jsdom");
