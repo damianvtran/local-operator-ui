@@ -59,10 +59,13 @@
 "perm.title.device_control" = "Управление устройством и доступ к данным";
 "perm.title.screen_recording" = "Запись экрана и системного звука";
 "perm.title.microphone" = "Микрофон";
+"perm.title.input" = "Мониторинг ввода";
 
 "perm.body.accessibility" = "Управление приложениями без снимков экрана.";
 "perm.body.screen_recording" = "Необязательно. Разрешает снимки экрана при необходимости. Запись не начнётся.";
 "perm.body.microphone" = "Необязательно. Голосовой ввод активен, только пока включён микрофон.";
+"perm.body.device_control" = "Разрешите Local Operator Computer управлять клавиатурой и мышью на этом Mac.";
+"perm.body.input" = "Необязательно. Local Operator Computer замечает, когда вы берёте клавиатуру или мышь.";
 
 /* Drag Tile */
 "perm.drag.app_name" = "Local Operator Computer";
@@ -111,6 +114,7 @@
 "perm.guide.accessibility" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «%@» и включите Local Operator Computer. Если приложения нет в списке, перетащите его туда.";
 "perm.guide.screen_recording" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Запись экрана и системного звука», перетащите Local Operator Computer в список, включите его и разрешите перезапуск только для Local Operator Computer.";
 "perm.guide.microphone" = "Разрешите доступ к микрофону при запросе или включите Local Operator Computer в разделе «Системные настройки» → «Конфиденциальность и безопасность» → «Микрофон».";
+"perm.guide.input" = "Откройте «Системные настройки» → «Конфиденциальность и безопасность» → «Мониторинг ввода» и включите Local Operator Computer.";
 
 /* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
 "cursor.launch" = "Открывает приложение";

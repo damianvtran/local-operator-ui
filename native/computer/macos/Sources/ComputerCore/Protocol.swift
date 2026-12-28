@@ -672,7 +672,12 @@ public enum PermissionKind: String, Codable, Equatable, Sendable, CaseIterable {
     case accessibility
     case screenRecording = "screen_recording"
     case microphone
+    /// Input Monitoring (`kTCCServiceListenEvent`): required for the listen-only event tap
+    /// (`CGPreflightListenEventAccess`), never for posting input.
     case input
+    /// macOS 27.3+ "Device Control and Data Access" (Autonomous Control) — the
+    /// all-applications Accessibility grant that gates synthetic desktop input.
+    case deviceControl = "device_control"
 }
 
 public struct PermissionsStatus: Codable, Equatable, Sendable {
@@ -680,24 +685,39 @@ public struct PermissionsStatus: Codable, Equatable, Sendable {
     public let screenRecording: PermissionState
     public let microphone: PermissionState
     public let input: PermissionState
+    public let deviceControl: PermissionState
 
     enum CodingKeys: String, CodingKey {
         case accessibility
         case screenRecording = "screen_recording"
         case microphone
         case input
+        case deviceControl = "device_control"
     }
 
     public init(
         accessibility: PermissionState,
         screenRecording: PermissionState,
         microphone: PermissionState,
-        input: PermissionState
+        input: PermissionState,
+        deviceControl: PermissionState = .unknown
     ) {
         self.accessibility = accessibility
         self.screenRecording = screenRecording
         self.microphone = microphone
         self.input = input
+        self.deviceControl = deviceControl
+    }
+
+    /// Additive wire field: payloads from an older companion without `device_control`
+    /// decode as `.unknown` instead of failing the whole status snapshot.
+    public init(from decoder: Decoder) throws {
+        let container = try decoder.container(keyedBy: CodingKeys.self)
+        accessibility = try container.decode(PermissionState.self, forKey: .accessibility)
+        screenRecording = try container.decode(PermissionState.self, forKey: .screenRecording)
+        microphone = try container.decode(PermissionState.self, forKey: .microphone)
+        input = try container.decode(PermissionState.self, forKey: .input)
+        deviceControl = try container.decodeIfPresent(PermissionState.self, forKey: .deviceControl) ?? .unknown
     }
 
     public func state(for kind: PermissionKind) -> PermissionState {
@@ -706,6 +726,7 @@ public struct PermissionsStatus: Codable, Equatable, Sendable {
         case .screenRecording: return screenRecording
         case .microphone: return microphone
         case .input: return input
+        case .deviceControl: return deviceControl
         }
     }
 }

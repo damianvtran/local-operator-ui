@@ -2,9 +2,11 @@ import AppKit
 import Carbon
 import Foundation
 
-/// Minimal sandboxed LaunchAgent helper (`com.local-operator.computer.hotkey-helper`)
-/// bundled inside `Local Operator Computer.app/Contents/SharedSupport/` and registered
-/// via `SMAppService`. Listens for global Carbon hotkeys without requiring Input Monitoring
+/// Minimal LaunchAgent helper (`com.local-operator.computer.hotkey-helper`) bundled inside
+/// `Local Operator Computer.app/Contents/SharedSupport/` and registered via `SMAppService`.
+/// It is NOT sandboxed (`build-app.sh` signs it ad-hoc with no entitlements beyond the app's
+/// inherited audio-input one), which is fine: Carbon global hotkeys need no TCC grant of
+/// their own. It listens for global Carbon hotkeys without requiring Input Monitoring
 /// TCC permission and notifies the main companion over DistributedNotificationCenter.
 final class HotkeyHelperDelegate: NSObject, NSApplicationDelegate {
     static let summonNotification = Notification.Name("com.local-operator.computer.hotkey.summon")

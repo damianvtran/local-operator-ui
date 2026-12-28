@@ -166,11 +166,29 @@ export function usesDeviceControlPane(
 	);
 }
 
+/**
+ * macOS 27.3 gates synthetic desktop input on the "Device Control and Data Access"
+ * all-applications grant (`device_control`) in addition to Accessibility. Before
+ * that the Accessibility grant is the whole permission.
+ */
+export function requiresDeviceControlGrant(
+	platform: string,
+	productVersion: string | undefined,
+): boolean {
+	if (platform !== "darwin") return false;
+	const [majorRaw, minorRaw] = (productVersion ?? "").split(".");
+	const major = Number(majorRaw);
+	const minor = Number(minorRaw ?? "0");
+	if (!Number.isFinite(major) || !Number.isFinite(minor)) return false;
+	return major > 27 || (major === 27 && minor >= 3);
+}
+
 export type ComputerPermissionName =
 	| "accessibility"
 	| "screen_recording"
 	| "microphone"
-	| "input";
+	| "input"
+	| "device_control";
 
 export type ComputerPermissionState =
 	| "granted"
@@ -185,6 +203,51 @@ export interface ComputerPermissionsSnapshot {
 	screen_recording: ComputerPermissionState;
 	microphone: ComputerPermissionState;
 	input: ComputerPermissionState;
+	/**
+	 * macOS 27.3+ "Device Control and Data Access" grant. Optional because companions
+	 * older than this field omit it; resolve via `resolvePermissionState`.
+	 */
+	device_control?: ComputerPermissionState;
+}
+
+export interface PermissionResolutionOptions {
+	/** True on macOS 27.3+, where desktop input requires the `device_control` grant. */
+	deviceControlRequired?: boolean;
+}
+
+/**
+ * Resolve the state of `permission` from a companion snapshot. On macOS 27.3+ the
+ * Accessibility grant is governed by `device_control` (the all-applications grant the
+ * companion's input path enforces); a companion that does not report `device_control`
+ * keeps the plain Accessibility result.
+ */
+export function resolvePermissionState(
+	permission: ComputerPermissionName,
+	permissions: Partial<ComputerPermissionsSnapshot> | null | undefined,
+	options: PermissionResolutionOptions = {},
+): ComputerPermissionState | undefined {
+	if (!permissions) return undefined;
+	if (permission === "accessibility" || permission === "device_control") {
+		if (
+			options.deviceControlRequired === true &&
+			permissions.device_control !== undefined
+		) {
+			return permissions.device_control;
+		}
+		return permission === "device_control"
+			? permissions.device_control
+			: permissions.accessibility;
+	}
+	return permissions[permission];
+}
+
+/** Whether `permission` is satisfied by the snapshot. */
+export function permissionSatisfied(
+	permission: ComputerPermissionName,
+	permissions: Partial<ComputerPermissionsSnapshot> | null | undefined,
+	options: PermissionResolutionOptions = {},
+): boolean {
+	return resolvePermissionState(permission, permissions, options) === "granted";
 }
 
 export interface ComputerCompanionStatus {
@@ -912,7 +975,13 @@ const HANDOFF_MAX_SESSION_ID_CHARS = 128;
 const HANDOFF_MAX_PERMISSION_ITEMS = 8;
 
 const ALLOWLISTED_COMPUTER_PERMISSIONS: ReadonlySet<ComputerPermissionName> =
-	new Set(["accessibility", "screen_recording", "microphone", "input"]);
+	new Set([
+		"accessibility",
+		"screen_recording",
+		"microphone",
+		"input",
+		"device_control",
+	]);
 
 const OS_PERMISSION_HANDOFF_ERROR_CODES: ReadonlySet<string> = new Set([
 	"permission_denied",

@@ -59,10 +59,13 @@
 "perm.title.device_control" = "Điều khiển thiết bị và truy cập dữ liệu";
 "perm.title.screen_recording" = "Ghi màn hình & âm thanh hệ thống";
 "perm.title.microphone" = "Micrô";
+"perm.title.input" = "Giám sát đầu vào";
 
 "perm.body.accessibility" = "Điều khiển ứng dụng mà không cần chụp màn hình.";
 "perm.body.screen_recording" = "Tùy chọn. Cho phép chụp màn hình khi cần. Không bắt đầu ghi màn hình.";
 "perm.body.microphone" = "Tùy chọn. Chỉ bật nghe giọng nói khi bạn bật micrô.";
+"perm.body.device_control" = "Cho phép Local Operator Computer điều khiển bàn phím và chuột trên Mac này.";
+"perm.body.input" = "Tùy chọn. Giúp Local Operator Computer biết khi bạn tự dùng bàn phím hoặc chuột.";
 
 /* Drag Tile */
 "perm.drag.app_name" = "Local Operator Computer";
@@ -111,6 +114,7 @@
 "perm.guide.accessibility" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → %@ rồi bật Local Operator Computer. Nếu ứng dụng chưa có trong danh sách, hãy kéo ứng dụng vào đó.";
 "perm.guide.screen_recording" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Bản ghi âm thanh hệ thống & màn hình, kéo Local Operator Computer vào danh sách, bật lên và chỉ cho phép khởi động lại Local Operator Computer.";
 "perm.guide.microphone" = "Cho phép quyền truy cập micrô khi được hỏi, hoặc bật Local Operator Computer trong Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Micrô.";
+"perm.guide.input" = "Mở Cài đặt hệ thống → Quyền riêng tư & Bảo mật → Giám sát đầu vào và bật Local Operator Computer.";
 
 /* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
 "cursor.launch" = "Đang mở ứng dụng";

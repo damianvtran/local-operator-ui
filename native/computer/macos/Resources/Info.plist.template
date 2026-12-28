@@ -30,6 +30,8 @@
     <true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>Local Operator Computer uses the microphone only while you explicitly enable continuous voice listening.</string>
+    <key>NSScreenCaptureUsageDescription</key>
+    <string>Local Operator Computer sees your screen only while a task that needs it is running.</string>
     <key>NSSupportsAutomaticGraphicsSwitching</key>
     <true/>
 </dict>

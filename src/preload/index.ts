@@ -80,6 +80,7 @@ import {
 	type ComputerVoiceUtteranceRequest,
 	type ComputerVoiceUtteranceResponse,
 	type ValidateComputerShortcutResult,
+	requiresDeviceControlGrant,
 	usesDeviceControlPane,
 } from "../shared/computer-use";
 import {
@@ -2199,6 +2200,11 @@ const api = {
 		// Electron reports the product version, not the kernel or user agent.
 		// Share only the label decision, even before the companion connects.
 		usesDeviceControlPane: usesDeviceControlPane(
+			process.platform,
+			process.getSystemVersion?.(),
+		),
+		// macOS 27.3+ requires the all-applications device_control grant for input.
+		requiresDeviceControlGrant: requiresDeviceControlGrant(
 			process.platform,
 			process.getSystemVersion?.(),
 		),

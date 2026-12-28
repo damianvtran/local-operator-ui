@@ -99,8 +99,13 @@ public final class PermissionCoordinator {
 
     public nonisolated static func permissionState(for kind: PermissionKind) -> PermissionState {
         switch kind {
-        case .accessibility, .input:
+        case .accessibility:
             return AXIsProcessTrusted() ? .granted : .denied
+        case .deviceControl:
+            return deviceControlState()
+        case .input:
+            // Input Monitoring: what the listen-only event tap in `PhysicalInputMonitor` needs.
+            return SystemPermissionProbe.listenEventAccess() ? .granted : .denied
         case .screenRecording:
             return CGPreflightScreenCaptureAccess() ? .granted : .denied
         case .microphone:
@@ -114,14 +119,25 @@ public final class PermissionCoordinator {
         }
     }
 
+    /// macOS 27.3+: "Device Control and Data Access" — the all-applications Accessibility grant
+    /// that gates synthetic desktop input. Earlier systems share the ordinary Accessibility grant.
+    public nonisolated static func deviceControlState(
+        version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> PermissionState {
+        let trust = SystemPermissionProbe.accessibilityTrust()
+        return DesktopInputPolicy.deviceControlGranted(trust, version: version) ? .granted : .denied
+    }
+
     public nonisolated static func deepLinkURL(for kind: PermissionKind) -> URL? {
         switch kind {
-        case .accessibility, .input:
-            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
+        case .accessibility, .deviceControl:
+            return DesktopInputPolicy.controlPaneURL(ProcessInfo.processInfo.operatingSystemVersion)
         case .screenRecording:
             return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture")
         case .microphone:
             return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone")
+        case .input:
+            return URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent")
         }
     }
 
@@ -130,12 +146,14 @@ public final class PermissionCoordinator {
             return L10n.t("perm.guide.granted")
         }
         switch kind {
-        case .accessibility, .input:
+        case .accessibility, .deviceControl:
             return L10n.f("perm.guide.accessibility", SystemSettingsAccessoryContentView.controlPaneTitle())
         case .screenRecording:
             return L10n.t("perm.guide.screen_recording")
         case .microphone:
             return L10n.t("perm.guide.microphone")
+        case .input:
+            return L10n.t("perm.guide.input")
         }
     }
 
@@ -224,7 +242,13 @@ public final class PermissionCoordinator {
         guard canRepairCurrentStep, let url = Self.deepLinkURL(for: .accessibility) else { return }
         // Don't re-enter openOnboarding: the same attempt must stay in waiting
         // until live AX preflight changes, even if Settings is opened repeatedly.
-        if NSWorkspace.shared.open(url), isStandaloneMode {
+        var opened = NSWorkspace.shared.open(url)
+        if !opened, url != DesktopInputPolicy.legacyAccessibilityURL {
+            // The macOS 27.3 pane anchor may not resolve on every build; fall back to the
+            // legacy Accessibility anchor, which still lands on the renamed pane.
+            opened = NSWorkspace.shared.open(DesktopInputPolicy.legacyAccessibilityURL)
+        }
+        if opened, isStandaloneMode {
             isStandaloneMode = false
             settingsObserver.start(panelHeight: accessoryPanel?.frame.height ?? SystemSettingsAccessoryContentView.nominalHeight)
         }
@@ -238,13 +262,21 @@ public final class PermissionCoordinator {
     public func openOnboarding(for kind: PermissionKind, openSystemSettings: Bool = true) -> Bool {
         let step: OnboardingStep
         switch kind {
-        case .accessibility, .input: step = .accessibility
+        case .accessibility: step = .accessibility
+        case .deviceControl: step = .deviceControl
         case .screenRecording: step = .screenRecording
         case .microphone: step = .microphone
+        case .input: step = .input
         }
         currentStep = step
 
         let state = Self.permissionState(for: kind)
+        if kind == .screenRecording && state != .granted && openSystemSettings {
+            // Explicit, deliberate-setup request: surfaces the macOS Screen Recording prompt
+            // backed by `NSScreenCaptureUsageDescription` (previously only the first
+            // ScreenCaptureKit call prompted implicitly). macOS never re-prompts a denial.
+            SystemPermissionProbe.requestScreenCaptureAccess()
+        }
         var opened = false
         var useStandalone = false
 
@@ -255,6 +287,11 @@ public final class PermissionCoordinator {
             opened = false
         } else if openSystemSettings, let url = Self.deepLinkURL(for: kind) {
             opened = NSWorkspace.shared.open(url)
+            if !opened, kind == .accessibility || kind == .deviceControl,
+               url != DesktopInputPolicy.legacyAccessibilityURL
+            {
+                opened = NSWorkspace.shared.open(DesktopInputPolicy.legacyAccessibilityURL)
+            }
         } else if !openSystemSettings {
             useStandalone = true
         }
@@ -276,15 +313,24 @@ public final class PermissionCoordinator {
         guard let checkpoint = discoveryStore.consumeRestartCheckpoint() else { return }
         let step = OnboardingStep(rawValue: checkpoint.step) ?? .screenRecording
         currentStep = step
-        let granted = (step == .screenRecording)
-            ? CGPreflightScreenCaptureAccess()
-            : AXIsProcessTrusted()
+        let granted = Self.permissionState(for: Self.permissionKind(for: step)) == .granted
         presentStep(
             step,
             initialHint: nil,
             standalone: true,
             forcedState: granted ? .granted : .stillOffAfterRestart
         )
+    }
+
+    /// The permission kind a given onboarding step probes and guides.
+    nonisolated static func permissionKind(for step: OnboardingStep) -> PermissionKind {
+        switch step {
+        case .accessibility: return .accessibility
+        case .deviceControl: return .deviceControl
+        case .screenRecording: return .screenRecording
+        case .microphone: return .microphone
+        case .input: return .input
+        }
     }
 
     /// Closes the onboarding panel if it is currently showing a completed Microphone step,
@@ -531,13 +577,7 @@ public final class PermissionCoordinator {
     }
 
     private func reopenSettingsForCurrentStep() {
-        let kind: PermissionKind
-        switch currentStep {
-        case .accessibility: kind = .accessibility
-        case .screenRecording: kind = .screenRecording
-        case .microphone: kind = .microphone
-        }
-        _ = openOnboarding(for: kind, openSystemSettings: true)
+        _ = openOnboarding(for: Self.permissionKind(for: currentStep), openSystemSettings: true)
     }
 
     private func finishAccessibilityOnly() {
@@ -649,11 +689,7 @@ public final class PermissionCoordinator {
     }
 
     private func currentStepPermissionState() -> PermissionState {
-        switch currentStep {
-        case .accessibility: return Self.permissionState(for: .accessibility)
-        case .screenRecording: return Self.permissionState(for: .screenRecording)
-        case .microphone: return Self.permissionState(for: .microphone)
-        }
+        Self.permissionState(for: Self.permissionKind(for: currentStep))
     }
 
     private func applyDockPlacement(_ placement: DockPlacement) {

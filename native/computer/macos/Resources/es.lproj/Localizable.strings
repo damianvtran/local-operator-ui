@@ -59,10 +59,13 @@
 "perm.title.device_control" = "Control de dispositivos y acceso a datos";
 "perm.title.screen_recording" = "Grabación de pantalla y audio";
 "perm.title.microphone" = "Micrófono";
+"perm.title.input" = "Monitoreo de entrada";
 
 "perm.body.accessibility" = "Controla apps sin hacer capturas de pantalla.";
 "perm.body.screen_recording" = "Opcional. Permite capturas cuando hagan falta. No iniciará una grabación.";
 "perm.body.microphone" = "Opcional. Activa la escucha por voz solo cuando enciendas el micrófono.";
+"perm.body.device_control" = "Permite que Local Operator Computer controle el teclado y el ratón en este Mac.";
+"perm.body.input" = "Opcional. Permite que Local Operator Computer detecte cuando tomas el teclado o el ratón.";
 
 /* Drag Tile */
 "perm.drag.app_name" = "Local Operator Computer";
@@ -111,6 +114,7 @@
 "perm.guide.accessibility" = "Abre Ajustes del Sistema → Privacidad y seguridad → %@ y activa Local Operator Computer. Si no aparece, arrástralo a la lista.";
 "perm.guide.screen_recording" = "Abre Ajustes del Sistema → Privacidad y seguridad → Grabación de pantalla y del audio del sistema, arrastra Local Operator Computer a la lista, actívalo y permite que solo se reinicie Local Operator Computer.";
 "perm.guide.microphone" = "Permite el acceso al micrófono cuando se solicite o activa Local Operator Computer en Ajustes del Sistema → Privacidad y seguridad → Micrófono.";
+"perm.guide.input" = "Abre Ajustes del Sistema → Privacidad y seguridad → Monitoreo de entrada y activa Local Operator Computer.";
 
 /* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
 "cursor.launch" = "Abriendo la app";
