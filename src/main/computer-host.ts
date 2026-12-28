@@ -330,6 +330,15 @@ const VOICE_LIVE_PROBE_TRANSIENT_RETRY_DELAY_MS = 120;
 /** Maximum attempts per `fetchVoiceLiveSupport` call (initial request + at most one transient retry). */
 const VOICE_LIVE_PROBE_MAX_ATTEMPTS = 2;
 /**
+ * Loopback peer-uid refusals that are transient for our OWN client. The daemon answers `503`
+ * when the uid lookup errors or times out and `403` when the lookup cannot yet see the
+ * socket's owner (an fd/exec still in flight — reported as "not owned by uid"). Both mean
+ * "try again", not "live is off"; a genuinely foreign peer gets refused again on the retry.
+ */
+const VOICE_LIVE_PROBE_TRANSIENT_STATUSES: ReadonlySet<number> = new Set([
+	403, 503,
+]);
+/**
  * After the hub answers `4501` (live transcription is off for this account), stop routing
  * Pill mic presses through main for this long. A dark hub then costs the user nothing: the
  * Pill is back on today's local path instead of a failed live attempt on every press.
@@ -2520,6 +2529,18 @@ function liveTrace(
 		},
 		end: (stage: LiveStage) => record(stage, current),
 	};
+}
+
+/**
+ * One answer to `GET /v1/desktop/voice`. `liveSupported === null` with `failure === null`
+ * means the daemon answered but did not report `voice_lock_live_supported`; with a
+ * `failure` token the request itself never produced a verdict (`aborted`, `http_<status>`,
+ * `timeout`, `network`) and says nothing about the daemon's live capability.
+ */
+interface VoiceLiveProbeOutcome {
+	liveSupported: boolean | null;
+	activeSlotSessionId: string | null;
+	failure: string | null;
 }
 
 interface VoiceOwner {
@@ -5909,6 +5930,15 @@ export class ComputerHostManager {
 						: VOICE_LIVE_PROBE_RETRY_MS);
 				if (info.liveSupported !== null) {
 					this.applyVoiceLiveSupported(info.liveSupported);
+				} else if (info.failure) {
+					// The probe never reached the daemon: a refused loopback connection, a timeout
+					// or a socket error says nothing about live support. That capability is a stable
+					// daemon property, and the companion only routed this press because it was told
+					// so on the last poll — so keep the last reading instead of downgrading a press
+					// on a coin flip.
+					this.log.warn(
+						`[computer] live voice probe failed (${info.failure}); keeping last known live=${this.voiceLiveSupported}`,
+					);
 				}
 			}
 			this.assertCaptureOwnership();
@@ -5938,7 +5968,14 @@ export class ComputerHostManager {
 				await this.releaseOwnedVoiceSlot(slotEpoch);
 				return off;
 			}
-			if (info?.liveSupported) {
+			// Only a probe that never reached the daemon (`failure` set) keeps the last known
+			// reading; a definite answer — or a daemon that answers without the field — still
+			// decides Stage A, as does a companion that never advertised `voice_stream`.
+			const liveAccepted = info
+				? (info.liveSupported ??
+					(info.failure ? this.voiceLiveSupported : false))
+				: false;
+			if (liveAccepted) {
 				return await this.startVoiceLiveSession({
 					owner,
 					bound: { ...bound, relay: slotRes.relay },
@@ -5948,9 +5985,23 @@ export class ComputerHostManager {
 			}
 			const isRoutedFallback = Boolean(routed && !stageAResume);
 			if (isRoutedFallback) {
+				const liveDetail =
+					info?.liveSupported === false
+						? "daemon reports live unsupported"
+						: info?.failure
+							? `live probe failed: ${info.failure}`
+							: "daemon did not report live support";
+				this.log.warn(
+					`[computer] routed voice press falling back to Stage A (${liveDetail})`,
+				);
 				this.voiceLockLiveMode = "stage_a_fallback";
 				owner.requireVoiceprint = false;
 				owner.stageAFallback = true;
+				if (info?.failure) {
+					// The live hand-off failed. Stage A is only a salvage path that can start
+					// after the user has finished speaking, so never drop this press silently.
+					this.postVoiceOutcomeNote(bindingId, "live_unavailable");
+				}
 			}
 			const canDiscardPrefix =
 				isRoutedFallback &&
@@ -6132,12 +6183,13 @@ export class ComputerHostManager {
 	private async fetchVoiceLiveSupport(
 		relay: BackendRelay,
 		signal?: AbortSignal,
-	): Promise<{
-		liveSupported: boolean | null;
-		activeSlotSessionId: string | null;
-	}> {
-		const empty = { liveSupported: null, activeSlotSessionId: null };
-		if (signal?.aborted) return empty;
+	): Promise<VoiceLiveProbeOutcome> {
+		const fail = (failure: string): VoiceLiveProbeOutcome => ({
+			liveSupported: null,
+			activeSlotSessionId: null,
+			failure,
+		});
+		if (signal?.aborted) return fail("aborted");
 		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
 		for (
 			let attempt = 0;
@@ -6149,7 +6201,7 @@ export class ComputerHostManager {
 					VOICE_LIVE_PROBE_TRANSIENT_RETRY_DELAY_MS,
 					signal,
 				);
-				if (!slept || signal?.aborted) return empty;
+				if (!slept || signal?.aborted) return fail("aborted");
 			}
 			const hasAnotherAttempt = attempt + 1 < VOICE_LIVE_PROBE_MAX_ATTEMPTS;
 			try {
@@ -6167,13 +6219,26 @@ export class ComputerHostManager {
 				});
 				if (!res.ok) {
 					void res.body?.cancel?.()?.catch?.(() => {});
-					// macOS shared-host CPU load can briefly cause the backend's loopback
-					// peer-uid check to time out with HTTP 503. Retry once on 503; never
-					// retry 4xx/other non-503 statuses or an aborted caller.
-					if (res.status === 503 && hasAnotherAttempt && !signal?.aborted) {
+					// Retry once on the daemon's transient loopback peer-uid refusals (503
+					// lookup error/timeout, 403 unknown owner); never on any other status,
+					// a definite answer, or an aborted caller.
+					if (
+						VOICE_LIVE_PROBE_TRANSIENT_STATUSES.has(res.status) &&
+						hasAnotherAttempt &&
+						!signal?.aborted
+					) {
 						continue;
 					}
-					return empty;
+					if (res.status === 404 || res.status === 405) {
+						// This daemon does not expose the desktop voice route at all: a
+						// definite "live is not supported here", not a failed probe.
+						return {
+							liveSupported: false,
+							activeSlotSessionId: null,
+							failure: null,
+						};
+					}
+					return fail(`http_${res.status}`);
 				}
 				const body = (await res.json().catch(() => ({}))) as {
 					result?: {
@@ -6194,17 +6259,21 @@ export class ComputerHostManager {
 					data.active.session_id.trim().length > 0
 						? data.active.session_id.trim()
 						: null;
-				return { liveSupported, activeSlotSessionId };
-			} catch {
+				return { liveSupported, activeSlotSessionId, failure: null };
+			} catch (error) {
 				// Retry once on transient network/socket/per-attempt timeout errors,
 				// never when the caller's own signal aborted the probe.
-				if (hasAnotherAttempt && !signal?.aborted) {
-					continue;
-				}
-				return empty;
+				if (signal?.aborted) return fail("aborted");
+				if (hasAnotherAttempt) continue;
+				const name = error instanceof Error ? error.name : "";
+				return fail(
+					name === "TimeoutError" || name === "AbortError"
+						? "timeout"
+						: "network",
+				);
 			}
 		}
-		return empty;
+		return fail("exhausted");
 	}
 
 	/**
@@ -6507,6 +6576,9 @@ export class ComputerHostManager {
 		const current = this.pendingVoiceClaim === id;
 		if (current) this.pendingVoiceClaim = null;
 		if (!claimed || !current) {
+			this.log.warn(
+				`[computer] routed voice press claim not accepted (ack=${claimed} current=${current}); released without enabling capture`,
+			);
 			await this.ackVoiceToggle(id, false);
 			return;
 		}
@@ -7224,16 +7296,20 @@ export class ComputerHostManager {
 			outcome,
 			slotEpoch,
 		);
-		if (!interrupted) return response;
 		const bindingId = owner.id.binding_id;
 		if (owner.controller.signal.aborted) return response;
 		if (!response.enabled) {
-			// Stage A never came up, so there is no utterance door to replay through.
-			this.postVoiceOutcomeNote(bindingId, "live_replay_failed", {
-				throttle: false,
-			});
+			// The live session failed and Stage A never came up: nothing is listening.
+			// Never let that hand-off fail in silence — the same retry note an unsent
+			// utterance gets, carrying `live_replay_failed` when there was audio to replay.
+			this.postVoiceOutcomeNote(
+				bindingId,
+				interrupted ? "live_replay_failed" : "live_unavailable",
+				{ throttle: false },
+			);
 			return response;
 		}
+		if (!interrupted) return response;
 		const replayTrace = owner.trace?.replay();
 		this.turnDispatcher.replayInterruptedLiveUtterance({
 			bindingId,
