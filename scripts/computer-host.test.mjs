@@ -8558,6 +8558,57 @@ test("Stage B D1: a routed press whose probe failed with no live reading falls b
 	}, false);
 });
 
+test("Stage B D1: back-to-back routed downgrade presses each post live_unavailable (not throttled)", async () => {
+	await withRoutedMic(async (h, press) => {
+		h.probe = (res) => {
+			res.writeHead(503, { "content-type": "application/json" });
+			res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+		};
+		const retryNotes = () =>
+			h.cueCalls.filter(
+				(c) => c.cue === "refused" && c.code === "live_unavailable",
+			);
+		const first = press();
+		await waitUntil(
+			() =>
+				h.manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+				retryNotes().length === 1,
+			5_000,
+			"first downgrade press cues live_unavailable",
+		);
+		const firstNoteAt = h.manager.voiceOutcomeNoteAtMs;
+		await h.manager.toggleVoice({
+			enabled: false,
+			bindingId: first.binding_id,
+		});
+		await waitUntil(
+			() => h.manager.getVoiceLockLiveState().mode === "idle",
+			3_000,
+			"idle after the first downgrade press",
+		);
+
+		// A second press right away: the default 8 s note throttle would swallow its cue.
+		const second = press();
+		await waitUntil(
+			() => retryNotes().length === 2,
+			5_000,
+			"a second immediate downgrade press cues live_unavailable too",
+		);
+		assert.ok(
+			Date.now() - firstNoteAt < 8_000,
+			"both notes landed inside the 8 s throttle window",
+		);
+		await h.manager.toggleVoice({
+			enabled: false,
+			bindingId: second.binding_id,
+		});
+		await waitUntil(
+			() => h.manager.getVoiceLockLiveState().mode === "idle",
+			3_000,
+		);
+	}, false);
+});
+
 test("Stage B D1: single transient 503 or socket reset on live probe retries once and opens Live instead of downgrading to Stage A", async () => {
 	await withRoutedMic(async (h, press) => {
 		for (const failure of ["503", "reset"]) {
@@ -8721,6 +8772,7 @@ test("Stage B D1: caller cancel/revoke during live probe or retry backoff aborts
 				liveSupported: null,
 				activeSlotSessionId: null,
 				failure: "aborted",
+				routeAbsent: false,
 			});
 			assert.ok(
 				abortedAt > 0 && abortReturnMs < 80,
@@ -8858,6 +8910,151 @@ test("Stage B D1: refreshVoiceLiveSupport and enableVoice use short retry backof
 						probeCalls === callsBeforeEnable + 3,
 					2_000,
 					"background recovery runs 3s after enableVoice null probe",
+				);
+			} finally {
+				await h.close();
+			}
+		});
+	} finally {
+		cleanup();
+	}
+});
+
+test("Stage B D1: a transient 404 on the live probe keeps the last reading and short-retries instead of pinning the 60s TTL, while a press still selects Stage A", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			let nowMs = 2_000_000;
+			let probeCalls = 0;
+			let probeMode = "live";
+			const h = await startLiveRound2Harness(host, dir, "probe-404", {
+				now: () => nowMs,
+			});
+			try {
+				h.probe = (res) => {
+					probeCalls += 1;
+					if (probeMode === "404") {
+						res.writeHead(404, { "content-type": "application/json" });
+						res.end(JSON.stringify({ detail: "not_found" }));
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							result: { voice_lock_live_supported: true },
+						}),
+					);
+				};
+
+				assert.equal(await h.manager.start(), true);
+				await waitUntil(
+					() => h.eventPolls.some((p) => p.host_voice_routing === true),
+					2_000,
+					"initial live declaration",
+				);
+				assert.equal(probeCalls, 1);
+
+				// 1. Daemon mid-restart: past the 60 s TTL the probe answers 404. Not a live verdict:
+				// keep the last reading, do not flip the declaration, retry in 3 s not 60 s.
+				probeMode = "404";
+				nowMs += 60_000;
+				const pollsBefore404 = h.eventPolls.length;
+				h.manager.refreshVoiceLiveSupport();
+				assert.ok(h.manager.voiceLiveProbeInFlight);
+				await waitUntil(
+					() => !h.manager.voiceLiveProbeInFlight && probeCalls === 2,
+					2_000,
+					"404 background probe completes without retrying",
+				);
+				assert.equal(probeCalls, 2, "404 is not retried");
+				assert.equal(
+					h.manager.voiceLiveSupported,
+					true,
+					"a 404 keeps the last known live reading",
+				);
+				assert.equal(
+					h.manager.voiceLiveProbeNextAllowedAtMs,
+					nowMs + 3_000,
+					"404 uses the 3 s retry, not the 60 s TTL",
+				);
+				assert.equal(
+					h.eventPolls
+						.slice(pollsBefore404)
+						.some((p) => p.host_voice_routing === false),
+					false,
+					"a transient 404 never flips host_voice_routing to false",
+				);
+
+				// 2. Still suppressed inside the 3 s retry window, retried right after it.
+				probeMode = "live";
+				nowMs += 2_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, 2);
+				nowMs += 1;
+				h.manager.refreshVoiceLiveSupport();
+				await waitUntil(
+					() => !h.manager.voiceLiveProbeInFlight && probeCalls === 3,
+					2_000,
+					"probe re-runs 3 s after the 404",
+				);
+				assert.equal(h.manager.voiceLiveSupported, true);
+				assert.equal(
+					h.manager.voiceLiveProbeNextAllowedAtMs,
+					nowMs + 60_000,
+					"a definite reading still earns the full TTL",
+				);
+
+				// 3. A routed press against a missing route still lands in Stage A: no live dial,
+				// no failed-hand-off retry note, and the probe cooldown stays on the short retry.
+				probeMode = "404";
+				const warnsBeforePress = h.warns.length;
+				const cuesBeforePress = h.cueCalls.length;
+				const wsBeforePress = h.wsConnections.length;
+				h.pushEvent({
+					kind: "voice_toggle",
+					enabled: true,
+					binding_id: "probe-404-press",
+					request_id: "22222222-2222-4222-8222-000000000001",
+				});
+				await waitUntil(
+					() =>
+						h.voiceToggleCalls.some(
+							(p) => p.enabled === true && p.stream_mode === false,
+						),
+					5_000,
+					"a 404 on the press probe still selects Stage A",
+				);
+				assert.equal(h.wsConnections.length, wsBeforePress, "no live WS dial");
+				assert.ok(
+					h.warns
+						.slice(warnsBeforePress)
+						.some((line) =>
+							line.includes(
+								"routed voice press falling back to Stage A (daemon has no desktop voice route)",
+							),
+						),
+					"the missing-route fallback is logged",
+				);
+				assert.equal(
+					h.cueCalls
+						.slice(cuesBeforePress)
+						.some((c) => c.cue === "refused" && c.code === "live_unavailable"),
+					false,
+					"a missing route is not a failed hand-off note",
+				);
+				assert.equal(
+					h.manager.voiceLiveProbeNextAllowedAtMs,
+					nowMs + 3_000,
+					"the press probe result also uses the 3 s retry",
+				);
+				await h.manager.toggleVoice({
+					enabled: false,
+					bindingId: "probe-404-press",
+				});
+				await waitUntil(
+					() => h.manager.getVoiceLockLiveState().mode === "idle",
+					3_000,
 				);
 			} finally {
 				await h.close();

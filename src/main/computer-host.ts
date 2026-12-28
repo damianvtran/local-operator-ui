@@ -2533,14 +2533,19 @@ function liveTrace(
 
 /**
  * One answer to `GET /v1/desktop/voice`. `liveSupported === null` with `failure === null`
- * means the daemon answered but did not report `voice_lock_live_supported`; with a
- * `failure` token the request itself never produced a verdict (`aborted`, `http_<status>`,
- * `timeout`, `network`) and says nothing about the daemon's live capability.
+ * and `routeAbsent === false` means the daemon answered but did not report
+ * `voice_lock_live_supported`; with a `failure` token the request itself never produced a
+ * verdict (`aborted`, `http_<status>`, `timeout`, `network`) and says nothing about the
+ * daemon's live capability. With `routeAbsent` the daemon answered 404/405: the desktop
+ * voice route is not mounted right now (most often a restart before its routes bind),
+ * which is likewise not a verdict on live support — but a press cannot start a live
+ * session against a missing route.
  */
 interface VoiceLiveProbeOutcome {
 	liveSupported: boolean | null;
 	activeSlotSessionId: string | null;
 	failure: string | null;
+	routeAbsent: boolean;
 }
 
 interface VoiceOwner {
@@ -5970,7 +5975,8 @@ export class ComputerHostManager {
 			}
 			// Only a probe that never reached the daemon (`failure` set) keeps the last known
 			// reading; a definite answer — or a daemon that answers without the field — still
-			// decides Stage A, as does a companion that never advertised `voice_stream`.
+			// decides Stage A, as does a missing route (`routeAbsent`: nothing to dial live)
+			// and a companion that never advertised `voice_stream`.
 			const liveAccepted = info
 				? (info.liveSupported ??
 					(info.failure ? this.voiceLiveSupported : false))
@@ -5988,9 +5994,11 @@ export class ComputerHostManager {
 				const liveDetail =
 					info?.liveSupported === false
 						? "daemon reports live unsupported"
-						: info?.failure
-							? `live probe failed: ${info.failure}`
-							: "daemon did not report live support";
+						: info?.routeAbsent
+							? "daemon has no desktop voice route"
+							: info?.failure
+								? `live probe failed: ${info.failure}`
+								: "daemon did not report live support";
 				this.log.warn(
 					`[computer] routed voice press falling back to Stage A (${liveDetail})`,
 				);
@@ -6000,7 +6008,11 @@ export class ComputerHostManager {
 				if (info?.failure) {
 					// The live hand-off failed. Stage A is only a salvage path that can start
 					// after the user has finished speaking, so never drop this press silently.
-					this.postVoiceOutcomeNote(bindingId, "live_unavailable");
+					// One note per press that actually reached the fallback: the 8 s throttle is
+					// for bystander-verdict cadence, so a back-to-back press must still cue.
+					this.postVoiceOutcomeNote(bindingId, "live_unavailable", {
+						throttle: false,
+					});
 				}
 			}
 			const canDiscardPrefix =
@@ -6127,8 +6139,9 @@ export class ComputerHostManager {
 	/**
 	 * Re-reads `voice_lock_live_supported` in the background. Runs when the poll loop starts,
 	 * when the HUD is summoned (`force`), and otherwise at most once per TTL (or short retry
-	 * backoff after a missing relay or failed/unknown reading). Skipped entirely for a companion
-	 * that cannot route, so nothing changes for it, not even one extra request.
+	 * backoff after a missing relay, a failed/absent-route probe, or a reply with no live
+	 * verdict). Skipped entirely for a companion that cannot route, so nothing changes for
+	 * it, not even one extra request.
 	 */
 	private refreshVoiceLiveSupport(force = false): void {
 		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
@@ -6188,6 +6201,7 @@ export class ComputerHostManager {
 			liveSupported: null,
 			activeSlotSessionId: null,
 			failure,
+			routeAbsent: false,
 		});
 		if (signal?.aborted) return fail("aborted");
 		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
@@ -6230,12 +6244,17 @@ export class ComputerHostManager {
 						continue;
 					}
 					if (res.status === 404 || res.status === 405) {
-						// This daemon does not expose the desktop voice route at all: a
-						// definite "live is not supported here", not a failed probe.
+						// The desktop voice route is not mounted right now (a restart before
+						// its routes bind, or a daemon that lacks it). That is not a verdict on
+						// `voice_lock_live_supported`: leaving `liveSupported: null` keeps the
+						// last reading and the short probe retry instead of pinning a 60 s TTL
+						// on one transient answer, while a press still selects Stage A because
+						// there is no route to start a live session on.
 						return {
-							liveSupported: false,
+							liveSupported: null,
 							activeSlotSessionId: null,
 							failure: null,
+							routeAbsent: true,
 						};
 					}
 					return fail(`http_${res.status}`);
@@ -6259,7 +6278,12 @@ export class ComputerHostManager {
 					data.active.session_id.trim().length > 0
 						? data.active.session_id.trim()
 						: null;
-				return { liveSupported, activeSlotSessionId, failure: null };
+				return {
+					liveSupported,
+					activeSlotSessionId,
+					failure: null,
+					routeAbsent: false,
+				};
 			} catch (error) {
 				// Retry once on transient network/socket/per-attempt timeout errors,
 				// never when the caller's own signal aborted the probe.
