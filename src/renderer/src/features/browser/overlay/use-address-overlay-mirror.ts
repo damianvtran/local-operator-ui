@@ -11,18 +11,23 @@
  * the key it projected — otherwise the click is dropped silently. A wrong
  * navigation is the failure this guards; a lost click is acceptable.
  *
- * WHY IT MEASURES EVERY FRAME: a position-only shift (a sidebar collapse moves
- * the toolbar sideways without resizing it) is invisible to ResizeObserver and
- * to the page's own rectangle reporter. Only while the list is open, the hook
- * compares a signature; identical frames send nothing. A `stale_layout` refusal
- * gets four frame-spaced retries (~67 ms) and then idles; a real change resets
- * that budget, so a page that lands later is picked up by the next keystroke or
- * rect move rather than by a poll.
+ * REACTIVE PROJECTION (no idle rAF poll): while the list is open, projections
+ * run on mount, on prop/anchor changes, on `subscribeDeliveredContentRect`
+ * value updates (covering both late initial rects and position-only pane shifts
+ * such as sidebar collapse), on window focus/resize/scroll, and on root
+ * ResizeObserver/MutationObserver/color-scheme signals. Identical serialized
+ * signatures send nothing. A `stale_layout` refusal gets four frame-spaced
+ * retries (~67 ms) and then idles; a real change resets that budget, so a page
+ * that lands later is picked up by the next keystroke or rect move rather than
+ * by an idle poll.
  */
 
 import { readFontScaleFromDocument } from "@shared/themes/font-scale";
 import { useEffect, useRef } from "react";
-import { lastDeliveredContentRect } from "../hooks/use-browser-chrome";
+import {
+	lastDeliveredContentRect,
+	subscribeDeliveredContentRect,
+} from "../hooks/use-browser-chrome";
 import {
 	type AddressOverlayPost,
 	type AddressOverlayTheme,
@@ -283,6 +288,7 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 			pendingRectRetries = 0;
 			schedule();
 		};
+		const unsubscribeRect = subscribeDeliveredContentRect(onLayoutSignal);
 		window.addEventListener("focus", onWindowFocus);
 		window.addEventListener("resize", onLayoutSignal, { passive: true });
 		window.addEventListener("scroll", onLayoutSignal, {
@@ -480,6 +486,7 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 			if (scheduleTickRef.current === schedule) scheduleTickRef.current = null;
 			stop();
 			unsubscribe();
+			unsubscribeRect();
 			window.removeEventListener("focus", onWindowFocus);
 			window.removeEventListener("resize", onLayoutSignal);
 			window.removeEventListener("scroll", onLayoutSignal, { capture: true });

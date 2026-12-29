@@ -410,26 +410,40 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		scrollTop: number;
 		rows: { id: string; offset: number }[];
 	} | null>(null);
-	const reelAnchorRafRef = useRef<number | null>(null);
 	const captureReelAnchor = useCallback(() => {
-		if (reelAnchorRafRef.current !== null) {
-			cancelAnimationFrame(reelAnchorRafRef.current);
-			reelAnchorRafRef.current = null;
-		}
 		const port = listRef.current;
 		if (!port) return;
+		if (port.scrollTop <= 24) {
+			reelAnchor.current = null;
+			return;
+		}
 		const viewport = port.getBoundingClientRect();
+		const nodes = port.querySelectorAll<HTMLElement>("[data-notification-row]");
+		const count = nodes.length;
 		const rows: { id: string; offset: number }[] = [];
-		for (const row of port.querySelectorAll<HTMLElement>(
-			"[data-notification-row]",
-		)) {
-			const rect = row.getBoundingClientRect();
-			if (rect.top >= viewport.bottom) break;
-			if (rect.bottom > viewport.top) {
-				rows.push({
-					id: row.dataset.notificationRow as string,
-					offset: rect.top - viewport.top,
-				});
+		if (count > 0) {
+			// Rows are laid out vertically in DOM order; binary-search for the first
+			// row crossing `viewport.top` so deep scrolls avoid O(N) layout walks.
+			let lo = 0;
+			let hi = count;
+			while (lo < hi) {
+				const mid = (lo + hi) >>> 1;
+				if (nodes[mid].getBoundingClientRect().bottom > viewport.top) {
+					hi = mid;
+				} else {
+					lo = mid + 1;
+				}
+			}
+			for (let i = lo; i < count; i += 1) {
+				const row = nodes[i];
+				const rect = row.getBoundingClientRect();
+				if (rect.top >= viewport.bottom) break;
+				if (rect.bottom > viewport.top) {
+					rows.push({
+						id: row.dataset.notificationRow as string,
+						offset: rect.top - viewport.top,
+					});
+				}
 			}
 		}
 		reelAnchor.current = {
@@ -438,22 +452,6 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 			rows,
 		};
 	}, []);
-	const scheduleReelAnchorCapture = useCallback(() => {
-		if (reelAnchorRafRef.current !== null) return;
-		reelAnchorRafRef.current = requestAnimationFrame(() => {
-			reelAnchorRafRef.current = null;
-			captureReelAnchor();
-		});
-	}, [captureReelAnchor]);
-	useEffect(
-		() => () => {
-			if (reelAnchorRafRef.current !== null) {
-				cancelAnimationFrame(reelAnchorRafRef.current);
-				reelAnchorRafRef.current = null;
-			}
-		},
-		[],
-	);
 	const visibleReconciliationIds = useCallback(() => {
 		const port = listRef.current;
 		if (!port) return [];
@@ -2329,8 +2327,13 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 									onKeyDown={onListKeyDown}
 									onScroll={(event) => {
 										const box = event.currentTarget;
-										scheduleReelAnchorCapture();
-										setIsAtTop(box.scrollTop <= 24);
+										const atTop = box.scrollTop <= 24;
+										if (atTop) {
+											reelAnchor.current = null;
+										} else {
+											captureReelAnchor();
+										}
+										setIsAtTop(atTop);
 										if (
 											list.hasNextPage &&
 											!list.isFetchingNextPage &&

@@ -156,6 +156,7 @@
 @media (prefers-reduced-motion: reduce) {
 	.lo-waveform-bar {
 		animation: none;
+		transform: scaleY(var(--lo-waveform-rest, 0.5));
 	}
 }
 

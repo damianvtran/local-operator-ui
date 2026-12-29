@@ -76,10 +76,10 @@ export const QUIT_EXIT_DEADLINE_MARGIN_MS = 5_000;
  * TERMS: the session-cookie hold (`SESSION_COOKIE_QUIT_BUDGET_MS`), and the
  * quit's own cleanup failsafe (`QUIT_CLEANUP_FAILSAFE_MS`, passed in because its
  * terms live in `index.ts` next to the handler that owns them), plus the margin
- * above. On the incident build those terms resolve to 121 500 ms (116 500 ms of
+ * above. On the incident build those terms resolve to 123 000 ms (118 000 ms of
  * waits plus the margin):
  *
- *   1_500 + (38_000 + 63_000 + 8_000 + 1_000 + 5_000) + 5_000 = 121_500 ms.
+ *   3_000 + (38_000 + 63_000 + 8_000 + 1_000 + 5_000) + 5_000 = 123_000 ms.
  *
  * The deep-dive that designed this deadline estimated "~40 s" from a stale
  * "~34 s" comment beside the headless deadline; the failure that matters is

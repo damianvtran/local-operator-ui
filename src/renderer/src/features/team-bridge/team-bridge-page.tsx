@@ -1499,6 +1499,13 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	const [quickView, setQuickView] = useState<TeamBridgeQuickView | null>(
 		initialQuickView ?? null,
 	);
+	const flushPendingScrollAnchor = useRef<(() => void) | null>(null);
+	const updateQuickView = useCallback((next: TeamBridgeQuickView | null) => {
+		// Capture any pending scroll anchor while `<ScrollArea>` is still mounted
+		// and connected, before a `quickView` switch can unmount the timeline DOM.
+		flushPendingScrollAnchor.current?.();
+		setQuickView(next);
+	}, []);
 	// Report the actual view, including a badge URL or remembered landing that
 	// bypasses the rail button. Leaving it restores the passive observer.
 	const invitationsOpen = quickView === "invitations";
@@ -1772,7 +1779,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		receiptTenantId?: string,
 	) => {
 		ownerAudit?.clear();
-		setQuickView(null);
+		updateQuickView(null);
 		onTarget(next, receiptTenantId);
 	};
 	/* Both the build/capability gate and a resolved account are required before
@@ -2072,7 +2079,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		}
 		setMembersPanelOpen(false);
 		ownerAudit?.clear();
-		setQuickView(next);
+		updateQuickView(next);
 	};
 	/* Also handle a badge click while the view is already mounted. Requests has
 	   a capability-dependent slot; invitations can paint while its list loads. */
@@ -2514,7 +2521,6 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		restoreScroll.current,
 	);
 	const scrollAnchorSavedAt = useRef<number>(Date.now());
-	const flushPendingScrollAnchor = useRef<(() => void) | null>(null);
 	const reportView = useRef<() => void>(() => {});
 	reportView.current = () => {
 		flushPendingScrollAnchor.current?.();
@@ -2542,12 +2548,13 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 			"[data-radix-scroll-area-viewport]",
 		);
 		if (!viewport) return;
-		/* Defer the DOM query + rect scan into the debounced idle flush instead of
-		   running synchronously on every scroll event. Record the scroll timestamp
-		   immediately so deferred/unmount flushes keep the original scroll time,
-		   and expose `flushPendingScrollAnchor` so an intervening `reportView`
-		   captures the pending anchor before persisting. */
-		let pending: ReturnType<typeof setTimeout> | undefined;
+		/* Coalesce DOM anchor measurement onto one rAF per scroll burst (instead of
+		   scanning synchronously on every scroll tick), keep `reportView` debounced
+		   at 250ms, and flush immediately on `scrollend` or before a `quickView`
+		   switch detaches `<ScrollArea>`. Record the scroll timestamp immediately
+		   so deferred/unmount flushes keep the original scroll measurement time. */
+		let captureFrame = 0;
+		let pendingReport: ReturnType<typeof setTimeout> | undefined;
 		let pendingScrollAt: number | null = null;
 		const captureAnchor = (measuredAt: number) => {
 			if (!viewport.isConnected && viewport.clientHeight === 0) return;
@@ -2574,31 +2581,57 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 				: null;
 			scrollAnchorSavedAt.current = measuredAt;
 		};
-		const consumePending = () => {
-			if (pending === undefined) return false;
-			clearTimeout(pending);
-			pending = undefined;
-			const measuredAt = pendingScrollAt ?? Date.now();
+		const consumeCapture = () => {
+			if (captureFrame !== 0) {
+				window.cancelAnimationFrame?.(captureFrame);
+				captureFrame = 0;
+			}
+			if (pendingScrollAt === null) return false;
+			const measuredAt = pendingScrollAt;
 			pendingScrollAt = null;
 			captureAnchor(measuredAt);
 			return true;
 		};
-		const flush = () => {
-			if (!consumePending()) return;
-			reportView.current();
+		const flushReport = () => {
+			const hadPendingReport = pendingReport !== undefined;
+			if (pendingReport !== undefined) {
+				clearTimeout(pendingReport);
+				pendingReport = undefined;
+			}
+			const captured = consumeCapture();
+			if (captured || hadPendingReport) {
+				reportView.current();
+			}
 		};
 		flushPendingScrollAnchor.current = () => {
-			consumePending();
+			consumeCapture();
 		};
 		const onScroll = () => {
 			pendingScrollAt = Date.now();
-			if (pending !== undefined) clearTimeout(pending);
-			pending = setTimeout(flush, 250);
+			if (pendingReport !== undefined) clearTimeout(pendingReport);
+			pendingReport = setTimeout(flushReport, 250);
+			if (
+				captureFrame === 0 &&
+				typeof window.requestAnimationFrame === "function"
+			) {
+				captureFrame = window.requestAnimationFrame(() => {
+					captureFrame = 0;
+					if (pendingScrollAt === null) return;
+					const measuredAt = pendingScrollAt;
+					pendingScrollAt = null;
+					captureAnchor(measuredAt);
+				});
+			}
+		};
+		const onScrollEnd = () => {
+			flushReport();
 		};
 		viewport.addEventListener("scroll", onScroll, { passive: true });
+		viewport.addEventListener("scrollend", onScrollEnd, { passive: true });
 		return () => {
 			viewport.removeEventListener("scroll", onScroll);
-			flush();
+			viewport.removeEventListener("scrollend", onScrollEnd);
+			flushReport();
 			flushPendingScrollAnchor.current = null;
 		};
 	}, [timelineResetKey, timeline.rootRef, quickView]);
@@ -4233,7 +4266,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					</>
 				)}
 				{ownerAudit?.rail(() => {
-					setQuickView(null);
+					updateQuickView(null);
 					setThreadSelection(null);
 					onCloseThread?.();
 				})}
@@ -4422,7 +4455,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						onRetry={onRetryArchived}
 						onOpen={(conversation) => {
 							/* Opening a row leaves the list for the channel, read-only. */
-							setQuickView(null);
+							updateQuickView(null);
 							selectTarget({ type: "conversation", id: conversation.id });
 						}}
 					/>

@@ -703,6 +703,66 @@ test("unrelated reportView saves and unmount flush keep the onScroll measurement
 	}
 });
 
+test("R2: quickView toggle within <250ms of scroll captures scrollAnchor before ScrollArea detaches", async () => {
+	const app = await open();
+	try {
+		await pick(app, "launch_shared");
+		await until(
+			() => app.host.querySelector('[data-message-id="msg_launch_shared_1"]'),
+			"history rendered",
+		);
+		const viewport = app.host
+			.querySelector('[data-message-id="msg_launch_shared_1"]')
+			.closest("[data-radix-scroll-area-viewport]");
+		// Mirror real Chromium geometry: once `<ScrollArea>` detaches on a quickView
+		// toggle, `isConnected` becomes false and layout getters collapse to 0.
+		Object.defineProperty(viewport, "scrollHeight", {
+			configurable: true,
+			get: () => (viewport.isConnected ? 2000 : 0),
+		});
+		Object.defineProperty(viewport, "clientHeight", {
+			configurable: true,
+			get: () => (viewport.isConnected ? 400 : 0),
+		});
+		viewport.getBoundingClientRect = () =>
+			viewport.isConnected
+				? { top: 0, bottom: 400, height: 400 }
+				: { top: 0, bottom: 0, height: 0 };
+		const rowOne = app.host.querySelector(
+			'[data-message-id="msg_launch_shared_1"]',
+		);
+		rowOne.getBoundingClientRect = () =>
+			rowOne.isConnected
+				? { top: -20, bottom: 80, height: 100 }
+				: { top: 0, bottom: 0, height: 0 };
+
+		await act(async () => {
+			viewport.scrollTop = 100;
+			viewport.dispatchEvent(new window.Event("scroll"));
+		});
+		// Immediately switch to Drafts before the 250ms debounce or rAF settles.
+		await click(
+			[...app.host.querySelectorAll("button")].find(
+				(b) => b.textContent.trim() === "Drafts",
+			),
+			"Drafts quick view",
+		);
+		const view = JSON.parse(localStorage.getItem("lo.teamBridge.view.v1"))
+			.acct_a.scopes.org_shared;
+		assert.deepEqual(
+			view.scroll,
+			{
+				messageId: "msg_launch_shared_1",
+				offset: -20,
+				targetKey: "conversation:launch_shared",
+			},
+			"quickView toggle flushes scrollAnchor while viewport is still connected",
+		);
+	} finally {
+		await app.close();
+	}
+});
+
 const switcher = (app) =>
 	app.host.querySelector('button[aria-label^="Organization:"]');
 

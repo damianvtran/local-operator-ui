@@ -265,7 +265,10 @@ const SpeechBindingScope = ({
 /**
  * Runs the credential probe once for every Speak control rendered beneath it.
  * When `conversationId` is passed (including `null`), also hoists the session
- * speech-binding lookup once for the subtree.
+ * speech-binding lookup once for the subtree: passing `conversationId` scopes
+ * every descendant `useSpeakBinding` call to that single conversation ID, so
+ * multi-session surfaces must omit `conversationId` (and must not nest controls
+ * for another session ID inside a `conversationId`-scoped provider).
  *
  * The provided value is NEVER `null` - that is the invariant `useSpeechGate`
  * relies on (see there). The probe already returns one object per answer

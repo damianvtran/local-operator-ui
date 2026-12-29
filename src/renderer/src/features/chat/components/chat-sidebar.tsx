@@ -8632,11 +8632,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 		);
 	}, [listShown, needsYouShown, needsYouRows.length, stickyHeaderHeight]);
 	const sidebarScrollFrameRef = useRef<number | null>(null);
+	const needsYouScrollIdleTimerRef = useRef<ReturnType<
+		typeof setTimeout
+	> | null>(null);
 	useEffect(
 		() => () => {
 			if (sidebarScrollFrameRef.current !== null) {
 				cancelAnimationFrame(sidebarScrollFrameRef.current);
 				sidebarScrollFrameRef.current = null;
+			}
+			if (needsYouScrollIdleTimerRef.current !== null) {
+				clearTimeout(needsYouScrollIdleTimerRef.current);
+				needsYouScrollIdleTimerRef.current = null;
 			}
 		},
 		[],
@@ -10801,7 +10808,22 @@ export const ChatSidebar = memo(function ChatSidebar({
 								if (typeof IntersectionObserver !== "function") {
 									updateNeedsYouAboveFold();
 								} else if (scroller && scroller.scrollTop <= 0) {
+									if (needsYouScrollIdleTimerRef.current !== null) {
+										clearTimeout(needsYouScrollIdleTimerRef.current);
+										needsYouScrollIdleTimerRef.current = null;
+									}
 									setNeedsYouAboveFold(false);
+								} else if (needsYouShown && needsYouRows.length > 0) {
+									// Scroll-idle fallback: a single large thumb drag jumping
+									// directly from below the viewport to above stickyHeaderHeight
+									// can skip IO's intersection edge; reconcile once settled.
+									if (needsYouScrollIdleTimerRef.current !== null) {
+										clearTimeout(needsYouScrollIdleTimerRef.current);
+									}
+									needsYouScrollIdleTimerRef.current = setTimeout(() => {
+										needsYouScrollIdleTimerRef.current = null;
+										updateNeedsYouAboveFold();
+									}, 150);
 								}
 							});
 						}}
