@@ -5524,7 +5524,7 @@ export function scopeAnswerRows(args: {
 	return { rows, ids };
 }
 
-type CanonicalSessionsState = {
+export type CanonicalSessionsState = {
 	/** Local first-press receipts only. Never persisted or sent to the owner. */
 	firstSends: FirstSends;
 	sessions: CanonicalSessionRow[];
@@ -8194,6 +8194,20 @@ function createWithSessionsById(
 		return creator(set, get);
 	};
 }
+
+/**
+ * True while the store has not yet completed or failed its first local head
+ * catalogue read (`head.at === 0 && catalogueError === null`).
+ *
+ * Used by ambient mesh sync and secondary sidebar queries to yield the startup
+ * lane to the first `GET /v1/desktop/sessions` request, including on Frame 1
+ * before `ChatSidebar`'s effect sets `loading = true`. Settles to `false` once
+ * the first head commits (`head.at > 0`, even for an empty store) or fails
+ * (`catalogueError !== null`).
+ */
+export const selectInitialCataloguePending = (
+	state: CanonicalSessionsState,
+): boolean => state.head.at === 0 && state.catalogueError === null;
 
 export const useCanonicalSessionsStore = create<CanonicalSessionsState>()(
 	persist(

@@ -470,11 +470,11 @@ export type FleetAsks = {
  * document that mounts none (the mini view) must read this as "no answer" rather
  * than fetch from a private fallback nothing else can see.
  */
-export function useFleetAsks(): FleetAsks {
+export function useFleetAsks(enabled = true): FleetAsks {
 	const { client, provided } = useOptionalQueryClient();
 	const query = useQuery(
 		{
-			enabled: provided,
+			enabled: enabled && provided,
 			queryKey: FLEET_ASKS_QUERY_KEY,
 			queryFn: async () =>
 				fleetAskRows(await desktopResult({ op: "asks.list" })),

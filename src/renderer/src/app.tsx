@@ -1310,7 +1310,10 @@ const App: FC = () => {
 					    network, and every mesh surface reads the same cache entry with
 					    `poll: false`. Gated on the capability; the mount itself no-ops in
 					    every other state. */}
-						<PeersCatalogueSync enabled={meshState === "enabled"} />
+						<PeersCatalogueSync
+							enabled={meshState === "enabled"}
+							waitForLocalCatalogue={catalogueReady}
+						/>
 
 						<OnboardingModal open={isOnboardingActive} />
 
