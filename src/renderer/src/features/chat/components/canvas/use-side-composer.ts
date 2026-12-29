@@ -1,7 +1,6 @@
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
-	type BackendSettings,
 	type DesktopCapabilities,
-	desktopResult,
 	userFacingMessage,
 } from "@shared/api/local-operator/desktop-api";
 import {
@@ -77,8 +76,7 @@ export function useSideComposer({
 	const client = useQueryClient();
 	const recordingProbe = useRadientCredentialProbe();
 	const settings = useQuery({
-		queryKey: desktopKeys.settings,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: desktopFeatureEnabled(capabilities, "settings"),
 		staleTime: BUSY_DEFAULT_STALE_TIME,
 	}).data?.settings;

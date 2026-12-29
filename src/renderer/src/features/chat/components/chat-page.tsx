@@ -24,12 +24,12 @@ import {
 	backendPaneSentence,
 	compatibilityBannerShown,
 } from "@shared/api/local-operator/backend-error";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
 	UserFacingError,
 	desktopResult,
 	userFacingMessage,
 } from "@shared/api/local-operator/desktop-api";
-import type { BackendSettings } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
 	desktopFeatureState,
@@ -1847,8 +1847,8 @@ function SessionPanel({
 	 * could sit unseen for minutes while sends resolve to `steer`.
 	 */
 	const busyDefaultQuery = useQuery({
+		...backendSettingsQueryOptions(),
 		queryKey: desktopKeys.settings,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
 		enabled: desktopFeatureEnabled(capabilities.data, "settings"),
 		staleTime: BUSY_DEFAULT_STALE_TIME,
 	});

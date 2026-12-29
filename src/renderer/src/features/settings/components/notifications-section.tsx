@@ -29,10 +29,8 @@
  */
 
 import { pairingCardCopy } from "@shared/api/local-operator/backend-error";
-import type {
-	BackendSetting,
-	BackendSettings,
-} from "@shared/api/local-operator/desktop-api";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
+import type { BackendSetting } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	type DesktopFeatureState,
@@ -143,10 +141,8 @@ export const NotificationsSection: FC<NotificationsSectionProps> = ({
 	 * capability; only the sound listing is.
 	 */
 	const settingsQuery = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: state !== "pairing",
-		staleTime: 10_000,
 	});
 
 	const listingQuery = useQuery({

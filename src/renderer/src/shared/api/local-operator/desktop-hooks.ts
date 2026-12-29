@@ -16,6 +16,14 @@ import { useQuery } from "@tanstack/react-query";
 import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
 import { retryDesktopQuery } from "./backend-error";
 import {
+	BACKEND_SETTINGS_QUERY_KEY,
+	BACKEND_SETTINGS_STALE_TIME,
+	backendSettingsQueryOptions,
+	getSettingsSnapshotEpoch,
+	nextSettingsEpoch,
+	stampSettingsSnapshot,
+} from "./backend-settings-query";
+import {
 	DesktopControlError,
 	desktopResult,
 	isDeadlineExceeded,
@@ -30,7 +38,7 @@ import {
 } from "./desktop-stream-capabilities";
 
 export const desktopKeys = {
-	settings: ["desktop", "settings"] as const,
+	settings: BACKEND_SETTINGS_QUERY_KEY,
 	capabilities: ["desktop", "capabilities"] as const,
 	providers: ["desktop", "auth", "providers"] as const,
 	commands: ["desktop", "commands"] as const,
@@ -93,6 +101,14 @@ export const desktopKeys = {
 	 */
 	credentials: (sessionId: string) =>
 		["desktop", "credentials", sessionId] as const,
+};
+
+export {
+	BACKEND_SETTINGS_STALE_TIME,
+	backendSettingsQueryOptions,
+	getSettingsSnapshotEpoch,
+	nextSettingsEpoch,
+	stampSettingsSnapshot,
 };
 
 /**

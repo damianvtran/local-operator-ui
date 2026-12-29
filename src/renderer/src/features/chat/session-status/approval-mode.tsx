@@ -1,4 +1,6 @@
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import { desktopKeys } from "@shared/api/local-operator/desktop-hooks";
 /**
  * The session's tool-approval mode: the one shared read (`useApprovalMode`),
  * the invalidation every approvals route calls, and the composer's approvals
@@ -135,16 +137,24 @@ export function useApprovalMode(sessionId: string): {
 	};
 }
 
-/** The query key the machine default (`tool_approval_mode`) is cached under. */
-export const approvalDefaultKey = ["desktop", "settings", "tool_approval_mode"];
+/**
+ * The query key the machine default (`tool_approval_mode`) is cached under.
+ *
+ * Shares the canonical `desktopKeys.settings` entry (`["desktop", "settings"]`)
+ * so the composer's approval default, the `/approvals` picker, chat display
+ * flags, and the Settings page coalesce onto a single `settings.list` request
+ * and invalidate each other automatically.
+ */
+export const approvalDefaultKey = desktopKeys.settings;
 
 /**
  * The machine default (`tool_approval_mode`) as the settings route reports it.
  *
- * ONE query shared with the `/approvals` picker dialog (same key, same
- * `settings.list` read), so a default written from either surface repaints
- * both. `enabled: provided` for the reason `useEntities` gives: the composer
- * also mounts in the mini view, which has no `QueryClientProvider`.
+ * Reads the shared `backendSettingsQueryOptions()` cache via `select` rather
+ * than a dedicated queryKey so conversation switches and composer mounts do not
+ * duplicate `GET /v1/settings`. `enabled: provided` for the reason `useEntities`
+ * gives: the composer also mounts in the mini view, which has no
+ * `QueryClientProvider`.
  *
  * Read at mount rather than on open so the checkmarks can already be there
  * when it opens; opening never waits on the network.
@@ -153,17 +163,13 @@ export function useApprovalDefault() {
 	const { client, provided } = useOptionalQueryClient();
 	return useQuery(
 		{
-			queryKey: approvalDefaultKey,
-			queryFn: () =>
-				desktopResult<{ settings: { key: string; value: unknown }[] }>({
-					op: "settings.list",
-				}).then(
-					(result) =>
-						result.settings.find((row) => row.key === "tool_approval_mode") ??
-						null,
-				),
+			...backendSettingsQueryOptions(),
+			select: (result) =>
+				Array.isArray(result?.settings)
+					? (result.settings.find((row) => row.key === "tool_approval_mode") ??
+						null)
+					: null,
 			enabled: provided,
-			staleTime: 10_000,
 		},
 		client,
 	);

@@ -18,10 +18,94 @@ import { rendererPlatform } from "../../mini-view/renderer-platform";
  */
 const bridge = () => window.api?.recordingShortcut;
 
+type RecordingShortcutBridge = NonNullable<ReturnType<typeof bridge>>;
+
+type SharedRecordingShortcutSubscription = {
+	refCount: number;
+	active: boolean;
+	receivedLiveUpdate: boolean;
+	unsubscribe: () => void;
+};
+
+/**
+ * Ref-counted IPC subscriptions keyed by `window.api.recordingShortcut` object
+ * identity.
+ *
+ * Preload exposes one bridge object per document, so every mounted composer,
+ * dictation control, and shortcut row shares ONE `recording-shortcut:change`
+ * listener and ONE initial `get()` call instead of adding N raw listeners
+ * (which exceeded Node's 10-listener threshold). Keying by bridge identity
+ * keeps tests that swap `window.api.recordingShortcut` fully isolated.
+ */
+const activeSubscriptions = new Map<
+	RecordingShortcutBridge,
+	SharedRecordingShortcutSubscription
+>();
+let activeBridge: RecordingShortcutBridge | null = null;
+
+function retainRecordingShortcutSubscription(
+	api: RecordingShortcutBridge,
+): () => void {
+	if (activeBridge !== null && activeBridge !== api) {
+		useRecordingShortcutStore.getState().setState(null);
+	}
+	activeBridge = api;
+
+	let sub = activeSubscriptions.get(api);
+	if (!sub) {
+		const created: SharedRecordingShortcutSubscription = {
+			refCount: 0,
+			active: true,
+			receivedLiveUpdate: false,
+			unsubscribe: () => {},
+		};
+		// Register onChange before calling get() so no update emitted between the
+		// two is lost, and a late get() response cannot overwrite a newer push.
+		const unsubscribe = api.onChange((fresh) => {
+			if (!created.active || activeBridge !== api) return;
+			created.receivedLiveUpdate = true;
+			useRecordingShortcutStore.getState().setState(fresh);
+		});
+		created.unsubscribe =
+			typeof unsubscribe === "function" ? unsubscribe : () => {};
+		activeSubscriptions.set(api, created);
+		sub = created;
+
+		void api.get().then(
+			(fresh) => {
+				if (
+					created.active &&
+					!created.receivedLiveUpdate &&
+					activeBridge === api
+				) {
+					useRecordingShortcutStore.getState().setState(fresh);
+				}
+			},
+			() => {
+				// Ignore transient IPC teardown errors while unmounting or closing.
+			},
+		);
+	}
+
+	sub.refCount += 1;
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		sub.refCount -= 1;
+		if (sub.refCount > 0) return;
+		sub.active = false;
+		if (activeSubscriptions.get(api) === sub) {
+			activeSubscriptions.delete(api);
+		}
+		sub.unsubscribe();
+	};
+}
+
 /** Non-persisted projection of main's cache, shared by main and mini documents. */
 export const useRecordingShortcutStore = create<{
 	state: RecordingShortcutState | null;
-	setState: (state: RecordingShortcutState) => void;
+	setState: (state: RecordingShortcutState | null) => void;
 }>((set) => ({
 	state: null,
 	setState: (state) => set({ state }),
@@ -32,17 +116,7 @@ export function useRecordingShortcutState(): RecordingShortcutState {
 	useEffect(() => {
 		const api = bridge();
 		if (!api) return;
-		let active = true;
-		void api.get().then((fresh) => {
-			if (active) useRecordingShortcutStore.getState().setState(fresh);
-		});
-		const unsubscribe = api.onChange((fresh) => {
-			if (active) useRecordingShortcutStore.getState().setState(fresh);
-		});
-		return () => {
-			active = false;
-			unsubscribe();
-		};
+		return retainRecordingShortcutSubscription(api);
 	}, []);
 	// Storybook and DOM hosts have no preload. Keep the backend-compatible
 	// default visible there rather than inventing a second settings read.

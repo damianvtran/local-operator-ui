@@ -16,6 +16,7 @@
  * backend that predates it has no pace row and the control hides its speed half.
  */
 
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import type {
 	BackendSetting,
 	BackendSettings,
@@ -78,10 +79,8 @@ export function useVoicePace(): VoicePace {
 	const capabilities = useDesktopCapabilities();
 	const served = desktopFeatureState(capabilities.data, "tts") === "enabled";
 	const query = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: served,
-		staleTime: 10_000,
 	});
 	const rows = query.data?.settings;
 	const paceRow = rows?.find((row) => row.key === PACE_SETTING_KEY);
