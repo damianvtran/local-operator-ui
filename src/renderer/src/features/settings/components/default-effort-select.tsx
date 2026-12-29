@@ -9,9 +9,9 @@ import {
 	effortLevel,
 	specUnresolved,
 } from "@features/chat/session-status/session-model";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";

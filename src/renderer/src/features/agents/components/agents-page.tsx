@@ -41,8 +41,8 @@ import {
 } from "@features/chat/chat-measure";
 import { rowCurrent } from "@features/chat/components/chat-sidebar";
 import { AgentMark } from "@shared/agent-avatar/agent-mark";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";

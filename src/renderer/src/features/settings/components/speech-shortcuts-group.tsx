@@ -1,4 +1,4 @@
-import { backendSettingsQueryOptions } from "@shared/api/local-operator/desktop-hooks";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { t } from "@shared/i18n";
 import { useQuery } from "@tanstack/react-query";

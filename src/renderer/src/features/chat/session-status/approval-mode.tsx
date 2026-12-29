@@ -1,8 +1,6 @@
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
-import {
-	backendSettingsQueryOptions,
-	desktopKeys,
-} from "@shared/api/local-operator/desktop-hooks";
+import { desktopKeys } from "@shared/api/local-operator/desktop-hooks";
 /**
  * The session's tool-approval mode: the one shared read (`useApprovalMode`),
  * the invalidation every approvals route calls, and the composer's approvals

@@ -40,8 +40,8 @@ import { partition as partitionTemporary } from "@features/chat/chat-temporary";
 import { useMeshMembership } from "@features/mesh/mesh-store";
 import { presentSetting } from "@features/settings/backend-setting-copy";
 import { DEFAULT_SETTINGS_SECTIONS } from "@features/settings/components/settings-sidebar";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";

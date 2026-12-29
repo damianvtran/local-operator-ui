@@ -22,13 +22,13 @@ import { autoTagSupported, forkAutoTag } from "@features/chat/chat-auto-tag";
 import { parseSidebarView } from "@features/chat/chat-sidebar-view";
 import { useConnectProviderStore } from "@features/providers/connect-provider-store";
 import { brandOf } from "@features/providers/provider-catalog";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import type {
 	DesktopProvider,
 	StoredAccount,
 } from "@shared/api/local-operator/desktop-api";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	desktopKeys,
 	useDesktopCapabilities,

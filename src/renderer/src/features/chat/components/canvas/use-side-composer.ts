@@ -1,9 +1,9 @@
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
 	type DesktopCapabilities,
 	userFacingMessage,
 } from "@shared/api/local-operator/desktop-api";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	desktopKeys,
 } from "@shared/api/local-operator/desktop-hooks";

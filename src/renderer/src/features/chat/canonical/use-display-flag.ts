@@ -20,8 +20,8 @@
  * backend that does not advertise the registry has no opinion a seed can stand
  * in for.
  */
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";

@@ -44,11 +44,11 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  */
 
 import { pairingCardCopy } from "@shared/api/local-operator/backend-error";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import type { BackendSetting } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	type DesktopFeatureState,
-	backendSettingsQueryOptions,
 	desktopFeatureState,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";

@@ -24,13 +24,13 @@ import {
 	backendPaneSentence,
 	compatibilityBannerShown,
 } from "@shared/api/local-operator/backend-error";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
 	UserFacingError,
 	desktopResult,
 	userFacingMessage,
 } from "@shared/api/local-operator/desktop-api";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	desktopFeatureState,
 	desktopInlineUiProviderLoginEnabled,

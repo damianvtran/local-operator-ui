@@ -86,8 +86,8 @@ import {
 	settingsRefusalSentence,
 } from "@features/agent-messages/agent-messages-settings-model";
 import { useAgentMessages } from "@features/agent-messages/use-agent-messages";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";

@@ -1,15 +1,17 @@
 import {
+	backendSettingsQueryOptions,
+	getSettingsSnapshotEpoch,
+	nextSettingsEpoch,
+	stampSettingsSnapshot,
+} from "@shared/api/local-operator/backend-settings-query";
+import {
 	type BackendSettings,
 	type DesktopCapabilities,
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
 import {
-	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	desktopKeys,
-	getSettingsSnapshotEpoch,
-	nextSettingsEpoch,
-	stampSettingsSnapshot,
 } from "@shared/api/local-operator/desktop-hooks";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import {
