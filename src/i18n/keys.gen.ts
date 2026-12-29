@@ -46,6 +46,7 @@ import arUiAgentsSkills from "./catalogues/ar/ui.agents.skills.json";
 import arUiAgentsStarters from "./catalogues/ar/ui.agents.starters.json";
 import arUiAgentsTeams from "./catalogues/ar/ui.agents.teams.json";
 import arUiAgentsUpload from "./catalogues/ar/ui.agents.upload.json";
+import arUiBackdrops from "./catalogues/ar/ui.backdrops.json";
 import arUiBrowserAttention from "./catalogues/ar/ui.browser.attention.json";
 import arUiBrowserChrome from "./catalogues/ar/ui.browser.chrome.json";
 import arUiBrowserErrors from "./catalogues/ar/ui.browser.errors.json";
@@ -261,6 +262,7 @@ import enUiAgentsSkills from "./catalogues/en/ui.agents.skills.json";
 import enUiAgentsStarters from "./catalogues/en/ui.agents.starters.json";
 import enUiAgentsTeams from "./catalogues/en/ui.agents.teams.json";
 import enUiAgentsUpload from "./catalogues/en/ui.agents.upload.json";
+import enUiBackdrops from "./catalogues/en/ui.backdrops.json";
 import enUiBrowserAttention from "./catalogues/en/ui.browser.attention.json";
 import enUiBrowserChrome from "./catalogues/en/ui.browser.chrome.json";
 import enUiBrowserErrors from "./catalogues/en/ui.browser.errors.json";
@@ -476,6 +478,7 @@ import esUiAgentsSkills from "./catalogues/es/ui.agents.skills.json";
 import esUiAgentsStarters from "./catalogues/es/ui.agents.starters.json";
 import esUiAgentsTeams from "./catalogues/es/ui.agents.teams.json";
 import esUiAgentsUpload from "./catalogues/es/ui.agents.upload.json";
+import esUiBackdrops from "./catalogues/es/ui.backdrops.json";
 import esUiBrowserAttention from "./catalogues/es/ui.browser.attention.json";
 import esUiBrowserChrome from "./catalogues/es/ui.browser.chrome.json";
 import esUiBrowserErrors from "./catalogues/es/ui.browser.errors.json";
@@ -691,6 +694,7 @@ import frUiAgentsSkills from "./catalogues/fr/ui.agents.skills.json";
 import frUiAgentsStarters from "./catalogues/fr/ui.agents.starters.json";
 import frUiAgentsTeams from "./catalogues/fr/ui.agents.teams.json";
 import frUiAgentsUpload from "./catalogues/fr/ui.agents.upload.json";
+import frUiBackdrops from "./catalogues/fr/ui.backdrops.json";
 import frUiBrowserAttention from "./catalogues/fr/ui.browser.attention.json";
 import frUiBrowserChrome from "./catalogues/fr/ui.browser.chrome.json";
 import frUiBrowserErrors from "./catalogues/fr/ui.browser.errors.json";
@@ -906,6 +910,7 @@ import hiUiAgentsSkills from "./catalogues/hi/ui.agents.skills.json";
 import hiUiAgentsStarters from "./catalogues/hi/ui.agents.starters.json";
 import hiUiAgentsTeams from "./catalogues/hi/ui.agents.teams.json";
 import hiUiAgentsUpload from "./catalogues/hi/ui.agents.upload.json";
+import hiUiBackdrops from "./catalogues/hi/ui.backdrops.json";
 import hiUiBrowserAttention from "./catalogues/hi/ui.browser.attention.json";
 import hiUiBrowserChrome from "./catalogues/hi/ui.browser.chrome.json";
 import hiUiBrowserErrors from "./catalogues/hi/ui.browser.errors.json";
@@ -1121,6 +1126,7 @@ import koUiAgentsSkills from "./catalogues/ko/ui.agents.skills.json";
 import koUiAgentsStarters from "./catalogues/ko/ui.agents.starters.json";
 import koUiAgentsTeams from "./catalogues/ko/ui.agents.teams.json";
 import koUiAgentsUpload from "./catalogues/ko/ui.agents.upload.json";
+import koUiBackdrops from "./catalogues/ko/ui.backdrops.json";
 import koUiBrowserAttention from "./catalogues/ko/ui.browser.attention.json";
 import koUiBrowserChrome from "./catalogues/ko/ui.browser.chrome.json";
 import koUiBrowserErrors from "./catalogues/ko/ui.browser.errors.json";
@@ -1336,6 +1342,7 @@ import ptUiAgentsSkills from "./catalogues/pt/ui.agents.skills.json";
 import ptUiAgentsStarters from "./catalogues/pt/ui.agents.starters.json";
 import ptUiAgentsTeams from "./catalogues/pt/ui.agents.teams.json";
 import ptUiAgentsUpload from "./catalogues/pt/ui.agents.upload.json";
+import ptUiBackdrops from "./catalogues/pt/ui.backdrops.json";
 import ptUiBrowserAttention from "./catalogues/pt/ui.browser.attention.json";
 import ptUiBrowserChrome from "./catalogues/pt/ui.browser.chrome.json";
 import ptUiBrowserErrors from "./catalogues/pt/ui.browser.errors.json";
@@ -1551,6 +1558,7 @@ import ruUiAgentsSkills from "./catalogues/ru/ui.agents.skills.json";
 import ruUiAgentsStarters from "./catalogues/ru/ui.agents.starters.json";
 import ruUiAgentsTeams from "./catalogues/ru/ui.agents.teams.json";
 import ruUiAgentsUpload from "./catalogues/ru/ui.agents.upload.json";
+import ruUiBackdrops from "./catalogues/ru/ui.backdrops.json";
 import ruUiBrowserAttention from "./catalogues/ru/ui.browser.attention.json";
 import ruUiBrowserChrome from "./catalogues/ru/ui.browser.chrome.json";
 import ruUiBrowserErrors from "./catalogues/ru/ui.browser.errors.json";
@@ -1766,6 +1774,7 @@ import ukUiAgentsSkills from "./catalogues/uk/ui.agents.skills.json";
 import ukUiAgentsStarters from "./catalogues/uk/ui.agents.starters.json";
 import ukUiAgentsTeams from "./catalogues/uk/ui.agents.teams.json";
 import ukUiAgentsUpload from "./catalogues/uk/ui.agents.upload.json";
+import ukUiBackdrops from "./catalogues/uk/ui.backdrops.json";
 import ukUiBrowserAttention from "./catalogues/uk/ui.browser.attention.json";
 import ukUiBrowserChrome from "./catalogues/uk/ui.browser.chrome.json";
 import ukUiBrowserErrors from "./catalogues/uk/ui.browser.errors.json";
@@ -1981,6 +1990,7 @@ import urUiAgentsSkills from "./catalogues/ur/ui.agents.skills.json";
 import urUiAgentsStarters from "./catalogues/ur/ui.agents.starters.json";
 import urUiAgentsTeams from "./catalogues/ur/ui.agents.teams.json";
 import urUiAgentsUpload from "./catalogues/ur/ui.agents.upload.json";
+import urUiBackdrops from "./catalogues/ur/ui.backdrops.json";
 import urUiBrowserAttention from "./catalogues/ur/ui.browser.attention.json";
 import urUiBrowserChrome from "./catalogues/ur/ui.browser.chrome.json";
 import urUiBrowserErrors from "./catalogues/ur/ui.browser.errors.json";
@@ -2196,6 +2206,7 @@ import viUiAgentsSkills from "./catalogues/vi/ui.agents.skills.json";
 import viUiAgentsStarters from "./catalogues/vi/ui.agents.starters.json";
 import viUiAgentsTeams from "./catalogues/vi/ui.agents.teams.json";
 import viUiAgentsUpload from "./catalogues/vi/ui.agents.upload.json";
+import viUiBackdrops from "./catalogues/vi/ui.backdrops.json";
 import viUiBrowserAttention from "./catalogues/vi/ui.browser.attention.json";
 import viUiBrowserChrome from "./catalogues/vi/ui.browser.chrome.json";
 import viUiBrowserErrors from "./catalogues/vi/ui.browser.errors.json";
@@ -2411,6 +2422,7 @@ import zhCNUiAgentsSkills from "./catalogues/zh-CN/ui.agents.skills.json";
 import zhCNUiAgentsStarters from "./catalogues/zh-CN/ui.agents.starters.json";
 import zhCNUiAgentsTeams from "./catalogues/zh-CN/ui.agents.teams.json";
 import zhCNUiAgentsUpload from "./catalogues/zh-CN/ui.agents.upload.json";
+import zhCNUiBackdrops from "./catalogues/zh-CN/ui.backdrops.json";
 import zhCNUiBrowserAttention from "./catalogues/zh-CN/ui.browser.attention.json";
 import zhCNUiBrowserChrome from "./catalogues/zh-CN/ui.browser.chrome.json";
 import zhCNUiBrowserErrors from "./catalogues/zh-CN/ui.browser.errors.json";
@@ -2629,6 +2641,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiAgentsStarters,
 	...enUiAgentsTeams,
 	...enUiAgentsUpload,
+	...enUiBackdrops,
 	...enUiBrowserAttention,
 	...enUiBrowserChrome,
 	...enUiBrowserErrors,
@@ -2851,6 +2864,7 @@ export const bundledCatalogues: Readonly<
 		...arUiAgentsStarters,
 		...arUiAgentsTeams,
 		...arUiAgentsUpload,
+		...arUiBackdrops,
 		...arUiBrowserAttention,
 		...arUiBrowserChrome,
 		...arUiBrowserErrors,
@@ -3069,6 +3083,7 @@ export const bundledCatalogues: Readonly<
 		...esUiAgentsStarters,
 		...esUiAgentsTeams,
 		...esUiAgentsUpload,
+		...esUiBackdrops,
 		...esUiBrowserAttention,
 		...esUiBrowserChrome,
 		...esUiBrowserErrors,
@@ -3286,6 +3301,7 @@ export const bundledCatalogues: Readonly<
 		...frUiAgentsStarters,
 		...frUiAgentsTeams,
 		...frUiAgentsUpload,
+		...frUiBackdrops,
 		...frUiBrowserAttention,
 		...frUiBrowserChrome,
 		...frUiBrowserErrors,
@@ -3503,6 +3519,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiAgentsStarters,
 		...hiUiAgentsTeams,
 		...hiUiAgentsUpload,
+		...hiUiBackdrops,
 		...hiUiBrowserAttention,
 		...hiUiBrowserChrome,
 		...hiUiBrowserErrors,
@@ -3720,6 +3737,7 @@ export const bundledCatalogues: Readonly<
 		...koUiAgentsStarters,
 		...koUiAgentsTeams,
 		...koUiAgentsUpload,
+		...koUiBackdrops,
 		...koUiBrowserAttention,
 		...koUiBrowserChrome,
 		...koUiBrowserErrors,
@@ -3937,6 +3955,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiAgentsStarters,
 		...ptUiAgentsTeams,
 		...ptUiAgentsUpload,
+		...ptUiBackdrops,
 		...ptUiBrowserAttention,
 		...ptUiBrowserChrome,
 		...ptUiBrowserErrors,
@@ -4154,6 +4173,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiAgentsStarters,
 		...ruUiAgentsTeams,
 		...ruUiAgentsUpload,
+		...ruUiBackdrops,
 		...ruUiBrowserAttention,
 		...ruUiBrowserChrome,
 		...ruUiBrowserErrors,
@@ -4371,6 +4391,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiAgentsStarters,
 		...ukUiAgentsTeams,
 		...ukUiAgentsUpload,
+		...ukUiBackdrops,
 		...ukUiBrowserAttention,
 		...ukUiBrowserChrome,
 		...ukUiBrowserErrors,
@@ -4588,6 +4609,7 @@ export const bundledCatalogues: Readonly<
 		...urUiAgentsStarters,
 		...urUiAgentsTeams,
 		...urUiAgentsUpload,
+		...urUiBackdrops,
 		...urUiBrowserAttention,
 		...urUiBrowserChrome,
 		...urUiBrowserErrors,
@@ -4805,6 +4827,7 @@ export const bundledCatalogues: Readonly<
 		...viUiAgentsStarters,
 		...viUiAgentsTeams,
 		...viUiAgentsUpload,
+		...viUiBackdrops,
 		...viUiBrowserAttention,
 		...viUiBrowserChrome,
 		...viUiBrowserErrors,
@@ -5022,6 +5045,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiAgentsStarters,
 		...zhCNUiAgentsTeams,
 		...zhCNUiAgentsUpload,
+		...zhCNUiBackdrops,
 		...zhCNUiBrowserAttention,
 		...zhCNUiBrowserChrome,
 		...zhCNUiBrowserErrors,
@@ -6249,6 +6273,35 @@ export type MessageParams = {
 	"ui.agents.upload.title.published_public": { name: string };
 	"ui.agents.upload.title.republished": { name: string };
 	"ui.agents.upload.title.update_listing": { name: string };
+	"ui.backdrops.active_theme": undefined;
+	"ui.backdrops.applied": undefined;
+	"ui.backdrops.apply": undefined;
+	"ui.backdrops.both": undefined;
+	"ui.backdrops.chat": undefined;
+	"ui.backdrops.choose": undefined;
+	"ui.backdrops.custom": undefined;
+	"ui.backdrops.description": undefined;
+	"ui.backdrops.formats": undefined;
+	"ui.backdrops.invalid_file": undefined;
+	"ui.backdrops.invalid_schema": undefined;
+	"ui.backdrops.media": undefined;
+	"ui.backdrops.off": undefined;
+	"ui.backdrops.preview": undefined;
+	"ui.backdrops.rain": undefined;
+	"ui.backdrops.readability": undefined;
+	"ui.backdrops.review": undefined;
+	"ui.backdrops.save_failed": undefined;
+	"ui.backdrops.schema": undefined;
+	"ui.backdrops.schema_hint": undefined;
+	"ui.backdrops.sidebar": undefined;
+	"ui.backdrops.source": undefined;
+	"ui.backdrops.stars": undefined;
+	"ui.backdrops.target": undefined;
+	"ui.backdrops.theme": undefined;
+	"ui.backdrops.tile": undefined;
+	"ui.backdrops.title": undefined;
+	"ui.backdrops.use_media": undefined;
+	"ui.backdrops.visibility": undefined;
 	"ui.browser.attention.announce": {
 		session: string;
 		need: string;

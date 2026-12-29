@@ -44,6 +44,7 @@ import {
 	PendingAttachment,
 	RetryableAttachment,
 } from "../components/message-item/attachment-frame";
+import { BackdropAction } from "./backdrop-action";
 import type { TranscriptImage } from "./transcript-reducer";
 import {
 	type AttachmentScope,
@@ -147,6 +148,7 @@ export const CanonicalVideo = ({
 					onError={() => setDecodeFailed(true)}
 				/>
 			</AttachmentFrame>
+			<BackdropAction key={video.id} image={video} scope={scope} />
 		</div>
 	);
 };

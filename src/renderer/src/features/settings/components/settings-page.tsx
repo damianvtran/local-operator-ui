@@ -133,6 +133,7 @@ import { PrivacySection } from "./privacy-section";
 
 import { AgentAvatarSizeSetting } from "./agent-avatar-size-setting";
 import { AppearanceLayers } from "./appearance-layers";
+import { BackdropSetting } from "./backdrop-setting";
 import { FontFamilySetting } from "./font-family-setting";
 import { FontSizeSetting } from "./font-size-setting";
 import { KeyboardShortcutsSection } from "./keyboard-shortcuts-section";
@@ -1403,6 +1404,7 @@ export const SettingsPage: FC = () => {
 								gallery={<ThemeSelector />}
 								glass={glass.state}
 							/>
+							<BackdropSetting />
 							<FontFamilySetting
 								searchRow="appearance.font-family"
 								value={fontFamily}

@@ -2,6 +2,7 @@ import {
 	type BridgeReceipt,
 	bridgeReceiptOf,
 } from "../components/trace/bridge-receipt-model";
+import { backdropReceipt } from "./backdrop-proposal";
 import {
 	type InlineUiOverlay,
 	inlineUiForRow,
@@ -239,6 +240,13 @@ function toolResultFacts(
 	failed: boolean,
 	isError: boolean = failed,
 ) {
+	// Both a live settlement and a durable replay reach this seam. Preserve
+	// only the bounded proposal fields, never unrelated setting values.
+	if (toolName === "setting" && !failed) {
+		const background = backdropReceipt(raw ?? previous);
+		if (background)
+			return { details: { key: "desktop.background", background } };
+	}
 	const details = preferToolResultDetails(toolName, raw, previous, {
 		isError,
 	});

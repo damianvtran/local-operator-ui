@@ -1,0 +1,38 @@
+{
+	"auditor": "i18n-auditor",
+	"instance": "backdrops-20261229-i18n-audit-3f95e1f873a5-uk",
+	"model": "GPT-6",
+	"session": "/root/i18n_audit",
+	"fallback": null,
+	"date": "2026-12-29",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "/root/translation",
+		"model": "GPT-6",
+		"fallback": null,
+		"date": "2026-12-29"
+	},
+	"independent": true,
+	"locale": "uk",
+	"namespace": "ui.backdrops",
+	"status": "passed",
+	"findings": [],
+	"source": "src/i18n/catalogues/en/ui.backdrops.json",
+	"target": "src/i18n/catalogues/uk/ui.backdrops.json",
+	"context": "src/i18n/catalogues/en/ui.backdrops.context.json",
+	"sha256": {
+		"en": "8a3393b93871ed6bc8b2d0e453f84b565aaf0a02b93200e48125c5e73968d532",
+		"uk": "3f95e1f873a5188b1655947f1ee694b03390c399432744af1b284168b00474f0"
+	},
+	"context_sha256": "a8dd33d2db671db937a2344220aeb7554a8a3d535cef8b76f2f3c536fbb5e98b",
+	"references": {
+		"core": "a5e49e4e39765a5b76f756651fcb2a78175402ae",
+		"glossary": "i18n/glossary.md",
+		"style": "i18n/style-guides/uk.md",
+		"glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+		"style_sha256": "4805080379f6c9fbc31f65037cc4ca00320d7c870ca0e61365e06dcd1d93161a"
+	},
+	"scope": "All 29 new background labels, controls, instructions, errors and chat actions. Compared against English and context.",
+	"review": "Ukrainian vocabulary and spelling, infinitive labels, polite instructions and impersonal status.",
+	"checks": "Scoped desktop generator and independent key, ICU, identifier, format, range and bidi checks passed. No declared cell limits. Visual fit outside this language audit."
+}

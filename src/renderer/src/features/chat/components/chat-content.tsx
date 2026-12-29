@@ -22,6 +22,7 @@ import {
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import type { AgentDetails } from "@shared/api/local-operator/types";
+import { WorkspaceBackdrop } from "@shared/components/backdrop";
 import { BackendCompatibilityBanner } from "@shared/components/common/backend-compatibility-banner";
 import { PaneSlot } from "@shared/components/common/pane-slot";
 import { ResizableDivider } from "@shared/components/common/resizable-divider";
@@ -3136,8 +3137,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 							data-overview-balanced={
 								overviewBalancedActive ? "true" : undefined
 							}
-							className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+							className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden"
 						>
+							{/* SessionPanel keeps its mount key across draft admission.
+							     Keep this outside the transcript and composer's conditional
+							     branches so switching targets only fades the shared layer. */}
+							<WorkspaceBackdrop
+								target={emptyNewChatDraft ? "newChat" : "chat"}
+							/>
 							{/* Chat header */}
 							{/*
 							 * The conversation's own actions, offered only where they can act: a draft

@@ -263,6 +263,8 @@ import {
 	parseReplies,
 	quoteSnippet,
 } from "../utils/reply-utils";
+import { BackdropAction } from "./backdrop-action";
+import { backgroundProposal } from "./backdrop-proposal";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
 import { CheckpointRail } from "./checkpoint-rail";
@@ -3010,6 +3012,14 @@ const ToolRow = memo(function ToolRow({
 		);
 	}
 	const outcomeUnconfirmed = record.unconfirmedStart !== undefined;
+	const proposal = backgroundProposal(record);
+	if (proposal) {
+		return (
+			<MessageContainer isUser={false} isSmallView={isSmallView}>
+				<BackdropAction {...proposal} scope={scope} />
+			</MessageContainer>
+		);
+	}
 	if (isPlacesTool(record.toolName) && !outcomeUnconfirmed) {
 		const isPlacesRunning = record.phase !== "done";
 		const placesSessionId = scope?.sessionId ?? null;
