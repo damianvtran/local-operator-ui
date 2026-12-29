@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
-import { build } from "esbuild";
+import { build, transformSync } from "esbuild";
 import { JSDOM } from "jsdom";
 import { installFocusScrollModel } from "./focus-scroll-model.mjs";
 
@@ -3638,6 +3638,58 @@ test("a priced draft forwards pending resolution and the pane's retry through th
 		assert.equal(retries, 1);
 		assert.ok(frame.container.querySelector(".composer-dock-cost"));
 	} finally {
+		await frame.unmount();
+	}
+});
+
+const NORMAL_COLOR_RULES = /@media \(forced-colors: none\) \{[\s\S]*?\n\}/g;
+const THEME_SELECTOR = /\[data-theme="([^"]+)"\]/g;
+test("only the four neon themes light the dock without taking space or clicks", async () => {
+	// jsdom cannot paint pseudo-elements. Flatten CSS nesting and exercise the
+	// actual selectors against the mounted editor as the window theme changes.
+	const css = readFileSync("src/renderer/src/styles/index.css", "utf8");
+	const themes = readFileSync(
+		"src/renderer/src/styles/themes.generated.css",
+		"utf8",
+	);
+	const sheet = window.document.createElement("style");
+	sheet.textContent = transformSync(css.match(NORMAL_COLOR_RULES).join("\n"), {
+		loader: "css",
+		supported: { nesting: false },
+	}).code;
+	const frame = await mountAt("draft:lights");
+	const html = window.document.documentElement;
+	const previous = html.dataset.theme;
+	window.document.head.append(sheet);
+	try {
+		const editor = frame.container.querySelector("[data-lo-composer-editor]");
+		const rules = [...sheet.sheet.cssRules].flatMap((media) => [
+			...media.cssRules,
+		]);
+		const light = rules.find((rule) =>
+			rule.selectorText.includes(".composer-dock-editor::after"),
+		);
+		const glow = rules.find(
+			(rule) =>
+				rule.selectorText.includes(".composer-dock-editor::before") &&
+				rule.style.filter,
+		);
+		assert.ok(glow.style.filter.startsWith("blur("));
+		assert.equal(light.style.position, "absolute");
+		assert.equal(light.style.getPropertyValue("pointer-events"), "none");
+		const selector = light.selectorText
+			.replaceAll("::before", "")
+			.replaceAll("::after", "");
+		const lit = [];
+		for (const [, id] of themes.matchAll(THEME_SELECTOR)) {
+			html.dataset.theme = id;
+			if (editor.matches(selector)) lit.push(id);
+		}
+		assert.deepEqual(lit.sort(), ["cyberpunk", "neon", "synthwave", "tron"]);
+	} finally {
+		if (previous === undefined) delete html.dataset.theme;
+		else html.dataset.theme = previous;
+		sheet.remove();
 		await frame.unmount();
 	}
 });

@@ -4071,6 +4071,45 @@ html[data-glass~="sidebar"]
 	background-repeat: no-repeat;
 }
 
+/* The dock already uses both pseudo-elements for its material. Its static
+ * editor lets these two anchor to the positioned outer dock instead. Keep
+ * the light inside the compact band's 4px clearance and let only the blur
+ * spill beyond it, so typing and sending never move the composer. */
+@media (forced-colors: none) {
+	html:is(
+			[data-theme="neon"],
+			[data-theme="cyberpunk"],
+			[data-theme="tron"],
+			[data-theme="synthwave"]
+		)
+		.composer-dock
+		> .composer-dock-editor {
+		&::before,
+		&::after {
+			content: "";
+			position: absolute;
+			pointer-events: none;
+			inset-inline: 10%;
+			bottom: -3px;
+			height: 2px;
+			border-radius: 999px;
+			background: linear-gradient(
+				90deg,
+				transparent,
+				var(--lo-accent-alt) 18%,
+				var(--lo-accent) 40% 60%,
+				var(--lo-accent-alt) 82%,
+				transparent
+			);
+			opacity: 0.68;
+		}
+
+		&::before {
+			filter: blur(4px);
+		}
+	}
+}
+
 /* No drop halo under translucent glass — a dark blur bleeds muddy grey over
  * the translucent canvas backing. */
 html[data-glass~="pane"] .composer-dock::before,
