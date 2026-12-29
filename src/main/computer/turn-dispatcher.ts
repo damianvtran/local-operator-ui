@@ -247,6 +247,7 @@ export type LiveTurnStage =
 	| "working_stale"
 	| "working_unsupported"
 	| "first_hud"
+	| "first_activity"
 	| "terminal"
 	| "undelivered"
 	| "cancelled";
@@ -260,6 +261,12 @@ export interface ActiveDirectTask {
 	voiceOwner?: TurnVoiceOwner;
 	/** One observation of an actual companion display, not just a queued write. */
 	onFirstHud?: () => void;
+	/**
+	 * First evidence the turn itself produced output (a streamed delta or a non-clear
+	 * `computer_hud_display` frame) — distinct from `onFirstHud`, which the local
+	 * `Thinking…` fallback also satisfies. Fires once.
+	 */
+	onFirstActivity?: () => void;
 	/** Never let a superseded POST's cleanup discard the next turn's early ACK. */
 	preObserveSeq?: number;
 	/** True once `/messages` or `/v1/desktop/voice/utterance` POST has been dispatched. */
@@ -563,6 +570,20 @@ export class ComputerTurnDispatcher {
 			task.controller.abort();
 		}
 		this.activeDirectTasks.clear();
+	}
+
+	/**
+	 * Marks the turn's first real activity exactly once: a streamed delta or a non-clear
+	 * `computer_hud_display` frame means the turn itself began producing output. Tracing
+	 * it separates "the daemon never answered this turn" from "the answer never reached
+	 * the HUD" when the Pill sits on `Thinking…` (`first_hud` alone only proves the local
+	 * fallback frame was displayed).
+	 */
+	private markTurnActivity(task: ActiveDirectTask): void {
+		const notify = task.onFirstActivity;
+		if (!notify) return;
+		task.onFirstActivity = undefined;
+		notify();
 	}
 
 	private clearThinkingTimer(bindingId: string): void {
@@ -889,6 +910,7 @@ export class ComputerTurnDispatcher {
 				...(onReplyTimeout ? { onReplyTimeout } : {}),
 				onStreamingDelta: (deltaText) => {
 					task.responseStarted = true;
+					this.markTurnActivity(task);
 					this.clearThinkingTimer(bindingId);
 					if (
 						!this.isDirectTaskActive(bindingId, task) ||
@@ -920,7 +942,10 @@ export class ComputerTurnDispatcher {
 					});
 				},
 				onHudDisplay: (ev) => {
-					if (ev.mode !== "clear") task.responseStarted = true;
+					if (ev.mode !== "clear") {
+						task.responseStarted = true;
+						this.markTurnActivity(task);
+					}
 					// Cancel generic `"Thinking…"` timer immediately on the VERY FIRST HUD event!
 					this.clearThinkingTimer(bindingId);
 					// While a ComputerUseWorker is actively running, let live non-terminal HUD
@@ -1751,6 +1776,7 @@ export class ComputerTurnDispatcher {
 		this.launchDirectTask(bindingId, requestId, async (task) => {
 			task.voiceOwner = owner;
 			task.onFirstHud = () => trace?.("first_hud");
+			task.onFirstActivity = () => trace?.("first_activity");
 			trace?.("dispatch");
 			task.sessionId = bound.sessionId;
 			this.markSubmitted(task, bound.sessionId);
@@ -2007,6 +2033,7 @@ export class ComputerTurnDispatcher {
 			task.liveEpisodeSegmentSeq = segmentSeq > 0 ? segmentSeq : undefined;
 			task.liveUtteranceText = trimmedUserText;
 			task.onFirstHud = () => trace?.("first_hud");
+			task.onFirstActivity = () => trace?.("first_activity");
 			trace?.("dispatch");
 			task.sessionId = bound.sessionId;
 			this.markSubmitted(task, bound.sessionId);
