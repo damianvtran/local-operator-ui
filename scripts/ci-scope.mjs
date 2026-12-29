@@ -367,6 +367,7 @@ export const PARITY_MODEL_SOURCES = new Set([
 	"src/i18n/format.ts",
 	"src/i18n/locale.ts",
 	"src/i18n/messages.ts",
+	"src/renderer/src/features/chat/canonical/backdrop-proposal.ts",
 	// The clipped-row reducer (#2011); its value import of the history-row range
 	// bound from `desktop-contract.ts` is what bundles the `src/shared/` files below.
 	"src/renderer/src/features/chat/canonical/clipped-row-model.ts",
