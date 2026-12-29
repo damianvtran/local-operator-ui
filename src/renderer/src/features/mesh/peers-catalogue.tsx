@@ -38,8 +38,11 @@
  * it found, because the rows keep their references (React Query's structural
  * sharing) and the store writes no session row for them.
  */
-import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { type FC, useEffect, useRef } from "react";
+import {
+	selectInitialCataloguePending,
+	useCanonicalSessionsStore,
+} from "@shared/store/canonical-sessions-store";
+import { type FC, useEffect, useRef, useState } from "react";
 import {
 	useMeshMembership,
 	useMeshSessions,
@@ -47,20 +50,92 @@ import {
 } from "./mesh-store";
 import { toCatalogueRow } from "./mesh-types";
 
-export const PeersCatalogueSync: FC<{ enabled: boolean }> = ({
+/**
+ * Bounded fallback window before ambient mesh sync releases the startup gate
+ * if no `ChatSidebar` ever mounts to begin the local head read (e.g. a
+ * standalone non-chat route).
+ */
+export const PEERS_CATALOGUE_STARTUP_SAFETY_MS = 5_000;
+
+export type PeersCatalogueSyncProps = {
+	enabled: boolean;
+	/**
+	 * Hold ambient mesh reads until the first local `sessions.list` head settles
+	 * (`selectInitialCataloguePending`). Pass `false` on older backends without
+	 * `session_catalogue` v2 so they never wait for a local read that cannot run.
+	 */
+	waitForLocalCatalogue?: boolean;
+	/** Test/override hook for the standalone-route safety-valve timeout. */
+	startupSafetyMs?: number;
+};
+
+/** Pure startup-gate predicate for `PeersCatalogueSync`. */
+export function shouldWaitForLocalCatalogue(options: {
+	waitForLocalCatalogue: boolean;
+	initialPending: boolean;
+	safetyExpired: boolean;
+}): boolean {
+	return (
+		options.waitForLocalCatalogue &&
+		options.initialPending &&
+		!options.safetyExpired
+	);
+}
+
+export const PeersCatalogueSync: FC<PeersCatalogueSyncProps> = ({
 	enabled: meshEnabled,
+	waitForLocalCatalogue = true,
+	startupSafetyMs = PEERS_CATALOGUE_STARTUP_SAFETY_MS,
 }) => {
-	const membership = useMeshMembership(meshEnabled);
-	const peers = usePeers(meshEnabled && membership === "member", {
+	// Yield all three ambient mesh reads (networks, peers, federated sessions)
+	// until the first local `GET /v1/desktop/sessions` head settles or fails,
+	// including on Frame 1 before `ChatSidebar` flips `loading = true`. Routine
+	// later refreshes (`head.at > 0`) never pause ambient mesh polling, and the
+	// Mesh tab / device-control observers keep their own independent `poll: false`
+	// queries.
+	const initialPending = useCanonicalSessionsStore(
+		selectInitialCataloguePending,
+	);
+	const loading = useCanonicalSessionsStore((state) => state.loading);
+	const [safetyExpired, setSafetyExpired] = useState(false);
+
+	// Bounded safety valve: active ONLY while the gate is waiting and nothing
+	// has started loading the local catalogue yet. Cleared as soon as `loading`
+	// starts, `initialPending` settles, or the component unmounts.
+	useEffect(() => {
+		if (!meshEnabled || !waitForLocalCatalogue || !initialPending || loading) {
+			return;
+		}
+		if (safetyExpired) return;
+		const timer = window.setTimeout(() => {
+			setSafetyExpired(true);
+		}, startupSafetyMs);
+		return () => window.clearTimeout(timer);
+	}, [
+		meshEnabled,
+		waitForLocalCatalogue,
+		initialPending,
+		loading,
+		safetyExpired,
+		startupSafetyMs,
+	]);
+
+	useEffect(() => {
+		if (!initialPending && safetyExpired) {
+			setSafetyExpired(false);
+		}
+	}, [initialPending, safetyExpired]);
+
+	const waitingForLocal = shouldWaitForLocalCatalogue({
+		waitForLocalCatalogue,
+		initialPending,
+		safetyExpired,
+	});
+	const enabled = meshEnabled && !waitingForLocal;
+	const membership = useMeshMembership(enabled);
+	const peers = usePeers(enabled && membership === "member", {
 		stamp: () => useCanonicalSessionsStore.getState().beginAnswer(),
 	});
-	// The federated list also ranks the LOCAL catalogue. Give the first local
-	// page the lane to itself; a failed head must release it too. Never pause
-	// the interval for routine refreshes or gate the Mesh tab's own request.
-	const starting = useCanonicalSessionsStore(
-		(state) => state.head.at === 0 && state.loading,
-	);
-	const enabled = meshEnabled && !starting;
 	const read = useMeshSessions(enabled && membership === "member", {
 		poll: true,
 		stamp: () => useCanonicalSessionsStore.getState().beginAnswer(),

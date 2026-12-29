@@ -61,13 +61,16 @@ export const ChatDeviceNotice: FC<{ sessionId?: string }> = ({ sessionId }) => {
 	 * THE SAME TWO READS THE PICKER ALREADY HOLDS, from the store's own cache keys: a
 	 * `poll: false` observer reads once per window and rides whatever the rail or the
 	 * Mesh tab fetched, so `Check again` costs one read rather than creating a
-	 * second poller (see `chat-device-slot.tsx`'s note on the pair).
+	 * second poller (see `chat-device-slot.tsx`'s note on the pair). Gated on an
+	 * active notice so cold startups and ordinary chats without a move never fire
+	 * ambient `peers.list` / `networks.list` reads at `t=0`.
 	 */
-	const peers = useMeshPeers(true, {
+	const hasNotice = Boolean(sessionId && move);
+	const peers = useMeshPeers(hasNotice, {
 		poll: false,
 		stamp: () => useCanonicalSessionsStore.getState().beginAnswer(),
 	});
-	const networks = useMeshNetworks(true, { poll: false });
+	const networks = useMeshNetworks(hasNotice, { poll: false });
 	if (!sessionId || !move) return null;
 
 	const close = () => dismiss(sessionId);

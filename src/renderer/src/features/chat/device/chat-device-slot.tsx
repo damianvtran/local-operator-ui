@@ -43,6 +43,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
 	panelIdentityFor,
+	selectInitialCataloguePending,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import { useQueryClient } from "@tanstack/react-query";
@@ -157,6 +158,12 @@ export const ChatDeviceSlot: FC<{
 	const capabilities = useDesktopCapabilities();
 	const peersEnabled =
 		desktopFeatureState(capabilities.data, "peers") === "enabled";
+	const catalogueReady =
+		desktopFeatureState(capabilities.data, "session_catalogue", 2) ===
+		"enabled";
+	const initialPending = useCanonicalSessionsStore(
+		(state) => catalogueReady && selectInitialCataloguePending(state),
+	);
 	const canTransfer =
 		desktopFeatureState(capabilities.data, "session_transfer") === "enabled";
 	/*
@@ -201,12 +208,15 @@ export const ChatDeviceSlot: FC<{
 	 * shares these entries instead of doubling them; `poll: false` is what keeps a
 	 * device control from becoming a background poller on every conversation - the
 	 * defect the rail's own always-mounted observer caused (review round 2, R2-1).
+	 * Defer until the initial local catalogue settles so startup does not contend
+	 * with the first sidebar page.
 	 */
-	const peers = useMeshPeers(peersEnabled, {
+	const meshQueriesEnabled = peersEnabled && !initialPending;
+	const peers = useMeshPeers(meshQueriesEnabled, {
 		poll: false,
 		stamp: () => useCanonicalSessionsStore.getState().beginAnswer(),
 	});
-	const networks = useMeshNetworks(peersEnabled, { poll: false });
+	const networks = useMeshNetworks(meshQueriesEnabled, { poll: false });
 	const transfer = useMeshTransfer();
 	const draft = useCanonicalSessionsStore((state) =>
 		draftKey ? state.drafts[draftKey] : undefined,
