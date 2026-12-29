@@ -1651,9 +1651,10 @@ async function initializeBrowserHost(
 		let lastLayoutActiveTabId: number | null = null;
 		const registry = new TabRegistry(
 			(createOptions, tabId) => {
+				const view = buildView(options.window);
 				const eligible =
 					!createOptions.restored && createOptions.owner === "agent";
-				const view = buildView(options.window, { eligible });
+				if (eligible) throttleKeeper.setEligible(view.webContents, true);
 				views.set(tabId, view);
 				wireView(view, tabId);
 				extensionsBinding.adapter.addTab(view.webContents, options.window);
@@ -2965,10 +2966,7 @@ async function initializeBrowserHost(
 		 * must never reach, so the two are configured in opposite directions on
 		 * purpose rather than by inheritance.
 		 */
-		function buildView(
-			window: BrowserWindow,
-			viewOptions: { eligible: boolean },
-		): WebContentsView {
+		function buildView(window: BrowserWindow): WebContentsView {
 			const view = new WebContentsView({
 				webPreferences: {
 					partition: BROWSER_PARTITION,
@@ -3014,9 +3012,7 @@ async function initializeBrowserHost(
 			setBrowserViewPresented(window.contentView, view, false);
 			// A freshly built view is unpresented (hidden + detached) and starts
 			// quiesced (throttled) until presented or leased by an eligible agent action.
-			throttleKeeper.attach(view.webContents, {
-				eligible: viewOptions.eligible,
-			});
+			throttleKeeper.attach(view.webContents);
 			throttleKeeper.setPresented(view.webContents, false);
 			return view;
 		}
