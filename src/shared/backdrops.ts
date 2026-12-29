@@ -139,7 +139,7 @@ export function resolveBackdrop(
 		case "matrix":
 			// The trail already dims each glyph. Keep it visible behind messages
 			// without changing the shared rain effect or custom backgrounds.
-			return { source: rain, opacity: override?.opacity ?? (splash ? 50 : 14) };
+			return { source: rain, opacity: override?.opacity ?? (splash ? 60 : 30) };
 		case "palenight":
 			return { source: stars, opacity: override?.opacity ?? (splash ? 35 : 8) };
 		default:
