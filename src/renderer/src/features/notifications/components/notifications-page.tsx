@@ -413,23 +413,43 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 	const captureReelAnchor = useCallback(() => {
 		const port = listRef.current;
 		if (!port) return;
+		if (port.scrollTop <= 24) {
+			reelAnchor.current = null;
+			return;
+		}
 		const viewport = port.getBoundingClientRect();
+		const nodes = port.querySelectorAll<HTMLElement>("[data-notification-row]");
+		const count = nodes.length;
+		const rows: { id: string; offset: number }[] = [];
+		if (count > 0) {
+			// Rows are laid out vertically in DOM order; binary-search for the first
+			// row crossing `viewport.top` so deep scrolls avoid O(N) layout walks.
+			let lo = 0;
+			let hi = count;
+			while (lo < hi) {
+				const mid = (lo + hi) >>> 1;
+				if (nodes[mid].getBoundingClientRect().bottom > viewport.top) {
+					hi = mid;
+				} else {
+					lo = mid + 1;
+				}
+			}
+			for (let i = lo; i < count; i += 1) {
+				const row = nodes[i];
+				const rect = row.getBoundingClientRect();
+				if (rect.top >= viewport.bottom) break;
+				if (rect.bottom > viewport.top) {
+					rows.push({
+						id: row.dataset.notificationRow as string,
+						offset: rect.top - viewport.top,
+					});
+				}
+			}
+		}
 		reelAnchor.current = {
 			port,
 			scrollTop: port.scrollTop,
-			rows: [
-				...port.querySelectorAll<HTMLElement>("[data-notification-row]"),
-			].flatMap((row) => {
-				const rect = row.getBoundingClientRect();
-				return rect.bottom > viewport.top && rect.top < viewport.bottom
-					? [
-							{
-								id: row.dataset.notificationRow as string,
-								offset: rect.top - viewport.top,
-							},
-						]
-					: [];
-			}),
+			rows,
 		};
 	}, []);
 	const visibleReconciliationIds = useCallback(() => {
@@ -2307,8 +2327,13 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 									onKeyDown={onListKeyDown}
 									onScroll={(event) => {
 										const box = event.currentTarget;
-										captureReelAnchor();
-										setIsAtTop(box.scrollTop <= 24);
+										const atTop = box.scrollTop <= 24;
+										if (atTop) {
+											reelAnchor.current = null;
+										} else {
+											captureReelAnchor();
+										}
+										setIsAtTop(atTop);
 										if (
 											list.hasNextPage &&
 											!list.isFetchingNextPage &&

@@ -160,6 +160,7 @@ export const ChatRowTitle = memo(function ChatRowTitle({
 		(box: HTMLSpanElement, text: HTMLSpanElement, overflow: number) => {
 			const speed = Math.max(PAN_PX_PER_S, overflow / (PAN_MAX_MS / 1000));
 			const started = performance.now();
+			let lastFadeLeft = -1;
 			const step = (now: number) => {
 				const distance = Math.min(overflow, ((now - started) / 1000) * speed);
 				text.style.transform = `translateX(${-distance}px)`;
@@ -167,12 +168,17 @@ export const ChatRowTitle = memo(function ChatRowTitle({
 				 * The LEFT ramp is `min(12px, offset)` and it is written in the same frame
 				 * as the transform: at offset 0 there is no left fade at all, so the first
 				 * character is not dimmed at the instant the pan begins, and by the time
-				 * 12px of text has gone under the edge the full fade is in place. The right
-				 * fade is fixed - it is the honest end of the clip.
+				 * 12px of text has gone under the edge the full fade is in place. Once
+				 * clamped at `FADE_PX`, skip redundant style writes on subsequent frames.
+				 * The right fade is fixed - it is the honest end of the clip.
 				 */
-				const mask = `linear-gradient(to right, transparent 0, black ${Math.min(FADE_PX, distance)}px, black calc(100% - ${FADE_PX}px), transparent 100%)`; // i18n: ignore CSS gradient value, not user copy
-				box.style.setProperty("mask-image", mask);
-				box.style.setProperty("-webkit-mask-image", mask);
+				const fadeLeft = Math.min(FADE_PX, distance);
+				if (fadeLeft !== lastFadeLeft) {
+					lastFadeLeft = fadeLeft;
+					const mask = `linear-gradient(to right, transparent 0, black ${fadeLeft}px, black calc(100% - ${FADE_PX}px), transparent 100%)`; // i18n: ignore CSS gradient value, not user copy
+					box.style.setProperty("mask-image", mask);
+					box.style.setProperty("-webkit-mask-image", mask);
+				}
 				/*
 				 * At the end the loop simply stops, leaving the transform where it is: the
 				 * title HOLDS at its end while the pointer stays, which is the difference

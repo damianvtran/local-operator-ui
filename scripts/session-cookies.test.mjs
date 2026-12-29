@@ -1610,3 +1610,29 @@ test("a jar that stops answering degrades to no persistence instead of stalling 
 	);
 	assert.match(lines.join("\n"), /did not respond within 50ms/);
 });
+
+test("quit budget covers node-pty reaping headroom and handle.stop overlaps consoleStartup.stop with sessionCookies.snapshot", () => {
+	assert.equal(
+		mod.SESSION_COOKIE_QUIT_BUDGET_MS,
+		3_000,
+		"quit budget must stay above the 1300 ms PTY reaping bound with headroom",
+	);
+	const browserIndex = readFileSync("src/main/browser/index.ts", "utf8");
+	const stopStart = browserIndex.indexOf("await server.close();");
+	assert.ok(stopStart !== -1, "handle.stop closes the RPC server first");
+	const stopSlice = browserIndex.slice(stopStart, stopStart + 2200);
+	const consoleStartIdx = stopSlice.indexOf("consoleStartup.stop()");
+	const snapshotIdx = stopSlice.indexOf("await sessionCookies.snapshot()");
+	const consoleAwaitIdx = stopSlice.indexOf("await consoleStop;");
+	const jarDisposeIdx = stopSlice.indexOf("cookieJar.dispose();");
+	assert.ok(consoleStartIdx !== -1, "consoleStartup.stop() is started");
+	assert.ok(snapshotIdx !== -1, "sessionCookies.snapshot() is awaited");
+	assert.ok(consoleAwaitIdx !== -1, "consoleStop is awaited");
+	assert.ok(jarDisposeIdx !== -1, "cookieJar.dispose() runs");
+	assert.ok(
+		consoleStartIdx < snapshotIdx &&
+			snapshotIdx < consoleAwaitIdx &&
+			consoleAwaitIdx < jarDisposeIdx,
+		"consoleStartup.stop() must start before sessionCookies.snapshot() and be awaited before cookieJar.dispose()",
+	);
+});

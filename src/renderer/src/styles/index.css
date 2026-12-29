@@ -138,6 +138,49 @@
 	}
 }
 
+/* Composer voice-note transcription waveform: compositor-only scaleY on a fixed
+ * 16px bar box (0.125 -> 1 matches 2px -> 16px without triggering layout). */
+@keyframes lo-waveform-bar {
+	0%,
+	100% {
+		transform: scaleY(0.125);
+	}
+	50% {
+		transform: scaleY(1);
+	}
+}
+.lo-waveform-bar {
+	transform-origin: center;
+	animation: lo-waveform-bar 1.2s ease-in-out infinite var(--lo-ambient-play);
+}
+@media (prefers-reduced-motion: reduce) {
+	.lo-waveform-bar {
+		animation: none;
+		transform: scaleY(var(--lo-waveform-rest, 0.5));
+	}
+}
+
+/* Composer recording pulse ring: expanding border-accent halo around the static
+ * status dot; unanimated opacity-0 keeps it absent under reduced motion. */
+@keyframes lo-recording-ping {
+	from {
+		transform: scale(1);
+		opacity: 0.6;
+	}
+	to {
+		transform: scale(2.4);
+		opacity: 0;
+	}
+}
+.lo-recording-ping {
+	animation: lo-recording-ping 1.6s ease-out infinite var(--lo-ambient-play);
+}
+@media (prefers-reduced-motion: reduce) {
+	.lo-recording-ping {
+		animation: none;
+	}
+}
+
 /* Unified condensed tool-group active shimmer (docs/branding.md §5 & §7).
  * Two grid-stacked layers share one persistent element so active->settled
  * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and

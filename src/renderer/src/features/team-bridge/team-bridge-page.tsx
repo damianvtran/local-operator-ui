@@ -1499,6 +1499,13 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	const [quickView, setQuickView] = useState<TeamBridgeQuickView | null>(
 		initialQuickView ?? null,
 	);
+	const flushPendingScrollAnchor = useRef<(() => void) | null>(null);
+	const updateQuickView = useCallback((next: TeamBridgeQuickView | null) => {
+		// Capture any pending scroll anchor while `<ScrollArea>` is still mounted
+		// and connected, before a `quickView` switch can unmount the timeline DOM.
+		flushPendingScrollAnchor.current?.();
+		setQuickView(next);
+	}, []);
 	// Report the actual view, including a badge URL or remembered landing that
 	// bypasses the rail button. Leaving it restores the passive observer.
 	const invitationsOpen = quickView === "invitations";
@@ -1772,7 +1779,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		receiptTenantId?: string,
 	) => {
 		ownerAudit?.clear();
-		setQuickView(null);
+		updateQuickView(null);
 		onTarget(next, receiptTenantId);
 	};
 	/* Both the build/capability gate and a resolved account are required before
@@ -2072,7 +2079,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		}
 		setMembersPanelOpen(false);
 		ownerAudit?.clear();
-		setQuickView(next);
+		updateQuickView(next);
 	};
 	/* Also handle a badge click while the view is already mounted. Requests has
 	   a capability-dependent slot; invitations can paint while its list loads. */
@@ -2516,6 +2523,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	const scrollAnchorSavedAt = useRef<number>(Date.now());
 	const reportView = useRef<() => void>(() => {});
 	reportView.current = () => {
+		flushPendingScrollAnchor.current?.();
 		if (!onViewMemory || target === null) return;
 		onViewMemory({
 			target,
@@ -2534,51 +2542,99 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	useEffect(() => {
 		reportView.current();
 	}, [target, threadSelection, threadLink, quickView]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the reset key re-binds the listener - a new conversation can mount a new viewport.
-	useEffect(() => {
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the reset key and quickView re-bind the listener - a new conversation or leaving a quick view can mount a new viewport.
+	useLayoutEffect(() => {
 		const viewport = timeline.rootRef.current?.querySelector<HTMLElement>(
 			"[data-radix-scroll-area-viewport]",
 		);
 		if (!viewport) return;
-		/* Measured on every scroll event (the browser already coalesces those to
-		   one per frame, and this reads a handful of rects), WRITTEN on a short
-		   idle and flushed on cleanup - by then the viewport is detached, so the
-		   cleanup cannot measure. The view is keyed by its target, so one mount
-		   only ever measures one conversation. */
-		let pending: ReturnType<typeof setTimeout> | undefined;
-		const flush = () => {
-			pending = undefined;
-			reportView.current();
-		};
-		const onScroll = () => {
+		/* Coalesce DOM anchor measurement onto one rAF per scroll burst (instead of
+		   scanning synchronously on every scroll tick), keep `reportView` debounced
+		   at 250ms, and flush immediately on `scrollend` or before a `quickView`
+		   switch detaches `<ScrollArea>`. Record the scroll timestamp immediately
+		   so deferred/unmount flushes keep the original scroll measurement time. */
+		let captureFrame = 0;
+		let pendingReport: ReturnType<typeof setTimeout> | undefined;
+		let pendingScrollAt: number | null = null;
+		const captureAnchor = (measuredAt: number) => {
+			if (!viewport.isConnected && viewport.clientHeight === 0) return;
 			const box = viewport.getBoundingClientRect();
 			const atNewest =
 				viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <=
 				48;
-			const row = atNewest
-				? undefined
-				: Array.from(
-						viewport.querySelectorAll<HTMLElement>("[data-message-id]"),
-					).find((element) => element.getBoundingClientRect().bottom > box.top);
+			let row: HTMLElement | undefined;
+			if (!atNewest) {
+				for (const element of viewport.querySelectorAll<HTMLElement>(
+					"[data-message-id]",
+				)) {
+					if (element.getBoundingClientRect().bottom > box.top) {
+						row = element;
+						break;
+					}
+				}
+			}
 			scrollAnchor.current = row?.dataset.messageId
 				? {
 						messageId: row.dataset.messageId,
 						offset: row.getBoundingClientRect().top - box.top,
 					}
 				: null;
-			scrollAnchorSavedAt.current = Date.now();
-			if (pending !== undefined) clearTimeout(pending);
-			pending = setTimeout(flush, 250);
+			scrollAnchorSavedAt.current = measuredAt;
 		};
-		viewport.addEventListener("scroll", onScroll, { passive: true });
-		return () => {
-			viewport.removeEventListener("scroll", onScroll);
-			if (pending !== undefined) {
-				clearTimeout(pending);
-				flush();
+		const consumeCapture = () => {
+			if (captureFrame !== 0) {
+				window.cancelAnimationFrame?.(captureFrame);
+				captureFrame = 0;
+			}
+			if (pendingScrollAt === null) return false;
+			const measuredAt = pendingScrollAt;
+			pendingScrollAt = null;
+			captureAnchor(measuredAt);
+			return true;
+		};
+		const flushReport = () => {
+			const hadPendingReport = pendingReport !== undefined;
+			if (pendingReport !== undefined) {
+				clearTimeout(pendingReport);
+				pendingReport = undefined;
+			}
+			const captured = consumeCapture();
+			if (captured || hadPendingReport) {
+				reportView.current();
 			}
 		};
-	}, [timelineResetKey, timeline.rootRef]);
+		flushPendingScrollAnchor.current = () => {
+			consumeCapture();
+		};
+		const onScroll = () => {
+			pendingScrollAt = Date.now();
+			if (pendingReport !== undefined) clearTimeout(pendingReport);
+			pendingReport = setTimeout(flushReport, 250);
+			if (
+				captureFrame === 0 &&
+				typeof window.requestAnimationFrame === "function"
+			) {
+				captureFrame = window.requestAnimationFrame(() => {
+					captureFrame = 0;
+					if (pendingScrollAt === null) return;
+					const measuredAt = pendingScrollAt;
+					pendingScrollAt = null;
+					captureAnchor(measuredAt);
+				});
+			}
+		};
+		const onScrollEnd = () => {
+			flushReport();
+		};
+		viewport.addEventListener("scroll", onScroll, { passive: true });
+		viewport.addEventListener("scrollend", onScrollEnd, { passive: true });
+		return () => {
+			viewport.removeEventListener("scroll", onScroll);
+			viewport.removeEventListener("scrollend", onScrollEnd);
+			flushReport();
+			flushPendingScrollAnchor.current = null;
+		};
+	}, [timelineResetKey, timeline.rootRef, quickView]);
 	/*
 	 * ONE AUTO-RETRY PER ATTEMPT, never one per reader gesture. A manual retry of an
 	 * attempt that already spent its automatic retry keeps the key that retry minted (so
@@ -4210,7 +4266,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 					</>
 				)}
 				{ownerAudit?.rail(() => {
-					setQuickView(null);
+					updateQuickView(null);
 					setThreadSelection(null);
 					onCloseThread?.();
 				})}
@@ -4399,7 +4455,7 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 						onRetry={onRetryArchived}
 						onOpen={(conversation) => {
 							/* Opening a row leaves the list for the channel, read-only. */
-							setQuickView(null);
+							updateQuickView(null);
 							selectTarget({ type: "conversation", id: conversation.id });
 						}}
 					/>

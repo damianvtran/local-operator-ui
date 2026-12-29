@@ -2914,10 +2914,21 @@ async function initializeBrowserHost(
 				await Promise.allSettled([...releases]);
 				await cdp.close();
 				await server.close();
-				// Before the browser namespace's own teardown, and after the socket is
-				// closed: no new command can arrive, so every pty this stops is one nobody
-				// is mid-call on. The console flushes retained history inside its own stop.
-				await consoleStartup.stop();
+				// After the socket is closed no new console command can arrive, so every
+				// pty `consoleStartup.stop()` reaps is one nobody is mid-call on. Start
+				// it without awaiting first so the 1300 ms PTY reaping window overlaps
+				// with the browser teardown and CDP session-cookie snapshot (neither
+				// touches console state), then await it below before releasing the hold
+				// so `node-pty` settles before Electron enters `node::FreeEnvironment()`.
+				let consoleStop: Promise<void>;
+				try {
+					consoleStop = consoleStartup.stop().catch((error) => {
+						log(`[browser] console host stop failed (${String(error)})`);
+					});
+				} catch (error) {
+					log(`[browser] console host stop failed (${String(error)})`);
+					consoleStop = Promise.resolve();
+				}
 				unregisterBrowserIpc();
 				detachSessionHandlers();
 				detachClipboardArmObserver();
@@ -2947,6 +2958,7 @@ async function initializeBrowserHost(
 						`[browser] session cookies: the snapshot failed (${String(error)})`,
 					);
 				}
+				await consoleStop;
 				cookieJar.dispose();
 				log("[browser] host stopped");
 			},

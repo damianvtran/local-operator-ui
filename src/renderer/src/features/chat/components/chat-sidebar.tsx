@@ -8636,7 +8636,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 			!section ||
 			!listShown ||
 			!needsYouShown ||
-			needsYouRows.length === 0
+			needsYouRows.length === 0 ||
+			scroller.scrollTop <= 0
 		) {
 			setNeedsYouAboveFold(false);
 			return;
@@ -8652,6 +8653,66 @@ export const ChatSidebar = memo(function ChatSidebar({
 			}),
 		);
 	}, [listShown, needsYouShown, needsYouRows.length, stickyHeaderHeight]);
+	const sidebarScrollFrameRef = useRef<number | null>(null);
+	const needsYouScrollIdleTimerRef = useRef<ReturnType<
+		typeof setTimeout
+	> | null>(null);
+	useEffect(
+		() => () => {
+			if (sidebarScrollFrameRef.current !== null) {
+				cancelAnimationFrame(sidebarScrollFrameRef.current);
+				sidebarScrollFrameRef.current = null;
+			}
+			if (needsYouScrollIdleTimerRef.current !== null) {
+				clearTimeout(needsYouScrollIdleTimerRef.current);
+				needsYouScrollIdleTimerRef.current = null;
+			}
+		},
+		[],
+	);
+	// Hoisted out of `<div data-sidebar-region="scroller">` so the opening JSX
+	// tag stays clean (no inline `<` tokens) and keeps the synchronous fallback
+	// for headless/jsdom rigs without IntersectionObserver off Chromium's path.
+	const handleSidebarScroll = useCallback(() => {
+		if (typeof IntersectionObserver !== "function") {
+			updateNeedsYouAboveFold();
+		}
+		if (sidebarScrollFrameRef.current !== null) return;
+		sidebarScrollFrameRef.current = requestAnimationFrame(() => {
+			sidebarScrollFrameRef.current = null;
+			const scroller = listPanelRef.current;
+			if (focusedChat.current)
+				focusedChat.current = chatAnchor(document.activeElement, scroller);
+			refreshFocusedInside(entityPanelRef.current, entitySlotRef);
+			refreshFocusedInside(scroller, listSlotRef);
+			extendCatalogueTail();
+			// `IntersectionObserver` owns the fold boundary crossing without forcing
+			// per-wheel-tick `getBoundingClientRect()`; clear eagerly via the cheap
+			// `scrollTop <= 0` fast path, and reconcile once settled after large jumps.
+			if (typeof IntersectionObserver === "function") {
+				if (scroller && scroller.scrollTop <= 0) {
+					if (needsYouScrollIdleTimerRef.current !== null) {
+						clearTimeout(needsYouScrollIdleTimerRef.current);
+						needsYouScrollIdleTimerRef.current = null;
+					}
+					setNeedsYouAboveFold(false);
+				} else if (needsYouShown && needsYouRows.length > 0) {
+					if (needsYouScrollIdleTimerRef.current !== null) {
+						clearTimeout(needsYouScrollIdleTimerRef.current);
+					}
+					needsYouScrollIdleTimerRef.current = setTimeout(() => {
+						needsYouScrollIdleTimerRef.current = null;
+						updateNeedsYouAboveFold();
+					}, 150);
+				}
+			}
+		});
+	}, [
+		extendCatalogueTail,
+		needsYouRows.length,
+		needsYouShown,
+		updateNeedsYouAboveFold,
+	]);
 	useEffect(() => {
 		updateNeedsYouAboveFold();
 		const scroller = listPanelRef.current;
@@ -10793,17 +10854,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						/* The edge cues (issue #845): `index.css` masks on this hook. */
 						data-lo-sidebar-edge-cues={hasStickyHeadings ? "sticky" : ""}
 						style={scrollerStickyStyle}
-						onScroll={() => {
-							if (focusedChat.current)
-								focusedChat.current = chatAnchor(
-									document.activeElement,
-									listPanelRef.current,
-								);
-							refreshFocusedInside(entityPanelRef.current, entitySlotRef);
-							refreshFocusedInside(listPanelRef.current, listSlotRef);
-							extendCatalogueTail();
-							updateNeedsYouAboveFold();
-						}}
+						onScroll={handleSidebarScroll}
 						className={cn(
 							"relative min-h-0 flex-1 overflow-y-auto px-1 pt-0 [overflow-anchor:none] [scrollbar-gutter:stable]",
 							"sidebar-section-stack",

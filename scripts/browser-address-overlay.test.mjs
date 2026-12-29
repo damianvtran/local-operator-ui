@@ -2346,3 +2346,198 @@ test("probe harness: the S1 20-cycle baseline is declared, not assigned", () => 
 		"the S1 matrix's baseline must be a declaration; a bare assignment is a ReferenceError at run time",
 	);
 });
+
+test("R1: useAddressOverlayMirror reacts to late initial pageRect and position-only pane shifts without idle rAF polling", async () => {
+	const { JSDOM } = await import("jsdom");
+	const mirrorBundle = await build({
+		stdin: {
+			contents: `
+				export { act, createElement } from "react";
+				export { createRoot } from "react-dom/client";
+				export { useAddressOverlayMirror } from "./src/renderer/src/features/browser/overlay/use-address-overlay-mirror";
+				export {
+					deliverHandoffContentRect,
+					lastDeliveredContentRect,
+					subscribeDeliveredContentRect,
+				} from "./src/renderer/src/features/browser/hooks/use-browser-chrome";
+			`,
+			resolveDir: ROOT,
+		},
+		bundle: true,
+		format: "esm",
+		platform: "node",
+		jsx: "automatic",
+		write: false,
+		alias: {
+			"@shared": join(ROOT, "src/renderer/src/shared"),
+			"@features": join(ROOT, "src/renderer/src/features"),
+		},
+	});
+	const {
+		act,
+		createElement,
+		createRoot,
+		useAddressOverlayMirror,
+		deliverHandoffContentRect,
+	} = await import(
+		`data:text/javascript;base64,${Buffer.from(mirrorBundle.outputFiles[0].text).toString("base64")}`
+	);
+
+	const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+		pretendToBeVisual: true,
+	});
+	const projections = [];
+	const frames = new Map();
+	let nextFrameId = 1;
+	const savedGlobals = new Map();
+	const setGlobal = (name, value) => {
+		savedGlobals.set(name, Object.getOwnPropertyDescriptor(globalThis, name));
+		Object.defineProperty(globalThis, name, {
+			value,
+			configurable: true,
+			writable: true,
+		});
+	};
+	dom.window.matchMedia = () => ({
+		matches: false,
+		addEventListener() {},
+		removeEventListener() {},
+	});
+	dom.window.api = {
+		browser: {
+			presentHandoff: async () => true,
+			addressOverlay: {
+				project: async (payload) => {
+					projections.push(payload);
+					return { accepted: true };
+				},
+				onEvent: () => () => undefined,
+			},
+		},
+	};
+	setGlobal("__loAddressOverlayPortState", undefined);
+	setGlobal("window", dom.window);
+	setGlobal("document", dom.window.document);
+	setGlobal("ResizeObserver", undefined);
+	setGlobal("MutationObserver", undefined);
+	setGlobal("requestAnimationFrame", (cb) => {
+		const id = nextFrameId++;
+		frames.set(id, cb);
+		return id;
+	});
+	setGlobal("cancelAnimationFrame", (id) => {
+		frames.delete(id);
+	});
+	setGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+
+	const flushFrames = async (maxSteps = 20) => {
+		let ran = 0;
+		while (frames.size > 0 && ran < maxSteps) {
+			const batch = [...frames.entries()];
+			frames.clear();
+			for (const [, cb] of batch) {
+				cb(ran * 16);
+				ran += 1;
+			}
+			await Promise.resolve();
+		}
+		return ran;
+	};
+
+	const Probe = () => {
+		useAddressOverlayMirror({
+			enabled: true,
+			tabId: 1,
+			visible: true,
+			active: 0,
+			rows: [
+				{ text: "example.com", title: "Example", key: "https://example.com" },
+			],
+			noticeKind: "empty",
+			noticeText: "",
+			label: "Suggestions",
+			anchor: { x: 120, width: 420 },
+			onCommit() {},
+			onDismiss() {},
+		});
+		return null;
+	};
+
+	const host = dom.window.document.getElementById("root");
+	const root = createRoot(host);
+	try {
+		// Synchronous `act`: awaiting a browser-bundled React 18 `act()` allocates
+		// MessageChannels that keep Node's test runner alive after exit.
+		act(() => {
+			root.render(createElement(Probe));
+		});
+		// Drain the bounded initial pending-rect retries while no rect exists yet.
+		const initialRuns = await flushFrames(30);
+		assert.ok(
+			initialRuns > 0 && initialRuns <= 15,
+			"bounded pending-rect retries",
+		);
+		assert.equal(frames.size, 0, "mirror idles once retry budget is spent");
+		assert.equal(
+			projections.length,
+			0,
+			"no projection sent before a delivered content rect exists",
+		);
+
+		// (a) Late initial rect delivery after retry cap immediately triggers projection.
+		await deliverHandoffContentRect(
+			{ token: "r1-late" },
+			{ x: 260, y: 110, width: 1120, height: 790 },
+		);
+		assert.equal(
+			frames.size,
+			1,
+			"late delivered rect schedules one reactive projection frame",
+		);
+		await flushFrames();
+		assert.equal(projections.length, 1);
+		assert.deepEqual(projections[0].pageRect, {
+			x: 260,
+			y: 110,
+			width: 1120,
+			height: 790,
+		});
+		assert.equal(frames.size, 0, "idles with zero rAFs after projecting");
+
+		// (b) Position-only shift (sidebar collapse: only x changes, width/height same)
+		// re-projects immediately without idle polling.
+		await deliverHandoffContentRect(
+			{ token: "r1-shift" },
+			{ x: 56, y: 110, width: 1120, height: 790 },
+		);
+		assert.equal(
+			frames.size,
+			1,
+			"position-only rect shift schedules one reactive projection frame",
+		);
+		await flushFrames();
+		assert.equal(projections.length, 2);
+		assert.deepEqual(projections[1].pageRect, {
+			x: 56,
+			y: 110,
+			width: 1120,
+			height: 790,
+		});
+		assert.equal(frames.size, 0, "idles with zero rAFs after re-projecting");
+
+		// Duplicate value delivery notifies nobody and schedules nothing.
+		await deliverHandoffContentRect(
+			{ token: "r1-same" },
+			{ x: 56, y: 110, width: 1120, height: 790 },
+		);
+		assert.equal(frames.size, 0, "unchanged rect schedules no frame");
+		assert.equal(projections.length, 2);
+	} finally {
+		act(() => root.unmount());
+		dom.window.close();
+		for (const [name, descriptor] of savedGlobals) {
+			if (descriptor) Object.defineProperty(globalThis, name, descriptor);
+			else delete globalThis[name];
+		}
+	}
+});

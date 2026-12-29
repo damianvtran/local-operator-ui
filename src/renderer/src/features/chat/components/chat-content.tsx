@@ -37,6 +37,7 @@ import { useServerOffline } from "@shared/hooks/use-connectivity-status";
 import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
 import { usePairingCause } from "@shared/hooks/use-pairing-cause";
+import type { ScrollToBottomStore } from "@shared/hooks/use-scroll-to-bottom";
 import { t } from "@shared/i18n";
 import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -362,7 +363,8 @@ type ChatContentProps = {
 	messages: Message[];
 	isLoading: boolean;
 	isLoadingMessages: boolean;
-	isFarFromBottom: boolean;
+	scrollToBottomStore?: ScrollToBottomStore;
+	isFarFromBottom?: boolean;
 	hasNewActivity?: boolean;
 	messagesContainerRef: React.RefObject<HTMLDivElement>;
 	scrollToBottom: () => void;
@@ -1158,7 +1160,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		messages,
 		isLoading,
 		isLoadingMessages,
-		isFarFromBottom,
+		scrollToBottomStore,
+		isFarFromBottom = false,
 		hasNewActivity = false,
 		messagesContainerRef,
 		scrollToBottom,
@@ -3881,6 +3884,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									asideAdoptQueue={asideAdoptQueue}
 									interruptNotice={canonical?.stopNotice ?? null}
 									dockScrollToBottom={showAskBar}
+									scrollToBottomStore={scrollToBottomStore}
 									isFarFromBottom={isFarFromBottom}
 									hasNewActivity={hasNewActivity}
 									scrollToBottom={scrollToBottom}

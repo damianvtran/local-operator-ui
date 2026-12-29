@@ -98,6 +98,15 @@ function viewportSliceRange(
 	return [lo, hi];
 }
 
+function prefixesEqual(a: readonly number[], b: readonly number[]): boolean {
+	if (a === b) return true;
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i += 1) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
+}
+
 function entryKeyForNode(node: Node | null | undefined): string | null {
 	if (!node) return null;
 	const el = node.nodeType === 1 ? (node as Element) : node.parentElement;
@@ -227,6 +236,8 @@ export function useTranscriptDomWindow({
 	const latest = useRef(descriptorIndex);
 	latest.current = descriptorIndex;
 	const prefixRef = useRef<readonly number[]>([0]);
+	const prefixVersionRef = useRef(0);
+	const mountedSliceRef = useRef<readonly [number, number]>([0, 0]);
 	const offTailTailRef = useRef<EntryDescriptor | null>(null);
 	const overscanRef = useRef(0);
 	const enabledRef = useRef(false);
@@ -246,6 +257,8 @@ export function useTranscriptDomWindow({
 		setSelection(false);
 		setSelectionKeys(null);
 		viewportRef.current = EMPTY_VIEWPORT;
+		mountedSliceRef.current = [0, 0];
+		prefixVersionRef.current += 1;
 		setViewport(EMPTY_VIEWPORT);
 	}
 	const refresh = useCallback(
@@ -288,39 +301,52 @@ export function useTranscriptDomWindow({
 				Math.abs(prevHeight - clientHeight) > 0.5 ||
 				prevHeight === 0;
 			if (!sizeChanged && enabledRef.current) {
-				// Avoid per-scroll-frame React re-renders while the mounted `[lo, hi)`
-				// viewport + overscan slice is completely unchanged.
+				// Avoid per-scroll-frame React re-renders while the mounted `[prevLo, prevHi)`
+				// slice still comfortably covers the viewport (or is completely unchanged).
 				const currentPrefix = prefixRef.current;
 				const overscan = overscanRef.current;
-				const [prevLo, prevHi] = viewportSliceRange(
-					currentPrefix,
-					previous.top,
-					previous.bottom,
-					overscan,
-				);
+				const [prevLo, prevHi] = mountedSliceRef.current;
+				const lastIdx = currentPrefix.length - 1;
+				const validSlice = prevLo < prevHi && prevHi <= lastIdx;
 				// Replacing a spacer with rows can stop Chromium's native key
 				// animation even at identical extent. Spend the existing contiguous
 				// overscan first, including on departure from the reversed tail.
 				// Don't advance `previous`: repeated keys must not outrun real rows.
 				if (
 					nativeKeyActive &&
-					prevLo < prevHi &&
+					validSlice &&
 					(prevLo === 0 || next.top >= currentPrefix[prevLo]) &&
-					(prevHi === currentPrefix.length - 1 ||
-						next.bottom <= currentPrefix[prevHi])
+					(prevHi === lastIdx || next.bottom <= currentPrefix[prevHi])
 				)
 					return;
+				const sameTailMode =
+					(previous.tailInset === null) === (tailInset === null);
+				// Hysteresis deadband: when overscan is large (real panes, >= 400px),
+				// keep the currently mounted window until the viewport approaches within
+				// `recutMargin` of either mounted edge instead of re-cutting at every
+				// single slot boundary. Small test overscans (< 400px) keep exact slicing.
+				const recutMargin =
+					overscan >= 400 ? Math.min(320, Math.floor(overscan * 0.35)) : 0;
+				if (
+					sameTailMode &&
+					recutMargin > 0 &&
+					validSlice &&
+					(prevLo === 0 || next.top - recutMargin >= currentPrefix[prevLo]) &&
+					(prevHi === lastIdx ||
+						next.bottom + recutMargin <= currentPrefix[prevHi])
+				) {
+					if (tailInset !== null) {
+						viewportRef.current = { ...previous, tailInset };
+					}
+					return;
+				}
 				const [nextLo, nextHi] = viewportSliceRange(
 					currentPrefix,
 					next.top,
 					next.bottom,
 					overscan,
 				);
-				if (
-					(previous.tailInset === null) === (tailInset === null) &&
-					prevLo === nextLo &&
-					prevHi === nextHi
-				) {
+				if (sameTailMode && prevLo === nextLo && prevHi === nextHi) {
 					// A wrap can consume part of the send minimum without moving
 					// the slice. Keep the measured inset for the next projection.
 					viewportRef.current = next;
@@ -437,8 +463,10 @@ export function useTranscriptDomWindow({
 	// signatures and revision), never mutate an array published by React.
 	const lastProjection = useRef<readonly number[] | null>(null);
 	if (lastProjection.current !== projectedPrefix) {
+		const changedValues = !prefixesEqual(prefixRef.current, projectedPrefix);
 		lastProjection.current = projectedPrefix;
 		prefixRef.current = projectedPrefix;
+		if (changedValues) prefixVersionRef.current += 1;
 	}
 	const prefix = prefixRef.current;
 	// Small/medium conversations stay intrinsic; estimates must not defeat mb-auto.
@@ -556,6 +584,9 @@ export function useTranscriptDomWindow({
 	viewportRef.current = initialSlice
 		? viewport
 		: { ...viewport, top, bottom, tailInset };
+	mountedSliceRef.current = enabled
+		? viewportSliceRange(prefix, top, bottom, overscanPx)
+		: [0, entries.length];
 	const pieces = enabled
 		? windowSegments(prefix, top, bottom, overscanPx, leases)
 		: entries.map((_, index) => ({ kind: "entry" as const, index }));
@@ -793,9 +824,12 @@ export function useTranscriptDomWindow({
 			}
 		}
 		if (!changed && tailEndpoint !== null) {
-			const measured = prefix.slice();
-			measured[measured.length - 1] = tailEndpoint;
-			prefixRef.current = measured;
+			if (prefix[prefix.length - 1] !== tailEndpoint) {
+				const measured = prefix.slice();
+				measured[measured.length - 1] = tailEndpoint;
+				prefixRef.current = measured;
+				prefixVersionRef.current += 1;
+			}
 		}
 		if (changed && requested) {
 			layout.begin();
@@ -805,9 +839,10 @@ export function useTranscriptDomWindow({
 		if (refresh(false) && !changed && tailEndpoint !== null) return;
 		// Omit `viewport.top` so `lo:transcript-layout` fires only when mounted
 		// keys, slot list, container dimensions, or measured heights actually move
-		// (`useActiveCheckpoint` already observes scrolling directly).
+		// (`useActiveCheckpoint` already observes scrolling directly). Use the
+		// monotonic numeric `prefixVersionRef` instead of O(N) `prefix.join(",")`.
 		const cueKey = enabled
-			? `${entriesKey}:${mountedKeysKey}:${viewport.width}:${viewportHeight}:${prefixRef.current.join(",")}`
+			? `${entriesKey}:${mountedKeysKey}:${viewport.width}:${viewportHeight}:${prefixVersionRef.current}`
 			: "";
 		if (cueGeometry.current !== cueKey) {
 			cueGeometry.current = cueKey;

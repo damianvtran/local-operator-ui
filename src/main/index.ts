@@ -134,6 +134,7 @@ import {
 } from "./browser/consent-click";
 import { browserUserAgent } from "./browser/profile";
 import { createSessionCookieQuitHold } from "./browser/session-cookie-quit-hold";
+import { applyRendererPrioritySwitches } from "./chromium-switches";
 import {
 	ComputerHostManager,
 	registerComputerHostIPC,
@@ -364,6 +365,13 @@ import { attachWindowSurface } from "./window-surface";
  * launch, and the probe cannot reach the operator's running instance.
  */
 runLaunchProbeIfRequested(app);
+
+/*
+ * Keep renderer V8 compile/GC threads out of macOS background QoS (`PRI=4T`)
+ * when the window blurs or occludes, preventing XNU starvation behind a V8
+ * safepoint lock. Must run strictly before `app.whenReady()`.
+ */
+applyRendererPrioritySwitches(app.commandLine);
 
 /*
  * Before the first socket this process opens: a reset connection must reject its
@@ -1517,6 +1525,30 @@ function createWindow(
 		if (level < 2) return;
 		const write = level >= 3 ? logger.error : logger.warn;
 		write.call(logger, `[renderer] ${message}`, LogFileType.BACKEND);
+	});
+
+	// Record main-window renderer stalls and recovery duration to the durable
+	// backend log so any future main-thread freeze leaves telemetry on disk.
+	let rendererUnresponsiveAt: number | null = null;
+	mainWindow.webContents.on("unresponsive", () => {
+		rendererUnresponsiveAt ??= Date.now();
+		logger.warn(
+			"[renderer] main window became unresponsive",
+			LogFileType.BACKEND,
+		);
+	});
+	mainWindow.webContents.on("responsive", () => {
+		const elapsedMs =
+			rendererUnresponsiveAt === null
+				? null
+				: Date.now() - rendererUnresponsiveAt;
+		rendererUnresponsiveAt = null;
+		logger.info(
+			elapsedMs === null
+				? "[renderer] main window became responsive again"
+				: `[renderer] main window became responsive again after ${elapsedMs}ms`,
+			LogFileType.BACKEND,
+		);
 	});
 
 	/*

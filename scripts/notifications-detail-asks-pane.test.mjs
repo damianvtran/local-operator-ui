@@ -629,6 +629,79 @@ test("reel preserves visible row offset across refresh, then follows the next us
 	}
 });
 
+test("D1: scrolling back into the top band (<=24px) clears the reel anchor so incoming rows stay at the top", async () => {
+	const notes = Array.from({ length: 30 }, (_, i) => ({
+		...NOTE,
+		id: `n_fixture${i}`,
+		seq: 30 - i,
+	}));
+	const page = await mount({ openId: "not-selected", notes });
+	try {
+		await page.settle(() =>
+			Boolean(page.container.querySelector("[data-notifications-list]")),
+		);
+		const port = page.container.querySelector("[data-notifications-list]");
+		assert.ok(port);
+		let shift = 0;
+		port.getBoundingClientRect = () => ({ top: 0, bottom: 300, height: 300 });
+		const measureRows = () => {
+			[...port.querySelectorAll("[data-notification-row]")].forEach(
+				(row, i) => {
+					row.getBoundingClientRect = () => ({
+						top: i * 56 + shift - port.scrollTop,
+						bottom: (i + 1) * 56 + shift - port.scrollTop,
+						height: 56,
+					});
+				},
+			);
+		};
+		measureRows();
+		const scroll = async (top) => {
+			await act(async () => {
+				port.scrollTop = top;
+				port.dispatchEvent(new window.Event("scroll", { bubbles: true }));
+			});
+		};
+		const refresh = async (delta) => {
+			shift += delta;
+			await act(async () =>
+				page.client.setQueriesData(
+					{ queryKey: ["desktop", "notifications", "list"] },
+					(data) => {
+						if (!data?.pages) return data;
+						return {
+							...data,
+							pages: data.pages.map((p) => ({
+								...p,
+								items: p.items.map((row) => ({
+									...row,
+									revision: row.revision + 1,
+								})),
+							})),
+						};
+					},
+				),
+			);
+		};
+		await scroll(500);
+		await refresh(80);
+		await page.settle(() => port.scrollTop === 580);
+		assert.equal(port.scrollTop, 580);
+
+		// Scroll back into the top band (<=24px) where `isAtTop` flips true and
+		// buffered arrivals flush: incoming rows must not yank scrollTop back down.
+		await scroll(12);
+		await refresh(56);
+		assert.equal(
+			port.scrollTop,
+			12,
+			"top-band scroll clears the stale mid-list anchor",
+		);
+	} finally {
+		await page.unmount();
+	}
+});
+
 for (const surface of ["pane", "fleet"]) {
 	test(`R14 ${surface}: attention and real clock arming follow status transitions, not answer replacements`, async () => {
 		const sessionId = "146600000014";

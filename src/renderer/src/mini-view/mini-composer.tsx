@@ -688,6 +688,16 @@ export function MiniComposer() {
 		inputRef.current?.focusInput();
 	}, []);
 
+	const lastPostedHeightRef = useRef<number | null>(null);
+	const postHeight = useCallback((): void => {
+		const node = contentRef.current;
+		if (node === null) return;
+		const next = Math.ceil(node.getBoundingClientRect().height);
+		if (lastPostedHeightRef.current === next) return;
+		lastPostedHeightRef.current = next;
+		window.api?.miniView?.resize?.(next);
+	}, []);
+
 	/**
 	 * The summon: keyboard to the composer, palette re-read, flash reset, seat
 	 * re-read (name + identity, then the readings), and a sheet closed - a
@@ -701,6 +711,8 @@ export function MiniComposer() {
 			applyFontFamilyToDocument(preferences.fontFamily);
 			update((current) => miniFrameTransitions.summoned(current));
 			closeSheet();
+			lastPostedHeightRef.current = null;
+			postHeight();
 			/*
 			 * The hold key is read once per registration, and this document stays
 			 * mounted between summons: a change saved in the main window's Settings
@@ -725,6 +737,7 @@ export function MiniComposer() {
 	}, [
 		closeSheet,
 		ensureSeat,
+		postHeight,
 		refreshIdentity,
 		refreshProbe,
 		refreshSeatReads,
@@ -881,14 +894,6 @@ export function MiniComposer() {
 	 * live surface clipped until its first painted frame, and the headless rig
 	 * could never see the mechanism work.
 	 */
-	const postHeight = useCallback((): void => {
-		const node = contentRef.current;
-		if (node === null) return;
-		window.api?.miniView?.resize?.(
-			Math.ceil(node.getBoundingClientRect().height),
-		);
-	}, []);
-
 	useLayoutEffect(() => {
 		postHeight();
 	});

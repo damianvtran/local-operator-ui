@@ -22,8 +22,9 @@ const DEFAULT_MIN_BAR_HEIGHT = 2;
 const DEFAULT_MAX_BAR_HEIGHT = 34;
 
 /*
- * The recording pulse, kept in one shared module: `styles/**` is shared
- * infrastructure and this animation is composer recording chrome.
+ * The recording pulse (`lo-recording-ping` in `styles/index.css` so it obeys
+ * `--lo-ambient-play` when the window rests and avoids injecting inline
+ * `<style>` sheets on every mount).
  *
  * It is an expanding ring, not a `box-shadow`. The system has exactly one
  * shadow and it belongs to objects that leave the flow — menu, dialog, drawer,
@@ -35,15 +36,9 @@ const DEFAULT_MAX_BAR_HEIGHT = 34;
  * load-bearing:
  *
  * - The dot is the state; the ring is only emphasis. Under
- *   `prefers-reduced-motion` the global rule in `styles/index.css` caps every
- *   animation at 0.01ms with a single iteration, so this one finishes at once
- *   and — `animation-fill-mode` being `none` — the animated element reverts to
- *   its unanimated style. The ring's unanimated style is `opacity: 0`, so it
- *   is simply absent rather than frozen half-drawn. Pulsing the dot's own
- *   opacity instead would have put the state itself on the animated element,
- *   and whatever resting opacity that dot declared is then what a
- *   reduced-motion user is left looking at. Here they get a solid accent dot
- *   beside the word "Recording", which is the whole message.
+ *   `prefers-reduced-motion`, `.lo-recording-ping` disables animation so the
+ *   ring stays at its unanimated `opacity: 0` (simply absent rather than
+ *   frozen half-drawn), leaving the solid accent dot beside "Recording".
  * - The ring takes `border-accent`, so no theme has its colour guessed.
  *
  * The 1.6s period is deliberately outside the 80/120/180/240ms ramp. That ramp
@@ -51,18 +46,6 @@ const DEFAULT_MAX_BAR_HEIGHT = 34;
  * made to wait; a continuous "still recording" signal is a heartbeat, and at
  * 240ms it would strobe. `Spinner`'s rotation is the same exception.
  */
-// i18n: ignore CSS @keyframes declaration, not user-facing copy.
-const PULSE_KEYFRAMES = `
-@keyframes recording-ping {
-  from {
-    transform: scale(1);
-    opacity: 0.6;
-  }
-  to {
-    transform: scale(2.4);
-    opacity: 0;
-  }
-}`;
 
 export type RecordingPulseDotProps = {
 	/**
@@ -89,34 +72,28 @@ export const RecordingPulseDot = ({
 }: RecordingPulseDotProps): JSX.Element => {
 	const live = !preparing && !paused;
 	return (
-		<>
-			{/* i18n: ignore CSS @keyframes style sheet, not user-facing copy. */}
-			{live && <style>{PULSE_KEYFRAMES}</style>}
-			<span
-				data-recording-dot={
-					preparing ? "preparing" : paused ? "paused" : "live"
-				}
-				className="relative flex size-2 shrink-0 items-center justify-center"
-				aria-hidden="true"
-			>
-				{live && (
-					<span className="absolute inset-0 rounded-full border border-accent opacity-0 animate-[recording-ping_1.6s_ease-out_infinite]" />
-				)}
-				{!preparing && paused ? (
-					<span className="flex size-2 items-center justify-center gap-0.5">
-						<span className="h-2 w-0.5 rounded-[0.5px] bg-ink-muted" />
-						<span className="h-2 w-0.5 rounded-[0.5px] bg-ink-muted" />
-					</span>
-				) : (
-					<span
-						className={cn(
-							"block size-2 rounded-full",
-							preparing ? "bg-ink-disabled" : "bg-accent",
-						)}
-					/>
-				)}
-			</span>
-		</>
+		<span
+			data-recording-dot={preparing ? "preparing" : paused ? "paused" : "live"}
+			className="relative flex size-2 shrink-0 items-center justify-center"
+			aria-hidden="true"
+		>
+			{live && (
+				<span className="lo-recording-ping absolute inset-0 rounded-full border border-accent opacity-0" />
+			)}
+			{!preparing && paused ? (
+				<span className="flex size-2 items-center justify-center gap-0.5">
+					<span className="h-2 w-0.5 rounded-[0.5px] bg-ink-muted" />
+					<span className="h-2 w-0.5 rounded-[0.5px] bg-ink-muted" />
+				</span>
+			) : (
+				<span
+					className={cn(
+						"block size-2 rounded-full",
+						preparing ? "bg-ink-disabled" : "bg-accent",
+					)}
+				/>
+			)}
+		</span>
 	);
 };
 

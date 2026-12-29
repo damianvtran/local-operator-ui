@@ -1,5 +1,6 @@
 import { useMediaQuery } from "@shared/hooks/use-media-query";
 import { cn } from "@shared/lib/utils";
+import { windowAttention } from "@shared/lib/window-attention";
 import { useBackdropURL, useBackdrops } from "@shared/store/backdrops";
 import { useSavedAppearance } from "@shared/themes/use-resolved-appearance";
 import { type ReactNode, memo, useEffect, useRef } from "react";
@@ -93,15 +94,18 @@ function Loop({ url, still }: { url: string; still: boolean }) {
 		const video = ref.current;
 		if (!video) return;
 		const sync = () => {
-			if (still || document.hidden) video.pause();
+			if (still || document.hidden || !windowAttention.attended())
+				video.pause();
 			else
 				void video.play().catch(() => {
 					/* A rejected autoplay leaves the first frame. */
 				});
 		};
 		sync();
+		const unsubAttention = windowAttention.subscribe(sync);
 		document.addEventListener("visibilitychange", sync);
 		return () => {
+			unsubAttention();
 			document.removeEventListener("visibilitychange", sync);
 			video.pause();
 		};
@@ -182,7 +186,7 @@ export function BackdropLayer({
 			aria-hidden="true"
 			ref={markInert}
 			className={cn(
-				"pointer-events-none absolute inset-0 -z-10 overflow-hidden select-none",
+				"pointer-events-none absolute inset-0 -z-10 overflow-hidden select-none [contain:strict] transform-gpu",
 				// Only the workspace changes screens. The visibility slider in
 				// Settings must track the pointer immediately in both previews.
 				transition &&

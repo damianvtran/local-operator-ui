@@ -86,6 +86,7 @@ import {
 import { Check, Copy, MessageSquarePlus, Quote } from "lucide-react";
 import type { FC } from "react";
 import {
+	memo,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -148,24 +149,49 @@ type QuoteToolkitProps = {
 	sideConversation?: SideConversationSelectionTarget;
 };
 
-export const QuoteToolkit: FC<QuoteToolkitProps> = ({
+/**
+ * Outer highlight gate for every turn.
+ *
+ * Runs only `useHighlightText(turnRef)` at rest and returns `null` when no
+ * highlight begins in this turn, so idle transcript rows mount zero
+ * `useSpeechStore` selectors, floating-control observers, or locale listeners.
+ */
+export const QuoteToolkit: FC<QuoteToolkitProps> = memo(
+	function QuoteToolkit(props) {
+		/*
+		 * The reader's highlight of this turn, through the shared gate
+		 * (`use-highlight-text.ts`): TEXT rather than the boolean this used to store,
+		 * because the Speak control's store key is built from the words - and the
+		 * equality that protected the re-render still holds, since an unchanged
+		 * highlight maps to an unchanged string. The highlight is re-read at press
+		 * time by BOTH presses (Quote stages it, Speak speaks it), which is what
+		 * keeps either honest if the reader drags a second time before pressing.
+		 */
+		const { text: highlight, clear: clearHighlight } = useHighlightText(
+			props.turnRef,
+		);
+		if (highlight === null) return null;
+		return (
+			<QuoteToolkitActive
+				{...props}
+				highlight={highlight}
+				clearHighlight={clearHighlight}
+			/>
+		);
+	},
+);
+
+const QuoteToolkitActive: FC<
+	QuoteToolkitProps & { highlight: string; clearHighlight: () => void }
+> = ({
 	conversationId,
 	turnRef,
 	allowQuote = true,
 	sideConversation,
+	highlight,
+	clearHighlight,
 }) => {
 	useI18nLocale();
-	/*
-	 * The reader's highlight of this turn, through the shared gate
-	 * (`use-highlight-text.ts`): TEXT rather than the boolean this used to store,
-	 * because the Speak control's store key is built from the words - and the
-	 * equality that protected the re-render still holds, since an unchanged
-	 * highlight maps to an unchanged string. The highlight is re-read at press
-	 * time by BOTH presses (Quote stages it, Speak speaks it), which is what
-	 * keeps either honest if the reader drags a second time before pressing.
-	 */
-	const { text: highlight, clear: clearHighlight } = useHighlightText(turnRef);
-	const owns = highlight !== null;
 	const handleQuote = useQuotePress(conversationId, turnRef);
 	/*
 	 * THE TURN'S OWN CONTROLS STAND DOWN WHILE THIS STRIP OWNS THE HIGHLIGHT.
@@ -182,7 +208,6 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	// so `styles/index.css` hides fallback/row toolbars without ancestor `:has()`
 	// subtree invalidation on every streaming token mutation.
 	useLayoutEffect(() => {
-		if (!owns) return;
 		const content = turnRef.current?.closest("[data-lo-transcript-content]");
 		if (!content) return;
 		const next = (quoteLiveCounts.get(content) ?? 0) + 1;
@@ -197,11 +222,11 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 				quoteLiveCounts.set(content, remaining);
 			}
 		};
-	}, [owns, turnRef]);
+	}, [turnRef]);
 
 	useEffect(() => {
 		const turn = turnRef.current;
-		if (!turn || !owns) return;
+		if (!turn) return;
 		const row = turn.closest("[data-record-id]") ?? turn;
 		const controls = [
 			...row.querySelectorAll(
@@ -234,7 +259,7 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 				control.removeAttribute("aria-hidden");
 			}
 		};
-	}, [owns, turnRef]);
+	}, [turnRef]);
 	/*
 	 * Copy is the third press that acts on the same highlight. It is deliberately
 	 * here rather than in the shared selection toolbar: one highlight gets one
@@ -286,7 +311,7 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	}, [sideConversation, turnRef, clearHighlight]);
 	const { controlRef, placement } = useFloatingControl({
 		turnRef,
-		visible: owns,
+		visible: true,
 		// The WHOLE highlight's boxes, with no mounted control's own box among
 		// them - `quoteSelectionIn` promises both, and `quote-anchor.ts` says why
 		// the first line anchors the control and the last one decides the flip.
@@ -309,10 +334,10 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	 * agent-less route.
 	 */
 	const speechBinding = useSpeakBinding(conversationId);
-	const speakKey =
-		highlight === null
-			? null
-			: selectionSpeechKey(conversationId, clipForSpeech(highlight).text);
+	const speakKey = selectionSpeechKey(
+		conversationId,
+		clipForSpeech(highlight).text,
+	);
 	/*
 	 * The dismissal contract (UX round 1, U1): when this highlight goes away -
 	 * cleared, superseded by a re-drag, or this row windowed out - the audio its
@@ -345,7 +370,6 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 	 * `defaultPrevented` rather than relying on listener order.
 	 */
 	useEffect(() => {
-		if (!owns) return;
 		const onKeyDown = (event: KeyboardEvent) => {
 			if (event.key !== "Escape" || event.defaultPrevented) return;
 			window.getSelection()?.removeAllRanges();
@@ -360,11 +384,7 @@ export const QuoteToolkit: FC<QuoteToolkitProps> = ({
 		};
 		document.addEventListener("keydown", onKeyDown);
 		return () => document.removeEventListener("keydown", onKeyDown);
-	}, [owns, clearHighlight]);
-
-	// Absent, not hidden: with no highlight of this turn's there is nothing to
-	// operate, so the control leaves the DOM and with it the tab order.
-	if (!owns) return null;
+	}, [clearHighlight]);
 
 	return (
 		<FloatingToolbar

@@ -371,6 +371,21 @@ export const useActiveCheckpoint = (
 		if (region === null) return;
 		let frame = 0;
 		let settle = 0;
+		let settleArmedAt = 0;
+		let settleDelay = 0;
+		let settleLastEventAt = 0;
+		const onSettle = () => {
+			settle = 0;
+			const effectiveNow = Math.max(Date.now(), settleArmedAt + settleDelay);
+			const remaining = settleLastEventAt + ACTIVE_CUE_SETTLE_MS - effectiveNow;
+			if (remaining >= 1) {
+				settleArmedAt = effectiveNow;
+				settleDelay = Math.ceil(remaining);
+				settle = window.setTimeout(onSettle, settleDelay);
+				return;
+			}
+			syncRef.current();
+		};
 		const onScroll = () => {
 			if (frame === 0) {
 				frame = window.requestAnimationFrame(() => {
@@ -379,14 +394,17 @@ export const useActiveCheckpoint = (
 				});
 			}
 			/*
-			 * The trailing read: re-armed by every event, so it fires once the
+			 * The trailing read: extends the deadline on every event without
+			 * clearing/re-arming a timer per scroll tick, so it fires once the
 			 * stream goes idle. See ACTIVE_CUE_SETTLE_MS for the measurement.
 			 */
-			window.clearTimeout(settle);
-			settle = window.setTimeout(() => {
-				settle = 0;
-				syncRef.current();
-			}, ACTIVE_CUE_SETTLE_MS);
+			const now = Date.now();
+			settleLastEventAt = now;
+			if (settle === 0) {
+				settleArmedAt = now;
+				settleDelay = ACTIVE_CUE_SETTLE_MS;
+				settle = window.setTimeout(onSettle, settleDelay);
+			}
 		};
 		region.addEventListener("scroll", onScroll, { passive: true });
 		// The jump owns its actual landing, including a clamped or unchanged
@@ -403,13 +421,16 @@ export const useActiveCheckpoint = (
 				? null
 				: new ResizeObserver(onLayout);
 		resize?.observe(region);
+		// Re-read once after parent layout effects (e.g. initial tail-pin snap)
+		// finish so child-hosted rails reflect the landed scroll position.
+		syncRef.current();
 		return () => {
 			resize?.disconnect();
 			region.removeEventListener("scroll", onScroll);
 			region.removeEventListener("lo:transcript-layout", onLayout);
 			region.removeEventListener("lo:transcript-jump", onJump);
 			if (frame !== 0) window.cancelAnimationFrame(frame);
-			window.clearTimeout(settle);
+			if (settle !== 0) window.clearTimeout(settle);
 		};
 	}, [regionRef]);
 	/*

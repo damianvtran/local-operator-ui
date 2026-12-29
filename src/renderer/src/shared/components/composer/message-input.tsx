@@ -590,6 +590,10 @@ import {
 	activeModelForDefault,
 	writeModelDefaultSettings,
 } from "@features/chat/pickers/model-default-settings";
+import {
+	type ScrollToBottomStore,
+	useScrollToBottomSnapshot,
+} from "@shared/hooks/use-scroll-to-bottom";
 import { isNonTunnelCalloutRelevant } from "../../../../../shared/radient-org-mfa";
 import { NewChatHorizon } from "./new-chat-horizon";
 
@@ -1020,6 +1024,8 @@ export type MessageInputProps = {
 	messages: Message[];
 	currentJobId?: string | null;
 	onCancelJob?: (jobId: string) => void;
+	/** Ref-backed scroll-to-bottom store; isolates tail-boundary flips from re-rendering the composer. */
+	scrollToBottomStore?: ScrollToBottomStore;
 	isFarFromBottom?: boolean;
 	/** Keep Jump in the shelf when a host control occupies the floating strip. */
 	dockScrollToBottom?: boolean;
@@ -2159,6 +2165,43 @@ function shiftCaptureForQuoteEdit(
 	};
 }
 
+const NOOP_SCROLL_TO_BOTTOM = () => {};
+
+/**
+ * Isolated subscription boundary for `<ScrollToBottomButton>`.
+ *
+ * When a `ScrollToBottomStore` is supplied, crossing the 24px tail boundary or
+ * receiving new off-tail activity re-renders only this wrapper instead of
+ * prop-drilling through `SessionPanel` -> `ChatContent` -> `MessageInput`.
+ * Direct boolean props remain supported as a fallback for stories and hosts
+ * that manage the booleans directly.
+ */
+const SubscribedScrollToBottomButton = memo(
+	function SubscribedScrollToBottomButton({
+		store,
+		docked,
+		visible,
+		onClick,
+		hasNewActivity,
+	}: {
+		store?: ScrollToBottomStore;
+		docked: boolean;
+		visible: boolean;
+		onClick: () => void;
+		hasNewActivity: boolean;
+	}) {
+		const snapshot = useScrollToBottomSnapshot(store);
+		return (
+			<ScrollToBottomButton
+				docked={docked}
+				visible={store ? snapshot.isFarFromBottom : visible}
+				onClick={onClick}
+				hasNewActivity={store ? snapshot.hasNewActivity : hasNewActivity}
+			/>
+		);
+	},
+);
+
 /**
  * MessageInput component
  */
@@ -2184,6 +2227,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			currentJobId,
 			onCancelJob,
 			onComposerInput,
+			scrollToBottomStore,
 			isFarFromBottom = false,
 			dockScrollToBottom = false,
 			hasNewActivity = false,
@@ -2240,7 +2284,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		messageInputRenderCount.current += 1;
 		const reserveMetadata =
 			reserveConversationChrome && !sessionStatus?.withholdContext;
-		const scrollToBottom = scrollToBottomOverride ?? (() => {});
+		const scrollToBottom = scrollToBottomOverride ?? NOOP_SCROLL_TO_BOTTOM;
 		/*
 		 * The canonical session's cwd is the answer where there is one; the legacy
 		 * agent record is the fallback so the old backend path keeps its chip.
@@ -11424,7 +11468,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			!slash.open &&
 			!at.open &&
 			!skills.open && (
-				<ScrollToBottomButton
+				<SubscribedScrollToBottomButton
+					store={scrollToBottomStore}
 					docked={dockScrollToBottom}
 					visible={isFarFromBottom}
 					onClick={scrollToBottom}

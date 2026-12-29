@@ -11,18 +11,23 @@
  * the key it projected — otherwise the click is dropped silently. A wrong
  * navigation is the failure this guards; a lost click is acceptable.
  *
- * WHY IT MEASURES EVERY FRAME: a position-only shift (a sidebar collapse moves
- * the toolbar sideways without resizing it) is invisible to ResizeObserver and
- * to the page's own rectangle reporter. Only while the list is open, the hook
- * compares a signature; identical frames send nothing. A `stale_layout` refusal
- * gets four frame-spaced retries (~67 ms) and then idles; a real change resets
- * that budget, so a page that lands later is picked up by the next keystroke or
- * rect move rather than by a poll.
+ * REACTIVE PROJECTION (no idle rAF poll): while the list is open, projections
+ * run on mount, on prop/anchor changes, on `subscribeDeliveredContentRect`
+ * value updates (covering both late initial rects and position-only pane shifts
+ * such as sidebar collapse), on window focus/resize/scroll, and on root
+ * ResizeObserver/MutationObserver/color-scheme signals. Identical serialized
+ * signatures send nothing. A `stale_layout` refusal gets four frame-spaced
+ * retries (~67 ms) and then idles; a real change resets that budget, so a page
+ * that lands later is picked up by the next keystroke or rect move rather than
+ * by an idle poll.
  */
 
 import { readFontScaleFromDocument } from "@shared/themes/font-scale";
 import { useEffect, useRef } from "react";
-import { lastDeliveredContentRect } from "../hooks/use-browser-chrome";
+import {
+	lastDeliveredContentRect,
+	subscribeDeliveredContentRect,
+} from "../hooks/use-browser-chrome";
 import {
 	type AddressOverlayPost,
 	type AddressOverlayTheme,
@@ -163,21 +168,22 @@ function viewOf(input: AddressMirrorInput): AddressOverlayView {
 	};
 }
 
+const MAX_PENDING_RECT_RETRIES = 12;
+const MAX_TRANSIENT_ERROR_RETRIES = 3;
+
 export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 	const latest = useRef(input);
 	latest.current = input;
+	const scheduleTickRef = useRef<(() => void) | null>(null);
 
 	useEffect(() => {
 		/*
-		 * THE LOOP EXISTS ONLY WHILE THERE IS A VISIBLE LIST (the OOM this shape
-		 * fixes): the previous version scheduled `requestAnimationFrame` at the TOP
-		 * of `tick`, before asking whether the mirror was enabled or the list open,
-		 * so a renderer with the hook mounted and the list closed kept a frame loop
-		 * alive for the life of the surface. Under a synchronous RAF polyfill that
-		 * is unbounded recursion; in jsdom-heavy tests it accumulated until the
-		 * process died. Scheduling now happens only from a running tick, and the
-		 * effect itself is keyed on visibility and the bound tab, so closing the
-		 * list cancels the frame and sends the one hide.
+		 * REACTIVE PROJECTION (replaces the unconditional 60-120Hz rAF poll):
+		 * While the list is visible, projections run on mount, on input/anchor
+		 * prop changes, on window resize/scroll/focus, on root theme/dir/font
+		 * mutations, and during bounded retries after `stale_layout` or a
+		 * pending page rect. When idle with an unchanged signature, zero rAF
+		 * ticks and zero JSON.stringify serializations run.
 		 */
 		if (!input.enabled || !input.visible || input.tabId === null) return;
 		const port = addressOverlayPort();
@@ -203,6 +209,8 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 		 * exactly one invoke, and costs S2-on at most one skipped frame.
 		 */
 		let pending = false;
+		/** Whether another reactive trigger arrived while a projection was in flight. */
+		let dirtyWhilePending = false;
 		/** Bounded re-attempts after `stale_layout` (round-2 U11). The page being
 		 * hidden is a condition, but it can END (the view lands while the field is
 		 * still open). Four frame-spaced tries cover that handover without restoring
@@ -210,11 +218,25 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 		 * refusals the loop idles until the projection body changes. */
 		let staleAttempts = 0;
 		let forceProject = false;
+		let pendingRectRetries = 0;
+		let transientErrorRetries = 0;
+
 		const stop = (): void => {
 			stopped = true;
 			if (frame !== 0) cancelAnimationFrame(frame);
 			frame = 0;
 		};
+
+		const schedule = (): void => {
+			if (stopped) return;
+			if (pending) {
+				dirtyWhilePending = true;
+				return;
+			}
+			if (frame !== 0) return;
+			frame = requestAnimationFrame(tick);
+		};
+		scheduleTickRef.current = schedule;
 
 		const unsubscribe = port.onEvent((event) => {
 			if (!event || typeof event !== "object") return;
@@ -257,11 +279,47 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 		};
 		// A window that comes back from the background has a child that main hid on
 		// blur (the draft and the field row survive). Clearing the signature makes
-		// the next frame re-project instead of comparing equal to a hidden child.
+		// the next projection re-send instead of comparing equal to a hidden child.
 		const onWindowFocus = (): void => {
 			lastSignature = "";
+			schedule();
 		};
+		const onLayoutSignal = (): void => {
+			pendingRectRetries = 0;
+			schedule();
+		};
+		const unsubscribeRect = subscribeDeliveredContentRect(onLayoutSignal);
 		window.addEventListener("focus", onWindowFocus);
+		window.addEventListener("resize", onLayoutSignal, { passive: true });
+		window.addEventListener("scroll", onLayoutSignal, {
+			capture: true,
+			passive: true,
+		});
+		const resizeObserver =
+			typeof ResizeObserver !== "undefined"
+				? new ResizeObserver(onLayoutSignal)
+				: null;
+		resizeObserver?.observe(document.documentElement);
+		if (document.body) resizeObserver?.observe(document.body);
+		const mutationObserver =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(onLayoutSignal)
+				: null;
+		mutationObserver?.observe(document.documentElement, {
+			attributes: true,
+			attributeFilter: [
+				"class",
+				"data-theme",
+				"dir",
+				"style",
+				"data-font-scale",
+			],
+		});
+		const colorSchemeQuery =
+			typeof window.matchMedia === "function"
+				? window.matchMedia("(prefers-color-scheme: dark)")
+				: null;
+		colorSchemeQuery?.addEventListener?.("change", onLayoutSignal);
 
 		const tick = (): void => {
 			if (stopped) return;
@@ -269,16 +327,17 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 			const current = latest.current;
 			if (!current.enabled || !current.visible) return;
 			const tabId = current.tabId;
-			if (tabId === null) {
-				if (!stopped) frame = requestAnimationFrame(tick);
-				return;
-			}
+			if (tabId === null) return;
 			const delivered = lastDeliveredContentRect();
 			const anchor = current.anchor;
 			if (delivered === null || anchor === null || anchor.width <= 0) {
-				if (!stopped) frame = requestAnimationFrame(tick);
+				if (pendingRectRetries < MAX_PENDING_RECT_RETRIES) {
+					pendingRectRetries += 1;
+					schedule();
+				}
 				return;
 			}
+			pendingRectRetries = 0;
 			// Main's `sanitizeProjection` enforces exact `RECT_KEYS` (`x, y, width, height`)
 			// on `pageRect`; omit display-only fields such as `borderRadius`.
 			const pageRect = {
@@ -308,26 +367,28 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 				...(theme ? { theme } : {}),
 			};
 			if (pending) {
-				if (!stopped) frame = requestAnimationFrame(tick);
+				dirtyWhilePending = true;
 				return;
 			}
 			const signature = JSON.stringify(body);
 			if (!forceProject && signature === lastSignature) {
-				if (!stopped) frame = requestAnimationFrame(tick);
 				return;
 			}
 			/* A REAL change resets the budget even when it lands ON a forced retry:
 			   the signature differs from the refused body, so this is a new
 			   condition, not another attempt at the old one (round 3, U11 NIT). */
-			if (signature !== lastSignature)
+			if (signature !== lastSignature) {
 				staleAttempts = nextStaleAttempt({
 					attempts: staleAttempts,
 					refused: false,
 					signatureChanged: true,
 				}).attempts;
+				transientErrorRetries = 0;
+			}
 			forceProject = false;
 			lastSignature = signature;
 			pending = true;
+			dirtyWhilePending = false;
 			wasVisible = true;
 			const seq = nextAddressOverlaySeq();
 			projected = {
@@ -339,8 +400,16 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 				.project(payload)
 				.then((result) => {
 					pending = false;
+					if (stopped) return;
 					const answer = result as { accepted?: unknown; reason?: unknown };
-					if (!answer || answer.accepted !== false) return;
+					if (!answer || answer.accepted !== false) {
+						transientErrorRetries = 0;
+						if (dirtyWhilePending) {
+							dirtyWhilePending = false;
+							schedule();
+						}
+						return;
+					}
 					// A pane below the floor is a CONDITION, not a failure: stop asking (the
 					// answer cannot change without a resize) and let the field say so. Any
 					// anchor width change re-runs the effect and re-enables projection.
@@ -365,41 +434,87 @@ export function useAddressOverlayMirror(input: AddressMirrorInput): void {
 						});
 						staleAttempts = step.attempts;
 						forceProject = step.retry;
+						if (step.retry || dirtyWhilePending) {
+							dirtyWhilePending = false;
+							schedule();
+						}
 						return;
 					}
-					// Terminal refusals stop the loop; everything else (a stale frame, a
-					// layout race) is retried by the next frame.
+					// Terminal refusals stop the loop; transient refusals (a stale frame, a
+					// layout race) schedule a bounded re-check on the next frame.
 					if (isPermanentOverlayRefusal(answer.reason)) {
 						stop();
 						return;
 					}
-					if (answer.reason !== "stale_seq") lastSignature = "";
+					if (answer.reason !== "stale_seq") {
+						lastSignature = "";
+						if (transientErrorRetries < MAX_TRANSIENT_ERROR_RETRIES) {
+							transientErrorRetries += 1;
+							schedule();
+							return;
+						}
+					}
+					if (dirtyWhilePending) {
+						dirtyWhilePending = false;
+						schedule();
+					}
 				})
 				.catch(() => {
 					pending = false;
+					if (stopped) return;
 					// The port latches on the first "No handler registered" answer and
 					// then returns null, which is the observable "this launch has no S2
-					// channel". A reject for any other reason is retried next frame.
+					// channel". A reject for any other reason gets bounded retries.
 					if (addressOverlayPort() === null) {
 						stop();
 						return;
 					}
 					lastSignature = "";
+					if (
+						dirtyWhilePending ||
+						transientErrorRetries < MAX_TRANSIENT_ERROR_RETRIES
+					) {
+						dirtyWhilePending = false;
+						transientErrorRetries += 1;
+						schedule();
+					}
 				});
-			// The ONE scheduling point: a frame is queued only after a tick that is
-			// still eligible, so closing the list ends the loop with the effect.
-			if (!stopped && latest.current.visible)
-				frame = requestAnimationFrame(tick);
 		};
 
 		tick();
 		return () => {
+			if (scheduleTickRef.current === schedule) scheduleTickRef.current = null;
 			stop();
 			unsubscribe();
+			unsubscribeRect();
 			window.removeEventListener("focus", onWindowFocus);
+			window.removeEventListener("resize", onLayoutSignal);
+			window.removeEventListener("scroll", onLayoutSignal, { capture: true });
+			resizeObserver?.disconnect();
+			mutationObserver?.disconnect();
+			colorSchemeQuery?.removeEventListener?.("change", onLayoutSignal);
 			if (wasVisible) sendHide();
 		};
 	}, [input.enabled, input.visible, input.tabId]);
+
+	// Re-project reactively whenever visible input props or anchor coordinates
+	// change, without keeping a continuous rAF poll alive while idle.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: these input fields are the triggers; tick() reads latest.current.
+	useEffect(() => {
+		if (!input.enabled || !input.visible || input.tabId === null) return;
+		scheduleTickRef.current?.();
+	}, [
+		input.enabled,
+		input.visible,
+		input.tabId,
+		input.active,
+		input.rows,
+		input.noticeKind,
+		input.noticeText,
+		input.label,
+		input.anchor?.x,
+		input.anchor?.width,
+	]);
 
 	/*
 	 * DISMISSALS ARRIVE WHILE THE LIST IS NOT VISIBLE TOO (review round 1, R1-1).
