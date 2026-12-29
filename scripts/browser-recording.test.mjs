@@ -3633,3 +3633,40 @@ test("immediate abortAndEnd waits RECORD_START_STOP_SETTLE_MS before sending Pag
 		`expected >= ${mod.RECORD_START_STOP_SETTLE_MS}ms settle before abortAndEnd stop, got ${elapsedMs.toFixed(1)}ms`,
 	);
 });
+
+test("waitForScreenRecordingStartSettle re-refs its settle timer while actively awaited", async () => {
+	const dir = scratchDir();
+	const path = join(dir, "settle-re-ref.mp4");
+	const originalSetTimeout = globalThis.setTimeout;
+	let settleHandle = null;
+	globalThis.setTimeout = (...args) => {
+		const handle = originalSetTimeout(...args);
+		if (args[1] === mod.RECORD_START_STOP_SETTLE_MS) {
+			settleHandle = handle;
+		}
+		return handle;
+	};
+	try {
+		const { start, tabs } = fixture({
+			path,
+			handler: stream([Buffer.from("clip-bytes")]),
+		});
+		await start({ path });
+		assert.ok(settleHandle, "captured start-time settle timer");
+		assert.equal(
+			settleHandle.hasRef(),
+			false,
+			"idle un-stopped recording timer starts unref'd",
+		);
+		const waiting = mod.waitForScreenRecordingStartSettle(tabs.get("tab").id);
+		assert.equal(
+			settleHandle.hasRef(),
+			true,
+			"active waiter re-refs the settle timer so the event loop stays alive",
+		);
+		await waiting;
+		await mod.abortAndEnd(tabs.get("tab").id, "test_cleanup");
+	} finally {
+		globalThis.setTimeout = originalSetTimeout;
+	}
+});

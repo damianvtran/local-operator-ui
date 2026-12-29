@@ -352,9 +352,10 @@ function markScreenRecordingStart(webContentsId: number): void {
  * on `webContentsId`, then clear the tracked timestamp before sending
  * `Page.stopScreenRecording`.
  *
- * Uses the unref'd start-time settle timer for the default window so tests that
- * mock `setTimeout` without mocking `Date` advance cleanly; custom `settleMs`
- * overrides fall back to remaining wall-clock time.
+ * Uses the start-time settle timer for the default window (re-reffed while an
+ * active caller awaits it so Node's event loop stays alive, while un-stopped
+ * recordings remain unref'd); custom `settleMs` overrides fall back to
+ * remaining wall-clock time.
  */
 export async function waitForScreenRecordingStartSettle(
 	webContentsId: number,
@@ -368,6 +369,7 @@ export async function waitForScreenRecordingStartSettle(
 	const gate = screenRecordingSettle.get(webContentsId);
 	if (settleMs === RECORD_START_STOP_SETTLE_MS && gate) {
 		if (!gate.settled) {
+			gate.timer.ref?.();
 			await gate.promise;
 		}
 		if (screenRecordingStartedAt.get(webContentsId) === startedAt) {
@@ -378,8 +380,7 @@ export async function waitForScreenRecordingStartSettle(
 	const remaining = settleMs - (Date.now() - startedAt);
 	if (remaining > 0) {
 		await new Promise<void>((resolve) => {
-			const timer = setTimeout(resolve, remaining);
-			timer.unref?.();
+			setTimeout(resolve, remaining);
 		});
 	}
 	if (screenRecordingStartedAt.get(webContentsId) === startedAt) {
