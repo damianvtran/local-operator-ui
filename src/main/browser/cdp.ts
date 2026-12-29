@@ -865,9 +865,16 @@ export class CdpPool {
 	private disableBackgroundFocusEmulation(contents: CdpContents): void {
 		const hadLeftOn = this.focusEmulationLeftOn.delete(contents.id);
 		const hadBackground = this.backgroundFocusEmulation.delete(contents.id);
-		// Never send `enabled: false` while a transient `withFocusEmulation` is
-		// active: once `isBackgroundLive` is false, its own `finally` sends it.
-		if ((!hadLeftOn && !hadBackground) || this.isEmulatingFocus(contents.id)) {
+		// Defer only while a root-session `withFocusEmulation` is actively held:
+		// once `isBackgroundLive` is false, its own `finally` sends root
+		// `enabled: false`. Never defer for an earlier in-flight teardown
+		// (`focusEmulationClearing`) or a child-frame `{ sessionId }` hold, which
+		// would skip sending the trailing root `enabled: false` after a rapid
+		// `quiesce -> wake -> present` or while only a child frame holds focus.
+		if (
+			(!hadLeftOn && !hadBackground) ||
+			this.focusEmulation.has(`${contents.id}:`)
+		) {
 			return;
 		}
 		if (contents.isDestroyed() || !this.isAttached(contents.id)) {

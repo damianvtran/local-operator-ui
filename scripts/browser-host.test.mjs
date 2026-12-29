@@ -20494,6 +20494,154 @@ test("CdpPool suspendBackgroundFocusEmulation defers disable while withFocusEmul
 	}
 });
 
+test("CdpPool rapid quiesce -> wake -> present while first disable is in flight still sends trailing enabled:false and clears isEmulatingFocus", async () => {
+	const { CdpPool } = mod;
+	let backgroundLive = true;
+	const toggles = [];
+	let releaseFirstDisable = null;
+	const pool = new CdpPool({ isBackgroundLive: () => backgroundLive });
+	const wc = new FakeWebContents(9305);
+	wc.url = "https://rapid-race.example/";
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params, ...rest) => {
+		if (method === "Emulation.setFocusEmulationEnabled") {
+			toggles.push(params.enabled);
+			if (params.enabled === false && releaseFirstDisable) {
+				const gate = releaseFirstDisable;
+				releaseFirstDisable = null;
+				await gate;
+			}
+		}
+		return origSend(method, params, ...rest);
+	};
+	await pool.attach(wc);
+	assert.deepEqual(toggles, [true]);
+	toggles.length = 0;
+
+	try {
+		let finishFirstDisable;
+		releaseFirstDisable = new Promise((res) => {
+			finishFirstDisable = res;
+		});
+
+		// 1. Quiesce starts first enabled:false (held in flight -> focusEmulationClearing === 1).
+		backgroundLive = false;
+		pool.suspendBackgroundFocusEmulation(wc);
+		assert.deepEqual(toggles, [false]);
+		assert.equal(pool.isEmulatingFocus(wc.id), true);
+
+		// 2. Rapid acquire/wake while first disable is still in flight -> sends enabled:true.
+		backgroundLive = true;
+		const wakePromise = pool.wakeBackgroundFocusEmulation(wc);
+		assert.deepEqual(toggles, [false, true]);
+
+		// 3. Rapid setPresented(true) BEFORE first disable settles -> must STILL send
+		// trailing enabled:false rather than deferring on focusEmulationClearing > 0.
+		backgroundLive = false;
+		pool.reconcileFocusEmulation(wc, true);
+		assert.deepEqual(
+			toggles,
+			[false, true, false],
+			"rapid quiesce -> wake -> present must send trailing enabled:false",
+		);
+
+		finishFirstDisable();
+		const armed = await wakePromise;
+		await new Promise((res) => setImmediate(res));
+		assert.equal(armed, false);
+		assert.deepEqual(
+			toggles,
+			[false, true, false],
+			"post-await wake guard must not emit a duplicate enabled:false",
+		);
+		assert.equal(
+			pool.isEmulatingFocus(wc.id),
+			false,
+			"isEmulatingFocus settles back to false once all clears complete",
+		);
+	} finally {
+		await pool.close();
+	}
+});
+
+test("CdpPool child-frame withFocusEmulation does not defer root disable on reconcileFocusEmulation(true) or suspendBackgroundFocusEmulation", async () => {
+	const { CdpPool } = mod;
+	let backgroundLive = true;
+	const calls = [];
+	const pool = new CdpPool({ isBackgroundLive: () => backgroundLive });
+	const wc = new FakeWebContents(9306);
+	wc.url = "https://child-frame.example/";
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params, sessionId) => {
+		if (method === "Emulation.setFocusEmulationEnabled") {
+			calls.push({ enabled: params.enabled, sessionId: sessionId ?? "" });
+		}
+		return origSend(method, params, sessionId);
+	};
+	await pool.attach(wc);
+	assert.deepEqual(calls, [{ enabled: true, sessionId: "" }]);
+	calls.length = 0;
+
+	try {
+		// 1. reconcileFocusEmulation(wc, true) while child-frame session holds focus emulation.
+		await pool.withFocusEmulation(
+			wc,
+			async () => {
+				assert.deepEqual(calls, [{ enabled: true, sessionId: "child-1" }]);
+				backgroundLive = false;
+				pool.reconcileFocusEmulation(wc, true);
+				await new Promise((res) => setImmediate(res));
+				assert.deepEqual(
+					calls,
+					[
+						{ enabled: true, sessionId: "child-1" },
+						{ enabled: false, sessionId: "" },
+					],
+					"reconcileFocusEmulation(true) sends root enabled:false immediately even while child-frame session is active",
+				);
+			},
+			{ sessionId: "child-1" },
+		);
+		assert.deepEqual(calls, [
+			{ enabled: true, sessionId: "child-1" },
+			{ enabled: false, sessionId: "" },
+			{ enabled: false, sessionId: "child-1" },
+		]);
+		calls.length = 0;
+
+		// 2. suspendBackgroundFocusEmulation(wc) while child-frame session holds focus emulation.
+		backgroundLive = true;
+		assert.equal(await pool.wakeBackgroundFocusEmulation(wc), true);
+		calls.length = 0;
+		await pool.withFocusEmulation(
+			wc,
+			async () => {
+				assert.deepEqual(calls, [{ enabled: true, sessionId: "child-2" }]);
+				backgroundLive = false;
+				pool.suspendBackgroundFocusEmulation(wc);
+				await new Promise((res) => setImmediate(res));
+				assert.deepEqual(
+					calls,
+					[
+						{ enabled: true, sessionId: "child-2" },
+						{ enabled: false, sessionId: "" },
+					],
+					"suspendBackgroundFocusEmulation sends root enabled:false immediately even while child-frame session is active",
+				);
+			},
+			{ sessionId: "child-2" },
+		);
+		assert.deepEqual(calls, [
+			{ enabled: true, sessionId: "child-2" },
+			{ enabled: false, sessionId: "" },
+			{ enabled: false, sessionId: "child-2" },
+		]);
+		assert.equal(pool.isEmulatingFocus(wc.id), false);
+	} finally {
+		await pool.close();
+	}
+});
+
 test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/click/idle/revive, recording hold, takeOver/revokeHandOver, and non-waking methods", async () => {
 	const { BackgroundThrottleKeeper, CdpPool } = mod;
 	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
