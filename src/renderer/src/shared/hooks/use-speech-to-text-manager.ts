@@ -7,6 +7,9 @@ import {
 	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	desktopKeys,
+	getSettingsSnapshotEpoch,
+	nextSettingsEpoch,
+	stampSettingsSnapshot,
 } from "@shared/api/local-operator/desktop-hooks";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import {
@@ -182,22 +185,24 @@ const platformDefaultBinding = (): PushToTalkBinding =>
 let resolvedPushToTalk: PushToTalkBinding | null | undefined = undefined;
 
 /**
- * Bumped by every direct write of the binding (`setPushToTalkBinding`). A read
- * that started before the bump carries the value from BEFORE the write, so its
- * answer is dropped rather than allowed to undo the save that followed it.
- * A cleared write bumps it like any other write: a cleared save must not be
- * undone by a stale read that left before it.
+ * High-water mark on the shared monotonic settings epoch (`desktop-hooks.ts`).
+ *
+ * Bumped by every direct write (`setPushToTalkBinding`), direct refresh
+ * (`refreshPushToTalkBinding`), and applied `desktopKeys.settings` snapshot.
+ * Any cached or in-flight `settings.list` read whose request-start epoch is not
+ * strictly greater than `bindingEpoch` is ignored, preventing stale snapshots
+ * from overwriting newer writes or refreshes on mount / conversation switch.
  */
-let bindingGeneration = 0;
+let bindingEpoch = 0;
 
 /**
  * Live Voice Lock config resolved from the daemon settings registry beside
- * `keymap.push_to_talk`, with its own generation fence so Settings writes
- * apply immediately on the next dictation take without a stale read reverting
- * them.
+ * `keymap.push_to_talk`, with its own epoch high-water mark so Settings writes
+ * apply immediately on the next dictation take without a stale cached or
+ * in-flight read reverting them.
  */
 let resolvedVoiceLockConfig: VoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
-let voiceLockConfigGeneration = 0;
+let voiceLockEpoch = 0;
 let voiceLockConfigHydrated = false;
 
 /** Read the current cached Voice Lock dictation config. */
@@ -212,7 +217,7 @@ export const hasHydratedVoiceLockConfig = (): boolean =>
 export const setVoiceLockConfig = (
 	update: Partial<VoiceLockConfig>,
 ): VoiceLockConfig => {
-	voiceLockConfigGeneration += 1;
+	voiceLockEpoch = nextSettingsEpoch();
 	voiceLockConfigHydrated = true;
 	resolvedVoiceLockConfig = {
 		...resolvedVoiceLockConfig,
@@ -226,7 +231,7 @@ export const setVoiceLockConfig = (
  * Test seam only — production callers rely on `refreshPushToTalkBinding`.
  */
 export const resetVoiceLockConfigForTest = (): void => {
-	voiceLockConfigGeneration += 1;
+	voiceLockEpoch = nextSettingsEpoch();
 	voiceLockConfigHydrated = false;
 	resolvedVoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
 };
@@ -267,7 +272,7 @@ function applyPushToTalkValue(raw: unknown): void {
  * a read does.
  */
 export const setPushToTalkBinding = (raw: unknown): void => {
-	bindingGeneration += 1;
+	bindingEpoch = nextSettingsEpoch();
 	applyPushToTalkValue(raw);
 };
 
@@ -295,16 +300,17 @@ let pushToTalkRefreshAgain = false;
  */
 function applySpeechSettingsSnapshot(
 	settings: BackendSettings | undefined,
-	generation: number,
-	voiceLockGen: number,
+	readEpoch: number,
 ): void {
 	const rows = Array.isArray(settings?.settings) ? settings.settings : null;
 	if (!rows) return;
 	const row = rows.find((setting) => setting.key === "keymap.push_to_talk");
-	if (generation === bindingGeneration) {
+	if (readEpoch > bindingEpoch) {
+		bindingEpoch = readEpoch;
 		applyPushToTalkValue(row?.value);
 	}
-	if (voiceLockGen === voiceLockConfigGeneration) {
+	if (readEpoch > voiceLockEpoch) {
+		voiceLockEpoch = readEpoch;
 		resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
 		voiceLockConfigHydrated = true;
 	}
@@ -319,13 +325,12 @@ export const refreshPushToTalkBinding = async (): Promise<void> => {
 		try {
 			do {
 				pushToTalkRefreshAgain = false;
-				const generation = bindingGeneration;
-				const voiceLockGen = voiceLockConfigGeneration;
+				const readEpoch = nextSettingsEpoch();
 				try {
 					const settings = await desktopResult<BackendSettings>({
 						op: "settings.list",
 					});
-					applySpeechSettingsSnapshot(settings, generation, voiceLockGen);
+					applySpeechSettingsSnapshot(settings, readEpoch);
 				} catch {
 					/* Keep the last resolution (see the doc above). */
 				}
@@ -792,28 +797,45 @@ export const useSpeechToTextManager = (
 		},
 		client,
 	);
-	const fetchGenRef = useRef({
-		binding: bindingGeneration,
-		voiceLock: voiceLockConfigGeneration,
-	});
-	const wasFetchingRef = useRef(false);
-	if (settingsQuery.isFetching && !wasFetchingRef.current) {
-		fetchGenRef.current = {
-			binding: bindingGeneration,
-			voiceLock: voiceLockConfigGeneration,
-		};
-	}
-	wasFetchingRef.current = settingsQuery.isFetching;
 
+	// Apply shared `desktopKeys.settings` snapshots strictly in causal epoch
+	// order. Reading `dataUpdatedAt` and `fetchStatus` opts this observer into
+	// TanStack Query's tracked-property notifications when `structuralSharing`
+	// returns an unchanged `data` reference after a fresh refetch, ensuring the
+	// updated WeakMap epoch is always observed (even within the same millisecond).
 	const settingsData = settingsQuery.data;
+	const stampedEpoch =
+		settingsQuery.dataUpdatedAt >= 0 && settingsQuery.fetchStatus !== undefined
+			? getSettingsSnapshotEpoch(settingsData)
+			: undefined;
 	useEffect(() => {
 		if (!provided || !settingsData) return;
-		applySpeechSettingsSnapshot(
-			settingsData,
-			fetchGenRef.current.binding,
-			fetchGenRef.current.voiceLock,
-		);
-	}, [provided, settingsData]);
+		if (stampedEpoch !== undefined) {
+			applySpeechSettingsSnapshot(settingsData, stampedEpoch);
+			return;
+		}
+		// Direct `queryClient.setQueryData(desktopKeys.settings, ...)` seeds in
+		// tests have no queryFn start epoch: hydrate only fields that have not yet
+		// been written or refreshed, and stamp the payload so remounts stay inert.
+		const rows = Array.isArray(settingsData.settings)
+			? settingsData.settings
+			: null;
+		if (!rows) return;
+		if (bindingEpoch === 0 || voiceLockEpoch === 0) {
+			const seedEpoch = nextSettingsEpoch();
+			stampSettingsSnapshot(settingsData, seedEpoch);
+			const row = rows.find((setting) => setting.key === "keymap.push_to_talk");
+			if (bindingEpoch === 0) {
+				bindingEpoch = seedEpoch;
+				applyPushToTalkValue(row?.value);
+			}
+			if (voiceLockEpoch === 0) {
+				voiceLockEpoch = seedEpoch;
+				resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
+				voiceLockConfigHydrated = true;
+			}
+		}
+	}, [provided, settingsData, stampedEpoch]);
 
 	// Reconsider a surface whose capability arrived after mount. The handler's
 	// own gate, not an account read elsewhere in the app, decides eligibility.

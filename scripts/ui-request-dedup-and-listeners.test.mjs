@@ -109,6 +109,7 @@ const deferred = () => {
 globalThis.__modelsMock = {
 	listProvidersCalls: 0,
 	listModelsCalls: 0,
+	createClientImpl: null,
 	listProvidersImpl: async () => ({ result: { providers: [] } }),
 	listModelsImpl: async () => ({ result: { models: [] } }),
 };
@@ -156,6 +157,10 @@ const bundle = await build({
 				SpeechToTextPriority,
 				resolvePushToTalkBinding,
 				setPushToTalkBinding,
+				refreshPushToTalkBinding,
+				getVoiceLockConfig,
+				setVoiceLockConfig,
+				resetVoiceLockConfigForTest,
 			} from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";
 			export { GeneralLanguageSetting } from "./src/renderer/src/features/settings/components/language-dialog";
 		`,
@@ -197,6 +202,9 @@ const bundle = await build({
 						return {
 							contents: `
 								export function createLocalOperatorClient(baseUrl) {
+									if (globalThis.__modelsMock.createClientImpl) {
+										return globalThis.__modelsMock.createClientImpl(baseUrl);
+									}
 									return {
 										models: {
 											listProviders: () => {
@@ -264,6 +272,10 @@ const {
 	SpeechToTextPriority,
 	resolvePushToTalkBinding,
 	setPushToTalkBinding,
+	refreshPushToTalkBinding,
+	getVoiceLockConfig,
+	setVoiceLockConfig,
+	resetVoiceLockConfigForTest,
 	GeneralLanguageSetting,
 } = mod;
 const React = await import("react");
@@ -284,6 +296,7 @@ const resetModelsMock = () => {
 	useModelsStore.getState().reset();
 	globalThis.__modelsMock.listProvidersCalls = 0;
 	globalThis.__modelsMock.listModelsCalls = 0;
+	globalThis.__modelsMock.createClientImpl = null;
 	globalThis.__modelsMock.listProvidersImpl = async () => ({
 		result: { providers: [{ id: "openai", name: "OpenAI" }] },
 	});
@@ -350,26 +363,32 @@ test("concurrent fetchModels calls coalesce onto one providers + models flight",
 	assert.equal(globalThis.__modelsMock.listModelsCalls, 1);
 });
 
-test("force=true supersedes a stale non-forced flight and coalesces concurrent forced calls", async () => {
+test("force=true supersedes a stale non-forced flight and runs a bounded trailing refresh for mid-flight forced calls", async () => {
 	resetModelsMock();
 	const staleProviders = deferred();
-	const freshProviders = deferred();
+	const forcedProviders1 = deferred();
+	const forcedProviders2 = deferred();
 	let callNumber = 0;
 
 	globalThis.__modelsMock.listProvidersImpl = () => {
 		callNumber += 1;
-		return callNumber === 1 ? staleProviders.promise : freshProviders.promise;
+		if (callNumber === 1) return staleProviders.promise;
+		if (callNumber === 2) return forcedProviders1.promise;
+		return forcedProviders2.promise;
 	};
-	globalThis.__modelsMock.listModelsImpl = async () => ({
-		result: {
-			models: [
-				{
-					id: callNumber === 1 ? "stale-model" : "fresh-model",
-					provider: "openai",
-				},
-			],
-		},
-	});
+	globalThis.__modelsMock.listModelsImpl = async () => {
+		const modelId =
+			callNumber === 1
+				? "stale-model"
+				: callNumber === 2
+					? "pre-login-model"
+					: "post-login-model";
+		return {
+			result: {
+				models: [{ id: modelId, provider: "openai" }],
+			},
+		};
+	};
 
 	const staleFlight = useModelsStore
 		.getState()
@@ -377,32 +396,76 @@ test("force=true supersedes a stale non-forced flight and coalesces concurrent f
 	const forcedA = useModelsStore
 		.getState()
 		.fetchModels("http://localhost:1111", true);
-	const forcedB = useModelsStore
-		.getState()
-		.fetchModels("http://localhost:1111", true);
 	const trailingNonForced = useModelsStore
 		.getState()
 		.fetchModels("http://localhost:1111", false);
+	// Two forced refreshes arrive while forcedA is on the wire (e.g. provider
+	// login or `ollama pull` completing mid-flight): they coalesce into ONE
+	// trailing forced refresh so post-mutation freshness is never dropped.
+	const forcedB = useModelsStore
+		.getState()
+		.fetchModels("http://localhost:1111", true);
+	const forcedC = useModelsStore
+		.getState()
+		.fetchModels("http://localhost:1111", true);
 
 	assert.notEqual(forcedA, staleFlight);
-	assert.equal(forcedB, forcedA);
 	assert.equal(trailingNonForced, forcedA);
+	assert.notEqual(forcedB, forcedA);
+	assert.equal(forcedC, forcedB);
 	assert.equal(globalThis.__modelsMock.listProvidersCalls, 2);
 
-	// Resolve forced refresh first, then let the superseded stale fetch finish.
-	freshProviders.resolve({ result: { providers: [{ id: "openai" }] } });
+	// Resolve first forced flight -> triggers the single trailing follow-up.
+	forcedProviders1.resolve({ result: { providers: [{ id: "openai" }] } });
 	await forcedA;
-	assert.deepEqual(
-		useModelsStore.getState().models.map((model) => model.id),
-		["fresh-model"],
+	await new Promise((resolve) => realSetTimeout(resolve, 0));
+	assert.equal(
+		globalThis.__modelsMock.listProvidersCalls,
+		3,
+		"mid-flight forced refreshes must schedule exactly one trailing follow-up",
 	);
 
+	// Resolve trailing forced refresh -> both forcedB and forcedC observe
+	// post-mutation models.
+	forcedProviders2.resolve({ result: { providers: [{ id: "openai" }] } });
+	await Promise.all([forcedB, forcedC]);
+	assert.deepEqual(
+		useModelsStore.getState().models.map((model) => model.id),
+		["post-login-model"],
+	);
+
+	// Late completion of the superseded non-forced flight must not clobber.
 	staleProviders.resolve({ result: { providers: [{ id: "stale" }] } });
 	await staleFlight;
 	assert.deepEqual(
 		useModelsStore.getState().models.map((model) => model.id),
-		["fresh-model"],
+		["post-login-model"],
 		"a superseded non-forced flight must not overwrite a newer forced refresh",
+	);
+});
+
+test("a synchronous throw before the first await in fetchModels does not wedge inFlightFetches", async () => {
+	resetModelsMock();
+	globalThis.__modelsMock.createClientImpl = () => {
+		throw new Error("sync client construction failure");
+	};
+
+	await useModelsStore.getState().fetchModels("http://localhost:1111");
+	assert.equal(useModelsStore.getState().isLoading, false);
+	assert.equal(
+		useModelsStore.getState().error,
+		"sync client construction failure",
+	);
+
+	// The next fetch for the same baseUrl must NOT be wedged on the failed entry.
+	globalThis.__modelsMock.createClientImpl = null;
+	await useModelsStore.getState().fetchModels("http://localhost:1111");
+	assert.equal(globalThis.__modelsMock.listProvidersCalls, 1);
+	assert.equal(useModelsStore.getState().isInitialized, true);
+	assert.equal(useModelsStore.getState().error, null);
+	assert.deepEqual(
+		useModelsStore.getState().models.map((model) => model.id),
+		["gpt-4o"],
 	);
 });
 
@@ -871,4 +934,177 @@ test("providerless useSpeechToTextManager (mini view) still hydrates push-to-tal
 		code: "ControlRight",
 		label: "Right-Control",
 	});
+});
+
+test("useSpeechToTextManager never lets stale cached or pre-write in-flight settings.list overwrite newer writes or refreshes", async (t) => {
+	let servedPtt = "alt-right-hold";
+	const servedVoiceLockMode = "off";
+	let holdNextSettings = null;
+	let settingsCalls = 0;
+
+	globalThis.__desktopTransport = async (request) => {
+		if (request.op === "settings.list") {
+			settingsCalls += 1;
+			const snapshot = {
+				sections: [],
+				settings: [
+					{ key: "keymap.push_to_talk", value: servedPtt },
+					{ key: "stt.voice_lock.mode", value: servedVoiceLockMode },
+					{ key: "stt.voice_lock.sensitivity", value: "standard" },
+				],
+			};
+			if (holdNextSettings) {
+				const gate = holdNextSettings;
+				holdNextSettings = null;
+				await gate.promise;
+			}
+			return snapshot;
+		}
+		return { sections: [], settings: [] };
+	};
+
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+		},
+	});
+	client.setQueryData(desktopKeys.capabilities, {
+		desktop_available: true,
+		features: { settings: 1 },
+	});
+
+	const ComposerStub = ({ sessionId }) => {
+		useSpeechToTextManager(
+			`conv:${sessionId}`,
+			SpeechToTextPriority.MESSAGE_INPUT,
+			{ start: () => {}, stop: () => {} },
+			() => true,
+		);
+		return h("div", { "data-session": sessionId });
+	};
+
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		client.clear();
+		setPushToTalkBinding("alt-right-hold");
+		resetVoiceLockConfigForTest();
+	});
+
+	// Initial load caches `alt-right-hold` + `stt.voice_lock.mode: "off"`.
+	await act(async () => {
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(ComposerStub, { key: "s1", sessionId: "s1" }),
+			),
+		);
+	});
+	await flushMicrotasks();
+	assert.equal(settingsCalls, 1);
+	assert.deepEqual(resolvePushToTalkBinding(), {
+		code: "AltRight",
+		label: "Right-Option",
+	});
+	assert.equal(getVoiceLockConfig().mode, "off");
+	assert.equal(getVoiceLockConfig().sensitivity, "standard");
+
+	// Scenario 1: direct local writes followed by conversation switch within
+	// staleTime must NOT revert to the cached desktopKeys.settings payload.
+	setPushToTalkBinding("ctrl-left-hold");
+	setVoiceLockConfig({ mode: "voiceprint", sensitivity: "strict" });
+	await act(async () => {
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(ComposerStub, { key: "s2", sessionId: "s2" }),
+			),
+		);
+	});
+	await flushMicrotasks();
+	assert.equal(settingsCalls, 1);
+	assert.deepEqual(resolvePushToTalkBinding(), {
+		code: "ControlLeft",
+		label: "Left-Control",
+	});
+	assert.equal(getVoiceLockConfig().mode, "voiceprint");
+	assert.equal(getVoiceLockConfig().sensitivity, "strict");
+
+	// Scenario 2: an in-flight settings.list started by another reader
+	// (e.g. useOpenPrefetch) BEFORE a direct write must NOT clobber the write
+	// even if a composer mounts mid-flight.
+	await act(async () => {
+		root.render(h(QueryClientProvider, { client }, null));
+	});
+	client.removeQueries({ queryKey: desktopKeys.settings });
+	const preWriteGate = deferred();
+	holdNextSettings = preWriteGate;
+	const prefetch = client.prefetchQuery(backendSettingsQueryOptions());
+	assert.equal(settingsCalls, 2);
+
+	setPushToTalkBinding("none");
+	setVoiceLockConfig({ mode: "first_speaker", sensitivity: "strict" });
+	await act(async () => {
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(ComposerStub, { key: "s3", sessionId: "s3" }),
+			),
+		);
+	});
+	preWriteGate.resolve();
+	await prefetch;
+	await flushMicrotasks();
+	assert.equal(
+		resolvePushToTalkBinding(),
+		null,
+		"pre-write in-flight settings.list must not clobber a cleared binding",
+	);
+	assert.equal(getVoiceLockConfig().mode, "first_speaker");
+	assert.equal(getVoiceLockConfig().sensitivity, "strict");
+
+	// Scenario 3: a direct refreshPushToTalkBinding() updates the binding, and
+	// switching conversations within staleTime must NOT revert it to the older
+	// cached desktopKeys.settings snapshot.
+	servedPtt = "ctrl-right-hold";
+	await refreshPushToTalkBinding();
+	assert.deepEqual(resolvePushToTalkBinding(), {
+		code: "ControlRight",
+		label: "Right-Control",
+	});
+	await act(async () => {
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(ComposerStub, { key: "s4", sessionId: "s4" }),
+			),
+		);
+	});
+	await flushMicrotasks();
+	assert.deepEqual(
+		resolvePushToTalkBinding(),
+		{ code: "ControlRight", label: "Right-Control" },
+		"remounting within staleTime after refreshPushToTalkBinding must keep the refreshed binding",
+	);
+
+	// Scenario 4 (structuralSharing): a subsequent fresh refetch returning
+	// deeply identical values to the cached payload still carries the newer
+	// request-start epoch and updates cleanly.
+	servedPtt = "alt-right-hold";
+	await act(async () => {
+		await client.invalidateQueries({ queryKey: desktopKeys.settings });
+	});
+	await flushMicrotasks();
+	assert.deepEqual(resolvePushToTalkBinding(), {
+		code: "AltRight",
+		label: "Right-Option",
+	});
+	assert.equal(getVoiceLockConfig().mode, "off");
 });

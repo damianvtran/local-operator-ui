@@ -12,7 +12,7 @@
  */
 
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
-import { useQuery } from "@tanstack/react-query";
+import { replaceEqualDeep, useQuery } from "@tanstack/react-query";
 import { DESKTOP_REFUSAL_CODE } from "../../../../../shared/desktop-contract";
 import { retryDesktopQuery } from "./backend-error";
 import {
@@ -109,6 +109,46 @@ export const desktopKeys = {
  */
 export const BACKEND_SETTINGS_STALE_TIME = 10_000;
 
+let settingsEpoch = 0;
+const settingsSnapshotEpoch = new WeakMap<BackendSettings, number>();
+
+/**
+ * Advance and return the global monotonic settings-freshness epoch.
+ *
+ * Shared by `backendSettingsQueryOptions().queryFn` (captured at request start)
+ * and direct local speech-settings writers (`setPushToTalkBinding`,
+ * `setVoiceLockConfig`, `refreshPushToTalkBinding`) so an older cached or
+ * in-flight `settings.list` snapshot can never overwrite a newer write or
+ * refresh.
+ */
+export function nextSettingsEpoch(): number {
+	settingsEpoch += 1;
+	return settingsEpoch;
+}
+
+/**
+ * Stamp a `BackendSettings` payload with the request-start epoch it reflects.
+ * Never downgrades an existing higher epoch on a structurally shared reference.
+ */
+export function stampSettingsSnapshot(
+	data: BackendSettings | undefined,
+	epoch: number,
+): void {
+	if (!data || typeof data !== "object") return;
+	const existing = settingsSnapshotEpoch.get(data) ?? 0;
+	if (epoch > existing) {
+		settingsSnapshotEpoch.set(data, epoch);
+	}
+}
+
+/** Return the request-start epoch stamped on a `BackendSettings` payload, if any. */
+export function getSettingsSnapshotEpoch(
+	data: BackendSettings | undefined,
+): number | undefined {
+	if (!data || typeof data !== "object") return undefined;
+	return settingsSnapshotEpoch.get(data);
+}
+
 /**
  * Canonical TanStack Query options for reading the daemon settings registry.
  *
@@ -119,7 +159,34 @@ export const BACKEND_SETTINGS_STALE_TIME = 10_000;
 export function backendSettingsQueryOptions() {
 	return {
 		queryKey: desktopKeys.settings,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		queryFn: async () => {
+			const startedAtEpoch = nextSettingsEpoch();
+			const data = await desktopResult<BackendSettings>({
+				op: "settings.list",
+			});
+			stampSettingsSnapshot(data, startedAtEpoch);
+			return data;
+		},
+		// Preserve TanStack Query's default structural sharing for React renders,
+		// while carrying the newer request-start epoch onto a reused reference when
+		// a later refetch returns deeply identical payload values.
+		structuralSharing: (oldData: unknown, newData: unknown) => {
+			const shared = replaceEqualDeep(oldData, newData);
+			if (
+				shared &&
+				typeof shared === "object" &&
+				newData &&
+				typeof newData === "object"
+			) {
+				const freshEpoch = settingsSnapshotEpoch.get(
+					newData as BackendSettings,
+				);
+				if (freshEpoch !== undefined) {
+					stampSettingsSnapshot(shared as BackendSettings, freshEpoch);
+				}
+			}
+			return shared;
+		},
 		staleTime: BACKEND_SETTINGS_STALE_TIME,
 	} as const;
 }
