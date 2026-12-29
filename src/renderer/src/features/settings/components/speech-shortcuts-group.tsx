@@ -1,8 +1,4 @@
-import {
-	type BackendSettings,
-	desktopResult,
-} from "@shared/api/local-operator/desktop-api";
-import { desktopKeys } from "@shared/api/local-operator/desktop-hooks";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/desktop-hooks";
 import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import { t } from "@shared/i18n";
 import { useQuery } from "@tanstack/react-query";
@@ -31,10 +27,8 @@ export function SpeechShortcutsGroup({
 	const { client, provided } = useOptionalQueryClient();
 	const settings = useQuery(
 		{
-			queryKey: desktopKeys.settings,
-			queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+			...backendSettingsQueryOptions(),
 			enabled: provided,
-			staleTime: 10_000,
 		},
 		client,
 	);

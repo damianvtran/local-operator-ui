@@ -162,6 +162,8 @@ const bundle = await build({
 				setVoiceLockConfig,
 				resetVoiceLockConfigForTest,
 			} from "./src/renderer/src/shared/hooks/use-speech-to-text-manager";
+			export { BUSY_DEFAULT_STALE_TIME } from "./src/renderer/src/features/chat/composer-send-key";
+			export { SpeechShortcutsGroup } from "./src/renderer/src/features/settings/components/speech-shortcuts-group";
 			export { GeneralLanguageSetting } from "./src/renderer/src/features/settings/components/language-dialog";
 		`,
 		resolveDir: process.cwd(),
@@ -276,6 +278,8 @@ const {
 	getVoiceLockConfig,
 	setVoiceLockConfig,
 	resetVoiceLockConfigForTest,
+	BUSY_DEFAULT_STALE_TIME,
+	SpeechShortcutsGroup,
 	GeneralLanguageSetting,
 } = mod;
 const React = await import("react");
@@ -1107,4 +1111,218 @@ test("useSpeechToTextManager never lets stale cached or pre-write in-flight sett
 		label: "Right-Option",
 	});
 	assert.equal(getVoiceLockConfig().mode, "off");
+});
+
+test("Probe 1D: ChatPage parent busyDefaultQuery refetch propagates stamped epoch to mounted useSpeechToTextManager", async (t) => {
+	let servedPtt = "alt-right-hold";
+	let servedVoiceLockMode = "off";
+	let settingsCalls = 0;
+
+	globalThis.__desktopTransport = async (request) => {
+		if (request.op === "settings.list") {
+			settingsCalls += 1;
+			return {
+				sections: [],
+				settings: [
+					{ key: "delivery.busy_default", value: "steer" },
+					{ key: "keymap.push_to_talk", value: servedPtt },
+					{ key: "stt.voice_lock.mode", value: servedVoiceLockMode },
+					{ key: "stt.voice_lock.sensitivity", value: "standard" },
+				],
+			};
+		}
+		return { sections: [], settings: [] };
+	};
+
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+		},
+	});
+	client.setQueryData(desktopKeys.capabilities, {
+		desktop_available: true,
+		features: { settings: 1 },
+	});
+
+	let triggerParentRefetch = null;
+	const ChildComposer = () => {
+		useSpeechToTextManager(
+			"chat-composer",
+			SpeechToTextPriority.MESSAGE_INPUT,
+			{ start: () => {}, stop: () => {} },
+			() => true,
+		);
+		return h("div", { "data-child-composer": "true" });
+	};
+	const ChatPageParent = ({ mountChild }) => {
+		// Exact ChatPage `busyDefaultQuery` observer shape mounted before child.
+		const busyDefaultQuery = useQuery({
+			...backendSettingsQueryOptions(),
+			queryKey: desktopKeys.settings,
+			enabled: true,
+			staleTime: BUSY_DEFAULT_STALE_TIME,
+		});
+		triggerParentRefetch = () => busyDefaultQuery.refetch();
+		return h("div", null, mountChild ? h(ChildComposer) : null);
+	};
+
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		client.clear();
+		setPushToTalkBinding("alt-right-hold");
+		resetVoiceLockConfigForTest();
+	});
+
+	// Parent mounts first so its observer owns the initial settings.list fetch.
+	await act(async () => {
+		root.render(
+			h(
+				QueryClientProvider,
+				{ client },
+				h(ChatPageParent, { mountChild: true }),
+			),
+		);
+	});
+	await flushMicrotasks();
+	assert.equal(settingsCalls, 1);
+	assert.deepEqual(resolvePushToTalkBinding(), {
+		code: "AltRight",
+		label: "Right-Option",
+	});
+	assert.equal(getVoiceLockConfig().mode, "off");
+
+	// External config change followed by parent busyDefaultQuery refetch must
+	// stamp the refreshed payload so mounted useSpeechToTextManager updates.
+	servedPtt = "ctrl-left-hold";
+	servedVoiceLockMode = "voiceprint";
+	await act(async () => {
+		await triggerParentRefetch();
+	});
+	await flushMicrotasks();
+	assert.equal(settingsCalls, 2);
+	assert.deepEqual(resolvePushToTalkBinding(), {
+		code: "ControlLeft",
+		label: "Left-Control",
+	});
+	assert.equal(getVoiceLockConfig().mode, "voiceprint");
+});
+
+test("Probe 1E: Settings -> Chat navigation carries stamped settings.list to useSpeechToTextManager without an extra fetch", async (t) => {
+	let servedPtt = "alt-right-hold";
+	let servedVoiceLockMode = "off";
+	let servedSensitivity = "standard";
+	let settingsCalls = 0;
+
+	globalThis.__desktopTransport = async (request) => {
+		if (request.op === "settings.list") {
+			settingsCalls += 1;
+			return {
+				sections: [],
+				settings: [
+					{
+						key: "keymap.start_recording",
+						section: "shortcuts",
+						label: "Start recording",
+						description: "Start recording",
+						type: "string",
+						scope: "live",
+						default: "primary+shift+s",
+						value: "primary+shift+s",
+						is_default: true,
+					},
+					{
+						key: "keymap.push_to_talk",
+						section: "shortcuts",
+						label: "Push to talk",
+						description: "Push to talk",
+						type: "string",
+						scope: "live",
+						default: "alt-right-hold",
+						value: servedPtt,
+						is_default: servedPtt === "alt-right-hold",
+					},
+					{ key: "stt.voice_lock.mode", value: servedVoiceLockMode },
+					{ key: "stt.voice_lock.sensitivity", value: servedSensitivity },
+				],
+			};
+		}
+		return { sections: [], settings: [] };
+	};
+
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: 0, refetchOnWindowFocus: false },
+		},
+	});
+	client.setQueryData(desktopKeys.capabilities, {
+		desktop_available: true,
+		features: { settings: 1 },
+	});
+
+	const ChatComposer = () => {
+		useSpeechToTextManager(
+			"chat-nav-composer",
+			SpeechToTextPriority.MESSAGE_INPUT,
+			{ start: () => {}, stop: () => {} },
+			() => true,
+		);
+		return h("div", { "data-route": "chat" });
+	};
+
+	const container = document.createElement("div");
+	document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		client.clear();
+		setPushToTalkBinding("alt-right-hold");
+		resetVoiceLockConfigForTest();
+	});
+
+	// 1. Start in Chat so bindingEpoch > 0 and voiceLockEpoch > 0 are hydrated.
+	await act(async () => {
+		root.render(h(QueryClientProvider, { client }, h(ChatComposer)));
+	});
+	await flushMicrotasks();
+	assert.equal(settingsCalls, 1);
+	assert.deepEqual(resolvePushToTalkBinding(), {
+		code: "AltRight",
+		label: "Right-Option",
+	});
+	assert.equal(getVoiceLockConfig().mode, "off");
+
+	// 2. Navigate to Settings (unmounting Chat), invalidate cache, and let
+	// SpeechShortcutsGroup own the settings.list refetch with updated values.
+	servedPtt = "meta-left-hold";
+	servedVoiceLockMode = "first_speaker";
+	servedSensitivity = "strict";
+	client.removeQueries({ queryKey: desktopKeys.settings });
+	await act(async () => {
+		root.render(h(QueryClientProvider, { client }, h(SpeechShortcutsGroup)));
+	});
+	await flushMicrotasks();
+	assert.equal(settingsCalls, 2);
+
+	// 3. Navigate back to Chat within the 10s staleTime: 0 extra settings.list
+	// calls, and useSpeechToTextManager hydrates the stamped Settings payload.
+	await act(async () => {
+		root.render(h(QueryClientProvider, { client }, h(ChatComposer)));
+	});
+	await flushMicrotasks();
+	assert.equal(
+		settingsCalls,
+		2,
+		"navigating from Settings back to Chat within staleTime must reuse the cached settings.list payload",
+	);
+	assert.deepEqual(resolvePushToTalkBinding(), {
+		code: "MetaLeft",
+		label: "Left-Command",
+	});
+	assert.equal(getVoiceLockConfig().mode, "first_speaker");
+	assert.equal(getVoiceLockConfig().sensitivity, "strict");
 });

@@ -129,8 +129,7 @@ export async function saveImmediateLanguageValue(options: {
 	);
 	try {
 		await options.queryClient.fetchQuery({
-			queryKey: backendSettingsKeys.all,
-			queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+			...backendSettingsQueryOptions(),
 			staleTime: 0,
 			retry: false,
 		});

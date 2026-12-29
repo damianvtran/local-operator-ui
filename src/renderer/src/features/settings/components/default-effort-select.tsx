@@ -10,8 +10,8 @@ import {
 	specUnresolved,
 } from "@features/chat/session-status/session-model";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
-import type { BackendSettings } from "@shared/api/local-operator/desktop-api";
 import {
+	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
@@ -129,10 +129,8 @@ export const DefaultEffortSelect: FC<DefaultEffortSelectProps> = ({
 	 * of the same registry.
 	 */
 	const settingsQuery = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: supported,
-		staleTime: 10_000,
 	});
 
 	/*

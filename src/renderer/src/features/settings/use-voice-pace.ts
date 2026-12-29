@@ -22,6 +22,7 @@ import type {
 } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
+	backendSettingsQueryOptions,
 	desktopFeatureState,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
@@ -78,10 +79,8 @@ export function useVoicePace(): VoicePace {
 	const capabilities = useDesktopCapabilities();
 	const served = desktopFeatureState(capabilities.data, "tts") === "enabled";
 	const query = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: served,
-		staleTime: 10_000,
 	});
 	const rows = query.data?.settings;
 	const paceRow = rows?.find((row) => row.key === PACE_SETTING_KEY);

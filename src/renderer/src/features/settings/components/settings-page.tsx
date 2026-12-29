@@ -86,15 +86,14 @@ import {
 	settingsRefusalSentence,
 } from "@features/agent-messages/agent-messages-settings-model";
 import { useAgentMessages } from "@features/agent-messages/use-agent-messages";
-import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
+	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import { LANGUAGE_SETTING_KEY } from "@shared/i18n";
 import { useQuery } from "@tanstack/react-query";
 import type { AgentMessagesStatus } from "../../../../../shared/agent-messages-contract";
-import type { BackendSettings } from "../../../../../shared/desktop-contract";
 import { consentBridge } from "../../../shared/analytics/use-telemetry-consent";
 import { hasElectronLocationTransport } from "../../../shared/api/local-operator/location-api";
 import {
@@ -120,10 +119,7 @@ import {
 } from "../settings-panels";
 import { type SettingsPanelId, panelForSection } from "../settings-target";
 import { AppUpdatesSection } from "./app-updates-section";
-import {
-	BackendSettingsSection,
-	backendSettingsKeys,
-} from "./backend-settings-section";
+import { BackendSettingsSection } from "./backend-settings-section";
 import { ComputerSettingsSection } from "./computer-settings-section";
 import { DefaultEffortSelect } from "./default-effort-select";
 import { ImportSettingsSection } from "./import-settings-section";
@@ -715,10 +711,8 @@ export const SettingsPage: FC = () => {
 		"settings",
 	);
 	const settingsRegistryQuery = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: settingsFeatureEnabled,
-		staleTime: 10_000,
 	});
 	const searchIndex = useSettingsSearchIndex({
 		registry: settingsRegistryQuery.data,

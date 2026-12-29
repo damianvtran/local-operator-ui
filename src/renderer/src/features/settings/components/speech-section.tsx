@@ -44,13 +44,11 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  */
 
 import { pairingCardCopy } from "@shared/api/local-operator/backend-error";
-import type {
-	BackendSetting,
-	BackendSettings,
-} from "@shared/api/local-operator/desktop-api";
+import type { BackendSetting } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	type DesktopFeatureState,
+	backendSettingsQueryOptions,
 	desktopFeatureState,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
@@ -80,7 +78,6 @@ import {
 	draftFromSetting,
 	editOutcome,
 } from "./backend-settings-drafts";
-import { backendSettingsKeys } from "./backend-settings-section";
 import { InfoGrid, InfoItem, SettingsSection } from "./settings-section";
 import { SpeechProviderSetting } from "./speech-provider-setting";
 import { VoiceKeepReadingSetting } from "./voice-keep-reading-setting";
@@ -190,10 +187,8 @@ export const SpeechSection: FC<SpeechSectionProps> = ({
 	 * between the two destinations never sees two answers about one registry.
 	 */
 	const settingsQuery = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: state === "ready",
-		staleTime: 10_000,
 	});
 
 	const pathsQuery = useSpeechPaths(state === "ready");
