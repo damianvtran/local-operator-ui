@@ -23,15 +23,22 @@ const {
 );
 
 test("the same recipe fades on admission, with a clear sidebar and per-surface overrides", () => {
-	for (const [theme, type] of [
-		["matrix", "rain"],
-		["palenight", "stars"],
+	for (const [theme, type, draftOpacity, chatOpacity] of [
+		["matrix", "rain", 60, 30],
+		["palenight", "stars", 35, 8],
 	]) {
 		const draft = resolveBackdrop({}, "newChat", theme);
 		const chat = resolveBackdrop({}, "chat", theme);
 		assert.equal(draft.source.effect.type, type);
 		assert.equal(draft.source, chat.source);
-		assert.ok(draft.opacity > chat.opacity && chat.opacity > 0);
+		assert.equal(draft.opacity, draftOpacity);
+		assert.equal(chat.opacity, chatOpacity);
+		const saved = {
+			newChat: { source: { kind: "theme" }, opacity: 17 },
+			chat: { source: { kind: "theme" }, opacity: 0 },
+		};
+		assert.equal(resolveBackdrop(saved, "newChat", theme).opacity, 17);
+		assert.equal(resolveBackdrop(saved, "chat", theme).opacity, 0);
 		assert.equal(resolveBackdrop({}, "sidebar", theme).source.kind, "none");
 		const off = { source: { kind: "none" }, opacity: 0 };
 		assert.deepEqual(resolveBackdrop({ chat: off }, "chat", theme), off);

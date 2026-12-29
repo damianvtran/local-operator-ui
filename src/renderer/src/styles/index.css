@@ -4071,6 +4071,59 @@ html[data-glass~="sidebar"]
 	background-repeat: no-repeat;
 }
 
+/* The dock already uses both pseudo-elements for its material. Its static
+ * editor lets these two anchor to the positioned outer dock instead. Trace
+ * the actual lower corners, fading the light before it can turn into a
+ * frame or be mistaken for a focus indicator. */
+@media (forced-colors: none) {
+	html:is(
+			[data-theme="neon"],
+			[data-theme="cyberpunk"],
+			[data-theme="tron"],
+			[data-theme="synthwave"]
+		)
+		.composer-dock {
+		& > .composer-dock-editor::before,
+		& > .composer-dock-editor::after {
+			content: "";
+			position: absolute;
+			pointer-events: none;
+			inset-inline: 0;
+			bottom: 0;
+			height: var(--composer-dock-radius);
+			border: 2px solid var(--lo-accent);
+			border-top: none;
+			border-radius: 0 0 var(--composer-dock-radius) var(--composer-dock-radius);
+			opacity: 0.86;
+		}
+
+		& > .composer-dock-editor::after {
+			mask-image: linear-gradient(
+				transparent 2px,
+				black calc(var(--composer-dock-radius) - 2px)
+			);
+		}
+
+		& > .composer-dock-editor::before {
+			/* Chromium clips a masked blur to its box. Blur only the rounded
+			 * bottom border behind the shell so the light can spill past both
+			 * corners and fade below the dock without a rectangular cutoff. */
+			z-index: -2;
+			bottom: -3px;
+			border-inline: 0;
+			border-bottom-width: 4px;
+			filter: blur(4px);
+		}
+
+		&.composer-dock-compact > .composer-dock-editor::before {
+			/* The compact band has only 4px for the glow to fade away. */
+			bottom: 0;
+			border-bottom-width: 2px;
+			filter: blur(1.5px);
+		}
+	}
+}
+
 /* No drop halo under translucent glass — a dark blur bleeds muddy grey over
  * the translucent canvas backing. */
 html[data-glass~="pane"] .composer-dock::before,

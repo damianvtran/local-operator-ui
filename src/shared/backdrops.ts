@@ -137,7 +137,9 @@ export function resolveBackdrop(
 	const splash = target === "newChat";
 	switch (themeName) {
 		case "matrix":
-			return { source: rain, opacity: override?.opacity ?? (splash ? 40 : 8) };
+			// The trail already dims each glyph. Keep it visible behind messages
+			// without changing the shared rain effect or custom backgrounds.
+			return { source: rain, opacity: override?.opacity ?? (splash ? 60 : 30) };
 		case "palenight":
 			return { source: stars, opacity: override?.opacity ?? (splash ? 35 : 8) };
 		default:
