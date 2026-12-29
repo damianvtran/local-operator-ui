@@ -201,6 +201,17 @@ interface Recording {
 	/** Why the clip ended, when something other than the caller decided: the byte
 	 * cap sets `"max_bytes"` before it finalises. */
 	stopReason?: "stop" | "max_duration" | "max_bytes";
+	/** Background liveness hold spanning the recording's lifetime so long clips
+	 * on unpresented tabs stay unthrottled past the idle grace window. */
+	releaseLiveness?: () => void;
+}
+
+/** Idempotently releases the background liveness hold owned by `recording`. */
+function releaseRecordingLiveness(recording: Recording): void {
+	const release = recording.releaseLiveness;
+	if (!release) return;
+	recording.releaseLiveness = undefined;
+	release();
 }
 
 /**
@@ -1190,6 +1201,7 @@ function settle(
 		clearTimeout(recording.timer);
 		recording.timer = undefined;
 	}
+	releaseRecordingLiveness(recording);
 	// An aborted recording has already written its own tombstone (or none); a
 	// finalize that lands after the abort must not speak for the tab again.
 	if (recording.aborted) return;
@@ -1650,6 +1662,37 @@ export async function recordStart(
 		engine: quality,
 		...(hq ? { encoder: hq } : {}),
 	};
+	const releaseLiveness = await ctx.liveness?.acquire(contents);
+	if (entry.cancelled) {
+		releaseLiveness?.();
+		reservations.delete(reservation);
+		if (started) {
+			await endReplaced({
+				cdp: ctx.cdp,
+				contents,
+				width: measured?.width,
+				height: measured?.height,
+				viewportToken,
+				encoder: hq,
+			});
+		} else if (size && viewportToken) {
+			await clearViewport(ctx.cdp, contents, viewportToken);
+		}
+		if (entry.cancelReason === PROMPT_DISCARD_REASON)
+			throw new BrowserHostError(
+				"owner_refused",
+				"a password manager's prompt appeared in that tab, so the recording was discarded rather than handing you its pixels; nothing was saved, and the tab is still yours",
+				{ reason: "record_aborted", detail: PROMPT_DISCARD_REASON },
+			);
+		throw new BrowserHostError(
+			"internal",
+			"that browser tab was released while the recording was starting; nothing was saved. Use 'open' with a URL to get a new tab.",
+			{ reason: "record_failed" },
+		);
+	}
+	const prior = recordings.get(id);
+	if (prior) releaseRecordingLiveness(prior);
+	recording.releaseLiveness = releaseLiveness;
 	recordings.set(id, recording);
 	// The entry now carries the slot; the reservation has done its job.
 	reservations.delete(reservation);
@@ -1829,6 +1872,7 @@ export function abortRecording(
 		// `send -> forget -> dropCaptures` finds no recording to abort again (review
 		// m2).
 		recordings.delete(webContentsId);
+		releaseRecordingLiveness(recording);
 		// A detach or close drops the session's emulation with it, but a replace or
 		// a document refusal keeps the tab, and a later capture must not inherit a
 		// size nobody asked for. Best effort on this synchronous path: the promise

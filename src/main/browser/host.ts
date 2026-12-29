@@ -29,7 +29,7 @@ import type {
 	BrowserActionContext,
 	HostFacts,
 } from "./actions/context";
-import { requesterOf, sessionIdOf } from "./actions/context";
+import { requesterOf, sessionIdOf, stringParam } from "./actions/context";
 import * as downloadActions from "./actions/download";
 import { withOriginGate } from "./actions/gate";
 import * as geometryActions from "./actions/geometry";
@@ -356,6 +356,20 @@ const CDP_ACTIONS: ReadonlySet<string> = new Set([
 	"record_start",
 ]);
 
+/**
+ * Tab-scoped methods that operate only on main-process buffers or teardown/no-op
+ * state without touching the renderer compositor, so they must never wake a
+ * quiesced background tab.
+ */
+const NON_WAKING_TAB_METHODS: ReadonlySet<string> = new Set([
+	"close",
+	"retitle",
+	"logs",
+	"network_read",
+	"network_clear",
+	"network_stop",
+]);
+
 /** The methods that address one tab and therefore take that tab's command lane. */
 const TAB_SCOPED: ReadonlySet<string> = new Set([
 	"goto",
@@ -583,6 +597,10 @@ export interface BrowserHostOptions {
 	 * (`actions/recording-encoder-host.ts`). Absent in a test or a story: `high` is
 	 * then refused `record_quality_unavailable` and `standard` is unaffected. */
 	recordingEncoder?: BrowserActionContext["recordingEncoder"];
+	/** Lease-based background throttling & focus-emulation liveness controller
+	 * (`view-presentation.ts`). Optional so test contexts without a keeper run
+	 * unchanged. */
+	liveness?: BrowserActionContext["liveness"];
 	/** The clock and timer behind the agent presence overlay and the human/agent
 	 * arbiter. Defaults to the real ones; a test hands in a fake to drive holds
 	 * and idle timeouts without waiting for them. */
@@ -808,6 +826,7 @@ export class BrowserHost implements BrowserActionContext {
 	readonly ownership: BrowserActionContext["ownership"];
 	readonly downloads: BrowserActionContext["downloads"];
 	readonly recordingEncoder?: BrowserActionContext["recordingEncoder"];
+	readonly liveness?: BrowserActionContext["liveness"];
 	/** `BrowserActionContext.presence`: what the actions tell the overlay. */
 	readonly presence: ActionPresence;
 	/** The per-tab protection windows; the registry owns them because the registry
@@ -896,6 +915,7 @@ export class BrowserHost implements BrowserActionContext {
 		this.ownership = options.ownership;
 		this.downloads = options.downloads;
 		this.recordingEncoder = options.recordingEncoder;
+		this.liveness = options.liveness;
 		this.log = options.log;
 		this.onChanged = options.onChanged;
 		// See the field's doc comment: an arrow in a class-property initialiser is
@@ -1301,22 +1321,39 @@ export class BrowserHost implements BrowserActionContext {
 		// than that for a caller with no owner proof, which passes it on the
 		// handle alone; `authorized` treats every other caller as carrying no
 		// turn, and refuses its acting commands under a takeover all the same.
-		if (tab)
+		if (tab) {
 			this.presenceController.authorized(
 				tab,
 				method,
 				params,
 				this.drives(tab, params, requestId),
 			);
+			// A new chat turn passed through `authorized()` can automatically end a
+			// human Take Over; sync background liveness eligibility before acquiring
+			// a lease so the first post-takeover command wakes the tab cleanly.
+			if (tab.owner === "agent" && !this.presenceController.takenOver(tab)) {
+				this.liveness?.setEligible(tab.view.webContents, true);
+			}
+		}
 		// A url-less `open` resumes a tab where it stands: nothing happens on the
 		// page, so there is nothing to present.
 		const presented =
 			tab && (method !== "open" || actuates(method, params))
 				? this.presenceController.begin(tab, method, params)
 				: false;
+		const shouldLease =
+			tab !== null &&
+			(method === "open"
+				? Boolean(stringParam(params, "url"))
+				: !NON_WAKING_TAB_METHODS.has(method));
+		let releaseLease: (() => void) | undefined;
 		try {
+			if (shouldLease && tab) {
+				releaseLease = await this.liveness?.acquire(tab.view.webContents);
+			}
 			return await this.performAuthorized(method, params, requestId);
 		} finally {
+			releaseLease?.();
 			this.presenceController.finishActuation(params);
 			if (tab && presented) this.presenceController.end(tab);
 		}
@@ -3543,7 +3580,13 @@ export class BrowserHost implements BrowserActionContext {
 		// rather than by every token a tab has ever had.
 		this.dropReceipt(tabId);
 		this.registry.handOver(tabId, sessionId);
-		if (record) startLogCapture(record.view.webContents.id);
+		if (record) {
+			this.liveness?.setEligible(
+				record.view.webContents,
+				record.owner === "agent",
+			);
+			startLogCapture(record.view.webContents.id);
+		}
 		this.onChanged();
 		return this.chromeState();
 	}
@@ -3568,6 +3611,9 @@ export class BrowserHost implements BrowserActionContext {
 		// at ~500 ms). Taking over ends the window now. An agent command already
 		// in flight keeps its own gate until it returns, as it always did.
 		void this.registry.windows.end(tabId);
+		// Immediately quiesce background liveness before detaching CDP so a
+		// human-taken-over tab never stays unthrottled in the background.
+		this.liveness?.setEligible(record.view.webContents, false);
 		// Detach the CDP debugger while preserving the log ring so no debugger
 		// session stays attached while the person interacts with a page or
 		// security verification; `resumeAgent` + subsequent CDP actions re-attach.
@@ -3582,6 +3628,10 @@ export class BrowserHost implements BrowserActionContext {
 		const record = this.registry.get(tabId);
 		if (!record || !this.presenceController.resume(record))
 			throw new Error("Only a tab an agent is using can be resumed.");
+		this.liveness?.setEligible(
+			record.view.webContents,
+			record.owner === "agent",
+		);
 		this.onChanged();
 		return this.chromeState();
 	}
@@ -3590,9 +3640,13 @@ export class BrowserHost implements BrowserActionContext {
 		const record = this.registry.get(tabId);
 		this.dropReceipt(tabId);
 		this.registry.revokeHandOver(tabId);
-		// Returning ownership to the user also releases the CDP attachment and
-		// log capture so the user tab is indistinguishable from a normal tab.
-		if (record) void this.cdp.detach(record.view.webContents.id);
+		// Returning ownership to the user also quiesces background liveness and
+		// releases the CDP attachment and log capture so the user tab behaves
+		// identically to a normal user tab.
+		if (record) {
+			this.liveness?.setEligible(record.view.webContents, false);
+			void this.cdp.detach(record.view.webContents.id);
+		}
 		this.onChanged();
 		return this.chromeState();
 	}

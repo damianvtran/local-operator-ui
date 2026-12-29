@@ -3,6 +3,7 @@ import type { CdpPool } from "../cdp";
 import type { DownloadArmer } from "../downloads";
 import type { OwnershipLedger } from "../ownership";
 import type { TabRecord, TabRegistry } from "../registry";
+import type { BackgroundLiveness } from "../view-presentation";
 import type { ArmedWindows } from "./armed-window";
 import type { RecordingEncoderService } from "./recording-hq";
 
@@ -89,6 +90,10 @@ export interface BrowserActionContext {
 	 * it, disarms when the action returns, exactly as before the answer could
 	 * come early. */
 	readonly windows?: ArmedWindows;
+	/** Lease-based background throttling & focus-emulation liveness controller
+	 * (`view-presentation.ts`). Optional so test contexts without a keeper run
+	 * unchanged. */
+	readonly liveness?: BackgroundLiveness;
 	/** Put a line in the app's log. Never model-facing. */
 	readonly log: (message: string) => void;
 	/** Ask the chrome surface to re-render (tabs changed, a prompt moved). */
