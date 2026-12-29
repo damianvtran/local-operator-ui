@@ -8,18 +8,14 @@ import {
 	MAX_BACKDROP_BYTES,
 } from "@shared/store/backdrops";
 import { Wallpaper } from "lucide-react";
-import { Suspense, lazy, useState } from "react";
+import { Suspense, useContext, useState } from "react";
 import type { BackdropProposal } from "../../settings/components/backdrop-dialog";
+import { BackdropEditorContext } from "../../settings/components/backdrop-editor-context";
 import type { TranscriptImage } from "./transcript-reducer";
 import {
 	type AttachmentScope,
 	fetchAttachmentBlob,
 } from "./use-attachment-url";
-
-const Editor = lazy(async () => ({
-	default: (await import("../../settings/components/backdrop-dialog"))
-		.BackdropDialog,
-}));
 
 /** A transcript can supply bytes already carried inline, or a digest issued
  * by the existing session-scoped media relay. Do not turn model-authored paths
@@ -64,9 +60,11 @@ export function BackdropAction({
 	opacity?: number;
 }) {
 	useI18nLocale();
+	const Editor = useContext(BackdropEditorContext);
 	const [proposal, setProposal] = useState<BackdropProposal>();
 	const [loading, setLoading] = useState(false);
 	const [result, setResult] = useState<"failed" | "applied">();
+	if (!Editor) return null;
 	const open = async () => {
 		setLoading(true);
 		setResult(undefined);

@@ -2,11 +2,8 @@ import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
-import { Suspense, lazy, useState } from "react";
-
-const BackdropDialog = lazy(async () => ({
-	default: (await import("./backdrop-dialog")).BackdropDialog,
-}));
+import { Suspense, useState } from "react";
+import { LazyBackdropDialog } from "./backdrop-dialog-lazy";
 
 export function BackdropSetting() {
 	useI18nLocale();
@@ -41,7 +38,7 @@ export function BackdropSetting() {
 			</Button>
 			{open && (
 				<Suspense fallback={null}>
-					<BackdropDialog onClose={() => setOpen(false)} />
+					<LazyBackdropDialog onClose={() => setOpen(false)} />
 				</Suspense>
 			)}
 		</div>

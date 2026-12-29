@@ -1,4 +1,5 @@
 import { useMediaQuery } from "@shared/hooks/use-media-query";
+import { cn } from "@shared/lib/utils";
 import { useBackdropURL, useBackdrops } from "@shared/store/backdrops";
 import { useSavedAppearance } from "@shared/themes/use-resolved-appearance";
 import { type ReactNode, memo, useEffect, useRef } from "react";
@@ -119,6 +120,12 @@ function Loop({ url, still }: { url: string; still: boolean }) {
 	);
 }
 
+// React 18 drops an unknown boolean prop. Set the native inert attribute
+// on mount so decoration can never become a keyboard stop or media target.
+function markInert(node: HTMLDivElement | null) {
+	node?.setAttribute("inert", "");
+}
+
 /**
  * One non-interactive layer behind the content of a relative, isolated
  * surface. Used in both Appearance previews and the live chat. The parent
@@ -127,7 +134,8 @@ function Loop({ url, still }: { url: string; still: boolean }) {
 export function BackdropLayer({
 	backdrop,
 	mediaUrl,
-}: { backdrop: Backdrop; mediaUrl?: string }) {
+	transition = false,
+}: { backdrop: Backdrop; mediaUrl?: string; transition?: boolean }) {
 	const { source, opacity } = backdrop;
 	const saved = useBackdropURL(
 		!mediaUrl && source.kind === "media" ? source.id : undefined,
@@ -172,8 +180,14 @@ export function BackdropLayer({
 				source.kind === "effect" ? source.effect.type : source.type
 			}
 			aria-hidden="true"
-			inert
-			className="pointer-events-none absolute inset-0 -z-10 overflow-hidden select-none motion-safe:transition-opacity motion-safe:duration-1000 motion-safe:ease-in-out"
+			ref={markInert}
+			className={cn(
+				"pointer-events-none absolute inset-0 -z-10 overflow-hidden select-none",
+				// Only the workspace changes screens. The visibility slider in
+				// Settings must track the pointer immediately in both previews.
+				transition &&
+					"motion-safe:transition-opacity motion-safe:duration-1000 motion-safe:ease-in-out",
+			)}
 			style={{ opacity: opacity / 100 }}
 		>
 			{content}
@@ -192,5 +206,5 @@ export const WorkspaceBackdrop = memo(function WorkspaceBackdrop({
 		savedBase ?? appearance.themeName,
 	);
 	if (backdrop.source.kind === "none") return null;
-	return <BackdropLayer backdrop={backdrop} />;
+	return <BackdropLayer backdrop={backdrop} transition />;
 });

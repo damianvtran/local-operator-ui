@@ -35,6 +35,15 @@ export function mountBackdropEffect(
 	let frame = 0;
 	let inView = false;
 
+	// Canvas2D in the desktop renderer can resolve the literal "currentColor"
+	// to black. Read the concrete token on *this* canvas (a preview can have
+	// a different palette from the window). Keep style reads off the frame path.
+	const accent = () => {
+		const style = window.getComputedStyle(canvas);
+		return style.getPropertyValue("--lo-accent").trim() || style.color;
+	};
+	let ink = color ?? accent();
+
 	function rain(ctx: CanvasRenderingContext2D) {
 		const columns = Math.min(180, Math.ceil(width / (size * 1.25)));
 		ctx.font = `${size * 0.88}px ui-monospace, monospace`;
@@ -48,13 +57,17 @@ export function mountBackdropEffect(
 			const distance =
 				elapsed * (40 + noise(seed + 2) * 66) + noise(seed + 3) * period;
 			const head = distance % period;
-			const leadingCell = Math.floor(distance / size);
+			// Stagger the glyph changes along each trail instead of flashing
+			// a whole column together every time the head moves one cell.
+			const phase = distance / size;
 			for (let row = 0; row < length; row++) {
 				const y = head - row * size;
 				if (y < 0) break;
 				if (y > height + size) continue;
-				const character = noise(column * 4099 + leadingCell - row);
-				ctx.globalAlpha = row === 0 ? 1 : 0.72 * (1 - row / length) ** 1.5;
+				const character = noise(
+					column * 4099 + row * 73 + Math.floor(phase / (1 + row / 2)),
+				);
+				ctx.globalAlpha = row === 0 ? 1 : 0.85 * (1 - row / length) ** 1.2;
 				ctx.fillText(
 					alphabet[Math.floor(character * alphabet.length)],
 					x,
@@ -84,8 +97,7 @@ export function mountBackdropEffect(
 	function paint() {
 		if (!context || !width || !height) return;
 		context.clearRect(0, 0, width, height);
-		// In a scoped theme preview, the accent is the preview's own.
-		context.fillStyle = color ?? "currentColor";
+		context.fillStyle = ink;
 		if (type === "rain") rain(context);
 		else stars(context);
 	}
@@ -126,6 +138,18 @@ export function mountBackdropEffect(
 		schedule();
 	}
 
+	// A still frame must also respond when the user switches themes. Observe
+	// the preview host even when its "current" option removes data-theme.
+	const palette = color
+		? null
+		: new window.MutationObserver(() => {
+				ink = accent();
+				paint();
+			});
+	const options = { attributes: true, attributeFilter: ["data-theme"] };
+	palette?.observe(document.documentElement, options);
+	const preview = canvas.closest("[data-backdrop-preview]");
+	if (preview) palette?.observe(preview, options);
 	const resizeObserver = new ResizeObserver(resize);
 	const visibility = new IntersectionObserver(([entry]) => {
 		inView = entry.isIntersecting;
@@ -136,6 +160,7 @@ export function mountBackdropEffect(
 	document.addEventListener("visibilitychange", schedule);
 	resize();
 	return () => {
+		palette?.disconnect();
 		resizeObserver.disconnect();
 		visibility.disconnect();
 		document.removeEventListener("visibilitychange", schedule);

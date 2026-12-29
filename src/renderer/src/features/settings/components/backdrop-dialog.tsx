@@ -450,6 +450,8 @@ export function BackdropDialog({
 							<div className={cn("flex items-center gap-2")}>
 								<Checkbox
 									id={bothId}
+									hitArea="comfortable"
+									className={cn("-my-1.5 pointer-coarse:-my-3")}
 									checked={both}
 									onCheckedChange={(value) => setBoth(value === true)}
 								/>
@@ -493,6 +495,8 @@ export function BackdropDialog({
 									<div className={cn("flex items-center gap-2")}>
 										<Checkbox
 											id={tileId}
+											hitArea="comfortable"
+											className={cn("-my-1.5 pointer-coarse:-my-3")}
 											checked={draft.tile}
 											onCheckedChange={(value) =>
 												patch({ tile: value === true })
