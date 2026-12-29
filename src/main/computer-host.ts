@@ -330,6 +330,16 @@ const VOICE_LIVE_PROBE_TRANSIENT_RETRY_DELAY_MS = 120;
 /** Maximum attempts per `fetchVoiceLiveSupport` call (initial request + at most one transient retry). */
 const VOICE_LIVE_PROBE_MAX_ATTEMPTS = 2;
 /**
+ * Longest a press waits for its own live-support probe before deciding on the cached
+ * last-known reading (stale-while-revalidate). A healthy loopback probe answers in
+ * milliseconds; under host load it can stall for its whole per-attempt timeout
+ * (2 attempts + retry delay = ~6.1 s — the 2026-12-29 14:19 run waited 6.256 s before
+ * the live stream even began), which is time the operator already spent speaking. Past
+ * this budget the cached reading decides and the same probe keeps running: its outcome
+ * still refreshes the cache and logs a failure.
+ */
+const VOICE_LIVE_PROBE_PRESS_BUDGET_MS = 400;
+/**
  * Loopback peer-uid refusals that are transient for our OWN client. The daemon answers `503`
  * when the uid lookup errors or times out and `403` when the lookup cannot yet see the
  * socket's owner (an fd/exec still in flight — reported as "not owned by uid"). Both mean
@@ -2395,6 +2405,8 @@ export interface ComputerHostManagerOptions {
 	thinkingFallbackDelayMs?: number;
 	/** Optional override for the 10 s `verifying` live-cue recovery watchdog (used in tests). */
 	voiceVerifyingWatchdogMs?: number;
+	/** Optional override for the press probe budget (used in tests). */
+	voiceLiveProbePressBudgetMs?: number;
 	/** Optional override for the 120 s assistant reply timeout (used in tests). */
 	assistantReplyTimeoutMs?: number;
 	/** Optional override for bounded session ensure retry backoffs (used in tests). */
@@ -2697,6 +2709,7 @@ export class ComputerHostManager {
 	/** Last time a self-dismissing live outcome note (`refused`) was posted. */
 	private voiceOutcomeNoteAtMs = 0;
 	private readonly voiceVerifyingWatchdogMs: number;
+	private readonly voiceLiveProbePressBudgetMs: number;
 	private voiceVerifyingWatchdogTimer: ReturnType<typeof setTimeout> | null =
 		null;
 	private voiceVerifyingWatchdogBindingId: string | null = null;
@@ -2756,6 +2769,8 @@ export class ComputerHostManager {
 		this.liveFlushDrainMs = options.liveFlushDrainMs;
 		this.voiceVerifyingWatchdogMs =
 			options.voiceVerifyingWatchdogMs ?? VOICE_VERIFYING_WATCHDOG_MS;
+		this.voiceLiveProbePressBudgetMs =
+			options.voiceLiveProbePressBudgetMs ?? VOICE_LIVE_PROBE_PRESS_BUDGET_MS;
 		this.installedAppDirs = options.installedAppDirs;
 		this.healthMonitorIntervalMs = options.healthMonitorIntervalMs ?? 15_000;
 		this.residentLeaseTtlS =
@@ -5898,24 +5913,47 @@ export class ComputerHostManager {
 		};
 
 		try {
-			// Only explicit, owned presses reach here. Overlap the bounded, read-only
-			// probe with the same create=true bind both modes need; an ambient status
-			// poll still cannot create a session. No slot, WS or mic before both gates.
-			const [probe, bound] = await Promise.all([
-				needsProbe ? this.fetchVoiceLiveSupport(relay, signal) : null,
-				this.leaseManager.bindSessionOnce(bindingId, signal, true, {
-					onRetryStateChange,
-				}),
-			]);
+			// Only explicit, owned presses reach here. Overlap the read-only probe with the
+			// same create=true bind both modes need; an ambient status poll still cannot
+			// create a session. No slot, WS or mic before both gates.
+			//
+			// The press never waits out a probe timeout: it waits at most the press budget
+			// for its own probe and otherwise decides on the cached last-known reading
+			// (stale-while-revalidate — see `probeVoiceLiveForPress`).
+			const probeStartedAt = performance.now();
+			let probeVoid = false;
+			const probe = needsProbe
+				? this.probeVoiceLiveForPress(
+						relay,
+						signal,
+						probeStartedAt,
+						() => probeVoid,
+					)
+				: null;
+			const bound = await this.leaseManager.bindSessionOnce(
+				bindingId,
+				signal,
+				true,
+				{ onRetryStateChange },
+			);
 			if (signal.aborted || this.voiceOwner !== owner) return off;
 			if (!bound) return await failedStartup();
 			// Bind may have refreshed the relay on a 401. A declaration and active
 			// slot from the previous authority cannot be used with the new lease.
-			const info =
-				probe &&
-				(relay.url !== bound.relay.url || relay.token !== bound.relay.token)
-					? await this.fetchVoiceLiveSupport(bound.relay, signal)
-					: probe;
+			const relayChanged =
+				relay.url !== bound.relay.url || relay.token !== bound.relay.token;
+			// The old authority's probe no longer speaks for this press; its outcome is
+			// dropped, and a fresh probe against the bound relay shares the same budget.
+			if (relayChanged) probeVoid = true;
+			const info = !probe
+				? null
+				: relayChanged
+					? await this.probeVoiceLiveForPress(
+							bound.relay,
+							signal,
+							probeStartedAt,
+						)
+					: await probe;
 			if (
 				signal.aborted ||
 				this.voiceOwner !== owner ||
@@ -5926,26 +5964,6 @@ export class ComputerHostManager {
 				)
 			)
 				return off;
-			if (info) {
-				this.voiceLiveProbeEpoch += 1;
-				this.voiceLiveProbeNextAllowedAtMs =
-					this.now() +
-					(info.liveSupported !== null
-						? VOICE_LIVE_PROBE_TTL_MS
-						: VOICE_LIVE_PROBE_RETRY_MS);
-				if (info.liveSupported !== null) {
-					this.applyVoiceLiveSupported(info.liveSupported);
-				} else if (info.failure) {
-					// The probe never reached the daemon: a refused loopback connection, a timeout
-					// or a socket error says nothing about live support. That capability is a stable
-					// daemon property, and the companion only routed this press because it was told
-					// so on the last poll — so keep the last reading instead of downgrading a press
-					// on a coin flip.
-					this.log.warn(
-						`[computer] live voice probe failed (${info.failure}); keeping last known live=${this.voiceLiveSupported}`,
-					);
-				}
-			}
 			this.assertCaptureOwnership();
 			const slotRes = await this.enableVoiceSlot({
 				lease: bound.lease,
@@ -5976,11 +5994,13 @@ export class ComputerHostManager {
 			// Only a probe that never reached the daemon (`failure` set) keeps the last known
 			// reading; a definite answer — or a daemon that answers without the field — still
 			// decides Stage A, as does a missing route (`routeAbsent`: nothing to dial live)
-			// and a companion that never advertised `voice_stream`.
+			// and a companion that never advertised `voice_stream`. A press whose probe is
+			// still pending when the press budget elapses decides on the same cached
+			// last-known reading (`probe` set, `info` null).
 			const liveAccepted = info
 				? (info.liveSupported ??
 					(info.failure ? this.voiceLiveSupported : false))
-				: false;
+				: probe !== null && this.voiceLiveSupported;
 			if (liveAccepted) {
 				return await this.startVoiceLiveSession({
 					owner,
@@ -5998,7 +6018,9 @@ export class ComputerHostManager {
 							? "daemon has no desktop voice route"
 							: info?.failure
 								? `live probe failed: ${info.failure}`
-								: "daemon did not report live support";
+								: info
+									? "daemon did not report live support"
+									: "cached live reading is unsupported";
 				this.log.warn(
 					`[computer] routed voice press falling back to Stage A (${liveDetail})`,
 				);
@@ -6191,6 +6213,83 @@ export class ComputerHostManager {
 			.finally(() => {
 				this.voiceLiveProbeInFlight = null;
 			});
+	}
+
+	/**
+	 * One press-time `GET /v1/desktop/voice` probe with a short budget
+	 * (stale-while-revalidate).
+	 *
+	 * The probe starts at once and overlaps the session bind. The press waits at most
+	 * `voiceLiveProbePressBudgetMs`, measured from `startedAt` (`performance.now()`), for
+	 * it: a probe that is timing out must never hold the live stream back. Returns the
+	 * probe's outcome when it answered inside the budget, or `null` when the budget
+	 * elapsed first — the caller then decides on the cached last-known reading
+	 * (`voiceLiveSupported`).
+	 *
+	 * Whatever the probe learns still applies to the cached reading once it lands, whether
+	 * or not the press waited for it (that is the revalidate half). `discard` drops the
+	 * outcome of a probe whose relay the bind replaced (a 401-rotated credential): it no
+	 * longer speaks for this authority.
+	 */
+	private async probeVoiceLiveForPress(
+		relay: BackendRelay,
+		signal: AbortSignal,
+		startedAt: number,
+		discard?: () => boolean,
+	): Promise<VoiceLiveProbeOutcome | null> {
+		const probe = this.fetchVoiceLiveSupport(relay, signal).then((outcome) => {
+			if (!discard?.()) this.applyVoiceLiveProbeOutcome(outcome);
+			return outcome;
+		});
+		const remainingMs = Math.max(
+			0,
+			this.voiceLiveProbePressBudgetMs - (performance.now() - startedAt),
+		);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const budget = new Promise<null>((resolve) => {
+			timer = setTimeout(() => resolve(null), remainingMs);
+			timer.unref?.();
+		});
+		try {
+			const outcome = await Promise.race([probe, budget]);
+			if (outcome === null && !signal.aborted) {
+				this.log.warn(
+					`[computer] live voice probe still pending after ${this.voiceLiveProbePressBudgetMs}ms; press continues on cached live=${this.voiceLiveSupported}`,
+				);
+			}
+			return outcome;
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+		}
+	}
+
+	/**
+	 * Records one completed `GET /v1/desktop/voice` probe: a definite reading becomes the
+	 * cached capability, a failed probe keeps the last known reading and says so, and an
+	 * abandoned (`aborted`) probe changes nothing. `routeAbsent` (404/405) and a daemon
+	 * answer without the field are not verdicts on live support: they keep the cached
+	 * reading and take the short retry instead of the full TTL.
+	 */
+	private applyVoiceLiveProbeOutcome(info: VoiceLiveProbeOutcome): void {
+		if (info.failure === "aborted") return;
+		this.voiceLiveProbeEpoch += 1;
+		this.voiceLiveProbeNextAllowedAtMs =
+			this.now() +
+			(info.liveSupported !== null
+				? VOICE_LIVE_PROBE_TTL_MS
+				: VOICE_LIVE_PROBE_RETRY_MS);
+		if (info.liveSupported !== null) {
+			this.applyVoiceLiveSupported(info.liveSupported);
+		} else if (info.failure) {
+			// The probe never reached the daemon: a refused loopback connection, a timeout
+			// or a socket error says nothing about live support. That capability is a stable
+			// daemon property, and the companion only routed this press because it was told
+			// so on the last poll — so keep the last reading instead of downgrading a press
+			// on a coin flip.
+			this.log.warn(
+				`[computer] live voice probe failed (${info.failure}); keeping last known live=${this.voiceLiveSupported}`,
+			);
+		}
 	}
 
 	private async fetchVoiceLiveSupport(

@@ -7039,6 +7039,9 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		...(options.assistantReplyTimeoutMs !== undefined
 			? { assistantReplyTimeoutMs: options.assistantReplyTimeoutMs }
 			: {}),
+		...(options.voiceLiveProbePressBudgetMs !== undefined
+			? { voiceLiveProbePressBudgetMs: options.voiceLiveProbePressBudgetMs }
+			: {}),
 		...(options.now ? { now: options.now } : {}),
 		log: {
 			info: (line) => h.info.push(line),
@@ -7993,6 +7996,75 @@ test("Live feedback: voice_flow filtered stage records exact reason for filtered
 		const stats = h.manager.getVoiceLockStats();
 		assert.equal(stats.filteredCount, 1);
 		assert.equal(stats.insufficientAudioCount, 1);
+	});
+});
+
+test("Live voice: voice_flow traces the turn's first real activity once, and not before the turn outputs anything", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-first-activity";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+		const prefix = "[computer] voice_flow ";
+		const rows = () =>
+			h.info
+				.filter((line) => line.startsWith(prefix))
+				.map((line) => JSON.parse(line.slice(prefix.length)));
+		const frame = (payload) =>
+			`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 31 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 31 });
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 31,
+			segment_seq: 1,
+			text: "Open Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(() => h.cues().includes("working"), 5_000, "working cue");
+		await waitUntil(() => sse.length >= 1, 5_000, "turn SSE observer attached");
+		await waitUntil(
+			() => rows().some((row) => row.stage === "first_hud"),
+			5_000,
+			"the local Thinking… fallback frame is displayed",
+		);
+		assert.equal(
+			rows().some((row) => row.stage === "first_activity"),
+			false,
+			"the local Thinking… frame is not turn activity",
+		);
+
+		// The turn's first streamed text: this is real activity from the run itself.
+		const stream = sse[0];
+		stream.write(
+			frame({
+				type: "message_update",
+				message: { role: "assistant", id: "call-1", content: "Slack is open." },
+				delta: "",
+			}),
+		);
+		await waitUntil(
+			() => rows().filter((row) => row.stage === "first_activity").length === 1,
+			5_000,
+			"first real activity traced",
+		);
+		stream.write(
+			frame({
+				type: "message_update",
+				message: {
+					role: "assistant",
+					id: "call-1",
+					content: "Slack is open. On #general.",
+				},
+				delta: "",
+			}),
+		);
+		await new Promise((r) => setTimeout(r, 100));
+		const activity = rows().filter((row) => row.stage === "first_activity");
+		assert.equal(activity.length, 1, "traced once per attempt");
+		assert.equal(activity[0].attempt, 1);
+		assert.equal(activity[0].episode_id, 31);
 	});
 });
 
@@ -9051,6 +9123,104 @@ test("Stage B D1: a transient 404 on the live probe keeps the last reading and s
 				await h.manager.toggleVoice({
 					enabled: false,
 					bindingId: "probe-404-press",
+				});
+				await waitUntil(
+					() => h.manager.getVoiceLockLiveState().mode === "idle",
+					3_000,
+				);
+			} finally {
+				await h.close();
+			}
+		});
+	} finally {
+		cleanup();
+	}
+});
+
+test("Stage B D1: a routed press never waits out a slow live probe — the cached reading decides and the probe revalidates in the background", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const nowMs = 3_000_000;
+			let probeCalls = 0;
+			let stalledProbe = null;
+			const h = await startLiveRound2Harness(host, dir, "press-probe-budget", {
+				now: () => nowMs,
+				voiceLiveProbePressBudgetMs: 60,
+			});
+			try {
+				assert.equal(await h.manager.start(), true);
+				await waitUntil(
+					() => h.eventPolls.some((p) => p.host_voice_routing === true),
+					2_000,
+					"initial live declaration",
+				);
+				assert.equal(h.manager.voiceLiveSupported, true);
+
+				// The daemon stalls on the probe, as under host load where the probe ran out
+				// its full 2 x 3 s timeout: the 2026-12-29 14:19 press waited 6.256 s before
+				// the live stream even began. The press must not wait it out.
+				h.probe = (res) => {
+					probeCalls += 1;
+					if (probeCalls === 1) {
+						stalledProbe = res;
+						return;
+					}
+					res.writeHead(503, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+				};
+				const pressedAt = performance.now();
+				h.pushEvent({
+					kind: "voice_toggle",
+					enabled: true,
+					binding_id: "probe-budget-press",
+					request_id: "33333333-3333-4333-8333-000000000001",
+				});
+				await waitUntil(
+					() =>
+						h.manager.getVoiceLockLiveState().mode === "live" &&
+						h.wsConnections.length === 1,
+					5_000,
+					"live session starts on the cached reading",
+				);
+				const pressMs = performance.now() - pressedAt;
+				assert.ok(
+					pressMs < 1_500,
+					`press reached the live stream in ${Math.round(pressMs)} ms, not the probe timeout`,
+				);
+				assert.equal(probeCalls, 1, "the stalled probe is still the same one");
+				assert.equal(h.voiceToggleCalls.length, 0, "no Stage A downgrade");
+				assert.ok(
+					h.warns.some((line) =>
+						line.includes("live voice probe still pending after"),
+					),
+					"the budget expiry is logged",
+				);
+
+				// The same probe still lands: its transient refusal retries once and the
+				// failure keeps the last known live reading (PR #2787 invariant).
+				stalledProbe.writeHead(503, { "content-type": "application/json" });
+				stalledProbe.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+				await waitUntil(
+					() =>
+						h.warns.some(
+							(line) =>
+								line.includes("live voice probe failed (http_503)") &&
+								line.includes("keeping last known live=true"),
+						),
+					2_000,
+					"the background probe logs its failure",
+				);
+				assert.equal(probeCalls, 2, "the background probe still retried once");
+				assert.equal(h.manager.voiceLiveSupported, true);
+				assert.equal(
+					h.manager.voiceLiveProbeNextAllowedAtMs,
+					nowMs + 3_000,
+					"the failed background probe uses the 3 s retry, not the 60 s TTL",
+				);
+				await h.manager.toggleVoice({
+					enabled: false,
+					bindingId: "probe-budget-press",
 				});
 				await waitUntil(
 					() => h.manager.getVoiceLockLiveState().mode === "idle",
