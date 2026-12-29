@@ -16,7 +16,9 @@ export const matrix: ThemeDefinition = {
 		canvas: "#161B1A",
 		surface: "#232326",
 		elevated: "#2E2D31",
-		sunken: "#141418",
+		// Carry the canvas's graphite cast into recessed wells. This keeps
+		// them distinct over glass at every intensity with the shared ramp.
+		sunken: "#131615",
 		messageSurface: "#252428",
 		mediaSurface: "#111118",
 		rowHover: "#2A2A2E",
