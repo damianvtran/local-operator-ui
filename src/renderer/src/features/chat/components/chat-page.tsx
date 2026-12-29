@@ -82,7 +82,7 @@ import {
 import { useDesktopWatchLease } from "@shared/hooks/use-desktop-watch-lease";
 import { useDraftWarmIntent } from "@shared/hooks/use-draft-warm-intent";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
-import { useScrollToBottom } from "@shared/hooks/use-scroll-to-bottom";
+import { useScrollToBottomController } from "@shared/hooks/use-scroll-to-bottom";
 import { isDictationActive } from "@shared/hooks/use-speech-to-text-manager";
 import { useStableCallback } from "@shared/hooks/use-stable-callback";
 import {
@@ -1185,13 +1185,11 @@ function SessionPanel({
 		() => activityFingerprint(canonical.transcript.records),
 		[canonical.transcript.records],
 	);
-	const { isFarFromBottom, hasNewActivity, scrollToBottom } = useScrollToBottom(
-		container,
-		{
+	const { store: scrollToBottomStore, scrollToBottom } =
+		useScrollToBottomController(container, {
 			contentKey: streamId,
 			activity: newActivityFingerprint,
-		},
-	);
+		});
 	/*
 	 * THE TURN-IS-ALIVE READING, read through the HOLD - `frontend ?? heldFrontend` -
 	 * for the CLAIM surfaces AND, since round 1's D2, for every consumer that
@@ -6328,8 +6326,7 @@ function SessionPanel({
 					messages={EMPTY_MESSAGES}
 					isLoading={false}
 					isLoadingMessages={false}
-					isFarFromBottom={isFarFromBottom}
-					hasNewActivity={hasNewActivity}
+					scrollToBottomStore={scrollToBottomStore}
 					messagesContainerRef={container}
 					scrollToBottom={scrollToBottom}
 					rawInfoContent={

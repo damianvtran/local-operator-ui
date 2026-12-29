@@ -253,6 +253,24 @@ const QueuedAskAttentionHost: FC = memo(() => {
 	return null;
 });
 
+const TeamBridgeNotificationsHost: FC<{ enabled: boolean }> = memo(
+	({ enabled }) => {
+		const navigate = useNavigate();
+		useTeamBridgeNotifications(enabled, navigate);
+		return null;
+	},
+);
+
+const ConversationRecentsHost: FC = memo(() => {
+	useConversationRecents();
+	return null;
+});
+
+const AgentAvatarLayerHost: FC = memo(() => {
+	useAgentAvatarLayer();
+	return null;
+});
+
 const AgentMessagesOnboardingHost: FC<{
 	displayedSessionId: string | undefined;
 	archiveEnabled: boolean;
@@ -657,15 +675,9 @@ const App: FC = () => {
 	useLayoutEffect(() => {
 		observeBrowserHandoffRoute(actualLocation.pathname, actualLocation.state);
 	}, [actualLocation]);
-	/*
-	 * Team Bridge banners, watched in the SHELL because the page is the one place
-	 * a banner is not needed. The capability gate is the same one the route and
-	 * the rail row read; a backend without the conversation surface is never
-	 * polled for a route it does not have.
-	 */
-	useTeamBridgeNotifications(
-		desktopFeatureEnabled(capabilities.data, "team_bridge_conversations"),
-		navigate,
+	const teamBridgeConversationsEnabled = desktopFeatureEnabled(
+		capabilities.data,
+		"team_bridge_conversations",
 	);
 
 	const handleAgentCreated = (agent: { id: string; name: string }) => {
@@ -707,20 +719,6 @@ const App: FC = () => {
 	 * swallow the press) are `use-keymap-shortcuts.ts`'s.
 	 */
 	useKeymapShortcuts();
-
-	/*
-	 * The palette's Recents memory: every conversation that becomes the displayed
-	 * one is recorded, from the one value that every way of switching moves. Mounted
-	 * here for the same reason as the shortcut above - the palette is unmounted
-	 * while closed, and the ring has to be filling while it is.
-	 */
-	useConversationRecents();
-
-	/*
-	 * The agent pictures' layer: reads the avatar map once for the whole app so the
-	 * #1517 localStorage migration runs whichever page opens first (QA round 1, Q-2).
-	 */
-	useAgentAvatarLayer();
 
 	/*
 	 * The navigation gestures (issue #675): Cmd/Ctrl+[ and Cmd/Ctrl+] move the
@@ -1122,6 +1120,19 @@ const App: FC = () => {
 				<I18nLocaleSyncHost />
 				<SettingsIntentsSyncHost />
 				<QueuedAskAttentionHost />
+				{/*
+				 * Team Bridge banners, watched in the SHELL because the page is the one
+				 * place a banner is not needed. Isolated in a memo leaf host so 30s
+				 * unread polls never re-render <App />.
+				 */}
+				<TeamBridgeNotificationsHost enabled={teamBridgeConversationsEnabled} />
+				{/*
+				 * The palette's Recents memory and agent avatar layer: isolated leaf
+				 * hosts so displayed-session and avatar-map updates never re-render
+				 * <App />.
+				 */}
+				<ConversationRecentsHost />
+				<AgentAvatarLayerHost />
 				<AidaFirstRunAutoGreetHost
 					aidaCapable={aidaCapable}
 					aidaState={durableAida.data}

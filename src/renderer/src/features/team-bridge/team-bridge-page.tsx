@@ -2514,8 +2514,10 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 		restoreScroll.current,
 	);
 	const scrollAnchorSavedAt = useRef<number>(Date.now());
+	const flushPendingScrollAnchor = useRef<(() => void) | null>(null);
 	const reportView = useRef<() => void>(() => {});
 	reportView.current = () => {
+		flushPendingScrollAnchor.current?.();
 		if (!onViewMemory || target === null) return;
 		onViewMemory({
 			target,
@@ -2534,51 +2536,72 @@ export const TeamBridgePageView: FC<TeamBridgePageViewProps> = ({
 	useEffect(() => {
 		reportView.current();
 	}, [target, threadSelection, threadLink, quickView]);
-	// biome-ignore lint/correctness/useExhaustiveDependencies: the reset key re-binds the listener - a new conversation can mount a new viewport.
-	useEffect(() => {
+	// biome-ignore lint/correctness/useExhaustiveDependencies: the reset key and quickView re-bind the listener - a new conversation or leaving a quick view can mount a new viewport.
+	useLayoutEffect(() => {
 		const viewport = timeline.rootRef.current?.querySelector<HTMLElement>(
 			"[data-radix-scroll-area-viewport]",
 		);
 		if (!viewport) return;
-		/* Measured on every scroll event (the browser already coalesces those to
-		   one per frame, and this reads a handful of rects), WRITTEN on a short
-		   idle and flushed on cleanup - by then the viewport is detached, so the
-		   cleanup cannot measure. The view is keyed by its target, so one mount
-		   only ever measures one conversation. */
+		/* Defer the DOM query + rect scan into the debounced idle flush instead of
+		   running synchronously on every scroll event. Record the scroll timestamp
+		   immediately so deferred/unmount flushes keep the original scroll time,
+		   and expose `flushPendingScrollAnchor` so an intervening `reportView`
+		   captures the pending anchor before persisting. */
 		let pending: ReturnType<typeof setTimeout> | undefined;
-		const flush = () => {
-			pending = undefined;
-			reportView.current();
-		};
-		const onScroll = () => {
+		let pendingScrollAt: number | null = null;
+		const captureAnchor = (measuredAt: number) => {
+			if (!viewport.isConnected && viewport.clientHeight === 0) return;
 			const box = viewport.getBoundingClientRect();
 			const atNewest =
 				viewport.scrollHeight - viewport.scrollTop - viewport.clientHeight <=
 				48;
-			const row = atNewest
-				? undefined
-				: Array.from(
-						viewport.querySelectorAll<HTMLElement>("[data-message-id]"),
-					).find((element) => element.getBoundingClientRect().bottom > box.top);
+			let row: HTMLElement | undefined;
+			if (!atNewest) {
+				for (const element of viewport.querySelectorAll<HTMLElement>(
+					"[data-message-id]",
+				)) {
+					if (element.getBoundingClientRect().bottom > box.top) {
+						row = element;
+						break;
+					}
+				}
+			}
 			scrollAnchor.current = row?.dataset.messageId
 				? {
 						messageId: row.dataset.messageId,
 						offset: row.getBoundingClientRect().top - box.top,
 					}
 				: null;
-			scrollAnchorSavedAt.current = Date.now();
+			scrollAnchorSavedAt.current = measuredAt;
+		};
+		const consumePending = () => {
+			if (pending === undefined) return false;
+			clearTimeout(pending);
+			pending = undefined;
+			const measuredAt = pendingScrollAt ?? Date.now();
+			pendingScrollAt = null;
+			captureAnchor(measuredAt);
+			return true;
+		};
+		const flush = () => {
+			if (!consumePending()) return;
+			reportView.current();
+		};
+		flushPendingScrollAnchor.current = () => {
+			consumePending();
+		};
+		const onScroll = () => {
+			pendingScrollAt = Date.now();
 			if (pending !== undefined) clearTimeout(pending);
 			pending = setTimeout(flush, 250);
 		};
 		viewport.addEventListener("scroll", onScroll, { passive: true });
 		return () => {
 			viewport.removeEventListener("scroll", onScroll);
-			if (pending !== undefined) {
-				clearTimeout(pending);
-				flush();
-			}
+			flush();
+			flushPendingScrollAnchor.current = null;
 		};
-	}, [timelineResetKey, timeline.rootRef]);
+	}, [timelineResetKey, timeline.rootRef, quickView]);
 	/*
 	 * ONE AUTO-RETRY PER ATTEMPT, never one per reader gesture. A manual retry of an
 	 * attempt that already spent its automatic retry keeps the key that retry minted (so

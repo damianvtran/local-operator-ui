@@ -126,8 +126,9 @@ function drawRoundedBar(
  * Symmetric 31-bar Apple-style live vocal waveform for the Voice Lock
  * walkthrough dialog (`hero`) and live Test Mic strip (`compact`).
  *
- * Colour is read from `getComputedStyle(canvas).color` on every frame so all
- * 59 user-selectable themes stay live without hardcoded hex literals.
+ * Colour is cached from `getComputedStyle(canvas).color` and refreshed via
+ * `MutationObserver` on theme/class mutations so all 59 user-selectable themes
+ * stay live without per-frame style recalculation or `color-mix()` string churn.
  */
 export const VoiceLockWaveform: FC<VoiceLockWaveformProps> = ({
 	variant = "hero",
@@ -214,6 +215,43 @@ export const VoiceLockWaveform: FC<VoiceLockWaveformProps> = ({
 			typeof window !== "undefined" && typeof window.matchMedia === "function"
 				? window.matchMedia("(prefers-reduced-motion: reduce)")
 				: null;
+
+		let ink = "";
+		const refreshInk = () => {
+			ink = getComputedStyle(canvas).color;
+		};
+		refreshInk();
+		const colorSchemeQuery =
+			typeof window !== "undefined" && typeof window.matchMedia === "function"
+				? window.matchMedia("(prefers-color-scheme: dark)")
+				: null;
+		const onThemeChange = () => {
+			refreshInk();
+			if (!cancelled && rafId === null) {
+				renderFrame(performance.now(), true);
+			}
+		};
+		const themeObserver =
+			typeof MutationObserver !== "undefined"
+				? new MutationObserver(onThemeChange)
+				: null;
+		if (themeObserver && typeof document !== "undefined") {
+			themeObserver.observe(document.documentElement, {
+				attributes: true,
+				attributeFilter: ["data-theme", "class", "style"],
+			});
+			if (document.body) {
+				themeObserver.observe(document.body, {
+					attributes: true,
+					attributeFilter: ["data-theme", "class", "style"],
+				});
+			}
+			themeObserver.observe(canvas, {
+				attributes: true,
+				attributeFilter: ["class", "style"],
+			});
+		}
+		colorSchemeQuery?.addEventListener?.("change", onThemeChange);
 
 		const syncCanvas = (): { width: number; height: number } => {
 			const rect = canvas.getBoundingClientRect();
@@ -379,25 +417,21 @@ export const VoiceLockWaveform: FC<VoiceLockWaveformProps> = ({
 				}
 			}
 
-			// Read computed semantic color per frame so theme swaps apply immediately.
-			const ink = getComputedStyle(canvas).color;
+			ctx.fillStyle = ink;
 			for (let i = 0; i < BAR_COUNT; i += 1) {
 				const h = Math.max(
 					MIN_BAR_HEIGHT,
 					Math.min(maxBarHeight, barHeights[i] ?? MIN_BAR_HEIGHT),
 				);
-				const alphaPct = Math.max(
-					5,
-					Math.min(
-						100,
-						Math.round((BAR_ALPHA[i] ?? 0.5) * stateAlphaMultiplier * 100),
-					),
+				ctx.globalAlpha = Math.max(
+					0.05,
+					Math.min(1, (BAR_ALPHA[i] ?? 0.5) * stateAlphaMultiplier),
 				);
-				ctx.fillStyle = `color-mix(in srgb, ${ink} ${alphaPct}%, transparent)`;
 				const x = startX + i * barStep;
 				const y = centerY - h / 2;
 				drawRoundedBar(ctx, x, y, barW, h, BAR_RADIUS * scale);
 			}
+			ctx.globalAlpha = 1;
 		};
 
 		const needsAnimationLoop = (): boolean => {
@@ -434,6 +468,7 @@ export const VoiceLockWaveform: FC<VoiceLockWaveformProps> = ({
 
 		const wake = () => {
 			if (cancelled) return;
+			refreshInk();
 			if (rafId !== null) return;
 			if (
 				typeof window !== "undefined" &&
@@ -481,6 +516,8 @@ export const VoiceLockWaveform: FC<VoiceLockWaveformProps> = ({
 				window.cancelAnimationFrame(rafId);
 			}
 			observer?.disconnect();
+			themeObserver?.disconnect();
+			colorSchemeQuery?.removeEventListener?.("change", onThemeChange);
 			if (ownedCtx && ownedCtx.state !== "closed") {
 				ownedCtx.close().catch(() => {});
 			}

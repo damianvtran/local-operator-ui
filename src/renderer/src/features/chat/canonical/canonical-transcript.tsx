@@ -267,7 +267,7 @@ import { BackdropAction } from "./backdrop-action";
 import { backgroundProposal } from "./backdrop-proposal";
 import { CanonicalAudio } from "./canonical-audio";
 import { CanonicalImage } from "./canonical-image";
-import { CheckpointRail } from "./checkpoint-rail";
+import { CheckpointRail, type CheckpointRailProps } from "./checkpoint-rail";
 import { clippedRowBody } from "./clipped-row";
 import { ConversationLoadingIndicator } from "./conversation-loading-indicator";
 import { visibleRecords } from "./cross-session-visibility";
@@ -456,7 +456,10 @@ import {
 	widenTarget,
 } from "./turn-collapse-model";
 import { isFinalResponse, isQuietTurnCall } from "./turn-segments";
-import { useActiveCheckpoint } from "./use-active-checkpoint";
+import {
+	type ActiveCueRow,
+	useActiveCheckpoint,
+} from "./use-active-checkpoint";
 import type { AttachmentScope } from "./use-attachment-url";
 import { useBridgeConversationNames } from "./use-bridge-conversation-names";
 import { useCheckpoints } from "./use-checkpoints";
@@ -1500,6 +1503,51 @@ const toolAudioLabel = (
 	count: number,
 ): string => audio.name ?? soundLabel(index + 1, count);
 
+const MAX_USER_CLAMP_CACHE = 512;
+const userRowClampCache = new Map<
+	string,
+	{
+		readonly text: string;
+		readonly widthBucket: number;
+		readonly overflows: boolean;
+	}
+>();
+
+function userClampWidthBucket(): number {
+	return typeof window === "undefined" ? 0 : Math.round(window.innerWidth / 16);
+}
+
+function readCachedUserClamp(id: string, text: string): boolean | undefined {
+	const entry = userRowClampCache.get(id);
+	if (
+		!entry ||
+		entry.text !== text ||
+		entry.widthBucket !== userClampWidthBucket()
+	) {
+		return undefined;
+	}
+	return entry.overflows;
+}
+
+function writeCachedUserClamp(
+	id: string,
+	text: string,
+	overflows: boolean,
+): void {
+	if (
+		!userRowClampCache.has(id) &&
+		userRowClampCache.size >= MAX_USER_CLAMP_CACHE
+	) {
+		const oldest = userRowClampCache.keys().next().value;
+		if (oldest !== undefined) userRowClampCache.delete(oldest);
+	}
+	userRowClampCache.set(id, {
+		text,
+		widthBucket: userClampWidthBucket(),
+		overflows,
+	});
+}
+
 const UserRow = memo(function UserRow({
 	record,
 	restoreClamp = false,
@@ -1649,8 +1697,19 @@ const UserRow = memo(function UserRow({
 	// The reader may have left with only the disclosure in view. Without it
 	// this row ends above the viewport when restoreReader writes, so both
 	// Blink and the pager anchor its neighbour through the nested commit.
-	// Seed only that mount; the normal layout read still decides at this width.
-	const [overflows, setOverflows] = useState(restoreClamp);
+	// Seed from the restore flag or the last measured clamp at this width so
+	// virtualized remounts avoid a double-render and height-mismatch revision.
+	const [overflows, setOverflows] = useState(
+		() =>
+			restoreClamp || (readCachedUserClamp(record.id, inlineMarkdown) ?? false),
+	);
+	const updateOverflows = useCallback(
+		(next: boolean) => {
+			writeCachedUserClamp(record.id, inlineMarkdown, next);
+			setOverflows(next);
+		},
+		[record.id, inlineMarkdown],
+	);
 	const bodyRef = useRef<HTMLDivElement>(null);
 	const intrinsicBodyRef = useRef<HTMLDivElement>(null);
 	/*
@@ -1673,11 +1732,14 @@ const UserRow = memo(function UserRow({
 	 * the dependency would strand the affordance on the first measurement of the
 	 * row's life.
 	 */
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `inlineMarkdown` re-measures the clamp; see above
 	useLayoutEffect(() => {
 		const el = bodyRef.current;
-		if (el) setOverflows(overflowsUserTurnClamp(el.scrollHeight));
-	}, [inlineMarkdown]);
+		if (el) {
+			const next = overflowsUserTurnClamp(el.scrollHeight);
+			writeCachedUserClamp(record.id, inlineMarkdown, next);
+			setOverflows(next);
+		}
+	}, [inlineMarkdown, record.id]);
 	/*
 	 * Observe intrinsic content, NOT the clipped viewport: at 174/175px the
 	 * control is absent, but later image/font growth leaves the viewport at
@@ -1688,9 +1750,9 @@ const UserRow = memo(function UserRow({
 	useEffect(() => {
 		const content = intrinsicBodyRef.current;
 		return hasBubble && content
-			? observeUserTurnClamp(content, setOverflows)
+			? observeUserTurnClamp(content, updateOverflows)
 			: undefined;
-	}, [hasBubble]);
+	}, [hasBubble, updateOverflows]);
 	return (
 		<MessageContainer
 			isUser
@@ -5755,7 +5817,7 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 				}
 			>
 				<MediaJobSettlementsContext.Provider value={settlements}>
-					<SpeechGateScope>
+					<SpeechGateScope conversationId={props.conversationId ?? null}>
 						<CanonicalTranscriptPane {...props} />
 					</SpeechGateScope>
 				</MediaJobSettlementsContext.Provider>
@@ -5763,6 +5825,55 @@ export const CanonicalTranscript: FC<CanonicalTranscriptProps> = memo(
 		);
 	},
 );
+
+/**
+ * Isolates `useActiveCheckpoint` state inside its own `memo()` boundary so
+ * scroll-driven `activeCheckpointId` updates re-render only `<CheckpointRail>`
+ * instead of the entire `CanonicalTranscriptPane`.
+ */
+const TranscriptCheckpointRail = memo(function TranscriptCheckpointRail({
+	regionRef,
+	rows,
+	checkpoints,
+	railEntries,
+	virtualCue,
+	presentedHead,
+	sessionId,
+	getResidentRecord,
+	building,
+	onJump,
+}: {
+	regionRef: RefObject<HTMLDivElement | null>;
+	rows: readonly ActiveCueRow[];
+	checkpoints: Parameters<typeof useActiveCheckpoint>[2];
+	railEntries: CheckpointRailProps["checkpoints"];
+	virtualCue: Parameters<typeof useActiveCheckpoint>[3];
+	/** First record id in the presented suffix; ensures suffix widening re-syncs the rail. */
+	presentedHead: string | undefined;
+	sessionId: string;
+	getResidentRecord: CheckpointRailProps["getResidentRecord"];
+	building: boolean;
+	onJump: CheckpointRailProps["onJump"];
+}) {
+	void presentedHead;
+	const { activeId, loadedIds } = useActiveCheckpoint(
+		regionRef,
+		rows,
+		checkpoints,
+		virtualCue,
+	);
+	return (
+		<CheckpointRail
+			sessionId={sessionId}
+			checkpoints={railEntries}
+			getResidentRecord={getResidentRecord}
+			building={building}
+			loadedIds={loadedIds}
+			activeId={activeId}
+			onJump={onJump}
+		/>
+	);
+});
 
 const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	aidaWake = null,
@@ -10254,15 +10365,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		entryIds: virtualCueEntryIds,
 		slotElements: slotElementsRef.current,
 	};
-	// Read the cue after publishing this render's descriptors: widening the
-	// presented suffix can move its head without loading any more records.
-	const { activeId: activeCheckpointId, loadedIds: loadedCheckpointIds } =
-		useActiveCheckpoint(
-			containerRef,
-			rows,
-			checkpoints.checkpoints,
-			virtualCue,
-		);
+	const virtualCueHead = descriptors[0]?.recordIds[0];
 	// Prune the session-owned view-state map only when record count or session
 	// changes, rather than rebuilding a full `new Set(rawRecords)` on every
 	// streaming token commit.
@@ -10411,10 +10514,29 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			column.style.minHeight = `calc(75% + ${top}px)`;
 		};
 		sync();
-		const observer = new ResizeObserver(sync);
+		// Coalesce ResizeObserver deliveries onto the next animation frame so
+		// updating `column.style.minHeight` never mutates observed layout inside
+		// a synchronous ResizeObserver callback (preventing `ResizeObserver loop
+		// completed with undelivered notifications.` storms). The synchronous
+		// `sync()` above keeps first paint and `restoreReader` below exact.
+		let pendingFrame: number | null = null;
+		const scheduleSync = () => {
+			if (pendingFrame !== null) return;
+			pendingFrame = requestAnimationFrame(() => {
+				pendingFrame = null;
+				sync();
+			});
+		};
+		const observer = new ResizeObserver(scheduleSync);
 		observer.observe(entries);
 		if (startSlotRef.current) observer.observe(startSlotRef.current);
-		return () => observer.disconnect();
+		return () => {
+			if (pendingFrame !== null) {
+				cancelAnimationFrame(pendingFrame);
+				pendingFrame = null;
+			}
+			observer.disconnect();
+		};
 	}, [sentPrompt, missing, holdPlaceholder, holdFiltering, sendFloorRevision]);
 	// Measure the saved anchor only after the send floor above is in place: it
 	// changes the extent the restore's own clamp and tail fallback read.
@@ -10966,13 +11088,16 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				 * open card - plus the two callbacks; `building` is the hook's
 				 * index state, not the rail's to derive.
 				 */}
-				<CheckpointRail
+				<TranscriptCheckpointRail
+					regionRef={containerRef}
+					rows={rows}
+					checkpoints={checkpoints.checkpoints}
+					railEntries={checkpoints.railEntries}
+					virtualCue={virtualCue}
+					presentedHead={virtualCueHead}
 					sessionId={sessionId ?? ""}
-					checkpoints={checkpoints.railEntries}
 					getResidentRecord={getResidentRecord}
 					building={checkpoints.building}
-					loadedIds={loadedCheckpointIds}
-					activeId={activeCheckpointId}
 					/*
 					 * The callback itself, not an inline arrow (UI perf audit A6): the rail
 					 * is `memo`ised, and a fresh arrow each render would break the prop

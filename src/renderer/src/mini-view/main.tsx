@@ -150,6 +150,41 @@ installConversationInputSync();
  */
 installExternalOpenRefusalToasts();
 
+/*
+ * The mini view runs with backgroundThrottling disabled so summons feel instant.
+ * Pause infinite ambient CSS animations (`--lo-ambient-play: paused`) whenever
+ * the popout blurs or hides, and restore them on focus or summon.
+ */
+const syncMiniAmbientMotion = (active: boolean): void => {
+	if (active) {
+		delete document.documentElement.dataset.ambientMotion;
+	} else {
+		document.documentElement.dataset.ambientMotion = "rest";
+	}
+};
+syncMiniAmbientMotion(!document.hidden && document.hasFocus());
+const onMiniFocus = (): void => syncMiniAmbientMotion(true);
+const onMiniBlur = (): void => syncMiniAmbientMotion(false);
+const onMiniVisibilityChange = (): void => {
+	syncMiniAmbientMotion(!document.hidden && document.hasFocus());
+};
+window.addEventListener("focus", onMiniFocus);
+window.addEventListener("blur", onMiniBlur);
+document.addEventListener("visibilitychange", onMiniVisibilityChange);
+const unsubscribeSummonMotion = window.api?.miniView?.onSummoned?.(() => {
+	syncMiniAmbientMotion(true);
+});
+window.addEventListener(
+	"beforeunload",
+	() => {
+		window.removeEventListener("focus", onMiniFocus);
+		window.removeEventListener("blur", onMiniBlur);
+		document.removeEventListener("visibilitychange", onMiniVisibilityChange);
+		unsubscribeSummonMotion?.();
+	},
+	{ once: true },
+);
+
 document.addEventListener("DOMContentLoaded", () => {
 	const container = document.getElementById("mini-view");
 	if (!container) return;

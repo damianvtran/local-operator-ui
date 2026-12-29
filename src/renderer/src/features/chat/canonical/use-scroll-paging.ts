@@ -162,6 +162,29 @@ const distanceFromTail = (
 ): number => Math.max(0, scrollRange(el) - el.scrollTop);
 
 type ScrollPosition = { fromTop: number; range: number };
+type ScrollMetrics = {
+	scrollTop: number;
+	scrollHeight: number;
+	clientHeight: number;
+};
+
+/** Lightweight check for nested scrollable hints on wheel events without CSS attribute-substring selectors. */
+function hasNestedScrollHint(node: Element): boolean {
+	if (node.tagName === "TEXTAREA") return true;
+	const classList = node.classList;
+	if (
+		classList.contains("overflow-auto") ||
+		classList.contains("overflow-y-auto") ||
+		classList.contains("overflow-scroll") ||
+		classList.contains("overflow-y-scroll")
+	) {
+		return true;
+	}
+	const inlineStyle = (node as HTMLElement).style;
+	return Boolean(
+		inlineStyle && (inlineStyle.overflow || inlineStyle.overflowY),
+	);
+}
 
 // Only a held reader can claim layout motion. Shrink must make the previous
 // position impossible AND leave us at the new limit. Even one pixel back
@@ -746,6 +769,9 @@ export function useScrollPaging({
 	 * mid-gesture is a position the reader is still leaving.
 	 */
 	const scrollSettle = useRef<number>(0);
+	const scrollSettleArmedAt = useRef<number>(0);
+	const scrollSettleDelay = useRef<number>(0);
+	const scrollSettleLastArmAt = useRef<number>(0);
 	// Only a scroll (not a queued scrollend) can prove movement. A busy
 	// streaming commit can outlast the debounce between keyboard frames;
 	// free gestures may also resume after a scrollend, without new input.
@@ -765,17 +791,20 @@ export function useScrollPaging({
 	} | null>(null);
 	// Space, the scrollbar and ordinary scroll events can move a restored
 	// reader without a wheel pulse. Watch the offset, not a paging demand.
-	const watchOffset = useCallback((el: HTMLDivElement, fromTop: number) => {
-		nativeScroll.current ??= {
-			source: "scroll",
-			phase: "idle",
-			direction: 0,
-			lastStepAt: performance.now(),
-			fromTop,
-			range: scrollRange(el),
-		};
-		return nativeScroll.current;
-	}, []);
+	const watchOffset = useCallback(
+		(el: HTMLDivElement, fromTop: number, preReadRange?: number) => {
+			nativeScroll.current ??= {
+				source: "scroll",
+				phase: "idle",
+				direction: 0,
+				lastStepAt: performance.now(),
+				fromTop,
+				range: preReadRange ?? scrollRange(el),
+			};
+			return nativeScroll.current;
+		},
+		[],
+	);
 	/**
 	 * True while a scroll-to-tail flight (`scroll-to-tail.ts`) is moving this
 	 * scroller. Every hold path stands down for its duration: the flight writes
@@ -796,10 +825,12 @@ export function useScrollPaging({
 			el: HTMLDivElement,
 			fromTop: number,
 			motion: "scroll" | "resize" | "layout",
+			preRead?: Pick<ScrollMetrics, "clientHeight" | "scrollHeight">,
 		) => {
 			const pending = startVisit.current;
 			if (!pending && !visitedStart.current) return;
-			const { clientHeight, scrollHeight } = el;
+			const clientHeight = preRead ? preRead.clientHeight : el.clientHeight;
+			const scrollHeight = preRead ? preRead.scrollHeight : el.scrollHeight;
 			const slot = startSlotRef?.current;
 			const overflow = scrollHeight - clientHeight;
 			// Chromium rounds the extent to CSS pixels; scrollTop can be fractional.
@@ -865,32 +896,37 @@ export function useScrollPaging({
 	);
 
 	/** The scroller's geometry, in the terms the policy is written in. */
-	const measure = useCallback((): PagingGeometry | null => {
-		const el = containerRef.current;
-		if (!el) return null;
-		const { scrollHeight, clientHeight } = el;
-		// Normal top-down `flex-col`: `scrollTop` runs from 0 at the oldest row
-		// to `overflowPx` at the live tail.
-		const overflowPx = Math.max(0, scrollHeight - clientHeight);
-		const fromTop = distanceFromTop(el);
-		const fromTail = distanceFromTail(el);
-		return {
-			distanceFromTopPx: fromTop,
-			clientHeight,
-			hiddenRows: live.current.hiddenRows,
-			hasMore: live.current.hasMore,
-			scrollable: overflowPx > 1,
-			underfilled:
-				clientHeight > 0 && overflowPx < backfillOverflowPx(clientHeight),
-			// The pin is the authority: a follower whose extent just grew is still
-			// following in the frame before the observer carries them. Inside the
-			// epsilon an unpinned reader is still "at the tail" for paging, which
-			// must not buy history for someone reading the newest rows.
-			followingTail:
-				fromTail <= TAIL_EPS_PX ||
-				(pinnedRef.current && !departedTail(fromTop, overflowPx)),
-		};
-	}, [containerRef, departedTail]);
+	const measure = useCallback(
+		(preRead?: ScrollMetrics): PagingGeometry | null => {
+			const el = containerRef.current;
+			if (!el) return null;
+			const scrollTop = preRead ? preRead.scrollTop : el.scrollTop;
+			const scrollHeight = preRead ? preRead.scrollHeight : el.scrollHeight;
+			const clientHeight = preRead ? preRead.clientHeight : el.clientHeight;
+			// Normal top-down `flex-col`: `scrollTop` runs from 0 at the oldest row
+			// to `overflowPx` at the live tail.
+			const overflowPx = Math.max(0, scrollHeight - clientHeight);
+			const fromTop = Math.max(0, scrollTop);
+			const fromTail = Math.max(0, overflowPx - scrollTop);
+			return {
+				distanceFromTopPx: fromTop,
+				clientHeight,
+				hiddenRows: live.current.hiddenRows,
+				hasMore: live.current.hasMore,
+				scrollable: overflowPx > 1,
+				underfilled:
+					clientHeight > 0 && overflowPx < backfillOverflowPx(clientHeight),
+				// The pin is the authority: a follower whose extent just grew is still
+				// following in the frame before the observer carries them. Inside the
+				// epsilon an unpinned reader is still "at the tail" for paging, which
+				// must not buy history for someone reading the newest rows.
+				followingTail:
+					fromTail <= TAIL_EPS_PX ||
+					(pinnedRef.current && !departedTail(fromTop, overflowPx)),
+			};
+		},
+		[containerRef, departedTail],
+	);
 
 	/**
 	 * The row occupying the top of the viewport, by backend id, with its offset.
@@ -1270,13 +1306,30 @@ export function useScrollPaging({
 		}
 		// Never write `scrollTop` during active non-wall scrolling; Blink's
 		// `overflow-anchor: auto` handles prepends atomically in layout.
-		if (motion && motion.phase === "moving" && el.scrollTop > HARD_TOP_PX) {
+		const { scrollTop, scrollHeight, clientHeight } = el;
+		if (motion && motion.phase === "moving" && scrollTop > HARD_TOP_PX) {
 			return;
 		}
-		const fromTop = distanceFromTop(el);
+		const fromTop = Math.max(0, scrollTop);
+		const range = Math.max(0, scrollHeight - clientHeight);
 		const changed = motion !== null && fromTop !== motion.fromTop;
-		const shift = changed && rangeShift(motion, scrollRange(el), fromTop);
+		const shift = changed && rangeShift(motion, range, fromTop);
 		if (changed && (!shift || motion.pendingStep)) return;
+		// Short-circuit before synchronous `querySelector` + `getBoundingClientRect`
+		// when scrollHeight matches the held extent and no viewport clamp or motion
+		// range change occurred: `anchorDriftForCurrentInput` is guaranteed 0 here.
+		if (
+			shift !== "clamp" &&
+			scrollHeight === held.extent &&
+			anchor.current.inputRevision === travel.current.revision &&
+			(motion === null ||
+				(!changed && motion.range === range && !motion.pendingStep))
+		) {
+			if (performance.now() > anchor.current.until) {
+				refreshReaderHold();
+			}
+			return;
+		}
 		const after = measureHeld(held.id, held.point);
 		if (
 			shift === "translation" &&
@@ -1915,13 +1968,46 @@ export function useScrollPaging({
 		});
 	}, [holdAnchor, measure, sampleAnchor, measureHeld, settle]);
 
-	const armReaderSettle = useCallback(() => {
+	const clearReaderSettle = useCallback(() => {
 		if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
-		scrollSettle.current = window.setTimeout(() => {
+		scrollSettle.current = 0;
+		scrollSettleArmedAt.current = 0;
+		scrollSettleDelay.current = 0;
+		scrollSettleLastArmAt.current = 0;
+	}, []);
+
+	const armReaderSettle = useCallback(() => {
+		// Single deadline-tracking timer: extend the settle target on each wheel or
+		// scroll event without churning `clearTimeout`/`setTimeout` at 120Hz.
+		const now = performance.now();
+		scrollSettleLastArmAt.current = now;
+		if (scrollSettle.current) return;
+		scrollSettleArmedAt.current = now;
+		scrollSettleDelay.current = SETTLE_MS;
+		const onSettle = () => {
 			scrollSettle.current = 0;
+			const effectiveNow = Math.max(
+				performance.now(),
+				scrollSettleArmedAt.current + scrollSettleDelay.current,
+			);
+			const remaining =
+				scrollSettleLastArmAt.current + SETTLE_MS - effectiveNow;
+			if (remaining >= 1) {
+				scrollSettleArmedAt.current = effectiveNow;
+				scrollSettleDelay.current = Math.ceil(remaining);
+				scrollSettle.current = window.setTimeout(
+					onSettle,
+					scrollSettleDelay.current,
+				);
+				return;
+			}
+			scrollSettleArmedAt.current = 0;
+			scrollSettleDelay.current = 0;
+			scrollSettleLastArmAt.current = 0;
 			refreshReaderHold();
 			if (nativeScroll.current) schedule();
-		}, SETTLE_MS);
+		};
+		scrollSettle.current = window.setTimeout(onSettle, SETTLE_MS);
 	}, [refreshReaderHold, schedule]);
 
 	/** Fold one real gesture in, then re-decide. */
@@ -1930,11 +2016,21 @@ export function useScrollPaging({
 			direction: "up" | "down",
 			continuous: boolean,
 			deliberate: PagingState["deliberate"] = false,
+			preRead?: ScrollMetrics,
 		) => {
 			nativeScroll.current = null;
 			const el = containerRef.current;
 			const at = performance.now();
-			const geo = measure();
+			const metrics: ScrollMetrics | undefined =
+				preRead ??
+				(el
+					? {
+							scrollTop: el.scrollTop,
+							scrollHeight: el.scrollHeight,
+							clientHeight: el.clientHeight,
+						}
+					: undefined);
+			const geo = measure(metrics);
 			const atHardTop =
 				(geo?.distanceFromTopPx ?? Number.POSITIVE_INFINITY) <= HARD_TOP_PX;
 			/*
@@ -1950,8 +2046,8 @@ export function useScrollPaging({
 			 */
 			const held = travel.current;
 			const first = held.at === 0;
-			const fromTop = el ? distanceFromTop(el) : held.fromTop;
-			const extent = el ? el.scrollHeight : held.extent;
+			const fromTop = metrics ? Math.max(0, metrics.scrollTop) : held.fromTop;
+			const extent = metrics ? metrics.scrollHeight : held.extent;
 			// On a normal top-down axis, scrolling up DECREASES `fromTop`, and the
 			// top wall is fixed at `0`, so growth while clamped at 0 produces zero
 			// spurious upward travel.
@@ -2027,8 +2123,7 @@ export function useScrollPaging({
 		lastObservedTop.current = el ? el.scrollTop : 0;
 		lastObservedRange.current = el ? scrollRange(el) : 0;
 		lastReaderDirection.current = null;
-		if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
-		scrollSettle.current = 0;
+		clearReaderSettle();
 		ownWritePosition.current = null;
 		nativeScroll.current = null;
 		backfillStoppedAt.current = null;
@@ -2229,8 +2324,7 @@ export function useScrollPaging({
 				layout.drop();
 				startVisit.current = null;
 				publishStart(false);
-				if (scrollSettle.current) window.clearTimeout(scrollSettle.current);
-				scrollSettle.current = 0;
+				clearReaderSettle();
 			},
 			setFlight: (active) => {
 				if (active) clearSuspendedPin();
@@ -2264,6 +2358,7 @@ export function useScrollPaging({
 		layout,
 		publishStart,
 		schedule,
+		clearReaderSettle,
 		clearSuspendedPin,
 		sampleAnchor,
 	]);
@@ -2281,7 +2376,10 @@ export function useScrollPaging({
 		// Input only opens a sample, even at the current clamp: a pending reveal
 		// can move that clamp during the native animation. A restored view that
 		// stays clamped has no travel to credit.
-		const beginStartVisit = (source: "gesture" | "key" | "drag") => {
+		const beginStartVisit = (
+			source: "gesture" | "key" | "drag",
+			preRead?: ScrollMetrics,
+		) => {
 			const slot = startSlotRef?.current;
 			if (
 				!visitEnabled.current ||
@@ -2290,14 +2388,16 @@ export function useScrollPaging({
 				navigating.current
 			)
 				return;
-			const { clientHeight, scrollHeight } = el;
+			const scrollTop = preRead ? preRead.scrollTop : el.scrollTop;
+			const clientHeight = preRead ? preRead.clientHeight : el.clientHeight;
+			const scrollHeight = preRead ? preRead.scrollHeight : el.scrollHeight;
 			if (
 				clientHeight <= 0 ||
 				scrollHeight - clientHeight - slot.offsetHeight <= 1
 			)
 				return;
 			startVisit.current = {
-				fromTop: distanceFromTop(el),
+				fromTop: Math.max(0, scrollTop),
 				clientHeight,
 				scrollHeight,
 				at: performance.now(),
@@ -2311,6 +2411,7 @@ export function useScrollPaging({
 		const beginGesture = (
 			source: "wheel" | "touch" | "drag",
 			previous = nativeScroll.current,
+			preReadRange?: number,
 		) => {
 			nativeScroll.current = {
 				source,
@@ -2322,7 +2423,7 @@ export function useScrollPaging({
 				fromTop:
 					previous?.fromTop ??
 					(source === "touch" ? lastFromTop : travel.current.fromTop),
-				range: previous?.range ?? scrollRange(el),
+				range: previous?.range ?? preReadRange ?? scrollRange(el),
 				pendingStep: previous?.pendingStep,
 			};
 			// A click's drag grace must not reattribute a wheel or touch step.
@@ -2339,8 +2440,7 @@ export function useScrollPaging({
 				// A wheel coast can produce scrollend on *each* step. Rebase now
 				// but keep the offset witness for the next compositor update.
 				motion.phase = "idle";
-				window.clearTimeout(scrollSettle.current);
-				scrollSettle.current = 0;
+				clearReaderSettle();
 				refreshReaderHold();
 				schedule();
 			}
@@ -2358,18 +2458,16 @@ export function useScrollPaging({
 			if (event.deltaY === 0 || event.defaultPrevented || event.ctrlKey) return;
 			// A scrollable tool result consumes its own wheel until the boundary.
 			// Only an event that can chain out belongs to this transcript.
-			// Tool results use overflow utilities; skip geometry and computed
-			// style entirely on ordinary prose, even in a deeply nested row.
-			const selector =
-				".overflow-auto,.overflow-y-auto,.overflow-scroll,.overflow-y-scroll,textarea,[style*='overflow']";
+			// Walk `parentElement` with lightweight tag/classList/inline-style checks
+			// instead of running a CSS `[style*='overflow']` selector at 120Hz.
 			for (
-				let node =
-					event.target instanceof Element
-						? event.target.closest(selector)
-						: null;
-				node && node !== el && el.contains(node);
-				node = node.parentElement?.closest(selector) ?? null
+				let node: Element | null =
+					event.target instanceof Element ? event.target : null;
+				node && node !== el;
+				node = node.parentElement
 			) {
+				if (!hasNestedScrollHint(node)) continue;
+				if (!el.contains(node)) break;
 				if (node.scrollHeight <= node.clientHeight) continue;
 				const style = window.getComputedStyle(node);
 				const overflow = style.overflowY || style.overflow;
@@ -2383,20 +2481,26 @@ export function useScrollPaging({
 				)
 					return;
 			}
+			const metrics: ScrollMetrics = {
+				scrollTop: el.scrollTop,
+				scrollHeight: el.scrollHeight,
+				clientHeight: el.clientHeight,
+			};
+			const range = Math.max(0, metrics.scrollHeight - metrics.clientHeight);
 			if (event.deltaY < 0) {
-				if (scrollRange(el) > 1) {
+				if (range > 1) {
 					pinnedRef.current = false;
 					tailAnchor.current = null;
 				}
 				lastReaderDirection.current = "up";
-				beginStartVisit("gesture");
+				beginStartVisit("gesture", metrics);
 			} else {
 				lastReaderDirection.current = "down";
 				endStartVisit();
 			}
 			const previous = nativeScroll.current;
-			input(event.deltaY < 0 ? "up" : "down", true);
-			beginGesture("wheel", previous);
+			input(event.deltaY < 0 ? "up" : "down", true, false, metrics);
+			beginGesture("wheel", previous, range);
 		};
 		const onTouch = (event: TouchEvent) => {
 			if (event.defaultPrevented || event.touches?.length > 1) return;
@@ -2590,10 +2694,15 @@ export function useScrollPaging({
 		};
 		const onScroll = () => {
 			let motion = nativeScroll.current;
-			const currentTop = el.scrollTop;
-			const fromTop = distanceFromTop(el);
-			const range = scrollRange(el);
-			const fromTail = distanceFromTail(el);
+			const { scrollTop: currentTop, scrollHeight, clientHeight } = el;
+			const fromTop = Math.max(0, currentTop);
+			const range = Math.max(0, scrollHeight - clientHeight);
+			const fromTail = Math.max(0, range - currentTop);
+			const metrics: ScrollMetrics = {
+				scrollTop: currentTop,
+				scrollHeight,
+				clientHeight,
+			};
 			const prevObserved = lastObservedTop.current;
 			const prevRange = lastObservedRange.current;
 			const prevFromTail = Math.max(0, prevRange - prevObserved);
@@ -2619,7 +2728,7 @@ export function useScrollPaging({
 				 * way - a stale claim is exactly what R3-1 removed.
 				 */
 				if (ours && !step) {
-					observeStart(el, fromTop, "layout");
+					observeStart(el, fromTop, "layout", metrics);
 					return;
 				}
 			}
@@ -2633,7 +2742,7 @@ export function useScrollPaging({
 				!flying.current &&
 				!navigating.current
 			)
-				motion = watchOffset(el, previous);
+				motion = watchOffset(el, previous, range);
 			let stationary = false;
 			if (motion) {
 				if (
@@ -2677,7 +2786,7 @@ export function useScrollPaging({
 					const firstTouch =
 						motion.source === "touch" && motion.phase === "waiting";
 					if (firstTouch && !matchedGrowth) {
-						input(direction < 0 ? "up" : "down", true);
+						input(direction < 0 ? "up" : "down", true, false, metrics);
 						nativeScroll.current = motion;
 					}
 					// A delayed step or continued momentum past a reveal supersedes
@@ -2687,8 +2796,7 @@ export function useScrollPaging({
 					motion.phase = firstTouch && matchedGrowth ? "waiting" : "moving";
 					motion.lastStepAt = performance.now();
 					if (motion.source === "key") {
-						window.clearTimeout(scrollSettle.current);
-						scrollSettle.current = 0;
+						clearReaderSettle();
 					}
 				} else if (motion.phase === "moving" && matchedGrowth) {
 					// Even mid-trip a content-only scroll can emit its own scrollend.
@@ -2751,6 +2859,7 @@ export function useScrollPaging({
 				el,
 				fromTop,
 				flying.current || navigating.current ? "layout" : "scroll",
+				metrics,
 			);
 			/*
 			 * Anything else that moved the viewport - the reader's own drag, the
@@ -2768,8 +2877,8 @@ export function useScrollPaging({
 			)
 				armReaderSettle();
 			if (dragDelta !== 0 && performance.now() <= dragUntil) {
-				input(dragDelta < 0 ? "up" : "down", true);
-				beginGesture("drag");
+				input(dragDelta < 0 ? "up" : "down", true, false, metrics);
+				beginGesture("drag", nativeScroll.current, range);
 				return;
 			}
 			// An observation. It can still complete a decision an earlier gesture
@@ -2816,12 +2925,12 @@ export function useScrollPaging({
 			pump.current = 0;
 			if (settleTimer.current) clearTimeout(settleTimer.current);
 			settleTimer.current = 0;
-			if (scrollSettle.current) clearTimeout(scrollSettle.current);
-			scrollSettle.current = 0;
+			clearReaderSettle();
 			nativeScroll.current = null;
 		};
 	}, [
 		armReaderSettle,
+		clearReaderSettle,
 		containerRef,
 		input,
 		layout,

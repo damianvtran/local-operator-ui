@@ -7,7 +7,7 @@ const preferenceHook = /use-resolved-appearance$/;
 const bundle = await build({
 	stdin: {
 		resolveDir: process.cwd(),
-		contents: `export * from "./src/shared/backdrops"; export * from "./src/renderer/src/shared/components/backdrop-effect";`,
+		contents: `export * from "./src/shared/backdrops"; export * from "./src/renderer/src/shared/components/backdrop-effect"; export { windowAttention } from "./src/renderer/src/shared/lib/window-attention";`,
 	},
 	format: "esm",
 	bundle: true,
@@ -18,6 +18,7 @@ const {
 	parseBackdropEffect,
 	resolveBackdrop,
 	mountBackdropEffect,
+	windowAttention,
 } = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
 );
@@ -194,6 +195,257 @@ test("rain and stars are bounded, pause when hidden, paint stills and stop on di
 			assert.equal(observed.size, 0);
 			assert.equal(frames.size, 0);
 		}
+	}
+});
+
+test("rain uses glyph atlas drawImage when supported, rebuilds on theme change, and skips redundant resizes", () => {
+	const frames = new Map();
+	let serial = 0;
+	let accent = "#22E06A";
+	let refresh;
+	let resizeCallback;
+	const atlasCanvases = [];
+	const doc = Object.assign(new EventTarget(), {
+		hidden: false,
+		documentElement: {},
+		createElement(tag) {
+			if (tag !== "canvas") return {};
+			const glyphsDrawn = [];
+			const atlasCtx = {
+				fillStyle: "",
+				font: "",
+				textAlign: "",
+				setTransform() {},
+				fillText(text) {
+					glyphsDrawn.push(text);
+				},
+			};
+			const offscreen = {
+				width: 0,
+				height: 0,
+				glyphsDrawn,
+				atlasCtx,
+				getContext: () => atlasCtx,
+			};
+			atlasCanvases.push(offscreen);
+			return offscreen;
+		},
+	});
+	Object.assign(globalThis, {
+		window: {
+			devicePixelRatio: 2,
+			getComputedStyle: () => ({
+				color: "black",
+				getPropertyValue: (name) => (name === "--lo-accent" ? accent : ""),
+			}),
+			MutationObserver: class {
+				constructor(cb) {
+					refresh = cb;
+				}
+				observe() {}
+				disconnect() {}
+			},
+		},
+		document: doc,
+		ResizeObserver: class {
+			constructor(cb) {
+				resizeCallback = cb;
+			}
+			observe() {
+				resizeCallback();
+			}
+			disconnect() {}
+		},
+		IntersectionObserver: class {
+			constructor(cb) {
+				this.cb = cb;
+			}
+			observe() {
+				this.cb([{ isIntersecting: true }]);
+			}
+			disconnect() {}
+		},
+		requestAnimationFrame: (cb) => {
+			frames.set(++serial, cb);
+			return serial;
+		},
+		cancelAnimationFrame: (id) => frames.delete(id),
+	});
+	let drawImageCalls = 0;
+	let fillTextCalls = 0;
+	let widthSets = 0;
+	let heightSets = 0;
+	let storedWidth = 0;
+	let storedHeight = 0;
+	const context = {
+		globalAlpha: 1,
+		fillStyle: "",
+		clearRect() {
+			drawImageCalls = 0;
+			fillTextCalls = 0;
+		},
+		setTransform() {},
+		drawImage() {
+			drawImageCalls++;
+		},
+		fillText() {
+			fillTextCalls++;
+		},
+	};
+	const canvas = {
+		clientWidth: 1200,
+		clientHeight: 800,
+		get width() {
+			return storedWidth;
+		},
+		set width(v) {
+			widthSets++;
+			storedWidth = v;
+		},
+		get height() {
+			return storedHeight;
+		},
+		set height(v) {
+			heightSets++;
+			storedHeight = v;
+		},
+		getContext: () => context,
+		closest: () => null,
+	};
+	const stop = mountBackdropEffect(
+		canvas,
+		{ type: "rain", density: 80, size: 16, characters: "0123" },
+		false,
+	);
+	try {
+		assert.equal(atlasCanvases.length, 1, "builds one glyph atlas on mount");
+		assert.deepEqual(atlasCanvases[0].glyphsDrawn, ["0", "1", "2", "3"]);
+		assert.equal(atlasCanvases[0].atlasCtx.fillStyle, "#22E06A");
+		assert.equal(
+			fillTextCalls,
+			0,
+			"main canvas blits atlas instead of fillText",
+		);
+		assert.ok(drawImageCalls > 0 && drawImageCalls <= 180 * 24);
+		assert.equal(context.globalAlpha, 1, "restores globalAlpha after paint");
+		assert.equal(widthSets, 1, "allocates canvas width once on mount");
+		assert.equal(heightSets, 1, "allocates canvas height once on mount");
+
+		// Redundant ResizeObserver deliveries with identical dimensions must not
+		// reallocate canvas backing store or rebuild the glyph atlas.
+		resizeCallback();
+		resizeCallback();
+		assert.equal(widthSets, 1);
+		assert.equal(heightSets, 1);
+		assert.equal(atlasCanvases.length, 1);
+
+		// Theme change rebuilds the glyph atlas with the new ink.
+		accent = "#FF44AA";
+		refresh();
+		assert.equal(atlasCanvases.length, 2);
+		assert.equal(atlasCanvases[1].atlasCtx.fillStyle, "#FF44AA");
+
+		// Window attention pauses and resumes animation cleanly.
+		assert.equal(frames.size, 1);
+		windowAttention.setWindowAttended(false);
+		assert.equal(frames.size, 0, "unattended window pauses animation");
+		windowAttention.setWindowAttended(true);
+		assert.equal(frames.size, 1, "returning attention resumes animation");
+	} finally {
+		windowAttention.setWindowAttended(true);
+		stop();
+	}
+	assert.equal(frames.size, 0);
+});
+
+test("stars batches draws into at most 8 fill calls per frame", () => {
+	const frames = new Map();
+	let serial = 0;
+	const doc = Object.assign(new EventTarget(), {
+		hidden: false,
+		documentElement: {},
+	});
+	Object.assign(globalThis, {
+		window: {
+			devicePixelRatio: 1,
+			getComputedStyle: () => ({
+				color: "#C792EA",
+				getPropertyValue: () => "#C792EA",
+			}),
+			MutationObserver: class {
+				observe() {}
+				disconnect() {}
+			},
+		},
+		document: doc,
+		ResizeObserver: class {
+			constructor(cb) {
+				this.cb = cb;
+			}
+			observe() {
+				this.cb();
+			}
+			disconnect() {}
+		},
+		IntersectionObserver: class {
+			constructor(cb) {
+				this.cb = cb;
+			}
+			observe() {
+				this.cb([{ isIntersecting: true }]);
+			}
+			disconnect() {}
+		},
+		requestAnimationFrame: (cb) => {
+			frames.set(++serial, cb);
+			return serial;
+		},
+		cancelAnimationFrame: (id) => frames.delete(id),
+	});
+	let fillCalls = 0;
+	let arcCalls = 0;
+	let moveToCalls = 0;
+	const context = {
+		globalAlpha: 1,
+		fillStyle: "",
+		clearRect() {
+			fillCalls = 0;
+			arcCalls = 0;
+			moveToCalls = 0;
+		},
+		setTransform() {},
+		beginPath() {},
+		moveTo() {
+			moveToCalls++;
+		},
+		arc() {
+			arcCalls++;
+		},
+		fill() {
+			fillCalls++;
+		},
+	};
+	const canvas = {
+		clientWidth: 1920,
+		clientHeight: 1080,
+		getContext: () => context,
+		closest: () => null,
+	};
+	const stop = mountBackdropEffect(
+		canvas,
+		{ type: "stars", density: 100, size: 16 },
+		true,
+	);
+	try {
+		assert.equal(arcCalls, 480, "draws all 480 stars");
+		assert.equal(moveToCalls, 480, "moves path before each star arc");
+		assert.ok(
+			fillCalls > 0 && fillCalls <= 8,
+			`expected <= 8 batched fill calls, got ${fillCalls}`,
+		);
+		assert.equal(context.globalAlpha, 1, "restores globalAlpha after paint");
+	} finally {
+		stop();
 	}
 });
 

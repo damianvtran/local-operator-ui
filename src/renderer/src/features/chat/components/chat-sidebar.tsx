@@ -8614,7 +8614,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 			!section ||
 			!listShown ||
 			!needsYouShown ||
-			needsYouRows.length === 0
+			needsYouRows.length === 0 ||
+			scroller.scrollTop <= 0
 		) {
 			setNeedsYouAboveFold(false);
 			return;
@@ -8630,6 +8631,16 @@ export const ChatSidebar = memo(function ChatSidebar({
 			}),
 		);
 	}, [listShown, needsYouShown, needsYouRows.length, stickyHeaderHeight]);
+	const sidebarScrollFrameRef = useRef<number | null>(null);
+	useEffect(
+		() => () => {
+			if (sidebarScrollFrameRef.current !== null) {
+				cancelAnimationFrame(sidebarScrollFrameRef.current);
+				sidebarScrollFrameRef.current = null;
+			}
+		},
+		[],
+	);
 	useEffect(() => {
 		updateNeedsYouAboveFold();
 		const scroller = listPanelRef.current;
@@ -10772,15 +10783,27 @@ export const ChatSidebar = memo(function ChatSidebar({
 						data-lo-sidebar-edge-cues={hasStickyHeadings ? "sticky" : ""}
 						style={scrollerStickyStyle}
 						onScroll={() => {
-							if (focusedChat.current)
-								focusedChat.current = chatAnchor(
-									document.activeElement,
-									listPanelRef.current,
-								);
-							refreshFocusedInside(entityPanelRef.current, entitySlotRef);
-							refreshFocusedInside(listPanelRef.current, listSlotRef);
-							extendCatalogueTail();
-							updateNeedsYouAboveFold();
+							if (sidebarScrollFrameRef.current !== null) return;
+							sidebarScrollFrameRef.current = requestAnimationFrame(() => {
+								sidebarScrollFrameRef.current = null;
+								const scroller = listPanelRef.current;
+								if (focusedChat.current)
+									focusedChat.current = chatAnchor(
+										document.activeElement,
+										scroller,
+									);
+								refreshFocusedInside(entityPanelRef.current, entitySlotRef);
+								refreshFocusedInside(scroller, listSlotRef);
+								extendCatalogueTail();
+								// `IntersectionObserver` owns the fold boundary crossing without
+								// forcing per-wheel-tick `getBoundingClientRect()`; clear eagerly
+								// via the cheap `scrollTop <= 0` fast path, or fall back if IO is absent.
+								if (typeof IntersectionObserver !== "function") {
+									updateNeedsYouAboveFold();
+								} else if (scroller && scroller.scrollTop <= 0) {
+									setNeedsYouAboveFold(false);
+								}
+							});
 						}}
 						className={cn(
 							"relative min-h-0 flex-1 overflow-y-auto px-1 pt-0 [overflow-anchor:none] [scrollbar-gutter:stable]",

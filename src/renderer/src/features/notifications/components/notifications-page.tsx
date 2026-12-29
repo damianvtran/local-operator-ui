@@ -410,28 +410,50 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 		scrollTop: number;
 		rows: { id: string; offset: number }[];
 	} | null>(null);
+	const reelAnchorRafRef = useRef<number | null>(null);
 	const captureReelAnchor = useCallback(() => {
+		if (reelAnchorRafRef.current !== null) {
+			cancelAnimationFrame(reelAnchorRafRef.current);
+			reelAnchorRafRef.current = null;
+		}
 		const port = listRef.current;
 		if (!port) return;
 		const viewport = port.getBoundingClientRect();
+		const rows: { id: string; offset: number }[] = [];
+		for (const row of port.querySelectorAll<HTMLElement>(
+			"[data-notification-row]",
+		)) {
+			const rect = row.getBoundingClientRect();
+			if (rect.top >= viewport.bottom) break;
+			if (rect.bottom > viewport.top) {
+				rows.push({
+					id: row.dataset.notificationRow as string,
+					offset: rect.top - viewport.top,
+				});
+			}
+		}
 		reelAnchor.current = {
 			port,
 			scrollTop: port.scrollTop,
-			rows: [
-				...port.querySelectorAll<HTMLElement>("[data-notification-row]"),
-			].flatMap((row) => {
-				const rect = row.getBoundingClientRect();
-				return rect.bottom > viewport.top && rect.top < viewport.bottom
-					? [
-							{
-								id: row.dataset.notificationRow as string,
-								offset: rect.top - viewport.top,
-							},
-						]
-					: [];
-			}),
+			rows,
 		};
 	}, []);
+	const scheduleReelAnchorCapture = useCallback(() => {
+		if (reelAnchorRafRef.current !== null) return;
+		reelAnchorRafRef.current = requestAnimationFrame(() => {
+			reelAnchorRafRef.current = null;
+			captureReelAnchor();
+		});
+	}, [captureReelAnchor]);
+	useEffect(
+		() => () => {
+			if (reelAnchorRafRef.current !== null) {
+				cancelAnimationFrame(reelAnchorRafRef.current);
+				reelAnchorRafRef.current = null;
+			}
+		},
+		[],
+	);
 	const visibleReconciliationIds = useCallback(() => {
 		const port = listRef.current;
 		if (!port) return [];
@@ -2307,7 +2329,7 @@ export const NotificationsPage: FC<NotificationsPageProps> = ({
 									onKeyDown={onListKeyDown}
 									onScroll={(event) => {
 										const box = event.currentTarget;
-										captureReelAnchor();
+										scheduleReelAnchorCapture();
 										setIsAtTop(box.scrollTop <= 24);
 										if (
 											list.hasNextPage &&

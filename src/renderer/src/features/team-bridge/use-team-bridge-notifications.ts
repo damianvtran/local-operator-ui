@@ -1061,29 +1061,35 @@ export function useTeamBridgeNotifications(
 	 */
 	const directoryMembers: TeamBridgeDirectoryReads["members"] =
 		directories.members;
-	const directorySenders: Record<string, TeamBridgeNotificationSender[]> = {};
-	for (const [tenantId, members] of Object.entries(directoryMembers))
-		directorySenders[tenantId] = members
-			.filter((member) => member.account_id !== selfAccountId)
-			.flatMap((member) => [
-				notificationSender(member, "person"),
-				...(member.agent?.name
-					? [notificationSender(member, "person_agent")]
-					: []),
-			])
-			.filter(
-				(sender): sender is TeamBridgeNotificationSender =>
-					sender !== undefined,
-			);
+	const directorySenders = useMemo(() => {
+		const senders: Record<string, TeamBridgeNotificationSender[]> = {};
+		for (const [tenantId, members] of Object.entries(directoryMembers))
+			senders[tenantId] = members
+				.filter((member) => member.account_id !== selfAccountId)
+				.flatMap((member) => [
+					notificationSender(member, "person"),
+					...(member.agent?.name
+						? [notificationSender(member, "person_agent")]
+						: []),
+				])
+				.filter(
+					(sender): sender is TeamBridgeNotificationSender =>
+						sender !== undefined,
+				);
+		return senders;
+	}, [directoryMembers, selfAccountId]);
 	/*
-	 * Read through a ref for the reason `tenantUnreadRef` exists: the record
-	 * above is a fresh object every render, so depending on it directly would
-	 * re-send every roster to main on each one. The serialized descriptors are
-	 * the change detector - they carry exactly what main keys on (hash, kind,
-	 * the name the initials come from), so a rename re-sends and re-warms the
-	 * initials while an unchanged roster sends nothing.
+	 * Read through a ref for the reason `tenantUnreadRef` exists: depending on
+	 * the record directly would re-send every roster to main whenever the map
+	 * reference changes. The serialized descriptors are the change detector -
+	 * they carry exactly what main keys on (hash, kind, the name the initials
+	 * come from), so a rename re-sends and re-warms the initials while an
+	 * unchanged roster sends nothing.
 	 */
-	const directoryVersion = JSON.stringify(directorySenders);
+	const directoryVersion = useMemo(
+		() => JSON.stringify(directorySenders),
+		[directorySenders],
+	);
 	const directoriesRef = useRef(directorySenders);
 	directoriesRef.current = directorySenders;
 	/** The roster version last sent to main, so one answer is applied once (and a

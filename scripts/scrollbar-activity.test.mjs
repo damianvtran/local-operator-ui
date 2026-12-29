@@ -856,3 +856,87 @@ test("no shipped scroller carries a transition or animation list of its own", ()
 		"a scroller that declares its own transition list collapses the fade to a pop: name --lo-sb in that list, or move the transition off the element",
 	);
 });
+
+test("default elementOverflows skips getComputedStyle for non-scrolling phrasing/SVG tags unless overflow or katex-display is present", () => {
+	const savedGetComputedStyle = globalThis.getComputedStyle;
+	let styleReads = 0;
+	const styles = new WeakMap();
+	globalThis.getComputedStyle = (el) => {
+		styleReads += 1;
+		return styles.get(el) ?? { overflowX: "visible", overflowY: "visible" };
+	};
+	try {
+		const doc = fakeDocument();
+		const time = fakeClock();
+		const uninstall = installScrollbarActivity({ doc, clock: time.clock });
+		try {
+			const makeTag = (tagName, parent = null) => ({
+				...element({ parent }),
+				tagName: tagName.toUpperCase(),
+				localName: tagName.toLowerCase(),
+			});
+			const scroller = makeTag("div");
+			styles.set(scroller, { overflowX: "hidden", overflowY: "auto" });
+			const paragraph = makeTag("p", scroller);
+			const btn = makeTag("button", paragraph);
+			const svg = makeTag("svg", btn);
+			const path = makeTag("path", svg);
+			const span = makeTag("span", paragraph);
+
+			// Hovering deep inside phrasing/SVG nodes only computes style on the div scroller, never on path/svg/button/p.
+			doc.dispatch("pointerover", path);
+			assert.equal(
+				styleReads,
+				1,
+				"path -> svg -> button -> p skip getComputedStyle; only the div scroller is queried",
+			);
+			assert.equal(
+				scroller.getAttribute(SCROLLBAR_ATTRIBUTE),
+				SCROLLBAR_ACTIVE,
+			);
+
+			// Repeated pointerover on the exact same target hits the O(1) fast path without re-reading styles.
+			doc.dispatch("pointerover", path);
+			assert.equal(styleReads, 1);
+
+			// Another phrasing leaf under the same already-cached scroller reads 0 computed styles.
+			doc.dispatch("pointerover", span);
+			assert.equal(styleReads, 1);
+
+			// Dynamic flip: adding an overflow class or inline style or katex-display immediately bypasses the fast path.
+			const lateSpan = makeTag("span");
+			doc.dispatch("pointerover", lateSpan);
+			assert.equal(styleReads, 1, "plain span skips getComputedStyle");
+			lateSpan.setAttribute("class", "overflow-y-auto");
+			styles.set(lateSpan, { overflowX: "hidden", overflowY: "auto" });
+			doc.dispatch("pointerover", lateSpan);
+			assert.equal(
+				styleReads,
+				2,
+				"adding overflow-y-auto falls through to getComputedStyle",
+			);
+			assert.equal(
+				lateSpan.getAttribute(SCROLLBAR_ATTRIBUTE),
+				SCROLLBAR_ACTIVE,
+			);
+
+			const katexSpan = makeTag("span");
+			katexSpan.setAttribute("class", "katex-display");
+			styles.set(katexSpan, { overflowX: "auto", overflowY: "hidden" });
+			doc.dispatch("pointerover", katexSpan);
+			assert.equal(
+				styleReads,
+				3,
+				"katex-display math panel falls through to getComputedStyle",
+			);
+			assert.equal(
+				katexSpan.getAttribute(SCROLLBAR_ATTRIBUTE),
+				SCROLLBAR_ACTIVE,
+			);
+		} finally {
+			uninstall();
+		}
+	} finally {
+		globalThis.getComputedStyle = savedGetComputedStyle;
+	}
+});

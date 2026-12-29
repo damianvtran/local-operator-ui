@@ -308,14 +308,17 @@ export async function fetchSpeechAgentId(
  * here and speaks through the agent-less route: a VOICE the press does not get,
  * never a press it cannot make.
  */
+const selectNullSpeechBinding = (): string | null => null;
+
 export function useSpeechBindingFor(
 	conversationId: string | null | undefined,
 ): string | null {
-	return useCanonicalSessionsStore((state) =>
+	return useCanonicalSessionsStore(
 		conversationId
-			? speechBindingForRow(
-					state.sessions.find((row) => row.session_id === conversationId),
-				)
-			: null,
+			? (state) =>
+					speechBindingForRow(
+						state.sessions.find((row) => row.session_id === conversationId),
+					)
+			: selectNullSpeechBinding,
 	);
 }
