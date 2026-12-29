@@ -3674,22 +3674,26 @@ test("only the four neon themes light the dock without taking space or clicks", 
 				rule.selectorText.includes(".composer-dock-editor::before") &&
 				rule.style.filter,
 		);
+		// A single accent follows the full lower lip up both corners, then
+		// fades before the sides. No separate short bar or full focus ring.
+		const radius = "var(--composer-dock-radius)";
+		assert.equal(light.style.getPropertyValue("inset-inline"), "0");
+		assert.equal(light.style.bottom, "0");
+		assert.equal(light.style.height, radius);
 		assert.equal(
-			light.style.getPropertyValue("background-color"),
-			"var(--lo-accent)",
+			light.style.getPropertyValue("border-radius"),
+			`0 0 ${radius} ${radius}`,
 		);
-		assert.equal(light.style.getPropertyValue("background-image"), "");
-		assert.ok(glow.style.filter.startsWith("blur("));
-		// Both layers start at the same lower lip, inside even the 4px
-		// compact gutter. Only the diffuse light is allowed past the tube.
-		for (const { style } of [light, glow]) {
-			assert.equal(style.bottom, `-${style.height}`);
-			assert.ok(Number.parseFloat(style.height) <= 4);
-		}
+		assert.equal(light.style.border, "2px solid var(--lo-accent)");
+		assert.equal(light.style.getPropertyValue("border-top"), "none");
 		assert.ok(
-			Number.parseFloat(glow.style.height) >
-				Number.parseFloat(light.style.height),
+			light.style.getPropertyValue("mask-image").includes("transparent"),
 		);
+		// The blurred copy lies behind the shell and fits the compact gutter.
+		assert.ok(glow.style.filter.startsWith("blur("));
+		assert.ok(Number.parseInt(glow.style.getPropertyValue("z-index"), 10) < 0);
+		const depth = -Number.parseFloat(glow.style.bottom);
+		assert.ok(depth > 0 && depth <= 4);
 		assert.equal(light.style.position, "absolute");
 		assert.equal(light.style.getPropertyValue("pointer-events"), "none");
 		const selector = light.selectorText

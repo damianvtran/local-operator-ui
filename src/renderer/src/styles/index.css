@@ -4072,9 +4072,9 @@ html[data-glass~="sidebar"]
 }
 
 /* The dock already uses both pseudo-elements for its material. Its static
- * editor lets these two anchor to the positioned outer dock instead. Keep
- * the tube flush with the lower lip. Both layers fit in the compact band's
- * 4px clearance, with only the glow extending into the space below. */
+ * editor lets these two anchor to the positioned outer dock instead. Trace
+ * the actual lower corners, fading the light before it can turn into a
+ * frame or be mistaken for a focus indicator. */
 @media (forced-colors: none) {
 	html:is(
 			[data-theme="neon"],
@@ -4089,20 +4089,29 @@ html[data-glass~="sidebar"]
 			content: "";
 			position: absolute;
 			pointer-events: none;
-			inset-inline: 10%;
-			bottom: -2px;
-			height: 2px;
-			border-radius: 999px;
-			background-color: var(--lo-accent);
+			inset-inline: 0;
+			bottom: 0;
+			height: var(--composer-dock-radius);
+			border: 2px solid var(--lo-accent);
+			border-top: none;
+			border-radius: 0 0 var(--composer-dock-radius) var(--composer-dock-radius);
+			mask-image: linear-gradient(
+				transparent 2px,
+				black calc(var(--composer-dock-radius) - 2px)
+			);
 			opacity: 0.86;
 		}
 
 		&::before {
-			/* Cast the accent downward only, even on translucent glass. */
-			bottom: -4px;
-			height: 4px;
+			/* Cast the same curve behind the shell. Extend the mask for the
+			 * blur alone so the compact band's 4px gutter still fits the box. */
+			z-index: -2;
+			bottom: -3px;
+			border-width: 4px;
 			filter: blur(4px);
-			clip-path: inset(0 -12px -12px);
+			mask-size: 100% calc(100% + 12px);
+			mask-repeat: no-repeat;
+			mask-clip: no-clip;
 		}
 	}
 }
