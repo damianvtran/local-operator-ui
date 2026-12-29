@@ -181,24 +181,29 @@ export async function open(
 		"allocated",
 	);
 	try {
-		await ctx.cdp.attach(record.view.webContents);
-		const page = url
-			? await navigateView(ctx, record.view, url, requester, approved)
-			: pageOf(record.view);
-		if (url)
-			ctx.approvals.rememberDocument(
-				surfaceToken(record) ?? "",
-				new URL(page.url),
-				requester,
-				record.documentEpoch,
-				approved,
-			);
-		ctx.registry.touch(record);
-		ctx.onChanged();
-		return openResult(record, {
-			...page,
-			limit: MAX_AGENT_TABS,
-		});
+		const releaseLease = await ctx.liveness?.acquire(record.view.webContents);
+		try {
+			await ctx.cdp.attach(record.view.webContents);
+			const page = url
+				? await navigateView(ctx, record.view, url, requester, approved)
+				: pageOf(record.view);
+			if (url)
+				ctx.approvals.rememberDocument(
+					surfaceToken(record) ?? "",
+					new URL(page.url),
+					requester,
+					record.documentEpoch,
+					approved,
+				);
+			ctx.registry.touch(record);
+			ctx.onChanged();
+			return openResult(record, {
+				...page,
+				limit: MAX_AGENT_TABS,
+			});
+		} finally {
+			releaseLease?.();
+		}
 	} catch (error) {
 		// A tab that could not be navigated must not be left behind: the agent has
 		// no handle for it (the `open` failed), so nothing could ever close it.
@@ -273,6 +278,9 @@ async function adoptApprovalPickup(
 	// sign-in page do not travel to the agent (review round 1, R2).
 	ctx.prepareAgent?.(record);
 	ctx.registry.handOver(record.tabId, requester);
+	// Ensure background liveness eligibility tracks the handover even in hosts
+	// built without `registry.ownerChanged` wiring (idempotent when wired).
+	ctx.liveness?.setEligible(record.view.webContents, true);
 	// `handOver` clears the marker and the allocation; the allocation is set after
 	// it so the ownership journal's `owner_*` methods find this tab.
 	record.allocationId = stringParam(params, "allocation_id");
@@ -280,7 +288,12 @@ async function adoptApprovalPickup(
 	// Published before the first await, as the new-tab arm does, so a failure
 	// below leaves the journal naming the live tab rather than an empty reservation.
 	ctx.ownership.recordAllocation(params, token, "allocated");
-	await ctx.cdp.attach(record.view.webContents);
+	const releaseLease = await ctx.liveness?.acquire(record.view.webContents);
+	try {
+		await ctx.cdp.attach(record.view.webContents);
+	} finally {
+		releaseLease?.();
+	}
 	ctx.approvals.rememberDocument(
 		token,
 		current,

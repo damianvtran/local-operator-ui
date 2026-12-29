@@ -44,7 +44,7 @@ const bundle = await build({
 		contents: [
 			'export * from "./src/main/browser/registry";',
 			'export { createBrowserChordRouter } from "./src/main/browser/browser-chord";',
-			'export { setBrowserViewPresented } from "./src/main/browser/view-presentation";',
+			'export { BackgroundThrottleKeeper, setBrowserViewPresented } from "./src/main/browser/view-presentation";',
 			'export * from "./src/main/browser/lifecycle";',
 			// `session-store` is here for the capture rule alone: what a change capture
 			// contains is a property of `captureTabs`, and a restore's own capture is what
@@ -248,6 +248,10 @@ class FakeWebContents extends EventEmitter {
 		this.destroyed = false;
 		this.loaded = [];
 		this.worlds = [];
+		this.throttlingCalls = [];
+		this.beginFrameCalls = 0;
+		this.endFrameCalls = 0;
+		this.frameTimer = null;
 		this.isolatedResult = "";
 		// A settable rejection, so the selector-refusal arm can be driven: a real
 		// isolated world rejects an invalid selector with a SyntaxError before the
@@ -322,6 +326,27 @@ class FakeWebContents extends EventEmitter {
 	close() {
 		this.destroyed = true;
 		this.emit("destroyed");
+	}
+
+	setBackgroundThrottling(throttling) {
+		this.throttlingCalls.push(throttling);
+	}
+
+	beginFrameSubscription(_onlyDirty, cb) {
+		this.beginFrameCalls += 1;
+		if (this.frameTimer !== null) clearTimeout(this.frameTimer);
+		this.frameTimer = setTimeout(() => {
+			this.frameTimer = null;
+			cb({ isEmpty: () => false });
+		}, 0);
+	}
+
+	endFrameSubscription() {
+		this.endFrameCalls += 1;
+		if (this.frameTimer !== null) {
+			clearTimeout(this.frameTimer);
+			this.frameTimer = null;
+		}
 	}
 
 	async executeJavaScriptInIsolatedWorld(worldId, scripts) {
@@ -2469,6 +2494,7 @@ test("hand-over and revoke settle only departing chooser generations", (t) => {
 	const openedForgotten = [];
 	const clearedActivations = [];
 	const clearedArms = [];
+	const eligibilityUpdates = [];
 	registry.ownerChanged = replay(changed[1], {
 		invalidateHandoff: (tabId) => host.invalidateBrowserHandoff(tabId),
 		engagement: { clear: () => {} },
@@ -2482,6 +2508,9 @@ test("hand-over and revoke settle only departing chooser generations", (t) => {
 			clear: (webContentsId) => clearedActivations.push(webContentsId),
 		},
 		clearHostClipboardArm: (webContentsId) => clearedArms.push(webContentsId),
+		throttleKeeper: {
+			setEligible: (wc, eligible) => eligibilityUpdates.push([wc.id, eligible]),
+		},
 		webauthn: chooser,
 		nativePasskeyNotice: notices,
 		// A pending passkey request belonged to the authority that was answering
@@ -2522,6 +2551,11 @@ test("hand-over and revoke settle only departing chooser generations", (t) => {
 		clearedArms,
 		[tab.view.webContents.id],
 		"a hand-over clears any pending host clipboard arm for that tab",
+	);
+	assert.deepEqual(
+		eligibilityUpdates,
+		[[tab.view.webContents.id, true]],
+		"a hand-over marks the tab eligible for background liveness",
 	);
 	const oldEpoch = tab.documentEpoch;
 	const oldToken = surfaceToken(tab);
@@ -20185,13 +20219,17 @@ test("restoreTabs seeds persistent origin favicons on Frame 1 and clearFavicons/
 	}
 });
 
-test("M3: CdpPool leaves focus emulation on while unpresented, pokes after action, and reconciles on presentation", async () => {
+test("M3: CdpPool leaves focus emulation on while background-live, pokes after action, and reconciles on presentation", async () => {
 	const { CdpPool } = mod;
-	let presented = false;
+	let backgroundLive = true;
 	const focusCalls = [];
 	const pokes = [];
+	const armedIds = [];
 	const pool = new CdpPool({
-		isPresented: () => presented,
+		isBackgroundLive: () => backgroundLive,
+		onBackgroundFocusArmed: (id) => {
+			armedIds.push(id);
+		},
 		onUnpresentedActionEnd: (id) => pokes.push(id),
 	});
 	const wc = new FakeWebContents(9301);
@@ -20204,29 +20242,35 @@ test("M3: CdpPool leaves focus emulation on while unpresented, pokes after actio
 		return origSend(method, params, ...rest);
 	};
 	await pool.attach(wc);
-	// Unpresented attach arms background focus emulation before attach resolves
-	// (`goto` awaits attach before loadURL, so the new document starts unthrottled).
+	// Background-live attach arms focus emulation and notifies onBackgroundFocusArmed.
 	assert.deepEqual(
 		focusCalls,
 		[true],
-		"unpresented attach arms background focus emulation",
+		"background-live attach arms background focus emulation",
 	);
+	assert.deepEqual(armedIds, [wc.id]);
 	focusCalls.length = 0;
 
+	// Already-attached fast path re-notifies onBackgroundFocusArmed while live
+	// without issuing a duplicate enable command.
+	await pool.attach(wc);
+	assert.deepEqual(focusCalls, []);
+	assert.deepEqual(armedIds, [wc.id, wc.id]);
+
 	try {
-		// Unpresented: enables focus emulation, never sends enabled:false on action end,
-		// calls onUnpresentedActionEnd, and survives action throw without disabling.
+		// Background-live: enables focus emulation, never sends enabled:false on
+		// action end, calls onUnpresentedActionEnd, and survives action throw.
 		const r = await pool.withFocusEmulation(wc, async () => "done");
 		assert.equal(r, "done");
 		assert.deepEqual(
 			focusCalls,
 			[true],
-			"unpresented action never sends enabled:false",
+			"background-live action never sends enabled:false",
 		);
 		assert.deepEqual(
 			pokes,
 			[wc.id],
-			"unpresented action end poked keeper once",
+			"background-live action end poked keeper once",
 		);
 
 		await assert.rejects(
@@ -20238,17 +20282,17 @@ test("M3: CdpPool leaves focus emulation on while unpresented, pokes after actio
 		assert.deepEqual(focusCalls, [true, true]);
 		assert.deepEqual(pokes, [wc.id, wc.id]);
 
-		// Still unpresented: reconcileFocusEmulation(presented=false) does nothing.
+		// Still background-live: reconcileFocusEmulation(presented=false) keeps it on.
 		pool.reconcileFocusEmulation(wc, false);
 		await new Promise((res) => setImmediate(res));
 		assert.deepEqual(
 			focusCalls,
 			[true, true],
-			"still-unpresented reconcile keeps focus emulation on",
+			"still-live unpresented reconcile keeps focus emulation on",
 		);
 
-		// Becomes presented: reconcile disables once (async fire-and-forget), then no-ops.
-		presented = true;
+		// Becomes presented (no longer background-live): reconcile disables once.
+		backgroundLive = false;
 		pool.reconcileFocusEmulation(wc, true);
 		pool.reconcileFocusEmulation(wc, true);
 		await new Promise((res) => setImmediate(res));
@@ -20277,11 +20321,11 @@ test("M3: CdpPool leaves focus emulation on while unpresented, pokes after actio
 	}
 });
 
-test("M3: CdpPool background focus emulation survives navigation and clears cleanly on detach without new attaches", async () => {
+test("M3: CdpPool background focus emulation survives navigation only while live and clears cleanly on detach", async () => {
 	const { CdpPool } = mod;
-	let presented = true;
+	let backgroundLive = false;
 	const toggles = [];
-	const pool = new CdpPool({ isPresented: () => presented });
+	const pool = new CdpPool({ isBackgroundLive: () => backgroundLive });
 	const wc = new FakeWebContents(9303);
 	wc.url = "https://spa.example/";
 	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
@@ -20291,12 +20335,17 @@ test("M3: CdpPool background focus emulation survives navigation and clears clea
 		return origSend(method, params, ...rest);
 	};
 
-	// Attached while presented: no background focus emulation armed.
+	// Attached while not background-live: no background focus emulation armed.
 	await pool.attach(wc);
 	assert.deepEqual(toggles, []);
 
-	// Switches to background (unpresented): reconciling with presented=false arms it.
-	presented = false;
+	// Navigation on quiesced/presented tab is a strict no-op.
+	pool.refreshUnpresentedFocusEmulation(wc);
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(toggles, []);
+
+	// Becomes background-live: reconciling with presented=false arms it.
+	backgroundLive = true;
 	pool.reconcileFocusEmulation(wc, false);
 	await new Promise((res) => setImmediate(res));
 	assert.deepEqual(toggles, [true]);
@@ -20310,32 +20359,42 @@ test("M3: CdpPool background focus emulation survives navigation and clears clea
 	assert.deepEqual(toggles, [true, true]);
 
 	// Presented reconciliation disables once and restores isEmulatingFocus=false at rest.
-	presented = true;
+	backgroundLive = false;
 	pool.reconcileFocusEmulation(wc, true);
 	pool.reconcileFocusEmulation(wc, true);
 	await new Promise((res) => setImmediate(res));
 	assert.deepEqual(toggles, [true, true, false]);
 	assert.equal(pool.isEmulatingFocus(wc.id), false);
 
-	// Detach while background-armed clears bookkeeping so later present/refresh
-	// never sends commands to a detached debugger.
-	presented = false;
+	// Unpresented reconciliation when not background-live also disables if armed.
+	backgroundLive = true;
+	assert.equal(await pool.wakeBackgroundFocusEmulation(wc), true);
+	assert.deepEqual(toggles, [true, true, false, true]);
+	backgroundLive = false;
 	pool.reconcileFocusEmulation(wc, false);
 	await new Promise((res) => setImmediate(res));
-	assert.deepEqual(toggles, [true, true, false, true]);
+	assert.deepEqual(toggles, [true, true, false, true, false]);
+
+	// Detach while background-armed clears bookkeeping so later present/refresh
+	// never sends commands to a detached debugger.
+	backgroundLive = true;
+	pool.reconcileFocusEmulation(wc, false);
+	await new Promise((res) => setImmediate(res));
+	assert.deepEqual(toggles, [true, true, false, true, false, true]);
 	await pool.detach(wc.id);
 	assert.equal(wc.debugger.isAttached(), false);
-	presented = true;
+	backgroundLive = false;
 	pool.reconcileFocusEmulation(wc, true);
 	pool.refreshUnpresentedFocusEmulation(wc);
 	await new Promise((res) => setImmediate(res));
-	assert.deepEqual(toggles, [true, true, false, true]);
+	assert.deepEqual(toggles, [true, true, false, true, false, true]);
 	await pool.close();
 });
 
-test("M3: CdpPool without isPresented option preserves origin/main transient toggle and never calls onUnpresentedActionEnd", async () => {
+test("M3: CdpPool without isBackgroundLive option preserves origin/main transient toggle and never calls onUnpresentedActionEnd", async () => {
 	const { CdpPool } = mod;
-	const pool = new CdpPool();
+	const pokes = [];
+	const pool = new CdpPool({ onUnpresentedActionEnd: (id) => pokes.push(id) });
 	const wc = new FakeWebContents(9302);
 	wc.url = "https://plain.example/";
 	const toggles = [];
@@ -20349,7 +20408,646 @@ test("M3: CdpPool without isPresented option preserves origin/main transient tog
 	try {
 		await pool.withFocusEmulation(wc, async () => {});
 		assert.deepEqual(toggles, [true, false]);
+		assert.deepEqual(pokes, []);
 	} finally {
 		await pool.close();
+	}
+});
+
+test("CdpPool suspendBackgroundFocusEmulation defers disable while withFocusEmulation is active and guards mid-flight wake races", async () => {
+	const { CdpPool } = mod;
+	let backgroundLive = true;
+	const toggles = [];
+	let releaseDelayedEnable = null;
+	const pool = new CdpPool({ isBackgroundLive: () => backgroundLive });
+	const wc = new FakeWebContents(9304);
+	wc.url = "https://race.example/";
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params, ...rest) => {
+		if (method === "Emulation.setFocusEmulationEnabled") {
+			toggles.push(params.enabled);
+			if (params.enabled === true && releaseDelayedEnable) {
+				const gate = releaseDelayedEnable;
+				releaseDelayedEnable = null;
+				await gate;
+			}
+		}
+		return origSend(method, params, ...rest);
+	};
+	await pool.attach(wc);
+	assert.deepEqual(toggles, [true]);
+	toggles.length = 0;
+
+	try {
+		// 1. Suspend while idle disables immediately.
+		backgroundLive = false;
+		pool.suspendBackgroundFocusEmulation(wc);
+		await new Promise((res) => setImmediate(res));
+		assert.deepEqual(toggles, [false]);
+		toggles.length = 0;
+
+		// 2. Suspend while withFocusEmulation is active defers enabled:false until
+		// withFocusEmulation's own finally block finishes.
+		backgroundLive = true;
+		assert.equal(await pool.wakeBackgroundFocusEmulation(wc), true);
+		toggles.length = 0;
+		await pool.withFocusEmulation(wc, async () => {
+			assert.deepEqual(toggles, [true]);
+			backgroundLive = false;
+			pool.suspendBackgroundFocusEmulation(wc);
+			await new Promise((res) => setImmediate(res));
+			assert.deepEqual(
+				toggles,
+				[true],
+				"suspend must not send enabled:false while withFocusEmulation is in flight",
+			);
+		});
+		assert.deepEqual(
+			toggles,
+			[true, false],
+			"withFocusEmulation finally sends enabled:false once backgroundLive is false",
+		);
+		toggles.length = 0;
+
+		// 3. Mid-flight wake race: backgroundLive flips false while enabled:true is
+		// in flight -> wakeBackgroundFocusEmulation returns false and sends enabled:false.
+		backgroundLive = true;
+		let finishEnable;
+		releaseDelayedEnable = new Promise((res) => {
+			finishEnable = res;
+		});
+		const wakePromise = pool.wakeBackgroundFocusEmulation(wc);
+		await new Promise((res) => setImmediate(res));
+		assert.deepEqual(toggles, [true]);
+		backgroundLive = false;
+		finishEnable();
+		const armed = await wakePromise;
+		await new Promise((res) => setImmediate(res));
+		assert.equal(armed, false);
+		assert.deepEqual(
+			toggles,
+			[true, false],
+			"mid-flight wake race immediately disables stale focus emulation",
+		);
+	} finally {
+		await pool.close();
+	}
+});
+
+test("CdpPool rapid quiesce -> wake -> present while first disable is in flight still sends trailing enabled:false and clears isEmulatingFocus", async () => {
+	const { CdpPool } = mod;
+	let backgroundLive = true;
+	const toggles = [];
+	let releaseFirstDisable = null;
+	const pool = new CdpPool({ isBackgroundLive: () => backgroundLive });
+	const wc = new FakeWebContents(9305);
+	wc.url = "https://rapid-race.example/";
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params, ...rest) => {
+		if (method === "Emulation.setFocusEmulationEnabled") {
+			toggles.push(params.enabled);
+			if (params.enabled === false && releaseFirstDisable) {
+				const gate = releaseFirstDisable;
+				releaseFirstDisable = null;
+				await gate;
+			}
+		}
+		return origSend(method, params, ...rest);
+	};
+	await pool.attach(wc);
+	assert.deepEqual(toggles, [true]);
+	toggles.length = 0;
+
+	try {
+		let finishFirstDisable;
+		releaseFirstDisable = new Promise((res) => {
+			finishFirstDisable = res;
+		});
+
+		// 1. Quiesce starts first enabled:false (held in flight -> focusEmulationClearing === 1).
+		backgroundLive = false;
+		pool.suspendBackgroundFocusEmulation(wc);
+		assert.deepEqual(toggles, [false]);
+		assert.equal(pool.isEmulatingFocus(wc.id), true);
+
+		// 2. Rapid acquire/wake while first disable is still in flight -> sends enabled:true.
+		backgroundLive = true;
+		const wakePromise = pool.wakeBackgroundFocusEmulation(wc);
+		assert.deepEqual(toggles, [false, true]);
+
+		// 3. Rapid setPresented(true) BEFORE first disable settles -> must STILL send
+		// trailing enabled:false rather than deferring on focusEmulationClearing > 0.
+		backgroundLive = false;
+		pool.reconcileFocusEmulation(wc, true);
+		assert.deepEqual(
+			toggles,
+			[false, true, false],
+			"rapid quiesce -> wake -> present must send trailing enabled:false",
+		);
+
+		finishFirstDisable();
+		const armed = await wakePromise;
+		await new Promise((res) => setImmediate(res));
+		assert.equal(armed, false);
+		assert.deepEqual(
+			toggles,
+			[false, true, false],
+			"post-await wake guard must not emit a duplicate enabled:false",
+		);
+		assert.equal(
+			pool.isEmulatingFocus(wc.id),
+			false,
+			"isEmulatingFocus settles back to false once all clears complete",
+		);
+	} finally {
+		await pool.close();
+	}
+});
+
+test("CdpPool child-frame withFocusEmulation does not defer root disable on reconcileFocusEmulation(true) or suspendBackgroundFocusEmulation", async () => {
+	const { CdpPool } = mod;
+	let backgroundLive = true;
+	const calls = [];
+	const pool = new CdpPool({ isBackgroundLive: () => backgroundLive });
+	const wc = new FakeWebContents(9306);
+	wc.url = "https://child-frame.example/";
+	const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+	wc.debugger.sendCommand = async (method, params, sessionId) => {
+		if (method === "Emulation.setFocusEmulationEnabled") {
+			calls.push({ enabled: params.enabled, sessionId: sessionId ?? "" });
+		}
+		return origSend(method, params, sessionId);
+	};
+	await pool.attach(wc);
+	assert.deepEqual(calls, [{ enabled: true, sessionId: "" }]);
+	calls.length = 0;
+
+	try {
+		// 1. reconcileFocusEmulation(wc, true) while child-frame session holds focus emulation.
+		await pool.withFocusEmulation(
+			wc,
+			async () => {
+				assert.deepEqual(calls, [{ enabled: true, sessionId: "child-1" }]);
+				backgroundLive = false;
+				pool.reconcileFocusEmulation(wc, true);
+				await new Promise((res) => setImmediate(res));
+				assert.deepEqual(
+					calls,
+					[
+						{ enabled: true, sessionId: "child-1" },
+						{ enabled: false, sessionId: "" },
+					],
+					"reconcileFocusEmulation(true) sends root enabled:false immediately even while child-frame session is active",
+				);
+			},
+			{ sessionId: "child-1" },
+		);
+		assert.deepEqual(calls, [
+			{ enabled: true, sessionId: "child-1" },
+			{ enabled: false, sessionId: "" },
+			{ enabled: false, sessionId: "child-1" },
+		]);
+		calls.length = 0;
+
+		// 2. suspendBackgroundFocusEmulation(wc) while child-frame session holds focus emulation.
+		backgroundLive = true;
+		assert.equal(await pool.wakeBackgroundFocusEmulation(wc), true);
+		calls.length = 0;
+		await pool.withFocusEmulation(
+			wc,
+			async () => {
+				assert.deepEqual(calls, [{ enabled: true, sessionId: "child-2" }]);
+				backgroundLive = false;
+				pool.suspendBackgroundFocusEmulation(wc);
+				await new Promise((res) => setImmediate(res));
+				assert.deepEqual(
+					calls,
+					[
+						{ enabled: true, sessionId: "child-2" },
+						{ enabled: false, sessionId: "" },
+					],
+					"suspendBackgroundFocusEmulation sends root enabled:false immediately even while child-frame session is active",
+				);
+			},
+			{ sessionId: "child-2" },
+		);
+		assert.deepEqual(calls, [
+			{ enabled: true, sessionId: "child-2" },
+			{ enabled: false, sessionId: "" },
+			{ enabled: false, sessionId: "child-2" },
+		]);
+		assert.equal(pool.isEmulatingFocus(wc.id), false);
+	} finally {
+		await pool.close();
+	}
+});
+
+test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/click/idle/revive, recording hold, takeOver/revokeHandOver, and non-waking methods", async () => {
+	const { BackgroundThrottleKeeper, CdpPool } = mod;
+	const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+	const idleGraceMs = 45;
+
+	let cdpRef = null;
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+		idleGraceMs,
+		wakePulseTimeoutMs: 40,
+		onWake: (contents) =>
+			cdpRef ? cdpRef.wakeBackgroundFocusEmulation(contents) : false,
+		onQuiesce: (contents) => {
+			cdpRef?.suspendBackgroundFocusEmulation(contents);
+		},
+	});
+	const focusEvents = new Map();
+	const recordFocus = (wc) => {
+		const origSend = wc.debugger.sendCommand.bind(wc.debugger);
+		wc.debugger.sendCommand = async (method, params, ...rest) => {
+			if (method === "Emulation.setFocusEmulationEnabled") {
+				const list = focusEvents.get(wc.id) ?? [];
+				list.push(params.enabled);
+				focusEvents.set(wc.id, list);
+			}
+			if (method === "Accessibility.getFullAXTree") {
+				return {
+					nodes: [
+						{
+							nodeId: "1",
+							role: { value: "button" },
+							name: { value: "Go" },
+							backendDOMNodeId: 42,
+						},
+					],
+				};
+			}
+			if (method === "DOM.getDocument") return { root: { nodeId: 1 } };
+			if (method === "DOM.querySelector") return { nodeId: 2 };
+			if (method === "DOM.pushNodesByBackendIdsToFrontend")
+				return { nodeIds: [2] };
+			if (method === "DOM.resolveNode")
+				return { object: { objectId: "obj-1" } };
+			if (method === "DOM.getBoxModel") {
+				return {
+					model: {
+						content: [10, 10, 110, 10, 110, 50, 10, 50],
+					},
+				};
+			}
+			if (method === "Page.startScreenRecording") return {};
+			if (method === "Page.stopScreenRecording") return { stream: "rec-1" };
+			if (method === "IO.read") {
+				return {
+					data: Buffer.from("ftypmp42").toString("base64"),
+					base64Encoded: true,
+					eof: true,
+				};
+			}
+			if (method === "IO.close") return {};
+			if (method === "Runtime.callFunctionOn") {
+				return {
+					result: {
+						value: {
+							ok: true,
+							x: 50,
+							y: 30,
+							width: 100,
+							height: 40,
+							visible: true,
+							tag: "button",
+						},
+					},
+				};
+			}
+			return origSend(method, params, ...rest);
+		};
+	};
+
+	const views = new Map();
+	let nextWcId = 9500;
+	const cdp = new CdpPool({
+		isBackgroundLive: (id) => keeper.isBackgroundLiveById(id),
+		onBackgroundFocusArmed: (id) => keeper.pulseIfNeededById(id),
+		onUnpresentedActionEnd: (id) => {
+			const record = registry.byWebContents(id);
+			if (record) keeper.poke(record.view.webContents);
+		},
+	});
+	cdpRef = cdp;
+
+	const registry = new TabRegistry(
+		(createOptions, tabId) => {
+			const view = new FakeView(nextWcId++);
+			recordFocus(view.webContents);
+			const eligible =
+				!createOptions.restored && createOptions.owner === "agent";
+			keeper.attach(view.webContents, { eligible });
+			keeper.setPresented(view.webContents, false);
+			views.set(tabId, view);
+			return view;
+		},
+		(tabId, wcId) => {
+			const view = views.get(tabId);
+			if (view) keeper.forget(view.webContents);
+			void cdp.detach(wcId);
+		},
+		() => {},
+		undefined,
+		(view, presented) => {
+			keeper.setPresented(view.webContents, presented);
+			cdp.reconcileFocusEmulation(view.webContents, presented);
+			return presented;
+		},
+	);
+	registry.ownerChanged = (record) => {
+		keeper.setEligible(record.view.webContents, record.owner === "agent");
+	};
+	registry.setContentRect({ x: 0, y: 0, width: 1280, height: 720 });
+
+	const approvals = new ApprovalStore({
+		dir: join(root, `approvals-liveness-${Math.random()}`),
+	});
+	const ownership = new OwnershipLedger({
+		closeTab: async (token) =>
+			registry.closeOwnedSurface(token, () => approvals.forgetDocument(token)),
+		isLive: (token) => {
+			try {
+				registry.requireSurface(token);
+				return true;
+			} catch {
+				return false;
+			}
+		},
+		mayAdopt: (token, requester) =>
+			sessionMayAdopt(registry.requireSurface(token), requester),
+	});
+	const downloads = new DownloadArmer({
+		tabForWebContents: (wcId) => registry.byWebContents(wcId)?.tabId ?? null,
+		log: () => {},
+	});
+	const host = new BrowserHost({
+		registry,
+		cdp,
+		liveness: keeper,
+		approvals,
+		ownership,
+		downloads,
+		log: () => {},
+		onChanged: () => {},
+		facts: () => ({
+			proto: PROTO_VERSION,
+			appVersion: "0.83.17",
+			profileDir: "/scratch",
+			profilePersistent: true,
+			userAgent: "test",
+			domainScope: false,
+		}),
+		forgetSiteData: async () => {},
+	});
+
+	const recDir = mkdtempSync(join(tmpdir(), "lo-liveness-rec-"));
+	try {
+		// 1. restoreTabs: restored background user tabs stay ineligible & throttled.
+		host.restoreTabs([
+			{
+				entries: [{ url: "https://restored-a.example/", title: "A" }],
+				activeIndex: 0,
+				active: false,
+			},
+			{
+				entries: [{ url: "https://restored-b.example/", title: "B" }],
+				activeIndex: 0,
+				active: true,
+			},
+		]);
+		await host.whenRestored();
+		const restoredBg = registry.list().find((r) => !r.presented);
+		assert.ok(restoredBg, "restored background user tab exists");
+		assert.equal(keeper.isBackgroundLive(restoredBg.view.webContents), false);
+		assert.equal(restoredBg.view.webContents.throttlingCalls.at(-1), true);
+		restoredBg.view.webContents.throttlingCalls.length = 0;
+		restoredBg.view.webContents.emit("did-navigate-in-page");
+		await sleep(15);
+		assert.deepEqual(
+			restoredBg.view.webContents.throttlingCalls,
+			[],
+			"restored tab navigation never unthrottles",
+		);
+
+		// 2. open -> click -> network_start -> idle quiesce -> non-waking methods -> revive.
+		const grantReq = approvals.requestAccess(
+			"https://agent.example/app",
+			"session:live-1",
+		);
+		approvals.respond(grantReq.entry_id, "site");
+		const opened = await host.dispatch(
+			"open",
+			{ url: "https://agent.example/app", requester: "session:live-1" },
+			"req-open",
+		);
+		const tabHandle = opened.tab;
+		const agentRecord = registry.requireSurface(tabHandle);
+		const agentWc = agentRecord.view.webContents;
+		assert.equal(agentRecord.presented, false);
+		assert.equal(
+			keeper.isBackgroundLive(agentWc),
+			true,
+			"new agent tab stays live inside idle grace after open",
+		);
+		assert.equal(agentWc.throttlingCalls.at(-1), false);
+		assert.ok(
+			(focusEvents.get(agentWc.id) ?? []).includes(true),
+			"focus emulation armed during open",
+		);
+
+		// Drive a click and start network capture while inside grace window.
+		await host.dispatch(
+			"click",
+			{ tab: tabHandle, selector: "button", requester: "session:live-1" },
+			"req-click",
+		);
+		assert.equal(keeper.isBackgroundLive(agentWc), true);
+		await host.dispatch(
+			"network_start",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-net-start",
+		);
+
+		// Wait out idleGraceMs -> quiesces (enabled:false + setBackgroundThrottling(true)).
+		await sleep(idleGraceMs + 35);
+		assert.equal(keeper.isBackgroundLive(agentWc), false);
+		assert.equal(agentWc.throttlingCalls.at(-1), true);
+		assert.equal((focusEvents.get(agentWc.id) ?? []).at(-1), false);
+
+		// 3. NON_WAKING_TAB_METHODS and url-less open must NOT wake a quiesced tab.
+		agentWc.throttlingCalls.length = 0;
+		await host.dispatch(
+			"retitle",
+			{ tab: tabHandle, title: "X", requester: "session:live-1" },
+			"req-retitle",
+		);
+		await host.dispatch(
+			"logs",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-logs",
+		);
+		await host.dispatch(
+			"network_read",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-net-read",
+		);
+		await host.dispatch(
+			"network_clear",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-net-clear",
+		);
+		await host.dispatch(
+			"network_stop",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-net-stop",
+		);
+		await host.dispatch(
+			"open",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-resume",
+		);
+		assert.equal(keeper.isBackgroundLive(agentWc), false);
+		assert.deepEqual(
+			agentWc.throttlingCalls,
+			[],
+			"non-waking methods and url-less open never unthrottle a quiesced tab",
+		);
+
+		// 4. Next active command (snapshot) revives the quiesced tab cleanly.
+		const pulsesBeforeRevive = agentWc.beginFrameCalls;
+		await host.dispatch(
+			"snapshot",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-snap",
+		);
+		assert.equal(keeper.isBackgroundLive(agentWc), true);
+		assert.equal(agentWc.throttlingCalls.at(-1), false);
+		assert.ok(agentWc.beginFrameCalls > pulsesBeforeRevive);
+
+		// 5. record_start holds liveness past idleGraceMs; record_stop releases it.
+		const clip1 = join(recDir, "clip-1.mp4");
+		await host.dispatch(
+			"record_start",
+			{ tab: tabHandle, path: clip1, requester: "session:live-1" },
+			"req-rec-start-1",
+		);
+		await sleep(idleGraceMs * 2 + 20);
+		assert.equal(
+			keeper.isBackgroundLive(agentWc),
+			true,
+			"active recording holds background liveness past idleGraceMs",
+		);
+		await host.dispatch(
+			"record_stop",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-rec-stop-1",
+		);
+		await sleep(idleGraceMs + 35);
+		assert.equal(
+			keeper.isBackgroundLive(agentWc),
+			false,
+			"tab quiesces after record_stop releases liveness hold",
+		);
+
+		// 6. abortRecording (via cdp.detachPreservingLogs) releases recording hold.
+		const clip2 = join(recDir, "clip-2.mp4");
+		await host.dispatch(
+			"record_start",
+			{ tab: tabHandle, path: clip2, requester: "session:live-1" },
+			"req-rec-start-2",
+		);
+		assert.equal(keeper.isBackgroundLive(agentWc), true);
+		await cdp.detachPreservingLogs(agentWc.id, "devtools_detached");
+		await sleep(idleGraceMs + 35);
+		assert.equal(
+			keeper.isBackgroundLive(agentWc),
+			false,
+			"abortRecording releases hold so tab quiesces after grace",
+		);
+
+		// 7. takeOver immediately quiesces; new turn re-enables eligibility and wakes.
+		await host.dispatch(
+			"snapshot",
+			{ tab: tabHandle, requester: "session:live-1", turn: "t1" },
+			"req-pre-takeover",
+		);
+		assert.equal(keeper.isBackgroundLive(agentWc), true);
+		host.takeOver(agentRecord.tabId);
+		assert.equal(
+			keeper.isBackgroundLive(agentWc),
+			false,
+			"takeOver immediately quiesces background tab",
+		);
+		assert.equal(agentWc.throttlingCalls.at(-1), true);
+		// Explicit resumeAgent re-enables eligibility without eagerly waking.
+		host.resumeAgent(agentRecord.tabId);
+		assert.equal(keeper.isBackgroundLive(agentWc), false);
+		// Next command wakes it; second takeOver followed by new turn also re-enables.
+		await host.dispatch(
+			"snapshot",
+			{ tab: tabHandle, requester: "session:live-1", turn: "t1" },
+			"req-post-resume",
+		);
+		assert.equal(keeper.isBackgroundLive(agentWc), true);
+		host.takeOver(agentRecord.tabId);
+		assert.equal(keeper.isBackgroundLive(agentWc), false);
+		await host.dispatch(
+			"snapshot",
+			{
+				tab: tabHandle,
+				requester: "session:live-1",
+				turn: "t2",
+				turn_started_at: Date.now() + 1000,
+			},
+			"req-new-turn",
+		);
+		assert.equal(
+			keeper.isBackgroundLive(agentWc),
+			true,
+			"new chat turn ending takeover re-enables eligibility and wakes tab",
+		);
+
+		// 8. revokeHandOver immediately quiesces a handed-over background tab.
+		const handedRecord = registry.create({ owner: "user", activate: false });
+		host.handOver(handedRecord.tabId, "live-1");
+		const handedHandle = surfaceToken(handedRecord);
+		handedRecord.view.webContents.url = "https://agent.example/handed";
+		await host.dispatch(
+			"snapshot",
+			{ tab: handedHandle, requester: "session:live-1" },
+			"req-handed-snap",
+		);
+		assert.equal(keeper.isBackgroundLive(handedRecord.view.webContents), true);
+		host.revokeHandOver(handedRecord.tabId);
+		assert.equal(
+			keeper.isBackgroundLive(handedRecord.view.webContents),
+			false,
+			"revokeHandOver immediately quiesces background tab",
+		);
+		assert.equal(handedRecord.view.webContents.throttlingCalls.at(-1), true);
+
+		// 9. close on a quiesced tab does not wake it before destroying.
+		await sleep(idleGraceMs + 35);
+		assert.equal(keeper.isBackgroundLive(agentWc), false);
+		agentWc.throttlingCalls.length = 0;
+		await host.dispatch(
+			"close",
+			{ tab: tabHandle, requester: "session:live-1" },
+			"req-close",
+		);
+		assert.deepEqual(
+			agentWc.throttlingCalls,
+			[],
+			"close never wakes a quiesced tab",
+		);
+	} finally {
+		for (const r of registry.list()) host.presenceController.forget(r.tabId);
+		registry.destroyAll();
+		keeper.dispose();
+		await cdp.close();
+		rmSync(recDir, { recursive: true, force: true });
 	}
 });

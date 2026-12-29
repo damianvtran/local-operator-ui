@@ -243,14 +243,14 @@ test("real registry presentation controls parent membership across tabs, overlay
 });
 
 // ---------------------------------------------------------------------------
-// BackgroundThrottleKeeper (unpresented rAF/transition liveness; presentation
-// itself stays hidden + detached via setBrowserViewPresented above).
+// BackgroundThrottleKeeper (lease-based background throttling & wake pulse;
+// presentation itself stays hidden + detached via setBrowserViewPresented).
 // ---------------------------------------------------------------------------
 
 const throttleKeeperBundle = await build({
 	stdin: {
 		contents:
-			'export { BackgroundThrottleKeeper } from "./src/main/browser/view-presentation";',
+			'export { BackgroundThrottleKeeper, DEFAULT_IDLE_GRACE_MS, DEFAULT_WAKE_PULSE_TIMEOUT_MS } from "./src/main/browser/view-presentation";',
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
@@ -258,24 +258,71 @@ const throttleKeeperBundle = await build({
 	format: "esm",
 	write: false,
 });
-const { BackgroundThrottleKeeper } = await import(
+const {
+	BackgroundThrottleKeeper,
+	DEFAULT_IDLE_GRACE_MS,
+	DEFAULT_WAKE_PULSE_TIMEOUT_MS,
+} = await import(
 	`data:text/javascript;base64,${Buffer.from(throttleKeeperBundle.outputFiles[0].text).toString("base64")}`
 );
 const { EventEmitter } = await import("node:events");
 
+let nextFakeThrottleId = 100;
+
 class FakeThrottleContents extends EventEmitter {
-	constructor() {
+	constructor(options = {}) {
 		super();
+		this.id = options.id ?? nextFakeThrottleId++;
+		this.url = options.url ?? "https://app.example/";
 		this.destroyed = false;
 		this.throttlingCalls = [];
+		this.beginFrameCalls = [];
+		this.endFrameCalls = 0;
+		this.frameCb = null;
+		this.frameTimer = null;
+		this.autoFrameMode = options.autoFrameMode ?? "async"; // "async" | "sync" | "manual" | "throw"
 	}
 
 	isDestroyed() {
 		return this.destroyed;
 	}
 
+	getURL() {
+		return this.url;
+	}
+
 	setBackgroundThrottling(throttling) {
 		this.throttlingCalls.push(throttling);
+	}
+
+	beginFrameSubscription(onlyDirty, cb) {
+		this.beginFrameCalls.push(onlyDirty);
+		if (this.autoFrameMode === "throw") {
+			throw new Error("beginFrameSubscription unavailable");
+		}
+		this.frameCb = cb;
+		if (this.autoFrameMode === "sync") {
+			cb({ isEmpty: () => false });
+		} else if (this.autoFrameMode === "async") {
+			if (this.frameTimer !== null) clearTimeout(this.frameTimer);
+			this.frameTimer = setTimeout(() => {
+				this.frameTimer = null;
+				if (this.frameCb === cb) cb({ isEmpty: () => false });
+			}, 5);
+		}
+	}
+
+	endFrameSubscription() {
+		this.endFrameCalls += 1;
+		if (this.frameTimer !== null) {
+			clearTimeout(this.frameTimer);
+			this.frameTimer = null;
+		}
+		this.frameCb = null;
+	}
+
+	deliverFrame() {
+		this.frameCb?.({ isEmpty: () => false });
 	}
 
 	destroy() {
@@ -284,18 +331,166 @@ class FakeThrottleContents extends EventEmitter {
 	}
 }
 
-const tickMacrotask = () => new Promise((r) => setTimeout(r, 15));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const tickMacrotask = () => sleep(15);
 
-test("BackgroundThrottleKeeper disables throttling while unpresented and defers re-apply after load and navigation", async () => {
+test("BackgroundThrottleKeeper exports expected default grace and wake pulse timeouts", () => {
+	assert.equal(DEFAULT_IDLE_GRACE_MS, 15_000);
+	assert.equal(DEFAULT_WAKE_PULSE_TIMEOUT_MS, 150);
+});
+
+test("BackgroundThrottleKeeper keeps user/restored (ineligible) tabs throttled and ignores acquire, touch, poke, and navigation", async () => {
+	const wakes = [];
 	const keeper = new BackgroundThrottleKeeper({
 		defaultBackgroundThrottling: true,
+		idleGraceMs: 30,
+		onWake: (wc) => {
+			wakes.push(wc.id);
+			return true;
+		},
 	});
 	const contents = new FakeThrottleContents();
-	keeper.attach(contents);
-
+	keeper.attach(contents, { eligible: false });
 	keeper.setPresented(contents, false);
-	assert.deepEqual(contents.throttlingCalls, [false]);
+	assert.deepEqual(contents.throttlingCalls, [true]);
+	assert.equal(keeper.isBackgroundLive(contents), false);
+	assert.equal(keeper.isBackgroundLiveById(contents.id), false);
 
+	// acquire and touch are no-ops on ineligible tabs.
+	contents.throttlingCalls.length = 0;
+	const release = await keeper.acquire(contents);
+	assert.equal(typeof release, "function");
+	release();
+	keeper.touch(contents);
+	keeper.poke(contents);
+	for (const event of [
+		"did-finish-load",
+		"did-navigate",
+		"did-navigate-in-page",
+	]) {
+		contents.emit(event);
+	}
+	await tickMacrotask();
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[],
+		"user/restored tab never unthrottles while unpresented",
+	);
+	assert.deepEqual(wakes, []);
+	assert.equal(contents.beginFrameCalls.length, 0);
+	keeper.dispose();
+});
+
+test("BackgroundThrottleKeeper lease wakes eligible agent tab, serves hot path within grace, quiesces on idle, and revives on next acquire", async () => {
+	const events = [];
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+		idleGraceMs: 40,
+		wakePulseTimeoutMs: 60,
+		onWake: async (wc) => {
+			events.push(`wake:${wc.id}`);
+			await sleep(10);
+			return true;
+		},
+		onQuiesce: (wc) => {
+			events.push(`quiesce:${wc.id}`);
+			// onQuiesce must run BEFORE setBackgroundThrottling(true).
+			assert.equal(
+				wc.throttlingCalls.at(-1),
+				false,
+				"onQuiesce runs before setBackgroundThrottling(true)",
+			);
+		},
+	});
+	const contents = new FakeThrottleContents();
+	keeper.attach(contents, { eligible: true });
+	keeper.setPresented(contents, false);
+	assert.deepEqual(contents.throttlingCalls, [true]);
+	assert.equal(keeper.isBackgroundLive(contents), false);
+
+	// Concurrent acquires coalesce onto a single wake + single wake pulse.
+	contents.throttlingCalls.length = 0;
+	const [relA, relB] = await Promise.all([
+		keeper.acquire(contents),
+		keeper.acquire(contents),
+	]);
+	assert.deepEqual(contents.throttlingCalls, [false]);
+	assert.deepEqual(events, [`wake:${contents.id}`]);
+	assert.deepEqual(contents.beginFrameCalls, [true]);
+	assert.equal(contents.endFrameCalls, 1);
+	assert.equal(keeper.isBackgroundLive(contents), true);
+	assert.equal(keeper.isBackgroundLiveById(contents.id), true);
+
+	// Releasing only one of two holds keeps tab live past idleGraceMs.
+	relA();
+	relA(); // idempotent
+	await sleep(60);
+	assert.equal(
+		keeper.isBackgroundLive(contents),
+		true,
+		"remaining active hold blocks idle quiesce",
+	);
+
+	// Releasing final hold enters grace window; a hot acquire within grace costs
+	// no new wake or frame pulse.
+	relB();
+	await sleep(15);
+	assert.equal(keeper.isBackgroundLive(contents), true);
+	const relC = await keeper.acquire(contents);
+	assert.deepEqual(events, [`wake:${contents.id}`]);
+	assert.equal(contents.beginFrameCalls.length, 1);
+	relC();
+
+	// Wait out idleGraceMs -> quiesces with onQuiesce before throttling=true.
+	await sleep(75);
+	assert.equal(keeper.isBackgroundLive(contents), false);
+	assert.equal(keeper.isBackgroundLiveById(contents.id), false);
+	assert.deepEqual(events, [`wake:${contents.id}`, `quiesce:${contents.id}`]);
+	assert.equal(contents.throttlingCalls.at(-1), true);
+
+	// Next acquire revives cleanly with fresh onWake + 1-shot pulse.
+	const relD = await keeper.acquire(contents);
+	assert.equal(keeper.isBackgroundLive(contents), true);
+	assert.deepEqual(events, [
+		`wake:${contents.id}`,
+		`quiesce:${contents.id}`,
+		`wake:${contents.id}`,
+	]);
+	assert.equal(contents.beginFrameCalls.length, 2);
+	assert.equal(contents.endFrameCalls, 2);
+	relD();
+	keeper.dispose();
+});
+
+test("BackgroundThrottleKeeper defers navigation pokes only while background-live and ignores navigation on quiesced tabs", async () => {
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+		idleGraceMs: 40,
+	});
+	const contents = new FakeThrottleContents({ autoFrameMode: "sync" });
+	keeper.attach(contents, { eligible: true });
+	keeper.setPresented(contents, false);
+	assert.deepEqual(contents.throttlingCalls, [true]);
+
+	// Quiesced tab: navigation events and poke() must NOT unthrottle.
+	contents.throttlingCalls.length = 0;
+	for (const event of [
+		"did-finish-load",
+		"did-navigate",
+		"did-navigate-in-page",
+	]) {
+		contents.emit(event);
+	}
+	keeper.poke(contents);
+	await tickMacrotask();
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[],
+		"navigation on quiesced tab never calls setBackgroundThrottling(false)",
+	);
+
+	// Acquire lease -> now background-live: navigation events defer re-apply.
+	const release = await keeper.acquire(contents);
 	for (const event of [
 		"did-finish-load",
 		"did-navigate",
@@ -312,111 +507,289 @@ test("BackgroundThrottleKeeper disables throttling while unpresented and defers 
 		assert.deepEqual(
 			contents.throttlingCalls,
 			[false],
-			`${event} re-applies non-throttling in deferred macrotask while unpresented`,
+			`${event} re-applies non-throttling in deferred macrotask while background-live`,
 		);
 	}
+
+	// Burst coalesces into one deferred poke.
+	contents.throttlingCalls.length = 0;
+	contents.emit("did-finish-load");
+	contents.emit("did-navigate");
+	contents.emit("did-navigate-in-page");
+	keeper.poke(contents);
+	await tickMacrotask();
+	assert.deepEqual(contents.throttlingCalls, [false]);
+
+	release();
+	await sleep(70);
+	assert.equal(keeper.isBackgroundLive(contents), false);
+	contents.throttlingCalls.length = 0;
+	contents.emit("did-navigate-in-page");
+	await tickMacrotask();
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[],
+		"post-quiesce navigation stays throttled",
+	);
 	keeper.dispose();
 });
 
-test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when presented and cancels pending pokes", async () => {
+test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when presented and handles setPresented(false) with and without activeHolds", async () => {
 	for (const defaultBackgroundThrottling of [true, false]) {
 		const keeper = new BackgroundThrottleKeeper({
 			defaultBackgroundThrottling,
+			idleGraceMs: 40,
 		});
-		const contents = new FakeThrottleContents();
-		keeper.attach(contents);
-
+		const contents = new FakeThrottleContents({ autoFrameMode: "sync" });
+		keeper.attach(contents, { eligible: true });
 		keeper.setPresented(contents, false);
-		contents.throttlingCalls.length = 0;
-		keeper.setPresented(contents, true);
-		assert.deepEqual(contents.throttlingCalls, [defaultBackgroundThrottling]);
 
+		// Present restores defaultBackgroundThrottling and cancels pending pokes.
+		const rel = await keeper.acquire(contents);
 		contents.throttlingCalls.length = 0;
-		contents.emit("did-finish-load");
-		contents.emit("did-navigate");
 		contents.emit("did-navigate-in-page");
+		keeper.setPresented(contents, true);
+		await tickMacrotask();
+		assert.deepEqual(contents.throttlingCalls, [defaultBackgroundThrottling]);
+		assert.equal(keeper.isBackgroundLive(contents), false);
+		rel();
+
+		// Presenting then switching away WITHOUT active holds immediately quiesces.
+		contents.throttlingCalls.length = 0;
+		keeper.setPresented(contents, false);
+		assert.deepEqual(contents.throttlingCalls, [true]);
+		assert.equal(keeper.isBackgroundLive(contents), false);
+
+		// Presenting, acquiring a hold (0 ms, no wake/pulse), then switching away
+		// WITH activeHolds > 0 seamlessly transitions to background-live without pulse.
+		keeper.setPresented(contents, true);
+		contents.throttlingCalls.length = 0;
+		const midActionRelease = await keeper.acquire(contents);
+		assert.deepEqual(contents.throttlingCalls, []);
+		const pulsesBefore = contents.beginFrameCalls.length;
+		keeper.setPresented(contents, false);
+		assert.equal(keeper.isBackgroundLive(contents), true);
+		assert.equal(contents.beginFrameCalls.length, pulsesBefore);
+		assert.deepEqual(contents.throttlingCalls, [false]);
 		await tickMacrotask();
 		assert.deepEqual(
 			contents.throttlingCalls,
-			[],
-			"navigation/load while presented never forces setBackgroundThrottling(false)",
+			[false, false],
+			"deferred poke ran after switching away mid-hold",
 		);
 
-		// Pending deferred poke scheduled just before presenting is cancelled, so a
-		// stray `false` never lands after the presented default was restored.
-		keeper.setPresented(contents, false);
+		// Redundant setPresented(false) from an unrelated layout pass while
+		// already unpresented & live must not disrupt active hold or grace timer.
 		contents.throttlingCalls.length = 0;
-		contents.emit("did-navigate-in-page");
-		keeper.setPresented(contents, true);
-		await tickMacrotask();
-		assert.deepEqual(contents.throttlingCalls, [defaultBackgroundThrottling]);
+		keeper.setPresented(contents, false);
+		assert.equal(keeper.isBackgroundLive(contents), true);
+		assert.deepEqual(contents.throttlingCalls, []);
+
+		midActionRelease();
+		// Redundant setPresented(false) during grace window must also preserve grace.
+		keeper.setPresented(contents, false);
+		assert.equal(keeper.isBackgroundLive(contents), true);
+		await sleep(70);
+		assert.equal(keeper.isBackgroundLive(contents), false);
+		assert.equal(contents.throttlingCalls.at(-1), true);
 		keeper.dispose();
 	}
 });
 
-test("BackgroundThrottleKeeper attach is idempotent and coalesces multiple events into one deferred poke", async () => {
+test("BackgroundThrottleKeeper setEligible(false) immediately quiesces and setEligible(true) stays quiesced until next lease", async () => {
+	const quiesced = [];
+	const woken = [];
 	const keeper = new BackgroundThrottleKeeper({
 		defaultBackgroundThrottling: true,
+		idleGraceMs: 200,
+		onWake: (wc) => {
+			woken.push(wc.id);
+			return true;
+		},
+		onQuiesce: (wc) => quiesced.push(wc.id),
 	});
-	const contents = new FakeThrottleContents();
-	keeper.attach(contents);
-	keeper.attach(contents);
-	keeper.attach(contents);
+	const contents = new FakeThrottleContents({ autoFrameMode: "sync" });
+	keeper.attach(contents, { eligible: true });
+	keeper.setPresented(contents, false);
 
+	const rel = await keeper.acquire(contents);
+	assert.equal(keeper.isBackgroundLive(contents), true);
+	contents.throttlingCalls.length = 0;
+
+	keeper.setEligible(contents, false);
+	assert.equal(keeper.isBackgroundLive(contents), false);
+	assert.deepEqual(quiesced, [contents.id]);
+	assert.deepEqual(contents.throttlingCalls, [true]);
+	rel();
+
+	// Re-enabling eligibility does not eagerly wake.
+	contents.throttlingCalls.length = 0;
+	keeper.setEligible(contents, true);
+	assert.equal(keeper.isBackgroundLive(contents), false);
+	assert.deepEqual(contents.throttlingCalls, []);
+	assert.equal(woken.length, 1);
+
+	// Touch wakes for one grace window.
+	keeper.touch(contents);
+	await tickMacrotask();
+	assert.equal(keeper.isBackgroundLive(contents), true);
+	assert.equal(woken.length, 2);
+	keeper.dispose();
+});
+
+test("BackgroundThrottleKeeper respects CompositeBridge non-clobber guard before and mid-pulse", async () => {
+	let composited = true;
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+		idleGraceMs: 100,
+		wakePulseTimeoutMs: 40,
+		isComposited: () => composited,
+	});
+	const contents = new FakeThrottleContents({ autoFrameMode: "manual" });
+	keeper.attach(contents, { eligible: true });
+	keeper.setPresented(contents, false);
+
+	// Already composited before wake -> never starts or ends a frame subscription.
+	const rel1 = await keeper.acquire(contents);
+	assert.equal(contents.beginFrameCalls.length, 0);
+	assert.equal(contents.endFrameCalls, 0);
+	rel1();
+	keeper.setEligible(contents, false);
+	keeper.setEligible(contents, true);
+
+	// Not composited at wake start, then CompositeBridge takes over mid-pulse ->
+	// pulse completion/timeout/cancel MUST NOT call endFrameSubscription.
+	composited = false;
+	const acquirePromise = keeper.acquire(contents);
+	await sleep(5);
+	assert.equal(contents.beginFrameCalls.length, 1);
+	composited = true;
+	contents.deliverFrame();
+	const rel2 = await acquirePromise;
+	assert.equal(
+		contents.endFrameCalls,
+		0,
+		"must not end CompositeBridge's subscription when composited became true mid-pulse",
+	);
+	rel2();
+	keeper.dispose();
+});
+
+test("BackgroundThrottleKeeper skips wake pulse for blank URL or unarmed focus and completes via pulseIfNeededById", async () => {
+	let focusArmed = false;
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+		idleGraceMs: 200,
+		wakePulseTimeoutMs: 60,
+		onWake: () => focusArmed,
+	});
+	const contents = new FakeThrottleContents({
+		url: "",
+		autoFrameMode: "sync",
+	});
+	keeper.attach(contents, { eligible: true });
+	keeper.setPresented(contents, false);
+
+	// Lazy attach: onWake returns false AND url is "" -> no pulse yet.
+	const rel = await keeper.acquire(contents);
+	assert.equal(keeper.isBackgroundLive(contents), true);
+	assert.equal(contents.beginFrameCalls.length, 0);
+
+	// Even if pulseIfNeeded runs while url is still "", it skips and preserves needsWakePulse.
+	await keeper.pulseIfNeededById(contents.id);
+	assert.equal(contents.beginFrameCalls.length, 0);
+
+	// Once cdp.attach loads about:blank and arms focus emulation, pulseIfNeededById pulses once.
+	contents.url = "about:blank";
+	focusArmed = true;
+	await keeper.pulseIfNeededById(contents.id);
+	assert.deepEqual(contents.beginFrameCalls, [true]);
+	assert.equal(contents.endFrameCalls, 1);
+
+	// Second call is a no-op since needsWakePulse is now false.
+	await keeper.pulseIfNeededById(contents.id);
+	assert.equal(contents.beginFrameCalls.length, 1);
+
+	// Quiesced or presented tab ignores pulseIfNeeded.
+	keeper.setPresented(contents, true);
+	await keeper.pulseIfNeeded(contents);
+	assert.equal(contents.beginFrameCalls.length, 1);
+	rel();
+	keeper.dispose();
+});
+
+test("BackgroundThrottleKeeper wake pulse handles timeout, beginFrameSubscription throw, and mid-pulse cancel/dispose cleanly", async () => {
+	// 1. Timeout clears subscription cleanly and marks pulsed so later pulseIfNeeded is a no-op.
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+		idleGraceMs: 200,
+		wakePulseTimeoutMs: 25,
+	});
+	const stalled = new FakeThrottleContents({ autoFrameMode: "manual" });
+	keeper.attach(stalled, { eligible: true });
+	keeper.setPresented(stalled, false);
+	// `wakePulseTimeoutMs` is intentionally unref'd so production teardown never
+	// hangs on a stalled pulse; hold a bounded ref'd timer in this unit test so
+	// Node's event loop stays open long enough to observe the unref'd timeout.
+	const keepAlive = setTimeout(() => {}, 250);
+	let relStalled;
+	try {
+		relStalled = await keeper.acquire(stalled);
+	} finally {
+		clearTimeout(keepAlive);
+	}
+	assert.equal(stalled.beginFrameCalls.length, 1);
+	assert.equal(stalled.endFrameCalls, 1);
+	await keeper.pulseIfNeeded(stalled);
+	assert.equal(stalled.beginFrameCalls.length, 1);
+	relStalled();
+
+	// 2. Throwing beginFrameSubscription resolves cleanly without calling endFrameSubscription.
+	const throwing = new FakeThrottleContents({ autoFrameMode: "throw" });
+	keeper.attach(throwing, { eligible: true });
+	keeper.setPresented(throwing, false);
+	const relThrow = await keeper.acquire(throwing);
+	assert.equal(throwing.beginFrameCalls.length, 1);
+	assert.equal(throwing.endFrameCalls, 0);
+	relThrow();
+
+	// 3. Mid-pulse dispose cancels timer and ends subscription without hanging acquire().
+	const cancelling = new FakeThrottleContents({ autoFrameMode: "manual" });
+	keeper.attach(cancelling, { eligible: true });
+	keeper.setPresented(cancelling, false);
+	const pending = keeper.acquire(cancelling);
+	await sleep(5);
+	assert.equal(cancelling.beginFrameCalls.length, 1);
+	keeper.dispose();
+	const relCancelled = await pending;
+	assert.equal(cancelling.endFrameCalls, 1);
+	relCancelled();
+});
+
+test("BackgroundThrottleKeeper attach is idempotent and forget/dispose clean listeners, timers, and destroyed views", async () => {
+	const keeper = new BackgroundThrottleKeeper({
+		defaultBackgroundThrottling: true,
+		idleGraceMs: 40,
+	});
+	const first = new FakeThrottleContents({ autoFrameMode: "sync" });
+	keeper.attach(first, { eligible: true });
+	keeper.attach(first);
+	keeper.attach(first, { eligible: true });
 	for (const ev of [
 		"did-finish-load",
 		"did-navigate",
 		"did-navigate-in-page",
 	]) {
-		assert.equal(contents.listenerCount(ev), 1, `${ev} listener count`);
+		assert.equal(first.listenerCount(ev), 1, `${ev} listener count`);
 	}
 
-	keeper.setPresented(contents, false);
-	contents.throttlingCalls.length = 0;
-	contents.emit("did-finish-load");
-	contents.emit("did-navigate");
-	contents.emit("did-navigate-in-page");
-	await tickMacrotask();
-	assert.deepEqual(
-		contents.throttlingCalls,
-		[false],
-		"burst of navigation events coalesces into one non-throttling call",
-	);
-	keeper.dispose();
-});
-
-test("BackgroundThrottleKeeper never calls setBackgroundThrottling on destroyed contents", async () => {
-	const keeper = new BackgroundThrottleKeeper({
-		defaultBackgroundThrottling: true,
-	});
-	const contents = new FakeThrottleContents();
-	keeper.attach(contents);
-	keeper.setPresented(contents, false);
-	assert.deepEqual(contents.throttlingCalls, [false]);
-
-	contents.throttlingCalls.length = 0;
-	contents.destroy();
-	keeper.setPresented(contents, false);
-	keeper.setPresented(contents, true);
-	contents.emit("did-finish-load");
-	contents.emit("did-navigate-in-page");
-	keeper.poke(contents);
-	await tickMacrotask();
-	assert.deepEqual(contents.throttlingCalls, []);
-	assert.doesNotThrow(() => keeper.forget(contents));
-});
-
-test("BackgroundThrottleKeeper forget and dispose cancel pending timers and remove all three listeners", async () => {
-	const keeper = new BackgroundThrottleKeeper({
-		defaultBackgroundThrottling: true,
-	});
-	const first = new FakeThrottleContents();
-	keeper.attach(first);
 	keeper.setPresented(first, false);
-	first.emit("did-navigate-in-page"); // timer pending when forget runs
+	const rel = await keeper.acquire(first);
+	first.emit("did-navigate-in-page");
 	keeper.forget(first);
 	keeper.forget(first); // idempotent
-
+	rel();
+	assert.equal(keeper.isBackgroundLiveById(first.id), false);
 	for (const ev of [
 		"did-finish-load",
 		"did-navigate",
@@ -426,74 +799,37 @@ test("BackgroundThrottleKeeper forget and dispose cancel pending timers and remo
 	}
 	first.throttlingCalls.length = 0;
 	first.emit("did-finish-load");
-	first.emit("did-navigate-in-page");
 	await tickMacrotask();
 	assert.deepEqual(first.throttlingCalls, []);
 
-	const second = new FakeThrottleContents();
-	keeper.attach(second);
-	keeper.setPresented(second, false);
-	second.emit("did-finish-load");
-	keeper.dispose();
-	keeper.dispose(); // idempotent
-	for (const ev of [
-		"did-finish-load",
-		"did-navigate",
-		"did-navigate-in-page",
-	]) {
-		assert.equal(second.listenerCount(ev), 0);
-	}
-	second.throttlingCalls.length = 0;
-	second.emit("did-finish-load");
+	// Destroyed contents never get setBackgroundThrottling calls.
+	const dead = new FakeThrottleContents();
+	keeper.attach(dead, { eligible: true });
+	keeper.setPresented(dead, false);
+	dead.throttlingCalls.length = 0;
+	dead.destroy();
+	keeper.setPresented(dead, false);
+	keeper.setPresented(dead, true);
+	const deadRel = await keeper.acquire(dead);
+	deadRel();
+	dead.emit("did-finish-load");
+	keeper.poke(dead);
 	await tickMacrotask();
-	assert.deepEqual(second.throttlingCalls, []);
+	assert.deepEqual(dead.throttlingCalls, []);
+	assert.doesNotThrow(() => keeper.forget(dead));
 
-	// Even without removeListener, internal membership guard keeps it inert.
-	const noRemove = new FakeThrottleContents();
+	// Even without removeListener, internal membership guard keeps forgotten view inert.
+	const noRemove = new FakeThrottleContents({ autoFrameMode: "sync" });
 	noRemove.removeListener = undefined;
-	keeper.attach(noRemove);
+	keeper.attach(noRemove, { eligible: true });
 	keeper.setPresented(noRemove, false);
+	const noRemRel = await keeper.acquire(noRemove);
 	keeper.poke(noRemove);
 	keeper.forget(noRemove);
+	noRemRel();
 	noRemove.throttlingCalls.length = 0;
 	noRemove.emit("did-finish-load");
 	await tickMacrotask();
 	assert.deepEqual(noRemove.throttlingCalls, []);
-});
-
-test("BackgroundThrottleKeeper poke applies deferred non-throttling only while unpresented", async () => {
-	const keeper = new BackgroundThrottleKeeper({
-		defaultBackgroundThrottling: true,
-	});
-	const contents = new FakeThrottleContents();
-	keeper.attach(contents);
-
-	// Before any state set: not unpresented yet -> no-op.
-	keeper.poke(contents);
-	await tickMacrotask();
-	assert.deepEqual(contents.throttlingCalls, []);
-
-	keeper.setPresented(contents, false);
-	contents.throttlingCalls.length = 0;
-	keeper.poke(contents);
-	keeper.poke(contents);
-	keeper.poke(contents);
-	assert.deepEqual(contents.throttlingCalls, [], "poke is deferred, not sync");
-	await tickMacrotask();
-	assert.deepEqual(
-		contents.throttlingCalls,
-		[false],
-		"coalesced post-input poke",
-	);
-
-	keeper.setPresented(contents, true);
-	contents.throttlingCalls.length = 0;
-	keeper.poke(contents);
-	await tickMacrotask();
-	assert.deepEqual(
-		contents.throttlingCalls,
-		[],
-		"poke is no-op once presented",
-	);
 	keeper.dispose();
 });

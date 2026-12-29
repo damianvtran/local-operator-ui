@@ -147,7 +147,10 @@ function rig() {
 
 test("subscribes to FULL frames only and asks for a first repaint", () => {
 	const { source, bridge } = rig();
+	assert.equal(bridge.isSubscribed(source.id), false);
 	bridge.sync();
+	assert.equal(bridge.isSubscribed(source.id), true);
+	assert.equal(bridge.isSubscribed(source.id + 1), false);
 	assert.equal(source.begins, 1);
 	assert.equal(
 		source.onlyDirty,
@@ -157,6 +160,8 @@ test("subscribes to FULL frames only and asks for a first repaint", () => {
 	assert.equal(source.invalidations, 1);
 	bridge.sync();
 	assert.equal(source.begins, 1, "an unchanged state is a no-op");
+	bridge.dispose();
+	assert.equal(bridge.isSubscribed(source.id), false);
 });
 
 test("frames reach the owner shell only after it registers, carrying full identity", () => {
