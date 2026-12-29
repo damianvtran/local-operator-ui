@@ -40,6 +40,7 @@ import type {
 } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
+	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
@@ -158,8 +159,7 @@ export const GeneralLanguageSetting: FC<{
 	const capabilities = useDesktopCapabilities();
 	const enabled = desktopFeatureEnabled(capabilities.data, "settings");
 	const settings = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled,
 		retry: false,
 		refetchOnReconnect: true,
@@ -367,10 +367,8 @@ export const LanguageDialog: FC = () => {
 	const enabled = desktopFeatureEnabled(capabilities.data, "settings");
 
 	const settingsQuery = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: open && enabled,
-		staleTime: 10_000,
 	});
 
 	const contentRef = useRef<HTMLDivElement>(null);

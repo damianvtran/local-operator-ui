@@ -16,7 +16,26 @@ import { persist } from "zustand/middleware";
 /**
  * Time interval for auto-refreshing models data (15 minutes)
  */
-const REFRESH_INTERVAL = 15 * 60 * 1000;
+export const MODELS_REFRESH_INTERVAL_MS = 15 * 60 * 1000;
+
+type InFlightModelsFetch = {
+	promise: Promise<void>;
+	forced: boolean;
+	generation: number;
+};
+
+/**
+ * Active fetches keyed by baseUrl so simultaneous callers (e.g. multiple
+ * mounted `useModels()` consumers on startup or refresh-window expiry) share
+ * one `listProviders()` + `listModels()` round trip instead of firing bursts.
+ */
+const inFlightFetches = new Map<string, InFlightModelsFetch>();
+
+/**
+ * Monotonic fence bumped whenever a new fetch starts or `reset()` clears the
+ * store, preventing stale or superseded flights from overwriting newer state.
+ */
+let fetchGeneration = 0;
 
 /**
  * Models store state
@@ -61,7 +80,7 @@ export const useModelsStore = create<ModelsState>()(
 			 * @param baseUrl - Base URL of the Local Operator API
 			 * @param force - Whether to force a refresh even if the data is recent
 			 */
-			fetchModels: async (baseUrl: string, force = false) => {
+			fetchModels: (baseUrl: string, force = false) => {
 				const { lastFetched, isInitialized } = get();
 				const now = Date.now();
 
@@ -70,42 +89,73 @@ export const useModelsStore = create<ModelsState>()(
 					!force &&
 					isInitialized &&
 					lastFetched &&
-					now - lastFetched < REFRESH_INTERVAL
+					now - lastFetched < MODELS_REFRESH_INTERVAL_MS
 				) {
-					return;
+					return Promise.resolve();
 				}
 
+				// Coalesce concurrent callers for the same baseUrl:
+				// - non-forced callers reuse any active flight (forced or non-forced);
+				// - forced callers reuse an active forced flight, but start a fresh
+				//   flight if only a stale non-forced fetch was running.
+				const existing = inFlightFetches.get(baseUrl);
+				if (existing && (!force || existing.forced)) {
+					return existing.promise;
+				}
+
+				const generation = ++fetchGeneration;
 				set({ isLoading: true, error: null });
 
-				try {
-					const client = createLocalOperatorClient(baseUrl);
+				const flight = (async () => {
+					try {
+						const client = createLocalOperatorClient(baseUrl);
 
-					// Fetch providers
-					const providersResponse = await client.models.listProviders();
-					const providers = providersResponse.result?.providers || [];
+						// Fetch providers
+						const providersResponse = await client.models.listProviders();
+						const providers = providersResponse.result?.providers || [];
 
-					// Fetch all models by recommended
-					const modelsResponse = await client.models.listModels(
-						"",
-						"recommended",
-						"descending",
-					);
-					const models = modelsResponse.result?.models || [];
+						// Fetch all models by recommended
+						const modelsResponse = await client.models.listModels(
+							"",
+							"recommended",
+							"descending",
+						);
+						const models = modelsResponse.result?.models || [];
 
-					set({
-						providers,
-						models,
-						isLoading: false,
-						lastFetched: now,
-						isInitialized: true,
-					});
-				} catch (error) {
-					console.error("Failed to fetch models:", error);
-					set({
-						isLoading: false,
-						error: error instanceof Error ? error.message : String(error),
-					});
-				}
+						if (generation !== fetchGeneration) {
+							return;
+						}
+
+						set({
+							providers,
+							models,
+							isLoading: false,
+							lastFetched: Date.now(),
+							isInitialized: true,
+						});
+					} catch (error) {
+						if (generation !== fetchGeneration) {
+							return;
+						}
+						console.error("Failed to fetch models:", error);
+						set({
+							isLoading: false,
+							error: error instanceof Error ? error.message : String(error),
+						});
+					} finally {
+						if (inFlightFetches.get(baseUrl)?.generation === generation) {
+							inFlightFetches.delete(baseUrl);
+						}
+					}
+				})();
+
+				inFlightFetches.set(baseUrl, {
+					promise: flight,
+					forced: force,
+					generation,
+				});
+
+				return flight;
 			},
 
 			/**
@@ -122,6 +172,8 @@ export const useModelsStore = create<ModelsState>()(
 			 * Reset the store to its initial state
 			 */
 			reset: () => {
+				fetchGeneration += 1;
+				inFlightFetches.clear();
 				set({
 					providers: [],
 					models: [],

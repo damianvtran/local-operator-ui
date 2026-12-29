@@ -28,6 +28,7 @@ import type {
 	StoredAccount,
 } from "@shared/api/local-operator/desktop-api";
 import {
+	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	desktopKeys,
 	useDesktopCapabilities,
@@ -4746,14 +4747,11 @@ export const ApprovalsPicker: FC<PickerContext> = ({
 	const command = useSessionCommand(sessionId);
 	const settingsOp = useOperation();
 	const defaults = useQuery({
-		queryKey: ["desktop", "settings", "tool_approval_mode"],
-		queryFn: () =>
-			desktopResult<{ settings: { key: string; value: unknown }[] }>({
-				op: "settings.list",
-			}).then((result) =>
-				result.settings.find((row) => row.key === "tool_approval_mode"),
-			),
-		staleTime: 10_000,
+		...backendSettingsQueryOptions(),
+		select: (result) =>
+			Array.isArray(result?.settings)
+				? result.settings.find((row) => row.key === "tool_approval_mode")
+				: undefined,
 	});
 	const options = useMemo<PickerOption[]>(
 		() =>

@@ -1,13 +1,21 @@
 import {
 	type BackendSettings,
+	type DesktopCapabilities,
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
+import {
+	backendSettingsQueryOptions,
+	desktopFeatureEnabled,
+	desktopKeys,
+} from "@shared/api/local-operator/desktop-hooks";
+import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import {
 	DEFAULT_VOICE_LOCK_CONFIG,
 	type VoiceLockConfig,
 	evaluateTranscriptionVoiceLock,
 	voiceLockConfigFromSettings,
 } from "@shared/lib/voice-lock-dictation";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { isClearedShortcut } from "../../../../shared/recording-shortcut";
 
@@ -285,6 +293,23 @@ let pushToTalkRefreshAgain = false;
  * after a save in the other window), so the ask is answered by one more read
  * once the current one settles. Any number of mid-flight asks share that one.
  */
+function applySpeechSettingsSnapshot(
+	settings: BackendSettings | undefined,
+	generation: number,
+	voiceLockGen: number,
+): void {
+	const rows = Array.isArray(settings?.settings) ? settings.settings : null;
+	if (!rows) return;
+	const row = rows.find((setting) => setting.key === "keymap.push_to_talk");
+	if (generation === bindingGeneration) {
+		applyPushToTalkValue(row?.value);
+	}
+	if (voiceLockGen === voiceLockConfigGeneration) {
+		resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
+		voiceLockConfigHydrated = true;
+	}
+}
+
 export const refreshPushToTalkBinding = async (): Promise<void> => {
 	if (pushToTalkRefresh) {
 		pushToTalkRefreshAgain = true;
@@ -300,21 +325,7 @@ export const refreshPushToTalkBinding = async (): Promise<void> => {
 					const settings = await desktopResult<BackendSettings>({
 						op: "settings.list",
 					});
-					const rows = Array.isArray(settings?.settings)
-						? settings.settings
-						: null;
-					if (rows) {
-						const row = rows.find(
-							(setting) => setting.key === "keymap.push_to_talk",
-						);
-						if (generation === bindingGeneration) {
-							applyPushToTalkValue(row?.value);
-						}
-						if (voiceLockGen === voiceLockConfigGeneration) {
-							resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
-							voiceLockConfigHydrated = true;
-						}
-					}
+					applySpeechSettingsSnapshot(settings, generation, voiceLockGen);
 				} catch {
 					/* Keep the last resolution (see the doc above). */
 				}
@@ -407,6 +418,7 @@ export class SpeechToTextManager {
 		handler: HoldActionHandler,
 		isActive: () => boolean,
 		isFocused?: () => boolean,
+		options?: { skipRefresh?: boolean },
 	): void {
 		this.handlers.set(id, { id, priority, handler, isActive, isFocused });
 		/*
@@ -414,11 +426,14 @@ export class SpeechToTextManager {
 		 * stored value can change between mounts (the settings page, `lop config
 		 * edit`), and registration is the one moment this module hears about; a
 		 * refresh is single-flight and a failed one keeps the last resolution
-		 * (see `refreshPushToTalkBinding`). Not awaited: the binding this
-		 * surface uses is the synchronous resolver, which serves the platform
-		 * default until the read lands.
+		 * (see `refreshPushToTalkBinding`). Callers inside a React Query tree pass
+		 * `skipRefresh: true` and hydrate through the shared `desktopKeys.settings`
+		 * cache instead so conversation switches do not issue duplicate
+		 * `GET /v1/settings` requests alongside chat/composer queries.
 		 */
-		void refreshPushToTalkBinding();
+		if (!options?.skipRefresh) {
+			void refreshPushToTalkBinding();
+		}
 		this.setupListener();
 	}
 
@@ -763,6 +778,43 @@ export const useSpeechToTextManager = (
 		return isActiveRef.current();
 	}, []);
 
+	const { client, provided } = useOptionalQueryClient();
+	const capabilities = provided
+		? client.getQueryData<DesktopCapabilities>(desktopKeys.capabilities)
+		: undefined;
+	const settingsQuery = useQuery(
+		{
+			...backendSettingsQueryOptions(),
+			enabled:
+				provided &&
+				(capabilities === undefined ||
+					desktopFeatureEnabled(capabilities, "settings")),
+		},
+		client,
+	);
+	const fetchGenRef = useRef({
+		binding: bindingGeneration,
+		voiceLock: voiceLockConfigGeneration,
+	});
+	const wasFetchingRef = useRef(false);
+	if (settingsQuery.isFetching && !wasFetchingRef.current) {
+		fetchGenRef.current = {
+			binding: bindingGeneration,
+			voiceLock: voiceLockConfigGeneration,
+		};
+	}
+	wasFetchingRef.current = settingsQuery.isFetching;
+
+	const settingsData = settingsQuery.data;
+	useEffect(() => {
+		if (!provided || !settingsData) return;
+		applySpeechSettingsSnapshot(
+			settingsData,
+			fetchGenRef.current.binding,
+			fetchGenRef.current.voiceLock,
+		);
+	}, [provided, settingsData]);
+
 	// Reconsider a surface whose capability arrived after mount. The handler's
 	// own gate, not an account read elsewhere in the app, decides eligibility.
 	useEffect(() => discoverDictationDevices(isActive), [isActive]);
@@ -774,10 +826,11 @@ export const useSpeechToTextManager = (
 			stableHandler.current,
 			stableIsActive,
 			() => isFocusedRef.current?.() ?? false,
+			{ skipRefresh: provided },
 		);
 
 		return () => {
 			speechToTextManager.unregister(id);
 		};
-	}, [id, priority, stableIsActive]);
+	}, [id, priority, stableIsActive, provided]);
 };

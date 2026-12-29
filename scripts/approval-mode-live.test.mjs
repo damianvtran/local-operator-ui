@@ -623,13 +623,17 @@ test("M3: a nonmatching typed setting receipt is not presented as a save", async
 test("M4: the card's combined write refreshes the mounted picker's default cache", async () => {
 	reset({ refuse: "operator consent required" });
 	await mount();
-	const key = ["desktop", "settings", "tool_approval_mode"];
-	assert.equal(client.getQueryData(key).value, "ask");
+	const key = ["desktop", "settings"];
+	const readDefaultMode = () =>
+		client
+			.getQueryData(key)
+			?.settings.find((row) => row.key === "tool_approval_mode")?.value;
+	assert.equal(readDefaultMode(), "ask");
 	await click($("[data-approval-escape-all]"));
 	assert.deepEqual(world.edits, ["tool_approval_mode=auto"]);
 	assert.deepEqual(world.commands, ["approvals auto"]);
 	assert.equal(
-		client.getQueryData(key).value,
+		readDefaultMode(),
 		"auto",
 		"the cache moved without opening the picker",
 	);

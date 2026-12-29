@@ -20,10 +20,8 @@
  * backend that does not advertise the registry has no opinion a seed can stand
  * in for.
  */
-import { backendSettingsKeys } from "@features/settings/components/backend-settings-section";
-import type { BackendSettings } from "@shared/api/local-operator/desktop-api";
-import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
+	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
@@ -40,22 +38,7 @@ import {
 	writeDisplaySeed,
 } from "./display-settings";
 
-/**
- * The registry read, spelled once so the hook and the open-time prefetch cannot
- * drift into two different requests for one entry.
- *
- * `staleTime` is the Settings page's own 10 s (`backend-settings-section.tsx`):
- * the same entry, so the same freshness rule — a shorter one here would refetch
- * a payload the page considers current, and a longer one would let a save in the
- * page's own tab go unnoticed by the transcript.
- */
-export function backendSettingsQueryOptions() {
-	return {
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
-		staleTime: 10_000,
-	} as const;
-}
+export { backendSettingsQueryOptions };
 
 /** The result of reading one flag for a surface that is about to paint. */
 export type DisplayFlagView = {

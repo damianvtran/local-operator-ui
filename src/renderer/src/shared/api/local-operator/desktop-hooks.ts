@@ -23,7 +23,11 @@ import {
 	isServerUpdateStalledError,
 	isServerUpdatingError,
 } from "./desktop-api";
-import type { DesktopCapabilities, DesktopProvider } from "./desktop-api";
+import type {
+	BackendSettings,
+	DesktopCapabilities,
+	DesktopProvider,
+} from "./desktop-api";
 import {
 	type StreamCapabilityFlags,
 	recordStreamCapabilityFlags,
@@ -94,6 +98,31 @@ export const desktopKeys = {
 	credentials: (sessionId: string) =>
 		["desktop", "credentials", sessionId] as const,
 };
+
+/**
+ * Shared freshness window for the daemon settings registry (`settings.list`).
+ *
+ * Every surface that reads `settings.list` shares `desktopKeys.settings` and
+ * this staleTime so mounting multiple surfaces or switching conversations
+ * reuses one cached entry instead of issuing duplicate `GET /v1/settings`
+ * requests.
+ */
+export const BACKEND_SETTINGS_STALE_TIME = 10_000;
+
+/**
+ * Canonical TanStack Query options for reading the daemon settings registry.
+ *
+ * Callers that only need one key should attach a `select` callback rather than
+ * inventing a separate `queryKey`, so every reader shares one cache entry, one
+ * in-flight request, and one invalidation target (`desktopKeys.settings`).
+ */
+export function backendSettingsQueryOptions() {
+	return {
+		queryKey: desktopKeys.settings,
+		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		staleTime: BACKEND_SETTINGS_STALE_TIME,
+	} as const;
+}
 
 /**
  * How often this app re-asks what the backend can do, WHILE THE PLANE IS OPEN.

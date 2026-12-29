@@ -41,8 +41,8 @@ import {
 } from "@features/chat/chat-measure";
 import { rowCurrent } from "@features/chat/components/chat-sidebar";
 import { AgentMark } from "@shared/agent-avatar/agent-mark";
-import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
+	backendSettingsQueryOptions,
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
@@ -448,13 +448,8 @@ function AgentsPageContent() {
 	 * which is the same defect class as the free-text field it replaced.
 	 */
 	const settings = useQuery({
-		queryKey: ["desktop", "settings", "effort-tiers"],
+		...backendSettingsQueryOptions(),
 		enabled: catalogueEnabled,
-		queryFn: () =>
-			desktopResult<{ settings: { key: string; value: unknown }[] }>({
-				op: "settings.list",
-			}),
-		staleTime: 60_000,
 	});
 	const effortTiers = useMemo(
 		() =>
