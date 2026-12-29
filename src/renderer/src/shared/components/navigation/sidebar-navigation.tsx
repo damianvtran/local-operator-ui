@@ -97,6 +97,7 @@ import {
 	CATALOGUE_HEAD_PAGE,
 	LEGACY_CATALOGUE_PAGE,
 	type SidebarCallout,
+	selectInitialCataloguePending,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
@@ -444,9 +445,17 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * The route itself stays on the capability, deliberately: see the note at the route
 	 * in `app.tsx` for why leaving your last network must not eject you from the tab.
 	 */
+	const catalogueReady = desktopFeatureEnabled(
+		capabilities.data,
+		"session_catalogue",
+		2,
+	);
+	const initialPending = useCanonicalSessionsStore(
+		(state) => catalogueReady && selectInitialCataloguePending(state),
+	);
 	const meshPaired =
 		desktopFeatureState(capabilities.data, "peers") === "enabled";
-	const meshMembership = useMeshMembership(meshPaired);
+	const meshMembership = useMeshMembership(meshPaired && !initialPending);
 	/*
 	 * THE MESH ROW'S BADGE NUMBER — the mesh's counterpart of the Browser row's
 	 * approvals count, and the ONE mesh-family read this column POLLS.
@@ -2004,11 +2013,6 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * at every window width, so the glyph never depends on a viewport threshold.
 	 */
 	const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
-	const catalogueReady = desktopFeatureEnabled(
-		capabilities.data,
-		"session_catalogue",
-		2,
-	);
 	// Once Send reserves the conversation row, the launcher is no longer
 	// the current destination, even while create still has no session id.
 	const untargetedDraft = useCanonicalSessionsStore(

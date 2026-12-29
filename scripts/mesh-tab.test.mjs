@@ -2803,7 +2803,7 @@ test("the Mesh rail row is gated on MEMBERSHIP, and the route on the capability"
 	);
 	assert.match(
 		nav,
-		/const meshMembership = useMeshMembership\(meshPaired\);/,
+		/const meshMembership = useMeshMembership\(meshPaired && !initialPending\);/,
 		"and MEMBERSHIP is the second fact, from the hook that owns the rule",
 	);
 	assert.match(
@@ -5281,7 +5281,7 @@ test("the rail's membership read does not poll: the always-mounted component fan
 		source(
 			"src/renderer/src/shared/components/navigation/sidebar-navigation.tsx",
 		),
-		/const meshMembership = useMeshMembership\(meshPaired\);/,
+		/const meshMembership = useMeshMembership\(meshPaired && !initialPending\);/,
 		"the rail reads membership through that hook, so the pin above is about the rail",
 	);
 });

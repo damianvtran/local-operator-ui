@@ -364,7 +364,11 @@ import {
 	sessionStart,
 	sidebarFirstSends,
 } from "../first-send-sidebar";
-import { fleetAsksBySession, useFleetAsks } from "../fleet-asks";
+import {
+	fleetAsksBySession,
+	shouldEnableSidebarAsks,
+	useFleetAsks,
+} from "../fleet-asks";
 import {
 	type MarkAllReadShedWidth,
 	markAllReadCopy,
@@ -1226,11 +1230,19 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const ready = catalogueState === "enabled";
 	// Yield secondary sidebar queries (asks, unread notices, mesh networks) until
 	// the first local `GET /v1/desktop/sessions` head settles or fails so startup
-	// does not contend with the initial sidebar page.
+	// does not contend with the initial sidebar page. Also hold `useFleetAsks`
+	// while capabilities are still in flight on Frame 1 so `asks.list` does not
+	// fire before we know whether `session_catalogue` v2 is enabled.
 	const initialPending = useCanonicalSessionsStore(
 		(s) => ready && selectInitialCataloguePending(s),
 	);
-	const fleetAsks = useFleetAsks(!initialPending);
+	const fleetAsks = useFleetAsks(
+		shouldEnableSidebarAsks({
+			catalogueState,
+			capabilitiesPending: capabilities.isPending,
+			initialPending,
+		}),
+	);
 	const { asksBySession, askOpenedAt } = useMemo(() => {
 		const askOpenedAt = new Map<string, number>();
 		return {

@@ -1567,7 +1567,9 @@ test("ChatHeader split mode mounts dockedCanvasHeaderSlot aligned to dockedCanva
 	reset();
 	const convId = "sess-split-header";
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
 	});
 	const container = document.createElement("div");
 	document.body.appendChild(container);
@@ -1683,6 +1685,99 @@ test("subtle new-chat splash triggers use ghost rest chrome and drop repeated qu
 			deviceWrapper.className.includes("has-[button]:inline-flex"),
 			"separator dot hides automatically when single-device slot renders null",
 		);
+	} finally {
+		await act(async () => root.unmount());
+		client.clear();
+		container.remove();
+	}
+});
+
+test("ChatDeviceSlot defers peers.list and networks.list while session_catalogue v2 initial head is pending", async () => {
+	reset();
+	useCanonicalSessionsStore.setState({
+		head: { ...useCanonicalSessionsStore.getState().head, at: 0 },
+		catalogueError: null,
+	});
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { retry: false, gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
+	client.setQueryData(["desktop", "capabilities"], {
+		desktop_available: true,
+		features: { peers: 1, session_catalogue: 2 },
+	});
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	const root = createRoot(container);
+	try {
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(ChatDeviceSlot, { draftKey: "draft:1" }),
+				),
+			);
+		});
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 15));
+		});
+		assert.equal(
+			requests.filter(
+				(req) => req.op === "peers.list" || req.op === "networks.list",
+			).length,
+			0,
+			"ChatDeviceSlot must not fire peers.list or networks.list while initial catalogue is pending",
+		);
+
+		// Once initial catalogue head settles, both mesh reads release.
+		await act(async () => {
+			useCanonicalSessionsStore.setState({
+				head: { ...useCanonicalSessionsStore.getState().head, at: 1 },
+			});
+		});
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		const meshOps = requests
+			.filter((req) => req.op === "peers.list" || req.op === "networks.list")
+			.map((req) => req.op);
+		assert.ok(meshOps.includes("peers.list"), "peers.list fires after settle");
+		assert.ok(
+			meshOps.includes("networks.list"),
+			"networks.list fires after settle",
+		);
+
+		// Older backend without session_catalogue v2 does not wait even at head.at === 0.
+		await act(async () => root.render(null));
+		requests.length = 0;
+		client.clear();
+		client.setQueryData(["desktop", "capabilities"], {
+			desktop_available: true,
+			features: { peers: 1 },
+		});
+		useCanonicalSessionsStore.setState({
+			head: { ...useCanonicalSessionsStore.getState().head, at: 0 },
+			catalogueError: null,
+		});
+		await act(async () => {
+			root.render(
+				React.createElement(
+					QueryClientProvider,
+					{ client },
+					React.createElement(ChatDeviceSlot, { draftKey: "draft:1" }),
+				),
+			);
+		});
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 20));
+		});
+		const legacyOps = requests
+			.filter((req) => req.op === "peers.list" || req.op === "networks.list")
+			.map((req) => req.op);
+		assert.ok(legacyOps.includes("peers.list"));
+		assert.ok(legacyOps.includes("networks.list"));
 	} finally {
 		await act(async () => root.unmount());
 		client.clear();
