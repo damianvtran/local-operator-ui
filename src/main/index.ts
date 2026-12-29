@@ -209,6 +209,7 @@ import {
 	meshPairingEligibility,
 	refusalEnv,
 } from "./mesh-pairing-attest";
+import { type MessageAttestHost, proveOperatorMessage } from "./message-attest";
 import { type MiniView, createMiniView, miniViewUrlFor } from "./mini-view";
 import { installTypeOfServiceGuard } from "./net-tos-guard";
 import {
@@ -4662,6 +4663,73 @@ app
 			return 0;
 		};
 
+		/*
+		 * The provenance reads ask answers and chat messages SHARE: the shared gate's
+		 * facts, the sending document and the person's recent input on the main
+		 * window's own page. Both provers must decide from the same facts read the
+		 * same way, so they are built once here instead of copied per prover. Only
+		 * the main window can be proven, so the sender is checked against it alone,
+		 * exactly as for the pairing card; any other window reads as having no
+		 * document and its body simply goes out.
+		 */
+		const operatorAttestReads = (event: Electron.IpcMainInvokeEvent) => {
+			const owner = mainWindow;
+			const admitted = () =>
+				owner !== null &&
+				!owner.isDestroyed() &&
+				isAdmittedSender(event, [{ window: owner, url: rendererUrl }]);
+			return {
+				facts: () => ({
+					platform: process.platform,
+					packaged: app.isPackaged,
+					// argv plus any debug switch appended at runtime, as for pairing.
+					argv: [
+						...process.argv,
+						...ATTEST_DEBUG_SWITCHES.filter((name) =>
+							app.commandLine.hasSwitch(name.slice(2)),
+						),
+					],
+					// Refusal-only superset of both envs; see the pairing facts above.
+					env: refusalEnv(launchEnv, process.env),
+					windowMode: windowLaunch.mode,
+					window:
+						admitted() && owner
+							? {
+									visible: owner.isVisible(),
+									minimized: owner.isMinimized(),
+									focused: owner.isFocused(),
+									devToolsOpened: owner.webContents.isDevToolsOpened(),
+									debuggerAttached: owner.webContents.debugger.isAttached(),
+								}
+							: null,
+				}),
+				document: () => {
+					const frame = event.senderFrame;
+					if (!admitted() || !owner || !frame || frame.isDestroyed())
+						return null;
+					return {
+						webContentsId: event.sender.id,
+						processId: frame.processId,
+						frameToken: frame.frameToken,
+						generation: pairingDocumentGeneration(owner.webContents),
+					};
+				},
+				recentPress: () =>
+					owner !== null && !owner.isDestroyed()
+						? recentUserInput.last(owner.webContents)
+						: null,
+				// Isolated world, `userGesture` false: see the pairing probe above.
+				userActivation: async () =>
+					owner !== null && !owner.isDestroyed()
+						? (await owner.webContents.executeJavaScriptInIsolatedWorld(
+								ASK_ATTEST_PROBE_WORLD_ID,
+								[{ code: "navigator.userActivation.isActive === true" }],
+								false,
+							)) === true
+						: false,
+			};
+		};
+
 		registerDesktopIPC(
 			() => mainWindow,
 			rendererUrl,
@@ -4857,60 +4925,8 @@ app
 			 * alone, exactly as for the pairing card; any other window just sends.
 			 */
 			(event, answer, forward) => {
-				const owner = mainWindow;
-				const admitted = () =>
-					owner !== null &&
-					!owner.isDestroyed() &&
-					isAdmittedSender(event, [{ window: owner, url: rendererUrl }]);
 				const host: AskAttestHost = {
-					facts: () => ({
-						platform: process.platform,
-						packaged: app.isPackaged,
-						// argv plus any debug switch appended at runtime, as for pairing.
-						argv: [
-							...process.argv,
-							...ATTEST_DEBUG_SWITCHES.filter((name) =>
-								app.commandLine.hasSwitch(name.slice(2)),
-							),
-						],
-						// Refusal-only superset of both envs; see the pairing facts above.
-						env: refusalEnv(launchEnv, process.env),
-						windowMode: windowLaunch.mode,
-						window:
-							admitted() && owner
-								? {
-										visible: owner.isVisible(),
-										minimized: owner.isMinimized(),
-										focused: owner.isFocused(),
-										devToolsOpened: owner.webContents.isDevToolsOpened(),
-										debuggerAttached: owner.webContents.debugger.isAttached(),
-									}
-								: null,
-					}),
-					document: () => {
-						const frame = event.senderFrame;
-						if (!admitted() || !owner || !frame || frame.isDestroyed())
-							return null;
-						return {
-							webContentsId: event.sender.id,
-							processId: frame.processId,
-							frameToken: frame.frameToken,
-							generation: pairingDocumentGeneration(owner.webContents),
-						};
-					},
-					recentPress: () =>
-						owner !== null && !owner.isDestroyed()
-							? recentUserInput.last(owner.webContents)
-							: null,
-					// Isolated world, `userGesture` false: see the pairing probe above.
-					userActivation: async () =>
-						owner !== null && !owner.isDestroyed()
-							? (await owner.webContents.executeJavaScriptInIsolatedWorld(
-									ASK_ATTEST_PROBE_WORLD_ID,
-									[{ code: "navigator.userActivation.isActive === true" }],
-									false,
-								)) === true
-							: false,
+					...operatorAttestReads(event),
 					readAsks: () => sendDesktop({ op: "asks.list" }),
 					configDir: () => quickSendConfigDir(),
 					log: (line) => logger.warn(line, LogFileType.BACKEND),
@@ -4982,6 +4998,24 @@ app
 			},
 			// Non-tab favicons for `web_search` / `web_fetch` header icons.
 			getSiteFaviconResolver(),
+			/*
+			 * Every chat message passes here on its way out (`message-attest.ts`): when
+			 * the operator typed it into this app's main window, main silently attests
+			 * the exact text to the session's runtime (`operator_message_attest`), so a
+			 * chat answer the runtime settles with `ask_withdraw answered_in_chat` can
+			 * count as the operator's. The gate and reads are the ask answer's own
+			 * (`operatorAttestReads`); an ordinary message never starts a runtime, the
+			 * proof runs beside the already-forwarded send (never before it), and any
+			 * miss logs asynchronously and never gates.
+			 */
+			(event, message, forward) => {
+				const host: MessageAttestHost = {
+					...operatorAttestReads(event),
+					configDir: () => quickSendConfigDir(),
+					log: (line) => logger.warn(line, LogFileType.BACKEND),
+				};
+				return proveOperatorMessage(message, host, forward);
+			},
 		);
 		/*
 		 * THE USER'S TELEMETRY CONSENT (Settings → Privacy). Only the main window's

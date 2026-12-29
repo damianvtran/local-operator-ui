@@ -1,0 +1,835 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { writeFile } from "node:fs/promises";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { after, test } from "node:test";
+import { pathToFileURL } from "node:url";
+import { build } from "esbuild";
+
+/*
+ * A CHAT MESSAGE THE OPERATOR TYPED COUNTS AS THEIRS - main's half
+ * (`src/main/message-attest.ts`, with the shared gate and dialler in
+ * `src/main/app-attest.ts`).
+ *
+ * When an ask card is open and the operator answers in the chat composer, the
+ * runtime settles the ask as `ask_withdraw answered_in_chat` with surface
+ * `chat` (unverified). Core's per-runtime attestation listener also accepts a
+ * silent signed-app attestation of the operator's exact chat message text,
+ * bound to the renderer's message request id:
+ *   {"op":"operator_message_attest","session_id":"...","request_id":"...","text_sha256":"..."}
+ * on `<config>/run/attest/<session_id>.sock`. Three promises are guarded here:
+ *
+ *  1. `forward` is called EXACTLY ONCE and IMMEDIATELY: the proof runs beside
+ *     the sent message, never before it, so a chat send never waits on it.
+ *  2. A plain `sessions.message` a person just sent from the main window is
+ *     attested with the request id and the sha256 of its EXACT text, and
+ *     nothing else is: not without a real recent press main saw, not without
+ *     page activation, not from another window or document, not under
+ *     DevTools/CDP/a dev build.
+ *  3. Attestation NEVER GATES. Whatever goes wrong, including a missing socket
+ *     or a listener that refuses, times out or errors, the renderer's own body
+ *     is forwarded and any miss is logged asynchronously with the session id
+ *     and reason only - never the message text or its digest.
+ *
+ * Every send goes through the REAL `desktop-request` handler and the real
+ * prover. The frame is checked over a REAL AF_UNIX socket. What this cannot
+ * show: core accepting the app's signature, which needs a signed build.
+ */
+
+const bundle = await build({
+	stdin: {
+		contents: `
+			export * from "./src/main/message-attest";
+			export * from "./src/main/app-attest";
+			export { ASK_INPUT_WINDOW_MS, RecentUserInput, askAttestSocketPath } from "./src/main/ask-attest";
+			export { registerDesktopIPC } from "./src/main/desktop-ipc";
+		`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+	alias: {
+		"@shared": `${process.cwd()}/src/renderer/src/shared`,
+		"@features": `${process.cwd()}/src/renderer/src/features`,
+	},
+	plugins: [
+		{
+			name: "electron-fixture",
+			setup(builder) {
+				builder.onResolve({ filter: /^electron$/ }, () => ({
+					path: "electron",
+					namespace: "fixture",
+				}));
+				builder.onLoad({ filter: /.*/, namespace: "fixture" }, () => ({
+					contents: `
+						export const ipcMain = { handle: (name, handler) => globalThis.__handlers.set(name, handler) };
+						export const shell = { openExternal: async () => {} };
+					`,
+					loader: "js",
+				}));
+			},
+		},
+	],
+});
+const bundleDir = mkdtempSync(
+	join(tmpdir(), "operator-message-attest-bundle-"),
+);
+const bundlePath = join(bundleDir, "bundle.mjs");
+process.once("exit", () => {
+	try {
+		rmSync(bundleDir, { recursive: true, force: true });
+	} catch {
+		/* An exit path must not mask the failure it is running past. */
+	}
+});
+await writeFile(bundlePath, bundle.outputFiles[0].text);
+globalThis.__handlers = new Map();
+let shipped;
+try {
+	shipped = await import(pathToFileURL(bundlePath).href);
+} finally {
+	rmSync(bundleDir, { recursive: true, force: true });
+}
+const {
+	ASK_INPUT_WINDOW_MS,
+	MESSAGE_ATTEST_BOUND_MS,
+	MESSAGE_ATTEST_FRAME_OP,
+	RecentUserInput,
+	askAttestSocketPath,
+	dialAttest,
+	messageAttestFrame,
+	proveOperatorMessage,
+	queuedChatMessage,
+	registerDesktopIPC,
+} = shipped;
+
+/*
+ * AF_UNIX paths cap at 104 bytes on macOS. The scratch dir is the operator's
+ * convention for rigs; CI has none, and a long one falls back to /tmp.
+ */
+const scratchBase = process.env.LOCAL_OPERATOR_SCRATCHPAD || tmpdir();
+let scratch = mkdtempSync(join(scratchBase, "m"));
+if (`${scratch}/run/attest/0123456789ab.sock`.length >= 100) {
+	rmSync(scratch, { recursive: true, force: true });
+	scratch = mkdtempSync("/tmp/m");
+}
+after(() => rmSync(scratch, { recursive: true, force: true }));
+
+const SID = "0123456789ab";
+const REQUEST_ID = "01234567-89ab-4cde-8f01-23456789abcd";
+/** Multibyte, a newline and trailing space: the hash must cover the exact bytes. */
+const TEXT =
+	"Yes, go ahead and do that — ünïcode ✓\nsecond line with a trailing space ";
+const TEXT_SHA256 = createHash("sha256").update(TEXT, "utf8").digest("hex");
+
+/** The facts of a launch a person is driving: the gate's one passing case. */
+const person = () => ({
+	platform: "darwin",
+	packaged: true,
+	argv: ["/Applications/Local Operator.app/Contents/MacOS/Local Operator"],
+	env: { HOME: "/Users/someone" },
+	windowMode: "normal",
+	window: {
+		visible: true,
+		minimized: false,
+		focused: true,
+		devToolsOpened: false,
+		debuggerAttached: false,
+	},
+});
+
+const win = (over) => ({ window: { ...person().window, ...over } });
+
+/** Every gate refusal: [name, fact patch, expected reason]. */
+const refusals = [
+	["dev build", { packaged: false }, "not_packaged"],
+	["not macOS", { platform: "linux" }, "not_macos"],
+	[
+		"CDP port",
+		{ argv: ["app", "--remote-debugging-port=9222"] },
+		"remote_debugging",
+	],
+	[
+		"CDP pipe",
+		{ argv: ["app", "--remote-debugging-pipe"] },
+		"remote_debugging",
+	],
+	["inspect", { argv: ["app", "--inspect=0"] }, "remote_debugging"],
+	["inspect-brk", { argv: ["app", "--inspect-brk"] }, "remote_debugging"],
+	["--lo-* rig switch", { argv: ["app", "--lo-driver"] }, "dev_flag"],
+	["agent launch flag", { argv: ["app", "--user-data-dir=/x"] }, "dev_flag"],
+	[
+		"dev driver env",
+		{ env: { LOCAL_OPERATOR_UI_DEV_DRIVER: "1" } },
+		"dev_flag",
+	],
+	[
+		"smoke test env",
+		{ env: { LOCAL_OPERATOR_UI_SMOKE_TEST: "1" } },
+		"dev_flag",
+	],
+	["headless mode", { windowMode: "headless" }, "window_mode"],
+	["inactive mode", { windowMode: "inactive" }, "window_mode"],
+	["no admitted window", { window: null }, "no_window"],
+	["debugger attached", win({ debuggerAttached: true }), "debugger_attached"],
+	["devtools open", win({ devToolsOpened: true }), "devtools_open"],
+	["hidden", win({ visible: false }), "window_not_visible"],
+	["minimised", win({ minimized: true }), "window_not_visible"],
+	["unfocused", win({ focused: false }), "window_not_focused"],
+];
+
+/** A plain chat send, as the composer posts it. */
+const chatSend = (extra = {}) => ({
+	op: "sessions.message",
+	sessionId: SID,
+	requestId: REQUEST_ID,
+	text: TEXT,
+	...extra,
+});
+
+const mainDocument = (over = {}) => ({
+	webContentsId: 7,
+	processId: 41,
+	frameToken: "frame-token-a",
+	generation: 0,
+	...over,
+});
+
+/** The main window's webContents, as far as `RecentUserInput` listens to it. */
+function inputs() {
+	const clock = { ms: 0 };
+	const contents = new EventEmitter();
+	const recent = new RecentUserInput(() => clock.ms);
+	recent.watch(contents);
+	// Chromium's side of the same press: transient activation, gone after 5 s.
+	let activatedAt = null;
+	const activate = () => {
+		activatedAt = clock.ms;
+	};
+	contents.on("before-mouse-event", activate);
+	contents.on("before-input-event", activate);
+	return {
+		clock,
+		contents,
+		recent,
+		pageActive: () => activatedAt !== null && clock.ms - activatedAt < 5_000,
+		click: () => {
+			contents.emit("before-mouse-event", {}, { type: "mouseDown" });
+			contents.emit("before-mouse-event", {}, { type: "mouseUp" });
+		},
+		key: (key, over = {}) =>
+			contents.emit(
+				"before-input-event",
+				{},
+				{ type: "keyDown", key, isAutoRepeat: false, ...over },
+			),
+	};
+}
+
+/**
+ * The app as `index.ts` wires it: the real IPC handler, whose chat messages go
+ * through the real prover. `press: false` leaves out the click that precedes
+ * every real send. `prove: false` leaves the `proveMessage` option out, as an
+ * older wiring/harness does.
+ */
+function app({ press = true, prove = true, onForward, ...overrides } = {}) {
+	const input = inputs();
+	if (press) input.click();
+	const order = [];
+	const dials = [];
+	const forwarded = [];
+	const logs = [];
+	const proved = [];
+	const host = {
+		facts: person,
+		document: () => mainDocument(),
+		recentPress: () => input.recent.last(input.contents),
+		userActivation: async () => input.pageActive(),
+		configDir: () => scratch,
+		log: (line) => logs.push(line),
+		...overrides,
+	};
+	globalThis.__handlers = new Map();
+	const owner = {
+		isDestroyed: () => false,
+		webContents: { mainFrame: { url: "file:///app/index.html" } },
+	};
+	owner.webContents.mainFrame.top = owner.webContents.mainFrame;
+	registerDesktopIPC(
+		() => owner,
+		"file:///app/index.html",
+		async (body) => {
+			order.push("forward");
+			forwarded.push(structuredClone(body));
+			onForward?.(body);
+			return { status: 202, body: { result: { ok: true } } };
+		},
+		...Array(14).fill(undefined),
+		...(prove
+			? [
+					(_event, message, forward) => {
+						proved.push(message);
+						order.push("prove");
+						return proveOperatorMessage(message, host, forward);
+					},
+				]
+			: []),
+	);
+	const event = {
+		sender: owner.webContents,
+		senderFrame: owner.webContents.mainFrame,
+	};
+	const handler = globalThis.__handlers.get("desktop-request");
+	return {
+		send: (body, abortId) => handler(event, body, abortId),
+		input,
+		host,
+		order,
+		dials,
+		forwarded,
+		logs,
+		proved,
+	};
+}
+
+/** Make the session's socket path exist for dial doubles that never connect. */
+function presentSocket() {
+	const dir = join(scratch, "run", "attest");
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const path = join(dir, `${SID}.sock`);
+	rmSync(path, { force: true });
+	writeFileSync(path, "");
+	return path;
+}
+
+/**
+ * A listener speaking core's protocol (`AttestService._on_connection`): greet,
+ * then one reply per frame line. `greeting`/`reply` shape the verdicts; `silent`
+ * accepts and never answers (a hung listener); `replyDelayMs` holds the frame
+ * reply back so a test can prove the send did not wait on it.
+ */
+async function listener({
+	greeting = { ok: true },
+	reply = { ok: true },
+	silent = false,
+	replyDelayMs = 0,
+} = {}) {
+	const dir = join(scratch, "run", "attest");
+	mkdirSync(dir, { recursive: true, mode: 0o700 });
+	const path = join(dir, `${SID}.sock`);
+	rmSync(path, { force: true });
+	const frames = [];
+	const sockets = new Set();
+	let connections = 0;
+	const server = createServer((socket) => {
+		connections += 1;
+		sockets.add(socket);
+		socket.on("close", () => sockets.delete(socket));
+		socket.on("error", () => {});
+		socket.setEncoding("utf8");
+		let buffer = "";
+		if (silent) return;
+		socket.write(`${JSON.stringify(greeting)}\n`);
+		if (!greeting.ok) return socket.end();
+		socket.on("data", (chunk) => {
+			buffer += chunk;
+			let at = buffer.indexOf("\n");
+			while (at >= 0) {
+				frames.push(buffer.slice(0, at));
+				buffer = buffer.slice(at + 1);
+				const line = `${JSON.stringify(reply)}\n`;
+				if (replyDelayMs > 0) {
+					setTimeout(() => {
+						if (!socket.destroyed) socket.write(line);
+					}, replyDelayMs);
+				} else {
+					socket.write(line);
+				}
+				at = buffer.indexOf("\n");
+			}
+		});
+	});
+	await new Promise((resolve) => server.listen(path, resolve));
+	return {
+		path,
+		frames,
+		connections: () => connections,
+		close: () =>
+			new Promise((resolve) => {
+				for (const socket of sockets) socket.destroy();
+				server.close(() => resolve());
+				rmSync(path, { force: true });
+			}),
+	};
+}
+
+/** Poll until `check()` is truthy, or fail with `label`. */
+async function waitFor(check, label = "condition", timeoutMs = 2_000) {
+	const deadline = performance.now() + timeoutMs;
+	while (performance.now() < deadline) {
+		if (check()) return;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	assert.fail(`timed out waiting for ${label}`);
+}
+
+/** Await a promise that must settle without waiting on the proof. */
+async function promptly(promise, ms = 500, label = "send") {
+	let timer;
+	try {
+		return await Promise.race([
+			promise,
+			new Promise((_, reject) => {
+				timer = setTimeout(
+					() => reject(new Error(`${label} waited ${ms} ms (on the proof)`)),
+					ms,
+				);
+			}),
+		]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
+const tick = (ms = 10) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/* ------------------------------------------------------------- the frame */
+
+test("the frame is operator_message_attest with request_id and the sha256 of the exact UTF-8 text", () => {
+	const frame = messageAttestFrame({
+		sessionId: SID,
+		requestId: REQUEST_ID,
+		text: TEXT,
+	});
+	assert.equal(MESSAGE_ATTEST_FRAME_OP, "operator_message_attest");
+	assert.deepEqual(Object.keys(frame), [
+		"op",
+		"session_id",
+		"request_id",
+		"text_sha256",
+	]);
+	assert.deepEqual(frame, {
+		op: "operator_message_attest",
+		session_id: SID,
+		request_id: REQUEST_ID,
+		text_sha256: TEXT_SHA256,
+	});
+	assert.match(frame.text_sha256, /^[0-9a-f]{64}$/);
+	// The digest covers the text EXACTLY: trimming would be a different message.
+	assert.notEqual(
+		frame.text_sha256,
+		createHash("sha256").update(TEXT.trim(), "utf8").digest("hex"),
+	);
+	assert.ok(!JSON.stringify(frame).includes("go ahead"));
+	assert.equal(frame.text_sha256, frame.text_sha256.toLowerCase());
+});
+
+test("only sessions.message with text and a requestId is a queued chat message", () => {
+	assert.deepEqual(queuedChatMessage(chatSend()), {
+		sessionId: SID,
+		requestId: REQUEST_ID,
+		text: TEXT,
+	});
+	assert.equal(queuedChatMessage({ op: "asks.list" }), null);
+	assert.equal(queuedChatMessage(chatSend({ text: "" })), null);
+	// The runtime keys the attestation by request_id: missing/empty/invalid is
+	// not a message main can prove.
+	assert.equal(
+		queuedChatMessage({ op: "sessions.message", sessionId: SID, text: TEXT }),
+		null,
+	);
+	assert.equal(queuedChatMessage(chatSend({ requestId: "" })), null);
+	assert.equal(queuedChatMessage(chatSend({ requestId: "not-a-uuid" })), null);
+	assert.equal(queuedChatMessage(null), null);
+	assert.equal(queuedChatMessage("sessions.message"), null);
+});
+
+test("the proof wait is short and bounded", () => {
+	assert.ok(
+		MESSAGE_ATTEST_BOUND_MS > 0 && MESSAGE_ATTEST_BOUND_MS <= 2_000,
+		`MESSAGE_ATTEST_BOUND_MS is ${MESSAGE_ATTEST_BOUND_MS}`,
+	);
+});
+
+/* ------------------------------------------------------------- the socket */
+
+test("a chat send is forwarded at once; the attestation runs beside it and lands over the socket", async () => {
+	const live = await listener({ replyDelayMs: 400 });
+	try {
+		let proofSettled;
+		const proofDone = new Promise((resolve) => {
+			proofSettled = resolve;
+		});
+		let framesAtForward = -1;
+		const rig = app({
+			attest: (path, frame, options) =>
+				dialAttest(path, frame, options).then((outcome) => {
+					proofSettled(outcome);
+					return outcome;
+				}),
+			onForward: () => {
+				framesAtForward = live.frames.length;
+			},
+		});
+		const started = performance.now();
+		const response = await promptly(rig.send(chatSend()));
+		const elapsed = performance.now() - started;
+		assert.equal(response.status, 202);
+		assert.ok(
+			elapsed < 200,
+			`send resolved in ${elapsed} ms, not after the ${400} ms reply`,
+		);
+		assert.equal(framesAtForward, 0, "forwarded before any attestation frame");
+		assert.deepEqual(rig.forwarded, [chatSend()], "forwarded once, unchanged");
+		// The proof is still running: the frame arrives while the reply is held.
+		await waitFor(() => live.frames.length === 1, "attestation frame");
+		const frame = JSON.parse(live.frames[0]);
+		assert.deepEqual(Object.keys(frame), [
+			"op",
+			"session_id",
+			"request_id",
+			"text_sha256",
+		]);
+		assert.deepEqual(frame, {
+			op: "operator_message_attest",
+			session_id: SID,
+			request_id: REQUEST_ID,
+			text_sha256: TEXT_SHA256,
+		});
+		assert.equal(await proofDone, null, "attestation accepted");
+		assert.equal(live.connections(), 1, "dialled once");
+		await tick();
+		assert.deepEqual(rig.logs, [], "a proven message logs nothing");
+	} finally {
+		await live.close();
+	}
+});
+
+test("the send never waits on the proof, and Enter or Space counts like a click", async () => {
+	for (const how of ["click", "Enter", " "]) {
+		presentSocket();
+		const rig = app({ press: false });
+		if (how === "click") rig.input.click();
+		else rig.input.key(how);
+		let release;
+		const held = new Promise((resolve) => {
+			release = resolve;
+		});
+		rig.host.attest = async (path, frame) => {
+			rig.order.push("attest");
+			rig.dials.push({ path, frame });
+			await held;
+			rig.order.push("attest-done");
+			return null;
+		};
+		const response = await promptly(rig.send(chatSend()), 500, how);
+		assert.equal(response.status, 202, how);
+		assert.deepEqual(rig.order, ["prove", "forward"], `${how}: not waiting`);
+		assert.deepEqual(rig.forwarded, [chatSend()], how);
+		await waitFor(() => rig.dials.length === 1, `${how}: dial`);
+		assert.deepEqual(rig.order, ["prove", "forward", "attest"], how);
+		assert.equal(rig.dials[0].path, askAttestSocketPath(scratch, SID), how);
+		assert.deepEqual(
+			rig.dials[0].frame,
+			messageAttestFrame({ sessionId: SID, requestId: REQUEST_ID, text: TEXT }),
+			how,
+		);
+		release();
+		await waitFor(() => rig.order.includes("attest-done"), `${how}: proof`);
+		await tick();
+		assert.deepEqual(rig.logs, [], how);
+	}
+});
+
+/* ------------------------------------------------------- gate refusals */
+
+test("every gate refusal forwards exactly once with NO socket dial, logging asynchronously", async () => {
+	const live = await listener();
+	try {
+		for (const [label, patch, expected] of refusals) {
+			const facts = { ...person(), ...patch };
+			const rig = app({ facts: () => facts });
+			const response = await promptly(rig.send(chatSend()), 500, label);
+			assert.equal(response.status, 202, label);
+			assert.deepEqual(rig.forwarded, [chatSend()], `${label}: forwarded once`);
+			await waitFor(() => rig.logs.length === 1, `${label}: miss log`);
+			assert.match(rig.logs[0], new RegExp(`\\(${expected}\\)$`), label);
+			assert.equal(live.connections(), 0, `${label}: no connection`);
+			assert.equal(live.frames.length, 0, `${label}: no frame`);
+		}
+	} finally {
+		await live.close();
+	}
+});
+
+test("no recent press (or a stale one) forwards once, logs the reason, never dials", async () => {
+	const live = await listener();
+	try {
+		for (const [label, stale] of [
+			["no press", false],
+			["stale press", true],
+		]) {
+			const rig = app({ press: false });
+			if (stale) {
+				rig.input.click();
+				rig.input.clock.ms += ASK_INPUT_WINDOW_MS + 1;
+			}
+			const response = await promptly(rig.send(chatSend()), 500, label);
+			assert.equal(response.status, 202, label);
+			assert.deepEqual(rig.forwarded, [chatSend()], `${label}: forwarded once`);
+			await waitFor(() => rig.logs.length === 1, `${label}: miss log`);
+			assert.match(rig.logs[0], /\(no_recent_input\)$/, label);
+			assert.equal(live.connections(), 0, `${label}: no connection`);
+		}
+	} finally {
+		await live.close();
+	}
+});
+
+test("no user activation (or a hung probe) forwards once, logs the reason, never dials", async () => {
+	const live = await listener();
+	try {
+		for (const [label, probe, boundMs, reason, promptMs] of [
+			["inactive page", async () => false, undefined, "no_user_action", 500],
+			[
+				"throwing probe",
+				async () => {
+					throw new Error("page gone");
+				},
+				undefined,
+				"no_user_action",
+				500,
+			],
+			// A suspended renderer never answers: the whole background proof wait
+			// bounds it, and the send still returned long before the bound.
+			["hung probe", () => new Promise(() => {}), 400, "timeout", 200],
+		]) {
+			const rig = app({ userActivation: probe, boundMs });
+			const response = await promptly(rig.send(chatSend()), promptMs, label);
+			assert.equal(response.status, 202, label);
+			assert.deepEqual(rig.forwarded, [chatSend()], `${label}: forwarded once`);
+			await waitFor(() => rig.logs.length === 1, `${label}: miss log`);
+			assert.match(rig.logs[0], new RegExp(`\\(${reason}\\)$`), label);
+			assert.equal(live.connections(), 0, `${label}: no connection`);
+		}
+	} finally {
+		await live.close();
+	}
+});
+
+test("a window or document that is not the main page forwards once, logs no_window, never dials", async () => {
+	const live = await listener();
+	try {
+		const noDocument = app({ document: () => null });
+		const response = await promptly(noDocument.send(chatSend()));
+		assert.equal(response.status, 202);
+		assert.deepEqual(noDocument.forwarded, [chatSend()]);
+		await waitFor(() => noDocument.logs.length === 1, "miss log");
+		assert.match(noDocument.logs[0], /\(no_window\)$/);
+		assert.equal(live.connections(), 0);
+	} finally {
+		await live.close();
+	}
+});
+
+test("a document change or late gate refusal after activation forwards once, never dials", async () => {
+	const live = await listener();
+	try {
+		let docs = 0;
+		const changed = app({
+			document: () => {
+				docs += 1;
+				return docs === 1
+					? mainDocument()
+					: mainDocument({ frameToken: "frame-token-b" });
+			},
+		});
+		await promptly(changed.send(chatSend()));
+		assert.deepEqual(changed.forwarded, [chatSend()]);
+		await waitFor(() => changed.logs.length === 1, "document_changed log");
+		assert.match(changed.logs[0], /\(document_changed\)$/);
+		assert.equal(live.connections(), 0);
+
+		let reads = 0;
+		const late = app({
+			facts: () => {
+				reads += 1;
+				return reads === 1
+					? person()
+					: { ...person(), ...win({ focused: false }) };
+			},
+		});
+		await promptly(late.send(chatSend()));
+		assert.deepEqual(late.forwarded, [chatSend()]);
+		await waitFor(() => late.logs.length === 1, "late refusal log");
+		assert.match(late.logs[0], /\(window_not_focused\)$/);
+		assert.equal(live.connections(), 0);
+	} finally {
+		await live.close();
+	}
+});
+
+/* --------------------------------------------------------- missing socket */
+
+test("a missing socket file skips at once with no dial, logs the miss asynchronously, forwards once", async () => {
+	const noSocketDir = mkdtempSync(join(scratch, "n"));
+	const rig = app({ configDir: () => noSocketDir, boundMs: 60_000 });
+	let dialed = 0;
+	rig.host.attest = async () => {
+		dialed += 1;
+		return null;
+	};
+	const started = performance.now();
+	const response = await promptly(rig.send(chatSend()));
+	const elapsed = performance.now() - started;
+	assert.equal(response.status, 202);
+	assert.deepEqual(rig.forwarded, [chatSend()], "forwarded once");
+	assert.ok(elapsed < 500, `send resolved in ${elapsed} ms`);
+	assert.equal(
+		rig.proved.length,
+		1,
+		"the request still went through proveMessage",
+	);
+	await waitFor(() => rig.logs.length === 1, "miss log", 5_000);
+	assert.match(rig.logs[0], /\(listener_unavailable\)$/);
+	assert.equal(dialed, 0, "no dial attempted");
+	assert.ok(
+		performance.now() - started < 5_000,
+		`miss logged without waiting for the ${60_000} ms bound`,
+	);
+});
+
+/* ---------------------------------------------- listener trouble, no gate */
+
+test("listener refusal (greeting or frame) forwards once, never throws, drops no body", async () => {
+	for (const [label, options, reason, expectedFrames] of [
+		["greeting refused", { greeting: { ok: false } }, "listener_refused", 0],
+		["frame refused", { reply: { ok: false } }, "frame_refused", 1],
+	]) {
+		const live = await listener(options);
+		try {
+			const rig = app();
+			const response = await promptly(rig.send(chatSend()), 500, label);
+			assert.equal(response.status, 202, label);
+			assert.deepEqual(rig.forwarded, [chatSend()], `${label}: forwarded once`);
+			await waitFor(() => rig.logs.length === 1, `${label}: miss log`);
+			assert.match(rig.logs[0], new RegExp(`\\(${reason}\\)$`), label);
+			await waitFor(
+				() => live.frames.length === expectedFrames,
+				`${label}: frames`,
+			);
+		} finally {
+			await live.close();
+		}
+	}
+});
+
+test("a hung listener times out within the bound; the send already returned", async () => {
+	const live = await listener({ silent: true });
+	try {
+		const rig = app({ boundMs: 600 });
+		const started = performance.now();
+		const response = await promptly(rig.send(chatSend()), 250);
+		const elapsed = performance.now() - started;
+		assert.equal(response.status, 202);
+		assert.ok(
+			elapsed < 250,
+			`send resolved in ${elapsed} ms, not at the bound`,
+		);
+		assert.deepEqual(rig.forwarded, [chatSend()], "forwarded once");
+		await waitFor(() => rig.logs.length === 1, "timeout miss log", 3_000);
+		assert.match(rig.logs[0], /\(timeout\)$/);
+		assert.equal(live.frames.length, 0, "no frame before the greeting");
+	} finally {
+		await live.close();
+	}
+});
+
+test("a dial or facts error forwards once, never throws, logs error asynchronously", async () => {
+	presentSocket();
+	for (const [label, overrides] of [
+		[
+			"dial error",
+			{
+				attest: async () => {
+					throw new Error("socket exploded");
+				},
+			},
+		],
+		[
+			"facts error",
+			{
+				facts: () => {
+					throw new Error("no facts");
+				},
+			},
+		],
+	]) {
+		const rig = app(overrides);
+		const response = await promptly(rig.send(chatSend()), 500, label);
+		assert.equal(response.status, 202, label);
+		assert.deepEqual(rig.forwarded, [chatSend()], `${label}: forwarded once`);
+		await waitFor(() => rig.logs.length === 1, `${label}: miss log`);
+		assert.match(rig.logs[0], /\(error\)$/, label);
+	}
+});
+
+/* ------------------------------------------------------ other ops / text */
+
+test("non-sessions.message or empty text never goes through proveMessage", async () => {
+	const live = await listener();
+	try {
+		const rig = app();
+		await promptly(rig.send({ op: "asks.list" }));
+		await promptly(rig.send(chatSend({ text: "" })));
+		await promptly(
+			rig.send({ op: "sessions.message", sessionId: SID, text: TEXT }),
+		);
+		await tick();
+		assert.equal(rig.proved.length, 0, "proveMessage not called");
+		assert.equal(rig.forwarded.length, 3, "every body forwarded once");
+		assert.equal(live.connections(), 0);
+		assert.equal(live.frames.length, 0);
+		assert.deepEqual(rig.logs, []);
+	} finally {
+		await live.close();
+	}
+});
+
+test("without proveMessage a chat message is forwarded exactly as before", async () => {
+	const rig = app({ prove: false });
+	const response = await promptly(rig.send(chatSend()));
+	assert.equal(response.status, 202);
+	assert.deepEqual(rig.forwarded, [chatSend()]);
+	assert.equal(rig.proved.length, 0);
+});
+
+/* ---------------------------------------------------------------- logging */
+
+test("miss logs carry the session id and reason only, never the text or its digest", async () => {
+	const live = await listener({ greeting: { ok: false } });
+	try {
+		const rig = app();
+		await promptly(rig.send(chatSend()));
+		await waitFor(() => rig.logs.length === 1, "miss log");
+		const line = rig.logs.join("\n");
+		assert.ok(line.includes(SID), `session id missing from: ${line}`);
+		assert.ok(
+			line.includes("listener_refused"),
+			`reason missing from: ${line}`,
+		);
+		assert.ok(!line.includes(TEXT));
+		assert.ok(!line.includes(TEXT.trim()));
+		assert.ok(!line.includes(TEXT_SHA256));
+		for (const word of ["Yes", "go ahead", "second line", "ünïcode"])
+			assert.ok(!line.includes(word), `message word leaked: ${word}`);
+	} finally {
+		await live.close();
+	}
+});
