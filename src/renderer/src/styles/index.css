@@ -4082,10 +4082,9 @@ html[data-glass~="sidebar"]
 			[data-theme="tron"],
 			[data-theme="synthwave"]
 		)
-		.composer-dock
-		> .composer-dock-editor {
-		&::before,
-		&::after {
+		.composer-dock {
+		& > .composer-dock-editor::before,
+		& > .composer-dock-editor::after {
 			content: "";
 			position: absolute;
 			pointer-events: none;
@@ -4095,23 +4094,32 @@ html[data-glass~="sidebar"]
 			border: 2px solid var(--lo-accent);
 			border-top: none;
 			border-radius: 0 0 var(--composer-dock-radius) var(--composer-dock-radius);
+			opacity: 0.86;
+		}
+
+		& > .composer-dock-editor::after {
 			mask-image: linear-gradient(
 				transparent 2px,
 				black calc(var(--composer-dock-radius) - 2px)
 			);
-			opacity: 0.86;
 		}
 
-		&::before {
-			/* Cast the same curve behind the shell. Extend the mask for the
-			 * blur alone so the compact band's 4px gutter still fits the box. */
+		& > .composer-dock-editor::before {
+			/* Chromium clips a masked blur to its box. Blur only the rounded
+			 * bottom border behind the shell so the light can spill past both
+			 * corners and fade below the dock without a rectangular cutoff. */
 			z-index: -2;
 			bottom: -3px;
-			border-width: 4px;
+			border-inline: 0;
+			border-bottom-width: 4px;
 			filter: blur(4px);
-			mask-size: 100% calc(100% + 12px);
-			mask-repeat: no-repeat;
-			mask-clip: no-clip;
+		}
+
+		&.composer-dock-compact > .composer-dock-editor::before {
+			/* The compact band has only 4px for the glow to fade away. */
+			bottom: 0;
+			border-bottom-width: 2px;
+			filter: blur(1.5px);
 		}
 	}
 }

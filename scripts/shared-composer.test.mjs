@@ -3669,11 +3669,10 @@ test("only the four neon themes light the dock without taking space or clicks", 
 		const light = rules.find((rule) =>
 			rule.selectorText.includes(".composer-dock-editor::after"),
 		);
-		const glow = rules.find(
-			(rule) =>
-				rule.selectorText.includes(".composer-dock-editor::before") &&
-				rule.style.filter,
+		const cast = rules.filter((rule) =>
+			rule.selectorText.includes(".composer-dock-editor::before"),
 		);
+		const [glow, compactGlow] = cast.filter((rule) => rule.style.filter);
 		// A single accent follows the full lower lip up both corners, then
 		// fades before the sides. No separate short bar or full focus ring.
 		const radius = "var(--composer-dock-radius)";
@@ -3687,10 +3686,21 @@ test("only the four neon themes light the dock without taking space or clicks", 
 		assert.equal(light.style.border, "2px solid var(--lo-accent)");
 		assert.equal(light.style.getPropertyValue("border-top"), "none");
 		assert.ok(
-			light.style.getPropertyValue("mask-image").includes("transparent"),
+			rules.some(
+				(rule) =>
+					rule.selectorText.includes(".composer-dock-editor::after") &&
+					rule.style.getPropertyValue("mask-image").includes("transparent"),
+			),
 		);
-		// The blurred copy lies behind the shell and fits the compact gutter.
-		assert.ok(glow.style.filter.startsWith("blur("));
+		// In Chromium, masking the blurred layer cuts the glow off at the box.
+		for (const { style } of cast) {
+			assert.equal(style.getPropertyValue("mask-image"), "");
+			assert.equal(style.getPropertyValue("mask"), "");
+		}
+		assert.equal(glow.style.getPropertyValue("border-inline"), "0");
+		assert.equal(glow.style.filter, "blur(4px)");
+		assert.equal(compactGlow.style.filter, "blur(1.5px)");
+		assert.equal(compactGlow.style.bottom, "0");
 		assert.ok(Number.parseInt(glow.style.getPropertyValue("z-index"), 10) < 0);
 		const depth = -Number.parseFloat(glow.style.bottom);
 		assert.ok(depth > 0 && depth <= 4);
