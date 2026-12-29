@@ -88,17 +88,23 @@ export interface QuitHoldDeps {
  * fall back to plaintext — it falls back to losing this run's session cookies,
  * which is the outcome the crash path already handles.
  *
- * WHY 1500 ms: the hold's own cost is about 20 ms when the host answers — 24 ms
- * for the whole stop on a loaded host, 21 ms of it the snapshot, and 13-29 ms
- * across round 2's six app quits — so this sits more than an order of magnitude
- * above the cost it is bounding and only fires on a host that is genuinely hostile
- * to the CDP read, where the alternative is waiting on the transport's 15 s
- * per-call ceiling. The abandoned
- * stop is NOT cancelled: it keeps running while the app tears down, and if it
- * completes before the process is gone the snapshot lands anyway (the write is
- * atomic, so the file is either the new sealed one or the previous one).
+ * WHY 3000 ms: the browser-only portion of `handle.stop()` is ~20 ms when the
+ * host answers (24 ms on a loaded host, 21 ms of it the CDP snapshot), AND the
+ * same stop also awaits `consoleHost.dispose()` to reap live PTYs, which has a
+ * `QUIT_SIGNAL_GRACE_MS (900) + QUIT_EXIT_CAPTURE_MS (400) = 1300 ms` bound.
+ * The earlier 1500 ms budget left almost no headroom above that 1300 ms bound
+ * under host CPU load; letting the hold expire early abandoned the snapshot and
+ * let Electron enter `node::FreeEnvironment()` while `node-pty` 1.1.0's
+ * `waitpid` thread was still invoking `Napi::ThreadSafeFunction::CallJS()` into
+ * a tearing-down `napi_env` (`Napi::Error::ThrowAsJavaScriptException()` ->
+ * `std::terminate()` -> `SIGABRT` in `pty.node`). 3000 ms gives >2x headroom
+ * over PTY reaping while staying well below the CDP transport's 15 s ceiling.
+ * The abandoned stop is NOT cancelled: it keeps running while the app tears
+ * down, and if it completes before the process is gone the snapshot lands
+ * anyway (the write is atomic, so the file is either the new sealed one or the
+ * previous one).
  */
-export const SESSION_COOKIE_QUIT_BUDGET_MS = 1_500;
+export const SESSION_COOKIE_QUIT_BUDGET_MS = 3_000;
 
 /**
  * Await `work` for at most `budgetMs`, reporting the expiry with its consequence.

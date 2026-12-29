@@ -3435,7 +3435,11 @@ test("a prompt frame discards a standard recording: tombstone, recorder stopped,
 	await start({ path });
 	const before = commands.length;
 	mod.discardRecordingForAuthPrompt(tabs.get("tab").id);
-	await new Promise((done) => setTimeout(done, 20));
+	// `endReplaced` deliberately waits `RECORD_START_STOP_SETTLE_MS` before
+	// sending `Page.stopScreenRecording` to avoid Chromium 156's UAF race.
+	await new Promise((done) =>
+		setTimeout(done, mod.RECORD_START_STOP_SETTLE_MS + 40),
+	);
 	const teardown = commands.slice(before).map((call) => call.method);
 	assert.ok(teardown.includes("Page.stopScreenRecording"), "recorder stopped");
 	assert.ok(teardown.includes("IO.close"), "stream closed");
@@ -3559,4 +3563,73 @@ test("custody discards a high-quality recording with the tombstone, not a captur
 	assert.equal(error.data?.reason, "record_aborted");
 	assert.equal(error.data?.detail, "passkey_prompt");
 	assert.equal(existsSync(h.path), false, "no clip published");
+});
+
+// ---- Chromium 156 start->stop settle guard ---------------------------------
+//
+// Stopping Chromium 156's `Page.startScreenRecording` before `CrBrowserMain`
+// drains `SequenceBound<WebContentsFrameTracker>::Construct` triggers
+// `UnretainedDanglingRawPtrDetectedCrash` (SIGTRAP). Both `runFinalize`
+// (`record_stop`) and `endReplaced` (`abortAndEnd` / prompt discard) must wait
+// out `RECORD_START_STOP_SETTLE_MS` before sending `Page.stopScreenRecording`.
+
+test("immediate record_stop waits RECORD_START_STOP_SETTLE_MS before sending Page.stopScreenRecording", async () => {
+	assert.equal(mod.RECORD_START_STOP_SETTLE_MS, 250);
+	const dir = scratchDir();
+	const path = join(dir, "settle-stop.mp4");
+	const timestamps = {};
+	const { start, stop } = fixture({
+		path,
+		handler: stream([Buffer.from("clip-bytes")], {
+			onCommand: (method) => {
+				if (
+					method === "Page.startScreenRecording" ||
+					method === "Page.stopScreenRecording"
+				) {
+					timestamps[method] = performance.now();
+				}
+			},
+		}),
+	});
+	await start({ path });
+	await stop();
+	assert.equal(typeof timestamps["Page.startScreenRecording"], "number");
+	assert.equal(typeof timestamps["Page.stopScreenRecording"], "number");
+	const elapsedMs =
+		timestamps["Page.stopScreenRecording"] -
+		timestamps["Page.startScreenRecording"];
+	assert.ok(
+		elapsedMs >= mod.RECORD_START_STOP_SETTLE_MS - 2,
+		`expected >= ${mod.RECORD_START_STOP_SETTLE_MS}ms settle before Page.stopScreenRecording, got ${elapsedMs.toFixed(1)}ms`,
+	);
+});
+
+test("immediate abortAndEnd waits RECORD_START_STOP_SETTLE_MS before sending Page.stopScreenRecording", async () => {
+	const dir = scratchDir();
+	const path = join(dir, "settle-abort-and-end.mp4");
+	const timestamps = {};
+	const { start, tabs } = fixture({
+		path,
+		handler: stream([Buffer.from("clip-bytes")], {
+			onCommand: (method) => {
+				if (
+					method === "Page.startScreenRecording" ||
+					method === "Page.stopScreenRecording"
+				) {
+					timestamps[method] = performance.now();
+				}
+			},
+		}),
+	});
+	await start({ path });
+	await mod.abortAndEnd(tabs.get("tab").id, "document_refused_after_start");
+	assert.equal(typeof timestamps["Page.startScreenRecording"], "number");
+	assert.equal(typeof timestamps["Page.stopScreenRecording"], "number");
+	const elapsedMs =
+		timestamps["Page.stopScreenRecording"] -
+		timestamps["Page.startScreenRecording"];
+	assert.ok(
+		elapsedMs >= mod.RECORD_START_STOP_SETTLE_MS - 2,
+		`expected >= ${mod.RECORD_START_STOP_SETTLE_MS}ms settle before abortAndEnd stop, got ${elapsedMs.toFixed(1)}ms`,
+	);
 });

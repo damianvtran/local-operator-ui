@@ -408,6 +408,7 @@ type SpeechToTextHandler = {
 export class SpeechToTextManager {
 	private handlers = new Map<string, SpeechToTextHandler>();
 	private isListening = false;
+	private ipcUnsubscribers: Array<() => void> = [];
 	/**
 	 * The handler a hold is currently dispatched to, and the fact that lets the
 	 * keyup reach it: the components' own `isActive` turns false the moment a
@@ -643,12 +644,24 @@ export class SpeechToTextManager {
 	 */
 	private setupListener(): void {
 		if (!this.isListening) {
-			window.electron.ipcRenderer.on(
-				"start-speech-to-text",
-				this.handleSpeechToText,
-			);
+			const subscribe = (channel: string, handler: () => void): void => {
+				// `@electron-toolkit/preload`'s `ipcRenderer.on` wraps listeners in an
+				// internal closure and returns the unsubscribe function; passing the
+				// original handler to `removeListener` is a silent no-op that leaked 3
+				// listeners per conversation switch. Use the returned unsubscriber when
+				// present and fall back to `removeListener` for minimal test stubs.
+				const unsubscribe = window.electron.ipcRenderer.on(channel, handler);
+				if (typeof unsubscribe === "function") {
+					this.ipcUnsubscribers.push(unsubscribe);
+				} else {
+					this.ipcUnsubscribers.push(() => {
+						window.electron.ipcRenderer.removeListener(channel, handler);
+					});
+				}
+			};
+			subscribe("start-speech-to-text", this.handleSpeechToText);
 			for (const channel of PALETTE_DOOR_CHANNELS) {
-				window.electron.ipcRenderer.on(channel, this.handlePaletteDoor);
+				subscribe(channel, this.handlePaletteDoor);
 			}
 			/*
 			 * CAPTURE for keydown: the hold must start on the press itself
@@ -668,15 +681,9 @@ export class SpeechToTextManager {
 	 */
 	private removeListener(): void {
 		if (this.isListening) {
-			window.electron.ipcRenderer.removeListener(
-				"start-speech-to-text",
-				this.handleSpeechToText,
-			);
-			for (const channel of PALETTE_DOOR_CHANNELS) {
-				window.electron.ipcRenderer.removeListener(
-					channel,
-					this.handlePaletteDoor,
-				);
+			const unsubscribers = this.ipcUnsubscribers.splice(0);
+			for (const unsubscribe of unsubscribers) {
+				unsubscribe();
 			}
 			window.removeEventListener("keydown", this.handleKeyDown, true);
 			window.removeEventListener("keyup", this.handleKeyUp);

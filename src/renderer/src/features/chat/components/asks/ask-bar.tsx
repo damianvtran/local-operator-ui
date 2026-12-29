@@ -1263,7 +1263,10 @@ export const AskBar: FC<AskBarProps> = memo(
 									</Button>
 								) : null}
 								{onDismiss && currentStep.presentation.canAnswer ? (
-									<DropdownMenu>
+									// Non-modal so an SSE expiry/withdrawal unmounting the ask
+									// bar while this menu is open never leaves Radix's orphaned
+									// `document.body.style.pointerEvents = "none"` lock behind.
+									<DropdownMenu modal={false}>
 										<DropdownMenuTrigger asChild>
 											<Button
 												type="button"

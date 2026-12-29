@@ -149,6 +149,23 @@ export const RECORD_STOP_BUDGET_MS = 45_000;
  * without stopping the stream would make a hand-over impossible. */
 export const RECORD_ABORT_DEADLINE_MS = 2_000;
 
+/**
+ * Minimum settle window between `Page.startScreenRecording` and
+ * `Page.stopScreenRecording` on the same tab.
+ *
+ * WHY THIS EXISTS (proven live against Electron 45.1.0 / Chromium 156):
+ * `Page.startScreenRecording` constructs `content::WebContentsVideoCaptureDevice`
+ * and posts `base::SequenceBound<content::WebContentsFrameTracker>::Construct`
+ * onto `CrBrowserMain` carrying a raw `base::Unretained(cursor_controller_)`
+ * pointer, then resolves the CDP reply immediately. Sending
+ * `Page.stopScreenRecording` before `CrBrowserMain` drains that queued
+ * `Construct` task synchronously destroys `WebContentsVideoCaptureDevice`,
+ * triggering `UnretainedDanglingRawPtrDetectedCrash` (`SIGTRAP`) and killing
+ * the entire desktop app (0 ms crashed 100%; >= 50 ms survived 18/18 cycles).
+ * 250 ms gives a 5x safety margin above the measured drain time.
+ */
+export const RECORD_START_STOP_SETTLE_MS = 250;
+
 /** One `IO.read` page. 1 MiB is the size the probe measured as reliable, and it
  * keeps the decoded copy of a page small enough for the main process. */
 export const RECORD_READ_BYTES = 1024 * 1024;
@@ -275,6 +292,100 @@ const reservations = new Map<
  * itself superseded rather than racing the set.
  */
 const viewportOverrides = new Map<number, object>();
+
+interface ScreenRecordingSettleGate {
+	startedAt: number;
+	settled: boolean;
+	timer: ReturnType<typeof setTimeout>;
+	promise: Promise<void>;
+	resolve: () => void;
+}
+
+/**
+ * Tracks when `Page.startScreenRecording` began on each tab so any immediate
+ * `Page.stopScreenRecording` waits out `RECORD_START_STOP_SETTLE_MS` before
+ * tearing down Chromium's `WebContentsVideoCaptureDevice`.
+ */
+const screenRecordingStartedAt = new Map<number, number>();
+const screenRecordingSettle = new Map<number, ScreenRecordingSettleGate>();
+
+function clearScreenRecordingStart(webContentsId: number): void {
+	screenRecordingStartedAt.delete(webContentsId);
+	const gate = screenRecordingSettle.get(webContentsId);
+	if (gate) {
+		clearTimeout(gate.timer);
+		gate.settled = true;
+		screenRecordingSettle.delete(webContentsId);
+		gate.resolve();
+	}
+}
+
+function markScreenRecordingStart(webContentsId: number): void {
+	clearScreenRecordingStart(webContentsId);
+	const startedAt = Date.now();
+	screenRecordingStartedAt.set(webContentsId, startedAt);
+	let resolveGate!: () => void;
+	const promise = new Promise<void>((resolve) => {
+		resolveGate = resolve;
+	});
+	const gate: ScreenRecordingSettleGate = {
+		startedAt,
+		settled: false,
+		timer: undefined as unknown as ReturnType<typeof setTimeout>,
+		promise,
+		resolve: resolveGate,
+	};
+	gate.timer = setTimeout(() => {
+		gate.settled = true;
+		if (screenRecordingSettle.get(webContentsId) === gate) {
+			screenRecordingSettle.delete(webContentsId);
+			screenRecordingStartedAt.delete(webContentsId);
+		}
+		gate.resolve();
+	}, RECORD_START_STOP_SETTLE_MS);
+	gate.timer.unref?.();
+	screenRecordingSettle.set(webContentsId, gate);
+}
+
+/**
+ * Wait until at least `settleMs` has elapsed since `Page.startScreenRecording`
+ * on `webContentsId`, then clear the tracked timestamp before sending
+ * `Page.stopScreenRecording`.
+ *
+ * Uses the unref'd start-time settle timer for the default window so tests that
+ * mock `setTimeout` without mocking `Date` advance cleanly; custom `settleMs`
+ * overrides fall back to remaining wall-clock time.
+ */
+export async function waitForScreenRecordingStartSettle(
+	webContentsId: number,
+	settleMs = RECORD_START_STOP_SETTLE_MS,
+): Promise<void> {
+	const startedAt = screenRecordingStartedAt.get(webContentsId);
+	if (startedAt === undefined || settleMs <= 0) {
+		clearScreenRecordingStart(webContentsId);
+		return;
+	}
+	const gate = screenRecordingSettle.get(webContentsId);
+	if (settleMs === RECORD_START_STOP_SETTLE_MS && gate) {
+		if (!gate.settled) {
+			await gate.promise;
+		}
+		if (screenRecordingStartedAt.get(webContentsId) === startedAt) {
+			clearScreenRecordingStart(webContentsId);
+		}
+		return;
+	}
+	const remaining = settleMs - (Date.now() - startedAt);
+	if (remaining > 0) {
+		await new Promise<void>((resolve) => {
+			const timer = setTimeout(resolve, remaining);
+			timer.unref?.();
+		});
+	}
+	if (screenRecordingStartedAt.get(webContentsId) === startedAt) {
+		clearScreenRecordingStart(webContentsId);
+	}
+}
 
 function notActive(): BrowserHostError {
 	return new BrowserHostError(
@@ -1008,6 +1119,7 @@ async function runFinalize(
 	let endedAt = recording.startedAt;
 	let viewportCleared = false;
 	try {
+		await waitForScreenRecordingStartSettle(contents.id);
 		const stopped = await cdp.send<{ stream?: string }>(
 			contents,
 			"Page.stopScreenRecording",
@@ -1241,6 +1353,7 @@ export async function endReplaced(recording: Stoppable): Promise<void> {
 			recording.encoder.dispose();
 			return;
 		}
+		await waitForScreenRecordingStartSettle(recording.contents.id);
 		const stopped = await recording.cdp.send<{ stream?: string }>(
 			recording.contents,
 			"Page.stopScreenRecording",
@@ -1561,6 +1674,7 @@ export async function recordStart(
 			started = true;
 		} else {
 			try {
+				markScreenRecordingStart(id);
 				await ctx.cdp.send(
 					contents,
 					"Page.startScreenRecording",
@@ -1572,6 +1686,7 @@ export async function recordStart(
 					},
 					{ deadlineMs: RECORD_START_DEADLINE_MS },
 				);
+				markScreenRecordingStart(id);
 				started = true;
 			} catch (error) {
 				// A provider prompt loaded while this start was in flight: the discard
@@ -1580,8 +1695,10 @@ export async function recordStart(
 				// stops it (`Page.stopScreenRecording` + `IO.close`) and the agent gets
 				// the typed answer. Other cancellations keep their own: their tab is
 				// going away.
-				if (entry.cancelReason !== PROMPT_DISCARD_REASON)
+				if (entry.cancelReason !== PROMPT_DISCARD_REASON) {
+					clearScreenRecordingStart(id);
 					throw classifyStartFailure(error);
+				}
 				started = true;
 			}
 		}
