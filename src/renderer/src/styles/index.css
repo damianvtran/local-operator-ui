@@ -4073,8 +4073,8 @@ html[data-glass~="sidebar"]
 
 /* The dock already uses both pseudo-elements for its material. Its static
  * editor lets these two anchor to the positioned outer dock instead. Keep
- * the light inside the compact band's 4px clearance and let only the blur
- * spill beyond it, so typing and sending never move the composer. */
+ * the tube flush with the lower lip. Both layers fit in the compact band's
+ * 4px clearance, with only the glow extending into the space below. */
 @media (forced-colors: none) {
 	html:is(
 			[data-theme="neon"],
@@ -4090,22 +4090,19 @@ html[data-glass~="sidebar"]
 			position: absolute;
 			pointer-events: none;
 			inset-inline: 10%;
-			bottom: -3px;
+			bottom: -2px;
 			height: 2px;
 			border-radius: 999px;
-			background: linear-gradient(
-				90deg,
-				transparent,
-				var(--lo-accent-alt) 18%,
-				var(--lo-accent) 40% 60%,
-				var(--lo-accent-alt) 82%,
-				transparent
-			);
-			opacity: 0.68;
+			background-color: var(--lo-accent);
+			opacity: 0.86;
 		}
 
 		&::before {
+			/* Cast the accent downward only, even on translucent glass. */
+			bottom: -4px;
+			height: 4px;
 			filter: blur(4px);
+			clip-path: inset(0 -12px -12px);
 		}
 	}
 }

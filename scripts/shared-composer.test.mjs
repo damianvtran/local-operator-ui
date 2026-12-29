@@ -3674,7 +3674,22 @@ test("only the four neon themes light the dock without taking space or clicks", 
 				rule.selectorText.includes(".composer-dock-editor::before") &&
 				rule.style.filter,
 		);
+		assert.equal(
+			light.style.getPropertyValue("background-color"),
+			"var(--lo-accent)",
+		);
+		assert.equal(light.style.getPropertyValue("background-image"), "");
 		assert.ok(glow.style.filter.startsWith("blur("));
+		// Both layers start at the same lower lip, inside even the 4px
+		// compact gutter. Only the diffuse light is allowed past the tube.
+		for (const { style } of [light, glow]) {
+			assert.equal(style.bottom, `-${style.height}`);
+			assert.ok(Number.parseFloat(style.height) <= 4);
+		}
+		assert.ok(
+			Number.parseFloat(glow.style.height) >
+				Number.parseFloat(light.style.height),
+		);
 		assert.equal(light.style.position, "absolute");
 		assert.equal(light.style.getPropertyValue("pointer-events"), "none");
 		const selector = light.selectorText
