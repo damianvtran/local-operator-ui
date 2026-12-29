@@ -68,6 +68,7 @@ import {
 	toolOp,
 } from "../components/trace/tool-row-model";
 import type { TranscriptDisplayMode } from "../transcript-display-mode";
+import { backgroundProposal } from "./backdrop-proposal";
 import {
 	isImageGenTool,
 	isVideoGenTool,
@@ -208,6 +209,8 @@ export function staysVisibleWhileCollapsed(record: TranscriptRecord): boolean {
 	// run. It still triggers the same turn; pin its explanation, not a new turn.
 	if (record.kind === "custom" && record.monitorAlert) return true;
 	if (record.kind === "notice" && record.userAction !== undefined) return true;
+	// A folded thumbnail cannot replace the user's explicit review action.
+	if (backgroundProposal(record)) return true;
 	/*
 	 * Apart from asks, pin TERMINAL markers (`boundaryKindOf(record) === "terminal"`:
 	 * completion/stopped notices and error-level session incidents). Mid-turn
@@ -633,7 +636,7 @@ export function isPinnedNotifyCall(record: TranscriptRecord): boolean {
  */
 export function isTraceFoldable(record: TranscriptRecord): boolean {
 	if (record.kind !== "tool") return false;
-	if (ownsPlacesCard(record)) return false;
+	if (ownsPlacesCard(record) || backgroundProposal(record)) return false;
 	// Checked before `isQuietTurnCall`, whose negated type guard narrows the
 	// record to `never` for the compiler.
 	if (

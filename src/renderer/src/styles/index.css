@@ -3312,6 +3312,13 @@ html[data-glass~="canvas"]
 html[data-glass~="canvas"] [data-glass-region="canvas"] {
 	background-color: transparent;
 }
+/* Conversation rows live on a second surface inside the sidebar. Let a
+ * single texture continue from the navigation through the list to the foot.
+ * Only clear that inner ground while a backdrop is actually painted. */
+[data-sidebar-shell]:has(> [data-lo-backdrop]) [data-chat-region="sidebar"] {
+	background-color: transparent;
+}
+
 /* Sidebars, the collapsed strip, the panel rail and its host (outside <main>). */
 html[data-glass~="sidebar"] [data-glass-region="sidebar"] {
 	background-color: color-mix(

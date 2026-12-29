@@ -54,6 +54,7 @@ import type { ChatTarget } from "@shared/api/local-operator/profile-hooks";
 import { useProfileProposals } from "@shared/api/local-operator/profile-proposal-hooks";
 import { totalPendingProposals } from "@shared/api/local-operator/profile-proposals";
 import { useSidebarLayout } from "@shared/api/local-operator/sidebar-layout";
+import { WorkspaceBackdrop } from "@shared/components/backdrop";
 import { useSidebarFrame } from "@shared/components/common/chat-layout";
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { UpdateFootIcon } from "@shared/components/common/update-foot-icon";
@@ -2335,8 +2336,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				 * conditional on the shell route opting into `flushTop`, which is the
 				 * opt-in the panel contract removed.
 				 */
-				className="panel-top-pad group/sidebar flex h-full min-h-0 flex-col items-center bg-surface"
+				className="panel-top-pad group/sidebar relative isolate flex h-full min-h-0 flex-col items-center bg-surface"
 			>
+				<WorkspaceBackdrop target="sidebar" />
 				<StripFeedKeeper />
 				<ul className="flex flex-col items-center gap-1">
 					<li>
@@ -2419,8 +2421,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		<div
 			data-sidebar-shell=""
 			data-glass-region="sidebar"
-			className="panel-top-pad group/sidebar flex h-full min-h-0 flex-col overflow-hidden bg-surface"
+			className="panel-top-pad group/sidebar relative isolate flex h-full min-h-0 flex-col overflow-hidden bg-surface"
 		>
+			<WorkspaceBackdrop target="sidebar" />
 			{/*
 			 * New chat stays outside the draggable scroller but uses the same row gap.
 			 * `pb-2` is the group's bottom step; the body below adds the rest of
