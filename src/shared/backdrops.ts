@@ -121,6 +121,21 @@ export function parseBackdrops(value: unknown): Backdrops | null {
 	return result;
 }
 
+/** Snow belongs to the Arctic theme, including its composer treatment. Keep
+ * it out of the saved recipe/agent protocol: choosing another background
+ * should opt out of the whole scene, and changing themes should leave no
+ * Arctic-specific settings behind. */
+export type ResolvedEffect = Omit<BackdropEffect, "type"> & {
+	type: BackdropEffect["type"] | "snow";
+};
+export type ResolvedBackdrop =
+	| Backdrop
+	| {
+			source: { kind: "effect"; effect: ResolvedEffect };
+			opacity: number;
+	  };
+
+const snow = { kind: "effect", effect: { type: "snow" } } as const;
 const none: Backdrop = { source: { kind: "none" }, opacity: 0 };
 const rain: BackdropSource = { kind: "effect", effect: { type: "rain" } };
 const stars: BackdropSource = { kind: "effect", effect: { type: "stars" } };
@@ -130,12 +145,14 @@ export function resolveBackdrop(
 	backdrops: Backdrops,
 	target: BackdropTarget,
 	themeName: string,
-): Backdrop {
+): ResolvedBackdrop {
 	const override = backdrops[target];
 	if (override && override.source.kind !== "theme") return override;
 	if (target === "sidebar") return none;
 	const splash = target === "newChat";
 	switch (themeName) {
+		case "arctic":
+			return { source: snow, opacity: override?.opacity ?? (splash ? 74 : 54) };
 		case "matrix":
 			// The trail already dims each glyph. Keep it visible behind messages
 			// without changing the shared rain effect or custom backgrounds.

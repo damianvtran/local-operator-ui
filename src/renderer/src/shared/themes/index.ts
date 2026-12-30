@@ -291,6 +291,9 @@ export const getTheme = (themeName: ThemeName): ThemeOption => {
 export const applyThemeToDocument = (themeName: ThemeName): void => {
 	const option = getTheme(themeName);
 	const root = document.documentElement;
+	/* Direct publishers (including Storybook) have no composition layer.
+	   Reset both identities together when switching back to a built-in. */
+	root.dataset.themeBase = option.id;
 	root.dataset.theme = option.id;
 	/* Mirrors the palette's own mode, so a `dark:` variant agrees with the
 	   chosen theme rather than with the OS setting. */
