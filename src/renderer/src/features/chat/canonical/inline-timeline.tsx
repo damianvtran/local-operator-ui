@@ -424,10 +424,14 @@ function HorizontalTimeline({
 											"mx-2 row-span-3 grid min-w-0 cursor-pointer grid-rows-subgrid items-start rounded-md border p-3 text-start focus-visible:outline-2 focus-visible:-outline-offset-2! focus-visible:outline-accent",
 											COLOR_TRANSITION,
 											hl
-												? "border-accent bg-accent/10 hover:bg-accent/15"
-												: "bg-surface hover:border-control hover:bg-row-hover-surface",
-											!hl &&
-												(expanded ? "border-control" : "border-transparent"),
+												? "border-accent bg-accent/10"
+												: expanded
+													? "border-control bg-surface"
+													: "border-transparent bg-surface",
+											// Keep the measured highlight wash constant; only reinforce its edge.
+											hl
+												? "hover:outline-2 hover:-outline-offset-2 hover:outline-accent"
+												: "hover:border-control hover:bg-row-hover-surface",
 											expanded && "outline-2 -outline-offset-2 outline-accent",
 										)}
 									>
