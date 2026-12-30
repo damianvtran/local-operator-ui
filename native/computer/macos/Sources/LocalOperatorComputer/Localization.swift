@@ -10,6 +10,19 @@ public enum L10n {
         if Bundle.main.path(forResource: "Localizable", ofType: "strings") != nil {
             return Bundle.main
         }
+        #if DEBUG
+        // Swift Testing may put its runner outside the checkout. Without the
+        // package's actual strings the offscreen Pill and its accessibility
+        // assertions can agree on a raw key that a user would never see.
+        if Bundle.main.bundleURL.pathExtension != "app" {
+            let resources = URL(fileURLWithPath: #filePath)
+                .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+                .appendingPathComponent("Resources", isDirectory: true)
+            if let bundle = Bundle(url: resources), bundle.path(forResource: "en", ofType: "lproj") != nil {
+                return bundle
+            }
+        }
+        #endif
         // Fallback for unbundled dev/test runs: locate Resources/ beside the package.
         let execURL = Bundle.main.executableURL ?? URL(fileURLWithPath: CommandLine.arguments[0])
         var probe = execURL.deletingLastPathComponent()

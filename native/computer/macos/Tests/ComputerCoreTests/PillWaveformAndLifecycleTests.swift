@@ -129,6 +129,200 @@ struct PillWaveformAndLifecycleTests {
 
     // MARK: - 3. VoiceCaptureCoordinator RMS Metering & VoiceProcessingIO Silent-Stream Fallback
 
+    // A runner-provided config enables persistence even when headless. Each
+    // press sequence needs a fresh preference so a parallel case cannot turn a
+    // cold typing summon into an automatic voice resume (or vice versa).
+    private static func voiceTestConfig() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lo-voice-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return dir
+    }
+
+    @Test("The Pill waits for input, independently of host adoption, and streams the very first syllable",
+          arguments: ["before", "after", "fallback", "stageA", "speechSwap", "muteSwap"])
+    @MainActor
+    func voiceInputReadiness(order: String) async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let clock = TestVoiceClock()
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let config = try Self.voiceTestConfig()
+        defer { try? FileManager.default.removeItem(at: config) }
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(configDirOverride: config.path, disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator),
+            verifyingWatchdogTimeoutSeconds: 0.14
+        )
+        let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        defer { pill.onEscape?() }
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        // Optional evidence from this actual offscreen row. No synthetic
+        // preview levels, desktop screenshots, mic input or focus changes.
+        func saveFrame(_ name: String) throws {
+            guard order == "after" || order == "speechSwap",
+                  ProcessInfo.processInfo.environment["COMPUTER_VOICE_TEST_FRAMES"] == "1" else { return }
+            row.layoutSubtreeIfNeeded()
+            let bitmap = try #require(row.bitmapImageRepForCachingDisplay(in: row.bounds))
+            row.cacheDisplay(in: row.bounds, to: bitmap)
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            let destination = config.deletingLastPathComponent()
+                .appendingPathComponent("\(config.lastPathComponent)-\(name).png")
+            try png.write(to: destination, options: .withoutOverwriting)
+            print("Offscreen voice frame \(destination.path)")
+        }
+        func checkReady(_ ready: Bool, line: UInt = #line) {
+            let value = row.micButton.accessibilityValue() as? String
+            let key = ready ? "pill.mic.a11y_listening" : "pill.mic.a11y_starting"
+            #expect(value != key && value == L10n.t(key), "line \(line)")
+            #expect(row.showsWaveform == ready && row.waveformView.isHidden != ready, "line \(line)")
+        }
+        func flushUI() async {
+            await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        }
+
+        let pressed = ContinuousClock.now
+        #expect(row.micButton.sendAction(row.micButton.action, to: row.micButton.target))
+        await app.waitForVoiceStartup()
+        let started = ContinuousClock.now
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        let claim = try await app.handleDirectAck(context: context, params: DirectAckParams(
+            requestId: try #require(id.requestId), accepted: true, voiceCapture: id))
+        #expect(claim.voiceClaim == id && coordinator.isListening)
+        checkReady(false)
+        backend.pushPCM([Int16](repeating: 0, count: 320))
+        await flushUI()
+        checkReady(false)
+        if order == "fallback" {
+            let retired = try #require(backend.handles.first)
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.voiceProcessingSilenceFallbackMs))
+            #expect(retired.stopped && backend.handles.count == 2)
+            [Int16(77)].withUnsafeBufferPointer(retired.onPCM)
+            await flushUI()
+            checkReady(false)
+        }
+        let speech = (0..<6_400).map { Int16(6500 * sin(Double($0) * 0.137)) }
+        func speak() async {
+            let first = ContinuousClock.now
+            backend.pushPCM(speech)
+            await flushUI()
+            checkReady(true)
+            print("synthetic \(order) press-to-engine \(started - pressed), PCM-to-Pill \(ContinuousClock.now - first)")
+        }
+        if order == "stageA" {
+            _ = try await app.handleVoiceToggle(context: context,
+                params: VoiceToggleParams(enabled: true, bindingId: id.bindingId, streamMode: false,
+                                          voiceCapture: id, discardLivePrefix: true))
+            checkReady(false)
+            backend.pushPCM([1]) // Even room tone counts, without a speech or speaker verdict.
+            await flushUI()
+            checkReady(true)
+            return
+        }
+        if order == "before" { await speak() }
+        let stream = try await app.handleVoiceStream(context: context,
+            params: VoiceStreamParams(bindingId: id.bindingId, streamMode: true, voiceCapture: id))
+        checkReady(order == "before")
+        if order == "speechSwap" || order == "muteSwap" {
+            // Verify speech on the very first buffer, before the readiness
+            // notification runs. A healthy tap must keep its speech state.
+            backend.pushPCM([1])
+            let detected = try await app.handleVoiceCue(context: context,
+                params: VoiceCueParams(bindingId: id.bindingId, cue: .speechDetected, voiceCapture: id))
+            await flushUI()
+            #expect(detected.applied && row.showsWaveform && row.waveformView.isVerifiedSpeech)
+            let old = try #require(backend.handles.first)
+            old.changeRoute()
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
+            await flushUI()
+            #expect(old.stopped && coordinator.isListening && !coordinator.inputReady)
+            checkReady(false)
+            try saveFrame("replacement-waiting")
+
+            // Same stream, new device. Verification for the old audio arrives
+            // before the new tap's first signal. No terminal cue will follow.
+            let delayed = try await app.handleVoiceCue(context: context,
+                params: VoiceCueParams(bindingId: id.bindingId, cue: .verifying, voiceCapture: id))
+            await flushUI()
+            #expect(delayed.applied && app.verifyingWatchdogForTesting == nil)
+            checkReady(false)
+            backend.pushPCM([1])
+            if order == "muteSwap" {
+                row.onToggleMic?()
+                await flushUI()
+                #expect(!coordinator.listeningRequested && !row.showsWaveform)
+                #expect(app.verifyingWatchdogForTesting == nil)
+                return
+            }
+            await flushUI()
+            let watchdog = try #require(app.verifyingWatchdogForTesting)
+            #expect(row.showsWaveform && row.waveformView.isProcessing && row.currentLiveCueForTesting == .verifying)
+            try saveFrame("replacement-checking")
+            await watchdog.value
+            #expect(!watchdog.isCancelled && !row.waveformView.isProcessing && row.currentLiveCueForTesting == nil)
+            checkReady(true)
+            try saveFrame("replacement-recovered")
+            return
+        }
+        try saveFrame("waiting")
+        if order != "before" { await speak() }
+        try saveFrame("listening")
+        coordinator.disable()
+        var bytes = Data()
+        for await batch in stream {
+            for frame in try VoiceStreamWireCodec.decodeFrames(from: batch).frames where frame.type == .pcm16 {
+                bytes.append(frame.payload.dropFirst(8))
+            }
+        }
+        let expected = [Int16](repeating: 0, count: order == "fallback" ? 0 : 320) + speech
+        #expect(bytes == expected.withUnsafeBytes { Data($0) })
+    }
+
+    @Test("Queued first input cannot light the next press on the same Pill")
+    @MainActor
+    func voiceInputReadinessAfterMute() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let clock = TestVoiceClock()
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let config = try Self.voiceTestConfig()
+        defer { try? FileManager.default.removeItem(at: config) }
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(configDirOverride: config.path, disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
+        let pill = app.prepareDirectSummon()
+        defer { pill.onEscape?() }
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let first = try #require(backend.handles.first)
+        backend.pushPCM([1])
+        row.onToggleMic?() // Stop and re-arm before the queued main-thread update.
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        [Int16(1)].withUnsafeBufferPointer(first.onPCM)
+        await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        #expect(first.stopped && !row.showsWaveform && coordinator.isListening)
+        backend.pushPCM([1])
+        await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        #expect(row.showsWaveform && !row.waveformView.isProcessing)
+        let second = try #require(backend.handles.last)
+        second.changeRoute()
+        clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
+        await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        #expect(second.stopped && !row.showsWaveform)
+        backend.pushPCM([1])
+        await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        #expect(row.showsWaveform)
+    }
+
     @Test("A blocked input start does not block claim, cancel or dismissal", arguments: [false, true])
     @MainActor
     func voiceStartupOverlap(cancel: Bool) async throws {
@@ -517,8 +711,12 @@ struct PillWaveformAndLifecycleTests {
         let pcm = Array(repeating: Int16(3210), count: 640)
         let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: pcm)
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
-        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
-                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let config = try Self.voiceTestConfig()
+        defer { try? FileManager.default.removeItem(at: config) }
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(configDirOverride: config.path, disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
         let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
             sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
         let poll = DirectEventsParams(hostVoiceRouting: false)
@@ -2049,7 +2247,7 @@ struct PillWaveformAndLifecycleTests {
     @MainActor
     func stageAFallbackClearsStaleLiveCue() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [1])
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
@@ -2251,7 +2449,7 @@ struct PillWaveformAndLifecycleTests {
     @MainActor
     func handleVoiceCueSettledAndListeningClearVerifying() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [1])
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
@@ -2322,7 +2520,7 @@ struct PillWaveformAndLifecycleTests {
     @MainActor
     func swiftVerifyingWatchdogRecoveryAndCancel() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [1])
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
@@ -2360,8 +2558,9 @@ struct PillWaveformAndLifecycleTests {
         )
         #expect(v1.applied && row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
 
-        try await Task.sleep(nanoseconds: 250_000_000)
-        #expect(row.currentLiveCueForTesting == nil)
+        let expired = try #require(app.verifyingWatchdogForTesting)
+        await expired.value
+        #expect(!expired.isCancelled && row.currentLiveCueForTesting == nil)
         #expect(row.showsWaveform && !row.waveformView.isProcessing)
 
         // 2. Superseded watchdog (verifying -> reconnecting -> verifying) cancels cleanly without cutting off newer cue.
@@ -2369,12 +2568,13 @@ struct PillWaveformAndLifecycleTests {
             context: context,
             params: VoiceCueParams(bindingId: id.bindingId, cue: .verifying, voiceCapture: id)
         )
-        try await Task.sleep(nanoseconds: 70_000_000)
+        let superseded = try #require(app.verifyingWatchdogForTesting)
         _ = try await app.handleVoiceCue(
             context: context,
             params: VoiceCueParams(bindingId: id.bindingId, cue: .reconnecting, voiceCapture: id)
         )
-        try await Task.sleep(nanoseconds: 90_000_000)
+        await superseded.value
+        #expect(superseded.isCancelled && app.verifyingWatchdogForTesting == nil)
         #expect(row.currentLiveCueForTesting == .reconnecting, "Cancelled verifying watchdog must not clear .reconnecting")
     }
 
@@ -2382,7 +2582,7 @@ struct PillWaveformAndLifecycleTests {
     @MainActor
     func stageAParallelUtterancesKeepProcessingWaveform() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [1])
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
@@ -2466,13 +2666,13 @@ struct PillWaveformAndLifecycleTests {
             context: context,
             params: DirectAckParams(requestId: req1, accepted: true, partialTranscript: "Open Mail")
         )
-        #expect(!app.isVerifyingWatchdogArmedForTesting)
+        #expect(app.verifyingWatchdogForTesting == nil)
 
         // Speak phrase #2 while Turn 1 is still working: queued in pendingStageARequestIds, but
         // effectiveCue is nil while working so watchdog stays disarmed until Turn 1 settles.
         backend.pushPCM(phrase)
         #expect(app.pendingStageAUtteranceCountForTesting == 1)
-        #expect(!app.isVerifyingWatchdogArmedForTesting)
+        #expect(app.verifyingWatchdogForTesting == nil)
 
         // Turn 1 settles via `.settled` while phrase #2 is still unacked:
         // effectiveCue transitions nil -> .verifying AND syncVerifyingWatchdog MUST arm the watchdog!
@@ -2482,10 +2682,9 @@ struct PillWaveformAndLifecycleTests {
         )
         #expect(settled.applied)
         #expect(row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
-        #expect(app.isVerifyingWatchdogArmedForTesting)
-
-        // Wait for the armed watchdog to expire and auto-recover Swift out of stuck `.verifying`.
-        try await Task.sleep(nanoseconds: 280_000_000)
+        let watchdog = try #require(app.verifyingWatchdogForTesting)
+        await watchdog.value
+        #expect(!watchdog.isCancelled)
         #expect(app.pendingStageAUtteranceCountForTesting == 0)
         #expect(row.currentLiveCueForTesting == nil && !row.waveformView.isProcessing)
     }
