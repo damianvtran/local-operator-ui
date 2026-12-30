@@ -129,6 +129,138 @@ struct PillWaveformAndLifecycleTests {
 
     // MARK: - 3. VoiceCaptureCoordinator RMS Metering & VoiceProcessingIO Silent-Stream Fallback
 
+    @Test("The Pill waits for input, independently of host adoption, and streams the very first syllable",
+          arguments: ["before", "after", "fallback", "stageA"])
+    @MainActor
+    func voiceInputReadiness(order: String) async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let clock = TestVoiceClock()
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
+            sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
+        let poll = DirectEventsParams(hostVoiceRouting: true)
+        _ = try await app.handleDirectEvents(context: context, params: poll)
+        let pill = app.prepareDirectSummon()
+        defer { pill.onEscape?() }
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        // Optional evidence from this actual offscreen row. No synthetic
+        // preview levels, desktop screenshots, mic input or focus changes.
+        func saveFrame(_ name: String) throws {
+            guard order == "after", ProcessInfo.processInfo.environment["COMPUTER_VOICE_TEST_FRAMES"] == "1" else { return }
+            row.layoutSubtreeIfNeeded()
+            let bitmap = try #require(row.bitmapImageRepForCachingDisplay(in: row.bounds))
+            row.cacheDisplay(in: row.bounds, to: bitmap)
+            let png = try #require(bitmap.representation(using: .png, properties: [:]))
+            try png.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(name).png"),
+                          options: .atomic)
+        }
+        func checkReady(_ ready: Bool, line: UInt = #line) {
+            let value = row.micButton.accessibilityValue() as? String
+            let key = ready ? "pill.mic.a11y_listening" : "pill.mic.a11y_starting"
+            #expect(value != key && value == L10n.t(key), "line \(line)")
+            #expect(row.showsWaveform == ready && row.waveformView.isHidden != ready, "line \(line)")
+        }
+        func flushUI() async {
+            await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        }
+
+        let pressed = ContinuousClock.now
+        #expect(row.micButton.sendAction(row.micButton.action, to: row.micButton.target))
+        await app.waitForVoiceStartup()
+        let started = ContinuousClock.now
+        let events = try await app.handleDirectEvents(context: context, params: poll)
+        let id = try #require(events.events.first?.voiceCapture)
+        let claim = try await app.handleDirectAck(context: context, params: DirectAckParams(
+            requestId: try #require(id.requestId), accepted: true, voiceCapture: id))
+        #expect(claim.voiceClaim == id && coordinator.isListening)
+        checkReady(false)
+        backend.pushPCM([Int16](repeating: 0, count: 320))
+        await flushUI()
+        checkReady(false)
+        if order == "fallback" {
+            let retired = try #require(backend.handles.first)
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.voiceProcessingSilenceFallbackMs))
+            #expect(retired.stopped && backend.handles.count == 2)
+            [Int16(77)].withUnsafeBufferPointer(retired.onPCM)
+            await flushUI()
+            checkReady(false)
+        }
+        let speech = (0..<6_400).map { Int16(6500 * sin(Double($0) * 0.137)) }
+        func speak() async {
+            let first = ContinuousClock.now
+            backend.pushPCM(speech)
+            await flushUI()
+            checkReady(true)
+            print("synthetic \(order) press-to-engine \(started - pressed), PCM-to-Pill \(ContinuousClock.now - first)")
+        }
+        if order == "stageA" {
+            _ = try await app.handleVoiceToggle(context: context,
+                params: VoiceToggleParams(enabled: true, bindingId: id.bindingId, streamMode: false,
+                                          voiceCapture: id, discardLivePrefix: true))
+            checkReady(false)
+            backend.pushPCM([1]) // Even room tone counts, without a speech or speaker verdict.
+            await flushUI()
+            checkReady(true)
+            return
+        }
+        if order == "before" { await speak() }
+        let stream = try await app.handleVoiceStream(context: context,
+            params: VoiceStreamParams(bindingId: id.bindingId, streamMode: true, voiceCapture: id))
+        checkReady(order == "before")
+        try saveFrame("waiting")
+        if order != "before" { await speak() }
+        try saveFrame("listening")
+        coordinator.disable()
+        var bytes = Data()
+        for await batch in stream {
+            for frame in try VoiceStreamWireCodec.decodeFrames(from: batch).frames where frame.type == .pcm16 {
+                bytes.append(frame.payload.dropFirst(8))
+            }
+        }
+        let expected = [Int16](repeating: 0, count: order == "fallback" ? 0 : 320) + speech
+        #expect(bytes == expected.withUnsafeBytes { Data($0) })
+    }
+
+    @Test("Queued first input cannot light the next press on the same Pill")
+    @MainActor
+    func voiceInputReadinessAfterMute() async throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let backend = TestVoiceFallbackBackend(supportsFallback: true)
+        let clock = TestVoiceClock()
+        let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
+        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
+                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let pill = app.prepareDirectSummon()
+        defer { pill.onEscape?() }
+        pill.prewarmOffscreen()
+        let row = try #require(pill.inputField?.superview as? PillRowView)
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        let first = try #require(backend.handles.first)
+        backend.pushPCM([1])
+        row.onToggleMic?() // Stop and re-arm before the queued main-thread update.
+        row.onToggleMic?()
+        await app.waitForVoiceStartup()
+        [Int16(1)].withUnsafeBufferPointer(first.onPCM)
+        await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        #expect(first.stopped && !row.showsWaveform && coordinator.isListening)
+        backend.pushPCM([1])
+        await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        #expect(row.showsWaveform && !row.waveformView.isProcessing)
+        let second = try #require(backend.handles.last)
+        second.changeRoute()
+        clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
+        await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        #expect(second.stopped && !row.showsWaveform)
+        backend.pushPCM([1])
+        await withCheckedContinuation { signal in DispatchQueue.main.async { signal.resume() } }
+        #expect(row.showsWaveform)
+    }
+
     @Test("A blocked input start does not block claim, cancel or dismissal", arguments: [false, true])
     @MainActor
     func voiceStartupOverlap(cancel: Bool) async throws {
@@ -2049,7 +2181,7 @@ struct PillWaveformAndLifecycleTests {
     @MainActor
     func stageAFallbackClearsStaleLiveCue() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [1])
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
@@ -2251,7 +2383,7 @@ struct PillWaveformAndLifecycleTests {
     @MainActor
     func handleVoiceCueSettledAndListeningClearVerifying() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [1])
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
@@ -2322,7 +2454,7 @@ struct PillWaveformAndLifecycleTests {
     @MainActor
     func swiftVerifyingWatchdogRecoveryAndCancel() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [1])
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
@@ -2382,7 +2514,7 @@ struct PillWaveformAndLifecycleTests {
     @MainActor
     func stageAParallelUtterancesKeepProcessingWaveform() async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let backend = TestVoiceFallbackBackend(supportsFallback: false)
+        let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: [1])
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),

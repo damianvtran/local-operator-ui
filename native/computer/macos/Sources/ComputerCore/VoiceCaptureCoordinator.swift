@@ -171,7 +171,11 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
     // infer a speaker, inspect words or change Voice Lock thresholds from this signal.
     private enum TapState: String { case absent, zeros, signal }
     private var tapState = TapState.absent
-    private var loggedSignal = false
+    // Unlike tapState (a watchdog interval), readiness belongs to one physical
+    // input. A successful start or replay of the previous device's FIFO is not
+    // evidence that the new device is producing usable samples.
+    private var receivedSignal = false
+    private var onInputChanged: (@Sendable () -> Void)?
     private var hasFallenBackFromVoiceProcessing = false
     private var inputWatchdog: (any VoiceCaptureCancellable)?
     private var routeChangeDebounce: (any VoiceCaptureCancellable)?
@@ -239,7 +243,8 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         onUtterance: @escaping UtteranceCallback,
         onPCMChunk: PCMChunkCallback? = nil,
         onSilenceGap: SilenceGapCallback? = nil,
-        onInputFailure: InputFailureCallback? = nil
+        onInputFailure: InputFailureCallback? = nil,
+        onInputChanged: (@Sendable () -> Void)? = nil
     ) {
         lock.lock()
         self.onSpeechStateChanged = onSpeechStateChanged
@@ -247,6 +252,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         self.onBargeIn = onBargeIn
         self.onUtterance = onUtterance
         self.inputFailure = onInputFailure
+        self.onInputChanged = onInputChanged
         self.onPCMChunk = onPCMChunk
         self.onSilenceGap = onSilenceGap
         lock.unlock()
@@ -270,6 +276,12 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return enabled && engineHandle != nil
+    }
+
+    /// Engine ownership controls teardown and host adoption even before audio
+    /// is available. The Pill separately needs evidence the tap actually works.
+    public var inputReady: Bool {
+        lock.withLock { enabled && engineHandle != nil && receivedSignal && activeSample == nil }
     }
 
     /// Include a reserved cold start and the watchdog's handoff between engines:
@@ -334,7 +346,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             }
             return reserveInputLocked(preroll: preparing ? capture : nil)
         }
-        return Task {
+        return Task(priority: .userInitiated) {
             try await withCheckedThrowingContinuation { continuation in
                 queue.async {
                     continuation.resume(with: Result {
@@ -517,7 +529,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         stageAFallbackLocked = false
         _latestInputRMS = 0.0
         tapState = .absent
-        loggedSignal = false
+        receivedSignal = false
         return engineGeneration
     }
 
@@ -586,7 +598,6 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             // while preserving any non-zero signal already delivered synchronously in start().
             armInputWatchdogLocked(resetTapState: false)
         } else {
-            loggedSignal = false
             if discardLivePrefix {
                 startupPCM = nil
             }
@@ -677,6 +688,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         completedSampleExpiry = nil
         completedSample = nil
         activeSample = accumulator
+        // Calibration audio is private. On resumption, wait for a fresh
+        // listening sample even if this handle was already active.
+        receivedSignal = false
         activeSampleDeadlineMs = deadlineMs
         _latestInputRMS = 0.0
         inputWatchdog?.cancel()
@@ -1056,16 +1070,20 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             lock.unlock()
             return
         }
+        // A tap can fire before the engine returns, during private preroll, or
+        // only after the host has adopted the stream. Record the edge once in
+        // all three cases. Startup completion rechecks synchronous first input.
+        let firstSignal = !receivedSignal && hasNonZero && !replay && activeSample == nil
+            && (enabled || startupPCM != nil)
+        if firstSignal { receivedSignal = true }
+        let notify = firstSignal && engineHandle != nil ? onInputChanged : nil
         if !replay, let count = startupPCM?.count {
             // Use the stream's existing FIFO budget even if a backend stalls in start().
             let capacity = Self.streamBufferFrames * streamVadEngine.config.streamChunkSamples
             startupPCM?.append(contentsOf: buffer.prefix(max(0, capacity - count)))
-            var firstSignal = false
             if preroll != nil {
                 _latestInputRMS = bufferRMS
-                firstSignal = hasNonZero && !loggedSignal
                 if hasNonZero {
-                    loggedSignal = true
                     tapState = .signal
                 } else if tapState == .absent {
                     tapState = .zeros
@@ -1073,6 +1091,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             }
             lock.unlock()
             if firstSignal {
+                notify?()
                 clock.dispatchAsync { fputs("[voice] tap_signal\n", stderr) }
             }
             return
@@ -1097,9 +1116,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
             return
         }
         _latestInputRMS = bufferRMS
-        let firstSignal = hasNonZero && !loggedSignal
         if hasNonZero {
-            loggedSignal = true
             tapState = .signal
         } else if tapState == .absent {
             tapState = .zeros
@@ -1172,6 +1189,7 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         lock.unlock()
 
         if firstSignal {
+            notify?()
             // Keep diagnostic I/O off the audio thread. No device IDs or audio values.
             clock.dispatchAsync { fputs("[voice] tap_signal\n", stderr) }
         }
@@ -1318,8 +1336,10 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         engineHandle = nil
         _latestInputRMS = 0
         tapState = .absent
-        loggedSignal = false
+        receivedSignal = false
+        let notify = onInputChanged
         lock.unlock()
+        notify?()
 
         fputs(routeChanged ? "[voice] input_route_changed\n" : "[voice] tap_\(state.rawValue) fallback\n", stderr)
         oldHandle.stop()
@@ -1343,7 +1363,9 @@ public final class VoiceCaptureCoordinator: @unchecked Sendable {
         engineHandle = replacement
         let stillPrerolling = (preroll != nil)
         armInputWatchdogLocked(resetTapState: !stillPrerolling)
+        let ready = receivedSignal
         lock.unlock()
+        if ready { notify?() }
         observeInput(replacement, generation: next)
         if !stillPrerolling {
             drainStartupPCM(generation: next)
