@@ -318,6 +318,8 @@ public final class InputEngine: @unchecked Sendable {
             return 0.40
         case .click, .doubleClick, .tripleClick, .drag, .scroll, .type, .key, .pasteText:
             return 0.18
+        case let .normalizedPointer(base, _):
+            return settleChangeTimeoutSeconds(for: base)
         }
     }
 
@@ -342,7 +344,7 @@ public final class InputEngine: @unchecked Sendable {
     ) -> Bool {
         if stepUsedDisplayFrame { return true }
         switch action {
-        case .click, .doubleClick, .tripleClick, .hover, .mouseDown, .mouseUp, .drag, .scroll:
+        case .click, .doubleClick, .tripleClick, .hover, .mouseDown, .mouseUp, .drag, .scroll, .normalizedPointer:
             return false
         case .type, .key, .pasteText, .wait, .axAction, .waitUntil:
             return current
@@ -768,15 +770,52 @@ public final class InputEngine: @unchecked Sendable {
             return axEngine.cursorAnchor(target: target, point: desktopPt, scope: scope, allowInteractiveOverlays: true)
         }
 
-        switch action {
-        case let .click(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+        // A normalized pointer action carries the identical legacy integer action (its
+        // integer coordinates stay untouched for receipts) plus float `(u, v)` targets
+        // that take precedence when mapping into desktop logical coordinates.
+        let dispatchAction: ComputerAction
+        let normalizedTargets: NormalizedPointerTargets?
+        if case let .normalizedPointer(base, targets) = action {
+            dispatchAction = base
+            normalizedTargets = targets
+        } else {
+            dispatchAction = action
+            normalizedTargets = nil
+        }
+
+        /// Resolves a single-point pointer target through the fraction path when a
+        /// normalized target is present (else the legacy integer path) and records the
+        /// fraction-derived desktop point alongside the existing receipt fields.
+        func resolvePointerPoint(
+            observationId: String?,
+            frameId: String?,
+            x: Int,
+            y: Int,
+            normalized: NormalizedPoint?
+        ) throws -> (nativePoint: PixelPoint, desktopPoint: CGPoint, isDisplayFrame: Bool) {
+            let resolved = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
+                normalized: normalized,
                 expectedTarget: target,
                 lease: lease
+            )
+            if let normalized {
+                extraDetails["normalized_point"] = Self.normalizedReceiptPoint(normalized, desktop: resolved.desktopPoint)
+            }
+            return resolved
+        }
+
+        switch dispatchAction {
+        case let .click(observationId, frameId, x, y, button, modifiers):
+            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
+                observationId: observationId,
+                frameId: frameId,
+                x: x,
+                y: y,
+                normalized: normalizedTargets?.point
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
@@ -788,13 +827,12 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .doubleClick(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target,
-                lease: lease
+                normalized: normalizedTargets?.point
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
@@ -806,13 +844,12 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .tripleClick(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target,
-                lease: lease
+                normalized: normalizedTargets?.point
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
@@ -824,13 +861,12 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .hover(observationId, frameId, x, y):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target,
-                lease: lease
+                normalized: normalizedTargets?.point
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
@@ -842,13 +878,12 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .mouseDown(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target,
-                lease: lease
+                normalized: normalizedTargets?.point
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
@@ -860,13 +895,12 @@ public final class InputEngine: @unchecked Sendable {
             presentedAt = await show(anchor, point: desktopPt)
 
         case let .mouseUp(observationId, frameId, x, y, button, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target,
-                lease: lease
+                normalized: normalizedTargets?.point
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
@@ -883,28 +917,37 @@ public final class InputEngine: @unchecked Sendable {
                 frameId: frameId,
                 x: startX,
                 y: startY,
+                normalized: normalizedTargets?.start,
                 expectedTarget: target,
                 lease: lease
             )
             usedDisplayFrame = isDisplayFrame
             var waypointDesktops: [CGPoint] = []
             waypointDesktops.reserveCapacity(waypoints.count)
-            for wp in waypoints {
+            var normalizedWaypoints: [NormalizedReceiptPoint] = []
+            let waypointTargets = normalizedTargets?.waypoints ?? []
+            for (index, wp) in waypoints.enumerated() {
+                let wpNormalized = waypointTargets.indices.contains(index) ? waypointTargets[index] : nil
                 let (_, wpDesktop, _) = try resolveDesktopPoint(
                     observationId: observationId,
                     frameId: frameId,
                     x: wp.x,
                     y: wp.y,
+                    normalized: wpNormalized,
                     expectedTarget: target,
                     lease: lease
                 )
                 waypointDesktops.append(wpDesktop)
+                if let wpNormalized {
+                    normalizedWaypoints.append(NormalizedReceiptPoint(wpNormalized, desktop: wpDesktop))
+                }
             }
             let (endNative, endDesktop, _) = try resolveDesktopPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: endX,
                 y: endY,
+                normalized: normalizedTargets?.end,
                 expectedTarget: target,
                 lease: lease
             )
@@ -920,13 +963,15 @@ public final class InputEngine: @unchecked Sendable {
                 durationMs: durationMs,
                 modifiers: modifiers
             )
-            extraDetails["drag_path_receipt"] = .object([
-                "start": .object(["x": .integer(startNative.x), "y": .integer(startNative.y)]),
-                "end": .object(["x": .integer(endNative.x), "y": .integer(endNative.y)]),
-                "waypoint_count": .integer(waypoints.count),
-                "steps_executed": .integer(stepsExecuted),
-                "released": .bool(true),
-            ])
+            extraDetails["drag_path_receipt"] = Self.dragPathReceipt(
+                start: startNative,
+                end: endNative,
+                waypointCount: waypoints.count,
+                stepsExecuted: stepsExecuted,
+                normalizedStart: normalizedTargets?.start.map { NormalizedReceiptPoint($0, desktop: startDesktop) },
+                normalizedEnd: normalizedTargets?.end.map { NormalizedReceiptPoint($0, desktop: endDesktop) },
+                normalizedWaypoints: normalizedWaypoints
+            )
             // Commit the final frame only *after* the held mouse and modifiers are up. We
             // never await rendering while dragging, or leave a queued last sample at release.
             if cursorForLease(lease) != nil {
@@ -943,13 +988,12 @@ public final class InputEngine: @unchecked Sendable {
             }
 
         case let .scroll(observationId, frameId, x, y, deltaX, deltaY, modifiers):
-            let (nativePt, desktopPt, isDisplayFrame) = try resolveDesktopPoint(
+            let (nativePt, desktopPt, isDisplayFrame) = try resolvePointerPoint(
                 observationId: observationId,
                 frameId: frameId,
                 x: x,
                 y: y,
-                expectedTarget: target,
-                lease: lease
+                normalized: normalizedTargets?.point
             )
             usedDisplayFrame = isDisplayFrame
             resolvedPoint = nativePt
@@ -959,6 +1003,14 @@ public final class InputEngine: @unchecked Sendable {
             try revalidate()
             try performScroll(input: input, at: desktopPt, deltaX: deltaX, deltaY: deltaY, modifiers: modifiers)
             presentedAt = await show(anchor, point: desktopPt)
+
+        case .normalizedPointer:
+            // Unwrapped above; decode never nests a normalized wrapper inside another.
+            throw ComputerAPIError(
+                httpStatus: 400,
+                code: "invalid_params",
+                message: "Nested normalized pointer targets are not supported."
+            )
 
         case .type, .key, .pasteText:
             let input = InputDestination(lease: lease, target: target)
@@ -1274,11 +1326,17 @@ public final class InputEngine: @unchecked Sendable {
     /// Accepts full-display `mode="screenshot"` frames (`meta.target == nil`) when
     /// `lease.cursorScope == .desktop`; callers must enforce `PolicyEngine` on the resolved
     /// desktop point before dispatching input.
+    ///
+    /// When `normalized` is present the fraction path wins: `(u, v)` maps straight into the
+    /// captured span's logical `capture_bounds` as a `Double` (no integer rounding, no native
+    /// pixel round trip) and the integer `x`/`y` are ignored for resolution but stay on the
+    /// action for receipts. Without it, the integer path below is byte-identical to before.
     package func resolveDesktopPoint(
         observationId: String?,
         frameId: String?,
         x: Int,
         y: Int,
+        normalized: NormalizedPoint? = nil,
         expectedTarget: Target,
         lease: LeaseInfo
     ) throws -> (nativePoint: PixelPoint, desktopPoint: CGPoint, isDisplayFrame: Bool) {
@@ -1290,6 +1348,13 @@ public final class InputEngine: @unchecked Sendable {
                     code: "stale_observation",
                     message: "Frame-less pointer actions use screen coordinates and require a desktop-scoped input lease.",
                     retryable: false
+                )
+            }
+            if let normalized {
+                throw ComputerAPIError(
+                    httpStatus: 400,
+                    code: "invalid_params",
+                    message: "Normalized coordinates (\(normalized.u), \(normalized.v)) require a captured frame with logical capture bounds; direct screen actions have none."
                 )
             }
             guard let resolved = Self.directScreenPoint(x: x, y: y) else {
@@ -1339,13 +1404,30 @@ public final class InputEngine: @unchecked Sendable {
             isDisplayFrame = true
         }
         do {
+            if let normalized {
+                let desktop = try meta.geometry.modelToDesktopFraction(
+                    u: normalized.u,
+                    v: normalized.v,
+                    captureBounds: meta.captureBounds
+                )
+                // The integer native pixel is derived only for the compatibility receipt
+                // field; the dispatched desktop point keeps the full float precision.
+                let nativePt = meta.geometry.normalizedToNativePixel(u: normalized.u, v: normalized.v)
+                return (nativePt, CGPoint(x: desktop.x, y: desktop.y), isDisplayFrame)
+            }
             let nativePt = try meta.geometry.modelToNative(x: x, y: y)
             let desktop = try meta.geometry.modelToDesktopLogical(x: x, y: y, captureBounds: meta.captureBounds)
             return (nativePt, CGPoint(x: desktop.x, y: desktop.y), isDisplayFrame)
         } catch let geoErr as FrameGeometryError {
+            let code: String
+            if case .invalidNormalizedCoordinate = geoErr {
+                code = "invalid_params"
+            } else {
+                code = "out_of_bounds"
+            }
             throw ComputerAPIError(
                 httpStatus: 400,
-                code: "out_of_bounds",
+                code: code,
                 message: geoErr.localizedDescription
             )
         }
@@ -1371,6 +1453,69 @@ public final class InputEngine: @unchecked Sendable {
             return (desktop, PixelPoint(x: nx, y: ny))
         }
         return nil
+    }
+
+    // MARK: - Normalized Receipt Details
+
+    /// One fraction-resolved target: the `(u, v)` a client addressed and the desktop
+    /// logical point it mapped to on the fraction path (full `Double` precision).
+    package struct NormalizedReceiptPoint: Sendable {
+        package let point: NormalizedPoint
+        package let desktop: CGPoint
+
+        package init(_ point: NormalizedPoint, desktop: CGPoint) {
+            self.point = point
+            self.desktop = desktop
+        }
+    }
+
+    /// Receipt detail for a single-point action addressed by normalized coordinates:
+    /// the raw `(u, v)` plus the fraction-derived desktop logical point `CGEvent` got.
+    /// The legacy `mapped_point` integer field is untouched alongside it.
+    package static func normalizedReceiptPoint(_ point: NormalizedPoint, desktop: CGPoint) -> JSONValue {
+        normalizedReceiptJSON(NormalizedReceiptPoint(point, desktop: desktop))
+    }
+
+    private static func normalizedReceiptJSON(_ target: NormalizedReceiptPoint) -> JSONValue {
+        .object([
+            "u": .double(target.point.u),
+            "v": .double(target.point.v),
+            "desktop_point": .object([
+                "x": .double(Double(target.desktop.x)),
+                "y": .double(Double(target.desktop.y)),
+            ]),
+        ])
+    }
+
+    /// Builds `drag_path_receipt`: the legacy integer `start`/`end`/`waypoint_count`/
+    /// `steps_executed`/`released` fields exactly as before, plus — only for slots
+    /// addressed by normalized coordinates — the fraction-derived desktop points.
+    package static func dragPathReceipt(
+        start: PixelPoint,
+        end: PixelPoint,
+        waypointCount: Int,
+        stepsExecuted: Int,
+        normalizedStart: NormalizedReceiptPoint? = nil,
+        normalizedEnd: NormalizedReceiptPoint? = nil,
+        normalizedWaypoints: [NormalizedReceiptPoint] = []
+    ) -> JSONValue {
+        var receipt: [String: JSONValue] = [
+            "start": .object(["x": .integer(start.x), "y": .integer(start.y)]),
+            "end": .object(["x": .integer(end.x), "y": .integer(end.y)]),
+            "waypoint_count": .integer(waypointCount),
+            "steps_executed": .integer(stepsExecuted),
+            "released": .bool(true),
+        ]
+        if let normalizedStart {
+            receipt["normalized_start"] = normalizedReceiptJSON(normalizedStart)
+        }
+        if let normalizedEnd {
+            receipt["normalized_end"] = normalizedReceiptJSON(normalizedEnd)
+        }
+        if !normalizedWaypoints.isEmpty {
+            receipt["normalized_waypoints"] = .array(normalizedWaypoints.map(normalizedReceiptJSON))
+        }
+        return .object(receipt)
     }
 
     // MARK: - Pointer Primitives
