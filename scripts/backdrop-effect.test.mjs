@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { build } from "esbuild";
+import { build, transformSync } from "esbuild";
 import { JSDOM } from "jsdom";
 
 const preferenceHook = /use-resolved-appearance$/;
@@ -246,6 +247,65 @@ test("effects are bounded, pause when hidden, paint stills and stop on disposal"
 			assert.equal(observed.size, 0);
 			assert.equal(frames.size, 0);
 		}
+	}
+});
+
+test("Arctic grows a vector crest above a stationary base, without scaling a texture", (t) => {
+	// Exercise the real cascade on both dock sizes. A scaled bitmap looks
+	// identical in the settled frame, so also check every intermediate rule.
+	const { window } = new JSDOM(`
+		<style></style>
+		<div data-lo-backdrop="snow"></div>
+		<div data-lo-composer-band><div class="composer-dock">
+			<div class="composer-dock-editor"></div>
+		</div></div>
+	`);
+	t.after(() => window.close());
+	const sheet = window.document.querySelector("style");
+	sheet.textContent = transformSync(
+		readFileSync("src/renderer/src/styles/arctic.css", "utf8"),
+		{ loader: "css", supported: { nesting: false } },
+	).code;
+	const rules = [...sheet.sheet.cssRules];
+	const dock = window.document.querySelector(".composer-dock");
+	const editor = dock.firstElementChild;
+	const crest = "--lo-snow-crest";
+	const registration = rules.find(
+		(r) => r.selectorText === `@property ${crest}`,
+	).style;
+	assert.equal(registration.getPropertyValue("inherits"), "false");
+	const animation = rules.find((r) => r.name === "lo-snow-settle");
+	const levels = [...animation.cssRules].map(({ style }) => {
+		// Do not reintroduce a transform, animated layout or raster resizing.
+		assert.deepEqual(Array.from(style), [crest]);
+		return Number.parseFloat(style.getPropertyValue(crest));
+	});
+	assert.ok(levels[0] > levels.at(-1));
+	assert.equal(
+		levels.at(-1),
+		Number.parseFloat(registration.getPropertyValue("initial-value")),
+	);
+	for (const compact of [false, true]) {
+		dock.classList.toggle("composer-dock-compact", compact);
+		const style = window.document.createElement("div").style;
+		for (const rule of rules) {
+			if (
+				!rule.selectorText?.includes("::before") ||
+				!editor.matches(rule.selectorText.replaceAll("::before", ""))
+			)
+				continue;
+			for (const name of Array.from(rule.style))
+				style.setProperty(name, rule.style.getPropertyValue(name));
+		}
+		const path = style.getPropertyValue("clip-path");
+		assert.ok(path.startsWith("shape(") && path.includes(`var(${crest})`));
+		assert.equal(style.getPropertyValue("transform"), "");
+		assert.equal(style.getPropertyValue("mask"), "");
+		const height = Number.parseFloat(style.height);
+		assert.ok(height > 0 && height <= 8);
+		// The path returns along a horizontal line at 75% of the strip.
+		// Its final quarter should sit completely inside the dock.
+		assert.equal(style.bottom, `calc(100% - ${height / 4}px)`);
 	}
 });
 
