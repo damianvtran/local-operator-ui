@@ -43,7 +43,7 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
-			'export { heldArrivalIds } from "./src/renderer/src/features/chat/canonical/journal-order";',
+			'export { heldArrivalIds, heldArrivalDeadline, heldArrivalDue } from "./src/renderer/src/features/chat/canonical/journal-order";',
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
@@ -89,12 +89,10 @@ const start = (state, id, role, text = "", now = 102_100) =>
 		{ type: "message_start", message: msg(id, role, text) },
 		now,
 	);
-const held = (state) =>
-	R.heldArrivalIds(
-		state.records,
-		state.journalMode === true && state.journalPeerSource !== true,
-		state.journalGeneration,
-	);
+// The EXACT production predicate: the view calls `heldArrivalIds(records, state)`
+// with the transcript itself, so the lane rules live inside it (review round 1
+// L3: a test-local predicate could mask a production hold on the peer lane).
+const held = (state) => R.heldArrivalIds(state.records, state);
 const ids = (state) => state.records.map((record) => record.id);
 /** What the transcript view actually paints: records minus the held arrivals. */
 const visible = (state) => {
@@ -311,34 +309,182 @@ test("a durable row for the echo is not proof of the answer's side - only the an
 });
 
 test("the legacy (non-journal) and peer lanes are untouched: no local coordinate to wait for", () => {
+	const marked = {
+		kind: "assistant",
+		id: "a1",
+		ts: 1,
+		text: "",
+		streaming: true,
+		stopReason: null,
+		error: false,
+		arrivalBesideEcho: true,
+	};
 	assert.equal(
-		R.heldArrivalIds(
-			[
-				{
-					kind: "assistant",
-					id: "a1",
-					ts: 1,
-					text: "",
-					streaming: true,
-					stopReason: null,
-					error: false,
-					arrivalBesideEcho: true,
-				},
-			],
-			false,
-			undefined,
-		).size,
+		R.heldArrivalIds([marked], {
+			journalMode: false,
+			journalPeerSource: false,
+			journalGeneration: undefined,
+			journalCallOwners: undefined,
+		}).size,
 		0,
 	);
-	const empty = R.heldArrivalIds([], true, "g1");
-	assert.equal(empty.size, 0);
-	// A peer-source session's facts do not arrive as local coordinates.
+	assert.equal(
+		R.heldArrivalIds([], {
+			journalMode: true,
+			journalPeerSource: false,
+			journalGeneration: "g1",
+			journalCallOwners: undefined,
+		}).size,
+		0,
+	);
+	// A peer-source session is BOTH journalMode and journalPeerSource: the
+	// production predicate itself must spare it (L3).
 	let peer = R.applyHistoryPage(
 		R.EMPTY_TRANSCRIPT,
 		page([["u1", "user", "first question", 1]]),
 		{ authoritative: true, peerSource: true },
 	);
+	assert.equal(peer.journalMode, true, "peer lane runs in journal mode");
+	assert.equal(peer.journalPeerSource, true, "and is marked peer-sourced");
 	peer = R.appendPendingUser(peer, "u2", "second question", [], 102_000);
 	peer = start(peer, "a1", "assistant");
-	assert.equal(held(peer).size, 0, "peer lane keeps its own arrival order");
+	assert.equal(
+		peer.records.find((r) => r.id === "a1").arrivalBesideEcho,
+		true,
+		"the row is marked beside the echo",
+	);
+	assert.equal(
+		held(peer).size,
+		0,
+		"the production predicate spares the peer lane despite the mark",
+	);
+});
+
+test("chained arrivals behind an echo (two rows of the previous turn): both orderings stay monotonic and end in journal order", () => {
+	// Review round 1 B1: `stampBehind` marked only the FIRST row behind a
+	// pending echo. The second row of the previous turn (a2) was unmarked, so
+	// ordering A painted it below the echo then hoisted it, and ordering B - the
+	// hold made ordering B paint a2 before a1 and then swap them.
+	const monotonic = (frames) => {
+		for (let i = 1; i < frames.length; i++) {
+			const before = frames[i - 1].filter((id) => frames[i].includes(id));
+			const after = frames[i].filter((id) => frames[i - 1].includes(id));
+			if (before.join() !== after.join()) return false;
+		}
+		return true;
+	};
+	for (const order of ["A", "B"]) {
+		let state = seededPlace();
+		state = R.appendPendingUser(state, "u2", "second question", [], 102_000);
+		const frames = [visible(state)];
+		state = start(state, "a1", "assistant");
+		state = start(state, "a2", "assistant");
+		frames.push(visible(state));
+		assert.ok(held(state).has("a1"), `${order}: first arrival held`);
+		assert.ok(held(state).has("a2"), `${order}: chained arrival held`);
+		if (order === "A") {
+			state = jor(state, "u2", 11, "user");
+			frames.push(visible(state));
+			state = jor(state, "a1", 3, "assistant");
+			frames.push(visible(state));
+			state = jor(state, "a2", 4, "assistant");
+			frames.push(visible(state));
+		} else {
+			state = jor(state, "u2", 5, "user");
+			frames.push(visible(state));
+			state = jor(state, "a1", 9, "assistant");
+			frames.push(visible(state));
+			state = jor(state, "a2", 10, "assistant");
+			frames.push(visible(state));
+		}
+		const final =
+			order === "A" ? ["u1", "a1", "a2", "u2"] : ["u1", "u2", "a1", "a2"];
+		assert.deepEqual(frames.at(-1), final, `${order}: final == journal order`);
+		assert.deepEqual(ids(state), final, `${order}: records == journal order`);
+		assert.ok(
+			monotonic(frames),
+			`${order}: no frame reorders rows an earlier frame painted: ${JSON.stringify(frames)}`,
+		);
+		assert.ok(
+			!frames.some(
+				(frame) =>
+					frame.includes("a1") &&
+					frame.includes("a2") &&
+					frame.indexOf("a2") < frame.indexOf("a1"),
+			),
+			`${order}: the siblings were never painted out of journal order`,
+		);
+		assert.equal(held(state).size, 0, `${order}: nothing left held`);
+	}
+});
+
+test("an answer arriving after the echo was placed is still ambiguous: held, then painted once above (round 1 D1)", () => {
+	let state = seededPlace();
+	state = R.appendPendingUser(state, "u2", "second question", [], 102_000);
+	state = jor(state, "u2", 11, "user");
+	assert.notEqual(
+		state.records.find((r) => r.id === "u2").provisional,
+		true,
+		"the echo is placed: its provisional hold is over",
+	);
+	const frames = [visible(state)];
+	state = start(state, "a1", "assistant");
+	frames.push(visible(state));
+	assert.ok(
+		held(state).has("a1"),
+		"an answer stamped behind an already-placed echo is held",
+	);
+	state = jor(state, "a1", 4, "assistant");
+	frames.push(visible(state));
+	assert.deepEqual(frames, [
+		["u1", "u2"],
+		["u1", "u2"],
+		["u1", "a1", "u2"],
+	]);
+	assert.equal(held(state).size, 0);
+});
+
+test("a bound live nested tool call is never held: it has no coordinate to release it (round 1 L4)", () => {
+	const nested = {
+		kind: "tool",
+		id: "nested1",
+		ts: 1,
+		toolCallId: `call_outer:${"a".repeat(32)}`,
+		name: "eval",
+		args: {},
+		status: "running",
+		arrivalBesideEcho: true,
+	};
+	const plain = { ...nested, id: "tool1", toolCallId: "call_outer" };
+	const shape = {
+		journalMode: true,
+		journalPeerSource: false,
+		journalGeneration: "g1",
+		journalCallOwners: new Map(),
+	};
+	const withNested = R.heldArrivalIds([nested], shape);
+	assert.equal(withNested.size, 0, "the unbound nested call is not held");
+	const withPlain = R.heldArrivalIds([plain], shape);
+	assert.ok(
+		withPlain.has("tool1"),
+		"an ordinary marked tool row is still held",
+	);
+});
+
+test("the hold deadline is fixed at an id's first sighting: streaming deltas cannot extend it (round 1 L2)", () => {
+	const deadlines = new Map();
+	const t0 = 1_000_000;
+	assert.equal(R.heldArrivalDeadline(deadlines, "a1", t0, 800), t0 + 800);
+	// A streamed delta rebuilds `records` and re-observes the same id later:
+	// the view re-registers it, and the deadline must not move.
+	assert.equal(R.heldArrivalDeadline(deadlines, "a1", t0 + 500, 800), t0 + 800);
+	assert.equal(R.heldArrivalDeadline(deadlines, "a1", t0 + 799, 800), t0 + 800);
+	assert.deepEqual(R.heldArrivalDue(deadlines, t0 + 799), []);
+	assert.deepEqual(R.heldArrivalDue(deadlines, t0 + 800), ["a1"]);
+	// A row first seen later gets its own deadline.
+	assert.equal(
+		R.heldArrivalDeadline(deadlines, "a2", t0 + 300, 800),
+		t0 + 1100,
+	);
+	assert.deepEqual(R.heldArrivalDue(deadlines, t0 + 800), ["a1"]);
 });

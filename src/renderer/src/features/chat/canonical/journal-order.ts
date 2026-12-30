@@ -473,7 +473,13 @@ function stampArrival(
 				!placed(record) &&
 				record.sourceAdmissionAnchor === previous.id
 			) {
-				record = stampBehind(record, latest, local);
+				record = stampBehind(
+					record,
+					latest,
+					local,
+					sends,
+					state.journalCallOwners,
+				);
 				records[i] = record;
 				changed = true;
 			}
@@ -522,7 +528,13 @@ function stampArrival(
 			(record.sourceAdmissionAnchor === undefined ||
 				!ids.has(record.sourceAdmissionAnchor))
 		) {
-			records[i] = stampBehind(record, previous, local);
+			records[i] = stampBehind(
+				record,
+				previous,
+				local,
+				sends,
+				state.journalCallOwners,
+			);
 			changed = true;
 		}
 		// Unbound live nested `eval` sub-calls have no journal coordinate yet (and
@@ -548,6 +560,8 @@ function stampBehind(
 	record: TranscriptRecord,
 	previous: TranscriptRecord,
 	local: boolean,
+	echoes?: ReadonlySet<string>,
+	callOwners?: ReadonlyMap<string, string>,
 ): TranscriptRecord {
 	// The slot still anchors provisional paint. For durable proof, remember the
 	// stable row that preceded *this* slot rather than following a later call
@@ -556,13 +570,27 @@ function stampBehind(
 		local && isReusableComposeId(previous.id)
 			? proofPredecessor(previous)
 			: undefined;
+	/*
+	 * STAMPED BESIDE AN ECHO (operator report 2026-12-30, form 2; review round 1
+	 * B1/D1): the row's side relative to the send echo is a guess (arrival order)
+	 * until its own journal coordinate lands, so the view holds it out of paint
+	 * (`heldArrivalIds`). Three shapes are beside an echo: stamped behind a
+	 * still-provisional echo; stamped behind an echo that was already PLACED (its
+	 * `provisional` is cleared by placement, the id stays in `echoCandidates` -
+	 * the answer that arrives after the echo was placed is the reviewer's D1);
+	 * and stamped behind a row that is itself beside the echo (a second row of
+	 * the previous turn: review round 1 B1). Unbound live nested tool calls never
+	 * receive a coordinate, so they are never marked nor held (review round 1
+	 * L4; the same exclusion `stampArrival` uses for `previous`).
+	 */
+	const besideEcho =
+		previous.arrivalBesideEcho === true ||
+		(previous.kind === "user" &&
+			(previous.provisional === true || (echoes?.has(previous.id) ?? false)));
 	return {
 		...record,
 		sourceAdmissionAnchor: previous.id,
-		// Stamped behind a PENDING ECHO: this row's side of the echo is a guess
-		// (arrival order) until its own coordinate lands, so the view holds it
-		// out of paint (`heldArrivalIds`, operator report 2026-12-30, form 2).
-		...(previous.kind === "user" && previous.provisional === true
+		...(besideEcho && !isUnboundNestedToolRecord(record, callOwners)
 			? { arrivalBesideEcho: true }
 			: {}),
 		...(fallback !== undefined ||
@@ -1191,7 +1219,15 @@ function tryTailAppendFastPath(
 				const previous =
 					state.records[state.index.get(meta.lastArrivalPrevId) ?? -1];
 				if (!previous) return null;
-				nextTail = stampBehind(nextTail, previous, true);
+				nextTail = stampBehind(
+					nextTail,
+					previous,
+					true,
+					state.echoCandidates?.length
+						? new Set(state.echoCandidates)
+						: undefined,
+					state.journalCallOwners,
+				);
 			}
 		} else if (nextTail.sourceAdmissionAnchor !== meta.lastArrivalPrevId) {
 			// Explicit anchor onto an earlier row may place this row before the tail.
@@ -1902,18 +1938,24 @@ export const currentOrderRevision = (state: TranscriptState): number =>
  * flips ordering B instead. Both are one defect: a side is PAINTED before it is
  * PROVEN.
  *
- * THE RULE. `stampBehind` marks every live arrival it stamps behind a pending
+ * THE RULE. `stampBehind` marks every live arrival whose arrival anchor is an
  * echo (`arrivalBesideEcho`), carried across live rebuilds exactly like the
- * arrival anchor itself. Such a row - while it has no own coordinate in this
- * generation and is not a loaded page row - is HELD: it stays in `records`
- * (ranking, lookups and every invariant are unchanged) and the transcript view
- * leaves it out of paint until the row's OWN coordinate lands or a page proves
- * it. The echo's own placement is not proof: `receiveJournalOrder` ends the
- * echo's `provisional` hold when the echo is placed, and in ordering A that
- * happens while the answer is still unplaced - which is why the ambiguity is a
- * fact about the ARRIVAL, not about the echo's current state. When proof lands
- * the row paints once, in the position the journal states. The view bounds the
- * hold (`HELD_ARRIVAL_MAX_MS`) so a row can be delayed, never hidden.
+ * arrival anchor itself. "An echo" is any of: a still-provisional echo, an echo
+ * that was already PLACED (its `provisional` hold ends at placement, the id
+ * stays in `echoCandidates` - review round 1 D1), or a row that is itself
+ * beside an echo (a second row of the previous turn - review round 1 B1: the
+ * mark propagates down the arrival chain). Such a row - while it has no own
+ * coordinate in this generation and is not a loaded page row - is HELD: it
+ * stays in `records` (ranking, lookups and every invariant are unchanged) and
+ * the transcript view leaves it out of paint until the row's OWN coordinate
+ * lands or a page proves it. The echo's own placement is not proof: the
+ * ambiguity is a fact about the ARRIVAL, not about the echo's current state.
+ * When proof lands the row paints once, in the position the journal states.
+ * The view bounds the hold (`HELD_ARRIVAL_MAX_MS`, deadline fixed at the id's
+ * first sighting - review round 1 L2) so a row can be delayed, never hidden.
+ * Unbound live nested tool calls never receive a coordinate and are never
+ * marked nor held (review round 1 L4); the peer lane keeps its own arrival
+ * rules (review round 1 L3).
  *
  * The view owns the paint because held rows must not reach slot extents, row
  * counts or the arrival ledger: the filter sits at `canonical-transcript.tsx`'s
@@ -1924,14 +1966,26 @@ export const currentOrderRevision = (state: TranscriptState): number =>
  */
 export function heldArrivalIds(
 	records: readonly TranscriptRecord[],
-	journalMode: boolean,
-	generation: string | undefined,
+	state: Pick<
+		TranscriptState,
+		| "journalMode"
+		| "journalPeerSource"
+		| "journalGeneration"
+		| "journalCallOwners"
+	>,
 ): ReadonlySet<string> {
 	const held = new Set<string>();
-	if (!journalMode) return held;
+	// The legacy lane has no coordinate to wait for; the peer lane keeps its own
+	// arrival rules (review round 1 L3: one predicate, read by the view and by
+	// the tests, so neither can mask the other).
+	if (state.journalMode !== true || state.journalPeerSource === true)
+		return held;
+	const generation = state.journalGeneration;
 	for (const record of records) {
 		if (record.kind !== "assistant" && record.kind !== "tool") continue;
 		if (record.arrivalBesideEcho !== true) continue;
+		// Unbound live nested tool calls never receive a coordinate (L4).
+		if (isUnboundNestedToolRecord(record, state.journalCallOwners)) continue;
 		// Loaded page rows carry their own order; an own coordinate is the proof.
 		if (record.sourcePrecedes !== undefined) continue;
 		if (record.journalGeneration === generation && ordinal(record.journalSeq))
@@ -1939,4 +1993,35 @@ export function heldArrivalIds(
 		held.add(record.id);
 	}
 	return held;
+}
+
+/**
+ * Per-id deadline bookkeeping for the view's ambiguous arrival hold (review
+ * round 1 L2). The id's FIRST sighting fixes its deadline; later frames that
+ * re-observe the same still-held id (every streaming delta rebuilds `records`
+ * and so the held set) must not push it out. The view schedules one timer for
+ * the earliest deadline and releases every due id, so a stream that never
+ * states a coordinate can delay a row for the bound and no longer.
+ */
+export function heldArrivalDeadline(
+	deadlines: Map<string, number>,
+	id: string,
+	now: number,
+	maxMs: number,
+): number {
+	const known = deadlines.get(id);
+	if (known !== undefined) return known;
+	const deadline = now + maxMs;
+	deadlines.set(id, deadline);
+	return deadline;
+}
+
+/** The ids whose hold deadline has passed at `now`. */
+export function heldArrivalDue(
+	deadlines: ReadonlyMap<string, number>,
+	now: number,
+): string[] {
+	const due: string[] = [];
+	for (const [id, deadline] of deadlines) if (deadline <= now) due.push(id);
+	return due;
 }

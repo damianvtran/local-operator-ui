@@ -40,6 +40,7 @@ const { window } = bootstrapDOM;
 const originals = new Map();
 const rafQueue = [];
 const resizeObservers = new Set();
+let observeCalls = 0;
 let nextRafId = 1;
 const shims = {
 	// The active tick queries by record id. These fixture ids are selector-safe.
@@ -75,7 +76,11 @@ const shims = {
 			resizeObservers.add(this);
 		}
 		observe(target) {
+			// Like the real API: an observer that disconnected and re-observed is
+			// live again (the object itself is not destroyed by `disconnect`).
 			this.targets.add(target);
+			resizeObservers.add(this);
+			observeCalls += 1;
 		}
 		unobserve(target) {
 			this.targets.delete(target);
@@ -1758,4 +1763,60 @@ test("m1: A -> explicit New chat -> A resets windowSize while reconnect gaps sta
 		null,
 		"A -> New chat -> A resets windowSize back to WINDOW (60)",
 	);
+});
+
+test("a send-floor resize callback syncs the minimum in its delivery, then re-arms without a loop (round 1 L6)", async (t) => {
+	const { container, containerRef, confirm, unmount } = mount(SHORT);
+	t.after(unmount);
+	const content = column(container);
+	const entries = content.querySelector("[data-lo-transcript-entries]");
+	let promptTop = 80;
+	const original = window.Element.prototype.getBoundingClientRect;
+	t.mock.method(window.Element.prototype, "getBoundingClientRect", function () {
+		const rect = original.call(this);
+		if (this === content) return { ...rect, top: -300 };
+		if (
+			this.hasAttribute("data-lo-transition-phase") &&
+			this.querySelector('[data-record-id="mine"]')
+		)
+			return { ...rect, top: promptTop };
+		return rect;
+	});
+	const mine = userRecord("mine");
+	confirm({}, [...SHORT, { ...mine, local: true }]);
+	assert.equal(content.style.minHeight, "calc(75% + 380px)");
+	// Rows ABOVE the prompt grow (another turn's delta): the box resizes with no
+	// prop change, so only the entries ResizeObserver can react. On the base
+	// tree #2804 deferred that callback to requestAnimationFrame, leaving the
+	// floor at 380px for the frame that paints - the prompt sits one frame lower
+	// and returns (form 1).
+	promptTop = 120;
+	assert.ok(
+		deliverResize([entries]) > 0,
+		"the entries observation is attached",
+	);
+	assert.equal(
+		content.style.minHeight,
+		"calc(75% + 420px)",
+		"the floor is re-synced synchronously in the observer delivery - no rAF/flush",
+	);
+	// The write resized the observed box from inside its own callback; the
+	// observer disconnected and must re-arm on a microtask - still before the
+	// next frame - or the next growth would be missed.
+	await Promise.resolve();
+	await Promise.resolve();
+	const afterWrite = observeCalls;
+	assert.ok(
+		deliverResize([entries]) > 0,
+		"re-armed after the write, before the next frame",
+	);
+	// A delivery whose measurement did not change writes nothing and leaves the
+	// observer connected: re-arming on every delivery would turn observe()'s own
+	// initial notification into a per-frame callback.
+	assert.equal(
+		observeCalls,
+		afterWrite,
+		"an unchanged delivery does not re-arm",
+	);
+	assert.equal(content.style.minHeight, "calc(75% + 420px)");
 });

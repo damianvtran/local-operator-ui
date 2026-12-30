@@ -305,7 +305,11 @@ import {
 	inlineCardSlot,
 } from "./inline-ui-context";
 import { InlineUiHost } from "./inline-ui-host";
-import { heldArrivalIds } from "./journal-order";
+import {
+	heldArrivalDeadline,
+	heldArrivalDue,
+	heldArrivalIds,
+} from "./journal-order";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
 import {
@@ -6204,38 +6208,74 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * final position; `HELD_ARRIVAL_MAX_MS` bounds the hold so a daemon that
 	 * never states a coordinate cannot hide a row.
 	 */
+	const {
+		journalMode,
+		journalPeerSource,
+		journalGeneration,
+		journalCallOwners,
+	} = transcript;
 	const heldArrivalsRaw = useMemo(
 		() =>
-			heldArrivalIds(
-				painted.records,
-				transcript.journalMode === true,
-				transcript.journalGeneration,
-			),
-		[painted.records, transcript.journalMode, transcript.journalGeneration],
+			heldArrivalIds(painted.records, {
+				journalMode,
+				journalPeerSource,
+				journalGeneration,
+				journalCallOwners,
+			}),
+		[
+			painted.records,
+			journalMode,
+			journalPeerSource,
+			journalGeneration,
+			journalCallOwners,
+		],
 	);
 	const [heldReleaseTick, setHeldReleaseTick] = useState(0);
-	const heldReleaseRef = useRef<{ key: string; ids: Set<string> }>({
-		key: "",
-		ids: new Set(),
-	});
+	const heldStateRef = useRef<{
+		key: string;
+		deadlines: Map<string, number>;
+		released: Set<string>;
+	}>({ key: "", deadlines: new Map(), released: new Set() });
 	const heldKey = `${sessionId ?? conversation ?? ""}:${transcript.viewEpoch}`;
-	if (heldReleaseRef.current.key !== heldKey)
-		heldReleaseRef.current = { key: heldKey, ids: new Set() };
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `heldReleaseTick` re-reads `heldReleaseRef` after the hold bound fires (see the effect below); the ids it filters are the same records otherwise.
+	if (heldStateRef.current.key !== heldKey)
+		heldStateRef.current = {
+			key: heldKey,
+			deadlines: new Map(),
+			released: new Set(),
+		};
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `heldReleaseTick` re-reads the release sets after a hold deadline fires (see the effect below); `heldArrivalDeadline` fixes each id's deadline at FIRST sighting so streaming deltas cannot extend it.
 	const heldArrivals = useMemo<ReadonlySet<string>>(() => {
 		if (heldArrivalsRaw.size === 0) return heldArrivalsRaw;
-		const released = heldReleaseRef.current.ids;
+		const held = heldStateRef.current;
+		const now = Date.now();
 		const out = new Set<string>();
-		for (const id of heldArrivalsRaw) if (!released.has(id)) out.add(id);
+		for (const id of heldArrivalsRaw) {
+			heldArrivalDeadline(held.deadlines, id, now, HELD_ARRIVAL_MAX_MS);
+			if (!held.released.has(id)) out.add(id);
+		}
 		return out.size === 0 ? EMPTY_STRING_SET : out;
 	}, [heldArrivalsRaw, heldReleaseTick]);
 	useEffect(() => {
 		if (heldArrivals.size === 0) return;
-		const timer = setTimeout(() => {
-			const released = heldReleaseRef.current.ids;
-			for (const id of heldArrivals) released.add(id);
-			setHeldReleaseTick((tick) => (tick + 1) % 1_000_000);
-		}, HELD_ARRIVAL_MAX_MS);
+		const held = heldStateRef.current;
+		let next = Number.POSITIVE_INFINITY;
+		for (const id of heldArrivals) {
+			const deadline = held.deadlines.get(id);
+			if (deadline !== undefined && deadline < next) next = deadline;
+		}
+		if (!Number.isFinite(next)) return;
+		const timer = setTimeout(
+			() => {
+				let changed = false;
+				for (const id of heldArrivalDue(held.deadlines, Date.now())) {
+					if (held.released.has(id)) continue;
+					held.released.add(id);
+					changed = true;
+				}
+				if (changed) setHeldReleaseTick((tick) => (tick + 1) % 1_000_000);
+			},
+			Math.max(0, next - Date.now()),
+		);
 		return () => clearTimeout(timer);
 	}, [heldArrivals]);
 	const visibleJournal = useMemo(() => {
@@ -7870,6 +7910,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// pre-paint correction would skip exactly the reveal that displaces the
 		// reader furthest. `visible.length` changes on both growth paths.
 		rowCount: visible.length,
+		// The synthetic send floor is padding, not rows: the start slot's tall
+		// test reads it so the first overflow it creates cannot drop the view.
+		sendFloor: sendFloorPrefix,
 	});
 	/*
 	 * THE READER COMES BACK WHERE THEY LEFT (operator report, 2026-11-12: "when i

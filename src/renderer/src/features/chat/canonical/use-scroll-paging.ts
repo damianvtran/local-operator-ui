@@ -349,6 +349,17 @@ export type ScrollPagingOptions = {
 	 * ResizeObserver re-attaches deterministically rather than incidentally.
 	 */
 	contentKey: string | number;
+	/**
+	 * The synthetic send floor currently applied to the transcript column
+	 * (`style.minHeight = calc(75% + top)`), as the transcript's own floor ref
+	 * holds it: `{ top }` while active, `null` otherwise. The floor is empty
+	 * padding below the last row, NOT content — the start slot's `tall` test
+	 * reads it so the first overflow the floor creates does not un-hide the slot
+	 * above the rows and drop the whole conversation for the frames until the
+	 * floor and scrollTop re-sync (operator report 2026-12-30, form 1; agent
+	 * review round 1 D2/L5).
+	 */
+	sendFloor?: { readonly current: { readonly top: number } | null };
 };
 
 type DisclosureOwner = string | HTMLButtonElement;
@@ -475,6 +486,40 @@ function interiorDeviceStep(before: number, target: number, scale: number) {
 	);
 }
 
+/**
+ * Whether the mounted transcript is tall enough that the start slot must stop
+ * being hidden (`compactStartSlot`). The plain test is the scroller's overflow
+ * minus the slot's own reserve — the reserve alone must not make a one-screen
+ * transcript eligible.
+ *
+ * THE SEND FLOOR IS NOT CONTENT: while the transcript pads a freshly sent
+ * prompt with `column.style.minHeight = calc(75% + top)`, a short conversation
+ * overflows the scroller for the first time. Counting that overflow un-hides
+ * the 44px slot ABOVE the rows for the frames until the floor re-syncs and
+ * scrollTop catches up — the whole conversation drops and returns (operator
+ * report 2026-12-30, form 1; agent review round 1 D2/L5). When a floor is set
+ * and the rows themselves end inside one screen, the slot stays compact.
+ */
+export function startSlotTall(
+	el: HTMLElement,
+	slot: HTMLElement | null | undefined,
+	floor: { readonly top: number } | null,
+): boolean {
+	const slotHeight = slot?.offsetHeight ?? 0;
+	const overflow = el.scrollHeight - el.clientHeight - slotHeight;
+	if (overflow <= 1) return false;
+	if (!floor) return true;
+	const content = el.querySelector<HTMLElement>("[data-lo-transcript-content]");
+	if (!content || !content.style.minHeight) return true;
+	const box = content.getBoundingClientRect();
+	let bottom = box.top;
+	for (const child of content.children) {
+		const rect = child.getBoundingClientRect();
+		if (rect.bottom > bottom) bottom = rect.bottom;
+	}
+	return bottom - box.top > el.clientHeight + slotHeight + 1;
+}
+
 export function useScrollPaging({
 	containerRef,
 	onJumpToLatest,
@@ -497,6 +542,7 @@ export function useScrollPaging({
 	contentKey,
 	rowCount,
 	paintedRows,
+	sendFloor,
 }: ScrollPagingOptions): ScrollPagingHandle {
 	const state = useRef<PagingState>(initialPagingState());
 	// Bumped by the session-change reset below; see the guard on the ask's outcome.
@@ -3158,7 +3204,7 @@ export function useScrollPaging({
 			if (el.clientHeight <= 0 || reserveLocked.current) return;
 			if (borrowedStart.current?.plan.isConnected) return;
 			borrowedStart.current = null;
-			const tall = el.scrollHeight - el.clientHeight - slot.offsetHeight > 1;
+			const tall = startSlotTall(el, slot, sendFloor?.current ?? null);
 			if (tall) {
 				const plan = el.querySelector('[data-inline-todos="paused"]');
 				if (plan) borrowedStart.current = { plan, refresh };
