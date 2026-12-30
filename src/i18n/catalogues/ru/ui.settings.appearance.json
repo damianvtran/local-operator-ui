@@ -161,5 +161,7 @@
 	"ui.settings.appearance.contrast.background_ceiling": "Фон этой темы уже максимально светлый, поэтому при дальнейшем повышении контраста темнеет текст.",
 	"ui.settings.appearance.contrast.capped_hint": "Эта тема достигла предела контраста, при котором текст остаётся читаемым, поэтому показана ближайшая настройка, сохраняющая читаемость.",
 	"ui.settings.appearance.accent.palette_override_notice": "Акцент: {theme}",
-	"ui.settings.appearance.layers.preview.sample_backdrop": "Пример фона"
+	"ui.settings.appearance.layers.preview.sample_backdrop": "Пример фона",
+	"ui.settings.appearance.settings_page.show_progress_updates": "Показывать сообщения о прогрессе",
+	"ui.settings.appearance.settings_page.show_progress_updates_description": "Заметки, которые агент пишет между шагами, остаются на экране после завершения хода. Если параметр выключен, они сворачиваются в активность хода."
 }

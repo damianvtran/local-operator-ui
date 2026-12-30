@@ -161,5 +161,7 @@
 	"ui.settings.appearance.contrast.background_ceiling": "خلفية هذه السمة في أقصى سطوعها بالفعل، لذا يؤدي رفع التباين إلى تغميق النص بدلًا من ذلك.",
 	"ui.settings.appearance.contrast.capped_hint": "بلغت هذه السمة حد التباين مع بقاء النص مقروءًا، لذا يظهر أقرب إعداد مقروء.",
 	"ui.settings.appearance.accent.palette_override_notice": "لون التمييز: {theme}",
-	"ui.settings.appearance.layers.preview.sample_backdrop": "خلفية العيّنة"
+	"ui.settings.appearance.layers.preview.sample_backdrop": "خلفية العيّنة",
+	"ui.settings.appearance.settings_page.show_progress_updates": "إظهار تحديثات التقدم",
+	"ui.settings.appearance.settings_page.show_progress_updates_description": "يُبقي الملاحظات التي يكتبها الوكيل بين الخطوات ظاهرة بعد انتهاء الدور. وعند إيقاف هذا الخيار، تُطوى الملاحظات ضمن نشاط الدور."
 }

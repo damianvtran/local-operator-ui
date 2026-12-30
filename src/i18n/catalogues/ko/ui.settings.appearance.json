@@ -161,5 +161,7 @@
 	"ui.settings.appearance.contrast.background_ceiling": "이 테마의 배경은 이미 가능한 한 밝아서, 대비를 높이면 대신 텍스트가 어두워져요.",
 	"ui.settings.appearance.contrast.capped_hint": "이 테마는 텍스트를 읽기 쉽게 유지하는 대비 한계에 도달해서, 가장 가까운 읽기 쉬운 설정을 표시해요.",
 	"ui.settings.appearance.accent.palette_override_notice": "포인트 색: {theme}",
-	"ui.settings.appearance.layers.preview.sample_backdrop": "샘플 배경"
+	"ui.settings.appearance.layers.preview.sample_backdrop": "샘플 배경",
+	"ui.settings.appearance.settings_page.show_progress_updates": "진행 상황 업데이트 표시",
+	"ui.settings.appearance.settings_page.show_progress_updates_description": "에이전트가 단계 사이에 남긴 메모를 턴이 끝난 뒤에도 계속 표시해요. 끄면 메모가 해당 턴의 활동 안으로 접혀요."
 }
