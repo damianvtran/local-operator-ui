@@ -36,7 +36,6 @@ import { cn } from "@shared/lib/utils";
 import { Fragment, type ReactNode, memo } from "react";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
-import { classifyHref } from "../utils/link-actions";
 import { markdownToText } from "../utils/markdown-to-text";
 import { remarkGfm } from "../utils/remark-gfm";
 
@@ -98,11 +97,19 @@ const parser = unified().use(remarkParse).use(remarkGfm);
  * The app's safe-href policy for a link in widget text: http(s) only, the one
  * kind `classifyHref` calls a `url`. Everything else - `javascript:`, `data:`,
  * local paths, relative tokens - is not link text at all and renders as prose.
+ *
+ * The regex is `classifyHref`'s `url` branch (`HTTP_HREF` in
+ * `utils/link-actions.ts`) verbatim, inlined rather than imported: that module
+ * pulls `link-grammar` and `viewer-routing` (and `@features` paths), and this
+ * primitive is bundled by every bundle-based test that renders chat widgets
+ * (team-bridge tests alias only `@shared`), so it must stay import-light.
  */
+const HTTP_HREF = /^https?:\/\//i;
+
 function safeHref(url: string | undefined): string | undefined {
 	if (typeof url !== "string") return undefined;
-	const target = classifyHref(url.trim());
-	return target?.kind === "url" ? target.target : undefined;
+	const href = url.trim();
+	return HTTP_HREF.test(href) ? href : undefined;
 }
 
 function pushRun(out: InlineMarkdownRun[], text: string, style: RunStyle) {
