@@ -32,7 +32,6 @@ import {
 	highlightSet,
 	inlineTextWidth,
 	isHighlighted,
-	textWidth,
 	useActiveMark,
 	useAnnounce,
 	useChartNumbers,
@@ -224,9 +223,14 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 			svgHeight: rowCount * pitch + BOTTOM,
 			/* Truncate on the PAINTED width, not the visible characters: under
 			   the 30% gutter cap a code label paints wider in the mono face than
-			   its plain width and would clip the SVG's left edge (review M3). */
+			   its plain width and would clip the SVG's left edge (review M3).
+			   The plain candidate measure is the SAME max-weight measure: a
+			   highlighted row paints `font-semibold`, so a trimmed label measured
+			   only at weight 400 clips exactly as an untruncated one did
+			   (round-2 R1: "Wednesday morni…" semibold 111.6px into a 108px
+			   gutter starts 3.6px outside the SVG). */
 			rowLabels: value.rowLabels.map((label) =>
-				fitInlineLabel(label, x0 - 8, measure, (text) => textWidth(text, font)),
+				fitInlineLabel(label, x0 - 8, measure, measure),
 			),
 			columnLabels: columnLabels.map(({ index, text, x, anchor }) => ({
 				column: index,

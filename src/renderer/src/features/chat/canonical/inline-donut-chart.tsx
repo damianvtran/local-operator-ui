@@ -201,6 +201,14 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 					8,
 					height - 8,
 				);
+				/* A highlighted slice paints its label `font-semibold`; measuring
+				   the fit only at weight 400 lets a label pass that paints wider
+				   and runs off the viewBox (round-2 R1, the same shape as the
+				   highlighted heatmap row). Fit against the heaviest face. */
+				const paintedAt = (source: string) =>
+					Math.max(measure(source), inlineTextWidth(source, font, 600));
+				const plainAt = (text: string) =>
+					Math.max(textWidth(text, font), textWidth(text, font, 600));
 				own.forEach(({ index, elbow, anchor }, order) => {
 					const share = numbers.pieShare(slices[index].share);
 					const shareWidth = measure(` ${share}`) + 4;
@@ -210,8 +218,8 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 					const fitted = fitInlineLabel(
 						slices[index].label,
 						Math.max(24, room - shareWidth),
-						measure,
-						(text) => textWidth(text, font),
+						paintedAt,
+						plainAt,
 					);
 					labels.push({
 						index,

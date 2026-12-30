@@ -913,6 +913,91 @@ test("painted-width truncation: a code label that would clip is trimmed, not dra
 	}
 });
 
+test("a highlighted label fits at the semibold face, not weight 400 (round-2 R1)", async () => {
+	/* 7px/char regular, 9px semibold, 11px mono: the reviewer's clip shape. */
+	const fake = {
+		font: "",
+		measureText(text) {
+			const perChar = MONO_FONT.test(this.font)
+				? 11
+				: WEIGHT_600.test(this.font)
+					? 9
+					: 7;
+			return { width: Array.from(text).length * perChar };
+		},
+	};
+	const original = window.HTMLCanvasElement.prototype.getContext;
+	window.HTMLCanvasElement.prototype.getContext = () => fake;
+	lib.resetTextMeasurer();
+	try {
+		/* Heatmap at 360: the 30% gutter caps at 108px. "Wednesday morning"
+		   paints 17 x 9 = 153px semibold (highlighted row) and must truncate to
+		   what fits at 600 - 12 chars x 9 = 108px - so its left edge is 0, not
+		   -27px (the old 400-weight plain measure kept "Wednesday morni…",
+		   which paints 135px semibold). */
+		const heatmap = await mount(
+			read({
+				type: "heatmap",
+				title: "Queue",
+				columns: ["Mon", "Tue"],
+				rowLabels: ["Wednesday morning", "Mon"],
+				rows: [
+					[1, 2],
+					[3, 4],
+				],
+				highlight: ["Wednesday morning"],
+			}),
+			360,
+		);
+		const rowLabel = [...heatmap.querySelectorAll("svg text")].find((node) =>
+			node.textContent.startsWith("Wednesday"),
+		);
+		assert.ok(rowLabel, "the highlighted row label renders");
+		assert.ok(
+			rowLabel.getAttribute("class").includes("font-semibold"),
+			rowLabel.getAttribute("class"),
+		);
+		assert.ok(rowLabel.textContent.endsWith("…"), rowLabel.textContent);
+		const x = Number(rowLabel.getAttribute("x"));
+		const width = lib.textWidth(rowLabel.textContent, "", 600);
+		assert.ok(
+			x - width >= -1e-9,
+			`semibold label starts at ${(x - width).toFixed(2)}px (text ${rowLabel.textContent}, width ${width})`,
+		);
+
+		/* Donut at 760: 26-char "Quarterly operations note" measures 182px at
+		   weight 400 (<= 212px label room, the old fit passed) but 234px
+		   semibold, and a highlighted slice paints its label semibold. It
+		   truncates to <= 212px at 600. */
+		const donut = await mount(
+			read({
+				type: "pie",
+				title: "Ops",
+				data: [
+					["Quarterly operations note", 5],
+					["B", 5],
+				],
+				highlight: ["Quarterly operations note"],
+			}),
+			760,
+		);
+		const pieLabel = [...donut.querySelectorAll("svg text")].find((node) =>
+			node.textContent.includes("Quarterly"),
+		);
+		assert.ok(pieLabel, "the highlighted slice label renders");
+		const labelText = pieLabel.querySelector("tspan").textContent;
+		assert.ok(labelText.endsWith("…"), labelText);
+		assert.notEqual(labelText, "Quarterly operations note");
+		assert.ok(
+			lib.textWidth(labelText, "", 600) <= 212 + 1e-9,
+			`${labelText} is ${lib.textWidth(labelText, "", 600)}px semibold`,
+		);
+	} finally {
+		window.HTMLCanvasElement.prototype.getContext = original;
+		lib.resetTextMeasurer();
+	}
+});
+
 const CSS_HEX = (value) => {
 	let hex = value.replace("#", "");
 	if (hex.length === 3)
