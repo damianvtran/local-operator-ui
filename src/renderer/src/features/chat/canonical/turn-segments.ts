@@ -740,6 +740,11 @@ export function partitionRun(
 		 * visible set. See this function's doc.
 		 */
 		mode?: TranscriptDisplayMode;
+		/**
+		 * Assistant rows the final pin below leaves to the bar ("Show progress
+		 * updates" off). V1, V2 and the answer still keep theirs.
+		 */
+		foldsNote?: (index: number) => boolean;
 	},
 ): RunPartition {
 	const cycles = cyclesOf(records, options.paints);
@@ -813,7 +818,7 @@ export function partitionRun(
 		if (index < options.from) return;
 		if (record.kind === "user") visible.add(index);
 		else if (record.kind === "assistant" && options.paints(record)) {
-			visible.add(index);
+			if (!options.foldsNote?.(index)) visible.add(index);
 		}
 	});
 

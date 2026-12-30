@@ -69,6 +69,7 @@ const {
 	initialAlignWalkState,
 	collapsePlan,
 	collapsePlanOptionsKey,
+	collapseRowsKey,
 	olderRowsThanWindow,
 	isFailedCall,
 	paintedRows,
@@ -9821,5 +9822,240 @@ test("recentBrowsing clears when an opaque collapsed_segment follows the browser
 			null,
 			"the opaque collapsed span clears any browser anchor before it",
 		);
+	}
+});
+
+/* "Show progress updates" off: settled between-step notes join their bar. */
+const NOTE = { callsTools: true, stopReason: "toolUse", text: "Checking." };
+const FINAL = { callsTools: false, stopReason: "stop", text: "All checked." };
+let noteSeq = 0;
+const noteRecord = {
+	U: (id) => user(id).record,
+	N: (id) => answer(id, NOTE).record,
+	A: (id) => answer(id, FINAL).record,
+	T: (id) =>
+		tool(id, { toolCallId: id, args: {}, phase: "done", durationS: 1 }).record,
+	P: (id) =>
+		row(id, "peer", {
+			body: "Batch ready.",
+			sender: { pid: "", conversationName: "feeder", cwd: "", sessionId: "" },
+		}).record,
+	W: (id) => row(id, "wake", { text: "Timer fired." }).record,
+	X: (id) => row(id, "notice", { text: "Info.", level: "info" }).record,
+	I: (id) =>
+		row(id, "notice", {
+			text: "Interrupted",
+			level: "warning",
+			complete: true,
+		}).record,
+	S: (id) =>
+		row(id, "collapsed_segment", {
+			runKey: "run",
+			segmentKey: `seg:${id}`,
+			firstId: `${id}-first`,
+			spanStartId: `${id}-first`,
+			spanEndId: `${id}-last`,
+			rowCount: 2,
+			paintableCount: 2,
+			afterAnswer: false,
+			labelKind: null,
+			internal: null,
+			group: null,
+			completed: true,
+			isStep: true,
+			sawWork: true,
+			closesQuietly: false,
+			stampTs: null,
+			actionCount: 3,
+			crossSessionActionCount: 0,
+			actionBuckets: [{ name: "read", count: 3 }],
+			failedCount: 0,
+			workedSeconds: 2,
+			crossSessionWorkedSeconds: 0,
+			partial: false,
+			complete: true,
+			intents: [],
+			receiptSender: null,
+			media: [{ recordId: id, id: `${id}:0`, data: "", mimeType: "image/png" }],
+			mediaCount: 1,
+		}).record,
+};
+/** `"U N T A"` -> rows `U0 N1 T2 A3`, through the transcript's own `buildRows`. */
+const noteRows = (shape, patch = {}) => {
+	noteSeq += 1;
+	return buildRows(
+		shape.split(" ").map((kind, i) => ({
+			...noteRecord[kind](`${kind}${i}`),
+			ts: TS + noteSeq * 100_000 + i * 1000,
+			...patch[`${kind}${i}`],
+		})),
+		[],
+	);
+};
+const barsOf = (plan) =>
+	plan.runs.flatMap((run) =>
+		run.segments
+			.filter((segment) => segment.collapsed)
+			.map((segment) => segment.rows.map((r) => r.record.id).join(" ")),
+	);
+const shownOf = (rows, plan) => {
+	const hidden = new Set(barsOf(plan).flatMap((ids) => ids.split(" ")));
+	return rows
+		.map((r) => r.record.id)
+		.filter((id) => !hidden.has(id))
+		.join(" ");
+};
+const foldPlan = (rows, options = {}) =>
+	collapsePlan(rows, { live: false, foldProgressNotes: true, ...options });
+
+test("progress notes off: each settled shape folds its notes in order and keeps what it owes", () => {
+	const shapes = [
+		// shape, shown when Off, bars when Off
+		["U N T N T A", "U0 A5", ["N1 T2 N3 T4"]],
+		["U N S N S A", "U0 A5", ["N1 S2 N3 S4"]],
+		// A steer stays put; the notes either side of it fold.
+		["U N T U N T A", "U0 U3 A6", ["N1 T2", "N4 T5"]],
+		// Interrupted: the turn's last words are all the reader has.
+		["U N T N T I", "U0 N3 I5", ["N1 T2", "T4"]],
+		// A follow-up cycle folds into its own bar, below the first answer.
+		["U N T A W N T A", "U0 A3 A7", ["N1 T2", "W4 N5 T6"]],
+	];
+	for (const mode of ["by-turn", "by-response"])
+		for (const [shape, shown, bars] of shapes) {
+			const rows = noteRows(shape);
+			const plan = foldPlan(rows, { mode });
+			assert.equal(shownOf(rows, plan), shown, `${mode} ${shape}`);
+			assert.deepEqual(barsOf(plan), bars, `${mode} ${shape}`);
+		}
+});
+
+test("progress notes off: a merged bar over unloaded spans sums them and asks for each", () => {
+	const plan = foldPlan(noteRows("U N S N S A"));
+	const [segment] = plan.runs[0].segments;
+	assert.equal(segment.facts.actions, 6);
+	assert.equal(segment.facts.durationS, 4);
+	assert.equal(segment.condensedMediaCount, 2);
+	assert.deepEqual(
+		segment.collapsedSpans.map((span) => span.spanStartId),
+		["S2-first", "S4-first"],
+	);
+});
+
+test("progress notes off: nothing folds while its cycle is still being written", () => {
+	for (const shape of ["U N T N T", "U N T U N T"])
+		for (const mode of ["by-turn", "by-response"])
+			for (const live of [true, false]) {
+				const rows = noteRows(shape);
+				const options = { live, mode, watchedRunId: "U0" };
+				assert.deepEqual(
+					foldPlan(rows, options),
+					collapsePlan(rows, options),
+					`${shape} live=${live}`,
+				);
+			}
+	// A wake reopens the run: the settled cycle stays folded, the new one is shown.
+	const reopened = noteRows("U N T A W N T");
+	assert.equal(
+		shownOf(reopened, foldPlan(reopened, { live: true })),
+		"U0 A3 N5",
+	);
+});
+
+test("progress notes off: a row the shipped plan leaves loose never joins a note's bar", () => {
+	for (const [shape, kept] of [
+		["P N T A", "P0"],
+		["U P N T A", "P1"],
+		["U X N T A", "X1"],
+	]) {
+		const rows = noteRows(shape);
+		const shipped = shownOf(rows, collapsePlan(rows, { live: false }));
+		assert.ok(shipped.split(" ").includes(kept), `${shape}: shown when On`);
+		const folded = shownOf(rows, foldPlan(rows)).split(" ");
+		assert.ok(folded.includes(kept), `${shape}: still shown when Off`);
+		assert.ok(!folded.some((id) => id.startsWith("N")), `${shape}: note folds`);
+	}
+});
+
+test("progress notes off: every row that is not plainly a routine note stays on screen", () => {
+	const kept = {
+		"unknown callsTools": { callsTools: undefined },
+		"null callsTools": { callsTools: null },
+		"no calls": { callsTools: false },
+		"stop with calls": { stopReason: "stop" },
+		"no stop reason": { stopReason: null },
+		error: { error: true },
+		truncated: { truncated: "prefix" },
+		"inline UI": { inlineUi: { v: 1, widgets: [] } },
+		image: { images: [{ recordId: "N1", id: "N1:0", mimeType: "image/png" }] },
+		streaming: { streaming: true },
+	};
+	const control = noteRows("U N T N T A");
+	assert.equal(shownOf(control, foldPlan(control)), "U0 A5");
+	for (const [name, patch] of Object.entries(kept)) {
+		const rows = noteRows("U N T N T A", { N1: patch });
+		assert.ok(shownOf(rows, foldPlan(rows)).split(" ").includes("N1"), name);
+	}
+	// Prose that introduces an ask is marked by `buildRows`, not by its own fields.
+	const ask = noteRows("U N T N T A", { T2: { toolName: "ask" } });
+	assert.equal(ask[1].prominentProse, true);
+	assert.ok(shownOf(ask, foldPlan(ask)).split(" ").includes("N1"));
+});
+
+test("progress notes on, or not stated, is the shipped plan; off moves the plan's key", () => {
+	const options = { live: false };
+	for (const shape of ["U N T N T A", "P N T A", "U N S N S A"]) {
+		const rows = noteRows(shape);
+		assert.deepEqual(
+			collapsePlan(rows, { ...options, foldProgressNotes: false }),
+			collapsePlan(rows, options),
+		);
+	}
+	const absent = collapsePlanOptionsKey(options);
+	assert.equal(
+		collapsePlanOptionsKey({ ...options, foldProgressNotes: false }),
+		absent,
+	);
+	assert.notEqual(
+		collapsePlanOptionsKey({ ...options, foldProgressNotes: true }),
+		absent,
+	);
+	// The layout fact the fold reads is in the rows half of the key.
+	const rows = noteRows("U N T N T A");
+	assert.notEqual(
+		collapseRowsKey(rows),
+		collapseRowsKey(
+			rows.map((r, i) => (i === 1 ? { ...r, prominentProse: true } : r)),
+		),
+	);
+});
+
+test("progress notes off: the widen counts the rows this rendering paints", () => {
+	const rows = noteRows("U N T N T A");
+	const options = {
+		step: 60,
+		snapMaxExtra: 300,
+		completedRunMaxExtra: WINDOW_ALIGN_COMPLETED_RUN_MAX_EXTRA,
+	};
+	assert.equal(paintedRows(rows, 60, options), 4);
+	assert.equal(
+		paintedRows(rows, 60, { ...options, foldProgressNotes: true }),
+		2,
+	);
+});
+
+test("progress notes off: an answer's files condense exactly when they do with notes shown", () => {
+	for (const [shape, condensed] of [
+		["U T A", true],
+		["U N T A", true],
+		["U N T N T A", false],
+	]) {
+		const rows = noteRows(shape);
+		const artifactOwner = rows.at(-1).record.id;
+		for (const plan of [collapsePlan(rows, { live: false }), foldPlan(rows)])
+			assert.equal(
+				runIsCondensed(plan.runs[0], new Set(), { artifactOwner }),
+				condensed,
+				shape,
+			);
 	}
 });

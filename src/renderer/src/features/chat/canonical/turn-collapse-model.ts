@@ -105,6 +105,7 @@ import {
 	type SegmentSpan,
 	type TriggerKind,
 	type TurnCycle,
+	cyclesOf,
 	isQuietTurnCall,
 	isQuietTurnClose,
 	isTerminalMarker,
@@ -223,6 +224,26 @@ export function staysVisibleWhileCollapsed(record: TranscriptRecord): boolean {
 }
 
 /**
+ * A between-step note that "Show progress updates" off may fold: the agent's
+ * prose beside its own tool calls, and nothing else. An unknown `callsTools`, any
+ * other stop reason, a widget, an image, a fault or `prominentProse` (the turn's
+ * last words, or an ask's introduction) keeps the row on screen.
+ */
+function isRoutineNote({ record, prominentProse }: Row): boolean {
+	return (
+		record.kind === "assistant" &&
+		!record.streaming &&
+		record.callsTools === true &&
+		record.stopReason === "toolUse" &&
+		!record.error &&
+		!record.truncated &&
+		!record.inlineUi &&
+		!record.images?.length &&
+		!prominentProse
+	);
+}
+
+/**
  * Whether a run currently renders CONDENSED: at least one of its bars is closed.
  *
  * The supplement block condenses with its turn (memo §2.8/§2.11: "one line, no
@@ -248,6 +269,7 @@ export function runIsCondensed(
 		// files/frames. Only that answer's stamped work bar can condense them;
 		// an unrelated closed segment (or an uncertain head) is not permission.
 		if (
+			run.keepsAnswerFiles ||
 			run.answerId !== options.artifactOwner ||
 			run.segments.some((s) => s.internal != null)
 		)
@@ -1592,6 +1614,11 @@ export type RunCollapsePlan = {
 	/** Ordered, disjoint bars (see `SegmentPlan`). */
 	segments: SegmentPlan[];
 	/**
+	 * Folding notes gave this run the single bar that condenses its answer's
+	 * files, where the shipped plan has none: the files stay as that plan has them.
+	 */
+	keepsAnswerFiles?: boolean;
+	/**
 	 * Whether a bar of this run took its figures from the server's fact.
 	 *
 	 * THE WALK'S OWN GATE, and the reason it lives on the plan (agent review
@@ -1828,6 +1855,11 @@ export function collapsePlan(
 		activeBlocked?: boolean;
 		/** Renderer-only boundaries for projected cards; never part of the journal. */
 		inlineBoundaryAfter?: ReadonlySet<string>;
+		/**
+		 * The reader turned "Show progress updates" off: settled routine notes join
+		 * the bar around them (`isRoutineNote`). Absent is the shipped rendering.
+		 */
+		foldProgressNotes?: boolean;
 		/** Desktop's presentation-only opt-in for ordinary completed job receipts. */
 		canFoldLiveJobResult?: (
 			record: Extract<TranscriptRecord, { kind: "custom" }>,
@@ -1869,37 +1901,70 @@ function planRows(
 			? options.activeTurnStartedAtMs
 			: null;
 	const activeBlocked = options.activeBlocked === true;
+	const plan = (
+		run: TurnRun,
+		index: number,
+		planPurpose: PlanPurpose,
+		shownRows: ReadonlySet<Row> | null,
+	) =>
+		planRun(
+			rows,
+			run,
+			planPurpose,
+			index === runs.length - 1 && options.live,
+			focusHold,
+			openRuns,
+			options.mode,
+			options.runFacts,
+			options.hideCrossSession === true,
+			options.factPage,
+			options.olderRowsExist === true,
+			/*
+			 * THE SETTLE LATCH, spent the way `live` is: on the NEWEST run only.
+			 * `watchedRunId` names the run the pane has watched being written; the
+			 * check is containment over the run's rows, never an equality at its
+			 * opening index - see `runHoldsRowId` for the window snap's move that
+			 * makes the difference (agent review round 1, R1-1).
+			 */
+			index === runs.length - 1 &&
+				watchedRunId !== null &&
+				runHoldsRowId(rows, run, watchedRunId),
+			index === runs.length - 1 && activeTurnOption,
+			activeBlocked,
+			options.canFoldLiveJobResult,
+			options.inlineBoundaryAfter,
+			index === runs.length - 1 ? activeTurnStartedAtMs : null,
+			shownRows,
+		);
 	return {
-		runs: runs.map((run, index) =>
-			planRun(
-				rows,
+		runs: runs.map((run, index) => {
+			if (
+				options.foldProgressNotes !== true ||
+				!rows.slice(run.openingIndex, run.endIndex + 1).some(isRoutineNote)
+			)
+				return plan(run, index, purpose, null);
+			/*
+			 * Folding a note may hide the note and nothing else. Two spans joined
+			 * across one can turn a row the shipped plan leaves loose (a lone opening
+			 * peer message, an info notice) into a bar's child, so that plan is asked
+			 * first and its loose rows stay pinned.
+			 */
+			const shown = plan(run, index, "measure", null);
+			const folded = plan(
 				run,
+				index,
 				purpose,
-				index === runs.length - 1 && options.live,
-				focusHold,
-				openRuns,
-				options.mode,
-				options.runFacts,
-				options.hideCrossSession === true,
-				options.factPage,
-				options.olderRowsExist === true,
-				/*
-				 * THE SETTLE LATCH, spent the way `live` is: on the NEWEST run only.
-				 * `watchedRunId` names the run the pane has watched being written; the
-				 * check is containment over the run's rows, never an equality at its
-				 * opening index - see `runHoldsRowId` for the window snap's move that
-				 * makes the difference (agent review round 1, R1-1).
-				 */
-				index === runs.length - 1 &&
-					watchedRunId !== null &&
-					runHoldsRowId(rows, run, watchedRunId),
-				index === runs.length - 1 && activeTurnOption,
-				activeBlocked,
-				options.canFoldLiveJobResult,
-				options.inlineBoundaryAfter,
-				index === runs.length - 1 ? activeTurnStartedAtMs : null,
-			),
-		),
+				new Set(
+					shown.segments
+						.filter((segment) => !segment.collapsed)
+						.flatMap((segment) => segment.rows),
+				),
+			);
+			return shown.answerId !== null &&
+				!runIsCondensed(shown, undefined, { artifactOwner: shown.answerId })
+				? { ...folded, keepsAnswerFiles: true }
+				: folded;
+		}),
 	};
 }
 
@@ -2105,10 +2170,10 @@ function recordSignature(record: TranscriptRecord): string {
  * `scripts/transcript-perflush-perf.test.mjs` A7).
  *
  * WHAT IT CARRIES. Every own field of every record (minus the payload paths
- * above, with `text` reduced and `images` carried by identity) plus the two
- * layout facts `buildRows` derives (`gap`, `closesTurn`). A field is therefore
- * covered BY DEFAULT: a new record field joins the signature the moment it
- * exists, and the only way to omit one is to name it in
+ * above, with `text` reduced and `images` carried by identity) plus the three
+ * layout facts `buildRows` derives (`gap`, `closesTurn`, `prominentProse`).
+ * A field is therefore covered BY DEFAULT: a new record field joins the
+ * signature the moment it exists, and the only way to omit one is to name it in
  * `PLAN_INPUT_PAYLOAD_PATHS`, which is where a reviewer looks.
  *
  * WHAT IT COSTS. One signature per record OBJECT, memoised in
@@ -2130,7 +2195,9 @@ function recordSignature(record: TranscriptRecord): string {
 export function collapseRowsKey(rows: readonly Row[]): string {
 	const parts: string[] = [];
 	for (const row of rows) {
-		parts.push(`${row.gap}${row.closesTurn ? "+" : "-"}`);
+		parts.push(
+			`${row.gap}${row.closesTurn ? "+" : "-"}${row.prominentProse ? "!" : ""}`,
+		);
 		parts.push(recordSignature(row.record));
 	}
 	return parts.join("\u0000");
@@ -2190,6 +2257,7 @@ export function collapsePlanOptionsKey(options: {
 	activeBlocked?: boolean;
 	canFoldLiveJobResult?: unknown;
 	inlineBoundaryAfter?: ReadonlySet<string>;
+	foldProgressNotes?: boolean;
 }): string {
 	const parts: string[] = [
 		options.live ? "live" : "settled",
@@ -2212,6 +2280,7 @@ export function collapsePlanOptionsKey(options: {
 		parts.push("act:blocked");
 	}
 	if (options.canFoldLiveJobResult) parts.push("act:live-job");
+	if (options.foldProgressNotes) parts.push("fold-notes");
 	if (options.inlineBoundaryAfter?.size)
 		parts.push(
 			`inline-after:${JSON.stringify([...options.inlineBoundaryAfter].sort())}`,
@@ -2286,6 +2355,7 @@ export function collapsePlanInputKey(
 		activeBlocked?: boolean;
 		canFoldLiveJobResult?: unknown;
 		inlineBoundaryAfter?: ReadonlySet<string>;
+		foldProgressNotes?: boolean;
 	},
 ): string {
 	return `${rowsKey}\u0001${collapsePlanOptionsKey(options)}`;
@@ -2680,6 +2750,8 @@ export function paintedRows(
 		 */
 		hasMore?: boolean;
 		inlineBoundaryAfter?: ReadonlySet<string>;
+		/** The render's own fold, so this count matches what it paints. */
+		foldProgressNotes?: boolean;
 		snapMaxExtra: number;
 		completedRunMaxExtra: number;
 	},
@@ -2716,6 +2788,7 @@ export function paintedRows(
 			 */
 			mode: options.mode,
 			inlineBoundaryAfter: options.inlineBoundaryAfter,
+			foldProgressNotes: options.foldProgressNotes,
 			olderRowsExist: olderRowsThanWindow(
 				options.hasMore,
 				total - visible.length,
@@ -2811,6 +2884,8 @@ export function widenTarget(
 		/** See `paintedRows`'s `hasMore`; passed straight through to it. */
 		hasMore?: boolean;
 		inlineBoundaryAfter?: ReadonlySet<string>;
+		/** See `paintedRows`; passed straight through to it. */
+		foldProgressNotes?: boolean;
 		snapMaxExtra: number;
 		completedRunMaxExtra: number;
 	},
@@ -4818,6 +4893,11 @@ function planRun(
 	) => boolean,
 	inlineBoundaryAfter?: ReadonlySet<string>,
 	activeTurnStartedAtMs: number | null = null,
+	/**
+	 * Non-null folds settled routine notes, and names the rows that stay on
+	 * screen regardless (see `planRows`). Null is the shipped rendering.
+	 */
+	shownRows: ReadonlySet<Row> | null = null,
 ): RunCollapsePlan {
 	const runRows = rows.slice(run.openingIndex, run.endIndex + 1);
 	const records = runRows.map((row) => row.record);
@@ -4940,6 +5020,21 @@ function planRun(
 			openingReceiptPin = records[0];
 		}
 	}
+	// Settledness is read from the rows, not `live`: a liveness dip must not fold
+	// a note the reader is still watching the turn build on.
+	const notesSettledAt =
+		shownRows === null
+			? -1
+			: settledCloseOf(records, cyclesOf(records, paintsSomething));
+	const keptRecords = new Set(
+		Array.from(shownRows ?? [])
+			.filter(
+				({ record }) => paintsSomething(record) && !isQuietTurnCall(record),
+			)
+			.map(({ record }) => record),
+	);
+	const foldsNote = (index: number) =>
+		index < notesSettledAt && isRoutineNote(runRows[index]);
 	const partition = partitionRun(records, {
 		from,
 		paints: paintsSomething,
@@ -4954,6 +5049,7 @@ function planRun(
 		 * call before its `job_id` arrives: neither has a strip to fall back on.
 		 */
 		pinned: (record) =>
+			keptRecords.has(record) ||
 			staysVisibleWhileCollapsed(record) ||
 			// The operator's words to a child never hide behind `Ran N commands` (M1).
 			isOperatorInstructionRow(record) ||
@@ -4970,6 +5066,7 @@ function planRun(
 				record.phase !== "done"),
 		mode,
 		inlineBoundaryAfter,
+		...(shownRows === null ? {} : { foldsNote }),
 	});
 	// Reuse authoritative RESPONSE closes for old-core rows without a V4 stop
 	// marker. Explicit toolUse/refusal/error endings are not a completed human

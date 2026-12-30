@@ -16524,6 +16524,8 @@ export type MessageParams = {
 	"ui.settings.appearance.settings_page.appearance": undefined;
 	"ui.settings.appearance.settings_page.customize_the_look_and_feel_of_local_operator": undefined;
 	"ui.settings.appearance.settings_page.show_agent_reasoning": undefined;
+	"ui.settings.appearance.settings_page.show_progress_updates": undefined;
+	"ui.settings.appearance.settings_page.show_progress_updates_description": undefined;
 	"ui.settings.appearance.theme.alucard": undefined;
 	"ui.settings.appearance.theme.arcade": undefined;
 	"ui.settings.appearance.theme.arctic": undefined;

@@ -1022,5 +1022,17 @@
 		"tone": "Neutral noun phrase in sentence case.",
 		"length": "Short label; wraps naturally in narrow windows.",
 		"note": "Shown only while the sample is actually painting the translucent backdrop. In the solid states there is no backdrop, so the caption is not painted at all. The abstract neutral ground is representative of the measured system material, not native desktop blur or a capture of private desktop content."
+	},
+	"ui.settings.appearance.settings_page.show_progress_updates": {
+		"role": "Toggle label",
+		"tone": "Plain verb phrase in sentence case.",
+		"length": "Row label beside a switch; one line. English is 21 characters.",
+		"note": "On/off switch in Settings > Appearance > Advanced. \"Progress updates\" are the short notes the agent writes between its steps while it works, not software updates or a progress bar."
+	},
+	"ui.settings.appearance.settings_page.show_progress_updates_description": {
+		"role": "Toggle help paragraph under the switch",
+		"tone": "Plain explanatory prose.",
+		"length": "Wrapping paragraph in the settings content column; no length cap, keep every fact. English is 105 characters.",
+		"note": "First sentence says what On does, second what Off does. \"Turn\" is one request and everything the agent does to answer it; \"activity\" is the collapsible row that lists the turn's steps. Folded notes are still there when that row is opened, so do not say hidden or deleted."
 	}
 }

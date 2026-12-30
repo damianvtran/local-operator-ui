@@ -6615,6 +6615,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		mode: TranscriptDisplayMode;
 		/** The paging state's `hasMore`, for the widen's paint count (R2-3). */
 		hasMore: boolean;
+		/** "Show progress updates" off, for the same count. */
+		foldProgressNotes: boolean;
 		/**
 		 * The settlement latch (operator report, 2026-10-16), threaded like
 		 * `live`/`openRuns` so the widen's painted count reads the plan the render
@@ -6638,6 +6640,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		mode: DEFAULT_TRANSCRIPT_DISPLAY_MODE,
 		watchedRunId: null,
 		hasMore: false,
+		foldProgressNotes: false,
 		mounted: 0,
 	});
 	// One previous loaded plan, bounded across ALL episodes. This is identity
@@ -7666,6 +7669,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					/* The latch, same reason as the mode: one measurement, one plan (see the ref). */
 					watchedRunId: widenInputs.current.watchedRunId,
 					hasMore: widenInputs.current.hasMore,
+					foldProgressNotes: widenInputs.current.foldProgressNotes,
 					snapMaxExtra: WINDOW_ALIGN_MAX_EXTRA,
 					// The render's OWN second bound (the completed-run allowance), so the
 					// step's painted delta is measured against the window the component
@@ -7708,6 +7712,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				mode: widenInputs.current.mode,
 				watchedRunId: widenInputs.current.watchedRunId,
 				hasMore: widenInputs.current.hasMore,
+				foldProgressNotes: widenInputs.current.foldProgressNotes,
 				snapMaxExtra: WINDOW_ALIGN_MAX_EXTRA,
 				completedRunMaxExtra: WINDOW_ALIGN_COMPLETED_RUN_MAX_EXTRA,
 			}),
@@ -8358,6 +8363,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const transcriptDisplayMode = useUiPreferencesStore(
 		(state) => state.transcriptDisplayMode,
 	);
+	// Only a stored `false` folds: a missing or junk value reads as On.
+	const foldProgressNotes = useUiPreferencesStore(
+		(state) => state.showProgressUpdates === false,
+	);
 	const [perfHudEnabled] = useState(() => {
 		if (!import.meta.env?.DEV) return false;
 		try {
@@ -8436,6 +8445,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		mode: parseTranscriptDisplayMode(transcriptDisplayMode),
 		watchedRunId: watchedRun,
 		hasMore: Boolean(transcript.hasMore),
+		foldProgressNotes,
 		mounted: alignSize,
 	};
 
@@ -8689,6 +8699,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			 * pattern `parseSidebarView` sets one surface over).
 			 */
 			mode: parseTranscriptDisplayMode(transcriptDisplayMode),
+			foldProgressNotes,
 			/*
 			 * The server's facts (see the prop): in the SAME object the plan and its
 			 * input signature both read, so the bar's text and the memo key that
@@ -8741,6 +8752,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			paneIsLive,
 			transcript.hasMore,
 			transcriptDisplayMode,
+			foldProgressNotes,
 			watchedRun,
 		],
 	);
