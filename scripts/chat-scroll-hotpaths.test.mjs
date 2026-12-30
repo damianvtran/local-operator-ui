@@ -823,3 +823,59 @@ export const useElevenLabsSpeakPinned = () => false;`,
 		host.remove();
 	}
 });
+
+test("startSlotTall excludes the synthetic send floor from the tall test (form 1; round 1 D2/L5)", async () => {
+	const { startSlotTall } = await bundleModule(
+		`export { startSlotTall } from "./src/renderer/src/features/chat/canonical/use-scroll-paging";`,
+	);
+	// jsdom has no layout: the boxes are the measured geometry designer D2
+	// recorded on the fixed build (scrollHeight 730 vs clientHeight 711 with the
+	// floor at calc(75% + 186.734px) while the rows end inside one screen).
+	const rect = (top, bottom) => ({
+		top,
+		bottom,
+		left: 0,
+		right: 0,
+		width: 0,
+		height: bottom - top,
+		x: 0,
+		y: top,
+		toJSON: () => ({}),
+	});
+	const content = document.createElement("div");
+	content.setAttribute("data-lo-transcript-content", "");
+	content.style.minHeight = "calc(75% + 186.734px)";
+	const row = document.createElement("div");
+	content.appendChild(row);
+	content.getBoundingClientRect = () => rect(0, 720);
+	row.getBoundingClientRect = () => rect(0, 390);
+	const el = {
+		scrollHeight: 730,
+		clientHeight: 711,
+		querySelector: (selector) =>
+			selector === "[data-lo-transcript-content]" ? content : null,
+	};
+	const slot = { offsetHeight: 0 };
+	assert.equal(
+		startSlotTall(el, slot, { top: 186.734 }),
+		false,
+		"an overflow the synthetic send floor created is not 'tall'",
+	);
+	assert.equal(
+		startSlotTall(el, slot, null),
+		true,
+		"without a floor the same overflow un-hides the slot as before",
+	);
+	row.getBoundingClientRect = () => rect(0, 2000);
+	assert.equal(
+		startSlotTall(el, slot, { top: 186.734 }),
+		true,
+		"rows that really pass one screen are tall even with the floor",
+	);
+	content.style.minHeight = "";
+	assert.equal(
+		startSlotTall(el, slot, { top: 186.734 }),
+		true,
+		"a column without a min-height is judged by the plain test",
+	);
+});

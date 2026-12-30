@@ -28,7 +28,9 @@ import {
 	SLOT_INK,
 	type TooltipAnchor,
 	type TooltipRow,
+	fitInlineLabel,
 	highlightSet,
+	inlineTextWidth,
 	isHighlighted,
 	textWidth,
 	useActiveMark,
@@ -46,9 +48,13 @@ import {
 	pieSlices,
 	polar,
 	relaxLabels,
-	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
+import {
+	InlineMarkdown,
+	inlineMarkdownSvg,
+	inlinePlainText,
+} from "./inline-markdown";
 import {
 	copySvgAsPng,
 	copyTextToClipboard,
@@ -156,7 +162,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 		const height = diameter + 24;
 		const cx = svgWidth / 2;
 		const cy = 12 + outer;
-		const measure = (text: string) => textWidth(text, font);
+		const measure = (text: string) => inlineTextWidth(text, font);
 		const labels: {
 			index: number;
 			side: 1 | -1;
@@ -164,6 +170,8 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			elbow: { x: number; y: number };
 			y: number;
 			text: string;
+			/** Markdown source for styled runs; null once `text` truncated. */
+			source: string | null;
 			share: string;
 		}[] = [];
 		if (wide) {
@@ -193,20 +201,34 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 					8,
 					height - 8,
 				);
+				/* A highlighted slice paints its label `font-semibold`; measuring
+				   the fit only at weight 400 lets a label pass that paints wider
+				   and runs off the viewBox (round-2 R1, the same shape as the
+				   highlighted heatmap row). Fit against the heaviest face. */
+				const paintedAt = (source: string) =>
+					Math.max(measure(source), inlineTextWidth(source, font, 600));
+				const plainAt = (text: string) =>
+					Math.max(textWidth(text, font), textWidth(text, font, 600));
 				own.forEach(({ index, elbow, anchor }, order) => {
 					const share = numbers.pieShare(slices[index].share);
 					const shareWidth = measure(` ${share}`) + 4;
+					/* Fit on the PAINTED width (review M3): a code label paints wider
+					   in the mono face than its plain characters, and a plain-width fit
+					   ran the label off the 760px viewBox. */
+					const fitted = fitInlineLabel(
+						slices[index].label,
+						Math.max(24, room - shareWidth),
+						paintedAt,
+						plainAt,
+					);
 					labels.push({
 						index,
 						side,
 						anchor,
 						elbow: { x: elbow.x, y: ys[order] },
 						y: ys[order],
-						text: truncateToWidth(
-							slices[index].label,
-							Math.max(24, room - shareWidth),
-							measure,
-						),
+						text: fitted.text,
+						source: fitted.source,
 						share,
 					});
 				});
@@ -229,6 +251,12 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 		return slot === null ? OTHER_INK : SLOT_INK[slot];
 	};
 
+	/* The live region and centre readout are plain text around a number: the
+	   unit is read as its visible characters, never as markdown source
+	   (review M2: `70 **accounts**` reached the screen-reader text and the
+	   centre readout; the centre amount now paints through InlineMarkdown). */
+	const plainUnit =
+		value.unit === undefined ? undefined : inlinePlainText(value.unit);
 	const readout = (() => {
 		if (active === null || !layout) return null;
 		const slice = slices[active];
@@ -276,8 +304,8 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			anchor,
 			text: announce(
 				[
-					slice.label,
-					amount,
+					inlinePlainText(slice.label),
+					withUnit(numbers.exact(slice.amount), plainUnit),
 					share,
 					isHighlighted(highlights, slice.label)
 						? t("ui.chat.inline_chart.highlighted_mark")
@@ -302,19 +330,22 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 		>
 			{readout && active !== null ? (
 				<>
-					<bdi className="w-full truncate text-ink-muted">
-						{slices[active].label}
-					</bdi>
-					<span className="font-semibold text-ink tabular-nums">
-						{readout.amount}
-					</span>
+					<InlineMarkdown
+						className="w-full truncate text-ink-muted"
+						text={slices[active].label}
+					/>
+					<InlineMarkdown
+						className="font-semibold text-ink tabular-nums"
+						text={readout.amount}
+					/>
 					<span className="text-ink-muted tabular-nums">{readout.share}</span>
 				</>
 			) : (
 				<>
-					<span className="font-semibold text-ink tabular-nums">
-						{withUnit(numbers.exact(total), value.unit)}
-					</span>
+					<InlineMarkdown
+						className="font-semibold text-ink tabular-nums"
+						text={withUnit(numbers.exact(total), value.unit)}
+					/>
 					<span className="text-ink-muted">
 						{t("ui.chat.inline_chart.total")}
 					</span>
@@ -394,7 +425,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			<ChartHeader
 				title={value.title}
 				titleId={titleId}
-				start={value.unit ? <bdi>{value.unit}</bdi> : undefined}
+				start={value.unit ? <InlineMarkdown text={value.unit} /> : undefined}
 			/>
 			<InlineVisualToolbar actions={exportActions} />
 			<ChartRoot
@@ -510,7 +541,9 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 												highlighted ? "fill-accent font-semibold" : "fill-ink"
 											}
 										>
-											{label.text}
+											{label.source === null
+												? label.text
+												: inlineMarkdownSvg(label.source)}
 										</tspan>
 										<tspan className="fill-ink-muted tabular-nums">
 											{` ${label.share}`}
@@ -552,7 +585,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 							)}
 							{...markHandlers(index)}
 						>
-							<bdi>{slice.label}</bdi>{" "}
+							<InlineMarkdown text={slice.label} />{" "}
 							<span className="tabular-nums">
 								{numbers.pieShare(slice.share)}
 							</span>
@@ -582,16 +615,15 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 									sliceHighlighted(index) ? HIGHLIGHT_INK : inkOf(index),
 								)}
 							/>
-							<bdi
+							<InlineMarkdown
 								className={cn(
 									"min-w-0 flex-1 truncate",
 									sliceHighlighted(index)
 										? "font-semibold text-accent"
 										: "text-ink",
 								)}
-							>
-								{slice.label}
-							</bdi>
+								text={slice.label}
+							/>
 							<span className="text-ink-muted tabular-nums">
 								{numbers.pieShare(slice.share)}
 							</span>

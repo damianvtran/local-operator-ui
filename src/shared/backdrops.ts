@@ -121,6 +121,32 @@ export function parseBackdrops(value: unknown): Backdrops | null {
 	return result;
 }
 
+/** Theme scenes belong to the resolved view only. Keep them out of the
+ * saved recipe and agent protocol so assigning another background replaces
+ * the entire scene and switching themes leaves no scene settings behind. */
+export type ResolvedEffect = Omit<BackdropEffect, "type"> & {
+	type:
+		| BackdropEffect["type"]
+		| "snow"
+		| "leaves"
+		| "ocean"
+		| "forest"
+		| "contours"
+		| "hexagons";
+};
+export type ResolvedBackdrop =
+	| Backdrop
+	| {
+			source: { kind: "effect"; effect: ResolvedEffect };
+			opacity: number;
+	  };
+
+const contours = { kind: "effect", effect: { type: "contours" } } as const;
+const hexagons = { kind: "effect", effect: { type: "hexagons" } } as const;
+const leaves = { kind: "effect", effect: { type: "leaves" } } as const;
+const ocean = { kind: "effect", effect: { type: "ocean" } } as const;
+const forest = { kind: "effect", effect: { type: "forest" } } as const;
+const snow = { kind: "effect", effect: { type: "snow" } } as const;
 const none: Backdrop = { source: { kind: "none" }, opacity: 0 };
 const rain: BackdropSource = { kind: "effect", effect: { type: "rain" } };
 const stars: BackdropSource = { kind: "effect", effect: { type: "stars" } };
@@ -130,12 +156,40 @@ export function resolveBackdrop(
 	backdrops: Backdrops,
 	target: BackdropTarget,
 	themeName: string,
-): Backdrop {
+): ResolvedBackdrop {
 	const override = backdrops[target];
 	if (override && override.source.kind !== "theme") return override;
 	if (target === "sidebar") return none;
 	const splash = target === "newChat";
 	switch (themeName) {
+		case "localOperatorDark":
+		case "localOperatorLight":
+			return {
+				source: contours,
+				opacity: override?.opacity ?? (splash ? 80 : 36),
+			};
+		case "radient":
+			return {
+				source: hexagons,
+				opacity: override?.opacity ?? (splash ? 23 : 17),
+			};
+		case "autumn":
+			return {
+				source: leaves,
+				opacity: override?.opacity ?? (splash ? 74 : 23),
+			};
+		case "ocean":
+			return {
+				source: ocean,
+				opacity: override?.opacity ?? (splash ? 81 : 30),
+			};
+		case "forest":
+			return {
+				source: forest,
+				opacity: override?.opacity ?? (splash ? 73 : 29),
+			};
+		case "arctic":
+			return { source: snow, opacity: override?.opacity ?? (splash ? 74 : 54) };
 		case "matrix":
 			// The trail already dims each glyph. Keep it visible behind messages
 			// without changing the shared rain effect or custom backgrounds.

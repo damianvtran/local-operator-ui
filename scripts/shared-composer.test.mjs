@@ -377,6 +377,8 @@ const bundle = await build({
 	stdin: {
 		contents: `
 			export { MessageInput } from "./src/renderer/src/shared/components/composer/message-input";
+			export { applyAppearance } from "@shared/themes/appearance";
+			export { applyThemeToDocument, themes } from "@shared/themes";
  export { InlineUiProvider } from "./src/renderer/src/features/chat/canonical/inline-ui-context";
  export { useInlineReplyRows } from "./src/renderer/src/features/chat/canonical/inline-reply-delivery";
  export { UndeliveredLineView } from "./src/renderer/src/features/chat/components/send-recovery-action";
@@ -437,6 +439,9 @@ await writeFile(bundlePath, bundle.outputFiles[0].text);
 const {
 	COMPOSER_PLACEHOLDER,
 	MessageInput,
+	applyAppearance,
+	applyThemeToDocument,
+	themes,
 	InlineUiProvider,
 	useInlineReplyRows,
 	UndeliveredLineView,
@@ -3643,15 +3648,10 @@ test("a priced draft forwards pending resolution and the pane's retry through th
 });
 
 const NORMAL_COLOR_RULES = /@media \(forced-colors: none\) \{[\s\S]*?\n\}/g;
-const THEME_SELECTOR = /\[data-theme="([^"]+)"\]/g;
-test("only the four neon themes light the dock without taking space or clicks", async () => {
-	// jsdom cannot paint pseudo-elements. Flatten CSS nesting and exercise the
-	// actual selectors against the mounted editor as the window theme changes.
+test("only the six neon themes light the dock across contrast and accent changes", async () => {
+	// jsdom cannot paint pseudo-elements. Match the actual selectors on a
+	// mounted editor as the provider publishes built-in and composed palettes.
 	const css = readFileSync("src/renderer/src/styles/index.css", "utf8");
-	const themes = readFileSync(
-		"src/renderer/src/styles/themes.generated.css",
-		"utf8",
-	);
 	const sheet = window.document.createElement("style");
 	sheet.textContent = transformSync(css.match(NORMAL_COLOR_RULES).join("\n"), {
 		loader: "css",
@@ -3660,6 +3660,15 @@ test("only the four neon themes light the dock without taking space or clicks", 
 	const frame = await mountAt("draft:lights");
 	const html = window.document.documentElement;
 	const previous = html.dataset.theme;
+	const paint = (themeName, dark = 0, accent = { kind: "theme" }) =>
+		applyAppearance(
+			{
+				themeName,
+				contrast: { dark, light: 0 },
+				accent: { dark: accent, light: { kind: "theme" } },
+			},
+			window.document,
+		);
 	window.document.head.append(sheet);
 	try {
 		const editor = frame.container.querySelector("[data-lo-composer-editor]");
@@ -3709,15 +3718,51 @@ test("only the four neon themes light the dock without taking space or clicks", 
 		const selector = light.selectorText
 			.replaceAll("::before", "")
 			.replaceAll("::after", "");
+		// The Deeper slider swaps in a palette hash. The light must survive
+		// both that change and a reset to the built-in palette.
+		paint("neon");
+		assert.ok(editor.matches(selector));
+		paint("neon", 82);
+		assert.ok(html.dataset.theme.startsWith("lo-"));
+		assert.ok(editor.matches(selector), "Deeper must keep the light");
+
+		paint("neon");
+		assert.ok(editor.matches(selector));
+
+		const borrowed = { kind: "palette", id: "neon" };
+		paint("obsidian", 0, borrowed);
+		assert.equal(
+			editor.matches(selector),
+			false,
+			"accent alone cannot add a light",
+		);
+		paint("synth", 0, borrowed);
+		assert.ok(editor.matches(selector), "accent alone cannot remove a light");
+
+		applyThemeToDocument("obsidian");
+		assert.equal(
+			editor.matches(selector),
+			false,
+			"direct publish resets the light",
+		);
+		applyThemeToDocument("outrun");
+		assert.ok(editor.matches(selector));
+
 		const lit = [];
-		for (const [, id] of themes.matchAll(THEME_SELECTOR)) {
-			html.dataset.theme = id;
+		for (const id of Object.keys(themes)) {
+			paint(id);
 			if (editor.matches(selector)) lit.push(id);
 		}
-		assert.deepEqual(lit.sort(), ["cyberpunk", "neon", "synthwave", "tron"]);
+		assert.deepEqual(lit.sort(), [
+			"cyberpunk",
+			"neon",
+			"outrun",
+			"synth",
+			"synthwave",
+			"tron",
+		]);
 	} finally {
-		if (previous === undefined) delete html.dataset.theme;
-		else html.dataset.theme = previous;
+		paint(previous);
 		sheet.remove();
 		await frame.unmount();
 	}

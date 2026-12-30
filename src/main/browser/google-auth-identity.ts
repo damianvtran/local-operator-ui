@@ -159,3 +159,42 @@ export function applyGoogleAuthUserAgent(
 		// A view torn down mid-navigation needs no UA update.
 	}
 }
+
+/** What the navigation-commit path should do with the user-agent override.
+ *
+ *   apply        the committed document IS a Google auth host: arm the Electron
+ *                UA now (this is what gives a Google page reached through a
+ *                redirect its Electron `navigator.userAgent`).
+ *   defer-reset  a non-Google document committed while the Electron override is
+ *                still armed (the navigation began on a Google host and was
+ *                redirected away, e.g. Google OAuth's 302 to the site's own
+ *                callback). The reset must wait until the load has stopped:
+ *                Chromium's `WebContentsImpl::SetUserAgentOverride` reloads the
+ *                page (`ReloadType::BYPASSING_CACHE`) whenever the override
+ *                changes while the frame tree is still loading and the visible
+ *                entry was loaded with an override — and a fresh commit is still
+ *                loading. Replaying a single-use OAuth callback URL that way is
+ *                what turned Atlas/Okta sign-in into
+ *                `access_denied / Social transaction expired`.
+ *   none         nothing to change. */
+export type GoogleAuthCommitUserAgentPlan = "apply" | "defer-reset" | "none";
+
+/**
+ * Pure decision for a main-frame commit. `currentUserAgent` is
+ * `webContents.getUserAgent()`, which reports Electron's override string: the
+ * session UA Electron seeds every new WebContents with
+ * (`SetUserAgent(GetBrowserContext()->GetUserAgent())` in its constructor),
+ * the override while one is set, and `""` after a reset (`setUserAgent("")`).
+ * The session UA is Chrome-shaped and never equals the native Electron UA, so
+ * equality with `nativeElectronUserAgent()` means exactly "the Google-auth
+ * override is the one currently armed".
+ */
+export function googleAuthCommitUserAgentPlan(
+	url: string,
+	currentUserAgent: string,
+): GoogleAuthCommitUserAgentPlan {
+	if (isGoogleAuthUrl(url)) return "apply";
+	return currentUserAgent === nativeElectronUserAgent()
+		? "defer-reset"
+		: "none";
+}

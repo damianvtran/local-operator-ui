@@ -1227,6 +1227,13 @@ export type TranscriptRecord = TranscriptPayloadRecord &
 	ClippedStamp &
 	InvocationStamp & {
 		/**
+		 * This live row was stamped behind a PENDING ECHO (`stampArrival`): its side
+		 * relative to that echo is a guess until its own journal coordinate lands.
+		 * `heldArrivalIds` keeps it out of paint until then - the view shows it
+		 * once, on the side the journal proved (operator report 2026-12-30, form 2).
+		 */
+		arrivalBesideEcho?: boolean;
+		/**
 		 * Only a historySpan admission can attest to membership. Share the tuple
 		 * across its chunk, not a list of every ID ever read. The cache measures
 		 * it with the row; 0 -> 1 marks a cut without changing its byte weight.
@@ -3057,6 +3064,9 @@ function upsert(
 					// rebuilds the record, and a rebuild that dropped the stamp would
 					// have `stampArrival` re-derive it against a list that has moved
 					// since (the hop `scripts/stream-order-live.test.mjs` pins).
+					...(current.arrivalBesideEcho && !mergedRecord.arrivalBesideEcho
+						? { arrivalBesideEcho: true }
+						: {}),
 					...(current.sourceAdmissionAnchor &&
 					!mergedRecord.sourceAdmissionAnchor
 						? {
@@ -3093,6 +3103,7 @@ function upsert(
 			current.journalSeq === next.journalSeq &&
 			current.sourceEntryId === next.sourceEntryId &&
 			current.sourceAdmissionAnchor === next.sourceAdmissionAnchor &&
+			current.arrivalBesideEcho === next.arrivalBesideEcho &&
 			current.sourceAdmissionProofFallback ===
 				next.sourceAdmissionProofFallback &&
 			current.sourcePrecedes === next.sourcePrecedes &&
@@ -3162,8 +3173,14 @@ function upsert(
 		}
 	}
 	const atTail = insertAt === previous.length;
-	const appended = atTail ? [...previous, appendedRecord] : previous.slice();
-	if (!atTail) appended.splice(insertAt, 0, appendedRecord);
+	// A row inserted BEFORE a busy echo is stamped beside a pending echo too: its
+	// side is the busy guess until its own coordinate lands (`heldArrivalIds`).
+	const placedRecord =
+		atTail || appendedRecord.arrivalBesideEcho === true
+			? appendedRecord
+			: freezeRecordDeep({ ...appendedRecord, arrivalBesideEcho: true });
+	const appended = atTail ? [...previous, placedRecord] : previous.slice();
+	if (!atTail) appended.splice(insertAt, 0, placedRecord);
 	const records = nextStateBase.journalMode
 		? withTimeOrder(appended, NO_OWNER_IDS, nextStateBase, atTail)
 		: appended;

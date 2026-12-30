@@ -45,6 +45,7 @@ import {
 	useIsomorphicLayoutEffect,
 	useMeasuredWidth,
 } from "./inline-chart-frame";
+import { InlineMarkdown, inlinePlainText } from "./inline-markdown";
 import { copyTextToClipboard, tableToMarkdown } from "./inline-ui-export";
 import type { Timeline } from "./inline-ui-parts";
 import {
@@ -480,9 +481,11 @@ function HorizontalTimeline({
 		activeEvent && active
 			? announce(
 					[
-						activeEvent.date,
-						activeEvent.label,
-						activeEvent.description,
+						inlinePlainText(activeEvent.date),
+						inlinePlainText(activeEvent.label),
+						activeEvent.description === undefined
+							? undefined
+							: inlinePlainText(activeEvent.description),
 						isHighlighted(highlights, activeEvent.label)
 							? t("ui.chat.inline_chart.highlighted_mark")
 							: undefined,
@@ -615,7 +618,7 @@ function HorizontalTimeline({
 													hl ? "font-medium text-ink" : "text-ink-muted",
 												)}
 											>
-												{event.date}
+												<InlineMarkdown text={event.date} links="text" />
 											</p>
 											<p
 												dir="auto"
@@ -628,7 +631,7 @@ function HorizontalTimeline({
 															: "font-medium text-ink",
 												)}
 											>
-												{event.label}
+												<InlineMarkdown text={event.label} links="text" />
 											</p>
 											{description !== undefined && (
 												<p
@@ -638,7 +641,7 @@ function HorizontalTimeline({
 														!isActive && "line-clamp-3",
 													)}
 												>
-													{description}
+													<InlineMarkdown text={description} links="text" />
 												</p>
 											)}
 										</div>
@@ -818,7 +821,7 @@ export function InlineTimeline({ value }: { value: Timeline }) {
 												hl ? "font-medium text-ink" : "text-ink-muted",
 											)}
 										>
-											<bdi>{event.date}</bdi>
+											<InlineMarkdown text={event.date} />
 										</p>
 										<p
 											className={cn(
@@ -828,11 +831,11 @@ export function InlineTimeline({ value }: { value: Timeline }) {
 													: "font-medium text-ink",
 											)}
 										>
-											<bdi>{event.label}</bdi>
+											<InlineMarkdown text={event.label} />
 										</p>
 										{description !== undefined && (
 											<p className="mt-1! text-start text-body-sm leading-snug text-ink-muted wrap-anywhere">
-												<bdi>{description}</bdi>
+												<InlineMarkdown text={description} />
 											</p>
 										)}
 									</div>

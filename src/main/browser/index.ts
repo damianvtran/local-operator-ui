@@ -105,7 +105,11 @@ import {
 	WEB_STORE_PRELOAD_ID,
 	registerWebStoreBridge,
 } from "./extensions/webstore";
-import { applyGoogleAuthUserAgent } from "./google-auth-identity";
+import {
+	applyGoogleAuthUserAgent,
+	googleAuthCommitUserAgentPlan,
+	isGoogleAuthUrl,
+} from "./google-auth-identity";
 import {
 	BrowserHost,
 	isReportableLoadFailure,
@@ -1355,7 +1359,6 @@ async function initializeBrowserHost(
 		let cdpForLiveness: CdpPool | null = null;
 		let compositeBridge: CompositeBridge | null = null;
 		const throttleKeeper = new BackgroundThrottleKeeper({
-			defaultBackgroundThrottling: options.backgroundThrottling,
 			isComposited: (contents) =>
 				contents.id !== undefined &&
 				(compositeBridge?.isSubscribed(contents.id) ?? false),
@@ -1797,6 +1800,38 @@ async function initializeBrowserHost(
 			},
 			(view, presented) => {
 				const nativeView = view as unknown as WebContentsView;
+				// Closing a window can start host teardown after its native object is
+				// gone. Skip only parenting: every remaining tab must still be released.
+				if (!options.window.isDestroyed()) {
+					const parent = options.window.contentView;
+					if (presented) {
+						// Attach BEFORE restoring throttling and focus emulation: calling
+						// `setBackgroundThrottling(true)` on a detached view flips Page
+						// Visibility visible -> hidden (measured Electron 45.1.0), and the
+						// rebuild on attach fires the opposite change. Attaching first keeps
+						// one visibility state across the whole presentation change so pages
+						// that react to `visibilitychange` (Okta's hosted sign-in reloads
+						// itself) never see a spurious transition.
+						setBrowserViewPresented(parent, nativeView, true);
+						throttleKeeper.setPresented(nativeView.webContents, true);
+						cdp.reconcileFocusEmulation(
+							nativeView.webContents as unknown as Parameters<
+								CdpPool["reconcileFocusEmulation"]
+							>[0],
+							true,
+						);
+						return parent.children.includes(nativeView);
+					}
+					throttleKeeper.setPresented(nativeView.webContents, false);
+					cdp.reconcileFocusEmulation(
+						nativeView.webContents as unknown as Parameters<
+							CdpPool["reconcileFocusEmulation"]
+						>[0],
+						false,
+					);
+					setBrowserViewPresented(parent, nativeView, false);
+					return false;
+				}
 				throttleKeeper.setPresented(nativeView.webContents, presented);
 				cdp.reconcileFocusEmulation(
 					nativeView.webContents as unknown as Parameters<
@@ -1804,12 +1839,7 @@ async function initializeBrowserHost(
 					>[0],
 					presented,
 				);
-				// Closing a window can start host teardown after its native object is
-				// gone. Skip only parenting: every remaining tab must still be released.
-				if (options.window.isDestroyed()) return false;
-				const parent = options.window.contentView;
-				setBrowserViewPresented(parent, nativeView, presented);
-				return presented && parent.children.includes(nativeView);
+				return false;
 			},
 			// Before the views are hidden/detached: the composite must subscribe to a
 			// still-attached page (composite-bridge.ts, "SUBSCRIBE BEFORE DETACH").
@@ -2987,7 +3017,15 @@ async function initializeBrowserHost(
 					webSecurity: true,
 					allowRunningInsecureContent: false,
 					sandbox: true,
-					backgroundThrottling: options.backgroundThrottling,
+					// NEVER throttled from creation: a detached WebContentsView with
+					// throttling on reports document.visibilityState "hidden"; toggling
+					// throttling (and CDP focus emulation) later flips the page to
+					// "visible" and fires `visibilitychange`, which makes Okta's hosted
+					// sign-in page reload a single-use OAuth callback URL (measured:
+					// reload replays `/oauth2/v1/authorize/callback` -> Okta
+					// SOCIAL_TRANSACTION_EXPIRED). Keeping the preference false makes every
+					// new document start with a stable "visible" state across navigations.
+					backgroundThrottling: false,
 					// No `preload`: a driven page has no bridge to anything.
 				},
 			});
@@ -3022,8 +3060,9 @@ async function initializeBrowserHost(
 			// alone still lets a navigation commit take native input from any UI
 			// field; only an explicitly presented page belongs in this window.
 			setBrowserViewPresented(window.contentView, view, false);
-			// A freshly built view is unpresented (hidden + detached) and starts
-			// quiesced (throttled) until presented or leased by an eligible agent action.
+			// A freshly built view is unpresented (hidden + detached). The view keeps
+			// `backgroundThrottling: false` so Page Visibility stays stable while
+			// detached; the keeper tracks liveness leases without toggling it.
 			throttleKeeper.attach(view.webContents);
 			throttleKeeper.setPresented(view.webContents, false);
 			return view;
@@ -3055,15 +3094,56 @@ async function initializeBrowserHost(
 			 * Google sign-in trust identity: switch `webContents` userAgent (which
 			 * drives BOTH `navigator.userAgent` and request `User-Agent`) to native
 			 * Electron UA as early as navigation start for Google auth URLs, and
-			 * reset to session default Chrome UA on non-Google destinations. Also
-			 * applied on commit so back/forward and same-tab navigations converge.
+			 * reset to session default Chrome UA on non-Google destinations.
+			 *
+			 * WHY THE RESET IS NOT APPLIED AT COMMIT: Chromium's
+			 * `WebContentsImpl::SetUserAgentOverride` reloads the page
+			 * (`ReloadType::BYPASSING_CACHE`) whenever the override changes while the
+			 * frame tree is still loading and the visible entry was loaded with an
+			 * override — and a document that has just committed is always still
+			 * loading. A navigation that STARTS on a Google host and is redirected
+			 * off it (Google OAuth's 302 to the site's own callback) commits with
+			 * the Electron override still armed, so clearing it from `did-navigate`
+			 * replayed the URL the commit had just consumed: Atlas/Okta's single-use
+			 * `/oauth2/v1/authorize/callback` was fetched a second time and Okta
+			 * answered `access_denied / Social transaction expired` (same-URL reload
+			 * ~2 ms after the commit, before the page's own scripts could run).
+			 * The clear therefore waits for `did-stop-loading`, where the frame tree
+			 * is no longer loading and the override change cannot reload anything.
+			 * A redirect cannot be caught earlier: `did-start-navigation` only fires
+			 * for the URL a navigation started at, and changing the UA from
+			 * `did-redirect-navigation` trips Chromium's own
+			 * `CHECK(!ua_change_requires_reload_)` (Electron aborts with SIGTRAP).
+			 * Switching TO the Electron UA at commit is unchanged and deliberate: it
+			 * is what gives a redirect-landed Google page its Electron
+			 * `navigator.userAgent` (Chromium reloads the idempotent Google auth page
+			 * once; without it the trust check sees the session Chrome UA).
 			 */
+			let pendingGoogleUaReset = false;
 			contents.on(
 				"did-start-navigation",
 				(_event, url, _isInPlace, isMainFrame) => {
-					if (isMainFrame) applyGoogleAuthUserAgent(contents, url);
+					if (!isMainFrame) return;
+					pendingGoogleUaReset = false;
+					applyGoogleAuthUserAgent(contents, url);
 				},
 			);
+			contents.on("did-stop-loading", () => {
+				if (!pendingGoogleUaReset) return;
+				if (contents.isDestroyed()) {
+					pendingGoogleUaReset = false;
+					return;
+				}
+				// Still loading (a superseding load started before this stop): keep the
+				// reset armed for that load's own did-stop-loading.
+				if (contents.isLoading()) return;
+				pendingGoogleUaReset = false;
+				const current = contents.getURL();
+				// A redirect chain may have carried us somewhere else since the
+				// deferred decision; only clear the override off Google auth hosts.
+				if (isGoogleAuthUrl(current)) return;
+				applyGoogleAuthUserAgent(contents, current);
+			});
 			/*
 			 * THE PASSKEY SHIM'S ONE-WAY SIGNAL (see `passkey-notice.ts`). The frame comes
 			 * from Electron's event, not from the message, so the origin the user is shown
@@ -3805,7 +3885,23 @@ async function initializeBrowserHost(
 				// admitted without a handle; nothing else ends such a request (review
 				// R10/Q5: no production caller reached `committed` before).
 				authRequests.committed(contents.id);
-				applyGoogleAuthUserAgent(contents, url);
+				// Commit-time UA reconciliation (see the Google-UA note beside the
+				// did-start-navigation handler): a Google document takes the Electron
+				// UA now; a non-Google document that committed with that override still
+				// armed has its reset DEFERRED to did-stop-loading, because clearing the
+				// override here would make Chromium reload the just-committed URL.
+				{
+					const uaPlan = googleAuthCommitUserAgentPlan(
+						url,
+						contents.getUserAgent(),
+					);
+					if (uaPlan === "apply") {
+						pendingGoogleUaReset = false;
+						applyGoogleAuthUserAgent(contents, url);
+					} else if (uaPlan === "defer-reset") {
+						pendingGoogleUaReset = true;
+					}
+				}
 				// Clear any human clipboard activation, agent click arm, or lingering
 				// post-click file-chooser intercept on navigation so the new document
 				// never inherits the prior document's gesture.

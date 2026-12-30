@@ -3133,14 +3133,24 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 								? { paddingInlineEnd: CHAT_SEAM_INSET_PX }
 								: undefined
 						}
-						className="flex h-full min-h-0 grow flex-col overflow-hidden rounded-none bg-canvas"
+						className="flex h-full min-h-0 grow flex-col overflow-hidden rounded-none bg-canvas relative isolate"
 					>
 						{/*
-						 * Top workspace notices & backend status/compatibility banners sit
-						 * ABOVE the relative Overview host row inside the pane so `gutter`
-						 * Overview Card and its minimized pill never overlap `[Retry]` or
-						 * banner controls while staying strictly inside the chat column.
+						 * Anchor the backdrop to the whole isolated chat column. A status
+						 * band can appear, wrap, or collapse into a pill without resizing
+						 * the canvas or recropping media. Keep it mounted on first send
+						 * so only the target opacity changes.
 						 */}
+						<WorkspaceBackdrop
+							target={emptyNewChatDraft ? "newChat" : "chat"}
+						/>
+						{/*
+						 * Only the foreground gives way to notices. The transcript's
+						 * scroll mask now dissolves text into the backdrop at the bottom
+						 * of the stack, leaving the first message clear at scrollTop 0.
+						 * The Overview card stays below Retry and other notice actions.
+						 */}
+						{workspaceNotice}
 						{deviceNotice}
 						{remoteRuns}
 						{/* Each band contributes 4px per side; add 8px only at the
@@ -3152,17 +3162,12 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 						</div>
 						<div
 							ref={overviewHostRef}
+							data-lo-chat-body=""
 							data-overview-balanced={
 								overviewBalancedActive ? "true" : undefined
 							}
 							className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden"
 						>
-							{/* SessionPanel keeps its mount key across draft admission.
-							     Keep this outside the transcript and composer's conditional
-							     branches so switching targets only fades the shared layer. */}
-							<WorkspaceBackdrop
-								target={emptyNewChatDraft ? "newChat" : "chat"}
-							/>
 							{/* Chat header */}
 							{/*
 							 * The conversation's own actions, offered only where they can act: a draft
@@ -4094,10 +4099,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 				revision={codeRequestsData?.revision}
 				retryRefused={codeRequestsQuery.retryRefused}
 			>
-				<ChatWorkspace header={workspaceHeader}>
-					{workspaceNotice}
-					{paneRow}
-				</ChatWorkspace>
+				<ChatWorkspace header={workspaceHeader}>{paneRow}</ChatWorkspace>
 			</ConversationCodeRequestsProvider>
 		);
 	},

@@ -64,7 +64,6 @@ export interface BackgroundLiveness {
 }
 
 export interface BackgroundThrottleKeeperOptions {
-	defaultBackgroundThrottling: boolean;
 	idleGraceMs?: number;
 	wakePulseTimeoutMs?: number;
 	isComposited?: (contents: BackgroundThrottleContents) => boolean;
@@ -93,18 +92,30 @@ interface ThrottleTrackedEntry {
 }
 
 /**
- * Lease-based background throttling & wake controller for unpresented (hidden
+ * Lease-based background liveness & wake controller for unpresented (hidden
  * AND detached) tab views.
  *
- * WHY LEASE-BASED INSTEAD OF PERMANENTLY UNTHROTTLED:
- * Leaving every unpresented tab unthrottled (or passing Chromium's global
- * `disable-backgrounding-occluded-windows` switch) burns continuous GPU/CPU
- * power for idle user tabs, restored tabs, and dormant agent tabs. Instead,
- * every unpresented tab starts quiesced (`setBackgroundThrottling(true)`).
- * Eligible agent tabs wake on demand via `acquire()` (or `touch()` for newly
- * spawned agent popup tabs), stay live across active holds plus an idle grace
- * window (`DEFAULT_IDLE_GRACE_MS`), and quiesce back to throttled when idle,
- * handed back to the user, or taken over.
+ * WHY THE PAGE VISIBILITY STATE IS NEVER TOGGLED:
+ * Electron's `setBackgroundThrottling` and CDP focus emulation both drive the
+ * Page Visibility API: turning throttling on for a detached WebContentsView
+ * flips `document.visibilityState` to `hidden`, and turning it off (or arming
+ * focus emulation) flips it back to `visible`. Chromium also resets throttling
+ * across loads, so a re-apply after commit fires `visibilitychange` on a
+ * document whose early scripts already observed `hidden`. Real sign-in pages
+ * react to that transition by reloading themselves: Okta's hosted login page
+ * (`initLoginPage` inactive-tab guard) calls `location.reload()` when a tab
+ * becomes visible, which replays the single-use OAuth callback URL and turns
+ * the login into `access_denied / Social transaction expired`. The browser tab
+ * view is therefore created with `backgroundThrottling: false` and this keeper
+ * never re-enables throttling on an unpresented tab; quiescing only drops the
+ * active lease, focus emulation and wake bookkeeping, leaving Page Visibility
+ * stable (`visible`) for the document's whole life.
+ *
+ * WHY THE LEASE STILL EXISTS:
+ * Eligible agent tabs acquire a hold via `acquire()` (or `touch()` for newly
+ * spawned agent popup tabs), stay labelled live across active holds plus an
+ * idle grace window (`DEFAULT_IDLE_GRACE_MS`), and quiesce when idle, handed
+ * back to the user, or taken over.
  *
  * WHY THE ONE-SHOT WAKE PULSE + DEFERRED POKE:
  * On Electron 45.1.0, waking a previously throttled hidden+detached view via
@@ -118,7 +129,6 @@ interface ThrottleTrackedEntry {
  * next macrotask (`setTimeout(..., 0)`).
  */
 export class BackgroundThrottleKeeper implements BackgroundLiveness {
-	private readonly defaultBackgroundThrottling: boolean;
 	private readonly idleGraceMs: number;
 	private readonly wakePulseTimeoutMs: number;
 	private readonly isComposited?: (
@@ -135,7 +145,6 @@ export class BackgroundThrottleKeeper implements BackgroundLiveness {
 	private readonly byId = new Map<number, BackgroundThrottleContents>();
 
 	constructor(options: BackgroundThrottleKeeperOptions) {
-		this.defaultBackgroundThrottling = options.defaultBackgroundThrottling;
 		this.idleGraceMs = options.idleGraceMs ?? DEFAULT_IDLE_GRACE_MS;
 		this.wakePulseTimeoutMs =
 			options.wakePulseTimeoutMs ?? DEFAULT_WAKE_PULSE_TIMEOUT_MS;
@@ -387,7 +396,7 @@ export class BackgroundThrottleKeeper implements BackgroundLiveness {
 
 	/**
 	 * Records presentation state and reconciles throttling immediately:
-	 * - Presented: cancels pending timers/wake and restores `defaultBackgroundThrottling`.
+	 * - Presented: cancels pending timers/wake and keeps `backgroundThrottling` false.
 	 * - Unpresented: keeps live without a pulse if an eligible hold is active;
 	 *   otherwise quiesces immediately with `setBackgroundThrottling(true)`.
 	 */
@@ -398,9 +407,7 @@ export class BackgroundThrottleKeeper implements BackgroundLiveness {
 			return;
 		}
 		if (!entry) {
-			contents.setBackgroundThrottling(
-				presented ? this.defaultBackgroundThrottling : true,
-			);
+			contents.setBackgroundThrottling(false);
 			return;
 		}
 		// `TabRegistry.applyLayout()` calls `setPresented(view, false)` for every
@@ -415,7 +422,9 @@ export class BackgroundThrottleKeeper implements BackgroundLiveness {
 		if (presented) {
 			entry.backgroundLive = false;
 			entry.needsWakePulse = false;
-			contents.setBackgroundThrottling(this.defaultBackgroundThrottling);
+			// Attached views run regardless of this flag; keeping it false means
+			// presenting never emits a transient hidden -> visible transition either.
+			contents.setBackgroundThrottling(false);
 			return;
 		}
 		if (entry.eligible && entry.activeHolds > 0) {
@@ -426,7 +435,11 @@ export class BackgroundThrottleKeeper implements BackgroundLiveness {
 		} else {
 			entry.backgroundLive = false;
 			entry.needsWakePulse = true;
-			contents.setBackgroundThrottling(true);
+			// Never re-enable throttling while unpresented: that would flip Page
+			// Visibility to hidden and fire visibilitychange on the page. The tab
+			// keeps non-throttled visibility so later wake/lease changes cannot
+			// emit a visibilitychange that makes sign-in pages reload.
+			contents.setBackgroundThrottling(false);
 		}
 	}
 
@@ -520,10 +533,11 @@ export class BackgroundThrottleKeeper implements BackgroundLiveness {
 		if (!entry.presented) {
 			entry.needsWakePulse = true;
 			if (!contents.isDestroyed()) {
-				// Suspend CDP focus emulation BEFORE re-enabling throttling so the
-				// disable command lands while the widget is still unthrottled.
+				// Drop focus emulation, but keep the view non-throttled: turning
+				// throttling back on would flip document.visibilityState to hidden
+				// and fire visibilitychange (Okta's hosted login reloads itself on
+				// that transition and replays a one-time OAuth callback).
 				this.onQuiesce?.(contents);
-				contents.setBackgroundThrottling(true);
 			}
 		}
 	}

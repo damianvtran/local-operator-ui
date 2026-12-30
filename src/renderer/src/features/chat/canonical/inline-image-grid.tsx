@@ -19,6 +19,7 @@ import {
 	BrokenAttachment,
 } from "../components/message-item/attachment-frame";
 import { mimeTypeForPath } from "../utils/file-kind";
+import { InlineMarkdown, inlinePlainText } from "./inline-markdown";
 import type {
 	InlineImageGridItem,
 	InlineImageGrid as InlineImageGridValue,
@@ -90,6 +91,9 @@ function GridTileView({
 }: TileViewProps) {
 	useI18nLocale();
 	const caption = captionFor(item);
+	/* The visible caption renders as inline markdown; alt text, the hover
+	   title and the expand button's accessible name are plain text. */
+	const plainCaption = inlinePlainText(caption);
 	const [loadedUrl, setLoadedUrl] = useState<string | null>(null);
 	const [failedUrl, setFailedUrl] = useState<string | null>(null);
 	const url = state.status === "ready" ? state.url : null;
@@ -138,8 +142,10 @@ function GridTileView({
 				<button
 					ref={buttonRef}
 					type="button"
-					aria-label={t("ui.chat.attachments.expand_aria", { name: caption })}
-					title={t("ui.chat.attachments.expand_title", { name: caption })}
+					aria-label={t("ui.chat.attachments.expand_aria", {
+						name: plainCaption,
+					})}
+					title={t("ui.chat.attachments.expand_title", { name: plainCaption })}
 					onClick={() => onOpen(index)}
 					className="group/tile relative block w-full cursor-zoom-in rounded-sm text-start focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-accent"
 				>
@@ -151,7 +157,7 @@ function GridTileView({
 						{showImage ? (
 							<img
 								src={url}
-								alt={caption}
+								alt={plainCaption}
 								loading="lazy"
 								decoding="async"
 								draggable={false}
@@ -171,10 +177,10 @@ function GridTileView({
 				</button>
 			)}
 			<figcaption
-				title={caption}
+				title={plainCaption}
 				className="line-clamp-2 w-0 min-w-full text-body-sm text-ink-muted [overflow-wrap:anywhere]"
 			>
-				<bdi>{caption}</bdi>
+				<InlineMarkdown text={caption} />
 			</figcaption>
 		</figure>
 	);
@@ -270,6 +276,9 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 	const safeIndex = clampGroupIndex(selected, count);
 	const selectedItem = images[safeIndex] ?? images[0];
 	const selectedLabel = selectedItem ? captionFor(selectedItem) : value.title;
+	/* The lightbox is a shared dialog whose title (and accessible name) is
+	   plain text, so it receives the visible text rather than markdown. */
+	const selectedPlain = inlinePlainText(selectedLabel);
 	const selectedState = selectedItem ? states[selectedItem.src] : undefined;
 	const selectedUrl =
 		selectedState?.status === "ready" ? selectedState.url : null;
@@ -336,7 +345,7 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 			data-columns={value.columns}
 		>
 			<div id={titleId} className="mb-3 wrap-anywhere font-semibold text-ink">
-				<bdi>{value.title}</bdi>
+				<InlineMarkdown text={value.title} />
 			</div>
 			<div className="@container min-w-0">
 				<div
@@ -378,7 +387,7 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 					onOpenChange={setOpen}
 					src={selectedUrl ?? undefined}
 					pending={selectedPending}
-					label={selectedLabel}
+					label={selectedPlain}
 					restoreFocusTo={lastTriggerRef}
 					layerRef={layerRef}
 					layerAttributes={{ "data-image-grid-lightbox": "" }}
@@ -392,7 +401,7 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 					 */
 					fallback={
 						<div className="flex max-w-md flex-col items-center gap-2">
-							<BrokenAttachment name={selectedLabel} kind="unavailable" />
+							<BrokenAttachment name={selectedPlain} kind="unavailable" />
 							<p className="max-w-md rounded-md border border-hairline bg-sunken px-3 py-1.5 text-center text-body-sm text-ink-muted">
 								{selectedState?.reason ?? t("ui.common.errors.file_unreadable")}
 							</p>
@@ -414,12 +423,11 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 								<span className="shrink-0 text-ink-muted tabular-nums">
 									{groupPositionLabel(safeIndex, count)}
 								</span>
-								<bdi
+								<InlineMarkdown
 									className="min-w-0 flex-1 truncate font-medium text-ink"
-									title={selectedLabel}
-								>
-									{selectedLabel}
-								</bdi>
+									text={selectedLabel}
+									title={selectedPlain}
+								/>
 							</div>
 						) : undefined
 					}
@@ -480,7 +488,7 @@ export const InlineImageGrid = memo(function InlineImageGrid({
 													{itemUrl ? (
 														<img
 															src={itemUrl}
-															alt={captionFor(item)}
+															alt={inlinePlainText(captionFor(item))}
 															draggable={false}
 															className="h-full w-full object-contain"
 														/>

@@ -774,6 +774,13 @@ public struct RecordingActionEvent: Codable, Equatable, Sendable {
                 tMs: tMs, kind: "wait_until", appId: appId, windowId: windowId,
                 captureBounds: captureBounds
             )
+        case let .normalizedPointer(base, _):
+            // Telemetry projects the wrapped integer action unchanged (privacy-safe:
+            // no raw fractional target is persisted beyond the resolved desktop point).
+            return fromAction(
+                base, tMs: tMs, appId: appId, windowId: windowId,
+                desktopPoint: desktopPoint, captureBounds: captureBounds
+            )
         }
     }
 
