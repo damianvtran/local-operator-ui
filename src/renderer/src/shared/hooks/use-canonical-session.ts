@@ -9090,12 +9090,24 @@ export function useCanonicalSessionStream(
 		)
 			return;
 		/*
-		 * A REFUSED FLIGHT IS NOT IMMEDIATELY RE-ASKED. Same authority, same
-		 * demand, inside the backoff window: arm ONE timer for the rest of the
-		 * wait and return, leaving the stamp unsealed so the timer's wake picks
-		 * the same debt up. A new authority (reconnect, gap boundary, view epoch)
-		 * or a new demand object (a distinct ready fact) waits 0 and asks now.
+		 * A REFUSED FLIGHT IS NOT IMMEDIATELY RE-ASKED. On the same authority,
+		 * arriving `orderDemand` updates stay inside the backoff window so live
+		 * SSE frames cannot defeat backoff and trigger back-to-back 20 s timeout
+		 * storms under load. Arm ONE timer for the rest of the wait and return,
+		 * leaving the stamp unsealed so the timer's wake picks up the latest debt.
+		 * A new authority (session switch, reconnect, gap boundary, view epoch)
+		 * clears stale backoff/timers and asks immediately.
 		 */
+		if (
+			orderRepairBackoff.current !== null &&
+			orderRepairBackoff.current.key !== authority.key
+		) {
+			orderRepairBackoff.current = null;
+			if (orderRepairBackoffTimer.current !== 0) {
+				window.clearTimeout(orderRepairBackoffTimer.current);
+				orderRepairBackoffTimer.current = 0;
+			}
+		}
 		const backoffWait = orderRepairRetryWaitMs({
 			backoff: orderRepairBackoff.current,
 			key: authority.key,
@@ -9110,6 +9122,10 @@ export function useCanonicalSessionStream(
 				}, backoffWait);
 			}
 			return;
+		}
+		if (orderRepairBackoffTimer.current !== 0) {
+			window.clearTimeout(orderRepairBackoffTimer.current);
+			orderRepairBackoffTimer.current = 0;
 		}
 		orderRepairStamp.current = stamp;
 		const requested = sessionId;
@@ -9406,11 +9422,9 @@ export function useCanonicalSessionStream(
 				/*
 				 * A REFUSED FLIGHT RECORDS ITS BACKOFF AND WAKES THE EFFECT. The wake
 				 * runs the effect once; the backoff check above turns it into the one
-				 * timer that re-asks when the window closes (or asks at once when a new
-				 * demand arrived in the meantime). The demand recorded is the one the
-				 * flight OWED (`transcript`, the effect's own closure), so a distinct
-				 * wake that landed while the read hung stays a new fact. A flight that
-				 * was ANSWERED - `waiting` and `stale` included - clears the count: the
+				 * timer that re-asks when the window closes (even if new `orderDemand`
+				 * updates arrive on the SSE stream in the meantime). A flight that was
+				 * ANSWERED - `waiting` and `stale` included - clears the count: the
 				 * server is reachable.
 				 */
 				const latest = viewRef.current.transcript;

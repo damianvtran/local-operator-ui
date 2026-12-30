@@ -44,6 +44,11 @@ const bundle = await build({
 			export { formatBoundaryError, BOUNDARY_ERROR_CAP, BOUNDARY_COMPONENT_STACK_CAP } from "./src/renderer/src/shared/components/common/error-boundary-log";
 			export { ErrorBoundary } from "./src/renderer/src/shared/components/common/error-boundary";
 			export { setLocale } from "./src/renderer/src/shared/i18n";
+			export {
+				createRendererConsoleForwarder,
+				RENDERER_CONSOLE_BURST_WINDOW_MS,
+				RENDERER_CONSOLE_MAX_TRACKED_KEYS,
+			} from "./src/main/renderer-console-log";
 		`,
 		resolveDir: process.cwd(),
 	},
@@ -68,6 +73,8 @@ const {
 	BOUNDARY_COMPONENT_STACK_CAP,
 	ErrorBoundary,
 	setLocale,
+	createRendererConsoleForwarder,
+	RENDERER_CONSOLE_BURST_WINDOW_MS,
 } = compiled.exports;
 setLocale("en");
 const HEAD_TRUNCATED = /\.\.\.\[truncated \d+ chars\]\nComponent stack:/;
@@ -218,4 +225,83 @@ test("the real boundary logs one string naming the looping component", async () 
 		await act(async () => root.unmount());
 		element.remove();
 	}
+});
+
+test("renderer console forwarder filters info/debug and coalesces identical 120 Hz error bursts", () => {
+	let clock = 1_000;
+	let nextTimerId = 1;
+	const timers = new Map();
+	const written = [];
+	const forwarder = createRendererConsoleForwarder({
+		write: (level, line) => written.push({ level, line }),
+		windowMs: RENDERER_CONSOLE_BURST_WINDOW_MS,
+		now: () => clock,
+		setTimer: (fn, delayMs) => {
+			const id = nextTimerId++;
+			timers.set(id, { fn, at: clock + delayMs });
+			return id;
+		},
+		clearTimer: (id) => {
+			timers.delete(id);
+		},
+	});
+	const advanceTo = (target) => {
+		clock = target;
+		for (const [id, entry] of [...timers]) {
+			if (entry.at <= clock) {
+				timers.delete(id);
+				entry.fn();
+			}
+		}
+	};
+
+	// Info/debug (level < 2) are dropped; first error logs immediately with 0 timers.
+	forwarder.forward(0, "debug noise");
+	forwarder.forward(1, "info noise");
+	assert.equal(written.length, 0);
+
+	const storm = "ResizeObserver loop completed with undelivered notifications.";
+	forwarder.forward(3, storm);
+	assert.deepEqual(written, [{ level: 3, line: `[renderer] ${storm}` }]);
+	assert.equal(timers.size, 0, "single occurrence arms no idle timer");
+
+	// Simulate 599 identical repeats at ~120 Hz inside the 5 s window.
+	for (let i = 1; i <= 599; i += 1) {
+		clock = 1_000 + Math.floor((i * 4_990) / 599);
+		forwarder.forward(3, storm);
+	}
+	assert.equal(written.length, 1, "burst stays coalesced until window closes");
+	assert.equal(timers.size, 1, "exactly one flush timer armed");
+
+	// Window expiry emits a single accurate repeat summary and leaves 0 timers.
+	advanceTo(1_000 + RENDERER_CONSOLE_BURST_WINDOW_MS);
+	assert.deepEqual(written[1], {
+		level: 3,
+		line: `[renderer] ${storm} (repeated 599 more times)`,
+	});
+	assert.equal(timers.size, 0, "quiet after flush leaves zero timers");
+
+	// Distinct errors and different severity levels log immediately without colliding.
+	forwarder.forward(2, storm);
+	forwarder.forward(3, "other error");
+	assert.deepEqual(written.slice(2), [
+		{ level: 2, line: `[renderer] ${storm}` },
+		{ level: 3, line: "[renderer] other error" },
+	]);
+
+	// Alternating A/B repeats coalesce independently and flush on dispose().
+	clock += 100;
+	forwarder.forward(2, storm);
+	forwarder.forward(3, "other error");
+	forwarder.forward(3, "other error");
+	forwarder.dispose();
+	assert.deepEqual(written.slice(4), [
+		{ level: 2, line: `[renderer] ${storm} (repeated 1 more time)` },
+		{ level: 3, line: "[renderer] other error (repeated 2 more times)" },
+	]);
+	assert.equal(timers.size, 0);
+
+	// Calls after dispose are ignored cleanly.
+	forwarder.forward(3, "after close");
+	assert.equal(written.length, 6);
 });

@@ -35,22 +35,24 @@ export type JournalRepairSeal = (
  * 12:19:23.435, 12:19:43.519 and 12:20:03.557, a clean 20.08 s cadence - each
  * attempt hung the full read deadline, and the next began the moment it failed.
  *
- * WHAT COUNTS AS A NEW FACT. One authority (the generation/connection/boundary/
- * view-epoch key the effect already uses) on one demand (the `orderDemand`
- * object - the repair loop's own wake currency: a distinct ready fact or
- * correction). A different authority is a new visit or a fresh subscription and
- * asks at once. A different demand object is a new causal fact and asks at
- * once. The SAME debt on the SAME authority waits out the backoff: doubling
- * from `ORDER_REPAIR_BACKOFF_BASE_MS`, capped at `ORDER_REPAIR_BACKOFF_MAX_MS`,
- * and cleared by the next flight that is ANSWERED (any answer, `waiting`
- * included: the server is reachable).
+ * WHAT COUNTS AS A RESET. One authority (the generation/connection/boundary/
+ * view-epoch key the effect already uses) holds its exponential backoff across
+ * arriving `orderDemand` ticks while the backend is refusing/timing out reads:
+ * under server load, live SSE frames routinely allocate fresh `orderDemand`
+ * objects while a 20 s read is hanging or cooling down, and resetting wait to
+ * `0 ms` on every tick turns backoff into a back-to-back 20 s timeout storm.
+ * A different authority (session switch, fresh visit, fresh subscription, gap
+ * boundary, or `/clear` view epoch) asks at once, and any answered flight
+ * (`complete`, `waiting`, or `stale`) clears backoff immediately. On the same
+ * authority, consecutive refusals double from `ORDER_REPAIR_BACKOFF_BASE_MS`
+ * up to `ORDER_REPAIR_BACKOFF_MAX_MS`.
  */
 export type OrderRepairBackoff = {
 	/** The authority key the refused flight was dispatched under. */
 	key: string;
-	/** The demand object that was owed when it was refused. */
-	demand: TranscriptState["orderDemand"];
-	/** Consecutive refused flights on this debt. */
+	/** The demand object that was owed when it was refused (diagnostic only). */
+	demand?: TranscriptState["orderDemand"];
+	/** Consecutive refused flights on this authority. */
 	failures: number;
 	/** When the last refusal landed (ms epoch). */
 	failedAt: number;
@@ -76,13 +78,11 @@ export function orderRepairBackoffMs(failures: number): number {
 export function orderRepairRetryWaitMs(input: {
 	backoff: OrderRepairBackoff | null;
 	key: string;
-	demand: TranscriptState["orderDemand"];
+	demand?: TranscriptState["orderDemand"];
 	now: number;
 }): number {
-	const { backoff, key, demand, now } = input;
+	const { backoff, key, now } = input;
 	if (backoff === null || backoff.key !== key) return 0;
-	// A new demand object is a new causal fact, not the debt that was refused.
-	if (backoff.demand !== demand) return 0;
 	return Math.max(
 		0,
 		backoff.failedAt + orderRepairBackoffMs(backoff.failures) - now,

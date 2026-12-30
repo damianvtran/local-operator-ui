@@ -1823,6 +1823,102 @@ test("a send-floor resize callback syncs the minimum in its delivery, then re-ar
 	assert.equal(content.style.minHeight, "calc(75% + 420px)");
 });
 
+test("a sentPrompt outside the rendered slot window and in-frame floor writes never disconnect or re-observe (Phase 7 RO loop fix)", async (t) => {
+	// Real-world reproduction of the 120 Hz ResizeObserver storm: the newest user
+	// prompt (`mine`) is still in `shownRecords` (so `retainedSentPrompt` keeps
+	// `sentPrompt = "mine"`), while a live turn (`waiting: true`) with >
+	// WINDOW + WINDOW_ALIGN_MAX_EXTRA (360) trailing records pushes `mine`
+	// outside the rendered window (`previousSlotPlan.current.byRecordId` has
+	// `!slot`). On the buggy tree, `!slot` unconditionally returned `true` and
+	// called `observer.disconnect(); queueMicrotask(arm)`, looping at 120 Hz forever.
+	const tailAfterPrompt = [
+		...Array.from({ length: 369 }, (_, index) =>
+			heavyToolRecord(`tail-after-mine:${index}`, 4),
+		),
+		{ ...answerRecord("tail-live"), text: "working", streaming: true },
+	];
+	const longRecords = [
+		...SHORT,
+		{ ...userRecord("mine"), local: true },
+		...tailAfterPrompt,
+	];
+	const { container, confirm, unmount } = mount(longRecords, {
+		waiting: true,
+		restoredScroll: {
+			sentPrompt: "mine",
+			pinned: true,
+		},
+	});
+	t.after(unmount);
+	const content = column(container);
+	const entries = content.querySelector("[data-lo-transcript-entries]");
+	assert.equal(
+		Boolean(container.querySelector('[data-record-id="mine"]')),
+		false,
+		"sentPrompt is outside the rendered window (!slot)",
+	);
+	assert.equal(content.style.minHeight, "");
+
+	const beforeAbsentDeliveries = observeCalls;
+	for (let i = 0; i < 5; i += 1) {
+		assert.ok(
+			deliverResize([entries]) > 0,
+			"send-floor observer stays attached",
+		);
+		await Promise.resolve();
+		await Promise.resolve();
+	}
+	assert.equal(
+		observeCalls,
+		beforeAbsentDeliveries,
+		"missing sentPrompt slot must never disconnect or re-call observe() on delivery",
+	);
+	assert.equal(content.style.minHeight, "");
+
+	// Even when the sent prompt IS in-window and prefix growth updates minHeight,
+	// the observer stays attached without disconnect/queueMicrotask re-arming.
+	let promptTop = 80;
+	const original = window.Element.prototype.getBoundingClientRect;
+	t.mock.method(window.Element.prototype, "getBoundingClientRect", function () {
+		const rect = original.call(this);
+		if (this === content) return { ...rect, top: -300 };
+		if (
+			this.hasAttribute("data-lo-transition-phase") &&
+			this.querySelector('[data-record-id="mine-in-window"]')
+		)
+			return { ...rect, top: promptTop };
+		return rect;
+	});
+	const mineInWindow = userRecord("mine-in-window");
+	confirm({ restoredScroll: undefined }, [
+		...SHORT,
+		{ ...mineInWindow, local: true },
+	]);
+	assert.equal(content.style.minHeight, "calc(75% + 380px)");
+
+	const beforeWrite = observeCalls;
+	promptTop = 120;
+	assert.ok(deliverResize([entries]) > 0);
+	assert.equal(
+		content.style.minHeight,
+		"calc(75% + 420px)",
+		"in-frame synchronous update preserved",
+	);
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(
+		observeCalls,
+		beforeWrite,
+		"floor write must not disconnect and re-observe via microtask",
+	);
+
+	// Subsequent prefix growth still updates synchronously on the same observer.
+	promptTop = 160;
+	assert.ok(deliverResize([entries]) > 0);
+	assert.equal(content.style.minHeight, "calc(75% + 460px)");
+	assert.equal(observeCalls, beforeWrite);
+});
+
 test("a held arrival releases within the 800 ms bound even when the view/session flips while it is held (round 2 R2-B1)", (t) => {
 	// The designer's `probe-des2-second.json` lost an answer for the whole 4.6 s
 	// capture: the per-id hold state was wiped on a `heldKey` change and the
