@@ -121,12 +121,11 @@ export function parseBackdrops(value: unknown): Backdrops | null {
 	return result;
 }
 
-/** Snow belongs to the Arctic theme, including its composer treatment. Keep
- * it out of the saved recipe/agent protocol: choosing another background
- * should opt out of the whole scene, and changing themes should leave no
- * Arctic-specific settings behind. */
+/** Theme scenes belong to the resolved view only. Keep them out of the
+ * saved recipe and agent protocol so assigning another background replaces
+ * the entire scene and switching themes leaves no scene settings behind. */
 export type ResolvedEffect = Omit<BackdropEffect, "type"> & {
-	type: BackdropEffect["type"] | "snow";
+	type: BackdropEffect["type"] | "snow" | "leaves" | "ocean" | "forest";
 };
 export type ResolvedBackdrop =
 	| Backdrop
@@ -135,6 +134,9 @@ export type ResolvedBackdrop =
 			opacity: number;
 	  };
 
+const leaves = { kind: "effect", effect: { type: "leaves" } } as const;
+const ocean = { kind: "effect", effect: { type: "ocean" } } as const;
+const forest = { kind: "effect", effect: { type: "forest" } } as const;
 const snow = { kind: "effect", effect: { type: "snow" } } as const;
 const none: Backdrop = { source: { kind: "none" }, opacity: 0 };
 const rain: BackdropSource = { kind: "effect", effect: { type: "rain" } };
@@ -151,6 +153,21 @@ export function resolveBackdrop(
 	if (target === "sidebar") return none;
 	const splash = target === "newChat";
 	switch (themeName) {
+		case "autumn":
+			return {
+				source: leaves,
+				opacity: override?.opacity ?? (splash ? 74 : 23),
+			};
+		case "ocean":
+			return {
+				source: ocean,
+				opacity: override?.opacity ?? (splash ? 81 : 30),
+			};
+		case "forest":
+			return {
+				source: forest,
+				opacity: override?.opacity ?? (splash ? 73 : 29),
+			};
 		case "arctic":
 			return { source: snow, opacity: override?.opacity ?? (splash ? 74 : 54) };
 		case "matrix":
