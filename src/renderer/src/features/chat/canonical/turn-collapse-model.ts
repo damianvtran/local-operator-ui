@@ -47,6 +47,7 @@
  * session's shared outcome predicate the day it lands.
  */
 
+import { splitSpokenSummary } from "../../voice/spoken-summary";
 import {
 	EMPTY_SENDER,
 	type PeerSender,
@@ -68,6 +69,8 @@ import {
 	toolOp,
 } from "../components/trace/tool-row-model";
 import type { TranscriptDisplayMode } from "../transcript-display-mode";
+import { hasMarkdownMedia } from "../utils/markdown-media";
+import { markdownReplyBody } from "../utils/reply-utils";
 import { backgroundProposal } from "./backdrop-proposal";
 import {
 	isImageGenTool,
@@ -245,6 +248,22 @@ function isRoutineNote({ record, prominentProse }: Row): boolean {
 	);
 }
 
+const PROGRESS_MEDIA = new WeakMap<TranscriptRecord, boolean>();
+
+// Only otherwise-foldable notes are inspected. The parser sees the same body as
+// an AssistantRow, not the wire's reply quotes or the separate spoken summary.
+function hasProgressMedia(record: TranscriptRecord): boolean {
+	if (record.kind !== "assistant") return false;
+	const known = PROGRESS_MEDIA.get(record);
+	if (known !== undefined) return known;
+	const content = markdownReplyBody(record.text);
+	const body =
+		splitSpokenSummary(content, { streaming: false })?.body ?? content;
+	const media = hasMarkdownMedia(body.trimEnd());
+	PROGRESS_MEDIA.set(record, media);
+	return media;
+}
+
 /**
  * Whether a run currently renders CONDENSED: at least one of its bars is closed.
  *
@@ -283,12 +302,14 @@ export function runIsCondensed(
 				!s.facts.partial &&
 				s.stampTs !== null &&
 				s.stampTs === run.stampTs &&
-				!openRuns?.has(s.key),
+				!isSegmentOpen(s, openRuns),
 		);
 	}
 	return run.segments.some(
 		(segment) =>
-			segment.collapsed && !segment.focusHeld && !openRuns?.has(segment.key),
+			segment.collapsed &&
+			!segment.focusHeld &&
+			!isSegmentOpen(segment, openRuns),
 	);
 }
 
@@ -1430,7 +1451,7 @@ export type CollapsedSpanRef = {
  */
 export type SegmentPlan = {
 	/**
-	 * The reader's expansion key for THIS bar (the value `openRuns` holds).
+	 * The render key for THIS bar (also the disclosure key for ordinary bars).
 	 *
 	 * A KEY NAMES ONE SPAN FOR THE LIFE OF THE CONVERSATION, so it is derived from
 	 * the span's OWN anchor row and from nothing else - not from the run's key, and
@@ -1522,6 +1543,8 @@ export type SegmentPlan = {
 	 * and expose `focusHeld: true` so the bar chrome stays mounted and open.
 	 */
 	collapsed: boolean;
+	/** Exact On-plan disclosures represented by a regrouped Off bar. */
+	disclosureKeys?: readonly string[];
 	/**
 	 * True while this segment is actively running (holds an in-flight tool, or is
 	 * the live open tail of the conversation awaiting the next tool/answer).
@@ -1907,7 +1930,7 @@ function planRows(
 		run: TurnRun,
 		index: number,
 		planPurpose: PlanPurpose,
-		shownRows: ReadonlySet<Row> | null,
+		progress?: ProgressFold,
 	) =>
 		planRun(
 			rows,
@@ -1936,15 +1959,34 @@ function planRows(
 			options.canFoldLiveJobResult,
 			options.inlineBoundaryAfter,
 			index === runs.length - 1 ? activeTurnStartedAtMs : null,
-			shownRows,
+			progress,
 		);
 	return {
 		runs: runs.map((run, index) => {
-			if (
-				options.foldProgressNotes !== true ||
-				!rows.slice(run.openingIndex, run.endIndex + 1).some(isRoutineNote)
-			)
-				return plan(run, index, purpose, null);
+			if (!options.foldProgressNotes) return plan(run, index, purpose);
+			const runRows = rows.slice(run.openingIndex, run.endIndex + 1);
+			if (!runRows.some(isRoutineNote)) return plan(run, index, purpose);
+			const records = runRows.map((row) => row.record);
+			// A liveness dip is not a settled cycle. Keep the original plan and
+			// disclosure keys intact unless at least one note can actually fold.
+			const settledAt = settledCloseOf(
+				records,
+				cyclesOf(records, paintsSomething, true),
+				run.endIndex < rows.length - 1,
+			);
+			if (settledAt <= 0) return plan(run, index, purpose);
+			const lastWords = lastWordsBeforeEndings(records);
+			const notes = new Set(
+				runRows
+					.slice(0, settledAt)
+					.filter(
+						(row, index) =>
+							!lastWords.has(index) &&
+							isRoutineNote(row) &&
+							!hasProgressMedia(row.record),
+					),
+			);
+			if (!notes.size) return plan(run, index, purpose);
 			/*
 			 * Folding a note may hide the note and nothing else. Two spans joined
 			 * across one can turn a row the shipped plan leaves loose (a lone opening
@@ -1952,28 +1994,49 @@ function planRows(
 			 * stopped turn may elect no answer for a trailing message to follow. So
 			 * that plan is asked first and every other row it shows stays pinned.
 			 */
-			const shown = plan(run, index, "measure", null);
-			const barred = new Set(
-				shown.segments
-					.filter((segment) => segment.collapsed)
-					.flatMap((segment) => segment.rows),
-			);
-			const folded = plan(
-				run,
-				index,
-				purpose,
-				new Set(
-					rows
-						.slice(run.openingIndex, run.endIndex + 1)
-						.filter((row) => !barred.has(row) && !isRoutineNote(row)),
+			const shown = plan(run, index, "measure");
+			const members = new Map<Row, string>();
+			const cutAfter = new Set<TranscriptRecord>();
+			let prior: SegmentPlan | undefined;
+			for (const segment of shown.segments) {
+				if (!segment.collapsed) continue;
+				// A display key may coincide with just ONE of a merged bar's
+				// constituents. Use it only in the original plan, never to infer
+				// the membership or open state of the resulting merged bar.
+				for (const row of segment.rows) members.set(row, segment.key);
+				if (
+					prior &&
+					isSegmentOpen(prior, openRuns) !== isSegmentOpen(segment, openRuns)
+				) {
+					const tail = prior.rows.at(-1);
+					if (tail) cutAfter.add(tail.record);
+				}
+				prior = segment;
+			}
+			const folded = plan(run, index, purpose, {
+				shownRows: new Set(
+					runRows.filter((row) => !members.has(row) && !notes.has(row)),
 				),
-			);
+				notes,
+				members,
+				cutAfter,
+			});
 			return shown.answerId !== null &&
 				!runIsCondensed(shown, undefined, { artifactOwner: shown.answerId })
 				? { ...folded, keepsAnswerFiles: true }
 				: folded;
 		}),
 	};
+}
+
+/** A regrouped bar opens only when every constituent disclosure is open. */
+export function isSegmentOpen(
+	segment: Pick<SegmentPlan, "key" | "disclosureKeys">,
+	openRuns: ReadonlySet<string> | undefined,
+): boolean {
+	return segment.disclosureKeys
+		? segment.disclosureKeys.every((key) => openRuns?.has(key) === true)
+		: openRuns?.has(segment.key) === true;
 }
 
 /** The empty set `collapsePlan` reads when the caller hands it no `openRuns`. */
@@ -2200,13 +2263,19 @@ function recordSignature(record: TranscriptRecord): string {
  * THE ROWS IT IS HANDED MUST BE THE ROWS THE PLAN IS OVER - the window's
  * `visible` slice, not the whole store.
  */
-export function collapseRowsKey(rows: readonly Row[]): string {
+export function collapseRowsKey(
+	rows: readonly Row[],
+	foldProgressNotes = false,
+): string {
 	const parts: string[] = [];
 	for (const row of rows) {
 		parts.push(
 			`${row.gap}${row.closesTurn ? "+" : "-"}${row.prominentProse ? "!" : ""}`,
 		);
 		parts.push(recordSignature(row.record));
+		if (foldProgressNotes && isRoutineNote(row)) {
+			parts.push(hasProgressMedia(row.record) ? "media" : "note");
+		}
 	}
 	return parts.join("\u0000");
 }
@@ -2635,7 +2704,7 @@ export function alignWalkRunFromPlan(
 					segment.collapsed &&
 					!segment.active &&
 					!segment.focusHeld &&
-					!openRuns?.has(segment.key),
+					!isSegmentOpen(segment, openRuns),
 			),
 	);
 	return cut?.key ?? null;
@@ -2816,7 +2885,7 @@ export function paintedRows(
 			if (
 				segment.collapsed &&
 				!segment.focusHeld &&
-				!options.openRuns?.has(segment.key)
+				!isSegmentOpen(segment, options.openRuns)
 			) {
 				hidden += segment.rows.length;
 			}
@@ -4876,6 +4945,13 @@ function splitSpansForInvocations(
 	return result;
 }
 
+type ProgressFold = {
+	shownRows: ReadonlySet<Row>;
+	notes: ReadonlySet<Row>;
+	members: ReadonlyMap<Row, string>;
+	cutAfter: ReadonlySet<TranscriptRecord>;
+};
+
 function planRun(
 	rows: Row[],
 	run: TurnRun,
@@ -4930,11 +5006,12 @@ function planRun(
 	inlineBoundaryAfter?: ReadonlySet<string>,
 	activeTurnStartedAtMs: number | null = null,
 	/**
-	 * Non-null folds settled routine notes, and names the rows that stay on
-	 * screen regardless (see `planRows`). Null is the shipped rendering.
+	 * Off keeps the existing disclosure cut only when it separates different
+	 * reader choices. On leaves the original partition and keys alone.
 	 */
-	shownRows: ReadonlySet<Row> | null = null,
+	progress?: ProgressFold,
 ): RunCollapsePlan {
+	const shownRows = progress?.shownRows ?? null;
 	const runRows = rows.slice(run.openingIndex, run.endIndex + 1);
 	const records = runRows.map((row) => row.record);
 	/*
@@ -5056,19 +5133,6 @@ function planRun(
 			openingReceiptPin = records[0];
 		}
 	}
-	// Settledness is read from the rows, not `live`: a liveness dip must not fold
-	// a note the reader is still watching the turn build on. In the newest run an
-	// error incident is no proof either: the harness can record one mid-turn (a job
-	// result it could not hold while leaving) and carry on.
-	const notesSettledAt =
-		shownRows === null
-			? -1
-			: settledCloseOf(
-					records,
-					cyclesOf(records, paintsSomething, true),
-					run.endIndex < rows.length - 1,
-				);
-	const lastWords = shownRows === null ? null : lastWordsBeforeEndings(records);
 	const keptRecords = new Set(
 		Array.from(shownRows ?? [])
 			.filter(
@@ -5077,9 +5141,7 @@ function planRun(
 			.map(({ record }) => record),
 	);
 	const foldsNote = (index: number) =>
-		index < notesSettledAt &&
-		!lastWords?.has(index) &&
-		isRoutineNote(runRows[index]);
+		progress?.notes.has(runRows[index]) === true;
 	const partition = partitionRun(records, {
 		from,
 		paints: paintsSomething,
@@ -5111,7 +5173,9 @@ function planRun(
 				record.phase !== "done"),
 		mode,
 		inlineBoundaryAfter,
-		...(shownRows === null ? {} : { foldsNote }),
+		...(progress === undefined
+			? {}
+			: { foldsNote, disclosureBoundaryAfter: progress.cutAfter }),
 	});
 	// Reuse authoritative RESPONSE closes for old-core rows without a V4 stop
 	// marker. Explicit toolUse/refusal/error endings are not a completed human
@@ -5227,6 +5291,19 @@ function planRun(
 			i,
 		): SegmentPlan => {
 			const segRows = runRows.slice(span.from, span.to + 1);
+			const disclosureKeys = progress && [
+				...new Set(
+					segRows.flatMap((row) => {
+						const member = progress.members.get(row);
+						return member === undefined ? [] : [member];
+					}),
+				),
+			];
+			// A note-only bar has no On disclosure to borrow; name it separately
+			// so opening it still cannot grant a different bar's expansion.
+			if (disclosureKeys && disclosureKeys.length === 0) {
+				disclosureKeys.push(`progress-note:${segRows[0].record.id}`);
+			}
 			const inlineEnd = inlineBoundaryAfter?.has(records[span.to].id);
 			const inlineKey = inlineEnd
 				? `seg:inline-after:${records[span.to].id}`
@@ -5436,7 +5513,7 @@ function planRun(
 				const focusHeldHere =
 					collapsedHere &&
 					focusHold !== null &&
-					!openRuns.has(key) &&
+					!isSegmentOpen({ key, disclosureKeys }, openRuns) &&
 					segRows.some(
 						(row) =>
 							row.record.id === focusHold ||
@@ -5483,6 +5560,7 @@ function planRun(
 									quietCloseAt,
 								),
 					collapsed: collapsedHere,
+					...(disclosureKeys ? { disclosureKeys } : {}),
 					active: activeHere,
 					// Scope `turnActive` to the open cycle (`span.to >= liveFrom`) and
 					// force `false` on split prior-invocation prefixes so a settled
@@ -5728,7 +5806,7 @@ function planRun(
 			const focusHeldHere =
 				collapsedHere &&
 				focusHold !== null &&
-				!openRuns.has(key) &&
+				!isSegmentOpen({ key, disclosureKeys }, openRuns) &&
 				segRows.some((row) => row.record.id === focusHold);
 			return {
 				key,
@@ -5751,6 +5829,7 @@ function planRun(
 							quietCloseAt,
 						),
 				collapsed: collapsedHere,
+				...(disclosureKeys ? { disclosureKeys } : {}),
 				active: activeHere,
 				turnActive:
 					!isSplitPrefix &&

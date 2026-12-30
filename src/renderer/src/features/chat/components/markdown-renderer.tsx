@@ -54,6 +54,7 @@ import {
 	trimmedEndLength,
 } from "../utils/markdown-blocks";
 import { rememberLocalImagePath } from "../utils/markdown-image-path";
+import { isMermaidCodeClass } from "../utils/markdown-media";
 import { closeOpenMarkdown, openFenceOf } from "../utils/markdown-remend";
 import { opensInCanvas } from "../utils/open-in-canvas";
 import { rehypeBlockDirection } from "../utils/rehype-block-direction";
@@ -236,7 +237,6 @@ type MarkdownRendererProps = {
 	documentId?: string;
 };
 
-const LANGUAGE_REGEX = /language-(\w+)/;
 const WHITESPACE_RUN = SEPARATOR_RUN;
 /*
  * A list or an indented-code block is only ended by a blank line when the NEXT
@@ -775,9 +775,7 @@ const MARKDOWN_COMPONENTS: Components = {
 	 */
 	img: MarkdownImage,
 	code: ({ node: _node, className, children, ...rest }) => {
-		const language = LANGUAGE_REGEX.exec(className ?? "")?.[1];
-
-		if (language === "mermaid") {
+		if (isMermaidCodeClass(className)) {
 			return (
 				<ChatDiagram chart={String(children).replace(NEWLINE_REGEX, "")} />
 			);

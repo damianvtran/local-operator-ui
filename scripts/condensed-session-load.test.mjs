@@ -5501,9 +5501,15 @@ test("M1 & m1: unbound live nested edit retires on collapse/rotation while durab
 
 /* "Show progress updates" off, mounted: `count` notes, each ahead of one
  * unloaded span of a single call, then the answer. */
-async function mountProgressNotes(t, count, { refuse = () => false } = {}) {
+async function mountProgressNotes(
+	t,
+	count,
+	{ refuse = () => false, notes = [], mode = "by-turn" } = {},
+) {
 	const env = createDomEnv();
 	__resetTurnCollapseOpen();
+	const priorMode = useUiPreferencesStore.getState().transcriptDisplayMode;
+	useUiPreferencesStore.setState({ transcriptDisplayMode: mode });
 	const { createRoot } = await import("react-dom/client");
 	const container = env.window.document.createElement("div");
 	env.window.document.body.appendChild(container);
@@ -5511,7 +5517,10 @@ async function mountProgressNotes(t, count, { refuse = () => false } = {}) {
 	t.after(async () => {
 		await act(async () => {
 			root.unmount();
-			useUiPreferencesStore.setState({ showProgressUpdates: true });
+			useUiPreferencesStore.setState({
+				showProgressUpdates: true,
+				transcriptDisplayMode: priorMode,
+			});
 			useVoiceStore.setState({ reveal: null });
 		});
 		container.remove();
@@ -5533,13 +5542,13 @@ async function mountProgressNotes(t, count, { refuse = () => false } = {}) {
 			journal_order_state: "ready",
 			entries: [
 				userEntry("u1", 0, at, "Check the samples"),
-				...steps.map(({ note, call, seq }) =>
+				...steps.map(({ note, call, seq }, index) =>
 					assistantCallsEntry(
 						note,
 						seq,
 						at + seq,
 						[{ id: call, name: "read", arguments: {} }],
-						`Checking sample ${note}.`,
+						notes[index] ?? `Checking sample ${note}.`,
 					),
 				),
 				assistantAnswerEntry(
@@ -5577,10 +5586,18 @@ async function mountProgressNotes(t, count, { refuse = () => false } = {}) {
 	);
 	const requests = [];
 	const client = new QueryClient({
-		defaultOptions: { queries: { retry: false } },
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
 	});
+	let reviseNote;
 	function Harness() {
 		const [transcript, setTranscript] = useState(initial);
+		reviseNote = (id, text) =>
+			setTranscript((prev) => ({
+				...prev,
+				records: prev.records.map((record) =>
+					record.id === id ? { ...record, text } : record,
+				),
+			}));
 		const onExpandSpan = async (start) => {
 			requests.push(start);
 			await Promise.resolve();
@@ -5631,12 +5648,13 @@ async function mountProgressNotes(t, count, { refuse = () => false } = {}) {
 		[...container.querySelectorAll("[data-record-id][data-record-kind]")].map(
 			(row) => row.getAttribute("data-record-id"),
 		);
-	const press = () =>
+	const press = (index = 0) =>
 		act(async () => {
-			bars()[0].querySelector("button").click();
+			bars()[index].querySelector("button").click();
 			await Promise.resolve();
 		});
-	return { env, container, steps, requests, show, bars, rowIds, press };
+	const revise = (id, text) => act(async () => reviseNote(id, text));
+	return { env, container, steps, requests, show, bars, rowIds, press, revise };
 }
 
 test("progress updates: switching the setting repaints an open pane at once, both ways", async (t) => {
@@ -5658,6 +5676,83 @@ test("progress updates: switching the setting repaints an open pane at once, bot
 			useUiPreferencesStore.setState({ showProgressUpdates: junk }),
 		);
 		assert.deepEqual(pane.rowIds(), shipped, `stored ${junk}`);
+	}
+});
+
+test("progress toggle regression: rendered media stays visible but Markdown literals fold", async (t) => {
+	for (const mode of ["by-turn", "by-response"]) {
+		await t.test(mode, async (t) => {
+			const pane = await mountProgressNotes(t, 4, {
+				mode,
+				notes: [
+					"![sample plot](https://example.com/plot.png)",
+					"```mermaid\nflowchart LR\n A-->B\n```",
+					"`![literal](https://example.com/not-an-image.png)`\n\n````text\n```mermaid\nnot a diagram\n```\n````",
+				],
+			});
+			const image = () =>
+				pane.container.querySelector('img[alt="sample plot"]');
+			// jsdom cannot lay out SVG text; the viewer may show its error card.
+			const diagram = () =>
+				pane.container.querySelector(
+					'[data-record-id="n1"] :is(.mermaid, [role="alert"])',
+				);
+			assert.ok(image(), "On renders the Markdown image");
+			assert.ok(diagram(), "On renders the Mermaid viewer");
+			await pane.show(false);
+			assert.ok(image(), "Off keeps the rendered image");
+			assert.ok(diagram(), "Off keeps the Mermaid viewer");
+			assert.deepEqual(pane.rowIds(), ["u1", "n0", "n1", "a1"]);
+			// Replacing nonempty prose with nonempty prose normally preserves the
+			// structural memo key, but a media change can move an Off boundary.
+			await pane.revise("n3", "![late sample](https://example.com/late.png)");
+			assert.ok(pane.container.querySelector('img[alt="late sample"]'));
+			await pane.revise("n3", "Checking sample n3.");
+			assert.deepEqual(pane.rowIds(), ["u1", "n0", "n1", "a1"]);
+			assert.deepEqual(pane.requests, []);
+		});
+	}
+});
+
+test("progress toggle regression: preserves exactly the activity the reader opened", async (t) => {
+	for (const mode of ["by-turn", "by-response"]) {
+		for (const open of [0, 2, "merged"]) {
+			await t.test(`${mode}: ${open}`, async (t) => {
+				const pane = await mountProgressNotes(t, 3, { mode });
+				const tools = () =>
+					pane.rowIds().filter((id) => id.startsWith("tool:"));
+				const merged = open === "merged";
+				const indices = merged ? [0, 1, 2] : [open];
+				if (merged) await pane.show(false);
+				await pane.press(merged ? 0 : open);
+				for (const on of [null, merged, !merged]) {
+					if (on !== null) await pane.show(on);
+					assert.deepEqual(
+						tools(),
+						indices.map((i) => `tool:c${i}`),
+					);
+					assert.deepEqual(
+						pane.requests,
+						indices.map((i) => `r${i}`),
+					);
+					assert.equal(
+						pane
+							.bars()
+							.filter((bar) =>
+								bar.querySelector('button[aria-expanded="true"]'),
+							).length,
+						merged && on === true ? 3 : 1,
+					);
+				}
+				if (merged) {
+					await pane.show(true);
+					await pane.press(1);
+					await pane.show(false);
+					assert.deepEqual(tools(), ["tool:c0", "tool:c2"]);
+					assert.deepEqual(pane.requests, ["r0", "r1", "r2"]);
+				}
+			});
+		}
 	}
 });
 

@@ -452,6 +452,7 @@ import {
 	collapsePlanInputKey,
 	collapseRowsKey,
 	initialAlignWalkState,
+	isSegmentOpen,
 	olderRowsThanWindow,
 	paintedRows,
 	runIsCondensed,
@@ -6825,8 +6826,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		watchedRun: watchedRunOf(conversation),
 	}));
 	const setRunOpen = useCallback(
-		(runKey: string, open: boolean) => {
-			setOpenRuns(writeRunExpanded(conversation, runKey, open));
+		(runKeys: string | readonly string[], open: boolean) => {
+			setOpenRuns(writeRunExpanded(conversation, runKeys, open));
 		},
 		[conversation],
 	);
@@ -7253,7 +7254,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * every memo below that is arithmetic over the window keys on it instead of
 	 * on the array.
 	 */
-	const rowsKey = useMemo(() => collapseRowsKey(visible), [visible]);
+	// Only a stored `false` folds: a missing or junk value reads as On.
+	const foldProgressNotes = useUiPreferencesStore(
+		(state) => state.showProgressUpdates === false,
+	);
+	const rowsKey = useMemo(
+		() => collapseRowsKey(visible, foldProgressNotes),
+		[visible, foldProgressNotes],
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: rebuilt from `visible` only when the structural `rowsKey` changes; pure assistant prose tokens never change run boundaries or tail ids.
 	const newestRunMeta = useMemo(() => {
 		const newest = runsOf(visible).at(-1);
@@ -8060,7 +8068,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	);
 	const openBar = useCallback(
 		(
-			runKey: string,
+			runKeys: string | readonly string[],
 			firstId: string,
 			open: boolean,
 			collapsedSpans?: readonly CollapsedSpanRef[] | null,
@@ -8083,7 +8091,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					top: bar.getBoundingClientRect().top,
 				};
 			}
-			setRunOpen(runKey, open);
+			setRunOpen(runKeys, open);
 			if (open && collapsedSpans && collapsedSpans.length > 0) {
 				for (const span of collapsedSpans) {
 					if (span.continuationAfterId !== undefined) continue;
@@ -8252,13 +8260,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 						},
 					);
 					if (!covering) return "none";
-					const owningKey =
-						collapseRef.current?.runs
-							.flatMap((run) => run.segments)
-							.find((seg) => seg.segmentIds.includes(covering.id))?.key ??
-						covering.segmentKey;
+					const owner = collapseRef.current?.runs
+						.flatMap((run) => run.segments)
+						.find((segment) => segment.segmentIds.includes(covering.id));
 					spanAutoRequestedRef.current.add(covering.spanStartId);
-					setRunOpen(owningKey, true);
+					setRunOpen(
+						owner?.disclosureKeys ?? owner?.key ?? covering.segmentKey,
+						true,
+					);
 					let afterId = covering.continuationAfterId;
 					for (let chunk = 0; chunk < 20; chunk += 1) {
 						if (
@@ -8475,10 +8484,6 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 */
 	const transcriptDisplayMode = useUiPreferencesStore(
 		(state) => state.transcriptDisplayMode,
-	);
-	// Only a stored `false` folds: a missing or junk value reads as On.
-	const foldProgressNotes = useUiPreferencesStore(
-		(state) => state.showProgressUpdates === false,
 	);
 	const [perfHudEnabled] = useState(() => {
 		if (!import.meta.env?.DEV) return false;
@@ -8915,6 +8920,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// neither a live tool bar settling nor a new run opening below unmounts
 		// and remounts `<TurnSummary>`.
 		const isEligibleForQgRetention = (segment: SegmentPlan): boolean => {
+			if (segment.disclosureKeys) return false;
 			if (segment.internal != null || segment.collapsed) return true;
 			if (focusHold === null || !segment.segmentIds.includes(focusHold))
 				return false;
@@ -8948,7 +8954,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			const oldKey = retained[i].key;
 			if (oldKey === segment.key) continue;
 			segment.key = oldKey;
-			if (openRuns.has(oldKey)) segment.collapsed = true;
+			if (isSegmentOpen(segment, openRuns)) segment.collapsed = true;
 		}
 		// Build ownership index so tail continuity recognizes when a trailing
 		// non-paintable row (e.g. an empty `message_start` placeholder) exits a
@@ -8968,7 +8974,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// `mountKey`, keeping DOM identity and `<IntentShimmer>` phase intact.
 		if (priorQgMountKeys.size > 0) {
 			for (const segment of episodes) {
-				if (!segment.collapsed) continue;
+				if (!segment.collapsed || segment.disclosureKeys) continue;
 				const mk = mountKeyOfFirst(segment);
 				if (!mk) continue;
 				const priorKey = priorQgMountKeys.get(mk);
@@ -9001,7 +9007,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				return true;
 			};
 			for (const segment of episodes) {
-				if (!segment.key.startsWith("seg:")) continue;
+				if (segment.disclosureKeys || !segment.key.startsWith("seg:")) continue;
 				const prior = priorQgTailKeys.get(segment.firstId);
 				if (
 					prior &&
@@ -9011,7 +9017,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					usedKeys.delete(segment.key);
 					segment.key = prior.key;
 					usedKeys.add(prior.key);
-					if (openRuns.has(prior.key)) segment.collapsed = true;
+					if (isSegmentOpen(segment, openRuns)) segment.collapsed = true;
 				}
 			}
 		}
@@ -9035,7 +9041,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			i -= 1
 		) {
 			const segment = episodes[i];
-			if (segment.collapsed && segment.key.startsWith("qg:")) {
+			if (
+				!segment.disclosureKeys &&
+				segment.collapsed &&
+				segment.key.startsWith("qg:")
+			) {
 				nextQgTailKeys.set(segment.firstId, {
 					key: segment.key,
 					segmentIds: segment.segmentIds,
@@ -9052,11 +9062,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					key: segment.key,
 					segmentIds: segment.segmentIds,
 					eligible:
-						segment.internal != null ||
-						segment.collapsed ||
-						(focusHold !== null &&
-							segment.segmentIds.includes(focusHold) &&
-							openRuns.has(segment.key)),
+						!segment.disclosureKeys &&
+						(segment.internal != null ||
+							segment.collapsed ||
+							(focusHold !== null &&
+								segment.segmentIds.includes(focusHold) &&
+								isSegmentOpen(segment, openRuns))),
 				})),
 				openRuns,
 				focusedRecordId,
@@ -9085,7 +9096,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!onExpandSpan) return;
 		for (const run of collapse.runs) {
 			for (const segment of run.segments) {
-				if (!segment.collapsed || !openRuns.has(segment.key)) continue;
+				if (!segment.collapsed || !isSegmentOpen(segment, openRuns)) continue;
 				const spans =
 					segment.collapsedSpans ??
 					(segment.collapsedSpan ? [segment.collapsedSpan] : []);
@@ -10034,7 +10045,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					: "images" in first.record && Boolean(first.record.images?.length);
 			const open =
 				entry.kind === "bar"
-					? openRuns.has(entry.segment.key) || entry.segment.focusHeld === true
+					? isSegmentOpen(entry.segment, openRuns) ||
+						entry.segment.focusHeld === true
 					: false;
 			const active =
 				entry.kind === "bar"
@@ -10692,41 +10704,37 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	openBarRef.current = openBar;
 	const requestSpanExpandRef = useRef(requestSpanExpand);
 	requestSpanExpandRef.current = requestSpanExpand;
-	const barSpansByKeyRef = useRef(
-		new Map<string, readonly NonNullable<SegmentPlan["collapsedSpan"]>[]>(),
-	);
-	const barOpenHandlersRef = useRef(new Map<string, (next: boolean) => void>());
+	type BarDisclosure = {
+		keys: string | readonly string[];
+		spans: readonly CollapsedSpanRef[];
+		handle: (next: boolean) => void;
+	};
+	const barDisclosureByKeyRef = useRef(new Map<string, BarDisclosure>());
 	const barRetryHandlersRef = useRef(new Map<string, () => void>());
 	const barLoadMoreHandlersRef = useRef(new Map<string, () => void>());
 	const getBarOpenHandler = (
-		key: string,
-		firstId: string,
-		barSpans: readonly NonNullable<SegmentPlan["collapsedSpan"]>[],
+		{ key, firstId, disclosureKeys }: SegmentPlan,
+		spans: readonly CollapsedSpanRef[],
 	) => {
 		const cacheKey = `${key}\u0000${firstId}`;
-		if (barSpans.length > 0) {
-			if (barSpansByKeyRef.current.size > 1024) {
-				barSpansByKeyRef.current.clear();
-			}
-			barSpansByKeyRef.current.set(cacheKey, barSpans);
-		} else {
-			barSpansByKeyRef.current.delete(cacheKey);
+		const keys = disclosureKeys ?? key;
+		const cached = barDisclosureByKeyRef.current.get(cacheKey);
+		if (cached) {
+			cached.keys = keys;
+			cached.spans = spans;
+			return cached.handle;
 		}
-		let handler = barOpenHandlersRef.current.get(cacheKey);
-		if (!handler) {
-			if (barOpenHandlersRef.current.size > 256) {
-				barOpenHandlersRef.current.clear();
-			}
-			handler = (next: boolean) =>
-				openBarRef.current(
-					key,
-					firstId,
-					next,
-					barSpansByKeyRef.current.get(cacheKey) ?? [],
-				);
-			barOpenHandlersRef.current.set(cacheKey, handler);
+		const disclosure: BarDisclosure = {
+			keys,
+			spans,
+			handle: (next) =>
+				openBarRef.current(disclosure.keys, firstId, next, disclosure.spans),
+		};
+		if (barDisclosureByKeyRef.current.size > 1024) {
+			barDisclosureByKeyRef.current.clear();
 		}
-		return handler;
+		barDisclosureByKeyRef.current.set(cacheKey, disclosure);
+		return disclosure.handle;
 	};
 	const getBarRetryHandler = (key: string, firstId: string) => {
 		const cacheKey = `${key}\u0000${firstId}`;
@@ -10736,7 +10744,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				barRetryHandlersRef.current.clear();
 			}
 			handler = () => {
-				const spans = barSpansByKeyRef.current.get(cacheKey) ?? [];
+				const spans = barDisclosureByKeyRef.current.get(cacheKey)?.spans ?? [];
 				const erroredSpans = spans.filter(
 					(span) => spanStatusRef.current[span.spanStartId] === "error",
 				);
@@ -10763,7 +10771,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				barLoadMoreHandlersRef.current.clear();
 			}
 			handler = () => {
-				const spans = barSpansByKeyRef.current.get(cacheKey) ?? [];
+				const spans = barDisclosureByKeyRef.current.get(cacheKey)?.spans ?? [];
 				const continuationSpan = spans.find(
 					(span) => span.continuationAfterId !== undefined,
 				);
@@ -10954,12 +10962,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 									}
 						}
 						open={
-							openRuns.has(entry.segment.key) ||
+							isSegmentOpen(entry.segment, openRuns) ||
 							entry.segment.focusHeld === true
 						}
 						onOpenChange={getBarOpenHandler(
-							entry.segment.key,
-							entry.segment.firstId,
+							entry.segment,
 							entry.segment.collapsedSpans ??
 								(entry.segment.collapsedSpan
 									? [entry.segment.collapsedSpan]
@@ -12001,8 +12008,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 															agentName={agentName}
 															mediaScope={mediaScope}
 															onOpenChange={getBarOpenHandler(
-																entry.segment.key,
-																entry.segment.firstId,
+																entry.segment,
 																barSpans,
 															)}
 															hasSpans={hasSpans}

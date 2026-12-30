@@ -45,6 +45,13 @@ import { notificationReplyDisplay } from "./notification-reply";
 const REPLY_BLOCK = /^\s*<reply-to>([\s\S]*?)<\/reply-to>/;
 const LEADING_BLANK_LINES = /^(?:[ \t]*(?:\r\n?|\n))+/;
 
+const trimMarkdownReplyBody = (rest: string): string =>
+	rest.trimEnd().replace(LEADING_BLANK_LINES, "");
+
+/** Same Markdown body as parseReplies, without allocating render-only quote IDs. */
+export const markdownReplyBody = (content: string): string =>
+	trimMarkdownReplyBody(splitReplyPrefix(content).rest);
+
 /**
  * The leading quote markup a payload carries, and the payload after it.
  *
@@ -101,9 +108,7 @@ export const parseReplies = (
 	// Other callers (notably the composer) still want trimmed plain text.
 	return {
 		replies,
-		remainingContent: markdown
-			? rest.trimEnd().replace(LEADING_BLANK_LINES, "")
-			: rest.trim(),
+		remainingContent: markdown ? trimMarkdownReplyBody(rest) : rest.trim(),
 	};
 };
 

@@ -33,7 +33,7 @@
 const MAX_SESSIONS = 8;
 
 /**
- * Runs remembered per conversation.
+ * Reader disclosures remembered per conversation.
  *
  * A conversation expands a bar at a time; a hundred is already far past any
  * real reading session, and the cap exists so a synthetic transcript (a rig,
@@ -53,17 +53,23 @@ const EMPTY: ReadonlySet<string> = new Set();
  */
 const NO_SESSION = "";
 
-const store = new Map<string, Set<string>>();
+const store = new Map<
+	string,
+	{
+		keys: ReadonlySet<string>;
+		groups: readonly ReadonlySet<string>[];
+	}
+>();
 
 const keyOf = (sessionId: string | null): string => sessionId ?? NO_SESSION;
 
 /** The runs the reader has expanded in this conversation. Treat as immutable. */
 export function expandedRunsOf(sessionId: string | null): ReadonlySet<string> {
-	return store.get(keyOf(sessionId)) ?? EMPTY;
+	return store.get(keyOf(sessionId))?.keys ?? EMPTY;
 }
 
 /**
- * Record the reader's expansion of one run, and return the new readable set.
+ * Record the expansion choices in one bar press and return the readable set.
  *
  * Copy-on-write: the caller puts the returned set in React state, so a render
  * can read a stable identity per write. Re-inserting the SESSION on every
@@ -73,34 +79,28 @@ export function expandedRunsOf(sessionId: string | null): ReadonlySet<string> {
  */
 export function writeRunExpanded(
 	sessionId: string | null,
-	runKey: string,
+	runKeys: string | readonly string[],
 	open: boolean,
 ): ReadonlySet<string> {
 	const key = keyOf(sessionId);
-	const current = store.get(key) ?? new Set<string>();
-	const next = new Set(current);
-	if (open) {
-		// Delete before add so the key is re-inserted at the set's end: the
-		// per-session cap's eviction order is then "the oldest expansion", not
-		// "whichever id happened to be added first at insert time".
-		next.delete(runKey);
-		next.add(runKey);
-		while (next.size > MAX_RUNS_PER_SESSION) {
-			const oldest = next.values().next().value;
-			if (oldest === undefined) break;
-			next.delete(oldest);
-		}
-	} else {
-		next.delete(runKey);
-	}
+	const affected = new Set(typeof runKeys === "string" ? [runKeys] : runKeys);
+	const groups = (store.get(key)?.groups ?? []).flatMap((group) => {
+		const remaining = [...group].filter((member) => !affected.has(member));
+		return remaining.length ? [new Set(remaining)] : [];
+	});
+	// One press is one eviction unit even when the Off view joins many bars.
+	// Closing a constituent later removes only that member from its group.
+	if (open && affected.size) groups.push(affected);
+	if (groups.length > MAX_RUNS_PER_SESSION) groups.shift();
+	const keys = new Set(groups.flatMap((group) => [...group]));
 	store.delete(key);
-	if (next.size > 0) store.set(key, next);
+	if (keys.size > 0) store.set(key, { groups, keys });
 	while (store.size > MAX_SESSIONS) {
 		const oldest = store.keys().next().value;
 		if (oldest === undefined) break;
 		store.delete(oldest);
 	}
-	return store.get(key) ?? EMPTY;
+	return store.get(key)?.keys ?? EMPTY;
 }
 
 /** Forget one conversation. The sibling of `dropPaint`, for the same events. */
@@ -119,7 +119,7 @@ export function __turnCollapseOpenStats(): {
 	runs: number;
 } {
 	let runs = 0;
-	for (const set of store.values()) runs += set.size;
+	for (const { keys } of store.values()) runs += keys.size;
 	return { sessions: store.size, runs };
 }
 
