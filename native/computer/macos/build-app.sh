@@ -129,7 +129,7 @@ fi
 
 cp "${ICON_ICNS_SRC}" "${OUT_APP}/Contents/Resources/icon.icns"
 
-# Bundle sandboxed SMAppService Hotkey Helper
+# Bundle the SMAppService Hotkey Helper (non-sandboxed, ad-hoc signed)
 if [[ -x "${HELPER_BIN}" ]]; then
   cp "${HELPER_BIN}" "${OUT_APP}/Contents/SharedSupport/LocalOperatorHotkeyHelper.app/Contents/MacOS/LocalOperatorHotkeyHelper"
   chmod 0755 "${OUT_APP}/Contents/SharedSupport/LocalOperatorHotkeyHelper.app/Contents/MacOS/LocalOperatorHotkeyHelper"

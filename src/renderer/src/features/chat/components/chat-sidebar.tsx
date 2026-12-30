@@ -128,6 +128,7 @@ import {
 	type SidebarCallout,
 	catalogueScopeKey,
 	conversationTitleForDisplay,
+	selectInitialCataloguePending,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import { useConversationInputStore } from "@shared/store/conversation-input-store";
@@ -366,7 +367,11 @@ import {
 	sessionStart,
 	sidebarFirstSends,
 } from "../first-send-sidebar";
-import { fleetAsksBySession, useFleetAsks } from "../fleet-asks";
+import {
+	fleetAsksBySession,
+	shouldEnableSidebarAsks,
+	useFleetAsks,
+} from "../fleet-asks";
 import {
 	type MarkAllReadShedWidth,
 	markAllReadCopy,
@@ -1214,7 +1219,33 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * field says in that state, and on a backend that predates the aggregate route
 	 * that is nothing at all, which is the honest answer.
 	 */
-	const fleetAsks = useFleetAsks();
+	/*
+	 * The TRI-STATE, because the gate owes two different sentences and can only pick
+	 * between them if it is told which half closed: an unavailable plane is a pairing
+	 * condition this app can act on, while a backend that does not advertise
+	 * `session_catalogue` is a version gap (design § 4).
+	 */
+	const catalogueState = desktopFeatureState(
+		capabilities.data,
+		"session_catalogue",
+		2,
+	);
+	const ready = catalogueState === "enabled";
+	// Yield secondary sidebar queries (asks, unread notices, mesh networks) until
+	// the first local `GET /v1/desktop/sessions` head settles or fails so startup
+	// does not contend with the initial sidebar page. Also hold `useFleetAsks`
+	// while capabilities are still in flight on Frame 1 so `asks.list` does not
+	// fire before we know whether `session_catalogue` v2 is enabled.
+	const initialPending = useCanonicalSessionsStore(
+		(s) => ready && selectInitialCataloguePending(s),
+	);
+	const fleetAsks = useFleetAsks(
+		shouldEnableSidebarAsks({
+			catalogueState,
+			capabilitiesPending: capabilities.isPending,
+			initialPending,
+		}),
+	);
 	const { asksBySession, askOpenedAt } = useMemo(() => {
 		const askOpenedAt = new Map<string, number>();
 		return {
@@ -1232,7 +1263,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 			: undefined,
 	);
 	const agentNotices = useUnreadAgentNotices(
-		desktopFeatureEnabled(capabilities.data, "notifications", 1),
+		desktopFeatureEnabled(capabilities.data, "notifications", 1) &&
+			!initialPending,
 	);
 	/*
 	 * The two store fields the gate reads are subscribed BEFORE it, which is the only
@@ -1251,18 +1283,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 		(s) => s.errorUpdating,
 	);
 	/*
-	 * The TRI-STATE, because the gate owes two different sentences and can only pick
-	 * between them if it is told which half closed: an unavailable plane is a pairing
-	 * condition this app can act on, while a backend that does not advertise
-	 * `session_catalogue` is a version gap (design § 4).
-	 */
-	const catalogueState = desktopFeatureState(
-		capabilities.data,
-		"session_catalogue",
-		2,
-	);
-	const ready = catalogueState === "enabled";
-	/*
 	 * THE REMOTE ROW'S TWO READING AIDS, gated and fetched exactly as the rail's
 	 * are: `meshPaired` is the capability (`features.peers`), and the networks
 	 * read is the cheap one (`poll: false`, one read per window, shared with the
@@ -1271,7 +1291,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 */
 	const meshPaired =
 		desktopFeatureState(capabilities.data, "peers") === "enabled";
-	const meshNetworks = useMeshNetworks(meshPaired, { poll: false });
+	const meshNetworks = useMeshNetworks(meshPaired && !initialPending, {
+		poll: false,
+	});
 	const remoteNetworkNames = useMemo(
 		() => deviceNetworkNames(meshNetworks.data),
 		[meshNetworks.data],
@@ -8642,7 +8664,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 			!section ||
 			!listShown ||
 			!needsYouShown ||
-			needsYouRows.length === 0
+			needsYouRows.length === 0 ||
+			scroller.scrollTop <= 0
 		) {
 			setNeedsYouAboveFold(false);
 			return;
@@ -8658,6 +8681,66 @@ export const ChatSidebar = memo(function ChatSidebar({
 			}),
 		);
 	}, [listShown, needsYouShown, needsYouRows.length, stickyHeaderHeight]);
+	const sidebarScrollFrameRef = useRef<number | null>(null);
+	const needsYouScrollIdleTimerRef = useRef<ReturnType<
+		typeof setTimeout
+	> | null>(null);
+	useEffect(
+		() => () => {
+			if (sidebarScrollFrameRef.current !== null) {
+				cancelAnimationFrame(sidebarScrollFrameRef.current);
+				sidebarScrollFrameRef.current = null;
+			}
+			if (needsYouScrollIdleTimerRef.current !== null) {
+				clearTimeout(needsYouScrollIdleTimerRef.current);
+				needsYouScrollIdleTimerRef.current = null;
+			}
+		},
+		[],
+	);
+	// Hoisted out of `<div data-sidebar-region="scroller">` so the opening JSX
+	// tag stays clean (no inline `<` tokens) and keeps the synchronous fallback
+	// for headless/jsdom rigs without IntersectionObserver off Chromium's path.
+	const handleSidebarScroll = useCallback(() => {
+		if (typeof IntersectionObserver !== "function") {
+			updateNeedsYouAboveFold();
+		}
+		if (sidebarScrollFrameRef.current !== null) return;
+		sidebarScrollFrameRef.current = requestAnimationFrame(() => {
+			sidebarScrollFrameRef.current = null;
+			const scroller = listPanelRef.current;
+			if (focusedChat.current)
+				focusedChat.current = chatAnchor(document.activeElement, scroller);
+			refreshFocusedInside(entityPanelRef.current, entitySlotRef);
+			refreshFocusedInside(scroller, listSlotRef);
+			extendCatalogueTail();
+			// `IntersectionObserver` owns the fold boundary crossing without forcing
+			// per-wheel-tick `getBoundingClientRect()`; clear eagerly via the cheap
+			// `scrollTop <= 0` fast path, and reconcile once settled after large jumps.
+			if (typeof IntersectionObserver === "function") {
+				if (scroller && scroller.scrollTop <= 0) {
+					if (needsYouScrollIdleTimerRef.current !== null) {
+						clearTimeout(needsYouScrollIdleTimerRef.current);
+						needsYouScrollIdleTimerRef.current = null;
+					}
+					setNeedsYouAboveFold(false);
+				} else if (needsYouShown && needsYouRows.length > 0) {
+					if (needsYouScrollIdleTimerRef.current !== null) {
+						clearTimeout(needsYouScrollIdleTimerRef.current);
+					}
+					needsYouScrollIdleTimerRef.current = setTimeout(() => {
+						needsYouScrollIdleTimerRef.current = null;
+						updateNeedsYouAboveFold();
+					}, 150);
+				}
+			}
+		});
+	}, [
+		extendCatalogueTail,
+		needsYouRows.length,
+		needsYouShown,
+		updateNeedsYouAboveFold,
+	]);
 	useEffect(() => {
 		updateNeedsYouAboveFold();
 		const scroller = listPanelRef.current;
@@ -10799,17 +10882,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						/* The edge cues (issue #845): `index.css` masks on this hook. */
 						data-lo-sidebar-edge-cues={hasStickyHeadings ? "sticky" : ""}
 						style={scrollerStickyStyle}
-						onScroll={() => {
-							if (focusedChat.current)
-								focusedChat.current = chatAnchor(
-									document.activeElement,
-									listPanelRef.current,
-								);
-							refreshFocusedInside(entityPanelRef.current, entitySlotRef);
-							refreshFocusedInside(listPanelRef.current, listSlotRef);
-							extendCatalogueTail();
-							updateNeedsYouAboveFold();
-						}}
+						onScroll={handleSidebarScroll}
 						className={cn(
 							"relative min-h-0 flex-1 overflow-y-auto px-1 pt-0 [overflow-anchor:none] [scrollbar-gutter:stable]",
 							"sidebar-section-stack",

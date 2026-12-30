@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "Aprobar todo…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "¿Entregar los mensajes de la lista (cantidad: {count})? Solo se incluyen los mensajes de la lista que aparece abajo, no los que lleguen después. Tu agente leerá cada mensaje y podrá actuar en consecuencia. Cada entrega queda registrada en este dispositivo y no se puede deshacer.",
+	"ui.teamBridge.holdsApproveBatch.submit": "Entregar mensajes de la lista ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "Mensajes procesados: {done} de {total}.",
+	"ui.teamBridge.holdsApproveBatch.result": "Registrados en este dispositivo: {succeeded}. Sin confirmar: {failed}. Los registros sin confirmación permanecen en esta lista. No se incluyen los mensajes que llegaron después.",
+	"ui.teamBridge.holdsApproveBatch.retry": "Reintentar los mensajes con errores…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "Entrega registrada en este dispositivo."
+}

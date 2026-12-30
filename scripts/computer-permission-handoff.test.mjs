@@ -1077,3 +1077,193 @@ test("D3 & D6: handles guideOpened=false, clears stale errors on retry & Ready, 
 		await linuxView.unmount();
 	}
 });
+
+test("device_control is a first-class permission and governs accessibility on macOS 27.3+", () => {
+	assert.equal(mod.requiresDeviceControlGrant("darwin", "27.3"), true);
+	assert.equal(mod.requiresDeviceControlGrant("darwin", "27.3.1"), true);
+	assert.equal(mod.requiresDeviceControlGrant("darwin", "27.4"), true);
+	assert.equal(mod.requiresDeviceControlGrant("darwin", "28.0"), true);
+	assert.equal(mod.requiresDeviceControlGrant("darwin", "27.2"), false);
+	assert.equal(mod.requiresDeviceControlGrant("darwin", "27.0"), false);
+	assert.equal(mod.requiresDeviceControlGrant("darwin", "26.6.1"), false);
+	assert.equal(mod.requiresDeviceControlGrant("darwin", undefined), false);
+	assert.equal(mod.requiresDeviceControlGrant("win32", "27.3"), false);
+	assert.equal(mod.requiresDeviceControlGrant("linux", "27.3"), false);
+
+	// The new permission is a valid receipt permission, card badge and drag guide target.
+	assert.deepEqual(mod.normalizeRequiredPermissions(["device_control"]), [
+		"device_control",
+	]);
+	assert.equal(
+		mod.supportsDragToSettingsGuide("darwin", "device_control"),
+		true,
+	);
+	assert.equal(
+		mod.localizedPermissionName("device_control"),
+		"Device Control and Data Access",
+	);
+	assert.deepEqual(
+		mod.normalizeRequiredPermissions(["device_control", "bogus"]),
+		["device_control"],
+	);
+
+	// Snapshot carries device_control; on 27.3+ accessibility resolves through it.
+	const snapshot = {
+		accessibility: "granted",
+		screen_recording: "granted",
+		microphone: "granted",
+		input: "granted",
+		device_control: "denied",
+	};
+	assert.equal(
+		mod.resolvePermissionState("accessibility", snapshot, {
+			deviceControlRequired: true,
+		}),
+		"denied",
+	);
+	assert.equal(
+		mod.permissionSatisfied("accessibility", snapshot, {
+			deviceControlRequired: true,
+		}),
+		false,
+	);
+	assert.equal(mod.permissionSatisfied("accessibility", snapshot), true);
+	assert.equal(
+		mod.permissionSatisfied("accessibility", snapshot, {
+			deviceControlRequired: false,
+		}),
+		true,
+	);
+	assert.deepEqual(
+		mod.computeMissingPermissions(["accessibility"], snapshot, {
+			deviceControlRequired: true,
+		}),
+		["accessibility"],
+	);
+	assert.deepEqual(
+		mod.computeMissingPermissions(["accessibility"], snapshot),
+		[],
+	);
+	assert.deepEqual(
+		mod.computeMissingPermissions(["accessibility"], snapshot, {
+			deviceControlRequired: true,
+			...{},
+		}).length,
+		1,
+	);
+	assert.deepEqual(
+		mod.computeMissingPermissions(
+			["accessibility"],
+			{ ...snapshot, device_control: "granted" },
+			{ deviceControlRequired: true },
+		),
+		[],
+	);
+	// A companion that predates device_control keeps the plain Accessibility result.
+	assert.equal(
+		mod.permissionSatisfied(
+			"accessibility",
+			{ accessibility: "granted" },
+			{ deviceControlRequired: true },
+		),
+		true,
+	);
+	assert.equal(
+		mod.permissionSatisfied(
+			"device_control",
+			{ accessibility: "granted" },
+			{ deviceControlRequired: true },
+		),
+		false,
+	);
+});
+
+test("The card waits for device_control on macOS 27.3+ instead of reading ready on accessibility alone", async () => {
+	const permissions = {
+		accessibility: "granted",
+		screen_recording: "granted",
+		microphone: "granted",
+		input: "granted",
+		device_control: "denied",
+	};
+	const blocked = await mountCard(
+		{ platform: "darwin", requiredPermissions: ["accessibility"] },
+		{
+			requiresDeviceControlGrant: true,
+			getStatus: async () => ({
+				available: true,
+				running: true,
+				platform: "darwin",
+				permissions,
+			}),
+		},
+	);
+	try {
+		assert.equal(
+			blocked.container
+				.querySelector("[data-computer-permission-card]")
+				.getAttribute("data-computer-permission-state"),
+			"needs-setup",
+		);
+		assert.equal(
+			blocked.container
+				.querySelector('[data-computer-permission-badge="accessibility"]')
+				.getAttribute("data-computer-permission-granted"),
+			"false",
+		);
+	} finally {
+		await blocked.unmount();
+	}
+
+	const granted = await mountCard(
+		{ platform: "darwin", requiredPermissions: ["accessibility"] },
+		{
+			requiresDeviceControlGrant: true,
+			getStatus: async () => ({
+				available: true,
+				running: true,
+				platform: "darwin",
+				permissions: { ...permissions, device_control: "granted" },
+			}),
+		},
+	);
+	try {
+		assert.equal(
+			granted.container
+				.querySelector("[data-computer-permission-card]")
+				.getAttribute("data-computer-permission-state"),
+			"ready",
+		);
+	} finally {
+		await granted.unmount();
+	}
+
+	// Older companion (no device_control in the snapshot) keeps reading accessibility alone.
+	const legacy = await mountCard(
+		{ platform: "darwin", requiredPermissions: ["accessibility"] },
+		{
+			requiresDeviceControlGrant: true,
+			getStatus: async () => ({
+				available: true,
+				running: true,
+				platform: "darwin",
+				permissions: {
+					accessibility: "granted",
+					screen_recording: "granted",
+					microphone: "granted",
+					input: "granted",
+				},
+			}),
+		},
+	);
+	try {
+		assert.equal(
+			legacy.container
+				.querySelector("[data-computer-permission-card]")
+				.getAttribute("data-computer-permission-state"),
+			"ready",
+		);
+	} finally {
+		await legacy.unmount();
+	}
+});

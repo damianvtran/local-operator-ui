@@ -81,6 +81,12 @@ const KEY_ZOOM_STEP = 1.25;
  * at ~14% - a step a reader can see and land from.
  */
 const WHEEL_ZOOM_RATE = 0.0015;
+const ZOOM_SETTLE_MS = 150;
+const EMPTY_DEVICE_SESSIONS: DeviceSessions = {
+	rows: [],
+	shown: [],
+	hidden: 0,
+};
 
 export type MeshTransform = { k: number; tx: number; ty: number };
 
@@ -169,11 +175,44 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 		left: 0,
 		top: 0,
 	});
-	const [transform, setTransform] = useState<MeshTransform>({
+	const [, setTransform] = useState<MeshTransform>({
 		k: 1,
 		tx: 0,
 		ty: 0,
 	});
+	const groundRef = useRef<HTMLDivElement | null>(null);
+	const worldRef = useRef<HTMLDivElement | null>(null);
+	const transformRef = useRef<MeshTransform>({ k: 1, tx: 0, ty: 0 });
+	// Read the live ref during render so an unrelated re-render mid-pan/zoom
+	// (e.g. `nowSeconds` or poll) never snaps DOM styles back to pre-gesture state.
+	const transform = transformRef.current;
+	const zoomSettleTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+	const applyTransformDom = useCallback((next: MeshTransform) => {
+		transformRef.current = next;
+		if (groundRef.current) {
+			groundRef.current.style.backgroundPosition = `${next.tx}px ${next.ty}px`;
+		}
+		if (worldRef.current) {
+			worldRef.current.style.transform = `translate3d(${next.tx}px, ${next.ty}px, 0) scale(${next.k})`;
+		}
+	}, []);
+	const updateTransform = useCallback(
+		(updater: MeshTransform | ((current: MeshTransform) => MeshTransform)) => {
+			if (zoomSettleTimer.current !== null) {
+				clearTimeout(zoomSettleTimer.current);
+				zoomSettleTimer.current = null;
+			}
+			const next =
+				typeof updater === "function" ? updater(transformRef.current) : updater;
+			applyTransformDom(next);
+			setTransform(next);
+		},
+		[applyTransformDom],
+	);
+	const deviceIds = useMemo(
+		() => graph.devices.map((entry) => entry.id),
+		[graph.devices],
+	);
 	const fitted = useRef(false);
 	/*
 	 * WHETHER THE GESTURE THAT JUST ENDED WAS A DRAG, for the click that follows it.
@@ -438,8 +477,8 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 	}, []);
 
 	const fit = useCallback(() => {
-		setTransform(fitTransform(geometry.bounds, viewport));
-	}, [geometry.bounds, viewport]);
+		updateTransform(fitTransform(geometry.bounds, viewport));
+	}, [geometry.bounds, updateTransform, viewport]);
 
 	/*
 	 * The viewport's size, measured rather than assumed: a `BrowserWindow` includes
@@ -477,8 +516,8 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 		if (fitted.current) return;
 		if (viewport.width <= 0 || viewport.height <= 0) return;
 		fitted.current = true;
-		setTransform(fitTransform(geometry.bounds, viewport));
-	}, [viewport, geometry.bounds]);
+		updateTransform(fitTransform(geometry.bounds, viewport));
+	}, [viewport, geometry.bounds, updateTransform]);
 
 	/*
 	 * A SHRINK IS NOT A POLL, and this is the half the fit-once rule left out (design
@@ -504,7 +543,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 		if (!selectedDeviceId) return;
 		const box = geometry.devices.get(selectedDeviceId);
 		if (!box) return;
-		setTransform((current) => {
+		updateTransform((current) => {
 			/*
 			 * THE CLIP BOX, NOT THE BORDER BOX (QA review round 3, Q-1): the canvas clips at its
 			 * padding edge, so a clamp against `viewport.width` leaves the node's last pixel under
@@ -526,7 +565,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 				Math.min(KEEP_MARGIN_PX, slack),
 			);
 		});
-	}, [viewport, selectedDeviceId, geometry]);
+	}, [viewport, selectedDeviceId, geometry, updateTransform]);
 
 	/**
 	 * Where the ghost is drawn, in this canvas's own coordinates.
@@ -574,7 +613,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 		if (pan) {
 			const start = origin.current;
 			if (!start) return;
-			setTransform({
+			applyTransformDom({
 				k: start.transform.k,
 				tx: start.transform.tx + (pan.x - start.x),
 				ty: start.transform.ty + (pan.y - start.y),
@@ -582,15 +621,23 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 			return;
 		}
 		if (zoom) {
-			setTransform((current) =>
+			const current = transformRef.current;
+			applyTransformDom(
 				zoomAbout(
 					current,
 					{ x: zoom.x, y: zoom.y },
 					current.k * Math.exp(-zoom.deltaY * WHEEL_ZOOM_RATE),
 				),
 			);
+			if (zoomSettleTimer.current !== null) {
+				clearTimeout(zoomSettleTimer.current);
+			}
+			zoomSettleTimer.current = setTimeout(() => {
+				zoomSettleTimer.current = null;
+				setTransform(transformRef.current);
+			}, ZOOM_SETTLE_MS);
 		}
-	}, []);
+	}, [applyTransformDom]);
 
 	const schedule = useCallback(() => {
 		if (frame.current !== null) return;
@@ -600,6 +647,8 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 	useEffect(
 		() => () => {
 			if (frame.current !== null) cancelAnimationFrame(frame.current);
+			if (zoomSettleTimer.current !== null)
+				clearTimeout(zoomSettleTimer.current);
 		},
 		[],
 	);
@@ -615,10 +664,14 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 		const onGround = event.target === event.currentTarget;
 		if (!onGround && event.button !== 1) return;
 		if (event.button !== 0 && event.button !== 1) return;
+		if (zoomSettleTimer.current !== null) {
+			clearTimeout(zoomSettleTimer.current);
+			zoomSettleTimer.current = null;
+		}
 		origin.current = {
 			x: event.clientX,
 			y: event.clientY,
-			transform,
+			transform: transformRef.current,
 		};
 		event.currentTarget.setPointerCapture(event.pointerId);
 		event.preventDefault();
@@ -632,8 +685,22 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 
 	const endPan = (event: React.PointerEvent<HTMLDivElement>) => {
 		if (!origin.current) return;
+		const pan = pendingPan.current;
+		const start = origin.current;
 		origin.current = null;
 		pendingPan.current = null;
+		if (frame.current !== null) {
+			cancelAnimationFrame(frame.current);
+			frame.current = null;
+		}
+		if (pan) {
+			applyTransformDom({
+				k: start.transform.k,
+				tx: start.transform.tx + (pan.x - start.x),
+				ty: start.transform.ty + (pan.y - start.y),
+			});
+		}
+		setTransform(transformRef.current);
 		if (event.currentTarget.hasPointerCapture(event.pointerId)) {
 			event.currentTarget.releasePointerCapture(event.pointerId);
 		}
@@ -654,7 +721,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 			pendingZoom.current = {
 				x: event.clientX - rect.left,
 				y: event.clientY - rect.top,
-				deltaY: event.deltaY,
+				deltaY: (pendingZoom.current?.deltaY ?? 0) + event.deltaY,
 			};
 			schedule();
 		},
@@ -710,7 +777,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 			case "+":
 			case "=":
 				event.preventDefault();
-				setTransform((current) =>
+				updateTransform((current) =>
 					zoomAbout(
 						current,
 						{ x: viewport.width / 2, y: viewport.height / 2 },
@@ -721,7 +788,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 			case "-":
 			case "_":
 				event.preventDefault();
-				setTransform((current) =>
+				updateTransform((current) =>
 					zoomAbout(
 						current,
 						{ x: viewport.width / 2, y: viewport.height / 2 },
@@ -746,7 +813,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 						: event.key === "ArrowDown"
 							? -step
 							: 0;
-				setTransform((current) => ({
+				updateTransform((current) => ({
 					...current,
 					tx: current.tx + dx,
 					ty: current.ty + dy,
@@ -859,6 +926,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 			 */}
 			<div
 				data-mesh-ground=""
+				ref={groundRef}
 				aria-hidden="true"
 				className="mesh-ground pointer-events-none absolute inset-0"
 				style={{
@@ -867,6 +935,7 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 			/>
 			<div
 				data-mesh-world=""
+				ref={worldRef}
 				className="absolute top-0 left-0"
 				style={{
 					transform: `translate3d(${transform.tx}px, ${transform.ty}px, 0) scale(${transform.k})`,
@@ -923,18 +992,12 @@ export const MeshCanvas: FC<MeshCanvasProps> = ({
 							<MeshDeviceNode
 								key={device.id}
 								device={device}
-								deviceIds={graph.devices.map((entry) => entry.id)}
+								deviceIds={deviceIds}
 								x={box.x}
 								y={box.y}
 								nowSeconds={nowSeconds}
 								selected={device.id === selectedDeviceId}
-								sessions={
-									sessions.get(device.id) ?? {
-										rows: [],
-										shown: [],
-										hidden: 0,
-									}
-								}
+								sessions={sessions.get(device.id) ?? EMPTY_DEVICE_SESSIONS}
 								sessionTotal={
 									sessionTotals.get(device.id) ?? device.sessionCount ?? 0
 								}

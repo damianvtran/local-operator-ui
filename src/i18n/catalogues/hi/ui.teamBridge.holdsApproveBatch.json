@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "सभी स्वीकृत करें…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "सूची में दिए गए संदेश पहुँचाएँ (संख्या: {count})? सिर्फ़ नीचे दिए गए संदेश शामिल हैं, बाद में आने वाले संदेश नहीं। आपका एजेंट हर संदेश पढ़ेगा और उस पर काम कर सकता है। हर संदेश पहुँचाने का फ़ैसला इस डिवाइस पर दर्ज होता है और वापस नहीं लिया जा सकता।",
+	"ui.teamBridge.holdsApproveBatch.submit": "सूची में दिए गए संदेश पहुँचाएँ ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "संदेशों पर कार्रवाई पूरी: {total} में से {done}।",
+	"ui.teamBridge.holdsApproveBatch.result": "इस डिवाइस पर दर्ज फ़ैसले: {succeeded}। पुष्टि नहीं हुई: {failed}। जिन रिकॉर्ड की पुष्टि नहीं हुई है, वे इस सूची में बने रहते हैं। बाद में आने वाले संदेश शामिल नहीं हैं।",
+	"ui.teamBridge.holdsApproveBatch.retry": "असफल संदेशों के लिए फिर से कोशिश करें…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "पहुँचाने का फ़ैसला इस डिवाइस पर दर्ज हो गया है।"
+}

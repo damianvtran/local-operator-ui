@@ -46,6 +46,7 @@ import arUiAgentsSkills from "./catalogues/ar/ui.agents.skills.json";
 import arUiAgentsStarters from "./catalogues/ar/ui.agents.starters.json";
 import arUiAgentsTeams from "./catalogues/ar/ui.agents.teams.json";
 import arUiAgentsUpload from "./catalogues/ar/ui.agents.upload.json";
+import arUiBackdrops from "./catalogues/ar/ui.backdrops.json";
 import arUiBrowserAttention from "./catalogues/ar/ui.browser.attention.json";
 import arUiBrowserChrome from "./catalogues/ar/ui.browser.chrome.json";
 import arUiBrowserErrors from "./catalogues/ar/ui.browser.errors.json";
@@ -222,6 +223,7 @@ import arUiTeamBridgeApprovals from "./catalogues/ar/ui.teamBridge.approvals.jso
 import arUiTeamBridgeArchive from "./catalogues/ar/ui.teamBridge.archive.json";
 import arUiTeamBridgeEdit from "./catalogues/ar/ui.teamBridge.edit.json";
 import arUiTeamBridgeHolds from "./catalogues/ar/ui.teamBridge.holds.json";
+import arUiTeamBridgeHoldsApproveBatch from "./catalogues/ar/ui.teamBridge.holdsApproveBatch.json";
 import arUiTeamBridgeHoldsBatch from "./catalogues/ar/ui.teamBridge.holdsBatch.json";
 import arUiTeamBridge from "./catalogues/ar/ui.teamBridge.json";
 import arUiTeamBridgeLeave from "./catalogues/ar/ui.teamBridge.leave.json";
@@ -261,6 +263,7 @@ import enUiAgentsSkills from "./catalogues/en/ui.agents.skills.json";
 import enUiAgentsStarters from "./catalogues/en/ui.agents.starters.json";
 import enUiAgentsTeams from "./catalogues/en/ui.agents.teams.json";
 import enUiAgentsUpload from "./catalogues/en/ui.agents.upload.json";
+import enUiBackdrops from "./catalogues/en/ui.backdrops.json";
 import enUiBrowserAttention from "./catalogues/en/ui.browser.attention.json";
 import enUiBrowserChrome from "./catalogues/en/ui.browser.chrome.json";
 import enUiBrowserErrors from "./catalogues/en/ui.browser.errors.json";
@@ -437,6 +440,7 @@ import enUiTeamBridgeApprovals from "./catalogues/en/ui.teamBridge.approvals.jso
 import enUiTeamBridgeArchive from "./catalogues/en/ui.teamBridge.archive.json";
 import enUiTeamBridgeEdit from "./catalogues/en/ui.teamBridge.edit.json";
 import enUiTeamBridgeHolds from "./catalogues/en/ui.teamBridge.holds.json";
+import enUiTeamBridgeHoldsApproveBatch from "./catalogues/en/ui.teamBridge.holdsApproveBatch.json";
 import enUiTeamBridgeHoldsBatch from "./catalogues/en/ui.teamBridge.holdsBatch.json";
 import enUiTeamBridge from "./catalogues/en/ui.teamBridge.json";
 import enUiTeamBridgeLeave from "./catalogues/en/ui.teamBridge.leave.json";
@@ -476,6 +480,7 @@ import esUiAgentsSkills from "./catalogues/es/ui.agents.skills.json";
 import esUiAgentsStarters from "./catalogues/es/ui.agents.starters.json";
 import esUiAgentsTeams from "./catalogues/es/ui.agents.teams.json";
 import esUiAgentsUpload from "./catalogues/es/ui.agents.upload.json";
+import esUiBackdrops from "./catalogues/es/ui.backdrops.json";
 import esUiBrowserAttention from "./catalogues/es/ui.browser.attention.json";
 import esUiBrowserChrome from "./catalogues/es/ui.browser.chrome.json";
 import esUiBrowserErrors from "./catalogues/es/ui.browser.errors.json";
@@ -652,6 +657,7 @@ import esUiTeamBridgeApprovals from "./catalogues/es/ui.teamBridge.approvals.jso
 import esUiTeamBridgeArchive from "./catalogues/es/ui.teamBridge.archive.json";
 import esUiTeamBridgeEdit from "./catalogues/es/ui.teamBridge.edit.json";
 import esUiTeamBridgeHolds from "./catalogues/es/ui.teamBridge.holds.json";
+import esUiTeamBridgeHoldsApproveBatch from "./catalogues/es/ui.teamBridge.holdsApproveBatch.json";
 import esUiTeamBridgeHoldsBatch from "./catalogues/es/ui.teamBridge.holdsBatch.json";
 import esUiTeamBridge from "./catalogues/es/ui.teamBridge.json";
 import esUiTeamBridgeLeave from "./catalogues/es/ui.teamBridge.leave.json";
@@ -691,6 +697,7 @@ import frUiAgentsSkills from "./catalogues/fr/ui.agents.skills.json";
 import frUiAgentsStarters from "./catalogues/fr/ui.agents.starters.json";
 import frUiAgentsTeams from "./catalogues/fr/ui.agents.teams.json";
 import frUiAgentsUpload from "./catalogues/fr/ui.agents.upload.json";
+import frUiBackdrops from "./catalogues/fr/ui.backdrops.json";
 import frUiBrowserAttention from "./catalogues/fr/ui.browser.attention.json";
 import frUiBrowserChrome from "./catalogues/fr/ui.browser.chrome.json";
 import frUiBrowserErrors from "./catalogues/fr/ui.browser.errors.json";
@@ -867,6 +874,7 @@ import frUiTeamBridgeApprovals from "./catalogues/fr/ui.teamBridge.approvals.jso
 import frUiTeamBridgeArchive from "./catalogues/fr/ui.teamBridge.archive.json";
 import frUiTeamBridgeEdit from "./catalogues/fr/ui.teamBridge.edit.json";
 import frUiTeamBridgeHolds from "./catalogues/fr/ui.teamBridge.holds.json";
+import frUiTeamBridgeHoldsApproveBatch from "./catalogues/fr/ui.teamBridge.holdsApproveBatch.json";
 import frUiTeamBridgeHoldsBatch from "./catalogues/fr/ui.teamBridge.holdsBatch.json";
 import frUiTeamBridge from "./catalogues/fr/ui.teamBridge.json";
 import frUiTeamBridgeLeave from "./catalogues/fr/ui.teamBridge.leave.json";
@@ -906,6 +914,7 @@ import hiUiAgentsSkills from "./catalogues/hi/ui.agents.skills.json";
 import hiUiAgentsStarters from "./catalogues/hi/ui.agents.starters.json";
 import hiUiAgentsTeams from "./catalogues/hi/ui.agents.teams.json";
 import hiUiAgentsUpload from "./catalogues/hi/ui.agents.upload.json";
+import hiUiBackdrops from "./catalogues/hi/ui.backdrops.json";
 import hiUiBrowserAttention from "./catalogues/hi/ui.browser.attention.json";
 import hiUiBrowserChrome from "./catalogues/hi/ui.browser.chrome.json";
 import hiUiBrowserErrors from "./catalogues/hi/ui.browser.errors.json";
@@ -1082,6 +1091,7 @@ import hiUiTeamBridgeApprovals from "./catalogues/hi/ui.teamBridge.approvals.jso
 import hiUiTeamBridgeArchive from "./catalogues/hi/ui.teamBridge.archive.json";
 import hiUiTeamBridgeEdit from "./catalogues/hi/ui.teamBridge.edit.json";
 import hiUiTeamBridgeHolds from "./catalogues/hi/ui.teamBridge.holds.json";
+import hiUiTeamBridgeHoldsApproveBatch from "./catalogues/hi/ui.teamBridge.holdsApproveBatch.json";
 import hiUiTeamBridgeHoldsBatch from "./catalogues/hi/ui.teamBridge.holdsBatch.json";
 import hiUiTeamBridge from "./catalogues/hi/ui.teamBridge.json";
 import hiUiTeamBridgeLeave from "./catalogues/hi/ui.teamBridge.leave.json";
@@ -1121,6 +1131,7 @@ import koUiAgentsSkills from "./catalogues/ko/ui.agents.skills.json";
 import koUiAgentsStarters from "./catalogues/ko/ui.agents.starters.json";
 import koUiAgentsTeams from "./catalogues/ko/ui.agents.teams.json";
 import koUiAgentsUpload from "./catalogues/ko/ui.agents.upload.json";
+import koUiBackdrops from "./catalogues/ko/ui.backdrops.json";
 import koUiBrowserAttention from "./catalogues/ko/ui.browser.attention.json";
 import koUiBrowserChrome from "./catalogues/ko/ui.browser.chrome.json";
 import koUiBrowserErrors from "./catalogues/ko/ui.browser.errors.json";
@@ -1297,6 +1308,7 @@ import koUiTeamBridgeApprovals from "./catalogues/ko/ui.teamBridge.approvals.jso
 import koUiTeamBridgeArchive from "./catalogues/ko/ui.teamBridge.archive.json";
 import koUiTeamBridgeEdit from "./catalogues/ko/ui.teamBridge.edit.json";
 import koUiTeamBridgeHolds from "./catalogues/ko/ui.teamBridge.holds.json";
+import koUiTeamBridgeHoldsApproveBatch from "./catalogues/ko/ui.teamBridge.holdsApproveBatch.json";
 import koUiTeamBridgeHoldsBatch from "./catalogues/ko/ui.teamBridge.holdsBatch.json";
 import koUiTeamBridge from "./catalogues/ko/ui.teamBridge.json";
 import koUiTeamBridgeLeave from "./catalogues/ko/ui.teamBridge.leave.json";
@@ -1336,6 +1348,7 @@ import ptUiAgentsSkills from "./catalogues/pt/ui.agents.skills.json";
 import ptUiAgentsStarters from "./catalogues/pt/ui.agents.starters.json";
 import ptUiAgentsTeams from "./catalogues/pt/ui.agents.teams.json";
 import ptUiAgentsUpload from "./catalogues/pt/ui.agents.upload.json";
+import ptUiBackdrops from "./catalogues/pt/ui.backdrops.json";
 import ptUiBrowserAttention from "./catalogues/pt/ui.browser.attention.json";
 import ptUiBrowserChrome from "./catalogues/pt/ui.browser.chrome.json";
 import ptUiBrowserErrors from "./catalogues/pt/ui.browser.errors.json";
@@ -1512,6 +1525,7 @@ import ptUiTeamBridgeApprovals from "./catalogues/pt/ui.teamBridge.approvals.jso
 import ptUiTeamBridgeArchive from "./catalogues/pt/ui.teamBridge.archive.json";
 import ptUiTeamBridgeEdit from "./catalogues/pt/ui.teamBridge.edit.json";
 import ptUiTeamBridgeHolds from "./catalogues/pt/ui.teamBridge.holds.json";
+import ptUiTeamBridgeHoldsApproveBatch from "./catalogues/pt/ui.teamBridge.holdsApproveBatch.json";
 import ptUiTeamBridgeHoldsBatch from "./catalogues/pt/ui.teamBridge.holdsBatch.json";
 import ptUiTeamBridge from "./catalogues/pt/ui.teamBridge.json";
 import ptUiTeamBridgeLeave from "./catalogues/pt/ui.teamBridge.leave.json";
@@ -1551,6 +1565,7 @@ import ruUiAgentsSkills from "./catalogues/ru/ui.agents.skills.json";
 import ruUiAgentsStarters from "./catalogues/ru/ui.agents.starters.json";
 import ruUiAgentsTeams from "./catalogues/ru/ui.agents.teams.json";
 import ruUiAgentsUpload from "./catalogues/ru/ui.agents.upload.json";
+import ruUiBackdrops from "./catalogues/ru/ui.backdrops.json";
 import ruUiBrowserAttention from "./catalogues/ru/ui.browser.attention.json";
 import ruUiBrowserChrome from "./catalogues/ru/ui.browser.chrome.json";
 import ruUiBrowserErrors from "./catalogues/ru/ui.browser.errors.json";
@@ -1727,6 +1742,7 @@ import ruUiTeamBridgeApprovals from "./catalogues/ru/ui.teamBridge.approvals.jso
 import ruUiTeamBridgeArchive from "./catalogues/ru/ui.teamBridge.archive.json";
 import ruUiTeamBridgeEdit from "./catalogues/ru/ui.teamBridge.edit.json";
 import ruUiTeamBridgeHolds from "./catalogues/ru/ui.teamBridge.holds.json";
+import ruUiTeamBridgeHoldsApproveBatch from "./catalogues/ru/ui.teamBridge.holdsApproveBatch.json";
 import ruUiTeamBridgeHoldsBatch from "./catalogues/ru/ui.teamBridge.holdsBatch.json";
 import ruUiTeamBridge from "./catalogues/ru/ui.teamBridge.json";
 import ruUiTeamBridgeLeave from "./catalogues/ru/ui.teamBridge.leave.json";
@@ -1766,6 +1782,7 @@ import ukUiAgentsSkills from "./catalogues/uk/ui.agents.skills.json";
 import ukUiAgentsStarters from "./catalogues/uk/ui.agents.starters.json";
 import ukUiAgentsTeams from "./catalogues/uk/ui.agents.teams.json";
 import ukUiAgentsUpload from "./catalogues/uk/ui.agents.upload.json";
+import ukUiBackdrops from "./catalogues/uk/ui.backdrops.json";
 import ukUiBrowserAttention from "./catalogues/uk/ui.browser.attention.json";
 import ukUiBrowserChrome from "./catalogues/uk/ui.browser.chrome.json";
 import ukUiBrowserErrors from "./catalogues/uk/ui.browser.errors.json";
@@ -1942,6 +1959,7 @@ import ukUiTeamBridgeApprovals from "./catalogues/uk/ui.teamBridge.approvals.jso
 import ukUiTeamBridgeArchive from "./catalogues/uk/ui.teamBridge.archive.json";
 import ukUiTeamBridgeEdit from "./catalogues/uk/ui.teamBridge.edit.json";
 import ukUiTeamBridgeHolds from "./catalogues/uk/ui.teamBridge.holds.json";
+import ukUiTeamBridgeHoldsApproveBatch from "./catalogues/uk/ui.teamBridge.holdsApproveBatch.json";
 import ukUiTeamBridgeHoldsBatch from "./catalogues/uk/ui.teamBridge.holdsBatch.json";
 import ukUiTeamBridge from "./catalogues/uk/ui.teamBridge.json";
 import ukUiTeamBridgeLeave from "./catalogues/uk/ui.teamBridge.leave.json";
@@ -1981,6 +1999,7 @@ import urUiAgentsSkills from "./catalogues/ur/ui.agents.skills.json";
 import urUiAgentsStarters from "./catalogues/ur/ui.agents.starters.json";
 import urUiAgentsTeams from "./catalogues/ur/ui.agents.teams.json";
 import urUiAgentsUpload from "./catalogues/ur/ui.agents.upload.json";
+import urUiBackdrops from "./catalogues/ur/ui.backdrops.json";
 import urUiBrowserAttention from "./catalogues/ur/ui.browser.attention.json";
 import urUiBrowserChrome from "./catalogues/ur/ui.browser.chrome.json";
 import urUiBrowserErrors from "./catalogues/ur/ui.browser.errors.json";
@@ -2157,6 +2176,7 @@ import urUiTeamBridgeApprovals from "./catalogues/ur/ui.teamBridge.approvals.jso
 import urUiTeamBridgeArchive from "./catalogues/ur/ui.teamBridge.archive.json";
 import urUiTeamBridgeEdit from "./catalogues/ur/ui.teamBridge.edit.json";
 import urUiTeamBridgeHolds from "./catalogues/ur/ui.teamBridge.holds.json";
+import urUiTeamBridgeHoldsApproveBatch from "./catalogues/ur/ui.teamBridge.holdsApproveBatch.json";
 import urUiTeamBridgeHoldsBatch from "./catalogues/ur/ui.teamBridge.holdsBatch.json";
 import urUiTeamBridge from "./catalogues/ur/ui.teamBridge.json";
 import urUiTeamBridgeLeave from "./catalogues/ur/ui.teamBridge.leave.json";
@@ -2196,6 +2216,7 @@ import viUiAgentsSkills from "./catalogues/vi/ui.agents.skills.json";
 import viUiAgentsStarters from "./catalogues/vi/ui.agents.starters.json";
 import viUiAgentsTeams from "./catalogues/vi/ui.agents.teams.json";
 import viUiAgentsUpload from "./catalogues/vi/ui.agents.upload.json";
+import viUiBackdrops from "./catalogues/vi/ui.backdrops.json";
 import viUiBrowserAttention from "./catalogues/vi/ui.browser.attention.json";
 import viUiBrowserChrome from "./catalogues/vi/ui.browser.chrome.json";
 import viUiBrowserErrors from "./catalogues/vi/ui.browser.errors.json";
@@ -2372,6 +2393,7 @@ import viUiTeamBridgeApprovals from "./catalogues/vi/ui.teamBridge.approvals.jso
 import viUiTeamBridgeArchive from "./catalogues/vi/ui.teamBridge.archive.json";
 import viUiTeamBridgeEdit from "./catalogues/vi/ui.teamBridge.edit.json";
 import viUiTeamBridgeHolds from "./catalogues/vi/ui.teamBridge.holds.json";
+import viUiTeamBridgeHoldsApproveBatch from "./catalogues/vi/ui.teamBridge.holdsApproveBatch.json";
 import viUiTeamBridgeHoldsBatch from "./catalogues/vi/ui.teamBridge.holdsBatch.json";
 import viUiTeamBridge from "./catalogues/vi/ui.teamBridge.json";
 import viUiTeamBridgeLeave from "./catalogues/vi/ui.teamBridge.leave.json";
@@ -2411,6 +2433,7 @@ import zhCNUiAgentsSkills from "./catalogues/zh-CN/ui.agents.skills.json";
 import zhCNUiAgentsStarters from "./catalogues/zh-CN/ui.agents.starters.json";
 import zhCNUiAgentsTeams from "./catalogues/zh-CN/ui.agents.teams.json";
 import zhCNUiAgentsUpload from "./catalogues/zh-CN/ui.agents.upload.json";
+import zhCNUiBackdrops from "./catalogues/zh-CN/ui.backdrops.json";
 import zhCNUiBrowserAttention from "./catalogues/zh-CN/ui.browser.attention.json";
 import zhCNUiBrowserChrome from "./catalogues/zh-CN/ui.browser.chrome.json";
 import zhCNUiBrowserErrors from "./catalogues/zh-CN/ui.browser.errors.json";
@@ -2587,6 +2610,7 @@ import zhCNUiTeamBridgeApprovals from "./catalogues/zh-CN/ui.teamBridge.approval
 import zhCNUiTeamBridgeArchive from "./catalogues/zh-CN/ui.teamBridge.archive.json";
 import zhCNUiTeamBridgeEdit from "./catalogues/zh-CN/ui.teamBridge.edit.json";
 import zhCNUiTeamBridgeHolds from "./catalogues/zh-CN/ui.teamBridge.holds.json";
+import zhCNUiTeamBridgeHoldsApproveBatch from "./catalogues/zh-CN/ui.teamBridge.holdsApproveBatch.json";
 import zhCNUiTeamBridgeHoldsBatch from "./catalogues/zh-CN/ui.teamBridge.holdsBatch.json";
 import zhCNUiTeamBridge from "./catalogues/zh-CN/ui.teamBridge.json";
 import zhCNUiTeamBridgeLeave from "./catalogues/zh-CN/ui.teamBridge.leave.json";
@@ -2629,6 +2653,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiAgentsStarters,
 	...enUiAgentsTeams,
 	...enUiAgentsUpload,
+	...enUiBackdrops,
 	...enUiBrowserAttention,
 	...enUiBrowserChrome,
 	...enUiBrowserErrors,
@@ -2805,6 +2830,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiTeamBridgeArchive,
 	...enUiTeamBridgeEdit,
 	...enUiTeamBridgeHolds,
+	...enUiTeamBridgeHoldsApproveBatch,
 	...enUiTeamBridgeHoldsBatch,
 	...enUiTeamBridge,
 	...enUiTeamBridgeLeave,
@@ -2851,6 +2877,7 @@ export const bundledCatalogues: Readonly<
 		...arUiAgentsStarters,
 		...arUiAgentsTeams,
 		...arUiAgentsUpload,
+		...arUiBackdrops,
 		...arUiBrowserAttention,
 		...arUiBrowserChrome,
 		...arUiBrowserErrors,
@@ -3027,6 +3054,7 @@ export const bundledCatalogues: Readonly<
 		...arUiTeamBridgeArchive,
 		...arUiTeamBridgeEdit,
 		...arUiTeamBridgeHolds,
+		...arUiTeamBridgeHoldsApproveBatch,
 		...arUiTeamBridgeHoldsBatch,
 		...arUiTeamBridge,
 		...arUiTeamBridgeLeave,
@@ -3069,6 +3097,7 @@ export const bundledCatalogues: Readonly<
 		...esUiAgentsStarters,
 		...esUiAgentsTeams,
 		...esUiAgentsUpload,
+		...esUiBackdrops,
 		...esUiBrowserAttention,
 		...esUiBrowserChrome,
 		...esUiBrowserErrors,
@@ -3245,6 +3274,7 @@ export const bundledCatalogues: Readonly<
 		...esUiTeamBridgeArchive,
 		...esUiTeamBridgeEdit,
 		...esUiTeamBridgeHolds,
+		...esUiTeamBridgeHoldsApproveBatch,
 		...esUiTeamBridgeHoldsBatch,
 		...esUiTeamBridge,
 		...esUiTeamBridgeLeave,
@@ -3286,6 +3316,7 @@ export const bundledCatalogues: Readonly<
 		...frUiAgentsStarters,
 		...frUiAgentsTeams,
 		...frUiAgentsUpload,
+		...frUiBackdrops,
 		...frUiBrowserAttention,
 		...frUiBrowserChrome,
 		...frUiBrowserErrors,
@@ -3462,6 +3493,7 @@ export const bundledCatalogues: Readonly<
 		...frUiTeamBridgeArchive,
 		...frUiTeamBridgeEdit,
 		...frUiTeamBridgeHolds,
+		...frUiTeamBridgeHoldsApproveBatch,
 		...frUiTeamBridgeHoldsBatch,
 		...frUiTeamBridge,
 		...frUiTeamBridgeLeave,
@@ -3503,6 +3535,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiAgentsStarters,
 		...hiUiAgentsTeams,
 		...hiUiAgentsUpload,
+		...hiUiBackdrops,
 		...hiUiBrowserAttention,
 		...hiUiBrowserChrome,
 		...hiUiBrowserErrors,
@@ -3679,6 +3712,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiTeamBridgeArchive,
 		...hiUiTeamBridgeEdit,
 		...hiUiTeamBridgeHolds,
+		...hiUiTeamBridgeHoldsApproveBatch,
 		...hiUiTeamBridgeHoldsBatch,
 		...hiUiTeamBridge,
 		...hiUiTeamBridgeLeave,
@@ -3720,6 +3754,7 @@ export const bundledCatalogues: Readonly<
 		...koUiAgentsStarters,
 		...koUiAgentsTeams,
 		...koUiAgentsUpload,
+		...koUiBackdrops,
 		...koUiBrowserAttention,
 		...koUiBrowserChrome,
 		...koUiBrowserErrors,
@@ -3896,6 +3931,7 @@ export const bundledCatalogues: Readonly<
 		...koUiTeamBridgeArchive,
 		...koUiTeamBridgeEdit,
 		...koUiTeamBridgeHolds,
+		...koUiTeamBridgeHoldsApproveBatch,
 		...koUiTeamBridgeHoldsBatch,
 		...koUiTeamBridge,
 		...koUiTeamBridgeLeave,
@@ -3937,6 +3973,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiAgentsStarters,
 		...ptUiAgentsTeams,
 		...ptUiAgentsUpload,
+		...ptUiBackdrops,
 		...ptUiBrowserAttention,
 		...ptUiBrowserChrome,
 		...ptUiBrowserErrors,
@@ -4113,6 +4150,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiTeamBridgeArchive,
 		...ptUiTeamBridgeEdit,
 		...ptUiTeamBridgeHolds,
+		...ptUiTeamBridgeHoldsApproveBatch,
 		...ptUiTeamBridgeHoldsBatch,
 		...ptUiTeamBridge,
 		...ptUiTeamBridgeLeave,
@@ -4154,6 +4192,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiAgentsStarters,
 		...ruUiAgentsTeams,
 		...ruUiAgentsUpload,
+		...ruUiBackdrops,
 		...ruUiBrowserAttention,
 		...ruUiBrowserChrome,
 		...ruUiBrowserErrors,
@@ -4330,6 +4369,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiTeamBridgeArchive,
 		...ruUiTeamBridgeEdit,
 		...ruUiTeamBridgeHolds,
+		...ruUiTeamBridgeHoldsApproveBatch,
 		...ruUiTeamBridgeHoldsBatch,
 		...ruUiTeamBridge,
 		...ruUiTeamBridgeLeave,
@@ -4371,6 +4411,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiAgentsStarters,
 		...ukUiAgentsTeams,
 		...ukUiAgentsUpload,
+		...ukUiBackdrops,
 		...ukUiBrowserAttention,
 		...ukUiBrowserChrome,
 		...ukUiBrowserErrors,
@@ -4547,6 +4588,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiTeamBridgeArchive,
 		...ukUiTeamBridgeEdit,
 		...ukUiTeamBridgeHolds,
+		...ukUiTeamBridgeHoldsApproveBatch,
 		...ukUiTeamBridgeHoldsBatch,
 		...ukUiTeamBridge,
 		...ukUiTeamBridgeLeave,
@@ -4588,6 +4630,7 @@ export const bundledCatalogues: Readonly<
 		...urUiAgentsStarters,
 		...urUiAgentsTeams,
 		...urUiAgentsUpload,
+		...urUiBackdrops,
 		...urUiBrowserAttention,
 		...urUiBrowserChrome,
 		...urUiBrowserErrors,
@@ -4764,6 +4807,7 @@ export const bundledCatalogues: Readonly<
 		...urUiTeamBridgeArchive,
 		...urUiTeamBridgeEdit,
 		...urUiTeamBridgeHolds,
+		...urUiTeamBridgeHoldsApproveBatch,
 		...urUiTeamBridgeHoldsBatch,
 		...urUiTeamBridge,
 		...urUiTeamBridgeLeave,
@@ -4805,6 +4849,7 @@ export const bundledCatalogues: Readonly<
 		...viUiAgentsStarters,
 		...viUiAgentsTeams,
 		...viUiAgentsUpload,
+		...viUiBackdrops,
 		...viUiBrowserAttention,
 		...viUiBrowserChrome,
 		...viUiBrowserErrors,
@@ -4981,6 +5026,7 @@ export const bundledCatalogues: Readonly<
 		...viUiTeamBridgeArchive,
 		...viUiTeamBridgeEdit,
 		...viUiTeamBridgeHolds,
+		...viUiTeamBridgeHoldsApproveBatch,
 		...viUiTeamBridgeHoldsBatch,
 		...viUiTeamBridge,
 		...viUiTeamBridgeLeave,
@@ -5022,6 +5068,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiAgentsStarters,
 		...zhCNUiAgentsTeams,
 		...zhCNUiAgentsUpload,
+		...zhCNUiBackdrops,
 		...zhCNUiBrowserAttention,
 		...zhCNUiBrowserChrome,
 		...zhCNUiBrowserErrors,
@@ -5198,6 +5245,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiTeamBridgeArchive,
 		...zhCNUiTeamBridgeEdit,
 		...zhCNUiTeamBridgeHolds,
+		...zhCNUiTeamBridgeHoldsApproveBatch,
 		...zhCNUiTeamBridgeHoldsBatch,
 		...zhCNUiTeamBridge,
 		...zhCNUiTeamBridgeLeave,
@@ -6249,6 +6297,35 @@ export type MessageParams = {
 	"ui.agents.upload.title.published_public": { name: string };
 	"ui.agents.upload.title.republished": { name: string };
 	"ui.agents.upload.title.update_listing": { name: string };
+	"ui.backdrops.active_theme": undefined;
+	"ui.backdrops.applied": undefined;
+	"ui.backdrops.apply": undefined;
+	"ui.backdrops.both": undefined;
+	"ui.backdrops.chat": undefined;
+	"ui.backdrops.choose": undefined;
+	"ui.backdrops.custom": undefined;
+	"ui.backdrops.description": undefined;
+	"ui.backdrops.formats": undefined;
+	"ui.backdrops.invalid_file": undefined;
+	"ui.backdrops.invalid_schema": undefined;
+	"ui.backdrops.media": undefined;
+	"ui.backdrops.off": undefined;
+	"ui.backdrops.preview": undefined;
+	"ui.backdrops.rain": undefined;
+	"ui.backdrops.readability": undefined;
+	"ui.backdrops.review": undefined;
+	"ui.backdrops.save_failed": undefined;
+	"ui.backdrops.schema": undefined;
+	"ui.backdrops.schema_hint": undefined;
+	"ui.backdrops.sidebar": undefined;
+	"ui.backdrops.source": undefined;
+	"ui.backdrops.stars": undefined;
+	"ui.backdrops.target": undefined;
+	"ui.backdrops.theme": undefined;
+	"ui.backdrops.tile": undefined;
+	"ui.backdrops.title": undefined;
+	"ui.backdrops.use_media": undefined;
+	"ui.backdrops.visibility": undefined;
 	"ui.browser.attention.announce": {
 		session: string;
 		need: string;
@@ -18220,6 +18297,16 @@ export type MessageParams = {
 	"ui.teamBridge.holds.unknown_sender": undefined;
 	"ui.teamBridge.holds.unscreened": undefined;
 	"ui.teamBridge.holds.waiting_total": { count: number };
+	"ui.teamBridge.holdsApproveBatch.action": undefined;
+	"ui.teamBridge.holdsApproveBatch.confirm": { count: string };
+	"ui.teamBridge.holdsApproveBatch.progress": { done: string; total: string };
+	"ui.teamBridge.holdsApproveBatch.recorded": undefined;
+	"ui.teamBridge.holdsApproveBatch.result": {
+		succeeded: string;
+		failed: string;
+	};
+	"ui.teamBridge.holdsApproveBatch.retry": undefined;
+	"ui.teamBridge.holdsApproveBatch.submit": { count: string };
 	"ui.teamBridge.holdsBatch.action": undefined;
 	"ui.teamBridge.holdsBatch.confirm": { count: string };
 	"ui.teamBridge.holdsBatch.local_unconfirmed": undefined;

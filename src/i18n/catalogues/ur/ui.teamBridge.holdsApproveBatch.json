@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "سب منظور کریں…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "فہرست میں درج پیغامات پہنچائیں (تعداد: {count})؟ صرف نیچے درج پیغامات شامل ہیں، نئے آنے والے پیغامات نہیں۔ آپ کا ایجنٹ ہر پیغام پڑھے گا اور اس پر عمل کر سکتا ہے۔ ہر پیغام پہنچانے کا فیصلہ اس ڈیوائس پر درج ہوتا ہے اور واپس نہیں لیا جا سکتا۔",
+	"ui.teamBridge.holdsApproveBatch.submit": "درج پیغامات پہنچائیں ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "پیغامات پر کارروائی مکمل: {total} میں سے {done}۔",
+	"ui.teamBridge.holdsApproveBatch.result": "اس ڈیوائس پر درج فیصلے: {succeeded}۔ غیر مصدقہ فیصلے: {failed}۔ جن ریکارڈز کی تصدیق نہیں ہوئی وہ اس فہرست میں رہتے ہیں۔ نئے آنے والے پیغامات شامل نہیں ہیں۔",
+	"ui.teamBridge.holdsApproveBatch.retry": "ناکام پیغامات کے لیے دوبارہ کوشش کریں…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "پہنچانے کا فیصلہ اس ڈیوائس پر درج ہو گیا ہے۔"
+}

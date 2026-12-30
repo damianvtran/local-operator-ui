@@ -166,6 +166,11 @@ export class CompositeBridge {
 		return this.stream?.generation ?? null;
 	}
 
+	/** Whether this bridge currently owns an active frame subscription on `webContentsId`. */
+	isSubscribed(webContentsId: number): boolean {
+		return this.stream !== null && this.stream.webContentsId === webContentsId;
+	}
+
 	/**
 	 * Reconcile with the registry. Called before every layout pass and on every
 	 * epoch bump; cheap when nothing changed.

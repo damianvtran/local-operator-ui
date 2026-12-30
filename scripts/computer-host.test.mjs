@@ -512,6 +512,90 @@ test("macOS staging verifies codesign + cdhash atomically and rejects tampered b
 	}
 });
 
+test("Linux staging copies the bundled binary to the per-user path and restages on version or digest change", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const bundled = join(
+				dir,
+				"resources",
+				"computer",
+				"local-operator-computer",
+			);
+			mkdirSync(dirname(bundled), { recursive: true });
+			writeFileSync(bundled, "#!/bin/sh\necho v1\n");
+			chmodSync(bundled, 0o755);
+			const homeDir = join(dir, "home");
+			const expectedStaged = join(
+				homeDir,
+				".local",
+				"share",
+				"lop",
+				"computer",
+				"local-operator-computer",
+			);
+
+			const staged1 = host.stageLinuxCompanion({
+				bundledPath: bundled,
+				appVersion: "0.83.12",
+				home: homeDir,
+			});
+			assert.equal(staged1.updated, true);
+			assert.equal(staged1.stagedPath, expectedStaged);
+			assert.equal(
+				readFileSync(staged1.stagedPath, "utf8"),
+				"#!/bin/sh\necho v1\n",
+			);
+			assert.ok(
+				(statSync(staged1.stagedPath).mode & 0o111) !== 0,
+				"staged binary must be executable",
+			);
+
+			// Same binary and app version: no redundant re-copy.
+			const staged2 = host.stageLinuxCompanion({
+				bundledPath: bundled,
+				appVersion: "0.83.12",
+				home: homeDir,
+			});
+			assert.equal(staged2.updated, false);
+
+			// A new app version restages even when the bytes are identical.
+			const staged3 = host.stageLinuxCompanion({
+				bundledPath: bundled,
+				appVersion: "0.83.13",
+				home: homeDir,
+			});
+			assert.equal(staged3.updated, true);
+
+			// Changed bundled bytes restage under the same app version.
+			writeFileSync(bundled, "#!/bin/sh\necho v2\n");
+			const staged4 = host.stageLinuxCompanion({
+				bundledPath: bundled,
+				appVersion: "0.83.13",
+				home: homeDir,
+			});
+			assert.equal(staged4.updated, true);
+			assert.equal(
+				readFileSync(staged4.stagedPath, "utf8"),
+				"#!/bin/sh\necho v2\n",
+			);
+
+			// Missing bundled binary refuses instead of leaving a stale copy behind.
+			assert.throws(
+				() =>
+					host.stageLinuxCompanion({
+						bundledPath: join(dir, "missing"),
+						appVersion: "0.83.13",
+						home: homeDir,
+					}),
+				/not found/,
+			);
+		});
+	} finally {
+		cleanup();
+	}
+});
+
 test("ComputerHostManager enforces private control-key isolation, never leaks controlKey, and preserves V7/V13 on voice relay", async () => {
 	const { host, cleanup } = await loadModules();
 	let companionServer = null;
@@ -6694,6 +6778,7 @@ async function startLiveRound2Harness(host, dir, bearer, options = {}) {
 			}
 			if (req.url === "/voice/toggle") {
 				h.voiceToggleCalls.push(params);
+				if (h.voiceToggleOverride?.(params, res)) return;
 				if (h.holdDisable && !params.enabled) {
 					h.holdDisable(() => reply(res, env, { enabled: false }));
 					return;
@@ -6953,6 +7038,9 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 			: {}),
 		...(options.assistantReplyTimeoutMs !== undefined
 			? { assistantReplyTimeoutMs: options.assistantReplyTimeoutMs }
+			: {}),
+		...(options.voiceLiveProbePressBudgetMs !== undefined
+			? { voiceLiveProbePressBudgetMs: options.voiceLiveProbePressBudgetMs }
 			: {}),
 		...(options.now ? { now: options.now } : {}),
 		log: {
@@ -7911,6 +7999,75 @@ test("Live feedback: voice_flow filtered stage records exact reason for filtered
 	});
 });
 
+test("Live voice: voice_flow traces the turn's first real activity once, and not before the turn outputs anything", async () => {
+	await withRoutedMic(async (h) => {
+		const binding = "synthetic-first-activity";
+		const conn = await h.startLive(binding);
+		const sse = [];
+		h.holdAnswer = (res) => sse.push(res);
+		const prefix = "[computer] voice_flow ";
+		const rows = () =>
+			h.info
+				.filter((line) => line.startsWith(prefix))
+				.map((line) => JSON.parse(line.slice(prefix.length)));
+		const frame = (payload) =>
+			`data: ${JSON.stringify({ type: "event", payload })}\n\n`;
+
+		conn.sendJson({ type: "status", state: "speech_detected", episode_id: 31 });
+		conn.sendJson({ type: "status", state: "verifying", episode_id: 31 });
+		conn.sendJson({
+			type: "transcript.admitted",
+			episode_id: 31,
+			segment_seq: 1,
+			text: "Open Slack.",
+			admission: { admitted: true },
+		});
+		await waitUntil(() => h.cues().includes("working"), 5_000, "working cue");
+		await waitUntil(() => sse.length >= 1, 5_000, "turn SSE observer attached");
+		await waitUntil(
+			() => rows().some((row) => row.stage === "first_hud"),
+			5_000,
+			"the local Thinking… fallback frame is displayed",
+		);
+		assert.equal(
+			rows().some((row) => row.stage === "first_activity"),
+			false,
+			"the local Thinking… frame is not turn activity",
+		);
+
+		// The turn's first streamed text: this is real activity from the run itself.
+		const stream = sse[0];
+		stream.write(
+			frame({
+				type: "message_update",
+				message: { role: "assistant", id: "call-1", content: "Slack is open." },
+				delta: "",
+			}),
+		);
+		await waitUntil(
+			() => rows().filter((row) => row.stage === "first_activity").length === 1,
+			5_000,
+			"first real activity traced",
+		);
+		stream.write(
+			frame({
+				type: "message_update",
+				message: {
+					role: "assistant",
+					id: "call-1",
+					content: "Slack is open. On #general.",
+				},
+				delta: "",
+			}),
+		);
+		await new Promise((r) => setTimeout(r, 100));
+		const activity = rows().filter((row) => row.stage === "first_activity");
+		assert.equal(activity.length, 1, "traced once per attempt");
+		assert.equal(activity[0].attempt, 1);
+		assert.equal(activity[0].episode_id, 31);
+	});
+});
+
 test("Live feedback: silent input failure discards without flushing or blaming Voice Lock", async () => {
 	await withRoutedMic(async (h, press) => {
 		const pressEvent = press();
@@ -8275,13 +8432,11 @@ test("Stage B M1: an unclaimed event cannot take ownership of a running capture"
 	});
 });
 
-test("Stage B D1: live probe outage or unsupported fails open to Stage A, while missing relay/session releases the press", async () => {
+test("Stage B D1: unknown or unsupported live support fails open to Stage A, while missing relay/session releases the press", async () => {
 	await withRoutedMic(async (h, press) => {
-		for (const failure of ["503", "reset", "unknown", "unsupported"]) {
+		for (const failure of ["unknown", "unsupported"]) {
 			h.reset();
 			h.probe = (res) => {
-				if (failure === "reset") return res.destroy();
-				if (failure === "503") res.writeHead(503);
 				res.end(
 					JSON.stringify({
 						result: {
@@ -8333,6 +8488,197 @@ test("Stage B D1: live probe outage or unsupported fails open to Stage A, while 
 		h.noRelay = false;
 		h.noSession = false;
 	});
+});
+
+test("Stage B D1: a routed press keeps live through a probe outage after retry, and logs the probe failure", async () => {
+	await withRoutedMic(async (h, press) => {
+		for (const failure of ["503", "403", "reset"]) {
+			h.reset();
+			h.wsConnections.length = 0;
+			h.streamRequests.length = 0;
+			let probeAttempts = 0;
+			h.probe = (res) => {
+				probeAttempts += 1;
+				if (failure === "reset") return res.destroy();
+				res.writeHead(Number(failure), {
+					"content-type": "application/json",
+				});
+				res.end(
+					JSON.stringify({
+						detail: failure === "403" ? "peer_uid_unknown" : "peer_uid_timeout",
+					}),
+				);
+			};
+			const event = press();
+			await waitUntil(
+				() =>
+					h.manager.getVoiceLockLiveState().mode === "live" &&
+					h.wsConnections.length === 1 &&
+					h.streamRequests.length === 1,
+				5_000,
+				`live kept after a probe outage (${failure})`,
+			);
+			assert.equal(probeAttempts, 2, `probe retried once on ${failure}`);
+			assert.equal(
+				h.voiceToggleCalls.length,
+				0,
+				`no Stage A downgrade on ${failure}`,
+			);
+			assert.ok(
+				h.warns.some(
+					(line) =>
+						line.includes("live voice probe failed (") &&
+						line.includes("keeping last known live=true"),
+				),
+				`probe failure is logged for ${failure}`,
+			);
+			await h.manager.toggleVoice({
+				enabled: false,
+				bindingId: event.binding_id,
+			});
+			await waitUntil(
+				() => h.manager.getVoiceLockLiveState().mode === "idle",
+				3_000,
+				`idle after stopping ${failure} live session`,
+			);
+		}
+		h.probe = null;
+	});
+});
+
+test("Stage B D1: a single transient 403 loopback peer-uid refusal on the live probe retries once and opens live", async () => {
+	await withRoutedMic(async (h, press) => {
+		let probeAttempts = 0;
+		h.probe = (res) => {
+			probeAttempts += 1;
+			if (probeAttempts === 1) {
+				// The daemon's peer-uid check could not see our socket's owner yet.
+				res.writeHead(403, { "content-type": "application/json" });
+				res.end(JSON.stringify({ detail: "peer_uid_unknown" }));
+				return;
+			}
+			res.writeHead(200, { "content-type": "application/json" });
+			res.end(JSON.stringify({ result: { voice_lock_live_supported: true } }));
+		};
+		const event = press();
+		await waitUntil(
+			() =>
+				h.manager.getVoiceLockLiveState().mode === "live" &&
+				h.wsConnections.length === 1 &&
+				h.streamRequests.length === 1,
+			5_000,
+			"live recovery after a 403 peer-uid refusal",
+		);
+		assert.equal(probeAttempts, 2);
+		assert.equal(h.voiceToggleCalls.length, 0, "no Stage A downgrade");
+		assert.equal(h.streamRequests[0]?.stream_mode, true);
+		await h.manager.toggleVoice({
+			enabled: false,
+			bindingId: event.binding_id,
+		});
+		await waitUntil(
+			() => h.manager.getVoiceLockLiveState().mode === "idle",
+			3_000,
+		);
+	});
+});
+
+test("Stage B D1: a routed press whose probe failed with no live reading falls back to Stage A with a warning and a retry note", async () => {
+	await withRoutedMic(async (h, press) => {
+		let probeAttempts = 0;
+		h.probe = (res) => {
+			probeAttempts += 1;
+			res.writeHead(503, { "content-type": "application/json" });
+			res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+		};
+		press();
+		await waitUntil(
+			() =>
+				h.voiceToggleCalls.some(
+					(p) => p.enabled === true && p.stream_mode === false,
+				),
+			5_000,
+			"Stage A fallback after a probe outage with no live reading",
+		);
+		assert.ok(probeAttempts >= 2, "the probe retried before giving up");
+		assert.equal(h.wsConnections.length, 0);
+		assert.equal(h.manager.getVoiceLockLiveState().mode, "stage_a_fallback");
+		assert.ok(
+			h.warns.some(
+				(line) =>
+					line.includes("live voice probe failed (http_503)") &&
+					line.includes("keeping last known live=false"),
+			),
+			"the probe failure is logged",
+		);
+		assert.ok(
+			h.warns.some((line) =>
+				line.includes(
+					"routed voice press falling back to Stage A (live probe failed: http_503)",
+				),
+			),
+			"the Stage A fallback decision is logged",
+		);
+		await waitUntil(
+			() =>
+				h.cueCalls.some(
+					(c) => c.cue === "refused" && c.code === "live_unavailable",
+				),
+			3_000,
+			"a retry note is posted instead of dropping the press silently",
+		);
+	}, false);
+});
+
+test("Stage B D1: back-to-back routed downgrade presses each post live_unavailable (not throttled)", async () => {
+	await withRoutedMic(async (h, press) => {
+		h.probe = (res) => {
+			res.writeHead(503, { "content-type": "application/json" });
+			res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+		};
+		const retryNotes = () =>
+			h.cueCalls.filter(
+				(c) => c.cue === "refused" && c.code === "live_unavailable",
+			);
+		const first = press();
+		await waitUntil(
+			() =>
+				h.manager.getVoiceLockLiveState().mode === "stage_a_fallback" &&
+				retryNotes().length === 1,
+			5_000,
+			"first downgrade press cues live_unavailable",
+		);
+		const firstNoteAt = h.manager.voiceOutcomeNoteAtMs;
+		await h.manager.toggleVoice({
+			enabled: false,
+			bindingId: first.binding_id,
+		});
+		await waitUntil(
+			() => h.manager.getVoiceLockLiveState().mode === "idle",
+			3_000,
+			"idle after the first downgrade press",
+		);
+
+		// A second press right away: the default 8 s note throttle would swallow its cue.
+		const second = press();
+		await waitUntil(
+			() => retryNotes().length === 2,
+			5_000,
+			"a second immediate downgrade press cues live_unavailable too",
+		);
+		assert.ok(
+			Date.now() - firstNoteAt < 8_000,
+			"both notes landed inside the 8 s throttle window",
+		);
+		await h.manager.toggleVoice({
+			enabled: false,
+			bindingId: second.binding_id,
+		});
+		await waitUntil(
+			() => h.manager.getVoiceLockLiveState().mode === "idle",
+			3_000,
+		);
+	}, false);
 });
 
 test("Stage B D1: single transient 503 or socket reset on live probe retries once and opens Live instead of downgrading to Stage A", async () => {
@@ -8497,6 +8843,8 @@ test("Stage B D1: caller cancel/revoke during live probe or retry backoff aborts
 			assert.deepEqual(result, {
 				liveSupported: null,
 				activeSlotSessionId: null,
+				failure: "aborted",
+				routeAbsent: false,
 			});
 			assert.ok(
 				abortedAt > 0 && abortReturnMs < 80,
@@ -8634,6 +8982,249 @@ test("Stage B D1: refreshVoiceLiveSupport and enableVoice use short retry backof
 						probeCalls === callsBeforeEnable + 3,
 					2_000,
 					"background recovery runs 3s after enableVoice null probe",
+				);
+			} finally {
+				await h.close();
+			}
+		});
+	} finally {
+		cleanup();
+	}
+});
+
+test("Stage B D1: a transient 404 on the live probe keeps the last reading and short-retries instead of pinning the 60s TTL, while a press still selects Stage A", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			let nowMs = 2_000_000;
+			let probeCalls = 0;
+			let probeMode = "live";
+			const h = await startLiveRound2Harness(host, dir, "probe-404", {
+				now: () => nowMs,
+			});
+			try {
+				h.probe = (res) => {
+					probeCalls += 1;
+					if (probeMode === "404") {
+						res.writeHead(404, { "content-type": "application/json" });
+						res.end(JSON.stringify({ detail: "not_found" }));
+						return;
+					}
+					res.writeHead(200, { "content-type": "application/json" });
+					res.end(
+						JSON.stringify({
+							result: { voice_lock_live_supported: true },
+						}),
+					);
+				};
+
+				assert.equal(await h.manager.start(), true);
+				await waitUntil(
+					() => h.eventPolls.some((p) => p.host_voice_routing === true),
+					2_000,
+					"initial live declaration",
+				);
+				assert.equal(probeCalls, 1);
+
+				// 1. Daemon mid-restart: past the 60 s TTL the probe answers 404. Not a live verdict:
+				// keep the last reading, do not flip the declaration, retry in 3 s not 60 s.
+				probeMode = "404";
+				nowMs += 60_000;
+				const pollsBefore404 = h.eventPolls.length;
+				h.manager.refreshVoiceLiveSupport();
+				assert.ok(h.manager.voiceLiveProbeInFlight);
+				await waitUntil(
+					() => !h.manager.voiceLiveProbeInFlight && probeCalls === 2,
+					2_000,
+					"404 background probe completes without retrying",
+				);
+				assert.equal(probeCalls, 2, "404 is not retried");
+				assert.equal(
+					h.manager.voiceLiveSupported,
+					true,
+					"a 404 keeps the last known live reading",
+				);
+				assert.equal(
+					h.manager.voiceLiveProbeNextAllowedAtMs,
+					nowMs + 3_000,
+					"404 uses the 3 s retry, not the 60 s TTL",
+				);
+				assert.equal(
+					h.eventPolls
+						.slice(pollsBefore404)
+						.some((p) => p.host_voice_routing === false),
+					false,
+					"a transient 404 never flips host_voice_routing to false",
+				);
+
+				// 2. Still suppressed inside the 3 s retry window, retried right after it.
+				probeMode = "live";
+				nowMs += 2_999;
+				h.manager.refreshVoiceLiveSupport();
+				assert.equal(h.manager.voiceLiveProbeInFlight, null);
+				assert.equal(probeCalls, 2);
+				nowMs += 1;
+				h.manager.refreshVoiceLiveSupport();
+				await waitUntil(
+					() => !h.manager.voiceLiveProbeInFlight && probeCalls === 3,
+					2_000,
+					"probe re-runs 3 s after the 404",
+				);
+				assert.equal(h.manager.voiceLiveSupported, true);
+				assert.equal(
+					h.manager.voiceLiveProbeNextAllowedAtMs,
+					nowMs + 60_000,
+					"a definite reading still earns the full TTL",
+				);
+
+				// 3. A routed press against a missing route still lands in Stage A: no live dial,
+				// no failed-hand-off retry note, and the probe cooldown stays on the short retry.
+				probeMode = "404";
+				const warnsBeforePress = h.warns.length;
+				const cuesBeforePress = h.cueCalls.length;
+				const wsBeforePress = h.wsConnections.length;
+				h.pushEvent({
+					kind: "voice_toggle",
+					enabled: true,
+					binding_id: "probe-404-press",
+					request_id: "22222222-2222-4222-8222-000000000001",
+				});
+				await waitUntil(
+					() =>
+						h.voiceToggleCalls.some(
+							(p) => p.enabled === true && p.stream_mode === false,
+						),
+					5_000,
+					"a 404 on the press probe still selects Stage A",
+				);
+				assert.equal(h.wsConnections.length, wsBeforePress, "no live WS dial");
+				assert.ok(
+					h.warns
+						.slice(warnsBeforePress)
+						.some((line) =>
+							line.includes(
+								"routed voice press falling back to Stage A (daemon has no desktop voice route)",
+							),
+						),
+					"the missing-route fallback is logged",
+				);
+				assert.equal(
+					h.cueCalls
+						.slice(cuesBeforePress)
+						.some((c) => c.cue === "refused" && c.code === "live_unavailable"),
+					false,
+					"a missing route is not a failed hand-off note",
+				);
+				assert.equal(
+					h.manager.voiceLiveProbeNextAllowedAtMs,
+					nowMs + 3_000,
+					"the press probe result also uses the 3 s retry",
+				);
+				await h.manager.toggleVoice({
+					enabled: false,
+					bindingId: "probe-404-press",
+				});
+				await waitUntil(
+					() => h.manager.getVoiceLockLiveState().mode === "idle",
+					3_000,
+				);
+			} finally {
+				await h.close();
+			}
+		});
+	} finally {
+		cleanup();
+	}
+});
+
+test("Stage B D1: a routed press never waits out a slow live probe — the cached reading decides and the probe revalidates in the background", async () => {
+	const { host, cleanup } = await loadModules();
+	try {
+		await withTempDir(async (dir) => {
+			const nowMs = 3_000_000;
+			let probeCalls = 0;
+			let stalledProbe = null;
+			const h = await startLiveRound2Harness(host, dir, "press-probe-budget", {
+				now: () => nowMs,
+				voiceLiveProbePressBudgetMs: 60,
+			});
+			try {
+				assert.equal(await h.manager.start(), true);
+				await waitUntil(
+					() => h.eventPolls.some((p) => p.host_voice_routing === true),
+					2_000,
+					"initial live declaration",
+				);
+				assert.equal(h.manager.voiceLiveSupported, true);
+
+				// The daemon stalls on the probe, as under host load where the probe ran out
+				// its full 2 x 3 s timeout: the 2026-12-29 14:19 press waited 6.256 s before
+				// the live stream even began. The press must not wait it out.
+				h.probe = (res) => {
+					probeCalls += 1;
+					if (probeCalls === 1) {
+						stalledProbe = res;
+						return;
+					}
+					res.writeHead(503, { "content-type": "application/json" });
+					res.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+				};
+				const pressedAt = performance.now();
+				h.pushEvent({
+					kind: "voice_toggle",
+					enabled: true,
+					binding_id: "probe-budget-press",
+					request_id: "33333333-3333-4333-8333-000000000001",
+				});
+				await waitUntil(
+					() =>
+						h.manager.getVoiceLockLiveState().mode === "live" &&
+						h.wsConnections.length === 1,
+					5_000,
+					"live session starts on the cached reading",
+				);
+				const pressMs = performance.now() - pressedAt;
+				assert.ok(
+					pressMs < 1_500,
+					`press reached the live stream in ${Math.round(pressMs)} ms, not the probe timeout`,
+				);
+				assert.equal(probeCalls, 1, "the stalled probe is still the same one");
+				assert.equal(h.voiceToggleCalls.length, 0, "no Stage A downgrade");
+				assert.ok(
+					h.warns.some((line) =>
+						line.includes("live voice probe still pending after"),
+					),
+					"the budget expiry is logged",
+				);
+
+				// The same probe still lands: its transient refusal retries once and the
+				// failure keeps the last known live reading (PR #2787 invariant).
+				stalledProbe.writeHead(503, { "content-type": "application/json" });
+				stalledProbe.end(JSON.stringify({ detail: "peer_uid_timeout" }));
+				await waitUntil(
+					() =>
+						h.warns.some(
+							(line) =>
+								line.includes("live voice probe failed (http_503)") &&
+								line.includes("keeping last known live=true"),
+						),
+					2_000,
+					"the background probe logs its failure",
+				);
+				assert.equal(probeCalls, 2, "the background probe still retried once");
+				assert.equal(h.manager.voiceLiveSupported, true);
+				assert.equal(
+					h.manager.voiceLiveProbeNextAllowedAtMs,
+					nowMs + 3_000,
+					"the failed background probe uses the 3 s retry, not the 60 s TTL",
+				);
+				await h.manager.toggleVoice({
+					enabled: false,
+					bindingId: "probe-budget-press",
+				});
+				await waitUntil(
+					() => h.manager.getVoiceLockLiveState().mode === "idle",
+					3_000,
 				);
 			} finally {
 				await h.close();
@@ -12252,6 +12843,38 @@ test("Voice cold start: unknown live support fails open smoothly to Stage A with
 		assert.deepEqual(h.wsConnections, []);
 		assert.deepEqual(h.notices, []);
 		assert.deepEqual(h.cueCalls, []);
+	});
+});
+
+test("Voice cold start: a live hand-off whose Stage A fallback also fails posts a retry note instead of staying silent", async () => {
+	await withRoutedMic(async (h) => {
+		h.voiceToggleOverride = (params, res) => {
+			if (params.enabled === false) return false;
+			res.writeHead(500, { "content-type": "application/json" });
+			res.end(
+				JSON.stringify({
+					ok: false,
+					error: { code: "synthetic_refused", message: "synthetic" },
+				}),
+			);
+			return true;
+		};
+		h.manager.createWebSocket = () => {
+			throw new Error("synthetic startup transport failure");
+		};
+		const result = await h.manager.toggleVoice({
+			enabled: true,
+			bindingId: "handoff-failed",
+		});
+		assert.equal(result.enabled, false);
+		await waitUntil(
+			() =>
+				h.cueCalls.some(
+					(c) => c.cue === "refused" && c.code === "live_unavailable",
+				),
+			3_000,
+			"retry note posted when neither live nor Stage A comes up",
+		);
 	});
 });
 

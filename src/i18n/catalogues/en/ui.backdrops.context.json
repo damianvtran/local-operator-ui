@@ -1,0 +1,144 @@
+{
+	"ui.backdrops.title": {
+		"role": "Appearance setting and dialog title",
+		"note": "Decorative media or generated effects behind chat text.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.description": {
+		"role": "Settings row description",
+		"note": "Only this app profile on this computer changes.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.target": {
+		"role": "Select label",
+		"note": "Where the user wants this background to appear.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.sidebar": {
+		"role": "Target option",
+		"note": "Navigation column beside the chat.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.chat": {
+		"role": "Target option",
+		"note": "Chats after the first message, including existing conversations.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.both": {
+		"role": "Checkbox",
+		"note": "Checking replaces the backgrounds on both chat screens.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.source": {
+		"role": "Select label",
+		"note": "Kind of background to use.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.theme": {
+		"role": "Background option",
+		"note": "Use the theme’s own effect, if any. This also resets overrides.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.off": {
+		"role": "Background option",
+		"note": "Turn off backgrounds, including built-in theme effects.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.media": {
+		"role": "Background option",
+		"note": "Also includes animated GIFs.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.rain": {
+		"role": "Background option",
+		"note": "Falling characters inspired by the Matrix theme. Keep Matrix as the theme name.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.stars": {
+		"role": "Background option",
+		"note": "An animation of slowly moving stars.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.custom": {
+		"role": "Background option",
+		"note": "An effect described by user-supplied JSON.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.choose": {
+		"role": "Button",
+		"note": "Opens the local file picker.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.formats": {
+		"role": "File picker hint",
+		"note": "Keep file format names unchanged.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.invalid_file": {
+		"role": "Validation error",
+		"note": "The file is unsupported, corrupt or too large.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.tile": {
+		"role": "Checkbox",
+		"note": "Tile the image in both directions instead of stretching it to cover the area.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.visibility": {
+		"role": "Slider label",
+		"note": "How strongly the background shows through. 100% displays it at full strength.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.schema": {
+		"role": "Text area label",
+		"note": "JSON is a file format. Keep the acronym.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.schema_hint": {
+		"role": "JSON editor guidance",
+		"note": "Keep the exact JSON names type, rain, stars, speed, density, size, color, #RRGGBB and characters in English.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.invalid_schema": {
+		"role": "Validation error",
+		"note": "Invalid settings cannot be applied.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.apply": {
+		"role": "Button",
+		"note": "Save the selected background for the chosen screens.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.save_failed": {
+		"role": "Save error",
+		"note": "The previous background is unchanged.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.preview": {
+		"role": "Preview section heading",
+		"note": "Two previews show how the same background looks behind text on light and dark themes.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.active_theme": {
+		"role": "Preview option",
+		"note": "The user’s actual palette, including custom colors and contrast adjustments.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.readability": {
+		"role": "High visibility hint",
+		"note": "Describes reducing the intensity of the backdrop, not of the text.",
+		"tone": "Plain, concise sentence case."
+	},
+	"ui.backdrops.use_media": {
+		"role": "Action for an image or video in a chat. Opens a preview.",
+		"tone": "Concise sentence case."
+	},
+	"ui.backdrops.review": {
+		"role": "Button to preview the background proposed by an agent before applying it.",
+		"tone": "Concise sentence case."
+	},
+	"ui.backdrops.applied": {
+		"role": "Confirmation after applying a background from a conversation.",
+		"tone": "Concise sentence case."
+	}
+}

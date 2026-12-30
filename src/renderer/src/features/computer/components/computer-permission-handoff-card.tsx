@@ -17,6 +17,9 @@ import {
 	type ComputerPermissionHandoffReason,
 	type ComputerPermissionName,
 	type ComputerPermissionsSnapshot,
+	type PermissionResolutionOptions,
+	permissionSatisfied,
+	resolvePermissionState,
 	sanitizeComputerPermissionHandoffDetails,
 } from "../../../../../shared/computer-use";
 import { rendererPlatform } from "../../../mini-view/renderer-platform";
@@ -26,6 +29,7 @@ const VALID_PERMISSIONS = new Set<ComputerPermissionName>([
 	"screen_recording",
 	"microphone",
 	"input",
+	"device_control",
 ]);
 
 /**
@@ -37,6 +41,7 @@ const MACOS_DRAG_PERMISSIONS = new Set<ComputerPermissionName>([
 	"accessibility",
 	"screen_recording",
 	"input",
+	"device_control",
 ]);
 
 const LIVE_PERMISSION_POLL_MS = 1_500;
@@ -107,9 +112,12 @@ export function normalizeRequiredPermissions(
 export function computeMissingPermissions(
 	required: readonly ComputerPermissionName[],
 	permissions: Partial<ComputerPermissionsSnapshot> | null | undefined,
+	options: PermissionResolutionOptions = {},
 ): ComputerPermissionName[] {
 	if (!permissions) return [...required];
-	return required.filter((perm) => permissions[perm] !== "granted");
+	return required.filter(
+		(perm) => !permissionSatisfied(perm, permissions, options),
+	);
 }
 
 /**
@@ -168,6 +176,8 @@ export function localizedPermissionName(
 			return t("ui.computer.permissions.name.microphone");
 		case "input":
 			return t("ui.computer.permissions.name.input");
+		case "device_control":
+			return t("ui.computer.permissions.name.device_control");
 	}
 }
 
@@ -255,16 +265,28 @@ export const ComputerPermissionHandoffCard: FC<
 	const deviceControlPane =
 		effectivePlatform === "darwin" &&
 		globalThis.window?.api?.computer?.usesDeviceControlPane === true;
+	// macOS 27.3+: the Accessibility grant alone is not enough; the all-applications
+	// `device_control` grant governs synthetic input (and is what the companion gates on).
+	const deviceControlRequired =
+		effectivePlatform === "darwin" &&
+		globalThis.window?.api?.computer?.requiresDeviceControlGrant === true;
 
 	const missingPermissions = useMemo(() => {
 		if (permissions) {
-			return computeMissingPermissions(requiredPermissions, permissions);
+			return computeMissingPermissions(requiredPermissions, permissions, {
+				deviceControlRequired,
+			});
 		}
 		if (Array.isArray(initialMissingPermissions)) {
 			return initialMissingPermissions;
 		}
 		return requiredPermissions;
-	}, [initialMissingPermissions, permissions, requiredPermissions]);
+	}, [
+		deviceControlRequired,
+		initialMissingPermissions,
+		permissions,
+		requiredPermissions,
+	]);
 
 	const isReady = missingPermissions.length === 0;
 	const firstMissing = missingPermissions[0] ?? null;
@@ -278,7 +300,11 @@ export const ComputerPermissionHandoffCard: FC<
 				status?.running === true &&
 					status.available &&
 					normalizeCardPlatform(status.platform) === "darwin" &&
-					status.permissions?.accessibility === "denied" &&
+					resolvePermissionState("accessibility", status.permissions, {
+						deviceControlRequired:
+							globalThis.window?.api?.computer?.requiresDeviceControlGrant ===
+							true,
+					}) === "denied" &&
 					Array.isArray(status.capabilities) &&
 					status.capabilities.includes("accessibility_repair"),
 			);
@@ -370,7 +396,9 @@ export const ComputerPermissionHandoffCard: FC<
 			}
 			const nextMissing =
 				res.permissions && Object.keys(res.permissions).length > 0
-					? computeMissingPermissions(requested, res.permissions)
+					? computeMissingPermissions(requested, res.permissions, {
+							deviceControlRequired,
+						})
 					: res.missingPermissions;
 			const refusal = resolvePermissionCardError(res);
 
@@ -443,7 +471,9 @@ export const ComputerPermissionHandoffCard: FC<
 		!settingUpScreenshots &&
 		effectivePlatform === "darwin" &&
 		firstMissing === "accessibility" &&
-		permissions?.accessibility === "denied" &&
+		resolvePermissionState("accessibility", permissions, {
+			deviceControlRequired,
+		}) === "denied" &&
 		hasRepairGuide;
 	const missingName = firstMissing
 		? localizedPermissionName(firstMissing, deviceControlPane)
@@ -504,7 +534,9 @@ export const ComputerPermissionHandoffCard: FC<
 
 			{embedded && !paused && (
 				<p className="max-w-2xl text-body-sm text-ink-muted">
-					{permissions?.accessibility === "granted"
+					{resolvePermissionState("accessibility", permissions, {
+						deviceControlRequired,
+					}) === "granted"
 						? t("ui.computer.settings.permissions.granted")
 						: t("ui.computer.settings.permissions.description")}
 				</p>

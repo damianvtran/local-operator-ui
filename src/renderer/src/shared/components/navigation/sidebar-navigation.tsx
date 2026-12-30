@@ -54,6 +54,7 @@ import type { ChatTarget } from "@shared/api/local-operator/profile-hooks";
 import { useProfileProposals } from "@shared/api/local-operator/profile-proposal-hooks";
 import { totalPendingProposals } from "@shared/api/local-operator/profile-proposals";
 import { useSidebarLayout } from "@shared/api/local-operator/sidebar-layout";
+import { WorkspaceBackdrop } from "@shared/components/backdrop";
 import { useSidebarFrame } from "@shared/components/common/chat-layout";
 import { KeyboardShortcut } from "@shared/components/common/keyboard-shortcut";
 import { UpdateFootIcon } from "@shared/components/common/update-foot-icon";
@@ -96,6 +97,7 @@ import {
 	CATALOGUE_HEAD_PAGE,
 	LEGACY_CATALOGUE_PAGE,
 	type SidebarCallout,
+	selectInitialCataloguePending,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
 import { useUiPreferencesStore } from "@shared/store/ui-preferences-store";
@@ -443,9 +445,17 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * The route itself stays on the capability, deliberately: see the note at the route
 	 * in `app.tsx` for why leaving your last network must not eject you from the tab.
 	 */
+	const catalogueReady = desktopFeatureEnabled(
+		capabilities.data,
+		"session_catalogue",
+		2,
+	);
+	const initialPending = useCanonicalSessionsStore(
+		(state) => catalogueReady && selectInitialCataloguePending(state),
+	);
 	const meshPaired =
 		desktopFeatureState(capabilities.data, "peers") === "enabled";
-	const meshMembership = useMeshMembership(meshPaired);
+	const meshMembership = useMeshMembership(meshPaired && !initialPending);
 	/*
 	 * THE MESH ROW'S BADGE NUMBER — the mesh's counterpart of the Browser row's
 	 * approvals count, and the ONE mesh-family read this column POLLS.
@@ -2003,11 +2013,6 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 	 * at every window width, so the glyph never depends on a viewport threshold.
 	 */
 	const isMac = navigator.platform.toUpperCase().indexOf("MAC") >= 0;
-	const catalogueReady = desktopFeatureEnabled(
-		capabilities.data,
-		"session_catalogue",
-		2,
-	);
 	// Once Send reserves the conversation row, the launcher is no longer
 	// the current destination, even while create still has no session id.
 	const untargetedDraft = useCanonicalSessionsStore(
@@ -2335,8 +2340,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 				 * conditional on the shell route opting into `flushTop`, which is the
 				 * opt-in the panel contract removed.
 				 */
-				className="panel-top-pad group/sidebar flex h-full min-h-0 flex-col items-center bg-surface"
+				className="panel-top-pad group/sidebar relative isolate flex h-full min-h-0 flex-col items-center bg-surface"
 			>
+				<WorkspaceBackdrop target="sidebar" />
 				<StripFeedKeeper />
 				<ul className="flex flex-col items-center gap-1">
 					<li>
@@ -2419,8 +2425,9 @@ export const SidebarNavigation: FC<SidebarNavigationProps> = () => {
 		<div
 			data-sidebar-shell=""
 			data-glass-region="sidebar"
-			className="panel-top-pad group/sidebar flex h-full min-h-0 flex-col overflow-hidden bg-surface"
+			className="panel-top-pad group/sidebar relative isolate flex h-full min-h-0 flex-col overflow-hidden bg-surface"
 		>
+			<WorkspaceBackdrop target="sidebar" />
 			{/*
 			 * New chat stays outside the draggable scroller but uses the same row gap.
 			 * `pb-2` is the group's bottom step; the body below adds the rest of

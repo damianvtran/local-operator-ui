@@ -957,32 +957,90 @@ export function holdDecideProof(
 
 /** A human confirms this closed set, never the live list. Copies are essential:
  * a refresh or a new arrival must not replace the record/proof consent covered.
- * Reuses the single-row body-hash Discard gates; it cannot arm Deliver or bind
- * an unread receipt.
+ * The entry carries only a proof the single-row gates arm for its word:
+ * Discard accepts a body-hash (or unread receipt) proof; Deliver accepts ONLY a
+ * hash bound to the shown body with nothing hidden in it.
  */
-export type DiscardSnapshotEntry = { item: HoldItem; proof: HoldProof };
+export type HoldSnapshotEntry = { item: HoldItem; proof: HoldProof };
+/** Former discard-only name; kept so existing callers and tests compile. */
+export type DiscardSnapshotEntry = HoldSnapshotEntry;
 
-export function captureDiscardSnapshot(
+/** Core's `decision_token` shape; a row without one cannot join a batch chunk. */
+const DECISION_TOKEN = /^decision-v1:[0-9a-f]{64}$/;
+
+export function hasValidDecisionToken(
+	item: Pick<HoldItem, "decision_token">,
+): boolean {
+	return (
+		typeof item.decision_token === "string" &&
+		DECISION_TOKEN.test(item.decision_token)
+	);
+}
+
+/** Minimal detail view the snapshot gates read; `message` is only consulted
+ * for Deliver's hidden-character check (the same rule `holdRowProofs` uses). */
+type SnapshotDetail = {
+	state: "loading" | "unavailable" | "ready";
+	binding?: BodyBinding;
+	message?: { body?: string | null } | null;
+};
+
+/**
+ * Freeze the currently eligible holds for one bulk word. Reuses the exact
+ * single-row gates so a bulk action can never arm a row its row button does
+ * not:
+ * - Deliver requires `can_deliver`, a `shown` body binding, no hidden
+ *   characters, and only a `body_sha256` proof (never `hold_receipt`). When
+ *   `requireDecisionToken` is set (batch-capable core) tokenless rows are
+ *   excluded too — they would fail an atomic chunk.
+ * - Discard keeps the shipped body-hash/unread-receipt rules unchanged.
+ */
+export function captureHoldSnapshot(
+	word: HoldWord,
 	items: readonly HoldItem[],
-	detail: (item: HoldItem) => {
-		state: "loading" | "unavailable" | "ready";
-		binding?: BodyBinding;
-	},
+	detail: (item: HoldItem) => SnapshotDetail,
 	now?: number,
-): DiscardSnapshotEntry[] {
+	{ requireDecisionToken = false }: { requireDecisionToken?: boolean } = {},
+): HoldSnapshotEntry[] {
 	return sortHolds(items, now).flatMap((item) => {
 		if (!isActionableHold(item, now)) return [];
+		if (requireDecisionToken && !hasValidDecisionToken(item)) return [];
 		const found = detail(item);
 		if (found.state !== "ready" || !found.binding) return [];
 		const binding = found.binding;
 		const affordance = holdAffordance(item, now);
-		const discard = armedWords(affordance, binding, false).discard;
-		const proof = holdDecideProof("discard", {
-			armed: { deliver: false, discard },
-			binding,
-		});
+		if (word === "discard") {
+			const discard = armedWords(affordance, binding, false).discard;
+			const proof = holdDecideProof("discard", {
+				armed: { deliver: false, discard },
+				binding,
+			});
+			return proof ? [{ item: { ...item }, proof: { ...proof } }] : [];
+		}
+		const hidden = hasHiddenCharacters(found.message?.body);
+		const armed = armedWords(affordance, binding, true, hidden);
+		const proof = holdDecideProof("deliver", { armed, binding });
 		return proof ? [{ item: { ...item }, proof: { ...proof } }] : [];
 	});
+}
+
+/** Frozen Discard selection (the shipped Dismiss all snapshot). */
+export function captureDiscardSnapshot(
+	items: readonly HoldItem[],
+	detail: (item: HoldItem) => SnapshotDetail,
+	now?: number,
+): HoldSnapshotEntry[] {
+	return captureHoldSnapshot("discard", items, detail, now);
+}
+
+/** Frozen Deliver selection (Approve all): deliverable NOW, body-hash bound. */
+export function captureApproveSnapshot(
+	items: readonly HoldItem[],
+	detail: (item: HoldItem) => SnapshotDetail,
+	now?: number,
+	options: { requireDecisionToken?: boolean } = {},
+): HoldSnapshotEntry[] {
+	return captureHoldSnapshot("deliver", items, detail, now, options);
 }
 
 const MESSAGE_ID_PREFIX = /^(?:bcmsg|bmsg)_/;

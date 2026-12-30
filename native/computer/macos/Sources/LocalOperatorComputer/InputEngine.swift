@@ -4,15 +4,34 @@ import CoreGraphics
 import Foundation
 import ComputerCore
 
+/// Lock-protected PID box for the active Secure Input keyboard destination.
+final class LockedPID: @unchecked Sendable {
+    private let lock = NSLock()
+    private var value: pid_t?
+
+    init(_ value: pid_t? = nil) { self.value = value }
+
+    var current: pid_t? {
+        get { lock.withLock { value } }
+        set { lock.withLock { value = newValue } }
+    }
+}
+
 /// Synthesizes low-level desktop mouse and keyboard input via CoreGraphics (`CGEventPost`,
 /// `CGEventPostToPid`, `CGEventKeyboardSetUnicodeString`) while enforcing:
 /// - Active `input` or semantic-only `background` lease (verified before EVERY action)
 /// - Fail-closed `PolicyEngine` target & frontmost-app check
-/// - `IsSecureEventInputEnabled()` & `AXSecureTextField` refusal before any typing/key/paste
+/// - Secure Event Input: typing/key/paste borrow keyboard focus through `SecureInputFocus`
+///   (held key → payload → release) instead of refusing; failure is an immediate structured
+///   `secure_input_active` error. Read-only observation and capture are never SEI-gated.
 /// - Cooperative shared control via `PhysicalInputMonitor` + `SharedPointerCoordinator`
 ///   (all synthetic events carry `PhysicalInputMonitor.syntheticEventTag`; explicit `⌘.`,
 ///   HUD Stop/Esc, or `/interrupt` revokes leases immediately)
 /// - Clean release of any held modifiers/buttons on error or cancellation
+///
+/// Event synthesis intentionally stays on CoreGraphics (`CGEventPost` / `CGEventPostToPid`):
+/// the reference desktop app only reaches for IOHIDSystem (`IOHIDPostEvent`) when granted,
+/// and falls back to exactly this CGEvent path otherwise, so no HID-level path is required here.
 public final class InputEngine: @unchecked Sendable {
     private let policy: PolicyEngine
     private let leaseManager: LeaseManager
@@ -26,6 +45,11 @@ public final class InputEngine: @unchecked Sendable {
     private let focusEpoch: FocusEpochTracker
     private let destinationDiagnoser: (@Sendable (InputDestination, CGPoint?) -> AccessibilityEngine.InputDestinationResolution)?
     private let eventPoster: @Sendable (CGEvent) -> Void
+    /// Secure input focus borrow used for keyboard-class actions while SEI is active.
+    private let secureInputFocus: SecureInputFocus
+    /// Destination PID of the active Secure Input borrow: keyboard payload events go straight
+    /// to that process (`CGEventPostToPid`) while the held key keeps it in the secure context.
+    private let borrowedKeyboardDestination: LockedPID
     /// Token-optimal inline post-action screenshot encoding defaults (`1024` px longest edge,
     /// aligned 1:1 with Core's `IMAGE_INGEST_MAX_EDGE = 1024`, JPEG quality `0.78`), keeping
     /// model-visible pixel coordinates exact across inline shots without Core PIL downscaling
@@ -129,6 +153,7 @@ public final class InputEngine: @unchecked Sendable {
         cursorForLease: (@Sendable (LeaseInfo) -> AgentCursorOverlay?)? = nil,
         observations: AXDiffEngine? = nil,
         focusEpoch: FocusEpochTracker = FocusEpochTracker(),
+        secureInputProvider: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
         hudPassThrough: HUDPassThroughHook? = nil
     ) {
         self.policy = policy
@@ -145,7 +170,10 @@ public final class InputEngine: @unchecked Sendable {
         self.cursorForLease = cursorForLease ?? { _ in cursorOverlay }
         self.focusEpoch = focusEpoch
         self.destinationDiagnoser = nil
-        self.eventPoster = Self.tagAndPost
+        self.secureInputFocus = SecureInputFocus(dependencies: .init(isActive: secureInputProvider))
+        let destination = LockedPID()
+        self.borrowedKeyboardDestination = destination
+        self.eventPoster = { event in Self.tagAndPost(event, destination: destination.current) }
         self.hudPassThroughHook = hudPassThrough
     }
 
@@ -162,6 +190,7 @@ public final class InputEngine: @unchecked Sendable {
         focusEpoch: FocusEpochTracker = FocusEpochTracker(),
         destinationDiagnoser: (@Sendable (InputDestination, CGPoint?) -> AccessibilityEngine.InputDestinationResolution)?,
         eventPoster: @escaping @Sendable (CGEvent) -> Void,
+        secureInputFocus: SecureInputFocus? = nil,
         hudPassThrough: HUDPassThroughHook? = nil
     ) {
         self.policy = policy
@@ -179,6 +208,8 @@ public final class InputEngine: @unchecked Sendable {
         self.focusEpoch = focusEpoch
         self.destinationDiagnoser = destinationDiagnoser
         self.eventPoster = eventPoster
+        self.secureInputFocus = secureInputFocus ?? SecureInputFocus()
+        self.borrowedKeyboardDestination = LockedPID()
         self.hudPassThroughHook = hudPassThrough
     }
 
@@ -206,10 +237,38 @@ public final class InputEngine: @unchecked Sendable {
         return source
     }
 
-    /// Read-only Input / Accessibility synthesis capability check.
-    public func inputPermissionState() -> PermissionState {
-        // On macOS, CGEventPost requires Accessibility trust (`AXIsProcessTrusted()`).
-        AXIsProcessTrusted() ? .granted : .denied
+    /// Maps a desktop-input preflight block to the actionable API error. Without the
+    /// `CGPreflightPostEventAccess()` check a denial used to surface as a generic event failure.
+    /// Pane names are version-aware: macOS 27 renamed Accessibility to "Device Control and
+    /// Data Access", so naming the old pane would send users to a label that no longer exists.
+    static func desktopInputError(
+        for block: DesktopInputPolicy.DesktopInputBlock,
+        version: OperatingSystemVersion = ProcessInfo.processInfo.operatingSystemVersion
+    ) -> ComputerAPIError {
+        let pane = DesktopInputPolicy.controlPaneName(version)
+        switch block {
+        case .accessibilityRequired:
+            return ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "\(pane) permission is required to send desktop input.",
+                details: ["permission": .string("accessibility")]
+            )
+        case .deviceControlRequired:
+            return ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "\(pane) permission is required to send desktop input. Turn on Local Operator Computer in System Settings → Privacy & Security → \(pane), then try again.",
+                details: ["permission": .string("device_control")]
+            )
+        case .postEventBlocked:
+            return ComputerAPIError(
+                httpStatus: 403,
+                code: "permission_denied",
+                message: "macOS is blocking keyboard and mouse events. Allow Local Operator Computer in System Settings → Privacy & Security → \(pane), then try again.",
+                details: ["permission": .string("accessibility"), "reason": .string("post_event_blocked")]
+            )
+        }
     }
 
     /// Only release keys/buttons actually held by this lease. A semantic-only
@@ -360,7 +419,7 @@ public final class InputEngine: @unchecked Sendable {
     }
 
     /// Executes an ordered batch, stopping immediately on the first error and re-checking
-    /// lease validity, focus/policy, `PhysicalInputMonitor`, and `IsSecureEventInputEnabled()`
+    /// lease validity, focus/policy and `PhysicalInputMonitor`
     /// before EVERY action.
     public func executeBatch(
         context: AuthenticatedRequestContext,
@@ -503,13 +562,23 @@ public final class InputEngine: @unchecked Sendable {
         let target = try lease.dispatchTarget(requestedTarget)
         try lease.validateActions([action], observations: observations, requestedTarget: requestedTarget)
 
-        guard AXIsProcessTrusted() else {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "permission_denied",
-                message: "Accessibility permission is required to send desktop input.",
-                details: ["permission": .string("accessibility")]
-            )
+        // Preflight only what this action class needs: synthesis actions must satisfy the
+        // grants macOS enforces for `CGEventPost` (Accessibility trust incl. the macOS 27.3+
+        // all-applications "Device Control and Data Access" grant, plus post-event access);
+        // AX-only actions need Accessibility trust; observation-only waits need nothing.
+        // `postEventAccess` is a non-blocking cached probe (it round-trips tccd).
+        let requirement = DesktopInputPolicy.inputRequirement(for: action)
+        if requirement != .none {
+            let version = ProcessInfo.processInfo.operatingSystemVersion
+            let trust = SystemPermissionProbe.accessibilityTrust()
+            if let block = DesktopInputPolicy.desktopInputBlock(
+                trust: trust,
+                postEventAccess: requirement == .desktopInput ? SystemPermissionProbe.postEventAccess.value() : nil,
+                version: version,
+                requirement: requirement
+            ) {
+                throw Self.desktopInputError(for: block, version: version)
+            }
         }
 
         if action.isDirectPointerAction, lease.cursorScope != .desktop {
@@ -578,28 +647,13 @@ public final class InputEngine: @unchecked Sendable {
                 )
             }
         }
-        let isKeyboardAction: Bool
-        switch action {
-        case .type, .key, .pasteText, .axAction(_, _, .setValue, _):
-            isKeyboardAction = true
-        case let .axAction(obsId, ref, .press, _):
-            isKeyboardAction = observations?.menuControl(target: target, observationId: obsId, ref: ref) != nil
-        default:
-            isKeyboardAction = false
-        }
-
         // Check both lease target and current frontmost app (including its live window title
         // so sensitive System Settings panes are blocked even if opened mid-lease) against
-        // PolicyEngine + Secure Input.
-        let checkSecure = isKeyboardAction || lease.mode == .background
-        let secureEnabled = IsSecureEventInputEnabled()
-        let focusedSecure = checkSecure && axEngine.isFocusedElementSecure(target: target)
-
+        // PolicyEngine. Secure Event Input is not a policy refusal here: keyboard-class
+        // actions borrow secure-input keyboard focus in `performKeyboardAction` instead.
         let targetDecision = policy.evaluateInput(
             bundleId: target.appId,
             windowTitle: metadata?.title,
-            isSecureInputEnabled: checkSecure && secureEnabled,
-            isFocusedFieldSecure: focusedSecure,
             paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: target)
         )
         if case let .deny(code, message) = targetDecision {
@@ -613,8 +667,6 @@ public final class InputEngine: @unchecked Sendable {
             let frontDecision = policy.evaluateInput(
                 bundleId: frontmost,
                 windowTitle: frontTitle,
-                isSecureInputEnabled: checkSecure && secureEnabled,
-                isFocusedFieldSecure: focusedSecure,
                 paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: Target(appId: frontmost))
             )
             if case let .deny(code, message) = frontDecision {
@@ -934,12 +986,7 @@ public final class InputEngine: @unchecked Sendable {
             let typingPoint = typingAnchor?.point ?? (scope == .desktop ? lastCursorPoint(for: lease.leaseId) : nil)
             presentedAt = await show(typingAnchor, point: typingPoint, revalidateGeometry: false)
             try revalidate()
-            switch action {
-            case let .type(_, text): try await performType(input: input, text: text)
-            case let .key(_, keys, phase): try await performKey(input: input, keys: keys, phase: phase)
-            case let .pasteText(_, text, keys, _): try await performPasteText(input: input, text: text, keys: keys)
-            default: break
-            }
+            try await performKeyboardAction(input: input, action: action)
 
         case let .wait(_, durationMs):
             let waitAnchor = cursorForLease(lease).flatMap { _ in
@@ -1745,13 +1792,10 @@ public final class InputEngine: @unchecked Sendable {
 
             var stepsExecuted = 0
             for pt in samples {
-                // Re-check cancellation, lease, and Secure Input on EVERY drag sample so long drags
+                // Re-check cancellation and lease on EVERY drag sample so long drags
                 // yield immediately on user interrupt or stop!
                 try Task.checkCancellation()
                 _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-                if IsSecureEventInputEnabled() {
-                    throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input activated mid-drag.")
-                }
                 if let dragEv = CGEvent(mouseEventSource: source, mouseType: dragType, mouseCursorPosition: pt, mouseButton: cgBtn) {
                     dragEv.flags = modFlags
                     // Update the paired up under the same lock as the sample; an
@@ -1770,7 +1814,7 @@ public final class InputEngine: @unchecked Sendable {
                 if stepNs > 100_000_000 {
                     // Slice long per-step drag sleeps through `sleepCheckingLease` so physical user
                     // interrupts or lease revocations abort within <= 100 ms.
-                    try await sleepCheckingLease(lease: lease, durationNs: stepNs, checkSecureInput: true)
+                    try await sleepCheckingLease(lease: lease, durationNs: stepNs)
                 } else if stepNs > 0 {
                     try await Task.sleep(nanoseconds: stepNs)
                 }
@@ -1958,7 +2002,7 @@ public final class InputEngine: @unchecked Sendable {
 
     /// Splits a typed string into ordered segments isolating focus-changing control keys
     /// (`\t`, `\n`, `\r`) so `performType` can invalidate `focusEpoch` and force an
-    /// uncached `axEngine.isFocusedElementSecure(target:)` check before any subsequent
+    /// uncached destination/policy revalidation before any subsequent
     /// characters (e.g. `"user\tsecret"` moving focus into an `AXSecureTextField`).
     public enum TypeSegment: Equatable, Sendable {
         case text([UniChar])
@@ -2022,12 +2066,43 @@ public final class InputEngine: @unchecked Sendable {
         return segments
     }
 
+    // MARK: - Secure Input Borrow
+
+    /// Runs one keyboard-class action (`type`, `key`, `paste_text`) behind a Secure Input focus
+    /// borrow. While `IsSecureEventInputEnabled()` is true the held key takes keyboard focus in
+    /// the secure-input context and payload events are posted straight to that destination PID;
+    /// the key is always released, and any failure surfaces immediately as `secure_input_active`.
+    private func withSecureInputFocus<T>(_ body: () async throws -> T) async throws -> T {
+        let held = try await secureInputFocus.acquire()
+        let previous = borrowedKeyboardDestination.current
+        borrowedKeyboardDestination.current = held.destinationPID
+        defer {
+            borrowedKeyboardDestination.current = previous
+            try? held.release()
+        }
+        return try await body()
+    }
+
+    /// Dispatches a keyboard-class action with the Secure Input borrow; other actions are ignored.
+    package func performKeyboardAction(input: InputDestination, action: ComputerAction) async throws {
+        switch action {
+        case let .type(_, text):
+            try await withSecureInputFocus { try await performType(input: input, text: text) }
+        case let .key(_, keys, phase):
+            try await withSecureInputFocus { try await performKey(input: input, keys: keys, phase: phase) }
+        case let .pasteText(_, text, keys, _):
+            try await withSecureInputFocus { try await performPasteText(input: input, text: text, keys: keys) }
+        default:
+            break
+        }
+    }
+
     private func performType(input: InputDestination, text: String) async throws {
         let source = Self.makeSyntheticEventSource()
         let segments = Self.splitTypeSegments(for: text)
 
         // Batch safe Unicode BMP/surrogate runs (up to 8 UTF-16 code units per CGEvent) while
-        // re-verifying IsSecureEventInputEnabled() + leaseManager.validate + focusEpoch on EVERY event,
+        // re-verifying leaseManager.validate + focusEpoch on EVERY event,
         // refreshing full AX secure-field checks every 16 characters, and IMMEDIATELY invalidating
         // `focusEpoch` + forcing `allowEpochCache: false` after every `\t`, `\n`, or `\r` (ARCH-2)!
         var charsProcessed = 0
@@ -2281,17 +2356,13 @@ public final class InputEngine: @unchecked Sendable {
 
     package func sleepCheckingLease(
         lease: LeaseInfo,
-        durationNs: UInt64,
-        checkSecureInput: Bool = false
+        durationNs: UInt64
     ) async throws {
         let maxSliceNs: UInt64 = 100_000_000 // 100 ms interruptibility cap
         var remainingNs = durationNs
         while remainingNs > 0 {
             try Task.checkCancellation()
             _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
-            if checkSecureInput && IsSecureEventInputEnabled() {
-                throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input activated mid-action.")
-            }
             let slice = min(remainingNs, maxSliceNs)
             try await Task.sleep(nanoseconds: slice)
             remainingNs &-= slice
@@ -2319,13 +2390,10 @@ public final class InputEngine: @unchecked Sendable {
                 timeoutMs: timeoutMs,
                 shouldContinue: { [weak self] in
                     guard let self else { return false }
-                    return self.canContinue(lease) && !IsSecureEventInputEnabled()
+                    return self.canContinue(lease)
                 }
             )
             _ = try leaseManager.validateLease(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: lease.mode)
-            if IsSecureEventInputEnabled() {
-                throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input activated during visual wait.")
-            }
             guard outcome.matched else {
                 throw ComputerAPIError(
                     httpStatus: 408,
@@ -2441,9 +2509,10 @@ public final class InputEngine: @unchecked Sendable {
     /// suspension and for every key, drag sample and click, even without an overlay.
     ///
     /// When `allowEpochCache` is true and `focusEpoch` has not advanced within 25 ms,
-    /// verifies `IsSecureEventInputEnabled()` + `leaseManager.validate` + `focusEpoch`
-    /// (+ window-rect containment for pointer points) in `<1 µs` without repeating
-    /// synchronous AX / `CGWindowListCopyWindowInfo` Mach IPCs.
+    /// verifies `leaseManager.validate` + `focusEpoch` (+ window-rect containment for pointer
+    /// points) in `<1 µs` without repeating synchronous AX / `CGWindowListCopyWindowInfo`
+    /// Mach IPCs. Secure Event Input is never checked here: keyboard-class actions borrow
+    /// secure-input focus in `performKeyboardAction` instead of failing closed.
     private func validateDestination(
         _ input: InputDestination,
         at point: CGPoint?,
@@ -2453,10 +2522,6 @@ public final class InputEngine: @unchecked Sendable {
         let lease = input.lease
         try Task.checkCancellation()
         _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-        if IsSecureEventInputEnabled() {
-            throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input is active.")
-        }
-
         let ptTuple = point.map { (Double($0.x), Double($0.y)) }
         // Never use `FocusEpochTracker` to bypass `diagnoseDisplayPointDestination` on
         // display-wide pointer dispatch — moving across display points can cross into a
@@ -2469,9 +2534,6 @@ public final class InputEngine: @unchecked Sendable {
         }
 
         let observedEpoch = focusEpoch.currentEpoch
-        if point == nil && destinationDiagnoser == nil && axEngine.isFocusedElementSecure(target: target) {
-            throw ComputerAPIError(httpStatus: 403, code: "secure_input_active", message: "Secure input is active.")
-        }
         let windowBounds: Rect?
         let resolution: AccessibilityEngine.InputDestinationResolution
         if let diagnoser = destinationDiagnoser {
@@ -2540,9 +2602,15 @@ public final class InputEngine: @unchecked Sendable {
         )
     }
 
-    private static func tagAndPost(_ event: CGEvent) {
+    private static func tagAndPost(_ event: CGEvent, destination: pid_t? = nil) {
         event.setIntegerValueField(.eventSourceUserData, value: PhysicalInputMonitor.syntheticEventTag)
-        event.post(tap: .cghidEventTap)
+        if let destination {
+            // Secure Input borrow: the held key owns the secure context, so payload events go
+            // straight to that destination process instead of the filtered HID tap.
+            event.postToPid(destination)
+        } else {
+            event.post(tap: .cghidEventTap)
+        }
     }
 
     private func pressModifiers(

@@ -1031,6 +1031,7 @@ declare global {
 			/** Local Operator Computer companion Settings & direct-control bridge. */
 			computer: {
 				readonly usesDeviceControlPane: boolean;
+				readonly requiresDeviceControlGrant: boolean;
 				getStatus: () => Promise<ComputerCompanionStatus>;
 				onStatusChanged: (
 					callback: (status: ComputerCompanionStatus) => void,

@@ -2,8 +2,14 @@
 //!
 //! Targets Linux Mint / Cinnamon (X11 first) with honest Wayland XDG Desktop Portal support:
 //! - X11 (`x11rb` pure Rust, zero GTK/WebKit/ALSA C-dev dependencies):
-//!   - EWMH `_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`, `_NET_WM_NAME`, `_NET_WM_PID`, `WM_CLASS`
-//!   - `XTest` pointer/keyboard/drag/scroll synthesis (`xkeysym` canonical key mapping)
+//!   - EWMH `_NET_CLIENT_LIST`, `_NET_ACTIVE_WINDOW`, `_NET_WM_NAME`, `_NET_WM_PID`, `WM_CLASS`,
+//!     `_NET_WM_STATE` / `WM_STATE` (minimized) and map state (onscreen); windows grouped per app
+//!   - `XTest` pointer/keyboard/drag/scroll synthesis from the active keyboard mapping
+//!     (keysym -> keycode + column, holding Shift_L / AltGr for that column)
+//!   - In-process X11 CLIPBOARD owner for `paste_text` (no xclip/xsel needed)
+//!   - Launch through installed `.desktop` entries (parsed `Exec`, no shell; `gio launch` fallback)
+//!   - Input focus guard before every XTest action (resolved window must be active + viewable)
+//!   - Physical interruption from pointer movement AND `QueryKeymap` key presses
 //!   - Single-frame window-scoped `GetImage` capture with immediate release (Tier 1)
 //!   - `RandR` monitor enumeration
 //!   - `XGrabKey` configurable global hotkey (`Ctrl+Space` default; never claims `Alt+Space`)
@@ -14,8 +20,9 @@
 //!   strictly refuses to silently fall back to un-scoped full-screen capture, returning honest
 //!   `capability_unsupported` whenever target window scoping or portal consent cannot be guaranteed!
 
-use std::collections::HashMap;
-use std::process::Command;
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -26,11 +33,13 @@ use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as RandrExt;
 use x11rb::protocol::xproto::{
     AtomEnum, ClientMessageEvent, ConnectionExt, CreateGCAux, CreateWindowAux, EventMask,
-    GrabMode, ImageFormat, InputFocus, ModMask, Rectangle as XRect, WindowClass,
+    GrabMode, ImageFormat, InputFocus, MapState, ModMask, PropMode, Rectangle as XRect,
+    SelectionNotifyEvent, SelectionRequestEvent, WindowClass, SELECTION_NOTIFY_EVENT,
 };
 use x11rb::protocol::xtest::ConnectionExt as XTestExt;
 use x11rb::protocol::Event as X11Event;
 use x11rb::rust_connection::RustConnection;
+use x11rb::wrapper::ConnectionExt as X11WrapperExt;
 
 use crate::backend::{
     encode_rgba_png_base64, scale_rgba, AxObservationRaw, BackendError, CapturedFrame,
@@ -38,12 +47,21 @@ use crate::backend::{
 };
 use crate::diff::RawAxNode;
 use crate::geometry::FrameGeometry;
+use crate::platform::capabilities::x11_capabilities;
+use crate::platform::desktop_entry::{
+    find_desktop_entry, load_desktop_entries, xdg_application_dirs, DesktopEntry,
+};
+use crate::platform::keymap::{
+    keymap_new_presses, route_text, HeldModifier, KeyStroke, Keymap, TextRoute,
+    KEYSYM_ISO_LEVEL3_SHIFT, KEYSYM_MODE_SWITCH, KEYSYM_SHIFT_L,
+};
 use crate::platform::resolve::{resolve_target, AccessibleApp, AccessibleBinding};
+use crate::platform::x11_windows::{
+    group_windows, window_handle, window_visibility, wm_state_is_iconic, X11WindowRecord,
+};
 use crate::platform::{char_to_keysym, parse_shortcut_chord};
 use crate::policy::{is_secure_field, validate_launch_app_id};
-use crate::protocol::{
-    AppInfo, DisplayInfo, PermissionState, PermissionsSnapshot, Rect, Target, WindowInfo,
-};
+use crate::protocol::{AppInfo, DisplayInfo, PermissionState, PermissionsSnapshot, Rect, Target};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SessionKind {
@@ -89,7 +107,19 @@ pub struct LinuxBackend {
     last_pointer_pos: Mutex<Option<(i16, i16)>>,
     last_synthetic_pos: Mutex<Option<(i16, i16)>>,
     physical_interrupted: AtomicBool,
+    /// Previous `QueryKeymap` sample; `None` until the first sample after a lease.
+    last_keymap: Mutex<Option<[u8; 32]>>,
+    /// In-process X11 CLIPBOARD owner (started on first paste).
+    clipboard: Mutex<Option<Arc<X11Clipboard>>>,
+    /// Installed `.desktop` entries, cached briefly so `/apps` is not a filesystem scan.
+    installed_apps: Mutex<Option<(Instant, Vec<DesktopEntry>)>>,
+    /// Short-TTL cache of `org.a11y.Status.IsEnabled` so a `/status` poll does
+    /// not open a fresh session-bus connection every time.
+    atspi_status: Mutex<Option<(Instant, Option<bool>)>>,
 }
+
+/// How long a `/status` poll may reuse the accessibility-bus state.
+const ATSPI_STATUS_TTL: Duration = Duration::from_secs(15);
 
 impl LinuxBackend {
     pub fn new() -> Self {
@@ -101,7 +131,29 @@ impl LinuxBackend {
             last_pointer_pos: Mutex::new(None),
             last_synthetic_pos: Mutex::new(None),
             physical_interrupted: AtomicBool::new(false),
+            last_keymap: Mutex::new(None),
+            clipboard: Mutex::new(None),
+            installed_apps: Mutex::new(None),
+            atspi_status: Mutex::new(None),
         }
+    }
+
+    /// `org.a11y.Status.IsEnabled` for `/status`: cached for [`ATSPI_STATUS_TTL`]
+    /// so polling the status does not open a new D-Bus session connection every
+    /// time. `permissions_guide` reads it fresh instead.
+    fn cached_atspi_status_is_enabled(&self) -> Option<bool> {
+        if let Ok(slot) = self.atspi_status.lock() {
+            if let Some((at, value)) = *slot {
+                if at.elapsed() < ATSPI_STATUS_TTL {
+                    return value;
+                }
+            }
+        }
+        let value = atspi_status_is_enabled();
+        if let Ok(mut slot) = self.atspi_status.lock() {
+            *slot = Some((Instant::now(), value));
+        }
+        value
     }
 
     fn ensure_persistent_hud(&self) -> Result<Arc<PersistentX11Hud>, BackendError> {
@@ -251,10 +303,16 @@ impl LinuxBackend {
             "_NET_WM_WINDOW_TYPE_DOCK",
             "_NET_WM_STATE",
             "_NET_WM_STATE_ABOVE",
+            "_NET_WM_STATE_HIDDEN",
             "_NET_WM_STATE_SKIP_TASKBAR",
             "_NET_WM_STATE_SKIP_PAGER",
             "_NET_WORKAREA",
+            "WM_STATE",
             "UTF8_STRING",
+            "CLIPBOARD",
+            "TARGETS",
+            "text/plain;charset=utf-8",
+            "text/plain",
         ];
         let mut cookies = Vec::with_capacity(names.len());
         for &name in &names {
@@ -294,7 +352,7 @@ impl LinuxBackend {
             .and_then(|r| r.value32().map(|it| it.collect()))
             .unwrap_or_default();
 
-        let mut out = Vec::new();
+        let mut records = Vec::with_capacity(client_wins.len());
         for win in client_wins {
             let title = x11_window_title(conn, win, atoms["_NET_WM_NAME"], atoms["UTF8_STRING"]);
             let wm_class = x11_wm_class(conn, win);
@@ -318,30 +376,27 @@ impl LinuxBackend {
             } else {
                 title
             };
-            out.push((
-                win,
-                AppInfo {
-                    app_id,
-                    name: if wm_class.is_empty() {
-                        display_title.clone()
-                    } else {
-                        wm_class.clone()
-                    },
-                    pid,
-                    frontmost: active_win == Some(win),
-                    windows: vec![WindowInfo {
-                        window_id: format!("0x{win:x}"),
-                        title: display_title,
-                        bounds,
-                        focused: active_win == Some(win),
-                        minimized: false,
-                        onscreen: true,
-                    }],
+            let (minimized, onscreen) = x11_window_state(conn, win, &atoms);
+            records.push(X11WindowRecord {
+                window: win,
+                app_id,
+                app_name: if wm_class.is_empty() {
+                    display_title.clone()
+                } else {
+                    wm_class
                 },
-            ));
+                pid,
+                title: display_title,
+                bounds,
+                focused: active_win == Some(win),
+                minimized,
+                onscreen,
+            });
         }
 
-        Ok((out, active_win))
+        // One AppInfo per application: an app with several windows used to be
+        // reported as several apps, each with one window.
+        Ok((group_windows(&records), active_win))
     }
 
     /// Bind `target` to one X11 client window.
@@ -359,13 +414,249 @@ impl LinuxBackend {
         target: &Target,
     ) -> Result<(u32, AppInfo), BackendError> {
         let (wins, _) = self.x11_window_list(conn, screen_num)?;
-        resolve_target(wins, target)
+        let (_, info) = resolve_target(wins, target)?;
+        // `resolve_target` already verified the requested `window_id` belongs to
+        // this app; the grouped AppInfo now names every window of the app, so the
+        // handle is the requested window or the app's active/first window.
+        let win = window_handle(&info, target.window_id.as_deref()).ok_or_else(|| {
+            BackendError::not_found(
+                "target_not_found",
+                format!(
+                    "no window {:?} in resolved app {:?}",
+                    target.window_id, target.app_id
+                ),
+            )
+        })?;
+        Ok((win, info))
     }
 
     fn record_synthetic_pointer(&self, x: i64, y: i64) {
         let pt = (x.clamp(i16::MIN as i64, i16::MAX as i64) as i16, y.clamp(i16::MIN as i64, i16::MAX as i64) as i16);
         *self.last_synthetic_pos.lock().unwrap() = Some(pt);
         *self.last_pointer_pos.lock().unwrap() = Some(pt);
+    }
+
+    /// Installed `.desktop` entries across the XDG application directories,
+    /// cached for a minute: `/apps` is called on every list and the entry
+    /// files only change when software is installed or removed.
+    fn installed_desktop_entries(&self) -> Vec<DesktopEntry> {
+        if let Ok(slot) = self.installed_apps.lock() {
+            if let Some((at, ref entries)) = *slot {
+                if at.elapsed() < Duration::from_secs(60) {
+                    return entries.clone();
+                }
+            }
+        }
+        let home = std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("/"));
+        let data_home = std::env::var("XDG_DATA_HOME").ok();
+        let data_dirs = std::env::var("XDG_DATA_DIRS").ok();
+        let dirs = xdg_application_dirs(
+            &home,
+            data_home.as_deref(),
+            data_dirs.as_deref(),
+        );
+        let entries = load_desktop_entries(&dirs);
+        if let Ok(mut slot) = self.installed_apps.lock() {
+            *slot = Some((Instant::now(), entries.clone()));
+        }
+        entries
+    }
+
+    /// Merge running apps with installed-but-not-running `.desktop` entries,
+    /// matching Windows backend shape: running apps first with their windows,
+    /// then installed apps (empty `windows`, no pid) that are not already there.
+    /// A running app is already represented when its id, name or any window's
+    /// app matches the entry's desktop id, StartupWMClass or display name, so
+    /// an app is never listed twice under two spellings.
+    fn with_installed_apps(&self, running: Vec<AppInfo>) -> Vec<AppInfo> {
+        let entries = self.installed_desktop_entries();
+        let mut apps = running;
+        let mut present_ids: HashSet<String> = apps
+            .iter()
+            .map(|app| app.app_id.to_lowercase())
+            .collect();
+        let mut present_names: HashSet<String> = apps
+            .iter()
+            .map(|app| app.name.to_lowercase())
+            .collect();
+        for entry in entries {
+            if entry.no_display {
+                continue;
+            }
+            let id = entry.desktop_id.to_lowercase();
+            let name = entry.name.to_lowercase();
+            let wm_class = entry
+                .startup_wm_class
+                .as_deref()
+                .map(str::to_lowercase);
+            let already_running = present_ids.contains(&id)
+                || present_names.contains(&name)
+                || wm_class
+                    .as_ref()
+                    .map(|class| present_ids.contains(class))
+                    .unwrap_or(false);
+            if already_running {
+                continue;
+            }
+            present_ids.insert(id);
+            present_names.insert(name);
+            apps.push(AppInfo {
+                app_id: entry.desktop_id,
+                name: entry.name,
+                pid: None,
+                frontmost: false,
+                windows: Vec::new(),
+            });
+        }
+        apps
+    }
+
+    /// Ask the window manager to activate (and, when minimized, deiconify) one
+    /// window: the EWMH `_NET_ACTIVE_WINDOW` client message a taskbar click
+    /// sends, plus a direct `SetInputFocus` for a session without a WM.
+    fn activate_window(&self, conn: &RustConnection, screen_num: usize, win: u32) {
+        let root = conn.setup().roots[screen_num].root;
+        if let Ok(atoms) = Self::x11_atoms(conn) {
+            // A minimized window is unmapped or flagged hidden; mapping it back
+            // is what a taskbar restore does. A merely unfocused window is not
+            // mapped here: `_NET_ACTIVE_WINDOW` below is the raise+focus request.
+            let (minimized, _) = x11_window_state(conn, win, &atoms);
+            if minimized {
+                let _ = conn.map_window(win);
+            }
+            let ev = ClientMessageEvent::new(
+                32,
+                win,
+                atoms["_NET_ACTIVE_WINDOW"],
+                [2, 0, 0, 0, 0],
+            );
+            let _ = conn.send_event(
+                false,
+                root,
+                EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
+                ev,
+            );
+        }
+        let _ = conn.set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME);
+        let _ = conn.flush();
+    }
+
+    /// Wait up to `timeout` for `win` to be active and viewable.
+    fn await_window_focus(
+        &self,
+        conn: &RustConnection,
+        screen_num: usize,
+        win: u32,
+        timeout: Duration,
+    ) -> bool {
+        let root = conn.setup().roots[screen_num].root;
+        let Ok(atoms) = Self::x11_atoms(conn) else {
+            return false;
+        };
+        let deadline = Instant::now() + timeout;
+        loop {
+            if x11_window_is_active(conn, root, &atoms, win) && x11_window_is_viewable(conn, win) {
+                return true;
+            }
+            if Instant::now() >= deadline {
+                return false;
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// Input focus guard: XTEST input is delivered to whatever window the
+    /// desktop has focused, NOT to the window the target named. Before any
+    /// synthesized input this verifies the resolved window is the active,
+    /// viewable window; if not it asks the window manager to activate (and
+    /// deiconify) it and re-checks once, returning a `needs_focus` conflict
+    /// rather than typing into a different application.
+    fn ensure_input_focus(
+        &self,
+        conn: &RustConnection,
+        screen_num: usize,
+        target: &Target,
+        win: u32,
+    ) -> Result<(), BackendError> {
+        let root = conn.setup().roots[screen_num].root;
+        let atoms = Self::x11_atoms(conn)?;
+        if x11_window_is_active(conn, root, &atoms, win) && x11_window_is_viewable(conn, win) {
+            return Ok(());
+        }
+        // `_NET_ACTIVE_WINDOW` (source 2: pager) is also what deiconifies a
+        // minimized window in EWMH window managers such as Cinnamon's Muffin.
+        self.activate_window(conn, screen_num, win);
+        if self.await_window_focus(conn, screen_num, win, Duration::from_millis(300)) {
+            return Ok(());
+        }
+        Err(BackendError::conflict(
+            "needs_focus",
+            format!(
+                "refusing to inject input: window 0x{win:x} for target {:?} is not the active viewable window (focus is elsewhere); focus it first",
+                target.app_id
+            ),
+            true,
+        ))
+    }
+
+    /// Put `text` on the X11 CLIPBOARD: the in-process owner first, external
+    /// `xclip`/`xsel` as fallback. `Ok(true)` when one of them took it.
+    fn set_clipboard_text(&self, text: &str) -> Result<bool, BackendError> {
+        let mut slot = match self.clipboard.lock() {
+            Ok(slot) => slot,
+            Err(_) => return Ok(write_clipboard_with_external_tool(text)),
+        };
+        if slot.is_none() {
+            match X11Clipboard::start() {
+                Ok(clipboard) => *slot = Some(clipboard),
+                Err(_) => {
+                    drop(slot);
+                    return Ok(write_clipboard_with_external_tool(text));
+                }
+            }
+        }
+        let clipboard = slot.as_ref().cloned();
+        drop(slot);
+        if let Some(clipboard) = clipboard {
+            match clipboard.set_text(text) {
+                Ok(()) => return Ok(true),
+                Err(_) => {
+                    // The owner connection died: drop it so the next paste retries.
+                    if let Ok(mut slot) = self.clipboard.lock() {
+                        *slot = None;
+                    }
+                    return Ok(write_clipboard_with_external_tool(text));
+                }
+            }
+        }
+        Ok(write_clipboard_with_external_tool(text))
+    }
+
+    /// Overwrite the X11 CLIPBOARD with `text` and emit the paste chord into
+    /// the resolved target. The in-process owner serves the text; xclip/xsel
+    /// are only a fallback.
+    fn paste_text_action(
+        &self,
+        target: &Target,
+        text: &str,
+        keys: &[String],
+    ) -> Result<Value, BackendError> {
+        if !self.set_clipboard_text(text)? {
+            return Err(BackendError::unsupported(
+                "X11 clipboard is unavailable: neither the in-process CLIPBOARD owner nor xclip/xsel could take the selection",
+            ));
+        }
+        // Let the owner thread publish the selection before the paste chord
+        // makes the target request it.
+        thread::sleep(Duration::from_millis(20));
+        self.execute_action(
+            target,
+            &ResolvedAction::Key {
+                keys: keys.to_vec(),
+            },
+        )
     }
 }
 
@@ -409,6 +700,63 @@ fn x11_window_rect(conn: &RustConnection, screen_num: usize, win: u32) -> Option
         width: geom.width as f64,
         height: geom.height as f64,
     })
+}
+
+/// True when `win` is the EWMH active window (`_NET_ACTIVE_WINDOW`).
+fn x11_window_is_active(
+    conn: &RustConnection,
+    root: u32,
+    atoms: &HashMap<&'static str, u32>,
+    win: u32,
+) -> bool {
+    conn.get_property(false, root, atoms["_NET_ACTIVE_WINDOW"], AtomEnum::WINDOW, 0, 1)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .and_then(|reply| reply.value32().and_then(|mut values| values.next()))
+        == Some(win)
+}
+
+/// True when `win` is mapped and its map state is Viewable.
+fn x11_window_is_viewable(conn: &RustConnection, win: u32) -> bool {
+    conn.get_window_attributes(win)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|attributes| attributes.map_state == MapState::VIEWABLE)
+        .unwrap_or(false)
+}
+
+/// `(minimized, onscreen)` for one client window, from its X11 map state plus
+/// the two iconification signals a window manager publishes: EWMH
+/// `_NET_WM_STATE_HIDDEN` and the ICCCM `WM_STATE` property.
+fn x11_window_state(
+    conn: &RustConnection,
+    win: u32,
+    atoms: &HashMap<&'static str, u32>,
+) -> (bool, bool) {
+    let viewable = conn
+        .get_window_attributes(win)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .map(|attributes| attributes.map_state == MapState::VIEWABLE)
+        .unwrap_or(false);
+    let hidden = conn
+        .get_property(false, win, atoms["_NET_WM_STATE"], AtomEnum::ATOM, 0, 64)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .and_then(|reply| {
+            reply
+                .value32()
+                .map(|mut values| values.any(|atom| atom == atoms["_NET_WM_STATE_HIDDEN"]))
+        })
+        .unwrap_or(false);
+    let iconic = conn
+        .get_property(false, win, atoms["WM_STATE"], AtomEnum::ANY, 0, 2)
+        .ok()
+        .and_then(|cookie| cookie.reply().ok())
+        .and_then(|reply| reply.value32().and_then(|mut values| values.next()))
+        .map(|first| wm_state_is_iconic(Some(first)))
+        .unwrap_or(false);
+    window_visibility(viewable, hidden, iconic)
 }
 
 fn x11_displays(conn: &RustConnection, screen_num: usize) -> Vec<DisplayInfo> {
@@ -497,7 +845,8 @@ fn canonical_key_to_keysym(key: &str) -> Result<u32, BackendError> {
     Ok(sym)
 }
 
-fn keysym_to_keycode(conn: &RustConnection, keysym: u32) -> Result<u8, BackendError> {
+/// Read the active core keyboard mapping once (one round-trip).
+fn read_keymap(conn: &RustConnection) -> Result<Keymap, BackendError> {
     let min_kc = conn.setup().min_keycode;
     let max_kc = conn.setup().max_keycode;
     let count = max_kc.saturating_sub(min_kc).saturating_add(1);
@@ -506,19 +855,24 @@ fn keysym_to_keycode(conn: &RustConnection, keysym: u32) -> Result<u8, BackendEr
         .map_err(|e| BackendError::internal(format!("get_keyboard_mapping failed: {e}")))?
         .reply()
         .map_err(|e| BackendError::internal(format!("get_keyboard_mapping reply failed: {e}")))?;
-    let per = mapping.keysyms_per_keycode as usize;
-    if per == 0 {
-        return Err(BackendError::internal("empty X11 keyboard mapping"));
-    }
-    for (idx, chunk) in mapping.keysyms.chunks_exact(per).enumerate() {
-        if chunk.iter().any(|&ks| ks == keysym) {
-            return Ok(min_kc.saturating_add(idx as u8));
-        }
-    }
-    Err(BackendError::bad_request(
-        "unmapped_key",
-        format!("keysym 0x{keysym:x} is not mapped in active X11 keymap"),
+    Ok(Keymap::new(
+        min_kc,
+        mapping.keysyms_per_keycode as usize,
+        mapping.keysyms,
     ))
+}
+
+/// Keycode of a keysym at its lowest mapping column, for chord modifiers and
+/// keys that are always plain (`Shift_L`, `Control_L`, letters of a chord).
+/// Takes the keymap already read for the action: one `GetKeyboardMapping` per
+/// action, not one per key.
+fn keysym_to_keycode(keymap: &Keymap, keysym: u32) -> Result<u8, BackendError> {
+    keymap.plan(keysym).map(|stroke| stroke.keycode).ok_or_else(|| {
+        BackendError::bad_request(
+            "unmapped_key",
+            format!("keysym 0x{keysym:x} is not mapped in active X11 keymap"),
+        )
+    })
 }
 
 fn button_number(button: &str) -> u8 {
@@ -774,6 +1128,420 @@ fn draw_x11_answer_text(conn: &RustConnection, answer: u32, text: &str) {
     let _ = conn.flush();
 }
 
+/// Atoms the in-process CLIPBOARD owner serves.
+///
+/// No `TIMESTAMP` target: answering it would need the real server time the
+/// selection was taken at, and a requestor that gets a fabricated time is
+/// worse off than one that gets `None` and asks for `UTF8_STRING` directly.
+#[derive(Debug, Clone, Copy)]
+struct ClipboardAtoms {
+    clipboard: u32,
+    targets: u32,
+    utf8_string: u32,
+    text_plain_utf8: u32,
+    text_plain: u32,
+}
+
+struct ClipboardRuntime {
+    text: Option<String>,
+}
+
+/// In-process X11 CLIPBOARD owner.
+///
+/// WHY: `paste_text` used to shell out to `xclip`/`xsel`, and a default Linux
+/// Mint install has neither, so paste was `capability_unsupported`. This owns
+/// the CLIPBOARD selection from its own connection and answers
+/// `SelectionRequest`s on the thread that reads that connection, so text lands
+/// on the clipboard with no external tool. `xclip`/`xsel` remain a fallback.
+/// Like a clipboard manager it keeps serving the last text it owns until
+/// another client takes the selection (the text is the explicit overwrite the
+/// caller asked for).
+struct X11Clipboard {
+    conn: Arc<RustConnection>,
+    window: u32,
+    atoms: ClipboardAtoms,
+    runtime: Arc<Mutex<ClipboardRuntime>>,
+}
+
+impl X11Clipboard {
+    fn start() -> Result<Arc<Self>, BackendError> {
+        let (conn, screen_num) = RustConnection::connect(None).map_err(|e| {
+            BackendError::unsupported(format!("X11 clipboard connection unavailable: {e}"))
+        })?;
+        let conn = Arc::new(conn);
+        let screen = &conn.setup().roots[screen_num];
+        let atoms_map = LinuxBackend::x11_atoms(&conn)?;
+        let atoms = ClipboardAtoms {
+            clipboard: atoms_map["CLIPBOARD"],
+            targets: atoms_map["TARGETS"],
+            utf8_string: atoms_map["UTF8_STRING"],
+            text_plain_utf8: atoms_map["text/plain;charset=utf-8"],
+            text_plain: atoms_map["text/plain"],
+        };
+        let window = conn
+            .generate_id()
+            .map_err(|e| BackendError::internal(format!("X11 generate_id failed: {e}")))?;
+        // A hidden 1x1 override-redirect window: it only exists to own the selection.
+        let aux = CreateWindowAux::new()
+            .background_pixel(0)
+            .override_redirect(1)
+            .event_mask(EventMask::PROPERTY_CHANGE);
+        conn.create_window(
+            screen.root_depth,
+            window,
+            screen.root,
+            -10,
+            -10,
+            1,
+            1,
+            0,
+            WindowClass::INPUT_OUTPUT,
+            screen.root_visual,
+            &aux,
+        )
+        .map_err(|e| BackendError::internal(format!("X11 clipboard window failed: {e}")))?;
+        let _ = conn.flush();
+
+        let runtime = Arc::new(Mutex::new(ClipboardRuntime { text: None }));
+        let ev_conn = Arc::clone(&conn);
+        let ev_runtime = Arc::clone(&runtime);
+        thread::Builder::new()
+            .name("lo-computer-x11-clipboard".to_string())
+            .spawn(move || loop {
+                match ev_conn.wait_for_event() {
+                    Ok(X11Event::SelectionRequest(request)) => {
+                        serve_selection_request(&ev_conn, &atoms, &ev_runtime, request);
+                    }
+                    Ok(X11Event::SelectionClear(clear)) if clear.selection == atoms.clipboard => {
+                        // Another client took the selection: we no longer serve
+                        // the old text (there is no clipboard manager in this
+                        // process, unlike xclip's `-loops`).
+                        if let Ok(mut rt) = ev_runtime.lock() {
+                            rt.text = None;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(_) => break,
+                }
+            })
+            .map_err(|e| {
+                BackendError::internal(format!("failed to start X11 clipboard thread: {e}"))
+            })?;
+
+        Ok(Arc::new(Self {
+            conn,
+            window,
+            atoms,
+            runtime,
+        }))
+    }
+
+    /// Become the CLIPBOARD owner serving `text`, replacing any previous owner
+    /// exactly as `xclip -selection clipboard` would.
+    fn set_text(&self, text: &str) -> Result<(), BackendError> {
+        if let Ok(mut rt) = self.runtime.lock() {
+            rt.text = Some(text.to_string());
+        }
+        self.conn
+            .set_selection_owner(self.window, self.atoms.clipboard, x11rb::CURRENT_TIME)
+            .map_err(|e| BackendError::internal(format!("set_selection_owner failed: {e}")))?
+            .check()
+            .map_err(|e| BackendError::internal(format!("set_selection_owner rejected: {e}")))?;
+        self.conn
+            .flush()
+            .map_err(|e| BackendError::internal(format!("clipboard flush failed: {e}")))?;
+        Ok(())
+    }
+}
+
+/// Answer one `SelectionRequest`: write the requested property on the
+/// requestor's window and send it `SelectionNotify` (property None when the
+/// target is not one we serve, so the client can try another).
+fn serve_selection_request(
+    conn: &RustConnection,
+    atoms: &ClipboardAtoms,
+    runtime: &Mutex<ClipboardRuntime>,
+    request: SelectionRequestEvent,
+) {
+    // ICCCM: a requestor too old to pass a property leaves it None and expects
+    // the data in a property named after the target.
+    let property = if request.property == 0 {
+        request.target
+    } else {
+        request.property
+    };
+    let text = runtime.lock().ok().and_then(|rt| rt.text.clone());
+    let served = match text {
+        Some(ref text) if request.selection == atoms.clipboard => {
+            if request.target == atoms.targets {
+                let targets = [
+                    atoms.targets,
+                    atoms.utf8_string,
+                    atoms.text_plain_utf8,
+                    atoms.text_plain,
+                ];
+                conn.change_property32(
+                    PropMode::REPLACE,
+                    request.requestor,
+                    property,
+                    AtomEnum::ATOM,
+                    &targets,
+                )
+                .is_ok()
+            } else if request.target == atoms.utf8_string
+                || request.target == atoms.text_plain_utf8
+                || request.target == atoms.text_plain
+            {
+                conn.change_property8(
+                    PropMode::REPLACE,
+                    request.requestor,
+                    property,
+                    request.target,
+                    text.as_bytes(),
+                )
+                .is_ok()
+            } else {
+                false
+            }
+        }
+        _ => false,
+    };
+    let notify = SelectionNotifyEvent {
+        response_type: SELECTION_NOTIFY_EVENT,
+        sequence: 0,
+        time: request.time,
+        requestor: request.requestor,
+        selection: request.selection,
+        target: request.target,
+        property: if served { property } else { 0 },
+    };
+    let _ = conn.send_event(false, request.requestor, EventMask::NO_EVENT, notify);
+    let _ = conn.flush();
+}
+
+/// Fallback CLIPBOARD writers for when the in-process owner cannot take the
+/// selection: `xclip` or `xsel`, whichever is installed.
+fn write_clipboard_with_external_tool(text: &str) -> bool {
+    for (bin, args) in [
+        ("xclip", &["-selection", "clipboard"][..]),
+        ("xsel", &["--clipboard", "--input"][..]),
+    ] {
+        if let Ok(mut child) = Command::new(bin)
+            .args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+        {
+            if let Some(mut stdin) = child.stdin.take() {
+                use std::io::Write;
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            if child.wait().map(|s| s.success()).unwrap_or(false) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Launch a `.desktop` entry without a shell: its parsed `Exec` argv spawned
+/// directly, or GLib's launcher (`gio launch <file>`) when direct spawn cannot
+/// start or the entry asks for a terminal.
+fn spawn_desktop_entry(entry: &DesktopEntry) -> Result<(), BackendError> {
+    let Some((program, args)) = entry.exec.split_first() else {
+        return Err(BackendError::internal(format!(
+            "desktop entry {:?} has no Exec command",
+            entry.desktop_id
+        )));
+    };
+    if entry.terminal {
+        // A bare spawn of a terminal program would run invisibly: let GLib open
+        // the entry the way the desktop menu does, else use the desktop's
+        // terminal emulator.
+        if gio_launch(&entry.file).is_ok() {
+            return Ok(());
+        }
+        let spawned = Command::new("x-terminal-emulator")
+            .arg("-e")
+            .arg(program)
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        return match spawned {
+            Ok(child) => {
+                reap_in_background(child);
+                Ok(())
+            }
+            Err(e) => Err(BackendError::internal(format!(
+                "failed to launch terminal desktop entry {:?}: {e}",
+                entry.desktop_id
+            ))),
+        };
+    }
+    let mut command = Command::new(program);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(directory) = &entry.path {
+        command.current_dir(directory);
+    }
+    match command.spawn() {
+        Ok(child) => {
+            reap_in_background(child);
+            Ok(())
+        }
+        Err(direct_error) => match gio_launch(&entry.file) {
+            Ok(()) => Ok(()),
+            Err(gio_error) => Err(BackendError::internal(format!(
+                "failed to launch desktop entry {:?}: {direct_error}; gio launch fallback failed: {gio_error}",
+                entry.desktop_id
+            ))),
+        },
+    }
+}
+
+/// `gio launch <file>`: GLib's launcher expands the entry the way a menu click
+/// would (field codes, terminal entries). argv only, never a shell. A launcher
+/// still running after a short wait has handed off to the app (success); one
+/// that already exited reports its own status.
+fn gio_launch(file: &Path) -> Result<(), String> {
+    let mut child = Command::new("gio")
+        .arg("launch")
+        .arg(file)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| format!("gio launch: {e}"))?;
+    let deadline = Instant::now() + Duration::from_millis(300);
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) if status.success() => return Ok(()),
+            Ok(Some(status)) => return Err(format!("gio launch exited with {status}")),
+            Ok(None) if Instant::now() < deadline => {
+                thread::sleep(Duration::from_millis(20))
+            }
+            Ok(None) => {
+                reap_in_background(child);
+                return Ok(());
+            }
+            Err(e) => return Err(format!("gio launch wait failed: {e}")),
+        }
+    }
+}
+
+/// No installed `.desktop` entry matched: run the validated id itself as a
+/// program name (argv, no shell). This used to be the only launch path.
+fn spawn_executable_directly(program: &str) -> Result<(), BackendError> {
+    let child = Command::new(program)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| {
+            BackendError::not_found(
+                "launch_target_not_found",
+                format!(
+                    "no installed .desktop entry matched {program:?} and it is not executable: {e}"
+                ),
+            )
+        })?;
+    reap_in_background(child);
+    Ok(())
+}
+
+/// Wait for a launched child on a detached thread so it never lingers as a zombie.
+fn reap_in_background(mut child: Child) {
+    let _ = thread::Builder::new()
+        .name("lo-computer-launch-reaper".to_string())
+        .spawn(move || {
+            let _ = child.wait();
+        });
+}
+
+/// Whether the desktop's accessibility bus is switched on: the `IsEnabled`
+/// property of `org.a11y.Status` on `org.a11y.Bus`, which is what the desktop's
+/// "Desktop Accessibility" toggle (Cinnamon or GNOME) sets and what AT-SPI2
+/// consumers check. `None` when the session bus cannot answer.
+fn atspi_status_is_enabled() -> Option<bool> {
+    let rt = tokio::runtime::Handle::try_current().ok()?;
+    tokio::task::block_in_place(|| {
+        rt.block_on(async {
+            let conn = zbus::Connection::session().await.ok()?;
+            let value: zbus::zvariant::OwnedValue = conn
+                .call_method(
+                    Some("org.a11y.Bus"),
+                    "/org/a11y/bus",
+                    Some("org.freedesktop.DBus.Properties"),
+                    "Get",
+                    &("org.a11y.Status", "IsEnabled"),
+                )
+                .await
+                .ok()?
+                .body()
+                .deserialize()
+                .ok()?;
+            bool::try_from(value).ok()
+        })
+    })
+}
+
+/// Default paste chord when `type` falls back to the clipboard for scalars no
+/// keymap entry can press (e.g. emoji).
+const DEFAULT_PASTE_KEYS: [&str; 2] = ["ctrl", "v"];
+
+/// Modifier keycodes a `KeyStroke` needs held, resolved from the active
+/// keymap: Shift_L for columns 1 and 3, the AltGr key (`ISO_Level3_Shift` or
+/// `Mode_switch` on Mod5) for columns 2 and 3. A layout with no AltGr key
+/// cannot reach columns 2/3 and says so instead of typing a different symbol.
+fn modifier_keycodes(keymap: &Keymap, stroke: KeyStroke) -> Result<Vec<u8>, BackendError> {
+    let mut codes = Vec::new();
+    for modifier in stroke.held_modifiers() {
+        let code = match modifier {
+            HeldModifier::Shift => keymap.plain_keycode(&[KEYSYM_SHIFT_L]),
+            HeldModifier::AltGr => {
+                keymap.plain_keycode(&[KEYSYM_ISO_LEVEL3_SHIFT, KEYSYM_MODE_SWITCH])
+            }
+        };
+        let code = code.ok_or_else(|| {
+            BackendError::bad_request(
+                "unmapped_key",
+                format!(
+                    "active X11 keymap has no {:?} modifier key for mapping column {}",
+                    modifier, stroke.column
+                ),
+            )
+        })?;
+        codes.push(code);
+    }
+    Ok(codes)
+}
+
+/// Press and release one planned stroke: hold the column's modifiers, tap the
+/// key, release the modifiers in reverse order.
+fn xtest_stroke(
+    conn: &RustConnection,
+    root: u32,
+    keymap: &Keymap,
+    stroke: KeyStroke,
+) -> Result<(), BackendError> {
+    let modifiers = modifier_keycodes(keymap, stroke)?;
+    for &kc in &modifiers {
+        let _ = conn.xtest_fake_input(2, kc, 0, root, 0, 0, 0);
+    }
+    let _ = conn.xtest_fake_input(2, stroke.keycode, 0, root, 0, 0, 0);
+    let _ = conn.xtest_fake_input(3, stroke.keycode, 0, root, 0, 0, 0);
+    for &kc in modifiers.iter().rev() {
+        let _ = conn.xtest_fake_input(3, kc, 0, root, 0, 0, 0);
+    }
+    Ok(())
+}
+
 impl ComputerBackend for LinuxBackend {
     fn status_snapshot(&self) -> StatusSnapshot {
         match self.session {
@@ -787,23 +1555,23 @@ impl ComputerBackend for LinuxBackend {
                         .find(|(_, info)| info.frontmost)
                         .map(|(_, info)| info.app_id.clone());
                     let displays = x11_displays(&conn, screen_num);
+                    // Accessibility on X11 is only real when the desktop's
+                    // AT-SPI2 bus is switched on (Cinnamon/GNOME "Desktop
+                    // Accessibility" toggle, org.a11y.Status.IsEnabled).
+                    let accessibility = match self.cached_atspi_status_is_enabled() {
+                        Some(true) => PermissionState::Granted,
+                        Some(false) => PermissionState::NotDetermined,
+                        None => PermissionState::Unknown,
+                    };
                     return StatusSnapshot {
                         // Intentionally omit `"cursor"` on Linux: LinuxCursorOverlayController
                         // does not render a visual desktop overlay, so /status and /cursor/state
-                        // report cursor overlay support honestly as false.
-                        capabilities: vec![
-                            "ax".to_string(),
-                            "ax_diff".to_string(),
-                            "window_screenshot".to_string(),
-                            "input".to_string(),
-                            "batch".to_string(),
-                            "lease".to_string(),
-                            "permissions_guide".to_string(),
-                            "hud".to_string(),
-                            "voice".to_string(),
-                        ],
+                        // report cursor overlay support honestly as false. `hud` and `voice`
+                        // are placeholders in this backend and are not advertised either; see
+                        // platform::capabilities for the handler behind every entry.
+                        capabilities: x11_capabilities(),
                         permissions: PermissionsSnapshot {
-                            accessibility: PermissionState::Granted,
+                            accessibility,
                             screen_recording: PermissionState::Granted,
                             microphone: PermissionState::Unknown,
                             input: PermissionState::Granted,
@@ -859,32 +1627,33 @@ impl ComputerBackend for LinuxBackend {
             .iter()
             .find(|(_, i)| i.frontmost)
             .and_then(|(_, i)| i.windows.first().map(|w| w.window_id.clone()));
-        Ok((wins.into_iter().map(|(_, i)| i).collect(), focused))
+        // Same shape as the Windows backend: one AppInfo per application. On
+        // X11 that is every running client window's app plus every installed
+        // `.desktop` entry that is not already running, so a launch target can
+        // be discovered before it is started.
+        let running: Vec<AppInfo> = wins.into_iter().map(|(_, info)| info).collect();
+        Ok((self.with_installed_apps(running), focused))
     }
 
     fn focus_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
         let (conn, screen_num) = self.connect_x11()?;
         let (win, _) = self.resolve_x11_target(&conn, screen_num, target)?;
-        let root = conn.setup().roots[screen_num].root;
-        let atoms = Self::x11_atoms(&conn)?;
-        let ev = ClientMessageEvent::new(32, win, atoms["_NET_ACTIVE_WINDOW"], [2, 0, 0, 0, 0]);
-        let _ = conn.send_event(
-            false,
-            root,
-            EventMask::SUBSTRUCTURE_REDIRECT | EventMask::SUBSTRUCTURE_NOTIFY,
-            ev,
-        );
-        let _ = conn.set_input_focus(InputFocus::POINTER_ROOT, win, x11rb::CURRENT_TIME);
-        let _ = conn.flush();
+        self.activate_window(&conn, screen_num, win);
         self.list_apps()
     }
 
     fn launch_app(&self, target: &Target) -> Result<(Vec<AppInfo>, Option<String>), BackendError> {
         let validated = validate_launch_app_id(&target.app_id)
             .map_err(|d| BackendError::bad_request(d.code, d.reason))?;
-        Command::new(validated)
-            .spawn()
-            .map_err(|e| BackendError::internal(format!("failed to launch {validated}: {e}")))?;
+        // Launch through the installed `.desktop` entry (desktop id, then
+        // StartupWMClass, then display name), spawned without a shell. Only an
+        // id with no entry at all falls back to running the validated id as a
+        // program name.
+        let entries = self.installed_desktop_entries();
+        match find_desktop_entry(validated, &entries) {
+            Some(entry) => spawn_desktop_entry(entry)?,
+            None => spawn_executable_directly(validated)?,
+        }
         self.list_apps()
     }
 
@@ -1014,6 +1783,25 @@ impl ComputerBackend for LinuxBackend {
         let (conn, screen_num) = self.connect_x11()?;
         let root = conn.setup().roots[screen_num].root;
 
+        // Input focus guard: XTEST delivers keys and buttons to whatever window
+        // the desktop focused, not to the window the target named. Every
+        // input-synthesizing action first verifies the resolved window is the
+        // active, viewable one (activating/deiconifying it once if not) and
+        // refuses with `needs_focus` instead of typing blindly elsewhere.
+        if matches!(
+            action,
+            ResolvedAction::Click { .. }
+                | ResolvedAction::DoubleClick { .. }
+                | ResolvedAction::Drag { .. }
+                | ResolvedAction::Scroll { .. }
+                | ResolvedAction::Type { .. }
+                | ResolvedAction::Key { .. }
+                | ResolvedAction::PasteText { .. }
+        ) {
+            let (win, _) = self.resolve_x11_target(&conn, screen_num, target)?;
+            self.ensure_input_focus(&conn, screen_num, target, win)?;
+        }
+
         match action {
             ResolvedAction::Click {
                 native_x,
@@ -1021,9 +1809,10 @@ impl ComputerBackend for LinuxBackend {
                 button,
                 modifiers,
             } => {
+                let keymap = read_keymap(&conn)?;
                 let mod_codes: Vec<u8> = modifiers
                     .iter()
-                    .map(|m| canonical_key_to_keysym(m).and_then(|ks| keysym_to_keycode(&conn, ks)))
+                    .map(|m| canonical_key_to_keysym(m).and_then(|ks| keysym_to_keycode(&keymap, ks)))
                     .collect::<Result<_, _>>()?;
                 let btn = button_number(button);
                 for &kc in &mod_codes {
@@ -1112,34 +1901,36 @@ impl ComputerBackend for LinuxBackend {
                 Ok(json!({ "delta_x": delta_x, "delta_y": delta_y }))
             }
             ResolvedAction::Type { text } => {
-                let shift_kc = keysym_to_keycode(&conn, xkeysym::key::Shift_L).ok();
-                for ch in text.chars() {
-                    let ks = char_to_keysym(ch);
-                    if ks == 0 {
-                        continue;
-                    }
-                    let kc = keysym_to_keycode(&conn, ks)?;
-                    let needs_shift = ch.is_ascii_uppercase();
-                    if needs_shift {
-                        if let Some(sk) = shift_kc {
-                            let _ = conn.xtest_fake_input(2, sk, 0, root, 0, 0, 0);
+                // Resolve every character against the active X11 keyboard
+                // mapping: the (keycode, column) pair decides whether Shift or
+                // AltGr is held (column 1/2/3) instead of guessing from ASCII
+                // case, which typed "Hello!" as "Hello1". The keyboard path is
+                // exact by construction, so it types shifted and AltGr text; the
+                // clipboard is only for scalars XTest cannot press at all.
+                let keymap = read_keymap(&conn)?;
+                match route_text(&keymap, text) {
+                    TextRoute::Keystrokes(strokes) => {
+                        for stroke in &strokes {
+                            xtest_stroke(&conn, root, &keymap, *stroke)?;
                         }
+                        let _ = conn.flush();
+                        Ok(json!({ "chars": text.chars().count() }))
                     }
-                    let _ = conn.xtest_fake_input(2, kc, 0, root, 0, 0, 0);
-                    let _ = conn.xtest_fake_input(3, kc, 0, root, 0, 0, 0);
-                    if needs_shift {
-                        if let Some(sk) = shift_kc {
-                            let _ = conn.xtest_fake_input(3, sk, 0, root, 0, 0, 0);
-                        }
+                    TextRoute::Clipboard => {
+                        // No keymap entry for at least one scalar (e.g. emoji):
+                        // the clipboard is the only way to deliver it.
+                        let keys: Vec<String> =
+                            DEFAULT_PASTE_KEYS.iter().map(|key| key.to_string()).collect();
+                        self.paste_text_action(target, text, &keys)?;
+                        Ok(json!({ "chars": text.chars().count(), "via": "clipboard" }))
                     }
                 }
-                let _ = conn.flush();
-                Ok(json!({ "chars": text.chars().count() }))
             }
             ResolvedAction::Key { keys } => {
+                let keymap = read_keymap(&conn)?;
                 let codes: Vec<u8> = keys
                     .iter()
-                    .map(|k| canonical_key_to_keysym(k).and_then(|ks| keysym_to_keycode(&conn, ks)))
+                    .map(|k| canonical_key_to_keysym(k).and_then(|ks| keysym_to_keycode(&keymap, ks)))
                     .collect::<Result<_, _>>()?;
                 for &kc in &codes {
                     let _ = conn.xtest_fake_input(2, kc, 0, root, 0, 0, 0);
@@ -1151,38 +1942,10 @@ impl ComputerBackend for LinuxBackend {
                 Ok(json!({ "keys": keys }))
             }
             ResolvedAction::PasteText { text, keys } => {
-                // Overwrite X11 clipboard via xclip or xsel if present, then emit paste chord.
-                let mut wrote = false;
-                for (bin, args) in [
-                    ("xclip", &["-selection", "clipboard"][..]),
-                    ("xsel", &["--clipboard", "--input"][..]),
-                ] {
-                    if let Ok(mut child) = Command::new(bin)
-                        .args(args)
-                        .stdin(std::process::Stdio::piped())
-                        .spawn()
-                    {
-                        if let Some(mut stdin) = child.stdin.take() {
-                            use std::io::Write;
-                            let _ = stdin.write_all(text.as_bytes());
-                        }
-                        if child.wait().map(|s| s.success()).unwrap_or(false) {
-                            wrote = true;
-                            break;
-                        }
-                    }
-                }
-                if !wrote {
-                    return Err(BackendError::unsupported(
-                        "paste_text on X11 requires xclip or xsel to populate the clipboard",
-                    ));
-                }
-                self.execute_action(
-                    target,
-                    &ResolvedAction::Key {
-                        keys: keys.clone(),
-                    },
-                )
+                // In-process X11 CLIPBOARD owner first (no xclip/xsel needed on a
+                // default Mint install), external tools as fallback, then the
+                // paste chord through the focus-guarded Key path.
+                self.paste_text_action(target, text, keys)
             }
             ResolvedAction::Wait { duration_ms } => {
                 thread::sleep(Duration::from_millis(*duration_ms));
@@ -1246,17 +2009,38 @@ impl ComputerBackend for LinuxBackend {
         permission: &str,
         open: bool,
     ) -> Result<PermissionGuideOutcome, BackendError> {
+        let accessibility_enabled = if permission == "accessibility" {
+            atspi_status_is_enabled()
+        } else {
+            None
+        };
         let instructions = match (self.session, permission) {
             (SessionKind::Wayland, "screen_recording" | "input") => {
                 "Wayland compositors require XDG Desktop Portal consent for ScreenCast/RemoteDesktop; on Linux Mint/Ubuntu X11 sessions, window-scoped capture and XTest input work immediately."
+                    .to_string()
             }
             (_, "accessibility") => {
-                "Enable Desktop Accessibility (AT-SPI2) in System Settings -> Accessibility (gsettings set org.gnome.desktop.interface toolkit-accessibility true)."
+                let mut text = String::from(
+                    "Enable Desktop Accessibility (AT-SPI2) in System Settings -> Accessibility -> Desktop Accessibility. \
+                     Linux Mint/Cinnamon: gsettings set org.cinnamon.desktop.interface toolkit-accessibility true. \
+                     GNOME/Ubuntu: gsettings set org.gnome.desktop.interface toolkit-accessibility true.",
+                );
+                match accessibility_enabled {
+                    Some(false) => text.push_str(
+                        " Accessibility is currently OFF (org.a11y.Status.IsEnabled is false): AT-SPI2 element trees are unavailable until it is enabled.",
+                    ),
+                    Some(true) => {}
+                    None => text.push_str(
+                        " The accessibility bus status could not be read (org.a11y.Bus unavailable on this session bus).",
+                    ),
+                }
+                text
             }
             (_, "microphone") => {
                 "Verify microphone input device permissions in System Settings -> Sound -> Input."
+                    .to_string()
             }
-            _ => "Review desktop privacy settings for Local Operator Computer.",
+            _ => "Review desktop privacy settings for Local Operator Computer.".to_string(),
         };
         let mut opened = false;
         if open {
@@ -1267,13 +2051,21 @@ impl ComputerBackend for LinuxBackend {
         }
         Ok(PermissionGuideOutcome {
             state: match self.session {
-                SessionKind::X11 => PermissionState::Granted,
+                SessionKind::X11 => {
+                    if permission == "accessibility" && accessibility_enabled == Some(false) {
+                        // The desktop's AT-SPI2 bus is switched off: the AX
+                        // capabilities are only real once it is enabled.
+                        PermissionState::NotDetermined
+                    } else {
+                        PermissionState::Granted
+                    }
+                }
                 SessionKind::Wayland => PermissionState::NotDetermined,
                 SessionKind::Headless => PermissionState::Unsupported,
             },
             opened,
             restart_required: false,
-            instructions: instructions.to_string(),
+            instructions,
         })
     }
 
@@ -1353,7 +2145,7 @@ impl ComputerBackend for LinuxBackend {
             mods = mods | ModMask::M4;
         }
         let ks = canonical_key_to_keysym(&parsed.key)?;
-        let kc = keysym_to_keycode(&hud.conn, ks)?;
+        let kc = keysym_to_keycode(&read_keymap(&hud.conn)?, ks)?;
         hud.conn
             .grab_key(true, hud.root, mods, kc, GrabMode::ASYNC, GrabMode::ASYNC)
             .map_err(|e| BackendError::conflict("shortcut_taken", format!("XGrabKey failed: {e}"), false))?
@@ -1371,6 +2163,7 @@ impl ComputerBackend for LinuxBackend {
     fn on_lease_acquired(&self) {
         *self.last_pointer_pos.lock().unwrap() = None;
         *self.last_synthetic_pos.lock().unwrap() = None;
+        *self.last_keymap.lock().unwrap() = None;
         self.physical_interrupted.store(false, Ordering::SeqCst);
     }
 
@@ -1378,23 +2171,39 @@ impl ComputerBackend for LinuxBackend {
         if self.physical_interrupted.swap(false, Ordering::SeqCst) {
             return true;
         }
-        if let Ok((conn, screen_num)) = self.connect_x11() {
-            let root = conn.setup().roots[screen_num].root;
-            if let Ok(reply) = conn.query_pointer(root).and_then(|c| Ok(c.reply())) {
-                if let Ok(ptr) = reply {
-                    let cur = (ptr.root_x, ptr.root_y);
-                    let mut last = self.last_pointer_pos.lock().unwrap();
-                    let synthetic = *self.last_synthetic_pos.lock().unwrap();
-                    let moved = match (*last, synthetic) {
-                        (Some(prev), Some(syn)) => {
-                            (cur.0 - prev.0).abs() > 4 && (cur.0 - syn.0).abs() > 4
-                                || (cur.1 - prev.1).abs() > 4 && (cur.1 - syn.1).abs() > 4
-                        }
-                        _ => false,
-                    };
-                    *last = Some(cur);
-                    return moved;
+        let Ok((conn, screen_num)) = self.connect_x11() else {
+            return false;
+        };
+        let root = conn.setup().roots[screen_num].root;
+        // Pointer movement the lease did not synthesize: a human moved the mouse.
+        if let Ok(Ok(ptr)) = conn.query_pointer(root).and_then(|c| Ok(c.reply())) {
+            let cur = (ptr.root_x, ptr.root_y);
+            let mut last = self.last_pointer_pos.lock().unwrap();
+            let synthetic = *self.last_synthetic_pos.lock().unwrap();
+            let moved = match (*last, synthetic) {
+                (Some(prev), Some(syn)) => {
+                    (cur.0 - prev.0).abs() > 4 && (cur.0 - syn.0).abs() > 4
+                        || (cur.1 - prev.1).abs() > 4 && (cur.1 - syn.1).abs() > 4
                 }
+                _ => false,
+            };
+            *last = Some(cur);
+            if moved {
+                return true;
+            }
+        }
+        // A key that went down between two QueryKeymap samples: a human took
+        // the keyboard. The baseline is None right after a lease is acquired,
+        // so the first sample only records the state and never fires.
+        if let Ok(Ok(reply)) = conn.query_keymap().and_then(|c| Ok(c.reply())) {
+            let mut last = self.last_keymap.lock().unwrap();
+            let pressed = last
+                .as_ref()
+                .map(|previous| keymap_new_presses(previous, &reply.keys))
+                .unwrap_or(false);
+            *last = Some(reply.keys);
+            if pressed {
+                return true;
             }
         }
         false

@@ -15,7 +15,9 @@ import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { OwnerAuditMessage } from "../../../../shared/team-bridge-owner-audit-contract";
 import {
-	type DiscardBatchResult,
+	type HoldBatchResult,
+	deliverSnapshot,
+	deliverSnapshotBatched,
 	discardSnapshot,
 	discardSnapshotBatched,
 } from "./team-bridge-discard-batch";
@@ -38,7 +40,7 @@ import {
 	holdRefusalLabel,
 	resolveHoldDetail,
 } from "./team-bridge-holds-model";
-import type { DiscardSnapshotEntry } from "./team-bridge-holds-model";
+import type { HoldSnapshotEntry } from "./team-bridge-holds-model";
 import { readForBridgeOwner, useTeamBridgeAccount } from "./team-bridge-owner";
 import {
 	boundedReadRetryDelayMs,
@@ -486,10 +488,11 @@ export function useHoldDecide() {
 		},
 		[accountId, authority, client, isCurrent, record, update],
 	);
-	const runBatch = useCallback(
+	const runBatchFor = useCallback(
 		async (
-			entries: readonly DiscardSnapshotEntry[],
-			onResult: (result: DiscardBatchResult) => void,
+			word: HoldWord,
+			entries: readonly HoldSnapshotEntry[],
+			onResult: (result: HoldBatchResult) => void,
 		) => {
 			const captured = authority;
 			const isCurrentOwner = () => isCurrent(captured);
@@ -502,37 +505,40 @@ export function useHoldDecide() {
 			locked.current = captured;
 			update(captured, (previous) => ({
 				...previous,
-				busy: { id: "__batch_discard__", word: "discard" },
+				busy: { id: `__batch_${word}__`, word },
 			}));
+			const refusal = (error: unknown, entry: HoldSnapshotEntry) =>
+				holdRefusalLabel(
+					error instanceof DesktopControlError ? (error.code ?? null) : null,
+					"hold_receipt" in entry.proof,
+				);
+			const reportResult = (result: HoldBatchResult) => {
+				if (!isCurrentOwner()) return;
+				onResult(result);
+				update(captured, (previous) => ({
+					...previous,
+					refusals: {
+						...previous.refusals,
+						[result.entry.item.message_id]: result.error ?? "",
+					},
+				}));
+			};
 			try {
 				if (batchSupported) {
-					await discardSnapshotBatched(
+					const batched =
+						word === "deliver"
+							? deliverSnapshotBatched
+							: discardSnapshotBatched;
+					await batched(
 						entries,
-						(items) =>
-							TeamBridgeHoldsApi.decideBatch(accountId, "discard", items),
+						(items) => TeamBridgeHoldsApi.decideBatch(accountId, word, items),
 						isCurrentOwner,
-						(error, entry) =>
-							holdRefusalLabel(
-								error instanceof DesktopControlError
-									? (error.code ?? null)
-									: null,
-								"hold_receipt" in entry.proof,
-							),
-						(result) => {
-							if (!isCurrentOwner()) return;
-							onResult(result);
-							update(captured, (previous) => ({
-								...previous,
-								refusals: {
-									...previous.refusals,
-									[result.entry.item.message_id]: result.error ?? "",
-								},
-							}));
-						},
+						refusal,
+						reportResult,
 						(entry, receipt) => {
 							// Updates local History from the batch receipt itself; list
 							// refetch below happens ONCE, never per message.
-							record(captured, entry.item, "discard", receipt);
+							record(captured, entry.item, word, receipt);
 						},
 					);
 					if (isCurrentOwner() && entries.length > 0)
@@ -542,34 +548,24 @@ export function useHoldDecide() {
 							entries[0].item.message_id,
 						);
 				} else {
-					await discardSnapshot(
+					const sequential =
+						word === "deliver" ? deliverSnapshot : discardSnapshot;
+					await sequential(
 						entries,
 						async (entry) => {
 							const receipt = await TeamBridgeHoldsApi.decide(
 								accountId,
-								"discard",
+								word,
 								entry.item,
 								entry.proof,
 							);
-							record(captured, entry.item, "discard", receipt);
+							record(captured, entry.item, word, receipt);
 							return receipt;
 						},
 						isCurrentOwner,
-						(error, entry) =>
-							holdRefusalLabel(
-								error instanceof DesktopControlError ? error.code : null,
-								"hold_receipt" in entry.proof,
-							),
+						refusal,
 						(result) => {
-							if (!isCurrentOwner()) return;
-							onResult(result);
-							update(captured, (previous) => ({
-								...previous,
-								refusals: {
-									...previous.refusals,
-									[result.entry.item.message_id]: result.error ?? "",
-								},
-							}));
+							reportResult(result);
 							void invalidateAfterDecision(
 								client,
 								accountId,
@@ -585,7 +581,29 @@ export function useHoldDecide() {
 		},
 		[accountId, authority, batchSupported, client, isCurrent, record, update],
 	);
+	const runBatch = useCallback(
+		(
+			entries: readonly HoldSnapshotEntry[],
+			onResult: (result: HoldBatchResult) => void,
+		) => runBatchFor("discard", entries, onResult),
+		[runBatchFor],
+	);
+	const runApproveBatch = useCallback(
+		(
+			entries: readonly HoldSnapshotEntry[],
+			onResult: (result: HoldBatchResult) => void,
+		) => runBatchFor("deliver", entries, onResult),
+		[runBatchFor],
+	);
 	const { busy, refusals, recorded } =
 		state.authority === authority ? state : emptyDecisions(authority);
-	return { busy, refusals, run, runBatch, recorded };
+	return {
+		busy,
+		refusals,
+		run,
+		runBatch,
+		runApproveBatch,
+		recorded,
+		batchSupported,
+	};
 }

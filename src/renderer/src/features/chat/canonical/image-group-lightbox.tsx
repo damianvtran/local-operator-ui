@@ -68,6 +68,7 @@ import {
 	BrokenAttachment,
 	RetryableAttachment,
 } from "../components/message-item/attachment-frame";
+import { BackdropAction } from "./backdrop-action";
 import { CanonicalImage } from "./canonical-image";
 import { imageLabel } from "./media-label";
 import type { TranscriptImage } from "./transcript-reducer";
@@ -510,6 +511,11 @@ export const ImageGroupLightbox: FC<ImageGroupLightboxProps> = ({
 				) : (
 					<BrokenAttachment name={label} kind="unavailable" />
 				)
+			}
+			slideControls={
+				source.state === "ready" ? (
+					<BackdropAction key={image.id} image={image} scope={scope} />
+				) : undefined
 			}
 			layerRef={layerRef}
 			group={{ index: safeIndex, count, onPrev, onNext, filmstrip }}

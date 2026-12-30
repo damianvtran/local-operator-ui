@@ -118,15 +118,91 @@ const DEFAULT_CLOCK: ScrollbarActivityClock = {
 const SCROLLING_OVERFLOW = /^(auto|scroll)$/;
 
 /**
+ * Phrasing, SVG, form-control, and non-scrolling inline/text tags that do not
+ * become scrollers unless explicitly given an `overflow` class/inline style
+ * (or `.katex-display` horizontal math scroll panels). Skipping
+ * `getComputedStyle` on these eliminates synchronous style-recalculation storms
+ * when `pointerover` fires over scrolling prose, icons, and sidebar rows.
+ */
+const NON_SCROLLING_TAGS = new Set([
+	"span",
+	"a",
+	"strong",
+	"em",
+	"b",
+	"i",
+	"u",
+	"s",
+	"small",
+	"sub",
+	"sup",
+	"mark",
+	"abbr",
+	"time",
+	"br",
+	"img",
+	"svg",
+	"path",
+	"g",
+	"circle",
+	"rect",
+	"line",
+	"polyline",
+	"polygon",
+	"ellipse",
+	"use",
+	"defs",
+	"symbol",
+	"label",
+	"button",
+	"input",
+	"kbd",
+	"samp",
+	"var",
+	"p",
+	"h1",
+	"h2",
+	"h3",
+	"h4",
+	"h5",
+	"h6",
+	"li",
+	"tr",
+	"td",
+	"th",
+	"figcaption",
+	"hr",
+	"dt",
+	"dd",
+]);
+
+/**
  * Whether the browser would give this element a scrollbar: `overflow` is
  * `auto` or `scroll` on either axis.
  *
  * `scrollHeight > clientHeight` is deliberately NOT the test — that reads
  * layout, and this predicate resolves inside a `pointerover` handler that fires
  * for every element the pointer crosses. The computed value answers the same
- * question from style alone (memo § B: LayoutCount 0 with this module).
+ * question from style alone (memo § B: LayoutCount 0 with this module), and
+ * non-scrolling tags without an `overflow` (or `katex-display`) hint short-circuit
+ * before forcing `getComputedStyle`.
  */
 const elementOverflows = (element: Element): boolean => {
+	const tag =
+		element.localName ??
+		(typeof element.tagName === "string" ? element.tagName.toLowerCase() : "");
+	if (NON_SCROLLING_TAGS.has(tag)) {
+		const inlineStyle = element.getAttribute("style");
+		const className = element.getAttribute("class");
+		if (
+			(inlineStyle === null || !inlineStyle.includes("overflow")) &&
+			(className === null ||
+				(!className.includes("overflow") &&
+					!className.includes("katex-display")))
+		) {
+			return false;
+		}
+	}
 	const style = getComputedStyle(element);
 	return (
 		SCROLLING_OVERFLOW.test(style.overflowX) ||
@@ -231,6 +307,8 @@ export function installScrollbarActivity(
 	 */
 	const scrollerAnswers = new WeakMap<Element, boolean>();
 	const nearestScroller = new WeakMap<Element, Element | null>();
+	let lastPointerTarget: Element | null = null;
+	let lastPointerScroller: Element | null = null;
 	let timer: unknown = null;
 
 	/** `elementOverflows`, or the injected predicate, resolved once per element. */
@@ -383,7 +461,20 @@ export function installScrollbarActivity(
 
 	/** Any pointer entering a scroller — including the scroller's own 8px strip. */
 	const onPointerOver = (event: Event): void => {
-		reveal(scrollerFor(event.target));
+		const start = asElement(event.target);
+		if (start === null) return;
+		if (
+			start === lastPointerTarget &&
+			lastPointerScroller !== null &&
+			lastPointerScroller.isConnected === true
+		) {
+			reveal(lastPointerScroller);
+			return;
+		}
+		const found = scrollerFor(start);
+		lastPointerTarget = start;
+		lastPointerScroller = found;
+		reveal(found);
 	};
 
 	/**
@@ -444,6 +535,8 @@ export function installScrollbarActivity(
 			clock.clearTimer(timer);
 			timer = null;
 		}
+		lastPointerTarget = null;
+		lastPointerScroller = null;
 		expiries.clear();
 	};
 }

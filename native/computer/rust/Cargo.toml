@@ -3,7 +3,7 @@ name = "local-operator-computer"
 version = "0.1.0"
 edition = "2021"
 description = "Native cross-platform Computer Use & Voice Copilot companion daemon for Local Operator (proto: 1)"
-license = "MIT"
+license-file = "../../../LICENSE"
 
 [[bin]]
 name = "local-operator-computer"

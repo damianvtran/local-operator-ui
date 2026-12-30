@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "Одобрить все…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "Доставить сообщения из списка (количество: {count})? Будут доставлены только сообщения из списка ниже, без новых поступлений. Ваш агент прочитает каждое сообщение и может начать действовать. Каждая доставка записывается на этом устройстве и не может быть отменена.",
+	"ui.teamBridge.holdsApproveBatch.submit": "Доставить сообщения из списка ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "Обработано сообщений: {done} из {total}.",
+	"ui.teamBridge.holdsApproveBatch.result": "Записано на этом устройстве: {succeeded}. Не подтверждено: {failed}. Записи без подтверждения остаются в этом списке. Новые поступления не включены.",
+	"ui.teamBridge.holdsApproveBatch.retry": "Повторить для сообщений с ошибками…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "Доставка записана на этом устройстве."
+}

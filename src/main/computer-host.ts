@@ -9,7 +9,10 @@
  * 2. On macOS, stage atomically into `~/.local/share/lop/computer/Local Operator Computer.app`
  *    with `codesign --verify --deep --strict` and Mach-O `cdhash` verification
  *    so TCC grants survive outer Electron app updates while never mutating the
- *    signed outer `.app`.
+ *    signed outer `.app`. On Linux, stage a 0755 copy of the bundled binary into
+ *    `~/.local/share/lop/computer/local-operator-computer` so the Electron host
+ *    and the Python CLI (`lop computer status/start/stop`) verify and launch the
+ *    same per-user path.
  * 3. `controlKey` (sent via `X-Local-Operator-Computer-Control-Key`) is minted
  *    in main, passed exclusively to our spawned child via private env (direct
  *    spawn) or a `0600` one-shot `--control-key-file` (macOS LaunchServices
@@ -29,7 +32,9 @@ import {
 import { createHash, randomBytes, randomUUID } from "node:crypto";
 import {
 	constants,
+	chmodSync,
 	closeSync,
+	copyFileSync,
 	cpSync,
 	existsSync,
 	fstatSync,
@@ -41,6 +46,7 @@ import {
 	realpathSync,
 	renameSync,
 	rmSync,
+	statSync,
 	writeFileSync,
 } from "node:fs";
 import { homedir, userInfo } from "node:os";
@@ -84,6 +90,8 @@ import {
 	isForbiddenComputerAppId,
 	isHardDeniedComputerApp,
 	normalizeComputerAppId,
+	permissionSatisfied,
+	requiresDeviceControlGrant,
 	validateComputerShortcut,
 } from "../shared/computer-use";
 import {
@@ -322,6 +330,25 @@ const VOICE_LIVE_PROBE_TRANSIENT_RETRY_DELAY_MS = 120;
 /** Maximum attempts per `fetchVoiceLiveSupport` call (initial request + at most one transient retry). */
 const VOICE_LIVE_PROBE_MAX_ATTEMPTS = 2;
 /**
+ * Longest a press waits for its own live-support probe before deciding on the cached
+ * last-known reading (stale-while-revalidate). A healthy loopback probe answers in
+ * milliseconds; under host load it can stall for its whole per-attempt timeout
+ * (2 attempts + retry delay = ~6.1 s — the 2026-12-29 14:19 run waited 6.256 s before
+ * the live stream even began), which is time the operator already spent speaking. Past
+ * this budget the cached reading decides and the same probe keeps running: its outcome
+ * still refreshes the cache and logs a failure.
+ */
+const VOICE_LIVE_PROBE_PRESS_BUDGET_MS = 400;
+/**
+ * Loopback peer-uid refusals that are transient for our OWN client. The daemon answers `503`
+ * when the uid lookup errors or times out and `403` when the lookup cannot yet see the
+ * socket's owner (an fd/exec still in flight — reported as "not owned by uid"). Both mean
+ * "try again", not "live is off"; a genuinely foreign peer gets refused again on the retry.
+ */
+const VOICE_LIVE_PROBE_TRANSIENT_STATUSES: ReadonlySet<number> = new Set([
+	403, 503,
+]);
+/**
  * After the hub answers `4501` (live transcription is off for this account), stop routing
  * Pill mic presses through main for this long. A dark hub then costs the user nothing: the
  * Pill is back on today's local path instead of a failed live attempt on every press.
@@ -353,6 +380,7 @@ const VALID_PERMISSION_NAMES = new Set<ComputerPermissionName>([
 	"screen_recording",
 	"microphone",
 	"input",
+	"device_control",
 ]);
 const STALE_HEARTBEAT_S = 45;
 const UUID_RE =
@@ -1957,13 +1985,109 @@ export function resolveBundledCompanionPath(options: {
 	return null;
 }
 
+/** Stable per-user staging root shared by the native companions. */
+export function computerStagingRoot(home: string = homedir()): string {
+	return join(home, ".local", "share", "lop", "computer");
+}
+
 /** Stable user-local macOS staging directory so TCC grants survive outer app updates. */
 export function macosStagingRoot(home: string = homedir()): string {
-	return join(home, ".local", "share", "lop", "computer");
+	return computerStagingRoot(home);
 }
 
 export function macosStagedAppPath(home: string = homedir()): string {
 	return join(macosStagingRoot(home), COMPUTER_MACOS_APP_NAME);
+}
+
+/**
+ * Per-user staged Linux companion path; identical to Python's
+ * `default_staged_companion_path()` on Linux so both sides agree.
+ */
+export function linuxStagedBinaryPath(home: string = homedir()): string {
+	return join(computerStagingRoot(home), COMPUTER_RUST_BINARY_UNIX);
+}
+
+/** Receipt for the staged Linux binary: what was copied, its digest, and for which app version. */
+export interface LinuxStagedReceipt {
+	version: string;
+	sha256: string;
+	size: number;
+	stagedAt: number;
+	sourcePath: string;
+}
+
+/**
+ * Stage the bundled Linux companion binary into the stable per-user path
+ * `~/.local/share/lop/computer/local-operator-computer`.
+ *
+ * WHY: the host used to run the binary straight from the Electron resources
+ * directory (`stagedPath = bundledPath`) at a version-specific path, while the
+ * Python CLI verifies and launches the per-user staged path. The two then
+ * disagreed on whether a companion exists and what version it is. A 0755 copy
+ * with an atomic rename keeps both on the same binary, as macOS staging does
+ * for its signed `.app`. Re-copies when the app version, source digest or
+ * executable bit differs from the receipt.
+ */
+export function stageLinuxCompanion(options: {
+	bundledPath: string;
+	appVersion: string;
+	home?: string;
+}): { stagedPath: string; updated: boolean } {
+	const home = options.home ?? homedir();
+	if (!existsSync(options.bundledPath)) {
+		throw new Error(
+			`Bundled Linux companion not found at ${options.bundledPath}`,
+		);
+	}
+	const source = statSync(options.bundledPath);
+	const sourceSha256 = createHash("sha256")
+		.update(readFileSync(options.bundledPath))
+		.digest("hex");
+	const root = computerStagingRoot(home);
+	mkdirSync(root, { recursive: true, mode: 0o700 });
+	const dest = linuxStagedBinaryPath(home);
+	const receiptPath = join(root, "receipt-linux.json");
+
+	if (existsSync(dest)) {
+		try {
+			const receipt = JSON.parse(
+				readFileSync(receiptPath, "utf8"),
+			) as LinuxStagedReceipt;
+			const staged = statSync(dest);
+			if (
+				receipt.version === options.appVersion &&
+				receipt.sha256 === sourceSha256 &&
+				staged.size === source.size &&
+				(staged.mode & 0o111) !== 0
+			) {
+				return { stagedPath: dest, updated: false };
+			}
+		} catch {
+			// Missing/invalid receipt or unreadable staged file: restage below.
+		}
+	}
+
+	const tmp = join(root, `.staging-linux-${process.pid}-${randomUUID()}`);
+	try {
+		copyFileSync(options.bundledPath, tmp);
+		chmodSync(tmp, 0o755);
+		// Same directory, same filesystem: rename atomically replaces any old copy.
+		renameSync(tmp, dest);
+	} finally {
+		if (existsSync(tmp)) rmSync(tmp, { force: true });
+	}
+
+	const receipt: LinuxStagedReceipt = {
+		version: options.appVersion,
+		sha256: sourceSha256,
+		size: source.size,
+		stagedAt: Date.now(),
+		sourcePath: options.bundledPath,
+	};
+	const tmpReceipt = join(root, `.receipt-linux-${process.pid}.tmp`);
+	writeFileSync(tmpReceipt, JSON.stringify(receipt, null, 2), { mode: 0o600 });
+	renameSync(tmpReceipt, receiptPath);
+	return { stagedPath: dest, updated: true };
 }
 
 /** Extract `CDHash=<hex>` from `codesign -dvv <bundle>` stderr/stdout output. */
@@ -2281,6 +2405,8 @@ export interface ComputerHostManagerOptions {
 	thinkingFallbackDelayMs?: number;
 	/** Optional override for the 10 s `verifying` live-cue recovery watchdog (used in tests). */
 	voiceVerifyingWatchdogMs?: number;
+	/** Optional override for the press probe budget (used in tests). */
+	voiceLiveProbePressBudgetMs?: number;
 	/** Optional override for the 120 s assistant reply timeout (used in tests). */
 	assistantReplyTimeoutMs?: number;
 	/** Optional override for bounded session ensure retry backoffs (used in tests). */
@@ -2415,6 +2541,23 @@ function liveTrace(
 		},
 		end: (stage: LiveStage) => record(stage, current),
 	};
+}
+
+/**
+ * One answer to `GET /v1/desktop/voice`. `liveSupported === null` with `failure === null`
+ * and `routeAbsent === false` means the daemon answered but did not report
+ * `voice_lock_live_supported`; with a `failure` token the request itself never produced a
+ * verdict (`aborted`, `http_<status>`, `timeout`, `network`) and says nothing about the
+ * daemon's live capability. With `routeAbsent` the daemon answered 404/405: the desktop
+ * voice route is not mounted right now (most often a restart before its routes bind),
+ * which is likewise not a verdict on live support — but a press cannot start a live
+ * session against a missing route.
+ */
+interface VoiceLiveProbeOutcome {
+	liveSupported: boolean | null;
+	activeSlotSessionId: string | null;
+	failure: string | null;
+	routeAbsent: boolean;
 }
 
 interface VoiceOwner {
@@ -2566,6 +2709,7 @@ export class ComputerHostManager {
 	/** Last time a self-dismissing live outcome note (`refused`) was posted. */
 	private voiceOutcomeNoteAtMs = 0;
 	private readonly voiceVerifyingWatchdogMs: number;
+	private readonly voiceLiveProbePressBudgetMs: number;
 	private voiceVerifyingWatchdogTimer: ReturnType<typeof setTimeout> | null =
 		null;
 	private voiceVerifyingWatchdogBindingId: string | null = null;
@@ -2625,6 +2769,8 @@ export class ComputerHostManager {
 		this.liveFlushDrainMs = options.liveFlushDrainMs;
 		this.voiceVerifyingWatchdogMs =
 			options.voiceVerifyingWatchdogMs ?? VOICE_VERIFYING_WATCHDOG_MS;
+		this.voiceLiveProbePressBudgetMs =
+			options.voiceLiveProbePressBudgetMs ?? VOICE_LIVE_PROBE_PRESS_BUDGET_MS;
 		this.installedAppDirs = options.installedAppDirs;
 		this.healthMonitorIntervalMs = options.healthMonitorIntervalMs ?? 15_000;
 		this.residentLeaseTtlS =
@@ -3260,6 +3406,21 @@ export class ComputerHostManager {
 				this.executablePath = staged.executablePath;
 				this.log.info(
 					`[computer] staged macOS companion at ${staged.stagedAppPath} (updated=${staged.updated})`,
+				);
+			} else if (this.platform === "linux") {
+				// Linux stages a 0755 copy at the per-user path the Python CLI verifies
+				// and launches (`~/.local/share/lop/computer/local-operator-computer`),
+				// so `lop computer status/start/stop` and this host agree on one binary.
+				const staged = stageLinuxCompanion({
+					bundledPath: this.bundledPath,
+					appVersion: this.appVersion,
+					home: this.home,
+				});
+				this.stagedPath = staged.stagedPath;
+				this.stagedBundlePath = null;
+				this.executablePath = staged.stagedPath;
+				this.log.info(
+					`[computer] staged Linux companion at ${staged.stagedPath} (updated=${staged.updated})`,
 				);
 			} else {
 				this.stagedPath = this.bundledPath;
@@ -4269,10 +4430,16 @@ export class ComputerHostManager {
 			requiredPermissions.push("accessibility");
 		}
 
+		const deviceControlRequired = requiresDeviceControlGrant(
+			process.platform,
+			process.getSystemVersion?.(),
+		);
 		const computeMissing = (
 			perms: Partial<ComputerPermissionsSnapshot> | null | undefined,
 		): ComputerPermissionName[] =>
-			requiredPermissions.filter((perm) => perms?.[perm] !== "granted");
+			requiredPermissions.filter(
+				(perm) => !permissionSatisfied(perm, perms, { deviceControlRequired }),
+			);
 
 		const readLivePermissions = async (): Promise<{
 			running: boolean;
@@ -5746,24 +5913,47 @@ export class ComputerHostManager {
 		};
 
 		try {
-			// Only explicit, owned presses reach here. Overlap the bounded, read-only
-			// probe with the same create=true bind both modes need; an ambient status
-			// poll still cannot create a session. No slot, WS or mic before both gates.
-			const [probe, bound] = await Promise.all([
-				needsProbe ? this.fetchVoiceLiveSupport(relay, signal) : null,
-				this.leaseManager.bindSessionOnce(bindingId, signal, true, {
-					onRetryStateChange,
-				}),
-			]);
+			// Only explicit, owned presses reach here. Overlap the read-only probe with the
+			// same create=true bind both modes need; an ambient status poll still cannot
+			// create a session. No slot, WS or mic before both gates.
+			//
+			// The press never waits out a probe timeout: it waits at most the press budget
+			// for its own probe and otherwise decides on the cached last-known reading
+			// (stale-while-revalidate — see `probeVoiceLiveForPress`).
+			const probeStartedAt = performance.now();
+			let probeVoid = false;
+			const probe = needsProbe
+				? this.probeVoiceLiveForPress(
+						relay,
+						signal,
+						probeStartedAt,
+						() => probeVoid,
+					)
+				: null;
+			const bound = await this.leaseManager.bindSessionOnce(
+				bindingId,
+				signal,
+				true,
+				{ onRetryStateChange },
+			);
 			if (signal.aborted || this.voiceOwner !== owner) return off;
 			if (!bound) return await failedStartup();
 			// Bind may have refreshed the relay on a 401. A declaration and active
 			// slot from the previous authority cannot be used with the new lease.
-			const info =
-				probe &&
-				(relay.url !== bound.relay.url || relay.token !== bound.relay.token)
-					? await this.fetchVoiceLiveSupport(bound.relay, signal)
-					: probe;
+			const relayChanged =
+				relay.url !== bound.relay.url || relay.token !== bound.relay.token;
+			// The old authority's probe no longer speaks for this press; its outcome is
+			// dropped, and a fresh probe against the bound relay shares the same budget.
+			if (relayChanged) probeVoid = true;
+			const info = !probe
+				? null
+				: relayChanged
+					? await this.probeVoiceLiveForPress(
+							bound.relay,
+							signal,
+							probeStartedAt,
+						)
+					: await probe;
 			if (
 				signal.aborted ||
 				this.voiceOwner !== owner ||
@@ -5774,17 +5964,6 @@ export class ComputerHostManager {
 				)
 			)
 				return off;
-			if (info) {
-				this.voiceLiveProbeEpoch += 1;
-				this.voiceLiveProbeNextAllowedAtMs =
-					this.now() +
-					(info.liveSupported !== null
-						? VOICE_LIVE_PROBE_TTL_MS
-						: VOICE_LIVE_PROBE_RETRY_MS);
-				if (info.liveSupported !== null) {
-					this.applyVoiceLiveSupported(info.liveSupported);
-				}
-			}
 			this.assertCaptureOwnership();
 			const slotRes = await this.enableVoiceSlot({
 				lease: bound.lease,
@@ -5812,7 +5991,17 @@ export class ComputerHostManager {
 				await this.releaseOwnedVoiceSlot(slotEpoch);
 				return off;
 			}
-			if (info?.liveSupported) {
+			// Only a probe that never reached the daemon (`failure` set) keeps the last known
+			// reading; a definite answer — or a daemon that answers without the field — still
+			// decides Stage A, as does a missing route (`routeAbsent`: nothing to dial live)
+			// and a companion that never advertised `voice_stream`. A press whose probe is
+			// still pending when the press budget elapses decides on the same cached
+			// last-known reading (`probe` set, `info` null).
+			const liveAccepted = info
+				? (info.liveSupported ??
+					(info.failure ? this.voiceLiveSupported : false))
+				: probe !== null && this.voiceLiveSupported;
+			if (liveAccepted) {
 				return await this.startVoiceLiveSession({
 					owner,
 					bound: { ...bound, relay: slotRes.relay },
@@ -5822,9 +6011,31 @@ export class ComputerHostManager {
 			}
 			const isRoutedFallback = Boolean(routed && !stageAResume);
 			if (isRoutedFallback) {
+				const liveDetail =
+					info?.liveSupported === false
+						? "daemon reports live unsupported"
+						: info?.routeAbsent
+							? "daemon has no desktop voice route"
+							: info?.failure
+								? `live probe failed: ${info.failure}`
+								: info
+									? "daemon did not report live support"
+									: "cached live reading is unsupported";
+				this.log.warn(
+					`[computer] routed voice press falling back to Stage A (${liveDetail})`,
+				);
 				this.voiceLockLiveMode = "stage_a_fallback";
 				owner.requireVoiceprint = false;
 				owner.stageAFallback = true;
+				if (info?.failure) {
+					// The live hand-off failed. Stage A is only a salvage path that can start
+					// after the user has finished speaking, so never drop this press silently.
+					// One note per press that actually reached the fallback: the 8 s throttle is
+					// for bystander-verdict cadence, so a back-to-back press must still cue.
+					this.postVoiceOutcomeNote(bindingId, "live_unavailable", {
+						throttle: false,
+					});
+				}
 			}
 			const canDiscardPrefix =
 				isRoutedFallback &&
@@ -5950,8 +6161,9 @@ export class ComputerHostManager {
 	/**
 	 * Re-reads `voice_lock_live_supported` in the background. Runs when the poll loop starts,
 	 * when the HUD is summoned (`force`), and otherwise at most once per TTL (or short retry
-	 * backoff after a missing relay or failed/unknown reading). Skipped entirely for a companion
-	 * that cannot route, so nothing changes for it, not even one extra request.
+	 * backoff after a missing relay, a failed/absent-route probe, or a reply with no live
+	 * verdict). Skipped entirely for a companion that cannot route, so nothing changes for
+	 * it, not even one extra request.
 	 */
 	private refreshVoiceLiveSupport(force = false): void {
 		if (!this.lastStatus.capabilities.includes(VOICE_HOST_ROUTING_CAPABILITY)) {
@@ -6003,15 +6215,94 @@ export class ComputerHostManager {
 			});
 	}
 
+	/**
+	 * One press-time `GET /v1/desktop/voice` probe with a short budget
+	 * (stale-while-revalidate).
+	 *
+	 * The probe starts at once and overlaps the session bind. The press waits at most
+	 * `voiceLiveProbePressBudgetMs`, measured from `startedAt` (`performance.now()`), for
+	 * it: a probe that is timing out must never hold the live stream back. Returns the
+	 * probe's outcome when it answered inside the budget, or `null` when the budget
+	 * elapsed first — the caller then decides on the cached last-known reading
+	 * (`voiceLiveSupported`).
+	 *
+	 * Whatever the probe learns still applies to the cached reading once it lands, whether
+	 * or not the press waited for it (that is the revalidate half). `discard` drops the
+	 * outcome of a probe whose relay the bind replaced (a 401-rotated credential): it no
+	 * longer speaks for this authority.
+	 */
+	private async probeVoiceLiveForPress(
+		relay: BackendRelay,
+		signal: AbortSignal,
+		startedAt: number,
+		discard?: () => boolean,
+	): Promise<VoiceLiveProbeOutcome | null> {
+		const probe = this.fetchVoiceLiveSupport(relay, signal).then((outcome) => {
+			if (!discard?.()) this.applyVoiceLiveProbeOutcome(outcome);
+			return outcome;
+		});
+		const remainingMs = Math.max(
+			0,
+			this.voiceLiveProbePressBudgetMs - (performance.now() - startedAt),
+		);
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const budget = new Promise<null>((resolve) => {
+			timer = setTimeout(() => resolve(null), remainingMs);
+			timer.unref?.();
+		});
+		try {
+			const outcome = await Promise.race([probe, budget]);
+			if (outcome === null && !signal.aborted) {
+				this.log.warn(
+					`[computer] live voice probe still pending after ${this.voiceLiveProbePressBudgetMs}ms; press continues on cached live=${this.voiceLiveSupported}`,
+				);
+			}
+			return outcome;
+		} finally {
+			if (timer !== undefined) clearTimeout(timer);
+		}
+	}
+
+	/**
+	 * Records one completed `GET /v1/desktop/voice` probe: a definite reading becomes the
+	 * cached capability, a failed probe keeps the last known reading and says so, and an
+	 * abandoned (`aborted`) probe changes nothing. `routeAbsent` (404/405) and a daemon
+	 * answer without the field are not verdicts on live support: they keep the cached
+	 * reading and take the short retry instead of the full TTL.
+	 */
+	private applyVoiceLiveProbeOutcome(info: VoiceLiveProbeOutcome): void {
+		if (info.failure === "aborted") return;
+		this.voiceLiveProbeEpoch += 1;
+		this.voiceLiveProbeNextAllowedAtMs =
+			this.now() +
+			(info.liveSupported !== null
+				? VOICE_LIVE_PROBE_TTL_MS
+				: VOICE_LIVE_PROBE_RETRY_MS);
+		if (info.liveSupported !== null) {
+			this.applyVoiceLiveSupported(info.liveSupported);
+		} else if (info.failure) {
+			// The probe never reached the daemon: a refused loopback connection, a timeout
+			// or a socket error says nothing about live support. That capability is a stable
+			// daemon property, and the companion only routed this press because it was told
+			// so on the last poll — so keep the last reading instead of downgrading a press
+			// on a coin flip.
+			this.log.warn(
+				`[computer] live voice probe failed (${info.failure}); keeping last known live=${this.voiceLiveSupported}`,
+			);
+		}
+	}
+
 	private async fetchVoiceLiveSupport(
 		relay: BackendRelay,
 		signal?: AbortSignal,
-	): Promise<{
-		liveSupported: boolean | null;
-		activeSlotSessionId: string | null;
-	}> {
-		const empty = { liveSupported: null, activeSlotSessionId: null };
-		if (signal?.aborted) return empty;
+	): Promise<VoiceLiveProbeOutcome> {
+		const fail = (failure: string): VoiceLiveProbeOutcome => ({
+			liveSupported: null,
+			activeSlotSessionId: null,
+			failure,
+			routeAbsent: false,
+		});
+		if (signal?.aborted) return fail("aborted");
 		const endpoint = `${relay.url.replace(TRAILING_SLASH_RE, "")}/v1/desktop/voice`;
 		for (
 			let attempt = 0;
@@ -6023,7 +6314,7 @@ export class ComputerHostManager {
 					VOICE_LIVE_PROBE_TRANSIENT_RETRY_DELAY_MS,
 					signal,
 				);
-				if (!slept || signal?.aborted) return empty;
+				if (!slept || signal?.aborted) return fail("aborted");
 			}
 			const hasAnotherAttempt = attempt + 1 < VOICE_LIVE_PROBE_MAX_ATTEMPTS;
 			try {
@@ -6041,13 +6332,31 @@ export class ComputerHostManager {
 				});
 				if (!res.ok) {
 					void res.body?.cancel?.()?.catch?.(() => {});
-					// macOS shared-host CPU load can briefly cause the backend's loopback
-					// peer-uid check to time out with HTTP 503. Retry once on 503; never
-					// retry 4xx/other non-503 statuses or an aborted caller.
-					if (res.status === 503 && hasAnotherAttempt && !signal?.aborted) {
+					// Retry once on the daemon's transient loopback peer-uid refusals (503
+					// lookup error/timeout, 403 unknown owner); never on any other status,
+					// a definite answer, or an aborted caller.
+					if (
+						VOICE_LIVE_PROBE_TRANSIENT_STATUSES.has(res.status) &&
+						hasAnotherAttempt &&
+						!signal?.aborted
+					) {
 						continue;
 					}
-					return empty;
+					if (res.status === 404 || res.status === 405) {
+						// The desktop voice route is not mounted right now (a restart before
+						// its routes bind, or a daemon that lacks it). That is not a verdict on
+						// `voice_lock_live_supported`: leaving `liveSupported: null` keeps the
+						// last reading and the short probe retry instead of pinning a 60 s TTL
+						// on one transient answer, while a press still selects Stage A because
+						// there is no route to start a live session on.
+						return {
+							liveSupported: null,
+							activeSlotSessionId: null,
+							failure: null,
+							routeAbsent: true,
+						};
+					}
+					return fail(`http_${res.status}`);
 				}
 				const body = (await res.json().catch(() => ({}))) as {
 					result?: {
@@ -6068,17 +6377,26 @@ export class ComputerHostManager {
 					data.active.session_id.trim().length > 0
 						? data.active.session_id.trim()
 						: null;
-				return { liveSupported, activeSlotSessionId };
-			} catch {
+				return {
+					liveSupported,
+					activeSlotSessionId,
+					failure: null,
+					routeAbsent: false,
+				};
+			} catch (error) {
 				// Retry once on transient network/socket/per-attempt timeout errors,
 				// never when the caller's own signal aborted the probe.
-				if (hasAnotherAttempt && !signal?.aborted) {
-					continue;
-				}
-				return empty;
+				if (signal?.aborted) return fail("aborted");
+				if (hasAnotherAttempt) continue;
+				const name = error instanceof Error ? error.name : "";
+				return fail(
+					name === "TimeoutError" || name === "AbortError"
+						? "timeout"
+						: "network",
+				);
 			}
 		}
-		return empty;
+		return fail("exhausted");
 	}
 
 	/**
@@ -6381,6 +6699,9 @@ export class ComputerHostManager {
 		const current = this.pendingVoiceClaim === id;
 		if (current) this.pendingVoiceClaim = null;
 		if (!claimed || !current) {
+			this.log.warn(
+				`[computer] routed voice press claim not accepted (ack=${claimed} current=${current}); released without enabling capture`,
+			);
 			await this.ackVoiceToggle(id, false);
 			return;
 		}
@@ -7098,16 +7419,20 @@ export class ComputerHostManager {
 			outcome,
 			slotEpoch,
 		);
-		if (!interrupted) return response;
 		const bindingId = owner.id.binding_id;
 		if (owner.controller.signal.aborted) return response;
 		if (!response.enabled) {
-			// Stage A never came up, so there is no utterance door to replay through.
-			this.postVoiceOutcomeNote(bindingId, "live_replay_failed", {
-				throttle: false,
-			});
+			// The live session failed and Stage A never came up: nothing is listening.
+			// Never let that hand-off fail in silence — the same retry note an unsent
+			// utterance gets, carrying `live_replay_failed` when there was audio to replay.
+			this.postVoiceOutcomeNote(
+				bindingId,
+				interrupted ? "live_replay_failed" : "live_unavailable",
+				{ throttle: false },
+			);
 			return response;
 		}
+		if (!interrupted) return response;
 		const replayTrace = owner.trace?.replay();
 		this.turnDispatcher.replayInterruptedLiveUtterance({
 			bindingId,

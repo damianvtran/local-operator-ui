@@ -1,10 +1,10 @@
 {
   "kit": "damianvtran/local-operator-design",
-  "version": "1.3.0",
-  "ref": "v1.3.0",
+  "version": "1.4.0",
+  "ref": "v1.4.0",
   "files": {
     "app-family.json": "d67ac8424462d4602da67fe3821a071155fad639ec69a869aaf61194ab1b9e23",
     "divergences.json": "e18ee4c6ee30a8615258664e0de0d1e7554e47c8d5b8adc2885f974e877a6eee",
-    "LICENSE": "a6668f1445a2abbecaa08e48d8137b0a691958618c6ce9dd95fb5b77d87653a8"
+    "LICENSE": "12fc21c8953c62a3fddc7a9532ffbf918d72e2e2161930909e7f2050a06d93bc"
   }
 }

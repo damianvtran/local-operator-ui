@@ -168,6 +168,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private var cachedFrontmostAppId: String?
     private var cachedScreenRecordingPerm: PermissionState = .unknown
     private var cachedMicrophonePerm: PermissionState = .unknown
+    private var cachedInputPerm: PermissionState = .unknown
+    private var cachedDeviceControlPerm: PermissionState = .unknown
     private var permsCachedAt: TimeInterval = 0
     private var permsRefreshInFlight = false
     private let permsCacheTTLSeconds: TimeInterval = 2.0
@@ -580,12 +582,19 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
 
         permsRefreshQueue.async { [weak self] in
             guard let self else { return }
+            // Prime the non-blocking post-event probe here so the first synthesising action
+            // already sees a cached value instead of skipping the post-event gate.
+            _ = SystemPermissionProbe.postEventAccess.value()
             let sr = PermissionCoordinator.permissionState(for: .screenRecording)
             let mic = PermissionCoordinator.permissionState(for: .microphone)
+            let input = PermissionCoordinator.permissionState(for: .input)
+            let deviceControl = PermissionCoordinator.permissionState(for: .deviceControl)
             let ts = ProcessInfo.processInfo.systemUptime
             self.statusCacheLock.withLock {
                 self.cachedScreenRecordingPerm = sr
                 self.cachedMicrophonePerm = mic
+                self.cachedInputPerm = input
+                self.cachedDeviceControlPerm = deviceControl
                 self.permsCachedAt = ts
                 self.permsRefreshInFlight = false
             }
@@ -596,27 +605,43 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         // AXIsProcessTrusted() takes ~0.001 ms (live every call!).
         let axState: PermissionState = AXIsProcessTrusted() ? .granted : .denied
         let now = ProcessInfo.processInfo.systemUptime
-        let (sr, mic, stale, neverPopulated) = statusCacheLock.withLock { () -> (PermissionState, PermissionState, Bool, Bool) in
+        let (sr, mic, input, deviceControl, stale, neverPopulated) = statusCacheLock.withLock { () -> (PermissionState, PermissionState, PermissionState, PermissionState, Bool, Bool) in
             let never = (permsCachedAt == 0)
             let isStale = never || ((now - permsCachedAt) >= permsCacheTTLSeconds)
-            return (cachedScreenRecordingPerm, cachedMicrophonePerm, isStale, never)
+            return (cachedScreenRecordingPerm, cachedMicrophonePerm, cachedInputPerm, cachedDeviceControlPerm, isStale, never)
         }
         if neverPopulated {
             // Only on a cold race before startup prime finishes: populate once synchronously.
             let liveSR = PermissionCoordinator.permissionState(for: .screenRecording)
             let liveMic = PermissionCoordinator.permissionState(for: .microphone)
+            let liveInput = PermissionCoordinator.permissionState(for: .input)
+            let liveDeviceControl = PermissionCoordinator.permissionState(for: .deviceControl)
             let ts = ProcessInfo.processInfo.systemUptime
             statusCacheLock.withLock {
                 cachedScreenRecordingPerm = liveSR
                 cachedMicrophonePerm = liveMic
+                cachedInputPerm = liveInput
+                cachedDeviceControlPerm = liveDeviceControl
                 permsCachedAt = ts
             }
-            return PermissionsSnapshot(accessibility: axState, screenRecording: liveSR, microphone: liveMic, input: axState)
+            return PermissionsSnapshot(
+                accessibility: axState,
+                screenRecording: liveSR,
+                microphone: liveMic,
+                input: liveInput,
+                deviceControl: liveDeviceControl
+            )
         }
         if stale {
             triggerAsyncPermissionsRefresh(force: false)
         }
-        return PermissionsSnapshot(accessibility: axState, screenRecording: sr, microphone: mic, input: axState)
+        return PermissionsSnapshot(
+            accessibility: axState,
+            screenRecording: sr,
+            microphone: mic,
+            input: input,
+            deviceControl: deviceControl
+        )
     }
 
     private func updateCachedPermission(kind: PermissionKind, state: PermissionState) {
@@ -628,7 +653,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             case .microphone:
                 cachedMicrophonePerm = state
                 if permsCachedAt == 0 { permsCachedAt = ProcessInfo.processInfo.systemUptime }
-            case .accessibility, .input:
+            case .input:
+                cachedInputPerm = state
+                if permsCachedAt == 0 { permsCachedAt = ProcessInfo.processInfo.systemUptime }
+            case .deviceControl:
+                cachedDeviceControlPerm = state
+                if permsCachedAt == 0 { permsCachedAt = ProcessInfo.processInfo.systemUptime }
+            case .accessibility:
                 break
             }
         }
@@ -906,7 +937,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     self.cachedMicrophonePerm = .granted
                 case .screenRecording:
                     self.cachedScreenRecordingPerm = .granted
-                case .accessibility:
+                case .accessibility, .deviceControl, .input:
                     break
                 }
                 self.permsCachedAt = ProcessInfo.processInfo.systemUptime
@@ -1837,10 +1868,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             if lease.mode == .background {
                 try lease.validateBackgroundOwner(pid: axEngine.runningAppPID(target: target), window: metadata?.windowId)
             }
-            if case let .deny(code, message) = policyEngine.evaluateInput(
-                bundleId: target.appId,
+            if case let .deny(code, message) = policyEngine.evaluateControlAccess(
+                target: target,
                 windowTitle: metadata?.title,
-                isSecureInputEnabled: IsSecureEventInputEnabled(),
                 paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: target)
             ) {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -2139,7 +2169,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             var ocrBlocks: [OCRTextBlock]?
             var ocrLatencyMs: Double?
             if params.includeOcr == true, let cgImage = captured.cgImage {
-                let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
+                let ocrOut = try await runVisionOCR(cgImage: cgImage, geometry: captured.frame.geometry)
                 ocrBlocks = ocrOut.blocks
                 ocrLatencyMs = ocrOut.latencyMs
             }
@@ -2213,7 +2243,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     retryable: true
                 )
             }
-            let ocrOut = try await runVisionOCRWithSecureFence(cgImage: cgImage, geometry: captured.frame.geometry)
+            let ocrOut = try await runVisionOCR(cgImage: cgImage, geometry: captured.frame.geometry)
             if let target = params.target {
                 await showReadingCue(
                     context: context, target: target,
@@ -2266,20 +2296,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
     }
 
-    private func runVisionOCRWithSecureFence(
+    /// Vision OCR over a captured frame. OCR is read-only observation of pixels the
+    /// capture path already allowed, so macOS Secure Event Input does not gate it:
+    /// secure fields stay redacted in AX output and are refused for AX value reads.
+    private func runVisionOCR(
         cgImage: CGImage,
         geometry: FrameGeometry
     ) async throws -> VisionOCREngine.OCRResult {
-        if IsSecureEventInputEnabled() {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "secure_input_active",
-                message: "Vision OCR refused while macOS Secure Event Input (password entry) is active."
-            )
-        }
-        let ocrResult: VisionOCREngine.OCRResult
         do {
-            ocrResult = try await VisionOCREngine.recognizeText(cgImage: cgImage, geometry: geometry)
+            return try await VisionOCREngine.recognizeText(cgImage: cgImage, geometry: geometry)
         } catch {
             throw ComputerAPIError(
                 httpStatus: 500,
@@ -2288,16 +2313,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 retryable: true
             )
         }
-        // Final post-OCR Secure Input fence so a password dialog that appeared while OCR
-        // was running can never leak recognized characters into the response.
-        if IsSecureEventInputEnabled() {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "secure_input_active",
-                message: "Vision OCR refused while macOS Secure Event Input (password entry) is active."
-            )
-        }
-        return ocrResult
     }
 
     public func handleAct(context: AuthenticatedRequestContext, params: ActParams) async throws -> ActionReceipt {
@@ -2592,9 +2607,10 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                                            message: "A running application and exact window are required for background control.")
                 }
                 backgroundPID = pid
-                if case let .deny(code, message) = policyEngine.evaluateInput(
+                // A background lease is semantic-only (AX, no synthetic events): Secure
+                // Event Input does not gate it, only the protected-surface rules do.
+                if case let .deny(code, message) = policyEngine.evaluateControlAccess(
                     target: target, windowTitle: window.title,
-                    isSecureEventInputEnabled: IsSecureEventInputEnabled(),
                     paneIdentifier: axEngine.systemSettingsPaneIdentifier(target: target)
                 ) {
                     throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -2783,17 +2799,16 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     message: "No active capture stream to resume on this lease."
                 )
             }
-            // Re-verify visual policy (including live window title & Secure Input) before resuming stream frames.
+            // Re-verify visual policy (including live window title) before resuming stream frames.
             let liveTitle = axEngine.findWindowMetadata(target: active.target)?.title
             let decision = policyEngine.evaluateVisualObservation(
                 bundleId: active.target.appId,
-                windowTitle: liveTitle,
-                secureInputActive: IsSecureEventInputEnabled()
+                windowTitle: liveTitle
             )
             if case let .deny(code, message) = decision {
                 throw ComputerAPIError(httpStatus: 403, code: code, message: message)
             }
-            try captureEngine.resumeStream()
+            captureEngine.resumeStream()
             return LeaseUpdateResult(
                 leaseId: active.leaseId,
                 lease: active,

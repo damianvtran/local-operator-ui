@@ -7,6 +7,7 @@ import { HeldMessagesView } from "./team-bridge-held-messages";
 import {
 	type BodyBinding,
 	type HoldItem,
+	captureApproveSnapshot,
 	captureDiscardSnapshot,
 	holdFromReceipt,
 	holdRefusalLabel,
@@ -40,6 +41,7 @@ const hold = (id: string, over: Partial<HoldItem> = {}): HoldItem => ({
 	can_discard: true,
 	deliver_until: "2026-11-24T09:12:00Z",
 	decision: null,
+	decision_token: `decision-v1:${"a".repeat(64)}`,
 	...over,
 });
 const audit = (
@@ -218,6 +220,10 @@ const meta = {
 		onRetry: () => {},
 		onRetryDetails: () => {},
 		onBatchDecide: async (entries, onResult) => {
+			for (const entry of entries)
+				onResult({ entry, recorded: true, error: null });
+		},
+		onApproveDecide: async (entries, onResult) => {
 			for (const entry of entries)
 				onResult({ entry, recorded: true, error: null });
 		},
@@ -559,6 +565,7 @@ export const Outcomes: Story = {
 	args: {
 		tab: "history",
 		onBatchDecide: undefined,
+		onApproveDecide: undefined,
 		items: [
 			...projectHeldMessages(items, new Set(), detail).history,
 			hold("bcmsg_fixture_refused", {
@@ -776,7 +783,11 @@ function LocalHideStory({
 }
 
 export const HideAndRestoreLocally: Story = {
-	args: { hideWhenEmpty: true, onBatchDecide: undefined },
+	args: {
+		hideWhenEmpty: true,
+		onBatchDecide: undefined,
+		onApproveDecide: undefined,
+	},
 	render: (args) => <LocalHideStory {...args} />,
 };
 
@@ -804,7 +815,61 @@ const batchArgs = {
 	},
 } satisfies Partial<ComponentProps<typeof HeldMessagesView>>;
 
+const approveItems = [
+	fresh,
+	hold("bcmsg_approve_two", {
+		held_at: "2026-11-18T09:05:00Z",
+		deliver_until: "2026-11-25T09:05:00Z",
+		actionable: true,
+	}),
+];
+const approveDetail = (item: HoldItem): HeldMessageDetail =>
+	item.message_id === fresh.message_id
+		? orphanDetail(item)
+		: {
+				state: "ready",
+				message: audit(
+					item.message_id,
+					"Renee Park",
+					"Can you confirm the revised launch date for the new region?",
+				),
+				tenantId: "tnt_story",
+				binding: { state: "shown", hash: SHA },
+			};
+const approveEntries = captureApproveSnapshot(approveItems, approveDetail, NOW);
+const approveResults = approveEntries.map((entry, index) => ({
+	entry,
+	recorded: index === 0,
+	error: index === 0 ? null : holdRefusalLabel("snapshot_stale"),
+}));
+const approveArgs = {
+	items: projectHeldMessages(approveItems, new Set(), approveDetail).waiting,
+	detail: approveDetail,
+} satisfies Partial<ComponentProps<typeof HeldMessagesView>>;
+
 export const BatchIdle: Story = { args: batchArgs };
+export const ApproveBatchIdle: Story = { args: approveArgs };
+export const ApproveBatchConfirm: Story = {
+	args: {
+		...approveArgs,
+		initialBatch: {
+			phase: "confirm",
+			word: "deliver",
+			entries: approveEntries,
+		},
+	},
+};
+export const ApproveBatchPartialFailure: Story = {
+	args: {
+		...approveArgs,
+		initialBatch: {
+			phase: "result",
+			word: "deliver",
+			entries: approveEntries,
+			results: approveResults,
+		},
+	},
+};
 export const BatchRefreshError: Story = {
 	args: { ...batchArgs, listState: "error" },
 };

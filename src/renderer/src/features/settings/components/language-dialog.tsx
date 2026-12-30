@@ -34,6 +34,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  */
 
 import { pairingCardCopy } from "@shared/api/local-operator/backend-error";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import type {
 	BackendSetting,
 	BackendSettings,
@@ -128,8 +129,7 @@ export async function saveImmediateLanguageValue(options: {
 	);
 	try {
 		await options.queryClient.fetchQuery({
-			queryKey: backendSettingsKeys.all,
-			queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+			...backendSettingsQueryOptions(),
 			staleTime: 0,
 			retry: false,
 		});
@@ -158,8 +158,7 @@ export const GeneralLanguageSetting: FC<{
 	const capabilities = useDesktopCapabilities();
 	const enabled = desktopFeatureEnabled(capabilities.data, "settings");
 	const settings = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled,
 		retry: false,
 		refetchOnReconnect: true,
@@ -367,10 +366,8 @@ export const LanguageDialog: FC = () => {
 	const enabled = desktopFeatureEnabled(capabilities.data, "settings");
 
 	const settingsQuery = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: open && enabled,
-		staleTime: 10_000,
 	});
 
 	const contentRef = useRef<HTMLDivElement>(null);

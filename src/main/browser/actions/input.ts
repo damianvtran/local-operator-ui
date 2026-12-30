@@ -12,6 +12,11 @@ import {
 	resolveLocator,
 } from "../vendor/driver/ax-locator";
 import {
+	KEY_BATCH_CODEPOINTS,
+	buildKeyBatches,
+	normalizeTypeText,
+} from "../vendor/driver/rich-text-keys";
+import {
 	type LoadEnd,
 	SETTLE_CAP_MS,
 	type SettleOutcome,
@@ -81,26 +86,41 @@ import { describeRefusedKey, parsePressChord } from "./press-chord";
  * `press` deliberately has no DOM-event fallback: keyboard focus traversal and
  * activation must be Chromium defaults, not an imitation scripted in the page.
  *
- * `type` is the one action where the design and the extension differ, and this
- * file follows the design while keeping the extension's fallback:
- * - primary: focus the node, select its existing content (the cmux
- *   fill-vs-type lesson: replace, don't append), then `Input.insertText`, then
- *   READ THE VALUE BACK and compare;
- * - fallback: if the read-back does not contain what was inserted — a
- *   framework-controlled field that ignores `insertText`, a masked input, a
- *   rich editor — set the value through the node's own prototype value setter and
- *   dispatch `input`/`change`, which is the mechanism the extension proved on
- *   these very fields — then READ THE VALUE BACK AGAIN, in a separate command.
- *   The setter function's own return is the write's echo (`this.value` read in
- *   the same breath as the assignment), and a framework-controlled field can take
- *   a setter write and revert it on the very next tick; so the fallback is only
- *   reported as landed when the page, asked afresh, holds the text. A field that
- *   does not keep it is refused, never reported typed. "Holds the text" is
- *   `holdsTypedText` below, shared by both read-backs. The afresh read waits a
- *   short, fixed window first (`SETTLE_BEFORE_REREAD_MS`); a revert later than
- *   that window cannot be seen by any read-back taken at `type` time.
- * The result reports which path landed, so "why is this field sometimes empty"
- * has an answer instead of a guess.
+ * `type` has TWO target classes with different contracts:
+ * - `<input>` / `<textarea>` on default `mode=""` (and `mode="replace"`) keeps
+ *   the fill contract UNCHANGED: focus and select existing content, then
+ *   `Input.insertText`, then READ THE VALUE BACK and compare (`via:
+ *   "insert_text"`); if the read-back disagrees (a framework-controlled or
+ *   masked field), write through the node's own prototype `value` setter and
+ *   dispatch `input`/`change`, then read back AGAIN after a fixed settle
+ *   (`via: "value_setter"`). A field that does not keep it is refused, never
+ *   reported typed (`holdsTypedText` is the comparison on both read-backs).
+ *   `mode="insert"` on an input/textarea instead inserts at the caret with real
+ *   key events (`via: "keys"`).
+ * - A contenteditable editing host NEVER goes through `Input.insertText` after
+ *   a select-all command and NEVER goes through `textContent` assignment or a
+ *   value setter. Both of those flatten or wipe block structure and desynchronise
+ *   ProseMirror's document model from the DOM (the Medium "cannot save your
+ *   story" failure). Instead `type` focuses the editing host, leaves a selection
+ *   already inside it untouched (or collapses the caret to the end of the host
+ *   when selection is outside), and types `params.text` at the caret as trusted
+ *   per-code-point `Input.dispatchKeyEvent` `keyDown`/`keyUp` pairs built by the
+ *   shared, vendored `rich-text-keys` tables, pipelined in code-point batches of
+ *   `KEY_BATCH_CODEPOINTS` so `beforeinput`, Enter block splitting, smart-quote
+ *   handling and editor keymaps all run natively (`via: "keys"`).
+ *   `mode="replace"` on a contenteditable host first sends a trusted select-all
+ *   chord (`Meta+A` on macOS, `Control+A` elsewhere) plus `Backspace` — keyboard
+ *   events only, never a DOM write — before typing.
+ *   The keys loop checks `budget_s` (default 20 s, clamped to [1, 22] so the call
+ *   finishes well inside `COMMAND_TIMEOUTS_S.type` = 25 s) BEFORE each code-point
+ *   batch and stops only at a batch boundary, returning `chars_typed` (code
+ *   points of normalized `params.text` dispatched in THIS wire call) and
+ *   `complete` (`chars_typed` equals total normalized code points). It never
+ *   fails on an editor's formatting/smart-quote read-back differences, and its
+ *   `value` is a bounded tail (last <=500 code points), never an unbounded
+ *   document dump. It refuses BEFORE sending anything when the target is not an
+ *   editing host/editable control (returning `null` so iframe descent and the
+ *   `element_not_found` refusal still run) or cannot retain focus.
  */
 
 /** Fixed, non-interpolated DOM activation for background tabs. Synthetic mouse
@@ -172,44 +192,87 @@ const CONTENTEDITABLE_CHECK = `(this.isContentEditable === true &&
 const EDITABLE_CHECK = `${CONTENTEDITABLE_CHECK} ||
     (typeof this.matches === 'function' && this.matches('input, textarea') && this.matches(${JSON.stringify(EDITABLE_SELECTOR)}))`;
 
-/** The focus+select used before `Input.insertText`, for the same reason as the
- * comment above. */
-const FOCUS_AND_SELECT_FUNCTION = `function () {
-  if (!(${EDITABLE_CHECK})) return 'not_editable';
+/** Focus the target and place the caret WITHOUT ever selecting all in a rich
+ * editor, returning `{ status, kind }` so `type` picks its mechanism in ONE page
+ * round-trip.
+ *
+ * - `<input>`/`<textarea>`: `EDITABLE_CHECK`'s control selector excludes
+ *   checkbox/button/file/etc., so non-text inputs still answer `not_editable`.
+ *   On `mode` `""`/`"replace"` (fill) it calls `this.select()` so
+ *   `Input.insertText` replaces the value; on `"insert"`/`"paste"` it NEVER
+ *   selects — it keeps an existing selection when already focused and otherwise
+ *   places a collapsed caret at the end of `value` via `setSelectionRange`.
+ * - contenteditable editing host: `CONTENTEDITABLE_CHECK` refuses interactive
+ *   descendants (`<button>`, `<a>`) inside a host. After focusing (and refusing
+ *   redirected focus via `activeElement`), a selection whose BOTH endpoints lie
+ *   inside `this` is left COMPLETELY UNTOUCHED; otherwise a DOM Range collapses
+ *   to the end of `this`'s content. Never an exec command, never a select-all
+ *   command, never a DOM text write.
+ * `this.focus({ preventScroll: true })` is element focus inside the page, not
+ * window activation (`focusFn.call` also stays clear of window-raise scanners). */
+const FOCUS_CARET_FUNCTION = `function (mode) {
+  const isInput = typeof this.matches === 'function' && this.matches('input, textarea') && this.matches(${JSON.stringify(EDITABLE_SELECTOR)});
+  const isCe = ${CONTENTEDITABLE_CHECK};
+  if (!isInput && !isCe) return { status: 'not_editable', kind: 'none' };
+   const kind = isCe ? 'contenteditable' : 'input';
+  const root = typeof this.getRootNode === 'function' ? this.getRootNode() : this.ownerDocument;
+  const activeNow = () => (root && root.activeElement !== undefined ? root.activeElement : this.ownerDocument && this.ownerDocument.activeElement);
+  const wasFocused = activeNow() === this;
+  const doc = this.ownerDocument;
+  const readSel = () => (root && typeof root.getSelection === 'function' && root.getSelection()) || (doc && typeof doc.getSelection === 'function' ? doc.getSelection() : null);
+  const within = (node) => {
+    for (let cur = node; cur; cur = cur.parentNode || cur.host || null) {
+      if (cur === this) return true;
+    }
+    return false;
+  };
+  const rangeInside = (sel) => {
+    if (!sel || sel.rangeCount === 0) return false;
+    const r = sel.getRangeAt(0);
+    return within(r.startContainer) && within(r.endContainer);
+  };
+  // Selection BEFORE focus: Chrome and jsdom both place a fresh default caret
+  // at position 0 of an unfocused contenteditable when element focus arrives
+  // even when the document selection was elsewhere. Only preserve a selection
+  // that already belonged to this host (or a host that already held focus),
+  // so an outside selection collapses to END of host rather than start.
+  const selBefore = kind === 'contenteditable' ? readSel() : null;
+  const insideBeforeFocus = rangeInside(selBefore);
   const focusFn = this.focus;
-  if (typeof focusFn === 'function') focusFn.call(this);
-  // The node's own root covers both frame documents and shadow trees. Never
-  // send targetless text when focus stayed elsewhere or a handler redirected it.
-  if (this.getRootNode().activeElement !== this) return 'not_focused';
-  if (typeof this.select === 'function') {
-    this.select();
-  } else if (${CONTENTEDITABLE_CHECK} && typeof this.ownerDocument.execCommand === 'function') {
-    this.ownerDocument.execCommand('selectAll');
+  if (typeof focusFn === 'function') focusFn.call(this, { preventScroll: true });
+  if (activeNow() !== this) return { status: 'not_focused', kind };
+  if (kind === 'input') {
+    if (mode === '' || mode === 'replace') {
+      if (typeof this.select === 'function') this.select();
+    } else if (!wasFocused && typeof this.setSelectionRange === 'function') {
+      const len = String(this.value || '').length;
+      try { this.setSelectionRange(len, len); } catch (_e) {}
+    }
+  } else if (doc && typeof doc.createRange === 'function') {
+    const sel = readSel();
+    const keep = (insideBeforeFocus || wasFocused) && rangeInside(sel);
+    if (!keep && sel) {
+      const range = doc.createRange();
+      range.selectNodeContents(this);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
   }
-  return this.getRootNode().activeElement === this ? 'ready' : 'not_focused';
+  return { status: 'ready', kind };
 }`;
 
-/** Set the value through the prototype's own setter, then announce it. This is
- * the mechanism a framework-controlled field actually listens for.
- *
- * Returns `null` — and writes NOTHING — when the node is not an editable text
- * target: an `<iframe>`, a `<div>`, a button, or an interactive descendant of
- * a contenteditable host (the editing host itself is the only contenteditable
- * target). The old `else this.value = text` planted an expando on such a node and
- * then read that same expando back as "the value", so `type` aimed at a
- * cross-origin payment frame reported success while nothing was typed. The
- * chain is walked rather than only the immediate prototype so a custom element
- * extending `HTMLInputElement` still finds the inherited setter. */
+/** Set an `<input>`/`<textarea>` value through its prototype's own setter, then
+ * announce it. This is the mechanism a framework-controlled form field listens
+ * for, and it is NEVER allowed to touch a contenteditable host: it returns
+ * `null` (and writes NOTHING) for any node that is not a text input or textarea,
+ * including a contenteditable editing host, its interactive descendants, an
+ * `<iframe>`, a `<div>` or a `<button>`. (Writing `textContent` on a rich editor
+ * is the exact defect this split removed — see the file header.) The chain is
+ * walked rather than only the immediate prototype so a custom element extending
+ * `HTMLInputElement` still finds the inherited setter. */
 const SET_VALUE_FUNCTION = `function (text) {
-  if (!(${EDITABLE_CHECK})) return null;
-  if (${CONTENTEDITABLE_CHECK}) {
-    const focusFn = this.focus;
-    if (typeof focusFn === 'function') focusFn.call(this);
-    if (!(${EDITABLE_CHECK})) return null;
-    this.textContent = text;
-    this.dispatchEvent(new Event('input', { bubbles: true }));
-    return this.textContent;
-  }
+  if (!(typeof this.matches === 'function' && this.matches('input, textarea') && this.matches(${JSON.stringify(EDITABLE_SELECTOR)}))) return null;
   let setter = null;
   for (let proto = Object.getPrototypeOf(this); proto && !setter; proto = Object.getPrototypeOf(proto)) {
     const descriptor = Object.getOwnPropertyDescriptor(proto, 'value');
@@ -217,8 +280,8 @@ const SET_VALUE_FUNCTION = `function (text) {
   }
   if (!setter) return null;
   const focusFn = this.focus;
-  if (typeof focusFn === 'function') focusFn.call(this);
-  if (!(${EDITABLE_CHECK})) return null;
+  if (typeof focusFn === 'function') focusFn.call(this, { preventScroll: true });
+  if (!(typeof this.matches === 'function' && this.matches('input, textarea') && this.matches(${JSON.stringify(EDITABLE_SELECTOR)}))) return null;
   setter.call(this, text);
   this.dispatchEvent(new Event('input', { bubbles: true }));
   this.dispatchEvent(new Event('change', { bubbles: true }));
@@ -230,6 +293,16 @@ const READ_VALUE_FUNCTION = `function () {
   if ('value' in this && this.value !== undefined) return String(this.value);
   if (this.isContentEditable) return String(this.textContent || '');
   return String(this.textContent || '');
+}`;
+
+/** Last <=500 code points of a control's value or an editing host's text, sliced
+ * IN THE PAGE so a huge editor document never crosses CDP into the host log or
+ * bridge frame. Password input values are never returned. */
+const READ_VALUE_TAIL_FUNCTION = `function () {
+  if (this.type === 'password') return '';
+  const raw = ('value' in this && typeof this.value === 'string') ? this.value : String(this.textContent || '');
+  const cps = Array.from(raw);
+  return cps.length <= 500 ? raw : cps.slice(cps.length - 500).join('');
 }`;
 
 /** A snapshot ref: `e` followed by its sequence number. Hoisted to module scope
@@ -1115,10 +1188,49 @@ export async function hover(
 	};
 }
 
+const TYPE_MODES: ReadonlySet<string> = new Set(["", "insert", "replace"]);
+/** Default, floor and ceiling for one wire `type` call's keys budget (seconds).
+ * `COMMAND_TIMEOUTS_S.type` is 25 s: a 22 s ceiling leaves >2.5 s for focus,
+ * in-flight batch drain and read-back before the Python client's timer fires. */
+const DEFAULT_BUDGET_S = 20;
+const MIN_BUDGET_S = 1;
+const MAX_BUDGET_S = 22;
+
+function typeBudgetMs(params: Record<string, unknown>): number {
+	const requested = numberParam(params, "budget_s");
+	const seconds =
+		requested !== undefined
+			? Math.min(MAX_BUDGET_S, Math.max(MIN_BUDGET_S, requested))
+			: DEFAULT_BUDGET_S;
+	return seconds * 1000;
+}
+
+function typeModeOf(params: Record<string, unknown>): string {
+	if (params.mode === undefined || params.mode === "") return "";
+	if (typeof params.mode === "string" && TYPE_MODES.has(params.mode)) {
+		return params.mode;
+	}
+	throw new BrowserHostError(
+		"internal",
+		'unsupported type mode: expected "", "insert", or "replace"',
+		{
+			reason: "invalid_arguments",
+			param: "mode",
+			mode:
+				typeof params.mode === "string"
+					? params.mode.slice(0, 40)
+					: typeof params.mode,
+		},
+	);
+}
+
 export async function type(
 	ctx: BrowserActionContext,
 	params: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
+	// Validate caller-supplied mode BEFORE resolving, focusing or touching the page.
+	const mode = typeModeOf(params);
+	const budgetMs = typeBudgetMs(params);
 	const record = ctx.registry.requireSurface(params.tab);
 	const contents = record.view.webContents;
 	const target = targetOf(params);
@@ -1128,7 +1240,16 @@ export async function type(
 
 	// The focus/selection in typeInto can itself run page event handlers.
 	ctx.presence?.markActuation(record, params);
-	const typed = await typeInto(ctx, record, contents, node, text, target);
+	const typed = await typeInto(
+		ctx,
+		record,
+		contents,
+		node,
+		text,
+		target,
+		mode,
+		budgetMs,
+	);
 	if (typed) {
 		ctx.registry.touch(record);
 		return {
@@ -1160,6 +1281,8 @@ export async function type(
 			inner,
 			text,
 			target,
+			mode,
+			budgetMs,
 		);
 		if (typedInFrame) {
 			ctx.registry.touch(record);
@@ -1245,14 +1368,16 @@ function quoteReadBack(value: string): string {
 }
 
 /**
- * Focus, select, `insertText`, READ BACK — and the value-setter fallback when the
- * read-back disagrees. Every command runs in the node's own session, so a frame
- * field is read back from the frame itself: nothing is reported typed that the
- * frame's document does not hold. The fallback's success is likewise a read-back
- * from the page, taken after the setter returns, never the write's own echo: a
- * setter write that does not stick throws instead of being reported. `null` means
- * the node is not a writable text editor (or has no setter) and is the only
- * outcome that sends `type` on to the iframe descent or its final refusal.
+ * Focus and place the caret, then:
+ * - on `<input>`/`<textarea>` with `mode` `""`/`"replace"`: `Input.insertText` and
+ *   READ BACK, falling back to the prototype value setter (and re-reading after
+ *   `SETTLE_BEFORE_REREAD_MS`) when `holdsTypedText` disagrees;
+ * - on a contenteditable editing host (any mode) or input/textarea `mode="insert"`:
+ *   trusted per-code-point `Input.dispatchKeyEvent` batches at the caret, bounded
+ *   by `budgetMs` at batch boundaries and reporting `chars_typed` / `complete`.
+ * Every command runs in the node's own session. `null` means the node is not an
+ * editable target at all and is the only outcome that sends `type` on to the
+ * iframe descent or its final refusal.
  */
 async function typeInto(
 	ctx: BrowserActionContext,
@@ -1261,11 +1386,12 @@ async function typeInto(
 	node: ResolvedNode,
 	text: string,
 	target: string,
+	mode: string,
+	budgetMs: number,
 ): Promise<Record<string, unknown> | null> {
-	// `Input.insertText` (and contenteditable `execCommand('selectAll')`) stalls
-	// on an unfocused view unless focus emulation is active. Acquire it
-	// transiently for this frame session only so the tab does not lie to
-	// `document.hasFocus()` at rest.
+	// Trusted input stalls on an unfocused view unless focus emulation is active.
+	// Acquire it transiently for this frame session (and for the WHOLE keys loop)
+	// so the tab does not lie to `document.hasFocus()` at rest.
 	const runWithFocus = <T>(fn: () => Promise<T>): Promise<T> =>
 		ctx.cdp.withFocusEmulation
 			? ctx.cdp.withFocusEmulation(contents, fn, {
@@ -1273,77 +1399,282 @@ async function typeInto(
 					skipIfFocused: true,
 				})
 			: fn();
+
+	// One focus-emulation window for focus + (when input fill) insertText so the
+	// <input>/<textarea> command sequence stays identical to pre-feature `type`
+	// (pinned by `frames 1`). SET_VALUE_FUNCTION and its independent read-back
+	// run OUTSIDE the window exactly as before (`frames 4b`).
 	const focusOutcome = await runWithFocus(async () => {
-		const focus = await sendIn<{ result?: { value?: unknown } }>(
+		const focus = await sendIn<{
+			result?: { value?: { status?: string; kind?: string } };
+		}>(ctx, contents, node.sessionId, "Runtime.callFunctionOn", {
+			objectId: node.objectId,
+			functionDeclaration: FOCUS_CARET_FUNCTION,
+			arguments: [{ value: mode }],
+			returnByValue: true,
+		});
+		const info = focus?.result?.value;
+		if (info?.status !== "ready") return info ?? { status: "not_focused" };
+		if (info.kind === "input" && mode !== "insert") {
+			// Verify synchronously right before `Input.insertText` that no extension
+			// prompt frame holds focus (or has unreadable focus).
+			assertFocusedFrameNotAuthPrompt(ctx, record);
+			await sendIn(ctx, contents, node.sessionId, "Input.insertText", { text });
+			return { status: "input_inserted", kind: info.kind };
+		}
+		return info;
+	});
+	if (focusOutcome?.status === "not_editable") return null;
+	if (
+		focusOutcome?.status !== "input_inserted" &&
+		focusOutcome?.status !== "ready"
+	) {
+		throw new BrowserHostError(
+			"element_not_found",
+			"the editable target could not retain focus, so nothing was typed",
+		);
+	}
+
+	// `<input>`/`<textarea>` default (`mode=""`) and `mode="replace"`: unchanged
+	// fill contract — `Input.insertText` then prototype value-setter fallback,
+	// read back independently. SET_VALUE_FUNCTION has NO contenteditable branch.
+	if (focusOutcome.status === "input_inserted") {
+		const readBack = await conversationReadBack(ctx, node, contents);
+		if (holdsTypedText(readBack, text)) {
+			return { value: readBack, via: "insert_text" };
+		}
+		const set = await sendIn<{ result?: { value?: unknown } }>(
 			ctx,
 			contents,
 			node.sessionId,
 			"Runtime.callFunctionOn",
 			{
 				objectId: node.objectId,
-				functionDeclaration: FOCUS_AND_SELECT_FUNCTION,
+				functionDeclaration: SET_VALUE_FUNCTION,
+				arguments: [{ value: text }],
 				returnByValue: true,
 			},
 		);
-		if (focus?.result?.value === "not_editable") return "not_editable";
-		if (focus?.result?.value !== "ready") return "not_focused";
-		// Verify synchronously right before `Input.insertText` that no extension
-		// prompt frame holds focus (or has unreadable focus), so targeted `type`
-		// can never land inside vault UI while still working on page inputs.
-		assertFocusedFrameNotAuthPrompt(ctx, record);
-		await sendIn(ctx, contents, node.sessionId, "Input.insertText", { text });
-		return "inserted";
-	});
-	if (focusOutcome === "not_editable") return null;
-	if (focusOutcome !== "inserted") {
+		const setValue = set?.result?.value;
+		if (setValue === null) return null;
+		// `setValue` is the write's echo; re-ask the page after the settle
+		// window so a next-tick or next-frame revert is already visible.
+		await sleep(SETTLE_BEFORE_REREAD_MS);
+		const settled = await conversationReadBack(ctx, node, contents);
+		if (holdsTypedText(settled, text)) {
+			return {
+				value: settled,
+				via: "value_setter",
+				insert_text_readback: readBack,
+			};
+		}
 		throw new BrowserHostError(
 			"element_not_found",
-			"the editable target could not retain focus, so nothing was typed",
+			`${target} took the value-setter write but does not hold the text (read back ${quoteReadBack(settled)}), so nothing was reported typed`,
 		);
 	}
-	const readBack = await conversationReadBack(ctx, node, contents);
 
-	if (holdsTypedText(readBack, text)) {
-		return { value: readBack, via: "insert_text" };
-	}
-	// The read-back disagreed, so the field did not take what `insertText` sent.
-	// Fall back to driving the node's own value setter — the mechanism the
-	// extension proved on framework-controlled fields — and report which path
-	// landed rather than pretending the first one worked.
-	const set = await sendIn<{ result?: { value?: unknown } }>(
+	// Keys path: contenteditable editing host (any mode) and input/textarea
+	// `mode="insert"`. Per-code-point trusted key events in pipelined batches.
+	return await runWithFocus(async () => {
+		const startMs = Date.now();
+		if (mode === "replace" && focusOutcome.kind === "contenteditable") {
+			// Trusted select-all + Backspace BEFORE any typing, inside focus
+			// emulation, with the auth-prompt guard synchronous right before send.
+			assertKeyNotIntoAuthPrompt(ctx, record);
+			await dispatchKeyEvents(
+				ctx,
+				contents,
+				node.sessionId,
+				keyboardReplaceEvents(),
+			);
+		}
+		const batches = buildKeyBatches(
+			normalizeTypeText(text),
+			KEY_BATCH_CODEPOINTS,
+		);
+		const totalCodePoints = batches.reduce(
+			(sum, batch) => sum + batch.codePoints,
+			0,
+		);
+		let charsTyped = 0;
+		let focusLost = false;
+		let interruptedAuthPrompt = false;
+		for (const batch of batches) {
+			// Budget is checked BEFORE a batch, never mid-code-point and never
+			// mid-batch. `charsTyped > 0` guarantees a non-empty call types at
+			// least one batch, so Python's slice-continuation loop can never
+			// spin on a zero-progress `complete: false` reply.
+			if (charsTyped > 0 && Date.now() - startMs >= budgetMs) break;
+			// Focus retention is checked BEFORE every batch so a page timer or
+			// user click moving activeElement elsewhere stops typing within one
+			// batch (<= KEY_BATCH_CODEPOINTS stray characters) and NEVER refocuses.
+			// After this `await`, the auth-prompt guard and dispatch have zero
+			// awaits between them.
+			if (!(await hasTargetFocus(ctx, contents, node))) {
+				focusLost = true;
+				break;
+			}
+			try {
+				// Synchronous, with ZERO awaits between this guard and this
+				// batch's Input.dispatchKeyEvent sends below.
+				assertKeyNotIntoAuthPrompt(ctx, record);
+			} catch (error) {
+				// Option A (cross-repo parity with PR #6023 builtin.py): partial
+				// progress is returned as a normal keys result carrying exact
+				// `chars_typed` rather than a bridge error whose details could be
+				// dropped and re-sent on retry. Only rethrow when nothing typed yet.
+				if (error instanceof BrowserHostError && charsTyped > 0) {
+					interruptedAuthPrompt = true;
+					break;
+				}
+				throw error;
+			}
+			await dispatchKeyEvents(ctx, contents, node.sessionId, batch.events);
+			charsTyped += batch.codePoints;
+		}
+		const value = await readBackTail(ctx, node, contents);
+		return {
+			via: "keys",
+			chars_typed: charsTyped,
+			complete:
+				charsTyped === totalCodePoints && !focusLost && !interruptedAuthPrompt,
+			chars_total: totalCodePoints,
+			value,
+			...(focusLost ? { focus_lost: true } : {}),
+			...(interruptedAuthPrompt ? { interrupted: "auth_prompt" } : {}),
+		};
+	});
+}
+
+/** Issue CDP `Input.dispatchKeyEvent` commands as ONE pipelined wave on the
+ * node's session: Chromium processes commands per session in arrival order, so
+ * firing them together keeps key order exact while avoiding 100 serial RTTs. */
+async function dispatchKeyEvents(
+	ctx: BrowserActionContext,
+	contents: DriveableView["webContents"],
+	sessionId: string | undefined,
+	events: Array<Record<string, unknown>>,
+): Promise<void> {
+	await Promise.all(
+		events.map((event) =>
+			sendIn(ctx, contents, sessionId, "Input.dispatchKeyEvent", event),
+		),
+	);
+}
+
+/** Focus probe for the keys loop: returns a plain boolean read of the element's
+ * active-element containment, never focusing or mutating selection. */
+const HAS_TARGET_FOCUS_FUNCTION = `function () {
+  const root = typeof this.getRootNode === 'function' ? this.getRootNode() : this.ownerDocument;
+  const active = (root && root.activeElement) || (this.ownerDocument && this.ownerDocument.activeElement);
+  return active === this;
+}`;
+
+async function hasTargetFocus(
+	ctx: BrowserActionContext,
+	contents: DriveableView["webContents"],
+	node: ResolvedNode,
+): Promise<boolean> {
+	const out = await sendIn<{ result?: { value?: unknown } }>(
 		ctx,
 		contents,
 		node.sessionId,
 		"Runtime.callFunctionOn",
 		{
 			objectId: node.objectId,
-			functionDeclaration: SET_VALUE_FUNCTION,
-			arguments: [{ value: text }],
+			functionDeclaration: HAS_TARGET_FOCUS_FUNCTION,
 			returnByValue: true,
 		},
 	);
-	const setValue = set?.result?.value;
-	if (setValue === null) return null;
-	// `setValue` is the setter's own echo of what it just wrote, so it proves
-	// nothing about whether the field kept it. Ask the page again, independently,
-	// in the node's own session (a frame field verifies inside its frame), after
-	// the settle window so a next-tick or next-frame revert is already visible.
-	await sleep(SETTLE_BEFORE_REREAD_MS);
-	const settled = await conversationReadBack(ctx, node, contents);
-	if (holdsTypedText(settled, text)) {
-		return {
-			value: settled,
-			via: "value_setter",
-			insert_text_readback: readBack,
-		};
-	}
-	// `element_not_found` because the protocol has no closer code (see the final
-	// refusal in `type`); the message names the real cause. Distinct from `null`:
-	// this node CAN hold text, it just did not keep this text.
-	throw new BrowserHostError(
-		"element_not_found",
-		`${target} took the value-setter write but does not hold the text (read back ${quoteReadBack(settled)}), so nothing was reported typed`,
+	// Explicit `false` is a measured focus loss; undefined/non-boolean fallbacks
+	// from minimal test doubles do not override the synchronous auth-prompt gate.
+	return out?.result?.value !== false;
+}
+
+/** Select-all chord + Backspace as pure keyboard events (never a DOM write or
+ * exec command), for `mode="replace"` on a contenteditable host.
+ * `commands: ["selectAll"]` is REQUIRED on keyDown: on macOS Chromium's synthetic
+ * keyDown with `key:"a"` + Meta modifiers alone does NOT trigger native selectAll
+ * outside a JS Mod-a keymap (verified in Electron 45 — plain contenteditable
+ * otherwise deleted only one character on Backspace and interleaved new text).
+ * `keyUp` never carries `commands`. */
+function keyboardReplaceEvents(): Array<Record<string, unknown>> {
+	const isMac = process.platform === "darwin";
+	const modifiers = isMac ? 4 : 2;
+	const backspaceNative = isMac ? 51 : 8;
+	return [
+		{
+			type: "keyDown",
+			key: "a",
+			code: "KeyA",
+			windowsVirtualKeyCode: 65,
+			...(isMac ? { nativeVirtualKeyCode: 0 } : {}),
+			modifiers,
+			commands: ["selectAll"],
+		},
+		{
+			type: "keyUp",
+			key: "a",
+			code: "KeyA",
+			windowsVirtualKeyCode: 65,
+			...(isMac ? { nativeVirtualKeyCode: 0 } : {}),
+			modifiers,
+		},
+		{
+			type: "keyDown",
+			key: "Backspace",
+			code: "Backspace",
+			windowsVirtualKeyCode: 8,
+			nativeVirtualKeyCode: backspaceNative,
+			modifiers: 0,
+		},
+		{
+			type: "keyUp",
+			key: "Backspace",
+			code: "Backspace",
+			windowsVirtualKeyCode: 8,
+			nativeVirtualKeyCode: backspaceNative,
+			modifiers: 0,
+		},
+	];
+}
+
+/** Fixed `Meta+V` / `Control+V` paste chord (`commands: ["paste"]`), never built
+ * from caller strings — routed through `dispatchKeyEvents` so `press` is not
+ * the only raw-key site outside one audited funnel. */
+function pasteKeyEvents(): [Record<string, unknown>, Record<string, unknown>] {
+	const isMac = process.platform === "darwin";
+	const base = {
+		key: "v",
+		code: "KeyV",
+		windowsVirtualKeyCode: 86,
+		...(isMac ? { nativeVirtualKeyCode: 9 } : {}),
+		modifiers: isMac ? 4 : 2,
+	};
+	return [
+		{ ...base, type: "keyDown", commands: ["paste"] },
+		{ ...base, type: "keyUp" },
+	];
+}
+
+async function readBackTail(
+	ctx: BrowserActionContext,
+	node: ResolvedNode,
+	contents: DriveableView["webContents"],
+): Promise<string> {
+	const out = await sendIn<{ result?: { value?: unknown } }>(
+		ctx,
+		contents,
+		node.sessionId,
+		"Runtime.callFunctionOn",
+		{
+			objectId: node.objectId,
+			functionDeclaration: READ_VALUE_TAIL_FUNCTION,
+			returnByValue: true,
+		},
 	);
+	return String(out?.result?.value ?? "");
 }
 
 /** The frame an iframe ELEMENT hosts, or `null` when the node is not one. */
@@ -1384,4 +1715,611 @@ async function conversationReadBack(
 		},
 	);
 	return String(out?.result?.value ?? "");
+}
+
+/* ---- paste: trusted OS-clipboard paste with honest read-back verdict ------- */
+
+type ElectronClipboardModule = typeof import("electron");
+type ClipboardApi = Pick<
+	ElectronClipboardModule,
+	"clipboard" | "ClipboardItem"
+>;
+type ClipboardItemInstance = Electron.ClipboardItem;
+
+interface ClipboardSnapshot {
+	items: ClipboardItemInstance[];
+	/** True only when every prior clipboard item and MIME payload was captured
+	 * within the size bound and can be written back unchanged. */
+	lossless: boolean;
+}
+
+/** Skip snapshotting pathological multi-hundred-MB binary clipboards into main
+ * memory. If exceeded, text is still restored and `clipboard_restored` reports
+ * `false` honestly rather than claiming a lossless restore. */
+const MAX_CLIPBOARD_SNAPSHOT_BYTES = 32 * 1024 * 1024;
+
+function loadClipboardApi(): ClipboardApi {
+	// Lazy CommonJS require, matching `page.ts` `copy`: packaged main executes V8
+	// bytecode via vm.Script without a dynamic-import callback, and a top-level
+	// value import of electron would break node-only host test bundles.
+	const { clipboard, ClipboardItem } =
+		require("electron") as ElectronClipboardModule;
+	return { clipboard, ClipboardItem };
+}
+
+async function readClipboardSnapshot(
+	api: ClipboardApi,
+): Promise<ClipboardSnapshot> {
+	try {
+		const prior = await api.clipboard.read();
+		const items: ClipboardItemInstance[] = [];
+		let totalBytes = 0;
+		let plainText = "";
+		let lossless = true;
+		for (const entry of prior) {
+			const values: Record<string, string | Blob | Electron.ClipboardBookmark> =
+				{};
+			for (const mime of entry.types) {
+				const value = await entry.getType(mime);
+				if (
+					value &&
+					typeof value === "object" &&
+					"size" in value &&
+					typeof (value as Blob).size === "number"
+				) {
+					totalBytes += (value as Blob).size;
+					if (totalBytes > MAX_CLIPBOARD_SNAPSHOT_BYTES) {
+						lossless = false;
+						break;
+					}
+				}
+				if (mime === "text/plain") {
+					// Electron 45 `getType('text/plain')` returns a Blob, not a string.
+					const captured = await readClipboardValueText(value);
+					if (captured || !plainText) plainText = captured;
+				}
+				values[mime] = value as string | Blob | Electron.ClipboardBookmark;
+			}
+			if (!lossless) break;
+			items.push(new api.ClipboardItem(values));
+		}
+		if (!lossless) {
+			// Never restore a PARTIAL subset of prior items (that would drop formats
+			// silently). Restore prior plain text at best and report non-lossless.
+			if (!plainText) {
+				try {
+					plainText = await api.clipboard.readText();
+				} catch {
+					plainText = "";
+				}
+			}
+			return {
+				items: plainText
+					? [new api.ClipboardItem({ "text/plain": plainText })]
+					: [],
+				lossless: false,
+			};
+		}
+		return { items, lossless: true };
+	} catch {
+		return { items: [], lossless: false };
+	}
+}
+
+/** Read plain text from a ClipboardItem.getType result (Electron 45 returns a
+ * Blob; tests or older paths may return a string). */
+async function readClipboardValueText(value: unknown): Promise<string> {
+	if (typeof value === "string") return value;
+	if (value && typeof (value as Blob).text === "function") {
+		try {
+			return await (value as Blob).text();
+		} catch {
+			return "";
+		}
+	}
+	return "";
+}
+
+/** Current OS clipboard plain text, or null when unreadable. */
+async function readCurrentPlainText(api: ClipboardApi): Promise<string | null> {
+	try {
+		return await api.clipboard.readText();
+	} catch {
+		try {
+			for (const item of await api.clipboard.read()) {
+				if (item.types.includes("text/plain")) {
+					return readClipboardValueText(await item.getType("text/plain"));
+				}
+			}
+		} catch {
+			/* fall through to null */
+		}
+		return null;
+	}
+}
+
+async function writePastePayload(
+	api: ClipboardApi,
+	text: string,
+	html: string,
+): Promise<void> {
+	if (html) {
+		await api.clipboard.write([
+			new api.ClipboardItem({
+				"text/plain": text,
+				"text/html": html,
+			}),
+		]);
+	} else {
+		await api.clipboard.writeText(text);
+	}
+}
+
+/** Restore the prior clipboard contents ONLY when the current OS clipboard
+ * still holds the payload `paste` wrote (`expectedPlainText`). If the user or
+ * another app copied in between, never overwrite their newer clipboard — skip
+ * restore and report `false` (checked before `clear()` too). Never throws. */
+async function restoreClipboard(
+	api: ClipboardApi,
+	snapshot: ClipboardSnapshot,
+	expectedPlainText: string,
+): Promise<boolean> {
+	try {
+		const currentPlain = await readCurrentPlainText(api);
+		if (currentPlain === null || currentPlain !== expectedPlainText) {
+			return false;
+		}
+		if (snapshot.items.length === 0) {
+			api.clipboard.clear();
+			return snapshot.lossless;
+		}
+		await api.clipboard.write(snapshot.items);
+		return snapshot.lossless;
+	} catch {
+		return false;
+	}
+}
+
+/** Fixed page functions for honest paste verification. A capture-phase `paste`
+ * listener is armed ONLY for the duration of one paste and removed in `finally`
+ * on the page (and again from the host if dispatch throws), so no permanent page
+ * listener survives. All comparison runs IN THE PAGE on folded (non-whitespace)
+ * characters because a contenteditable's `textContent` joins `<p>` blocks with
+ * no newline (`"Line A" + "Line B"` vs `"Line A\n\nLine B"`). */
+const ARM_PASTE_PROBE_FUNCTION = `function () {
+  const sym = Symbol.for('lop.paste.probe');
+  const prior = this[sym];
+  if (prior) {
+    this.removeEventListener('paste', prior.listener, true);
+    try { delete this[sym]; } catch (_e) {}
+  }
+  const raw = (this.type !== 'password' && 'value' in this && typeof this.value === 'string') ? this.value : String(this.textContent || '');
+  const state = {
+    count: 0,
+    trustedCount: 0,
+    plainChars: 0,
+    htmlChars: 0,
+    defaultPrevented: false,
+    beforeFull: raw,
+  };
+  const listener = (ev) => {
+    state.count += 1;
+    if (ev.isTrusted) state.trustedCount += 1;
+    const dt = ev.clipboardData;
+    if (dt) {
+      state.plainChars = Math.max(state.plainChars, (dt.getData('text/plain') || '').length);
+      state.htmlChars = Math.max(state.htmlChars, (dt.getData('text/html') || '').length);
+    }
+    queueMicrotask(() => { if (ev.defaultPrevented) state.defaultPrevented = true; });
+  };
+  this.addEventListener('paste', listener, true);
+  Object.defineProperty(this, Symbol.for('lop.paste.probe'), { value: { state, listener }, configurable: true, writable: true });
+  return true;
+}`;
+
+const CLEANUP_PASTE_PROBE_FUNCTION = `function () {
+  const sym = Symbol.for('lop.paste.probe');
+  const held = this[sym];
+  if (held) {
+    this.removeEventListener('paste', held.listener, true);
+    try { delete this[sym]; } catch (_e) {}
+  }
+  return true;
+}`;
+
+interface PasteProbeRead {
+	value?: string;
+	count?: number;
+	trustedCount?: number;
+	plainChars?: number;
+	htmlChars?: number;
+	defaultPrevented?: boolean;
+	expectedFoldLen?: number;
+	insertedExpected?: boolean;
+	unchanged?: boolean;
+}
+
+const READ_PASTE_PROBE_FUNCTION = `function (plain, html) {
+  const sym = Symbol.for('lop.paste.probe');
+  const held = this[sym];
+  const s = held ? held.state : { count: 0, trustedCount: 0, plainChars: 0, htmlChars: 0, defaultPrevented: false, beforeFull: '' };
+  if (held) {
+    this.removeEventListener('paste', held.listener, true);
+    try { delete this[sym]; } catch (_e) {}
+  }
+  const fold = (t) => String(t || '').replace(/\\s+/g, '');
+  const afterRaw = (this.type !== 'password' && 'value' in this && typeof this.value === 'string') ? this.value : String(this.textContent || '');
+  const expPlainFold = fold(String(plain || ''));
+  let htmlPlainText = '';
+  if (html) {
+    try {
+      const doc = this.ownerDocument || document;
+      const tmp = doc.createElement('div');
+      tmp.innerHTML = String(html);
+      htmlPlainText = tmp.textContent || '';
+    } catch (_e) {}
+  }
+  const expHtmlFold = fold(htmlPlainText);
+  const expFold = expPlainFold.length > 0 ? expPlainFold : expHtmlFold;
+  const afterFold = fold(afterRaw);
+  const beforeFold = fold(s.beforeFull);
+  const countOcc = (hay, needle) => {
+    if (!needle) return 0;
+    let n = 0, idx = 0;
+    while ((idx = hay.indexOf(needle, idx)) !== -1) { n += 1; idx += needle.length; }
+    return n;
+  };
+  // Positive insertion evidence: expected content (plain OR html text — editors
+  // such as ProseMirror prefer text/html over text/plain when both are given)
+  // must appear MORE OFTEN than before, never satisfied by pre-existing text.
+  // Unrelated text from a clipboard race growing read-back does NOT count.
+  const changed = afterRaw !== s.beforeFull;
+  const plainInserted = expPlainFold.length > 0 && countOcc(afterFold, expPlainFold) > countOcc(beforeFold, expPlainFold);
+  const htmlInserted = expHtmlFold.length > 0 && countOcc(afterFold, expHtmlFold) > countOcc(beforeFold, expHtmlFold);
+  const insertedExpected = (plainInserted || htmlInserted) ||
+    (expPlainFold.length === 0 && expHtmlFold.length === 0 && changed);
+  const cps = Array.from(afterRaw);
+  const value = cps.length <= 500 ? afterRaw : cps.slice(cps.length - 500).join('');
+  return {
+    value,
+    count: s.count,
+    trustedCount: s.trustedCount,
+    plainChars: s.plainChars,
+    htmlChars: s.htmlChars,
+    defaultPrevented: s.defaultPrevented,
+    expectedFoldLen: expFold.length,
+    insertedExpected,
+    unchanged: afterRaw === s.beforeFull,
+  };
+}`;
+
+/** Approach B: synthetic `ClipboardEvent("paste")` carrying a real `DataTransfer`
+ * on the resolved target itself (not focus-dependent, never trusted).
+ * `text/plain` is always provided when non-empty; `text/html` ONLY when `html`
+ * is non-empty so editors' plain-text newline splitting runs on plain pastes. */
+const DISPATCH_PASTE_EVENT_FUNCTION = `function (plain, html) {
+  if (!(${EDITABLE_CHECK})) {
+    return { editable: false, handled: false, value: '' };
+  }
+  const fold = (t) => String(t || '').replace(/\\s+/g, '');
+  const beforeRaw = (this.type !== 'password' && 'value' in this && typeof this.value === 'string') ? this.value : String(this.textContent || '');
+  const dt = new DataTransfer();
+  if (plain || !html) dt.setData('text/plain', plain || '');
+  if (html) dt.setData('text/html', html);
+  const ev = new ClipboardEvent('paste', { clipboardData: dt, bubbles: true, cancelable: true, composed: true });
+  if (ev.clipboardData !== dt) {
+    try { Object.defineProperty(ev, 'clipboardData', { value: dt, configurable: true }); } catch (_e) {}
+  }
+  const notPrevented = this.dispatchEvent(ev);
+  const defaultPrevented = !notPrevented || ev.defaultPrevented;
+  const afterRaw = (this.type !== 'password' && 'value' in this && typeof this.value === 'string') ? this.value : String(this.textContent || '');
+  const expPlainFold = fold(String(plain || ''));
+  let htmlPlainText = '';
+  if (html) {
+    try {
+      const doc = this.ownerDocument || document;
+      const tmp = doc.createElement('div');
+      tmp.innerHTML = String(html);
+      htmlPlainText = tmp.textContent || '';
+    } catch (_e) {}
+  }
+  const expHtmlFold = fold(htmlPlainText);
+  const afterFold = fold(afterRaw);
+  const beforeFold = fold(beforeRaw);
+  const countOcc = (hay, needle) => {
+    if (!needle) return 0;
+    let n = 0, idx = 0;
+    while ((idx = hay.indexOf(needle, idx)) !== -1) { n += 1; idx += needle.length; }
+    return n;
+  };
+  const changed = afterRaw !== beforeRaw;
+  // Accept occurrence growth of either plain or HTML text representation (page
+  // handlers commonly insert text/html when text/plain is only a fallback),
+  // while still requiring real growth over pre-existing text.
+  const plainInserted = expPlainFold.length > 0 && countOcc(afterFold, expPlainFold) > countOcc(beforeFold, expPlainFold);
+  const htmlInserted = expHtmlFold.length > 0 && countOcc(afterFold, expHtmlFold) > countOcc(beforeFold, expHtmlFold);
+  const insertedExpected = (plainInserted || htmlInserted) ||
+    (expPlainFold.length === 0 && expHtmlFold.length === 0 && changed);
+  const cps = Array.from(afterRaw);
+  const value = cps.length <= 500 ? afterRaw : cps.slice(cps.length - 500).join('');
+  return {
+    editable: true,
+    // Handled requires BOTH a real read-back change AND positive evidence that
+    // THIS payload landed (never merely defaultPrevented, pre-existing text
+    // matching the pasted string, or unrelated growth in the target).
+    handled: changed && insertedExpected,
+    value,
+  };
+}`;
+
+/**
+ * `paste`: put `params.text` (and optional `params.html`) into an editable
+ * target (`selector`/`ref`) using the OS clipboard and the trusted native paste
+ * command (`Input.dispatchKeyEvent` with `commands: ["paste"]`), never
+ * `textContent` writes and never `press` (which refuses multi-char input).
+ *
+ * Result is ALWAYS a normal bridge result for an editable target — including
+ * when the page ignores or refuses paste (`handled: false`) — so Python renders
+ * an actionable refusal without bridge error decoding; `secret_ref` is never
+ * read here (Python refuses it locally). Typed `BrowserHostError` refusals still
+ * apply BEFORE any clipboard write for a missing/non-editable target
+ * (`element_not_found`, with iframe descent like `type`) or an auth-prompt
+ * guard, and `clipboard_write_failed` if the OS clipboard refuses our write.
+ *
+ * Clipboard safety: prior clipboard items are snapshotted with `clipboard.read()`
+ * before our write and restored in `finally` after dispatch and read-back
+ * resolve (the native paste default action runs synchronously during `keyDown`,
+ * verified in scripts/browser-rich-text-proof.mjs) ONLY IF the OS clipboard still
+ * holds our written payload when `restoreClipboard` runs — an intervening user
+ * or app clipboard write is NEVER overwritten (`clipboard_restored: false`).
+ * `clipboard_restored` is true only when a lossless restore succeeded. `trusted` is true ONLY when `via` is
+ * `"paste"` and a trusted `paste` event with non-empty `clipboardData` actually
+ * fired. Fallback to Approach B (`via: "paste_event"`, `trusted: false`, DataTransfer)
+ * runs ONLY when Approach A verifiably inserted NOTHING (`unchanged`), so a
+ * paste can never be applied twice.
+ */
+export async function paste(
+	ctx: BrowserActionContext,
+	params: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+	const record = ctx.registry.requireSurface(params.tab);
+	const contents = record.view.webContents;
+	const target = targetOf(params);
+	const text = normalizeTypeText(
+		typeof params.text === "string" ? params.text : "",
+	);
+	const html = typeof params.html === "string" ? params.html : "";
+	const node = await resolveNode(ctx, record, target);
+	await approach(ctx, record, params, node);
+
+	ctx.presence?.markActuation(record, params);
+	const pasted = await pasteInto(
+		ctx,
+		record,
+		contents,
+		node,
+		text,
+		html,
+		target,
+		params,
+	);
+	if (pasted) {
+		ctx.registry.touch(record);
+		return {
+			...pasted,
+			...frameFields(node),
+			...resolvedFields(node),
+			...pageOf(record.view),
+		};
+	}
+
+	// Same iframe descent as `type`: `pasteInto` returned null BEFORE touching the
+	// clipboard, so descending cannot strand a modified clipboard.
+	const frame = await iframeScopeOf(ctx, contents, node);
+	if (frame) {
+		assertFrameNotDenied(ctx, frame);
+		const field = await editableInFrame(ctx, contents, frame, target);
+		const inner: ResolvedNode = {
+			nodeId: field.nodeId,
+			objectId: field.objectId,
+			sessionId: frame.sessionId,
+			frame,
+		};
+		const pastedInFrame = await pasteInto(
+			ctx,
+			record,
+			contents,
+			inner,
+			text,
+			html,
+			target,
+			params,
+		);
+		if (pastedInFrame) {
+			ctx.registry.touch(record);
+			return {
+				...pastedInFrame,
+				...frameFields(inner),
+				...pageOf(record.view),
+			};
+		}
+	}
+	throw new BrowserHostError(
+		"element_not_found",
+		`${target} is not an editable field, so nothing was pasted${frame ? "; it is an iframe and its document holds no editable field either" : `; if the field lives inside an iframe, address it as <iframe-selector> ${FRAME_HOP} <selector>`}`,
+	);
+}
+
+async function pasteInto(
+	ctx: BrowserActionContext,
+	record: TabRecord,
+	contents: DriveableView["webContents"],
+	node: ResolvedNode,
+	text: string,
+	html: string,
+	target: string,
+	params: Record<string, unknown>,
+): Promise<Record<string, unknown> | null> {
+	const runWithFocus = <T>(fn: () => Promise<T>): Promise<T> =>
+		ctx.cdp.withFocusEmulation
+			? ctx.cdp.withFocusEmulation(contents, fn, {
+					sessionId: node.sessionId,
+					skipIfFocused: true,
+				})
+			: fn();
+	const callTarget = async <T>(
+		functionDeclaration: string,
+		args: unknown[] = [],
+	): Promise<T | undefined> => {
+		const out = await sendIn<{ result?: { value?: T } }>(
+			ctx,
+			contents,
+			node.sessionId,
+			"Runtime.callFunctionOn",
+			{
+				objectId: node.objectId,
+				functionDeclaration,
+				...(args.length ? { arguments: args.map((value) => ({ value })) } : {}),
+				returnByValue: true,
+			},
+		);
+		return out?.result?.value;
+	};
+
+	// Non-editable / redirected focus refused BEFORE clipboard is even read.
+	const initialFocus = await runWithFocus(() =>
+		callTarget<{ status?: string }>(FOCUS_CARET_FUNCTION, ["paste"]),
+	);
+	if (initialFocus?.status === "not_editable") return null;
+	if (initialFocus?.status !== "ready") {
+		throw new BrowserHostError(
+			"element_not_found",
+			"the editable target could not retain focus, so nothing was pasted",
+		);
+	}
+	// Refuse an open inline autofill menu or a focused extension prompt frame
+	// BEFORE reading or writing the clipboard at all (we re-check synchronously
+	// right before key dispatch below as well, for TOCTOU).
+	assertKeyNotIntoAuthPrompt(ctx, record);
+
+	const api = loadClipboardApi();
+	const snapshot = await readClipboardSnapshot(api);
+	let clipboardRestored = false;
+	let wroteClipboard = false;
+	let outcome: Record<string, unknown> = {};
+	try {
+		outcome = await runWithFocus(async () => {
+			// Focus/caret AND probe arm run BEFORE the OS clipboard write so
+			// the window where our payload sits on the pasteboard is as short
+			// as possible (no CDP round-trips between write and key dispatch).
+			const refocus = await callTarget<{ status?: string }>(
+				FOCUS_CARET_FUNCTION,
+				["paste"],
+			);
+			if (refocus?.status === "not_editable") {
+				throw new BrowserHostError(
+					"element_not_found",
+					`${target} is no longer editable, so nothing was pasted`,
+				);
+			}
+			if (refocus?.status !== "ready") {
+				throw new BrowserHostError(
+					"element_not_found",
+					"the editable target could not retain focus, so nothing was pasted",
+				);
+			}
+			await callTarget<boolean>(ARM_PASTE_PROBE_FUNCTION);
+			try {
+				try {
+					await writePastePayload(api, text, html);
+					wroteClipboard = true;
+				} catch (error) {
+					throw new BrowserHostError(
+						"clipboard_write_failed",
+						`paste could not write to the OS clipboard: ${error instanceof Error ? error.message : String(error)}`,
+						{ reason: "clipboard_write_failed" },
+					);
+				}
+
+				// Verify the OS clipboard still holds OUR payload right before
+				// dispatching paste keys. If an external copy raced in, never
+				// paste foreign clipboard text: re-write ours once, and if it
+				// still differs abort cleanly with handled:false (outer finally
+				// also skips clobbering the external copy on restore).
+				let currentPlain = await readCurrentPlainText(api);
+				if (currentPlain !== text) {
+					await writePastePayload(api, text, html);
+					wroteClipboard = true;
+					currentPlain = await readCurrentPlainText(api);
+				}
+				if (currentPlain !== text) {
+					return {
+						via: "paste",
+						trusted: false,
+						handled: false,
+						clipboard_interrupted: true,
+						value: await readBackTail(ctx, node, contents),
+					};
+				}
+
+				const [down, up] = pasteKeyEvents();
+				ctx.presence?.markActuation(record, params);
+				// Synchronous guard with ZERO awaits (or any other calls) before
+				// Input.dispatchKeyEvent.
+				assertKeyNotIntoAuthPrompt(ctx, record);
+				await dispatchKeyEvents(ctx, contents, node.sessionId, [down]);
+				await dispatchKeyEvents(ctx, contents, node.sessionId, [up]);
+
+				const probe = await callTarget<PasteProbeRead>(
+					READ_PASTE_PROBE_FUNCTION,
+					[text, html],
+				);
+				const hasClipboardData =
+					(probe?.plainChars ?? 0) > 0 || (probe?.htmlChars ?? 0) > 0;
+				const trustedRan = (probe?.trustedCount ?? 0) > 0 && hasClipboardData;
+				// handled:true ONLY on positive insertion evidence in a changed
+				// target — never pre-existing text matching params.text on a
+				// preventDefault page, never unrelated growth from a clipboard
+				// race, and never when the page prevented default with no change.
+				const handledA = Boolean(
+					trustedRan &&
+						probe &&
+						!probe.unchanged &&
+						probe.insertedExpected === true,
+				);
+				if (!probe || probe.unchanged !== true) {
+					return {
+						via: "paste",
+						trusted: trustedRan,
+						handled: handledA,
+						value: probe?.value ?? "",
+					};
+				}
+
+				// Approach A verifiably inserted NOTHING (`unchanged`), so trying B
+				// cannot double-insert. B needs no OS clipboard and no focus.
+				const fallback = await callTarget<{
+					handled?: boolean;
+					value?: string;
+				}>(DISPATCH_PASTE_EVENT_FUNCTION, [text, html]);
+				return {
+					via: "paste_event",
+					trusted: false,
+					handled: fallback?.handled === true,
+					value: String(fallback?.value ?? ""),
+				};
+			} finally {
+				await callTarget<boolean>(CLEANUP_PASTE_PROBE_FUNCTION).catch(
+					() => undefined,
+				);
+			}
+		});
+	} finally {
+		if (wroteClipboard) {
+			clipboardRestored = await restoreClipboard(api, snapshot, text);
+		} else {
+			clipboardRestored = true;
+		}
+	}
+	return { ...outcome, clipboard_restored: clipboardRestored };
 }

@@ -1,0 +1,38 @@
+{
+	"auditor": "i18n-auditor",
+	"instance": "backdrops-20261229-i18n-audit-4697e2bee7b4-es",
+	"model": "GPT-6",
+	"session": "/root/i18n_audit",
+	"fallback": null,
+	"date": "2026-12-29",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "/root/translation",
+		"model": "GPT-6",
+		"fallback": null,
+		"date": "2026-12-29"
+	},
+	"independent": true,
+	"locale": "es",
+	"namespace": "ui.backdrops",
+	"status": "passed",
+	"findings": [],
+	"source": "src/i18n/catalogues/en/ui.backdrops.json",
+	"target": "src/i18n/catalogues/es/ui.backdrops.json",
+	"context": "src/i18n/catalogues/en/ui.backdrops.context.json",
+	"sha256": {
+		"en": "8a3393b93871ed6bc8b2d0e453f84b565aaf0a02b93200e48125c5e73968d532",
+		"es": "4697e2bee7b44c4e9d3caf987a514676bf838595907b30bd57f2fd7b83286695"
+	},
+	"context_sha256": "a8dd33d2db671db937a2344220aeb7554a8a3d535cef8b76f2f3c536fbb5e98b",
+	"references": {
+		"core": "a5e49e4e39765a5b76f756651fcb2a78175402ae",
+		"glossary": "i18n/glossary.md",
+		"style": "i18n/style-guides/es.md",
+		"glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+		"style_sha256": "4a6f6270f028e5f5fbca7156a8f5099077f92585db94c14653482e9b188248a6"
+	},
+	"scope": "All 29 new background labels, controls, instructions, errors and chat actions. Compared against English and context.",
+	"review": "Neutral tú register and infinitive labels. Opacidad refers to the background and keeps the slider direction.",
+	"checks": "Scoped desktop generator and independent key, ICU, identifier, format, range and bidi checks passed. No declared cell limits. Visual fit outside this language audit."
+}

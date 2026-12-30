@@ -29,7 +29,14 @@ import { Disclosure } from "@shared/components/ui/disclosure";
 import { cn } from "@shared/lib/utils";
 import { CalendarDays, CalendarOff, Minus, Plus } from "lucide-react";
 import type { FC } from "react";
-import { useCallback, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+	useCallback,
+	useEffect,
+	useLayoutEffect,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
 import {
 	groupByTeam,
 	milestoneStatusMeta,
@@ -140,6 +147,16 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 		if (next) setManual(next);
 	};
 	const [month, setMonth] = useState("");
+	const lastMonthKeyRef = useRef<string | null>(null);
+	const scrollRafRef = useRef<number | null>(null);
+	const scrollPendingRef = useRef(false);
+	const cancelScrollCoalesce = useCallback(() => {
+		if (scrollRafRef.current !== null) {
+			cancelAnimationFrame(scrollRafRef.current);
+			scrollRafRef.current = null;
+		}
+		scrollPendingRef.current = false;
+	}, []);
 	const readPosition = useCallback(
 		(element: HTMLDivElement) => {
 			if (!layout) return;
@@ -152,26 +169,60 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 			);
 			// A zoomed viewport can contain nothing but bare day numbers. Keep
 			// its month and year in the pinned corner when the first tick leaves.
+			if (tier !== "day") {
+				if (lastMonthKeyRef.current !== "") {
+					lastMonthKeyRef.current = "";
+					setMonth("");
+				}
+				return;
+			}
+			const date = new Date(center);
+			const monthKey = `${locale}|${date.getUTCFullYear()}-${date.getUTCMonth()}`;
+			if (lastMonthKeyRef.current === monthKey) return;
+			lastMonthKeyRef.current = monthKey;
 			setMonth(
-				tier === "day"
-					? formatDate(
-							new Date(center),
-							{ month: "short", year: "numeric", timeZone: "UTC" },
-							locale,
-						)
-					: "",
+				formatDate(
+					date,
+					{ month: "short", year: "numeric", timeZone: "UTC" },
+					locale,
+				),
 			);
 		},
 		[layout, manual, tier, today, locale],
 	);
+	const scheduleReadPosition = useCallback(
+		(element: HTMLDivElement) => {
+			if (scrollRafRef.current !== null) {
+				scrollPendingRef.current = true;
+				return;
+			}
+			// Leading-edge rAF coalescing: update immediately on the first event,
+			// then coalesce rapid scroll ticks to at most one pass per frame.
+			readPosition(element);
+			scrollPendingRef.current = false;
+			if (typeof requestAnimationFrame !== "function") return;
+			const pump = () => {
+				scrollRafRef.current = null;
+				if (!scrollPendingRef.current) return;
+				scrollPendingRef.current = false;
+				const current = scrollRef.current;
+				if (current) readPosition(current);
+				scrollRafRef.current = requestAnimationFrame(pump);
+			};
+			scrollRafRef.current = requestAnimationFrame(pump);
+		},
+		[readPosition],
+	);
+	useEffect(() => cancelScrollCoalesce, [cancelScrollCoalesce]);
 	const moveTo = useCallback(
 		(ms: number | null) => {
 			const element = scrollRef.current;
 			if (!element || !layout) return;
+			cancelScrollCoalesce();
 			element.scrollLeft = ms === null ? 0 : layout.scrollFor(ms);
 			readPosition(element);
 		},
-		[layout, readPosition],
+		[cancelScrollCoalesce, layout, readPosition],
 	);
 	useLayoutEffect(() => {
 		if (!span) {
@@ -306,7 +357,7 @@ export const ProjectTimeline: FC<ProjectTimelineProps> = ({
 						"isolate min-h-0 flex-1 overflow-auto pb-6",
 						grouped ? "scroll-pt-15" : "scroll-pt-8",
 					)}
-					onScroll={({ currentTarget }) => readPosition(currentTarget)}
+					onScroll={({ currentTarget }) => scheduleReadPosition(currentTarget)}
 				>
 					<div style={{ width: layout.namePx + layout.trackPx }}>
 						<Axis layout={layout} today={today} locale={locale} month={month} />

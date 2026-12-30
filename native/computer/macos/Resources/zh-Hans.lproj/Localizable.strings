@@ -59,10 +59,13 @@
 "perm.title.device_control" = "设备控制和数据访问";
 "perm.title.screen_recording" = "录屏与系统录音";
 "perm.title.microphone" = "麦克风";
+"perm.title.input" = "输入监控";
 
 "perm.body.accessibility" = "无需截屏即可控制应用。";
 "perm.body.screen_recording" = "可选。按需允许截屏，不会开始录屏。";
 "perm.body.microphone" = "可选。仅在你开启麦克风时启用语音聆听。";
+"perm.body.device_control" = "允许Local Operator Computer控制这台Mac的键盘和鼠标。";
+"perm.body.input" = "可选。让Local Operator Computer察觉你何时接管键盘或鼠标。";
 
 /* Drag Tile */
 "perm.drag.app_name" = "Local Operator Computer";
@@ -111,6 +114,7 @@
 "perm.guide.accessibility" = "打开“系统设置”→“隐私与安全”→“%@”，开启Local Operator Computer。如果列表中没有这个应用，将它拖入列表。";
 "perm.guide.screen_recording" = "打开“系统设置”→“隐私与安全”→“录屏与系统录音”，将Local Operator Computer拖入列表、开启它，并仅允许Local Operator Computer重启。";
 "perm.guide.microphone" = "系统提示时允许访问麦克风，或在“系统设置”→“隐私与安全”→“麦克风”中启用Local Operator Computer。";
+"perm.guide.input" = "打开“系统设置”→“隐私与安全”→“输入监控”，启用Local Operator Computer。";
 
 /* Agent cursor. Generic public intent only; never include input text, key names or window titles. */
 "cursor.launch" = "正在打开应用";

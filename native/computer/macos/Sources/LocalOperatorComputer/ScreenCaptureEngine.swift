@@ -21,10 +21,14 @@ public struct RecordedFrameMetadata: Sendable {
     public let capturedAt: Double
 }
 
-/// Strict 3-tier Screen Capture Engine enforcing zero idle recording and fail-closed
-/// macOS Secure Input refusal on BOTH single-shot screenshots and HFR video streams.
+/// Strict 3-tier Screen Capture Engine enforcing zero idle recording, bounded on-demand
+/// capture and policy fail-closed denials; read-only capture is never Secure-Event-Input gated.
 ///
 /// Hard invariants:
+/// - **Read-only capture is never Secure-Event-Input gated**: macOS itself redacts secure content
+///   from screen capture, and `PolicyEngine.evaluateInput` is the only place Secure Event Input
+///   refuses anything (input injection). Screenshots, OCR and stream frames keep working while a
+///   password field is focused.
 /// - **Tier 0 (`ax`, `ax_diff`)**: NEVER calls any ScreenCaptureKit API.
 /// - **Tier 1 (`window_screenshot`, `screenshot`)**: Takes ONE on-demand GPU-scaled frame via
 ///   `SCScreenshotManager.captureImage(contentFilter:configuration:)` while excluding
@@ -32,7 +36,7 @@ public struct RecordedFrameMetadata: Sendable {
 /// - **Tier 2 (`mode: "stream"` read-only lease OR opt-in `capture_stream` on `mode: "input"` lease)**:
 ///   Explicit opt-in TTL-bounded `SCStream` (1–30 fps, `queueDepth = 4`, ≤64 MB zero-copy `CVPixelBuffer`
 ///   ring buffer, lazy JPEG/PNG encode ONLY on `observe(mode: "stream_frames")` read).
-///   Torn down synchronously BEFORE acknowledging lease release, expiry, Secure Input activation, or user interruption.
+///   Torn down synchronously BEFORE acknowledging lease release, expiry, or user interruption.
 public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamOutput, SCStreamDelegate {
     private struct CachedContentFilter {
         let appId: String?
@@ -49,7 +53,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
     private let policy: PolicyEngine
     private let focusEpoch: FocusEpochTracker
-    private let secureInputProvider: @Sendable () -> Bool
     private let windowTitleResolver: (@Sendable (pid_t, String?) -> String?)?
     private let systemSettingsOnScreenProbe: @Sendable () -> Bool
     private let lock = NSLock()
@@ -110,13 +113,11 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     public init(
         policy: PolicyEngine,
         focusEpoch: FocusEpochTracker = FocusEpochTracker(),
-        secureInputProvider: @escaping @Sendable () -> Bool = { IsSecureEventInputEnabled() },
         windowTitleResolver: (@Sendable (pid_t, String?) -> String?)? = nil,
         systemSettingsOnScreenProbe: (@Sendable () -> Bool)? = nil
     ) {
         self.policy = policy
         self.focusEpoch = focusEpoch
-        self.secureInputProvider = secureInputProvider
         self.windowTitleResolver = windowTitleResolver
         self.systemSettingsOnScreenProbe = systemSettingsOnScreenProbe ?? Self.defaultIsSystemSettingsOnScreen
         self.ringBuffer = HFRFrameRingBuffer()
@@ -304,7 +305,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
     /// Captures a single on-demand GPU-scaled frame (`window_screenshot` or display `screenshot`)
     /// using `SCScreenshotManager.captureImage(contentFilter:configuration:)`, enforcing
-    /// `PolicyEngine.evaluateVisualObservation` + `IsSecureEventInputEnabled()` both pre-flight
+    /// `PolicyEngine.evaluateVisualObservation` pre-flights
     /// and post-window-match.
     public func captureSingleFrame(
         observationId: String,
@@ -325,18 +326,13 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 message: "Window-scoped visual capture requires 'target'."
             )
         }
-        // P0 Stop-Ship: Refuse visual capture immediately if Secure Input or bundle-level policy denies it.
+        // Refuse visual capture immediately if bundle-level policy denies it.
         // Per-pane System Settings title verification runs immediately after window matching below.
         let preflightDecision: PolicyDecision
         if let target {
-            preflightDecision = policy.evaluateAppAccess(
-                bundleId: target.appId,
-                secureInputActive: secureInputProvider()
-            )
+            preflightDecision = policy.evaluateAppAccess(bundleId: target.appId)
         } else {
-            preflightDecision = policy.evaluateDisplayVisualObservation(
-                secureInputActive: secureInputProvider()
-            )
+            preflightDecision = policy.evaluateDisplayVisualObservation()
         }
         if case let .deny(code, message) = preflightDecision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -366,18 +362,15 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             displayId: displayId
         )
 
-        // Post-window-match policy + Secure Input check with the exact matched window title.
+        // Post-window-match policy check with the exact matched window title.
         let postMatchDecision: PolicyDecision
         if let target {
             postMatchDecision = policy.evaluateVisualObservation(
                 bundleId: target.appId,
-                windowTitle: resolvedFilter.windowTitle,
-                secureInputActive: secureInputProvider()
+                windowTitle: resolvedFilter.windowTitle
             )
         } else {
-            postMatchDecision = policy.evaluateDisplayVisualObservation(
-                secureInputActive: secureInputProvider()
-            )
+            postMatchDecision = policy.evaluateDisplayVisualObservation()
         }
         if case let .deny(code, message) = postMatchDecision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -423,16 +416,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 code: "capture_failed",
                 message: "ScreenCaptureKit single-shot capture failed: \(error.localizedDescription)",
                 retryable: true
-            )
-        }
-
-        // Final Secure Input fence right after GPU capture so a password dialog that appeared
-        // mid-capture can never leak pixels into the response.
-        if secureInputProvider() {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "secure_input_active",
-                message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
             )
         }
 
@@ -508,11 +491,10 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         target: Target,
         config streamConfig: CaptureStreamConfig = CaptureStreamConfig()
     ) async throws {
-        // P0 Stop-Ship: Enforce bundle-level policy + Secure Input before starting capture.
+        // Enforce bundle-level policy before starting capture.
         // Per-pane System Settings verification runs immediately after window matching below.
         let decision = policy.evaluateAppAccess(
-            bundleId: target.appId,
-            secureInputActive: secureInputProvider()
+            bundleId: target.appId
         )
         if case let .deny(code, message) = decision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -537,8 +519,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
 
         let postMatchDecision = policy.evaluateVisualObservation(
             bundleId: target.appId,
-            windowTitle: resolvedFilter.windowTitle,
-            secureInputActive: secureInputProvider()
+            windowTitle: resolvedFilter.windowTitle
         )
         if case let .deny(code, message) = postMatchDecision {
             throw ComputerAPIError(httpStatus: 403, code: code, message: message)
@@ -605,15 +586,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         ringBuffer.setPaused(true)
     }
 
-    /// Resumes frame ingestion into the ring buffer (refuses if Secure Input is active).
-    public func resumeStream() throws {
-        if secureInputProvider() {
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "secure_input_active",
-                message: "Cannot resume visual stream while macOS Secure Event Input is active."
-            )
-        }
+    /// Resumes frame ingestion into the ring buffer.
+    public func resumeStream() {
         lock.withLock {
             activeStreamPaused = false
         }
@@ -630,16 +604,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         format: String? = nil,
         jpegQuality: Double? = nil
     ) throws -> StreamFramesOutput {
-        if secureInputProvider() {
-            ringBuffer.handleSecureInputActivation()
-            stopTier2StreamSync()
-            throw ComputerAPIError(
-                httpStatus: 403,
-                code: "secure_input_active",
-                message: "Visual capture stream stopped because macOS Secure Event Input became active."
-            )
-        }
-
         let (cfg, target, title, bounds) = lock.withLock {
             (activeStreamConfig, activeStreamTarget, activeStreamWindowTitle, activeStreamBounds)
         }
@@ -681,8 +645,8 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
     /// Fast path: when a Tier 2 HFR stream is active (or ring buffer has frames), scans the
     /// zero-copy `CVPixelBuffer` ring buffer directly (`<1 ms` per frame).
     /// Fallback path: when no HFR stream is active, polls lightweight single-shot screenshots
-    /// at ~150 ms intervals up to `timeoutMs` (respecting `shouldContinue` and `secureInputProvider`
-    /// before every sample) so `wait_until(visual_change)` / `motion_stop` works out of the box
+    /// at ~150 ms intervals up to `timeoutMs` (respecting `shouldContinue` before every sample)
+    /// so `wait_until(visual_change)` / `motion_stop` works out of the box
     /// without starting an HFR stream.
     public func waitForVisualTrigger(
         kind: WaitUntilCondition,
@@ -700,14 +664,7 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
                 region: region,
                 threshold: threshold,
                 timeoutMs: timeoutMs,
-                shouldContinue: {
-                    if self.secureInputProvider() {
-                        self.ringBuffer.handleSecureInputActivation()
-                        self.stopTier2StreamSync()
-                        return false
-                    }
-                    return shouldContinue()
-                }
+                shouldContinue: shouldContinue
             )
         }
 
@@ -719,13 +676,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         let resolvedThreshold = threshold ?? (kind == .motionStop ? 0.008 : 0.02)
 
         func captureOneImage(sampleIndex: UInt64) async throws -> CGImage {
-            if secureInputProvider() {
-                throw ComputerAPIError(
-                    httpStatus: 403,
-                    code: "secure_input_active",
-                    message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
-                )
-            }
             if let singleShotSampler {
                 return try await singleShotSampler()
             }
@@ -755,13 +705,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         var sampleSeq: UInt64 = 0
 
         while shouldContinue() && !Task.isCancelled {
-            if secureInputProvider() {
-                throw ComputerAPIError(
-                    httpStatus: 403,
-                    code: "secure_input_active",
-                    message: "Visual capture refused while macOS Secure Event Input (password entry) is active."
-                )
-            }
             sampleSeq += 1
             let t0 = ProcessInfo.processInfo.systemUptime
             let image = try await captureOneImage(sampleIndex: sampleSeq)
@@ -884,11 +827,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         didOutputSampleBuffer sampleBuffer: CMSampleBuffer,
         of type: SCStreamOutputType
     ) {
-        // P0 Stop-Ship: Check Secure Input FIRST before touching CMSampleBuffer or CVPixelBuffer!
-        if secureInputProvider() {
-            handleMidStreamSecureInput(stream: stream)
-            return
-        }
         guard type == .screen,
               let imageBuffer = CMSampleBufferGetImageBuffer(sampleBuffer)
         else { return }
@@ -911,12 +849,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
         ptsNs: Int64,
         forStream stream: SCStream? = nil
     ) {
-        // P0 Stop-Ship: Secure Input check ALWAYS runs first before retaining any pixel buffer!
-        if secureInputProvider() {
-            handleMidStreamSecureInput(stream: stream)
-            return
-        }
-
         let (matches, paused, target, bounds, cropRect, nativeW, nativeH) = lock.withLock {
             let ok = (stream == nil) || (activeStream === stream)
             return (
@@ -952,55 +884,6 @@ public final class ScreenCaptureEngine: NSObject, @unchecked Sendable, SCStreamO
             geometry: geometry,
             captureBounds: bounds
         )
-    }
-
-    /// Deterministic test hook verifying that mid-stream Secure Input activation
-    /// drops the sample, wipes the ring buffer, increments `droppedSecureInput`,
-    /// and invokes the stream-stop callback before retaining any pixels.
-    public func ingestStreamSampleForTesting(
-        pixelBuffer: CVPixelBuffer,
-        ptsNs: Int64,
-        wallTs: Double,
-        target: Target,
-        geometry: FrameGeometry,
-        captureBounds: Rect,
-        onSecureStop: () -> Void
-    ) -> Bool {
-        if secureInputProvider() {
-            handleMidStreamSecureInput(stream: nil)
-            onSecureStop()
-            return false
-        }
-        return ringBuffer.push(
-            pixelBuffer: pixelBuffer,
-            ptsNs: ptsNs,
-            wallTs: wallTs,
-            target: target,
-            geometry: geometry,
-            captureBounds: captureBounds
-        ) != nil
-    }
-
-    private func handleMidStreamSecureInput(stream: SCStream?) {
-        ringBuffer.handleSecureInputActivation()
-        let toStop: SCStream? = lock.withLock {
-            guard stream == nil || activeStream === stream else { return nil }
-            let existing = activeStream
-            activeStream = nil
-            activeStreamLeaseId = nil
-            activeStreamTarget = nil
-            activeStreamConfig = nil
-            activeStreamBounds = nil
-            activeStreamCropRect = nil
-            activeStreamWindowTitle = nil
-            activeStreamPaused = false
-            return existing
-        }
-        if let toStop {
-            Task.detached {
-                try? await toStop.stopCapture()
-            }
-        }
     }
 
     public func stream(_ stream: SCStream, didStopWithError error: Error) {

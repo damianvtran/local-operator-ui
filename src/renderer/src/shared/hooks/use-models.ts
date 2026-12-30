@@ -9,10 +9,50 @@
  */
 
 import { apiConfig } from "@shared/config";
-import { useModelsStore } from "@shared/store/models-store";
-import { useEffect, useRef } from "react";
-import { useCallback } from "react";
+import {
+	MODELS_REFRESH_INTERVAL_MS,
+	useModelsStore,
+} from "@shared/store/models-store";
+import { useCallback, useEffect, useRef } from "react";
 import { useConnectivityGate } from "./use-connectivity-gate";
+
+type SharedAutoRefreshEntry = {
+	count: number;
+	intervalId: number;
+};
+
+/**
+ * Shared ref-counted refresh schedule per `baseUrl`.
+ *
+ * Multiple mounted `useModels()` consumers (model picker, hosting picker,
+ * settings, onboarding) share a single periodic refresh timer instead of each
+ * component registering its own 15-minute interval and initial timeout.
+ */
+const sharedAutoRefresh = new Map<string, SharedAutoRefreshEntry>();
+
+function subscribeModelsAutoRefresh(baseUrl: string): () => void {
+	let entry = sharedAutoRefresh.get(baseUrl);
+	if (!entry) {
+		const intervalId = window.setInterval(() => {
+			void useModelsStore.getState().fetchModels(baseUrl);
+		}, MODELS_REFRESH_INTERVAL_MS);
+		entry = { count: 0, intervalId };
+		sharedAutoRefresh.set(baseUrl, entry);
+	}
+	entry.count += 1;
+
+	let released = false;
+	return () => {
+		if (released) return;
+		released = true;
+		entry.count -= 1;
+		if (entry.count > 0) return;
+		window.clearInterval(entry.intervalId);
+		if (sharedAutoRefresh.get(baseUrl) === entry) {
+			sharedAutoRefresh.delete(baseUrl);
+		}
+	};
+}
 
 /**
  * Hook for accessing model providers and models
@@ -23,7 +63,6 @@ import { useConnectivityGate } from "./use-connectivity-gate";
  */
 export const useModels = ({ autoFetch = true } = {}) => {
 	const baseUrl = apiConfig.baseUrl;
-	const intervalRef = useRef<number | null>(null);
 
 	// Use the connectivity gate to check if we should fetch models
 	// Bypass internet check for model queries as they only need local server connectivity
@@ -41,87 +80,32 @@ export const useModels = ({ autoFetch = true } = {}) => {
 		getModelsForProvider,
 	} = useModelsStore();
 
-	// Track if this is the first render
-	const isFirstRenderRef = useRef(true);
-	// Track if we've already fetched models
-	const hasInitialFetchRef = useRef(false);
-	// Track the timeout for initial fetch
-	const initialFetchTimeoutRef = useRef<number | null>(null);
+	// Derive a primitive boolean in render so effects do not churn on the
+	// unmemoized `shouldEnableQuery` function identity returned by the gate.
+	const canAutoFetch =
+		autoFetch && shouldEnableQuery({ bypassInternetCheck: true });
 
-	// Fetch models on mount and set up refresh interval
+	// Fetch models on mount/enable and share one periodic refresh timer per baseUrl
 	useEffect(() => {
-		// Clear any existing interval
-		if (intervalRef.current) {
-			clearInterval(intervalRef.current);
-			intervalRef.current = null;
+		if (!canAutoFetch) {
+			return;
 		}
+		void useModelsStore.getState().fetchModels(baseUrl);
+		return subscribeModelsAutoRefresh(baseUrl);
+	}, [canAutoFetch, baseUrl]);
 
-		// Clear any existing timeout
-		if (initialFetchTimeoutRef.current) {
-			clearTimeout(initialFetchTimeoutRef.current);
-			initialFetchTimeoutRef.current = null;
-		}
-
-		if (autoFetch && shouldEnableQuery({ bypassInternetCheck: true })) {
-			// For the first render, use a timeout to delay the initial fetch
-			// This helps prevent multiple fetches during app initialization
-			if (isFirstRenderRef.current) {
-				isFirstRenderRef.current = false;
-
-				initialFetchTimeoutRef.current = window.setTimeout(() => {
-					if (
-						!hasInitialFetchRef.current &&
-						shouldEnableQuery({ bypassInternetCheck: true })
-					) {
-						fetchModels(baseUrl);
-						hasInitialFetchRef.current = true;
-					}
-					initialFetchTimeoutRef.current = null;
-				}, 1000); // 1 second delay for initial fetch
-			}
-			// For subsequent renders, only fetch if we haven't already
-			else if (!hasInitialFetchRef.current) {
-				fetchModels(baseUrl);
-				hasInitialFetchRef.current = true;
-			}
-
-			// Set up refresh interval (only one interval regardless of renders)
-			intervalRef.current = window.setInterval(
-				() => {
-					// Only fetch if server is online (bypass internet check)
-					if (shouldEnableQuery({ bypassInternetCheck: true })) {
-						fetchModels(baseUrl);
-					}
-				},
-				15 * 60 * 1000,
-			); // 15 minutes
-
-			return () => {
-				if (intervalRef.current) {
-					clearInterval(intervalRef.current);
-					intervalRef.current = null;
-				}
-				if (initialFetchTimeoutRef.current) {
-					clearTimeout(initialFetchTimeoutRef.current);
-					initialFetchTimeoutRef.current = null;
-				}
-			};
-		}
-
-		return () => {
-			if (initialFetchTimeoutRef.current) {
-				clearTimeout(initialFetchTimeoutRef.current);
-				initialFetchTimeoutRef.current = null;
-			}
-		};
-	}, [autoFetch, baseUrl, fetchModels, shouldEnableQuery]);
-
-	// When connectivity is restored, fetch models
+	// When connectivity recovers from an issue, refresh if stale (store dedups)
+	const hadConnectivityIssueRef = useRef(false);
 	useEffect(() => {
-		if (!hasConnectivityIssue && autoFetch && isInitialized) {
-			fetchModels(baseUrl);
+		if (hasConnectivityIssue) {
+			hadConnectivityIssueRef.current = true;
+			return;
 		}
-	}, [hasConnectivityIssue, autoFetch, isInitialized, baseUrl, fetchModels]);
+		if (hadConnectivityIssueRef.current && canAutoFetch && isInitialized) {
+			hadConnectivityIssueRef.current = false;
+			void useModelsStore.getState().fetchModels(baseUrl);
+		}
+	}, [hasConnectivityIssue, canAutoFetch, isInitialized, baseUrl]);
 
 	/**
 	 * Force a refresh of the models data

@@ -1,0 +1,109 @@
+{
+  "schema": 1,
+  "kind": "independent_delta_i18n_audit",
+  "audit_kind": "linguistic_and_mechanical_new_namespace",
+  "round": 1,
+  "audit_id": "5ea9eeb17cdf-ab-vi",
+  "audit_date": "2026-12-28",
+  "date": "2026-12-28",
+  "locale": "vi",
+  "namespace": "ui.teamBridge.holdsApproveBatch",
+  "auditor": {
+    "agent": "i18n-auditor",
+    "session": "5ea9eeb17cdf",
+    "instance": "5ea9eeb17cdf-ab-vi",
+    "model": "deepseek/deepseek-flash",
+    "independence": "Independent auditor; did not author or modify any translation.",
+    "independent_from_translator_session": true
+  },
+  "translator": {
+    "agent": "i18n-translator",
+    "model": "deepseek/deepseek-flash",
+    "job": "38e016d94db7",
+    "date": "2026-12-28",
+    "source": "Manager reply in this session (translator agent i18n-translator, model deepseek/deepseek-flash)."
+  },
+  "branch": "feat/team-bridge-approve-all",
+  "head": "e6368ca3b1062831a1b73c32cae6c3fbe9bf3052",
+  "note_on_head": "HEAD e6368ca3 carries the English source and context sidecar; the 11 target files are uncommitted working-tree additions audited as bytes on disk.",
+  "pr": 2789,
+  "scope": "New namespace delta: all 7 ui.teamBridge.holdsApproveBatch keys in vi audited against the on-disk English source and context sidecar; Deliver/Approve terminology cross-checked against audited sibling namespaces ui.teamBridge.holds and ui.teamBridge.holdsBatch.",
+  "key_count": 7,
+  "reviewed_keys": [
+    "ui.teamBridge.holdsApproveBatch.action",
+    "ui.teamBridge.holdsApproveBatch.confirm",
+    "ui.teamBridge.holdsApproveBatch.submit",
+    "ui.teamBridge.holdsApproveBatch.progress",
+    "ui.teamBridge.holdsApproveBatch.result",
+    "ui.teamBridge.holdsApproveBatch.retry",
+    "ui.teamBridge.holdsApproveBatch.recorded"
+  ],
+  "input_hashes": {
+    "en": {
+      "path": "src/i18n/catalogues/en/ui.teamBridge.holdsApproveBatch.json",
+      "sha256": "2cde7e712ae523f81afd6d7f843244858433108b15ceda48f5d504a7a0daade9"
+    },
+    "context": {
+      "path": "src/i18n/catalogues/en/ui.teamBridge.holdsApproveBatch.context.json",
+      "sha256": "ca1987ba69165fb3332399d04332cbe31f504673c50b74f064904c511c18e971"
+    },
+    "target": {
+      "path": "src/i18n/catalogues/vi/ui.teamBridge.holdsApproveBatch.json",
+      "sha256": "05d56952f3725efb3ee9fecab8876fa7f0ea4a91d0a0c5bb3e75485155783c87"
+    }
+  },
+  "sibling_reference": {
+    "path": "src/i18n/catalogues/en/ui.teamBridge.holdsBatch.json",
+    "sha256": "f5a107049b5bcfa7ebd5d9c7cd844c28fa2a0806d362529ef6947a140b5a3613",
+    "use": "terminology comparison only, not audited here"
+  },
+  "style_and_glossary": [
+    {
+      "repo": "local-operator",
+      "path": "i18n/glossary.md",
+      "sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5"
+    },
+    {
+      "repo": "local-operator",
+      "path": "i18n/style-guides/vi.md",
+      "sha256": "99eed3b6f9b619f9eb7fb00e4ffc8963df0adaea29891dfa3aefc58d658eba51"
+    }
+  ],
+  "mechanical_checks": {
+    "generate_check": "ok — src/i18n/keys.gen.ts is byte-identical to a fresh generation",
+    "check_coverage": "ok — 11 gated language(s) over 215 namespace(s); 0 allowed key(s) remain across 0 pair(s) (shrink-only; see i18n/coverage-allowance.json)",
+    "check_duplicates": "ok — 2833 file(s) scanned, 0 duplicate key(s)",
+    "context_parity": "ok — every English key is covered, apart from 122 allowed gap(s) in 4 namespace(s) (shrink-only; see i18n/context-allowance.json)",
+    "check_strings": "ok — 2213 file(s) scanned, 0 literal(s) at or below the baseline; 13 literal(s) in the data shapes, all listed in i18n/literal-allowance.json (shrink-only)",
+    "check_added_strings": "PASS: no newly added literal copy in 6 changed file(s) against ffe7f28584536e687b17d61f7d176092381ebf38",
+    "biome_check": "Checked 13 files in 24ms. No fixes applied.",
+    "icu_parse_and_argument_parity": "ok (7 keys x 11 locales; @formatjs/icu-messageformat-parser names identical to en; no plural/select arms in this namespace)",
+    "key_parity": "7/7 keys present in each of the 11 target catalogues, 0 missing, 0 extra; valid JSON; tabs+trailing newline; placeholders {count}/{done}/{total}/{succeeded}/{failed} exact",
+    "bidi_scan": "0 manual bidi/control chars (U+061C, U+200E, U+200F, U+202A-202E, U+2066-2069, U+2028, U+2029) in all 11 targets (ur and ar included)"
+  },
+  "status": "passed",
+  "result": "clean",
+  "findings": {
+    "blocker": [],
+    "major": [],
+    "minor": [],
+    "nit": []
+  },
+  "severity_counts": {
+    "blocker": 0,
+    "major": 0,
+    "minor": 0,
+    "nit": 0
+  },
+  "receipt": "i18n/receipts/5ea9eeb17cdf-ab-vi.json",
+  "receipt_sha256": "226397708460d5c01461b21a627cd8f6be7d4cc6db3c934c069480312d91d51c",
+  "artifacts": [
+    {
+      "path": "i18n/audits/evidence/vi/ui.teamBridge.holdsApproveBatch/5ea9eeb17cdf-ab-vi/report.md",
+      "sha256": "7f7ad6e8b7140925ddd0ab813d4cef6450fc13f6a352455d992955e1bfa196a8"
+    }
+  ],
+  "not_executed": [
+    "No rendered-frame, live-app or activation capture for this 7-key catalogue delta; verification is source-level (ICU parse, placeholder parity, character/bidi scan, mechanical i18n gates) and linguistic."
+  ]
+}

@@ -346,12 +346,38 @@ export { browserBridgeAvailable };
  * A delivery that fails is corrected by the next report; reporting it in the band
  * would put a message there for a transient during a drag.
  */
+const deliveredRectListeners = new Set<() => void>();
+
+function contentRectsEqual(
+	a: ContentRect | null,
+	b: ContentRect | null,
+): boolean {
+	if (a === b) return true;
+	if (a === null || b === null) return false;
+	return (
+		a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height
+	);
+}
+
+function setLastDeliveredRect(rect: ContentRect | null): void {
+	const changed = !contentRectsEqual(lastDeliveredRect, rect);
+	lastDeliveredRect = rect;
+	if (!changed) return;
+	for (const listener of [...deliveredRectListeners]) {
+		try {
+			listener();
+		} catch {
+			/* A failing mirror subscriber must never block page geometry delivery. */
+		}
+	}
+}
+
 function deliverContentRect(
 	rect: ContentRect | null,
 	fence?: number,
 	takeover?: BrowserHandoffReservation,
 ): void {
-	lastDeliveredRect = rect;
+	setLastDeliveredRect(rect);
 	void bridge()
 		?.setContentRect(rect, fence, takeover)
 		.catch(() => {});
@@ -374,12 +400,26 @@ export async function deliverHandoffContentRect(
 ): Promise<boolean> {
 	const api = bridge();
 	if (!api?.presentHandoff) return false;
-	lastDeliveredRect = rect;
+	setLastDeliveredRect(rect);
 	return (await api.presentHandoff(reservation, rect)) === true;
 }
 
 export function lastDeliveredContentRect(): ContentRect | null {
 	return lastDeliveredRect === null ? null : { ...lastDeliveredRect };
+}
+
+/**
+ * Subscribe to value changes (`x`, `y`, `width`, `height`, or `null` <->
+ * non-`null`) of the delivered browser content rect so the address overlay
+ * mirror can re-project reactively without per-frame polling.
+ */
+export function subscribeDeliveredContentRect(
+	listener: () => void,
+): () => void {
+	deliveredRectListeners.add(listener);
+	return () => {
+		deliveredRectListeners.delete(listener);
+	};
 }
 
 /** A stamped tab command needs main's synchronous post-mutation snapshot,

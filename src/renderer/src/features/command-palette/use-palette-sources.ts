@@ -40,8 +40,7 @@ import { partition as partitionTemporary } from "@features/chat/chat-temporary";
 import { useMeshMembership } from "@features/mesh/mesh-store";
 import { presentSetting } from "@features/settings/backend-setting-copy";
 import { DEFAULT_SETTINGS_SECTIONS } from "@features/settings/components/settings-sidebar";
-import { desktopResult } from "@shared/api/local-operator/desktop-api";
-import type { BackendSettings } from "@shared/api/local-operator/desktop-api";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
@@ -93,9 +92,6 @@ import { usePaletteTeamBridge } from "./use-palette-team-bridge";
  * five hundred agents is still searchable rather than silently capped.
  */
 const AGENT_ROSTER_PAGE = 100;
-
-/** The registry's own cache key; shared with the settings page's section. */
-const BACKEND_SETTINGS_KEY = ["desktop", "settings"] as const;
 
 /** The destinations, in the rail's order. Icons are names; the view draws them. */
 const PAGES = [
@@ -797,10 +793,8 @@ export function usePaletteItems({
 	/* ------------------------------- settings ------------------------------- */
 
 	const registry = useQuery({
-		queryKey: BACKEND_SETTINGS_KEY,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled: open && wantsSettings && settingsSupported,
-		staleTime: 10_000,
 	});
 
 	const settingItems = (() => {

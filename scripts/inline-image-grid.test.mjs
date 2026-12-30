@@ -625,6 +625,57 @@ test("transcript reducer stores image_grid span placements", () => {
 	assert.equal(page.records[0].inlineUi.widgets[0].value.type, "image_grid");
 });
 
+test("a rendered image_grid overlay survives repaints that omit the row envelope", () => {
+	const rowId = "grid-assistant-row";
+	const message = {
+		id: rowId,
+		role: "assistant",
+		content: [{ type: "text", text: SPAN_TEXT }],
+	};
+	const seed = {
+		entries: [{ id: rowId, type: "message", ts: 1, payload: message }],
+		has_more: false,
+		cursor_missing: false,
+		inline_ui: {
+			version: 1,
+			messages: {
+				[rowId]: sidecarWidgets(SPAN_TEXT, [
+					{
+						offset: SPAN_OFFSET,
+						span: F_MD.length,
+						payload: gridSpanValue,
+					},
+				]),
+			},
+		},
+	};
+	const seeded = applyHistoryPage(EMPTY_TRANSCRIPT, seed);
+	const overlay = seeded.records[0].inlineUi;
+	assert.equal(overlay.widgets[0].value.type, "image_grid");
+	assert.strictEqual(readInlineUi(undefined, SPAN_TEXT, overlay), overlay);
+	assert.equal(readInlineUi(null, SPAN_TEXT, overlay), undefined);
+
+	// A repaint page with the same row text but no envelope keeps the grid.
+	const { inline_ui: _omitted, ...withoutEnvelope } = seed;
+	const repainted = applyHistoryPage(seeded, withoutEnvelope);
+	assert.strictEqual(repainted.records[0].inlineUi, overlay);
+	assert.equal(repainted.records[0].inlineUi.widgets[0].span, F_MD.length);
+
+	// The explicit null tombstone is the removal, and changed text cannot keep
+	// offsets validated against the old basis.
+	assert.equal(
+		applyHistoryPage(seeded, {
+			...withoutEnvelope,
+			inline_ui: { version: 1, messages: { [rowId]: null } },
+		}).records[0].inlineUi,
+		undefined,
+	);
+	assert.equal(
+		readInlineUi(undefined, `${SPAN_TEXT} changed`, overlay),
+		undefined,
+	);
+});
+
 /* -------------------------------------------------- placeMarkdownInserts unit */
 
 const el = (tagName, start, end, children = []) => ({

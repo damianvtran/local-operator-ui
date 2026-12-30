@@ -138,6 +138,49 @@
 	}
 }
 
+/* Composer voice-note transcription waveform: compositor-only scaleY on a fixed
+ * 16px bar box (0.125 -> 1 matches 2px -> 16px without triggering layout). */
+@keyframes lo-waveform-bar {
+	0%,
+	100% {
+		transform: scaleY(0.125);
+	}
+	50% {
+		transform: scaleY(1);
+	}
+}
+.lo-waveform-bar {
+	transform-origin: center;
+	animation: lo-waveform-bar 1.2s ease-in-out infinite var(--lo-ambient-play);
+}
+@media (prefers-reduced-motion: reduce) {
+	.lo-waveform-bar {
+		animation: none;
+		transform: scaleY(var(--lo-waveform-rest, 0.5));
+	}
+}
+
+/* Composer recording pulse ring: expanding border-accent halo around the static
+ * status dot; unanimated opacity-0 keeps it absent under reduced motion. */
+@keyframes lo-recording-ping {
+	from {
+		transform: scale(1);
+		opacity: 0.6;
+	}
+	to {
+		transform: scale(2.4);
+		opacity: 0;
+	}
+}
+.lo-recording-ping {
+	animation: lo-recording-ping 1.6s ease-out infinite var(--lo-ambient-play);
+}
+@media (prefers-reduced-motion: reduce) {
+	.lo-recording-ping {
+		animation: none;
+	}
+}
+
 /* Unified condensed tool-group active shimmer (docs/branding.md §5 & §7).
  * Two grid-stacked layers share one persistent element so active->settled
  * transitions cross-fade smoothly over 200ms without snapping mid-sweep, and
@@ -3312,6 +3355,13 @@ html[data-glass~="canvas"]
 html[data-glass~="canvas"] [data-glass-region="canvas"] {
 	background-color: transparent;
 }
+/* Conversation rows live on a second surface inside the sidebar. Let a
+ * single texture continue from the navigation through the list to the foot.
+ * Only clear that inner ground while a backdrop is actually painted. */
+[data-sidebar-shell]:has(> [data-lo-backdrop]) [data-chat-region="sidebar"] {
+	background-color: transparent;
+}
+
 /* Sidebars, the collapsed strip, the panel rail and its host (outside <main>). */
 html[data-glass~="sidebar"] [data-glass-region="sidebar"] {
 	background-color: color-mix(
@@ -4062,6 +4112,59 @@ html[data-glass~="sidebar"]
 	background-position: 9% top, center top;
 	background-size: 61% 1px, 100% 100%;
 	background-repeat: no-repeat;
+}
+
+/* The dock already uses both pseudo-elements for its material. Its static
+ * editor lets these two anchor to the positioned outer dock instead. Trace
+ * the actual lower corners, fading the light before it can turn into a
+ * frame or be mistaken for a focus indicator. */
+@media (forced-colors: none) {
+	html:is(
+			[data-theme="neon"],
+			[data-theme="cyberpunk"],
+			[data-theme="tron"],
+			[data-theme="synthwave"]
+		)
+		.composer-dock {
+		& > .composer-dock-editor::before,
+		& > .composer-dock-editor::after {
+			content: "";
+			position: absolute;
+			pointer-events: none;
+			inset-inline: 0;
+			bottom: 0;
+			height: var(--composer-dock-radius);
+			border: 2px solid var(--lo-accent);
+			border-top: none;
+			border-radius: 0 0 var(--composer-dock-radius) var(--composer-dock-radius);
+			opacity: 0.86;
+		}
+
+		& > .composer-dock-editor::after {
+			mask-image: linear-gradient(
+				transparent 2px,
+				black calc(var(--composer-dock-radius) - 2px)
+			);
+		}
+
+		& > .composer-dock-editor::before {
+			/* Chromium clips a masked blur to its box. Blur only the rounded
+			 * bottom border behind the shell so the light can spill past both
+			 * corners and fade below the dock without a rectangular cutoff. */
+			z-index: -2;
+			bottom: -3px;
+			border-inline: 0;
+			border-bottom-width: 4px;
+			filter: blur(4px);
+		}
+
+		&.composer-dock-compact > .composer-dock-editor::before {
+			/* The compact band has only 4px for the glow to fade away. */
+			bottom: 0;
+			border-bottom-width: 2px;
+			filter: blur(1.5px);
+		}
+	}
 }
 
 /* No drop halo under translucent glass — a dark blur bleeds muddy grey over

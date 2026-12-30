@@ -31,10 +31,8 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
  */
 
 import { pairingCardCopy } from "@shared/api/local-operator/backend-error";
-import type {
-	BackendSetting,
-	BackendSettings,
-} from "@shared/api/local-operator/desktop-api";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
+import type { BackendSetting } from "@shared/api/local-operator/desktop-api";
 import { desktopResult } from "@shared/api/local-operator/desktop-api";
 import {
 	desktopFeatureEnabled,
@@ -291,10 +289,8 @@ export const BackendSettingsSection: FC<BackendSettingsSectionProps> = ({
 			: `${focusKey}\u0000${focusNonce ?? ""}`;
 
 	const settingsQuery = useQuery({
-		queryKey: backendSettingsKeys.all,
-		queryFn: () => desktopResult<BackendSettings>({ op: "settings.list" }),
+		...backendSettingsQueryOptions(),
 		enabled,
-		staleTime: 10_000,
 	});
 
 	const queryClient = useQueryClient();

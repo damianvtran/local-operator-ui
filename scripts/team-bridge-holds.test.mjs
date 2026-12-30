@@ -5836,3 +5836,825 @@ test("mounted `useHoldDecide().runBatch` sends one batch per chunk on batch core
 	}
 	assert.equal(refused.state.busy, null);
 });
+
+// ---------------------------------------------------------------------------
+// Approve all (bulk Deliver): the same frozen-snapshot discipline as Dismiss
+// all, with `word: "deliver"` and `released` receipts.
+// ---------------------------------------------------------------------------
+
+const hbReleasedReceipt = (messageId) => ({
+	message_id: messageId,
+	state: "released",
+	decided_at: "2026-12-27T00:00:00Z",
+	outcome: "pending",
+	key_id: "key_hold_1",
+});
+
+test("approve snapshot captures only currently deliverable body-bound rows", () => {
+	const token = hbToken(1);
+	const source = [
+		hold({ message_id: "shown", decision_token: token }),
+		hold({ message_id: "no_token" }),
+		hold({ message_id: "bad_token", decision_token: "not-a-token" }),
+		hold({ message_id: "withheld", decision_token: token }),
+		hold({ message_id: "mismatch", decision_token: token }),
+		hold({ message_id: "smuggled", decision_token: token }),
+		hold({ message_id: "loading", decision_token: token }),
+		hold({ message_id: "unavailable", decision_token: token }),
+		hold({
+			message_id: "discard_only",
+			can_deliver: false,
+			decision_token: token,
+		}),
+		hold({
+			message_id: "actionable_false",
+			actionable: false,
+			decision_token: token,
+		}),
+		hold({
+			message_id: "decided",
+			decision_token: token,
+			decision: {
+				word: "discard",
+				decided_at: "2026-11-18T10:00:00Z",
+				outcome: "pending",
+				key_id: "k1",
+			},
+		}),
+	];
+	const details = (item) => {
+		if (item.message_id === "loading") return { state: "loading" };
+		if (item.message_id === "unavailable") return { state: "unavailable" };
+		if (item.message_id === "mismatch")
+			return {
+				state: "ready",
+				message: { body: "Visible body" },
+				binding: { state: "mismatch" },
+			};
+		if (item.message_id === "withheld")
+			return {
+				state: "ready",
+				message: { body: null },
+				binding: { state: "withheld", hash: HB_SHA },
+			};
+		return {
+			state: "ready",
+			message: {
+				body: item.message_id === "smuggled" ? SMUGGLED : "Visible body",
+			},
+			binding: { state: "shown", hash: HB_SHA },
+		};
+	};
+	const strict = m.captureApproveSnapshot(source, details, NOW, {
+		requireDecisionToken: true,
+	});
+	assert.deepEqual(
+		strict.map(({ item }) => item.message_id),
+		["shown"],
+		"only deliverable, token-bound, body-bound rows join the batch snapshot",
+	);
+	assert.deepEqual(strict[0].proof, { body_sha256: HB_SHA });
+	assert.ok(
+		!("hold_receipt" in strict[0].proof),
+		"Deliver never binds a receipt",
+	);
+	// A legacy core has no decision_token: tokenless rows stay eligible for
+	// the sequential Deliver fallback, but the same deliverability gates apply.
+	const legacy = m.captureApproveSnapshot(source, details, NOW);
+	assert.deepEqual(
+		legacy.map(({ item }) => item.message_id),
+		["bad_token", "no_token", "shown"],
+	);
+	source[0].conversation_id = "changed";
+	assert.equal(strict[0].item.conversation_id, "bcv_abcdefgh");
+});
+
+test("deliver sequential fallback requires released receipts and honors owner fence", async () => {
+	const entries = ["one", "two", "three", "four"].map((id) => ({
+		item: hold({ message_id: id, decision_token: hbToken(1) }),
+		proof: { body_sha256: HB_SHA },
+	}));
+	let current = true;
+	const requests = [];
+	const reported = [];
+	const results = await batch.deliverSnapshot(
+		entries,
+		async (entry) => {
+			requests.push(entry.item.message_id);
+			if (entry.item.message_id === "two")
+				throw new Error("private upstream text");
+			if (entry.item.message_id === "three") current = false;
+			return {
+				state: "released",
+				message_id: entry.item.message_id,
+				decided_at: null,
+			};
+		},
+		() => current,
+		() => "Fixed refusal",
+		(result) => reported.push(result),
+	);
+	assert.deepEqual(requests, ["one", "two", "three"]);
+	assert.deepEqual(
+		results.map((result) => result.recorded),
+		[true, false, true, false],
+	);
+	assert.deepEqual(reported, results);
+	assert.ok(
+		results
+			.filter((result) => !result.recorded)
+			.every((result) => result.error === "Fixed refusal"),
+	);
+	assert.ok(!JSON.stringify(results).includes("private upstream text"));
+	const wrongState = await batch.deliverSnapshot(
+		[{ item: hold({ message_id: "x" }), proof: { body_sha256: HB_SHA } }],
+		async () => ({
+			state: "discarded",
+			message_id: "x",
+			decided_at: null,
+		}),
+		() => true,
+		() => "Fixed refusal",
+		() => {},
+	);
+	assert.equal(
+		wrongState[0].recorded,
+		false,
+		"a discarded receipt never counts as a delivery",
+	);
+});
+
+test("deliverSnapshotBatched: 205 rows chunk [100,100,5], match released receipts by id, never send hold_receipt", async () => {
+	const entries = Array.from({ length: 205 }, (_, i) => hbEntry(i));
+	const sizes = [];
+	const sentItems = [];
+	let receipts = 0;
+	const results = await batch.deliverSnapshotBatched(
+		entries,
+		async (items) => {
+			sizes.push(items.length);
+			sentItems.push(...items);
+			return {
+				batch_id: "e".repeat(64),
+				receipts: items
+					.map((item) => hbReleasedReceipt(item.message_id))
+					.reverse(),
+			};
+		},
+		() => true,
+		() => "Fixed refusal",
+		() => {},
+		() => {
+			receipts += 1;
+		},
+	);
+	assert.deepEqual(sizes, [100, 100, 5], "never one call per row");
+	assert.equal(results.length, 205);
+	assert.ok(results.every((result) => result.recorded));
+	assert.equal(receipts, 205);
+	assert.ok(
+		sentItems.every(
+			(item) =>
+				item.hold_receipt === undefined && typeof item.body_sha256 === "string",
+		),
+		"Deliver batch items bind only the shown body hash",
+	);
+
+	// A tokenless row or a hold_receipt-only proof never reaches the wire for
+	// Deliver — they would fail the whole atomic chunk.
+	const mixed = [
+		hbEntry(900),
+		{
+			item: hold({ message_id: "bcmsg_no_token" }),
+			proof: { body_sha256: HB_SHA },
+		},
+		{
+			item: hold({
+				message_id: "bcmsg_receipt_only",
+				decision_token: hbToken(901),
+			}),
+			proof: { hold_receipt: HB_RECEIPT },
+		},
+	];
+	const sent = [];
+	const mixedResults = await batch.deliverSnapshotBatched(
+		mixed,
+		async (items) => {
+			sent.push(...items);
+			return {
+				batch_id: "e".repeat(64),
+				receipts: items.map((item) => hbReleasedReceipt(item.message_id)),
+			};
+		},
+		() => true,
+		() => "Fixed refusal",
+		() => {},
+	);
+	assert.deepEqual(
+		sent.map((item) => item.message_id),
+		[mixed[0].item.message_id],
+	);
+	assert.deepEqual(
+		mixedResults.map((result) => result.recorded),
+		[true, false, false],
+	);
+});
+
+test("deliverSnapshotBatched: missing or wrong-state receipts never record; first chunk failure stops further chunks", async () => {
+	const entries = Array.from({ length: 10 }, (_, i) => hbEntry(i));
+	let calls = 0;
+	const receiptsSeen = [];
+	const results = await batch.deliverSnapshotBatched(
+		entries,
+		async (items) => {
+			calls += 1;
+			const receipts = items
+				.filter((_, index) => index !== 2 && index !== 7)
+				.map((item) => hbReleasedReceipt(item.message_id))
+				.reverse();
+			const wrong = receipts.find(
+				(receipt) => receipt.message_id === entries[5].item.message_id,
+			);
+			wrong.state = "discarded";
+			receipts.push(hbReleasedReceipt("bcmsg_unrequested_extra"));
+			return { batch_id: "e".repeat(64), receipts };
+		},
+		() => true,
+		(error, entry) =>
+			error ? hbRefusal(error, entry) : m.holdRefusalLabel(null),
+		() => {},
+		(entry) => receiptsSeen.push(entry.item.message_id),
+	);
+	assert.equal(calls, 1);
+	const failed = results
+		.filter((result) => !result.recorded)
+		.map((result) => result.entry.item.message_id)
+		.sort();
+	assert.deepEqual(
+		failed,
+		[
+			entries[2].item.message_id,
+			entries[5].item.message_id,
+			entries[7].item.message_id,
+		].sort(),
+	);
+	assert.equal(receiptsSeen.length, 7);
+	assert.ok(!receiptsSeen.includes("bcmsg_unrequested_extra"));
+
+	const many = Array.from({ length: 150 }, (_, i) => hbEntry(1000 + i));
+	const chunkSizes = [];
+	const failedResults = await batch.deliverSnapshotBatched(
+		many,
+		async (items) => {
+			chunkSizes.push(items.length);
+			throw new Error("release_signing_unavailable");
+		},
+		() => true,
+		() => "Fixed refusal",
+		() => {},
+	);
+	assert.deepEqual(chunkSizes, [100], "no chunk after the first failure");
+	assert.equal(failedResults.length, 150);
+	assert.ok(
+		failedResults.every(
+			(result) => !result.recorded && result.error === "Fixed refusal",
+		),
+	);
+
+	let owner = true;
+	const ownerSizes = [];
+	const ownerResults = await batch.deliverSnapshotBatched(
+		many,
+		async (items) => {
+			ownerSizes.push(items.length);
+			owner = false;
+			return {
+				batch_id: "e".repeat(64),
+				receipts: items.map((item) => hbReleasedReceipt(item.message_id)),
+			};
+		},
+		() => owner,
+		() => "Fixed refusal",
+		() => {},
+	);
+	assert.deepEqual(ownerSizes, [100], "owner fence stops the next chunk");
+	assert.equal(ownerResults.length, 150);
+	assert.equal(ownerResults.filter((result) => result.recorded).length, 100);
+});
+
+test("shipped view renders Approve all alongside Dismiss all and names the frozen deliverable snapshot", () => {
+	const token = hbToken(1);
+	const deliverable = hold({
+		message_id: "bcmsg_deliverable",
+		actionable: true,
+		decision_token: token,
+	});
+	const expired = hold({
+		message_id: "bcmsg_expired",
+		actionable: true,
+		can_deliver: false,
+		deliver_until: "2026-11-07T10:00:00Z",
+		decision_token: token,
+	});
+	const shownDetail = (item) => ({
+		state: "ready",
+		message: {
+			id: item.message_id,
+			body: "Can you check the Q4 vendor list?",
+			sender: {
+				account_id: "synthetic-sender",
+				kind: "human",
+				display_label: "Fixture Sender",
+			},
+		},
+		tenantId: "t",
+		binding: { state: "shown", hash: HB_SHA },
+	});
+	let approveCalls = 0;
+	let discardCalls = 0;
+	const props = {
+		listState: "ready",
+		items: [deliverable, expired],
+		detail: shownDetail,
+		now: NOW,
+		onDecide: () =>
+			assert.fail("bulk controls must not call single-row decide"),
+		onApproveDecide: async () => {
+			approveCalls += 1;
+		},
+		onBatchDecide: async () => {
+			discardCalls += 1;
+		},
+	};
+	const html = renderToStaticMarkup(createElement(HeldMessagesView, props));
+	assert.ok(html.includes("Approve all…"), "Approve all is shown");
+	assert.ok(html.includes("Dismiss all…"), "Dismiss all stays alongside");
+	// Confirm preview names the frozen count and the Deliver consequence.
+	const confirmHtml = renderToStaticMarkup(
+		createElement(HeldMessagesView, {
+			...props,
+			initialBatch: {
+				phase: "confirm",
+				word: "deliver",
+				entries: m.captureApproveSnapshot([deliverable], shownDetail, NOW, {
+					requireDecisionToken: true,
+				}),
+			},
+		}),
+	);
+	assert.ok(confirmHtml.includes("Deliver the listed messages (count: 1)?"));
+	assert.ok(confirmHtml.includes("not new arrivals"));
+	assert.ok(confirmHtml.includes("Your agent will read each message"));
+	assert.ok(confirmHtml.includes("cannot be undone"));
+	assert.ok(!confirmHtml.includes("Dismiss the listed messages"));
+	assert.equal(approveCalls + discardCalls, 0);
+	// Without any deliverable row the Approve all button is disabled.
+	const disabledHtml = renderToStaticMarkup(
+		createElement(HeldMessagesView, { ...props, items: [expired] }),
+	);
+	assert.match(
+		disabledHtml,
+		/<button[^>]*disabled=""[^>]*>Approve all…<\/button>/,
+	);
+	// Omitting onApproveDecide keeps the Dismiss-all-only rendering unchanged.
+	const noApproveHtml = renderToStaticMarkup(
+		createElement(HeldMessagesView, { ...props, onApproveDecide: undefined }),
+	);
+	assert.ok(!noApproveHtml.includes("Approve all…"));
+	assert.ok(noApproveHtml.includes("Dismiss all…"));
+});
+
+test("mounted Approve all freezes deliverable rows, locks duplicate submits, and retries only failures with Deliver copy", async () => {
+	const { JSDOM } = await import("jsdom");
+	const { createRoot } = await import("react-dom/client");
+	const { act } = await import("react");
+	const dom = new JSDOM(
+		"<!doctype html><html><body><div id='root'></div></body></html>",
+		{ url: "http://localhost" },
+	);
+	const saved = new Map(
+		["window", "document", "HTMLElement", "IS_REACT_ACT_ENVIRONMENT"].map(
+			(key) => [key, Object.getOwnPropertyDescriptor(globalThis, key)],
+		),
+	);
+	for (const [key, value] of Object.entries({
+		window: dom.window,
+		document: dom.window.document,
+		HTMLElement: dom.window.HTMLElement,
+		IS_REACT_ACT_ENVIRONMENT: true,
+	}))
+		Object.defineProperty(globalThis, key, {
+			value,
+			configurable: true,
+			writable: true,
+		});
+	const root = createRoot(dom.window.document.getElementById("root"));
+	const token = hbToken(1);
+	const deliverable = (id) =>
+		hold({
+			message_id: id,
+			conversation_id: `bcv_${id}`,
+			actionable: true,
+			can_deliver: true,
+			decision_token: token,
+		});
+	const first = deliverable("bcmsg_first");
+	const second = deliverable("bcmsg_second");
+	const withheld = hold({
+		message_id: "bcmsg_withheld",
+		conversation_id: "bcv_withheld",
+		actionable: true,
+		decision_token: token,
+	});
+	const tokenless = hold({
+		message_id: "bcmsg_tokenless",
+		conversation_id: "bcv_tokenless",
+		actionable: true,
+		decision_token: null,
+	});
+	const arrival = deliverable("bcmsg_arrival");
+	const hashById = {
+		bcmsg_first: "1".repeat(64),
+		bcmsg_second: "2".repeat(64),
+		bcmsg_withheld: RECEIPT,
+		bcmsg_tokenless: "3".repeat(64),
+		bcmsg_arrival: "4".repeat(64),
+	};
+	const loadedDetail = (item) => ({
+		state: "ready",
+		message: {
+			id: item.message_id,
+			body: "Visible body for bulk delivery.",
+			sender: {
+				account_id: "synthetic-sender",
+				kind: "human",
+				display_label: "Fixture Sender",
+			},
+		},
+		tenantId: "t",
+		binding:
+			item.message_id === "bcmsg_withheld"
+				? { state: "withheld", hash: RECEIPT }
+				: { state: "shown", hash: hashById[item.message_id] },
+	});
+	let finish;
+	let report;
+	let submitted;
+	let approves = 0;
+	let dismisses = 0;
+	let currentItems = [first, second, withheld, tokenless];
+	const props = () => ({
+		listState: "ready",
+		items: currentItems,
+		detail: loadedDetail,
+		now: NOW,
+		onDecide: () =>
+			assert.fail("bulk approve must never call single-row Deliver/Discard"),
+		onApproveDecide: (entries, onResult) => {
+			approves += 1;
+			submitted = entries;
+			report = onResult;
+			return new Promise((resolve) => {
+				finish = resolve;
+			});
+		},
+		onBatchDecide: async () => {
+			dismisses += 1;
+		},
+	});
+	const button = (label) =>
+		[...dom.window.document.querySelectorAll("button")].find(
+			(node) => node.textContent === label,
+		);
+	try {
+		await act(async () =>
+			root.render(createElement(HeldMessagesView, props())),
+		);
+		assert.ok(button("Approve all…"), "Approve all sits beside Dismiss all");
+		assert.ok(button("Dismiss all…"));
+		assert.equal(button("Approve all…").disabled, false);
+		assert.equal(dismisses, 0);
+		await act(async () => button("Approve all…").click());
+		assert.ok(button("Deliver listed messages (2)"));
+		assert.equal(button("Dismiss listed messages (2)"), undefined);
+		// A new deliverable message arrives after confirmation opened. The frozen
+		// snapshot never grows to include it.
+		currentItems = [...currentItems, arrival];
+		await act(async () =>
+			root.render(createElement(HeldMessagesView, props())),
+		);
+		assert.ok(button("Deliver listed messages (2)"));
+		await act(async () => {
+			const confirm = button("Deliver listed messages (2)");
+			confirm.click();
+			confirm.click();
+		});
+		assert.equal(approves, 1, "duplicate confirm clicks submit once");
+		assert.deepEqual(
+			submitted.map((entry) => entry.item.message_id),
+			["bcmsg_first", "bcmsg_second"],
+			"only deliverable token-bound shown rows join the snapshot",
+		);
+		assert.deepEqual(submitted[1].proof, { body_sha256: "2".repeat(64) });
+		assert.ok(submitted.every((entry) => !("hold_receipt" in entry.proof)));
+		assert.ok(
+			[...dom.window.document.querySelectorAll("button")]
+				.filter(
+					(node) =>
+						node.textContent === "Deliver" || node.textContent === "Discard",
+				)
+				.every((node) => node.disabled),
+			"rows are blocked while the batch is busy",
+		);
+		await act(async () => {
+			report({ entry: submitted[0], recorded: true, error: null });
+			report({ entry: submitted[1], recorded: false, error: "Fixed refusal" });
+			finish();
+		});
+		const text = dom.window.document.body.textContent;
+		assert.ok(text.includes("Recorded on this device: 1. Not confirmed: 1."));
+		assert.ok(text.includes("Delivery recorded on this device."));
+		assert.ok(!text.includes("Discard recorded on this device."));
+		await act(async () => button("Retry failed messages…").click());
+		assert.ok(button("Deliver listed messages (1)"));
+		await act(async () => button("Deliver listed messages (1)").click());
+		assert.equal(approves, 2);
+		assert.deepEqual(
+			submitted.map((entry) => entry.item.message_id),
+			["bcmsg_second"],
+		);
+		await act(async () => {
+			report({ entry: submitted[0], recorded: true, error: null });
+			finish();
+		});
+		// Recorded identities are not offered again while the list refresh lags;
+		// only the arrival is left for a new confirmation.
+		await act(async () => button("Approve all…").click());
+		assert.ok(button("Deliver listed messages (1)"));
+		await act(async () => button("Cancel").click());
+		assert.equal(button("Approve all…").disabled, false);
+		assert.equal(dismisses, 0);
+	} finally {
+		await act(async () => root.unmount());
+		dom.window.close();
+		for (const [key, descriptor] of saved) {
+			if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+			else Reflect.deleteProperty(globalThis, key);
+		}
+	}
+});
+
+test("mounted `useHoldDecide().runApproveBatch` sends deliver chunks on batch cores, sequential deliver on legacy cores, and maps refusals", async () => {
+	const { JSDOM } = await import("jsdom");
+	const { createRoot } = await import("react-dom/client");
+	const { act } = await import("react");
+	const { QueryClient, QueryClientProvider } = await import(
+		"@tanstack/react-query"
+	);
+	let mountSeq = 0;
+	const runMounted = async (features, entries, routeBatch) => {
+		const dom = new JSDOM(
+			"<!doctype html><html><body><div id='root'></div></body></html>",
+			{ url: "http://localhost", pretendToBeVisual: true },
+		);
+		const values = {
+			window: dom.window,
+			document: dom.window.document,
+			HTMLElement: dom.window.HTMLElement,
+			MutationObserver: dom.window.MutationObserver,
+			getComputedStyle: dom.window.getComputedStyle,
+			requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
+			cancelAnimationFrame: dom.window.cancelAnimationFrame.bind(dom.window),
+			IS_REACT_ACT_ENVIRONMENT: true,
+		};
+		const saved = new Map(
+			Object.keys(values).map((key) => [
+				key,
+				Object.getOwnPropertyDescriptor(globalThis, key),
+			]),
+		);
+		for (const [key, value] of Object.entries(values))
+			Object.defineProperty(globalThis, key, {
+				value,
+				configurable: true,
+				writable: true,
+			});
+		const observed = [];
+		const batchRequests = [];
+		const singleRequests = [];
+		let listReads = 0;
+		dom.window.api = {
+			desktop: {
+				request: async (request) => {
+					if (request.op === "team_bridge.holds.batch") {
+						batchRequests.push(request);
+						return routeBatch(request, batchRequests.length);
+					}
+					if (
+						request.op === "team_bridge.holds.deliver" ||
+						request.op === "team_bridge.holds.discard"
+					) {
+						singleRequests.push(request);
+						return {
+							status: 200,
+							body: {
+								result: hbReleasedReceipt(request.message_id),
+							},
+						};
+					}
+					if (request.op === "capabilities")
+						return {
+							status: 200,
+							body: {
+								result: {
+									desktop_contract: 1,
+									desktop_available: true,
+									desktop_auth: "bearer",
+									features,
+								},
+							},
+						};
+					if (request.op === "team_bridge.holds.list") {
+						listReads += 1;
+						return {
+							status: 200,
+							body: {
+								result: { enabled: true, key_protection: null, items: [] },
+							},
+						};
+					}
+					return {
+						status: 404,
+						body: { detail: "synthetic route not stubbed" },
+					};
+				},
+			},
+		};
+		mountSeq += 1;
+		const mod = await import(
+			new URL(`../${viewOut}?hold-deliver-batch=${mountSeq}`, import.meta.url)
+		);
+		const client = new QueryClient({
+			defaultOptions: {
+				queries: { retry: false, gcTime: 0, staleTime: 60_000 },
+			},
+		});
+		client.setQueryData(mod.radientUserKeys.user(), {
+			account: { id: "account-a" },
+		});
+		client.setQueryData(mod.teamBridgeKeys.statusFor("account-a"), {
+			account_id: "account-a",
+			state: "ready",
+			local: { enabled: true },
+			status: { tenants: [] },
+		});
+		client.setQueryData(mod.desktopKeys.capabilities, {
+			desktop_contract: 1,
+			desktop_available: true,
+			desktop_auth: "bearer",
+			features,
+		});
+		let latest = null;
+		const Probe = () => {
+			latest = mod.useHoldDecide();
+			mod.useHeldMessages(true);
+			return null;
+		};
+		const root = createRoot(dom.window.document.getElementById("root"));
+		try {
+			await act(async () =>
+				root.render(
+					createElement(QueryClientProvider, { client }, createElement(Probe)),
+				),
+			);
+			await act(
+				async () => await new Promise((resolve) => setTimeout(resolve, 30)),
+			);
+			assert.ok(latest, "useHoldDecide mounted");
+			const listReadsBefore = listReads;
+			await act(async () => {
+				await latest.runApproveBatch(entries, (result) =>
+					observed.push(result),
+				);
+			});
+			await act(
+				async () => await new Promise((resolve) => setTimeout(resolve, 30)),
+			);
+			return {
+				batchRequests,
+				observed,
+				listReadsAfterDelta: listReads - listReadsBefore,
+				state: latest,
+				singleRequests,
+			};
+		} finally {
+			await act(async () => root.unmount());
+			client.clear();
+			dom.window.close();
+			for (const [key, descriptor] of saved) {
+				if (descriptor) Object.defineProperty(globalThis, key, descriptor);
+				else Reflect.deleteProperty(globalThis, key);
+			}
+		}
+	};
+
+	const batched = await runMounted(
+		{
+			radient: 1,
+			team_bridge_hold_release: 1,
+			team_bridge_hold_batch_release: 1,
+		},
+		Array.from({ length: 120 }, (_, i) => hbEntry(2000 + i)),
+		async (request) => ({
+			status: 200,
+			body: {
+				result: {
+					batch_id: "e".repeat(64),
+					receipts: request.items
+						.map((item) => hbReleasedReceipt(item.message_id))
+						.reverse(),
+				},
+			},
+		}),
+	);
+	assert.deepEqual(
+		batched.batchRequests.map((request) => request.items.length),
+		[100, 20],
+	);
+	for (const request of batched.batchRequests) {
+		assert.equal(request.word, "deliver");
+		assert.equal(c.desktopRequestSchema.safeParse(request).success, true);
+		assert.ok(
+			request.items.every(
+				(item) =>
+					item.hold_receipt === undefined &&
+					typeof item.body_sha256 === "string",
+			),
+		);
+	}
+	assert.equal(batched.singleRequests.length, 0, "zero per-item requests");
+	assert.equal(batched.observed.length, 120);
+	assert.ok(batched.observed.every((result) => result.recorded));
+	assert.equal(batched.state.recorded.length, 120);
+	assert.equal(batched.state.busy, null);
+	assert.equal(batched.state.batchSupported, true);
+	assert.ok(
+		batched.listReadsAfterDelta <= 1,
+		`at most one list refetch per batch, saw ${batched.listReadsAfterDelta}`,
+	);
+
+	const legacy = await runMounted(
+		{ radient: 1, team_bridge_hold_release: 1 },
+		Array.from({ length: 3 }, (_, i) => hbEntry(3000 + i)),
+		async () => assert.fail("legacy core must not receive batch calls"),
+	);
+	assert.equal(legacy.batchRequests.length, 0);
+	assert.equal(legacy.singleRequests.length, 3);
+	assert.ok(
+		legacy.singleRequests.every(
+			(request) =>
+				request.op === "team_bridge.holds.deliver" &&
+				typeof request.body_sha256 === "string" &&
+				request.hold_receipt === undefined,
+		),
+		"legacy fallback posts single Deliver with the shown body hash",
+	);
+	assert.ok(legacy.observed.every((result) => result.recorded));
+	assert.equal(legacy.state.recorded.length, 3);
+	assert.equal(legacy.state.busy, null);
+	assert.equal(legacy.state.batchSupported, false);
+
+	const refused = await runMounted(
+		{
+			radient: 1,
+			team_bridge_hold_release: 1,
+			team_bridge_hold_batch_release: 1,
+		},
+		Array.from({ length: 5 }, (_, i) => hbEntry(4000 + i)),
+		async () => ({
+			status: 409,
+			body: {
+				detail: {
+					code: "release_signing_unavailable",
+					message: "Touch ID sheet cancelled by person",
+				},
+			},
+		}),
+	);
+	assert.equal(refused.batchRequests.length, 1);
+	assert.equal(refused.batchRequests[0].word, "deliver");
+	assert.equal(
+		refused.singleRequests.length,
+		0,
+		"NO per-item retry after a refused Deliver chunk",
+	);
+	assert.equal(refused.observed.length, 5);
+	for (const result of refused.observed) {
+		assert.equal(result.recorded, false);
+		assert.equal(
+			result.error,
+			m.holdRefusalLabel("release_signing_unavailable", false),
+		);
+	}
+	assert.equal(refused.state.busy, null);
+});

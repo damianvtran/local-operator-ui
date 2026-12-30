@@ -463,6 +463,28 @@ export type FleetAsks = {
 };
 
 /**
+ * Whether `ChatSidebar` should enable `useFleetAsks` during startup.
+ *
+ * Holds `asks.list` both while `/v1/desktop/capabilities` is still in flight on
+ * Frame 1 (`catalogueState === "unknown" && capabilitiesPending`) and while the
+ * initial local `session_catalogue` v2 head read is still pending
+ * (`initialPending`). Releases immediately on capabilities error
+ * (`capabilitiesPending === false`), `"below-version"`, `"unpaired"`, or once
+ * the initial local head commits/fails.
+ */
+export function shouldEnableSidebarAsks(options: {
+	catalogueState: "enabled" | "below-version" | "unpaired" | "unknown";
+	capabilitiesPending: boolean;
+	initialPending: boolean;
+}): boolean {
+	if (options.initialPending) return false;
+	if (options.catalogueState === "unknown" && options.capabilitiesPending) {
+		return false;
+	}
+	return true;
+}
+
+/**
  * Every conversation's queued asks, kept live by a bounded poll.
  *
  * The provider gate is `useOptionalQueryClient`'s, for the reason
@@ -470,11 +492,11 @@ export type FleetAsks = {
  * document that mounts none (the mini view) must read this as "no answer" rather
  * than fetch from a private fallback nothing else can see.
  */
-export function useFleetAsks(): FleetAsks {
+export function useFleetAsks(enabled = true): FleetAsks {
 	const { client, provided } = useOptionalQueryClient();
 	const query = useQuery(
 		{
-			enabled: provided,
+			enabled: enabled && provided,
 			queryKey: FLEET_ASKS_QUERY_KEY,
 			queryFn: async () =>
 				fleetAskRows(await desktopResult({ op: "asks.list" })),

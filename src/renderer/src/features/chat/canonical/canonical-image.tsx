@@ -248,27 +248,18 @@ export const CanonicalImage = ({
 				 */
 				press={press}
 				pathActions={pathActions}
-				/*
-				 * The group door. The overlay is built HERE, not passed rendered,
-				 * because the layer's open state and the tile's focus-restore control
-				 * belong to `ImageAttachment` and reach a caller only through this
-				 * factory: the carousel reuses both without owning either, and the
-				 * single-image default below stays the path of a tile with no set.
-				 */
-				overlay={
-					group
-						? (controls) => (
-								<ImageGroupLightbox
-									images={group.images}
-									index={group.index}
-									labelFor={group.labelFor}
-									scope={scope}
-									open={controls.open}
-									onOpenChange={controls.onOpenChange}
-									restoreFocusTo={controls.restoreFocusTo}
-								/>
-							)
-						: undefined
+				/* Keep single pictures on the same action path as groups, without
+				   mounting a second resolver for every unopened transcript tile. */
+				overlay={(controls) =>
+					controls.open ? (
+						<ImageGroupLightbox
+							images={group?.images ?? [image]}
+							index={group?.index ?? 0}
+							labelFor={group?.labelFor ?? (group ? undefined : () => label)}
+							scope={scope}
+							{...controls}
+						/>
+					) : null
 				}
 			/>
 		</div>

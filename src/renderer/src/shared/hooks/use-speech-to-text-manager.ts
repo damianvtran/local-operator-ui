@@ -1,13 +1,26 @@
 import {
+	backendSettingsQueryOptions,
+	getSettingsSnapshotEpoch,
+	nextSettingsEpoch,
+	stampSettingsSnapshot,
+} from "@shared/api/local-operator/backend-settings-query";
+import {
 	type BackendSettings,
+	type DesktopCapabilities,
 	desktopResult,
 } from "@shared/api/local-operator/desktop-api";
+import {
+	desktopFeatureEnabled,
+	desktopKeys,
+} from "@shared/api/local-operator/desktop-hooks";
+import { useOptionalQueryClient } from "@shared/hooks/use-optional-query-client";
 import {
 	DEFAULT_VOICE_LOCK_CONFIG,
 	type VoiceLockConfig,
 	evaluateTranscriptionVoiceLock,
 	voiceLockConfigFromSettings,
 } from "@shared/lib/voice-lock-dictation";
+import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useRef } from "react";
 import { isClearedShortcut } from "../../../../shared/recording-shortcut";
 
@@ -174,22 +187,24 @@ const platformDefaultBinding = (): PushToTalkBinding =>
 let resolvedPushToTalk: PushToTalkBinding | null | undefined = undefined;
 
 /**
- * Bumped by every direct write of the binding (`setPushToTalkBinding`). A read
- * that started before the bump carries the value from BEFORE the write, so its
- * answer is dropped rather than allowed to undo the save that followed it.
- * A cleared write bumps it like any other write: a cleared save must not be
- * undone by a stale read that left before it.
+ * High-water mark on the shared monotonic settings epoch (`desktop-hooks.ts`).
+ *
+ * Bumped by every direct write (`setPushToTalkBinding`), direct refresh
+ * (`refreshPushToTalkBinding`), and applied `desktopKeys.settings` snapshot.
+ * Any cached or in-flight `settings.list` read whose request-start epoch is not
+ * strictly greater than `bindingEpoch` is ignored, preventing stale snapshots
+ * from overwriting newer writes or refreshes on mount / conversation switch.
  */
-let bindingGeneration = 0;
+let bindingEpoch = 0;
 
 /**
  * Live Voice Lock config resolved from the daemon settings registry beside
- * `keymap.push_to_talk`, with its own generation fence so Settings writes
- * apply immediately on the next dictation take without a stale read reverting
- * them.
+ * `keymap.push_to_talk`, with its own epoch high-water mark so Settings writes
+ * apply immediately on the next dictation take without a stale cached or
+ * in-flight read reverting them.
  */
 let resolvedVoiceLockConfig: VoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
-let voiceLockConfigGeneration = 0;
+let voiceLockEpoch = 0;
 let voiceLockConfigHydrated = false;
 
 /** Read the current cached Voice Lock dictation config. */
@@ -204,7 +219,7 @@ export const hasHydratedVoiceLockConfig = (): boolean =>
 export const setVoiceLockConfig = (
 	update: Partial<VoiceLockConfig>,
 ): VoiceLockConfig => {
-	voiceLockConfigGeneration += 1;
+	voiceLockEpoch = nextSettingsEpoch();
 	voiceLockConfigHydrated = true;
 	resolvedVoiceLockConfig = {
 		...resolvedVoiceLockConfig,
@@ -218,7 +233,7 @@ export const setVoiceLockConfig = (
  * Test seam only — production callers rely on `refreshPushToTalkBinding`.
  */
 export const resetVoiceLockConfigForTest = (): void => {
-	voiceLockConfigGeneration += 1;
+	voiceLockEpoch = nextSettingsEpoch();
 	voiceLockConfigHydrated = false;
 	resolvedVoiceLockConfig = { ...DEFAULT_VOICE_LOCK_CONFIG };
 };
@@ -259,7 +274,7 @@ function applyPushToTalkValue(raw: unknown): void {
  * a read does.
  */
 export const setPushToTalkBinding = (raw: unknown): void => {
-	bindingGeneration += 1;
+	bindingEpoch = nextSettingsEpoch();
 	applyPushToTalkValue(raw);
 };
 
@@ -285,6 +300,24 @@ let pushToTalkRefreshAgain = false;
  * after a save in the other window), so the ask is answered by one more read
  * once the current one settles. Any number of mid-flight asks share that one.
  */
+function applySpeechSettingsSnapshot(
+	settings: BackendSettings | undefined,
+	readEpoch: number,
+): void {
+	const rows = Array.isArray(settings?.settings) ? settings.settings : null;
+	if (!rows) return;
+	const row = rows.find((setting) => setting.key === "keymap.push_to_talk");
+	if (readEpoch > bindingEpoch) {
+		bindingEpoch = readEpoch;
+		applyPushToTalkValue(row?.value);
+	}
+	if (readEpoch > voiceLockEpoch) {
+		voiceLockEpoch = readEpoch;
+		resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
+		voiceLockConfigHydrated = true;
+	}
+}
+
 export const refreshPushToTalkBinding = async (): Promise<void> => {
 	if (pushToTalkRefresh) {
 		pushToTalkRefreshAgain = true;
@@ -294,27 +327,12 @@ export const refreshPushToTalkBinding = async (): Promise<void> => {
 		try {
 			do {
 				pushToTalkRefreshAgain = false;
-				const generation = bindingGeneration;
-				const voiceLockGen = voiceLockConfigGeneration;
+				const readEpoch = nextSettingsEpoch();
 				try {
 					const settings = await desktopResult<BackendSettings>({
 						op: "settings.list",
 					});
-					const rows = Array.isArray(settings?.settings)
-						? settings.settings
-						: null;
-					if (rows) {
-						const row = rows.find(
-							(setting) => setting.key === "keymap.push_to_talk",
-						);
-						if (generation === bindingGeneration) {
-							applyPushToTalkValue(row?.value);
-						}
-						if (voiceLockGen === voiceLockConfigGeneration) {
-							resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
-							voiceLockConfigHydrated = true;
-						}
-					}
+					applySpeechSettingsSnapshot(settings, readEpoch);
 				} catch {
 					/* Keep the last resolution (see the doc above). */
 				}
@@ -390,6 +408,7 @@ type SpeechToTextHandler = {
 export class SpeechToTextManager {
 	private handlers = new Map<string, SpeechToTextHandler>();
 	private isListening = false;
+	private ipcUnsubscribers: Array<() => void> = [];
 	/**
 	 * The handler a hold is currently dispatched to, and the fact that lets the
 	 * keyup reach it: the components' own `isActive` turns false the moment a
@@ -407,6 +426,7 @@ export class SpeechToTextManager {
 		handler: HoldActionHandler,
 		isActive: () => boolean,
 		isFocused?: () => boolean,
+		options?: { skipRefresh?: boolean },
 	): void {
 		this.handlers.set(id, { id, priority, handler, isActive, isFocused });
 		/*
@@ -414,11 +434,14 @@ export class SpeechToTextManager {
 		 * stored value can change between mounts (the settings page, `lop config
 		 * edit`), and registration is the one moment this module hears about; a
 		 * refresh is single-flight and a failed one keeps the last resolution
-		 * (see `refreshPushToTalkBinding`). Not awaited: the binding this
-		 * surface uses is the synchronous resolver, which serves the platform
-		 * default until the read lands.
+		 * (see `refreshPushToTalkBinding`). Callers inside a React Query tree pass
+		 * `skipRefresh: true` and hydrate through the shared `desktopKeys.settings`
+		 * cache instead so conversation switches do not issue duplicate
+		 * `GET /v1/settings` requests alongside chat/composer queries.
 		 */
-		void refreshPushToTalkBinding();
+		if (!options?.skipRefresh) {
+			void refreshPushToTalkBinding();
+		}
 		this.setupListener();
 	}
 
@@ -621,12 +644,24 @@ export class SpeechToTextManager {
 	 */
 	private setupListener(): void {
 		if (!this.isListening) {
-			window.electron.ipcRenderer.on(
-				"start-speech-to-text",
-				this.handleSpeechToText,
-			);
+			const subscribe = (channel: string, handler: () => void): void => {
+				// `@electron-toolkit/preload`'s `ipcRenderer.on` wraps listeners in an
+				// internal closure and returns the unsubscribe function; passing the
+				// original handler to `removeListener` is a silent no-op that leaked 3
+				// listeners per conversation switch. Use the returned unsubscriber when
+				// present and fall back to `removeListener` for minimal test stubs.
+				const unsubscribe = window.electron.ipcRenderer.on(channel, handler);
+				if (typeof unsubscribe === "function") {
+					this.ipcUnsubscribers.push(unsubscribe);
+				} else {
+					this.ipcUnsubscribers.push(() => {
+						window.electron.ipcRenderer.removeListener(channel, handler);
+					});
+				}
+			};
+			subscribe("start-speech-to-text", this.handleSpeechToText);
 			for (const channel of PALETTE_DOOR_CHANNELS) {
-				window.electron.ipcRenderer.on(channel, this.handlePaletteDoor);
+				subscribe(channel, this.handlePaletteDoor);
 			}
 			/*
 			 * CAPTURE for keydown: the hold must start on the press itself
@@ -646,15 +681,9 @@ export class SpeechToTextManager {
 	 */
 	private removeListener(): void {
 		if (this.isListening) {
-			window.electron.ipcRenderer.removeListener(
-				"start-speech-to-text",
-				this.handleSpeechToText,
-			);
-			for (const channel of PALETTE_DOOR_CHANNELS) {
-				window.electron.ipcRenderer.removeListener(
-					channel,
-					this.handlePaletteDoor,
-				);
+			const unsubscribers = this.ipcUnsubscribers.splice(0);
+			for (const unsubscribe of unsubscribers) {
+				unsubscribe();
 			}
 			window.removeEventListener("keydown", this.handleKeyDown, true);
 			window.removeEventListener("keyup", this.handleKeyUp);
@@ -763,6 +792,60 @@ export const useSpeechToTextManager = (
 		return isActiveRef.current();
 	}, []);
 
+	const { client, provided } = useOptionalQueryClient();
+	const capabilities = provided
+		? client.getQueryData<DesktopCapabilities>(desktopKeys.capabilities)
+		: undefined;
+	const settingsQuery = useQuery(
+		{
+			...backendSettingsQueryOptions(),
+			enabled:
+				provided &&
+				(capabilities === undefined ||
+					desktopFeatureEnabled(capabilities, "settings")),
+		},
+		client,
+	);
+
+	// Apply shared `desktopKeys.settings` snapshots strictly in causal epoch
+	// order. Reading `dataUpdatedAt` and `fetchStatus` opts this observer into
+	// TanStack Query's tracked-property notifications when `structuralSharing`
+	// returns an unchanged `data` reference after a fresh refetch, ensuring the
+	// updated WeakMap epoch is always observed (even within the same millisecond).
+	const settingsData = settingsQuery.data;
+	const stampedEpoch =
+		settingsQuery.dataUpdatedAt >= 0 && settingsQuery.fetchStatus !== undefined
+			? getSettingsSnapshotEpoch(settingsData)
+			: undefined;
+	useEffect(() => {
+		if (!provided || !settingsData) return;
+		if (stampedEpoch !== undefined) {
+			applySpeechSettingsSnapshot(settingsData, stampedEpoch);
+			return;
+		}
+		// Direct `queryClient.setQueryData(desktopKeys.settings, ...)` seeds in
+		// tests have no queryFn start epoch: hydrate only fields that have not yet
+		// been written or refreshed, and stamp the payload so remounts stay inert.
+		const rows = Array.isArray(settingsData.settings)
+			? settingsData.settings
+			: null;
+		if (!rows) return;
+		if (bindingEpoch === 0 || voiceLockEpoch === 0) {
+			const seedEpoch = nextSettingsEpoch();
+			stampSettingsSnapshot(settingsData, seedEpoch);
+			const row = rows.find((setting) => setting.key === "keymap.push_to_talk");
+			if (bindingEpoch === 0) {
+				bindingEpoch = seedEpoch;
+				applyPushToTalkValue(row?.value);
+			}
+			if (voiceLockEpoch === 0) {
+				voiceLockEpoch = seedEpoch;
+				resolvedVoiceLockConfig = voiceLockConfigFromSettings(rows);
+				voiceLockConfigHydrated = true;
+			}
+		}
+	}, [provided, settingsData, stampedEpoch]);
+
 	// Reconsider a surface whose capability arrived after mount. The handler's
 	// own gate, not an account read elsewhere in the app, decides eligibility.
 	useEffect(() => discoverDictationDevices(isActive), [isActive]);
@@ -774,10 +857,11 @@ export const useSpeechToTextManager = (
 			stableHandler.current,
 			stableIsActive,
 			() => isFocusedRef.current?.() ?? false,
+			{ skipRefresh: provided },
 		);
 
 		return () => {
 			speechToTextManager.unregister(id);
 		};
-	}, [id, priority, stableIsActive]);
+	}, [id, priority, stableIsActive, provided]);
 };

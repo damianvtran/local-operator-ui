@@ -239,7 +239,10 @@ const quitDeadlineModule = await import(
 		(
 			await build({
 				stdin: {
-					contents: 'export * from "./src/main/quit-exit-deadline";',
+					contents: [
+						'export * from "./src/main/quit-exit-deadline";',
+						'export { SESSION_COOKIE_QUIT_BUDGET_MS } from "./src/main/browser/session-cookie-quit-hold";',
+					].join("\n"),
 					resolveDir: process.cwd(),
 				},
 				bundle: true,
@@ -250,7 +253,12 @@ const quitDeadlineModule = await import(
 		).outputFiles[0].text,
 	).toString("base64")}`
 );
-const { createQuitExitDeadline, quitExitDeadlineMs } = quitDeadlineModule;
+const {
+	QUIT_EXIT_DEADLINE_MARGIN_MS,
+	SESSION_COOKIE_QUIT_BUDGET_MS,
+	createQuitExitDeadline,
+	quitExitDeadlineMs,
+} = quitDeadlineModule;
 
 /*
  * The refused-reopen record, bundled the same way (#755): the object the two
@@ -2532,7 +2540,7 @@ test("the quit deadline is armed before the hold, moved by the quit's stages, an
 	// spot check with values that cannot coincide with the shipped ones.
 	assert.equal(
 		quitExitDeadlineMs({ quitCleanupFailsafeMs: 1000 }),
-		1000 + 5000 + 1500,
+		1000 + QUIT_EXIT_DEADLINE_MARGIN_MS + SESSION_COOKIE_QUIT_BUDGET_MS,
 	);
 });
 

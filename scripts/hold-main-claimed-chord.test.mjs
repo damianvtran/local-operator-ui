@@ -180,3 +180,124 @@ test("the two palette channels are the ones main actually sends on", () => {
 		assert.ok(manager.includes(`"${channel}"`), `the manager hears ${channel}`);
 	}
 });
+
+test("repeated register/unregister cycles invoke returned ipcRenderer.on unsubscribers with zero listener leak", () => {
+	const originalIpc = globalThis.window.electron.ipcRenderer;
+	// Simulate `@electron-toolkit/preload`: `.on()` wraps `fn` in an internal
+	// closure and returns an unsubscribe function; `removeListener(channel, fn)`
+	// matches by reference against the wrapper and is therefore a silent no-op.
+	const activeByChannel = new Map();
+	let removeListenerCalls = 0;
+	globalThis.window.electron.ipcRenderer = {
+		on(channel, fn) {
+			const wrapper = (...args) => fn(...args);
+			let set = activeByChannel.get(channel);
+			if (!set) {
+				set = new Set();
+				activeByChannel.set(channel, set);
+			}
+			set.add(wrapper);
+			return () => {
+				set.delete(wrapper);
+			};
+		},
+		removeListener(channel, fn) {
+			removeListenerCalls += 1;
+			activeByChannel.get(channel)?.delete(fn);
+		},
+	};
+	try {
+		const manager = new SpeechToTextManager();
+		const noop = { start: () => {}, stop: () => {} };
+		for (let cycle = 0; cycle < 20; cycle += 1) {
+			manager.register(
+				`conv-${cycle}`,
+				SpeechToTextPriority.MESSAGE_INPUT,
+				noop,
+				() => true,
+				undefined,
+				{ skipRefresh: true },
+			);
+			for (const channel of [
+				"start-speech-to-text",
+				"toggle-command-palette",
+				"toggle-command-palette-commands",
+			]) {
+				assert.equal(
+					activeByChannel.get(channel)?.size,
+					1,
+					`cycle ${cycle}: exactly 1 active listener on ${channel}`,
+				);
+			}
+			manager.unregister(`conv-${cycle}`);
+			for (const channel of [
+				"start-speech-to-text",
+				"toggle-command-palette",
+				"toggle-command-palette-commands",
+			]) {
+				assert.equal(
+					activeByChannel.get(channel)?.size,
+					0,
+					`cycle ${cycle}: 0 leaked listeners on ${channel} after unregister`,
+				);
+			}
+		}
+		assert.equal(
+			removeListenerCalls,
+			0,
+			"returned unsubscribe functions are used instead of no-op removeListener",
+		);
+	} finally {
+		globalThis.window.electron.ipcRenderer = originalIpc;
+	}
+});
+
+test("repeated register/unregister cycles fall back to removeListener when ipcRenderer.on returns undefined", () => {
+	const originalIpc = globalThis.window.electron.ipcRenderer;
+	const activeByChannel = new Map();
+	globalThis.window.electron.ipcRenderer = {
+		on(channel, fn) {
+			let set = activeByChannel.get(channel);
+			if (!set) {
+				set = new Set();
+				activeByChannel.set(channel, set);
+			}
+			set.add(fn);
+			return undefined;
+		},
+		removeListener(channel, fn) {
+			activeByChannel.get(channel)?.delete(fn);
+		},
+	};
+	try {
+		const manager = new SpeechToTextManager();
+		const noop = { start: () => {}, stop: () => {} };
+		for (let cycle = 0; cycle < 5; cycle += 1) {
+			manager.register(
+				`stub-${cycle}`,
+				SpeechToTextPriority.MESSAGE_INPUT,
+				noop,
+				() => true,
+				undefined,
+				{ skipRefresh: true },
+			);
+			for (const channel of [
+				"start-speech-to-text",
+				"toggle-command-palette",
+				"toggle-command-palette-commands",
+			]) {
+				assert.equal(activeByChannel.get(channel)?.size, 1);
+			}
+			manager.unregister(`stub-${cycle}`);
+			for (const channel of [
+				"start-speech-to-text",
+				"toggle-command-palette",
+				"toggle-command-palette-commands",
+			]) {
+				assert.equal(activeByChannel.get(channel)?.size, 0);
+			}
+		}
+	} finally {
+		globalThis.window.electron.ipcRenderer = originalIpc;
+	}
+});

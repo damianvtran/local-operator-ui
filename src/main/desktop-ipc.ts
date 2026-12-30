@@ -33,6 +33,7 @@ import {
 	isMeshPairingMainOp,
 	pairingAttestRefusal,
 } from "./mesh-pairing-attest";
+import { type QueuedChatMessage, queuedChatMessage } from "./message-attest";
 import type { SiteFaviconService } from "./site-favicons";
 import type { SupplementFrameMounts } from "./supplement-mounts";
 import type { TeamBridgeNotifier } from "./team-bridge-notifier";
@@ -535,6 +536,20 @@ export function registerDesktopIPC(
 	 * because web-query favicons do not depend on `linkPreview` pairing.
 	 */
 	siteFavicons?: SiteFaviconService,
+	/**
+	 * Main's silent proof that a chat message the operator typed is theirs
+	 * (`message-attest.ts` `proveOperatorMessage`). It must call `forward` exactly
+	 * once, immediately, whatever it finds: `forward` is the ordinary send of the
+	 * body as it arrived and the proof runs beside it, never before it, so a host
+	 * without this argument (a harness) behaves exactly as if it had missed.
+	 *
+	 * APPENDED LAST for the reason `teamBridgeNotifier` gives.
+	 */
+	proveMessage?: (
+		event: IpcMainInvokeEvent,
+		message: QueuedChatMessage,
+		forward: () => Promise<DesktopResponse>,
+	) => Promise<DesktopResponse>,
 ): void {
 	const opened = new Map<string, string>();
 	const inFlight = new Map<
@@ -690,17 +705,21 @@ export function registerDesktopIPC(
 							};
 						})()
 					: undefined;
-			// The same send for every op. An answer only gets main's proof attempt in
-			// front of it, so every card, drawer, batch and Enter path is covered here.
+			// The same send for every op. An answer or a chat message only gets main's
+			// proof attempt in front of it, so every card, drawer, batch, Enter and
+			// composer path is covered here.
 			const forward = () =>
 				controller ? guarded(input, controller.signal) : guarded(input);
 			const answer = proveAnswer ? queuedAskAnswer(input) : null;
+			const message = proveMessage ? queuedChatMessage(input) : null;
 			let outcome: ReturnType<typeof guarded>;
 			try {
 				outcome =
 					proveAnswer && answer
 						? proveAnswer(event, answer, forward)
-						: forward();
+						: proveMessage && message
+							? proveMessage(event, message, forward)
+							: forward();
 			} catch (error) {
 				cleanup?.();
 				throw error;

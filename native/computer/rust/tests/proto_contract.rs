@@ -2038,3 +2038,29 @@ async fn input_is_refused_when_the_observed_target_no_longer_resolves_to_an_allo
 
     running.shutdown();
 }
+
+/// The probe marker, `host.json` and `/status` all report the companion's
+/// version. Before `build.rs` stamped it, every Rust build said the crate's
+/// `0.1.0`, which never matched the Electron app the host compares against.
+#[test]
+fn companion_version_is_the_app_package_version_not_the_crate_placeholder() {
+    let package_json_path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../../package.json");
+    let package_json = std::fs::read_to_string(package_json_path)
+        .expect("repository package.json is readable from the crate");
+    let version = local_operator_computer::protocol::companion_app_version();
+    assert!(
+        package_json.contains(&format!("\"version\": \"{version}\"")),
+        "companion version {version:?} is not the app package.json version"
+    );
+    assert_ne!(version, "0.1.0", "companion still reports the crate placeholder");
+    // The build script only accepts an X.Y.Z release version from package.json
+    // (the shape its `is_version_like` guard enforces); a pre-release suffix is
+    // allowed after the three numeric parts.
+    let core = version.split(['-', '+']).next().unwrap_or("");
+    let parts: Vec<&str> = core.split('.').collect();
+    assert_eq!(parts.len(), 3, "{version:?} is not X.Y.Z");
+    assert!(
+        parts.iter().all(|part| !part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())),
+        "{version:?} has a non-numeric part"
+    );
+}

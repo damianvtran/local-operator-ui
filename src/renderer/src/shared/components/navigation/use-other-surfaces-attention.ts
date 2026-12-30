@@ -18,6 +18,10 @@ import { totalPendingProposals } from "@shared/api/local-operator/profile-propos
 import { t } from "@shared/i18n";
 import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 import { useI18nLocale } from "@shared/i18n/use-locale";
+import {
+	selectInitialCataloguePending,
+	useCanonicalSessionsStore,
+} from "@shared/store/canonical-sessions-store";
 
 /**
  * The attention the app navigation carries for surfaces OTHER than the route
@@ -79,8 +83,15 @@ export function useOtherSurfacesAttention(): OtherSurfacesAttention {
 		? totalPendingProposals(proposals.data)
 		: 0;
 
+	const catalogueReady =
+		desktopFeatureState(capabilities.data, "session_catalogue", 2) ===
+		"enabled";
+	const initialPending = useCanonicalSessionsStore(
+		(state) => catalogueReady && selectInitialCataloguePending(state),
+	);
 	const meshMembership = useMeshMembership(
-		desktopFeatureState(capabilities.data, "peers") === "enabled",
+		desktopFeatureState(capabilities.data, "peers") === "enabled" &&
+			!initialPending,
 	);
 	const meshApprovals = useMeshApprovals(
 		meshMembership === "member" &&

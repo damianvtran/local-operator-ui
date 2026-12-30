@@ -22,6 +22,7 @@ import { autoTagSupported, forkAutoTag } from "@features/chat/chat-auto-tag";
 import { parseSidebarView } from "@features/chat/chat-sidebar-view";
 import { useConnectProviderStore } from "@features/providers/connect-provider-store";
 import { brandOf } from "@features/providers/provider-catalog";
+import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
 import {
 	desktopRequest,
 	desktopResult,
@@ -4749,14 +4750,11 @@ export const ApprovalsPicker: FC<PickerContext> = ({
 	const command = useSessionCommand(sessionId);
 	const settingsOp = useOperation();
 	const defaults = useQuery({
-		queryKey: ["desktop", "settings", "tool_approval_mode"],
-		queryFn: () =>
-			desktopResult<{ settings: { key: string; value: unknown }[] }>({
-				op: "settings.list",
-			}).then((result) =>
-				result.settings.find((row) => row.key === "tool_approval_mode"),
-			),
-		staleTime: 10_000,
+		...backendSettingsQueryOptions(),
+		select: (result) =>
+			Array.isArray(result?.settings)
+				? result.settings.find((row) => row.key === "tool_approval_mode")
+				: undefined,
 	});
 	const options = useMemo<PickerOption[]>(
 		() =>

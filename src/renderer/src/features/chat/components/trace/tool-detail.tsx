@@ -267,9 +267,17 @@ function useSectionReport(ref: RefObject<HTMLDivElement | null>): {
 		const box = ref.current;
 		if (!box) return;
 		const content = box.firstElementChild as HTMLElement | null;
-		const measure = () => {
-			const target = content ?? box;
-			const lineHeight = Number.parseFloat(getComputedStyle(target).lineHeight);
+		const target = content ?? box;
+		let cachedLineHeight = Number.NaN;
+		const readLineHeight = () => {
+			cachedLineHeight = Number.parseFloat(getComputedStyle(target).lineHeight);
+			return cachedLineHeight;
+		};
+		const measure = (refreshStyle: boolean) => {
+			const lineHeight =
+				refreshStyle || !Number.isFinite(cachedLineHeight)
+					? readLineHeight()
+					: cachedLineHeight;
 			if (!Number.isFinite(lineHeight) || lineHeight <= 0) {
 				setLines(0);
 				setOverflowing(false);
@@ -279,7 +287,13 @@ function useSectionReport(ref: RefObject<HTMLDivElement | null>): {
 			const contentRect = target.getBoundingClientRect();
 			// A half pixel of tolerance: the cap and the content are both rects, and
 			// a section that fits exactly is not an overflow.
-			setOverflowing(contentRect.height > boxRect.height + SUBPIXEL_TOLERANCE);
+			const isOverflowing =
+				contentRect.height > boxRect.height + SUBPIXEL_TOLERANCE;
+			setOverflowing(isOverflowing);
+			if (!isOverflowing) {
+				setLines(0);
+				return;
+			}
 			/*
 			 * The `<pre>` a raw result prints in holds its text as a text node rather
 			 * than as child elements, so it is walked as the one row it is and its own
@@ -303,12 +317,22 @@ function useSectionReport(ref: RefObject<HTMLDivElement | null>): {
 				),
 			);
 		};
-		measure();
-		box.addEventListener("scroll", measure, { passive: true });
-		const observer = new ResizeObserver(measure);
-		observer.observe(content ?? box);
+		measure(true);
+		let scrollFrame = 0;
+		const onScroll = () => {
+			if (scrollFrame !== 0) return;
+			scrollFrame = requestAnimationFrame(() => {
+				scrollFrame = 0;
+				measure(false);
+			});
+		};
+		const onResize = () => measure(true);
+		box.addEventListener("scroll", onScroll, { passive: true });
+		const observer = new ResizeObserver(onResize);
+		observer.observe(target);
 		return () => {
-			box.removeEventListener("scroll", measure);
+			if (scrollFrame !== 0) cancelAnimationFrame(scrollFrame);
+			box.removeEventListener("scroll", onScroll);
 			observer.disconnect();
 		};
 	});

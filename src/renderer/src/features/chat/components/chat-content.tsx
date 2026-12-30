@@ -22,6 +22,7 @@ import {
 	useDesktopCapabilities,
 } from "@shared/api/local-operator/desktop-hooks";
 import type { AgentDetails } from "@shared/api/local-operator/types";
+import { WorkspaceBackdrop } from "@shared/components/backdrop";
 import { BackendCompatibilityBanner } from "@shared/components/common/backend-compatibility-banner";
 import { PaneSlot } from "@shared/components/common/pane-slot";
 import { ResizableDivider } from "@shared/components/common/resizable-divider";
@@ -36,6 +37,7 @@ import { useServerOffline } from "@shared/hooks/use-connectivity-status";
 import { useRadientCredentialProbe } from "@shared/hooks/use-credentials";
 import type { SendOutcome } from "@shared/hooks/use-message-input";
 import { usePairingCause } from "@shared/hooks/use-pairing-cause";
+import type { ScrollToBottomStore } from "@shared/hooks/use-scroll-to-bottom";
 import { t } from "@shared/i18n";
 import { localizeAidaDefaultName } from "@shared/i18n/aida-name";
 import { useI18nLocale } from "@shared/i18n/use-locale";
@@ -361,7 +363,8 @@ type ChatContentProps = {
 	messages: Message[];
 	isLoading: boolean;
 	isLoadingMessages: boolean;
-	isFarFromBottom: boolean;
+	scrollToBottomStore?: ScrollToBottomStore;
+	isFarFromBottom?: boolean;
 	hasNewActivity?: boolean;
 	messagesContainerRef: React.RefObject<HTMLDivElement>;
 	scrollToBottom: () => void;
@@ -1157,7 +1160,8 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 		messages,
 		isLoading,
 		isLoadingMessages,
-		isFarFromBottom,
+		scrollToBottomStore,
+		isFarFromBottom = false,
 		hasNewActivity = false,
 		messagesContainerRef,
 		scrollToBottom,
@@ -3151,8 +3155,14 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 							data-overview-balanced={
 								overviewBalancedActive ? "true" : undefined
 							}
-							className="relative flex min-h-0 flex-1 flex-col overflow-hidden"
+							className="relative isolate flex min-h-0 flex-1 flex-col overflow-hidden"
 						>
+							{/* SessionPanel keeps its mount key across draft admission.
+							     Keep this outside the transcript and composer's conditional
+							     branches so switching targets only fades the shared layer. */}
+							<WorkspaceBackdrop
+								target={emptyNewChatDraft ? "newChat" : "chat"}
+							/>
 							{/* Chat header */}
 							{/*
 							 * The conversation's own actions, offered only where they can act: a draft
@@ -3889,6 +3899,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 									asideAdoptQueue={asideAdoptQueue}
 									interruptNotice={canonical?.stopNotice ?? null}
 									dockScrollToBottom={showAskBar}
+									scrollToBottomStore={scrollToBottomStore}
 									isFarFromBottom={isFarFromBottom}
 									hasNewActivity={hasNewActivity}
 									scrollToBottom={scrollToBottom}

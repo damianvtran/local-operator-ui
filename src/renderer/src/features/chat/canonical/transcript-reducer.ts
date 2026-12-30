@@ -2,6 +2,7 @@ import {
 	type BridgeReceipt,
 	bridgeReceiptOf,
 } from "../components/trace/bridge-receipt-model";
+import { backdropReceipt } from "./backdrop-proposal";
 import {
 	type InlineUiOverlay,
 	inlineUiForRow,
@@ -239,6 +240,13 @@ function toolResultFacts(
 	failed: boolean,
 	isError: boolean = failed,
 ) {
+	// Both a live settlement and a durable replay reach this seam. Preserve
+	// only the bounded proposal fields, never unrelated setting values.
+	if (toolName === "setting" && !failed) {
+		const background = backdropReceipt(raw ?? previous);
+		if (background)
+			return { details: { key: "desktop.background", background } };
+	}
 	const details = preferToolResultDetails(toolName, raw, previous, {
 		isError,
 	});
@@ -9307,10 +9315,11 @@ export function applyEvent(
 			// widgets, but consume its cursor so older text cannot reopen it.
 			if (endsProse && (body ? body + delta === current.text : !delta)) {
 				const inlineUi = readInlineUi(overlay, current.text, current.inlineUi);
+				const { inlineUi: _previousOverlay, ...base } = current;
 				return upsert(
 					state,
 					{
-						...current,
+						...base,
 						proseEnded: true,
 						...(inlineUi ? { inlineUi } : {}),
 						...(nextFrame ? { frame: nextFrame } : {}),
@@ -9434,7 +9443,7 @@ export function applyEvent(
 				if (
 					next.length < current.text.length ||
 					(next.length === current.text.length &&
-						(!overlay || next !== current.text))
+						(overlay === undefined || next !== current.text))
 				)
 					return state;
 			} else {
@@ -9443,10 +9452,7 @@ export function applyEvent(
 			const inlineUi = readInlineUi(overlay, next, current.inlineUi);
 			// A widget can complete without a prose delta. Still require the
 			// exact basis and the normal cursor/order checks above.
-			if (
-				next === current.text &&
-				(!inlineUi || inlineUi === current.inlineUi)
-			) {
+			if (next === current.text && inlineUi === current.inlineUi) {
 				if (!journalCallsChanged) return state;
 				const ordered = withTimeOrder(state.records, NO_OWNER_IDS, state);
 				return ordered === state.records

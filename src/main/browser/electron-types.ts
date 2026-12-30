@@ -125,6 +125,9 @@ export interface DriveableWebContents {
 	stop(): void;
 	isLoading(): boolean;
 	isLoadingMainFrame(): boolean;
+	/** Electron's `webContents.setBackgroundThrottling(allowed)`. Driven by
+	 * `BackgroundThrottleKeeper` through `BackgroundLiveness`. */
+	setBackgroundThrottling(throttling: boolean): void;
 }
 
 /** One entry of a restore-able navigation stack, structurally: Electron's

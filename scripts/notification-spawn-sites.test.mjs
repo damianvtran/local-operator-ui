@@ -290,6 +290,14 @@ const APP_SPAWN_SITES = [
 		/const env = withNotificationsOff\(\{/,
 	),
 	guarded(
+		"scripts/browser-rich-text-proof.mjs",
+		"spawn",
+		1,
+		/(?:\{|,)\s*env\s*,/,
+		"Boots the built app headless in isolated scratch profiles to prove rich-editor type/paste; must not send OS banners.",
+		/const env = withNotificationsOff\(\{/,
+	),
+	guarded(
 		"scripts/browser-focus-stability-proof.mjs",
 		"spawn",
 		2,

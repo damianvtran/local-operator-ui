@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "Tout approuver…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "Transmettre les messages listés (nombre : {count}) ? Seuls les messages listés ci-dessous sont inclus, pas les nouveaux messages reçus. Votre agent lira chaque message et pourra agir en conséquence. Chaque transmission est enregistrée sur cet appareil et ne peut pas être annulée.",
+	"ui.teamBridge.holdsApproveBatch.submit": "Transmettre les messages listés ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "Messages traités : {done} sur {total}.",
+	"ui.teamBridge.holdsApproveBatch.result": "Transmissions enregistrées sur cet appareil : {succeeded}. Non confirmées : {failed}. Les entrées sans confirmation restent dans cette liste. Les nouveaux messages reçus ne sont pas inclus.",
+	"ui.teamBridge.holdsApproveBatch.retry": "Réessayer pour les messages en échec…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "Transmission enregistrée sur cet appareil."
+}

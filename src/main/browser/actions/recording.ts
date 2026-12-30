@@ -149,6 +149,23 @@ export const RECORD_STOP_BUDGET_MS = 45_000;
  * without stopping the stream would make a hand-over impossible. */
 export const RECORD_ABORT_DEADLINE_MS = 2_000;
 
+/**
+ * Minimum settle window between `Page.startScreenRecording` and
+ * `Page.stopScreenRecording` on the same tab.
+ *
+ * WHY THIS EXISTS (proven live against Electron 45.1.0 / Chromium 156):
+ * `Page.startScreenRecording` constructs `content::WebContentsVideoCaptureDevice`
+ * and posts `base::SequenceBound<content::WebContentsFrameTracker>::Construct`
+ * onto `CrBrowserMain` carrying a raw `base::Unretained(cursor_controller_)`
+ * pointer, then resolves the CDP reply immediately. Sending
+ * `Page.stopScreenRecording` before `CrBrowserMain` drains that queued
+ * `Construct` task synchronously destroys `WebContentsVideoCaptureDevice`,
+ * triggering `UnretainedDanglingRawPtrDetectedCrash` (`SIGTRAP`) and killing
+ * the entire desktop app (0 ms crashed 100%; >= 50 ms survived 18/18 cycles).
+ * 250 ms gives a 5x safety margin above the measured drain time.
+ */
+export const RECORD_START_STOP_SETTLE_MS = 250;
+
 /** One `IO.read` page. 1 MiB is the size the probe measured as reliable, and it
  * keeps the decoded copy of a page small enough for the main process. */
 export const RECORD_READ_BYTES = 1024 * 1024;
@@ -201,6 +218,17 @@ interface Recording {
 	/** Why the clip ended, when something other than the caller decided: the byte
 	 * cap sets `"max_bytes"` before it finalises. */
 	stopReason?: "stop" | "max_duration" | "max_bytes";
+	/** Background liveness hold spanning the recording's lifetime so long clips
+	 * on unpresented tabs stay unthrottled past the idle grace window. */
+	releaseLiveness?: () => void;
+}
+
+/** Idempotently releases the background liveness hold owned by `recording`. */
+function releaseRecordingLiveness(recording: Recording): void {
+	const release = recording.releaseLiveness;
+	if (!release) return;
+	recording.releaseLiveness = undefined;
+	release();
 }
 
 /**
@@ -264,6 +292,101 @@ const reservations = new Map<
  * itself superseded rather than racing the set.
  */
 const viewportOverrides = new Map<number, object>();
+
+interface ScreenRecordingSettleGate {
+	startedAt: number;
+	settled: boolean;
+	timer: ReturnType<typeof setTimeout>;
+	promise: Promise<void>;
+	resolve: () => void;
+}
+
+/**
+ * Tracks when `Page.startScreenRecording` began on each tab so any immediate
+ * `Page.stopScreenRecording` waits out `RECORD_START_STOP_SETTLE_MS` before
+ * tearing down Chromium's `WebContentsVideoCaptureDevice`.
+ */
+const screenRecordingStartedAt = new Map<number, number>();
+const screenRecordingSettle = new Map<number, ScreenRecordingSettleGate>();
+
+function clearScreenRecordingStart(webContentsId: number): void {
+	screenRecordingStartedAt.delete(webContentsId);
+	const gate = screenRecordingSettle.get(webContentsId);
+	if (gate) {
+		clearTimeout(gate.timer);
+		gate.settled = true;
+		screenRecordingSettle.delete(webContentsId);
+		gate.resolve();
+	}
+}
+
+function markScreenRecordingStart(webContentsId: number): void {
+	clearScreenRecordingStart(webContentsId);
+	const startedAt = Date.now();
+	screenRecordingStartedAt.set(webContentsId, startedAt);
+	let resolveGate!: () => void;
+	const promise = new Promise<void>((resolve) => {
+		resolveGate = resolve;
+	});
+	const gate: ScreenRecordingSettleGate = {
+		startedAt,
+		settled: false,
+		timer: undefined as unknown as ReturnType<typeof setTimeout>,
+		promise,
+		resolve: resolveGate,
+	};
+	gate.timer = setTimeout(() => {
+		gate.settled = true;
+		if (screenRecordingSettle.get(webContentsId) === gate) {
+			screenRecordingSettle.delete(webContentsId);
+			screenRecordingStartedAt.delete(webContentsId);
+		}
+		gate.resolve();
+	}, RECORD_START_STOP_SETTLE_MS);
+	gate.timer.unref?.();
+	screenRecordingSettle.set(webContentsId, gate);
+}
+
+/**
+ * Wait until at least `settleMs` has elapsed since `Page.startScreenRecording`
+ * on `webContentsId`, then clear the tracked timestamp before sending
+ * `Page.stopScreenRecording`.
+ *
+ * Uses the start-time settle timer for the default window (re-reffed while an
+ * active caller awaits it so Node's event loop stays alive, while un-stopped
+ * recordings remain unref'd); custom `settleMs` overrides fall back to
+ * remaining wall-clock time.
+ */
+export async function waitForScreenRecordingStartSettle(
+	webContentsId: number,
+	settleMs = RECORD_START_STOP_SETTLE_MS,
+): Promise<void> {
+	const startedAt = screenRecordingStartedAt.get(webContentsId);
+	if (startedAt === undefined || settleMs <= 0) {
+		clearScreenRecordingStart(webContentsId);
+		return;
+	}
+	const gate = screenRecordingSettle.get(webContentsId);
+	if (settleMs === RECORD_START_STOP_SETTLE_MS && gate) {
+		if (!gate.settled) {
+			gate.timer.ref?.();
+			await gate.promise;
+		}
+		if (screenRecordingStartedAt.get(webContentsId) === startedAt) {
+			clearScreenRecordingStart(webContentsId);
+		}
+		return;
+	}
+	const remaining = settleMs - (Date.now() - startedAt);
+	if (remaining > 0) {
+		await new Promise<void>((resolve) => {
+			setTimeout(resolve, remaining);
+		});
+	}
+	if (screenRecordingStartedAt.get(webContentsId) === startedAt) {
+		clearScreenRecordingStart(webContentsId);
+	}
+}
 
 function notActive(): BrowserHostError {
 	return new BrowserHostError(
@@ -997,6 +1120,7 @@ async function runFinalize(
 	let endedAt = recording.startedAt;
 	let viewportCleared = false;
 	try {
+		await waitForScreenRecordingStartSettle(contents.id);
 		const stopped = await cdp.send<{ stream?: string }>(
 			contents,
 			"Page.stopScreenRecording",
@@ -1190,6 +1314,7 @@ function settle(
 		clearTimeout(recording.timer);
 		recording.timer = undefined;
 	}
+	releaseRecordingLiveness(recording);
 	// An aborted recording has already written its own tombstone (or none); a
 	// finalize that lands after the abort must not speak for the tab again.
 	if (recording.aborted) return;
@@ -1229,6 +1354,7 @@ export async function endReplaced(recording: Stoppable): Promise<void> {
 			recording.encoder.dispose();
 			return;
 		}
+		await waitForScreenRecordingStartSettle(recording.contents.id);
 		const stopped = await recording.cdp.send<{ stream?: string }>(
 			recording.contents,
 			"Page.stopScreenRecording",
@@ -1549,6 +1675,7 @@ export async function recordStart(
 			started = true;
 		} else {
 			try {
+				markScreenRecordingStart(id);
 				await ctx.cdp.send(
 					contents,
 					"Page.startScreenRecording",
@@ -1560,6 +1687,7 @@ export async function recordStart(
 					},
 					{ deadlineMs: RECORD_START_DEADLINE_MS },
 				);
+				markScreenRecordingStart(id);
 				started = true;
 			} catch (error) {
 				// A provider prompt loaded while this start was in flight: the discard
@@ -1568,8 +1696,10 @@ export async function recordStart(
 				// stops it (`Page.stopScreenRecording` + `IO.close`) and the agent gets
 				// the typed answer. Other cancellations keep their own: their tab is
 				// going away.
-				if (entry.cancelReason !== PROMPT_DISCARD_REASON)
+				if (entry.cancelReason !== PROMPT_DISCARD_REASON) {
+					clearScreenRecordingStart(id);
 					throw classifyStartFailure(error);
+				}
 				started = true;
 			}
 		}
@@ -1650,6 +1780,37 @@ export async function recordStart(
 		engine: quality,
 		...(hq ? { encoder: hq } : {}),
 	};
+	const releaseLiveness = await ctx.liveness?.acquire(contents);
+	if (entry.cancelled) {
+		releaseLiveness?.();
+		reservations.delete(reservation);
+		if (started) {
+			await endReplaced({
+				cdp: ctx.cdp,
+				contents,
+				width: measured?.width,
+				height: measured?.height,
+				viewportToken,
+				encoder: hq,
+			});
+		} else if (size && viewportToken) {
+			await clearViewport(ctx.cdp, contents, viewportToken);
+		}
+		if (entry.cancelReason === PROMPT_DISCARD_REASON)
+			throw new BrowserHostError(
+				"owner_refused",
+				"a password manager's prompt appeared in that tab, so the recording was discarded rather than handing you its pixels; nothing was saved, and the tab is still yours",
+				{ reason: "record_aborted", detail: PROMPT_DISCARD_REASON },
+			);
+		throw new BrowserHostError(
+			"internal",
+			"that browser tab was released while the recording was starting; nothing was saved. Use 'open' with a URL to get a new tab.",
+			{ reason: "record_failed" },
+		);
+	}
+	const prior = recordings.get(id);
+	if (prior) releaseRecordingLiveness(prior);
+	recording.releaseLiveness = releaseLiveness;
 	recordings.set(id, recording);
 	// The entry now carries the slot; the reservation has done its job.
 	reservations.delete(reservation);
@@ -1829,6 +1990,7 @@ export function abortRecording(
 		// `send -> forget -> dropCaptures` finds no recording to abort again (review
 		// m2).
 		recordings.delete(webContentsId);
+		releaseRecordingLiveness(recording);
 		// A detach or close drops the session's emulation with it, but a replace or
 		// a document refusal keeps the tab, and a later capture must not inherit a
 		// size nobody asked for. Best effort on this synchronous path: the promise

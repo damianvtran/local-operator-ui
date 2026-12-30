@@ -122,6 +122,7 @@ export function measure(): {
 } {
 	const rows = Array.from(rowsHost.children) as HTMLElement[];
 	const active = rowsHost.querySelector<HTMLElement>(".is-active");
+	const base = viewport.getBoundingClientRect();
 	return {
 		appliedSeq,
 		rowCount: rows.length,
@@ -130,17 +131,15 @@ export function measure(): {
 		// the coordinate space of the mouse events main observes).
 		rowRects: rows.map((row) => {
 			const rect = rectOf(row);
-			const base = viewport.getBoundingClientRect();
 			return { top: rect.top - base.top, height: rect.height };
 		}),
-		viewportHeight: viewport.getBoundingClientRect().height,
+		viewportHeight: base.height,
 		scrollHeight: viewport.scrollHeight,
 		innerHeight: window.innerHeight,
 		visualHeight: window.visualViewport?.height ?? null,
 		activeRowRect: active
 			? (() => {
 					const rect = rectOf(active);
-					const base = viewport.getBoundingClientRect();
 					return { top: rect.top - base.top, height: rect.height };
 				})()
 			: null,

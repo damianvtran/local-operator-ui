@@ -224,12 +224,12 @@ import {
 } from "./view-presentation";
 
 // Unpresented tabs stay hidden (`setVisible(false)`) and detached from
-// `window.contentView` exactly as on main: this switch stops macOS window
-// occlusion from zeroing BeginFrames for those unpresented views, and combined
-// with `BackgroundThrottleKeeper` (non-throttled unpresented `webContents`,
-// re-applied after navigation) keeps rAF and CSS transitions live in background
-// tabs without painting pixels or changing native z-order.
-app.commandLine?.appendSwitch("disable-backgrounding-occluded-windows");
+// `window.contentView`, and remain background-throttled at rest rather than
+// globally disabling Chromium occlusion throttling. `BackgroundThrottleKeeper`
+// wakes eligible agent tabs on demand under a lease (with a bounded idle grace
+// window), pairing `setBackgroundThrottling(false)`, CDP focus emulation, and
+// a one-shot wake frame subscription pulse without keeping idle or user tabs
+// burning CPU/GPU frames in the background.
 
 /**
  * The browser host: wiring, lifecycle, and the per-view security handlers.
@@ -1350,8 +1350,30 @@ async function initializeBrowserHost(
 				return { origin: frame.origin, embedded: frame.parent !== null };
 			},
 		});
+		// Assigned right after `cdp` / `registry` exist; callbacks only fire after
+		// startup wiring when an eligible background agent tab wakes or quiesces.
+		let cdpForLiveness: CdpPool | null = null;
+		let compositeBridge: CompositeBridge | null = null;
 		const throttleKeeper = new BackgroundThrottleKeeper({
 			defaultBackgroundThrottling: options.backgroundThrottling,
+			isComposited: (contents) =>
+				contents.id !== undefined &&
+				(compositeBridge?.isSubscribed(contents.id) ?? false),
+			onWake: (contents) =>
+				cdpForLiveness
+					? cdpForLiveness.wakeBackgroundFocusEmulation(
+							contents as unknown as Parameters<
+								CdpPool["wakeBackgroundFocusEmulation"]
+							>[0],
+						)
+					: false,
+			onQuiesce: (contents) => {
+				cdpForLiveness?.suspendBackgroundFocusEmulation(
+					contents as unknown as Parameters<
+						CdpPool["suspendBackgroundFocusEmulation"]
+					>[0],
+				);
+			},
 		});
 		rollback.add(() => throttleKeeper.dispose());
 		const cdp = new CdpPool({
@@ -1367,11 +1389,13 @@ async function initializeBrowserHost(
 					webContentsId
 				);
 			},
-			// Default true for unknown webContents (popups etc.) keeps the transient
-			// focus toggle; unpresented registry tabs leave focus emulation on and
-			// poke the keeper after input so rAF never freezes (M3).
-			isPresented: (webContentsId) =>
-				registryForDownloads?.byWebContents(webContentsId)?.presented ?? true,
+			// Default false when omitted keeps standalone transient focus toggles;
+			// actively leased / grace-window background agent tabs keep focus
+			// emulation armed and poke non-throttling after input.
+			isBackgroundLive: (webContentsId) =>
+				throttleKeeper.isBackgroundLiveById(webContentsId),
+			onBackgroundFocusArmed: (webContentsId) =>
+				throttleKeeper.pulseIfNeededById(webContentsId),
 			onUnpresentedActionEnd: (webContentsId) => {
 				const record = registryForDownloads?.byWebContents(webContentsId);
 				if (record) {
@@ -1381,6 +1405,7 @@ async function initializeBrowserHost(
 				}
 			},
 		});
+		cdpForLiveness = cdp;
 		cdpForClipboard = cdp;
 		rollback.add(() => cdp.close());
 		/**
@@ -1615,9 +1640,6 @@ async function initializeBrowserHost(
 			captureSession();
 		};
 		notifyAddressOverlayHealth = notifyChanged;
-		// Assigned right after the registry exists; the registry calls back into it
-		// only from layout passes, none of which run during construction.
-		let compositeBridge: CompositeBridge | null = null;
 		// The agent presence overlay lives on the host, which is built AFTER the
 		// registry it needs; the registry's own callbacks reach it through these two,
 		// which do nothing until it exists.
@@ -1628,8 +1650,11 @@ async function initializeBrowserHost(
 		let invalidateHandoff: (tabId: number) => void = () => {};
 		let lastLayoutActiveTabId: number | null = null;
 		const registry = new TabRegistry(
-			(_createOptions, tabId) => {
+			(createOptions, tabId) => {
 				const view = buildView(options.window);
+				const eligible =
+					!createOptions.restored && createOptions.owner === "agent";
+				if (eligible) throttleKeeper.setEligible(view.webContents, true);
 				views.set(tabId, view);
 				wireView(view, tabId);
 				extensionsBinding.adapter.addTab(view.webContents, options.window);
@@ -2028,6 +2053,10 @@ async function initializeBrowserHost(
 			forgetOpenedTabs(record.tabId);
 			humanClipboardActivations.clear(record.view.webContents.id);
 			clearHostClipboardArm(record.view.webContents.id);
+			throttleKeeper.setEligible(
+				record.view.webContents as unknown as Electron.WebContents,
+				record.owner === "agent",
+			);
 			const isCurrent = () =>
 				registry.get(record.tabId) === record &&
 				record.documentEpoch === departedDocumentEpoch + 1;
@@ -2251,6 +2280,7 @@ async function initializeBrowserHost(
 		const host = new BrowserHost({
 			registry,
 			cdp,
+			liveness: throttleKeeper,
 			isActiveExtension: (id) => extensions.isActive(id),
 			approvals,
 			ownership,
@@ -2884,10 +2914,21 @@ async function initializeBrowserHost(
 				await Promise.allSettled([...releases]);
 				await cdp.close();
 				await server.close();
-				// Before the browser namespace's own teardown, and after the socket is
-				// closed: no new command can arrive, so every pty this stops is one nobody
-				// is mid-call on. The console flushes retained history inside its own stop.
-				await consoleStartup.stop();
+				// After the socket is closed no new console command can arrive, so every
+				// pty `consoleStartup.stop()` reaps is one nobody is mid-call on. Start
+				// it without awaiting first so the 1300 ms PTY reaping window overlaps
+				// with the browser teardown and CDP session-cookie snapshot (neither
+				// touches console state), then await it below before releasing the hold
+				// so `node-pty` settles before Electron enters `node::FreeEnvironment()`.
+				let consoleStop: Promise<void>;
+				try {
+					consoleStop = consoleStartup.stop().catch((error) => {
+						log(`[browser] console host stop failed (${String(error)})`);
+					});
+				} catch (error) {
+					log(`[browser] console host stop failed (${String(error)})`);
+					consoleStop = Promise.resolve();
+				}
 				unregisterBrowserIpc();
 				detachSessionHandlers();
 				detachClipboardArmObserver();
@@ -2917,6 +2958,7 @@ async function initializeBrowserHost(
 						`[browser] session cookies: the snapshot failed (${String(error)})`,
 					);
 				}
+				await consoleStop;
 				cookieJar.dispose();
 				log("[browser] host stopped");
 			},
@@ -2945,6 +2987,7 @@ async function initializeBrowserHost(
 					webSecurity: true,
 					allowRunningInsecureContent: false,
 					sandbox: true,
+					backgroundThrottling: options.backgroundThrottling,
 					// No `preload`: a driven page has no bridge to anything.
 				},
 			});
@@ -2979,8 +3022,8 @@ async function initializeBrowserHost(
 			// alone still lets a navigation commit take native input from any UI
 			// field; only an explicitly presented page belongs in this window.
 			setBrowserViewPresented(window.contentView, view, false);
-			// A freshly built view is unpresented (hidden + detached): keep its rAF
-			// and transitions live until the registry presents or updates it.
+			// A freshly built view is unpresented (hidden + detached) and starts
+			// quiesced (throttled) until presented or leased by an eligible agent action.
 			throttleKeeper.attach(view.webContents);
 			throttleKeeper.setPresented(view.webContents, false);
 			return view;
@@ -4055,6 +4098,11 @@ async function initializeBrowserHost(
 				// window was already destroyed, so the click simply did nothing.
 				host.notePageOpenRefused(opener.tabId);
 				return;
+			}
+			if (routed.owner === "agent") {
+				throttleKeeper.touch(
+					created.view.webContents as unknown as Electron.WebContents,
+				);
 			}
 			// A real tab the opening session's `tabs` lists (`opened`). The probe is
 			// the registry's record identity: a link that turns out to be a download

@@ -45,7 +45,7 @@ const bundle = await build({
 			'export { close as closeTab, goto } from "./src/main/browser/actions/tabs";',
 			'export { discardRecordingForAuthPrompt, recordStart, recordStop } from "./src/main/browser/actions/recording";',
 			'export { screenshot } from "./src/main/browser/actions/page";',
-			'export { hover, press, type as typeAction } from "./src/main/browser/actions/input";',
+			'export { hover, paste as pasteAction, press, type as typeAction } from "./src/main/browser/actions/input";',
 			'export { navigateView } from "./src/main/browser/actions/gate";',
 			'export { FOCUS_CLICK_TTL_MS, TabEngagement } from "./src/main/browser/extensions/tab-engagement";',
 			'export { createBrowserChordRouter } from "./src/main/browser/browser-chord";',
@@ -88,6 +88,7 @@ const {
 	screenshot,
 	TabEngagement,
 	passkeyPromptProvider,
+	pasteAction,
 	surfaceToken,
 	typeAction,
 } = await import(
@@ -2422,7 +2423,9 @@ test("S1-2: targeted press and type refuse dispatch if an extension frame holds 
 				"DOM.querySelector": { nodeId: 2 },
 				"DOM.resolveNode": { object: { objectId: "o-1" } },
 				"DOM.describeNode": { node: { nodeName: "INPUT" } },
-				"Runtime.callFunctionOn": { result: { value: "ready" } },
+				"Runtime.callFunctionOn": {
+					result: { value: { status: "ready", kind: "input" } },
+				},
 			},
 		});
 		Object.defineProperty(typeRig.contents, "focusedFrame", {
@@ -2468,7 +2471,12 @@ test("S1-2: targeted press and type refuse dispatch if an extension frame holds 
 			"Runtime.callFunctionOn": () => {
 				callCount += 1;
 				return {
-					result: { value: callCount === 1 ? "ready" : "user@example.com" },
+					result: {
+						value:
+							callCount === 1
+								? { status: "ready", kind: "input" }
+								: "user@example.com",
+					},
 				};
 			},
 		},
@@ -2493,6 +2501,61 @@ test("S1-2: targeted press and type refuse dispatch if an extension frame holds 
 	});
 	assert.equal(typed.via, "insert_text");
 	assert.ok(okTypeRig.contents.debugger.commands.includes("Input.insertText"));
+
+	// (c) contenteditable `type` keys path AND `paste` refuse raw key dispatch when
+	// an extension prompt frame holds focus, before any Input.dispatchKeyEvent
+	// (and for `paste`, before `loadClipboardApi()` ever runs).
+	for (const method of ["type", "paste"]) {
+		const rigForKeys = await wired({
+			answers: {
+				"DOM.getDocument": { root: { nodeId: 1 } },
+				"DOM.querySelector": { nodeId: 2 },
+				"DOM.resolveNode": { object: { objectId: "o-1" } },
+				"DOM.describeNode": { node: { nodeName: "DIV" } },
+				"Runtime.callFunctionOn": {
+					result: { value: { status: "ready", kind: "contenteditable" } },
+				},
+			},
+		});
+		Object.defineProperty(rigForKeys.contents, "focusedFrame", {
+			value: { url: PROMPT },
+			configurable: true,
+		});
+		rigForKeys.requests.admit({
+			...rigForKeys.target,
+			url: PROMPT,
+			engaged: true,
+			pageEngaged: true,
+			agentActuating: false,
+			isInstalled: installed,
+			frame: LIVE,
+		});
+		await assert.rejects(
+			method === "type"
+				? typeAction(rigForKeys.ctx, {
+						tab: surfaceToken(rigForKeys.record),
+						selector: "#editor",
+						text: "private text",
+					})
+				: pasteAction(rigForKeys.ctx, {
+						tab: surfaceToken(rigForKeys.record),
+						selector: "#editor",
+						text: "private text",
+					}),
+			(error) =>
+				error.data?.reason === AUTH_REQUEST_REFUSAL_REASON &&
+				error.data?.action === "key",
+			`${method} refused key dispatch while prompt focused`,
+		);
+		assert.ok(
+			!rigForKeys.contents.debugger.commands.includes("Input.dispatchKeyEvent"),
+			`${method}: no Input.dispatchKeyEvent sent`,
+		);
+		assert.ok(
+			!rigForKeys.contents.debugger.commands.includes("Input.insertText"),
+			`${method}: no Input.insertText sent`,
+		);
+	}
 });
 
 test("S1-3 & R1-5: placeholders never latch continuation, throwing probes fail closed safely, and frame handles dedup in place", () => {

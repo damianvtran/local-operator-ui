@@ -1,0 +1,9 @@
+{
+	"ui.teamBridge.holdsApproveBatch.action": "모두 승인…",
+	"ui.teamBridge.holdsApproveBatch.confirm": "나열된 메시지를 전달할까요? (개수: {count}) 아래에 나열된 메시지만 포함되고 새로 도착한 메시지는 포함되지 않아요. 에이전트가 각 메시지를 읽고 그에 따라 행동할 수 있어요. 각 전달은 이 기기에 기록되며 되돌릴 수 없어요.",
+	"ui.teamBridge.holdsApproveBatch.submit": "나열된 메시지 전달 ({count})",
+	"ui.teamBridge.holdsApproveBatch.progress": "처리한 메시지: {total}개 중 {done}개.",
+	"ui.teamBridge.holdsApproveBatch.result": "이 기기에 기록됨: {succeeded}개. 확인 안 됨: {failed}개. 확인되지 않은 기록은 이 목록에 남아 있어요. 새로 도착한 메시지는 포함되지 않아요.",
+	"ui.teamBridge.holdsApproveBatch.retry": "실패한 메시지 다시 시도…",
+	"ui.teamBridge.holdsApproveBatch.recorded": "이 기기에 전달을 기록했어요."
+}

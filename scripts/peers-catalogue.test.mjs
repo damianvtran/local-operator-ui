@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { unlink, writeFile } from "node:fs/promises";
+import { after, test } from "node:test";
 import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+import React, { act } from "react";
 
 /*
  * THE PEERS-INCLUSIVE ANSWER, LANDED IN THE CANONICAL CATALOGUE.
@@ -49,6 +52,11 @@ const CONVERSATION_INPUT_STORE_RE =
 	/^@shared\/store\/conversation-input-store$/;
 const OPTIONAL_QUERY_CLIENT_RE = /^@shared\/hooks\/use-optional-query-client$/;
 const I18N_ENTRY = /^@shared\/i18n$/;
+const MESH_STORE_IMPORT_RE = /(?:^\.\/|mesh\/)mesh-store$/;
+const CANONICAL_STORE_ALIAS_RE = /^@shared\/store\/canonical-sessions-store$/;
+const DESKTOP_HOOKS_ALIAS_RE = /^@shared\/api\/local-operator\/desktop-hooks$/;
+const OTHER_SURFACES_STUB_RE =
+	/^@features\/(aida\/use-aida-(?:missed-messages|target)|browser\/hooks\/use-browser-attention|mesh\/mesh-approvals|notifications\/notifications-api)$|^@shared\/api\/local-operator\/profile-proposal-hooks$/;
 const ANY_MODULE_RE = /.*/;
 
 const bundle = await build({
@@ -60,6 +68,10 @@ const bundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
 	write: false,
 	plugins: [
 		{
@@ -111,10 +123,266 @@ export const desktopResult = request => globalThis.__canonicalRequest(request);`
 		},
 	],
 });
-const module = await import(
-	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+const storeBundlePath = new URL(
+	`./_peers-store-${process.pid}.mjs`,
+	import.meta.url,
 );
-const { useCanonicalSessionsStore: store, placementHeldIds } = module;
+await writeFile(storeBundlePath, bundle.outputFiles[0].text);
+let module;
+try {
+	module = await import(storeBundlePath.href);
+} finally {
+	await unlink(storeBundlePath).catch(() => undefined);
+}
+const {
+	useCanonicalSessionsStore: store,
+	placementHeldIds,
+	selectInitialCataloguePending,
+} = module;
+
+/*
+ * A THIRD BUNDLE for the real `PeersCatalogueSync` component and `useFleetAsks`,
+ * wired to the SAME canonical store module instance (via globalThis bridge) and
+ * a recording `./mesh-store` double so every startup gate transition is tested
+ * against real React effects and timers without needing a live daemon.
+ */
+globalThis.__peersSyncCanonicalStore = {
+	useCanonicalSessionsStore: store,
+	selectInitialCataloguePending,
+};
+globalThis.__peersSyncMeshCalls = {
+	membership: [],
+	peers: [],
+	networks: [],
+	sessions: [],
+	peersRefetches: 0,
+	networksRefetches: 0,
+	membershipValue: "member",
+};
+globalThis.__peersSyncCapabilities = {
+	data: {
+		desktop_available: true,
+		features: { peers: 1, session_catalogue: 2 },
+	},
+	isPending: false,
+};
+const syncBundle = await build({
+	stdin: {
+		contents: `
+			export {
+				PeersCatalogueSync,
+				PEERS_CATALOGUE_STARTUP_SAFETY_MS,
+				shouldWaitForLocalCatalogue,
+			} from "./src/renderer/src/features/mesh/peers-catalogue";
+			export {
+				shouldEnableSidebarAsks,
+				useFleetAsks,
+			} from "./src/renderer/src/features/chat/fleet-asks";
+			export { ChatDeviceNotice } from "./src/renderer/src/features/chat/device/chat-device-notice";
+			export { useChatDeviceStore } from "./src/renderer/src/features/chat/device/chat-device-store";
+			export { useOtherSurfacesAttention } from "./src/renderer/src/shared/components/navigation/use-other-surfaces-attention";
+			export { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+		`,
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	jsx: "automatic",
+	alias: {
+		"@shared": `${process.cwd()}/src/renderer/src/shared`,
+		"@features": `${process.cwd()}/src/renderer/src/features`,
+	},
+	banner: {
+		js: 'import { createRequire } from "node:module"; const require = createRequire(import.meta.url);',
+	},
+	write: false,
+	plugins: [
+		{
+			name: "peers-sync-fixture",
+			setup(builder) {
+				builder.onResolve({ filter: CANONICAL_STORE_ALIAS_RE }, () => ({
+					path: "canonical-store",
+					namespace: "sync-fixture",
+				}));
+				builder.onResolve({ filter: MESH_STORE_IMPORT_RE }, () => ({
+					path: "mesh-store",
+					namespace: "sync-fixture",
+				}));
+				builder.onResolve({ filter: DESKTOP_HOOKS_ALIAS_RE }, () => ({
+					path: "desktop-hooks",
+					namespace: "sync-fixture",
+				}));
+				builder.onResolve({ filter: OTHER_SURFACES_STUB_RE }, () => ({
+					path: "other-surfaces-stubs",
+					namespace: "sync-fixture",
+				}));
+				builder.onResolve({ filter: DESKTOP_API_IMPORT_RE }, () => ({
+					path: "desktop-api",
+					namespace: "sync-fixture",
+				}));
+				builder.onLoad(
+					{ filter: ANY_MODULE_RE, namespace: "sync-fixture" },
+					(args) => {
+						if (args.path === "canonical-store") {
+							return {
+								contents: `
+									export const useCanonicalSessionsStore = globalThis.__peersSyncCanonicalStore.useCanonicalSessionsStore;
+									export const selectInitialCataloguePending = globalThis.__peersSyncCanonicalStore.selectInitialCataloguePending;
+								`,
+								loader: "js",
+							};
+						}
+						if (args.path === "mesh-store") {
+							return {
+								contents: `
+									export function useMeshMembership(enabled) {
+										globalThis.__peersSyncMeshCalls.membership.push(Boolean(enabled));
+										return enabled ? globalThis.__peersSyncMeshCalls.membershipValue : "unknown";
+									}
+									export function useMeshPeers(enabled) {
+										globalThis.__peersSyncMeshCalls.peers.push(Boolean(enabled));
+										return {
+											data: undefined,
+											refetch: () => {
+												globalThis.__peersSyncMeshCalls.peersRefetches += 1;
+												return Promise.resolve();
+											},
+										};
+									}
+									export function useMeshNetworks(enabled) {
+										globalThis.__peersSyncMeshCalls.networks.push(Boolean(enabled));
+										return {
+											data: undefined,
+											refetch: () => {
+												globalThis.__peersSyncMeshCalls.networksRefetches += 1;
+												return Promise.resolve();
+											},
+										};
+									}
+									export function useMeshSessions(enabled) {
+										globalThis.__peersSyncMeshCalls.sessions.push(Boolean(enabled));
+										return { data: undefined };
+									}
+									export function useMeshTransfer() {
+										return { mutateAsync: async () => ({}) };
+									}
+									export const INVITE_ROLES = [];
+									export const useTransferPreflight = () => ({ data: undefined });
+								`,
+								loader: "js",
+							};
+						}
+						if (args.path === "desktop-hooks") {
+							return {
+								contents: `
+									export const desktopKeys = {
+										capabilities: ["desktop", "capabilities"],
+										settings: ["desktop", "settings"],
+									};
+									export function desktopFeatureState(capabilities, feature, minimumVersion = 1) {
+										if (!capabilities) return "unknown";
+										if (!capabilities.desktop_available) return "unpaired";
+										return (capabilities.features?.[feature] ?? 0) >= minimumVersion ? "enabled" : "below-version";
+									}
+									export function desktopFeatureEnabled(capabilities, feature, minimumVersion = 1) {
+										return desktopFeatureState(capabilities, feature, minimumVersion) === "enabled";
+									}
+									export function useDesktopCapabilities() {
+										return globalThis.__peersSyncCapabilities;
+									}
+								`,
+								loader: "js",
+							};
+						}
+						if (args.path === "other-surfaces-stubs") {
+							return {
+								contents: `
+									export const useAidaMissedMessages = () => 0;
+									export const useAidaTarget = () => ({ data: undefined });
+									export const useBrowserAttention = () => ({ count: 0 });
+									export const useMeshApprovals = () => ({ data: [] });
+									export const waitingApprovalCount = () => 0;
+									export const useNotificationsCount = () => ({ data: undefined });
+									export const useProfileProposals = () => ({ data: undefined });
+								`,
+								loader: "js",
+							};
+						}
+						return {
+							contents: `
+								export {
+									DESKTOP_REFUSAL_PLACEHOLDER,
+									DesktopControlError,
+									UserFacingError,
+									isDeadlineExceeded,
+									isServerUnreachable,
+									isServerUpdateStalledError,
+									isServerUpdatingError,
+									userFacingMessage,
+								} from ${JSON.stringify(
+									`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-api.ts`,
+								)};
+								export const desktopResult = (request) => globalThis.__canonicalRequest(request);
+							`,
+							loader: "js",
+							resolveDir: process.cwd(),
+						};
+					},
+				);
+			},
+		},
+	],
+});
+const syncBundlePath = new URL(
+	`./_peers-sync-${process.pid}.mjs`,
+	import.meta.url,
+);
+await writeFile(syncBundlePath, syncBundle.outputFiles[0].text);
+let syncMod;
+try {
+	syncMod = await import(syncBundlePath.href);
+} finally {
+	await unlink(syncBundlePath).catch(() => undefined);
+}
+const {
+	PeersCatalogueSync,
+	PEERS_CATALOGUE_STARTUP_SAFETY_MS,
+	shouldWaitForLocalCatalogue,
+	shouldEnableSidebarAsks,
+	useFleetAsks,
+	ChatDeviceNotice,
+	useChatDeviceStore,
+	useOtherSurfacesAttention,
+	QueryClient,
+	QueryClientProvider,
+} = syncMod;
+
+const dom = new JSDOM("<!doctype html><div id='root'></div>", {
+	url: "http://localhost/",
+});
+const prevGlobals = {
+	window: globalThis.window,
+	document: globalThis.document,
+	HTMLElement: globalThis.HTMLElement,
+	Element: globalThis.Element,
+	Node: globalThis.Node,
+	IS_REACT_ACT_ENVIRONMENT: globalThis.IS_REACT_ACT_ENVIRONMENT,
+};
+Object.assign(globalThis, {
+	window: dom.window,
+	document: dom.window.document,
+	HTMLElement: dom.window.HTMLElement,
+	Element: dom.window.Element,
+	Node: dom.window.Node,
+	IS_REACT_ACT_ENVIRONMENT: true,
+});
+const { createRoot } = await import("react-dom/client");
+after(() => {
+	dom.window.close();
+	Object.assign(globalThis, prevGlobals);
+});
 
 /*
  * A SECOND BUNDLE, the read's own normaliser: `mesh-types.ts` imports the
@@ -163,6 +431,8 @@ function reset() {
 		activeSessionId: null,
 		answerSeq: 0,
 		loading: false,
+		catalogueError: null,
+		catalogueTransportFailed: false,
 		truncated: false,
 		error: null,
 	});
@@ -658,4 +928,541 @@ test("a relay redial verdict softens link-down to reconnecting, then escalates",
 		},
 	});
 	assert.equal(store.getState().sessions[0].link_reconnecting, false);
+});
+
+test("selectInitialCataloguePending covers Frame-1, in-flight, empty success, populated success, routine refresh, and first-head failure", async () => {
+	reset();
+	// 1. Frame-1 mount before ChatSidebar's effect sets loading=true.
+	assert.equal(selectInitialCataloguePending(store.getState()), true);
+
+	// 2. First head read in flight (`loading=true`, `head.at=0`).
+	let releaseFirst;
+	answer = async () => {
+		await new Promise((resolve) => {
+			releaseFirst = resolve;
+		});
+		return { sessions: [], truncated: false };
+	};
+	const emptyFlight = store.getState().fetchSessions(50, false, "ensure");
+	assert.equal(store.getState().loading, true);
+	assert.equal(selectInitialCataloguePending(store.getState()), true);
+
+	// 3. Empty-store success commits `head.at > 0` and settles pending -> false.
+	releaseFirst();
+	await emptyFlight;
+	assert.ok(store.getState().head.at > 0);
+	assert.equal(store.getState().sessions.length, 0);
+	assert.equal(selectInitialCataloguePending(store.getState()), false);
+
+	// 4. Populated success commits `head.at > 0` and stays false during routine refreshes.
+	reset();
+	answer = async () => ({
+		sessions: [
+			{
+				id: "populated0001",
+				name: "Populated chat",
+				mtime: 100,
+			},
+		],
+		truncated: false,
+	});
+	await store.getState().fetchSessions(50, false, "refresh");
+	assert.ok(store.getState().head.at > 0);
+	assert.equal(selectInitialCataloguePending(store.getState()), false);
+
+	let releaseRoutine;
+	answer = async () => {
+		await new Promise((resolve) => {
+			releaseRoutine = resolve;
+		});
+		return { sessions: [], truncated: false };
+	};
+	const routineFlight = store.getState().fetchSessions(50, false, "refresh");
+	assert.equal(store.getState().loading, true);
+	assert.equal(
+		selectInitialCataloguePending(store.getState()),
+		false,
+		"routine refreshes after the first head must not re-engage the startup gate",
+	);
+	releaseRoutine();
+	await routineFlight;
+
+	// 5. Failed first head sets `catalogueError !== null` and settles pending -> false.
+	reset();
+	answer = async () => {
+		throw new Error("catalogue unavailable");
+	};
+	await store.getState().fetchSessions(50, false, "refresh");
+	assert.equal(store.getState().head.at, 0);
+	assert.ok(store.getState().catalogueError);
+	assert.equal(selectInitialCataloguePending(store.getState()), false);
+});
+
+test("PeersCatalogueSync gates all 3 ambient mesh hooks until initial catalogue settles, honors waitForLocalCatalogue=false, and fires safety valve", async (t) => {
+	assert.equal(PEERS_CATALOGUE_STARTUP_SAFETY_MS, 5_000);
+	assert.equal(
+		shouldWaitForLocalCatalogue({
+			waitForLocalCatalogue: true,
+			initialPending: true,
+			safetyExpired: false,
+		}),
+		true,
+	);
+	assert.equal(
+		shouldWaitForLocalCatalogue({
+			waitForLocalCatalogue: false,
+			initialPending: true,
+			safetyExpired: false,
+		}),
+		false,
+	);
+	assert.equal(
+		shouldWaitForLocalCatalogue({
+			waitForLocalCatalogue: true,
+			initialPending: true,
+			safetyExpired: true,
+		}),
+		false,
+	);
+
+	const clearMeshCalls = () => {
+		globalThis.__peersSyncMeshCalls.membership.length = 0;
+		globalThis.__peersSyncMeshCalls.peers.length = 0;
+		globalThis.__peersSyncMeshCalls.sessions.length = 0;
+		globalThis.__peersSyncMeshCalls.membershipValue = "member";
+	};
+
+	const container = dom.window.document.createElement("div");
+	dom.window.document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+	});
+
+	// Frame-1 startup: head.at=0, loading=false -> all 3 mesh hooks suppressed.
+	reset();
+	clearMeshCalls();
+	await act(async () => {
+		root.render(
+			React.createElement(PeersCatalogueSync, {
+				enabled: true,
+				waitForLocalCatalogue: true,
+				startupSafetyMs: 40,
+			}),
+		);
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), false);
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), false);
+	assert.equal(globalThis.__peersSyncMeshCalls.sessions.at(-1), false);
+
+	// While local head is actively loading, safety timer is cleared and mesh stays gated.
+	await act(async () => {
+		store.setState({ loading: true });
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 65));
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), false);
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), false);
+	assert.equal(globalThis.__peersSyncMeshCalls.sessions.at(-1), false);
+
+	// First local head commits -> all 3 ambient mesh hooks release immediately.
+	await act(async () => {
+		store.setState({
+			loading: false,
+			head: { ...store.getState().head, at: 1 },
+		});
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.sessions.at(-1), true);
+
+	// Routine refresh (`loading=true` with `head.at > 0`) keeps mesh running.
+	await act(async () => {
+		store.setState({ loading: true });
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.sessions.at(-1), true);
+
+	// Failed first head (`catalogueError !== null`) also releases all 3 mesh hooks.
+	await act(async () => root.render(null));
+	reset();
+	clearMeshCalls();
+	await act(async () => {
+		root.render(
+			React.createElement(PeersCatalogueSync, {
+				enabled: true,
+				waitForLocalCatalogue: true,
+				startupSafetyMs: 5_000,
+			}),
+		);
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), false);
+	await act(async () => {
+		store.setState({ catalogueError: "daemon unreachable" });
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.sessions.at(-1), true);
+
+	// Older backend (`waitForLocalCatalogue=false`) never waits on Frame 1.
+	await act(async () => root.render(null));
+	reset();
+	clearMeshCalls();
+	await act(async () => {
+		root.render(
+			React.createElement(PeersCatalogueSync, {
+				enabled: true,
+				waitForLocalCatalogue: false,
+			}),
+		);
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.sessions.at(-1), true);
+
+	// Standalone route with no ChatSidebar (`head.at=0, loading=false`): safety
+	// valve fires after `startupSafetyMs` and releases all 3 mesh hooks.
+	await act(async () => root.render(null));
+	reset();
+	clearMeshCalls();
+	await act(async () => {
+		root.render(
+			React.createElement(PeersCatalogueSync, {
+				enabled: true,
+				waitForLocalCatalogue: true,
+				startupSafetyMs: 30,
+			}),
+		);
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), false);
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 60));
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.membership.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.sessions.at(-1), true);
+});
+
+test("useFleetAsks honors optional enabled flag so startup can defer asks.list until initial catalogue settles", async (t) => {
+	reset();
+	answer = async (request) => {
+		if (request.op === "asks.list") return { asks: [] };
+		return { sessions: [], truncated: false };
+	};
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const Harness = ({ enabled }) => {
+		const asks = useFleetAsks(enabled);
+		return React.createElement(
+			"span",
+			{ "data-asks-count": "true" },
+			asks.rows === null ? "pending" : String(asks.rows.length),
+		);
+	};
+	const container = dom.window.document.createElement("div");
+	dom.window.document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		client.clear();
+	});
+
+	await act(async () => {
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(Harness, { enabled: false }),
+			),
+		);
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	});
+	assert.equal(
+		calls.filter((req) => req.op === "asks.list").length,
+		0,
+		"asks.list must not fire while enabled=false",
+	);
+
+	await act(async () => {
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(Harness, { enabled: true }),
+			),
+		);
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	});
+	assert.equal(
+		calls.filter((req) => req.op === "asks.list").length,
+		1,
+		"asks.list fires once enabled transitions to true",
+	);
+	assert.equal(container.querySelector("[data-asks-count]").textContent, "0");
+});
+
+test("shouldEnableSidebarAsks holds asks.list on Frame 1 before capabilities resolve and releases on settle, error, or below-version", async (t) => {
+	reset();
+	answer = async (request) => {
+		if (request.op === "asks.list") return { asks: [] };
+		return { sessions: [], truncated: false };
+	};
+	// Pure startup transitions:
+	assert.equal(
+		shouldEnableSidebarAsks({
+			catalogueState: "unknown",
+			capabilitiesPending: true,
+			initialPending: false,
+		}),
+		false,
+		"Frame 1 before capabilities resolves must hold asks.list",
+	);
+	assert.equal(
+		shouldEnableSidebarAsks({
+			catalogueState: "enabled",
+			capabilitiesPending: false,
+			initialPending: true,
+		}),
+		false,
+		"once capabilities resolves with session_catalogue v2, hold until initial head settles",
+	);
+	assert.equal(
+		shouldEnableSidebarAsks({
+			catalogueState: "enabled",
+			capabilitiesPending: false,
+			initialPending: false,
+		}),
+		true,
+		"initial local head settled -> release asks.list",
+	);
+	assert.equal(
+		shouldEnableSidebarAsks({
+			catalogueState: "unknown",
+			capabilitiesPending: false,
+			initialPending: false,
+		}),
+		true,
+		"capabilities fetch error -> release asks.list immediately",
+	);
+	assert.equal(
+		shouldEnableSidebarAsks({
+			catalogueState: "below-version",
+			capabilitiesPending: false,
+			initialPending: false,
+		}),
+		true,
+		"older backend without session_catalogue v2 -> release asks.list immediately",
+	);
+	assert.equal(
+		shouldEnableSidebarAsks({
+			catalogueState: "unpaired",
+			capabilitiesPending: false,
+			initialPending: false,
+		}),
+		true,
+		"unpaired desktop -> do not wedge asks.list gate",
+	);
+
+	// Drive real useFleetAsks across pre-capabilities -> ready+pending -> settled.
+	const client = new QueryClient({
+		defaultOptions: { queries: { retry: false, gcTime: 0 } },
+	});
+	const Harness = ({ catalogueState, capabilitiesPending }) => {
+		const initialPending = store(
+			(s) => catalogueState === "enabled" && selectInitialCataloguePending(s),
+		);
+		useFleetAsks(
+			shouldEnableSidebarAsks({
+				catalogueState,
+				capabilitiesPending,
+				initialPending,
+			}),
+		);
+		return null;
+	};
+	const container = dom.window.document.createElement("div");
+	dom.window.document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		client.clear();
+	});
+
+	await act(async () => {
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(Harness, {
+					catalogueState: "unknown",
+					capabilitiesPending: true,
+				}),
+			),
+		);
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	});
+	assert.equal(
+		calls.filter((req) => req.op === "asks.list").length,
+		0,
+		"no asks.list while capabilities is pending",
+	);
+
+	await act(async () => {
+		root.render(
+			React.createElement(
+				QueryClientProvider,
+				{ client },
+				React.createElement(Harness, {
+					catalogueState: "enabled",
+					capabilitiesPending: false,
+				}),
+			),
+		);
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 10));
+	});
+	assert.equal(
+		calls.filter((req) => req.op === "asks.list").length,
+		0,
+		"still no asks.list once capabilities resolves while head.at === 0",
+	);
+
+	await act(async () => {
+		store.setState({ head: { ...store.getState().head, at: 1 } });
+	});
+	await act(async () => {
+		await new Promise((resolve) => setTimeout(resolve, 20));
+	});
+	assert.equal(
+		calls.filter((req) => req.op === "asks.list").length,
+		1,
+		"asks.list fires once initial local head settles",
+	);
+});
+
+test("ChatDeviceNotice disables mesh reads when no move notice is active and enables them with Check again when active", async (t) => {
+	reset();
+	useChatDeviceStore.setState({ moves: {} });
+	globalThis.__peersSyncMeshCalls.peers.length = 0;
+	globalThis.__peersSyncMeshCalls.networks.length = 0;
+	globalThis.__peersSyncMeshCalls.peersRefetches = 0;
+	globalThis.__peersSyncMeshCalls.networksRefetches = 0;
+
+	const container = dom.window.document.createElement("div");
+	dom.window.document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+		useChatDeviceStore.setState({ moves: {} });
+	});
+
+	// Cold open / ordinary chat without an active move: both mesh reads disabled.
+	await act(async () => {
+		root.render(React.createElement(ChatDeviceNotice, { sessionId: "s1" }));
+	});
+	assert.equal(container.innerHTML, "");
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), false);
+	assert.equal(globalThis.__peersSyncMeshCalls.networks.at(-1), false);
+
+	// Active refused move notice: both mesh reads enable and Check again refetches.
+	await act(async () => {
+		useChatDeviceStore.getState().refuseMove("s1", {
+			from: "local",
+			to: "d_peer",
+			name: "build-box",
+			keep: false,
+			canWait: false,
+			plan: null,
+			refusal: {
+				code: "unreachable",
+				sentence: "Peer unreachable",
+				unconfirmed: false,
+			},
+		});
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.peers.at(-1), true);
+	assert.equal(globalThis.__peersSyncMeshCalls.networks.at(-1), true);
+	const buttons = [...container.querySelectorAll("button")];
+	const recheckBtn = buttons.find((btn) =>
+		btn.textContent?.toLowerCase().includes("check"),
+	);
+	assert.ok(recheckBtn, "refused notice renders Check again button");
+	await act(async () => {
+		recheckBtn.click();
+	});
+	assert.equal(globalThis.__peersSyncMeshCalls.peersRefetches, 1);
+	assert.equal(globalThis.__peersSyncMeshCalls.networksRefetches, 1);
+});
+
+test("useOtherSurfacesAttention gates useMeshMembership behind initial catalogue settlement", async (t) => {
+	reset();
+	globalThis.__peersSyncMeshCalls.membership.length = 0;
+	globalThis.__peersSyncCapabilities = {
+		data: {
+			desktop_available: true,
+			features: { peers: 1, session_catalogue: 2 },
+		},
+		isPending: false,
+	};
+
+	const Harness = () => {
+		useOtherSurfacesAttention();
+		return null;
+	};
+	const container = dom.window.document.createElement("div");
+	dom.window.document.body.append(container);
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(async () => root.unmount());
+		container.remove();
+	});
+
+	await act(async () => {
+		root.render(React.createElement(Harness));
+	});
+	assert.equal(
+		globalThis.__peersSyncMeshCalls.membership.at(-1),
+		false,
+		"useOtherSurfacesAttention holds useMeshMembership while head.at === 0",
+	);
+
+	await act(async () => {
+		store.setState({ head: { ...store.getState().head, at: 1 } });
+	});
+	assert.equal(
+		globalThis.__peersSyncMeshCalls.membership.at(-1),
+		true,
+		"useOtherSurfacesAttention releases useMeshMembership once initial head commits",
+	);
+
+	// Older backend without session_catalogue v2 releases immediately even at head.at === 0.
+	await act(async () => root.render(null));
+	reset();
+	globalThis.__peersSyncMeshCalls.membership.length = 0;
+	globalThis.__peersSyncCapabilities = {
+		data: { desktop_available: true, features: { peers: 1 } },
+		isPending: false,
+	};
+	await act(async () => {
+		root.render(React.createElement(Harness));
+	});
+	assert.equal(
+		globalThis.__peersSyncMeshCalls.membership.at(-1),
+		true,
+		"older backend without session_catalogue v2 never waits",
+	);
 });

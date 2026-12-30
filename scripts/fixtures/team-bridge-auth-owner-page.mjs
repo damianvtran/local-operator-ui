@@ -402,6 +402,9 @@ function deferred() {
  *   statusState - the runtime's `state` ("ready" by default); with
  *   statusError   `statusError` ({ code }) it models a refused verdict such as
  *                 `unavailable` or a throttled `rate_limited` one.
+ *   statusFor     `(request) => response` replaces the status answer outright,
+ *                 e.g. a 503 transport refusal so a cached answer's background
+ *                 refetch fails while its data stays in cache.
  *   sendMentions- advertises `team_bridge_send_mentions`, so the composer's
  *                 @-mentions are serialised onto the wire (off by default).
  *   attachments - advertises the hub's image capability and answers the
@@ -487,6 +490,9 @@ async function mount({
 		statusGate,
 		statusState,
 		statusError,
+		// `(request) => response` answers `team_bridge.status` when set, so a
+		// suite can fail a refetch while a seeded answer stays in cache.
+		statusFor: null,
 		listGate: null,
 		historyGate: null,
 		// Holds the account unread read so a test can observe the refreshing state.
@@ -625,6 +631,7 @@ async function mount({
 						});
 					case "team_bridge.status":
 						if (fixture.statusGate) await fixture.statusGate.promise;
+						if (fixture.statusFor) return fixture.statusFor(request);
 						return reply({
 							capability: 1,
 							state: fixture.statusState,

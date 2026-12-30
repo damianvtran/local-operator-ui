@@ -35,6 +35,7 @@ export const ACTUATING_METHODS: ReadonlySet<string> = new Set([
 	"click",
 	"type",
 	"press",
+	"paste",
 	"select",
 	"setvalue",
 	"hover",

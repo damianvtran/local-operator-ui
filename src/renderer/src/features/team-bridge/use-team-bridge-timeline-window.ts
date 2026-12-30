@@ -136,12 +136,20 @@ export function useTimelineWindow({
 	const anchor = useRef<(WindowAnchor & { atBottom: boolean }) | null>(null);
 	const previousLayout = useRef<WindowLayout | null>(null);
 	const [measuredVersion, setMeasuredVersion] = useState(0);
-	const [scroll, setScroll] = useState({ top: 0, height: 0 });
-	/* What is already in `scroll`, so a repeated observation of the same geometry
-	   is not a state update. Without this, every scroll frame and every resize
-	   notification re-renders the list even when nothing moved - which is the
-	   shape of a feedback loop once anything else writes the scroll position. */
+	const [, setScroll] = useState({ top: 0, height: 0 });
+	/* Latest observed scroll geometry, kept in a ref so scrolling within the
+	   same mounted range and sticky day does not trigger 60-120fps React
+	   re-renders while still keeping any subsequent render accurate. */
 	const committed = useRef({ top: 0, height: 0 });
+	const entriesRef = useRef(entries);
+	entriesRef.current = entries;
+	const layoutRef = useRef<WindowLayout | null>(null);
+	const renderedWindowRef = useRef<{
+		start: number;
+		end: number;
+		stickyDayKey: string | null;
+		hasHeight: boolean;
+	}>({ start: 0, end: 0, stickyDayKey: null, hasHeight: false });
 	/* The burst counter behind LAYOUT_BURST_BUDGET. Reset by a macrotask, which
 	   only runs once React has finished the synchronous cascade it belongs to. */
 	const burst = useRef({ writes: 0, resetPending: false });
@@ -175,6 +183,26 @@ export function useTimelineWindow({
 			if (committed.current.top === top && committed.current.height === height)
 				return;
 			committed.current = { top, height };
+			const currentLayout = layoutRef.current;
+			if (currentLayout !== null) {
+				const prev = renderedWindowRef.current;
+				const nextHasHeight = height > 0;
+				const nextRange = windowRange(
+					currentLayout,
+					height === 0 ? currentLayout.total : top,
+					height,
+				);
+				const nextStickyKey =
+					stickyDayAt(entriesRef.current, currentLayout, top)?.key ?? null;
+				if (
+					prev.hasHeight === nextHasHeight &&
+					prev.start === nextRange.start &&
+					prev.end === nextRange.end &&
+					prev.stickyDayKey === nextStickyKey
+				) {
+					return;
+				}
+			}
 			if (withinBurst()) {
 				setScroll({ top, height });
 				return;
@@ -243,20 +271,27 @@ export function useTimelineWindow({
 	 * tail mounted, `scrollHeight` already describes the whole strip and
 	 * `use-stick-to-bottom` puts the reader at the bottom in its first effect.
 	 */
+	const viewTop = committed.current.top;
+	const viewHeight = committed.current.height;
 	const range = active
-		? windowRange(
-				layout,
-				scroll.height === 0 ? layout.total : scroll.top,
-				scroll.height,
-			)
+		? windowRange(layout, viewHeight === 0 ? layout.total : viewTop, viewHeight)
 		: { start: 0, end: entries.length };
 	const spacers = active
 		? windowSpacers(layout, range)
 		: { before: 0, after: 0 };
+	/* The pill's day is the first visible item's day (`stickyDayAt`), read from
+	   the same scroll signal the window is cut from. Off with the window: an
+	   unwindowed list still has per-day sticky pills of its own. */
+	const stickyDay = active ? stickyDayAt(entries, layout, viewTop) : null;
+	renderedWindowRef.current = {
+		start: range.start,
+		end: range.end,
+		stickyDayKey: stickyDay?.key ?? null,
+		hasHeight: viewHeight > 0,
+	};
 
 	// Live copies for the scroll handler: rebinding the listener on every layout
 	// would drop scroll events during a page load, which is exactly when they matter.
-	const layoutRef = useRef(layout);
 	layoutRef.current = layout;
 	const onLoadRef = useRef(onLoadOlder);
 	onLoadRef.current = onLoadOlder;
@@ -289,14 +324,16 @@ export function useTimelineWindow({
 				const top = element.scrollTop;
 				const height = element.clientHeight;
 				commitScroll(top, height);
-				anchor.current = paintAnchor(element, layoutRef.current, top);
+				const currentLayout = layoutRef.current;
+				if (currentLayout === null) return;
+				anchor.current = paintAnchor(element, currentLayout, top);
 				const load = onLoadRef.current;
 				if (
 					load !== undefined &&
 					nearHistoryEdge({
 						scrollTop: top,
 						viewportHeight: height,
-						firstVisible: firstVisibleIndex(layoutRef.current, top),
+						firstVisible: firstVisibleIndex(currentLayout, top),
 						hasOlder: hasOlderRef.current,
 						loading: loadingRef.current,
 					})
@@ -485,10 +522,6 @@ export function useTimelineWindow({
 		anchor.current = paintAnchor(element, layout, element.scrollTop);
 	}, [active, commitScroll, entries.length, layout, range.start, range.end]);
 
-	/* The pill's day is the first visible item's day (`stickyDayAt`), read from
-	   the same `scroll` state the window is cut from. Off with the window: an
-	   unwindowed list still has per-day sticky pills of its own. */
-	const stickyDay = active ? stickyDayAt(entries, layout, scroll.top) : null;
 	return { layout, range, spacers, stickyDay };
 }
 

@@ -229,19 +229,69 @@ export function speakGateOffersSetup(gate: SpeakGate): boolean {
  */
 const SpeechGateContext = createContext<SpeakGate | null>(null);
 
+type SpeechBindingScopeValue = {
+	readonly scopeId: string | null;
+	readonly binding: string | null;
+};
+
+const SpeechBindingContext = createContext<SpeechBindingScopeValue | null>(
+	null,
+);
+
+/**
+ * Hoists `useSpeechBindingFor(conversationId)` once per pane so rows inside a
+ * `SpeechGateScope` do not install 60–100 redundant Zustand selectors over
+ * `canonicalSessionsStore.sessions`.
+ */
+const SpeechBindingScope = ({
+	conversationId,
+	children,
+}: {
+	conversationId: string | null;
+	children: ReactNode;
+}) => {
+	const binding = useSpeechBindingFor(conversationId);
+	const value = useMemo<SpeechBindingScopeValue>(
+		() => ({ scopeId: conversationId, binding }),
+		[conversationId, binding],
+	);
+	return (
+		<SpeechBindingContext.Provider value={value}>
+			{children}
+		</SpeechBindingContext.Provider>
+	);
+};
+
 /**
  * Runs the credential probe once for every Speak control rendered beneath it.
+ * When `conversationId` is passed (including `null`), also hoists the session
+ * speech-binding lookup once for the subtree: passing `conversationId` scopes
+ * every descendant `useSpeakBinding` call to that single conversation ID, so
+ * multi-session surfaces must omit `conversationId` (and must not nest controls
+ * for another session ID inside a `conversationId`-scoped provider).
  *
  * The provided value is NEVER `null` - that is the invariant `useSpeechGate`
  * relies on (see there). The probe already returns one object per answer
  * (`use-credentials.ts`, C1), so the value is stable across renders that do
  * not change the answer and a memoised row is not re-rendered by it.
  */
-export const SpeechGateScope = ({ children }: { children: ReactNode }) => {
+export const SpeechGateScope = ({
+	conversationId,
+	children,
+}: {
+	conversationId?: string | null;
+	children: ReactNode;
+}) => {
 	const value = useOwnSpeakGate();
 	return (
 		<SpeechGateContext.Provider value={value}>
-			{children}
+			{conversationId !== undefined ? (
+				<SpeechBindingScope conversationId={conversationId}>
+					{children}
+				</SpeechBindingScope>
+			) : (
+				children
+			)}
 		</SpeechGateContext.Provider>
 	);
 };
@@ -290,7 +340,15 @@ function useOwnSpeakGate(): SpeakGate {
  * hook so no surface can forget the gate.
  */
 export function useSpeakBinding(scopeId: string | null): string | null {
-	const binding = useSpeechBindingFor(scopeId);
+	const scoped = useContext(SpeechBindingContext);
+	// Structural context presence keeps hook order invariant per mounted
+	// component instance (same invariant as `useSpeechGate` above).
+	const binding =
+		scoped !== null
+			? scopeId !== null && scoped.scopeId === scopeId
+				? scoped.binding
+				: null
+			: useSpeechBindingFor(scopeId);
 	const { canUseRadientSpeech } = useSpeechGate();
 	return canUseRadientSpeech ? binding : null;
 }

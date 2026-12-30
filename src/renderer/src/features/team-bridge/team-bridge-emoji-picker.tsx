@@ -74,7 +74,7 @@ function TeamBridgeEmojiPickerBody({
 	const [query, setQuery] = useState(initialQuery);
 	const [group, setGroup] = useState<number | null>(null);
 	const [active, setActive] = useState(0);
-	const [top, setTop] = useState(0);
+	const [scrollRow, setScrollRow] = useState(0);
 	const scroll = useRef<HTMLDivElement>(null);
 	const grid = useRef<HTMLTableElement>(null);
 	// Keep the full wire corpus, but only offer glyphs this renderer actually paints. The
@@ -128,10 +128,10 @@ function TeamBridgeEmojiPickerBody({
 	};
 	const reset = () => {
 		setActive(0);
-		setTop(0);
+		setScrollRow(0);
 		if (scroll.current) scroll.current.scrollTop = 0;
 	};
-	const startRow = Math.max(0, Math.floor(top / CELL) - 1);
+	const startRow = Math.max(0, scrollRow - 1);
 	const endRow = Math.min(
 		Math.ceil(entries.length / COLUMNS),
 		startRow + Math.ceil(HEIGHT / CELL) + 3,
@@ -238,7 +238,9 @@ function TeamBridgeEmojiPickerBody({
 				ref={scroll}
 				className="min-h-0 flex-shrink overflow-y-auto rounded bg-surface"
 				style={{ height: HEIGHT }}
-				onScroll={(event) => setTop(event.currentTarget.scrollTop)}
+				onScroll={(event) =>
+					setScrollRow(Math.floor(event.currentTarget.scrollTop / CELL))
+				}
 			>
 				{!entries.length && !probing ? (
 					<p className="p-4 text-ink-muted">
@@ -274,8 +276,11 @@ function TeamBridgeEmojiPickerBody({
 										?.focus(),
 								);
 								const rowTop = Math.floor(next / COLUMNS) * CELL;
-								if (scroll.current && (rowTop < top || rowTop >= top + HEIGHT))
-									scroll.current.scrollTop = Math.max(0, rowTop - HEIGHT / 2);
+								if (scroll.current) {
+									const viewTop = scroll.current.scrollTop;
+									if (rowTop < viewTop || rowTop >= viewTop + HEIGHT)
+										scroll.current.scrollTop = Math.max(0, rowTop - HEIGHT / 2);
+								}
 							} else if (event.key === "Enter" || event.key === " ") {
 								event.preventDefault();
 								select(entries[active].emoji);

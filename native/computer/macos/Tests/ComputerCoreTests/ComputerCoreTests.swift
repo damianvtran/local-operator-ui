@@ -3515,16 +3515,12 @@ struct ComputerCoreTests {
 
     // MARK: - Wave C Hardware Security, Full Input, FocusEpoch, HFR Ring Buffer & Lease Update
 
-    @Test("Wave C: Secure Input visual refusal (single-shot + mid-stream ring wipe) and F21-F24 rejection")
-    func waveCSecureInputVisualRefusalAndKeyRejection() async throws {
-        // 1. Single-shot visual capture MUST refuse when Secure Input is active (P0 fix).
+    @Test("Wave C: Secure Input never refuses visual capture or stream frames, and F21-F24 rejection")
+    func waveCSecureInputVisualCaptureAndKeyRejection() async throws {
+        // 1. Single-shot visual capture is read-only and never Secure-Event-Input gated: only
+        //    the OS Screen Recording permission check (or a missing window) may refuse here.
         let policy = PolicyEngine()
-        let secureActive = LockedBoolBox(true)
-        let captureEngine = ScreenCaptureEngine(
-            policy: policy,
-            focusEpoch: FocusEpochTracker(),
-            secureInputProvider: { secureActive.get() }
-        )
+        let captureEngine = ScreenCaptureEngine(policy: policy, focusEpoch: FocusEpochTracker())
         let target = Target(appId: "com.apple.TextEdit", windowId: "w1")
         do {
             _ = try await captureEngine.captureSingleFrame(
@@ -3534,58 +3530,18 @@ struct ComputerCoreTests {
                 scale: nil
             )
         } catch let err as ComputerAPIError {
-            // Secure Input no longer blocks screenshots globally: only the OS Screen
-            // Recording permission check (or a missing window) may refuse here.
             #expect(err.code != "secure_input_active")
             #expect(err.code != "policy_denied")
         }
 
-        // 2. Mid-stream Secure Input activation wipes ring buffer, increments droppedSecureInput, and triggers stop.
-        let ring = HFRFrameRingBuffer(maxMemoryBytes: 64 * 1024 * 1024)
-        ring.configure(config: CaptureStreamConfig(enabled: true, targetFps: 30, maxEdge: 640, format: "jpeg", jpegQuality: 0.78, ringCapacity: 10))
-        let pb = try makeTestPixelBuffer(width: 128, height: 128, r: 40, g: 120, b: 200)
-        let geom = FrameGeometry(
-            native: try FrameSize(width: 128, height: 128),
-            modelVisible: try FrameSize(width: 128, height: 128),
-            captureBounds: Rect(x: 0, y: 0, width: 128, height: 128)
-        )
-        let seq1 = ring.push(
-            pixelBuffer: pb,
-            ptsNs: 1_000_000,
-            wallTs: 100.0,
-            target: target,
-            geometry: geom,
-            captureBounds: Rect(x: 0, y: 0, width: 128, height: 128)
-        )
-        #expect(seq1 == 1)
-        #expect(ring.slotCount == 1)
-        #expect(ring.currentRingBytes > 0)
-
-        let stopCalled = LockedBoolBox(false)
+        // 2. A focused secure field elsewhere never stops or wipes a read-only stream: frames
+        //    keep ingesting into the ring buffer while Secure Event Input is active.
         captureEngine.ringBuffer.configure(config: CaptureStreamConfig(enabled: true, targetFps: 30, maxEdge: 640, ringCapacity: 10))
-        _ = captureEngine.ringBuffer.push(
-            pixelBuffer: pb,
-            ptsNs: 2_000_000,
-            wallTs: 100.1,
-            target: target,
-            geometry: geom,
-            captureBounds: Rect(x: 0, y: 0, width: 128, height: 128)
-        )
-        #expect(captureEngine.ringBuffer.slotCount == 1)
-        let accepted = captureEngine.ingestStreamSampleForTesting(
-            pixelBuffer: pb,
-            ptsNs: 3_000_000,
-            wallTs: 100.2,
-            target: target,
-            geometry: geom,
-            captureBounds: Rect(x: 0, y: 0, width: 128, height: 128),
-            onSecureStop: { stopCalled.set(true) }
-        )
-        #expect(accepted == false)
-        #expect(stopCalled.get() == true)
-        #expect(captureEngine.ringBuffer.slotCount == 0, "Secure Input must wipe HFR ring buffer")
-        #expect(captureEngine.ringBuffer.currentRingBytes == 0)
-        #expect(captureEngine.ringBuffer.telemetrySnapshot().droppedSecureInput == 1)
+        let pb = try makeTestPixelBuffer(width: 128, height: 128, r: 40, g: 120, b: 200)
+        captureEngine.ingestStreamPixelBuffer(pb, ptsNs: 1_000_000)
+        captureEngine.ingestStreamPixelBuffer(pb, ptsNs: 2_000_000)
+        #expect(captureEngine.ringBuffer.slotCount == 2, "Secure Input must never wipe or drop HFR stream frames")
+        #expect(captureEngine.ringBuffer.telemetrySnapshot().droppedSecureInput == 0)
 
         // 3. F21-F24 rejected with HTTP 400 unsupported_key; F1-F20 still accepted.
         for unsupported in ["f21", "F22", "f23", "F24"] {

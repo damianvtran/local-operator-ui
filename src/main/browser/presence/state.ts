@@ -231,6 +231,7 @@ export function presentationFor(
 				lingerMs: LINGER_CLICK_MS,
 			};
 		case "type":
+		case "paste":
 		case "setvalue":
 			return {
 				phase: "typing",

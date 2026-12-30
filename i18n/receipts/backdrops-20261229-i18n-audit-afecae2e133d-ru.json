@@ -1,0 +1,38 @@
+{
+	"auditor": "i18n-auditor",
+	"instance": "backdrops-20261229-i18n-audit-afecae2e133d-ru",
+	"model": "GPT-6",
+	"session": "/root/i18n_audit",
+	"fallback": null,
+	"date": "2026-12-29",
+	"translator": {
+		"agent": "i18n-translator",
+		"session": "/root/translation",
+		"model": "GPT-6",
+		"fallback": null,
+		"date": "2026-12-29"
+	},
+	"independent": true,
+	"locale": "ru",
+	"namespace": "ui.backdrops",
+	"status": "passed",
+	"findings": [],
+	"source": "src/i18n/catalogues/en/ui.backdrops.json",
+	"target": "src/i18n/catalogues/ru/ui.backdrops.json",
+	"context": "src/i18n/catalogues/en/ui.backdrops.context.json",
+	"sha256": {
+		"en": "8a3393b93871ed6bc8b2d0e453f84b565aaf0a02b93200e48125c5e73968d532",
+		"ru": "afecae2e133df17d0571be547b6eab5d15966db2bc42b58e57ef953f9ee3d277"
+	},
+	"context_sha256": "a8dd33d2db671db937a2344220aeb7554a8a3d535cef8b76f2f3c536fbb5e98b",
+	"references": {
+		"core": "a5e49e4e39765a5b76f756651fcb2a78175402ae",
+		"glossary": "i18n/glossary.md",
+		"style": "i18n/style-guides/ru.md",
+		"glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+		"style_sha256": "f20e1cafaf70578c17ce072c71725628808d228e4be5604329f8da30386f1fb5"
+	},
+	"scope": "All 29 new background labels, controls, instructions, errors and chat actions. Compared against English and context.",
+	"review": "Impersonal status, infinitive actions, natural case agreement and local opacity wording.",
+	"checks": "Scoped desktop generator and independent key, ICU, identifier, format, range and bidi checks passed. No declared cell limits. Visual fit outside this language audit."
+}

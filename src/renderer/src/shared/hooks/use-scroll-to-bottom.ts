@@ -9,8 +9,9 @@ import {
 	useCallback,
 	useEffect,
 	useLayoutEffect,
+	useMemo,
 	useRef,
-	useState,
+	useSyncExternalStore,
 } from "react";
 import {
 	browserTailScrollEnv,
@@ -37,7 +38,51 @@ export type ScrollToBottomOptions = {
 	activity?: ActivityFingerprint;
 };
 
-export const useScrollToBottom = (
+export type ScrollToBottomSnapshot = {
+	readonly isFarFromBottom: boolean;
+	readonly hasNewActivity: boolean;
+};
+
+/**
+ * Tiny ref-backed subscription store for the jump-to-latest button state.
+ *
+ * Keeps `isFarFromBottom` and `hasNewActivity` flips out of high-cost ancestor
+ * components (`SessionPanel` -> `ChatContent` -> `MessageInput`): crossing the
+ * 24px tail threshold notifies only the subscribed button wrapper instead of
+ * re-rendering the entire page and composer tree.
+ */
+export type ScrollToBottomStore = {
+	subscribe: (listener: () => void) => () => void;
+	getSnapshot: () => ScrollToBottomSnapshot;
+};
+
+const EMPTY_SCROLL_TO_BOTTOM_SNAPSHOT: ScrollToBottomSnapshot = {
+	isFarFromBottom: false,
+	hasNewActivity: false,
+};
+
+const noopSubscribe = () => () => {};
+const getEmptyScrollToBottomSnapshot = () => EMPTY_SCROLL_TO_BOTTOM_SNAPSHOT;
+
+/**
+ * Subscribe to a `ScrollToBottomStore` snapshot. When `store` is omitted,
+ * returns a stable empty snapshot without subscribing.
+ */
+export const useScrollToBottomSnapshot = (
+	store?: ScrollToBottomStore | null,
+): ScrollToBottomSnapshot =>
+	useSyncExternalStore(
+		store ? store.subscribe : noopSubscribe,
+		store ? store.getSnapshot : getEmptyScrollToBottomSnapshot,
+		store ? store.getSnapshot : getEmptyScrollToBottomSnapshot,
+	);
+
+/**
+ * Owns scroll-to-tail flights and publishes `{ isFarFromBottom, hasNewActivity }`
+ * through a stable ref-backed `store` without triggering React state renders
+ * in the calling component when the reader crosses the tail threshold.
+ */
+export const useScrollToBottomController = (
 	externalContainerRef?: React.RefObject<HTMLDivElement>,
 	options: ScrollToBottomOptions = {},
 ) => {
@@ -45,8 +90,40 @@ export const useScrollToBottom = (
 	const internalContainerRef = useRef<HTMLDivElement | null>(null);
 	const containerRef = externalContainerRef || internalContainerRef;
 
-	const [isFarFromBottom, setIsFarFromBottom] = useState(false);
-	const [hasNewActivity, setHasNewActivity] = useState(false);
+	const snapshotRef = useRef<ScrollToBottomSnapshot>(
+		EMPTY_SCROLL_TO_BOTTOM_SNAPSHOT,
+	);
+	const listenersRef = useRef(new Set<() => void>());
+	const store = useMemo<ScrollToBottomStore>(
+		() => ({
+			subscribe: (listener) => {
+				listenersRef.current.add(listener);
+				return () => {
+					listenersRef.current.delete(listener);
+				};
+			},
+			getSnapshot: () => snapshotRef.current,
+		}),
+		[],
+	);
+	const publishSnapshot = useCallback(
+		(nextIsFarFromBottom: boolean, nextHasNewActivity: boolean) => {
+			const prev = snapshotRef.current;
+			if (
+				prev.isFarFromBottom === nextIsFarFromBottom &&
+				prev.hasNewActivity === nextHasNewActivity
+			) {
+				return;
+			}
+			snapshotRef.current = {
+				isFarFromBottom: nextIsFarFromBottom,
+				hasNewActivity: nextHasNewActivity,
+			};
+			for (const listener of listenersRef.current) listener();
+		},
+		[],
+	);
+
 	const positionFrame = useRef<number | null>(null);
 	const prevContentKeyRef = useRef<unknown>(contentKey);
 	const registerRef = useRef(initialActivityState(activity));
@@ -72,37 +149,47 @@ export const useScrollToBottom = (
 	 * Both readings use the same distance from the current live tail. The chip's
 	 * 24px tolerance is for visibility, not authority to re-pin the reader.
 	 */
-	const updateScrollPosition = useCallback(() => {
-		const container = containerRef.current;
-		if (!container) return;
+	const updateScrollPosition = useCallback(
+		(resetNewActivity = false) => {
+			const container = containerRef.current;
+			if (!container) return;
 
-		const { scrollHeight, clientHeight } = container;
-		const range = Math.max(0, scrollHeight - clientHeight);
-		/*
-		 * MID-FLIGHT THE DESTINATION IS THE READING. A scroll-to-tail flight
-		 * passes through every offset between the reader and the tail; read
-		 * literally, the chip would stay up for most of it and retire only at the
-		 * landing, and the register would keep counting the reader as away while
-		 * they travel toward the very rows it is counting. The reader asked for the
-		 * tail, so the chip retires as the flight starts - the same tick
-		 * `snapToBottom` retires it in. A gesture that cancels the flight clears
-		 * the ref first, so the real offset is read again from then on.
-		 */
-		const scrollTop = flightRef.current ? range : container.scrollTop;
-		const following = followsTail(scrollTop, scrollHeight, clientHeight);
-		setIsFarFromBottom(chipVisibleAt(scrollTop, scrollHeight, clientHeight));
-
-		const next = activityRef.current;
-		if (next) {
-			registerRef.current = advanceNewActivity(
-				registerRef.current,
-				next,
-				following,
+			const { scrollHeight, clientHeight } = container;
+			const range = Math.max(0, scrollHeight - clientHeight);
+			/*
+			 * MID-FLIGHT THE DESTINATION IS THE READING. A scroll-to-tail flight
+			 * passes through every offset between the reader and the tail; read
+			 * literally, the chip would stay up for most of it and retire only at the
+			 * landing, and the register would keep counting the reader as away while
+			 * they travel toward the very rows it is counting. The reader asked for the
+			 * tail, so the chip retires as the flight starts - the same tick
+			 * `snapToBottom` retires it in. A gesture that cancels the flight clears
+			 * the ref first, so the real offset is read again from then on.
+			 */
+			const scrollTop = flightRef.current ? range : container.scrollTop;
+			const following = followsTail(scrollTop, scrollHeight, clientHeight);
+			const nextIsFarFromBottom = chipVisibleAt(
+				scrollTop,
+				scrollHeight,
+				clientHeight,
 			);
-			const pending = registerRef.current.pending;
-			setHasNewActivity((prev) => (prev === pending ? prev : pending));
-		}
-	}, [containerRef]);
+
+			const next = activityRef.current;
+			let nextHasNewActivity = resetNewActivity
+				? false
+				: snapshotRef.current.hasNewActivity;
+			if (next) {
+				registerRef.current = advanceNewActivity(
+					registerRef.current,
+					next,
+					following,
+				);
+				nextHasNewActivity = registerRef.current.pending;
+			}
+			publishSnapshot(nextIsFarFromBottom, nextHasNewActivity);
+		},
+		[containerRef, publishSnapshot],
+	);
 
 	/**
 	 * Carry the reader to the live tail (`scrollHeight - clientHeight` in normal
@@ -243,25 +330,26 @@ export const useScrollToBottom = (
 		const container = containerRef.current;
 		if (!container) return;
 
+		let resetNewActivity = false;
 		if (prevContentKeyRef.current !== contentKey) {
 			prevContentKeyRef.current = contentKey;
 			// A flight belongs to the conversation it was asked in.
 			clearPendingEcho();
 			flightRef.current?.();
 			registerRef.current = initialActivityState(activityRef.current);
-			setHasNewActivity(false);
+			resetNewActivity = true;
 		}
 
 		container.addEventListener("scroll", handleScroll, { passive: true });
 
 		// Re-derive from the CURRENT geometry rather than assuming "at bottom":
 		// a restored deep-jump position or an already-scrolled pane is the truth.
-		updateScrollPosition();
+		updateScrollPosition(resetNewActivity);
 
 		// Re-check while layout settles around a conversation open or a restore.
-		const rafId = requestAnimationFrame(updateScrollPosition);
-		const timeoutId = window.setTimeout(updateScrollPosition, 100);
-		const longTimeoutId = window.setTimeout(updateScrollPosition, 500);
+		const rafId = requestAnimationFrame(() => updateScrollPosition());
+		const timeoutId = window.setTimeout(() => updateScrollPosition(), 100);
+		const longTimeoutId = window.setTimeout(() => updateScrollPosition(), 500);
 
 		return () => {
 			container.removeEventListener("scroll", handleScroll);
@@ -348,9 +436,25 @@ export const useScrollToBottom = (
 
 	return {
 		containerRef,
-		isFarFromBottom,
-		hasNewActivity,
+		store,
 		scrollToBottom,
 		snapToBottom,
+	};
+};
+
+export const useScrollToBottom = (
+	externalContainerRef?: React.RefObject<HTMLDivElement>,
+	options: ScrollToBottomOptions = {},
+) => {
+	const controller = useScrollToBottomController(externalContainerRef, options);
+	const { isFarFromBottom, hasNewActivity } = useScrollToBottomSnapshot(
+		controller.store,
+	);
+	return {
+		containerRef: controller.containerRef,
+		isFarFromBottom,
+		hasNewActivity,
+		scrollToBottom: controller.scrollToBottom,
+		snapToBottom: controller.snapToBottom,
 	};
 };
