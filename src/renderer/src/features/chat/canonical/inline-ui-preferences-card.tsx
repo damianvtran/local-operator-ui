@@ -241,7 +241,7 @@ export function InlinePreferencesCard({
 															className={cn("absolute end-1.5 size-3")}
 														/>
 													) : null}
-													<InlineMarkdown text={option} />
+													<InlineMarkdown text={option} links="text" />
 												</label>
 											);
 										})}
@@ -300,7 +300,7 @@ export function InlinePreferencesCard({
 														className={cn("absolute end-1.5 size-3")}
 													/>
 												) : null}
-												<InlineMarkdown text={option} />
+												<InlineMarkdown text={option} links="text" />
 											</button>
 										);
 									})}

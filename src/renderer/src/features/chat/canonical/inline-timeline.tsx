@@ -618,7 +618,7 @@ function HorizontalTimeline({
 													hl ? "font-medium text-ink" : "text-ink-muted",
 												)}
 											>
-												<InlineMarkdown text={event.date} />
+												<InlineMarkdown text={event.date} links="text" />
 											</p>
 											<p
 												dir="auto"
@@ -631,7 +631,7 @@ function HorizontalTimeline({
 															: "font-medium text-ink",
 												)}
 											>
-												<InlineMarkdown text={event.label} />
+												<InlineMarkdown text={event.label} links="text" />
 											</p>
 											{description !== undefined && (
 												<p
@@ -641,7 +641,7 @@ function HorizontalTimeline({
 														!isActive && "line-clamp-3",
 													)}
 												>
-													<InlineMarkdown text={description} />
+													<InlineMarkdown text={description} links="text" />
 												</p>
 											)}
 										</div>

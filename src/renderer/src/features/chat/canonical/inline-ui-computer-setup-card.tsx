@@ -175,6 +175,7 @@ export function InlineComputerSetupCard({
 				<InlineMarkdown
 					className={cn("min-w-0 flex-1 truncate")}
 					text={value.title}
+					links="text"
 				/>
 				<span className={cn("shrink-0 whitespace-nowrap text-meta")}>
 					{reopenLabel}
@@ -496,7 +497,7 @@ export function InlineComputerSetupCard({
 									void handleSave();
 								}}
 							>
-								<InlineMarkdown text={primaryCtaLabel} />
+								<InlineMarkdown text={primaryCtaLabel} links="text" />
 							</Button>
 						) : (
 							<Button

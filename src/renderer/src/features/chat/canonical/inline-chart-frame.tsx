@@ -244,6 +244,33 @@ export function inlineTextWidth(
 	return total;
 }
 
+/**
+ * A widget label fitted into `maxWidth` by its PAINTED width.
+ *
+ * The truncation decision must use how the label actually draws - markers
+ * stripped, a strong run at 600, a code run in the mono face - because a
+ * plain-width fit is not a fit: at 360px a `` `very_long_ident` `` row label
+ * measured 92.8px plain and passed a 108px gutter, but painted mono it is
+ * 116.95px and started 8.95px outside the SVG. A label that paints within
+ * `maxWidth` keeps its markdown `source` for styled runs; one that does not
+ * is trimmed from its visible text and returns `source: null`, drawn plain.
+ */
+export function fitInlineLabel(
+	source: string,
+	maxWidth: number,
+	painted: (source: string) => number,
+	plain: (text: string) => number,
+): { text: string; source: string | null } {
+	const text = inlinePlainText(source);
+	if (painted(source) <= maxWidth) return { text, source };
+	const chars = Array.from(text);
+	for (let length = chars.length - 1; length > 0; length--) {
+		const candidate = `${chars.slice(0, length).join("").trimEnd()}…`;
+		if (plain(candidate) <= maxWidth) return { text: candidate, source: null };
+	}
+	return { text: "…", source: null };
+}
+
 /** Test seam: forget the cached canvas so the next measurement rebuilds it. */
 export function resetTextMeasurer() {
 	measuringContext = undefined;

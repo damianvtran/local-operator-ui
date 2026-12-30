@@ -28,9 +28,11 @@ import {
 	SLOT_INK,
 	type TooltipAnchor,
 	type TooltipRow,
+	fitInlineLabel,
 	highlightSet,
 	inlineTextWidth,
 	isHighlighted,
+	textWidth,
 	useActiveMark,
 	useAnnounce,
 	useChartNumbers,
@@ -46,7 +48,6 @@ import {
 	pieSlices,
 	polar,
 	relaxLabels,
-	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
 import {
@@ -203,12 +204,14 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 				own.forEach(({ index, elbow, anchor }, order) => {
 					const share = numbers.pieShare(slices[index].share);
 					const shareWidth = measure(` ${share}`) + 4;
-					const authored = slices[index].label;
-					const plain = inlinePlainText(authored);
-					const text = truncateToWidth(
-						plain,
+					/* Fit on the PAINTED width (review M3): a code label paints wider
+					   in the mono face than its plain characters, and a plain-width fit
+					   ran the label off the 760px viewBox. */
+					const fitted = fitInlineLabel(
+						slices[index].label,
 						Math.max(24, room - shareWidth),
 						measure,
+						(text) => textWidth(text, font),
 					);
 					labels.push({
 						index,
@@ -216,8 +219,8 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 						anchor,
 						elbow: { x: elbow.x, y: ys[order] },
 						y: ys[order],
-						text,
-						source: text === plain ? authored : null,
+						text: fitted.text,
+						source: fitted.source,
 						share,
 					});
 				});
@@ -240,6 +243,12 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 		return slot === null ? OTHER_INK : SLOT_INK[slot];
 	};
 
+	/* The live region and centre readout are plain text around a number: the
+	   unit is read as its visible characters, never as markdown source
+	   (review M2: `70 **accounts**` reached the screen-reader text and the
+	   centre readout; the centre amount now paints through InlineMarkdown). */
+	const plainUnit =
+		value.unit === undefined ? undefined : inlinePlainText(value.unit);
 	const readout = (() => {
 		if (active === null || !layout) return null;
 		const slice = slices[active];
@@ -288,7 +297,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			text: announce(
 				[
 					inlinePlainText(slice.label),
-					amount,
+					withUnit(numbers.exact(slice.amount), plainUnit),
 					share,
 					isHighlighted(highlights, slice.label)
 						? t("ui.chat.inline_chart.highlighted_mark")
@@ -317,16 +326,18 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 						className="w-full truncate text-ink-muted"
 						text={slices[active].label}
 					/>
-					<span className="font-semibold text-ink tabular-nums">
-						{readout.amount}
-					</span>
+					<InlineMarkdown
+						className="font-semibold text-ink tabular-nums"
+						text={readout.amount}
+					/>
 					<span className="text-ink-muted tabular-nums">{readout.share}</span>
 				</>
 			) : (
 				<>
-					<span className="font-semibold text-ink tabular-nums">
-						{withUnit(numbers.exact(total), value.unit)}
-					</span>
+					<InlineMarkdown
+						className="font-semibold text-ink tabular-nums"
+						text={withUnit(numbers.exact(total), value.unit)}
+					/>
 					<span className="text-ink-muted">
 						{t("ui.chat.inline_chart.total")}
 					</span>

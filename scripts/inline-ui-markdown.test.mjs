@@ -18,11 +18,15 @@
  *    same text with markers stripped.
  */
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { unlink, writeFile } from "node:fs/promises";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 import React from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ratio } from "../src/shared/theme-engine/color.mjs";
+import { paletteBlock } from "../src/shared/theme-engine/css.mjs";
+import { loadPalettes } from "./palette-source.mjs";
 
 const bundle = await build({
 	stdin: {
@@ -195,7 +199,8 @@ const click = async (node) => {
 	});
 };
 
-const markup = (text) => renderToStaticMarkup(h(InlineMarkdown, { text }));
+const markup = (text, links) =>
+	renderToStaticMarkup(h(InlineMarkdown, links ? { text, links } : { text }));
 
 /* Hoisted: biome's useTopLevelRegex keeps regex literals out of hot bodies. */
 const CODE_PLACES_HTML = /<code dir="ltr">places<\/code>/;
@@ -214,6 +219,15 @@ const FONT_PX = / (\d+(?:\.\d+)?)px /;
 const MONO_FONT = /mono/i;
 const WEIGHT_600 = /\b600\b/;
 const BUG_FONT_600_13PX = /600 13px/;
+const AUTOLINK_HTTPS =
+	/<a href="https:\/\/example\.com\/a" target="_blank" rel="noopener noreferrer">https:\/\/example\.com\/a<\/a>/;
+const AUTOLINK_WWW =
+	/<a href="http:\/\/www\.example\.com" target="_blank" rel="noopener noreferrer">www\.example\.com<\/a>/;
+const STRONG_BOLD_TAG = /<strong>bold<\/strong>/;
+const INHERIT_COLOR = /color:\s*inherit;/;
+const HOVER_LINK_COLOR = /color:\s*var\(--lo-accent-hover\);/;
+const FORCED_INK = /var\(--lo-ink\)/;
+const LIVE_SIXTY_SEATS = /60 seats/;
 
 /* ------------------------------------------------------------ the primitive */
 
@@ -700,4 +714,292 @@ test("preferences title, description, field labels and options render; aria name
 
 	for (const marker of ["`", "**", "*theme*"])
 		assert.ok(!section.textContent.includes(marker), section.textContent);
+});
+
+/* --------------------------------------------------- remediation round 1 */
+
+test("GFM autolink literals linkify like the transcript", () => {
+	const https = markup("see https://example.com/a for details");
+	assert.match(https, AUTOLINK_HTTPS);
+	assert.equal(
+		lib.inlinePlainText("see https://example.com/a"),
+		"see https://example.com/a",
+	);
+	const www = markup("www.example.com");
+	assert.match(www, AUTOLINK_WWW);
+	assert.equal(lib.inlinePlainText("www.example.com"), "www.example.com");
+	/* Only http(s) destinations become anchors; the policy is unchanged. */
+	const mail = markup("write to someone@example.com");
+	assert.ok(!mail.includes("<a"), mail);
+});
+
+test("the sortable header's accessible name is plain text (M1)", async () => {
+	const container = await mount(read(TABLE));
+	const buttons = [...container.querySelectorAll("th[scope=col] button")];
+	assert.equal(buttons[0].getAttribute("aria-label"), "Sort by places mounted");
+	assert.equal(buttons[1].getAttribute("aria-label"), "Sort by Score");
+	for (const button of buttons)
+		assert.ok(!button.getAttribute("aria-label").includes("`"));
+});
+
+test("no anchor nests inside a control: link runs stay text in interactive hosts (D1)", async () => {
+	const table = await mount(
+		read({
+			type: "table",
+			title: "Links",
+			columns: ["`places` [docs](https://example.com/h)", "B"],
+			rows: [["See [docs](https://example.com/c)", 1]],
+		}),
+	);
+	const header = table.querySelector("th[scope=col] button");
+	assert.equal(
+		header.querySelector("a"),
+		null,
+		"sort header has no nested anchor",
+	);
+	assert.ok(header.textContent.includes("docs"));
+	assert.ok(header.querySelector("code"));
+	const cell = table.querySelector("tbody td");
+	assert.ok(
+		cell.querySelector("a"),
+		"a non-interactive table cell keeps its anchor",
+	);
+	assert.equal(
+		cell.querySelector("a").getAttribute("href"),
+		"https://example.com/c",
+	);
+
+	const actions = await mount(
+		read({
+			type: "actions",
+			title: "T",
+			items: [
+				{
+					prompt: "Go",
+					label: "Open [docs](https://example.com/a)",
+					description: "Read [more](https://example.com/b)",
+				},
+			],
+		}),
+	);
+	const row = actions.querySelector("button[data-inline-action-kind]");
+	assert.equal(row.querySelector("a"), null, "action row has no nested anchor");
+	assert.ok(row.textContent.includes("docs"));
+	assert.ok(row.textContent.includes("more"));
+
+	const prefs = await mount(
+		read({
+			type: "preferences",
+			title: "P",
+			fields: [
+				{
+					id: "one",
+					kind: "single",
+					label: "View",
+					options: ["[opt](https://example.com/o)", "other"],
+				},
+			],
+		}),
+	);
+	const option = prefs.querySelector("label");
+	assert.equal(option.querySelector("a"), null, "option label has no anchor");
+	assert.ok(option.textContent.includes("opt"));
+
+	/* The mode keeps the styled runs and drops only the anchor. */
+	const text = markup("[docs](https://example.com) **bold**", "text");
+	assert.ok(!text.includes("<a"), text);
+	assert.match(text, STRONG_BOLD_TAG);
+	assert.ok(text.includes("docs"));
+});
+
+test("donut unit is markdown in the painted readout and plain in the live region (M2)", async () => {
+	const container = await mount(
+		read({
+			type: "pie",
+			title: "Seats",
+			unit: "**seats**",
+			data: [
+				["Team", 60],
+				["Ind", 40],
+			],
+		}),
+	);
+	assert.ok(!container.textContent.includes("**"), container.textContent);
+	const centre = [...container.querySelectorAll("strong")].find(
+		(node) => node.textContent === "seats",
+	);
+	assert.ok(centre, "the centre total paints its unit as strong");
+
+	const root = container.querySelector('[role="group"]');
+	await act(async () => {
+		root.dispatchEvent(
+			new window.KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
+		);
+	});
+	const live = container.querySelector('[aria-live="polite"]').textContent;
+	assert.match(live, LIVE_SIXTY_SEATS);
+	assert.ok(!live.includes("**"), live);
+});
+
+test("painted-width truncation: a code label that would clip is trimmed, not drawn past the edge (M3)", async () => {
+	/* Plain text at 7px/char, the mono face at 11px/char: the ratio that made
+	   the reviewer's case succeed on plain characters and fail painted. */
+	const fake = {
+		font: "",
+		measureText(text) {
+			const perChar = MONO_FONT.test(this.font) ? 11 : 7;
+			return { width: Array.from(text).length * perChar };
+		},
+	};
+	const original = window.HTMLCanvasElement.prototype.getContext;
+	window.HTMLCanvasElement.prototype.getContext = () => fake;
+	lib.resetTextMeasurer();
+	try {
+		/* Heatmap at 360: the 30% gutter caps at 108px. The code label's plain
+		   characters measure 15 x 7 = 105px (<= 108, the old decision passed);
+		   painted in the mono face it is 15 x 11 = 165px and clipped the left
+		   edge. It truncates and draws plain. */
+		const heatmap = await mount(
+			read({
+				type: "heatmap",
+				title: "Load",
+				columns: ["Mon", "Tue"],
+				rowLabels: ["`very_long_ident`", "Mon"],
+				rows: [
+					[1, 2],
+					[3, 4],
+				],
+			}),
+			360,
+		);
+		const rowLabel = [...heatmap.querySelectorAll("svg text")].find((node) =>
+			node.textContent.startsWith("very_long"),
+		);
+		assert.ok(rowLabel?.textContent.endsWith("…"), rowLabel?.textContent);
+		assert.equal(
+			rowLabel.querySelector("tspan"),
+			null,
+			"a truncated label draws plain",
+		);
+		const x = Number(rowLabel.getAttribute("x"));
+		const width = lib.textWidth(rowLabel.textContent, "");
+		assert.ok(x - width >= 0, `label starts at ${x - width}px`);
+
+		/* Donut at 760: a 20-char code label fits plain (140 <= 200px of
+		   label room) but paints 220px in mono, which ran it off the viewBox. */
+		const donut = await mount(
+			read({
+				type: "pie",
+				title: "Fold",
+				data: [
+					["`0123456789abcdefghij`", 5],
+					["B", 5],
+				],
+			}),
+			760,
+		);
+		const labels = [...donut.querySelectorAll("svg text")].map(
+			(node) => node.textContent,
+		);
+		assert.ok(
+			labels.some(
+				(text) => text.includes("…") && !text.includes("0123456789abcdefghij"),
+			),
+			labels.join(" | "),
+		);
+	} finally {
+		window.HTMLCanvasElement.prototype.getContext = original;
+		lib.resetTextMeasurer();
+	}
+});
+
+const CSS_HEX = (value) => {
+	let hex = value.replace("#", "");
+	if (hex.length === 3)
+		hex = hex
+			.split("")
+			.map((char) => char + char)
+			.join("");
+	return [
+		Number.parseInt(hex.slice(0, 2), 16),
+		Number.parseInt(hex.slice(2, 4), 16),
+		Number.parseInt(hex.slice(4, 6), 16),
+	];
+};
+const mixTint = (foreground, background, alpha) => {
+	const fg = CSS_HEX(foreground);
+	const bg = CSS_HEX(background);
+	const rgb = fg.map((channel, index) =>
+		Math.round(alpha * channel + (1 - alpha) * bg[index]),
+	);
+	return `#${rgb.map((channel) => channel.toString(16).padStart(2, "0")).join("")}`;
+};
+const REGEX_SPECIAL = /[.*+?^${}()|[\]\\]/g;
+const cssRule = (css, selector) => {
+	const escaped = selector.replace(REGEX_SPECIAL, "\\$&");
+	const match = new RegExp(`${escaped}\\s*\\{([^}]*)\\}`).exec(css);
+	return match ? match[1] : null;
+};
+
+test("inline marks inherit the host colour; highlighted-row links meet AA (D2, D3)", () => {
+	const css = readFileSync(
+		new URL(
+			"../src/renderer/src/features/chat/components/markdown.css",
+			import.meta.url,
+		),
+		"utf8",
+	);
+	for (const selector of [
+		".lo-inline-markdown strong",
+		".lo-inline-markdown em",
+		".lo-inline-markdown del",
+		".lo-inline-markdown code",
+	]) {
+		const body = cssRule(css, selector);
+		assert.ok(body, `${selector} rule exists`);
+		assert.match(body, INHERIT_COLOR, `${selector} inherits the host colour`);
+		assert.ok(!FORCED_INK.test(body), `${selector} does not force ink`);
+	}
+	const linkRule = cssRule(
+		css,
+		'tr[data-lo-table-highlight="true"] .lo-inline-markdown a',
+	);
+	assert.ok(linkRule, "highlighted-row link rule exists");
+	assert.match(linkRule, HOVER_LINK_COLOR);
+
+	const grab = (block, token) =>
+		(new RegExp(`--lo-${token}: ([^;]+);`).exec(block) ?? [])[1];
+	const measured = {};
+	let worst = Number.POSITIVE_INFINITY;
+	let worstId = "";
+	for (const { id, palette } of loadPalettes()) {
+		const block = paletteBlock(id, palette);
+		const accent = grab(block, "accent");
+		const hover = grab(block, "accent-hover");
+		const canvas = grab(block, "canvas");
+		if (!accent || !hover || !canvas) continue;
+		const tint = mixTint(accent, canvas, 0.1);
+		const link = ratio(hover, tint);
+		if (link < worst) {
+			worst = link;
+			worstId = id;
+		}
+		if (
+			id === "localOperatorLight" ||
+			id === "localOperatorDark" ||
+			id === "highContrastLight"
+		)
+			measured[id] = { accent: ratio(accent, tint), link };
+	}
+	assert.ok(
+		worst >= 4.5,
+		`lowest highlighted-row link contrast ${worst.toFixed(2)} on ${worstId}`,
+	);
+	/* Measured on the composited row tint: the resting accent misses AA on
+	   localOperatorLight (4.21:1), the hover step it moves to clears it
+	   (5.73:1) - and dark 7.83:1, highContrastLight 6.32:1. */
+	assert.ok(measured.localOperatorLight.link >= 5.5, JSON.stringify(measured));
+	assert.ok(measured.localOperatorDark.link >= 7.5, JSON.stringify(measured));
+	assert.ok(measured.highContrastLight.link >= 6.3, JSON.stringify(measured));
+	assert.ok(measured.localOperatorLight.accent < 4.5, JSON.stringify(measured));
 });

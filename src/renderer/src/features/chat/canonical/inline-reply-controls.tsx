@@ -92,7 +92,11 @@ export function useInlineCard(
 				aria-hidden="true"
 				className={cn("size-4 shrink-0 rtl:scale-x-[-1]")}
 			/>
-			<InlineMarkdown className={cn("truncate")} text={value.title} />
+			<InlineMarkdown
+				className={cn("truncate")}
+				text={value.title}
+				links="text"
+			/>
 			<span
 				className={cn(
 					"ms-auto shrink-0 whitespace-nowrap text-meta text-ink-dim",

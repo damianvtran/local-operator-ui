@@ -24,7 +24,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useCaptionClearance } from "./inline-chart-frame";
-import { InlineMarkdown } from "./inline-markdown";
+import { InlineMarkdown, inlinePlainText } from "./inline-markdown";
 import {
 	type SortDirection,
 	copyTextToClipboard,
@@ -175,7 +175,9 @@ function InlineDataGrid({
 											type="button"
 											aria-label={t(
 												"ui.chat.canonical.inline_ui.table.sort_column",
-												{ column },
+												/* The accessible name is plain text: the visible
+												   header paints markdown, the name never reads markers. */
+												{ column: inlinePlainText(column) },
 											)}
 											onClick={() => onSort(index)}
 											className={cn(
@@ -183,7 +185,9 @@ function InlineDataGrid({
 												numeric[index] ? "justify-end" : "justify-start",
 											)}
 										>
-											<InlineMarkdown text={column} />
+											{/* Inside the sort button: link runs stay text so no anchor
+											    nests in a control and a click sorts instead of opening. */}
+											<InlineMarkdown text={column} links="text" />
 											{sorted === "asc" ? (
 												<ArrowUp aria-hidden="true" className="size-3.5" />
 											) : sorted === "desc" ? (

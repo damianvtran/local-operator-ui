@@ -66,11 +66,14 @@ export type InlineLabel = {
 /**
  * One character class that can start inline markup in a widget string:
  * emphasis/strong/strike, inline code, link brackets, backslash escape,
- * inline HTML or autolink, and an HTML entity (`remark-parse` decodes those).
- * A string without any of them is text verbatim, so the common case - almost
- * every table cell - never pays for a parse.
+ * inline HTML or angle-bracket autolink, an HTML entity (`remark-parse`
+ * decodes those), and the `:`/`@` of a GFM autolink literal or email. The
+ * `www.` literal has no sigil at all, so it gets its own trigger below. A
+ * string with neither is text verbatim, so the common case - almost every
+ * table cell - never pays for a parse.
  */
-const INLINE_HINT = /[*_`~[\]\\<>&]/;
+const INLINE_HINT = /[*_`~[\]\\<>&:@]/;
+const AUTOLINK_LITERAL_HINT = /www\./i;
 
 type MdNode = {
 	type: string;
@@ -179,7 +182,8 @@ function literalLabel(source: string): InlineLabel {
 }
 
 function parseLabel(source: string): InlineLabel {
-	if (!INLINE_HINT.test(source)) return literalLabel(source);
+	if (!INLINE_HINT.test(source) && !AUTOLINK_LITERAL_HINT.test(source))
+		return literalLabel(source);
 	const tree = parser.parse(source) as unknown as { children?: MdNode[] };
 	const blocks = tree.children ?? [];
 	// A block construct has no block layout in a compact widget slot, so the
@@ -253,13 +257,16 @@ function runStyle(run: InlineMarkdownRun): RunStyle {
 	};
 }
 
-function runsToNodes(runs: readonly InlineMarkdownRun[]): ReactNode {
+function runsToNodes(
+	runs: readonly InlineMarkdownRun[],
+	withLinks: boolean,
+): ReactNode {
 	const nodes: ReactNode[] = [];
 	let offset = 0;
 	for (const run of runs) {
 		// A run's key is its character offset in the visible text: the runs of
 		// one label are fixed, so the offset is stable and unique among them.
-		const key = `run-${offset}`;
+		const key = offset;
 		offset += run.text.length;
 		if (!run.bold && !run.italic && !run.strike && !run.code && !run.href) {
 			nodes.push(run.text);
@@ -275,7 +282,7 @@ function runsToNodes(runs: readonly InlineMarkdownRun[]): ReactNode {
 		if (run.strike) node = <del>{node}</del>;
 		if (run.italic) node = <em>{node}</em>;
 		if (run.bold) node = <strong>{node}</strong>;
-		if (run.href)
+		if (run.href && withLinks)
 			node = (
 				<a href={run.href} target="_blank" rel="noopener noreferrer">
 					{node}
@@ -286,34 +293,50 @@ function runsToNodes(runs: readonly InlineMarkdownRun[]): ReactNode {
 	return nodes;
 }
 
-const nodeCache = new Map<string, ReactNode>();
+const anchorNodeCache = new Map<string, ReactNode>();
+const textNodeCache = new Map<string, ReactNode>();
 
-function inlineNodes(source: string): ReactNode {
+function inlineNodes(source: string, links: InlineMarkdownLinks): ReactNode {
 	const label = inlineLabel(source);
-	const cached = lruGet(nodeCache, label.source);
+	const cache = links === "anchor" ? anchorNodeCache : textNodeCache;
+	const cached = lruGet(cache, label.source);
 	if (cached !== undefined) return cached;
-	return lruSet(nodeCache, label.source, runsToNodes(label.runs));
+	return lruSet(
+		cache,
+		label.source,
+		runsToNodes(label.runs, links === "anchor"),
+	);
 }
+
+/** How a link run renders: a real anchor, or its styled text alone. */
+export type InlineMarkdownLinks = "anchor" | "text";
 
 /**
  * Widget text rendered as inline Markdown, matching `MarkdownRenderer`'s
  * inline DOM (`strong`, `em`, `del`, `code`, http(s) `a`) inside the
  * transcript's inline styling. The root is a `<bdi>` so a label authored in
  * another direction isolates exactly as the widgets' own `<bdi>` wrappers did.
+ *
+ * `links="text"` is for INTERACTIVE HOSTS - a button, a label, a clickable
+ * card - where a nested `<a>` is invalid markup and a click would fire both
+ * the link and the control (a table header's link sorted the column when the
+ * reader clicked it). The link text still renders; only the anchor is dropped.
  */
 export const InlineMarkdown = memo(function InlineMarkdown({
 	text,
 	className,
 	title,
+	links = "anchor",
 }: {
 	text: string;
 	className?: string;
 	/** Hover tooltip: a plain-text context, so callers pass `inlinePlainText`. */
 	title?: string;
+	links?: InlineMarkdownLinks;
 }) {
 	return (
 		<bdi className={cn("lo-inline-markdown", className)} title={title}>
-			{inlineNodes(text)}
+			{inlineNodes(text, links)}
 		</bdi>
 	);
 });
@@ -337,7 +360,7 @@ function runsToSvg(runs: readonly InlineMarkdownRun[]): ReactNode {
 	const nodes: ReactNode[] = [];
 	let offset = 0;
 	for (const run of runs) {
-		const key = `run-${offset}`;
+		const key = offset;
 		offset += run.text.length;
 		const className = runClassName(run);
 		nodes.push(

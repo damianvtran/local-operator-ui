@@ -28,9 +28,11 @@ import {
 	DIM_TRANSITION,
 	ENTER,
 	LiveRegion,
+	fitInlineLabel,
 	highlightSet,
 	inlineTextWidth,
 	isHighlighted,
+	textWidth,
 	useActiveMark,
 	useAnnounce,
 	useChartNumbers,
@@ -41,7 +43,6 @@ import {
 	axisText,
 	heatmapRowHeight,
 	planXLabels,
-	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
 import {
@@ -221,11 +222,12 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 			slot,
 			plotHeight: rowCount * pitch,
 			svgHeight: rowCount * pitch + BOTTOM,
-			rowLabels: value.rowLabels.map((label) => {
-				const plain = inlinePlainText(label);
-				const text = truncateToWidth(plain, x0 - 8, measure);
-				return { text, source: text === plain ? label : null };
-			}),
+			/* Truncate on the PAINTED width, not the visible characters: under
+			   the 30% gutter cap a code label paints wider in the mono face than
+			   its plain width and would clip the SVG's left edge (review M3). */
+			rowLabels: value.rowLabels.map((label) =>
+				fitInlineLabel(label, x0 - 8, measure, (text) => textWidth(text, font)),
+			),
 			columnLabels: columnLabels.map(({ index, text, x, anchor }) => ({
 				column: index,
 				text,

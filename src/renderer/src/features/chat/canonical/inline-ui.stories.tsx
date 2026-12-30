@@ -546,6 +546,26 @@ const markdownTable = {
 			"See [docs](https://example.com/docs)",
 		],
 	],
+	// Raw first-column match: the highlighted row's link paints on accent/10.
+	highlight: [
+		"Yes — `places` (nearby places routes and ETAs via Radiant Maps)",
+	],
+};
+/* Literal edges stay literal text: prose asterisks, snake_case, an unmatched
+   backtick and inline HTML. The link cell is not a literal case - it is the
+   control that shows a real anchor next to them. */
+const markdownLiteralTable = {
+	type: "table",
+	title: "Literal edges — 2 * 3 * 4 and snake_case_name",
+	columns: ["Input", "Stays text", "Notes"],
+	rows: [
+		["2 * 3 * 4", "snake_case_name", "two asterisks stay text"],
+		[
+			"unmatched `backtick",
+			"<script>alert(1)</script>",
+			"See [docs](https://example.com/docs)",
+		],
+	],
 };
 const markdownBar = {
 	type: "bar",
@@ -572,6 +592,7 @@ const markdownActions = {
 };
 const scenarios = {
 	markdownText: [markdownTable, markdownBar, markdownActions],
+	markdownLiteral: [markdownLiteralTable],
 	catalog: [
 		sample,
 		bar,
@@ -987,6 +1008,12 @@ export default meta;
 type Story = StoryObj<typeof meta>;
 
 export const MarkdownText: Story = { args: { scenario: "markdownText" } };
+export const MarkdownTextNarrow: Story = {
+	args: { scenario: "markdownText", width: 360 },
+};
+export const MarkdownTextLiteral: Story = {
+	args: { scenario: "markdownLiteral" },
+};
 export const Catalog: Story = { args: { scenario: "catalog" } };
 export const Highlighted: Story = { args: { scenario: "highlighted" } };
 export const HighlightedDark: Story = {

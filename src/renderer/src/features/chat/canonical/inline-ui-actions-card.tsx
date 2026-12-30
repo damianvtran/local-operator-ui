@@ -197,6 +197,7 @@ function InlineActionsCardInner({
 								<InlineMarkdown
 									className={cn("block font-medium")}
 									text={item.label}
+									links="text"
 								/>
 								{item.description ? (
 									<InlineMarkdown
@@ -205,6 +206,7 @@ function InlineActionsCardInner({
 											!disabledResting && "text-ink-muted",
 										)}
 										text={item.description}
+										links="text"
 									/>
 								) : null}
 								{isSent ? (
