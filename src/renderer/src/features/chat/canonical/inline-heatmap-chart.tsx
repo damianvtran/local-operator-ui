@@ -29,8 +29,8 @@ import {
 	ENTER,
 	LiveRegion,
 	highlightSet,
+	inlineTextWidth,
 	isHighlighted,
-	textWidth,
 	useActiveMark,
 	useAnnounce,
 	useChartNumbers,
@@ -44,6 +44,11 @@ import {
 	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
+import {
+	InlineMarkdown,
+	inlineMarkdownSvg,
+	inlinePlainText,
+} from "./inline-markdown";
 import {
 	copySvgAsPng,
 	copyTextToClipboard,
@@ -150,7 +155,31 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		   edge and truncation is honest in either weight (design review D1).
 		   `textWidth` measures at the rendered 13px meta size (re-check D1). */
 		const measure = (text: string) =>
-			Math.max(textWidth(text, font, 400), textWidth(text, font, 600));
+			Math.max(
+				inlineTextWidth(text, font, 400),
+				inlineTextWidth(text, font, 600),
+			);
+		/* Each column label as drawn: `plain` is what thinning and truncation
+		   work on, `source` the markdown to paint styled runs from (null when
+		   `axisText` cut the label, or when it truncated). A styled label paints
+		   wider than its characters (strong is 600, code is the mono face), so
+		   the planned labels answer measurement with their painted width. */
+		const axisColumns = value.columns.map((label) => {
+			const full = inlinePlainText(label);
+			const plain = axisText(full);
+			return { plain, source: plain === full ? label : null };
+		});
+		const painted = new Map<string, number>();
+		for (const { plain, source } of axisColumns) {
+			if (source === null) continue;
+			const styled = measure(source);
+			if (styled > (painted.get(plain) ?? 0)) painted.set(plain, styled);
+		}
+		const measureLabel = (text: string) => {
+			const plainWidth = measure(text);
+			const styled = painted.get(text);
+			return styled !== undefined && styled > plainWidth ? styled : plainWidth;
+		};
 		const cap = Math.max(48, Math.floor(width * 0.3));
 		const widest = Math.max(0, ...value.rowLabels.map(measure));
 		const x0 = Math.min(cap, Math.ceil(widest)) + 8;
@@ -168,7 +197,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		   inner labels around it instead. A single column stays centred. */
 		const last = columns - 1;
 		const columnLabels = planXLabels({
-			texts: value.columns.map(axisText),
+			texts: axisColumns.map(({ plain }) => plain),
 			xs: value.columns.map((_, column) =>
 				last > 0 && column === 0
 					? x0
@@ -184,7 +213,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 						: ("middle" as const),
 			),
 			bounds: [0, width - LABEL_TRAIL],
-			measure,
+			measure: measureLabel,
 		});
 		return {
 			pitch,
@@ -192,12 +221,16 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 			slot,
 			plotHeight: rowCount * pitch,
 			svgHeight: rowCount * pitch + BOTTOM,
-			rowLabels: value.rowLabels.map((label) =>
-				truncateToWidth(label, x0 - 8, measure),
-			),
+			rowLabels: value.rowLabels.map((label) => {
+				const plain = inlinePlainText(label);
+				const text = truncateToWidth(plain, x0 - 8, measure);
+				return { text, source: text === plain ? label : null };
+			}),
 			columnLabels: columnLabels.map(({ index, text, x, anchor }) => ({
 				column: index,
 				text,
+				source:
+					text === axisColumns[index].plain ? axisColumns[index].source : null,
 				x,
 				anchor,
 			})),
@@ -245,10 +278,17 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 		if (!active || !layout) return null;
 		const { category: column, series: row } = active;
 		const cell = value.rows[row]?.[column];
-		const text =
-			cell === null || cell === undefined
-				? t("ui.chat.inline_chart.no_data")
-				: withUnit(numbers.exact(cell), value.unit);
+		const blank = cell === null || cell === undefined;
+		const text = blank
+			? t("ui.chat.inline_chart.no_data")
+			: withUnit(numbers.exact(cell), value.unit);
+		/* The live region is spoken prose: a unit is read as its visible text. */
+		const spoken = blank
+			? text
+			: withUnit(
+					numbers.exact(cell),
+					value.unit === undefined ? undefined : inlinePlainText(value.unit),
+				);
 		return {
 			anchor: {
 				x: layout.x0 + (column + 0.5) * layout.slot,
@@ -259,9 +299,9 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 			rows: [{ label: value.rowLabels[row], value: text }],
 			text: announce(
 				[
-					value.rowLabels[row],
-					value.columns[column],
-					text,
+					inlinePlainText(value.rowLabels[row]),
+					inlinePlainText(value.columns[column]),
+					spoken,
 					rowHighlighted(row)
 						? t("ui.chat.inline_chart.highlighted_mark")
 						: undefined,
@@ -311,7 +351,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 
 	const legend = domain && domain.min !== domain.max && (
 		<span className="flex items-center gap-2 tabular-nums" dir="ltr">
-			<bdi>{withUnit(numbers.exact(domain.min), value.unit)}</bdi>
+			<InlineMarkdown text={withUnit(numbers.exact(domain.min), value.unit)} />
 			<span
 				aria-hidden="true"
 				className="h-2 w-[120px] rounded-[4px]"
@@ -319,7 +359,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 					background: `linear-gradient(90deg, ${heatFill(0)}, ${heatFill(1)})`,
 				}}
 			/>
-			<bdi>{withUnit(numbers.exact(domain.max), value.unit)}</bdi>
+			<InlineMarkdown text={withUnit(numbers.exact(domain.max), value.unit)} />
 		</span>
 	);
 
@@ -378,11 +418,11 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 								/>
 							</pattern>
 						</defs>
-						{layout.rowLabels.map((label, row) => {
+						{layout.rowLabels.map(({ text, source }, row) => {
 							const highlighted = rowHighlighted(row);
 							return (
 								<text
-									key={`row-${row}-${label}`}
+									key={`row-${row}-${text}`}
 									data-lo-chart-highlight={highlighted ? "true" : undefined}
 									x={layout.x0 - 8}
 									y={row * layout.pitch + (layout.pitch - CELL_GAP) / 2}
@@ -397,11 +437,11 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 									)}
 									opacity={active && active.series !== row ? DIM : 1}
 								>
-									{label}
+									{source === null ? text : inlineMarkdownSvg(source)}
 								</text>
 							);
 						})}
-						{layout.columnLabels.map(({ column, text, x, anchor }) => (
+						{layout.columnLabels.map(({ column, text, source, x, anchor }) => (
 							<text
 								key={`column-${column}`}
 								data-lo-chart-xlabel={column}
@@ -420,7 +460,7 @@ export function InlineHeatmapChart({ value }: { value: Heatmap }) {
 								)}
 								opacity={active && active.category !== column ? DIM : 1}
 							>
-								{text}
+								{source === null ? text : inlineMarkdownSvg(source)}
 							</text>
 						))}
 						<g className={ENTER}>

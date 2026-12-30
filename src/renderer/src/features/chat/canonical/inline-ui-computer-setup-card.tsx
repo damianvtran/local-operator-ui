@@ -41,6 +41,7 @@ import {
 	formatComputerShortcutDisplay,
 } from "../../../../../shared/computer-use";
 import { rendererPlatform } from "../../../mini-view/renderer-platform";
+import { InlineMarkdown } from "./inline-markdown";
 import { useInlineUiContext } from "./inline-ui-context";
 import type { InlineComputerSetup } from "./inline-ui-parts";
 
@@ -171,7 +172,10 @@ export function InlineComputerSetupCard({
 					aria-hidden="true"
 					className={cn("size-4 shrink-0 text-ink-dim rtl:scale-x-[-1]")}
 				/>
-				<span className={cn("min-w-0 flex-1 truncate")}>{value.title}</span>
+				<InlineMarkdown
+					className={cn("min-w-0 flex-1 truncate")}
+					text={value.title}
+				/>
 				<span className={cn("shrink-0 whitespace-nowrap text-meta")}>
 					{reopenLabel}
 				</span>
@@ -350,7 +354,7 @@ export function InlineComputerSetupCard({
 								"wrap-anywhere text-heading font-semibold text-ink",
 							)}
 						>
-							{value.title}
+							<InlineMarkdown text={value.title} />
 						</h3>
 						{api && loaded ? (
 							<Badge
@@ -367,7 +371,7 @@ export function InlineComputerSetupCard({
 								"wrap-anywhere text-body-sm text-ink-muted leading-[1.6]",
 							)}
 						>
-							{value.description}
+							<InlineMarkdown text={value.description} />
 						</p>
 					) : null}
 				</div>
@@ -492,7 +496,7 @@ export function InlineComputerSetupCard({
 									void handleSave();
 								}}
 							>
-								{primaryCtaLabel}
+								<InlineMarkdown text={primaryCtaLabel} />
 							</Button>
 						) : (
 							<Button

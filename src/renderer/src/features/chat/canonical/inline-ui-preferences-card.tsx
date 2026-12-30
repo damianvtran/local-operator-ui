@@ -13,6 +13,7 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { Check, CornerDownLeft } from "lucide-react";
 import { useState } from "react";
+import { InlineMarkdown, inlinePlainText } from "./inline-markdown";
 import { InlineKeycap, useInlineCard } from "./inline-reply-controls";
 import { choiceDigit } from "./inline-reply-focus";
 import {
@@ -79,11 +80,11 @@ export function InlinePreferencesCard({
 						id={titleId}
 						className={cn("wrap-anywhere text-heading font-semibold text-ink")}
 					>
-						{value.title}
+						<InlineMarkdown text={value.title} />
 					</h3>
 					{value.description ? (
 						<p className={cn("wrap-anywhere text-body-sm text-ink-muted")}>
-							{value.description}
+							<InlineMarkdown text={value.description} />
 						</p>
 					) : null}
 				</div>
@@ -153,7 +154,7 @@ export function InlinePreferencesCard({
 											id={fieldId}
 											className={cn("block text-meta font-medium text-ink")}
 										>
-											{field.label}
+											<InlineMarkdown text={field.label} />
 										</span>
 										{current && (
 											<span
@@ -196,11 +197,11 @@ export function InlinePreferencesCard({
 									<legend
 										className={cn("mb-2 block text-meta font-medium text-ink")}
 									>
-										{field.label}
+										<InlineMarkdown text={field.label} />
 									</legend>
 									<div
 										role="radiogroup"
-										aria-label={field.label}
+										aria-label={inlinePlainText(field.label)}
 										data-inline-choices={!controlsDisabled ? "" : undefined}
 										className={cn("group/choices flex flex-wrap gap-1.5")}
 									>
@@ -240,7 +241,7 @@ export function InlinePreferencesCard({
 															className={cn("absolute end-1.5 size-3")}
 														/>
 													) : null}
-													{option}
+													<InlineMarkdown text={option} />
 												</label>
 											);
 										})}
@@ -255,7 +256,7 @@ export function InlinePreferencesCard({
 								<legend
 									className={cn("mb-2 block text-meta font-medium text-ink")}
 								>
-									{field.label}
+									<InlineMarkdown text={field.label} />
 								</legend>
 								<div
 									data-inline-choices={!controlsDisabled ? "" : undefined}
@@ -299,7 +300,7 @@ export function InlinePreferencesCard({
 														className={cn("absolute end-1.5 size-3")}
 													/>
 												) : null}
-												{option}
+												<InlineMarkdown text={option} />
 											</button>
 										);
 									})}

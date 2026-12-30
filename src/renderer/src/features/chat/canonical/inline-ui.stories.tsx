@@ -528,7 +528,50 @@ const computerSetup = {
 	suggestedShortcut: "alt+space",
 	ctaLabel: "Enable",
 };
+/* Widget strings are markdown source, like transcript prose; this scenario is
+   the visual proof that inline spans paint styled with no literal markers. */
+const markdownTable = {
+	type: "table",
+	title: "Coverage for `places` — **recommended**",
+	columns: ["`places` mounted", "**Score**", "Notes"],
+	rows: [
+		[
+			"Yes — `places` (nearby places routes and ETAs via Radiant Maps)",
+			12,
+			"~~old~~ *new* API",
+		],
+		[
+			"No — falls back to **plain** search",
+			3,
+			"See [docs](https://example.com/docs)",
+		],
+	],
+};
+const markdownBar = {
+	type: "bar",
+	title: "Latency by **region** (`ms`)",
+	unit: "ms",
+	data: [
+		["**Europe**", 120],
+		["`US East`", 90],
+		["APAC *edge*", 60],
+	],
+};
+const markdownActions = {
+	type: "actions",
+	title: "**Deploy** now?",
+	description: "Runs `deploy.sh` on *staging*",
+	items: [
+		{
+			prompt: "Deploy",
+			label: "**Deploy** to staging",
+			description: "Uses `deploy.sh`",
+		},
+		{ target: "settings:general", label: "Open settings" },
+	],
+};
 const scenarios = {
+	markdownText: [markdownTable, markdownBar, markdownActions],
 	catalog: [
 		sample,
 		bar,
@@ -943,6 +986,7 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const MarkdownText: Story = { args: { scenario: "markdownText" } };
 export const Catalog: Story = { args: { scenario: "catalog" } };
 export const Highlighted: Story = { args: { scenario: "highlighted" } };
 export const HighlightedDark: Story = {

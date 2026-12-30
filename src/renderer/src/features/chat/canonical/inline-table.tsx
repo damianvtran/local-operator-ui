@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useCaptionClearance } from "./inline-chart-frame";
+import { InlineMarkdown } from "./inline-markdown";
 import {
 	type SortDirection,
 	copyTextToClipboard,
@@ -182,7 +183,7 @@ function InlineDataGrid({
 												numeric[index] ? "justify-end" : "justify-start",
 											)}
 										>
-											{column}
+											<InlineMarkdown text={column} />
 											{sorted === "asc" ? (
 												<ArrowUp aria-hidden="true" className="size-3.5" />
 											) : sorted === "desc" ? (
@@ -242,9 +243,11 @@ function InlineDataGrid({
 														: "min-w-16 wrap-anywhere whitespace-pre-wrap px-2 py-1.5 align-top"
 												}
 											>
-												{typeof cell === "number"
-													? number.format(cell)
-													: (cell ?? "—")}
+												{typeof cell === "number" ? (
+													number.format(cell)
+												) : (
+													<InlineMarkdown text={cell ?? "—"} />
+												)}
 											</td>
 										))}
 									</tr>
@@ -366,7 +369,7 @@ export function InlineTable({ value }: { value: Table }) {
 				className="mb-3 wrap-anywhere font-semibold text-ink"
 				style={captionStyle}
 			>
-				{value.title}
+				<InlineMarkdown text={value.title} />
 			</figcaption>
 			<InlineVisualToolbar
 				actions={actions}

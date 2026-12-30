@@ -26,8 +26,8 @@ import {
 	ENTER,
 	HIGHLIGHT_INK,
 	LiveRegion,
+	inlineTextWidth,
 	shownRangeNote,
-	textWidth,
 	useActiveMark,
 	useAnnounce,
 	useChartNumbers,
@@ -42,6 +42,11 @@ import {
 	project,
 	snap,
 } from "./inline-chart-model";
+import {
+	InlineMarkdown,
+	inlineMarkdownSvg,
+	inlinePlainText,
+} from "./inline-markdown";
 import {
 	copySvgAsPng,
 	copyTextToClipboard,
@@ -97,7 +102,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 	const layout = useMemo(() => {
 		if (width <= 0) return null;
 		const height = plotHeight(width);
-		const measure = (text: string) => textWidth(text, font);
+		const measure = (text: string) => inlineTextWidth(text, font);
 		const yTicks = niceTicks(
 			value.data.map(([, y]) => y),
 			height,
@@ -129,11 +134,15 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 		const toX = project(xTicks, x1, x0);
 		const points = value.data.map(([x, y]) => ({ x: toX(x), y: toY(y) }));
 		// X and Y are mathematical symbols; reuse the locale's pair format.
+		// The note is prose, so the axis title it quotes is its visible text.
 		const sameLabel = value.xLabel === value.yLabel;
 		const axisName = (symbol: "X" | "Y", label: string) =>
 			sameLabel
-				? t("ui.chat.inline_chart.pair", { label: symbol, value: label })
-				: label;
+				? t("ui.chat.inline_chart.pair", {
+						label: symbol,
+						value: inlinePlainText(label),
+					})
+				: inlinePlainText(label);
 		const note = [
 			shownRangeNote(xTicks, formatX, axisName("X", value.xLabel)),
 			shownRangeNote(yTicks, formatY, axisName("Y", value.yLabel)),
@@ -225,9 +234,15 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 			],
 			text: announce(
 				[
-					...(activeName ? [activeName] : []),
-					t("ui.chat.inline_chart.pair", { label: value.xLabel, value: xText }),
-					t("ui.chat.inline_chart.pair", { label: value.yLabel, value: yText }),
+					...(activeName ? [inlinePlainText(activeName)] : []),
+					t("ui.chat.inline_chart.pair", {
+						label: inlinePlainText(value.xLabel),
+						value: xText,
+					}),
+					t("ui.chat.inline_chart.pair", {
+						label: inlinePlainText(value.yLabel),
+						value: yText,
+					}),
 					pointHighlighted(activePoint)
 						? t("ui.chat.inline_chart.highlighted_mark")
 						: undefined,
@@ -256,14 +271,14 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 					idx >= 0 && names && names.length === value.data.length
 						? names[idx]
 						: undefined;
-				if (named) return [named];
+				if (named) return [inlinePlainText(named)];
 				return [
 					t("ui.chat.inline_chart.pair", {
-						label: value.xLabel,
+						label: inlinePlainText(value.xLabel),
 						value: numbers.exact(x),
 					}),
 					t("ui.chat.inline_chart.pair", {
-						label: value.yLabel,
+						label: inlinePlainText(value.yLabel),
 						value: numbers.exact(y),
 					}),
 				];
@@ -315,7 +330,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 			<ChartHeader
 				title={value.title}
 				titleId={titleId}
-				start={<bdi>{value.yLabel}</bdi>}
+				start={<InlineMarkdown text={value.yLabel} />}
 			/>
 			<InlineVisualToolbar actions={exportActions} />
 			<ChartRoot
@@ -432,6 +447,9 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 							// outliers): ink emphasis + bold, never colour alone.
 							const placed: { x: number; y: number; w: number }[] = [];
 							const callouts: {
+								/** Markdown source, painted as styled runs. */
+								source: string;
+								/** Visible characters: the callout's box, key and hook. */
 								text: string;
 								x: number;
 								y: number;
@@ -441,8 +459,10 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 								const name = pointName(index);
 								if (!name || !pointHighlighted(index)) return;
 								// The callout draws in `font-semibold`, so it is
-								// measured in that face, not the regular one.
-								const w = textWidth(name, font, 600);
+								// measured in that face, not the regular one - and as
+								// the text it paints: markers stripped, a strong run at
+								// 600, a code run in the mono face.
+								const w = inlineTextWidth(name, font, 600);
 								const anchor: "start" | "end" =
 									x + 9 + w > layout.x1 ? "end" : "start";
 								const tx = anchor === "end" ? x - 8 : x + 8;
@@ -459,7 +479,13 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 								}
 								ty = Math.max(layout.y0 + 11, Math.min(layout.y1 - 4, ty));
 								placed.push({ x: anchor === "end" ? tx - w : tx, y: ty, w });
-								callouts.push({ text: name, x: tx, y: ty, anchor });
+								callouts.push({
+									source: name,
+									text: inlinePlainText(name),
+									x: tx,
+									y: ty,
+									anchor,
+								});
 							});
 							return callouts.map((callout) => (
 								<text
@@ -470,7 +496,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 									textAnchor={callout.anchor}
 									className="pointer-events-none fill-ink text-meta font-semibold"
 								>
-									{callout.text}
+									{inlineMarkdownSvg(callout.source)}
 								</text>
 							));
 						})()}
@@ -488,7 +514,7 @@ export function InlineScatterChart({ value }: { value: Scatter }) {
 				<LiveRegion text={readout?.text ?? ""} />
 			</ChartRoot>
 			<div className="mt-1 wrap-anywhere text-end text-ink-muted text-meta">
-				<bdi>{value.xLabel}</bdi>
+				<InlineMarkdown text={value.xLabel} />
 			</div>
 			{layout?.note && <ChartRangeNote id={rangeId} text={layout.note} />}
 			<ChartHighlights id={highlightId} labels={highlightLabels} />

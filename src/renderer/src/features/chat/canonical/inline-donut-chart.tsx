@@ -29,8 +29,8 @@ import {
 	type TooltipAnchor,
 	type TooltipRow,
 	highlightSet,
+	inlineTextWidth,
 	isHighlighted,
-	textWidth,
 	useActiveMark,
 	useAnnounce,
 	useChartNumbers,
@@ -49,6 +49,11 @@ import {
 	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
+import {
+	InlineMarkdown,
+	inlineMarkdownSvg,
+	inlinePlainText,
+} from "./inline-markdown";
 import {
 	copySvgAsPng,
 	copyTextToClipboard,
@@ -156,7 +161,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 		const height = diameter + 24;
 		const cx = svgWidth / 2;
 		const cy = 12 + outer;
-		const measure = (text: string) => textWidth(text, font);
+		const measure = (text: string) => inlineTextWidth(text, font);
 		const labels: {
 			index: number;
 			side: 1 | -1;
@@ -164,6 +169,8 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			elbow: { x: number; y: number };
 			y: number;
 			text: string;
+			/** Markdown source for styled runs; null once `text` truncated. */
+			source: string | null;
 			share: string;
 		}[] = [];
 		if (wide) {
@@ -196,17 +203,21 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 				own.forEach(({ index, elbow, anchor }, order) => {
 					const share = numbers.pieShare(slices[index].share);
 					const shareWidth = measure(` ${share}`) + 4;
+					const authored = slices[index].label;
+					const plain = inlinePlainText(authored);
+					const text = truncateToWidth(
+						plain,
+						Math.max(24, room - shareWidth),
+						measure,
+					);
 					labels.push({
 						index,
 						side,
 						anchor,
 						elbow: { x: elbow.x, y: ys[order] },
 						y: ys[order],
-						text: truncateToWidth(
-							slices[index].label,
-							Math.max(24, room - shareWidth),
-							measure,
-						),
+						text,
+						source: text === plain ? authored : null,
 						share,
 					});
 				});
@@ -276,7 +287,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			anchor,
 			text: announce(
 				[
-					slice.label,
+					inlinePlainText(slice.label),
 					amount,
 					share,
 					isHighlighted(highlights, slice.label)
@@ -302,9 +313,10 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 		>
 			{readout && active !== null ? (
 				<>
-					<bdi className="w-full truncate text-ink-muted">
-						{slices[active].label}
-					</bdi>
+					<InlineMarkdown
+						className="w-full truncate text-ink-muted"
+						text={slices[active].label}
+					/>
 					<span className="font-semibold text-ink tabular-nums">
 						{readout.amount}
 					</span>
@@ -394,7 +406,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 			<ChartHeader
 				title={value.title}
 				titleId={titleId}
-				start={value.unit ? <bdi>{value.unit}</bdi> : undefined}
+				start={value.unit ? <InlineMarkdown text={value.unit} /> : undefined}
 			/>
 			<InlineVisualToolbar actions={exportActions} />
 			<ChartRoot
@@ -510,7 +522,9 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 												highlighted ? "fill-accent font-semibold" : "fill-ink"
 											}
 										>
-											{label.text}
+											{label.source === null
+												? label.text
+												: inlineMarkdownSvg(label.source)}
 										</tspan>
 										<tspan className="fill-ink-muted tabular-nums">
 											{` ${label.share}`}
@@ -552,7 +566,7 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 							)}
 							{...markHandlers(index)}
 						>
-							<bdi>{slice.label}</bdi>{" "}
+							<InlineMarkdown text={slice.label} />{" "}
 							<span className="tabular-nums">
 								{numbers.pieShare(slice.share)}
 							</span>
@@ -582,16 +596,15 @@ export function InlineDonutChart({ value }: { value: CategoryChart }) {
 									sliceHighlighted(index) ? HIGHLIGHT_INK : inkOf(index),
 								)}
 							/>
-							<bdi
+							<InlineMarkdown
 								className={cn(
 									"min-w-0 flex-1 truncate",
 									sliceHighlighted(index)
 										? "font-semibold text-accent"
 										: "text-ink",
 								)}
-							>
-								{slice.label}
-							</bdi>
+								text={slice.label}
+							/>
 							<span className="text-ink-muted tabular-nums">
 								{numbers.pieShare(slice.share)}
 							</span>
