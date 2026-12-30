@@ -94,6 +94,7 @@ import {
 import {
 	type Row,
 	type TurnRun,
+	hasVisibleProse,
 	isStatementRow,
 	ledgerName,
 	paintsSomething,
@@ -106,6 +107,7 @@ import {
 	type TriggerKind,
 	type TurnCycle,
 	cyclesOf,
+	isCompletionMarker,
 	isQuietTurnCall,
 	isQuietTurnClose,
 	isTerminalMarker,
@@ -3684,6 +3686,7 @@ function factsOf(
 function settledCloseOf(
 	records: readonly TranscriptRecord[],
 	cycles: readonly TurnCycle[],
+	incidentsSettle = true,
 ): number {
 	let settled = -1;
 	for (let i = cycles.length - 1; i >= 0; i -= 1) {
@@ -3695,13 +3698,40 @@ function settledCloseOf(
 	for (let i = records.length - 1; i > settled; i -= 1) {
 		const record = records[i];
 		if (
-			isTerminalMarker(record) ||
+			(incidentsSettle
+				? isTerminalMarker(record)
+				: isCompletionMarker(record)) ||
 			(paintsSomething(record) && reportsCompletedThought(record))
 		) {
 			return i;
 		}
 	}
 	return settled;
+}
+
+/**
+ * The notes a stopped or quietly closed turn ended on. A run can hold several
+ * turns once a wake or a job result reopens it, and `prominentProse` marks only
+ * the run's last words, so each earlier ending keeps its own here.
+ */
+function lastWordsBeforeEndings(
+	records: readonly TranscriptRecord[],
+): ReadonlySet<number> {
+	const kept = new Set<number>();
+	let lastProse: number | null = null;
+	records.forEach((record, index) => {
+		if (hasVisibleProse(record)) {
+			lastProse = index;
+		} else if (
+			isTerminalMarker(record) ||
+			isQuietTurnClose(record) ||
+			(record.kind === "collapsed_segment" && record.closesQuietly)
+		) {
+			if (lastProse !== null) kept.add(lastProse);
+			lastProse = null;
+		}
+	});
+	return kept;
 }
 
 /**
@@ -5021,11 +5051,18 @@ function planRun(
 		}
 	}
 	// Settledness is read from the rows, not `live`: a liveness dip must not fold
-	// a note the reader is still watching the turn build on.
+	// a note the reader is still watching the turn build on. In the newest run an
+	// error incident is no proof either: the harness can record one mid-turn (a job
+	// result it could not hold while leaving) and carry on.
 	const notesSettledAt =
 		shownRows === null
 			? -1
-			: settledCloseOf(records, cyclesOf(records, paintsSomething));
+			: settledCloseOf(
+					records,
+					cyclesOf(records, paintsSomething),
+					run.endIndex < rows.length - 1,
+				);
+	const lastWords = shownRows === null ? null : lastWordsBeforeEndings(records);
 	const keptRecords = new Set(
 		Array.from(shownRows ?? [])
 			.filter(
@@ -5034,7 +5071,9 @@ function planRun(
 			.map(({ record }) => record),
 	);
 	const foldsNote = (index: number) =>
-		index < notesSettledAt && isRoutineNote(runRows[index]);
+		index < notesSettledAt &&
+		!lastWords?.has(index) &&
+		isRoutineNote(runRows[index]);
 	const partition = partitionRun(records, {
 		from,
 		paints: paintsSomething,

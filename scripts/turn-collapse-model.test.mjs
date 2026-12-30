@@ -9848,6 +9848,25 @@ const noteRecord = {
 			level: "warning",
 			complete: true,
 		}).record,
+	E: (id) =>
+		row(id, "custom", {
+			customType: "session_incident",
+			text: "[session incident] A result could not be saved.",
+			level: "error",
+		}).record,
+	C: (id) => ({ ...noteRecord.S(id), closesQuietly: true }),
+	J: (id) =>
+		row(id, "custom", {
+			customType: "job_result",
+			text: "Job done.",
+			level: "info",
+		}).record,
+	Z: (id) =>
+		tool(id, { toolCallId: id, toolName: "no_reply", args: {}, phase: "done" })
+			.record,
+	F: (id) =>
+		tool(id, { toolCallId: id, toolName: "notify", args: {}, phase: "done" })
+			.record,
 	S: (id) =>
 		row(id, "collapsed_segment", {
 			runKey: "run",
@@ -9919,6 +9938,8 @@ test("progress notes off: each settled shape folds its notes in order and keeps 
 		["U N T N T I", "U0 N3 I5", ["N1 T2", "T4"]],
 		// A follow-up cycle folds into its own bar, below the first answer.
 		["U N T A W N T A", "U0 A3 A7", ["N1 T2", "W4 N5 T6"]],
+		// A note with only its own card beside it has no bar to join.
+		["U N F A", "U0 N1 F2 A3", []],
 	];
 	for (const mode of ["by-turn", "by-response"])
 		for (const [shape, shown, bars] of shapes) {
@@ -9927,6 +9948,53 @@ test("progress notes off: each settled shape folds its notes in order and keeps 
 			assert.equal(shownOf(rows, plan), shown, `${mode} ${shape}`);
 			assert.deepEqual(barsOf(plan), bars, `${mode} ${shape}`);
 		}
+});
+
+test("progress notes off: a stopped or quiet turn keeps its last words when later work lands", () => {
+	const shapes = [
+		["U N T N T I W A", "N3"],
+		["U N T N T I W N T A", "N3"],
+		["U N T N T I J N T A", "N3"],
+		["U N T N T I P N T A", "N3"],
+		["U N T N T E W N T A", "N3"],
+		["U N S N S I W N S A", "N3"],
+		["U N T Z W N T A", "N1"],
+		["U N T N T Z J N T A", "N3"],
+		["U N S N C W N S A", "N3"],
+		// Each ending keeps its own last words.
+		["U N T I W N T N T I W N T A", "N1 N7"],
+		// A reply after the note is the last word, so the note folds.
+		["U N T A I W N T A", ""],
+	];
+	for (const mode of ["by-turn", "by-response"])
+		for (const [shape, notes] of shapes) {
+			const rows = noteRows(shape);
+			assert.equal(
+				shownOf(rows, foldPlan(rows, { mode }))
+					.split(" ")
+					.filter((id) => id.startsWith("N"))
+					.join(" "),
+				notes,
+				`${mode} ${shape}`,
+			);
+		}
+});
+
+test("progress notes off: an error incident mid-turn folds nothing until the turn itself ends", () => {
+	for (const shape of ["U N T N T E", "U N T N T E N T"])
+		for (const live of [true, false]) {
+			const rows = noteRows(shape);
+			assert.deepEqual(
+				barsOf(foldPlan(rows, { live })),
+				barsOf(collapsePlan(rows, { live })),
+				`${shape} live=${live}`,
+			);
+		}
+	const ended = noteRows("U N T N T E N T A");
+	assert.equal(shownOf(ended, foldPlan(ended)), "U0 N3 E5 A8");
+	// A later run proves that the one the incident stopped is over.
+	const older = noteRows("U N T N T E U A");
+	assert.equal(shownOf(older, foldPlan(older)), "U0 N3 E5 U6 A7");
 });
 
 test("progress notes off: a merged bar over unloaded spans sums them and asks for each", () => {

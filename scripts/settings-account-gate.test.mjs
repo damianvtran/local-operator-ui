@@ -71,6 +71,24 @@ const bundle = await build({
 			} from "./src/renderer/src/shared/hooks/use-radient-user-query";
 			export { QueryClient } from "@tanstack/react-query";
 			export { configQueryKey } from "./src/renderer/src/shared/hooks/use-config";
+			export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";
+			export { buildRenderedEntries } from "./src/renderer/src/features/settings/search/settings-search-index";
+
+			export const mountSettings = (container, client) => {
+				const root = createRoot(container);
+				root.render(
+					createElement(
+						QueryClientProvider,
+						{ client },
+						createElement(
+							MemoryRouter,
+							{ initialEntries: ["/settings"] },
+							createElement(SettingsPage, {}),
+						),
+					),
+				);
+				return root;
+			};
 			export { desktopResult, DesktopControlError } from "./src/renderer/src/shared/api/local-operator/desktop-api";
 			export { classifyRadientAccountFailure, commissionAccountRead, forgetAccountReadFailure, radientUserKeys, useRadientUserQuery };
 
@@ -552,6 +570,9 @@ const {
 	commissionAccountRead,
 	forgetAccountReadFailure,
 	mountReadProbe,
+	mountSettings,
+	useUiPreferencesStore,
+	buildRenderedEntries,
 } = await import(bundlePath.href);
 await unlink(bundlePath);
 
@@ -1682,4 +1703,82 @@ test("the account read's classes come from the backend's code, never from a stat
 test("the scene that measures this is still registered", async () => {
 	const driver = await readFile("scripts/renderer-driver.mjs", "utf8");
 	assert.match(driver, /SCENE === "settings-gate"/);
+});
+
+test("Appearance > Advanced holds the progress-updates switch: searchable, On, and one press stores Off", async (t) => {
+	accountBehaviour = "signed-out";
+	// The whole page's effects read browser globals the static cases never reach.
+	const browser = {
+		requestAnimationFrame: (callback) => setTimeout(callback, 0),
+		cancelAnimationFrame: clearTimeout,
+		matchMedia: () => ({
+			matches: false,
+			addEventListener() {},
+			removeEventListener() {},
+		}),
+		ResizeObserver: class {
+			observe() {}
+			unobserve() {}
+			disconnect() {}
+		},
+	};
+	Object.assign(window, browser);
+	const { api } = window;
+	const quietBridge = new Proxy(
+		{},
+		{
+			get: (_target, name) =>
+				String(name).startsWith("on")
+					? () => () => {}
+					: () => new Promise(() => {}),
+		},
+	);
+	window.api = {
+		updater: quietBridge,
+		systemInfo: quietBridge,
+		...api,
+	};
+	const added = Object.getOwnPropertyNames(window).filter(
+		(key) => !(key in globalThis),
+	);
+	for (const key of added) globalThis[key] = window[key];
+	const client = clientWithConfig({ gcTime: Number.POSITIVE_INFINITY });
+	const container = document.createElement("div");
+	document.body.appendChild(container);
+	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+	let root;
+	await act(async () => {
+		root = mountSettings(container, client);
+	});
+	t.after(async () => {
+		await act(async () => {
+			root.unmount();
+			useUiPreferencesStore.setState({ showProgressUpdates: true });
+		});
+		client.clear();
+		container.remove();
+		window.api = api;
+		for (const key of added) delete globalThis[key];
+	});
+	const row = container.querySelector(
+		"[data-search-row='appearance.progress-updates']",
+	);
+	assert.ok(row, "the row is on the page");
+	assert.equal(
+		row.closest("[data-settings-panel]").getAttribute("data-settings-panel"),
+		"appearance",
+	);
+	const section = row.closest("[data-search-section]");
+	assert.equal(section.querySelector("h3")?.textContent, "Advanced");
+	const entry = buildRenderedEntries(container).find(
+		(candidate) => candidate.label === "Show progress updates",
+	);
+	assert.equal(entry?.sectionLabel, "Appearance");
+
+	const control = row.querySelector("[role='switch']");
+	assert.equal(control.getAttribute("aria-checked"), "true");
+	await act(async () => control.click());
+	assert.equal(control.getAttribute("aria-checked"), "false");
+	const stored = JSON.parse(localStorage.getItem("ui-preferences-storage"));
+	assert.equal(stored.state.showProgressUpdates, false);
 });
