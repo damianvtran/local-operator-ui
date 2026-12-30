@@ -5714,3 +5714,98 @@ test("progress updates off: a jump to a folded note opens its bar", async (t) =>
 	await pane.env.flushRaf();
 	assert.ok(pane.rowIds().includes("n1"));
 });
+
+test("progress updates off: a wake reply's page shows the same notes raw and condensed", () => {
+	const at = 40_000;
+	const call = (id) => [{ id, name: "read", arguments: {} }];
+	const work = [
+		wakeEntry("w1", 2, at + 2),
+		assistantCallsEntry("n1", 3, at + 3, call("c1"), "Checking the first."),
+		toolResultEntry("r1", 4, at + 4, "c1", "read"),
+		assistantCallsEntry("n2", 5, at + 5, call("c2"), "Checking the second."),
+		toolResultEntry("r2", 6, at + 6, "c2", "read"),
+	];
+	const raw = [
+		userEntry("u1", 0, at, "Check the samples"),
+		assistantAnswerEntry("a1", 1, at + 1, "Waiting for the timer."),
+		...work,
+		assistantAnswerEntry("a2", 7, at + 7, "Both checked."),
+	];
+	// The shape core serves: every span of the reply is labelled `wake`, and only
+	// the one holding the wake states an internal origin.
+	const spans = work
+		.filter(({ id }) => !id.startsWith("n"))
+		.map(({ id, journal_seq: seq, ts }) => {
+			const step = id !== "w1";
+			return {
+				id: collapsedSegmentId(id),
+				run_key: "a2",
+				segment_key: `seg:${id}`,
+				first_id: step ? `tool:c${id.slice(1)}` : id,
+				span_start_id: id,
+				span_end_id: id,
+				first_seq: seq,
+				last_seq: seq,
+				first_ts: ts,
+				last_ts: ts,
+				row_count: 1,
+				paintable_count: 1,
+				saw_work: step,
+				is_step: step,
+				closes_quietly: false,
+				after_answer: false,
+				completed: step,
+				label_kind: { kind: "wake" },
+				has_internal_origin: !step,
+				exits_receipt_context: !step,
+				internal: step
+					? null
+					: { receipts: 1, first_ts: ts, live: false, unsettled: false },
+				group: null,
+				action_count: step ? 1 : 0,
+				failed_count: 0,
+				worked_seconds: step ? 1 : null,
+				action_buckets: step ? [{ name: "read", count: 1 }] : [],
+			};
+		});
+	const spanIds = new Set(spans.map((span) => span.span_start_id));
+	const pages = {
+		raw: { entries: raw },
+		condensed: {
+			condensed: true,
+			entries: raw.filter(({ id }) => !spanIds.has(id)),
+			collapsed_segments: spans,
+		},
+	};
+	for (const mode of ["by-turn", "by-response"])
+		for (const [name, page] of Object.entries(pages)) {
+			const { records } = applyHistoryPage(
+				EMPTY_TRANSCRIPT,
+				{ ...page, has_more: false, cursor_missing: false },
+				{ authoritative: true },
+			);
+			const prose = (foldProgressNotes) => {
+				const plan = collapsePlan(buildRows(records, []), {
+					live: false,
+					mode,
+					foldProgressNotes,
+				});
+				const folded = new Set(
+					plan.runs.flatMap((run) =>
+						run.segments
+							.filter((segment) => segment.collapsed)
+							.flatMap((segment) => segment.rows.map((row) => row.record.id)),
+					),
+				);
+				return records
+					.filter(({ kind, id }) => kind === "assistant" && !folded.has(id))
+					.map(({ id }) => id);
+			};
+			assert.deepEqual(prose(true), ["a1", "a2"], `Off ${mode} ${name}`);
+			assert.deepEqual(
+				prose(false),
+				["a1", "n1", "n2", "a2"],
+				`On ${mode} ${name}`,
+			);
+		}
+});

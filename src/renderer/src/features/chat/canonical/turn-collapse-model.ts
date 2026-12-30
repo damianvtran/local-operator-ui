@@ -5059,7 +5059,7 @@ function planRun(
 			? -1
 			: settledCloseOf(
 					records,
-					cyclesOf(records, paintsSomething),
+					cyclesOf(records, paintsSomething, true),
 					run.endIndex < rows.length - 1,
 				);
 	const lastWords = shownRows === null ? null : lastWordsBeforeEndings(records);

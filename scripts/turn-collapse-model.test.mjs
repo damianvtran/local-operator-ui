@@ -9898,6 +9898,8 @@ const noteRecord = {
 			media: [{ recordId: id, id: `${id}:0`, data: "", mimeType: "image/png" }],
 			mediaCount: 1,
 		}).record,
+	// The condensed span that holds the message a self-started reply answers.
+	H: (id) => ({ ...noteRecord.S(id), isStep: false, hasInternalOrigin: true }),
 };
 /** `"U N T A"` -> rows `U0 N1 T2 A3`, through the transcript's own `buildRows`. */
 const noteRows = (shape, patch = {}) => {
@@ -9995,6 +9997,79 @@ test("progress notes off: an error incident mid-turn folds nothing until the tur
 	// A later run proves that the one the incident stopped is over.
 	const older = noteRows("U N T N T E U A");
 	assert.equal(shownOf(older, foldPlan(older)), "U0 N3 E5 U6 A7");
+});
+
+test("progress notes off: a self-started reply folds the same loaded raw or condensed", () => {
+	// Core labels every span of such a reply after what started it.
+	const condensedReply = (shape, kind, patch = {}) =>
+		noteRows(shape, {
+			...patch,
+			...Object.fromEntries(
+				shape.split(" ").flatMap((letter, i) =>
+					"SCH".includes(letter)
+						? [
+								[
+									`${letter}${i}`,
+									{
+										labelKind: { kind },
+										hasInternalOrigin: letter === "H",
+										...patch[`${letter}${i}`],
+									},
+								],
+							]
+						: [],
+				),
+			),
+		});
+	const prose = (rows, mode) =>
+		shownOf(rows, foldPlan(rows, { mode }))
+			.split(" ")
+			.filter((id) => "NA".includes(id[0]))
+			.join(" ");
+	const shapes = [
+		// raw (R is the message), condensed, prose left on screen
+		["U A R N T N T A", "U A H N S N S A", "A1 A7"],
+		// A separate reply without calls stays, like the final answer.
+		["U A R N T A N T A", "U A H N S A N S A", "A1 A5 A8"],
+		// Each stopped or quiet turn still keeps its last words.
+		["U A R N T N T I R N T A", "U A H N S N S I H N S A", "A1 N5 A11"],
+		["U A R N T N Z R N T A", "U A H N S N C H N S A", "A1 N5 A10"],
+	];
+	for (const mode of ["by-turn", "by-response"])
+		for (const [kind, letter] of [
+			["wake", "W"],
+			["peer", "P"],
+			["job", "J"],
+		]) {
+			for (const [raw, condensed, shown] of shapes) {
+				const at = `${mode} ${kind} ${condensed}`;
+				assert.equal(prose(noteRows(raw.replaceAll("R", letter)), mode), shown);
+				assert.equal(prose(condensedReply(condensed, kind), mode), shown, at);
+			}
+			// Work after a reply that declares no stop has not settled the turn.
+			const unsettled = { A5: { stopReason: null } };
+			assert.equal(
+				prose(noteRows(`U A ${letter} N T A T`, unsettled), mode),
+				"A1 N3 A5",
+			);
+			assert.equal(
+				prose(condensedReply("U A H N S A S", kind, unsettled), mode),
+				"A1 N3 A5",
+				`${mode} ${kind} unsettled`,
+			);
+			// A span that holds a message, or does not say, still starts a cycle.
+			for (const hasInternalOrigin of [true, undefined])
+				assert.equal(
+					prose(
+						condensedReply("U A H N S N S A", kind, {
+							S6: { hasInternalOrigin },
+						}),
+						mode,
+					),
+					"A1 N5 A7",
+					`${mode} ${kind} hasInternalOrigin=${hasInternalOrigin}`,
+				);
+		}
 });
 
 test("progress notes off: a merged bar over unloaded spans sums them and asks for each", () => {

@@ -2342,6 +2342,29 @@ test("a REFUSED or aborted quiet call is not a close: the turn did not end quiet
 	assert.equal(cyclesOf(seq("U T Z"), paintsSomething).length, 1);
 });
 
+test("cyclesOf: a span's inherited label starts a cycle unless the caller asks for held messages", () => {
+	const span = (id, i, facts) => ({
+		kind: "collapsed_segment",
+		id,
+		ts: TS + i,
+		labelKind: { kind: "wake" },
+		isStep: true,
+		closesQuietly: false,
+		...facts,
+	});
+	const [user, note, , answer] = seq("U A T A");
+	const closes = (facts, ...held) =>
+		cyclesOf(
+			[user, note, span("s", 2, facts), answer],
+			paintsSomething,
+			...held,
+		).map((cycle) => cycle.closeIndex);
+	assert.deepEqual(closes({ hasInternalOrigin: false }), [1, 3]);
+	assert.deepEqual(closes({ hasInternalOrigin: false }, true), [3]);
+	assert.deepEqual(closes({ hasInternalOrigin: true }, true), [1, 3]);
+	assert.deepEqual(closes({}, true), [1, 3], "an older core does not say");
+});
+
 test("electAnswer: a quiet close is no candidate, and the election does not fall back to an earlier close", () => {
 	/*
 	 * `U A P Z K`: a real close (A1), a later quiet close (Z), then a terminal
