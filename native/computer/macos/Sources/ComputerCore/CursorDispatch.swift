@@ -34,6 +34,11 @@ public struct CursorFeedback: Sendable {
             (mode, labelKey, isSecondaryClick, rippleCount) = (.scroll, "cursor.scroll", false, 0)
         case .drag:
             (mode, labelKey, isSecondaryClick, rippleCount) = (.dragOpen, "cursor.drag", false, 0)
+        case let .normalizedPointer(base, _):
+            // The feedback is a property of the action kind, never its coordinates.
+            let inner = CursorFeedback(base)
+            (mode, labelKey, isSecondaryClick, rippleCount) =
+                (inner.mode, inner.labelKey, inner.isSecondaryClick, inner.rippleCount)
         case .type:
             (mode, labelKey, isSecondaryClick, rippleCount) = (.typing, "cursor.type", false, 0)
         case .pasteText:
@@ -64,6 +69,13 @@ public struct CursorFeedback: Sendable {
         let reserved = remaining.reduce(0.0) { total, action in
             switch action {
             case let .wait(_, ms), let .drag(_, _, _, _, _, _, _, ms, _, _): return total + Double(ms) / 1000
+            case let .normalizedPointer(base, _):
+                switch base {
+                case let .wait(_, ms), let .drag(_, _, _, _, _, _, _, ms, _, _):
+                    return total + Double(ms) / 1000
+                default:
+                    return total
+                }
             default: return total
             }
         }

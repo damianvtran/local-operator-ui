@@ -46,6 +46,11 @@ public enum ComputerProtocol {
         "screen_recording_video",
         "key_phases",
         "drag_waypoints",
+        // Resolution-independent pointer targets: optional `u`/`v` unit fractions
+        // (drag: `start_u`/`start_v`/`end_u`/`end_v` and per-waypoint `{u, v}`)
+        // mapped straight through the captured span's logical `capture_bounds` with
+        // a device-pixel-centre clamp. Integer `x`/`y` stay untouched alongside them.
+        "normalized_points",
         "hfr_stream",
         "visual_triggers",
         "lease_update",
@@ -1307,6 +1312,16 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         region: Rect? = nil,
         threshold: Double? = nil
     )
+    /// A pointer action that also carries resolution-independent normalized `(u, v)`
+    /// targets. `base` is the identical legacy integer action decoded from the same
+    /// payload — its integer coordinates stay untouched for receipts and for clients
+    /// that never send `u`/`v` — and `targets` holds the float targets that take
+    /// precedence when mapping into desktop logical coordinates.
+    ///
+    /// Kept as its own case so every legacy `ComputerAction` case keeps its exact
+    /// shape and equality: decoding a payload without `u`/`v` yields the same value
+    /// as before, byte for byte.
+    indirect case normalizedPointer(base: ComputerAction, targets: NormalizedPointerTargets)
 
     public var kind: String {
         switch self {
@@ -1324,6 +1339,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
         case .wait: return "wait"
         case .axAction: return "ax_action"
         case .waitUntil: return "wait_until"
+        case let .normalizedPointer(base, _): return base.kind
         }
     }
 
@@ -1345,6 +1361,8 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
              let .axAction(obs, _, _, _),
              let .waitUntil(obs, _, _, _, _, _):
             return obs
+        case let .normalizedPointer(base, _):
+            return base.observationId
         }
     }
 
@@ -1361,6 +1379,8 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
              let .drag(_, fid, _, _, _, _, _, _, _, _),
              let .scroll(_, fid, _, _, _, _, _):
             return fid
+        case let .normalizedPointer(base, _):
+            return base.pointerFrameId
         default:
             return nil
         }
@@ -1370,6 +1390,8 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
     public var isDirectPointerAction: Bool {
         switch self {
         case .click, .doubleClick, .tripleClick, .hover, .mouseDown, .mouseUp, .drag, .scroll:
+            return pointerFrameId == nil
+        case .normalizedPointer:
             return pointerFrameId == nil
         default:
             return false
@@ -1466,11 +1488,70 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
             }
         }
 
+        /// Parses one optional normalized unit fraction (`u`/`v`): a finite JSON number in
+        /// `[0, 1]`. JSON integers `0`/`1` are accepted as fractions; every other type or
+        /// out-of-range value is rejected like any other malformed optional field.
+        func unitFraction(_ source: [String: JSONValue], _ key: String, scope: String = "") throws -> Double? {
+            guard let raw = source[key], raw != .null else { return nil }
+            let value: Double
+            switch raw {
+            case let .double(d): value = d
+            case let .int(i): value = Double(i)
+            default:
+                throw RequestValidationError.invalidParams(
+                    "Action '\(kind)'\(scope) field '\(key)' must be a number in [0, 1]."
+                )
+            }
+            guard value.isFinite, value >= 0, value <= 1 else {
+                throw RequestValidationError.invalidParams(
+                    "Action '\(kind)'\(scope) field '\(key)' must be in [0, 1]."
+                )
+            }
+            return value
+        }
+
+        /// Parses an optional normalized `(u, v)` pair. Both or neither: a lone fraction is
+        /// ambiguous and is rejected rather than silently ignored.
+        func normalizedPair(
+            _ source: [String: JSONValue],
+            u uKey: String,
+            v vKey: String,
+            scope: String = ""
+        ) throws -> NormalizedPoint? {
+            let u = try unitFraction(source, uKey, scope: scope)
+            let v = try unitFraction(source, vKey, scope: scope)
+            guard u != nil || v != nil else { return nil }
+            guard let u, let v else {
+                throw RequestValidationError.invalidParams(
+                    "Action '\(kind)'\(scope) requires both '\(uKey)' and '\(vKey)'."
+                )
+            }
+            return NormalizedPoint(u: u, v: v)
+        }
+
+        /// Wraps a pointer action with the normalized targets it carried (when any);
+        /// returns the untouched legacy action when none were supplied.
+        func normalized(
+            _ base: ComputerAction,
+            point: NormalizedPoint? = nil,
+            start: NormalizedPoint? = nil,
+            end: NormalizedPoint? = nil,
+            waypoints: [NormalizedPoint?] = []
+        ) -> ComputerAction {
+            guard point != nil || start != nil || end != nil
+                || waypoints.contains(where: { $0 != nil })
+            else { return base }
+            return .normalizedPointer(
+                base: base,
+                targets: NormalizedPointerTargets(point: point, start: start, end: end, waypoints: waypoints)
+            )
+        }
+
         switch kind {
         case "click":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "u", "v", "button", "modifiers"])
             let pointer = try optionalPointerFrame()
-            return .click(
+            let base = ComputerAction.click(
                 observationId: pointer.observationId,
                 frameId: pointer.frameId,
                 x: try requireInt("x"),
@@ -1478,10 +1559,11 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 button: try optionalButton(),
                 modifiers: try optionalModifiers()
             )
+            return normalized(base, point: try normalizedPair(dict, u: "u", v: "v"))
         case "double_click":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "u", "v", "button", "modifiers"])
             let pointer = try optionalPointerFrame()
-            return .doubleClick(
+            let base = ComputerAction.doubleClick(
                 observationId: pointer.observationId,
                 frameId: pointer.frameId,
                 x: try requireInt("x"),
@@ -1489,10 +1571,11 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 button: try optionalButton(default: .left, allowed: [.left]),
                 modifiers: try optionalModifiers()
             )
+            return normalized(base, point: try normalizedPair(dict, u: "u", v: "v"))
         case "triple_click":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "u", "v", "button", "modifiers"])
             let pointer = try optionalPointerFrame()
-            return .tripleClick(
+            let base = ComputerAction.tripleClick(
                 observationId: pointer.observationId,
                 frameId: pointer.frameId,
                 x: try requireInt("x"),
@@ -1500,19 +1583,21 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 button: try optionalButton(),
                 modifiers: try optionalModifiers()
             )
+            return normalized(base, point: try normalizedPair(dict, u: "u", v: "v"))
         case "hover":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y"])
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "u", "v"])
             let pointer = try optionalPointerFrame()
-            return .hover(
+            let base = ComputerAction.hover(
                 observationId: pointer.observationId,
                 frameId: pointer.frameId,
                 x: try requireInt("x"),
                 y: try requireInt("y")
             )
+            return normalized(base, point: try normalizedPair(dict, u: "u", v: "v"))
         case "mouse_down":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "u", "v", "button", "modifiers"])
             let pointer = try optionalPointerFrame()
-            return .mouseDown(
+            let base = ComputerAction.mouseDown(
                 observationId: pointer.observationId,
                 frameId: pointer.frameId,
                 x: try requireInt("x"),
@@ -1520,10 +1605,11 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 button: try optionalButton(),
                 modifiers: try optionalModifiers()
             )
+            return normalized(base, point: try normalizedPair(dict, u: "u", v: "v"))
         case "mouse_up":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "button", "modifiers"])
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "u", "v", "button", "modifiers"])
             let pointer = try optionalPointerFrame()
-            return .mouseUp(
+            let base = ComputerAction.mouseUp(
                 observationId: pointer.observationId,
                 frameId: pointer.frameId,
                 x: try requireInt("x"),
@@ -1531,18 +1617,24 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 button: try optionalButton(),
                 modifiers: try optionalModifiers()
             )
+            return normalized(base, point: try normalizedPair(dict, u: "u", v: "v"))
         case "drag":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "start_x", "start_y", "end_x", "end_y", "button", "duration_ms", "modifiers", "waypoints"])
+            try checkAllowedKeys([
+                "kind", "observation_id", "frame_id", "start_x", "start_y", "end_x", "end_y",
+                "start_u", "start_v", "end_u", "end_v", "button", "duration_ms", "modifiers", "waypoints",
+            ])
             let duration = try optionalInt("duration_ms", default: 500)
             guard duration >= 0 else {
                 throw RequestValidationError.invalidParams("Drag 'duration_ms' must be >= 0.")
             }
             var waypoints: [PixelPoint] = []
+            var waypointTargets: [NormalizedPoint?] = []
             if let wpVal = dict["waypoints"], wpVal != .null {
                 guard case let .array(arr) = wpVal else {
                     throw RequestValidationError.invalidParams("Drag 'waypoints' must be an array of points.")
                 }
                 waypoints.reserveCapacity(arr.count)
+                waypointTargets.reserveCapacity(arr.count)
                 for item in arr {
                     guard case let .object(ptObj) = item,
                           case let .int(px) = ptObj["x"],
@@ -1550,11 +1642,15 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                     else {
                         throw RequestValidationError.invalidParams("Each drag waypoint must be an object with integer 'x' and 'y'.")
                     }
+                    for key in ptObj.keys where key != "x" && key != "y" && key != "u" && key != "v" {
+                        throw RequestValidationError.unknownField("action.waypoints.\(key)")
+                    }
                     waypoints.append(PixelPoint(x: Int(px), y: Int(py)))
+                    waypointTargets.append(try normalizedPair(ptObj, u: "u", v: "v", scope: " waypoint"))
                 }
             }
             let pointer = try optionalPointerFrame()
-            return .drag(
+            let base = ComputerAction.drag(
                 observationId: pointer.observationId,
                 frameId: pointer.frameId,
                 startX: try requireInt("start_x"),
@@ -1566,15 +1662,21 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 modifiers: try optionalModifiers(),
                 waypoints: waypoints
             )
+            return normalized(
+                base,
+                start: try normalizedPair(dict, u: "start_u", v: "start_v"),
+                end: try normalizedPair(dict, u: "end_u", v: "end_v"),
+                waypoints: waypointTargets
+            )
         case "scroll":
-            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "delta_x", "delta_y", "modifiers"])
+            try checkAllowedKeys(["kind", "observation_id", "frame_id", "x", "y", "u", "v", "delta_x", "delta_y", "modifiers"])
             let dx = try optionalInt("delta_x", default: 0)
             let dy = try optionalInt("delta_y", default: 0)
             guard dx != 0 || dy != 0 else {
                 throw RequestValidationError.invalidParams("Scroll requires non-zero 'delta_x' or 'delta_y'.")
             }
             let pointer = try optionalPointerFrame()
-            return .scroll(
+            let base = ComputerAction.scroll(
                 observationId: pointer.observationId,
                 frameId: pointer.frameId,
                 x: try requireInt("x"),
@@ -1583,6 +1685,7 @@ public enum ComputerAction: Decodable, Equatable, Sendable {
                 deltaY: dy,
                 modifiers: try optionalModifiers()
             )
+            return normalized(base, point: try normalizedPair(dict, u: "u", v: "v"))
         case "type":
             try checkAllowedKeys(["kind", "observation_id", "text"])
             guard case let .string(text) = dict["text"], !text.isEmpty, text.count <= ComputerProtocol.maxTextLength else {

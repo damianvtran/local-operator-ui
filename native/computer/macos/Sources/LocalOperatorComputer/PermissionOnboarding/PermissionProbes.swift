@@ -49,7 +49,7 @@ public enum DesktopInputPolicy {
     public static func inputRequirement(for action: ComputerAction) -> ActionInputRequirement {
         switch action {
         case .click, .doubleClick, .tripleClick, .hover, .mouseDown, .mouseUp, .drag, .scroll,
-             .type, .key, .pasteText:
+             .type, .key, .pasteText, .normalizedPointer:
             return .desktopInput
         case .axAction:
             return .accessibilityOnly
