@@ -1,9 +1,9 @@
 import type { ResolvedEffect } from "../../../../shared/backdrops";
 import { windowAttention } from "../lib/window-attention";
+import { naturePainter } from "./backdrop-nature";
 
 const glyphs = "0123456789ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎ";
 const maxPixels = 2_100_000;
-const FRAME_MS = 1000 / 24;
 const RAF_LEEWAY_MS = 2;
 const RAIN_ALPHA_BUCKETS = 12;
 const RAIN_MIN_TRAIL_ALPHA = 0.06;
@@ -119,6 +119,12 @@ export function mountBackdropEffect(
 		color,
 		characters,
 	} = recipe;
+	// Soft light shafts move only a few pixels per second. Oversampling
+	// them at Retina resolution and particle cadence burns fill rate without
+	// revealing any more detail. Keep the original budget for crisp leaves.
+	const light = type === "ocean" || type === "forest";
+	const frameMs = 1000 / (light ? 15 : 24);
+	const pixelBudget = light ? 900_000 : maxPixels;
 	const alphabet = Array.from(characters ?? glyphs);
 	const canUseAtlas =
 		type === "rain" &&
@@ -145,8 +151,10 @@ export function mountBackdropEffect(
 	// Canvas2D in the desktop renderer can resolve the literal "currentColor"
 	// to black. Read the concrete token on *this* canvas (a preview can have
 	// a different palette from the window). Keep style reads off the frame path.
+	let scene: ReturnType<typeof naturePainter>;
 	const paletteInk = () => {
 		const style = window.getComputedStyle(canvas);
+		scene = naturePainter(type, style);
 		// Arctic's accent is green. Its ink is the cool white of snow.
 		return (
 			style
@@ -226,6 +234,8 @@ export function mountBackdropEffect(
 	}
 
 	function rebuildGeometry() {
+		// The scene textures and normalized geometry are shared across resizes.
+		if (scene) return;
 		if (type === "snow") {
 			snow = snowfield(width, height);
 			return;
@@ -416,7 +426,8 @@ export function mountBackdropEffect(
 		if (!context || !width || !height) return;
 		context.clearRect(0, 0, width, height);
 		context.fillStyle = ink;
-		if (snow) snow(context, elapsed);
+		if (scene) scene(context, elapsed, width, height, prevScale);
+		else if (snow) snow(context, elapsed);
 		else if (type === "rain") rain(context);
 		else stars(context);
 	}
@@ -447,7 +458,7 @@ export function mountBackdropEffect(
 
 	function scheduleNextFrame(delayMs: number) {
 		if (!canAnimate()) return;
-		// Wake on a 24Hz timer instead of spinning rAF at 120Hz between paints.
+		// Wake at the effect cadence instead of spinning rAF at 120Hz between paints.
 		if (typeof setTimeout === "function") {
 			timer = setTimeout(() => {
 				timer = 0;
@@ -462,9 +473,9 @@ export function mountBackdropEffect(
 		frame = 0;
 		if (!canAnimate()) return;
 		// Cap the decorative layer at 24 fps. Never fast-forward across sleep.
-		const delta = last ? now - last : FRAME_MS;
-		if (delta < FRAME_MS - RAF_LEEWAY_MS) {
-			scheduleNextFrame(Math.max(0, FRAME_MS - delta - 4));
+		const delta = last ? now - last : frameMs;
+		if (delta < frameMs - RAF_LEEWAY_MS) {
+			scheduleNextFrame(Math.max(0, frameMs - delta - 4));
 			return;
 		}
 		if (last) elapsed += (speed * Math.min(delta, 100)) / 1000;
@@ -476,7 +487,7 @@ export function mountBackdropEffect(
 			typeof performance !== "undefined"
 				? Math.max(0, performance.now() - startMs)
 				: 0;
-		scheduleNextFrame(Math.max(0, FRAME_MS - spent - 4));
+		scheduleNextFrame(Math.max(0, frameMs - spent - 4));
 	}
 
 	function schedule() {
@@ -502,7 +513,7 @@ export function mountBackdropEffect(
 			const scale = Math.min(
 				window.devicePixelRatio || 1,
 				1.5,
-				Math.sqrt(maxPixels / (width * height)),
+				Math.sqrt(pixelBudget / (width * height)),
 			);
 			const nextPixelWidth = Math.floor(width * scale);
 			const nextPixelHeight = Math.floor(height * scale);
