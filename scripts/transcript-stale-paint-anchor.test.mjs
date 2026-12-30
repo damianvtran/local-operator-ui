@@ -253,7 +253,9 @@ const element = (records, over = {}) =>
 			inlineAskFeed: over.inlineAskFeed,
 			pagingNewSession: over.pagingNewSession,
 			restoredScroll: over.restoredScroll,
-			transcript: transcriptOf(records, over.hasMore, over.viewEpoch ?? 0),
+			transcript:
+				over.transcript ??
+				transcriptOf(records, over.hasMore, over.viewEpoch ?? 0),
 			gate: null,
 			waiting: over.waiting ?? false,
 			loadingOlder: over.loadingOlder ?? false,
@@ -1766,7 +1768,7 @@ test("m1: A -> explicit New chat -> A resets windowSize while reconnect gaps sta
 });
 
 test("a send-floor resize callback syncs the minimum in its delivery, then re-arms without a loop (round 1 L6)", async (t) => {
-	const { container, containerRef, confirm, unmount } = mount(SHORT);
+	const { container, confirm, unmount } = mount(SHORT);
 	t.after(unmount);
 	const content = column(container);
 	const entries = content.querySelector("[data-lo-transcript-entries]");
@@ -1819,4 +1821,54 @@ test("a send-floor resize callback syncs the minimum in its delivery, then re-ar
 		"an unchanged delivery does not re-arm",
 	);
 	assert.equal(content.style.minHeight, "calc(75% + 420px)");
+});
+
+test("a held arrival releases within the 800 ms bound even when the view/session flips while it is held (round 2 R2-B1)", (t) => {
+	// The designer's `probe-des2-second.json` lost an answer for the whole 4.6 s
+	// capture: the per-id hold state was wiped on a `heldKey` change and the
+	// release timer wrote into the stale object. The bound must hold across the
+	// flip: fixed at first sighting, released inside 800 ms.
+	const start = 1_000_000;
+	t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: start });
+	const echo = {
+		...userRecord("mine"),
+		local: true,
+		provisional: true,
+	};
+	const arrival = {
+		...answerRecord("arrival:1"),
+		streaming: true,
+		arrivalBesideEcho: true,
+	};
+	const records = [...SHORT, echo, arrival];
+	const transcriptFor = (viewEpoch) => ({
+		...transcriptOf(records, false, viewEpoch),
+		journalMode: true,
+		journalGeneration: "g1",
+		journalPeerSource: false,
+		journalCallOwners: undefined,
+	});
+	const { container, confirm, unmount } = mount(SHORT, {
+		transcript: transcriptFor(0),
+	});
+	t.after(unmount);
+	const painted = () =>
+		Boolean(container.querySelector('[data-record-id="arrival:1"]'));
+	assert.equal(painted(), false, "the unplaced arrival is held out of paint");
+	// The view/session flip while the row is held (new-chat identity flip).
+	confirm({ viewEpoch: 1, transcript: transcriptFor(1) });
+	assert.equal(painted(), false, "still held right after the flip");
+	// Just under the bound: still held. At the bound: painted.
+	act(() => {
+		t.mock.timers.tick(799);
+	});
+	assert.equal(painted(), false, "not released before the 800 ms bound");
+	act(() => {
+		t.mock.timers.tick(1);
+	});
+	assert.equal(
+		painted(),
+		true,
+		"released at the bound after the flip - the deadline was not reset or lost",
+	);
 });

@@ -6231,22 +6231,34 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		],
 	);
 	const [heldReleaseTick, setHeldReleaseTick] = useState(0);
+	/*
+	 * PER-ID HOLD BOOKKEEPING THAT SURVIVES A SESSION/VIEW FLIP (review round 1
+	 * L2; round 2 R2-B1). Deadlines are fixed at an id's FIRST sighting, so
+	 * streaming deltas cannot extend the hold - and both maps live ACROSS a
+	 * `heldKey` change (the new-chat sessionId flip, a viewEpoch replace): the
+	 * maps used to be wiped on a key change while the memo and the effect did
+	 * not re-run, so a release written through the effect's captured old object
+	 * was lost and a held row could stay hidden for whole seconds (designer's
+	 * `probe-des2-second.json`: an answer in 0 of 552 frames). Ids leave the
+	 * maps only when they leave `heldArrivalsRaw` (proven or gone) - the prune
+	 * below - never by a wipe, and the memo now re-runs on `heldKey` so the
+	 * timer is re-armed from the preserved deadlines.
+	 */
 	const heldStateRef = useRef<{
-		key: string;
 		deadlines: Map<string, number>;
 		released: Set<string>;
-	}>({ key: "", deadlines: new Map(), released: new Set() });
+	}>({ deadlines: new Map(), released: new Set() });
 	const heldKey = `${sessionId ?? conversation ?? ""}:${transcript.viewEpoch}`;
-	if (heldStateRef.current.key !== heldKey)
-		heldStateRef.current = {
-			key: heldKey,
-			deadlines: new Map(),
-			released: new Set(),
-		};
-	// biome-ignore lint/correctness/useExhaustiveDependencies: `heldReleaseTick` re-reads the release sets after a hold deadline fires (see the effect below); `heldArrivalDeadline` fixes each id's deadline at FIRST sighting so streaming deltas cannot extend it.
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `heldReleaseTick` re-reads the release sets after a hold deadline fires (see the effect below); `heldKey` re-runs the prune after a session/view flip so the identity below changes and the timer re-arms.
 	const heldArrivals = useMemo<ReadonlySet<string>>(() => {
-		if (heldArrivalsRaw.size === 0) return heldArrivalsRaw;
 		const held = heldStateRef.current;
+		for (const id of [...held.deadlines.keys()]) {
+			if (!heldArrivalsRaw.has(id)) held.deadlines.delete(id);
+		}
+		for (const id of [...held.released]) {
+			if (!heldArrivalsRaw.has(id)) held.released.delete(id);
+		}
+		if (heldArrivalsRaw.size === 0) return heldArrivalsRaw;
 		const now = Date.now();
 		const out = new Set<string>();
 		for (const id of heldArrivalsRaw) {
@@ -6254,7 +6266,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			if (!held.released.has(id)) out.add(id);
 		}
 		return out.size === 0 ? EMPTY_STRING_SET : out;
-	}, [heldArrivalsRaw, heldReleaseTick]);
+	}, [heldArrivalsRaw, heldReleaseTick, heldKey]);
 	useEffect(() => {
 		if (heldArrivals.size === 0) return;
 		const held = heldStateRef.current;
@@ -6266,10 +6278,13 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		if (!Number.isFinite(next)) return;
 		const timer = setTimeout(
 			() => {
+				// Read the CURRENT ref: the effect captured the object alive when it
+				// ran, and a release written through a stale object would be lost.
+				const current = heldStateRef.current;
 				let changed = false;
-				for (const id of heldArrivalDue(held.deadlines, Date.now())) {
-					if (held.released.has(id)) continue;
-					held.released.add(id);
+				for (const id of heldArrivalDue(current.deadlines, Date.now())) {
+					if (current.released.has(id)) continue;
+					current.released.add(id);
 					changed = true;
 				}
 				if (changed) setHeldReleaseTick((tick) => (tick + 1) % 1_000_000);
