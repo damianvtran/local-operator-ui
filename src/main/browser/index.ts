@@ -1355,7 +1355,6 @@ async function initializeBrowserHost(
 		let cdpForLiveness: CdpPool | null = null;
 		let compositeBridge: CompositeBridge | null = null;
 		const throttleKeeper = new BackgroundThrottleKeeper({
-			defaultBackgroundThrottling: options.backgroundThrottling,
 			isComposited: (contents) =>
 				contents.id !== undefined &&
 				(compositeBridge?.isSubscribed(contents.id) ?? false),
@@ -1797,6 +1796,38 @@ async function initializeBrowserHost(
 			},
 			(view, presented) => {
 				const nativeView = view as unknown as WebContentsView;
+				// Closing a window can start host teardown after its native object is
+				// gone. Skip only parenting: every remaining tab must still be released.
+				if (!options.window.isDestroyed()) {
+					const parent = options.window.contentView;
+					if (presented) {
+						// Attach BEFORE restoring throttling and focus emulation: calling
+						// `setBackgroundThrottling(true)` on a detached view flips Page
+						// Visibility visible -> hidden (measured Electron 45.1.0), and the
+						// rebuild on attach fires the opposite change. Attaching first keeps
+						// one visibility state across the whole presentation change so pages
+						// that react to `visibilitychange` (Okta's hosted sign-in reloads
+						// itself) never see a spurious transition.
+						setBrowserViewPresented(parent, nativeView, true);
+						throttleKeeper.setPresented(nativeView.webContents, true);
+						cdp.reconcileFocusEmulation(
+							nativeView.webContents as unknown as Parameters<
+								CdpPool["reconcileFocusEmulation"]
+							>[0],
+							true,
+						);
+						return parent.children.includes(nativeView);
+					}
+					throttleKeeper.setPresented(nativeView.webContents, false);
+					cdp.reconcileFocusEmulation(
+						nativeView.webContents as unknown as Parameters<
+							CdpPool["reconcileFocusEmulation"]
+						>[0],
+						false,
+					);
+					setBrowserViewPresented(parent, nativeView, false);
+					return false;
+				}
 				throttleKeeper.setPresented(nativeView.webContents, presented);
 				cdp.reconcileFocusEmulation(
 					nativeView.webContents as unknown as Parameters<
@@ -1804,12 +1835,7 @@ async function initializeBrowserHost(
 					>[0],
 					presented,
 				);
-				// Closing a window can start host teardown after its native object is
-				// gone. Skip only parenting: every remaining tab must still be released.
-				if (options.window.isDestroyed()) return false;
-				const parent = options.window.contentView;
-				setBrowserViewPresented(parent, nativeView, presented);
-				return presented && parent.children.includes(nativeView);
+				return false;
 			},
 			// Before the views are hidden/detached: the composite must subscribe to a
 			// still-attached page (composite-bridge.ts, "SUBSCRIBE BEFORE DETACH").
@@ -2987,7 +3013,15 @@ async function initializeBrowserHost(
 					webSecurity: true,
 					allowRunningInsecureContent: false,
 					sandbox: true,
-					backgroundThrottling: options.backgroundThrottling,
+					// NEVER throttled from creation: a detached WebContentsView with
+					// throttling on reports document.visibilityState "hidden"; toggling
+					// throttling (and CDP focus emulation) later flips the page to
+					// "visible" and fires `visibilitychange`, which makes Okta's hosted
+					// sign-in page reload a single-use OAuth callback URL (measured:
+					// reload replays `/oauth2/v1/authorize/callback` -> Okta
+					// SOCIAL_TRANSACTION_EXPIRED). Keeping the preference false makes every
+					// new document start with a stable "visible" state across navigations.
+					backgroundThrottling: false,
 					// No `preload`: a driven page has no bridge to anything.
 				},
 			});
@@ -3022,8 +3056,9 @@ async function initializeBrowserHost(
 			// alone still lets a navigation commit take native input from any UI
 			// field; only an explicitly presented page belongs in this window.
 			setBrowserViewPresented(window.contentView, view, false);
-			// A freshly built view is unpresented (hidden + detached) and starts
-			// quiesced (throttled) until presented or leased by an eligible agent action.
+			// A freshly built view is unpresented (hidden + detached). The view keeps
+			// `backgroundThrottling: false` so Page Visibility stays stable while
+			// detached; the keeper tracks liveness leases without toggling it.
 			throttleKeeper.attach(view.webContents);
 			throttleKeeper.setPresented(view.webContents, false);
 			return view;
