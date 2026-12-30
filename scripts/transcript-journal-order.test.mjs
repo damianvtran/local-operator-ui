@@ -3525,10 +3525,12 @@ test("a refused order-repair flight backs off on the same debt, doubling to a ca
 	assert.equal(R.orderRepairBackoffMs(0), 0);
 });
 
-test("a new causal fact or a new authority is never made to wait", () => {
+test("orderDemand updates on the same authority preserve backoff; a new authority or cleared backoff dispatches immediately", () => {
 	const demand = { generation: "g1" };
 	const backoff = { key: "k1", demand, failures: 4, failedAt: 10_000 };
-	// A distinct demand object is a new ready fact (the loop's wake currency).
+	// A distinct orderDemand object arriving from live SSE ticks while the
+	// backend is timing out must NOT reset backoff to 0 ms (that caused
+	// back-to-back 20 s reconcile timeout loops under server load).
 	assert.equal(
 		R.orderRepairRetryWaitMs({
 			backoff,
@@ -3536,14 +3538,42 @@ test("a new causal fact or a new authority is never made to wait", () => {
 			demand: { generation: "g2" },
 			now: 10_000,
 		}),
-		0,
+		R.orderRepairBackoffMs(4),
 	);
-	// A new authority (reconnect, gap boundary, view epoch, another visit) asks now.
+	assert.equal(
+		R.orderRepairRetryWaitMs({
+			backoff,
+			key: "k1",
+			demand: {},
+			now: 15_000,
+		}),
+		R.orderRepairBackoffMs(4) - 5_000,
+	);
+	// Repeated refusals interleaved with fresh orderDemand ticks still climb
+	// 5s -> 10s -> 20s -> 40s -> 60s on the same authority.
+	const expected = [5_000, 10_000, 20_000, 40_000, 60_000, 60_000];
+	for (let failures = 1; failures <= expected.length; failures += 1) {
+		assert.equal(
+			R.orderRepairRetryWaitMs({
+				backoff: {
+					key: "k1",
+					demand: { generation: `g${failures}` },
+					failures,
+					failedAt: 100_000,
+				},
+				key: "k1",
+				demand: { generation: `g${failures + 1}` },
+				now: 100_000,
+			}),
+			expected[failures - 1],
+		);
+	}
+	// A new authority (session switch, reconnect, gap boundary, view epoch) asks now.
 	assert.equal(
 		R.orderRepairRetryWaitMs({ backoff, key: "k2", demand, now: 10_000 }),
 		0,
 	);
-	// And no recorded refusal is the ordinary no-wait.
+	// And a cleared backoff (after any answered flight) is the ordinary no-wait.
 	assert.equal(
 		R.orderRepairRetryWaitMs({ backoff: null, key: "k1", demand, now: 10_000 }),
 		0,

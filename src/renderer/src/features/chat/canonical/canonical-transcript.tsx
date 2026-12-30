@@ -6015,6 +6015,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		column: HTMLDivElement;
 		prompt: string;
 		top: number;
+		appliedMinHeight: string;
 	} | null>(null);
 	const startSlotRef = useRef<HTMLDivElement>(null);
 	const mountAdapter = useRef<TranscriptMountAdapter | null>(null);
@@ -10613,7 +10614,12 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			if (sendFloorRevision !== latestSendFloorRevision.current) return false;
 			const slot = previousSlotPlan.current.byRecordId.get(sentPrompt);
 			if (!slot) {
-				// No longer in the model window (including a retracted echo).
+				// No longer in the model window (including a retracted echo or a
+				// restored `sentPrompt` outside the current window). Only clear and
+				// report a mutation when a floor was actually set.
+				if (sendFloorPrefix.current === null && column.style.minHeight === "") {
+					return false;
+				}
 				sendFloorPrefix.current = null;
 				column.style.minHeight = "";
 				return true;
@@ -10628,47 +10634,52 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			if (
 				previous?.column === column &&
 				previous.prompt === sentPrompt &&
-				previous.top === top
+				previous.top === top &&
+				previous.appliedMinHeight !== "" &&
+				column.style.minHeight === previous.appliedMinHeight
 			)
 				return false;
-			sendFloorPrefix.current = { column, prompt: sentPrompt, top };
-			column.style.minHeight = `calc(75% + ${top}px)`;
+			const nextMinHeight = `calc(75% + ${top}px)`;
+			if (column.style.minHeight !== nextMinHeight) {
+				column.style.minHeight = nextMinHeight;
+			}
+			// Store the CSSOM-serialized read-back (Blink rounds 1/64 px subpixels
+			// like `132.328125` -> `132.328px` and normalizes negative offsets
+			// `calc(75% + -10px)` -> `calc(75% - 10px)`) so unchanged deliveries
+			// short-circuit with zero redundant writes while still repairing if
+			// external code cleared or altered `minHeight`.
+			sendFloorPrefix.current = {
+				column,
+				prompt: sentPrompt,
+				top,
+				appliedMinHeight: column.style.minHeight,
+			};
 			return true;
 		};
 		sync();
 		/*
 		 * SYNCHRONOUSLY, IN THE DELIVERY THAT SAW THE CHANGE (operator report
 		 * 2026-12-30, form 1: "the whole conversation shifts position for one
-		 * frame, then returns"). #2804 deferred this callback to the next animation
-		 * frame to keep `column.style.minHeight` out of a synchronous ResizeObserver
-		 * callback - but the prefix above the sent prompt growing (an answer still
-		 * streaming into the slot above the echo) is measured HERE, and a rAF
-		 * update leaves the floor at its old value for the whole of that frame on a
-		 * short transcript where the minimum IS the column's height: the prompt
-		 * sits δ px lower for one painted frame and the next frame restores it.
+		 * frame, then returns"). #2804 deferred this callback to requestAnimationFrame,
+		 * leaving the floor stale for one painted frame whenever rows above the
+		 * sent prompt grew without a domWindow revision.
 		 *
-		 * The loop `#2804` was avoiding is real when the write lands inside the
-		 * callback that observed the change (the write resizes the observed box, so
-		 * the notification arrives with no delivery slot left). So the observer is
-		 * detached for the write and re-armed on a microtask - still before the next
-		 * frame - and only when `sync()` actually wrote: a delivery that wrote
-		 * nothing leaves the observer connected (re-arming on every delivery would
-		 * turn `observe()`'s own initial notification into a per-frame callback).
+		 * Keep the observer connected instead of disconnecting and calling
+		 * `observe()` from `queueMicrotask`: a microtask runs BEFORE Chromium exits
+		 * the current frame's ResizeObserver pass, so re-calling `observe()` creates
+		 * a fresh `(-1, -1)` observation at `depth <= activeDepth`, guaranteeing
+		 * `ResizeObserver loop completed with undelivered notifications.` and a
+		 * next-frame redelivery (which combined with the unconditional `!slot`
+		 * return caused a 120 Hz infinite loop). `entries` (`flex shrink-0 flex-col`)
+		 * and `startSlotRef` do not resize when `column.style.minHeight` changes,
+		 * and `sync()` is strictly idempotent when `top` or absence is unchanged.
 		 */
-		let disposed = false;
-		const arm = () => {
-			if (disposed) return;
-			observer.observe(entries);
-			if (startSlotRef.current) observer.observe(startSlotRef.current);
-		};
 		const observer = new ResizeObserver(() => {
-			if (!sync()) return;
-			observer.disconnect();
-			queueMicrotask(arm);
+			sync();
 		});
-		arm();
+		observer.observe(entries);
+		if (startSlotRef.current) observer.observe(startSlotRef.current);
 		return () => {
-			disposed = true;
 			observer.disconnect();
 		};
 	}, [sentPrompt, missing, holdPlaceholder, holdFiltering, sendFloorRevision]);
