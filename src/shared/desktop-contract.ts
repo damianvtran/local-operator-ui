@@ -12361,6 +12361,16 @@ function bareBffSessionIdPathParam(v: string): string {
 	return v.startsWith("cloud:") ? v.slice(6) : v;
 }
 
+/**
+ * The `cloud:`-prefixed id that `GET /v1/desktop/sessions/{id}/events`
+ * dispatches on. P4 serves cloud streams only through that route's cloud
+ * branch (`cloud_session_stream`); `cloud-sessions/{bare}/stream` does not
+ * exist on P4. The `/cloud-sessions/...` BFF ops keep using the bare id.
+ */
+function cloudEventsSessionIdPathParam(v: string): string {
+	return v.startsWith("cloud:") ? v : `cloud:${v}`;
+}
+
 export function desktopEndpoint(request: DesktopRequest): {
 	path: string;
 	method: string;
@@ -12490,7 +12500,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 		}
 		case "cloud_sessions.stream":
 			return {
-				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/stream`,
+				path: `/v1/desktop/sessions/${encodeURIComponent(cloudEventsSessionIdPathParam(request.sessionId))}/events`,
 				method: "GET",
 			};
 		case "cloud_sessions.steer":

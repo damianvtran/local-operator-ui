@@ -205,6 +205,26 @@ test("desktopEndpoint maps cloud ops to P4 daemon BFF routes with exact verbs an
 	assert.equal(dl.method, "POST");
 	assert.equal(dl.path, "/v1/desktop/cloud-sessions/cs_abc/files/download-url");
 	assert.deepEqual(dl.body, { path: "src/index.ts" });
+
+	// P4 has NO `/v1/desktop/cloud-sessions/{bare}/stream` route: cloud streams
+	// are served only by `GET /v1/desktop/sessions/{cloud:<bare>}/events` (the
+	// route dispatches a `cloud:` prefix to `cloud_session_stream`).
+	const streamBare = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.stream",
+			sessionId: "cs_abc",
+		}),
+	);
+	assert.equal(streamBare.method, "GET");
+	assert.equal(streamBare.path, "/v1/desktop/sessions/cloud%3Acs_abc/events");
+	assert.equal(streamBare.path.includes("?"), false);
+	const streamCanonical = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.stream",
+			sessionId: "cloud:cs_abc",
+		}),
+	);
+	assert.equal(streamCanonical.path, streamBare.path);
 });
 
 test("cloud request schema rejects path traversal ids and invalid compute modes", () => {

@@ -217,7 +217,7 @@ export function desktopProxyPlugin(): Plugin {
 					res.on("close", () => upstreamAbort.abort());
 					try {
 						const upstreamPath = isCloudStream
-							? `/v1/desktop/cloud-sessions/${encodeURIComponent(sessionId.slice("cloud:".length))}/stream`
+							? `/v1/desktop/sessions/${encodeURIComponent(sessionId)}/events`
 							: `/v1/desktop/sessions/${sessionId}/events${suffix}`;
 						const upstream = await fetch(new URL(upstreamPath, backendUrl), {
 							headers: {

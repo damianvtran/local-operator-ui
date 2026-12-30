@@ -3,10 +3,15 @@
  *
  * Owns an open cloud pane's transcript: initial/tail `cloud_sessions.history`
  * reads adapted into canonical `DesktopHistoryEntry` records, real-time SSE from
- * `/v1/desktop/cloud-sessions/{bare}/stream` (via main's authenticated relay —
- * never `/v1/desktop/sessions/cloud:.../events` and never an 8 s `/events`
- * reconnect loop), tolerant epoch/version decoding with gap refetch and clean
- * backoff reconnect when a stream ends (P3 closes streams at 20 min).
+ * `/v1/desktop/sessions/cloud:<bare>/events` (P4 dispatches the `cloud:` prefix
+ * to its `cloud_session_stream` handler — there is no
+ * `/v1/desktop/cloud-sessions/{bare}/stream` route on P4, and this is not an
+ * 8 s `/events` reconnect loop). P3 attaches the runner projection only when
+ * the session is already `running` at connect time, so a stream opened while
+ * provisioning carries status frames only and is re-opened once the status
+ * flips to `running` (see `cloudStreamNeedsRunnerReattach`). Tolerant
+ * epoch/version decoding with gap refetch and clean backoff reconnect when a
+ * stream ends (P3 closes streams at 20 min).
  */
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -15,6 +20,7 @@ import {
 	type CloudTranscriptState,
 	applyCloudHistoryPageToState,
 	applyCloudSseFrameToState,
+	cloudStreamNeedsRunnerReattach,
 	createCloudTranscriptState,
 } from "../../features/remote-compute/cloud-transcript-stream";
 import {
@@ -63,6 +69,9 @@ export function useCloudCanonicalSession(
 		let refetchTimer: ReturnType<typeof setTimeout> | null = null;
 		let reconnectAttempt = 0;
 		let snapshotSeen = false;
+		// The status THIS connection has last observed; reset with every open so
+		// a fresh connection opened at `running` never reads as a transition.
+		let streamStatus: string | null = null;
 
 		const initial = createCloudTranscriptState();
 		stateRef.current = initial;
@@ -149,8 +158,31 @@ export function useCloudCanonicalSession(
 			}, delayMs);
 		};
 
+		/**
+		 * Re-open the stream after the observed status flips into `running`.
+		 * Not an error path, so no backoff: the applied frame just reset
+		 * `reconnectAttempt`. The old subscription is closed BEFORE the new one so
+		 * at most one relay stream is live; any late frame from the old
+		 * connection carries the old epoch, which the version gate rejects once
+		 * the new snapshot names its own. The forced tail read runs first so the
+		 * rows mirrored while the session was provisioning are in place even if
+		 * the new snapshot's tail is short.
+		 */
+		const reattachForRunning = () => {
+			if (disposed) return;
+			if (reconnectTimer) {
+				clearTimeout(reconnectTimer);
+				reconnectTimer = null;
+			}
+			unsubscribe?.();
+			unsubscribe = null;
+			void loadHistory(null, false, true);
+			openStream();
+		};
+
 		const openStream = () => {
 			if (disposed || unsubscribe) return;
+			streamStatus = null;
 			unsubscribe = subscribeCloudDesktopStream(
 				bareId,
 				(frame) => {
@@ -159,8 +191,14 @@ export function useCloudCanonicalSession(
 					if (result.action === "ignored") return;
 					reconnectAttempt = 0;
 					if (result.state.hydrated) snapshotSeen = true;
+					const previousStatus = streamStatus;
+					streamStatus = result.state.status ?? previousStatus;
 					commit(result.state);
 					setStatus("live");
+					if (cloudStreamNeedsRunnerReattach(previousStatus, streamStatus)) {
+						reattachForRunning();
+						return;
+					}
 					if (result.action === "gap-resync" || result.action === "refetch") {
 						scheduleHistoryRefetch();
 					} else if (result.action === "reconnect") {

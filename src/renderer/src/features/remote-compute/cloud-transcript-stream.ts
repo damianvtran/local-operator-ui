@@ -457,6 +457,35 @@ function extractProjectionMessages(
 }
 
 /**
+ * Whether a stream connection that has only observed status frames must be
+ * re-opened now that the session is `running`.
+ *
+ * P3's `GET /cloud/sessions/{sid}/stream` attaches the runner projection ONLY
+ * when the session row is already `running` with a daemon_session_id at connect
+ * time: its upstream goroutine re-reads the row once and returns otherwise, and
+ * its 1 s status poller never attaches a runner later. So a connection opened
+ * while `provisioning` carries `snapshot` + `session_status` frames and nothing
+ * else, for its whole 20-minute life, even after the session reaches `running`.
+ * The client therefore re-opens the stream on the observed non-running →
+ * `running` transition: the new connection attaches the live runner projection.
+ *
+ * `previousStatus` is the status the CURRENT connection last observed (null
+ * until its first status-bearing frame). A connection opened while the session
+ * was already running sees `running` first, has no transition to act on, and
+ * must not re-open in a loop.
+ */
+export function cloudStreamNeedsRunnerReattach(
+	previousStatus: string | null,
+	nextStatus: string | null,
+): boolean {
+	return (
+		nextStatus === "running" &&
+		previousStatus !== null &&
+		previousStatus !== "running"
+	);
+}
+
+/**
  * Tolerant cross-lane v1 §3.2 SSE frame application on transcript state.
  * `frame` may be `{event?, data}` from an SSE parser OR `{data}` from main's relay.
  */

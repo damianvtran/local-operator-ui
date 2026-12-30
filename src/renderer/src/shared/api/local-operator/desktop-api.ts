@@ -1093,13 +1093,13 @@ export function subscribeDesktopStream(
 export type DesktopStreamDecision = "adopted" | "requested";
 
 /**
- * Subscribe to a Radient Cloud session's SSE stream through P4's local daemon BFF
- * (`/v1/desktop/cloud-sessions/{bare}/stream`) — NEVER the local `/events` route
- * (which has no `cloud:` handler in P4 and only reconnects a dead stream).
- *
- * Electron uses main's authenticated `DesktopStreamRelay` so the bearer never
- * crosses into the renderer; browser dev uses the same-origin `/__desktop/stream`
- * proxy (also authenticated server-side). Passes both SSE `event:` name (when the
+ * Subscribe to a Radient Cloud session's SSE stream through P4's local daemon:
+ * `GET /v1/desktop/sessions/{cloud:<bare>}/events`. P4's `/events` route
+ * dispatches the `cloud:` prefix to `cloud_session_stream` (there is no
+ * `cloud-sessions/{bare}/stream` route on P4; that path 404s). The transport is
+ * main's authenticated `DesktopStreamRelay` so the bearer never crosses into
+ * the renderer; browser dev uses the same-origin `/__desktop/stream` proxy
+ * (also authenticated server-side). Passes both SSE `event:` name (when the
  * transport carries it) and raw `data` text to the v1 §3.2 tolerant decoder.
  */
 export function subscribeCloudDesktopStream(
