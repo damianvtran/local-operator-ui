@@ -1663,6 +1663,12 @@ export type CollapsePlan = {
 	runs: RunCollapsePlan[];
 };
 
+/** Renderer-owned continuity, applied only to the unmerged plan. */
+export type ResolveDisclosures = (
+	plan: CollapsePlan,
+	rows: readonly Row[],
+) => void;
+
 /**
  * Plan the collapse over a visible row list.
  *
@@ -1885,6 +1891,7 @@ export function collapsePlan(
 		 * the bar around them (`isRoutineNote`). Absent is the shipped rendering.
 		 */
 		foldProgressNotes?: boolean;
+		resolveDisclosures?: ResolveDisclosures;
 		/** Desktop's presentation-only opt-in for ordinary completed job receipts. */
 		canFoldLiveJobResult?: (
 			record: Extract<TranscriptRecord, { kind: "custom" }>,
@@ -1961,11 +1968,19 @@ function planRows(
 			index === runs.length - 1 ? activeTurnStartedAtMs : null,
 			progress,
 		);
+	const resolve = options.resolveDisclosures;
+	const unmerged = resolve && {
+		runs: runs.map((run, index) => plan(run, index, purpose)),
+	};
+	if (resolve && unmerged) resolve(unmerged, rows);
+	if (unmerged && !options.foldProgressNotes) return unmerged;
 	return {
 		runs: runs.map((run, index) => {
-			if (!options.foldProgressNotes) return plan(run, index, purpose);
+			const shown = unmerged?.runs[index];
+			if (!options.foldProgressNotes) return shown ?? plan(run, index, purpose);
 			const runRows = rows.slice(run.openingIndex, run.endIndex + 1);
-			if (!runRows.some(isRoutineNote)) return plan(run, index, purpose);
+			if (!runRows.some(isRoutineNote))
+				return shown ?? plan(run, index, purpose);
 			const records = runRows.map((row) => row.record);
 			// A liveness dip is not a settled cycle. Keep the original plan and
 			// disclosure keys intact unless at least one note can actually fold.
@@ -1974,7 +1989,7 @@ function planRows(
 				cyclesOf(records, paintsSomething, true),
 				run.endIndex < rows.length - 1,
 			);
-			if (settledAt <= 0) return plan(run, index, purpose);
+			if (settledAt <= 0) return shown ?? plan(run, index, purpose);
 			const lastWords = lastWordsBeforeEndings(records);
 			const notes = new Set(
 				runRows
@@ -1986,7 +2001,7 @@ function planRows(
 							!hasProgressMedia(row.record),
 					),
 			);
-			if (!notes.size) return plan(run, index, purpose);
+			if (!notes.size) return shown ?? plan(run, index, purpose);
 			/*
 			 * Folding a note may hide the note and nothing else. Two spans joined
 			 * across one can turn a row the shipped plan leaves loose (a lone opening
@@ -1994,16 +2009,16 @@ function planRows(
 			 * stopped turn may elect no answer for a trailing message to follow. So
 			 * that plan is asked first and every other row it shows stays pinned.
 			 */
-			const shown = plan(run, index, "measure");
-			const members = new Map<Row, string>();
+			const original = shown ?? plan(run, index, "measure");
+			const members = new Map<Row, SegmentPlan>();
 			const cutAfter = new Set<TranscriptRecord>();
 			let prior: SegmentPlan | undefined;
-			for (const segment of shown.segments) {
+			for (const segment of original.segments) {
 				if (!segment.collapsed) continue;
 				// A display key may coincide with just ONE of a merged bar's
 				// constituents. Use it only in the original plan, never to infer
 				// the membership or open state of the resulting merged bar.
-				for (const row of segment.rows) members.set(row, segment.key);
+				for (const row of segment.rows) members.set(row, segment);
 				if (
 					prior &&
 					isSegmentOpen(prior, openRuns) !== isSegmentOpen(segment, openRuns)
@@ -2021,8 +2036,10 @@ function planRows(
 				members,
 				cutAfter,
 			});
-			return shown.answerId !== null &&
-				!runIsCondensed(shown, undefined, { artifactOwner: shown.answerId })
+			return original.answerId !== null &&
+				!runIsCondensed(original, undefined, {
+					artifactOwner: original.answerId,
+				})
 				? { ...folded, keepsAnswerFiles: true }
 				: folded;
 		}),
@@ -2829,6 +2846,7 @@ export function paintedRows(
 		inlineBoundaryAfter?: ReadonlySet<string>;
 		/** The render's own fold, so this count matches what it paints. */
 		foldProgressNotes?: boolean;
+		resolveDisclosures?: ResolveDisclosures;
 		snapMaxExtra: number;
 		completedRunMaxExtra: number;
 	},
@@ -2866,6 +2884,7 @@ export function paintedRows(
 			mode: options.mode,
 			inlineBoundaryAfter: options.inlineBoundaryAfter,
 			foldProgressNotes: options.foldProgressNotes,
+			resolveDisclosures: options.resolveDisclosures,
 			olderRowsExist: olderRowsThanWindow(
 				options.hasMore,
 				total - visible.length,
@@ -2963,6 +2982,7 @@ export function widenTarget(
 		inlineBoundaryAfter?: ReadonlySet<string>;
 		/** See `paintedRows`; passed straight through to it. */
 		foldProgressNotes?: boolean;
+		resolveDisclosures?: ResolveDisclosures;
 		snapMaxExtra: number;
 		completedRunMaxExtra: number;
 	},
@@ -4948,7 +4968,7 @@ function splitSpansForInvocations(
 type ProgressFold = {
 	shownRows: ReadonlySet<Row>;
 	notes: ReadonlySet<Row>;
-	members: ReadonlyMap<Row, string>;
+	members: ReadonlyMap<Row, SegmentPlan>;
 	cutAfter: ReadonlySet<TranscriptRecord>;
 };
 
@@ -5295,10 +5315,19 @@ function planRun(
 				...new Set(
 					segRows.flatMap((row) => {
 						const member = progress.members.get(row);
-						return member === undefined ? [] : [member];
+						return member === undefined ? [] : [member.key];
 					}),
 				),
 			];
+			// A regrouped bar earns the retained render key only if its rows
+			// exactly match the original activity, not on overlap or key equality.
+			const original = progress?.members.get(segRows[0]);
+			const retainedKey =
+				original?.key.startsWith("qg:") &&
+				original.rows.length === segRows.length &&
+				segRows.every((row, index) => row === original.rows[index])
+					? original.key
+					: undefined;
 			// A note-only bar has no On disclosure to borrow; name it separately
 			// so opening it still cannot grant a different bar's expansion.
 			if (disclosureKeys && disclosureKeys.length === 0) {
@@ -5354,6 +5383,7 @@ function planRun(
 				// after-answer and appendable tail spans anchor on `firstId`.
 				const lastSegRecord = segRows[segRows.length - 1].record;
 				const key =
+					retainedKey ??
 					inlineKey ??
 					(isSinglePlaceholderOnly
 						? firstPlaceholder.segmentKey
@@ -5673,6 +5703,7 @@ function planRun(
 			// already opened by the reader keeps its old qg key through the transcript's
 			// bounded overlap transfer; don't rename every settled span to solve that.
 			const key =
+				retainedKey ??
 				inlineKey ??
 				(appendable
 					? `qg:${segRows[0].record.id}`

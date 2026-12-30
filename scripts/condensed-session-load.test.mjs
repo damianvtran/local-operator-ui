@@ -5504,7 +5504,12 @@ test("M1 & m1: unbound live nested edit retires on collapse/rotation while durab
 async function mountProgressNotes(
 	t,
 	count,
-	{ refuse = () => false, notes = [], mode = "by-turn" } = {},
+	{
+		refuse = () => false,
+		notes = [],
+		mode = "by-turn",
+		toolName = "read",
+	} = {},
 ) {
 	const env = createDomEnv();
 	__resetTurnCollapseOpen();
@@ -5547,7 +5552,7 @@ async function mountProgressNotes(
 						note,
 						seq,
 						at + seq,
-						[{ id: call, name: "read", arguments: {} }],
+						[{ id: call, name: toolName, arguments: {} }],
 						notes[index] ?? `Checking sample ${note}.`,
 					),
 				),
@@ -5577,7 +5582,7 @@ async function mountProgressNotes(
 				failed_count: 0,
 				worked_seconds: 1,
 				complete: true,
-				action_buckets: [{ name: "read", count: 1 }],
+				action_buckets: [{ name: toolName, count: 1 }],
 			})),
 			has_more: false,
 			cursor_missing: false,
@@ -5606,7 +5611,9 @@ async function mountProgressNotes(
 			setTranscript((prev) =>
 				applyHistorySpan(prev, start, {
 					entries: [
-						toolResultEntry(start, seq + 1, at + seq + 1, call, "read"),
+						toolResultEntry(start, seq + 1, at + seq + 1, call, toolName, {
+							output: `stdout-${call}`,
+						}),
 					],
 					has_more_in_span: false,
 					next_after_id: null,
@@ -5754,6 +5761,60 @@ test("progress toggle regression: preserves exactly the activity the reader open
 			});
 		}
 	}
+});
+
+test("progress identity regression: nested stdout stays explicitly open or closed", async (t) => {
+	for (const mode of ["by-turn", "by-response"])
+		for (const position of ["first", "last", "merged"])
+			await t.test(`${mode}: ${position}`, async (t) => {
+				const pane = await mountProgressNotes(t, 3, { mode, toolName: "eval" });
+				const merged = position === "merged";
+				const bar = position === "last" ? 2 : 0;
+				const call = merged ? 1 : bar;
+				if (merged) await pane.show(false);
+				await pane.press(bar);
+				const tool = () =>
+					pane.container.querySelector(
+						`[data-record-id="tool:c${call}"][data-record-kind]`,
+					);
+				const pressTool = () =>
+					act(async () => {
+						const trigger = tool()?.querySelector("button[aria-expanded]");
+						assert.ok(trigger, "tool detail trigger mounted");
+						trigger.click();
+					});
+				const assertOutput = (open) => {
+					assert.equal(
+						tool()
+							?.querySelector("button[aria-expanded]")
+							?.getAttribute("aria-expanded"),
+						String(open),
+					);
+					assert.deepEqual(
+						[
+							...pane.container.querySelectorAll(
+								'[data-detail-section="output"]',
+							),
+						].map((node) => node.lastElementChild?.textContent),
+						open ? [`stdout-c${call}`] : [],
+					);
+					assert.deepEqual(
+						pane.requests,
+						merged ? ["r0", "r1", "r2"] : [`r${call}`],
+					);
+				};
+				await pressTool();
+				assertOutput(true);
+				for (const on of [merged, !merged]) {
+					await pane.show(on);
+					assertOutput(true);
+				}
+				await pressTool();
+				for (const on of [merged, !merged]) {
+					await pane.show(on);
+					assertOutput(false);
+				}
+			});
 });
 
 test("progress updates off: one press on a merged bar loads every span once, in order", async (t) => {

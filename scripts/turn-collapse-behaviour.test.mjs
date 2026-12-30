@@ -186,6 +186,7 @@ const bundle = await build({
 			'export { ToolRow } from "./src/renderer/src/features/chat/components/trace/tool-row";',
 			'export { TraceFold } from "./src/renderer/src/features/chat/components/trace/trace-fold";',
 			'export { TurnSummary } from "./src/renderer/src/features/chat/components/trace/turn-summary";',
+			'export { useUiPreferencesStore } from "./src/renderer/src/shared/store/ui-preferences-store";',
 			'export { TranscriptEntrySlot } from "./src/renderer/src/features/chat/canonical/transcript-entry-slot";',
 			/* The settle cadence the walk's wake arms on, so the counter below reads the
 			 * module's own number rather than a retyped one. */
@@ -250,6 +251,7 @@ const {
 	EMPTY_TRANSCRIPT,
 	CanonicalTranscript,
 	dbgRowGroupsRebuilds,
+	useUiPreferencesStore,
 	__resetTurnCollapseOpen,
 	writeRunExpanded,
 	expandedRunsOf,
@@ -6589,6 +6591,73 @@ test("A4: synchronous watchedRun latching avoids 1-frame collapse flash when new
 		"u1",
 		"watchedRun persists to the conversation store",
 	);
+});
+
+test("progress identity regression: A5 retained tail stays open across toggles", async (t) => {
+	for (const mode of ["by-turn", "by-response"]) {
+		await t.test(mode, async (t) => {
+			const { transcriptDisplayMode, showProgressUpdates } =
+				useUiPreferencesStore.getState();
+			useUiPreferencesStore.setState({
+				transcriptDisplayMode: mode,
+				showProgressUpdates: true,
+			});
+			t.after(() =>
+				act(async () =>
+					useUiPreferencesStore.setState({
+						transcriptDisplayMode,
+						showProgressUpdates,
+					}),
+				),
+			);
+			const records = [
+				perfUserRec("u1", "first task", PERF_TS),
+				perfAssistantRec("n1", "Checking first", {
+					ts: PERF_TS + 10,
+					stopReason: "toolUse",
+					callsTools: true,
+				}),
+				perfToolRec("earlier", { ts: PERF_TS + 20 }),
+				perfAssistantRec("a1", "primary answer", { ts: PERF_TS + 100 }),
+				perfToolRec("t4", { ts: PERF_TS + 200 }),
+				perfToolRec("t5", {
+					toolName: "no_reply",
+					args: {},
+					ts: PERF_TS + 300,
+				}),
+			];
+			const mounted = await mountPerfTranscript(t, records, {
+				sessionId: `a5-progress-${mode}`,
+			});
+			const tail = () =>
+				mounted.container.querySelector(
+					'[data-turn-summary][data-record-id="tool:t4"]',
+				);
+			const openTail = () =>
+				tail()?.querySelector('button[aria-expanded="true"]');
+			assert.ok(tail(), "appendable tail bar renders");
+			await act(async () => tail().querySelector("button").click());
+			assert.ok(openTail(), "tail opened before the next prompt");
+			await mounted.render(
+				[...records, perfUserRec("u2", "second task", PERF_TS + 5000)],
+				{ sessionId: `a5-progress-${mode}`, waiting: true },
+			);
+			assert.ok(openTail(), "tail settled without closing");
+			for (const on of [false, true]) {
+				await act(async () =>
+					useUiPreferencesStore.getState().setShowProgressUpdates(on),
+				);
+				assert.ok(openTail(), `settled tail still open with progress ${on}`);
+				assert.ok(tail().querySelector('[data-record-id="tool:t4"]'));
+				assert.equal(
+					mounted.container.querySelector(
+						'[data-record-id="tool:earlier"][data-record-kind]',
+					),
+					null,
+				);
+			}
+		});
+	}
 });
 
 test("A5: opening a new run preserves prior tail TurnSummary DOM identity and expanded state", async (t) => {
