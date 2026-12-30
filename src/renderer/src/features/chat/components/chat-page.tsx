@@ -44,11 +44,13 @@ import {
 } from "@shared/api/local-operator/profile-hooks";
 import { isServerUpdatingError } from "@shared/api/local-operator/server-updating-error";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
+import { NOTICE_BAND } from "@shared/components/common/notice-band";
 import {
 	type MessageInputHandle,
 	composerHoldsFocusUntouched,
 } from "@shared/components/composer/message-input";
 import { desktopHistoryKeepsFocus } from "@shared/components/navigation/desktop-navigation-focus";
+import { Alert } from "@shared/components/ui/alert";
 import {
 	type CanonicalSessionView,
 	hasPendingSend,
@@ -6046,7 +6048,9 @@ function SessionPanel({
 										<button
 											key={command}
 											type="button"
-											className={cn("rounded-md px-2 py-1 hover:bg-elevated")}
+											className={cn(
+												"rounded-md bg-canvas px-2 py-1 hover:bg-elevated",
+											)}
 											onClick={() => {
 												setOptions(false);
 												void dispatch({ name: command, args: "" });
@@ -6656,10 +6660,14 @@ export function ChatPage() {
 	// The shell consumes the OS clearance; ChatWorkspace fits tabs into
 	// that band when integrated. Put the route notice INSIDE the body, so
 	// it cannot push the tabs out of the native drag lane or add a second pad.
+	// Give the error its own readable ground over arbitrary chat media,
+	// keeping the gutters transparent like the connection strip.
 	const routeNotice = routeSentence && (
-		<p role="alert" className="px-4 py-2 text-body-sm text-danger">
-			{routeSentence}
-		</p>
+		<div className="shrink-0 px-6 pt-3">
+			<Alert role="alert" variant="danger" className={NOTICE_BAND}>
+				{routeSentence}
+			</Alert>
+		</div>
 	);
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">

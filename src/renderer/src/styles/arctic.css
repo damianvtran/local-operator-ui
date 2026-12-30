@@ -1,8 +1,11 @@
 /* Follow the *resolved* backdrop in this chat, including an adjusted Arctic
  * palette. A preview in Settings, an override, zero opacity or forced colors
- * must never leave the live composer frosted. Like the neon lights these
- * decorations anchor to the positioned dock through its static editor. */
-[data-lo-backdrop="snow"] ~ [data-lo-composer-band] .composer-dock {
+ * must never leave the live composer frosted. Notices can sit between
+ * the full-column backdrop and the body containing this chat’s dock. */
+[data-lo-backdrop="snow"]
+	~ [data-lo-chat-body]
+	[data-lo-composer-band]
+	.composer-dock {
 	& > .composer-dock-editor::before,
 	& > .composer-dock-editor::after {
 		content: "";
@@ -156,7 +159,8 @@
 
 @media (prefers-reduced-motion: no-preference) {
 	[data-lo-backdrop="snow"]
-		~ [data-lo-composer-band]
+		~ [data-lo-chat-body]
+		[data-lo-composer-band]
 		.composer-dock
 		> .composer-dock-editor::before {
 		/* Two nine-second stages, 36 changes each. Even the faster
@@ -165,7 +169,8 @@
 		animation: lo-snow-settle 18s steps(36) both paused;
 	}
 	[data-lo-backdrop="snow"][data-lo-snowing]
-		~ [data-lo-composer-band]
+		~ [data-lo-chat-body]
+		[data-lo-composer-band]
 		.composer-dock
 		> .composer-dock-editor::before {
 		animation-play-state: running;

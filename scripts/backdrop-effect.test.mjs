@@ -256,9 +256,12 @@ test("Arctic grows a vector crest above a stationary base, without scaling a tex
 	const { window } = new JSDOM(`
 		<style></style>
 		<div data-lo-backdrop="snow"></div>
-		<div data-lo-composer-band><div class="composer-dock">
-			<div class="composer-dock-editor"></div>
-		</div></div>
+		<div data-lo-status-strip></div>
+		<div data-lo-chat-body>
+			<div data-lo-composer-band><div class="composer-dock">
+				<div class="composer-dock-editor"></div>
+			</div></div>
+		</div>
 	`);
 	t.after(() => window.close());
 	const sheet = window.document.querySelector("style");

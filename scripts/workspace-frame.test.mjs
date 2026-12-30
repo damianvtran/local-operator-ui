@@ -419,37 +419,87 @@ test("all 16 live patterns render exactly one effective body frame pending and s
 	}
 });
 
-test("chat pads the notice stack once and collapses it when all bands return null", () => {
-	// Render the pane's actual slots with inert leaves, without starting the
-	// connectivity hooks. React children still exist when every band returns null.
+test("chat notices reserve space above the transcript, never above its backdrop", async (t) => {
+	// Render the real pane down through the overview host. The notice stack
+	// changes height and sometimes disappears entirely. Its in-flow sibling
+	// owns the transcript mask, but must never size or remount the backdrop.
 	const pane = read("features/chat/components/chat-content.tsx");
 	const slots = pane.slice(
-		pane.indexOf("{deviceNotice}"),
-		pane.lastIndexOf("<", pane.indexOf("ref={overviewHostRef}")),
+		pane.lastIndexOf("<", pane.indexOf("ref={chatContainerRef}")),
+		pane.indexOf(">", pane.indexOf("ref={overviewHostRef}")) + 1,
 	);
 	const { Notices } = compile(`
-		export function Notices({ visible }) {
-			const deviceNotice = <i />, remoteRuns = <i />;
+		const WorkspaceBackdrop = ({ target }) => <canvas data-target={target} />;
+		export function Notices({ visible, emptyNewChatDraft }) {
+			const chatContainerRef = null, overviewHostRef = null, overviewBalancedActive = false;
+			const sessionId = "fixture", rightPaneDocked = false;
+			const workspaceNotice = visible && <aside role="alert" />;
+			const deviceNotice = visible && <i />, remoteRuns = visible && <i />;
 			const ChatStatusStrip = () => visible ? <span /> : null;
 			const BackendCompatibilityBanner = ChatStatusStrip, DelegatedCleanupNoticeBand = ChatStatusStrip;
-			return <>${slots}</>;
+			return (${slots}<section data-lo-canonical-transcript="" /></div></div>);
 		}
 	`);
-	for (const visible of [true, false]) {
-		const pane = JSDOM.fragment(
-			renderToStaticMarkup(createElement(Notices, { visible })),
+	const dom = new JSDOM("<div id='test'></div>");
+	const original = globalThis.window;
+	const wasActEnvironment = globalThis.IS_REACT_ACT_ENVIRONMENT;
+	globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+	globalThis.window = dom.window;
+	const container = dom.window.document.getElementById("test");
+	const root = createRoot(container);
+	t.after(async () => {
+		await act(() => root.unmount());
+		globalThis.IS_REACT_ACT_ENVIRONMENT = wasActEnvironment;
+		globalThis.window = original;
+		dom.window.close();
+	});
+	let previous;
+	for (const [visible, emptyNewChatDraft] of [
+		[false, true],
+		[true, true],
+		[true, false],
+		[false, false],
+	]) {
+		await act(() =>
+			root.render(createElement(Notices, { visible, emptyNewChatDraft })),
 		);
+		const surface = container.firstElementChild;
+		const backdrop = surface.querySelector("canvas");
+		assert.ok(
+			backdrop,
+			"the chat column owns the backdrop outside the transcript host",
+		);
+		assert.ok(
+			backdrop.parentElement === surface,
+			"the full chat column bounds the backdrop",
+		);
+		assert.ok(surface.classList.contains("relative"));
+		assert.ok(surface.classList.contains("isolate"));
+		if (previous) assert.ok(backdrop === previous);
+		previous = backdrop;
 		assert.equal(
-			pane.childElementCount,
-			3,
-			"device and run slots stay outside the stack",
+			backdrop.dataset.target,
+			emptyNewChatDraft ? "newChat" : "chat",
 		);
-		const stack = pane.lastElementChild;
+		const body = surface.lastElementChild;
+		assert.ok(
+			body.hasAttribute("data-lo-chat-body"),
+			"Arctic applies frost inside the chat body",
+		);
+		assert.ok(body.querySelector("[data-lo-canonical-transcript]"));
+		assert.ok(body.classList.contains("flex-1"));
+		const stack = body.previousElementSibling;
 		assert.equal(stack.childElementCount, visible ? 3 : 0);
 		assert.equal(stack.matches(":empty"), !visible);
 		for (const token of ["py-2", "shrink-0", "empty:hidden"]) {
 			assert.ok(stack.classList.contains(token), token);
 		}
+		assert.deepEqual(
+			[...surface.children].map((el) => el.tagName),
+			visible
+				? ["CANVAS", "ASIDE", "I", "I", "DIV", "DIV"]
+				: ["CANVAS", "DIV", "DIV"],
+		);
 	}
 });
 
@@ -541,7 +591,7 @@ test("production adapters use the exercised boundaries; embedded Browser stays u
 	const chatPage = read("features/chat/components/chat-page.tsx");
 	assert.match(
 		chat,
-		/<ChatWorkspace header=\{workspaceHeader\}>\s*\{workspaceNotice\}\s*\{paneRow\}/,
+		/<ChatWorkspace header=\{workspaceHeader\}>\s*\{paneRow\}/,
 	);
 	assert.equal(
 		[...chatPage.matchAll(/<ChatWorkspace>\s*\{routeNotice\}/g)].length,
