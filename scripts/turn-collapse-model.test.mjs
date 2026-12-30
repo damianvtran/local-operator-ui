@@ -10072,6 +10072,41 @@ test("progress notes off: a self-started reply folds the same loaded raw or cond
 		}
 });
 
+test("progress notes off: a message after a stopped turn stays wherever the shipped plan shows it", () => {
+	const plain = { labelKind: { kind: "wake" }, hasInternalOrigin: false };
+	for (const mode of ["by-turn", "by-response"]) {
+		const visible = (rows, options) =>
+			shownOf(rows, collapsePlan(rows, { live: false, mode, ...options }));
+		for (const ending of ["I", "E"])
+			for (const message of ["P", "W", "J"]) {
+				const shape = `U N N S ${ending} ${message}`;
+				const rows = noteRows(shape, { S3: plain });
+				const on = `U0 N1 N2 ${ending}4 ${message}5`;
+				assert.equal(visible(rows), on, `On ${mode} ${shape}`);
+				assert.equal(visible(rows, { foldProgressNotes: false }), on);
+				assert.equal(
+					visible(rows, { foldProgressNotes: true }),
+					on, // N1 has no work beside it to fold into, N2 is the last word.
+					`Off ${mode} ${shape}`,
+				);
+			}
+		// The earlier note still folds around the same trailing message.
+		const folding = noteRows("U N T N S I P", { S4: plain });
+		assert.equal(
+			visible(folding, { foldProgressNotes: true }),
+			"U0 N3 I5 P6",
+			mode,
+		);
+		// A message the shipped plan puts in a bar stays in one.
+		const barred = noteRows("U N T P T N T A");
+		assert.deepEqual(barsOf(collapsePlan(barred, { live: false, mode })), [
+			"T2 P3 T4",
+			"T6",
+		]);
+		assert.deepEqual(barsOf(foldPlan(barred, { mode })), ["N1 T2 P3 T4 N5 T6"]);
+	}
+});
+
 test("progress notes off: a merged bar over unloaded spans sums them and asks for each", () => {
 	const plan = foldPlan(noteRows("U N S N S A"));
 	const [segment] = plan.runs[0].segments;

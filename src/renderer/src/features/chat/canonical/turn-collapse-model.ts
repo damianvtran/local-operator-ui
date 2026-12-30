@@ -1948,18 +1948,24 @@ function planRows(
 			/*
 			 * Folding a note may hide the note and nothing else. Two spans joined
 			 * across one can turn a row the shipped plan leaves loose (a lone opening
-			 * peer message, an info notice) into a bar's child, so that plan is asked
-			 * first and its loose rows stay pinned.
+			 * peer message, an info notice) into a bar's child, and without the note a
+			 * stopped turn may elect no answer for a trailing message to follow. So
+			 * that plan is asked first and every other row it shows stays pinned.
 			 */
 			const shown = plan(run, index, "measure", null);
+			const barred = new Set(
+				shown.segments
+					.filter((segment) => segment.collapsed)
+					.flatMap((segment) => segment.rows),
+			);
 			const folded = plan(
 				run,
 				index,
 				purpose,
 				new Set(
-					shown.segments
-						.filter((segment) => !segment.collapsed)
-						.flatMap((segment) => segment.rows),
+					rows
+						.slice(run.openingIndex, run.endIndex + 1)
+						.filter((row) => !barred.has(row) && !isRoutineNote(row)),
 				),
 			);
 			return shown.answerId !== null &&
