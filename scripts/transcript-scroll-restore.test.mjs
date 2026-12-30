@@ -662,10 +662,22 @@ for (const pinned of [true, false]) {
 			view.container
 				.querySelector(`[data-record-id="${id}"]`)
 				.getBoundingClientRect().top;
+		const reply = () => view.container.querySelector('[data-record-id="6728"]');
 		const check = () => {
 			deliverResize(view.scroller);
-			assert.equal(offset(pinned ? 6728 : 248), pinned ? 600 - 116 : -16);
+			if (!pinned) {
+				assert.equal(offset(248), -16);
+				return;
+			}
+			// The reply is HELD out of paint until its own order proof lands
+			// (journal-order.ts::heldArrivalIds, the ambiguous arrival hold): a live
+			// arrival beside a provisional echo is not painted on a guessed side.
+			// Once painted it sits exactly where the pin put it.
+			if (reply() === null) return;
+			assert.equal(offset(6728), 600 - 116);
 		};
+		// Before its own coordinate arrives the unproven reply is not painted.
+		assert.equal(reply(), null, "the unproven reply waits for its coordinate");
 		check();
 		// Completion of one order read must not put old, still-unproven rows below the reply.
 		const ids = [...held, 6725, 6728];
@@ -687,6 +699,12 @@ for (const pinned of [true, false]) {
 			view.confirm(null, state);
 			check();
 		}
+		assert.notEqual(
+			reply(),
+			null,
+			"the reply paints once its own coordinate lands",
+		);
+		check();
 	});
 }
 

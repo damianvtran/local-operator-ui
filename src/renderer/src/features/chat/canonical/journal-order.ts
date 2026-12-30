@@ -559,6 +559,12 @@ function stampBehind(
 	return {
 		...record,
 		sourceAdmissionAnchor: previous.id,
+		// Stamped behind a PENDING ECHO: this row's side of the echo is a guess
+		// (arrival order) until its own coordinate lands, so the view holds it
+		// out of paint (`heldArrivalIds`, operator report 2026-12-30, form 2).
+		...(previous.kind === "user" && previous.provisional === true
+			? { arrivalBesideEcho: true }
+			: {}),
 		...(fallback !== undefined ||
 		record.sourceAdmissionProofFallback !== undefined
 			? { sourceAdmissionProofFallback: fallback }
@@ -1872,3 +1878,65 @@ export function journalFactsNeeded(
 
 export const currentOrderRevision = (state: TranscriptState): number =>
 	state.orderRevision ?? 0;
+
+/**
+ * THE AMBIGUOUS ARRIVAL HOLD (operator report 2026-12-30, form 2: "text from
+ * farther up the conversation is inserted for one frame, then goes back").
+ *
+ * WHAT IS AMBIGUOUS. A provisional user echo is a send this pane painted; the
+ * owner has not yet given the row a journal coordinate (`journalSeq`). A live
+ * answer/tool row arriving while such an echo is on screen has TWO possible
+ * sides and arrival order cannot tell them apart:
+ *
+ *  - ordering A: the previous turn's row was journaled BEFORE the new message
+ *    (it starts streaming while the send is being admitted), so its coordinate
+ *    is below the echo's and it belongs ABOVE the echo;
+ *  - ordering B: the send was journaled at admission, before the runtime
+ *    produced an answer row, so the echo's coordinate is below the answer's and
+ *    the answer belongs BELOW the echo.
+ *
+ * `stampArrival` guesses "after the echo" (ordering B). In ordering A that
+ * guess paints the older answer BELOW the new prompt until its own coordinate
+ * (or the durable page carrying it) lands and hoists it above - the transient
+ * the operator reported. Guessing the other way (the busy-echo insert-before)
+ * flips ordering B instead. Both are one defect: a side is PAINTED before it is
+ * PROVEN.
+ *
+ * THE RULE. `stampBehind` marks every live arrival it stamps behind a pending
+ * echo (`arrivalBesideEcho`), carried across live rebuilds exactly like the
+ * arrival anchor itself. Such a row - while it has no own coordinate in this
+ * generation and is not a loaded page row - is HELD: it stays in `records`
+ * (ranking, lookups and every invariant are unchanged) and the transcript view
+ * leaves it out of paint until the row's OWN coordinate lands or a page proves
+ * it. The echo's own placement is not proof: `receiveJournalOrder` ends the
+ * echo's `provisional` hold when the echo is placed, and in ordering A that
+ * happens while the answer is still unplaced - which is why the ambiguity is a
+ * fact about the ARRIVAL, not about the echo's current state. When proof lands
+ * the row paints once, in the position the journal states. The view bounds the
+ * hold (`HELD_ARRIVAL_MAX_MS`) so a row can be delayed, never hidden.
+ *
+ * The view owns the paint because held rows must not reach slot extents, row
+ * counts or the arrival ledger: the filter sits at `canonical-transcript.tsx`'s
+ * visible-records seam (before slots are built), and held ids are seeded into
+ * the arrival ledger so a release never replays the arrival rise. The legacy
+ * (non-journal) lane keeps its own arrival order: it has no coordinate to wait
+ * for, so this returns an empty set there.
+ */
+export function heldArrivalIds(
+	records: readonly TranscriptRecord[],
+	journalMode: boolean,
+	generation: string | undefined,
+): ReadonlySet<string> {
+	const held = new Set<string>();
+	if (!journalMode) return held;
+	for (const record of records) {
+		if (record.kind !== "assistant" && record.kind !== "tool") continue;
+		if (record.arrivalBesideEcho !== true) continue;
+		// Loaded page rows carry their own order; an own coordinate is the proof.
+		if (record.sourcePrecedes !== undefined) continue;
+		if (record.journalGeneration === generation && ordinal(record.journalSeq))
+			continue;
+		held.add(record.id);
+	}
+	return held;
+}
