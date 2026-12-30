@@ -125,7 +125,14 @@ export function parseBackdrops(value: unknown): Backdrops | null {
  * saved recipe and agent protocol so assigning another background replaces
  * the entire scene and switching themes leaves no scene settings behind. */
 export type ResolvedEffect = Omit<BackdropEffect, "type"> & {
-	type: BackdropEffect["type"] | "snow" | "leaves" | "ocean" | "forest";
+	type:
+		| BackdropEffect["type"]
+		| "snow"
+		| "leaves"
+		| "ocean"
+		| "forest"
+		| "contours"
+		| "hexagons";
 };
 export type ResolvedBackdrop =
 	| Backdrop
@@ -134,6 +141,8 @@ export type ResolvedBackdrop =
 			opacity: number;
 	  };
 
+const contours = { kind: "effect", effect: { type: "contours" } } as const;
+const hexagons = { kind: "effect", effect: { type: "hexagons" } } as const;
 const leaves = { kind: "effect", effect: { type: "leaves" } } as const;
 const ocean = { kind: "effect", effect: { type: "ocean" } } as const;
 const forest = { kind: "effect", effect: { type: "forest" } } as const;
@@ -153,6 +162,17 @@ export function resolveBackdrop(
 	if (target === "sidebar") return none;
 	const splash = target === "newChat";
 	switch (themeName) {
+		case "localOperatorDark":
+		case "localOperatorLight":
+			return {
+				source: contours,
+				opacity: override?.opacity ?? (splash ? 80 : 36),
+			};
+		case "radient":
+			return {
+				source: hexagons,
+				opacity: override?.opacity ?? (splash ? 23 : 17),
+			};
 		case "autumn":
 			return {
 				source: leaves,

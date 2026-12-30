@@ -1,31 +1,7 @@
 import type { ResolvedEffect } from "../../../../shared/backdrops";
-
-type Painter = (
-	ctx: CanvasRenderingContext2D,
-	seconds: number,
-	width: number,
-	height: number,
-	scale: number,
-) => void;
+import { type Painter, randomSequence, texture } from "./backdrop-painter";
 
 const tau = Math.PI * 2;
-
-// A fixed seed keeps the resting composition stable across preview, theme
-// contrast changes and reduced motion. Never draw randomness on a frame.
-function randomSequence() {
-	let seed = 314159;
-	return () => {
-		seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-		return seed / 4294967296;
-	};
-}
-
-function texture(width: number, height: number) {
-	const canvas = document.createElement("canvas");
-	canvas.width = width;
-	canvas.height = height;
-	return canvas.getContext("2d");
-}
 
 // A maple and an almond-shaped leaf share a central rib, with the stem
 // pointing down in local space. Paint six detailed sprites at palette change
@@ -214,6 +190,27 @@ function ripples(
 			y - slope,
 		);
 		ctx.fill();
+		// Catch the sun on the crest of existing wavelets. Keep the glints
+		// in the drifting surface texture: a separate bright disk below the
+		// waterline looks like a lamp hanging in the water.
+		if (intensity > 0.65 && distance < 0.53 && slope > 0) {
+			ctx.globalAlpha *= 1.65;
+			ctx.beginPath();
+			ctx.moveTo(x - width * 0.32, y - slope * 0.64);
+			ctx.quadraticCurveTo(
+				x,
+				y + bend - 1.5,
+				x + width * 0.32,
+				y + slope * 0.64,
+			);
+			ctx.quadraticCurveTo(
+				x,
+				y + bend + 1.5,
+				x - width * 0.32,
+				y - slope * 0.64,
+			);
+			ctx.fill();
+		}
 	}
 }
 
@@ -318,9 +315,9 @@ function sunbeams(forest: boolean, tone: (name: string) => string): Painter {
 		forest ? tone("warning") : green,
 		forest ? 0.38 : 0.42,
 	);
-	bloom(air, 640 * sun, 0, 141, 103, light, forest ? 0.78 : 0.42);
-	bloom(air, 640 * sun, 14, 45, 24, light, 0.85);
 	if (forest) {
+		bloom(air, 640 * sun, 0, 141, 103, light, 0.78);
+		bloom(air, 640 * sun, 14, 45, 24, light, 0.85);
 		canopy(ceiling, random, tone, light);
 		// Scatter sunlight into the translucent leaf edges around a
 		// small break in the canopy. The surface moves over this opening.
@@ -329,7 +326,12 @@ function sunbeams(forest: boolean, tone: (name: string) => string): Painter {
 		bloom(ceiling, 557, 48, 12, 10, light, 0.48);
 		bloom(ceiling, 694, 16, 22, 14, light, 0.56);
 		bloom(ceiling, 301, 66, 14, 11, light, 0.35);
-	} else ripples(ceiling, random, light, sun);
+	} else {
+		// Underwater, only diffuse light reaches the air texture. Its
+		// source stays outside the frame, above the wavelets.
+		bloom(air, 640 * sun, -15, 210, 85, light, 0.44);
+		ripples(ceiling, random, light, sun);
+	}
 
 	// Protect the first lines of a transcript from bright glints without
 	// subduing the rays lower down. Paint this falloff into the texture so
