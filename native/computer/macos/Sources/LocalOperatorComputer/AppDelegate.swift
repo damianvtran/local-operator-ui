@@ -2401,6 +2401,39 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             } else if frameId == nil {
                 desktopPoint = CGPoint(x: endX, y: endY)
             }
+        case let .normalizedPointer(base, targets):
+            // Same telemetry as the wrapped integer action, with the recorded desktop
+            // point taken from the fraction-derived target when one is present.
+            switch base {
+            case let .click(obsId, frameId, x, y, _, _),
+                 let .doubleClick(obsId, frameId, x, y, _, _),
+                 let .tripleClick(obsId, frameId, x, y, _, _),
+                 let .hover(obsId, frameId, x, y),
+                 let .mouseDown(obsId, frameId, x, y, _, _),
+                 let .mouseUp(obsId, frameId, x, y, _, _),
+                 let .scroll(obsId, frameId, x, y, _, _, _):
+                if let frameId, let obsId, let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
+                    resolvedAppId = resolvedAppId ?? meta.target?.appId
+                    resolvedWindowId = resolvedWindowId ?? meta.target?.windowId
+                    desktopPoint = Self.telemetryDesktopPoint(
+                        targets.point, x: x, y: y, geometry: meta.geometry, captureBounds: meta.captureBounds
+                    )
+                } else if frameId == nil {
+                    desktopPoint = CGPoint(x: x, y: y)
+                }
+            case let .drag(obsId, frameId, _, _, endX, endY, _, _, _, _):
+                if let frameId, let obsId, let meta = captureEngine.lookupFrame(observationId: obsId, frameId: frameId) {
+                    resolvedAppId = resolvedAppId ?? meta.target?.appId
+                    resolvedWindowId = resolvedWindowId ?? meta.target?.windowId
+                    desktopPoint = Self.telemetryDesktopPoint(
+                        targets.end, x: endX, y: endY, geometry: meta.geometry, captureBounds: meta.captureBounds
+                    )
+                } else if frameId == nil {
+                    desktopPoint = CGPoint(x: endX, y: endY)
+                }
+            default:
+                break
+            }
         default:
             break
         }
@@ -2412,6 +2445,25 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             desktopPoint: desktopPoint,
             atUptime: executedUptime
         )
+    }
+
+    /// The desktop point recorded for a pointer action: fraction-derived when the client
+    /// supplied normalized coordinates, else the legacy integer map.
+    private static func telemetryDesktopPoint(
+        _ normalized: NormalizedPoint?,
+        x: Int,
+        y: Int,
+        geometry: FrameGeometry,
+        captureBounds: Rect
+    ) -> CGPoint? {
+        if let normalized,
+           let pt = try? geometry.modelToDesktopFraction(u: normalized.u, v: normalized.v, captureBounds: captureBounds) {
+            return CGPoint(x: pt.x, y: pt.y)
+        }
+        if let pt = try? geometry.modelToDesktopLogical(x: x, y: y, captureBounds: captureBounds) {
+            return CGPoint(x: pt.x, y: pt.y)
+        }
+        return nil
     }
 
     public func handleRecordStart(

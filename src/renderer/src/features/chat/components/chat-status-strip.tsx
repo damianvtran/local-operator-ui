@@ -117,7 +117,8 @@ export const ChatStatusStripView = ({
 					type="button"
 					onClick={onShow}
 					className={cn(
-						"flex h-6 items-center gap-1.5 rounded-sm px-2",
+						// Keep a readable ground even over a full-strength image.
+						"flex h-6 items-center gap-1.5 rounded-sm bg-canvas px-2",
 						"text-meta text-ink-muted hover:text-ink",
 						"focus-visible:outline-2 focus-visible:outline-accent",
 					)}

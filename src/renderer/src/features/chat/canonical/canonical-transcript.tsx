@@ -305,6 +305,11 @@ import {
 	inlineCardSlot,
 } from "./inline-ui-context";
 import { InlineUiHost } from "./inline-ui-host";
+import {
+	heldArrivalDeadline,
+	heldArrivalDue,
+	heldArrivalIds,
+} from "./journal-order";
 import { LinkToolkit } from "./link-toolkit";
 import type { LoadOlderOutcome } from "./load-older";
 import {
@@ -4464,6 +4469,12 @@ const STATEFUL_TRANSCRIPT_MARKUP =
 const TRANSCRIPT_DOM_WINDOW_LARGE_MIN_SLOTS = 12;
 const TRANSCRIPT_DOM_WINDOW_LARGE_CHARS = 60_000;
 const EMPTY_STRING_SET: ReadonlySet<string> = new Set();
+/**
+ * How long a held arrival (`heldArrivalIds`) may wait for the journal's side proof
+ * before it paints at its arrival guess anyway: a bounded hold can delay a row,
+ * never hide it.
+ */
+const HELD_ARRIVAL_MAX_MS = 800;
 const statefulMarkupCache = new WeakMap<TranscriptRecord, boolean>();
 
 function recordHasStatefulMarkup(
@@ -6185,10 +6196,109 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * for one fact (agent review round 1, R4).
 	 */
 	const answerRail = useTurnAnswerRail();
-	const visibleJournal = useMemo(
-		() => visibleRecords(painted.records, hide),
-		[painted.records, hide],
+	/*
+	 * THE AMBIGUOUS ARRIVAL HOLD (operator report 2026-12-30, form 2; the rule
+	 * and its derivation live on `heldArrivalIds`). A live answer/tool row that
+	 * arrives while a provisional echo has no journal coordinate cannot know
+	 * which side of the echo it belongs on until its own coordinate (or the page
+	 * carrying it) lands. It stays in `records` - ranking and every invariant
+	 * are unchanged - and is left out of paint HERE, before the row projection,
+	 * slots, extents and counts see it, so it reserves no space and flashes no
+	 * placeholder. When the journal proves its side it appears once, in its
+	 * final position; `HELD_ARRIVAL_MAX_MS` bounds the hold so a daemon that
+	 * never states a coordinate cannot hide a row.
+	 */
+	const {
+		journalMode,
+		journalPeerSource,
+		journalGeneration,
+		journalCallOwners,
+	} = transcript;
+	const heldArrivalsRaw = useMemo(
+		() =>
+			heldArrivalIds(painted.records, {
+				journalMode,
+				journalPeerSource,
+				journalGeneration,
+				journalCallOwners,
+			}),
+		[
+			painted.records,
+			journalMode,
+			journalPeerSource,
+			journalGeneration,
+			journalCallOwners,
+		],
 	);
+	const [heldReleaseTick, setHeldReleaseTick] = useState(0);
+	/*
+	 * PER-ID HOLD BOOKKEEPING THAT SURVIVES A SESSION/VIEW FLIP (review round 1
+	 * L2; round 2 R2-B1). Deadlines are fixed at an id's FIRST sighting, so
+	 * streaming deltas cannot extend the hold - and both maps live ACROSS a
+	 * `heldKey` change (the new-chat sessionId flip, a viewEpoch replace): the
+	 * maps used to be wiped on a key change while the memo and the effect did
+	 * not re-run, so a release written through the effect's captured old object
+	 * was lost and a held row could stay hidden for whole seconds (designer's
+	 * `probe-des2-second.json`: an answer in 0 of 552 frames). Ids leave the
+	 * maps only when they leave `heldArrivalsRaw` (proven or gone) - the prune
+	 * below - never by a wipe, and the memo now re-runs on `heldKey` so the
+	 * timer is re-armed from the preserved deadlines.
+	 */
+	const heldStateRef = useRef<{
+		deadlines: Map<string, number>;
+		released: Set<string>;
+	}>({ deadlines: new Map(), released: new Set() });
+	const heldKey = `${sessionId ?? conversation ?? ""}:${transcript.viewEpoch}`;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: `heldReleaseTick` re-reads the release sets after a hold deadline fires (see the effect below); `heldKey` re-runs the prune after a session/view flip so the identity below changes and the timer re-arms.
+	const heldArrivals = useMemo<ReadonlySet<string>>(() => {
+		const held = heldStateRef.current;
+		for (const id of [...held.deadlines.keys()]) {
+			if (!heldArrivalsRaw.has(id)) held.deadlines.delete(id);
+		}
+		for (const id of [...held.released]) {
+			if (!heldArrivalsRaw.has(id)) held.released.delete(id);
+		}
+		if (heldArrivalsRaw.size === 0) return heldArrivalsRaw;
+		const now = Date.now();
+		const out = new Set<string>();
+		for (const id of heldArrivalsRaw) {
+			heldArrivalDeadline(held.deadlines, id, now, HELD_ARRIVAL_MAX_MS);
+			if (!held.released.has(id)) out.add(id);
+		}
+		return out.size === 0 ? EMPTY_STRING_SET : out;
+	}, [heldArrivalsRaw, heldReleaseTick, heldKey]);
+	useEffect(() => {
+		if (heldArrivals.size === 0) return;
+		const held = heldStateRef.current;
+		let next = Number.POSITIVE_INFINITY;
+		for (const id of heldArrivals) {
+			const deadline = held.deadlines.get(id);
+			if (deadline !== undefined && deadline < next) next = deadline;
+		}
+		if (!Number.isFinite(next)) return;
+		const timer = setTimeout(
+			() => {
+				// Read the CURRENT ref: the effect captured the object alive when it
+				// ran, and a release written through a stale object would be lost.
+				const current = heldStateRef.current;
+				let changed = false;
+				for (const id of heldArrivalDue(current.deadlines, Date.now())) {
+					if (current.released.has(id)) continue;
+					current.released.add(id);
+					changed = true;
+				}
+				if (changed) setHeldReleaseTick((tick) => (tick + 1) % 1_000_000);
+			},
+			Math.max(0, next - Date.now()),
+		);
+		return () => clearTimeout(timer);
+	}, [heldArrivals]);
+	const visibleJournal = useMemo(() => {
+		const visible = visibleRecords(painted.records, hide);
+		if (heldArrivals.size === 0) return visible;
+		const filtered = visible.filter((record) => !heldArrivals.has(record.id));
+		return filtered.length === visible.length ? visible : filtered;
+	}, [painted.records, hide, heldArrivals]);
 	// Scope the acknowledgement before projecting: it may distinguish a
 	// real Other submission from a chat settlement even on an unchanged page.
 	const askSession = inlineAskFeed?.sessionId ?? sessionId;
@@ -7820,6 +7930,9 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		// pre-paint correction would skip exactly the reveal that displaces the
 		// reader furthest. `visible.length` changes on both growth paths.
 		rowCount: visible.length,
+		// The synthetic send floor is padding, not rows: the start slot's tall
+		// test reads it so the first overflow it creates cannot drop the view.
+		sendFloor: sendFloorPrefix,
 	});
 	/*
 	 * THE READER COMES BACK WHERE THEY LEFT (operator report, 2026-11-12: "when i
@@ -10282,6 +10395,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	}
 	const ledger = arrivalLedger.current;
 	const known = ledger.ids;
+	// A held arrival is in `records` but not painted yet: seed its mount key as
+	// known so the commit that releases it (proven position) does not replay the
+	// arrival rise over a row the reader has already been waiting for.
+	if (heldArrivals.size > 0) {
+		for (const record of painted.records) {
+			if (heldArrivals.has(record.id)) known.add(mountKeyOf(record));
+		}
+	}
 	// Scan backward from the tail without `useMemo`: `known` (`ledger.ids`) and
 	// `ledger.feedReady` are mutated in place in `useLayoutEffect`, so memoizing
 	// on them would return stale arriving IDs on renders where `rows` is
@@ -10498,21 +10619,21 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			column.style.minHeight = "";
 			return;
 		}
-		const sync = () => {
+		const sync = (): boolean => {
 			// A queued observer from an older projection must not replace the
 			// reserve after a newer measurement has committed.
-			if (sendFloorRevision !== latestSendFloorRevision.current) return;
+			if (sendFloorRevision !== latestSendFloorRevision.current) return false;
 			const slot = previousSlotPlan.current.byRecordId.get(sentPrompt);
 			if (!slot) {
 				// No longer in the model window (including a retracted echo).
 				sendFloorPrefix.current = null;
 				column.style.minHeight = "";
-				return;
+				return true;
 			}
 			const shell = slotElementsRef.current.get(slot.key)?.firstElementChild;
 			// A transiently unavailable shell isn't a retraction. Keep the last
 			// minimum until the leased slot can be measured again.
-			if (!shell) return;
+			if (!shell) return false;
 			const top =
 				shell.getBoundingClientRect().top - column.getBoundingClientRect().top;
 			const previous = sendFloorPrefix.current;
@@ -10521,32 +10642,45 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				previous.prompt === sentPrompt &&
 				previous.top === top
 			)
-				return;
+				return false;
 			sendFloorPrefix.current = { column, prompt: sentPrompt, top };
 			column.style.minHeight = `calc(75% + ${top}px)`;
+			return true;
 		};
 		sync();
-		// Coalesce ResizeObserver deliveries onto the next animation frame so
-		// updating `column.style.minHeight` never mutates observed layout inside
-		// a synchronous ResizeObserver callback (preventing `ResizeObserver loop
-		// completed with undelivered notifications.` storms). The synchronous
-		// `sync()` above keeps first paint and `restoreReader` below exact.
-		let pendingFrame: number | null = null;
-		const scheduleSync = () => {
-			if (pendingFrame !== null) return;
-			pendingFrame = requestAnimationFrame(() => {
-				pendingFrame = null;
-				sync();
-			});
+		/*
+		 * SYNCHRONOUSLY, IN THE DELIVERY THAT SAW THE CHANGE (operator report
+		 * 2026-12-30, form 1: "the whole conversation shifts position for one
+		 * frame, then returns"). #2804 deferred this callback to the next animation
+		 * frame to keep `column.style.minHeight` out of a synchronous ResizeObserver
+		 * callback - but the prefix above the sent prompt growing (an answer still
+		 * streaming into the slot above the echo) is measured HERE, and a rAF
+		 * update leaves the floor at its old value for the whole of that frame on a
+		 * short transcript where the minimum IS the column's height: the prompt
+		 * sits δ px lower for one painted frame and the next frame restores it.
+		 *
+		 * The loop `#2804` was avoiding is real when the write lands inside the
+		 * callback that observed the change (the write resizes the observed box, so
+		 * the notification arrives with no delivery slot left). So the observer is
+		 * detached for the write and re-armed on a microtask - still before the next
+		 * frame - and only when `sync()` actually wrote: a delivery that wrote
+		 * nothing leaves the observer connected (re-arming on every delivery would
+		 * turn `observe()`'s own initial notification into a per-frame callback).
+		 */
+		let disposed = false;
+		const arm = () => {
+			if (disposed) return;
+			observer.observe(entries);
+			if (startSlotRef.current) observer.observe(startSlotRef.current);
 		};
-		const observer = new ResizeObserver(scheduleSync);
-		observer.observe(entries);
-		if (startSlotRef.current) observer.observe(startSlotRef.current);
+		const observer = new ResizeObserver(() => {
+			if (!sync()) return;
+			observer.disconnect();
+			queueMicrotask(arm);
+		});
+		arm();
 		return () => {
-			if (pendingFrame !== null) {
-				cancelAnimationFrame(pendingFrame);
-				pendingFrame = null;
-			}
+			disposed = true;
 			observer.disconnect();
 		};
 	}, [sentPrompt, missing, holdPlaceholder, holdFiltering, sendFloorRevision]);

@@ -35,11 +35,50 @@ public struct PixelPoint: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// A resolution-independent point inside a captured span.
+///
+/// `u` runs left to right and `v` top to bottom, both as fractions of the span's
+/// logical `capture_bounds` (see `FrameGeometry.modelToDesktopFraction`). The
+/// integer `PixelPoint` stays authoritative when a client does not send one.
+public struct NormalizedPoint: Codable, Equatable, Hashable, Sendable {
+    public let u: Double
+    public let v: Double
+
+    public init(u: Double, v: Double) {
+        self.u = u
+        self.v = v
+    }
+}
+
+/// Normalized `(u, v)` targets carried by a pointer action, alongside its untouched
+/// integer pixel coordinates. Single-point actions use `point`; `drag` uses
+/// `start`/`end` for its endpoints and `waypoints` aligned one-to-one with the
+/// integer waypoint array (`nil` entries keep that waypoint on the integer path).
+public struct NormalizedPointerTargets: Codable, Equatable, Sendable {
+    public let point: NormalizedPoint?
+    public let start: NormalizedPoint?
+    public let end: NormalizedPoint?
+    public let waypoints: [NormalizedPoint?]
+
+    public init(
+        point: NormalizedPoint? = nil,
+        start: NormalizedPoint? = nil,
+        end: NormalizedPoint? = nil,
+        waypoints: [NormalizedPoint?] = []
+    ) {
+        self.point = point
+        self.start = start
+        self.end = end
+        self.waypoints = waypoints
+    }
+}
+
 public enum FrameGeometryError: Error, Equatable, Sendable, LocalizedError {
     case invalidDimensions(width: Int, height: Int)
     case invalidOrigin(String)
     case invalidUnit(String)
     case coordinateOutOfBounds(x: Int, y: Int, width: Int, height: Int)
+    case invalidNormalizedCoordinate(u: Double, v: Double)
 
     public var errorDescription: String? {
         switch self {
@@ -51,6 +90,8 @@ public enum FrameGeometryError: Error, Equatable, Sendable, LocalizedError {
             return "Unsupported frame unit '\(unit)'; expected 'pixel'."
         case let .coordinateOutOfBounds(x, y, width, height):
             return "Coordinate (\(x), \(y)) is outside model-visible frame \(width)x\(height)."
+        case let .invalidNormalizedCoordinate(u, v):
+            return "Normalized coordinate (\(u), \(v)) must be finite unit fractions in [0, 1]."
         }
     }
 }
@@ -148,6 +189,48 @@ public struct FrameGeometry: Codable, Equatable, Hashable, Sendable {
         let lx = captureBounds.x + normX * captureBounds.width
         let ly = captureBounds.y + normY * captureBounds.height
         return (x: lx, y: ly)
+    }
+
+    /// Maps a resolution-independent normalized point `(u, v) ∈ [0, 1]²` straight into
+    /// top-left desktop logical coordinates: `captureBounds.origin + (u · width, v · height)`.
+    ///
+    /// The interior is strictly linear in `Double` — no integer rounding and no native-pixel
+    /// round trip — so sub-point targets (a one-device-pixel drag at any display scale) stay
+    /// exact. Each axis fraction is clamped to `[0.5 / native, 1 − 0.5 / native]`: `u = 0`
+    /// lands on the centre of the first native device pixel, `u = 1` on the centre of the
+    /// last, and every value maps inside the captured span.
+    public func modelToDesktopFraction(u: Double, v: Double, captureBounds: Rect) throws -> (x: Double, y: Double) {
+        guard u.isFinite, v.isFinite, u >= 0, u <= 1, v >= 0, v <= 1 else {
+            throw FrameGeometryError.invalidNormalizedCoordinate(u: u, v: v)
+        }
+        let cu = Self.clampNormalizedFraction(u, nativeLength: native.width)
+        let cv = Self.clampNormalizedFraction(v, nativeLength: native.height)
+        return (
+            x: captureBounds.x + cu * captureBounds.width,
+            y: captureBounds.y + cv * captureBounds.height
+        )
+    }
+
+    /// Clamps a unit fraction to the centre-to-centre device-pixel range
+    /// `[0.5 / nativeLength, 1 − 0.5 / nativeLength]`, keeping the first and last
+    /// device-pixel centres reachable and every accepted value inside the span.
+    @inline(__always)
+    public static func clampNormalizedFraction(_ t: Double, nativeLength: Int) -> Double {
+        let n = Double(max(nativeLength, 1))
+        let lo = 0.5 / n
+        let hi = 1.0 - lo
+        return min(max(t, lo), hi)
+    }
+
+    /// The native device-pixel index containing the normalized point, derived from the
+    /// same clamped fraction the desktop mapping posts. Used for the compatibility
+    /// `mapped_point` receipt field; the fraction itself is never quantised for dispatch.
+    public func normalizedToNativePixel(u: Double, v: Double) -> PixelPoint {
+        let cu = Self.clampNormalizedFraction(u, nativeLength: native.width)
+        let cv = Self.clampNormalizedFraction(v, nativeLength: native.height)
+        let nx = min(native.width - 1, max(0, Int((cu * Double(native.width)).rounded(.down))))
+        let ny = min(native.height - 1, max(0, Int((cv * Double(native.height)).rounded(.down))))
+        return PixelPoint(x: nx, y: ny)
     }
 
     @inline(__always)

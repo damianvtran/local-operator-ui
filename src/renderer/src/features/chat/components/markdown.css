@@ -452,6 +452,86 @@
 	font-style: italic;
 }
 
+/*
+ * INLINE UI WIDGET TEXT (`canonical/inline-markdown.tsx`). A widget string is
+ * markdown source like transcript prose, and its inline nodes are the same
+ * `strong` / `em` / `del` / `code` / `a` elements with the same look: these
+ * rules carry the transcript's own values (tokens, weight 600, ink, mono at
+ * `text-mono-sm`, accent underline) so a widget rendered outside a transcript
+ * container - a detached card, a story - degrades to the same inline styling
+ * instead of to browser defaults. Inside a transcript they agree with the
+ * `.lo-markdown` rules above rather than competing with them.
+ *
+ * TWO DELIBERATE DIFFERENCES from the transcript's prose rules, and both are
+ * about the widget's own layout rather than its look:
+ *
+ *  - `white-space` / `word-break` / `overflow-wrap` INHERIT the slot instead
+ *    of taking prose's `pre-wrap` + `break-word`, which would let a code span
+ *    break inside a compact slot that never wrapped (a `whitespace-nowrap`
+ *    table header, a single-line chip). Inheriting keeps the slot's measured
+ *    layout exactly as it was.
+ *  - `strong` / `em` / `del` / `code` take the HOST's colour (`inherit`)
+ *    rather than prose's `--lo-ink`. A widget slot already carries meaning in
+ *    its ink: a muted table header, a muted card description, a highlighted
+ *    timeline label or legend in accent, a disabled control. Forcing ink on
+ *    the marked-up run split one sentence across two colours (a highlighted
+ *    `<strong>Factory Act</strong> inspectors` rendered ink + accent). Weight
+ *    600, the mono face and the strike line are the whole signal.
+ */
+.lo-inline-markdown code {
+	font-family: var(--font-mono);
+	font-size: var(--text-mono-sm);
+	color: inherit;
+	white-space: inherit;
+	word-break: inherit;
+	overflow-wrap: inherit;
+}
+
+.lo-inline-markdown a {
+	color: var(--lo-accent);
+	text-decoration: underline;
+	text-decoration-thickness: 1px;
+	text-underline-offset: 2px;
+	transition: color var(--duration-fast) var(--ease-out-quart);
+}
+
+.lo-inline-markdown a:hover {
+	color: var(--lo-accent-hover);
+}
+
+/*
+ * A LINK ON A HIGHLIGHTED INLINE-UI TABLE ROW sits on `accent/10`, where the
+ * resting accent link misses the 4.5:1 AA floor on light palettes (measured:
+ * localOperatorLight 4.21:1, rosePineDawn 4.16:1 on the composited row tint).
+ * `--lo-accent-hover` is the accent's higher-contrast step in every palette
+ * (>= 4.70:1 over the same tint across all of them; measured 5.73:1 on
+ * localOperatorLight, 7.83:1 on localOperatorDark, 6.32:1 on
+ * highContrastLight), so it is the link ink there. Pinned by
+ * `scripts/inline-ui-markdown.test.mjs`.
+ */
+tr[data-lo-table-highlight="true"] .lo-inline-markdown a {
+	color: var(--lo-accent-hover);
+}
+
+.lo-inline-markdown a code {
+	color: inherit;
+}
+
+.lo-inline-markdown strong {
+	font-weight: 600;
+	color: inherit;
+}
+
+.lo-inline-markdown em {
+	font-style: italic;
+	color: inherit;
+}
+
+.lo-inline-markdown del {
+	text-decoration: line-through;
+	color: inherit;
+}
+
 .lo-markdown blockquote {
 	/* Logical for the same reason as the lists: the rule sits on the quote's
 	   own start edge, from the direction the plugin computes for it. */

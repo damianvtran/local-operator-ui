@@ -29,6 +29,11 @@ import {
 } from "react";
 import { isolateValue } from "../../../../../i18n/bidi";
 import { type Ticks, compactTicks, withUnit } from "./inline-chart-model";
+import {
+	InlineMarkdown,
+	inlineLabel,
+	inlinePlainText,
+} from "./inline-markdown";
 import { captionClearance, inlineToolbarWidth } from "./inline-visual-toolbar";
 
 /* Server rendering (the transcript tests render static markup) has no layout;
@@ -186,9 +191,90 @@ export function textWidth(
 	return measuringContext.measureText(text).width;
 }
 
+/** The mono face inline code renders in (`--font-mono`, `styles/index.css`). */
+const MONO_FAMILY_FALLBACK =
+	'"Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace';
+let cachedMonoFamily: string | undefined;
+
+function monoFontFamily(): string {
+	if (cachedMonoFamily === undefined) {
+		let value = "";
+		try {
+			if (
+				typeof document !== "undefined" &&
+				typeof getComputedStyle === "function"
+			) {
+				value = getComputedStyle(document.documentElement)
+					.getPropertyValue("--font-mono")
+					.trim();
+			}
+		} catch {
+			value = "";
+		}
+		cachedMonoFamily = value || MONO_FAMILY_FALLBACK;
+	}
+	return cachedMonoFamily;
+}
+
+/**
+ * Width of a widget label as RENDERED: the markdown markers are gone and each
+ * run is measured in its own face. A strong run draws at weight 600, an inline
+ * code run draws in the mono family (`text-mono-sm` is the same 13px meta size
+ * as the label it sits in). Everything the charts lay out - gutters, label
+ * thinning, truncation, heatmap columns, scatter callouts - goes through here,
+ * so a marked-up label is never sized for characters it does not draw.
+ */
+export function inlineTextWidth(
+	text: string,
+	fontFamily: string,
+	weight?: number,
+): number {
+	const { runs } = inlineLabel(text);
+	if (runs.length === 1 && !runs[0].bold && !runs[0].code)
+		return textWidth(runs[0].text, fontFamily, weight);
+	let total = 0;
+	for (const run of runs) {
+		if (run.text.length === 0) continue;
+		total += textWidth(
+			run.text,
+			run.code ? monoFontFamily() : fontFamily,
+			run.bold ? 600 : weight,
+		);
+	}
+	return total;
+}
+
+/**
+ * A widget label fitted into `maxWidth` by its PAINTED width.
+ *
+ * The truncation decision must use how the label actually draws - markers
+ * stripped, a strong run at 600, a code run in the mono face - because a
+ * plain-width fit is not a fit: at 360px a `` `very_long_ident` `` row label
+ * measured 92.8px plain and passed a 108px gutter, but painted mono it is
+ * 116.95px and started 8.95px outside the SVG. A label that paints within
+ * `maxWidth` keeps its markdown `source` for styled runs; one that does not
+ * is trimmed from its visible text and returns `source: null`, drawn plain.
+ */
+export function fitInlineLabel(
+	source: string,
+	maxWidth: number,
+	painted: (source: string) => number,
+	plain: (text: string) => number,
+): { text: string; source: string | null } {
+	const text = inlinePlainText(source);
+	if (painted(source) <= maxWidth) return { text, source };
+	const chars = Array.from(text);
+	for (let length = chars.length - 1; length > 0; length--) {
+		const candidate = `${chars.slice(0, length).join("").trimEnd()}…`;
+		if (plain(candidate) <= maxWidth) return { text: candidate, source: null };
+	}
+	return { text: "…", source: null };
+}
+
 /** Test seam: forget the cached canvas so the next measurement rebuilds it. */
 export function resetTextMeasurer() {
 	measuringContext = undefined;
+	cachedMonoFamily = undefined;
 }
 
 /**
@@ -761,7 +847,7 @@ export function ChartTooltip({
 		>
 			{heading && (
 				<div className="wrap-anywhere text-ink-muted">
-					<bdi>{heading}</bdi>
+					<InlineMarkdown text={heading} />
 				</div>
 			)}
 			<div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-baseline gap-x-2">
@@ -783,10 +869,14 @@ function TooltipLine({ row }: { row: TooltipRow }) {
 					row.ink ? cn(row.ink, "bg-current") : "invisible",
 				)}
 			/>
-			<bdi className="min-w-0 truncate text-ink-muted">{row.label ?? ""}</bdi>
-			<bdi className="text-end font-semibold text-ink tabular-nums">
-				{row.value}
-			</bdi>
+			<InlineMarkdown
+				className="min-w-0 truncate text-ink-muted"
+				text={row.label ?? ""}
+			/>
+			<InlineMarkdown
+				className="text-end font-semibold text-ink tabular-nums"
+				text={row.value}
+			/>
 			{row.note && (
 				<span className="col-span-2 col-start-2 text-end text-ink-muted tabular-nums">
 					{row.note}
@@ -897,7 +987,7 @@ function DataTable({
 										)
 							}
 						>
-							<bdi>{column.label}</bdi>
+							<InlineMarkdown text={column.label} />
 						</th>
 					))}
 				</tr>
@@ -934,7 +1024,7 @@ function DataTable({
 												)
 									}
 								>
-									<bdi>{cell}</bdi>
+									<InlineMarkdown text={cell} />
 								</th>
 							) : (
 								<td
@@ -953,7 +1043,7 @@ function DataTable({
 												)
 									}
 								>
-									<bdi>{cell}</bdi>
+									<InlineMarkdown text={cell} />
 								</td>
 							),
 						)}
@@ -1041,7 +1131,9 @@ export function ChartHighlights({
 	const list = new Intl.ListFormat(locale, { type: "unit", style: "short" });
 	return (
 		<p id={id} hidden>
-			{t("ui.chat.inline_chart.highlighted", { labels: list.format(labels) })}
+			{t("ui.chat.inline_chart.highlighted", {
+				labels: list.format(labels.map(inlinePlainText)),
+			})}
 		</p>
 	);
 }
@@ -1098,7 +1190,7 @@ export function ChartHeader({
 				className={cn("wrap-anywhere font-semibold text-ink", className)}
 				style={captionStyle}
 			>
-				{title}
+				<InlineMarkdown text={title} />
 			</figcaption>
 			{/* mt-2.5 keeps this row below the 32px trailing export strip so the
 			    always-visible touch toolbar never overlaps the legend. */}
@@ -1160,14 +1252,13 @@ export function LegendItem({
 					<rect x="4" width="8" height="8" rx="2" fill="currentColor" />
 				)}
 			</svg>
-			<bdi
+			<InlineMarkdown
 				className={cn(
 					"min-w-0 truncate",
 					emphasised && "font-semibold text-accent",
 				)}
-			>
-				{label}
-			</bdi>
+				text={label}
+			/>
 		</span>
 	);
 }

@@ -339,7 +339,7 @@ test("BackgroundThrottleKeeper exports expected default grace and wake pulse tim
 	assert.equal(DEFAULT_WAKE_PULSE_TIMEOUT_MS, 150);
 });
 
-test("BackgroundThrottleKeeper keeps user/restored (ineligible) tabs throttled and ignores acquire, touch, poke, and navigation", async () => {
+test("BackgroundThrottleKeeper keeps user/restored (ineligible) tabs background-dead, never toggles throttling, and ignores acquire, touch, poke, and navigation", async () => {
 	const wakes = [];
 	const keeper = new BackgroundThrottleKeeper({
 		defaultBackgroundThrottling: true,
@@ -352,7 +352,11 @@ test("BackgroundThrottleKeeper keeps user/restored (ineligible) tabs throttled a
 	const contents = new FakeThrottleContents();
 	keeper.attach(contents, { eligible: false });
 	keeper.setPresented(contents, false);
-	assert.deepEqual(contents.throttlingCalls, [true]);
+	assert.deepEqual(
+		contents.throttlingCalls,
+		[false],
+		"unpresented views stay non-throttled so Page Visibility never flips to hidden",
+	);
 	assert.equal(keeper.isBackgroundLive(contents), false);
 	assert.equal(keeper.isBackgroundLiveById(contents.id), false);
 
@@ -394,18 +398,19 @@ test("BackgroundThrottleKeeper lease wakes eligible agent tab, serves hot path w
 		},
 		onQuiesce: (wc) => {
 			events.push(`quiesce:${wc.id}`);
-			// onQuiesce must run BEFORE setBackgroundThrottling(true).
+			// Quiescing must NEVER re-enable throttling: that would flip Page
+			// Visibility to hidden and fire visibilitychange on the page.
 			assert.equal(
 				wc.throttlingCalls.at(-1),
 				false,
-				"onQuiesce runs before setBackgroundThrottling(true)",
+				"quiesce leaves backgroundThrottling false",
 			);
 		},
 	});
 	const contents = new FakeThrottleContents();
 	keeper.attach(contents, { eligible: true });
 	keeper.setPresented(contents, false);
-	assert.deepEqual(contents.throttlingCalls, [true]);
+	assert.deepEqual(contents.throttlingCalls, [false]);
 	assert.equal(keeper.isBackgroundLive(contents), false);
 
 	// Concurrent acquires coalesce onto a single wake + single wake pulse.
@@ -446,7 +451,11 @@ test("BackgroundThrottleKeeper lease wakes eligible agent tab, serves hot path w
 	assert.equal(keeper.isBackgroundLive(contents), false);
 	assert.equal(keeper.isBackgroundLiveById(contents.id), false);
 	assert.deepEqual(events, [`wake:${contents.id}`, `quiesce:${contents.id}`]);
-	assert.equal(contents.throttlingCalls.at(-1), true);
+	assert.equal(
+		contents.throttlingCalls.at(-1),
+		false,
+		"quiesce keeps non-throttled Page Visibility",
+	);
 
 	// Next acquire revives cleanly with fresh onWake + 1-shot pulse.
 	const relD = await keeper.acquire(contents);
@@ -470,7 +479,7 @@ test("BackgroundThrottleKeeper defers navigation pokes only while background-liv
 	const contents = new FakeThrottleContents({ autoFrameMode: "sync" });
 	keeper.attach(contents, { eligible: true });
 	keeper.setPresented(contents, false);
-	assert.deepEqual(contents.throttlingCalls, [true]);
+	assert.deepEqual(contents.throttlingCalls, [false]);
 
 	// Quiesced tab: navigation events and poke() must NOT unthrottle.
 	contents.throttlingCalls.length = 0;
@@ -486,7 +495,7 @@ test("BackgroundThrottleKeeper defers navigation pokes only while background-liv
 	assert.deepEqual(
 		contents.throttlingCalls,
 		[],
-		"navigation on quiesced tab never calls setBackgroundThrottling(false)",
+		"navigation on a quiesced tab makes no throttling call",
 	);
 
 	// Acquire lease -> now background-live: navigation events defer re-apply.
@@ -529,12 +538,12 @@ test("BackgroundThrottleKeeper defers navigation pokes only while background-liv
 	assert.deepEqual(
 		contents.throttlingCalls,
 		[],
-		"post-quiesce navigation stays throttled",
+		"post-quiesce navigation makes no throttling call (state stays non-throttled)",
 	);
 	keeper.dispose();
 });
 
-test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when presented and handles setPresented(false) with and without activeHolds", async () => {
+test("BackgroundThrottleKeeper never re-enables throttling on present or unpresent and handles activeHolds across presentation changes", async () => {
 	for (const defaultBackgroundThrottling of [true, false]) {
 		const keeper = new BackgroundThrottleKeeper({
 			defaultBackgroundThrottling,
@@ -544,20 +553,20 @@ test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when present
 		keeper.attach(contents, { eligible: true });
 		keeper.setPresented(contents, false);
 
-		// Present restores defaultBackgroundThrottling and cancels pending pokes.
+		// Present keeps throttling false and cancels pending pokes.
 		const rel = await keeper.acquire(contents);
 		contents.throttlingCalls.length = 0;
 		contents.emit("did-navigate-in-page");
 		keeper.setPresented(contents, true);
 		await tickMacrotask();
-		assert.deepEqual(contents.throttlingCalls, [defaultBackgroundThrottling]);
+		assert.deepEqual(contents.throttlingCalls, [false]);
 		assert.equal(keeper.isBackgroundLive(contents), false);
 		rel();
 
 		// Presenting then switching away WITHOUT active holds immediately quiesces.
 		contents.throttlingCalls.length = 0;
 		keeper.setPresented(contents, false);
-		assert.deepEqual(contents.throttlingCalls, [true]);
+		assert.deepEqual(contents.throttlingCalls, [false]);
 		assert.equal(keeper.isBackgroundLive(contents), false);
 
 		// Presenting, acquiring a hold (0 ms, no wake/pulse), then switching away
@@ -591,7 +600,11 @@ test("BackgroundThrottleKeeper restores defaultBackgroundThrottling when present
 		assert.equal(keeper.isBackgroundLive(contents), true);
 		await sleep(70);
 		assert.equal(keeper.isBackgroundLive(contents), false);
-		assert.equal(contents.throttlingCalls.at(-1), true);
+		assert.equal(
+			contents.throttlingCalls.includes(true),
+			false,
+			"quiesce never re-enables throttling",
+		);
 		keeper.dispose();
 	}
 });
@@ -619,7 +632,7 @@ test("BackgroundThrottleKeeper setEligible(false) immediately quiesces and setEl
 	keeper.setEligible(contents, false);
 	assert.equal(keeper.isBackgroundLive(contents), false);
 	assert.deepEqual(quiesced, [contents.id]);
-	assert.deepEqual(contents.throttlingCalls, [true]);
+	assert.deepEqual(contents.throttlingCalls, []);
 	rel();
 
 	// Re-enabling eligibility does not eagerly wake.

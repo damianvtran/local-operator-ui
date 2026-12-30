@@ -528,7 +528,71 @@ const computerSetup = {
 	suggestedShortcut: "alt+space",
 	ctaLabel: "Enable",
 };
+/* Widget strings are markdown source, like transcript prose; this scenario is
+   the visual proof that inline spans paint styled with no literal markers. */
+const markdownTable = {
+	type: "table",
+	title: "Coverage for `places` — **recommended**",
+	columns: ["`places` mounted", "**Score**", "Notes"],
+	rows: [
+		[
+			"Yes — `places` (nearby places routes and ETAs via Radiant Maps)",
+			12,
+			"~~old~~ *new* API",
+		],
+		[
+			"No — falls back to **plain** search",
+			3,
+			"See [docs](https://example.com/docs)",
+		],
+	],
+	// Raw first-column match: the highlighted row's link paints on accent/10.
+	highlight: [
+		"Yes — `places` (nearby places routes and ETAs via Radiant Maps)",
+	],
+};
+/* Literal edges stay literal text: prose asterisks, snake_case, an unmatched
+   backtick and inline HTML. The link cell is not a literal case - it is the
+   control that shows a real anchor next to them. */
+const markdownLiteralTable = {
+	type: "table",
+	title: "Literal edges — 2 * 3 * 4 and snake_case_name",
+	columns: ["Input", "Stays text", "Notes"],
+	rows: [
+		["2 * 3 * 4", "snake_case_name", "two asterisks stay text"],
+		[
+			"unmatched `backtick",
+			"<script>alert(1)</script>",
+			"See [docs](https://example.com/docs)",
+		],
+	],
+};
+const markdownBar = {
+	type: "bar",
+	title: "Latency by **region** (`ms`)",
+	unit: "ms",
+	data: [
+		["**Europe**", 120],
+		["`US East`", 90],
+		["APAC *edge*", 60],
+	],
+};
+const markdownActions = {
+	type: "actions",
+	title: "**Deploy** now?",
+	description: "Runs `deploy.sh` on *staging*",
+	items: [
+		{
+			prompt: "Deploy",
+			label: "**Deploy** to staging",
+			description: "Uses `deploy.sh`",
+		},
+		{ target: "settings:general", label: "Open settings" },
+	],
+};
 const scenarios = {
+	markdownText: [markdownTable, markdownBar, markdownActions],
+	markdownLiteral: [markdownLiteralTable],
 	catalog: [
 		sample,
 		bar,
@@ -943,6 +1007,13 @@ const meta = {
 export default meta;
 type Story = StoryObj<typeof meta>;
 
+export const MarkdownText: Story = { args: { scenario: "markdownText" } };
+export const MarkdownTextNarrow: Story = {
+	args: { scenario: "markdownText", width: 360 },
+};
+export const MarkdownTextLiteral: Story = {
+	args: { scenario: "markdownLiteral" },
+};
 export const Catalog: Story = { args: { scenario: "catalog" } };
 export const Highlighted: Story = { args: { scenario: "highlighted" } };
 export const HighlightedDark: Story = {
