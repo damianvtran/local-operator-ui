@@ -18,6 +18,7 @@ import { ArrowRight, ArrowUpRight, Check, CornerDownLeft } from "lucide-react";
 import { useCallback, useState } from "react";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import { ACTIVITY_ROW_MEASURE } from "../components/trace/intent-shimmer";
+import { InlineMarkdown } from "./inline-markdown";
 import { InlineKeycap, useInlineCard } from "./inline-reply-controls";
 import { choiceDigit } from "./inline-reply-focus";
 import {
@@ -115,7 +116,7 @@ function InlineActionsCardInner({
 						id={titleId}
 						className={cn("wrap-anywhere text-heading font-semibold text-ink")}
 					>
-						{value.title}
+						<InlineMarkdown text={value.title} />
 					</h3>
 					{value.description ? (
 						<p
@@ -123,7 +124,7 @@ function InlineActionsCardInner({
 								"wrap-anywhere text-body-sm text-ink-muted leading-[1.6]",
 							)}
 						>
-							{value.description}
+							<InlineMarkdown text={value.description} />
 						</p>
 					) : null}
 				</div>
@@ -193,16 +194,20 @@ function InlineActionsCardInner({
 							)}
 						>
 							<span className={cn("min-w-0 flex-1 wrap-anywhere")}>
-								<span className={cn("block font-medium")}>{item.label}</span>
+								<InlineMarkdown
+									className={cn("block font-medium")}
+									text={item.label}
+									links="text"
+								/>
 								{item.description ? (
-									<span
+									<InlineMarkdown
 										className={cn(
 											"mt-1 block",
 											!disabledResting && "text-ink-muted",
 										)}
-									>
-										{item.description}
-									</span>
+										text={item.description}
+										links="text"
+									/>
 								) : null}
 								{isSent ? (
 									<span

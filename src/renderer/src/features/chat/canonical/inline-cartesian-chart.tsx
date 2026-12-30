@@ -38,9 +38,9 @@ import {
 	type TooltipRow,
 	axisBounds,
 	highlightSet,
+	inlineTextWidth,
 	isHighlighted,
 	shownRangeNote,
-	textWidth,
 	useActiveMark,
 	useAnnounce,
 	useChartNumbers,
@@ -68,6 +68,11 @@ import {
 	truncateToWidth,
 	withUnit,
 } from "./inline-chart-model";
+import {
+	InlineMarkdown,
+	inlineMarkdownSvg,
+	inlinePlainText,
+} from "./inline-markdown";
 import {
 	copySvgAsPng,
 	copyTextToClipboard,
@@ -100,6 +105,22 @@ type Kind = "line" | "bars" | "horizontal";
 /** `Revenue (USD)`: the unit belongs in the column header, once. */
 const withUnitHeader = (label: string, unit?: string) =>
 	unit ? `${label} (${unit})` : label;
+
+/**
+ * One category label as the chart draws it. `plain` is the visible text -
+ * what thinning, truncation and measurement work on - and `source` is the
+ * markdown source to paint with styled runs when the whole label is shown.
+ * `source` is null when `axisText` cut the authored label at its " · "
+ * annotation (a cut through a span would leave an unbalanced marker), so that
+ * half draws as its plain text.
+ */
+type AxisLabel = { plain: string; source: string | null };
+
+function axisLabel(label: string): AxisLabel {
+	const full = inlinePlainText(label);
+	const plain = axisText(full);
+	return { plain, source: plain === full ? label : null };
+}
 
 /* Bars: 30% of the slot is padding, a bar is never wider than 48, grouped bars
    sit 2px apart and stacked segments 1px apart (spec section 1). */
@@ -284,7 +305,9 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	const kind: Kind =
 		value.type === "line" || mode === "line" || dual
 			? "line"
-			: value.type === "bar" && width > 0 && barsHorizontal(labels, width)
+			: value.type === "bar" &&
+					width > 0 &&
+					barsHorizontal(labels.map(inlinePlainText), width)
 				? "horizontal"
 				: "bars";
 	const marks = useActiveMark({
@@ -313,7 +336,24 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		const height = horizontal
 			? labels.length * HORIZONTAL_ROW
 			: plotHeight(width);
-		const measure = (text: string) => textWidth(text, font);
+		const measure = (text: string) => inlineTextWidth(text, font);
+		const axisLabels = labels.map(axisLabel);
+		/* planXLabels and the category gutter measure the string they are handed;
+		   a styled label paints wider than its characters (strong is 600, code is
+		   the mono face), so map each visible label to its painted width and let
+		   the label measure answer with the wider of the two. Truncated
+		   candidates are plain text and measure as plain text. */
+		const painted = new Map<string, number>();
+		for (const { plain, source } of axisLabels) {
+			if (source === null) continue;
+			const styled = measure(source);
+			if (styled > (painted.get(plain) ?? 0)) painted.set(plain, styled);
+		}
+		const measureLabel = (text: string) => {
+			const plainWidth = measure(text);
+			const styled = painted.get(text);
+			return styled !== undefined && styled > plainWidth ? styled : plainWidth;
+		};
 
 		// ---- value domain(s) -------------------------------------------------
 		const leftIndexes = series
@@ -389,15 +429,19 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 
 		// ---- margins -------------------------------------------------------
 		let left: number;
-		let categoryLabels: string[] = [];
+		let categoryLabels: { text: string; source: string | null }[] = [];
 		if (horizontal) {
 			// The category column: as wide as the widest label, at most 40%.
 			const cap = Math.max(48, Math.floor(width * 0.4));
-			const widest = Math.max(...labels.map((l) => measure(axisText(l))));
-			left = Math.min(cap, Math.ceil(widest)) + 8;
-			categoryLabels = labels.map((label) =>
-				truncateToWidth(axisText(label), left - 8, measure),
+			const widest = Math.max(
+				0,
+				...axisLabels.map(({ plain, source }) => measureLabel(source ?? plain)),
 			);
+			left = Math.min(cap, Math.ceil(widest)) + 8;
+			categoryLabels = axisLabels.map(({ plain, source }) => {
+				const text = truncateToWidth(plain, left - 8, measureLabel);
+				return { text, source: text === plain ? source : null };
+			});
 		} else {
 			left = Math.max(
 				PLOT_MARGIN.minLeft,
@@ -488,20 +532,25 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 		const rightAt = rightTicks ? project(rightTicks, y0, y1) : null;
 
 		let note: string | null = null;
+		/* The range note is prose (a sentence under the chart and part of the
+		   chart's description), so every label it quotes is the plain text. */
+		const plainUnit =
+			value.unit === undefined ? undefined : inlinePlainText(value.unit);
 		if (cut !== null) {
 			note = t(
 				"ui.chat.inline_chart.axis_break",
-				axisBounds(Math.min(0, cut), Math.max(0, cut), formatTick, value.unit),
+				axisBounds(Math.min(0, cut), Math.max(0, cut), formatTick, plainUnit),
 			);
 		} else if (rightTicks && formatRight) {
 			// A single series supplies a readable axis name (not just e.g. "%").
 			// Keep a repeated unit out of the prose, not out of the data table.
 			const name = (indexes: number[], unit?: string) => {
-				if (indexes.length !== 1) return unit;
-				const { label } = series[indexes[0]];
-				return label.toLowerCase() === unit?.toLowerCase()
+				const plain = unit === undefined ? undefined : inlinePlainText(unit);
+				if (indexes.length !== 1) return plain;
+				const label = inlinePlainText(series[indexes[0]].label);
+				return label.toLowerCase() === plain?.toLowerCase()
 					? label
-					: withUnitHeader(label, unit);
+					: withUnitHeader(label, plain);
 			};
 			const leftAxis = name(leftIndexes, value.unit);
 			const rightAxis = name(rightIndexes, value.rightUnit);
@@ -518,7 +567,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 				.filter(Boolean)
 				.join(" ");
 		} else if (kind === "line") {
-			note = shownRangeNote(ticks, formatTick, undefined, value.unit);
+			note = shownRangeNote(ticks, formatTick, undefined, plainUnit);
 		}
 
 		// ---- x labels (vertical charts) ---------------------------------------
@@ -528,7 +577,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			kind === "horizontal"
 				? []
 				: planXLabels({
-						texts: labels.map(axisText),
+						texts: axisLabels.map(({ plain }) => plain),
 						xs: labels.map((_, category) => centre(category)),
 						anchors: labels.map((_, category) =>
 							lineLike && n > 1
@@ -540,10 +589,14 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 								: "middle",
 						),
 						bounds: [0, width],
-						measure,
+						measure: measureLabel,
 					}).map(({ index, text, x, anchor }) => ({
 						category: index,
 						text,
+						source:
+							text === axisLabels[index].plain
+								? axisLabels[index].source
+								: null,
 						x,
 						anchor,
 					}));
@@ -743,6 +796,11 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 	// ---- readout ------------------------------------------------------------
 	const unitFor = (index: number) =>
 		dual && series[index].axis === "right" ? value.rightUnit : value.unit;
+	/* The live region is spoken prose: a unit is read as its visible text. */
+	const plainUnitFor = (index: number) => {
+		const unit = unitFor(index);
+		return unit === undefined ? undefined : inlinePlainText(unit);
+	};
 	const multi = series.length > 1;
 	const readout = (() => {
 		if (!active || !layout) return null;
@@ -824,9 +882,9 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 			(multi && isHighlighted(highlightedSeries, series[focus].label));
 		const text = announce(
 			[
-				labels[category],
-				multi ? series[focus].label : undefined,
-				withUnit(numbers.exact(raw[focus]), unitFor(focus)),
+				inlinePlainText(labels[category]),
+				multi ? inlinePlainText(series[focus].label) : undefined,
+				withUnit(numbers.exact(raw[focus]), plainUnitFor(focus)),
 				shares
 					? t("ui.chat.inline_chart.share_of_total", {
 							share: numbers.share(shares[focus]),
@@ -974,14 +1032,19 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 				title={value.title}
 				titleId={titleId}
 				start={
-					percent ? undefined : value.unit ? <bdi>{value.unit}</bdi> : undefined
+					percent ? undefined : value.unit ? (
+						<InlineMarkdown text={value.unit} />
+					) : undefined
 				}
 				end={
 					legend || dual ? (
 						<>
 							{legend}
 							{dual && value.rightUnit && (
-								<bdi className="text-ink-muted">{value.rightUnit}</bdi>
+								<InlineMarkdown
+									className="text-ink-muted"
+									text={value.rightUnit}
+								/>
 							)}
 						</>
 					) : undefined
@@ -1117,7 +1180,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 							/>
 						)}
 						{kind === "horizontal"
-							? layout.categoryLabels.map((text, category) => {
+							? layout.categoryLabels.map(({ text, source }, category) => {
 									const highlighted = categoryHighlighted(category);
 									return (
 										<text
@@ -1140,11 +1203,11 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 											)}
 											opacity={active && active.category !== category ? DIM : 1}
 										>
-											{text}
+											{source === null ? text : inlineMarkdownSvg(source)}
 										</text>
 									);
 								})
-							: layout.xLabels.map(({ category, text, x, anchor }) => {
+							: layout.xLabels.map(({ category, text, source, x, anchor }) => {
 									const highlighted = categoryHighlighted(category);
 									return (
 										<text
@@ -1164,7 +1227,7 @@ export function InlineCartesianChart({ value }: { value: CartesianInput }) {
 											)}
 											opacity={active && active.category !== category ? DIM : 1}
 										>
-											{text}
+											{source === null ? text : inlineMarkdownSvg(source)}
 										</text>
 									);
 								})}
