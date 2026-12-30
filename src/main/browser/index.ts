@@ -105,7 +105,11 @@ import {
 	WEB_STORE_PRELOAD_ID,
 	registerWebStoreBridge,
 } from "./extensions/webstore";
-import { applyGoogleAuthUserAgent } from "./google-auth-identity";
+import {
+	applyGoogleAuthUserAgent,
+	googleAuthCommitUserAgentPlan,
+	isGoogleAuthUrl,
+} from "./google-auth-identity";
 import {
 	BrowserHost,
 	isReportableLoadFailure,
@@ -3090,15 +3094,50 @@ async function initializeBrowserHost(
 			 * Google sign-in trust identity: switch `webContents` userAgent (which
 			 * drives BOTH `navigator.userAgent` and request `User-Agent`) to native
 			 * Electron UA as early as navigation start for Google auth URLs, and
-			 * reset to session default Chrome UA on non-Google destinations. Also
-			 * applied on commit so back/forward and same-tab navigations converge.
+			 * reset to session default Chrome UA on non-Google destinations.
+			 *
+			 * WHY THE RESET IS NOT APPLIED AT COMMIT: Chromium's
+			 * `WebContentsImpl::SetUserAgentOverride` reloads the page
+			 * (`ReloadType::BYPASSING_CACHE`) whenever the override changes while the
+			 * frame tree is still loading and the visible entry was loaded with an
+			 * override — and a document that has just committed is always still
+			 * loading. A navigation that STARTS on a Google host and is redirected
+			 * off it (Google OAuth's 302 to the site's own callback) commits with
+			 * the Electron override still armed, so clearing it from `did-navigate`
+			 * replayed the URL the commit had just consumed: Atlas/Okta's single-use
+			 * `/oauth2/v1/authorize/callback` was fetched a second time and Okta
+			 * answered `access_denied / Social transaction expired` (same-URL reload
+			 * ~2 ms after the commit, before the page's own scripts could run).
+			 * The clear therefore waits for `did-stop-loading`, where the frame tree
+			 * is no longer loading and the override change cannot reload anything.
+			 * A redirect cannot be caught earlier: `did-start-navigation` only fires
+			 * for the URL a navigation started at, and changing the UA from
+			 * `did-redirect-navigation` trips Chromium's own
+			 * `CHECK(!ua_change_requires_reload_)` (Electron aborts with SIGTRAP).
+			 * Switching TO the Electron UA at commit is unchanged and deliberate: it
+			 * is what gives a redirect-landed Google page its Electron
+			 * `navigator.userAgent` (Chromium reloads the idempotent Google auth page
+			 * once; without it the trust check sees the session Chrome UA).
 			 */
+			let pendingGoogleUaReset = false;
 			contents.on(
 				"did-start-navigation",
 				(_event, url, _isInPlace, isMainFrame) => {
-					if (isMainFrame) applyGoogleAuthUserAgent(contents, url);
+					if (!isMainFrame) return;
+					pendingGoogleUaReset = false;
+					applyGoogleAuthUserAgent(contents, url);
 				},
 			);
+			contents.on("did-stop-loading", () => {
+				if (!pendingGoogleUaReset) return;
+				pendingGoogleUaReset = false;
+				if (contents.isDestroyed() || contents.isLoading()) return;
+				const current = contents.getURL();
+				// A redirect chain may have carried us somewhere else since the
+				// deferred decision; only clear the override off Google auth hosts.
+				if (isGoogleAuthUrl(current)) return;
+				applyGoogleAuthUserAgent(contents, current);
+			});
 			/*
 			 * THE PASSKEY SHIM'S ONE-WAY SIGNAL (see `passkey-notice.ts`). The frame comes
 			 * from Electron's event, not from the message, so the origin the user is shown
@@ -3840,7 +3879,23 @@ async function initializeBrowserHost(
 				// admitted without a handle; nothing else ends such a request (review
 				// R10/Q5: no production caller reached `committed` before).
 				authRequests.committed(contents.id);
-				applyGoogleAuthUserAgent(contents, url);
+				// Commit-time UA reconciliation (see the Google-UA note beside the
+				// did-start-navigation handler): a Google document takes the Electron
+				// UA now; a non-Google document that committed with that override still
+				// armed has its reset DEFERRED to did-stop-loading, because clearing the
+				// override here would make Chromium reload the just-committed URL.
+				{
+					const uaPlan = googleAuthCommitUserAgentPlan(
+						url,
+						contents.getUserAgent(),
+					);
+					if (uaPlan === "apply") {
+						pendingGoogleUaReset = false;
+						applyGoogleAuthUserAgent(contents, url);
+					} else if (uaPlan === "defer-reset") {
+						pendingGoogleUaReset = true;
+					}
+				}
 				// Clear any human clipboard activation, agent click arm, or lingering
 				// post-click file-chooser intercept on navigation so the new document
 				// never inherits the prior document's gesture.

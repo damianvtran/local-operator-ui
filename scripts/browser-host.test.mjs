@@ -253,6 +253,11 @@ class FakeWebContents extends EventEmitter {
 		this.endFrameCalls = 0;
 		this.frameTimer = null;
 		this.isolatedResult = "";
+		// The UA override as `webContents.getUserAgent()` reports it: Electron
+		// returns the effective UA until `setUserAgent` runs, and `""` once an
+		// (empty) override is set. `""` is the "no override armed" fake default.
+		this.userAgent = "";
+		this.userAgentCalls = [];
 		// A settable rejection, so the selector-refusal arm can be driven: a real
 		// isolated world rejects an invalid selector with a SyntaxError before the
 		// injected function ever runs.
@@ -330,6 +335,17 @@ class FakeWebContents extends EventEmitter {
 
 	setBackgroundThrottling(throttling) {
 		this.throttlingCalls.push(throttling);
+	}
+
+	setUserAgent(userAgent) {
+		this.#assertAlive();
+		this.userAgent = userAgent;
+		this.userAgentCalls.push(userAgent);
+	}
+
+	getUserAgent() {
+		this.#assertAlive();
+		return this.userAgent;
 	}
 
 	beginFrameSubscription(_onlyDirty, cb) {
@@ -21058,4 +21074,67 @@ test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/clic
 		await cdp.close();
 		rmSync(recDir, { recursive: true, force: true });
 	}
+});
+
+/**
+ * The Google-auth UA reset must never run from `did-navigate`.
+ *
+ * WHY A SOURCE SCAN: the wiring is a closure inside `startBrowserHost`'s
+ * `wireView`, which no harness here can boot. The decision itself is covered by
+ * `googleAuthCommitUserAgentPlan` in scripts/google-auth-identity.test.mjs, and
+ * the Chromium behavior it avoids was measured on Electron 45.1.0: clearing the
+ * override at commit makes `WebContentsImpl::SetUserAgentOverride` call
+ * `Reload(ReloadType::BYPASSING_CACHE)` while the new document is still loading,
+ * replaying the just-committed URL — for Atlas/Okta sign-in that is a second GET
+ * of the single-use /oauth2/v1/authorize/callback and Okta's
+ * `access_denied / Social transaction expired`. This pins that the commit slot
+ * routes through the plan (deferring the reset) and that the deferred reset is
+ * wired to `did-stop-loading`.
+ */
+test("the Google-auth UA reset is deferred off the navigation commit, not applied there", () => {
+	const source = readFileSync(
+		new URL("../src/main/browser/index.ts", import.meta.url),
+		"utf8",
+	);
+	const wireView = source.slice(source.indexOf("function wireView("));
+	assert.notEqual(wireView.length, 0, "no `wireView` in browser/index.ts");
+	const start = wireView.indexOf("authRequests.committed(contents.id);");
+	const end = wireView.indexOf(
+		"humanClipboardActivations.clear(contents.id);",
+		start,
+	);
+	assert.ok(start !== -1 && end > start, "commit slot not found");
+	const commitSlot = wireView.slice(start, end);
+	assert.match(
+		commitSlot,
+		/googleAuthCommitUserAgentPlan\(/,
+		"the commit handler must decide via googleAuthCommitUserAgentPlan",
+	);
+	assert.match(
+		commitSlot,
+		/pendingGoogleUaReset = true/,
+		"a non-Google commit with the Electron override armed must defer the reset",
+	);
+	assert.doesNotMatch(
+		commitSlot,
+		/^\t{4}applyGoogleAuthUserAgent\(contents, url\);$/m,
+		"did-navigate must not clear the Google UA override synchronously",
+	);
+	const stop = wireView.indexOf('contents.on("did-stop-loading"');
+	assert.notEqual(
+		stop,
+		-1,
+		"the deferred reset must listen to did-stop-loading",
+	);
+	const stopHandler = wireView.slice(stop, stop + 700);
+	assert.match(
+		stopHandler,
+		/pendingGoogleUaReset/,
+		"handler must read the pending flag",
+	);
+	assert.match(
+		stopHandler,
+		/applyGoogleAuthUserAgent\(contents, current\)/,
+		"the deferred reset must clear against the live URL",
+	);
 });

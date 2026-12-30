@@ -159,3 +159,39 @@ export function applyGoogleAuthUserAgent(
 		// A view torn down mid-navigation needs no UA update.
 	}
 }
+
+/** What the navigation-commit path should do with the user-agent override.
+ *
+ *   apply        the committed document IS a Google auth host: arm the Electron
+ *                UA now (this is what gives a Google page reached through a
+ *                redirect its Electron `navigator.userAgent`).
+ *   defer-reset  a non-Google document committed while the Electron override is
+ *                still armed (the navigation began on a Google host and was
+ *                redirected away, e.g. Google OAuth's 302 to the site's own
+ *                callback). The reset must wait until the load has stopped:
+ *                Chromium's `WebContentsImpl::SetUserAgentOverride` reloads the
+ *                page (`ReloadType::BYPASSING_CACHE`) whenever the override
+ *                changes while the frame tree is still loading and the visible
+ *                entry was loaded with an override — and a fresh commit is still
+ *                loading. Replaying a single-use OAuth callback URL that way is
+ *                what turned Atlas/Okta sign-in into
+ *                `access_denied / Social transaction expired`.
+ *   none         nothing to change. */
+export type GoogleAuthCommitUserAgentPlan = "apply" | "defer-reset" | "none";
+
+/**
+ * Pure decision for a main-frame commit. `currentUserAgent` is
+ * `webContents.getUserAgent()`: Electron returns the effective UA (session UA)
+ * until an override is set, `""` after a reset (`setUserAgent("")`), and the
+ * native Electron UA exactly while the Google-auth override is armed — so
+ * equality with it is the one reliable "override is ours to clear" test.
+ */
+export function googleAuthCommitUserAgentPlan(
+	url: string,
+	currentUserAgent: string,
+): GoogleAuthCommitUserAgentPlan {
+	if (isGoogleAuthUrl(url)) return "apply";
+	return currentUserAgent === nativeElectronUserAgent()
+		? "defer-reset"
+		: "none";
+}
