@@ -139,7 +139,7 @@ struct PillWaveformAndLifecycleTests {
     }
 
     @Test("The Pill waits for input, independently of host adoption, and streams the very first syllable",
-          arguments: ["before", "after", "fallback", "stageA"])
+          arguments: ["before", "after", "fallback", "stageA", "speechSwap", "muteSwap"])
     @MainActor
     func voiceInputReadiness(order: String) async throws {
         NSApplication.shared.setActivationPolicy(.prohibited)
@@ -150,7 +150,8 @@ struct PillWaveformAndLifecycleTests {
         defer { try? FileManager.default.removeItem(at: config) }
         let app = CompanionAppDelegate(
             options: CompanionLaunchOptions(configDirOverride: config.path, disableHotkey: true, isHeadless: true),
-            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+            voiceManager: VoiceCaptureManager(coordinator: coordinator),
+            verifyingWatchdogTimeoutSeconds: 0.14
         )
         let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
             sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
@@ -163,7 +164,8 @@ struct PillWaveformAndLifecycleTests {
         // Optional evidence from this actual offscreen row. No synthetic
         // preview levels, desktop screenshots, mic input or focus changes.
         func saveFrame(_ name: String) throws {
-            guard order == "after", ProcessInfo.processInfo.environment["COMPUTER_VOICE_TEST_FRAMES"] == "1" else { return }
+            guard order == "after" || order == "speechSwap",
+                  ProcessInfo.processInfo.environment["COMPUTER_VOICE_TEST_FRAMES"] == "1" else { return }
             row.layoutSubtreeIfNeeded()
             let bitmap = try #require(row.bitmapImageRepForCachingDisplay(in: row.bounds))
             row.cacheDisplay(in: row.bounds, to: bitmap)
@@ -226,6 +228,47 @@ struct PillWaveformAndLifecycleTests {
         let stream = try await app.handleVoiceStream(context: context,
             params: VoiceStreamParams(bindingId: id.bindingId, streamMode: true, voiceCapture: id))
         checkReady(order == "before")
+        if order == "speechSwap" || order == "muteSwap" {
+            // Verify speech on the very first buffer, before the readiness
+            // notification runs. A healthy tap must keep its speech state.
+            backend.pushPCM([1])
+            let detected = try await app.handleVoiceCue(context: context,
+                params: VoiceCueParams(bindingId: id.bindingId, cue: .speechDetected, voiceCapture: id))
+            await flushUI()
+            #expect(detected.applied && row.showsWaveform && row.waveformView.isVerifiedSpeech)
+            let old = try #require(backend.handles.first)
+            old.changeRoute()
+            clock.advance(byMs: Int64(VoiceCaptureCoordinator.routeChangeDebounceMs))
+            await flushUI()
+            #expect(old.stopped && coordinator.isListening && !coordinator.inputReady)
+            checkReady(false)
+            try saveFrame("replacement-waiting")
+
+            // Same stream, new device. Verification for the old audio arrives
+            // before the new tap's first signal. No terminal cue will follow.
+            let delayed = try await app.handleVoiceCue(context: context,
+                params: VoiceCueParams(bindingId: id.bindingId, cue: .verifying, voiceCapture: id))
+            await flushUI()
+            #expect(delayed.applied && app.verifyingWatchdogForTesting == nil)
+            checkReady(false)
+            backend.pushPCM([1])
+            if order == "muteSwap" {
+                row.onToggleMic?()
+                await flushUI()
+                #expect(!coordinator.listeningRequested && !row.showsWaveform)
+                #expect(app.verifyingWatchdogForTesting == nil)
+                return
+            }
+            await flushUI()
+            let watchdog = try #require(app.verifyingWatchdogForTesting)
+            #expect(row.showsWaveform && row.waveformView.isProcessing && row.currentLiveCueForTesting == .verifying)
+            try saveFrame("replacement-checking")
+            await watchdog.value
+            #expect(!watchdog.isCancelled && !row.waveformView.isProcessing && row.currentLiveCueForTesting == nil)
+            checkReady(true)
+            try saveFrame("replacement-recovered")
+            return
+        }
         try saveFrame("waiting")
         if order != "before" { await speak() }
         try saveFrame("listening")

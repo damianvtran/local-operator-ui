@@ -1091,7 +1091,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     if case .speaking = self.directTaskState {
                         self.directTaskState = .idle
                     }
-                    if self.voiceManager.isListening {
+                    if self.voiceManager.inputReady {
                         self.currentMicState = .speechDetected
                     }
                     return (superseded, binding, self.hudGeneration)
@@ -1140,7 +1140,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     }
                     self.pendingVoice = (requestId, utterance.bindingId, utterance.voiceCapture, true)
                     self.pendingStageARequestIds.insert(requestId)
-                    self.currentMicState = .listening
+                    self.currentMicState = self.voiceManager.inputReady ? .listening : .starting
                     self.currentLiveCue = nil
                     self.directEventQueue.enqueue(
                         kind: .voiceUtterance, requestId: requestId, bindingId: utterance.bindingId,
@@ -1192,14 +1192,21 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     @MainActor
     private func refreshInputReadiness() {
         let state = stateLock.withLock { () -> (MicCaptureState, PillTaskState, PillLiveCue?)? in
-            guard hudVisible, !voiceMuted, voiceManager.listeningRequested,
-                  currentMicState == .starting || currentMicState == .listening else { return nil }
-            let next: MicCaptureState = voiceManager.inputReady ? .listening : .starting
-            guard currentMicState != next else { return nil }
-            currentMicState = next
-            return (next, directTaskState, effectiveLiveCueLocked())
+            guard hudVisible, !voiceMuted, voiceManager.listeningRequested else { return nil }
+            // A route can disappear during speech. Hide the old waveform until
+            // the replacement signals, but never demote speech already detected
+            // in that first buffer before this main-queue update ran.
+            switch (currentMicState, voiceManager.inputReady) {
+            case (.starting, true): currentMicState = .listening
+            case (.listening, false), (.speechDetected, false): currentMicState = .starting
+            default: return nil
+            }
+            return (currentMicState, directTaskState, effectiveLiveCueLocked())
         }
         guard let (mic, task, cue) = state else { return }
+        // A delayed verification can arrive while the replacement is starting.
+        // Its watchdog belongs to the visible cue, including this reveal.
+        syncVerifyingWatchdog(for: cue)
         pillController?.updateState(source: .directUI, micState: mic, taskState: task)
         pillController?.setLiveCue(source: .directUI, cue)
     }
@@ -1207,11 +1214,14 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     // A card can finish between an audio callback and its main-actor hop. Render current
     // state at delivery so the callback cannot put a completed request back into thinking.
     private func scheduleVoicePillUpdate() {
-        Task { @MainActor in
+        DispatchQueue.main.async {
             let (mic, task, cue, visible) = self.stateLock.withLock {
                 (self.currentMicState, self.directTaskState, self.effectiveLiveCueLocked(), self.hudVisible)
             }
             guard visible else { return }
+            // A speech callback can update currentMicState before the readiness
+            // callback runs. Whichever path first paints the cue must arm it.
+            self.syncVerifyingWatchdog(for: cue)
             self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
             self.pillController?.setLiveCue(source: .directUI, cue)
         }
