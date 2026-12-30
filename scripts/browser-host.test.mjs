@@ -20805,7 +20805,7 @@ test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/clic
 
 	const recDir = mkdtempSync(join(tmpdir(), "lo-liveness-rec-"));
 	try {
-		// 1. restoreTabs: restored background user tabs stay ineligible & throttled.
+		// 1. restoreTabs: restored background user tabs stay ineligible and never toggle throttling.
 		host.restoreTabs([
 			{
 				entries: [{ url: "https://restored-a.example/", title: "A" }],
@@ -20822,7 +20822,11 @@ test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/clic
 		const restoredBg = registry.list().find((r) => !r.presented);
 		assert.ok(restoredBg, "restored background user tab exists");
 		assert.equal(keeper.isBackgroundLive(restoredBg.view.webContents), false);
-		assert.equal(restoredBg.view.webContents.throttlingCalls.at(-1), true);
+		assert.equal(
+			restoredBg.view.webContents.throttlingCalls.includes(true),
+			false,
+			"restored background tab never has throttling re-enabled (Page Visibility stays stable)",
+		);
 		restoredBg.view.webContents.throttlingCalls.length = 0;
 		restoredBg.view.webContents.emit("did-navigate-in-page");
 		await sleep(15);
@@ -20871,10 +20875,11 @@ test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/clic
 			"req-net-start",
 		);
 
-		// Wait out idleGraceMs -> quiesces (enabled:false + setBackgroundThrottling(true)).
+		// Wait out idleGraceMs -> quiesces (focus emulation off, throttling never re-enabled).
 		await sleep(idleGraceMs + 35);
 		assert.equal(keeper.isBackgroundLive(agentWc), false);
-		assert.equal(agentWc.throttlingCalls.at(-1), true);
+		assert.equal(agentWc.throttlingCalls.at(-1), false);
+		assert.equal(agentWc.throttlingCalls.includes(true), false);
 		assert.equal((focusEvents.get(agentWc.id) ?? []).at(-1), false);
 
 		// 3. NON_WAKING_TAB_METHODS and url-less open must NOT wake a quiesced tab.
@@ -20981,7 +20986,7 @@ test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/clic
 			false,
 			"takeOver immediately quiesces background tab",
 		);
-		assert.equal(agentWc.throttlingCalls.at(-1), true);
+		assert.equal(agentWc.throttlingCalls.includes(true), false);
 		// Explicit resumeAgent re-enables eligibility without eagerly waking.
 		host.resumeAgent(agentRecord.tabId);
 		assert.equal(keeper.isBackgroundLive(agentWc), false);
@@ -21027,7 +21032,10 @@ test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/clic
 			false,
 			"revokeHandOver immediately quiesces background tab",
 		);
-		assert.equal(handedRecord.view.webContents.throttlingCalls.at(-1), true);
+		assert.equal(
+			handedRecord.view.webContents.throttlingCalls.includes(true),
+			false,
+		);
 
 		// 9. close on a quiesced tab does not wake it before destroying.
 		await sleep(idleGraceMs + 35);
