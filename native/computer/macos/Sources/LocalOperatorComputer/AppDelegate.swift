@@ -130,7 +130,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let verifyingWatchdogTimeoutSeconds: TimeInterval
     @MainActor private var verifyingWatchdogTask: Task<Void, Never>?
     @MainActor package private(set) var lastDirectAckRejectionForTesting: String?
-    @MainActor package var isVerifyingWatchdogArmedForTesting: Bool { verifyingWatchdogTask != nil }
+    // Await the exact armed task in headless tests. A guessed delay can race
+    // both initial scheduling and cancellation on a loaded AppKit main queue.
+    @MainActor package var verifyingWatchdogForTesting: Task<Void, Never>? { verifyingWatchdogTask }
     // Only the operator's direct Computer controls select a mode. A routed enable,
     // live cue, permission grant, HUD show, transient error, or dismissal is not a selection.
     private var prefersDirectVoice = false

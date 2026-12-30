@@ -129,6 +129,15 @@ struct PillWaveformAndLifecycleTests {
 
     // MARK: - 3. VoiceCaptureCoordinator RMS Metering & VoiceProcessingIO Silent-Stream Fallback
 
+    // A runner-provided config enables persistence even when headless. Each
+    // press sequence needs a fresh preference so a parallel case cannot turn a
+    // cold typing summon into an automatic voice resume (or vice versa).
+    private static func voiceTestConfig() throws -> URL {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent("lo-voice-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        return dir
+    }
+
     @Test("The Pill waits for input, independently of host adoption, and streams the very first syllable",
           arguments: ["before", "after", "fallback", "stageA"])
     @MainActor
@@ -137,8 +146,12 @@ struct PillWaveformAndLifecycleTests {
         let backend = TestVoiceFallbackBackend(supportsFallback: true)
         let clock = TestVoiceClock()
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
-        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
-                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let config = try Self.voiceTestConfig()
+        defer { try? FileManager.default.removeItem(at: config) }
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(configDirOverride: config.path, disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
         let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
             sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
         let poll = DirectEventsParams(hostVoiceRouting: true)
@@ -155,8 +168,10 @@ struct PillWaveformAndLifecycleTests {
             let bitmap = try #require(row.bitmapImageRepForCachingDisplay(in: row.bounds))
             row.cacheDisplay(in: row.bounds, to: bitmap)
             let png = try #require(bitmap.representation(using: .png, properties: [:]))
-            try png.write(to: FileManager.default.temporaryDirectory.appendingPathComponent("voice-\(name).png"),
-                          options: .atomic)
+            let destination = config.deletingLastPathComponent()
+                .appendingPathComponent("\(config.lastPathComponent)-\(name).png")
+            try png.write(to: destination, options: .withoutOverwriting)
+            print("Offscreen voice frame \(destination.path)")
         }
         func checkReady(_ ready: Bool, line: UInt = #line) {
             let value = row.micButton.accessibilityValue() as? String
@@ -232,8 +247,12 @@ struct PillWaveformAndLifecycleTests {
         let backend = TestVoiceFallbackBackend(supportsFallback: true)
         let clock = TestVoiceClock()
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
-        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
-                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let config = try Self.voiceTestConfig()
+        defer { try? FileManager.default.removeItem(at: config) }
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(configDirOverride: config.path, disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
         let pill = app.prepareDirectSummon()
         defer { pill.onEscape?() }
         pill.prewarmOffscreen()
@@ -649,8 +668,12 @@ struct PillWaveformAndLifecycleTests {
         let pcm = Array(repeating: Int16(3210), count: 640)
         let backend = TestVoiceFallbackBackend(supportsFallback: false, startupPCM: pcm)
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: TestVoiceClock())
-        let app = CompanionAppDelegate(options: CompanionLaunchOptions(disableHotkey: true, isHeadless: true),
-                                       voiceManager: VoiceCaptureManager(coordinator: coordinator))
+        let config = try Self.voiceTestConfig()
+        defer { try? FileManager.default.removeItem(at: config) }
+        let app = CompanionAppDelegate(
+            options: CompanionLaunchOptions(configDirOverride: config.path, disableHotkey: true, isHeadless: true),
+            voiceManager: VoiceCaptureManager(coordinator: coordinator)
+        )
         let context = AuthenticatedRequestContext(requestId: "sim", invocationSource: .directUI,
             sessionId: "fixture", turnId: nil, workerId: nil, leaseId: nil, hasValidControlKey: true)
         let poll = DirectEventsParams(hostVoiceRouting: false)
@@ -2492,8 +2515,9 @@ struct PillWaveformAndLifecycleTests {
         )
         #expect(v1.applied && row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
 
-        try await Task.sleep(nanoseconds: 250_000_000)
-        #expect(row.currentLiveCueForTesting == nil)
+        let expired = try #require(app.verifyingWatchdogForTesting)
+        await expired.value
+        #expect(!expired.isCancelled && row.currentLiveCueForTesting == nil)
         #expect(row.showsWaveform && !row.waveformView.isProcessing)
 
         // 2. Superseded watchdog (verifying -> reconnecting -> verifying) cancels cleanly without cutting off newer cue.
@@ -2501,12 +2525,13 @@ struct PillWaveformAndLifecycleTests {
             context: context,
             params: VoiceCueParams(bindingId: id.bindingId, cue: .verifying, voiceCapture: id)
         )
-        try await Task.sleep(nanoseconds: 70_000_000)
+        let superseded = try #require(app.verifyingWatchdogForTesting)
         _ = try await app.handleVoiceCue(
             context: context,
             params: VoiceCueParams(bindingId: id.bindingId, cue: .reconnecting, voiceCapture: id)
         )
-        try await Task.sleep(nanoseconds: 90_000_000)
+        await superseded.value
+        #expect(superseded.isCancelled && app.verifyingWatchdogForTesting == nil)
         #expect(row.currentLiveCueForTesting == .reconnecting, "Cancelled verifying watchdog must not clear .reconnecting")
     }
 
@@ -2598,13 +2623,13 @@ struct PillWaveformAndLifecycleTests {
             context: context,
             params: DirectAckParams(requestId: req1, accepted: true, partialTranscript: "Open Mail")
         )
-        #expect(!app.isVerifyingWatchdogArmedForTesting)
+        #expect(app.verifyingWatchdogForTesting == nil)
 
         // Speak phrase #2 while Turn 1 is still working: queued in pendingStageARequestIds, but
         // effectiveCue is nil while working so watchdog stays disarmed until Turn 1 settles.
         backend.pushPCM(phrase)
         #expect(app.pendingStageAUtteranceCountForTesting == 1)
-        #expect(!app.isVerifyingWatchdogArmedForTesting)
+        #expect(app.verifyingWatchdogForTesting == nil)
 
         // Turn 1 settles via `.settled` while phrase #2 is still unacked:
         // effectiveCue transitions nil -> .verifying AND syncVerifyingWatchdog MUST arm the watchdog!
@@ -2614,10 +2639,9 @@ struct PillWaveformAndLifecycleTests {
         )
         #expect(settled.applied)
         #expect(row.currentLiveCueForTesting == .verifying && row.waveformView.isProcessing)
-        #expect(app.isVerifyingWatchdogArmedForTesting)
-
-        // Wait for the armed watchdog to expire and auto-recover Swift out of stuck `.verifying`.
-        try await Task.sleep(nanoseconds: 280_000_000)
+        let watchdog = try #require(app.verifyingWatchdogForTesting)
+        await watchdog.value
+        #expect(!watchdog.isCancelled)
         #expect(app.pendingStageAUtteranceCountForTesting == 0)
         #expect(row.currentLiveCueForTesting == nil && !row.waveformView.isProcessing)
     }
