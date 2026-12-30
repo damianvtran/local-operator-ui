@@ -240,6 +240,13 @@ export const applyAppearance = (
 		if (!existing) doc.head.appendChild(style);
 	}
 	publishGlassPalette(doc, resolved.identity ? null : resolved.palette);
+	/* Contrast and accent edits replace data-theme with a palette hash.
+	 * Keep the base identity separately so decorations such as the dock light
+	 * follow the theme while their colors still follow the composed palette.
+	 * Saved themes inherit their base, just like the chat backdrop. */
+	root.dataset.themeBase = resolved.identity
+		? resolved.id
+		: (customBaseId ?? getTheme(appearance.themeName).id);
 	root.dataset.theme = resolved.id;
 	/* Mirrors the palette's own mode, as `applyThemeToDocument` does. */
 	root.classList.toggle("dark", resolved.palette.mode === "dark");

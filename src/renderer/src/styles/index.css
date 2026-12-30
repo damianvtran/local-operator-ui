@@ -4120,10 +4120,12 @@ html[data-glass~="sidebar"]
  * frame or be mistaken for a focus indicator. */
 @media (forced-colors: none) {
 	html:is(
-			[data-theme="neon"],
-			[data-theme="cyberpunk"],
-			[data-theme="tron"],
-			[data-theme="synthwave"]
+			[data-theme-base="neon"],
+			[data-theme-base="cyberpunk"],
+			[data-theme-base="tron"],
+			[data-theme-base="synthwave"],
+			[data-theme-base="synth"],
+			[data-theme-base="outrun"]
 		)
 		.composer-dock {
 		& > .composer-dock-editor::before,
