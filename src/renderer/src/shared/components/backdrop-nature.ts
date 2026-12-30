@@ -50,6 +50,7 @@ function autumn(tone: (name: string) => string): Painter {
 	const stem = new Path2D("M32 49 Q32 57 36 62");
 	const red = tone("danger");
 	const gold = tone("warning");
+	// i18n: ignore Canvas color formula, never displayed as text
 	const colors = [red, `color-mix(in oklch, ${red} 48%, ${gold})`, gold];
 	for (let i = 0; i < 6; i++) {
 		const pigment = colors[i % 3];
@@ -226,6 +227,7 @@ function canopy(
 ) {
 	const shade = tone("sunken");
 	const green = tone("success");
+	// i18n: ignore Canvas color formula, never displayed as text
 	const olive = `color-mix(in srgb, ${green} 50%, ${tone("warning")})`;
 	const leaf = new Path2D("M0 0 Q.26 -.4 1 0 Q.43 .42 0 0Z");
 	for (let i = 0; i < 72; i++) {
@@ -297,7 +299,9 @@ function sunbeams(forest: boolean, tone: (name: string) => string): Painter {
 	const light = forest
 		? `color-mix(in srgb, ${tone("warning")} 47%, ${tone("ink")})`
 		: `color-mix(in srgb, ${tone("info")} 36%, ${tone("ink")})`;
+	// i18n: ignore Canvas color formula, never displayed as text
 	const blue = `oklch(from ${tone("info")} calc(l * 0.84) calc(c * 1.65) h)`;
+	// i18n: ignore Canvas color formula, never displayed as text
 	const green = `color-mix(in srgb, ${tone("success")} 48%, ${forest ? tone("warning") : tone("info")})`;
 	const sun = forest ? 0.62 : 0.38;
 	const air = texture(640, 384);
