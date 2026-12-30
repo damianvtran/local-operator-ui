@@ -1367,6 +1367,94 @@ test("visible leading card never scrolls on activation, at either end or within 
 	}
 });
 
+test("assisted wheel gestures make progress, leave native horizontal input alone and settle once", async () => {
+	for (const width of [760, 960]) {
+		const c = await mountTimeline(manyEvents(9), width);
+		const rail = c.querySelector("[data-lo-timeline-scroller]");
+		const { pitch, last } = timelineLayout(width, 9);
+		const wheel = (deltaY, deltaX = 0) => {
+			const event = new window.WheelEvent("wheel", {
+				deltaY,
+				deltaX,
+				cancelable: true,
+			});
+			act(() => {
+				rail.dispatchEvent(event);
+			});
+			return event.defaultPrevented;
+		};
+		const settle = () =>
+			act(() => {
+				rail.dispatchEvent(new window.Event("scroll"));
+				rail.dispatchEvent(new window.Event("scrollend"));
+			});
+		for (const direction of [1, -1]) {
+			for (let step = 1; step <= last; step++) {
+				assert.equal(wheel(100 * direction), true);
+				settle();
+				assert.equal(
+					rail.scrollLeft,
+					(direction > 0 ? step : last - step) * pitch,
+				);
+				const calls = rail.__scrollCalls.length;
+				settle();
+				assert.equal(rail.__scrollCalls.length, calls, "no recursive snap");
+			}
+			assert.equal(wheel(100 * direction), false, "release at the edge");
+		}
+		// Many small deltas are one gesture. A near-slot finish should not
+		// advance by an extra slot, and the native trackpad still rounds nearest.
+		for (const dy of [20, 100, 100, 50]) assert.equal(wheel(dy), true);
+		settle();
+		assert.equal(rail.scrollLeft, pitch);
+		assert.equal(wheel(10, 80), false);
+		rail.scrollLeft += 80;
+		settle();
+		assert.equal(rail.scrollLeft, pitch);
+	}
+});
+
+test("resize keeps actual focus and the tab stop together without chasing a stale cursor", async () => {
+	const c = await mountTimeline(manyEvents(4), 960);
+	const rail = c.querySelector("[data-lo-timeline-scroller]");
+	const cards = [...rail.querySelectorAll("button")];
+	const resize = async (width, scale) => {
+		await act(async () => {
+			c.dataset.width = String(width);
+			// The real font-scale observer uses the same width reader as ResizeObserver.
+			document.documentElement.dataset.fontScale = scale;
+		});
+	};
+	act(() => cards[0].focus());
+	dispatchKey(cards[0], "End");
+	try {
+		for (const [width, scale, left] of [
+			[640, "1.35", 640],
+			[760, "1.1", 760 / 3],
+			[960, "1", 0],
+		]) {
+			await resize(width, scale);
+			assert.equal(rail.scrollLeft, left);
+			assert.equal(document.activeElement, cards[3]);
+			assert.deepEqual(
+				cards.filter((card) => card.tabIndex === 0),
+				[cards[3]],
+			);
+		}
+		// An inactive carousel should neither follow its former focus nor steal it.
+		const other = c.querySelector("[data-lo-visual-action]");
+		act(() => other.focus());
+		await resize(640, "1.35");
+		assert.equal(document.activeElement, other);
+		assert.equal(rail.scrollLeft, 0);
+		assert.equal(cards[0].tabIndex, 0);
+	} finally {
+		await act(async () => {
+			delete document.documentElement.dataset.fontScale;
+		});
+	}
+});
+
 test("pager pages by whole slots, disables at both ends via disabled state, non-trapping wheel releases at ends", async () => {
 	reducedMotion = false;
 	const container = await mountTimeline(SAMPLE, 960); // Five slots, four in view

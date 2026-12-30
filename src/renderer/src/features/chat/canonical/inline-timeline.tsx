@@ -163,19 +163,21 @@ function HorizontalTimeline({
 		);
 	}, [slot, offset, last]);
 
-	// Reveal a highlight only on mount. Resize retains the first visible event,
-	// not the old pixel offset, and never scrolls the surrounding transcript.
+	// On resize keep the same first slot unless that would hide the focused
+	// button. A remembered cursor is not focus: don't drag an inactive rail
+	// back to a previously visited card or refocus it during a resize.
 	const previousLayout = useRef<typeof layout | null>(null);
 	useIsomorphicLayoutEffect(() => {
 		const el = scrollerRef.current;
 		if (!el || previousLayout.current === layout) return;
-		const target = previousLayout.current
-			? offset(first)
-			: firstHighlightIndex >= 0
-				? reveal(firstHighlightIndex, el.scrollLeft)
-				: null;
+		const focused = cards.current.findIndex(
+			(card) => card === el.ownerDocument.activeElement,
+		);
+		const anchor = previousLayout.current ? offset(first) : el.scrollLeft;
+		const index = previousLayout.current ? focused : firstHighlightIndex;
+		const target = index >= 0 ? (reveal(index, anchor) ?? anchor) : anchor;
 		previousLayout.current = layout;
-		if (target !== null && Math.abs(target - el.scrollLeft) > 1)
+		if (Math.abs(target - el.scrollLeft) > 1)
 			scrollElementTo(el, target, "auto");
 		readScrollState();
 	}, [layout]);
@@ -209,21 +211,36 @@ function HorizontalTimeline({
 	useEffect(() => {
 		const el = scrollerRef.current;
 		if (!el || !overflows) return;
-		// Only assist a vertical wheel while we can advance in its direction.
-		// Settle on a whole slot after a gesture, not on every fractional delta.
+		// Track one assisted gesture, not each fractional delta. Native horizontal
+		// swipes keep their own momentum and always settle on the nearest slot.
+		let wheelStart: number | null = null;
 		const wheel = (e: WheelEvent) => {
-			if (e.ctrlKey || Math.abs(e.deltaX) > Math.abs(e.deltaY)) return;
+			if (e.ctrlKey || Math.abs(e.deltaX) >= Math.abs(e.deltaY)) {
+				wheelStart = null;
+				return;
+			}
 			const max = offset(last);
 			if (
 				(e.deltaY > 0 && el.scrollLeft < max - 1) ||
 				(e.deltaY < 0 && el.scrollLeft > 1)
 			) {
 				e.preventDefault();
+				wheelStart ??= el.scrollLeft;
 				el.scrollLeft = Math.max(0, Math.min(max, el.scrollLeft + e.deltaY));
 			}
 		};
 		const settle = () => {
-			const target = offset(slot(el.scrollLeft));
+			// A short wheel notch otherwise snaps straight back to its starting
+			// slot forever. Consume the hint before the snap's own scrollend.
+			const start = wheelStart;
+			wheelStart = null;
+			const left = el.scrollLeft;
+			const nearest = slot(left);
+			const target = offset(
+				start !== null && nearest === slot(start)
+					? nearest + Math.sign(left - start)
+					: nearest,
+			);
 			if (Math.abs(target - el.scrollLeft) > 1)
 				scrollElementTo(el, target, prefersReducedMotion() ? "auto" : "smooth");
 		};
