@@ -1,9 +1,25 @@
 import type { ResolvedEffect } from "../../../../shared/backdrops";
 import { windowAttention } from "../lib/window-attention";
+import { brandPainter } from "./backdrop-brand";
 import { naturePainter } from "./backdrop-nature";
+import type { Painter } from "./backdrop-painter";
 
 const glyphs = "0123456789ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎ";
-const maxPixels = 2_100_000;
+// Soft sunlight moves only a few pixels per second. Fine threadwork needs
+// more raster detail at the same cadence. Reserve 24 Hz for particles and
+// pulses that could otherwise jump between samples at their fastest.
+const particles = { fps: 24, pixels: 2_100_000 };
+const sunlight = { fps: 15, pixels: 900_000 };
+const budgets = {
+	rain: particles,
+	stars: particles,
+	snow: particles,
+	leaves: particles,
+	ocean: sunlight,
+	forest: sunlight,
+	contours: { fps: 15, pixels: 1_800_000 },
+	hexagons: { fps: 24, pixels: 1_600_000 },
+} satisfies Record<ResolvedEffect["type"], typeof particles>;
 const RAF_LEEWAY_MS = 2;
 const RAIN_ALPHA_BUCKETS = 12;
 const RAIN_MIN_TRAIL_ALPHA = 0.06;
@@ -119,12 +135,8 @@ export function mountBackdropEffect(
 		color,
 		characters,
 	} = recipe;
-	// Soft light shafts move only a few pixels per second. Oversampling
-	// them at Retina resolution and particle cadence burns fill rate without
-	// revealing any more detail. Keep the original budget for crisp leaves.
-	const light = type === "ocean" || type === "forest";
-	const frameMs = 1000 / (light ? 15 : 24);
-	const pixelBudget = light ? 900_000 : maxPixels;
+	const { fps, pixels: pixelBudget } = budgets[type];
+	const frameMs = 1000 / fps;
 	const alphabet = Array.from(characters ?? glyphs);
 	const canUseAtlas =
 		type === "rain" &&
@@ -151,10 +163,10 @@ export function mountBackdropEffect(
 	// Canvas2D in the desktop renderer can resolve the literal "currentColor"
 	// to black. Read the concrete token on *this* canvas (a preview can have
 	// a different palette from the window). Keep style reads off the frame path.
-	let scene: ReturnType<typeof naturePainter>;
+	let scene: Painter | undefined;
 	const paletteInk = () => {
 		const style = window.getComputedStyle(canvas);
-		scene = naturePainter(type, style);
+		scene = brandPainter(type, style) ?? naturePainter(type, style);
 		// Arctic's accent is green. Its ink is the cool white of snow.
 		return (
 			style
