@@ -29,6 +29,7 @@ const mod = await import(
 );
 const {
 	applyGoogleAuthUserAgent,
+	googleAuthCommitUserAgentPlan,
 	composeElectronUserAgent,
 	isGoogleAuthUrl,
 	nativeElectronUserAgent,
@@ -239,6 +240,50 @@ test("applyGoogleAuthUserAgent sets native UA on Google auth docs and resets (''
 	};
 	assert.doesNotThrow(() =>
 		applyGoogleAuthUserAgent(dead, "https://accounts.google.com/"),
+	);
+});
+
+test("googleAuthCommitUserAgentPlan defers the non-Google reset that would reload the committed document", () => {
+	// A Google-host commit takes the Electron UA now, whatever is armed.
+	assert.equal(
+		googleAuthCommitUserAgentPlan(
+			"https://accounts.google.com/v3/signin/accountchooser",
+			"",
+		),
+		"apply",
+	);
+	assert.equal(
+		googleAuthCommitUserAgentPlan(
+			"https://accounts.google.com/v3/signin/accountchooser",
+			nativeElectronUserAgent(),
+		),
+		"apply",
+	);
+	// THE OKTA CALLBACK CASE: the navigation started on accounts.google.com and
+	// was redirected to auth.mongodb.com, so the Electron override is still armed
+	// at commit. Clearing it synchronously makes Chromium reload the just-committed
+	// URL (BYPASSING_CACHE) while it is still loading — a second GET of the
+	// single-use /oauth2/v1/authorize/callback. It must be deferred instead.
+	assert.equal(
+		googleAuthCommitUserAgentPlan(
+			"https://auth.mongodb.com/oauth2/v1/authorize/callback?code=one-time",
+			nativeElectronUserAgent(),
+		),
+		"defer-reset",
+	);
+	// No Electron override armed (cleared at did-start-navigation, or the
+	// webContents still on the session UA): nothing to change, never a set call
+	// that could differ from the current override and reload the page.
+	assert.equal(
+		googleAuthCommitUserAgentPlan("https://web.whatsapp.com/", ""),
+		"none",
+	);
+	assert.equal(
+		googleAuthCommitUserAgentPlan(
+			"https://web.whatsapp.com/",
+			"Mozilla/5.0 Chrome/156.0.0.0 Safari/537.36",
+		),
+		"none",
 	);
 });
 

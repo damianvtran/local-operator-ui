@@ -253,6 +253,11 @@ class FakeWebContents extends EventEmitter {
 		this.endFrameCalls = 0;
 		this.frameTimer = null;
 		this.isolatedResult = "";
+		// The UA override string `webContents.getUserAgent()` reports (`""` here =
+		// no override armed). Kept so the fake stays faithful to Electron's surface
+		// if a future host wiring drives it. The Google-UA commit path itself is
+		// covered by googleAuthCommitUserAgentPlan's unit test, not this fake.
+		this.userAgent = "";
 		// A settable rejection, so the selector-refusal arm can be driven: a real
 		// isolated world rejects an invalid selector with a SyntaxError before the
 		// injected function ever runs.
@@ -330,6 +335,16 @@ class FakeWebContents extends EventEmitter {
 
 	setBackgroundThrottling(throttling) {
 		this.throttlingCalls.push(throttling);
+	}
+
+	setUserAgent(userAgent) {
+		this.#assertAlive();
+		this.userAgent = userAgent;
+	}
+
+	getUserAgent() {
+		this.#assertAlive();
+		return this.userAgent;
 	}
 
 	beginFrameSubscription(_onlyDirty, cb) {
@@ -21058,4 +21073,82 @@ test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/clic
 		await cdp.close();
 		rmSync(recDir, { recursive: true, force: true });
 	}
+});
+
+/**
+ * The Google-auth UA reset must never run from `did-navigate`.
+ *
+ * WHY A SOURCE SCAN: the wiring is a closure inside `startBrowserHost`'s
+ * `wireView`, which no harness here can boot. The decision itself is covered by
+ * `googleAuthCommitUserAgentPlan` in scripts/google-auth-identity.test.mjs, and
+ * the Chromium behavior it avoids was measured on Electron 45.1.0: clearing the
+ * override at commit makes `WebContentsImpl::SetUserAgentOverride` call
+ * `Reload(ReloadType::BYPASSING_CACHE)` while the new document is still loading,
+ * replaying the just-committed URL — for Atlas/Okta sign-in that is a second GET
+ * of the single-use /oauth2/v1/authorize/callback and Okta's
+ * `access_denied / Social transaction expired`. This pins that the commit slot
+ * routes through the plan (deferring the reset) and that the deferred reset is
+ * wired to `did-stop-loading`.
+ */
+test("the Google-auth UA reset is deferred off the navigation commit, not applied there", () => {
+	const source = readFileSync(
+		new URL("../src/main/browser/index.ts", import.meta.url),
+		"utf8",
+	);
+	const wireView = functionBody(
+		source,
+		"function wireView(",
+		"src/main/browser/index.ts",
+	);
+	const start = wireView.indexOf("authRequests.committed(contents.id);");
+	const end = wireView.indexOf(
+		"humanClipboardActivations.clear(contents.id);",
+		start,
+	);
+	assert.ok(start !== -1 && end > start, "commit slot not found");
+	const commitSlot = wireView.slice(start, end);
+	assert.match(
+		commitSlot,
+		/googleAuthCommitUserAgentPlan\(/,
+		"the commit handler must decide via googleAuthCommitUserAgentPlan",
+	);
+	assert.match(
+		commitSlot,
+		/pendingGoogleUaReset = true/,
+		"a non-Google commit with the Electron override armed must defer the reset",
+	);
+	// The ONLY setUserAgent in the commit slot is the plan's "apply" branch: a
+	// synchronous clear of the override on a non-Google commit is the bug.
+	const applies = commitSlot.split("applyGoogleAuthUserAgent(").length - 1;
+	assert.equal(
+		applies,
+		1,
+		"did-navigate must not clear the Google UA override outside the plan's apply branch",
+	);
+	const applyAt = commitSlot.indexOf("applyGoogleAuthUserAgent(");
+	assert.ok(
+		applyAt > commitSlot.indexOf('"apply"'),
+		"the commit-time apply must sit inside the plan's apply branch",
+	);
+	assert.ok(
+		applyAt < commitSlot.indexOf('"defer-reset"'),
+		"the commit-time apply must sit inside the plan's apply branch",
+	);
+	const stop = wireView.indexOf('contents.on("did-stop-loading"');
+	assert.notEqual(
+		stop,
+		-1,
+		"the deferred reset must listen to did-stop-loading",
+	);
+	const stopHandler = wireView.slice(stop, stop + 900);
+	assert.match(
+		stopHandler,
+		/pendingGoogleUaReset/,
+		"handler must read the pending flag",
+	);
+	assert.match(
+		stopHandler,
+		/applyGoogleAuthUserAgent\(contents, current\)/,
+		"the deferred reset must clear against the live URL",
+	);
 });
