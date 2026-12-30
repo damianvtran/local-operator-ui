@@ -6015,6 +6015,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		column: HTMLDivElement;
 		prompt: string;
 		top: number;
+		appliedMinHeight: string;
 	} | null>(null);
 	const startSlotRef = useRef<HTMLDivElement>(null);
 	const mountAdapter = useRef<TranscriptMountAdapter | null>(null);
@@ -10629,19 +10630,30 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			if (!shell) return false;
 			const top =
 				shell.getBoundingClientRect().top - column.getBoundingClientRect().top;
-			const nextMinHeight = `calc(75% + ${top}px)`;
 			const previous = sendFloorPrefix.current;
 			if (
 				previous?.column === column &&
 				previous.prompt === sentPrompt &&
 				previous.top === top &&
-				column.style.minHeight === nextMinHeight
+				previous.appliedMinHeight !== "" &&
+				column.style.minHeight === previous.appliedMinHeight
 			)
 				return false;
-			sendFloorPrefix.current = { column, prompt: sentPrompt, top };
+			const nextMinHeight = `calc(75% + ${top}px)`;
 			if (column.style.minHeight !== nextMinHeight) {
 				column.style.minHeight = nextMinHeight;
 			}
+			// Store the CSSOM-serialized read-back (Blink rounds 1/64 px subpixels
+			// like `132.328125` -> `132.328px` and normalizes negative offsets
+			// `calc(75% + -10px)` -> `calc(75% - 10px)`) so unchanged deliveries
+			// short-circuit with zero redundant writes while still repairing if
+			// external code cleared or altered `minHeight`.
+			sendFloorPrefix.current = {
+				column,
+				prompt: sentPrompt,
+				top,
+				appliedMinHeight: column.style.minHeight,
+			};
 			return true;
 		};
 		sync();

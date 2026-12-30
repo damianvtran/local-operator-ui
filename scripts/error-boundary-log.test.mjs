@@ -75,6 +75,7 @@ const {
 	setLocale,
 	createRendererConsoleForwarder,
 	RENDERER_CONSOLE_BURST_WINDOW_MS,
+	RENDERER_CONSOLE_MAX_TRACKED_KEYS,
 } = compiled.exports;
 setLocale("en");
 const HEAD_TRUNCATED = /\.\.\.\[truncated \d+ chars\]\nComponent stack:/;
@@ -255,13 +256,16 @@ test("renderer console forwarder filters info/debug and coalesces identical 120 
 		}
 	};
 
-	// Info/debug (level < 2) are dropped; first error logs immediately with 0 timers.
+	// Info/debug (level < 2, numeric or Electron 45 string) are dropped; first
+	// error logs immediately with 0 timers.
 	forwarder.forward(0, "debug noise");
 	forwarder.forward(1, "info noise");
+	forwarder.forward("debug", "debug string noise");
+	forwarder.forward("info", "info string noise");
 	assert.equal(written.length, 0);
 
 	const storm = "ResizeObserver loop completed with undelivered notifications.";
-	forwarder.forward(3, storm);
+	forwarder.forward("error", storm);
 	assert.deepEqual(written, [{ level: 3, line: `[renderer] ${storm}` }]);
 	assert.equal(timers.size, 0, "single occurrence arms no idle timer");
 
@@ -281,10 +285,27 @@ test("renderer console forwarder filters info/debug and coalesces identical 120 
 	});
 	assert.equal(timers.size, 0, "quiet after flush leaves zero timers");
 
+	// Elapsed-window arrival before the sweep timer runs flushes the prior
+	// window's repeats immediately and tracks the new arrival in the next window.
+	clock += 100;
+	forwarder.forward("error", storm);
+	forwarder.forward("error", storm);
+	clock += RENDERER_CONSOLE_BURST_WINDOW_MS + 50;
+	forwarder.forward("error", storm);
+	assert.deepEqual(written[2], {
+		level: 3,
+		line: `[renderer] ${storm} (repeated 2 more times)`,
+	});
+	advanceTo(clock + RENDERER_CONSOLE_BURST_WINDOW_MS);
+	assert.deepEqual(written[3], {
+		level: 3,
+		line: `[renderer] ${storm} (repeated 1 more time)`,
+	});
+
 	// Distinct errors and different severity levels log immediately without colliding.
-	forwarder.forward(2, storm);
+	forwarder.forward("warning", storm);
 	forwarder.forward(3, "other error");
-	assert.deepEqual(written.slice(2), [
+	assert.deepEqual(written.slice(4), [
 		{ level: 2, line: `[renderer] ${storm}` },
 		{ level: 3, line: "[renderer] other error" },
 	]);
@@ -295,7 +316,7 @@ test("renderer console forwarder filters info/debug and coalesces identical 120 
 	forwarder.forward(3, "other error");
 	forwarder.forward(3, "other error");
 	forwarder.dispose();
-	assert.deepEqual(written.slice(4), [
+	assert.deepEqual(written.slice(6), [
 		{ level: 2, line: `[renderer] ${storm} (repeated 1 more time)` },
 		{ level: 3, line: "[renderer] other error (repeated 2 more times)" },
 	]);
@@ -303,5 +324,38 @@ test("renderer console forwarder filters info/debug and coalesces identical 120 
 
 	// Calls after dispose are ignored cleanly.
 	forwarder.forward(3, "after close");
-	assert.equal(written.length, 6);
+	assert.equal(written.length, 8);
+
+	// LRU eviction at `RENDERER_CONSOLE_MAX_TRACKED_KEYS` flushes the oldest
+	// tracked key's pending repeat count before evicting it.
+	const lruWritten = [];
+	const lruForwarder = createRendererConsoleForwarder({
+		write: (level, line) => lruWritten.push({ level, line }),
+		windowMs: RENDERER_CONSOLE_BURST_WINDOW_MS,
+		maxTrackedKeys: RENDERER_CONSOLE_MAX_TRACKED_KEYS,
+		now: () => clock,
+		setTimer: (fn, delayMs) => {
+			const id = nextTimerId++;
+			timers.set(id, { fn, at: clock + delayMs });
+			return id;
+		},
+		clearTimer: (id) => {
+			timers.delete(id);
+		},
+	});
+	lruForwarder.forward("error", "msg-0");
+	lruForwarder.forward("error", "msg-0");
+	lruForwarder.forward("error", "msg-0");
+	for (let i = 1; i < RENDERER_CONSOLE_MAX_TRACKED_KEYS; i += 1) {
+		lruForwarder.forward("error", `msg-${i}`);
+	}
+	assert.equal(lruWritten.length, RENDERER_CONSOLE_MAX_TRACKED_KEYS);
+	// Inserting one more distinct message evicts `msg-0` and flushes its 2 repeats.
+	lruForwarder.forward("error", "msg-overflow");
+	assert.deepEqual(lruWritten.slice(-2), [
+		{ level: 3, line: "[renderer] msg-0 (repeated 2 more times)" },
+		{ level: 3, line: "[renderer] msg-overflow" },
+	]);
+	lruForwarder.dispose();
+	assert.equal(timers.size, 0);
 });

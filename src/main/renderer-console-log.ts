@@ -32,9 +32,35 @@ export interface RendererConsoleForwarderOptions {
 }
 
 export interface RendererConsoleForwarder {
-	forward: (level: number, message: string) => void;
+	forward: (level: string | number | undefined, message: string) => void;
 	flush: () => void;
 	dispose: () => void;
+}
+
+/**
+ * Normalize Electron `console-message` levels across Electron 45+ object
+ * events (`"debug" | "info" | "warning" | "error"`) and legacy numeric levels
+ * (`0..3`).
+ */
+export function normalizeRendererConsoleLevel(
+	level: string | number | undefined,
+): number {
+	if (typeof level === "number") return Number.isFinite(level) ? level : 0;
+	if (typeof level !== "string") return 0;
+	switch (level.toLowerCase()) {
+		case "error":
+		case "3":
+			return 3;
+		case "warning":
+		case "warn":
+		case "2":
+			return 2;
+		case "info":
+		case "1":
+			return 1;
+		default:
+			return 0;
+	}
 }
 
 type BurstEntry = {
@@ -126,7 +152,8 @@ export function createRendererConsoleForwarder(
 		scheduleNextSweep(currentTime);
 	};
 
-	const forward = (level: number, message: string) => {
+	const forward = (rawLevel: string | number | undefined, message: string) => {
+		const level = normalizeRendererConsoleLevel(rawLevel);
 		if (disposed || level < 2) return;
 		const severity: 2 | 3 = level >= 3 ? 3 : 2;
 		const key = `${severity}\u0000${message}`;

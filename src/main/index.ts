@@ -1530,7 +1530,20 @@ function createWindow(
 			write.call(logger, line, LogFileType.BACKEND);
 		},
 	});
-	mainWindow.webContents.on("console-message", (_event, level, message) => {
+	mainWindow.webContents.on("console-message", (...args: unknown[]) => {
+		// Electron 45+ emits a single event object `{ level, message }` and warns
+		// when positional arguments are accessed; accept the object form first and
+		// fall back to legacy positional arguments.
+		const event = args[0] as
+			| { level?: string | number; message?: string }
+			| undefined;
+		const level = event?.level ?? (args[1] as string | number | undefined);
+		const message =
+			typeof event?.message === "string"
+				? event.message
+				: typeof args[2] === "string"
+					? args[2]
+					: "";
 		rendererConsoleLog.forward(level, message);
 	});
 	mainWindow.on("closed", () => rendererConsoleLog.dispose());
