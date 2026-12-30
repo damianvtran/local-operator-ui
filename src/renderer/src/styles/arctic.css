@@ -1,0 +1,84 @@
+/* Follow the *resolved* backdrop in this chat, including an adjusted Arctic
+ * palette. A preview in Settings, an override, zero opacity or forced colors
+ * must never leave the live composer frosted. Like the neon lights these
+ * decorations anchor to the positioned dock through its static editor. */
+[data-lo-backdrop="snow"] ~ [data-lo-composer-band] .composer-dock {
+	& > .composer-dock-editor::before,
+	& > .composer-dock-editor::after {
+		content: "";
+		position: absolute;
+		inset-inline: 0;
+		pointer-events: none;
+	}
+
+	/* A resting snowline tapers onto the shoulders, never into the shelf.
+	 * The snow builds once using only the compositor, with no repeating
+	 * layout, canvas reads or mutations in the typing path. */
+	& > .composer-dock-editor::before {
+		inset-inline: 7px;
+		bottom: calc(100% - 2px);
+		height: 8px;
+		transform-origin: center calc(100% - 2px);
+		mask: url("./arctic-drift.svg") center / 100% 100% no-repeat;
+		background: var(--lo-ink);
+		opacity: 0.94;
+	}
+
+	&.composer-dock-compact > .composer-dock-editor::before {
+		height: 5px;
+	}
+
+	/* Frost is a static pair of small alpha masks. Feather the crystals
+	 * toward the corners, clear of the text, caret and focus indicators. */
+	& > .composer-dock-editor::after {
+		inset-block: 0;
+		border-radius: var(--composer-dock-radius);
+		mask: url("./arctic-frost.svg") right top / min(37%, 172px) 68px no-repeat,
+			url("./arctic-frost.svg") left bottom / min(24%, 96px) 43px no-repeat;
+		background: radial-gradient(
+				ellipse 172px 19px at right top,
+				var(--lo-ink),
+				transparent 83%
+			),
+			radial-gradient(
+				ellipse 18px 72px at right top,
+				var(--lo-ink),
+				transparent 85%
+			),
+			radial-gradient(
+				ellipse 21px 60px at left bottom,
+				var(--lo-ink),
+				transparent 80%
+			),
+			radial-gradient(
+				ellipse 96px 30px at left bottom,
+				var(--lo-ink),
+				transparent 85%
+			);
+		opacity: 0.5;
+	}
+}
+
+@media (prefers-reduced-motion: no-preference) {
+	[data-lo-backdrop="snow"]
+		~ [data-lo-composer-band]
+		.composer-dock
+		> .composer-dock-editor::before {
+		animation: lo-snow-settle 18s ease-out both paused;
+	}
+	[data-lo-backdrop="snow"][data-lo-snowing]
+		~ [data-lo-composer-band]
+		.composer-dock
+		> .composer-dock-editor::before {
+		animation-play-state: running;
+	}
+}
+
+@keyframes lo-snow-settle {
+	from {
+		transform: scaleY(0.22);
+	}
+	to {
+		transform: scaleY(1);
+	}
+}

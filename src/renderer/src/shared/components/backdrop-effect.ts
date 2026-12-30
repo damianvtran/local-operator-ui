@@ -1,4 +1,4 @@
-import type { BackdropEffect } from "../../../../shared/backdrops";
+import type { ResolvedEffect } from "../../../../shared/backdrops";
 import { windowAttention } from "../lib/window-attention";
 
 const glyphs = "0123456789ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂﾃﾄﾅﾆﾇﾈﾉﾊﾋﾌﾍﾎ";
@@ -55,11 +55,58 @@ function noise(index: number) {
 	return wave - Math.floor(wave);
 }
 
+/** Group the flakes by depth once per resize. Each plane gets one fill and
+ * a constant drift phase per frame. Flakes nearer the viewer fall faster,
+ * turn more widely in the breeze and catch more light. The padded wrap
+ * keeps the edges populated without blinking half-flakes in and out. */
+function snowfield(width: number, height: number) {
+	const count = Math.min(240, Math.ceil((width * height) / 7200));
+	const planes = Array.from({ length: 6 }, (_, i) => {
+		const depth = i / 5;
+		return {
+			radius: 0.65 + depth ** 2 * 0.9,
+			alpha: 0.38 + depth * 0.57,
+			sway: 9 + depth * 13,
+			flakes: [] as { x: number; y: number; phase: number; speed: number }[],
+		};
+	});
+	for (let i = 0; i < count; i++) {
+		const seed = i * 5;
+		const layer = Math.floor(noise(seed) * planes.length);
+		planes[layer].flakes.push({
+			x: noise(seed + 1) * width,
+			y: noise(seed + 2) * (height + 4),
+			phase: noise(seed + 3) * 2 * Math.PI,
+			speed: 14 + layer * 5 + noise(seed + 4) * 7,
+		});
+	}
+	return (ctx: CanvasRenderingContext2D, elapsed: number) => {
+		const wind = 16 * Math.sin(elapsed * 0.29);
+		for (let b = 0; b < planes.length; b++) {
+			const { flakes, sway, alpha, radius } = planes[b];
+			if (!flakes.length) continue;
+			const phase = elapsed * (0.65 + b * 0.07);
+			ctx.beginPath();
+			ctx.globalAlpha = alpha;
+			for (let i = 0; i < flakes.length; i++) {
+				const flake = flakes[i];
+				const drift = wind + sway * Math.sin(phase + flake.phase);
+				const x = ((flake.x + drift + width + 4) % (width + 4)) - 2;
+				const y = ((flake.y + flake.speed * elapsed) % (height + 4)) - 2;
+				ctx.moveTo(x + radius, y);
+				ctx.arc(x, y, radius, 0, 2 * Math.PI);
+			}
+			ctx.fill();
+		}
+		ctx.globalAlpha = 1;
+	};
+}
+
 /** The canvas is always clipped to its host. Keep the work per frame bounded
  * even on a 6K display with a dense, small-type user recipe. */
 export function mountBackdropEffect(
 	canvas: HTMLCanvasElement,
-	recipe: BackdropEffect,
+	recipe: ResolvedEffect,
 	still: boolean,
 ) {
 	const context = canvas.getContext("2d");
@@ -98,11 +145,16 @@ export function mountBackdropEffect(
 	// Canvas2D in the desktop renderer can resolve the literal "currentColor"
 	// to black. Read the concrete token on *this* canvas (a preview can have
 	// a different palette from the window). Keep style reads off the frame path.
-	const accent = () => {
+	const paletteInk = () => {
 		const style = window.getComputedStyle(canvas);
-		return style.getPropertyValue("--lo-accent").trim() || style.color;
+		// Arctic's accent is green. Its ink is the cool white of snow.
+		return (
+			style
+				.getPropertyValue(type === "snow" ? "--lo-ink" : "--lo-accent")
+				.trim() || style.color
+		);
 	};
-	let ink = color ?? accent();
+	let ink = color ?? paletteInk();
 
 	// Pre-rendered sprite sheet for rain glyphs so frames blit cached textures
 	// via drawImage instead of re-shaping/rasterizing thousands of fillText calls.
@@ -118,6 +170,7 @@ export function mountBackdropEffect(
 	let rainDrawNext = new Int32Array(0);
 	const rainBucketHead = new Int32Array(RAIN_ALPHA_BUCKETS);
 
+	let snow: ReturnType<typeof snowfield> | undefined;
 	let starCount = 0;
 	let starX0 = new Float32Array(0);
 	let starY = new Float32Array(0);
@@ -173,6 +226,10 @@ export function mountBackdropEffect(
 	}
 
 	function rebuildGeometry() {
+		if (type === "snow") {
+			snow = snowfield(width, height);
+			return;
+		}
 		if (type === "rain") {
 			const columns = Math.min(180, Math.ceil(width / (size * 1.25)));
 			const active: RainColumn[] = [];
@@ -359,7 +416,8 @@ export function mountBackdropEffect(
 		if (!context || !width || !height) return;
 		context.clearRect(0, 0, width, height);
 		context.fillStyle = ink;
-		if (type === "rain") rain(context);
+		if (snow) snow(context, elapsed);
+		else if (type === "rain") rain(context);
 		else stars(context);
 	}
 
@@ -422,7 +480,12 @@ export function mountBackdropEffect(
 	}
 
 	function schedule() {
-		if (!canAnimate()) {
+		const playing = canAnimate();
+		// Gate the single compositor-driven snowdrift on exactly the same
+		// visibility and idle signals as the flakes. No per-frame DOM work.
+		if (type === "snow")
+			canvas.parentElement?.toggleAttribute("data-lo-snowing", playing);
+		if (!playing) {
 			clearScheduled();
 			last = 0;
 			return;
@@ -473,7 +536,7 @@ export function mountBackdropEffect(
 	const palette = color
 		? null
 		: new window.MutationObserver(() => {
-				ink = accent();
+				ink = paletteInk();
 				if (type === "rain" && atlasInk !== ink) ensureAtlas(prevScale);
 				paint();
 			});
@@ -496,6 +559,8 @@ export function mountBackdropEffect(
 	resize();
 	return () => {
 		disposed = true;
+		if (type === "snow")
+			canvas.parentElement?.removeAttribute("data-lo-snowing");
 		unsubAttention();
 		palette?.disconnect();
 		resizeObserver.disconnect();

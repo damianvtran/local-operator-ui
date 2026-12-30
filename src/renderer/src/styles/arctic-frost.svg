@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 168 68" preserveAspectRatio="none">
+  <!-- Tiny branched ice needles with two scales of grain. All pigment
+       and the corner falloff come from the palette in arctic.css. -->
+  <defs>
+    <pattern id="grain" width="29" height="23" patternUnits="userSpaceOnUse">
+      <path stroke="black" stroke-width="1.2" stroke-linecap="round"
+        d="M2 9h.3 M7 3h0 M15 20h.6 M22 8h0 M25 13h.1 M11 16h0"/>
+      <path stroke="black" stroke-width=".7" stroke-linecap="round" opacity=".8"
+        d="M1 2h.2 M3 21h0 M5 12h0 M6 6h.2 M8 18h.2 M13 4h0 M14 11h.5 M17 15h0 M19 1h.2 M21 6h0 M22 19h0 M26 5h.4 M28 17h0 M12 9h0"/>
+    </pattern>
+    <path id="twig" stroke="black" stroke-width=".48" stroke-linecap="round" fill="none"
+      d="M0 0V-21 M0-5L-5-9 M0-6L5-10 M0-10L-7-16 M0-11L6-16 M0-15L-3-18 M0-16L3-19 M-4-13V-16 M-4-13L-7-13 M4-14V-17 M3-14H6"/>
+    <g id="crystal">
+      <use href="#twig"/>
+      <use href="#twig" transform="rotate(60) scale(.84)"/>
+      <use href="#twig" transform="rotate(120) scale(.9)"/>
+      <use href="#twig" transform="rotate(180) scale(.76)"/>
+      <use href="#twig" transform="rotate(240)"/>
+      <use href="#twig" transform="rotate(300) scale(.72)"/>
+    </g>
+    <g id="cluster">
+      <use href="#crystal" transform="translate(12 17) rotate(-18)"/>
+      <use href="#crystal" transform="translate(6 33) rotate(10) scale(.66)"/>
+      <use href="#crystal" transform="translate(25 34) rotate(24) scale(.74)"/>
+      <use href="#crystal" transform="translate(36 26) rotate(-28) scale(.48)"/>
+      <use href="#crystal" transform="translate(38 40) rotate(12) scale(.88)"/>
+      <use href="#crystal" transform="translate(61 47) rotate(12) scale(1.1)"/>
+    </g>
+  </defs>
+  <rect width="168" height="68" fill="url(#grain)"/>
+  <rect width="168" height="68" fill="url(#grain)" transform="translate(168 68) rotate(180) scale(1.55)" opacity=".66"/>
+  <use href="#cluster" transform="translate(0 25)"/>
+  <use href="#cluster" transform="translate(168 44) rotate(180)"/>
+  <use href="#crystal" transform="translate(146 6) rotate(23) scale(1.25)"/>
+  <use href="#crystal" transform="translate(121 15) rotate(-14) scale(.88)"/>
+  <use href="#crystal" transform="translate(71 10) rotate(40) scale(.65)"/>
+  <use href="#crystal" transform="translate(46 64) rotate(20) scale(.74)"/>
+</svg>

@@ -5,9 +5,9 @@ import { useBackdropURL, useBackdrops } from "@shared/store/backdrops";
 import { useSavedAppearance } from "@shared/themes/use-resolved-appearance";
 import { type ReactNode, memo, useEffect, useRef } from "react";
 import {
-	type Backdrop,
-	type BackdropEffect,
 	type BackdropTarget,
+	type ResolvedBackdrop,
+	type ResolvedEffect,
 	resolveBackdrop,
 } from "../../../../shared/backdrops";
 import { mountBackdropEffect } from "./backdrop-effect";
@@ -20,7 +20,7 @@ const Effect = memo(function Effect({
 	size,
 	characters,
 	still,
-}: BackdropEffect & { still: boolean }) {
+}: ResolvedEffect & { still: boolean }) {
 	const canvas = useRef<HTMLCanvasElement>(null);
 	// Depend on the recipe's scalar inputs only. Two assignments deserialized
 	// from the same settings have different object identities. Neither that
@@ -139,7 +139,7 @@ export function BackdropLayer({
 	backdrop,
 	mediaUrl,
 	transition = false,
-}: { backdrop: Backdrop; mediaUrl?: string; transition?: boolean }) {
+}: { backdrop: ResolvedBackdrop; mediaUrl?: string; transition?: boolean }) {
 	const { source, opacity } = backdrop;
 	const saved = useBackdropURL(
 		!mediaUrl && source.kind === "media" ? source.id : undefined,

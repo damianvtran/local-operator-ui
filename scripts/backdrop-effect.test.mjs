@@ -27,6 +27,7 @@ test("the same recipe fades on admission, with a clear sidebar and per-surface o
 	for (const [theme, type, draftOpacity, chatOpacity] of [
 		["matrix", "rain", 60, 30],
 		["palenight", "stars", 35, 8],
+		["arctic", "snow", 74, 54],
 	]) {
 		const draft = resolveBackdrop({}, "newChat", theme);
 		const chat = resolveBackdrop({}, "chat", theme);
@@ -60,6 +61,7 @@ test("the decoder rejects executable, unbounded and unknown options", () => {
 	assert.deepEqual(parseBackdropEffect(valid), valid);
 	for (const bad of [
 		{ type: "script" },
+		{ type: "snow" }, // Only resolved from the Arctic default.
 		{ js: "example" },
 		{ color: "url(test)" },
 		{ speed: Number.NaN },
@@ -86,7 +88,14 @@ test("the decoder rejects executable, unbounded and unknown options", () => {
 	assert.equal(parseBackdrops({ unknown: sidebar }), null);
 });
 
-test("rain and stars are bounded, pause when hidden, paint stills and stop on disposal", () => {
+test("effects are bounded, pause when hidden, paint stills and stop on disposal", (t) => {
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const layer = new JSDOM("<main></main>").window.document.querySelector(
+		"main",
+	);
+	t.after(() => layer.ownerDocument.defaultView.close());
+	let pointsInSnow = [];
+	let fills = 0;
 	const frames = new Map();
 	const doc = new EventTarget();
 	let serial = 0;
@@ -110,7 +119,12 @@ test("rain and stars are bounded, pause when hidden, paint stills and stop on di
 			devicePixelRatio: 3,
 			getComputedStyle: () => ({
 				color: "black",
-				getPropertyValue: (name) => (name === "--lo-accent" ? accent : ""),
+				getPropertyValue: (name) =>
+					name === "--lo-accent"
+						? accent
+						: name === "--lo-ink"
+							? "#E3ECF4"
+							: "",
 			}),
 			MutationObserver: class {
 				constructor(cb) {
@@ -137,24 +151,31 @@ test("rain and stars are bounded, pause when hidden, paint stills and stop on di
 		clearRect() {
 			paints++;
 			points = 0;
+			pointsInSnow = [];
+			fills = 0;
 		},
 		setTransform() {},
 		fillText() {
 			points++;
 		},
 		beginPath() {},
-		arc() {
+		moveTo() {},
+		arc(x, y) {
 			points++;
+			pointsInSnow.push([x, y]);
 		},
-		fill() {},
+		fill() {
+			fills++;
+		},
 	};
 	const canvas = {
+		parentElement: layer,
 		clientWidth: 6016,
 		clientHeight: 3384,
 		getContext: () => context,
 		closest: () => preview,
 	};
-	for (const type of ["rain", "stars"]) {
+	for (const type of ["rain", "stars", "snow"]) {
 		for (const still of [true, false]) {
 			accent = type === "rain" ? "#22E06A" : "#C792EA";
 			const stop = mountBackdropEffect(
@@ -164,7 +185,7 @@ test("rain and stars are bounded, pause when hidden, paint stills and stop on di
 			);
 			assert.equal(
 				context.fillStyle,
-				accent,
+				type === "snow" ? "#E3ECF4" : accent,
 				"the canvas must resolve the palette token, not currentColor",
 			);
 			assert.ok(observed.has(preview));
@@ -172,26 +193,56 @@ test("rain and stars are bounded, pause when hidden, paint stills and stop on di
 			refresh();
 			assert.equal(
 				context.fillStyle,
-				accent,
+				type === "snow" ? "#E3ECF4" : accent,
 				"switching a preview recolors even a still frame",
 			);
 			assert.ok(canvas.width * canvas.height <= 2_100_000);
 			assert.ok(points > 0 && points <= (type === "rain" ? 180 * 24 : 480));
 			assert.equal(frames.size, still ? 0 : 1);
+			assert.equal(
+				layer.hasAttribute("data-lo-snowing"),
+				type === "snow" && !still,
+			);
 			if (!still) {
 				const before = paints;
 				const [[id, next]] = frames;
 				frames.delete(id);
 				next(100);
 				assert.ok(paints > before);
+				if (type === "snow") {
+					// Even at 6K there are six depth planes, one fill apiece.
+					assert.equal(points, 240);
+					assert.equal(fills, 6);
+					const start = pointsInSnow;
+					assert.equal(frames.size, 0, "no rAF spin between paints");
+					t.mock.timers.tick(50);
+					const [[key, advance]] = frames;
+					frames.delete(key);
+					advance(150);
+					const falling = pointsInSnow.filter(
+						([x, y], i) => y > start[i][1] && x !== start[i][0],
+					);
+					assert.ok(
+						falling.length >= 235,
+						"drift and fall except for edge wraps",
+					);
+					windowAttention.setWindowAttended(false);
+					assert.equal(layer.hasAttribute("data-lo-snowing"), false);
+					t.mock.timers.tick(100);
+					assert.equal(frames.size, 0);
+					windowAttention.setWindowAttended(true);
+					assert.equal(layer.hasAttribute("data-lo-snowing"), true);
+				}
 				doc.hidden = true;
 				doc.dispatchEvent(new Event("visibilitychange"));
 				assert.equal(frames.size, 0);
+				assert.equal(layer.hasAttribute("data-lo-snowing"), false);
 				doc.hidden = false;
 				doc.dispatchEvent(new Event("visibilitychange"));
 				assert.equal(frames.size, 1);
 			}
 			stop();
+			assert.equal(layer.hasAttribute("data-lo-snowing"), false);
 			assert.equal(observed.size, 0);
 			assert.equal(frames.size, 0);
 		}

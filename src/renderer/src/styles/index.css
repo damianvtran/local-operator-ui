@@ -2,6 +2,7 @@
 
 @import "tw-animate-css";
 @import "./themes.generated.css";
+@import "./arctic.css";
 
 /* Arrival reserves final layout immediately and never replays on history
  * restore or virtual remount. Streamed answers have no arrival fade at all:
