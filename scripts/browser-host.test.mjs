@@ -253,11 +253,11 @@ class FakeWebContents extends EventEmitter {
 		this.endFrameCalls = 0;
 		this.frameTimer = null;
 		this.isolatedResult = "";
-		// The UA override as `webContents.getUserAgent()` reports it: Electron
-		// returns the effective UA until `setUserAgent` runs, and `""` once an
-		// (empty) override is set. `""` is the "no override armed" fake default.
+		// The UA override string `webContents.getUserAgent()` reports (`""` here =
+		// no override armed). Kept so the fake stays faithful to Electron's surface
+		// if a future host wiring drives it. The Google-UA commit path itself is
+		// covered by googleAuthCommitUserAgentPlan's unit test, not this fake.
 		this.userAgent = "";
-		this.userAgentCalls = [];
 		// A settable rejection, so the selector-refusal arm can be driven: a real
 		// isolated world rejects an invalid selector with a SyntaxError before the
 		// injected function ever runs.
@@ -340,7 +340,6 @@ class FakeWebContents extends EventEmitter {
 	setUserAgent(userAgent) {
 		this.#assertAlive();
 		this.userAgent = userAgent;
-		this.userAgentCalls.push(userAgent);
 	}
 
 	getUserAgent() {
@@ -21096,8 +21095,11 @@ test("the Google-auth UA reset is deferred off the navigation commit, not applie
 		new URL("../src/main/browser/index.ts", import.meta.url),
 		"utf8",
 	);
-	const wireView = source.slice(source.indexOf("function wireView("));
-	assert.notEqual(wireView.length, 0, "no `wireView` in browser/index.ts");
+	const wireView = functionBody(
+		source,
+		"function wireView(",
+		"src/main/browser/index.ts",
+	);
 	const start = wireView.indexOf("authRequests.committed(contents.id);");
 	const end = wireView.indexOf(
 		"humanClipboardActivations.clear(contents.id);",
@@ -21115,10 +21117,22 @@ test("the Google-auth UA reset is deferred off the navigation commit, not applie
 		/pendingGoogleUaReset = true/,
 		"a non-Google commit with the Electron override armed must defer the reset",
 	);
-	assert.doesNotMatch(
-		commitSlot,
-		/^\t{4}applyGoogleAuthUserAgent\(contents, url\);$/m,
-		"did-navigate must not clear the Google UA override synchronously",
+	// The ONLY setUserAgent in the commit slot is the plan's "apply" branch: a
+	// synchronous clear of the override on a non-Google commit is the bug.
+	const applies = commitSlot.split("applyGoogleAuthUserAgent(").length - 1;
+	assert.equal(
+		applies,
+		1,
+		"did-navigate must not clear the Google UA override outside the plan's apply branch",
+	);
+	const applyAt = commitSlot.indexOf("applyGoogleAuthUserAgent(");
+	assert.ok(
+		applyAt > commitSlot.indexOf('"apply"'),
+		"the commit-time apply must sit inside the plan's apply branch",
+	);
+	assert.ok(
+		applyAt < commitSlot.indexOf('"defer-reset"'),
+		"the commit-time apply must sit inside the plan's apply branch",
 	);
 	const stop = wireView.indexOf('contents.on("did-stop-loading"');
 	assert.notEqual(
@@ -21126,7 +21140,7 @@ test("the Google-auth UA reset is deferred off the navigation commit, not applie
 		-1,
 		"the deferred reset must listen to did-stop-loading",
 	);
-	const stopHandler = wireView.slice(stop, stop + 700);
+	const stopHandler = wireView.slice(stop, stop + 900);
 	assert.match(
 		stopHandler,
 		/pendingGoogleUaReset/,

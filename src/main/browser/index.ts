@@ -3130,8 +3130,14 @@ async function initializeBrowserHost(
 			);
 			contents.on("did-stop-loading", () => {
 				if (!pendingGoogleUaReset) return;
+				if (contents.isDestroyed()) {
+					pendingGoogleUaReset = false;
+					return;
+				}
+				// Still loading (a superseding load started before this stop): keep the
+				// reset armed for that load's own did-stop-loading.
+				if (contents.isLoading()) return;
 				pendingGoogleUaReset = false;
-				if (contents.isDestroyed() || contents.isLoading()) return;
 				const current = contents.getURL();
 				// A redirect chain may have carried us somewhere else since the
 				// deferred decision; only clear the override off Google auth hosts.

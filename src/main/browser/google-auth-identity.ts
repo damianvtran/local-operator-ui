@@ -181,10 +181,13 @@ export type GoogleAuthCommitUserAgentPlan = "apply" | "defer-reset" | "none";
 
 /**
  * Pure decision for a main-frame commit. `currentUserAgent` is
- * `webContents.getUserAgent()`: Electron returns the effective UA (session UA)
- * until an override is set, `""` after a reset (`setUserAgent("")`), and the
- * native Electron UA exactly while the Google-auth override is armed — so
- * equality with it is the one reliable "override is ours to clear" test.
+ * `webContents.getUserAgent()`, which reports Electron's override string: the
+ * session UA Electron seeds every new WebContents with
+ * (`SetUserAgent(GetBrowserContext()->GetUserAgent())` in its constructor),
+ * the override while one is set, and `""` after a reset (`setUserAgent("")`).
+ * The session UA is Chrome-shaped and never equals the native Electron UA, so
+ * equality with `nativeElectronUserAgent()` means exactly "the Google-auth
+ * override is the one currently armed".
  */
 export function googleAuthCommitUserAgentPlan(
 	url: string,
