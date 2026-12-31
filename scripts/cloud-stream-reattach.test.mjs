@@ -34,6 +34,7 @@ const bundle = await build({
 		contents: `
 export {paintPendingSend, discardPendingSends, pendingSendsForView, settlePendingSend} from "./src/renderer/src/shared/hooks/use-canonical-session";
 export {admitChatDraft, useCanonicalSessionsStore, resynthesisePendingSend} from "./src/renderer/src/shared/store/canonical-sessions-store";
+export {stageCloudUploadFiles, clearQueuedCloudUploads} from "./src/renderer/src/features/remote-compute/cloud-upload-queue";
 export {retainedSentPrompt} from "./src/renderer/src/shared/store/paint-cache";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
 export { cloudStreamNeedsRunnerReattach } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";`,
@@ -73,6 +74,8 @@ const {
 	resynthesisePendingSend,
 	pendingSendsForView,
 	retainedSentPrompt,
+	stageCloudUploadFiles,
+	clearQueuedCloudUploads,
 	discardPendingSends,
 	useCanonicalSessionsStore,
 } = await import(path.href).finally(() => unlink(path));
@@ -514,6 +517,110 @@ for (const outcome of ["gateway", "disconnect", "refused"]) {
 			Object.keys(store.getState().cloudRefusals).length,
 			confirmed ? 0 : 1,
 		);
+	});
+}
+
+for (const outcome of [
+	"stale",
+	"refused",
+	"upload",
+	"gateway",
+	"disconnect",
+	"accepted",
+	"exact",
+]) {
+	test(`cloud receipt race (${outcome}) respects dispatch timing and the command result`, async (t) => {
+		installWindow(t);
+		const key = `send:${SESSION}`;
+		const text = "Same request";
+		const request = window.api.desktop.request;
+		const entered = Promise.withResolvers();
+		const response = Promise.withResolvers();
+		const store = useCanonicalSessionsStore;
+		store.setState({ drafts: {}, cloudRefusals: {} });
+		t.after(() => {
+			store.setState({ drafts: {}, cloudRefusals: {} });
+			clearQueuedCloudUploads(key);
+		});
+		if (outcome === "upload")
+			stageCloudUploadFiles(key, [new File(["fixture"], "file.txt")]);
+		window.api.desktop.request = async (req) => {
+			if (req.op === "cloud_sessions.get")
+				return { status: 200, body: SUMMARY("running") };
+			if (
+				req.op !== "cloud_sessions.steer" &&
+				req.op !== "cloud_sessions.upload"
+			)
+				return request(req);
+			entered.resolve(req.op);
+			return response.promise;
+		};
+		const hook = await mountHook(t);
+		const channel = subscribers[0];
+		await hook.push(channel, snapshot("e1", 1, "running"));
+		let send;
+		await act(async () => {
+			send = admitChatDraft(
+				key,
+				{
+					text,
+					attachments: [],
+					images: [],
+					mode: "prompt",
+					cwd: "/workspace",
+				},
+				SESSION,
+			);
+			assert.equal(
+				await entered.promise,
+				outcome === "upload" ? "cloud_sessions.upload" : "cloud_sessions.steer",
+			);
+		});
+		const id = store.getState().drafts[key].admissionRequestId;
+		const owner = {
+			kind: "user",
+			id: outcome === "exact" ? id : "runner-id",
+			text,
+			...(outcome === "stale" || outcome === "exact"
+				? { created_at: 1700000000 }
+				: {}),
+		};
+		const rows = () => hook.latest().handle.transcript.records;
+		await hook.push(channel, runner(2, false, [owner]));
+		const before = rows();
+		let result;
+		await act(async () => {
+			if (outcome === "disconnect")
+				response.reject(new Error("Network unavailable"));
+			else
+				response.resolve(
+					outcome === "accepted"
+						? { status: 200, body: { ok: true } }
+						: outcome === "gateway"
+							? { status: 502, body: {} }
+							: {
+									status: 503,
+									body: { error: { code: "admission_unavailable" } },
+								},
+				);
+			result = await send;
+		});
+		const accepted = ["accepted", "gateway", "disconnect", "exact"].includes(
+			outcome,
+		);
+		assert.equal(before.length, ["upload", "stale"].includes(outcome) ? 2 : 1);
+		if (before.length === 1)
+			assert.equal(before[0].mountKey ?? before[0].id, id);
+		assert.equal(result, accepted ? SESSION : null);
+		await hook.push(channel, runner(3, false, [owner]));
+		assert.equal(Boolean(store.getState().drafts[key]?.error), !accepted);
+		assert.equal(rows().length, accepted ? 1 : 2);
+		assert.equal(rows().filter((row) => row.local).length, accepted ? 0 : 1);
+		assert.equal(
+			rows()[0].mountKey,
+			accepted && outcome !== "exact" ? id : undefined,
+		);
+		assert.equal(hook.latest().turnRunning, false);
 	});
 }
 

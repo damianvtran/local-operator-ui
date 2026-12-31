@@ -45,6 +45,7 @@ import {
 	pendingSendForView,
 	pendingSendsForView,
 	resolvePendingSend,
+	retainCloudPrompt,
 	retainsPendingSend,
 	seedPendingSends,
 } from "./use-canonical-session";
@@ -168,14 +169,35 @@ export function useCloudCanonicalSession(
 							(entry) =>
 								entry.text.trim() === row.text.trim() &&
 								!next.transcript.index.has(entry.id) &&
-								(!entry.unconfirmedCloudDraft ||
-									!entry.submittedAt ||
+								entry.cloudSteer?.phase !== "preparing" &&
+								!entry.cloudSteer?.candidate &&
+								(!entry.submittedAt ||
 									row.createdAtSec >= Math.floor(entry.submittedAt / 1000)),
 						);
 					if (at < 0) continue;
 					// Only a newly matched prompt needs a view key. Rebuilds
 					// retain it on the row itself, leaving runner ids authoritative.
-					const mountKey = waiting[at].id;
+					const entry = waiting[at];
+					const mountKey = entry.id;
+					const receipt = entry.cloudSteer;
+					if (mountKey !== row.id && receipt?.phase === "sending") {
+						// The row may be delayed history with no timestamp. Use a
+						// temporary view key until the command result is known.
+						receipt.candidate = {
+							id: row.id,
+							accept: () => {
+								resolvePendingSend(sessionId, mountKey);
+								if (disposed) return;
+								const { transcript } = stream.getState();
+								stream.setState({
+									transcript: retainCloudPrompt(transcript, row.id, mountKey),
+								});
+							},
+						};
+						waiting.splice(at, 1);
+						continue;
+					}
+					if (receipt) receipt.candidate = undefined;
 					const index = next.transcript.index.get(row.id);
 					if (mountKey !== row.id && index !== undefined) {
 						const record = next.transcript.records[index];

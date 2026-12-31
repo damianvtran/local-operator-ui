@@ -10,6 +10,7 @@ import type { ChatTarget } from "@shared/api/local-operator/profile-hooks";
 // registry of mounted transcripts, so the store never touches React state and
 // the dependency stays one-way (the hook does not import this store).
 import {
+	type CloudSteerReceipt,
 	discardPendingSends,
 	hasPendingSend,
 	movePendingSendIdentity,
@@ -4362,6 +4363,23 @@ export async function admitChatDraft(
 	 * this coalesces with `message_start` instead of duplicating it. See
 	 * `appendPendingUser`.
 	 */
+	// Declared outside the try because the catch needs it to address the row:
+	// `draft` is the pre-send snapshot, so reading `draft.sessionId` there would
+	// miss a session this very call created and leave its row unretractable.
+	let id = sessionId ?? draft.sessionId;
+	const cloudTargetAtStart =
+		cloudTargetIsCloud(draft) ||
+		(typeof id === "string" && id.startsWith(CLOUD_SESSION_PREFIX)) ||
+		(!!id &&
+			isCloudSessionRow(
+				useCanonicalSessionsStore
+					.getState()
+					.sessions.find((r) => r.session_id === id),
+				id,
+			));
+	const cloudSteer: CloudSteerReceipt | undefined = cloudTargetAtStart
+		? { phase: "preparing" }
+		: undefined;
 	const paintIdentity =
 		panelIdentityFor(
 			key.startsWith("draft:") ? key : null,
@@ -4376,6 +4394,7 @@ export async function admitChatDraft(
 			text,
 			...pendingMessageMedia(admissionRequestId, images, files),
 			onPainted: onEchoPainted,
+			cloudSteer,
 		});
 	/*
 	 * Whether the message request was ISSUED - the store's own latch, read at the
@@ -4385,10 +4404,6 @@ export async function admitChatDraft(
 	 * with itself.
 	 */
 	let attempted = replay;
-	// Declared outside the try because the catch needs it to address the row:
-	// `draft` is the pre-send snapshot, so reading `draft.sessionId` there would
-	// miss a session this very call created and leave its row unretractable.
-	let id = sessionId ?? draft.sessionId;
 	/*
 	 * WHICH REQUEST THE FAILURE CAME FROM, and the reason this is recorded rather
 	 * than inferred at the catch.
@@ -4415,16 +4430,6 @@ export async function admitChatDraft(
 	let admittedOnCreate = false;
 	let missingSteerReply = false;
 	try {
-		const cloudTargetAtStart =
-			cloudTargetIsCloud(draft) ||
-			(typeof id === "string" && id.startsWith(CLOUD_SESSION_PREFIX)) ||
-			(!!id &&
-				isCloudSessionRow(
-					useCanonicalSessionsStore
-						.getState()
-						.sessions.find((r) => r.session_id === id),
-					id,
-				));
 		if (cloudTargetAtStart && images.length > 0) {
 			store.setCloudRefusal(
 				cloudRefusalKey(sessionId, key),
@@ -4448,6 +4453,7 @@ export async function admitChatDraft(
 					text,
 					admittedOnCreate ? admissionRequestId : undefined,
 				);
+				if (admittedOnCreate && cloudSteer) cloudSteer.phase = "accepted";
 			} else {
 				id =
 					(await store.createSession(
@@ -4660,6 +4666,7 @@ export async function admitChatDraft(
 							cloudUploadAdmissions.delete(upstreamSid);
 					}
 				}
+				if (cloudSteer) cloudSteer.phase = "sending";
 				const steerRes = await cloudBffEnvelope({
 					op: "cloud_sessions.steer",
 					sessionId: upstreamSid,
@@ -4679,7 +4686,13 @@ export async function admitChatDraft(
 						steerRes.status === 502 ||
 						steerRes.status === 504 ||
 						(steerRes.status >= 500 && !failure.code);
-					throw failure;
+					// An explicit refusal outranks a provisional text match. A
+					// lost transport reply can still be confirmed by that echo.
+					if (!missingSteerReply || !cloudSteer?.candidate) throw failure;
+				}
+				if (cloudSteer) {
+					cloudSteer.phase = "accepted";
+					cloudSteer.candidate?.accept();
 				}
 			}
 			// Durable acceptance into `cloud_session_commands` (unique request_id dedup).
