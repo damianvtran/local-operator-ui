@@ -420,7 +420,7 @@ public final class ResponseCardController {
     public static let autoDismissDelaySeconds: TimeInterval = 8.0
 
     private var panel: ResponseCardPanel?
-    var onPanelLayout: ((NSPanel) -> Void)?
+    var hud = HUDPointerPassThroughState()
     private var contentView: ResponseCardContentView?
     nonisolated(unsafe) private var dismissTimer: Timer?
     private var isHovered = false
@@ -512,13 +512,9 @@ public final class ResponseCardController {
             p.contentView = cv
             panel = p
             contentView = cv
-        } else if panel?.frame != cardFrame {
-            // Skip redundant WindowServer `setFrame` during in-place streaming updates of identical size.
-            panel?.setFrame(cardFrame, display: true)
         }
-
+        if let panel { hud.layout(panel, at: cardFrame) }
         contentView?.configure(text: text, step: resolvedStep.step, speaking: speaking)
-        if let panel { onPanelLayout?(panel) }
         // Non-key, non-main: NEVER steal focus on progress or completion!
         if panel?.isVisible != true {
             panel?.orderFrontRegardless()
@@ -554,10 +550,7 @@ public final class ResponseCardController {
             step: lastStep,
             speaking: lastSpeaking
         )
-        if panel.frame != updated {
-            panel.setFrame(updated, display: true)
-            onPanelLayout?(panel)
-        }
+        hud.layout(panel, at: updated)
     }
 
     public func hide(source: InvocationSource) {

@@ -246,7 +246,9 @@ struct CompanionHitTestAndBudgetTests {
         card.contentView = ResponseCardContentView(frame: NSRect(origin: .zero, size: card.frame.size))
         pill.alphaValue = 0.92
         let oldAlpha = pill.alphaValue
-        let state = HUDPointerPassThroughState(primaryDisplayHeight: { 900 })
+        let home = pill.frame
+        let area = NSRect(x: -1440, y: 900, width: 1440, height: 900)
+        let state = HUDPointerPassThroughState(primaryDisplayHeight: { 900 }, workArea: { _ in area })
         let search = CGPoint(x: -724, y: -150)
         let below = CGPoint(x: -724, y: -102)
         #expect(!pill.isVisible && !card.isVisible)
@@ -258,17 +260,19 @@ struct CompanionHitTestAndBudgetTests {
         state.end(miss)
 
         let first = state.begin(forQuartzPoints: [search], visiblePanels: [pill])
-        #expect(pill.ignoresMouseEvents && pill.alphaValue == 0)
+        #expect(!pill.ignoresMouseEvents && pill.alphaValue == oldAlpha)
+        #expect(pill.frame != home && area.contains(pill.frame))
         #expect(!card.ignoresMouseEvents && card.alphaValue == 1)
         let nested = state.begin(forQuartzPoints: [search, below], visiblePanels: [pill])
         #expect(!card.ignoresMouseEvents, "A cached, hidden card must stay unchanged")
-        state.panelWillShow(card)
+        state.layout(card, at: card.frame)
         #expect(card.ignoresMouseEvents && card.alphaValue == 0)
         state.end(nested)
         state.end(nested)
         #expect(!card.ignoresMouseEvents && card.alphaValue == 1)
-        #expect(pill.ignoresMouseEvents && pill.alphaValue == 0, "Earlier click is still in flight")
+        #expect(pill.frame != home, "Earlier click is still in flight")
         state.end(first)
+        #expect(pill.frame == home)
         #expect(!pill.ignoresMouseEvents && pill.alphaValue == oldAlpha)
         #expect(state.activePanelCountForTesting == 0)
         card.ignoresMouseEvents = true
@@ -276,6 +280,88 @@ struct CompanionHitTestAndBudgetTests {
         state.end(preset)
         #expect(card.ignoresMouseEvents && card.alphaValue == 1)
         #expect(!pill.isVisible && !card.isVisible)
+    }
+
+    @MainActor
+    @Test("An expanding card yields before its new frame becomes live and stays protected until clear")
+    func hudPointerPassThroughCardResize() {
+        final class ResizeProbe: NSView {
+            var protectedAtResize: [Bool] = []
+            override func setFrameSize(_ newSize: NSSize) {
+                if let window, newSize != frame.size {
+                    protectedAtResize.append(window.ignoresMouseEvents && window.alphaValue == 0)
+                }
+                super.setFrameSize(newSize)
+            }
+        }
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let original = NSRect(x: 544, y: 780, width: 352, height: 40)
+        let card = ResponseCardPanel(contentRect: original)
+        defer { card.close() }
+        let probe = ResizeProbe(frame: NSRect(origin: .zero, size: original.size))
+        card.contentView = probe
+        let state = HUDPointerPassThroughState(primaryDisplayHeight: { 900 })
+        let id = state.begin(forQuartzPoints: [CGPoint(x: 720, y: 140)], visiblePanels: [card])
+        #expect(!card.ignoresMouseEvents)
+        probe.protectedAtResize.removeAll()
+        state.layout(card, at: NSRect(x: 544, y: 736, width: 352, height: 84))
+        #expect(card.ignoresMouseEvents && card.alphaValue == 0)
+        state.layout(card, at: original)
+        #expect(probe.protectedAtResize == [true, true])
+        #expect(!card.ignoresMouseEvents && card.alphaValue == 1)
+        state.end(id)
+    }
+
+    @MainActor
+    @Test("A five-second horizontal drag keeps the microphone and controls reachable through overlapping bursts")
+    func hudPointerPassThroughSustainedOverlap() throws {
+        NSApplication.shared.setActivationPolicy(.prohibited)
+        let home = NSRect(x: 688, y: 1036, width: 352, height: 40)
+        let area = NSRect(x: 0, y: 90, width: 1728, height: 994)
+        let pill = PillPanel(contentRect: home)
+        let card = ResponseCardPanel(contentRect: home.offsetBy(dx: 0, dy: -48))
+        defer { pill.close(); card.close() }
+        let row = PillRowView(frame: NSRect(origin: .zero, size: home.size))
+        pill.contentView = row
+        row.update(micState: .off, taskState: .thinking(step: nil))
+        let state = HUDPointerPassThroughState(primaryDisplayHeight: { 1117 }, workArea: { _ in area })
+        state.onPillMove = { [weak state] frame in
+            state?.layout(card, at: frame.offsetBy(dx: 0, dy: -48))
+        }
+        let schedule = InputEngine.computeDragSchedule(durationMs: 5_000, waypointCount: 0)
+        let points = InputEngine.interpolatePolyline(start: CGPoint(x: 690, y: 52.88),
+            waypoints: [], end: CGPoint(x: 1038, y: 52.88), totalSteps: schedule.steps)
+        let drag = state.begin(forQuartzPoints: points, visiblePanels: [pill, card])
+        let displaced = pill.frame
+        #expect(displaced != home && area.contains(displaced))
+        #expect(card.frame.maxY + 8 == displaced.minY)
+        // Voice starts after the first packet. It must never wait for the drag to end.
+        row.update(micState: .listening, taskState: .thinking(step: nil))
+        row.layoutSubtreeIfNeeded()
+        #expect(row.micButton.currentSymbolName == "mic.fill")
+        for sample in points {
+            let nested = state.begin(forQuartzPoints: [sample], visiblePanels: [pill, card])
+            #expect(pill.frame == displaced && !pill.ignoresMouseEvents && pill.alphaValue == 1)
+            for button in [row.stopButton, row.micButton, row.closeButton] {
+                let hit = row.hitTest(CGPoint(x: button.frame.midX, y: button.frame.midY))
+                #expect(hit === button && button.isEnabled && !button.isHidden)
+            }
+            state.end(nested)
+        }
+        state.end(drag)
+        #expect(pill.frame == home && card.frame.maxY + 8 == home.minY)
+
+        // A real display/layout change must win over the stale restoration.
+        let active = state.begin(forQuartzPoints: points, visiblePanels: [pill])
+        let relocated = home.offsetBy(dx: 0, dy: -180)
+        state.layout(pill, at: relocated)
+        state.end(active)
+        #expect(pill.frame == relocated)
+        let tiny = HUDPointerPassThroughState(primaryDisplayHeight: { 1117 }, workArea: { _ in relocated })
+        #expect(throws: ComputerAPIError.self) {
+            _ = try tiny.protect([CGPoint(x: 864, y: 232.88)], visiblePanels: [pill])
+        }
+        #expect(!pill.ignoresMouseEvents && pill.alphaValue == 1 && pill.frame == relocated)
     }
 
     @MainActor
@@ -299,7 +385,9 @@ struct CompanionHitTestAndBudgetTests {
         // no controls receive real mouse events, and the injected event poster
         // only queues coordinates. A successful action receipt alone is not proof.
         NSApplication.shared.setActivationPolicy(.prohibited)
-        let frame = NSRect(x: 544, y: 826, width: 352, height: 40)
+        // The target app occupies Quartz (0, 33, 1728, 994), with a 40 pt toolbar.
+        let area = NSRect(x: 0, y: 90, width: 1728, height: 994)
+        let frame = NSRect(x: 688, y: 1036, width: 352, height: 40)
         let pill = PillPanel(contentRect: frame)
         defer { pill.close() }
         let bounds = NSRect(origin: .zero, size: frame.size)
@@ -312,27 +400,43 @@ struct CompanionHitTestAndBudgetTests {
         surface.layoutSubtreeIfNeeded()
         let search = NSSearchField(frame: bounds)
         search.placeholderString = "Search"
-        let point = CGPoint(x: 720, y: 54)
+        let searchFrame = NSRect(x: frame.minX, y: area.maxY - 40, width: 352, height: 40)
+        let point = CGPoint(x: 864, y: 52.88)
         // Drive the production delivery timer with a deterministic clock.
         typealias Pending = (delayMs: Int, restore: @MainActor @Sendable () -> Void)
         let pending = OSAllocatedUnfairLock<Pending?>(initialState: nil)
-        let state = HUDPointerPassThroughState(primaryDisplayHeight: { 900 }) { ms, restore in
+        let state = HUDPointerPassThroughState(primaryDisplayHeight: { 1117 }, workArea: { _ in area }) { ms, restore in
             pending.withLock { $0 = (ms, restore) }
         }
         func recipient(_ packet: CGPoint) -> NSView? {
-            let local = NSPoint(x: packet.x - frame.minX, y: 900 - packet.y - frame.minY)
-            if !pill.ignoresMouseEvents, let hit = surface.hitTest(local) { return hit }
-            return search.hitTest(local)
+            func local(_ rect: NSRect) -> NSPoint {
+                NSPoint(x: packet.x - rect.minX, y: 1117 - packet.y - rect.minY)
+            }
+            if !pill.ignoresMouseEvents, let hit = surface.hitTest(local(pill.frame)) { return hit }
+            return search.hitTest(local(searchFrame))
         }
-        // Optional evidence contains only the opaque foreground view of this
-        // offscreen fixture. No screen capture, AX, visible panel or app launch.
+        // Composite both real, never-ordered views at their current positions.
+        // Crop to a 464 x 132 pt region of the synthetic desktop.
         func save(_ phase: String) throws {
             guard ProcessInfo.processInfo.environment["COMPUTER_HUD_TEST_FRAMES"] == "1" else { return }
-            let view: NSView = pill.alphaValue == 0 ? search : surface
-            view.layoutSubtreeIfNeeded()
-            let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
-            view.cacheDisplay(in: view.bounds, to: bitmap)
-            let data = try #require(bitmap.representation(using: .png, properties: [:]))
+            let crop = NSRect(x: frame.midX - 232, y: area.maxY - 120, width: 464, height: 132)
+            let canvas = try #require(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: 928, pixelsHigh: 264,
+                bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
+                colorSpaceName: .calibratedRGB, bytesPerRow: 0, bitsPerPixel: 0))
+            canvas.size = crop.size
+            NSGraphicsContext.saveGraphicsState()
+            defer { NSGraphicsContext.restoreGraphicsState() }
+            NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: canvas)
+            NSColor.windowBackgroundColor.setFill()
+            NSRect(origin: .zero, size: crop.size).fill()
+            for (view, rect) in [(search as NSView, searchFrame), (surface, pill.frame)] {
+                view.layoutSubtreeIfNeeded()
+                let bitmap = try #require(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+                view.cacheDisplay(in: view.bounds, to: bitmap)
+                bitmap.draw(in: rect.offsetBy(dx: -crop.minX, dy: -crop.minY), from: view.bounds,
+                    operation: .sourceOver, fraction: 1, respectFlipped: false, hints: nil)
+            }
+            let data = try #require(canvas.representation(using: .png, properties: [:]))
             let url = FileManager.default.temporaryDirectory.appendingPathComponent("hud-\(phase)-\(UUID()).png")
             try data.write(to: url, options: .withoutOverwriting)
             print("Offscreen HUD frame \(url.path)")
@@ -370,7 +474,8 @@ struct CompanionHitTestAndBudgetTests {
             defer { packets.removeAll() }
             return packets
         }
-        #expect(baseline == [point, point])
+        #expect(baseline.count == 2)
+        #expect(baseline.allSatisfy { $0.x == point.x && abs($0.y - point.y) < 0.01 })
         for packet in baseline {
             let hit = try #require(recipient(packet))
             #expect(hit === surface || hit.isDescendant(of: surface))
@@ -381,7 +486,7 @@ struct CompanionHitTestAndBudgetTests {
             (state, [pill])
         }
         input.setHUDPassThroughHook { points in
-            HUDPointerPassThroughState.acquire(for: points, resolve: resolvePanels)
+            try HUDPointerPassThroughState.acquire(for: points, resolve: resolvePanels)
         }
         try await input.performClick(input: destination, at: point, button: .left, clickCount: 1, modifiers: [])
         // Route after the old 25 ms cleanup, instead of checking flags at post.
@@ -393,16 +498,37 @@ struct CompanionHitTestAndBudgetTests {
             let hit = try #require(recipient(packet))
             #expect(hit === search || hit.isDescendant(of: search))
         }
-        #expect(pill.alphaValue == 0 && pill.frame == frame)
-        #expect(pill.accessibilityHitTest(point) == nil)
+        #expect(pill.alphaValue == 1 && !pill.ignoresMouseEvents && !pill.frame.intersects(searchFrame))
+        #expect(timer.delayMs <= 200)
         try save("during")
         timer.restore()
+        #expect(pill.frame == frame)
         #expect(pill.alphaValue == 1 && !pill.ignoresMouseEvents && !pill.isVisible)
         for button in [row.stopButton, row.micButton, row.closeButton] {
             let center = CGPoint(x: button.frame.midX, y: button.frame.midY)
             #expect(surface.hitTest(center) === button)
         }
         try save("after")
+
+        // No Pill at the original probe, then it appears while the gesture
+        // is pending on a surface with no room to move it. The per-packet
+        // check must still stop input before it reaches the event poster.
+        let tiny = HUDPointerPassThroughState(clearance: input.hudClearance,
+            primaryDisplayHeight: { 1117 }, workArea: { _ in frame })
+        let burst = tiny.begin(forQuartzPoints: [point], visiblePanels: [])
+        tiny.layout(pill, at: frame)
+        input.setHUDPassThroughHook(nil)
+        queue.withLock { $0.removeAll() }
+        do {
+            try await input.performClick(input: destination, at: point, button: .left, clickCount: 1, modifiers: [])
+            Issue.record("Unexpected input over an unmovable Pill")
+        } catch let error as ComputerAPIError {
+            #expect(error.code == "stale_observation")
+        }
+        #expect(queue.withLock { $0.isEmpty })
+        #expect(pill.alphaValue == 1 && !pill.ignoresMouseEvents)
+        tiny.end(burst)
+        try input.hudClearance.validate()
     }
 
     @Test("InputEngine invokes HUD pass-through hook around click, drag, scroll, mouseDown, mouseUp, and restores on failure")
@@ -497,17 +623,6 @@ struct CompanionHitTestAndBudgetTests {
         #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == 7 })
         let dragBatch = trace.withLock { $0.capturedPointBatches.last ?? [] }
         #expect(dragBatch.contains(hudPoint), "Drag pass-through check must include intermediate polyline points")
-
-        // A slow drag must give the operator Stop back after leaving the HUD.
-        try await input.performDrag(
-            input: dest, label: "Drag", from: hudPoint, waypoints: [],
-            to: CGPoint(x: 720, y: 650), button: .left, durationMs: 180, modifiers: []
-        )
-        let groups = trace.withLock { Array($0.capturedPointBatches.dropFirst(7)) }
-        #expect(groups.count >= 2)
-        #expect(groups.first?.contains(hudPoint) == true)
-        #expect(groups.last?.contains(hudPoint) == false)
-        #expect(trace.withLock { !$0.activePassThrough && $0.restoreCount == $0.capturedPointBatches.count })
 
         // Every synthetic CGEvent posted across all actions ran while HUD pass-through was active!
         let postedFlags = trace.withLock { $0.activeWhenEventPosted }

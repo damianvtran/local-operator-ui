@@ -95,7 +95,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     // Lazily instantiated on MainActor ONLY on first authorized direct_ui HUD/wizard request!
     private var pillController: PillWindowController?
     private var cardController: ResponseCardController?
-    @MainActor private var hudPassThroughState: HUDPointerPassThroughState?
+    @MainActor private lazy var hudPassThroughState = HUDPointerPassThroughState(clearance: inputEngine.hudClearance)
     private var permissionCoordinator: PermissionCoordinator?
     private var signalSources: [DispatchSourceSignal] = []
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -280,7 +280,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         super.init()
         if !options.isHeadless {
             inputEngine.setHUDPassThroughHook { [weak self] points in
-                self?.beginHUDPointerPassThrough(for: points)
+                try self?.beginHUDPointerPassThrough(for: points)
             }
         }
         wireVoiceCallbacks()
@@ -289,15 +289,13 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     /// Acquire before hit-testing, outside all lease, shared-pointer and state
     /// locks. The compositor's list can lag AppKit by a frame just as a new
     /// response card appears. Consult the two live panels directly instead.
-    private func beginHUDPointerPassThrough(for points: [CGPoint]) -> (@Sendable () -> Void)? {
+    private func beginHUDPointerPassThrough(for points: [CGPoint]) throws -> (@Sendable () -> Void)? {
         // A hidden, cached HUD may be summoned while WindowServer still has
         // our event queued. Track points even when neither panel is visible.
         guard !points.isEmpty, stateLock.withLock({ appKitStarted }) else { return nil }
-        return HUDPointerPassThroughState.acquire(for: points) {
-            let state = self.hudPassThroughState ?? HUDPointerPassThroughState()
-            self.hudPassThroughState = state
+        return try HUDPointerPassThroughState.acquire(for: points) {
             let panels = [self.pillController?.panelForPassThrough, self.cardController?.panelForPassThrough]
-            return (state, panels.compactMap { $0 }.filter(\.isVisible))
+            return (self.hudPassThroughState, panels.compactMap { $0 }.filter(\.isVisible))
         }
     }
 
@@ -777,9 +775,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return existing
         }
         let card = ResponseCardController()
-        card.onPanelLayout = { [weak self] panel in
-            self?.hudPassThroughState?.panelWillShow(panel)
-        }
+        card.hud = hudPassThroughState
         cardController = card
         return card
     }
@@ -795,12 +791,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
 
         // Keep ResponseCard locked 8 pt below Pill across display changes & re-summons (D3).
+        pill.hud = hudPassThroughState
         pill.onFrameChanged = { [weak self] newFrame in
-            if let panel = self?.pillController?.panelForPassThrough {
-                self?.hudPassThroughState?.panelWillShow(panel)
-            }
             self?.cardController?.reposition(relativeTo: newFrame)
         }
+        hudPassThroughState.onPillMove = pill.onFrameChanged
 
         pill.onDraftEdited = { [weak self] in self?.selectTypingMode() }
         // Preserve user draft until `/direct/ack` returns `accepted: true` (U2).

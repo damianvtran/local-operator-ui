@@ -1,7 +1,9 @@
 import AppKit
+import ComputerCore
 import CoreGraphics
 import Foundation
 import QuartzCore
+import os
 
 /// Pure coordinate conversion and overlap helpers for temporarily passing synthetic agent pointer
 /// events through floating companion HUD panels (`PillPanel`, `ResponseCardPanel`) when a target
@@ -70,9 +72,27 @@ public enum HUDPointerPassThrough {
     }
 }
 
-/// Keep the floating surfaces pinned and ordered while the target underneath is
-/// briefly exposed. Retain the actual target points until delivery: a response
-/// card can expand into a queued click *after* the initial overlap check.
+/// The Pill can be summoned between the initial hit-test and a later event in
+/// a multi-click or drag. Broadcast an impossible placement to the input thread
+/// without a synchronous main-thread round-trip per packet.
+struct HUDPointerClearance: Sendable {
+    private let blocked = OSAllocatedUnfairLock(initialState: false)
+
+    func setBlocked(_ value: Bool) {
+        blocked.withLock { $0 = value }
+    }
+
+    func validate() throws {
+        guard blocked.withLock({ $0 }) else { return }
+        throw ComputerAPIError(httpStatus: 409, code: "stale_observation",
+            message: "No clear space for the Computer controls.", retryable: true,
+            details: ["reason": .string("occluded_by_window")])
+    }
+}
+
+/// Preserve the live microphone indicator and direct access to Stop throughout
+/// injection. Move the existing Pill temporarily, keeping its pinned frame for
+/// restoration. Only the passive card may become transparent over a target.
 @MainActor
 public final class HUDPointerPassThroughState {
     private struct ActiveEntry {
@@ -81,6 +101,16 @@ public final class HUDPointerPassThroughState {
         let originalAlpha: CGFloat
     }
 
+    private struct Placement {
+        weak var pill: PillPanel?
+        let pinned: NSRect
+        let displayed: NSRect
+    }
+
+    private let clearance: HUDPointerClearance
+    private var placement: Placement?
+    var onPillMove: ((NSRect) -> Void)?
+    private let workArea: (NSRect) -> NSRect?
     private var activeEntries: [ObjectIdentifier: ActiveEntry] = [:]
     private var bursts: [UUID: [CGPoint]] = [:]
     private let primaryDisplayHeight: () -> CGFloat
@@ -89,14 +119,21 @@ public final class HUDPointerPassThroughState {
     private let schedule: Scheduler
 
     init(
+        clearance: HUDPointerClearance = HUDPointerClearance(),
         primaryDisplayHeight: @escaping () -> CGFloat = {
             NSScreen.screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
+        },
+        workArea: @escaping (NSRect) -> NSRect? = { frame in
+            let center = CGPoint(x: frame.midX, y: frame.midY)
+            return NSScreen.screens.first { $0.frame.contains(center) }?.visibleFrame
         },
         schedule: @escaping Scheduler = { ms, restore in
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms), execute: restore)
         }
     ) {
+        self.clearance = clearance
         self.primaryDisplayHeight = primaryDisplayHeight
+        self.workArea = workArea
         self.schedule = schedule
     }
 
@@ -105,21 +142,29 @@ public final class HUDPointerPassThroughState {
     nonisolated static func acquire(
         for points: [CGPoint],
         resolve: @escaping @MainActor @Sendable () -> (HUDPointerPassThroughState, [NSPanel])
-    ) -> @Sendable () -> Void {
+    ) throws -> @Sendable () -> Void {
         let apply = {
-            MainActor.assumeIsolated {
+            try MainActor.assumeIsolated {
                 let (state, panels) = resolve()
-                return state.protect(points, visiblePanels: panels)
+                return try state.protect(points, visiblePanels: panels)
             }
         }
-        return Thread.isMainThread ? apply() : DispatchQueue.main.sync(execute: apply)
+        return try Thread.isMainThread ? apply() : DispatchQueue.main.sync(execute: apply)
     }
 
     /// CGEvent.post enqueues input. Allow the trailing up/scroll time to route
     /// even on a busy compositor; this never delays the next action. A burst
     /// has a unique token so an old cleanup cannot restore over a newer click.
-    func protect(_ points: [CGPoint], visiblePanels: [NSPanel]) -> @Sendable () -> Void {
+    func protect(_ points: [CGPoint], visiblePanels: [NSPanel]) throws -> @Sendable () -> Void {
         let id = begin(forQuartzPoints: points, visiblePanels: visiblePanels)
+        // An unusually small display or a path covering every candidate must
+        // never cause an invisible live microphone or a falsely successful click.
+        do {
+            try clearance.validate()
+        } catch {
+            end(id)
+            throw error
+        }
         return { [schedule] in
             schedule(120) { self.end(id) }
         }
@@ -128,24 +173,65 @@ public final class HUDPointerPassThroughState {
     func begin(forQuartzPoints points: [CGPoint], visiblePanels: [NSPanel]) -> UUID {
         let id = UUID()
         bursts[id] = points
-        for panel in visiblePanels {
-            panelWillShow(panel)
-        }
+        for panel in visiblePanels { refresh(panel) }
         return id
     }
 
-    /// Called before ordering or resizing a panel as well as before posting.
-    /// Use AppKit's live geometry, including freshly shown windows not yet in
-    /// CGWindowListCopyWindowInfo. Windows outside the burst remain interactive.
-    func panelWillShow(_ panel: NSPanel) {
-        let id = ObjectIdentifier(panel)
-        guard !bursts.isEmpty || activeEntries[id] != nil else { return }
+    private func overlaps(_ frame: NSRect) -> Bool {
+        guard !bursts.isEmpty else { return false }
         let height = primaryDisplayHeight()
-        let overlaps = bursts.values.contains {
-            HUDPointerPassThrough.anyPoint($0, overlapsAppKitFrame: panel.frame, primaryDisplayHeight: height)
+        return bursts.values.contains {
+            HUDPointerPassThrough.anyPoint($0, overlapsAppKitFrame: frame, primaryDisplayHeight: height)
         }
-        if overlaps {
-            guard activeEntries[id] == nil else { return }
+    }
+
+    /// Prefer a single row below the pinned position. Keep the same clear slot
+    /// across nested clicks, even as the first delivery timers expire.
+    private func clearFrame(for pill: PillPanel, pinned: NSRect) -> NSRect {
+        guard overlaps(pinned), let area = workArea(pinned) else { return pinned }
+        if let placement, placement.pill === pill, placement.pinned == pinned,
+           area.contains(placement.displayed), !overlaps(placement.displayed) {
+            return placement.displayed
+        }
+        let step = pinned.height + ResponseCardController.gapBelowPill
+        let rows = [pinned.minY - step, pinned.minY + step, pinned.minY]
+            + stride(from: area.maxY - step, through: area.minY, by: -step)
+        let columns = [pinned.minX, area.minX + 12, area.maxX - 12 - pinned.width]
+        for y in rows {
+            for x in columns {
+                let candidate = NSRect(origin: NSPoint(x: x, y: y), size: pinned.size)
+                if area.contains(candidate), !overlaps(candidate) { return candidate }
+            }
+        }
+        return pinned
+    }
+
+    private func refresh(_ panel: NSPanel) {
+        let current = panel.frame
+        // A later operator or display change takes precedence over our offset.
+        let pinned = placement.flatMap { $0.pill === panel && $0.displayed == current ? $0.pinned : nil }
+        layout(panel, at: pinned ?? current)
+        if panel is PillPanel, current != panel.frame {
+            onPillMove?(panel.frame)
+            CATransaction.flush()
+        }
+    }
+
+    /// Decide against the proposed frame BEFORE exposing it to WindowServer.
+    /// Keep the old frame protected until the replacement has been published.
+    func layout(_ panel: NSPanel, at proposed: NSRect, display: Bool = true) {
+        if let pill = panel as? PillPanel {
+            let next = clearFrame(for: pill, pinned: proposed)
+            if next == proposed, overlaps(next) { clearance.setBlocked(true) }
+            if next != pill.frame { pill.setFrame(next, display: display) }
+            let blocked = overlaps(pill.frame)
+            clearance.setBlocked(blocked)
+            placement = next == proposed && !blocked ? nil : Placement(pill: pill, pinned: proposed, displayed: pill.frame)
+            return
+        }
+        let id = ObjectIdentifier(panel)
+        let blocked = overlaps(proposed)
+        if blocked, activeEntries[id] == nil {
             activeEntries[id] = ActiveEntry(
                 panel: panel,
                 originalIgnoresMouseEvents: panel.ignoresMouseEvents,
@@ -154,7 +240,10 @@ public final class HUDPointerPassThroughState {
             panel.ignoresMouseEvents = true
             panel.alphaValue = 0
             CATransaction.flush()
-        } else if let entry = activeEntries.removeValue(forKey: id) {
+        }
+        if panel.frame != proposed { panel.setFrame(proposed, display: display) }
+        if !blocked, let entry = activeEntries.removeValue(forKey: id) {
+            CATransaction.flush()
             panel.alphaValue = entry.originalAlpha
             panel.ignoresMouseEvents = entry.originalIgnoresMouseEvents
         }
@@ -162,14 +251,13 @@ public final class HUDPointerPassThroughState {
 
     func end(_ id: UUID) {
         guard bursts.removeValue(forKey: id) != nil else { return }
+        if let pill = placement?.pill { refresh(pill) }
+        else if bursts.isEmpty { clearance.setBlocked(false) }
         for (key, entry) in activeEntries {
-            if let panel = entry.panel {
-                panelWillShow(panel)
-            } else {
-                activeEntries.removeValue(forKey: key)
-            }
+            if let panel = entry.panel { refresh(panel) }
+            else { activeEntries.removeValue(forKey: key) }
         }
     }
 
-    package var activePanelCountForTesting: Int { activeEntries.count }
+    package var activePanelCountForTesting: Int { activeEntries.count + (placement == nil ? 0 : 1) }
 }

@@ -60,8 +60,9 @@ public final class InputEngine: @unchecked Sendable {
     /// Protect the Quartz targets before hit-testing and until the synthetic
     /// burst has been posted. The owner handles asynchronous event delivery;
     /// each cleanup is balanced even on stale destinations and cancellation.
-    public typealias HUDPassThroughHook = @Sendable ([CGPoint]) -> (@Sendable () -> Void)?
+    public typealias HUDPassThroughHook = @Sendable ([CGPoint]) throws -> (@Sendable () -> Void)?
 
+    let hudClearance = HUDPointerClearance()
     private let cursorMemoryLock = NSLock()
     private var lastCursorPointByLease: [String: (point: CGPoint, anchor: CursorAnchor?)] = [:]
     private var hudPassThroughHook: HUDPassThroughHook?
@@ -224,7 +225,7 @@ public final class InputEngine: @unchecked Sendable {
         // after the handoff to AppKit, with no locks held across that handoff.
         try Task.checkCancellation()
         _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
-        return hook(points)
+        return try hook(points)
     }
 
     deinit {
@@ -1077,6 +1078,7 @@ public final class InputEngine: @unchecked Sendable {
                     },
                     hover: { anchor in
                         try await glideBeforeEvent(to: anchor.point, anchor: anchor, mode: .pointer)
+                        try hudClearance.validate()
                     },
                     post: { [physicalMonitor] event in
                         if event.type != .leftMouseUp { physicalMonitor.noteSyntheticPointerTarget(event.location) }
@@ -1567,7 +1569,7 @@ public final class InputEngine: @unchecked Sendable {
         let down = try event(.leftMouseDown)
         let up = try event(.leftMouseUp)
         try Task.checkCancellation()
-        let restoreHUD = hudPassThrough?([anchor.point])
+        let restoreHUD = try hudPassThrough?([anchor.point])
         defer { restoreHUD?() }
         let injectionToken = sharedPointer?.beginInjection(forLease: lease.leaseId)
         defer {
@@ -1862,12 +1864,10 @@ public final class InputEngine: @unchecked Sendable {
         )
         let samples = Self.interpolatePolyline(start: start, waypoints: waypoints, end: end, totalSteps: requestedSteps)
 
-        // Cover every preflight waypoint, then narrow to the current part of a
-        // long drag. Crossing the HUD once must not disable Stop for the rest
-        // of the gesture. Group ~100 ms of samples per AppKit handoff.
-        var restoreHUD = try acquireHUDPassThrough(for: [start] + samples, lease: lease)
+        // Reserve the complete path once. The same unobstructed, interactive
+        // Pill position must survive the whole gesture, including long drags.
+        let restoreHUD = try acquireHUDPassThrough(for: [start] + samples, lease: lease)
         defer { restoreHUD?() }
-        let groupSize = stepNs == 0 ? samples.count : max(1, Int(100_000_000 / stepNs))
 
         // Pre-validate start, every waypoint, and end with `allowEpochCache: false` BEFORE
         // pressing the mouse button down so display-wide or fast/instant drags into a denied or
@@ -1944,14 +1944,7 @@ public final class InputEngine: @unchecked Sendable {
             showDrag(at: start, force: true)
 
             var stepsExecuted = 0
-            for (index, pt) in samples.enumerated() {
-                if index > 0, index.isMultiple(of: groupSize), restoreHUD != nil {
-                    restoreHUD?()
-                    restoreHUD = nil
-                    restoreHUD = try acquireHUDPassThrough(
-                        for: Array(samples[index...].prefix(groupSize)), lease: lease
-                    )
-                }
+            for pt in samples {
                 // Re-check cancellation and lease on EVERY drag sample so long drags
                 // yield immediately on user interrupt or stop!
                 try Task.checkCancellation()
@@ -2741,6 +2734,9 @@ public final class InputEngine: @unchecked Sendable {
         allowEpochCache: Bool = true
     ) throws -> UUID? {
         try validateDestination(input, at: point, allowEpochCache: allowEpochCache)
+        // The HUD can appear during verification, even with a valid focus
+        // epoch. Never suppress the paired emergency release of a held input.
+        if point != nil { try hudClearance.validate() }
         let poster = eventPoster
         return try leaseManager.postGlobalInput(
             lease: input.lease,
