@@ -1,3 +1,4 @@
+import type { CloudSessionCost } from "@shared/cloud-types";
 import { Spinner } from "@shared/components/common/spinner";
 import { Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
@@ -35,7 +36,11 @@ import { ContextWheel } from "./context-wheel";
 import { type DraftDictation, dictationCost } from "./dictation-cost";
 import type { ContextReading } from "./session-context";
 import { contextReading, contextTooltipLines } from "./session-context";
-import { type SessionCostInput, sessionCost } from "./session-cost";
+import {
+	type SessionCostInput,
+	sessionCost,
+	withCloudCompute,
+} from "./session-cost";
 import { SessionCostPopover } from "./session-cost-popover";
 import {
 	type DurationReading,
@@ -338,6 +343,7 @@ export type SessionStatusStripProps = {
 	 * fallback to legacy for a malformed or future-version object.
 	 */
 	costChannels?: boolean;
+	cloudCompute?: CloudSessionCost | null;
 	/** Only the composer knows when the live catalogue actually offers /usage. */
 	usageAvailable?: boolean;
 	/** A local receipt can precede both the draft preview and the first snapshot. */
@@ -1121,6 +1127,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	draftResolution,
 	controlsThirdBox = false,
 	costChannels = false,
+	cloudCompute,
 	usageAvailable = true,
 	draftTakes,
 	onViewDraftUsage,
@@ -1227,9 +1234,12 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 		context_window: frontend?.context_window,
 		context_is_estimate: frontend?.context_is_estimate,
 	});
-	const liveCost = sessionCost(frontend ?? NO_SPEND, frontend?.last_usage, {
-		costChannels,
-	});
+	const liveCost = withCloudCompute(
+		sessionCost(frontend ?? NO_SPEND, frontend?.last_usage, {
+			costChannels,
+		}),
+		cloudCompute,
+	);
 	// A promoted draft and a published total can coexist for a frame. They
 	// describe overlapping spend: replace the receipt, never add them up.
 	const cost =

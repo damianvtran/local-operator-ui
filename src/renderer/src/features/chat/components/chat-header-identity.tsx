@@ -106,6 +106,8 @@ import { TeamAvatarBubble } from "./team-avatar-bubble";
 
 /** The identity fields the header passes through; all optional but the session. */
 export type HeaderIdentityData = {
+	/** Cloud teams come only from this runner's scoped inventory. */
+	cloudTeam?: { open?: () => void; busy: boolean };
 	sessionId: string;
 	onComposerFocus?: () => void;
 	/** Live stream values, which win while an owner is attached. */
@@ -818,9 +820,58 @@ const IdentityControl: FC<IdentityControlProps> = ({
  * first), so the common case repaints into the same reading order the header
  * already had.
  */
-export const ChatHeaderIdentity: FC<
-	HeaderIdentityData & { variant?: ChatHeaderIdentityVariant }
-> = ({
+type IdentityProps = HeaderIdentityData & {
+	variant?: ChatHeaderIdentityVariant;
+};
+
+export const ChatHeaderIdentity: FC<IdentityProps> = (props) => {
+	useI18nLocale();
+	// Do not mount local profile hooks in a cloud pane. Only the runner can
+	// list its teams or confirm the active binding.
+	if (!props.cloudTeam) return <LocalHeaderIdentity {...props} />;
+	const label = props.activeTeam || t("ui.chat.header_identity.no_team");
+	const { open, busy } = props.cloudTeam;
+	return (
+		<span
+			data-header-identity-controls=""
+			className={
+				props.variant === "overview-row"
+					? "flex w-full min-w-0"
+					: "flex shrink-0"
+			}
+		>
+			<button
+				data-header-identity="team"
+				type="button"
+				className={cn(
+					props.variant === "overview-row" ? OVERVIEW_ROW_TRIGGER : TRIGGER_BOX,
+					"disabled:cursor-default",
+				)}
+				onClick={open}
+				disabled={!open || busy}
+				aria-busy={busy}
+				aria-label={
+					props.activeTeam
+						? t("ui.chat.header_identity.aria_team_switch", { label })
+						: t("ui.chat.header_identity.aria_team_assign", { label })
+				}
+				aria-haspopup="dialog"
+			>
+				<Users aria-hidden="true" className="size-3.5 shrink-0" />
+				<span className="min-w-0 flex-1 truncate">{label}</span>
+				<span className={GLYPH_SLOT}>
+					{busy ? (
+						<Spinner size="xs" />
+					) : (
+						<ChevronDown className="size-3" aria-hidden="true" />
+					)}
+				</span>
+			</button>
+		</span>
+	);
+};
+
+const LocalHeaderIdentity: FC<IdentityProps> = ({
 	sessionId,
 	onComposerFocus,
 	activeAgent,

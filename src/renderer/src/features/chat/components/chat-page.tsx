@@ -153,6 +153,7 @@ import type {
 	PendingAsk,
 	PendingDesktopGate,
 } from "../../../../../shared/desktop-session-contract";
+import { useCloudComposer } from "../../remote-compute/cloud-composer-controls";
 import { CloudSessionShelf } from "../../remote-compute/cloud-session-shelf";
 import { RemoteRunCards } from "../../remote-compute/remote-run-card";
 import { TURN_AVATAR_BOX, parseAgentAvatarSize } from "../agent-avatar-size";
@@ -703,6 +704,11 @@ function SessionPanel({
 		localCanonical,
 	);
 	const canonical = isCloudSessionPane ? cloudSession.handle : localCanonical;
+	const cloudComposer = useCloudComposer(
+		isCloudSessionPane ? sessionId : undefined,
+		cloudSession.projection,
+		cloudSession.turnRunning,
+	);
 	useDesktopWatchLease(
 		isCloudSessionPane ? undefined : streamId,
 		isCloudSessionPane ? null : (canonical.subscriptionId ?? null),
@@ -1266,8 +1272,11 @@ function SessionPanel({
 	 * (its consumers are named in the prop's own note), so a future reader cannot
 	 * grow a second definition of "the turn is alive".
 	 */
-	const turnAlive =
-		(canonical.frontend ?? canonical.heldFrontend)?.streaming === true;
+	// A cloud turn also includes provisioning and the first handoff, when
+	// the owner has no projection yet but the turn can already be stopped.
+	const turnAlive = isCloudSessionPane
+		? cloudSession.turnRunning
+		: (canonical.frontend ?? canonical.heldFrontend)?.streaming === true;
 	/*
 	 * The same reading, readable from inside an awaiting interrupt request, whose
 	 * closure is the render it started in. Written during render on purpose, like
@@ -1442,7 +1451,17 @@ function SessionPanel({
 				draft.undelivered.recordId === admitted.current.requestId))
 	)
 		admitted.current = null;
-	const starting = admitted.current !== null;
+	// Cloud does not receive local desktop admission receipts. Follow its
+	// own lifecycle so Stop, a failed start or a completed turn clears the wait.
+	const starting = isCloudSessionPane
+		? turnAlive && cloudSession.projection?.streaming !== true
+		: admitted.current !== null;
+	const cloudWait =
+		starting && (isCloudSessionPane || draft?.computeTarget?.kind === "cloud")
+			? !isCloudSessionPane || cloudSession.starting
+				? ("starting" as const)
+				: ("waiting" as const)
+			: undefined;
 	/*
 	 * WHICH HALF OF THE WAIT THIS IS, for the line's label (`starting the
 	 * session` vs `waiting for the agent`): the create hop is the half where no
@@ -2044,7 +2063,10 @@ function SessionPanel({
 		);
 		return id ?? null;
 	}, [draftKey, sessionId]);
-	const effortEntities = useSessionEffortEntities(sessionId, canonical);
+	const effortEntities = useSessionEffortEntities(
+		isCloudSessionPane ? undefined : sessionId,
+		canonical,
+	);
 	const queryClient = useQueryClient();
 	useSidebarCalloutVisit(sessionId, canonical, queryClient);
 	/*
@@ -2420,7 +2442,19 @@ function SessionPanel({
 	 * most recently committed render's closure (see `useStableCallback` for the
 	 * exact guarantee, including the same-commit window it does not cover).
 	 */
-	const stableDispatchFromControl = useStableCallback(dispatchFromControl);
+	const stableDispatchFromControl = useStableCallback(
+		async (invocation: SlashCommandInvocation, anchor?: HTMLElement) => {
+			if (
+				isCloudSessionPane &&
+				["model", "effort", "team"].includes(invocation.name)
+			) {
+				if (!cloudComposer.onCommand) return "not-a-command" as const;
+				cloudComposer.onCommand(invocation, anchor);
+				return "consumed" as const;
+			}
+			return dispatchFromControl(invocation, anchor);
+		},
+	);
 	/*
 	 * Whether a command can address a SESSION on this pane — the dispatcher's own
 	 * question, stated ONCE beside the value it is asked of (`sessionId`, the only
@@ -4662,7 +4696,7 @@ function SessionPanel({
 	useInterruptOnEscape({
 		sessionId,
 		turnAlive,
-		available: interruptAvailable && !paneTerminal,
+		available: (isCloudSessionPane || interruptAvailable) && !paneTerminal,
 		/*
 		 * Rung 4's answer, read from the surfaces that record rather than
 		 * inherited from `defaultPrevented` (UX round 1, U1): this listener runs
@@ -4671,7 +4705,7 @@ function SessionPanel({
 		 * is needed when a recording starts.
 		 */
 		recording: isDictationActive,
-		onInterrupt: stop,
+		onInterrupt: isCloudSessionPane ? cloudSession.onStop : stop,
 	});
 	/*
 	 * THE READABLE FORM OF THE STARTING IDENTITY, and the lookup behind it.
@@ -5763,9 +5797,9 @@ function SessionPanel({
 		modelAccessLocality(state.sessions, sessionId),
 	);
 	const { intentModel, settingsIntentsBand } = useComposerSettingsIntents(
-		sessionId,
+		isCloudSessionPane ? undefined : sessionId,
 		canonical,
-		capabilities.data,
+		isCloudSessionPane ? undefined : capabilities.data,
 	);
 	const costChannelsEnabled = desktopFeatureEnabled(
 		capabilities.data,
@@ -5859,7 +5893,23 @@ function SessionPanel({
 			costChannelsEnabled,
 		],
 	);
-	const sessionStatusProp = sessionId ? liveSessionStatus : draftSessionStatus;
+	// Cloud projections carry their own usage, model and identity. Never let
+	// a desktop /context, /usage, or profile request address the local host
+	// with a remote session id.
+	const sessionStatusProp = isCloudSessionPane
+		? {
+				frontend: cloudComposer.frontend,
+				cloudCompute: cloudComposer.cost,
+				servingLocality: "remote" as const,
+				contextReadOnly: true,
+				costChannels: true,
+				pendingModel: cloudComposer.pendingModel,
+				pendingEffort: cloudComposer.pendingEffort,
+				onCommand: cloudComposer.onCommand,
+			}
+		: sessionId
+			? liveSessionStatus
+			: draftSessionStatus;
 
 	// Ref-backed stable wrappers keep memoized panes/drawers from re-rendering
 	// solely because async handler closures re-allocate on stream flushes.
@@ -5940,17 +5990,27 @@ function SessionPanel({
 		admitted.current?.submittedAt ??
 		null;
 	const idleDisputed = stopNotice?.kind === "idle-disputed";
-	const stopNoticeText =
-		stopNotice?.text ??
-		interruptUnavailableNotice(turnAlive, interruptAvailable);
+	const stopNoticeText = isCloudSessionPane
+		? cloudSession.stopUnconfirmed
+			? t("ui.chat.page_chrome.stop_unconfirmed")
+			: null
+		: (stopNotice?.text ??
+			interruptUnavailableNotice(turnAlive, interruptAvailable));
 	const canonicalProp = useMemo(
 		() => ({
 			view,
 			asks: sessionAskFrame,
 			sentAsk,
-			turnAlive: isCloudSessionPane ? cloudSession.turnRunning : turnAlive,
+			turnAlive,
 			busyDefaultMode,
-			stopOutcome,
+			stopOutcome: isCloudSessionPane
+				? cloudSession.stopPending
+					? ("pending" as const)
+					: cloudSession.stopUnconfirmed
+						? ("unconfirmed" as const)
+						: null
+				: stopOutcome,
+			cloudWait,
 			idleDisputed,
 			admitting,
 			starting,
@@ -5959,9 +6019,7 @@ function SessionPanel({
 			startingSince,
 			onStop: isCloudSessionPane ? cloudSession.onStop : stop,
 			onConfirmedStop: isCloudSessionPane ? cloudSession.onStop : dispatchStop,
-			stopAvailable: isCloudSessionPane
-				? cloudSession.turnRunning
-				: interruptAvailable,
+			stopAvailable: isCloudSessionPane ? turnAlive : interruptAvailable,
 			stopNotice: stopNoticeText,
 			onAnswer: stableOnAnswer,
 			onBatchAnswer: stableOnBatchAnswer,
@@ -5984,8 +6042,10 @@ function SessionPanel({
 		[
 			view,
 			isCloudSessionPane,
-			cloudSession.turnRunning,
 			cloudSession.onStop,
+			cloudSession.stopPending,
+			cloudSession.stopUnconfirmed,
+			cloudWait,
 			sessionAskFrame,
 			sentAsk,
 			turnAlive,
@@ -6307,7 +6367,18 @@ function SessionPanel({
 									: live.cwd) || HELD_DESCRIPTION_LINE)
 					}
 					descriptionPending={identityPending}
-					identity={identityControls}
+					identity={
+						isCloudSessionPane && sessionId
+							? {
+									sessionId,
+									activeTeam: cloudComposer.frontend?.active_team,
+									cloudTeam: {
+										open: cloudComposer.openTeam,
+										busy: cloudComposer.pendingTeam,
+									},
+								}
+							: identityControls
+					}
 					/*
 					 * THE INLINE RENAME'S SESSION (operator's report, 2026-09-26), on the
 					 * same gate the old pencil-door had. The header runs the write path
@@ -6493,6 +6564,7 @@ function SessionPanel({
 					providerLoginEnabled={providerLoginEnabled}
 				/>
 			</div>
+			{cloudComposer.picker}
 			<PickerOutlet context={picker} />
 		</div>
 	);

@@ -32,6 +32,8 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const bundle = await build({
 	stdin: {
 		contents: `
+export {paintPendingSend, discardPendingSends} from "./src/renderer/src/shared/hooks/use-canonical-session";
+export {useCanonicalSessionsStore} from "./src/renderer/src/shared/store/canonical-sessions-store";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
 export { cloudStreamNeedsRunnerReattach } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";`,
 		resolveDir: process.cwd(),
@@ -61,8 +63,13 @@ const path = new URL(
 	import.meta.url,
 );
 await writeFile(path, bundle.outputFiles[0].contents);
-const { useCloudCanonicalSession, cloudStreamNeedsRunnerReattach } =
-	await import(path.href).finally(() => unlink(path));
+const {
+	useCloudCanonicalSession,
+	cloudStreamNeedsRunnerReattach,
+	paintPendingSend,
+	discardPendingSends,
+	useCanonicalSessionsStore,
+} = await import(path.href).finally(() => unlink(path));
 
 const SESSION = "cloud:cs_abc";
 const BARE = "cs_abc";
@@ -110,6 +117,8 @@ let historyRequests = [];
 const installWindow = (t) => {
 	subscribers = [];
 	historyRequests = [];
+	discardPendingSends(SESSION);
+	useCanonicalSessionsStore.setState({ cloudSummaries: {}, sessions: [] });
 	window.api = {
 		desktop: {
 			stream: {
@@ -273,4 +282,255 @@ test("the raw P4/P3 relay bytes (missing event:) drive the same re-attach", asyn
 	await hook.pushRaw(subscribers[0], statusFrame("e1", 2, "running"));
 	assert.equal(subscribers.length, 2, "re-attached from body-only frames");
 	assert.equal(subscribers[0].disposed, 1);
+});
+
+// Actual P3 proxy shape. The runner speaks SessionProjection (kind, not
+// role), and P3 repeats its transcript under both aliases.
+const runner = (version, streaming, transcript, extra = {}) =>
+	frame("e1", version, {
+		type: "projection",
+		session_id: BARE,
+		projection: { streaming, transcript, context_tokens: 4321, ...extra },
+		messages: transcript,
+		messages_tail: transcript,
+	});
+
+test("cloud uses the runner streaming edge, live row kinds, grouped tools and usage, ignoring stale heartbeat busy", async (t) => {
+	installWindow(t);
+	const hook = await mountHook(t);
+	const channel = subscribers[0];
+	await hook.push(channel, snapshot("e1", 1, "running"));
+	const rows = [
+		{ id: "u1", kind: "user", text: "Review this" },
+		{ id: "r1", kind: "reasoning", text: "private" },
+		{
+			id: "t1",
+			kind: "tool",
+			tool_name: "read",
+			tool_call_id: "tool1",
+			tool_state: "running",
+			text: "",
+		},
+		{ id: "a1", kind: "assistant", text: "Checking", final: false },
+	];
+	await hook.push(channel, runner(2, true, rows));
+	assert.equal(hook.latest().turnRunning, true);
+	assert.equal(hook.latest().projection.context_tokens, 4321);
+	const records = () => hook.latest().handle.transcript.records;
+	assert.deepEqual(
+		records().map((r) => r.kind),
+		["user", "tool", "assistant"],
+	);
+	assert.equal(records()[1].phase, "running");
+	assert.equal(records()[2].streaming, true);
+	await hook.push(channel, statusFrame("e1", 3, "running"));
+	assert.equal(
+		hook.latest().turnRunning,
+		true,
+		"lagging mirror cannot end live work",
+	);
+	const catalogue = useCanonicalSessionsStore.getState().sessions;
+	await hook.push(
+		channel,
+		runner(4, true, [
+			...rows.slice(0, 3),
+			{ ...rows[3], text: "Checking progress" },
+		]),
+	);
+	assert.equal(records()[2].text, "Checking progress");
+	assert.equal(
+		useCanonicalSessionsStore.getState().sessions,
+		catalogue,
+		"no per-token sidebar publish",
+	);
+	await hook.push(
+		channel,
+		runner(5, false, [
+			...rows.slice(0, 2),
+			{ ...rows[2], tool_state: "done" },
+			{ ...rows[3], text: "Complete", final: true },
+		]),
+	);
+	assert.equal(records()[1].phase, "done");
+	assert.equal(records()[2].streaming, false);
+	assert.equal(hook.latest().turnRunning, false);
+	await hook.push(
+		channel,
+		frame("e1", 6, {
+			type: "session_status",
+			status: "running",
+			turn_running: true,
+		}),
+	);
+	assert.equal(
+		hook.latest().turnRunning,
+		false,
+		"stale mirror cannot resurrect thinking",
+	);
+});
+
+test("the first echo survives provisioning, late snapshots and runner ID replacement without duplicate prompts", async (t) => {
+	installWindow(t);
+	paintPendingSend(SESSION, {
+		id: "client",
+		text: "Read the repo",
+		images: [],
+		opening: true,
+	});
+	const hook = await mountHook(t);
+	assert.equal(hook.latest().turnRunning, true);
+	const records = () => hook.latest().handle.transcript.records;
+	assert.equal(records()[0].text, "Read the repo");
+	await hook.push(subscribers[0], snapshot("cold", 1, "provisioning"));
+	assert.equal(hook.latest().starting, true);
+	await hook.push(subscribers[0], statusFrame("cold", 2, "running"));
+	assert.equal(hook.latest().starting, false);
+	assert.equal(hook.latest().turnRunning, true);
+	await hook.push(subscribers[1], snapshot("e1", 1, "running"));
+	await hook.push(
+		subscribers[1],
+		runner(2, true, [{ kind: "user", id: "runner", text: "Read the repo" }]),
+	);
+	assert.equal(records().length, 1);
+	assert.equal(records()[0].id, "runner");
+	await hook.push(subscribers[0], snapshot("cold", 1, "provisioning"));
+	assert.equal(hook.latest().starting, false);
+	assert.equal(records().length, 1);
+	await hook.push(
+		subscribers[1],
+		runner(3, false, [
+			{ kind: "user", id: "runner", text: "Read the repo" },
+			{ kind: "assistant", id: "a", text: "Done" },
+		]),
+	);
+	assert.equal(hook.latest().turnRunning, false);
+	assert.equal(records().length, 2);
+});
+
+test("a silent runner connection heals with backoff and preserves content across epochs; idle is left alone", async (t) => {
+	installWindow(t);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const hook = await mountHook(t);
+	await hook.push(subscribers[0], snapshot("cold", 1, "running"));
+	await act(async () => t.mock.timers.tick(5_000));
+	assert.equal(subscribers[0].disposed, 1);
+	await act(async () => t.mock.timers.tick(2_000));
+	assert.equal(subscribers.length, 2);
+	await hook.push(subscribers[1], snapshot("e1", 1, "running"));
+	await hook.push(
+		subscribers[1],
+		runner(2, true, [
+			{ id: "a", kind: "assistant", text: "Live answer", final: false },
+		]),
+	);
+	await act(async () => t.mock.timers.tick(20_000));
+	assert.equal(subscribers[1].disposed, 1);
+	await act(async () => t.mock.timers.tick(2_000));
+	assert.equal(subscribers.length, 3);
+	await hook.push(subscribers[2], snapshot("e2", 1, "running"));
+	assert.equal(hook.latest().handle.transcript.records[0].text, "Live answer");
+	assert.equal(hook.latest().projection.context_tokens, 4321);
+	await hook.push(
+		subscribers[2],
+		frame("e2", 2, {
+			type: "projection",
+			projection: {
+				streaming: false,
+				transcript: [{ id: "a", kind: "assistant", text: "Done" }],
+			},
+		}),
+	);
+	await act(async () => t.mock.timers.tick(120_000));
+	assert.equal(subscribers.length, 3);
+	assert.equal(hook.latest().handle.transcript.records[0].text, "Done");
+});
+
+test("cold stop retries the relay handoff, cancels queued prompts before hibernation and coalesces double clicks", async (t) => {
+	installWindow(t);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const hook = await mountHook(t);
+	await hook.push(subscribers[0], snapshot("cold", 1, "provisioning"));
+	const requests = [];
+	window.api.desktop.request = async (req) => {
+		requests.push(req.mode);
+		assert.equal(req.op, "cloud_sessions.stop");
+		assert.equal(req.sessionId, BARE);
+		if (requests.length === 1)
+			return { status: 409, body: { error: { code: "relay_not_ready" } } };
+		return {
+			status: 200,
+			body: {
+				status: req.mode === "interrupt" ? "provisioning" : "hibernating",
+			},
+		};
+	};
+	await act(async () => {
+		hook.latest().onStop();
+		hook.latest().onStop();
+	});
+	assert.equal(hook.latest().stopPending, true);
+	await act(async () => t.mock.timers.tick(1_000));
+	assert.deepEqual(requests, ["interrupt", "interrupt", "hibernate"]);
+	assert.equal(hook.latest().turnRunning, false);
+	assert.equal(hook.latest().stopPending, false);
+	assert.equal(hook.latest().stopUnconfirmed, false);
+});
+
+test("active stop refuses false success on HTTP errors; a late failure cannot override an idle frame", async (t) => {
+	installWindow(t);
+	const hook = await mountHook(t);
+	await hook.push(subscribers[0], snapshot("e1", 1, "running"));
+	const rows = [{ kind: "user", id: "u", text: "hello" }];
+	await hook.push(subscribers[0], runner(2, true, rows));
+	window.api.desktop.request = async () => ({
+		status: 422,
+		body: { error: { message: "unsafe" } },
+	});
+	await act(async () => hook.latest().onStop());
+	assert.equal(hook.latest().turnRunning, true);
+	assert.equal(hook.latest().stopUnconfirmed, true);
+	assert.equal(hook.latest().handle.transcript.records.length, 1);
+	const response = Promise.withResolvers();
+	window.api.desktop.request = () => response.promise;
+	await act(async () => hook.latest().onStop());
+	assert.equal(hook.latest().stopPending, true);
+	await hook.push(
+		subscribers[0],
+		runner(3, false, rows, { stop_reason: "aborted" }),
+	);
+	await act(async () => response.resolve({ status: 500, body: {} }));
+	assert.equal(hook.latest().stopPending, false);
+	assert.equal(hook.latest().stopUnconfirmed, false);
+	assert.equal(hook.latest().turnRunning, false);
+	assert.equal(subscribers.length, 1);
+});
+
+test("turn completion does not require a messages alias or a final transcript payload", async (t) => {
+	installWindow(t);
+	const hook = await mountHook(t);
+	const channel = subscribers[0];
+	await hook.push(channel, snapshot("e1", 1, "running"));
+	await hook.push(
+		channel,
+		frame("e1", 2, {
+			type: "projection",
+			projection: {
+				streaming: true,
+				transcript: [
+					{ kind: "assistant", text: "Message", id: "o1", final: false },
+				],
+			},
+		}),
+	);
+	assert.equal(hook.latest().turnRunning, true);
+	await hook.push(
+		channel,
+		frame("e1", 3, {
+			type: "projection",
+			projection: { streaming: false, stop_reason: "aborted" },
+		}),
+	);
+	assert.equal(hook.latest().turnRunning, false);
+	assert.equal(hook.latest().handle.transcript.records[0].text, "Message");
+	assert.equal(hook.latest().handle.transcript.records[0].streaming, false);
 });

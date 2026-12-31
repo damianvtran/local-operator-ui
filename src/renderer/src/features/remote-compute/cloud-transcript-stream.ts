@@ -29,6 +29,16 @@ export type CloudTranscriptMessage = {
 	role: CloudMessageRole;
 	text: string;
 	createdAtSec: number;
+	/** Runner rows are mutable until the model/tool completes. */
+	streaming?: boolean;
+	stopReason?: string;
+	callsTools?: boolean;
+	tool?: {
+		id: string;
+		name: string;
+		state: string;
+		duration?: number;
+	};
 };
 
 export type CloudStreamAction =
@@ -48,6 +58,8 @@ export type CloudTranscriptState = {
 	hydrated: boolean;
 	/** Latest session summary fields observed from stream/history frames. */
 	sessionSummary: Record<string, unknown> | null;
+	/** Runner-owned turn and usage facts, separate from the VM lifecycle. */
+	projection: Record<string, unknown> | null;
 	status: string | null;
 	turnRunning: boolean;
 };
@@ -138,11 +150,14 @@ export function normalizeCloudTranscriptMessage(
 			};
 		}
 	}
-	const roleRaw = item.role;
+	// Mobile SessionProjection.transcript uses kind, while mirrored history
+	// uses role. A transient reasoning row is never an assistant message.
+	if (item.kind === "reasoning") return null;
+	const roleRaw = item.kind === "steer" ? "user" : (item.role ?? item.kind);
 	const text = cloudMessagePlainText(item);
 	// Skip pure status/error/tool envelopes without transcript prose (§4.1).
 	if (!text.trim() && !Array.isArray(item.tool_calls)) {
-		if (roleRaw === undefined || roleRaw === "tool") return null;
+		if (roleRaw !== "tool" || !nonEmptyString(item.tool_name)) return null;
 	}
 	const id =
 		nonEmptyString(item.id) ??
@@ -157,6 +172,23 @@ export function normalizeCloudTranscriptMessage(
 		role: normalizeRole(roleRaw),
 		text,
 		createdAtSec,
+		...(item.final === false ? { streaming: true } : {}),
+		...(typeof item.stop_reason === "string"
+			? { stopReason: item.stop_reason }
+			: {}),
+		...(item.calls_tools === true ? { callsTools: true } : {}),
+		...(roleRaw === "tool"
+			? {
+					tool: {
+						id: nonEmptyString(item.tool_call_id) ?? id,
+						name: nonEmptyString(item.tool_name) ?? "",
+						state: nonEmptyString(item.tool_state) ?? "done",
+						...(typeof item.elapsed_s === "number"
+							? { duration: item.elapsed_s }
+							: {}),
+					},
+				}
+			: {}),
 	};
 }
 
@@ -186,6 +218,20 @@ function messagesToHistoryEntries(
 			// prose as an assistant record rather than dropping it silently.
 			role: m.role === "system" ? "assistant" : m.role,
 			content: [{ type: "text", text: m.text }],
+			...(m.stopReason ? { stop_reason: m.stopReason } : {}),
+			...(m.tool
+				? {
+						tool_call_id: m.tool.id,
+						tool_name: m.tool.name,
+						is_error: m.tool.state === "failed",
+						provider_payload: {
+							duration_s: m.tool.duration,
+							...(m.tool.state === "interrupted"
+								? { details: { __fault: "aborted" } }
+								: {}),
+						},
+					}
+				: {}),
 		},
 	}));
 }
@@ -194,7 +240,7 @@ function rebuildTranscript(
 	messages: readonly CloudTranscriptMessage[],
 	hasMore: boolean,
 ): TranscriptState {
-	return applyHistoryPage(
+	const transcript = applyHistoryPage(
 		EMPTY_TRANSCRIPT,
 		{
 			entries: messagesToHistoryEntries(messages),
@@ -203,6 +249,31 @@ function rebuildTranscript(
 		},
 		{ replace: true, keepPaging: true },
 	);
+	// The canonical history reducer deliberately treats every journal entry
+	// as complete. Restore live-only facts from the runner for the normal
+	// streaming renderer and grouped tool trace.
+	const records = transcript.records.slice();
+	for (const m of messages) {
+		const at = transcript.index.get(m.tool ? `tool:${m.tool.id}` : m.id);
+		if (at === undefined) continue;
+		const row = records[at];
+		if (row.kind === "assistant" && (m.streaming || m.callsTools)) {
+			records[at] = {
+				...row,
+				streaming: !!m.streaming,
+				complete: !m.streaming,
+				callsTools: !!m.callsTools,
+			};
+		}
+		const phase = m.tool?.state;
+		if (
+			row.kind === "tool" &&
+			(phase === "running" || phase === "queued" || phase === "composing")
+		) {
+			records[at] = { ...row, phase };
+		}
+	}
+	return { ...transcript, records };
 }
 
 function extractHistoryRawList(body: Record<string, unknown>): unknown[] {
@@ -299,6 +370,7 @@ export function createCloudTranscriptState(): CloudTranscriptState {
 		lastVersion: 0,
 		hydrated: false,
 		sessionSummary: null,
+		projection: null,
 		status: null,
 		turnRunning: false,
 	};
@@ -313,9 +385,11 @@ export function applyCloudHistoryPageToState(
 	const page = parseCloudHistoryPage(body);
 	const merged = opts.older
 		? mergeCloudMessagesById(page.messages, state.messages)
-		: // Tail refresh wins by id on its rows while preserving any live-streamed
-			// messages that arrived after the read was dispatched.
-			mergeCloudMessagesById(state.messages, page.messages);
+		: state.projection || state.epoch
+			? // A live tail may be newer and richer than the mirror. Fill in
+				// missing history before it, never roll back a streaming response.
+				mergeCloudMessagesById(page.messages, state.messages)
+			: mergeCloudMessagesById(state.messages, page.messages);
 	return {
 		...state,
 		messages: merged,
@@ -416,16 +490,16 @@ function extractProjectionMessages(
 	body: Record<string, unknown>,
 ): CloudTranscriptMessage[] {
 	const payload = asRecord(body.projection) ?? asRecord(body.data) ?? body;
+	// The proxy repeats transcript under both top-level aliases. Decode
+	// that potentially large tail once per frame, not three times.
 	const arrays: unknown[][] = [];
-	for (const candidate of [
-		payload.messages,
-		payload.messages_tail,
-		payload.transcript,
-		body.messages,
-		body.messages_tail,
-	]) {
-		if (Array.isArray(candidate)) arrays.push(candidate);
-	}
+	const rows =
+		payload.transcript ??
+		payload.messages ??
+		payload.messages_tail ??
+		body.messages ??
+		body.messages_tail;
+	if (Array.isArray(rows)) arrays.push(rows);
 	if (Array.isArray(payload.events)) {
 		// Some runner projections carry `{events: [...]}` transcript items.
 		const msgEvents = (payload.events as unknown[]).filter((item) => {
@@ -563,14 +637,22 @@ export function applyCloudSseFrameToState(
 		}
 		const summary = summaryFromBody(body);
 		const { status, turnRunning } = summaryStatusTurn(summary);
+		// Reattaching sends a mirrored snapshot before the runner projection.
+		// Preserve visible rows through this handoff, even for an empty mirror.
+		const messages = state.projection
+			? mergeCloudMessagesById(list, state.messages)
+			: mergeCloudMessagesById(state.messages, list);
 		return {
 			state: {
 				...baseState,
-				messages: list,
-				transcript: rebuildTranscript(list, state.hasMore),
+				messages,
+				transcript: rebuildTranscript(messages, state.hasMore),
 				sessionSummary: summary ?? state.sessionSummary,
 				status: status ?? state.status,
-				turnRunning: turnRunning ?? false,
+				turnRunning:
+					typeof body.turn_running === "boolean"
+						? body.turn_running
+						: (turnRunning ?? false),
 				hydrated: true,
 			},
 			action: "applied",
@@ -579,23 +661,48 @@ export function applyCloudSseFrameToState(
 
 	if (kind === "projection") {
 		const incoming = extractProjectionMessages(body);
-		const merged = mergeCloudMessagesById(baseState.messages, incoming);
+		let merged = incoming.length
+			? mergeCloudMessagesById(baseState.messages, incoming)
+			: baseState.messages;
 		const summary = summaryFromBody(body);
 		const { status, turnRunning } = summaryStatusTurn(summary);
-		const directTurn =
-			typeof body.turn_running === "boolean"
-				? body.turn_running
-				: typeof asRecord(body.projection)?.turn_running === "boolean"
-					? (asRecord(body.projection)?.turn_running as boolean)
-					: null;
+		const projection = asRecord(body.projection) ?? body;
+		// Runner SSE reports streaming at every agent start/end. The service's
+		// turn_running flag is a slower heartbeat mirror and may lag both edges.
+		const directTurn = [
+			projection.streaming,
+			projection.turn_running,
+			body.turn_running,
+		].find((value): value is boolean => typeof value === "boolean");
+		const active =
+			projection.ended !== true &&
+			(directTurn ?? turnRunning ?? baseState.turnRunning);
+		// A compact terminal frame may omit transcript entirely. Keep its
+		// text, retiring only the live markers a missing final row cannot.
+		if (!active && baseState.turnRunning) {
+			merged = merged.map((m) => {
+				if (m.streaming) return { ...m, streaming: false };
+				if (
+					m.tool &&
+					["running", "composing", "queued"].includes(m.tool.state)
+				) {
+					return { ...m, tool: { ...m.tool, state: "interrupted" } };
+				}
+				return m;
+			});
+		}
 		return {
 			state: {
 				...baseState,
 				messages: merged,
-				transcript: rebuildTranscript(merged, baseState.hasMore),
+				transcript:
+					merged === baseState.messages
+						? baseState.transcript
+						: rebuildTranscript(merged, baseState.hasMore),
 				sessionSummary: summary ?? baseState.sessionSummary,
 				status: status ?? baseState.status,
-				turnRunning: turnRunning ?? directTurn ?? baseState.turnRunning,
+				projection,
+				turnRunning: active,
 				hydrated: true,
 			},
 			action: gate.decision === "gap" ? "gap-resync" : "applied",
@@ -613,8 +720,7 @@ export function applyCloudSseFrameToState(
 		const directStatus = nonEmptyString(body.status);
 		const directTurn =
 			typeof body.turn_running === "boolean" ? body.turn_running : null;
-		const patch = asRecord(body.status) ?? null;
-		void patch;
+		const status = directStatus ?? summaryTurn.status ?? baseState.status;
 		const mergedSummary = {
 			...(baseState.sessionSummary ?? {}),
 			...(summary ?? {}),
@@ -639,9 +745,15 @@ export function applyCloudSseFrameToState(
 			state: {
 				...baseState,
 				sessionSummary: mergedSummary,
-				status: directStatus ?? summaryTurn.status ?? baseState.status,
+				status,
 				turnRunning:
-					directTurn ?? summaryTurn.turnRunning ?? baseState.turnRunning,
+					status && status !== "running"
+						? false
+						: typeof baseState.projection?.streaming === "boolean"
+							? baseState.turnRunning
+							: (directTurn ??
+								summaryTurn.turnRunning ??
+								baseState.turnRunning),
 			},
 			action: "applied",
 		};

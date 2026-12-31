@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createServer } from "node:http";
 import { test } from "node:test";
 import { build } from "esbuild";
 
@@ -642,3 +643,37 @@ test("a cloud subscription opens P4's `/events` route with the cloud: id and no 
 	);
 	assert.equal(urls[0].includes("?"), false, "no local negotiation query");
 });
+
+test(
+	"disposing a cloud subscription closes the HTTP response even while awaiting the next frame",
+	{ timeout: 5000 },
+	async (t) => {
+		const closed = Promise.withResolvers();
+		const server = createServer((_req, res) => {
+			res.writeHead(200, { "content-type": "text/event-stream" });
+			res.on("close", () => closed.resolve());
+			res.write('data: {"type":"snapshot","session":{"status":"running"}}\n\n');
+		});
+		await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+		const relay = new DesktopStreamRelay(
+			`http://127.0.0.1:${server.address().port}/`,
+			"fixture",
+		);
+		t.after(() => {
+			relay.dispose();
+			server.closeAllConnections();
+			server.close();
+		});
+		const data = Promise.withResolvers();
+		const handle = relay.subscribe(
+			{ sessionId: "cloud:cs_abc", sideConversation: true },
+			(event) => {
+				if (event.kind === "data") data.resolve();
+				if (event.kind === "error") data.reject(new Error(event.detail));
+			},
+		);
+		await data.promise;
+		relay.unsubscribe(handle.streamId);
+		await closed.promise;
+	},
+);

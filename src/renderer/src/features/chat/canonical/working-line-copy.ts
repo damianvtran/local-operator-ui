@@ -31,6 +31,8 @@ export const workingActivityText = (activity: WorkingActivity): string => {
 			return t("ui.chat.canonical.working_line.responding");
 		case "waiting_for_agent":
 			return t("ui.chat.canonical.working_line.waiting_for_agent");
+		case "starting_cloud":
+			return t("ui.chat.cloud_session.starting.title");
 		case "starting_session":
 			return t("ui.chat.canonical.working_line.starting_session");
 		case "compacting":

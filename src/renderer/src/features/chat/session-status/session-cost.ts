@@ -89,6 +89,7 @@
  * failure direction is legacy, never the channel branch.
  */
 
+import type { CloudSessionCost } from "@shared/cloud-types";
 import { t } from "@shared/i18n";
 import type {
 	CanonicalFrontendState,
@@ -184,6 +185,13 @@ export type SessionCost = {
 	 * channel story to tell, and the tooltip already says what it can.
 	 */
 	channels?: SpendChannelsReading;
+	/** Separate infrastructure charge. The underlying runner receipt is immutable. */
+	compute?: {
+		amount: string;
+		basis: "estimated" | "billed";
+		funding: FundingRow[];
+		runnerAmount: string;
+	};
 };
 
 /**
@@ -1287,6 +1295,68 @@ export function sessionCost(
 		knowledge,
 		isFloor,
 		text: `${isFloor ? FLOOR_MARK : ""}${formatCost(total)}`,
+	};
+}
+
+const CLOUD_USD = /^\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+/**
+ * Radient settles workspace segments outside the runner's spend ledger. Add only
+ * that cash amount, once, to the runner total chosen by sessionCost. Neither the
+ * hourly rate, held balance, free allowance nor any breakdown row is a charge.
+ * Keep unknown model spend unknown (a known compute charge is then a floor).
+ */
+export function withCloudCompute(
+	runner: SessionCost,
+	cost?: CloudSessionCost | null,
+): SessionCost {
+	if (
+		!cost ||
+		runner.compute ||
+		(cost.basis !== "quote" && cost.basis !== "billed")
+	)
+		return runner;
+	const raw = cost.amountUsd?.trim();
+	if (!raw || !CLOUD_USD.test(raw)) return runner;
+	const micro = Math.round(Number(raw) * 1e6);
+	const runnerMicro =
+		runner.channels?.totalMicro ?? Math.round((runner.total ?? 0) * 1e6);
+	const total = micro + runnerMicro;
+	if (!Number.isSafeInteger(total) || total < 0) return runner;
+	const basis = cost.basis === "billed" ? "billed" : "estimated";
+	const incomplete =
+		runner.total === null || runner.knowledge === "unknown" || runner.isFloor;
+	const cue = runner.channels?.tracked === false ? UNTRACKED_CUE : "";
+	// Merge the one independently reported charge into the payment legend.
+	// An absent or irreconcilable runner split must not misattribute its share.
+	const buckets = new Map<FundingSource, number>();
+	for (const row of runner.channels?.funding ?? [])
+		buckets.set(row.source, row.micro);
+	if (buckets.size === 0 && runnerMicro > 0)
+		buckets.set("not_tracked", runnerMicro);
+	if (micro > 0) buckets.set(basis, (buckets.get(basis) ?? 0) + micro);
+	const funding = Array.from(buckets, ([source, micro]) => ({
+		source,
+		micro,
+		amount: microUsdText(micro),
+	}));
+	return {
+		...runner,
+		total: incomplete && total === 0 ? null : total / 1e6,
+		knowledge: incomplete ? "partial" : "exact",
+		isFloor: incomplete,
+		text:
+			incomplete && total === 0
+				? UNPRICEABLE_TEXT
+				: `${incomplete ? FLOOR_MARK : ""}${microUsdText(total)}${cue}`,
+		compute: {
+			basis,
+			amount: microUsdText(micro),
+			funding,
+			runnerAmount:
+				runner.text ||
+				(incomplete ? UNPRICEABLE_TEXT : microUsdText(runnerMicro)),
+		},
 	};
 }
 

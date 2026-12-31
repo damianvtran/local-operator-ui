@@ -36,7 +36,7 @@ const bundle = await build({
 			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
 			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
 			'export { cloudRefusalView, cloudSessionBannerModel, uploadFailureBody, uploadItemStatusLabel, normalizePublicRepoUrl } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
-			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
 		].join("\n"),
@@ -303,6 +303,100 @@ test("B1: literal §3.2 P3 SSE byte stream (split chunks, missing event:, heartb
 	assert.equal(wrongEpoch.action, "ignored");
 });
 
+test("cloud settings are one typed owner-scoped runner command, with no local profile or credentials", () => {
+	const sessionId = "cloud:cs_test";
+	const path = "/v1/desktop/cloud-sessions/cs_test/settings";
+	const requestId = crypto.randomUUID();
+	const base = { op: "cloud_sessions.set_settings", sessionId, requestId };
+	const endpoint = (input) =>
+		m.desktopEndpoint(m.desktopRequestSchema.parse(input));
+	assert.deepEqual(endpoint({ op: "cloud_sessions.settings", sessionId }), {
+		path,
+		method: "GET",
+	});
+	assert.deepEqual(
+		endpoint({
+			...base,
+			provider: "radient",
+			modelId: "vendor/leaf",
+			effort: "medium",
+		}),
+		{
+			path,
+			method: "PATCH",
+			body: {
+				request_id: requestId,
+				provider: "radient",
+				model_id: "vendor/leaf",
+				effort: "medium",
+			},
+		},
+	);
+	for (const command of [
+		{ team: "analysis" },
+		{ team: "" },
+		{ effort: "high" },
+	]) {
+		assert.deepEqual(endpoint({ ...base, ...command }).body, {
+			request_id: requestId,
+			...command,
+		});
+	}
+	for (const malformed of [
+		{},
+		{ team: "a", effort: "high" },
+		{ provider: "", modelId: "x" },
+		{ modelId: "x" },
+		{ team: "a", sessionId: "../host" },
+		{ team: "a", apiKey: "sample" },
+	]) {
+		assert.equal(
+			m.desktopRequestSchema.safeParse({ ...base, ...malformed }).success,
+			false,
+		);
+	}
+});
+
+test("a new text-only cloud turn is named and queued once, in the create request", async () => {
+	const key = "draft-create-with-prompt";
+	seedCloudDraft(key);
+	const draft = m.useCanonicalSessionsStore.getState().drafts[key];
+	const writes = [];
+	currentHandler = async (req) => {
+		if (req.method === "POST") {
+			writes.push(req);
+			return {
+				status: 202,
+				body: {
+					session_id: "cs_first",
+					status: "provisioning",
+					compute_mode: "cheap",
+				},
+			};
+		}
+		return { status: 200, body: { sessions: [], has_more: false } };
+	};
+	const prompt = "Review   the\nstartup trace";
+	assert.equal(
+		await m.admitChatDraft(key, sendInput(prompt)),
+		"cloud:cs_first",
+	);
+	assert.equal(
+		writes.length,
+		1,
+		"avoid a second round trip and duplicate steer",
+	);
+	assert.equal(writes[0].url, "/v1/desktop/cloud-sessions");
+	assert.equal(writes[0].body.prompt, prompt);
+	assert.equal(writes[0].body.client_request_id, draft.admissionRequestId);
+	assert.equal(writes[0].body.idempotency_key, draft.createRequestId);
+	assert.equal(
+		m.useCanonicalSessionsStore.getState().cloudSummaries["cloud:cs_first"]
+			.title,
+		"Review the startup trace",
+	);
+});
+
 // ---------------------------------------------------------------- B2 + B3
 
 test("B2/B3: bare _ok create binds session, waits for running, uploads all files BEFORE single steer", async () => {
@@ -324,6 +418,11 @@ test("B2/B3: bare _ok create binds session, waits for running, uploads all files
 	currentHandler = async (req) => {
 		if (req.method === "POST" && req.url === "/v1/desktop/cloud-sessions") {
 			ops.push("create");
+			assert.equal(
+				req.body.prompt,
+				undefined,
+				"files must arrive before the prompt",
+			);
 			// Bare `_ok` dict — NO `{result: ...}` wrapper.
 			return {
 				status: 200,
@@ -792,4 +891,63 @@ test("D1: uploadItemStatusLabel maps queued/uploading/failed/intake without fals
 	);
 	assert.ok(menuSrc.includes("{uploadItemStatusLabel(item)}"));
 	assert.ok(menuSrc.includes('item.status === "failed" && !item.intake'));
+});
+
+test("a retry reuses the prompt and both identities after a lost create response, without steering twice", async () => {
+	const key = "draft-replay";
+	seedCloudDraft(key, {
+		model: {
+			model_id: "vendor/leaf",
+			provider: "radient",
+			reasoning_effort: "medium",
+		},
+	});
+	const bodies = [];
+	currentHandler = async (req) => {
+		if (req.method !== "POST") return { status: 200, body: { sessions: [] } };
+		bodies.push(req.body);
+		if (bodies.length === 1)
+			return {
+				status: 503,
+				body: { error: { code: "admission_unavailable" } },
+			};
+		return {
+			status: 202,
+			body: { session_id: "cs_replay", status: "provisioning" },
+		};
+	};
+	assert.equal(
+		await m.admitChatDraft(key, sendInput("Test idempotency")),
+		null,
+	);
+	assert.equal(
+		await m.admitChatDraft(key, sendInput("Test idempotency")),
+		"cloud:cs_replay",
+	);
+	assert.equal(bodies.length, 2);
+	assert.deepEqual(bodies[0], bodies[1]);
+	assert.equal(bodies[1].model, "vendor/leaf");
+	assert.equal(bodies[1].effort, "medium");
+});
+
+test("Stop during staged file preparation prevents late upload completion from steering", async () => {
+	const key = "draft-with-files-stop";
+	seedCloudDraft(key);
+	m.stageCloudUploadFiles(key, [new File(["fixture"], "doc.txt")]);
+	const posts = [];
+	currentHandler = async (req) => {
+		if (req.method === "POST") {
+			posts.push(req.url);
+			return { status: 202, body: summaryWire("cs_stop", "provisioning") };
+		}
+		if (req.url.endsWith("/cs_stop")) {
+			m.cancelCloudUploadAdmission("cs_stop");
+			return { status: 200, body: summaryWire("cs_stop", "running") };
+		}
+		return { status: 200, body: { sessions: [] } };
+	};
+	assert.equal(await m.admitChatDraft(key, sendInput("Read doc")), null);
+	assert.deepEqual(posts, ["/v1/desktop/cloud-sessions"]);
+	assert.equal(m.cloudUploadItems(key)[0].status, "queued");
+	m.clearQueuedCloudUploads(key);
 });

@@ -1476,6 +1476,7 @@ export type MessageInputProps = {
 		 * and the strip calls no query hooks of its own.
 		 */
 		costChannels?: boolean;
+		cloudCompute?: SessionStatusStripProps["cloudCompute"];
 		/**
 		 * A chosen effort the owner has not confirmed, for a host with no
 		 * settings-intents band (the child composer's stash for its next resume,
@@ -12340,6 +12341,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 										// The control dispatcher also exists while commands are offline.
 										// Consult its locale-scoped registry, not the draft or the model.
 										usageAvailable={
+											!paneIsCloud &&
 											slash.available &&
 											slash.commands.some(
 												({ name, destination }) =>
@@ -12367,6 +12369,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											shelfStatus.settingsIntents?.slots?.model?.state ===
 											"queued_next_step"
 										}
+										cloudCompute={shelfStatus.cloudCompute}
 										costChannels={shelfStatus.costChannels}
 									/>
 								</ErrorBoundary>

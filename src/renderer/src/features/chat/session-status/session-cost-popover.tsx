@@ -33,6 +33,7 @@ import {
 	type FundingSource,
 	type SessionCost,
 	UNPRICEABLE_TEXT,
+	channelBasisLabel,
 	childAmount,
 	microUsdText,
 } from "./session-cost";
@@ -75,7 +76,7 @@ function DetailGroup({ title, rows }: { title: string; rows?: Detail[] }) {
 				<div key={`${index}:${name}`} className={row}>
 					<span className="[overflow-wrap:anywhere]">
 						{name}
-						{channel === "stt" && basis && (
+						{(channel === "stt" || channel === "compute") && basis && (
 							<span className="block text-ink-muted">{basis}</span>
 						)}
 					</span>
@@ -90,9 +91,11 @@ function CostSummary({ cost }: Pick<Props, "cost">) {
 	const draft = "takes" in cost;
 	const channels = draft ? undefined : cost.channels;
 	const unpriced = cost.text.startsWith(UNPRICEABLE_TEXT);
-	const { funding: sources = [], toolsAmount } = draft
+	const { funding: runnerSources = [], toolsAmount } = draft
 		? cost
 		: (channels ?? {});
+	const compute = draft ? undefined : cost.compute;
+	const sources = compute?.funding ?? runnerSources;
 	const mixed = sources.length > 1;
 	return (
 		<>
@@ -102,6 +105,15 @@ function CostSummary({ cost }: Pick<Props, "cost">) {
 					{cost.text}
 				</bdi>
 			</div>
+			{compute && (
+				<div className={row}>
+					<span className="text-ink-muted">
+						{t("ui.chat.cloud_session.compute.label")} ·{" "}
+						{channelBasisLabel(compute.basis)}
+					</span>
+					<bdi className={money}>{compute.amount}</bdi>
+				</div>
+			)}
 			{toolsAmount !== undefined && (
 				<p className="text-meta text-ink-muted">
 					{toolsAmount === null ? (
@@ -165,11 +177,14 @@ function CostSummary({ cost }: Pick<Props, "cost">) {
 			)}
 			{/* A recovered tool record can predate the tracking marker. Never
 			    call a reading with that subtotal model-only. */}
-			{!draft && !channels?.tracked && toolsAmount === undefined && (
-				<p className="text-meta text-ink-muted">
-					{t("ui.chat.session_spend.popup.models_only")}
-				</p>
-			)}
+			{!draft &&
+				!compute &&
+				!channels?.tracked &&
+				toolsAmount === undefined && (
+					<p className="text-meta text-ink-muted">
+						{t("ui.chat.session_spend.popup.models_only")}
+					</p>
+				)}
 			{(unpriced
 				? toolsAmount !== null
 				: cost.isFloor || (!draft && cost.knowledge === "unknown")) && (
@@ -251,6 +266,25 @@ function CostContents({
 	const channels = "takes" in cost ? undefined : cost.channels;
 	const { byAgent = [], bySource } = channels?.breakdown ?? {};
 	const child = channels && childAmount(channels);
+	const compute = "takes" in cost ? undefined : cost.compute;
+	const serviceRows: Detail[] = compute
+		? [
+				...(channels?.rows.length
+					? channels.rows
+					: [
+							{
+								name: t("ui.chat.pickers.slash.source.model"),
+								amount: compute.runnerAmount,
+							},
+						]),
+				{
+					name: t("ui.chat.cloud_session.row.name"),
+					channel: "compute",
+					basis: channelBasisLabel(compute.basis),
+					amount: compute.amount,
+				},
+			]
+		: (channels?.rows ?? []);
 	const agents =
 		child && !byAgent.some((entry) => entry.channel === "subagents")
 			? [
@@ -259,10 +293,7 @@ function CostContents({
 				]
 			: byAgent;
 	const hasDetails = Boolean(
-		"takes" in cost ||
-			agents.length ||
-			bySource?.length ||
-			channels?.rows.length,
+		"takes" in cost || agents.length || bySource?.length || serviceRows.length,
 	);
 
 	const [expanded, setExpanded] = useState(false);
@@ -302,7 +333,7 @@ function CostContents({
 						/>
 						<DetailGroup
 							title={t("ui.chat.session_spend.popup.models")}
-							rows={channels?.rows}
+							rows={serviceRows}
 						/>
 					</div>
 				)}

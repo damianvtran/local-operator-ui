@@ -1,35 +1,13 @@
 /**
- * Radient Cloud composer shelf / transcript-top status surface.
- *
- * Mounted above the composer (`chat-page` deviceNotice slot) for cloud drafts
- * and live cloud sessions. Owns:
- * - one `<output aria-live="polite">` state block (`bg-sunken rounded-lg px-3 py-2.5`,
- *   same visual language as `remote-run-card`) for provisioning / reclaim /
- *   hibernating / sleeping / resumed states - never `ChatDeviceHold`, never fake
- *   `%` bars;
- * - capacity-unavailable card with promptless `Try again` (`/wake`) and
- *   `Switch to Faster` (`PATCH {compute_mode:"fast"}` then `/wake`);
- * - localized refusal cards (`cloudRefusalView`) with `Add credits` / billing /
- *   retry actions - NEVER raw `refusal.message`;
- * - speed chip on live cloud sessions (`Cheaper` / `Faster` + `Start new chat with ...`
- *   on running, `Compute speed on next wake` on hibernated). The workspace chip lives
- *   ONCE in the composer's `DirectoryIndicator` (`CloudWorkspaceMenu`), not here;
- * - cost basis line (`billed` vs `estimated` using existing session_spend keys,
- *   never `held` as spent).
+ * Only show cloud notices that need the reader’s attention. Normal startup
+ * and waiting share the transcript's working line, Stop lives in the editor,
+ * and compute is part of session spend. Speed is still available under the
+ * device picker. An empty shelf must reserve no space above the transcript.
  */
 
 import { navigateOrOpenSettings } from "@features/settings/settings-dialog-store";
 import { cloudUpstreamSessionId, isCloudSessionRow } from "@shared/cloud-types";
-import {
-	Button,
-	DropdownMenu,
-	DropdownMenuContent,
-	DropdownMenuItem,
-	DropdownMenuLabel,
-	DropdownMenuRadioGroup,
-	DropdownMenuRadioItem,
-	DropdownMenuTrigger,
-} from "@shared/components/ui";
+import { Button } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import {
@@ -41,10 +19,9 @@ import {
 	RADIENT_BILLING_URL,
 	openConsolePage,
 } from "@shared/utils/radient-account-copy";
-import { type FC, useEffect, useMemo, useRef, useState } from "react";
+import { type FC, useEffect, useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import {
-	cloudModeLabel,
 	cloudModeRateLabel,
 	cloudRefusalView,
 	cloudSessionBannerModel,
@@ -56,8 +33,6 @@ import { CloudNextWakeHint, CloudRefusalCard } from "./cloud-refusal-card";
 import {
 	useCloudCapacity,
 	useCloudSessionDetail,
-	useCloudSessionPatch,
-	useCloudSessionStop,
 	useCloudSessionWake,
 	useCloudSwitchComputeMode,
 } from "./remote-compute-store";
@@ -124,11 +99,8 @@ export const CloudSessionShelf: FC<{
 		? cloudUpstreamSessionId(row ?? sessionId ?? null)
 		: null;
 
-	const capacityQuery = useCloudCapacity(active);
 	const detailQuery = useCloudSessionDetail(upstreamId, Boolean(upstreamId));
-	const patchMutation = useCloudSessionPatch();
 	const wakeMutation = useCloudSessionWake();
-	const stopMutation = useCloudSessionStop();
 	const switchMode = useCloudSwitchComputeMode();
 
 	const detail = detailQuery.data ?? null;
@@ -138,7 +110,10 @@ export const CloudSessionShelf: FC<{
 	}, [detail]);
 
 	const status =
-		detail?.status ?? storeSummary?.status ?? row?.cloud_status ?? undefined;
+		storeSummary?.status ?? detail?.status ?? row?.cloud_status ?? undefined;
+	const capacityQuery = useCloudCapacity(
+		active && status === "capacity_unavailable",
+	);
 	const computeMode =
 		detail?.computeMode ??
 		storeSummary?.computeMode ??
@@ -149,8 +124,8 @@ export const CloudSessionShelf: FC<{
 	const summaryForBanner = useMemo(() => {
 		if (!active || (!status && !detail && !storeSummary)) return null;
 		return (
-			detail ??
-			storeSummary ?? {
+			storeSummary ??
+			detail ?? {
 				sessionId: upstreamId ?? "",
 				canonicalId: sessionId ?? "",
 				title: "",
@@ -182,36 +157,6 @@ export const CloudSessionShelf: FC<{
 		row,
 	]);
 
-	// Truth-gated restore tracking: `resume.resumed` only after an observed
-	// non-running -> running transition whose server `restore_state` is `restored`.
-	const prevStatusRef = useRef<string | null | undefined>(status);
-	const cameFromSleepRef = useRef(false);
-	useEffect(() => {
-		const prev = prevStatusRef.current;
-		if (
-			prev &&
-			(prev === "hibernated" ||
-				prev === "reclaiming" ||
-				prev === "hibernating" ||
-				prev === "capacity_unavailable") &&
-			status === "running"
-		) {
-			cameFromSleepRef.current = true;
-		}
-		prevStatusRef.current = status;
-	}, [status]);
-	const restoreVerified =
-		cameFromSleepRef.current &&
-		detail?.restoreState === "restored" &&
-		summaryForBanner?.status === "running";
-
-	const [nowMs, setNowMs] = useState(() => Date.now());
-	useEffect(() => {
-		if (status !== "provisioning") return;
-		const id = setInterval(() => setNowMs(Date.now()), 1000);
-		return () => clearInterval(id);
-	}, [status]);
-
 	const [actionRefusal, setActionRefusal] = useState<ReturnType<
 		typeof cloudRefusalView
 	> | null>(null);
@@ -233,7 +178,6 @@ export const CloudSessionShelf: FC<{
 	const banner = cloudSessionBannerModel(summaryForBanner, {
 		capacity: capacityQuery.data ?? null,
 		locale,
-		restoreVerified,
 		lastSnapshotAt: summaryForBanner?.verifiedSnapshotAt ?? null,
 	});
 	const refusalView = actionRefusal ?? storeRefusal ?? null;
@@ -388,20 +332,7 @@ export const CloudSessionShelf: FC<{
 				}
 			: null;
 
-	const sleepLike = isSleepLikeStatus(status ?? null);
-	const startingProgress =
-		banner.kind === "starting" && summaryForBanner
-			? cloudStartingProgressLine({
-					createdAtSec: summaryForBanner.createdAt,
-					expectedStartSeconds:
-						summaryForBanner.expectedStartSeconds ??
-						capacityQuery.data?.modes?.[computeMode]?.expectedStartSeconds ??
-						null,
-					nowMs,
-				})
-			: null;
-	const costLine = costBasisLine(summaryForBanner?.cost ?? null, locale);
-
+	if (banner.kind === "none" && !shownRefusal && !nextWakeHint) return null;
 	return (
 		<div data-cloud-session-shelf="" className="flex flex-col gap-2 px-3 pb-2">
 			{banner.kind !== "none" && banner.kind !== "capacity" ? (
@@ -412,17 +343,6 @@ export const CloudSessionShelf: FC<{
 					className="flex flex-col gap-1 rounded-lg bg-sunken px-3 py-2.5"
 				>
 					<span className="text-body-sm text-ink">{banner.text}</span>
-					{banner.detail ? (
-						<span className="text-meta text-ink-muted">{banner.detail}</span>
-					) : null}
-					{startingProgress ? (
-						<span
-							data-cloud-start-progress=""
-							className="text-meta text-ink-muted"
-						>
-							{startingProgress}
-						</span>
-					) : null}
 					{banner.kind === "unsaved" &&
 					banner.showStartFromSaved &&
 					summaryForBanner?.verifiedSnapshotAt ? (
@@ -461,34 +381,6 @@ export const CloudSessionShelf: FC<{
 									{t("ui.chat.cloud_session.spot.retry")}
 								</Button>
 							) : null}
-						</div>
-					) : null}
-					{banner.showCancelStart && upstreamId ? (
-						<div className="pt-1">
-							<Button
-								variant="ghost"
-								size="sm"
-								disabled={stopMutation.isPending}
-								data-cloud-cancel-start=""
-								onClick={() =>
-									stopMutation.mutate(
-										{ sessionId: upstreamId, mode: "interrupt" },
-										{
-											onError: (err) => {
-												const v = cloudRefusalView(err, {
-													sessionStatus: status,
-													phase: "stop",
-												});
-												if (v.silent) return;
-												setActionRefusalKind("other");
-												setActionRefusal(v);
-											},
-										},
-									)
-								}
-							>
-								{t("ui.chat.cloud_session.starting.cancel")}
-							</Button>
 						</div>
 					) : null}
 				</output>
@@ -536,133 +428,6 @@ export const CloudSessionShelf: FC<{
 			) : null}
 
 			{nextWakeHint ? <CloudNextWakeHint /> : null}
-
-			{upstreamId || costLine ? (
-				<div className="flex flex-wrap items-center gap-2">
-					{upstreamId ? (
-						<DropdownMenu>
-							<DropdownMenuTrigger asChild>
-								<Button
-									type="button"
-									variant="ghost"
-									size="sm"
-									data-cloud-speed-chip=""
-									className="h-7 rounded-sm px-2 text-meta text-ink-muted"
-								>
-									{cloudModeLabel(computeMode)}
-								</Button>
-							</DropdownMenuTrigger>
-							<DropdownMenuContent
-								align="start"
-								side="top"
-								className="w-64 p-1"
-							>
-								<DropdownMenuLabel className="text-meta text-ink-dim">
-									{sleepLike
-										? t("ui.chat.cloud_session.compute.next_wake")
-										: t("ui.chat.cloud_session.compute.label")}
-								</DropdownMenuLabel>
-								{sleepLike ? (
-									<DropdownMenuRadioGroup
-										value={computeMode}
-										onValueChange={(next) => {
-											if (upstreamId && (next === "cheap" || next === "fast")) {
-												patchMutation.mutate(
-													{ sessionId: upstreamId, computeMode: next },
-													{
-														onError: (err) => {
-															const v = cloudRefusalView(err, {
-																sessionStatus: status,
-																phase: "patch",
-															});
-															if (!v.silent && !v.silentRefetch)
-																setActionRefusal(v);
-														},
-													},
-												);
-											}
-										}}
-									>
-										<DropdownMenuRadioItem
-											value="cheap"
-											data-cloud-next-mode="cheap"
-										>
-											{cloudModeLabel("cheap")}
-										</DropdownMenuRadioItem>
-										<DropdownMenuRadioItem
-											value="fast"
-											data-cloud-next-mode="fast"
-										>
-											{cloudModeLabel("fast")}
-										</DropdownMenuRadioItem>
-									</DropdownMenuRadioGroup>
-								) : (
-									(["cheap", "fast"] as const).map((m) => (
-										<DropdownMenuItem
-											key={m}
-											data-cloud-new-chat-speed={m}
-											className="text-body-sm text-ink"
-											onSelect={() => openNewDraftWithMode(m)}
-										>
-											{t("ui.chat.cloud_session.compute.new_chat", {
-												speed: cloudModeLabel(m),
-											})}
-										</DropdownMenuItem>
-									))
-								)}
-							</DropdownMenuContent>
-						</DropdownMenu>
-					) : null}
-					{costLine ? (
-						<span data-cloud-cost-basis="" className="text-meta text-ink-dim">
-							{costLine}
-						</span>
-					) : null}
-				</div>
-			) : null}
 		</div>
 	);
 };
-
-function cloudStartingProgressLine(input: {
-	createdAtSec: number;
-	expectedStartSeconds: number | null;
-	nowMs: number;
-}): string | null {
-	const startedMs = input.createdAtSec * 1000;
-	const elapsed = Math.max(0, Math.floor((input.nowMs - startedMs) / 1000));
-	const eta = input.expectedStartSeconds;
-	if (typeof eta === "number" && eta > 0) {
-		if (elapsed > 2 * eta)
-			return t("ui.chat.cloud_session.starting.overdue", {
-				seconds: String(elapsed),
-			});
-		const remaining = Math.max(1, eta - elapsed);
-		return t("ui.chat.cloud_session.starting.estimate", {
-			seconds: String(remaining),
-		});
-	}
-	return null;
-}
-
-/** Cost label with `billed`/`estimated` basis (`session_spend` basis keys), never `held`. */
-export function costBasisLine(
-	cost: { basis: string | null; amountUsd: string | number | null } | null,
-	locale: string,
-): string | null {
-	void locale;
-	if (
-		!cost ||
-		cost.amountUsd === null ||
-		cost.amountUsd === undefined ||
-		!cost.basis
-	)
-		return null;
-	const basisLabel =
-		cost.basis === "billed"
-			? t("ui.chat.session_spend.basis.billed")
-			: t("ui.chat.session_spend.basis.estimated");
-	const rawAmount = String(cost.amountUsd);
-	const amountText = rawAmount.startsWith("$") ? rawAmount : `$${rawAmount}`;
-	return [amountText, basisLabel].join(" · ");
-}

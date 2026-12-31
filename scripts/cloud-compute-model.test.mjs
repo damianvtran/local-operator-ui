@@ -24,6 +24,10 @@ const bundle = await build({
 	stdin: {
 		contents: [
 			'export * from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
+			'export * from "./src/renderer/src/features/remote-compute/cloud-composer";',
+			'export { workingLineInputFor, deriveWorkingLine } from "./src/renderer/src/features/chat/canonical/working-line-model";',
+			'export { sessionCost, withCloudCompute, UNPRICEABLE_TEXT } from "./src/renderer/src/features/chat/session-status/session-cost";',
+			'export { subscriptionSpend } from "./src/renderer/src/features/chat/session-status/spend-basis-fixtures";',
 			'export * from "./src/renderer/src/shared/cloud-types";',
 			'export * from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { draftCreatesTemporary } from "./src/renderer/src/features/chat/chat-temporary";',
@@ -735,4 +739,162 @@ test("D2: clone alert example passes repo validator and CTA uses clone action ke
 	assert.ok(!menuSrc.includes("mcp.example.com"));
 	assert.ok(!menuSrc.includes("confirmation_modal.confirm"));
 	assert.ok(menuSrc.includes('t("ui.chat.cloud_session.workspace.clone")'));
+});
+
+test("cloud start and handoff use one interruptible transcript wait, preserving its clock", () => {
+	assert.equal(
+		m.cloudSessionBannerModel({ status: "provisioning" }).kind,
+		"none",
+	);
+	assert.notEqual(
+		m.cloudSessionBannerModel({ status: "capacity_unavailable" }).kind,
+		"none",
+	);
+	const line = (patch = {}) =>
+		m.deriveWorkingLine(
+			m.workingLineInputFor({
+				waiting: true,
+				starting: true,
+				startingSince: 42000,
+				compacting: false,
+				cloudWait: "starting",
+				unavailable: false,
+				records: [],
+				...patch,
+			}),
+		);
+	const start = line();
+	assert.equal(start.activity.kind, "starting_cloud");
+	const waiting = line({ cloudWait: "waiting" });
+	assert.equal(waiting.activity.kind, "waiting_for_agent");
+	assert.equal(waiting.phase, start.phase);
+	assert.equal(start.startedAt, 42000);
+	assert.equal(waiting.startedAt, start.startedAt);
+	assert.equal(line({ stopping: true }).activity.kind, "stopping");
+	assert.equal(
+		line({ starting: false, cloudWait: undefined }).activity.kind,
+		"thinking",
+	);
+	assert.equal(line({ unavailable: true }), null);
+	assert.equal(
+		line({ waiting: false, starting: false, cloudWait: undefined }),
+		null,
+	);
+});
+
+const idle = { banked: 0, startedAt: null };
+test("cloud duration banks only the observed open intervals, keeping phase and reconnect updates stable", () => {
+	const resumed = m.advanceCloudDuration(idle, true, 4, 100);
+	assert.equal(resumed.startedAt, 96);
+	assert.equal(m.advanceCloudDuration(resumed, true, 0, 102), resumed);
+	const paused = m.advanceCloudDuration(resumed, false, null, 110);
+	assert.deepEqual(paused, { banked: 14, startedAt: null });
+	assert.deepEqual(m.advanceCloudDuration(paused, true, null, 1000), {
+		banked: 14,
+		startedAt: 1000,
+	});
+});
+
+test("cloud model choices are scoped to connected remote routes, keeping vendor ids opaque", () => {
+	const settings = m.cloudSettings({
+		models: [
+			{
+				provider: "radient",
+				model_id: "vendor/the-model",
+				name: "Routed",
+				connected: true,
+			},
+			{
+				provider: "vendor",
+				model_id: "the-model",
+				name: "Direct",
+				connected: true,
+				efforts: ["low", "medium", "low"],
+			},
+			{
+				provider: "vendor",
+				model_id: "the-model",
+				name: "Duplicate",
+				connected: true,
+			},
+			{ provider: "elsewhere", model_id: "remote", connected: false },
+			{ provider: "local", model_id: "no-connection" },
+		],
+		teams: [{ name: "planner", label: "Planning" }, { name: "" }],
+	});
+	assert.deepEqual(
+		settings.models.map((model) => model.selector),
+		["radient/vendor/the-model", "vendor/the-model"],
+	);
+	assert.deepEqual(
+		settings.teams.map((team) => team.name),
+		["planner"],
+	);
+	const state = m.cloudComposerFrontend(
+		"cloud:test",
+		undefined,
+		{
+			model_selector: "vendor/the-model",
+			effort: "medium",
+			effective_identity: { team: "planner" },
+			context_tokens: 1234,
+			context_window: 64000,
+			context_is_estimate: true,
+		},
+		idle,
+		settings,
+	);
+	assert.equal(state.selected_model.provider, "vendor");
+	assert.equal(state.selected_model.model_id, "the-model");
+	assert.equal(state.selected_model.display_name, "Direct");
+	assert.deepEqual(state.selected_model.reasoning_efforts, ["low", "medium"]);
+	assert.equal(state.active_team, "planner");
+	assert.equal(state.context_tokens, 1234);
+	assert.equal(state.context_window, 64000);
+	assert.equal(state.context_is_estimate, true);
+});
+
+test("cloud settlement is additive once beside the authoritative model receipt or legacy owner spend", () => {
+	const cost = { amountUsd: "0.25", basis: "billed", held: "25.00" };
+	const receipt = (projection) => {
+		const state = m.cloudComposerFrontend(
+			"cloud:test",
+			undefined,
+			projection,
+			idle,
+		);
+		return m.sessionCost(state, state.last_usage, { costChannels: true });
+	};
+	const legacy = {
+		cumulative_parent_cost: 0.31,
+		subagent_cost: 0.07,
+		subagent_cost_knowledge: "exact",
+		child_costs: { helper: 0.07 },
+		cost_knowledge: "exact",
+	};
+	const legacyCost = m.withCloudCompute(
+		receipt({ ...legacy, spend_channels: { version: 9 } }),
+		cost,
+	);
+	assert.equal(legacyCost.total, 0.63);
+	assert.equal(legacyCost.compute.basis, "billed");
+	const combined = m.withCloudCompute(
+		receipt({ ...legacy, spend_channels: m.subscriptionSpend }),
+		cost,
+	);
+	assert.equal(combined.channels.totalMicro, 12410000);
+	assert.equal(combined.total, 12.66);
+	assert.equal(
+		combined.compute.funding.reduce((sum, row) => sum + row.micro, 0),
+		12660000,
+	);
+	assert.equal(m.withCloudCompute(combined, cost), combined);
+	const unknown = receipt({ usage: { input_tokens: 100 } });
+	assert.equal(
+		m.withCloudCompute(unknown, { amountUsd: "0", basis: "quote" }).text,
+		m.UNPRICEABLE_TEXT,
+	);
+	assert.equal(m.withCloudCompute(unknown, cost).isFloor, true);
+	for (const amountUsd of [undefined, "", "-0.1", "NaN", "0x42", "Infinity"])
+		assert.equal(m.withCloudCompute(unknown, { ...cost, amountUsd }), unknown);
 });

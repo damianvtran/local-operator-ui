@@ -6285,6 +6285,8 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 	z
 		.object({
 			op: z.literal("cloud_sessions.create"),
+			prompt: z.string().min(1).max(32768).optional(),
+			effort: z.string().min(1).max(64).optional(),
 			computeMode: z.enum(["cheap", "fast"]),
 			idempotencyKey: z.string().min(1).max(128).optional(),
 			clientRequestId: z.string().uuid().optional(),
@@ -6292,6 +6294,23 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			repoUrl: z.string().max(2048).optional(),
 			repoSha: z.string().max(200).optional(),
 			budgetUsd: z.number().nonnegative().optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.settings"),
+			sessionId: cloudBffSessionId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.set_settings"),
+			sessionId: cloudBffSessionId,
+			requestId: z.string().uuid(),
+			provider: z.string().min(1).max(128).optional(),
+			modelId: z.string().min(1).max(512).optional(),
+			effort: z.string().min(1).max(64).optional(),
+			team: z.string().max(256).optional(),
 		})
 		.strict(),
 	z
@@ -7369,6 +7388,17 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
  */
 export const desktopRequestSchema = desktopRequestUnion.superRefine(
 	(request, ctx) => {
+		if (request.op === "cloud_sessions.set_settings") {
+			// Exactly one runner command. Model selection can carry the effort
+			// atomically. The empty team string is an explicit detach.
+			const { provider, modelId, effort, team } = request;
+			if (
+				(provider !== undefined) !== (modelId !== undefined) ||
+				(team !== undefined) === (modelId !== undefined || effort !== undefined)
+			) {
+				ctx.addIssue({ code: "custom", path: ["op"] });
+			}
+		}
 		if (request.op === "imports.start") {
 			// The runtime checks exact snapshot membership. Refuse unscoped jobs
 			// and handles on the legacy path here, before crossing the bridge.
@@ -10279,6 +10309,7 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"cloud_capacity.read",
 	"cloud_sessions.list",
 	"cloud_sessions.get",
+	"cloud_sessions.settings",
 	"cloud_sessions.history",
 	"cloud_sessions.files",
 ]);
@@ -12468,6 +12499,8 @@ export function desktopEndpoint(request: DesktopRequest): {
 				method: "POST",
 				body: {
 					compute_mode: request.computeMode,
+					...(request.prompt ? { prompt: request.prompt } : {}),
+					...(request.effort ? { effort: request.effort } : {}),
 					...(request.idempotencyKey
 						? { idempotency_key: request.idempotencyKey }
 						: {}),
@@ -12482,6 +12515,26 @@ export function desktopEndpoint(request: DesktopRequest): {
 						: {}),
 				},
 			};
+		case "cloud_sessions.settings":
+		case "cloud_sessions.set_settings": {
+			// Always use the owner-scoped daemon. Do not ship a local team
+			// definition or provider credentials to the remote runner.
+			const path = `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/settings`;
+			if (request.op === "cloud_sessions.settings")
+				return { path, method: "GET" };
+			return {
+				path,
+				method: "PATCH",
+				body: {
+					request_id: request.requestId,
+					...(request.modelId
+						? { provider: request.provider, model_id: request.modelId }
+						: {}),
+					...(request.effort ? { effort: request.effort } : {}),
+					...(request.team !== undefined ? { team: request.team } : {}),
+				},
+			};
+		}
 		case "cloud_sessions.get":
 			return {
 				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}`,
