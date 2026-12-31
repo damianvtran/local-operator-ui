@@ -44,6 +44,7 @@ import {
 } from "@shared/api/local-operator/profile-hooks";
 import { isServerUpdatingError } from "@shared/api/local-operator/server-updating-error";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
+import { isCloudCanonicalSessionId } from "@shared/cloud-types";
 import { NOTICE_BAND } from "@shared/components/common/notice-band";
 import {
 	type MessageInputHandle,
@@ -342,6 +343,20 @@ import {
 } from "./use-session-composer-controls";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
+/**
+ * Whether a route identity names a session this app can open.
+ *
+ * TWO row shapes are linked as `/chat/<session_id>`: this desktop's 12-hex
+ * local id and a canonical Radient Cloud id (`cloud:<upstream>`), which the
+ * sidebar's cloud rows carry as their `session_id`. Without the cloud arm a
+ * cloud route (deep link, reload, or the row's own click) fell to the
+ * legacy-link notice and never called `openSession`; the pane only appeared
+ * when state restore happened to land on the same id. Validation stays shape-
+ * based rather than looking the row up: a cloud conversation a fresh window
+ * has not listed yet still has to open.
+ */
+const isSessionRouteIdentity = (id: string): boolean =>
+	SESSION_ID.test(id) || isCloudCanonicalSessionId(id);
 
 /** Each displayed identity owns its stream and composer. A candidate open is
  * prepared by the store first; changing rows never stops the outgoing runtime. */
@@ -6595,7 +6610,7 @@ export function ChatPage() {
 		 * with an agent id; a genuinely old `/chat/<agent id>` link - or any other
 		 * non-session identity - gets the honest sentence.
 		 */
-		if (!SESSION_ID.test(routeIdentity)) {
+		if (!isSessionRouteIdentity(routeIdentity)) {
 			setRouteError(t("ui.chat.page_chrome.legacy_link"));
 			return;
 		}

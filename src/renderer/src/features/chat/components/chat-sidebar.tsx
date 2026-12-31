@@ -8078,7 +8078,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 		row: CanonicalSessionRow,
 		options: { follow: boolean; pointer: { x: number; y: number } | null },
 	) => {
-		if (row.pinned === undefined) return;
+		// A cloud row's `pinned` is server-authoritative (P4 list/stream carries it),
+		// but a row the wire described before the summary settled may arrive without
+		// it. Cloud rows are still pinnable through `cloud_sessions.patch` — the
+		// local pin index this guard protects is never consulted for them.
+		if (row.pinned === undefined && row.locality !== "cloud") return;
 		if (dropRepeatPress(options.pointer, row.session_id)) return;
 		const isPinned = row.pinned === true;
 		rememberMovedRow(row.session_id, options.follow, options.pointer, "row");
@@ -8179,7 +8183,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 			const rowId = chatRowActSessionId(target);
 			const row = rowId ? findSessionRowById(rowId) : undefined;
 			if (row) {
-				if (act === "pin" && pinsEnabled && row.pinned !== undefined) {
+				if (
+					act === "pin" &&
+					pinsEnabled &&
+					(row.pinned !== undefined || row.locality === "cloud")
+				) {
 					event.preventDefault();
 					handleToggleRowPin(row, { follow: true, pointer: null });
 				} else if (
@@ -11122,34 +11130,36 @@ export const ChatSidebar = memo(function ChatSidebar({
 										<Pencil aria-hidden="true" />
 										<span>{t("ui.chat.sidebar.row_menu.rename")}</span>
 									</DropdownMenuItem>
-									{pinsEnabled && activeMenuRow.pinned !== undefined && (
-										<DropdownMenuItem
-											onSelect={() => {
-												menuHandedOffFocusRef.current = true;
-												handleToggleRowPin(activeMenuRow, {
-													follow: true,
-													pointer: null,
-												});
-											}}
-										>
-											{menuPinned ? (
-												<PinOff aria-hidden="true" />
-											) : (
-												<Pin aria-hidden="true" />
-											)}
-											<span>
-												{menuPinned
-													? t("ui.chat.sidebar.row_menu.unpin")
-													: t("ui.chat.sidebar.row_menu.pin")}
-											</span>
-											<span className="ms-auto ps-6">
-												<KeyboardShortcut
-													shortcut={chatRowActCapJoined("pin", isMac)}
-													joined
-												/>
-											</span>
-										</DropdownMenuItem>
-									)}
+									{pinsEnabled &&
+										(activeMenuRow.pinned !== undefined ||
+											activeMenuRow.locality === "cloud") && (
+											<DropdownMenuItem
+												onSelect={() => {
+													menuHandedOffFocusRef.current = true;
+													handleToggleRowPin(activeMenuRow, {
+														follow: true,
+														pointer: null,
+													});
+												}}
+											>
+												{menuPinned ? (
+													<PinOff aria-hidden="true" />
+												) : (
+													<Pin aria-hidden="true" />
+												)}
+												<span>
+													{menuPinned
+														? t("ui.chat.sidebar.row_menu.unpin")
+														: t("ui.chat.sidebar.row_menu.pin")}
+												</span>
+												<span className="ms-auto ps-6">
+													<KeyboardShortcut
+														shortcut={chatRowActCapJoined("pin", isMac)}
+														joined
+													/>
+												</span>
+											</DropdownMenuItem>
+										)}
 									{activeMenuRow.locality === "cloud" ? (
 										<CloudRowContextActions row={activeMenuRow} />
 									) : null}

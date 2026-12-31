@@ -318,6 +318,20 @@ export function cloudComputeModeOf(value: unknown): CloudComputeMode {
 	return value === "fast" ? "fast" : "cheap";
 }
 
+/**
+ * Whether `value` is a canonical Radient Cloud session id (`cloud:<upstream>`).
+ *
+ * The same shape every cloud boundary validates (main's stream relay, the vite
+ * dev proxy): the prefix marks the id for P4's `cloud:` dispatch and the
+ * upstream id alphabet keeps the path segment safe. Route identity in
+ * `chat-page` accepts this shape beside the local 12-hex session id so a
+ * deep link to a cloud conversation opens the session instead of painting the
+ * legacy-link notice.
+ */
+export function isCloudCanonicalSessionId(value: string): boolean {
+	return /^cloud:[A-Za-z0-9_-]{1,128}$/.test(value);
+}
+
 export function cloudCanonicalSessionId(upstreamId: string): string {
 	return upstreamId.startsWith(CLOUD_SESSION_PREFIX)
 		? upstreamId

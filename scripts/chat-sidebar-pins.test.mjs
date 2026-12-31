@@ -337,13 +337,13 @@ test("pinning is capability-gated via the hoisted action menu and chord, with ze
 	);
 	assert.match(
 		source,
-		/\{pinsEnabled && activeMenuRow\.pinned !== undefined && \(/,
-		"the hoisted menu's pin item is mounted only when pins are enabled and pin state is known",
+		/\{pinsEnabled &&\s*\(activeMenuRow\.pinned !== undefined \|\|\s*activeMenuRow\.locality === "cloud"\) && \(/,
+		"the hoisted menu's pin item is mounted when pins are enabled and pin state is known, or for a cloud row whose pin is server-authoritative",
 	);
 	assert.match(
 		source,
-		/if \(act === "pin" && pinsEnabled && row\.pinned !== undefined\)/,
-		"the pin keyboard chord checks both capability and known pin state",
+		/act === "pin" &&\s*pinsEnabled &&\s*\(row\.pinned !== undefined \|\| row\.locality === "cloud"\)/,
+		"the pin keyboard chord checks the capability and known pin state, with the same cloud-row exemption",
 	);
 	assert.match(
 		source,
