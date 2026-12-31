@@ -1020,6 +1020,12 @@ test("canonical session operations preserve identity, arguments and main-owned a
 			inlineUiProviderLogin: 1,
 		},
 		{
+			op: "sessions.get",
+			sessionId,
+			journalOrder: true,
+			orderOnly: 1,
+		},
+		{
 			op: "sessions.history",
 			sessionId,
 			inlineUiProviderLogin: "true",
@@ -5242,5 +5248,61 @@ test("guard false-positive remote writes use the 90 s write budget while local g
 		assert.match(detail.message, /90 seconds/, op);
 		assert.match(detail.message, /may or may not have reached the server/, op);
 		assert.doesNotMatch(detail.message, /Nothing was read/, op);
+	}
+});
+
+test("sessions.get orderOnly pairs strictly with journalOrder and serializes before order_ids", () => {
+	const sessionId = "aaaaaaaaaaaa";
+	const paired = jobsCancelSchema.parse({
+		op: "sessions.get",
+		sessionId,
+		journalOrder: true,
+		orderOnly: true,
+		orderIds: ["entry-a", "entry-b"],
+	});
+	const pairedPath = desktopEndpoint(paired).path;
+	assert.equal(
+		pairedPath,
+		`/v1/desktop/sessions/${sessionId}?journal_order=1&order_only=1&order_ids=entry-a&order_ids=entry-b`,
+	);
+	assert.ok(
+		pairedPath.indexOf("journal_order=1&order_only=1") <
+			pairedPath.indexOf("order_ids="),
+		pairedPath,
+	);
+
+	// Non-boolean orderOnly is rejected by the strict schema.
+	for (const bad of [1, "1", "true", null]) {
+		assert.equal(
+			jobsCancelSchema.safeParse({
+				op: "sessions.get",
+				sessionId,
+				journalOrder: true,
+				orderOnly: bad,
+			}).success,
+			false,
+			`orderOnly=${JSON.stringify(bad)} must fail validation`,
+		);
+	}
+
+	// Unpaired orderOnly (without journalOrder: true) must never emit order_only=1.
+	for (const request of [
+		{ op: "sessions.get", sessionId, orderOnly: true },
+		{ op: "sessions.get", sessionId, journalOrder: false, orderOnly: true },
+		{
+			op: "sessions.get",
+			sessionId,
+			journalOrder: true,
+			orderOnly: false,
+			orderIds: ["entry-a"],
+		},
+	]) {
+		const parsed = jobsCancelSchema.parse(request);
+		const { path } = desktopEndpoint(parsed);
+		assert.equal(
+			path.includes("order_only"),
+			false,
+			`${JSON.stringify(request)} -> ${path}`,
+		);
 	}
 });

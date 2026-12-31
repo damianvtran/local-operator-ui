@@ -2640,6 +2640,14 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			inlineUi: z.boolean().optional(),
 			inlineUiProviderLogin: z.boolean().optional(),
 			journalOrder: z.boolean().optional(),
+			/*
+			 * COORDINATE-ONLY FAST PATH (`order_only=1`, local-operator PR #6131):
+			 * opt-in for local source-order authority reconciles so the server returns
+			 * only journal-order metadata (`entries: []`) and minimal `frontend.snapshot`
+			 * without rebuilding the full uncondensed transcript. Only emitted when
+			 * paired with `journalOrder: true`; older servers silently ignore it.
+			 */
+			orderOnly: z.boolean().optional(),
 			orderIds: z.array(z.string().min(1).max(128)).max(512).optional(),
 			/*
 			 * THE COMPLETE PEER-SOURCE DECLARATION (`peer_journal_source=1`, the
@@ -13436,6 +13444,13 @@ export function desktopEndpoint(request: DesktopRequest): {
 			}
 			if (request.journalOrder) {
 				query.set("journal_order", "1");
+				/*
+				 * COORDINATE-ONLY FAST PATH (`order_only=1`): emitted only inside the
+				 * `journal_order` block and BEFORE `appendJournalOrderIds` so the query
+				 * byte budget (`JOURNAL_ORDER_QUERY_BYTES`) accounts for `&order_only=1`
+				 * and an unpaired `orderOnly: true` never leaks onto the wire.
+				 */
+				if (request.orderOnly) query.set("order_only", "1");
 				/*
 				 * THE PEER DECLARATION RIDES WITHIN THE `journal_order` HALF, and before
 				 * the ids so the batch's byte budget measures the request actually

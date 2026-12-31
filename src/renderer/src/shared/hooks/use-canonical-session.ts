@@ -53,6 +53,7 @@ import {
 import {
 	type JournalRepairSeal,
 	type OrderRepairBackoff,
+	canUseOrderOnlyAuthority,
 	journalRepairPlan,
 	orderRepairRetryWaitMs,
 	repairJournalOrder,
@@ -9303,8 +9304,11 @@ export function useCanonicalSessionStream(
 				sessionRef.current === requested && authority.isCurrent(),
 			// Authority and typed peer reads must budget every negotiated flag,
 			// including inline UI. Never seal a larger batch than goes on wire.
-			sweep: (state, attemptedFor: JournalRepairSeal) => {
+			sweep: (state, attemptedFor: JournalRepairSeal, sweepOptions) => {
 				const peer = peerScopedNow();
+				const allowOrderOnly =
+					sweepOptions?.allowOrderOnly !== false &&
+					canUseOrderOnlyAuthority(state);
 				const plan = (kind: "authority" | "lookup" | "payload") =>
 					journalRepairPlan(
 						kind,
@@ -9312,6 +9316,7 @@ export function useCanonicalSessionStream(
 						inlineUiProviderLoginRef.current,
 						peer,
 						state.journalGeneration,
+						allowOrderOnly,
 					);
 				if (!peer || state.orderNeedsReconcile) return plan("authority");
 				const generation = state.journalGeneration;
@@ -9351,7 +9356,11 @@ export function useCanonicalSessionStream(
 					query: new URLSearchParams(),
 				};
 			},
-			read: async (orderIds, kind): Promise<OrderRepairResponse> => {
+			read: async (
+				orderIds,
+				kind,
+				readOptions,
+			): Promise<OrderRepairResponse> => {
 				// Seal only the fact actually dispatched, including a helper follow-up.
 				// A further wake after the flight's bound must remain unattempted debt.
 				lastDispatched = viewRef.current.transcript;
@@ -9370,6 +9379,8 @@ export function useCanonicalSessionStream(
 					inlineUiProviderLoginRef.current,
 					peer,
 					lastDispatched.journalGeneration,
+					readOptions?.orderOnly === true &&
+						canUseOrderOnlyAuthority(lastDispatched),
 				);
 				if (kind === "lookup" || kind === "payload") {
 					const page = await readSession<DesktopHistoryPage>(
