@@ -178,7 +178,10 @@ export function resolveBackdrop(
 				opacity: override?.opacity ?? (splash ? 23 : 17),
 			};
 		case "outrun":
-			return { source: outrun, opacity: override?.opacity ?? (splash ? 58 : 19) };
+			return {
+				source: outrun,
+				opacity: override?.opacity ?? (splash ? 58 : 19),
+			};
 		case "tron":
 			return { source: tron, opacity: override?.opacity ?? (splash ? 76 : 17) };
 		case "autumn":

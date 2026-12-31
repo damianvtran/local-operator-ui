@@ -53,7 +53,8 @@ function sunset(tone: Tone): Painter {
 		sky.globalAlpha = 1;
 		sky.fillStyle = disc;
 		sky.fillRect(525, 196, 390, 160);
-		for (let i = 0; i < 9; i++) sky.fillRect(525, 360 + i * 27, 390, 24 - i * 2.4);
+		for (let i = 0; i < 9; i++)
+			sky.fillRect(525, 360 + i * 27, 390, 24 - i * 2.4);
 		sky.restore();
 
 		// Two folded silhouettes leave a pass at the vanishing point.
@@ -61,7 +62,8 @@ function sunset(tone: Tone): Painter {
 			sky.beginPath();
 			sky.moveTo(-720, 720);
 			for (let x = -720; x <= 2160; x += 48) {
-				const rise = Math.min(Math.abs(x - 720), 780) * (0.23 + random() * 0.36);
+				const rise =
+					Math.min(Math.abs(x - 720), 780) * (0.23 + random() * 0.36);
 				sky.lineTo(x, 690 + 25 * layer - rise * (1 - layer * 0.42));
 			}
 			sky.lineTo(2160, 720);
@@ -105,7 +107,7 @@ function sunset(tone: Tone): Painter {
 		ctx.beginPath();
 		const phase = (seconds * 0.85) % 1;
 		for (let i = 0; i < 22; i++) {
-			const y = horizon + depth * 3 / (3 + i - phase);
+			const y = horizon + (depth * 3) / (3 + i - phase);
 			ctx.moveTo(0, y);
 			ctx.lineTo(w, y);
 		}
@@ -157,7 +159,7 @@ function arena(tone: Tone): Painter {
 		skyline.fill();
 		neon(skyline, blue, 2.2, 0.78);
 	}
-	const corner = (index: number) => index % 2 ? 8 : -8;
+	const corner = (index: number) => (index % 2 ? 8 : -8);
 	return (ctx, seconds, w, h) => {
 		const z = (seconds * 4 + 8) % 32;
 		const nearest = Math.round(z / 16);
@@ -168,8 +170,9 @@ function arena(tone: Tone): Painter {
 		const turn = Math.min(1, Math.max(-1, (offset + 1.5) / 4));
 		const x =
 			sign *
-			(8 - (Math.abs(offset) < 4 ? 2 + offset * offset / 8 : Math.abs(offset)));
-		const yaw = -sign * Math.PI / 4 * Math.sin(turn * Math.PI / 2);
+			(8 -
+				(Math.abs(offset) < 4 ? 2 + (offset * offset) / 8 : Math.abs(offset)));
+		const yaw = ((-sign * Math.PI) / 4) * Math.sin((turn * Math.PI) / 2);
 		const sin = Math.sin(yaw);
 		const cos = Math.cos(yaw);
 		const lens = Math.max(w * 0.44, h * 0.52);
@@ -181,7 +184,7 @@ function arena(tone: Tone): Painter {
 			const span = Math.max(w * 1.22, h * 2.36);
 			const shift = -yaw * lens;
 			const left = shift - span / 2;
-			const height = span * 448 / 2048;
+			const height = (span * 448) / 2048;
 			ctx.drawImage(skyline.canvas, left, -height, span, height);
 			ctx.drawImage(
 				skyline.canvas,
@@ -210,10 +213,10 @@ function arena(tone: Tone): Painter {
 			const stepX = (v - u) / 8;
 			const stepZ = (b - a) / 8;
 			if (a < 1) {
-				u += (v - u) * (1 - a) / (b - a);
+				u += ((v - u) * (1 - a)) / (b - a);
 				a = 1;
 			} else if (b < 1) {
-				v += (u - v) * (1 - b) / (a - b);
+				v += ((u - v) * (1 - b)) / (a - b);
 				b = 1;
 			}
 			a = lens / a;
@@ -226,7 +229,12 @@ function arena(tone: Tone): Painter {
 				ctx.lineTo(v, b);
 				return;
 			}
-			const band = (top: number, bottom: number, ink: string, alpha: number) => {
+			const band = (
+				top: number,
+				bottom: number,
+				ink: string,
+				alpha: number,
+			) => {
 				ctx.beginPath();
 				ctx.moveTo(u, a * top);
 				ctx.lineTo(v, b * top);

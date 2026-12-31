@@ -170,7 +170,10 @@ export function mountBackdropEffect(
 	let scene: Painter | undefined;
 	const paletteInk = () => {
 		const style = window.getComputedStyle(canvas);
-		scene = arcadePainter(type, style) ?? brandPainter(type, style) ?? naturePainter(type, style);
+		scene =
+			arcadePainter(type, style) ??
+			brandPainter(type, style) ??
+			naturePainter(type, style);
 		// Arctic's accent is green. Its ink is the cool white of snow.
 		return (
 			style
