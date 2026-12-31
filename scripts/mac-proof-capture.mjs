@@ -6454,6 +6454,7 @@ export async function main(argv = process.argv.slice(2)) {
 					opts.session,
 					{
 						timeoutMs: opts.peerWaitS * 1000,
+						pollMs: testTimingMs("MAC_PROOF_TEST_PEER_POLL_MS", 1000),
 						shouldStop: () => endedBy(),
 					},
 				);
@@ -6820,7 +6821,9 @@ export async function main(argv = process.argv.slice(2)) {
 			if (viaLaunchServices && !pidAlive(appPid)) appExited = true;
 			// Every ~2 s: record the app's descendants (and the lop processes'),
 			// so a helper that later leaves the group is still reaped by pid.
-			if (tick++ % 20 === 0) {
+			// Use pre-increment so tick 0 does not run synchronous `ps` before
+			// initial `[window-mode]` stdout lines are delivered.
+			if (++tick % 20 === 0) {
 				for (const pid of descendantsOf([appPid])) appRecorded.add(pid);
 				rememberIdentities(identities, appRecorded);
 				recordDescendants();

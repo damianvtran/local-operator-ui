@@ -370,6 +370,7 @@ jobs:
         with:
           phase: prepare
           key-suffix: -dual-arch
+          read-only: 'true'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -509,16 +510,19 @@ jobs:
           zip_pid=""
           cleanup_zip() {
             if [ -n "$zip_pid" ] && kill -0 "$zip_pid" 2>/dev/null; then
+              kill -- -"$zip_pid" 2>/dev/null || true
               kill "$zip_pid" 2>/dev/null || true
               wait "$zip_pid" 2>/dev/null || true
             fi
           }
           trap cleanup_zip EXIT
+          set -m
           env -u APPLE_API_KEY -u APPLE_API_KEY_ID -u APPLE_API_ISSUER \
             LOCAL_OPERATOR_UI_VERIFY_JOBS=4 \
             bash scripts/require-report.sh "macOS ZIP verification" pnpm --silent verify-macos-artifacts --only-zip \
             > "$zip_report" 2>&1 &
           zip_pid=$!
+          set +m
           bash scripts/require-report.sh "Disk image notarization" pnpm --silent notarize-dmg | tee "$report"
           bash scripts/require-notarized-dmg.sh "$report"
           zip_status=0
@@ -596,6 +600,7 @@ jobs:
         with:
           phase: prepare
           key-suffix: -dual-arch
+          read-only: 'true'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -734,16 +739,19 @@ jobs:
           zip_pid=""
           cleanup_zip() {
             if [ -n "$zip_pid" ] && kill -0 "$zip_pid" 2>/dev/null; then
+              kill -- -"$zip_pid" 2>/dev/null || true
               kill "$zip_pid" 2>/dev/null || true
               wait "$zip_pid" 2>/dev/null || true
             fi
           }
           trap cleanup_zip EXIT
+          set -m
           env -u APPLE_API_KEY -u APPLE_API_KEY_ID -u APPLE_API_ISSUER \
             LOCAL_OPERATOR_UI_VERIFY_JOBS=4 \
             bash scripts/require-report.sh "macOS ZIP verification" pnpm --silent verify-macos-artifacts --only-zip \
             > "$zip_report" 2>&1 &
           zip_pid=$!
+          set +m
           bash scripts/require-report.sh "Disk image notarization" pnpm --silent notarize-dmg | tee "$report"
           bash scripts/require-notarized-dmg.sh "$report"
           zip_status=0
@@ -832,6 +840,7 @@ jobs:
         with:
           phase: prepare
           key-suffix: -dual-arch
+          read-only: 'true'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
@@ -981,6 +990,7 @@ jobs:
         uses: ./.github/actions/electron-runtime
         with:
           phase: prepare
+          read-only: 'true'
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile

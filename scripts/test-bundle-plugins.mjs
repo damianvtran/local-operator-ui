@@ -22,6 +22,7 @@
 
 import { readFileSync } from "node:fs";
 
+const LINE_ENDING_RE = /\r\n?/g;
 const KEYS_GEN_FILTER = /[/\\]src[/\\]i18n[/\\]keys\.gen\.ts$/;
 const CATALOGUE_IMPORT = /^import\s+\w+\s+from\s+"\.\/catalogues\/([^/]+)\//;
 const LOCALE_BLOCK_START =
@@ -40,7 +41,10 @@ export function enOnlyCataloguesPlugin({ keepLocales = ["en"] } = {}) {
 		name: "en-only-catalogues",
 		setup(build) {
 			build.onLoad({ filter: KEYS_GEN_FILTER }, (args) => {
-				const raw = readFileSync(args.path, "utf8");
+				const raw = readFileSync(args.path, "utf8").replace(
+					LINE_ENDING_RE,
+					"\n",
+				);
 				const start = raw.indexOf("export const bundledCatalogues");
 				const end = start === -1 ? -1 : raw.indexOf("};", start);
 				if (start === -1 || end === -1) {

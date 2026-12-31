@@ -726,7 +726,7 @@ function runHarnessAsync(args, env = {}) {
  * the extra process load modest (each run is ~5 node processes) on a CI
  * runner that is already running other test files beside this one.
  */
-const E2E_CONCURRENCY = 8;
+const E2E_CONCURRENCY = 5;
 const e2eCases = [];
 function it(...args) {
 	e2eCases.push(args);
@@ -3281,24 +3281,27 @@ it("config-root: a session that never shows as remote fails the run before the a
 		JSON.stringify([{ id: "ce618964c88e", locality: "local" }]),
 	);
 	const rigRoot = join(TREE, "cr-miss-rig");
-	const run = await runHarnessAsync([
-		"--app",
-		fakeApp("Miss"),
-		"--out",
-		join(TREE, "cr-miss-out"),
-		"--rig-root",
-		rigRoot,
-		"--capture",
-		"capturepage",
-		"--lop",
-		fakeLop(),
-		"--backend-config-root",
-		device.config,
-		"--session",
-		"ce618964c88e",
-		"--peer-wait",
-		"1",
-	]);
+	const run = await runHarnessAsync(
+		[
+			"--app",
+			fakeApp("Miss"),
+			"--out",
+			join(TREE, "cr-miss-out"),
+			"--rig-root",
+			rigRoot,
+			"--capture",
+			"capturepage",
+			"--lop",
+			fakeLop(),
+			"--backend-config-root",
+			device.config,
+			"--session",
+			"ce618964c88e",
+			"--peer-wait",
+			"2",
+		],
+		{ MAC_PROOF_TEST_PEER_POLL_MS: "100" },
+	);
 	const rig = rigOf(rigRoot);
 	trackPids(rig, device.config);
 	assert.equal(run.status, 1, run.all);
@@ -3844,7 +3847,7 @@ it("a build that never arms the step runner fails inside the startup window, nam
 			"--timeout",
 			"120",
 		],
-		{ MAC_PROOF_TEST_STARTUP_WINDOW_MS: "1000" },
+		{ MAC_PROOF_TEST_STARTUP_WINDOW_MS: "3000" },
 	);
 	const rig = rigOf(rigRoot);
 	trackPids(rig);

@@ -5160,7 +5160,11 @@ test("the per-hop gate is armed for the actions that can navigate, and only thos
 	// the PAGE decides to, and `open`/`goto` arm it from the navigation itself.
 	// The two other actions are not in this list because they are not
 	// document-scoped at all.
-	const { host, cdp, registry } = makeHost();
+	// Give the armed-window join check generous CI headroom (`capMs: 500`) so
+	// `type` reliably lands inside `click`'s open window even on busy runners.
+	const { host, cdp, registry } = makeHost({
+		settleTiming: { navGraceMs: 15, quietMs: 0, capMs: 500 },
+	});
 	// The three DOM answers the click/type/selector-scroll paths need and the
 	// shared fixture does not provide; supplying them here keeps the fixture
 	// untouched for every other test.

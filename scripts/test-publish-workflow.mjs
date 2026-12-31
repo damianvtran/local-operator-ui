@@ -1311,6 +1311,16 @@ test("release builds restore shared main caches read-only (zero dead tag-scoped 
 					`${jobId} setup-node must not use built-in cache: pnpm on release tags`,
 				);
 			}
+			if (
+				s.uses === "./.github/actions/electron-runtime" &&
+				s.with?.phase === "prepare"
+			) {
+				assert.equal(
+					String(s.with["read-only"]),
+					"true",
+					`${jobId} step '${s.name}' must pass read-only: 'true' so workflow_dispatch from main cannot poison shared dual-arch Electron caches`,
+				);
+			}
 		}
 	}
 });
