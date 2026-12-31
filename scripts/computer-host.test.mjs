@@ -29,6 +29,7 @@ import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import * as esbuild from "esbuild";
+import { enOnlyCataloguesPlugin } from "./test-bundle-plugins.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = resolve(__dirname, "..");
@@ -103,6 +104,7 @@ async function loadModules() {
 				format: "esm",
 				platform: "node",
 				packages: "external",
+				plugins: [enOnlyCataloguesPlugin()],
 			});
 
 			const shared = await import(pathToFileURL(sharedOut).href);
@@ -7045,6 +7047,9 @@ process.on("SIGTERM", () => { clearInterval(keepalive); process.exit(0); });
 		liveFlushDrainMs: options.liveFlushDrainMs ?? 600,
 		...(options.voiceVerifyingWatchdogMs !== undefined
 			? { voiceVerifyingWatchdogMs: options.voiceVerifyingWatchdogMs }
+			: {}),
+		...(options.voiceWatchdogScheduler !== undefined
+			? { voiceWatchdogScheduler: options.voiceWatchdogScheduler }
 			: {}),
 		...(options.assistantReplyTimeoutMs !== undefined
 			? { assistantReplyTimeoutMs: options.assistantReplyTimeoutMs }
@@ -21420,41 +21425,90 @@ test("Voice HUD watchdog: Electron and Swift verifying watchdogs sit strictly ab
 });
 
 test("Voice HUD watchdog: 15 s of silence after verifying never posts a listening cue, and transcript.admitted still lands working", async () => {
-	await withRoutedMic(async (h) => {
-		const binding = "synthetic-watchdog-envelope";
-		const conn = await h.startLive(binding);
-		conn.sendJson({ type: "status", state: "verifying", episode_id: 31 });
-		await waitUntil(
-			() => h.cues().includes("verifying"),
-			3_000,
-			"verifying cue",
-		);
-		// 15 s sits well past the old 10 s watchdog and inside the server envelope.
-		await new Promise((r) => setTimeout(r, 15_000));
-		assert.deepEqual(
-			h.cues(),
-			["verifying"],
-			"the watchdog must not reset the HUD mid-admission",
-		);
-		assert.equal(h.manager.getVoiceLockLiveState().cue, "verifying");
-		conn.sendJson({
-			type: "transcript.admitted",
-			episode_id: 31,
-			segment_seq: 1,
-			text: "go to the general channel",
-			admission: { admitted: true, assistant_reply: "Opened #general." },
-		});
-		await waitUntil(
-			() => h.cues().includes("working"),
-			5_000,
-			"working cue for the admitted turn",
-		);
-		assert.equal(
-			h.cues().includes("listening"),
-			false,
-			"no listening cue was ever relayed for this press",
-		);
-	});
+	// Drive the real default 35 s watchdog through an injected virtual scheduler
+	// so the 15 s silence envelope is verified deterministically without sleeping
+	// 15 s of wall clock.
+	let virtualNow = 0;
+	let nextId = 1;
+	const scheduled = new Map();
+	const voiceWatchdogScheduler = {
+		setTimeout(fn, delayMs) {
+			const handle = { id: nextId++, unref() {} };
+			scheduled.set(handle, {
+				fn,
+				delayMs,
+				dueAt: virtualNow + delayMs,
+				cleared: false,
+			});
+			return handle;
+		},
+		clearTimeout(handle) {
+			const entry = scheduled.get(handle);
+			if (entry) {
+				entry.cleared = true;
+				scheduled.delete(handle);
+			}
+		},
+	};
+	const advanceWatchdogClock = (ms) => {
+		virtualNow += ms;
+		for (const [handle, entry] of [...scheduled.entries()]) {
+			if (!entry.cleared && entry.dueAt <= virtualNow) {
+				scheduled.delete(handle);
+				entry.fn();
+			}
+		}
+	};
+	await withRoutedMic(
+		async (h) => {
+			const binding = "synthetic-watchdog-envelope";
+			const conn = await h.startLive(binding);
+			conn.sendJson({ type: "status", state: "verifying", episode_id: 31 });
+			await waitUntil(
+				() => h.cues().includes("verifying"),
+				3_000,
+				"verifying cue",
+			);
+			const armed = [...scheduled.values()];
+			assert.equal(armed.length, 1, "verifying armed one watchdog timer");
+			assert.ok(
+				armed[0].delayMs > 15_000,
+				`default watchdog delay (${armed[0].delayMs} ms) must exceed 15 s`,
+			);
+			// 15 s sits well past the old 10 s watchdog and inside the server envelope.
+			advanceWatchdogClock(15_000);
+			assert.deepEqual(
+				h.cues(),
+				["verifying"],
+				"the watchdog must not reset the HUD mid-admission",
+			);
+			assert.equal(h.manager.getVoiceLockLiveState().cue, "verifying");
+			conn.sendJson({
+				type: "transcript.admitted",
+				episode_id: 31,
+				segment_seq: 1,
+				text: "go to the general channel",
+				admission: { admitted: true, assistant_reply: "Opened #general." },
+			});
+			await waitUntil(
+				() => h.cues().includes("working"),
+				5_000,
+				"working cue for the admitted turn",
+			);
+			assert.equal(
+				scheduled.size,
+				0,
+				"transcript.admitted cancelled the verifying watchdog timer",
+			);
+			assert.equal(
+				h.cues().includes("listening"),
+				false,
+				"no listening cue was ever relayed for this press",
+			);
+		},
+		true,
+		{ voiceWatchdogScheduler },
+	);
 });
 
 test("Live voice: filtered_bystander after a visible verifying cue posts the refused note with a stable code, still relays listening, and never spams", async () => {

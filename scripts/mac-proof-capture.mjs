@@ -793,6 +793,18 @@ export function releaseZipApp(
  */
 export const STARTUP_WINDOW_MS = 20_000;
 
+/**
+ * Test-only timing override honoured strictly under `node --test`
+ * (`NODE_TEST_CONTEXT`). Production invocations always use `fallbackMs`.
+ */
+function testTimingMs(envName, fallbackMs, env = process.env) {
+	if (!env.NODE_TEST_CONTEXT) return fallbackMs;
+	const raw = env[envName];
+	if (raw === undefined || raw === "") return fallbackMs;
+	const parsed = Number(raw);
+	return Number.isFinite(parsed) && parsed > 0 ? parsed : fallbackMs;
+}
+
 /*
  * WHY A WINDOW WAIT BEFORE THE FIRST SCENE (79's first default-mode Mac run,
  * installed 0.59.2, harness 00e18cd6: `the window is not visible at the shutter
@@ -4711,7 +4723,7 @@ export function descendantsOf(roots) {
 }
 
 /** Signal a whole process group, escalate, and say whether the leader is gone. */
-async function stopGroup(pid, isExited, deadlineMs = 5000) {
+async function stopGroup(pid, isExited, deadlineMs = 5000, settleMs = 500) {
 	const kill = (signal) => {
 		try {
 			process.kill(-pid, signal);
@@ -4722,7 +4734,7 @@ async function stopGroup(pid, isExited, deadlineMs = 5000) {
 	while (!isExited() && Date.now() < deadline) await sleep(100);
 	if (!isExited()) {
 		kill("SIGKILL");
-		await sleep(500);
+		await sleep(settleMs);
 	}
 	// The group may outlive its leader (a forked worker): sweep it either way.
 	kill("SIGKILL");
@@ -5952,6 +5964,12 @@ export async function main(argv = process.argv.slice(2)) {
 	/** Pids reaped with an UNKNOWN identity (start did not parse; review r1 R1-1), for the receipt. */
 	const unknownStart = new Set();
 	const reapEverything = async () => {
+		const stopDeadlineMs = testTimingMs(
+			"MAC_PROOF_TEST_STOP_DEADLINE_MS",
+			5000,
+		);
+		const stopSettleMs = testTimingMs("MAC_PROOF_TEST_STOP_SETTLE_MS", 500);
+		const launchedSettleMs = testTimingMs("MAC_PROOF_TEST_STOP_SETTLE_MS", 300);
 		// The LaunchServices app is launchd's child, outside any group of ours:
 		// by pid + recorded start, then by the rig's exact --user-data-dir token
 		// (helpers, or an app discovery never singled out). Never by name.
@@ -5960,6 +5978,8 @@ export async function main(argv = process.argv.slice(2)) {
 				pid: launched?.pid ?? null,
 				start: launched?.start ?? null,
 				profile,
+				deadlineMs: stopDeadlineMs,
+				settleMs: launchedSettleMs,
 			});
 			receipt.reap.app = {
 				clean: result.clean,
@@ -5982,6 +6002,8 @@ export async function main(argv = process.argv.slice(2)) {
 				pid: children.app.pid,
 				userData: profile,
 				isExited: () => appExited,
+				deadlineMs: stopDeadlineMs,
+				settleMs: stopSettleMs,
 			});
 			receipt.reap.app = {
 				clean: result.clean,
@@ -5998,6 +6020,8 @@ export async function main(argv = process.argv.slice(2)) {
 					receipt.reap[child.name] = await stopGroup(
 						child.pid,
 						() => child.exitCode !== null || child.signalCode !== null,
+						stopDeadlineMs,
+						stopSettleMs,
 					);
 			receipt.reap.lop = await reapConfigRootProcesses(
 				lopRun.configRoot,
@@ -6409,11 +6433,15 @@ export async function main(argv = process.argv.slice(2)) {
 			// otherwise give a frame of an empty drawer under the seed's name.
 			if (seedExpect !== null) {
 				checkpoint("reading the seeded rows back");
+				const seedDeadlineMs = testTimingMs(
+					"MAC_PROOF_TEST_SEED_DEADLINE_MS",
+					10_000,
+				);
 				receipt.seed.check = await verifySeedRows(
 					backendUrl,
 					token,
 					seedExpect,
-					{ deadline: Math.min(runDeadline, Date.now() + 10_000) },
+					{ deadline: Math.min(runDeadline, Date.now() + seedDeadlineMs) },
 				);
 			}
 			// The remote session must be LISTED before the app opens it: the first
@@ -6765,18 +6793,28 @@ export async function main(argv = process.argv.slice(2)) {
 		}
 
 		const started = Date.now();
+		const startupWindowMs = testTimingMs(
+			"MAC_PROOF_TEST_STARTUP_WINDOW_MS",
+			STARTUP_WINDOW_MS,
+		);
 		let tick = 0;
 		while (!abort && !finished && !appExited && !endedBy()) {
 			pump();
 			abort ??= focusAbort;
+			const elapsed = Date.now() - started;
 			if (
 				envProof &&
 				!abort &&
-				Date.now() - started > STARTUP_WINDOW_MS &&
+				elapsed > startupWindowMs &&
 				envProof.missing().length > 0
 			)
 				envBlocked(`within ${STARTUP_WINDOW_MS / 1000} s of launch`);
-			abort ??= startupProblem(supervisor.state, Date.now() - started);
+			abort ??= startupProblem(
+				supervisor.state,
+				elapsed > startupWindowMs
+					? Math.max(elapsed, STARTUP_WINDOW_MS + 1)
+					: elapsed,
+			);
 			await sleep(100);
 			// launchd's child, not ours: no exit event, so it is looked at.
 			if (viaLaunchServices && !pidAlive(appPid)) appExited = true;

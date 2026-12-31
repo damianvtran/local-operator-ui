@@ -448,8 +448,12 @@ export interface ActionSettleHandle {
  * Arm the wait on a real view. Call BEFORE the dispatch (see `ActionSettle`),
  * `wait()` after it, `dispose()` on every path out.
  */
-export function watchAction(contents: SettleContents): ActionSettleHandle {
+export function watchAction(
+	contents: SettleContents,
+	timing: ActionSettleTiming = ACTION_SETTLE_TIMING,
+): ActionSettleHandle {
 	const machine = new ActionSettle({
+		timing,
 		now: () => performance.now(),
 		setTimer: (fn, ms) => {
 			const timer = setTimeout(fn, ms);

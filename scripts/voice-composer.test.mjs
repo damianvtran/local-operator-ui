@@ -3,6 +3,7 @@ import { unlink, writeFile } from "node:fs/promises";
 import { after, afterEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 /*
  * SESSION VOICE IN THE COMPOSER (design spec `voice-composer/SPEC.md`).
@@ -253,7 +254,8 @@ const bundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
-	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	jsx: "automatic",
 	alias: {
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,

@@ -645,13 +645,18 @@ function harnessEnv(env = {}) {
 		NODE_OPTIONS: "--max-old-space-size=64",
 		ELECTRON_RUN_AS_NODE: "1",
 		LOCAL_OPERATOR_FAKE_LEAK: "leak-me",
+		// Forward NODE_TEST_CONTEXT and short test-only teardown bounds on fake
+		// harnesses so wedged-app escalation and normal stops do not spend 5 s /
+		// 1 s of real wall clock per E2E case (ignored outside NODE_TEST_CONTEXT).
+		NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT ?? "child",
+		MAC_PROOF_TEST_STOP_DEADLINE_MS: "600",
+		MAC_PROOF_TEST_STOP_SETTLE_MS: "50",
 		// On a Mac the harness launches through LaunchServices; a suite run there
 		// must never hand its FAKE bundles to the operator's LaunchServices, so the
 		// cases keep the direct spawn unless they pass the fake LS seam.
 		...(process.platform === "darwin"
 			? {
 					[TEST_LAUNCH_ENV]: "direct",
-					NODE_TEST_CONTEXT: process.env.NODE_TEST_CONTEXT ?? "child",
 					// The seam is honoured only for an app under the HARNESS's
 					// os.tmpdir() (review S3); the fixtures live under this one's.
 					TMPDIR: os.tmpdir(),
@@ -721,7 +726,7 @@ function runHarnessAsync(args, env = {}) {
  * the extra process load modest (each run is ~5 node processes) on a CI
  * runner that is already running other test files beside this one.
  */
-const E2E_CONCURRENCY = 4;
+const E2E_CONCURRENCY = 8;
 const e2eCases = [];
 function it(...args) {
 	e2eCases.push(args);
@@ -3292,7 +3297,7 @@ it("config-root: a session that never shows as remote fails the run before the a
 		"--session",
 		"ce618964c88e",
 		"--peer-wait",
-		"4",
+		"1",
 	]);
 	const rig = rigOf(rigRoot);
 	trackPids(rig, device.config);
@@ -3824,20 +3829,23 @@ it("a build that never arms the step runner fails inside the startup window, nam
 	const app = fakeApp("PreS1", { noScript: true });
 	const rigRoot = join(TREE, "pre-s1-rig");
 	const started = Date.now();
-	const run = await runHarnessAsync([
-		"--app",
-		app,
-		"--out",
-		join(TREE, "pre-s1-out"),
-		"--rig-root",
-		rigRoot,
-		"--capture",
-		"capturepage",
-		"--lop",
-		fakeLop(),
-		"--timeout",
-		"120",
-	]);
+	const run = await runHarnessAsync(
+		[
+			"--app",
+			app,
+			"--out",
+			join(TREE, "pre-s1-out"),
+			"--rig-root",
+			rigRoot,
+			"--capture",
+			"capturepage",
+			"--lop",
+			fakeLop(),
+			"--timeout",
+			"120",
+		],
+		{ MAC_PROOF_TEST_STARTUP_WINDOW_MS: "1000" },
+	);
 	const rig = rigOf(rigRoot);
 	trackPids(rig);
 	assert.equal(run.status, 1, run.all);
@@ -4165,24 +4173,27 @@ it(
 it("--seed whose rows the daemon does not read back is BLOCKED (exit 3) before any app launches", async () => {
 	const rigRoot = join(TREE, "seed-blocked-rig");
 	const out = join(TREE, "seed-blocked-out");
-	const run = await runHarnessAsync([
-		"--app",
-		fakeApp("SeedBlocked"),
-		"--out",
-		out,
-		"--rig-root",
-		rigRoot,
-		"--capture",
-		"capturepage",
-		"--lop",
-		fakeLop({ dropSeed: true }),
-		"--seed",
-		"ask-command",
-		"--scene",
-		"asks",
-		"--theme",
-		"dark",
-	]);
+	const run = await runHarnessAsync(
+		[
+			"--app",
+			fakeApp("SeedBlocked"),
+			"--out",
+			out,
+			"--rig-root",
+			rigRoot,
+			"--capture",
+			"capturepage",
+			"--lop",
+			fakeLop({ dropSeed: true }),
+			"--seed",
+			"ask-command",
+			"--scene",
+			"asks",
+			"--theme",
+			"dark",
+		],
+		{ MAC_PROOF_TEST_SEED_DEADLINE_MS: "1000" },
+	);
 	const rig = rigOf(rigRoot);
 	trackPids(rig);
 	assert.equal(run.status, 3, run.all);

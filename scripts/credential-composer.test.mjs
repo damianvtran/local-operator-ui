@@ -4,6 +4,7 @@ import { createServer } from "node:http";
 import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 /*
  * THE COMPOSER'S OWN CREDENTIAL WIRING, driven through the SHIPPED component.
@@ -342,7 +343,8 @@ const bundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
-	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	jsx: "automatic",
 	alias: {
 		"@shared": `${process.cwd()}/src/renderer/src/shared`,
@@ -429,28 +431,15 @@ const SEND_LABEL = "Send message";
 
 /** Let every pending query and effect settle inside act. */
 const settle = async () => {
-	for (let pass = 0; pass < 4; pass++) {
+	/*
+	 * Two microtask + macrotask turns flush React effects, TanStack Query
+	 * observers, and JSDOM's deferred `selectionchange` task (plus any
+	 * follow-up `setSelectionRange` written during that commit) without
+	 * paying 8 redundant timer ticks on every typed character.
+	 */
+	for (let pass = 0; pass < 2; pass++) {
 		await act(async () => {
 			await Promise.resolve();
-		});
-	}
-	/*
-	 * ONE MACROTASK TOO, and it is load-bearing rather than belt-and-braces:
-	 * jsdom delivers `selectionchange` from a QUEUED TASK (the same deferral its
-	 * own `SelectionImpl._associateRange` makes), so a selection this rig or the
-	 * component set is reported to React's `onSelect` after whatever else was
-	 * queued behind it. Left queued, the event lands after a LATER commit and is
-	 * read with that commit's render closure and the older range — a shape a
-	 * browser does not produce (its `select` fires synchronously inside
-	 * `setSelectionRange`), and one that closes a span the composer had just
-	 * opened.
-	 */
-	// Several, not one: every DOM write above queues its own selectionchange
-	// task, and a report that is still queued when the next keystroke is
-	// dispatched is delivered after THAT keystroke's commit — with the older
-	// range and the older render's props, a pair a browser never produces.
-	for (let pass = 0; pass < 8; pass++) {
-		await act(async () => {
 			await new Promise((resolve) => realSetTimeout(resolve, 0));
 			await new Promise((resolve) => setImmediate(resolve));
 		});

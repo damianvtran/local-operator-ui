@@ -601,6 +601,9 @@ export interface BrowserHostOptions {
 	 * (`view-presentation.ts`). Optional so test contexts without a keeper run
 	 * unchanged. */
 	liveness?: BrowserActionContext["liveness"];
+	/** Optional post-action settle timing override (defaults to
+	 * `ACTION_SETTLE_TIMING` in production). */
+	settleTiming?: BrowserActionContext["settleTiming"];
 	/** The clock and timer behind the agent presence overlay and the human/agent
 	 * arbiter. Defaults to the real ones; a test hands in a fake to drive holds
 	 * and idle timeouts without waiting for them. */
@@ -827,6 +830,7 @@ export class BrowserHost implements BrowserActionContext {
 	readonly downloads: BrowserActionContext["downloads"];
 	readonly recordingEncoder?: BrowserActionContext["recordingEncoder"];
 	readonly liveness?: BrowserActionContext["liveness"];
+	readonly settleTiming?: BrowserActionContext["settleTiming"];
 	/** `BrowserActionContext.presence`: what the actions tell the overlay. */
 	readonly presence: ActionPresence;
 	/** The per-tab protection windows; the registry owns them because the registry
@@ -916,6 +920,7 @@ export class BrowserHost implements BrowserActionContext {
 		this.downloads = options.downloads;
 		this.recordingEncoder = options.recordingEncoder;
 		this.liveness = options.liveness;
+		this.settleTiming = options.settleTiming;
 		this.log = options.log;
 		this.onChanged = options.onChanged;
 		// See the field's doc comment: an arrow in a class-property initialiser is
