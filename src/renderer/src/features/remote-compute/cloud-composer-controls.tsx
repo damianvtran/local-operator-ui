@@ -17,6 +17,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { providerBrandLabel } from "../chat/pickers/destination-pickers";
 import { PickerHost, type PickerOption } from "../chat/pickers/picker-host";
 import { effortDisplay } from "../chat/session-status/session-model";
 import {
@@ -32,7 +33,7 @@ type Picker = { kind: Choice; sessionId: string; anchor?: HTMLElement };
 type Change =
 	| { provider: string; modelId: string }
 	| { effort: string }
-	| { team: string };
+	| { team: string; teamSource?: "local" };
 const emptyDuration: CloudDuration = { banked: 0, startedAt: null };
 
 /** Only the turn edges need to repaint the clock. Token frames reuse its anchor. */
@@ -146,6 +147,9 @@ export function useCloudComposer(
 	useEffect(() => {
 		if (!pending) return;
 		if (confirmed || !running || sessionId !== pending.sessionId) {
+			// The team now exists remotely. Refresh before it can be selected
+			// again under the old local origin.
+			if (confirmed && "teamSource" in pending.change) void query.refetch();
 			request.current = null;
 			setPending(null);
 			return;
@@ -156,7 +160,7 @@ export function useCloudComposer(
 			showErrorToast(t("ui.chat.settings_intents.row_failed"));
 		}, 15000);
 		return () => clearTimeout(timeout);
-	}, [confirmed, running, sessionId, pending]);
+	}, [confirmed, running, sessionId, pending, query.refetch]);
 	useEffect(
 		() => () => {
 			request.current = null;
@@ -169,6 +173,8 @@ export function useCloudComposer(
 		const providers = new Set<string>();
 		if (active?.kind === "model") {
 			for (const model of query.data?.models ?? []) {
+				const vendor = providerBrandLabel(model.vendor);
+				const route = providerBrandLabel(model.provider);
 				providers.add(model.vendor);
 				options.push({
 					value: model.selector,
@@ -180,12 +186,9 @@ export function useCloudComposer(
 					keywords: [model.selector, model.vendor],
 					model: {
 						provider: model.vendor,
-						providerName:
-							model.provider === model.vendor
-								? model.vendor
-								: `${model.vendor} · ${model.provider}`,
+						providerName: route,
 					},
-					ariaContext: model.vendor,
+					ariaContext: vendor === route ? route : `${vendor} · ${route}`,
 				});
 			}
 		} else if (active?.kind === "effort") {
@@ -206,13 +209,20 @@ export function useCloudComposer(
 					value: row.name,
 					label: row.label,
 					description: row.description,
+					meta:
+						row.source === "local"
+							? t("ui.chat.device.label.this_device")
+							: t("ui.chat.cloud_session.row.name"),
 					current: row.name === team,
 					keywords: [row.name],
 				});
 		}
 		return {
 			options,
-			providers: Array.from(providers, (id) => ({ id, label: id })),
+			providers: Array.from(providers, (id) => ({
+				id,
+				label: providerBrandLabel(id),
+			})),
 		};
 	}, [active, query.data, selected, efforts, team, locale]);
 	const pick = async (value: string) => {
@@ -221,8 +231,17 @@ export function useCloudComposer(
 		close();
 		if (option.current) return;
 		let change: Change;
-		if (active.kind === "team") change = { team: value };
-		else if (active.kind === "effort") change = { effort: value };
+		if (active.kind === "team") {
+			const source = query.data?.teams.find(
+				(row) => row.name === value,
+			)?.source;
+			// Only the deliberate, origin-labelled local picker choice carries
+			// this signal. Neither detach nor opening the picker transfers data.
+			change =
+				source === "local"
+					? { team: value, teamSource: "local" }
+					: { team: value };
+		} else if (active.kind === "effort") change = { effort: value };
 		else {
 			const model = query.data?.models.find(
 				(candidate) => candidate.selector === value,

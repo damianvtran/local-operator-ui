@@ -342,8 +342,21 @@ test("cloud settings are one typed owner-scoped runner command, with no local pr
 			...command,
 		});
 	}
+	assert.deepEqual(
+		endpoint({ ...base, team: "selected", teamSource: "local" }).body,
+		{
+			request_id: requestId,
+			team: "selected",
+			team_source: "local",
+		},
+	);
 	for (const malformed of [
 		{},
+		{ teamSource: "local" },
+		{ team: "", teamSource: "local" },
+		{ team: "   ", teamSource: "local" },
+		{ team: "a", teamSource: "unknown" },
+		{ effort: "high", teamSource: "local" },
 		{ team: "a", effort: "high" },
 		{ provider: "", modelId: "x" },
 		{ modelId: "x" },

@@ -898,3 +898,13 @@ test("cloud settlement is additive once beside the authoritative model receipt o
 	for (const amountUsd of [undefined, "", "-0.1", "NaN", "0x42", "Infinity"])
 		assert.equal(m.withCloudCompute(unknown, { ...cost, amountUsd }), unknown);
 });
+
+test("cloud team origin is explicit, and same-name cloud rows always win", () => {
+	const local = { name: "private", source: "local" };
+	const cloud = { name: "private" };
+	const teamSource = (teams) =>
+		m.cloudSettings({ teams }).teams.map((row) => row.source);
+	assert.deepEqual(teamSource([local]), ["local"]);
+	assert.deepEqual(teamSource([local, cloud]), ["cloud"]);
+	assert.deepEqual(teamSource([cloud, local]), ["cloud"]);
+});

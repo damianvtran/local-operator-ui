@@ -30,7 +30,12 @@ export type CloudSettings = {
 		vendor: string;
 		efforts: string[];
 	}>;
-	teams: Array<{ name: string; label: string; description: string }>;
+	teams: Array<{
+		name: string;
+		label: string;
+		description: string;
+		source: "local" | "cloud";
+	}>;
 	degraded: boolean;
 };
 
@@ -38,7 +43,7 @@ export type CloudSettings = {
 export function cloudSettings(raw: unknown): CloudSettings {
 	const data = object(raw);
 	const models: CloudSettings["models"] = [];
-	const teams: CloudSettings["teams"] = [];
+	const teams = new Map<string, CloudSettings["teams"][number]>();
 	const ids = new Set<string>();
 	for (const item of Array.isArray(data.models) ? data.models : []) {
 		const row = object(item);
@@ -69,14 +74,22 @@ export function cloudSettings(raw: unknown): CloudSettings {
 	for (const item of Array.isArray(data.teams) ? data.teams : []) {
 		const row = object(item);
 		const name = text(row.name);
-		if (name)
-			teams.push({
-				name,
-				label: text(row.label) || name,
-				description: text(row.description),
-			});
+		const source = row.source === "local" ? "local" : "cloud";
+		// A matching team already on the runner always wins, independent of
+		// catalogue order. Never request a local transfer for that name.
+		if (!name || (source === "local" && teams.has(name))) continue;
+		teams.set(name, {
+			name,
+			source,
+			label: text(row.label) || name,
+			description: text(row.description),
+		});
 	}
-	return { models, teams, degraded: data.degraded === true };
+	return {
+		models,
+		teams: Array.from(teams.values()),
+		degraded: data.degraded === true,
+	};
 }
 
 export type CloudDuration = { banked: number; startedAt: number | null };

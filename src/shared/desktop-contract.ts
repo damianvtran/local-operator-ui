@@ -6311,6 +6311,7 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			modelId: z.string().min(1).max(512).optional(),
 			effort: z.string().min(1).max(64).optional(),
 			team: z.string().max(256).optional(),
+			teamSource: z.literal("local").optional(),
 		})
 		.strict(),
 	z
@@ -7391,8 +7392,9 @@ export const desktopRequestSchema = desktopRequestUnion.superRefine(
 		if (request.op === "cloud_sessions.set_settings") {
 			// Exactly one runner command. Model selection can carry the effort
 			// atomically. The empty team string is an explicit detach.
-			const { provider, modelId, effort, team } = request;
+			const { provider, modelId, effort, team, teamSource } = request;
 			if (
+				(teamSource !== undefined && !team?.trim()) ||
 				(provider !== undefined) !== (modelId !== undefined) ||
 				(team !== undefined) === (modelId !== undefined || effort !== undefined)
 			) {
@@ -12517,8 +12519,8 @@ export function desktopEndpoint(request: DesktopRequest): {
 			};
 		case "cloud_sessions.settings":
 		case "cloud_sessions.set_settings": {
-			// Always use the owner-scoped daemon. Do not ship a local team
-			// definition or provider credentials to the remote runner.
+			// Only the daemon can resolve an explicitly selected local team.
+			// The renderer supplies a name and origin, never profiles or credentials.
 			const path = `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/settings`;
 			if (request.op === "cloud_sessions.settings")
 				return { path, method: "GET" };
@@ -12532,6 +12534,7 @@ export function desktopEndpoint(request: DesktopRequest): {
 						: {}),
 					...(request.effort ? { effort: request.effort } : {}),
 					...(request.team !== undefined ? { team: request.team } : {}),
+					...(request.teamSource ? { team_source: request.teamSource } : {}),
 				},
 			};
 		}
