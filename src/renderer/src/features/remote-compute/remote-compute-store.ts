@@ -76,7 +76,12 @@ import {
 	resetCloudAccess,
 	useCanonicalSessionsStore,
 } from "@shared/store/canonical-sessions-store";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import {
+	type MutateOptions,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
 import { useLayoutEffect } from "react";
 import type { DesktopRequest } from "../../../../shared/desktop-contract";
 import { runSwitchComputeModeAndWake } from "./cloud-compute-model";
@@ -959,37 +964,97 @@ export function useCloudSessionFiles(
 	);
 }
 
-/** A mutation can be queued by React Query or continue from a PATCH into a
- * wake. Bind both dispatch and settlement to the generation of the UI action. */
-function useCloudAction() {
+/** React Query can replace a pending mutation's options on render. Carry the
+ * invoking generation in its immutable variables, not the observer's latest
+ * closure. A write (especially PATCH followed by wake) is never auto-replayed. */
+function useCloudAction<Input, Result>(
+	run: (
+		input: Input,
+		request: (request: DesktopRequest) => Promise<unknown>,
+		current: () => boolean,
+	) => Promise<Result>,
+	invalidateOnFailure = false,
+) {
+	const client = useQueryClient();
+	const { accountId, token } = useObservedRadientAuthority();
 	const generation = useCanonicalSessionsStore((s) => s.cloudAccessGeneration);
-	const current = () => {
+	const current = (issued: number | null) => {
 		const state = useCanonicalSessionsStore.getState();
 		return (
-			state.cloudCatalogueEnabled && state.cloudAccessGeneration === generation
+			!!accountId &&
+			state.cloudCatalogueEnabled &&
+			state.cloudAccessGeneration === issued &&
+			state.cloudCatalogueOwner === token &&
+			radientAuthoritySnapshot(client) === token
 		);
 	};
-	const request = async (input: DesktopRequest) => {
-		if (!current()) throw new CloudRefusal({ status: 403 });
-		const result = await cloudCall(input);
-		if (!current()) throw new CloudRefusal({ status: 403 });
-		return result;
+	const bind = (input: Input) => ({
+		input,
+		issued: current(generation) ? generation : null,
+	});
+	type Call = ReturnType<typeof bind>;
+	const mutation = useMutation({
+		mutationKey: [...cloudKeys.sessions, "write", generation, token],
+		retry: false,
+		mutationFn: async ({ input, issued }: Call) => {
+			const check = () => {
+				if (!current(issued)) throw new CloudRefusal({ status: 403 });
+			};
+			const request = async (step: DesktopRequest) => {
+				check();
+				const result = await cloudCall(step);
+				check();
+				return result;
+			};
+			const result = await run(input, request, () => current(issued));
+			check();
+			return result;
+		},
+		onSettled: (_result, error, call) => {
+			if (current(call.issued) && (!error || invalidateOnFailure))
+				invalidateCloudData(client);
+		},
+	});
+	type Callbacks = MutateOptions<Result, Error, Input>;
+	const callbacks = (
+		options?: Callbacks,
+	): MutateOptions<Result, Error, Call> | undefined =>
+		options && {
+			onSuccess: (data, call, context) => {
+				if (current(call.issued))
+					options.onSuccess?.(data, call.input, context);
+			},
+			onError: (error, call, context) => {
+				if (current(call.issued)) options.onError?.(error, call.input, context);
+			},
+			onSettled: (data, error, call, context) => {
+				if (current(call.issued))
+					options.onSettled?.(data, error, call.input, context);
+			},
+		};
+	return {
+		...mutation,
+		variables: mutation.variables?.input,
+		mutate: (input: Input, options?: Callbacks) =>
+			mutation.mutate(bind(input), callbacks(options)),
+		mutateAsync: (input: Input, options?: Callbacks) =>
+			mutation.mutateAsync(bind(input), callbacks(options)),
 	};
-	return { current, request };
 }
 
 export function useCloudSessionPatch() {
-	const queryClient = useQueryClient();
-	const action = useCloudAction();
-	return useMutation({
-		mutationFn: async (vars: {
-			sessionId: string;
-			pinned?: boolean;
-			title?: string;
-			computeMode?: CloudComputeMode;
-			idleTimeoutSeconds?: number;
-		}) =>
-			action.request({
+	return useCloudAction(
+		(
+			vars: {
+				sessionId: string;
+				pinned?: boolean;
+				title?: string;
+				computeMode?: CloudComputeMode;
+				idleTimeoutSeconds?: number;
+			},
+			request,
+		) =>
+			request({
 				op: "cloud_sessions.patch",
 				sessionId: vars.sessionId,
 				...(vars.pinned !== undefined ? { pinned: vars.pinned } : {}),
@@ -999,95 +1064,67 @@ export function useCloudSessionPatch() {
 					? { idleTimeoutSeconds: vars.idleTimeoutSeconds }
 					: {}),
 			}),
-		onSuccess: () => {
-			if (action.current()) invalidateCloudData(queryClient);
-		},
-	});
+	);
 }
 
 export function useCloudSessionWake() {
-	const queryClient = useQueryClient();
-	const action = useCloudAction();
-	return useMutation({
-		mutationFn: async (sessionId: string) =>
-			action.request({ op: "cloud_sessions.wake", sessionId }),
-		onSuccess: () => {
-			if (action.current()) invalidateCloudData(queryClient);
-		},
-	});
+	return useCloudAction((sessionId: string, request) =>
+		request({ op: "cloud_sessions.wake", sessionId }),
+	);
 }
 
 export function useCloudSessionStop() {
-	const queryClient = useQueryClient();
-	const action = useCloudAction();
-	return useMutation({
-		mutationFn: async (vars: {
-			sessionId: string;
-			mode: "interrupt" | "hibernate";
-		}) =>
-			action.request({
+	return useCloudAction(
+		(vars: { sessionId: string; mode: "interrupt" | "hibernate" }, request) =>
+			request({
 				op: "cloud_sessions.stop",
 				sessionId: vars.sessionId,
 				mode: vars.mode,
 			}),
-		onSuccess: () => {
-			if (action.current()) invalidateCloudData(queryClient);
-		},
-	});
+	);
 }
 
-/**
- * Switch to Faster (`Compute speed on next wake` on asleep sessions): PATCH
- * `{compute_mode}` first, then `/wake` only when still sleeping. A 409 from PATCH
- * refetches quietly and never calls `/wake`.
- */
+/** Switch to Faster: PATCH first, then wake only when still sleeping. */
 export function useCloudSwitchComputeMode() {
-	const queryClient = useQueryClient();
-	const action = useCloudAction();
-	return useMutation({
-		mutationFn: async (vars: {
-			sessionId: string;
-			targetMode: CloudComputeMode;
-			currentStatus?: string | null;
-			wakeNow?: boolean;
-		}) =>
+	const client = useQueryClient();
+	return useCloudAction(
+		(
+			vars: {
+				sessionId: string;
+				targetMode: CloudComputeMode;
+				currentStatus?: string | null;
+				wakeNow?: boolean;
+			},
+			request,
+			current,
+		) =>
 			runSwitchComputeModeAndWake({
 				wakeNow: vars.wakeNow,
 				sessionId: vars.sessionId,
 				targetMode: vars.targetMode,
 				currentStatus: vars.currentStatus ?? null,
-				patch: (a) => action.request({ op: "cloud_sessions.patch", ...a }),
-				wake: (a) => action.request({ op: "cloud_sessions.wake", ...a }),
-				refetch: async () => {
-					if (action.current())
-						await queryClient.refetchQueries({ queryKey: cloudKeys.sessions });
-				},
+				patch: (a) => request({ op: "cloud_sessions.patch", ...a }),
+				wake: (a) => request({ op: "cloud_sessions.wake", ...a }),
+				refetch: () =>
+					current() && client.refetchQueries({ queryKey: cloudKeys.sessions }),
 			}),
-		onSettled: () => {
-			if (action.current()) invalidateCloudData(queryClient);
-		},
-	});
+		true,
+	);
 }
 
 export function useCloudSessionUpload() {
-	const queryClient = useQueryClient();
-	const action = useCloudAction();
-	return useMutation({
-		mutationFn: async (vars: {
-			sessionId: string;
-			path: string;
-			contentBase64: string;
-		}) =>
-			action.request({
+	return useCloudAction(
+		(
+			vars: { sessionId: string; path: string; contentBase64: string },
+			request,
+		) =>
+			request({
 				op: "cloud_sessions.upload",
 				sessionId: vars.sessionId,
 				path: vars.path,
 				contentBase64: vars.contentBase64,
 			}),
-		onSuccess: () => {
-			if (action.current()) invalidateCloudData(queryClient);
-		},
-	});
+	);
 }
 
 export async function requestCloudDownloadUrl(

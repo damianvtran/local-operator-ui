@@ -41,7 +41,9 @@ const bundle = await build({
 			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
 			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
 			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
-			'export { useCloudCatalogueSync, cloudKeys, useCloudSessionDetail, useCloudSessionFiles, useCloudSwitchComputeMode } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
+			'export { useCloudCatalogueSync, cloudKeys, useCloudSessionDetail, useCloudSessionFiles, useCloudSwitchComputeMode, useCloudSessionPatch, useCloudSessionWake, useCloudSessionUpload, useCloudSessionStop } from "./src/renderer/src/features/remote-compute/remote-compute-store";',
+			'export { defaultQueryOptions } from "./src/renderer/src/shared/api/query-client";',
+			'export { commissionAccountRead } from "./src/renderer/src/shared/hooks/use-radient-user-query";',
 			'export { radientUserKeys, beginRadientAuthorityTransition, beginRadientAuthoritySignOut, settleRadientAuthority, radientAuthorityEpoch } from "./src/renderer/src/shared/hooks/radient-account-authority";',
 		].join("\n"),
 		resolveDir: process.cwd(),
@@ -145,7 +147,12 @@ async function mountCatalogue(t, list, probe) {
 		"@tanstack/react-query"
 	);
 	const client = new QueryClient({
-		defaultOptions: { queries: { gcTime: 0 }, mutations: { gcTime: 0 } },
+		// Only shorten retention for teardown. In particular, keep the shipped
+		// retry policy: a bare test client never exercises the second dispatch.
+		defaultOptions: {
+			queries: { ...m.defaultQueryOptions.queries, gcTime: 0 },
+			mutations: { ...m.defaultQueryOptions.mutations, gcTime: 0 },
+		},
 	});
 	// The app's profile observer lives as long as the sidebar. Don't garbage
 	// collect its synthetic answer while the loopback request is in flight.
@@ -599,32 +606,121 @@ test("the detail and file hooks discard private values on 403 even if a retry th
 	}
 });
 
-test("switching accounts between compute PATCH and wake cannot start a workspace", async (t) => {
-	let mutation;
-	const { signIn, store } = await mountCatalogue(
+const switchInput = {
+	sessionId: "active",
+	targetMode: "fast",
+	wakeNow: true,
+	currentStatus: "sleeping",
+};
+
+async function mountCloudActions(t) {
+	let actions;
+	const { client, store } = await mountCatalogue(
 		t,
 		() => ({ body: { sessions: [{ session_id: "active" }] } }),
 		() => {
-			mutation = m.useCloudSwitchComputeMode();
+			actions = {
+				switch: m.useCloudSwitchComputeMode(),
+				patch: m.useCloudSessionPatch(),
+				wake: m.useCloudSessionWake(),
+				stop: m.useCloudSessionStop(),
+				upload: m.useCloudSessionUpload(),
+			};
 		},
 	);
 	await eventually(() => store.getState().cloudSummaries["cloud:active"]);
-	const actions = [];
+	async function changeAccount(id) {
+		await m.commissionAccountRead(client);
+		m.settleRadientAuthority(client, m.radientAuthorityEpoch(client), id);
+		client.setQueryData(m.radientUserKeys.user(), { account: { id } });
+		await eventually(() => store.getState().cloudSummaries["cloud:active"]);
+	}
+	return { actions: () => actions, changeAccount, client };
+}
+
+for (const bStatus of [200, 403]) {
+	test(`held compute PATCH cannot retry or wake as B (B would return ${bStatus})`, async (t) => {
+		const { actions, changeAccount } = await mountCloudActions(t);
+		const writes = [];
+		const held = Promise.withResolvers();
+		const release = Promise.withResolvers();
+		t.after(() => release.resolve());
+		let account = "a";
+		currentHandler = async ({ method }) => {
+			if (method === "GET")
+				return { body: { sessions: [{ session_id: "active" }] } };
+			writes.push(`${account}:${method}`);
+			if (account === "b")
+				return { status: bStatus, body: { ok: bStatus === 200 } };
+			held.resolve();
+			await release.promise;
+			return { body: { ok: true } };
+		};
+		const pending = actions().switch.mutateAsync(switchInput);
+		await Promise.race([
+			held.promise,
+			pending.then(() => assert.fail("expected held PATCH")),
+		]);
+		account = "b";
+		await changeAccount("b");
+		release.resolve();
+		const outcome = await Promise.allSettled([pending]);
+		assert.deepEqual(writes, ["a:PATCH"]);
+		assert.equal(outcome[0].status, "rejected");
+	});
+}
+
+test("Cloud actions use the invoking generation even before their first dispatch", async (t) => {
+	const { actions, changeAccount } = await mountCloudActions(t);
+	const writes = [];
 	currentHandler = async ({ method }) => {
-		if (method === "GET") return { body: { sessions: [] } };
-		actions.push(method);
-		if (method === "PATCH") signIn("b");
+		if (method === "GET")
+			return { body: { sessions: [{ session_id: "active" }] } };
+		writes.push(method);
 		return { body: { ok: true } };
 	};
-	await assert.rejects(
-		mutation.mutateAsync({
+	const a = actions();
+	const pending = Promise.allSettled([
+		a.switch.mutateAsync(switchInput),
+		a.patch.mutateAsync({ sessionId: "active", title: "A only" }),
+		a.wake.mutateAsync("active"),
+		a.stop.mutateAsync({ sessionId: "active", mode: "interrupt" }),
+		a.upload.mutateAsync({
 			sessionId: "active",
-			targetMode: "fast",
-			wakeNow: true,
-			currentStatus: "sleeping",
+			path: "doc.txt",
+			contentBase64: "YQ==",
 		}),
-	);
-	assert.deepEqual(actions, ["PATCH"]);
+	]);
+	await changeAccount("b");
+	assert.ok((await pending).every((result) => result.status === "rejected"));
+	// Even a callback retained by an old pane cannot use the new observer.
+	await assert.rejects(a.wake.mutateAsync("active"));
+	assert.deepEqual(writes, []);
+	// A fresh B action still works after the stale attempts have retired.
+	assert.equal(await actions().switch.mutateAsync(switchInput), "woke");
+	assert.deepEqual(writes, ["PATCH", "POST"]);
+});
+
+test("Cloud mutation callbacks and retries stay on the originating credential", async (t) => {
+	const { actions, changeAccount } = await mountCloudActions(t);
+	const writes = [];
+	currentHandler = async ({ method }) => {
+		if (method === "GET")
+			return { body: { sessions: [{ session_id: "active" }] } };
+		writes.push(method);
+		return { status: 503, body: { error: { code: "capacity_unavailable" } } };
+	};
+	const old = actions().wake;
+	await changeAccount("a");
+	await assert.rejects(old.mutateAsync("active"));
+	assert.deepEqual(writes, []);
+	const result = Promise.withResolvers();
+	actions().wake.mutate("active", {
+		onSuccess: () => result.reject(new Error("unexpected success")),
+		onError: (error, id) => result.resolve([error.status, id]),
+	});
+	assert.deepEqual(await result.promise, [503, "active"]);
+	assert.deepEqual(writes, ["POST"]);
 });
 
 test("a list denial on the tail invalidates all private data before a same-account empty grant", async (t) => {
