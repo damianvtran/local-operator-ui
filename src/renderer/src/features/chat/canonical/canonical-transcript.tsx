@@ -319,7 +319,7 @@ import {
 } from "./media-job-model";
 import { attachedImageLabel, imageLabel, soundLabel } from "./media-label";
 import { jobResultMentionsOutput } from "./mentioned-files";
-import { forkEntryId } from "./message-actions";
+import { ACTION_ROW_REVEAL_CLASSES, forkEntryId } from "./message-actions";
 import { AnswerActionRow } from "./message-actions-row";
 import { isMusicGenTool } from "./music-gen-tool";
 import {
@@ -357,6 +357,7 @@ import {
 } from "./quote-toolkit";
 import { RadientCreditsGuidance } from "./radient-credits-guidance";
 import {
+	type ResponseStamp,
 	createResponseStampSelector,
 	responseStampTime,
 } from "./response-stamps";
@@ -2336,7 +2337,7 @@ const AssistantRow = memo(function AssistantRow({
 	closesTurn,
 	prominentProse = false,
 	answerRail,
-	showResponseStamp,
+	responseStamp,
 	foot = null,
 	closingLineSuppressed = false,
 	conversationId,
@@ -2364,7 +2365,7 @@ const AssistantRow = memo(function AssistantRow({
 	 * until the reader actually flips the switch.
 	 */
 	answerRail: boolean;
-	showResponseStamp: boolean;
+	responseStamp: ResponseStamp | undefined;
 	/** §E3's foot line data, on the row that closes the turn. */
 	foot?: TurnFoot | null;
 	/**
@@ -2490,7 +2491,7 @@ const AssistantRow = memo(function AssistantRow({
 		hasCaption && foot
 			? `${foot.durationS !== null ? t("ui.chat.canonical.transcript.worked_for", { duration: formatDuration(foot.durationS) }) : t("ui.chat.canonical.transcript.worked")} · ${t("ui.chat.canonical.fold.count.actions", { count: foot.actions })}`
 			: undefined;
-	const hasMetaLine = showResponseStamp || hasCaption;
+	const hasMetaLine = responseStamp !== undefined || hasCaption;
 	const gutterActions = quotable && !hasMetaLine;
 	const kind = closesTurn ? "answer" : final ? "response" : "commentary";
 	const hasInlineUi = Boolean(inserts?.length);
@@ -2788,11 +2789,20 @@ const AssistantRow = memo(function AssistantRow({
 								entryId={entryId}
 							/>
 						)}
-						{showResponseStamp && (
+						{responseStamp && (
 							<TurnTimestamp
 								timestamp={record.ts}
 								scope="answer"
-								className="min-w-0 shrink truncate"
+								className={cn(
+									"min-w-0 shrink truncate",
+									// Only borrow the reveal when the adjacent buttons
+									// provide a keyboard path to this same footer.
+									responseStamp === "reveal" &&
+										quotable &&
+										!hasInlineUi &&
+										!refused &&
+										ACTION_ROW_REVEAL_CLASSES,
+								)}
 							/>
 						)}
 					</span>
@@ -4703,7 +4713,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	 * bug #490 fixed (`bash  … {"text": 200…` drawn as if it were the command).
 	 */
 	answerRail = false,
-	showResponseStamp = false,
+	responseStamp,
 	foot = null,
 	closingLineSuppressed = false,
 	labelPending = false,
@@ -4753,7 +4763,7 @@ const TranscriptRow = memo(function TranscriptRow({
 	 * memoised, and the value changes only when the reader flips the switch.
 	 */
 	answerRail?: boolean;
-	showResponseStamp?: boolean;
+	responseStamp?: ResponseStamp;
 	/** The turn's own foot line, on the row that closes it (§E3). */
 	foot?: TurnFoot | null;
 	/** The run above carries a bar; see `AssistantRow`'s copy of this prop. */
@@ -4926,7 +4936,7 @@ const TranscriptRow = memo(function TranscriptRow({
 					closesTurn={row.closesTurn}
 					prominentProse={row.prominentProse}
 					answerRail={answerRail}
-					showResponseStamp={showResponseStamp}
+					responseStamp={responseStamp}
 					foot={foot}
 					closingLineSuppressed={closingLineSuppressed}
 					conversationId={conversationId}
@@ -5569,7 +5579,7 @@ type UnifiedTranscriptSlotProps =
 			foot: TurnFoot | null;
 			undelivered: UndeliveredTurn | null;
 			answerRail: boolean;
-			showResponseStamp: boolean;
+			responseStamp: ResponseStamp | undefined;
 			stopping: boolean;
 			settledSound: boolean;
 			supplementCondensed: boolean;
@@ -5680,7 +5690,7 @@ const UnifiedTranscriptSlot = memo(function UnifiedTranscriptSlot(
 							closingLineSuppressed={props.entry.suppressClosingLine}
 							undelivered={props.undelivered}
 							answerRail={props.answerRail}
-							showResponseStamp={props.showResponseStamp}
+							responseStamp={props.responseStamp}
 							stopping={props.stopping}
 							settledSound={props.settledSound}
 							supplementCondensed={props.supplementCondensed}
@@ -7029,11 +7039,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// The builder is shared; the record lists handed to it are not: this
 			// rung reads the cross-session filter's `shownRecords`, while the
 			// composer's hint still reads the raw records (`chat-content.tsx`).
-			// No divergence is reachable today - `waiting` is answered by the
-			// ladder's fallback on either list, and the one predicate that could
-			// flip on dropped rows (`ownerAnswered`) is decided over RAW records
-			// in `chat-page` before either reader is built. If that normalization
-			// ever moves off raw records, this seam moves with it.
+			// Only a tail answer can retire the fallback phase. A hidden
+			// continuation must not make an earlier answer look current.
 			deriveWorkingLine(
 				workingLineInputFor({
 					/*
@@ -7084,6 +7091,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					// (`stale`) and while carrying `paintRunning` across a cold/attaching
 					// snapshot before `frontend.streaming` (`waiting`) settles live.
 					clockWithheld: paintRunning && (stale || !waiting),
+					hiddenTail: shownRecords.at(-1) !== painted.records.at(-1),
 					gate,
 					// The rung yields to a TERMINAL statement and not to a reconnect
 					// (operator incident, 2026-10-07): a receipt gap drops the
@@ -7125,6 +7133,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			paneUnavailable,
 			stale,
 			paintRunning,
+			painted.records,
 			shownRecords,
 		],
 	);
@@ -9942,7 +9951,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		hasMark: boolean;
 		turnHeads: ReadonlySet<string>;
 		markHeight: number;
-		responseStamps: ReadonlySet<string>;
+		responseStamps: ReadonlyMap<string, ResponseStamp>;
 		viewStateStore: typeof viewStateStore;
 		viewStateVersion: number;
 		facts: EntryFact[];
@@ -10846,7 +10855,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 				closingLineSuppressed={suppressClosingLine}
 				undelivered={undeliveredById?.get(group.row.record.id) ?? undelivered}
 				answerRail={answerRail}
-				showResponseStamp={responseStamps.has(group.row.record.id)}
+				responseStamp={responseStamps.get(group.row.record.id)}
 				stopping={stopping === true}
 				settledSound={settledSoundRowIds.has(group.row.record.id)}
 				supplementCondensed={supplementCondensed}
@@ -11948,7 +11957,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 																	: (undeliveredById?.get(rec.id) ?? null)
 															}
 															answerRail={answerRail}
-															showResponseStamp={responseStamps.has(rec.id)}
+															responseStamp={responseStamps.get(rec.id)}
 															stopping={stopping === true}
 															settledSound={settledSoundRowIds.has(rec.id)}
 															supplementCondensed={
