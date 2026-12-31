@@ -142,6 +142,7 @@ import {
 } from "./computer-host";
 import { consoleCaptureUrlFor } from "./console/capture-url";
 import {
+	dropHeadlessOpenReceipt,
 	guardForegroundReceipts,
 	isAdmittedSender,
 	registerDesktopIPC,
@@ -464,6 +465,17 @@ for (const problem of windowLaunch.problems) {
 	 */
 	console.log(`[window-mode] ${problem}`);
 }
+
+/*
+ * Opt-in for the renderer's settled-open receipt POST from a `headless` launch:
+ * a driven QA run that measures click -> settled sets
+ * `LOCAL_OPERATOR_UI_OPEN_RECEIPT=1` (or `on`) in its launch environment. Read
+ * from `launchEnv` (pre-dotenv) for the same reason the window mode is: a
+ * checkout `.env` must not switch on a diagnostic a harness drops by default.
+ */
+const openReceiptsOptedIn =
+	launchEnv.LOCAL_OPERATOR_UI_OPEN_RECEIPT === "1" ||
+	launchEnv.LOCAL_OPERATOR_UI_OPEN_RECEIPT === "on";
 
 /*
  * Ending a headless run, and the one outcome it may not have: still being here.
@@ -3797,6 +3809,13 @@ app
 		const sendDesktop = guardForegroundReceipts(
 			() => mainWindow,
 			async (input, signal) => {
+				if (
+					dropHeadlessOpenReceipt(input, {
+						headless: windowLaunch.mode === "headless",
+						optedIn: openReceiptsOptedIn,
+					})
+				)
+					return { status: 204, body: null };
 				const response = await backendService.requestDesktop(input, signal);
 				/*
 				 * The voice slot's reads and the `/voice/text` answers, seen by MAIN:

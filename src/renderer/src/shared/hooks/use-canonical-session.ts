@@ -2,6 +2,7 @@ import { windowAttention } from "@shared/lib/window-attention";
 import { subscribeLocale } from "../../../../i18n/locale";
 import { t } from "../../../../i18n/messages";
 import { formatSnapshotReceipt } from "../../../../shared/snapshot-receipt";
+import type { SnapshotReceipt } from "../../../../shared/snapshot-receipt";
 import {
 	modelAuthorityObserverArmed,
 	observeModelAuthority,
@@ -116,6 +117,10 @@ import {
 import { isTemporaryDeleted } from "@features/chat/chat-temporary";
 import { tailCarriesOutcome } from "@features/chat/components/compact-receipt";
 import { admitProjectedDiffBindings } from "@features/chat/components/trace/diff-history-model";
+import {
+	type OpenReceiptReporter,
+	createOpenReceiptReporter,
+} from "@features/chat/open-receipt";
 import { openTrace } from "@features/chat/open-trace";
 import {
 	frontendNamesModel,
@@ -124,6 +129,7 @@ import {
 import {
 	DesktopControlError,
 	desktopResult,
+	sendDesktopDiagnostics,
 	subscribeDesktopStream,
 } from "@shared/api/local-operator/desktop-api";
 import { useAsideStore } from "@shared/store/aside-store";
@@ -188,6 +194,33 @@ function perfHudActive(): boolean {
 		cachedPerfHud = false;
 	}
 	return cachedPerfHud;
+}
+
+/**
+ * The ONE fire-and-forget reporter for the renderer's settled-open receipt
+ * (`open-receipt.ts`): `sendDesktopDiagnostics` is a no-op with no desktop
+ * bridge (unit tests, Storybook, browser dev is DEV-gated) and main drops it in
+ * headless launches unless opted in. Single-shot per trace token, scheduled on
+ * a later task, errors swallowed.
+ */
+const openReceiptReporter: OpenReceiptReporter = createOpenReceiptReporter(
+	sendDesktopDiagnostics,
+);
+
+/**
+ * Registers the receipt report when the click's open trace ends. Called from
+ * the snapshot parse that already holds the receipt; `onEnd` invokes the
+ * listener immediately with `null` when the trace is no longer live, so a
+ * superseded or late snapshot reports nothing.
+ */
+function reportOpenTraceReceipt(
+	token: number | null,
+	receipt: SnapshotReceipt,
+): void {
+	if (token === null) return;
+	openTrace.onEnd(token, (end) => {
+		openReceiptReporter.report(token, receipt, end);
+	});
 }
 
 const EMPTY_STRING_LIST: string[] = [];
@@ -8077,6 +8110,8 @@ export function useCanonicalSessionStream(
 										parseEnd,
 									),
 								);
+							if (event.receipt)
+								reportOpenTraceReceipt(openTraceToken, event.receipt);
 							openTrace.note(sessionId, "snapshot", openTraceToken);
 							attempt = 0;
 							clearSnapshotTimer();

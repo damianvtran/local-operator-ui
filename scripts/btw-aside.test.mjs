@@ -187,7 +187,10 @@ const bundle = await build({
 						 * Nothing calls it here: the hook is never MOUNTED in a node test, and the
 						 * one thing the tests drive — the resync registry — is a plain map.
 						 */
-						export const subscribeDesktopStream = () => () => {};`,
+						export const subscribeDesktopStream = () => () => {};
+						/* The settled-open receipt diagnostic: a no-op here, like any host
+						   with no desktop bridge (the real one is fire-and-forget). */
+						export const sendDesktopDiagnostics = () => {};`,
 						loader: "js",
 						resolveDir: process.cwd(),
 					}),

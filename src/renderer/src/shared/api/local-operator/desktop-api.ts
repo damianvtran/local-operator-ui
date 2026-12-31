@@ -206,6 +206,43 @@ export async function desktopRequest(
 	return response;
 }
 
+/**
+ * Fire-and-forget local diagnostics POST (the settled open receipt, see
+ * `features/chat/open-receipt.ts`). ONE attempt, never retried, no deadline
+ * machinery, no error surface and no recorded backend state: a rejected IPC
+ * call, a dead dev proxy or a 404 from an older server is silently ignored.
+ *
+ * Electron goes straight to main's desktop-request bridge (which holds the
+ * bearer and the headless-launch drop rule); browser development uses the
+ * `/__desktop` proxy; every other host (Storybook, jsdom, a node test) is a
+ * no-op because there is no bridge to reach the local server with.
+ */
+export function sendDesktopDiagnostics(request: DesktopRequest): void {
+	const swallow = (pending: unknown): void => {
+		if (pending === null || typeof pending !== "object") return;
+		if (typeof (pending as { then?: unknown }).then !== "function") return;
+		(pending as Promise<unknown>).then(undefined, () => {});
+	};
+	try {
+		if (typeof window === "undefined") return;
+		if (window.api?.desktop) {
+			swallow(window.api.desktop.request(request));
+			return;
+		}
+		if (import.meta.env?.DEV && typeof fetch === "function") {
+			swallow(
+				fetch("/__desktop", {
+					method: "POST",
+					headers: { "Content-Type": "application/json" },
+					body: JSON.stringify(request),
+				}),
+			);
+		}
+	} catch {
+		// Diagnostics never surface: a refused bridge is a no-op, not an error.
+	}
+}
+
 async function confirmsLegacyInlineUiSchema(
 	signal?: AbortSignal,
 ): Promise<boolean> {
