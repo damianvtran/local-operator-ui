@@ -10594,6 +10594,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	const sendFloorRevision = domWindow.revision;
 	const latestSendFloorRevision = useRef(sendFloorRevision);
 	latestSendFloorRevision.current = sendFloorRevision;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: compactStartSlot moves the measured prefix in the DOM without changing the row window
 	useLayoutEffect(() => {
 		const column = contentRef.current;
 		const entries = entriesRef.current;
@@ -10660,6 +10661,10 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			};
 			return true;
 		};
+		// The history reserve can change in a React commit without a new window
+		// revision. Measure that commit before delivery: changing the column
+		// inside the slot's observer would invalidate the shallower pager and
+		// tail observers after their delivery slot has passed.
 		sync();
 		/*
 		 * SYNCHRONOUSLY, IN THE DELIVERY THAT SAW THE CHANGE (operator report
@@ -10686,7 +10691,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		return () => {
 			observer.disconnect();
 		};
-	}, [sentPrompt, missing, holdPlaceholder, holdFiltering, sendFloorRevision]);
+	}, [
+		sentPrompt,
+		missing,
+		holdPlaceholder,
+		holdFiltering,
+		sendFloorRevision,
+		compactStartSlot,
+	]);
 	// Measure the saved anchor only after the send floor above is in place: it
 	// changes the extent the restore's own clamp and tail fallback read.
 	useLayoutEffect(restoreReader);
