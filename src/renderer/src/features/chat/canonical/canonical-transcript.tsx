@@ -6015,7 +6015,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	// Column and prompt identity still force a write across session switches.
 	const sendFloorPrefix = useRef<{
 		column: HTMLDivElement;
-		prompt: string;
+		promptKey: string;
 		top: number;
 		appliedMinHeight: string;
 	} | null>(null);
@@ -7893,6 +7893,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		requestOlder,
 		mayAutoWalk,
 		followingTail,
+		syncTailLayout,
 		disclosurePin,
 		acknowledgeOwnWrite,
 		layout: scrollLayout,
@@ -10581,8 +10582,8 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * A column minimum, not padding: everything from the prompt (including
 	 * its attachments) through the foot consumes that space in normal flow.
 	 * Once full, the column grows naturally; a short answer keeps its place
-	 * on settlement. Neither case writes scrollTop — the pager, the
-	 * existing send/jump action and a reader's history anchor still own it.
+	 * on settlement. The pager still owns scrollTop,
+	 * yielding to a send/jump flight or a reader's history anchor.
 	 *
 	 * Measure only the prefix. The percentage resolves against the scroller's
 	 * content box, so resizing the dock needs no JS. Entries can reflow above
@@ -10592,9 +10593,11 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	 * outside the animated payload, never a possibly translated bubble.
 	 */
 	const sendFloorRevision = domWindow.revision;
-	const latestSendFloorRevision = useRef(sendFloorRevision);
-	latestSendFloorRevision.current = sendFloorRevision;
 	useLayoutEffect(() => {
+		// A history handoff can insert the previous answer before an unchanged
+		// prompt without revising the window's measurement cache.
+		void domWindow.promptIndex;
+		void sendFloorRevision;
 		const column = contentRef.current;
 		const entries = entriesRef.current;
 		if (!column) return;
@@ -10612,37 +10615,39 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			column.style.minHeight = "";
 			return;
 		}
-		const sync = (): boolean => {
-			// A queued observer from an older projection must not replace the
-			// reserve after a newer measurement has committed.
-			if (sendFloorRevision !== latestSendFloorRevision.current) return false;
+		let active = true;
+		const sync = () => {
+			if (!active) return;
 			const slot = previousSlotPlan.current.byRecordId.get(sentPrompt);
 			if (!slot) {
 				// No longer in the model window (including a retracted echo or a
 				// restored `sentPrompt` outside the current window). Only clear and
-				// report a mutation when a floor was actually set.
+				// notify the pager when a floor was actually set.
 				if (sendFloorPrefix.current === null && column.style.minHeight === "") {
-					return false;
+					return;
 				}
 				sendFloorPrefix.current = null;
 				column.style.minHeight = "";
-				return true;
+				syncTailLayout();
+				return;
 			}
 			const shell = slotElementsRef.current.get(slot.key)?.firstElementChild;
 			// A transiently unavailable shell isn't a retraction. Keep the last
 			// minimum until the leased slot can be measured again.
-			if (!shell) return false;
+			if (!shell) return;
 			const top =
 				shell.getBoundingClientRect().top - column.getBoundingClientRect().top;
 			const previous = sendFloorPrefix.current;
+			// The slot key survives promotion from echo to durable record.
+			const samePrompt =
+				previous?.column === column && previous.promptKey === slot.key;
 			if (
-				previous?.column === column &&
-				previous.prompt === sentPrompt &&
+				samePrompt &&
 				previous.top === top &&
 				previous.appliedMinHeight !== "" &&
 				column.style.minHeight === previous.appliedMinHeight
 			)
-				return false;
+				return;
 			const nextMinHeight = `calc(75% + ${top}px)`;
 			if (column.style.minHeight !== nextMinHeight) {
 				column.style.minHeight = nextMinHeight;
@@ -10654,11 +10659,14 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			// external code cleared or altered `minHeight`.
 			sendFloorPrefix.current = {
 				column,
-				prompt: sentPrompt,
+				promptKey: slot.key,
 				top,
 				appliedMinHeight: column.style.minHeight,
 			};
-			return true;
+			// The pager may already have followed the natural height. A column
+			// resize caused inside entries delivery can land a frame later: let
+			// the current owner use the new extent in this very pass instead.
+			syncTailLayout(samePrompt ? top - previous.top : 0);
 		};
 		sync();
 		/*
@@ -10678,15 +10686,23 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 		 * and `startSlotRef` do not resize when `column.style.minHeight` changes,
 		 * and `sync()` is strictly idempotent when `top` or absence is unchanged.
 		 */
-		const observer = new ResizeObserver(() => {
-			sync();
-		});
+		const observer = new ResizeObserver(sync);
 		observer.observe(entries);
 		if (startSlotRef.current) observer.observe(startSlotRef.current);
 		return () => {
+			// Even a same-revision delivery from a previous pane is obsolete.
+			active = false;
 			observer.disconnect();
 		};
-	}, [sentPrompt, missing, holdPlaceholder, holdFiltering, sendFloorRevision]);
+	}, [
+		sentPrompt,
+		missing,
+		holdPlaceholder,
+		holdFiltering,
+		sendFloorRevision,
+		domWindow.promptIndex,
+		syncTailLayout,
+	]);
 	// Measure the saved anchor only after the send floor above is in place: it
 	// changes the extent the restore's own clamp and tail fallback read.
 	useLayoutEffect(restoreReader);
