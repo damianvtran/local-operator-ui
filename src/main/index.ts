@@ -234,6 +234,7 @@ import {
 import { createQuitState } from "./quit-state";
 import { RecordingShortcutCoordinator } from "./recording-shortcut";
 import { createRelaunchPending } from "./relaunch-pending";
+import { createRendererConsoleForwarder } from "./renderer-console-log";
 import { SessionNotificationAvatars } from "./session-notification-avatars";
 import {
 	SHELL_PATH_ANSWER_GRACE_MS,
@@ -1519,13 +1520,33 @@ function createWindow(
 	// devTools are off outside `pnpm dev`, so a `console.warn` in a shipped
 	// build previously landed nowhere a user could send us — which made the
 	// receipt-backoff diagnostic unreadable on the machines where it matters.
-	// Only warning (2) and error (3) are forwarded; info and debug would make
-	// the log unusable for the failures it exists to explain.
-	mainWindow.webContents.on("console-message", (_event, level, message) => {
-		if (level < 2) return;
-		const write = level >= 3 ? logger.error : logger.warn;
-		write.call(logger, `[renderer] ${message}`, LogFileType.BACKEND);
+	// Only warning (2) and error (3) are forwarded; identical bursts are
+	// coalesced within a 5 s window so a runaway renderer error loop cannot roll
+	// over `backend-service.log` while preserving every distinct error and repeat
+	// count.
+	const rendererConsoleLog = createRendererConsoleForwarder({
+		write: (level, line) => {
+			const write = level >= 3 ? logger.error : logger.warn;
+			write.call(logger, line, LogFileType.BACKEND);
+		},
 	});
+	mainWindow.webContents.on("console-message", (...args: unknown[]) => {
+		// Electron 45+ emits a single event object `{ level, message }` and warns
+		// when positional arguments are accessed; accept the object form first and
+		// fall back to legacy positional arguments.
+		const event = args[0] as
+			| { level?: string | number; message?: string }
+			| undefined;
+		const level = event?.level ?? (args[1] as string | number | undefined);
+		const message =
+			typeof event?.message === "string"
+				? event.message
+				: typeof args[2] === "string"
+					? args[2]
+					: "";
+		rendererConsoleLog.forward(level, message);
+	});
+	mainWindow.on("closed", () => rendererConsoleLog.dispose());
 
 	// Record main-window renderer stalls and recovery duration to the durable
 	// backend log so any future main-thread freeze leaves telemetry on disk.

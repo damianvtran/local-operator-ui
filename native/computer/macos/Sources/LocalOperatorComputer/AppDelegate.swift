@@ -130,7 +130,9 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     private let verifyingWatchdogTimeoutSeconds: TimeInterval
     @MainActor private var verifyingWatchdogTask: Task<Void, Never>?
     @MainActor package private(set) var lastDirectAckRejectionForTesting: String?
-    @MainActor package var isVerifyingWatchdogArmedForTesting: Bool { verifyingWatchdogTask != nil }
+    // Await the exact armed task in headless tests. A guessed delay can race
+    // both initial scheduling and cancellation on a loaded AppKit main queue.
+    @MainActor package var verifyingWatchdogForTesting: Task<Void, Never>? { verifyingWatchdogTask }
     // Only the operator's direct Computer controls select a mode. A routed enable,
     // live cue, permission grant, HUD show, transient error, or dismissal is not a selection.
     private var prefersDirectVoice = false
@@ -1054,9 +1056,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 self.stateLock.withLock {
                     // A local command can already be in the engine's startup FIFO.
                     guard self.hudVisible, !self.voiceMuted else { return }
-                    if self.voiceManager.isListening {
+                    if self.voiceManager.inputReady {
                         if detected { self.currentLiveCue = nil }
                         self.currentMicState = detected ? .speechDetected : .listening
+                    } else if self.voiceManager.listeningRequested {
+                        self.currentMicState = .starting
                     } else {
                         self.currentMicState = self.voiceMuted ? .muted : .off
                     }
@@ -1087,7 +1091,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     if case .speaking = self.directTaskState {
                         self.directTaskState = .idle
                     }
-                    if self.voiceManager.isListening {
+                    if self.voiceManager.inputReady {
                         self.currentMicState = .speechDetected
                     }
                     return (superseded, binding, self.hudGeneration)
@@ -1136,7 +1140,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                     }
                     self.pendingVoice = (requestId, utterance.bindingId, utterance.voiceCapture, true)
                     self.pendingStageARequestIds.insert(requestId)
-                    self.currentMicState = .listening
+                    self.currentMicState = self.voiceManager.inputReady ? .listening : .starting
                     self.currentLiveCue = nil
                     self.directEventQueue.enqueue(
                         kind: .voiceUtterance, requestId: requestId, bindingId: utterance.bindingId,
@@ -1171,21 +1175,53 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 Task { @MainActor in
                     guard let self, self.voiceManager.isCurrentInputFailure(generation),
                           self.stateLock.withLock({ self.hudVisible && self.activeDirectBindingId == binding
-                              && !self.voiceMuted && self.currentMicState != .starting }) else { return }
+                              && !self.voiceMuted }) else { return }
                     self.reportFailedInput(binding: binding)
                 }
+            },
+            onInputChanged: { [weak self] in
+                // No UI work on the tap or while the coordinator holds its lock.
+                DispatchQueue.main.async { [weak self] in self?.refreshInputReadiness() }
             }
         )
+    }
+
+    /// Device startup and the host claim race each other. Read the current tap
+    /// at delivery instead of applying a queued "ready" from a retired press.
+    /// The same path handles a route rebuild while the Pill is already open.
+    @MainActor
+    private func refreshInputReadiness() {
+        let state = stateLock.withLock { () -> (MicCaptureState, PillTaskState, PillLiveCue?)? in
+            guard hudVisible, !voiceMuted, voiceManager.listeningRequested else { return nil }
+            // A route can disappear during speech. Hide the old waveform until
+            // the replacement signals, but never demote speech already detected
+            // in that first buffer before this main-queue update ran.
+            switch (currentMicState, voiceManager.inputReady) {
+            case (.starting, true): currentMicState = .listening
+            case (.listening, false), (.speechDetected, false): currentMicState = .starting
+            default: return nil
+            }
+            return (currentMicState, directTaskState, effectiveLiveCueLocked())
+        }
+        guard let (mic, task, cue) = state else { return }
+        // A delayed verification can arrive while the replacement is starting.
+        // Its watchdog belongs to the visible cue, including this reveal.
+        syncVerifyingWatchdog(for: cue)
+        pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+        pillController?.setLiveCue(source: .directUI, cue)
     }
 
     // A card can finish between an audio callback and its main-actor hop. Render current
     // state at delivery so the callback cannot put a completed request back into thinking.
     private func scheduleVoicePillUpdate() {
-        Task { @MainActor in
+        DispatchQueue.main.async {
             let (mic, task, cue, visible) = self.stateLock.withLock {
                 (self.currentMicState, self.directTaskState, self.effectiveLiveCueLocked(), self.hudVisible)
             }
             guard visible else { return }
+            // A speech callback can update currentMicState before the readiness
+            // callback runs. Whichever path first paints the cue must arm it.
+            self.syncVerifyingWatchdog(for: cue)
             self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
             self.pillController?.setLiveCue(source: .directUI, cue)
         }
@@ -1430,7 +1466,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 if recordPreference { prefersDirectVoice = false }
                 return !typing && (currentMicState == .speechDetected || currentLiveCue == .verifying)
             }
-            if recordPreference { persistVoicePreferenceIfEnabled(false) }
             let capture = voiceToggleRouter.abandonPending(flush: midSpeech)
             fputs("[voice] input_muted\n", stderr)
             if voiceManager.listeningRequested { voiceManager.disable(discardStream: !midSpeech) }
@@ -1454,6 +1489,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             )
             pillController?.setLiveCue(source: .directUI, nil)
             pillController?.updateState(source: .directUI, micState: .muted, taskState: task)
+            if recordPreference { persistVoicePreferenceIfEnabled(false) }
             return
         }
 
@@ -1466,13 +1502,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return
         }
 
-        // Refresh cached mic permission immediately and close any completed Microphone
-        // onboarding sheet so clicking the Pill mic right after macOS "Allow" starts cleanly.
-        statusCacheLock.withLock {
-            cachedMicrophonePerm = .granted
-            permsCachedAt = ProcessInfo.processInfo.systemUptime
+        // Preference writes include an fsync. Start the authorized input and
+        // send the host claim first, then persist in press order on MainActor.
+        defer {
+            if !automatic && recordPreference { persistVoicePreferenceIfEnabled(true) }
         }
-        permissionCoordinator?.closeIfCompletedMicrophoneStep()
 
         // A warm unmute must be as revocable as the first press. In particular, do not
         // emit a standalone voice_unmute that could open capture after a subsequent X.
@@ -1487,8 +1521,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             currentLiveCue = nil
             return (b, muted || automatic)
         }
-        if !automatic && recordPreference { persistVoicePreferenceIfEnabled(true) }
-        cardController?.clearVoiceNotice()
         let task = stateLock.withLock {
             currentMicState = .starting
             return directTaskState
@@ -1509,9 +1541,6 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             reportFailedInput(binding: binding)
             return
         }
-        pillController?.resignEmptyInputFocusForVoice()
-        pillController?.setLiveCue(source: .directUI, nil)
-        pillController?.updateState(source: .directUI, micState: .starting, taskState: task)
         if case let .requested(id) = decision {
             let pressed = ContinuousClock.now
             Task { @MainActor [weak self] in
@@ -1531,6 +1560,15 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 voiceCapture: id
             )
         }
+        statusCacheLock.withLock {
+            cachedMicrophonePerm = .granted
+            permsCachedAt = ProcessInfo.processInfo.systemUptime
+        }
+        permissionCoordinator?.closeIfCompletedMicrophoneStep()
+        cardController?.clearVoiceNotice()
+        pillController?.resignEmptyInputFocusForVoice()
+        pillController?.setLiveCue(source: .directUI, nil)
+        pillController?.updateState(source: .directUI, micState: .starting, taskState: task)
     }
 
     @MainActor
@@ -1548,12 +1586,8 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
                 self.reportFailedInput(binding: binding)
                 return
             }
-            guard self.voiceManager.isCurrentCapture(capture), self.voiceManager.isListening else { return }
-            let (mic, task) = self.stateLock.withLock {
-                if self.currentMicState == .starting { self.currentMicState = .listening }
-                return (self.currentMicState, self.directTaskState)
-            }
-            self.pillController?.updateState(source: .directUI, micState: mic, taskState: task)
+            guard self.voiceManager.isCurrentCapture(capture) else { return }
+            self.refreshInputReadiness()
         }
     }
 
@@ -3129,6 +3163,31 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
     }
 
+    /// Both transport paths can finish adoption while CoreAudio is still
+    /// producing startup zeros. Never wait for samples to open the stream.
+    @MainActor
+    private func showVoiceInput(binding: String) {
+        let (mic, task) = stateLock.withLock { () -> (MicCaptureState, PillTaskState) in
+            hudVisible = true
+            activeDirectBindingId = binding
+            voiceMuted = false
+            hasWarmVoiceSession = true
+            currentMicState = voiceManager.inputReady ? .listening : .starting
+            currentLiveCue = nil
+            pendingStageARequestIds.removeAll()
+            return (currentMicState, directTaskState)
+        }
+        cancelVerifyingWatchdog()
+        let pill = self.ensurePillController()
+        if !options.isHeadless && pill.presentationMode == .hidden {
+            pill.show(source: .directUI, focusField: false)
+        }
+        pill.resignEmptyInputFocusForVoice()
+        cardController?.clearVoiceNotice()
+        pill.setLiveCue(source: .directUI, nil)
+        pill.updateState(source: .directUI, micState: mic, taskState: task)
+    }
+
     @MainActor
     public func handleVoiceToggle(context: AuthenticatedRequestContext, params: VoiceToggleParams) async throws -> VoiceToggleResult {
         guard context.invocationSource == .directUI, context.hasValidControlKey else {
@@ -3139,26 +3198,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             await ensureAppKitBooted()
             if let id = params.voiceCapture, voiceToggleRouter.isPending(id) { await waitForVoiceStartup() }
             try enableHostVoice(params: params)
-            let task = stateLock.withLock { () -> PillTaskState in
-                hudVisible = true
-                activeDirectBindingId = params.bindingId
-                voiceMuted = false
-                hasWarmVoiceSession = true
-                currentMicState = .listening
-                currentLiveCue = nil
-                pendingStageARequestIds.removeAll()
-                return directTaskState
-            }
-
-            cancelVerifyingWatchdog()
-            let pill = self.ensurePillController()
-            if !options.isHeadless && pill.presentationMode == .hidden {
-                pill.show(source: context.invocationSource, focusField: false)
-            }
-            pill.resignEmptyInputFocusForVoice()
-            cardController?.clearVoiceNotice()
-            pill.setLiveCue(source: context.invocationSource, nil)
-            pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
+            showVoiceInput(binding: params.bindingId)
             return VoiceToggleResult(enabled: true, sessionId: context.sessionId)
         } else {
             guard voiceToggleRouter.finish(bindingId: params.bindingId, capture: params.voiceCapture, {
@@ -3195,25 +3235,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         let stream = try startHostVoice(bindingId: params.bindingId, capture: params.voiceCapture) {
             try voiceManager.openVoiceStream(bindingId: params.bindingId, streamMode: params.streamMode ?? true, capture: params.voiceCapture)
         }
-        let task = stateLock.withLock { () -> PillTaskState in
-            hudVisible = true
-            activeDirectBindingId = params.bindingId
-            voiceMuted = false
-            hasWarmVoiceSession = true
-            currentMicState = .listening
-            currentLiveCue = nil
-            pendingStageARequestIds.removeAll()
-            return directTaskState
-        }
-        cancelVerifyingWatchdog()
-        let pill = self.ensurePillController()
-        if !options.isHeadless && pill.presentationMode == .hidden {
-            pill.show(source: context.invocationSource, focusField: false)
-        }
-        pill.resignEmptyInputFocusForVoice()
-        cardController?.clearVoiceNotice()
-        pill.setLiveCue(source: context.invocationSource, nil)
-        pill.updateState(source: context.invocationSource, micState: .listening, taskState: task)
+        showVoiceInput(binding: params.bindingId)
         return stream
     }
 

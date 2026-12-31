@@ -414,9 +414,11 @@ test("a fixed-output activation ignores the shared volume, rate and mute (notifi
  * `Audio` - and a bare `.speak(` scan flagged it as an unremediated device path
  * when the two branches folded. The lookbehind keeps the rule exact for the
  * renderer's speech store (`state().speak(`) while leaving the IPC name alone.
+ * `toggle(` excludes `classList.toggle(` for the same reason: DOM class-list
+ * toggles (such as `backdrop-effect.test.mjs`) are not audio playback calls.
  */
 const PLAYBACK_CALLS =
-	/(\.playSpeech\(|(?<!voice|byok)\.speak\(|\.toggle\(|useAudioEngineStore\s*\.|\.play\(\s*")/;
+	/(\.playSpeech\(|(?<!voice|byok)\.speak\(|(?<!classList)\.toggle\(|useAudioEngineStore\s*\.|\.play\(\s*")/;
 const FAKE_AUDIO = /globalThis\.Audio\s*=/;
 const ZERO_GAIN_GRAPH = /installAudioOutputGraph\s*\(/;
 

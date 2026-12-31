@@ -828,8 +828,8 @@ test("the store no longer carries a reader-less `sessionByAgent` map", () => {
 	const page = code(CHAT_PAGE_SOURCE);
 	assert.match(
 		page,
-		/if \(!SESSION_ID\.test\(routeIdentity\)\)[\s\S]{0,200}?setRouteError/,
-		"a non-session route identity still gets the legacy-link sentence",
+		/if \(!isSessionRouteIdentity\(routeIdentity\)\)[\s\S]{0,200}?setRouteError/,
+		"a non-session route identity still gets the legacy-link sentence (cloud ids are session identities)",
 	);
 	/*
 	 * The sentence is KEYED since #1761: the page binds

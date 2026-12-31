@@ -37,7 +37,7 @@ import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { messageRuns } from "@shared/lib/message-runs";
 import { cn } from "@shared/lib/utils";
-import { Check, ChevronDown, Monitor } from "lucide-react";
+import { Check, ChevronDown, Cloud, Monitor } from "lucide-react";
 import {
 	type ComponentPropsWithoutRef,
 	type MutableRefObject,
@@ -215,13 +215,23 @@ const ChipButton = forwardRef<
 			) : (
 				<>
 					{tone ? <StateDot tone={tone} /> : null}
-					<Monitor
-						aria-hidden="true"
-						className={cn(
-							"shrink-0 text-ink-dim",
-							splash || overviewRow ? "size-3.5" : "size-3",
-						)}
-					/>
+					{placement.kind === "cloud" || placement.kind === "cloud-draft" ? (
+						<Cloud
+							aria-hidden="true"
+							className={cn(
+								"shrink-0 text-ink-dim",
+								splash || overviewRow ? "size-3.5" : "size-3",
+							)}
+						/>
+					) : (
+						<Monitor
+							aria-hidden="true"
+							className={cn(
+								"shrink-0 text-ink-dim",
+								splash || overviewRow ? "size-3.5" : "size-3",
+							)}
+						/>
+					)}
 				</>
 			)}
 			<span className={cn("min-w-0 truncate", overviewRow && "flex-1")}>
@@ -578,6 +588,8 @@ export const ChatHeaderDevice = ({
 	onPick,
 	onCheckAgain,
 	remoteGroup,
+	cloudGroup,
+	cloudBusy,
 	surface = "header",
 }: {
 	placement: DevicePlacement;
@@ -600,6 +612,10 @@ export const ChatHeaderDevice = ({
 	onCheckAgain: () => void;
 	/** The rented-capacity group below the rule; see `DevicePicker`. */
 	remoteGroup?: ReactNode;
+	/** Radient Cloud section node (row + Compute submenu + quiet Run once…). */
+	cloudGroup?: ReactNode;
+	/** True while a live cloud session is provisioning or reclaiming. */
+	cloudBusy?: boolean;
 	/** Where this control is hosted (`splash` pill, `header` chip, or hidden `menu-host`). */
 	surface?: ChatDeviceSurface;
 }) => {
@@ -706,6 +722,13 @@ export const ChatHeaderDevice = ({
 
 	const choose = (row: DeviceRow) => {
 		const recall = row.deviceId === model.self.deviceId;
+		// Live Radient Cloud sessions cannot be mesh-transferred: picking a device
+		// opens a NEW draft on that device instead of a Move confirmation dialog.
+		if (placement.kind === "cloud") {
+			if (onPick(recall ? null : row.deviceId, false) === "composer")
+				handOffTo.current = "composer";
+			return;
+		}
 		/*
 		 * A NEW CHAT'S PICK IS A SETTING, answered on the first send: there is nothing
 		 * to confirm and nothing is deleted. Only an accepted change can hand
@@ -752,11 +775,15 @@ export const ChatHeaderDevice = ({
 				onCheckAgain={onCheckAgain}
 				onPick={choose}
 				handOffTo={handOffTo}
-				remoteGroup={remoteGroup}
+				remoteGroup={cloudGroup ?? remoteGroup}
 				open={open}
 				onOpenChange={setOpen}
 			>
-				<ChipButton placement={placement} surface={surface} />
+				<ChipButton
+					placement={placement}
+					surface={surface}
+					aria-busy={placement.kind === "moving" || cloudBusy || undefined}
+				/>
 			</DevicePicker>
 			{/*
 			 * ALWAYS MOUNTED, so the dialog's own exit transition is the dialog's (Radix

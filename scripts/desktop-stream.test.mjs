@@ -597,3 +597,48 @@ test("the complete peer-source declaration rides the subscribe only on the rende
 		globalThis.fetch = original;
 	}
 });
+
+test("a cloud subscription opens P4's `/events` route with the cloud: id and no local query", async (t) => {
+	const urls = [];
+	t.mock.method(globalThis, "fetch", async (url, init) => {
+		urls.push(String(url));
+		const source = sseSource(init.signal);
+		// P3's opening frames: snapshot then session_status. Body-only is what
+		// the renderer receives over IPC (main folds `data:` lines only).
+		source.pushRaw(
+			`event: snapshot\ndata: ${JSON.stringify({
+				type: "snapshot",
+				epoch: "e1",
+				version: 1,
+				session: { id: "cs_abc", status: "provisioning" },
+			})}\n\n`,
+		);
+		source.finish();
+		return source.response;
+	});
+	const relay = new DesktopStreamRelay("http://127.0.0.1:9/", "token");
+	t.after(() => relay.dispose());
+	const frames = [];
+	const end = Promise.withResolvers();
+	relay.subscribe(
+		{ sessionId: "cloud:cs_abc", sideConversation: true },
+		(event) => {
+			if (event.kind === "data") frames.push(JSON.parse(event.data));
+			else if (event.kind === "error") end.reject(new Error(event.detail));
+			else end.resolve();
+		},
+	);
+	await end.promise;
+	assert.equal(frames.length, 1);
+	assert.equal(frames[0].type, "snapshot");
+	assert.equal(urls.length, 1);
+	// P4 has no `/v1/desktop/cloud-sessions/{bare}/stream` route (that path
+	// 404s); its `/events` route dispatches the `cloud:` prefix to
+	// `cloud_session_stream`, and returns before reading local negotiation
+	// query params — so none are sent.
+	assert.equal(
+		urls[0],
+		"http://127.0.0.1:9/v1/desktop/sessions/cloud%3Acs_abc/events",
+	);
+	assert.equal(urls[0].includes("?"), false, "no local negotiation query");
+});

@@ -461,3 +461,19 @@ export function remoteRunStatusKnown(status: string): boolean {
 			return false;
 	}
 }
+
+/**
+ * Radient Cloud conversation types (P7). The canonical pure shapes and wire
+ * normalisers live in `@shared/cloud-types` so the canonical session store can
+ * consume them without importing a feature module; they are re-exported here
+ * beside the legacy one-shot `RemoteRun` types for feature consumers.
+ */
+export type {
+	CloudCapacity,
+	CloudComputeMode,
+	CloudComputeTarget,
+	CloudFileEntry,
+	CloudModeCapacity,
+	CloudSessionCost,
+	CloudSessionSummary,
+} from "@shared/cloud-types";

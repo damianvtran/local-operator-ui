@@ -153,6 +153,7 @@ import {
 	ChevronRight,
 	ChevronUp,
 	CircleAlert,
+	Cloud,
 	Copy,
 	FileText,
 	FolderPlus,
@@ -201,6 +202,8 @@ import {
 	peerLinkDownVisibleLabel,
 	peerUncertainLabel,
 } from "../../mesh/peer-presence";
+import { CloudRowContextActions } from "../../remote-compute/cloud-compute-row";
+import { useCloudCatalogueSync } from "../../remote-compute/remote-compute-store";
 import { activityRefreshDelay } from "../activity-refresh";
 import { focusRowAfterRemoval } from "../archive-confirm";
 import { ARCHIVE_FAILURE_TOAST_MS } from "../archive-undo";
@@ -1711,7 +1714,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * on the other's order).
 	 */
 	// Capability absence is the entire old-backend path: no fetch, menu or dialog.
-	const tagsAvailable = desktopFeatureEnabled(
+	const tagsFeatureAvailable = desktopFeatureEnabled(
 		capabilities.data,
 		"session_tags",
 	);
@@ -1740,8 +1743,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 	const [tagRow, setTagRow] = useState<CanonicalSessionRow | null>(null);
 	const tagsOriginId = useRef<string | null>(null);
 	useEffect(() => {
-		if (ready && tagsAvailable) void fetchTagCategories();
-	}, [ready, tagsAvailable, fetchTagCategories]);
+		if (ready && tagsFeatureAvailable) void fetchTagCategories();
+	}, [ready, tagsFeatureAvailable, fetchTagCategories]);
 	const returnTagsFocus = () => {
 		// A write can move the row into another bucket and remount its button.
 		// Resolve the stable identity after the popover has torn down, rather than
@@ -3525,7 +3528,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * every `setChatSidebarView({ ...view, ... })` below spreads it, so that
 	 * fallback is never written back (`drawnGroupBy` says why).
 	 */
-	const groupBy = drawnGroupBy(view, tagsAvailable);
+	const groupBy = drawnGroupBy(view, tagsFeatureAvailable);
 	const needsYouEnabled = isSectionShown(view, "needs_you");
 	const needsYouShown = groupBy === "section" && needsYouEnabled;
 	const unreadFirst = groupBy === "section" && isSectionShown(view, "unread");
@@ -3559,7 +3562,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 	 * `tagRowsGrouped` below adds that term.
 	 */
 	const tagsGrouped =
-		tagsAvailable &&
+		tagsFeatureAvailable &&
 		(groupBy === "section" || groupBy === "tag") &&
 		tagSurfaceOn({ ...view, groupBy });
 	/*
@@ -3811,7 +3814,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		tagBucketRowIds(
 			orderedPinned,
 			tagCategories,
-			tagsAvailable &&
+			tagsFeatureAvailable &&
 				view.tagsEnabled &&
 				groupBy === "section" &&
 				!query.trim(),
@@ -4048,6 +4051,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
 	};
 	const settlePinDrag = (commit: boolean, point?: { x: number; y: number }) => {
+		useCloudCatalogueSync();
 		if (point) previewPinTarget(point.x, point.y);
 		const live = pinDragRef.current;
 		pinDragRef.current = null;
@@ -5498,7 +5502,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				chatSidebarView={chatSidebarView}
 				pinsEnabled={pinsEnabled}
 				archiveEnabled={archiveEnabled}
-				tagsAvailable={tagsAvailable}
+				tagsAvailable={tagsFeatureAvailable}
 				narrowSidebar={narrowSidebar}
 				onChatRoute={location.pathname.startsWith("/chat")}
 				locale={locale}
@@ -5598,6 +5602,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 					),
 				)
 			: "";
+		const isCloudRow = row.locality === "cloud";
+		const cloudHost = isCloudRow ? remoteClause(row, null) : "";
 		const remoteUnreachable = remote ? remoteUnreachableClause(row) : "";
 		/*
 		 * THE DETACHED-TEAM LINE (operator, 2026-12-07): a remote session whose
@@ -5758,7 +5764,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		const menuEnabled =
 			pinsEnabled ||
 			archiveEnabled ||
-			tagsAvailable ||
+			tagsFeatureAvailable ||
 			deleteEnabled ||
 			Boolean(noticeHint);
 		const statusReplacesMeta = statusIndicatorReplacesMeta(row, openAsks);
@@ -5980,6 +5986,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 				    sentence. The unreachable line is the split form (design review
 				    round 1, D2), never fused onto the device clause. */}
 				{remote && <span className="block">{remoteHost}</span>}
+				{isCloudRow && <span className="block">{cloudHost}</span>}
 				{remoteUnreachable && (
 					<span className="block">{remoteUnreachable}</span>
 				)}
@@ -6103,7 +6110,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				onPointerDown={(event) => {
 					if (event.button === 0) prewarmConversationNow(row.session_id);
 					// Remote assignments are refused before a gesture can arm (v3 §5).
-					if (!remote) rowTagDrag.start(row.session_id, event);
+					if (!remote && row.locality !== "cloud")
+						rowTagDrag.start(row.session_id, event);
 				}}
 				onClick={(event) => {
 					if (rowTagDrag.consumeClick(row.session_id, event.detail)) {
@@ -6191,6 +6199,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 						)}
 						{archiveEnabled && archived && (
 							<Archive
+								aria-hidden="true"
+								className="size-3 shrink-0 text-ink-dim"
+							/>
+						)}
+						{row.locality === "cloud" && (
+							<Cloud
 								aria-hidden="true"
 								className="size-3 shrink-0 text-ink-dim"
 							/>
@@ -6296,6 +6310,12 @@ export const ChatSidebar = memo(function ChatSidebar({
 					<span className="sr-only">
 						{listSeparator()}
 						{remoteHost}
+					</span>
+				)}
+				{isCloudRow && (
+					<span className="sr-only">
+						{listSeparator()}
+						{cloudHost}
 					</span>
 				)}
 				{remoteUnreachable && (
@@ -8058,7 +8078,11 @@ export const ChatSidebar = memo(function ChatSidebar({
 		row: CanonicalSessionRow,
 		options: { follow: boolean; pointer: { x: number; y: number } | null },
 	) => {
-		if (row.pinned === undefined) return;
+		// A cloud row's `pinned` is server-authoritative (P4 list/stream carries it),
+		// but a row the wire described before the summary settled may arrive without
+		// it. Cloud rows are still pinnable through `cloud_sessions.patch` — the
+		// local pin index this guard protects is never consulted for them.
+		if (row.pinned === undefined && row.locality !== "cloud") return;
 		if (dropRepeatPress(options.pointer, row.session_id)) return;
 		const isPinned = row.pinned === true;
 		rememberMovedRow(row.session_id, options.follow, options.pointer, "row");
@@ -8066,6 +8090,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			title: row.title ?? undefined,
 			updated_at: row.updated_at ?? undefined,
 		});
+		if (row.locality === "cloud") return;
 		if (!isPinned) appendPin(row.session_id);
 		if (isPinned && view.pins.includes(row.session_id)) {
 			setChatSidebarView({
@@ -8085,6 +8110,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			sourceEl: HTMLElement | null;
 		},
 	) => {
+		if (row.locality === "cloud") return;
 		if (!archiveEnabled) return;
 		const press = archivePressOutcome(
 			lastArchivePress.current,
@@ -8128,7 +8154,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		if (!event.currentTarget.contains(event.target as Node)) return;
 		const target = event.target as HTMLElement;
 		if (
-			tagsAvailable &&
+			tagsFeatureAvailable &&
 			chatTagsChord(event) &&
 			target.hasAttribute("data-chat-row")
 		) {
@@ -8141,6 +8167,8 @@ export const ChatSidebar = memo(function ChatSidebar({
 				event.preventDefault();
 				if (row.locality === "remote")
 					announcePinMove(t("ui.chat.tags.remote"));
+				else if (row.locality === "cloud")
+					announcePinMove(t("ui.chat.cloud_session.row.name"));
 				else openTagsPopover(row);
 			}
 			return;
@@ -8155,10 +8183,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 			const rowId = chatRowActSessionId(target);
 			const row = rowId ? findSessionRowById(rowId) : undefined;
 			if (row) {
-				if (act === "pin" && pinsEnabled && row.pinned !== undefined) {
+				if (
+					act === "pin" &&
+					pinsEnabled &&
+					(row.pinned !== undefined || row.locality === "cloud")
+				) {
 					event.preventDefault();
 					handleToggleRowPin(row, { follow: true, pointer: null });
-				} else if (act === "archive" && archiveEnabled) {
+				} else if (
+					act === "archive" &&
+					archiveEnabled &&
+					row.locality !== "cloud"
+				) {
 					event.preventDefault();
 					handleArchiveRow(row, { pointer: null, sourceEl: target });
 				}
@@ -10370,7 +10406,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 			 * `skipDelayDuration`, so sweeping from one row to the next would re-wait on
 			 * every one. Sharing it is what makes the panel's hover read as one surface.
 			 */}
-			{tagsAvailable && tagRow && (
+			{tagsFeatureAvailable && tagRow && (
 				<ChatTagPopover
 					key={tagRow.session_id}
 					row={tagRow}
@@ -10524,7 +10560,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 								<ChatSidebarViewMenu
 									view={view}
 									counts={viewCounts}
-									tagsAvailable={tagsAvailable}
+									tagsAvailable={tagsFeatureAvailable}
 									autoTagAvailable={autoTagAvailable}
 									onView={setChatSidebarView}
 								/>
@@ -10964,13 +11000,18 @@ export const ChatSidebar = memo(function ChatSidebar({
 					const menuOpenState =
 						openSessionMenu !== null && activeMenuRow !== undefined;
 					const isMac = menuIsMac();
+					// Cloud sessions do not carry desktop session tags; scope the tag gate to
+					// this menu row so the items keep their single canonical tag gate shape.
+					const tagsAvailable =
+						tagsFeatureAvailable && activeMenuRow?.locality !== "cloud";
 					const menuPinned = activeMenuRow?.pinned === true;
 					const menuArchived = activeMenuRow
 						? (archiveFactValues[activeMenuRow.session_id] ??
 							activeMenuRow.archived === true)
 						: false;
 					const menuForkable = activeMenuRow
-						? !unstarted.has(activeMenuRow.session_id)
+						? !unstarted.has(activeMenuRow.session_id) &&
+							activeMenuRow.locality !== "cloud"
 						: false;
 					const menuUnread = activeMenuRow
 						? markReadEnabled &&
@@ -10978,7 +11019,9 @@ export const ChatSidebar = memo(function ChatSidebar({
 							Boolean(sidebarReadToken(activeMenuRow.attention))
 						: false;
 					const menuOffersMove =
-						activeMenuRow !== undefined && openSessionMenu !== null
+						activeMenuRow !== undefined &&
+						activeMenuRow.locality !== "cloud" &&
+						openSessionMenu !== null
 							? offersPinnedMove(
 									activeMenuRow.session_id,
 									openSessionMenu.nested,
@@ -10992,7 +11035,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 						: false;
 					const menuShowDelete =
 						activeMenuRow !== undefined &&
-						deleteEnabled &&
+						(deleteEnabled || activeMenuRow.locality === "cloud") &&
 						activeMenuRow.locality !== "remote";
 					return (
 						<DropdownMenu
@@ -11087,34 +11130,39 @@ export const ChatSidebar = memo(function ChatSidebar({
 										<Pencil aria-hidden="true" />
 										<span>{t("ui.chat.sidebar.row_menu.rename")}</span>
 									</DropdownMenuItem>
-									{pinsEnabled && activeMenuRow.pinned !== undefined && (
-										<DropdownMenuItem
-											onSelect={() => {
-												menuHandedOffFocusRef.current = true;
-												handleToggleRowPin(activeMenuRow, {
-													follow: true,
-													pointer: null,
-												});
-											}}
-										>
-											{menuPinned ? (
-												<PinOff aria-hidden="true" />
-											) : (
-												<Pin aria-hidden="true" />
-											)}
-											<span>
-												{menuPinned
-													? t("ui.chat.sidebar.row_menu.unpin")
-													: t("ui.chat.sidebar.row_menu.pin")}
-											</span>
-											<span className="ms-auto ps-6">
-												<KeyboardShortcut
-													shortcut={chatRowActCapJoined("pin", isMac)}
-													joined
-												/>
-											</span>
-										</DropdownMenuItem>
-									)}
+									{pinsEnabled &&
+										(activeMenuRow.pinned !== undefined ||
+											activeMenuRow.locality === "cloud") && (
+											<DropdownMenuItem
+												onSelect={() => {
+													menuHandedOffFocusRef.current = true;
+													handleToggleRowPin(activeMenuRow, {
+														follow: true,
+														pointer: null,
+													});
+												}}
+											>
+												{menuPinned ? (
+													<PinOff aria-hidden="true" />
+												) : (
+													<Pin aria-hidden="true" />
+												)}
+												<span>
+													{menuPinned
+														? t("ui.chat.sidebar.row_menu.unpin")
+														: t("ui.chat.sidebar.row_menu.pin")}
+												</span>
+												<span className="ms-auto ps-6">
+													<KeyboardShortcut
+														shortcut={chatRowActCapJoined("pin", isMac)}
+														joined
+													/>
+												</span>
+											</DropdownMenuItem>
+										)}
+									{activeMenuRow.locality === "cloud" ? (
+										<CloudRowContextActions row={activeMenuRow} />
+									) : null}
 									{hasAgentNotice(activeMenuRow) && (
 										<DropdownMenuItem
 											onSelect={() => {
@@ -11154,7 +11202,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 											<span>{t("ui.chat.sidebar.row_menu.mark_read")}</span>
 										</DropdownMenuItem>
 									)}
-									{archiveEnabled && (
+									{archiveEnabled && activeMenuRow.locality !== "cloud" && (
 										<DropdownMenuItem
 											onSelect={() => {
 												if (!menuArchived) {

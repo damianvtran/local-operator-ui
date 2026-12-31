@@ -140,6 +140,8 @@ import {
 	stagedImagePreviewPromise,
 } from "@features/chat/utils/attachment-encode";
 import { CONFIG_QUERY_KEY } from "@features/providers/use-provider-status";
+import { cloudImagesDisabledReason } from "@features/remote-compute/cloud-compute-model";
+import { CloudWorkspaceMenu } from "@features/remote-compute/cloud-workspace-menu";
 import { useVoiceCapability } from "@features/voice/use-voice-status";
 import {
 	ComposerVoiceButton,
@@ -164,6 +166,7 @@ import type {
 	ConfigResponse,
 	RadientTranscriptionResponseData,
 } from "@shared/api/local-operator/types";
+import { cloudUpstreamSessionId } from "@shared/cloud-types";
 import { ErrorBoundary } from "@shared/components/common/error-boundary";
 import { Spinner } from "@shared/components/common/spinner";
 import { DictationTakeRow } from "@shared/components/composer/dictation-take-row";
@@ -2302,11 +2305,51 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 * default, so the two agree by construction - and the read-only chip keeps it
 		 * for the same reason: it displays, and cannot commit.
 		 */
-		const cwdToShow =
-			cwd ??
-			(cwdWritePath?.kind === "move"
-				? undefined
-				: agentData?.current_working_directory);
+		const paneIsCloud = useCanonicalSessionsStore((state) => {
+			if (!conversationId) return false;
+			if (conversationId.startsWith("cloud:")) return true;
+			const row = state.sessions.find((r) => r.session_id === conversationId);
+			if (
+				row &&
+				(row.locality === "cloud" || row.host_kind === "radient_cloud")
+			)
+				return true;
+			const d = state.drafts[conversationId];
+			if (d?.computeTarget?.kind === "cloud") return true;
+			for (const key of Object.keys(state.drafts)) {
+				const cand = state.drafts[key];
+				if (
+					cand?.sessionId === conversationId &&
+					cand.computeTarget?.kind === "cloud"
+				)
+					return true;
+			}
+			return false;
+		});
+		const cloudWorkspaceNode = paneIsCloud ? (
+			<CloudWorkspaceMenu
+				sessionId={conversationId}
+				draftKey={
+					conversationId && !conversationId.startsWith("cloud:")
+						? conversationId
+						: undefined
+				}
+				upstreamSessionId={
+					conversationId?.startsWith("cloud:")
+						? (cloudUpstreamSessionId(conversationId) ?? undefined)
+						: undefined
+				}
+			/>
+		) : undefined;
+		// A cloud pane's directory control is CloudWorkspaceMenu, never a local path:
+		// leave cwdToShow undefined there so the local chip's gate stays purely "is a
+		// directory KNOWN" while cloudWorkspaceNode renders on its own below.
+		const cwdToShow = paneIsCloud
+			? undefined
+			: (cwd ??
+				(cwdWritePath?.kind === "move"
+					? undefined
+					: agentData?.current_working_directory));
 		// Admission can retire the staged row before the first spend snapshot.
 		// Keep the same reading through that gap, scoped to the opening echo;
 		// never restore a claim to the editor or carry it to a different prompt.
@@ -2352,6 +2395,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		 */
 		const shelfHasContent = Boolean(
 			shelfStart ||
+				paneIsCloud ||
 				cwdToShow !== undefined ||
 				sessionStatus?.frontend ||
 				draftTakes?.length,
@@ -10128,6 +10172,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 				if (!dictated) void inline.submit();
 				return !dictated;
 			}
+			// v1 cloud sessions are text-only (RFC §7.3 images.unsupported).
+			if (cloudImagesReason) return false;
 			if (!newMessage.trim() && attachments.length === 0) return false;
 			/*
 			 * THE CAPTURE IS ASKED FIRST, exactly as the key handler asks it, so the
@@ -11414,7 +11460,17 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 		const showLongTranscriptCard =
 			!inline.active &&
 			shouldCollapseLongTranscript(newMessage, hasDictatedDraft);
-		const slotB = slotBRole({
+		const cloudImageCount = attachments.filter((a) =>
+			a.mimeType
+				? a.mimeType.startsWith("image/")
+				: /\.(png|jpe?g|gif|webp|bmp)$/i.test(a.path),
+		).length;
+		const cloudImagesReason = cloudImagesDisabledReason({
+			cloudTargetIsCloud: paneIsCloud,
+			localFallbackAtSend: false,
+			imagesCount: cloudImageCount,
+		});
+		const slotBBase = slotBRole({
 			dictation: dictationPhase,
 			alive: Boolean(canonicalStop?.active),
 			stopping: canonicalStop?.stopping === true,
@@ -11431,6 +11487,11 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 			// Dictated words are not sent unreviewed inside a masked capture.
 			reviewRequired: isTyping(capture) || Boolean(inline.active),
 		});
+		// v1 cloud sessions are text-only: block Send on a refused image attachment
+		// without widening the box-level `refused` input above - the textarea stays
+		// editable so the reader can remove the image that caused the refusal.
+		const slotB =
+			cloudImagesReason !== null ? { ...slotBBase, enabled: false } : slotBBase;
 		/*
 		 * Stop and its pressed face are ONE element (same key): the press flips
 		 * `stopping` while the pointer or the keyboard focus is still on it, and a
@@ -12234,7 +12295,20 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 							 * case with nothing to render. An empty string means "known,
 							 * and empty" - a state the chip has an affordance for, and
 							 * the reason its `unset` branch is reachable again.
+							 *
+							 * Cloud locality renders its own workspace picker (`cloudWorkspaceNode`)
+							 * beside this gate rather than widening it: the local chip must never
+							 * mount on a fake placeholder path when a cloud chat has no local cwd.
 							 */}
+							{cloudImagesReason ? (
+								<output
+									data-cloud-images-hint=""
+									className="basis-full px-2 pb-1 text-meta text-warning"
+								>
+									{cloudImagesReason}
+								</output>
+							) : null}
+							{cloudWorkspaceNode}
 							{cwdToShow !== undefined && (
 								<DirectoryIndicator
 									ref={cwdChipRef}
@@ -13933,6 +14007,8 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 														type="submit"
 														onPointerDown={holdCaretOnSendPress}
 														disabled={!slotB.enabled}
+														title={cloudImagesReason ?? undefined}
+														aria-description={cloudImagesReason ?? undefined}
 														className="rounded-full disabled:bg-ink/8"
 														aria-label={
 															inline.preferences

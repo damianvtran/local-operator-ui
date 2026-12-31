@@ -865,15 +865,16 @@ test("a peer older page read while the owner's index builds keeps an unanswered 
 	);
 });
 
-test("a refused order-repair read backs off instead of re-asking at once; a new demand still asks now", async () => {
+test("a refused order-repair read preserves backoff across arriving demands and resets on answer or new authority", async () => {
 	/*
 	 * THE LIVENESS BOUND on the repair loop's failure path (live incident
-	 * 2026-12-27 12:19 EST, host load ~90): the repair read hung the whole 20 s
-	 * deadline and the next one was dispatched the moment it failed - refusals
-	 * logged at 12:19:23.435, 12:19:43.519, 12:20:03.557. Driven through the
-	 * SHIPPED hook on the harness above with a clock and a timer this test owns.
-	 * The hook arms other timers on mount (the stream's 60 s snapshot deadline),
-	 * so the backoff timers are picked out by their own waits.
+	 * 2026-12-27 12:19 EST, host load ~90; Phase 7 timeout-storm fix): when the
+	 * repair read hits its 20 s deadline, live SSE `orderDemand` wakes on the
+	 * same authority must stay inside the open exponential backoff window
+	 * instead of resetting wait to 0 ms. Timer expiry dispatches the retry
+	 * carrying the latest demand, and an answered flight or a new authority
+	 * clears backoff immediately. Driven through the SHIPPED hook on the
+	 * harness above with a clock and a timer this test owns.
 	 */
 	const timers = [];
 	const realSetTimeout = globalThis.window.setTimeout;
@@ -888,23 +889,34 @@ test("a refused order-repair read backs off instead of re-asking at once; a new 
 	const warnings = [];
 	const realWarn = console.warn;
 	let now = 1_000_000;
+	let failMetadata = true;
+	let failSnapshot = false;
 	Date.now = () => now;
 	console.warn = (...args) => warnings.push(args.map(String).join(" "));
 	globalThis.window.setTimeout = (callback, ms) => {
-		timers.push({ callback, ms });
+		const entry = { callback, ms, cleared: false };
+		timers.push(entry);
 		return timers.length;
 	};
-	globalThis.window.clearTimeout = () => {};
-	const armed = (ms) => timers.filter((timer) => timer.ms === ms);
+	globalThis.window.clearTimeout = (id) => {
+		const entry = timers[id - 1];
+		if (entry) entry.cleared = true;
+	};
+	const armed = (ms) =>
+		timers.filter((timer) => !timer.cleared && timer.ms === ms);
 	try {
-		await peerMount({
+		const h = await peerMount({
 			history: page([messageRow(ROW_EARLY, "where am I?")], "peer-A"),
 			historyHandler: async (request) => {
-				if (request.sourceRead === "metadata")
+				if (request.sourceRead === "metadata" && failMetadata)
 					throw new Error(
 						"The app waits up to 20 seconds for this read, and it was still running when the app stopped waiting. Nothing was read; ask again.",
 					);
-				return { entries: [], has_more: false, cursor_missing: false };
+				return page([], "peer-A");
+			},
+			snapshotHandler: async () => {
+				if (failSnapshot) throw new Error("authoritative reconcile timed out");
+				return snapshotFrame(9, page([], "peer-A"));
 			},
 		});
 		assert.equal(repairReads().length, 1, "the mount's one repair read");
@@ -914,8 +926,8 @@ test("a refused order-repair read backs off instead of re-asking at once; a new 
 
 		/*
 		 * A transcript change during the window (an unplaced delta row) is the
-		 * SAME debt on the SAME authority: the effect runs, sees the backoff and
-		 * leaves the one armed timer standing - no second read, no second timer.
+		 * SAME authority: the effect runs, sees the backoff and leaves the one
+		 * armed timer standing - no second read, no second timer.
 		 */
 		deliver({
 			session_id: SESSION,
@@ -952,17 +964,85 @@ test("a refused order-repair read backs off instead of re-asking at once; a new 
 			1,
 			"the second refusal waits twice as long",
 		);
+		const secondTimer = armed(10000)[0];
+		const timersAfterSecondRefusal = timers.length;
 
 		/*
-		 * A NEW READY FACT is not the debt that failed: the wake mints a new
-		 * demand object and the repair asks at once, inside the open window.
+		 * A live `readyWake` arriving during the open 10 s backoff window on the
+		 * SAME authority must NOT reset backoff to 0 ms or arm a duplicate timer.
 		 */
-		const beforeWake = repairReads().length;
 		deliver(readyWake(7));
 		await pump();
+		assert.equal(
+			repairReads().length,
+			2,
+			"a new demand on the same authority stays inside the open 10 s backoff window",
+		);
+		assert.equal(
+			timers.length,
+			timersAfterSecondRefusal,
+			"no duplicate backoff timer armed for the arriving demand",
+		);
+
+		// When the 10 s window closes, the single timer dispatches a retry carrying
+		// the latest demand (`readyWake(7)` -> authoritative `sessions.get`), and
+		// that answered flight clears backoff immediately.
+		failMetadata = false;
+		const readsBeforeExpiry = repairReads().length;
+		now += secondTimer.ms;
+		secondTimer.callback();
+		await pump();
+		const afterExpiry = repairReads().slice(readsBeforeExpiry);
 		assert.ok(
-			repairReads().length > beforeWake,
-			"a new demand is never made to wait",
+			afterExpiry.length >= 1,
+			"timer expiry dispatches the retry carrying the latest demand",
+		);
+		assert.equal(
+			afterExpiry[0]?.op,
+			"sessions.get",
+			"retry starts with authoritative sessions.get from readyWake(7)",
+		);
+
+		// Because the flight was answered, backoff was cleared: a subsequent demand
+		// dispatches immediately at 0 ms, and if it fails, backoff restarts at 5 s
+		// (not 20 s).
+		failSnapshot = true;
+		const readsBeforeFreshDemand = repairReads().length;
+		const baseTimersBefore = armed(5000).length;
+		deliver(readyWake(8));
+		await pump();
+		assert.equal(
+			repairReads().length,
+			readsBeforeFreshDemand + 1,
+			"answered flight cleared backoff so the next demand dispatches at once",
+		);
+		assert.equal(
+			armed(5000).length,
+			baseTimersBefore + 1,
+			"post-reset refusal restarts backoff at the 5 s base window",
+		);
+
+		// A new authority (reconnect / reopen) clears the open 5 s backoff timer
+		// and dispatches immediately without waiting.
+		failSnapshot = false;
+		const postResetTimer = armed(5000).at(-1);
+		assert.ok(postResetTimer, "open 5 s backoff timer before reconnect");
+		const readsBeforeReconnect = repairReads().length;
+		h.get().retry();
+		deliver(openFrame(10));
+		deliver(
+			snapshotFrame(11, page([messageRow(ROW_EARLY, "where am I?")], "peer-A")),
+		);
+		deliver(readyWake(12));
+		await pump();
+		assert.equal(
+			postResetTimer.cleared,
+			true,
+			"stale backoff timer from previous authority is cleared on reconnect",
+		);
+		assert.ok(
+			repairReads().length > readsBeforeReconnect,
+			"a new authority clears stale backoff and dispatches immediately",
 		);
 		assert.ok(
 			warnings.some((line) => line.includes("source-order reconcile refused")),

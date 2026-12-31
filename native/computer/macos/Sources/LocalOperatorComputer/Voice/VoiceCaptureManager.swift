@@ -68,14 +68,16 @@ public final class VoiceCaptureManager: @unchecked Sendable {
         onSpeechOnset: SpeechOnsetCallback? = nil,
         onBargeIn: @escaping BargeInCallback,
         onUtterance: @escaping UtteranceCallback,
-        onInputFailure: VoiceCaptureCoordinator.InputFailureCallback? = nil
+        onInputFailure: VoiceCaptureCoordinator.InputFailureCallback? = nil,
+        onInputChanged: (@Sendable () -> Void)? = nil
     ) {
         coordinator.setCallbacks(
             onSpeechStateChanged: onSpeechStateChanged,
             onSpeechOnset: onSpeechOnset,
             onBargeIn: onBargeIn,
             onUtterance: onUtterance,
-            onInputFailure: onInputFailure
+            onInputFailure: onInputFailure,
+            onInputChanged: onInputChanged
         )
     }
 
@@ -87,6 +89,8 @@ public final class VoiceCaptureManager: @unchecked Sendable {
     public var isListening: Bool {
         coordinator.isListening
     }
+
+    var inputReady: Bool { coordinator.inputReady }
 
     var listeningRequested: Bool { coordinator.listeningRequested }
 

@@ -1,0 +1,514 @@
+/**
+ * Canonical cloud integration: sidebar sections (Pinned / Running / Today /
+ * Yesterday), server-authoritative pins, page frontier exclusion, off-switch
+ * rollback, draft.computeTarget ↔ draft.peer mutual exclusion, placement labels
+ * and sentences, BFF endpoint paths and strict request schemas, and locale parity.
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
+import { test } from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+	url: "http://localhost/",
+});
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+globalThis.localStorage = dom.window.localStorage;
+if (!globalThis.crypto?.randomUUID) {
+	globalThis.crypto = dom.window.crypto;
+}
+
+const bundle = await build({
+	stdin: {
+		contents: [
+			'export { useCanonicalSessionsStore, cloudSummaryToCanonicalRow, mergeCloudCatalogueRows } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { sectionOf, sectionRows } from "./src/renderer/src/features/chat/chat-list-sections";',
+			'export { pinnedRows } from "./src/renderer/src/features/chat/chat-sections";',
+			'export { pageFrontierMs } from "./src/renderer/src/features/chat/chat-sidebar-view";',
+			'export { remoteDeviceLabel, remoteClause } from "./src/renderer/src/features/chat/chat-remote";',
+			'export { panePlacement, placementLabel, placementSentence } from "./src/renderer/src/features/chat/device/chat-device-model";',
+			'export { askAgentPlacement } from "./src/renderer/src/features/chat/ask-command";',
+			'export { desktopRequestSchema, desktopEndpoint, desktopRequestByteBudget } from "./src/shared/desktop-contract";',
+			'export { CLOUD_SESSION_PREFIX, cloudCanonicalSessionId, cloudUpstreamSessionId, isCloudSessionRow, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
+			'export { registerCatalogue } from "./src/i18n/messages";',
+			'export { setLocale } from "./src/renderer/src/shared/i18n/index";',
+		].join("\n"),
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+	alias: {
+		"@renderer": "./src/renderer/src",
+		"@shared": "./src/renderer/src/shared",
+		"@features": "./src/renderer/src/features",
+		"@assets": "./src/renderer/src/assets",
+	},
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+	},
+	define: { "import.meta.env": "{}" },
+	external: ["react", "react-dom", "@tanstack/react-query"],
+});
+const bundlePath = new URL(
+	"./_cloud-sidebar-canonical.bundle.mjs",
+	import.meta.url,
+);
+await writeFile(bundlePath, bundle.outputFiles[0].text);
+test.after(async () => {
+	await unlink(bundlePath).catch(() => {});
+});
+const m = await import(bundlePath.href);
+
+const {
+	useCanonicalSessionsStore,
+	cloudSummaryToCanonicalRow,
+	mergeCloudCatalogueRows,
+	sectionOf,
+	sectionRows,
+	pinnedRows,
+	pageFrontierMs,
+	remoteDeviceLabel,
+	remoteClause,
+	panePlacement,
+	placementLabel,
+	placementSentence,
+	askAgentPlacement,
+	desktopRequestSchema,
+	desktopEndpoint,
+	desktopRequestByteBudget,
+	CLOUD_SESSION_PREFIX,
+	cloudCanonicalSessionId,
+	cloudUpstreamSessionId,
+	isCloudSessionRow,
+	registerCatalogue,
+	setLocale,
+} = m;
+const normalizeSummaryHelper = m.normalizeCloudSession;
+
+const summary = (over = {}) => ({
+	session_id: "cs_running1",
+	title: "Audit logs review",
+	status: "running",
+	compute_mode: "cheap",
+	observed_pool: "spot",
+	restore_state: "fresh",
+	pinned: false,
+	created_at: 1700000000,
+	updated_at: 1700000000,
+	last_activity_at: 1700000000,
+	...over,
+});
+
+test("desktopEndpoint maps cloud ops to P4 daemon BFF routes with exact verbs and bodies", () => {
+	assert.deepEqual(
+		m.desktopEndpoint(
+			m.desktopRequestSchema.parse({ op: "cloud_capacity.read" }),
+		),
+		{
+			path: "/v1/desktop/cloud-capacity",
+			method: "GET",
+		},
+	);
+
+	const list = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.list",
+			limit: 50,
+			includeArchived: true,
+		}),
+	);
+	assert.equal(list.method, "GET");
+	assert.equal(
+		list.path,
+		"/v1/desktop/cloud-sessions?limit=50&include_archived=true",
+	);
+
+	const create = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.create",
+			computeMode: "cheap",
+			idempotencyKey: "idem-1",
+			clientRequestId: "3f6c2b1a-1111-4222-8333-444455556666",
+			model: "default",
+			repoUrl: "https://github.com/org/repo",
+		}),
+	);
+	assert.equal(create.method, "POST");
+	assert.equal(create.path, "/v1/desktop/cloud-sessions");
+	assert.equal(create.body.compute_mode, "cheap");
+	assert.equal(create.body.idempotency_key, "idem-1");
+	// No local/mesh-only fields ever ride a cloud create (no peer, cwd, network_id, task ARN).
+	for (const forbidden of [
+		"peer",
+		"cwd",
+		"directory",
+		"network_id",
+		"task_arn",
+		"size",
+	]) {
+		assert.equal(
+			forbidden in create.body,
+			false,
+			`forbidden field ${forbidden} in cloud create`,
+		);
+	}
+
+	const steer = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.steer",
+			sessionId: "cs_abc",
+			text: "Continue the review",
+			requestId: "3f6c2b1a-1111-4222-8333-444455556667",
+		}),
+	);
+	assert.equal(steer.path, "/v1/desktop/cloud-sessions/cs_abc/steer");
+	assert.deepEqual(steer.body, {
+		text: "Continue the review",
+		request_id: "3f6c2b1a-1111-4222-8333-444455556667",
+	});
+
+	const patch = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.patch",
+			sessionId: "cs_abc",
+			computeMode: "fast",
+		}),
+	);
+	assert.equal(patch.method, "PATCH");
+	assert.deepEqual(patch.body, { compute_mode: "fast" });
+
+	const wake = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.wake",
+			sessionId: "cs_abc",
+		}),
+	);
+	assert.equal(wake.method, "POST");
+	assert.equal(wake.path, "/v1/desktop/cloud-sessions/cs_abc/wake");
+
+	const dl = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.download",
+			sessionId: "cs_abc",
+			path: "src/index.ts",
+		}),
+	);
+	assert.equal(dl.method, "POST");
+	assert.equal(dl.path, "/v1/desktop/cloud-sessions/cs_abc/files/download-url");
+	assert.deepEqual(dl.body, { path: "src/index.ts" });
+
+	// P4 has NO `/v1/desktop/cloud-sessions/{bare}/stream` route: cloud streams
+	// are served only by `GET /v1/desktop/sessions/{cloud:<bare>}/events` (the
+	// route dispatches a `cloud:` prefix to `cloud_session_stream`).
+	const streamBare = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.stream",
+			sessionId: "cs_abc",
+		}),
+	);
+	assert.equal(streamBare.method, "GET");
+	assert.equal(streamBare.path, "/v1/desktop/sessions/cloud%3Acs_abc/events");
+	assert.equal(streamBare.path.includes("?"), false);
+	const streamCanonical = m.desktopEndpoint(
+		m.desktopRequestSchema.parse({
+			op: "cloud_sessions.stream",
+			sessionId: "cloud:cs_abc",
+		}),
+	);
+	assert.equal(streamCanonical.path, streamBare.path);
+});
+
+test("cloud request schema rejects path traversal ids and invalid compute modes", () => {
+	for (const badId of ["../etc/passwd", "a/b", "a.b", "a%2Fb", ""]) {
+		const r = m.desktopRequestSchema.safeParse({
+			op: "cloud_sessions.get",
+			sessionId: badId,
+		});
+		assert.equal(r.success, false, `should reject sessionId ${badId}`);
+	}
+	const badMode = m.desktopRequestSchema.safeParse({
+		op: "cloud_sessions.create",
+		computeMode: "turbo",
+	});
+	assert.equal(badMode.success, false);
+	// Byte budget accepts valid upload bodies.
+	assert.ok(m.desktopRequestByteBudget("cloud_sessions.upload") >= 6_000_000);
+});
+
+test("cloud rows merge into Pinned, Running, Today and Yesterday with server-authoritative pins", () => {
+	const now = new Date(2026, 11, 27, 12, 0, 0).getTime();
+	const nowSec = now / 1000;
+	const todaySec = nowSec - 60;
+	const yesterdaySec = nowSec - 26 * 3600;
+
+	const rows = [
+		m.cloudSummaryToCanonicalRow(
+			m.normalizeCloudSession({
+				...summary({
+					session_id: "cs_run",
+					status: "running",
+					busy: true,
+					turn_running: true,
+				}),
+				updated_at: todaySec,
+				created_at: todaySec,
+				last_activity_at: todaySec,
+			}),
+		),
+		m.cloudSummaryToCanonicalRow(
+			m.normalizeCloudSession({
+				...summary({ session_id: "cs_prov", status: "provisioning" }),
+				updated_at: todaySec,
+				created_at: todaySec,
+				last_activity_at: todaySec,
+			}),
+		),
+		m.cloudSummaryToCanonicalRow(
+			m.normalizeCloudSession({
+				...summary({ session_id: "cs_today", status: "hibernated" }),
+				updated_at: todaySec,
+				created_at: todaySec,
+				last_activity_at: todaySec,
+				pinned: true,
+			}),
+		),
+		m.cloudSummaryToCanonicalRow(
+			m.normalizeCloudSession({
+				...summary({ session_id: "cs_yest", status: "hibernated" }),
+				updated_at: yesterdaySec,
+				created_at: yesterdaySec,
+				last_activity_at: yesterdaySec,
+			}),
+		),
+	];
+
+	assert.equal(rows[0].locality, "cloud");
+	assert.equal(rows[0].host_kind, "radient_cloud");
+	assert.equal(rows[0].session_id, "cloud:cs_run");
+	assert.equal(rows[0].owner_device, "");
+	assert.equal(rows[0].owner_device_name, "Radient Cloud");
+
+	// Pinned via server `pinned: true` — local pin index empty and ignored.
+	const pinned = pinnedRows(rows, true);
+	assert.deepEqual(
+		pinned.map((r) => r.session_id),
+		["cloud:cs_today"],
+	);
+	const sections = sectionRows(rows, now, "active", false);
+	assert.deepEqual(sections.running.map((r) => r.session_id).sort(), [
+		"cloud:cs_prov",
+		"cloud:cs_run",
+	]);
+	assert.deepEqual(
+		sections.today.map((r) => r.session_id),
+		["cloud:cs_today"],
+	);
+	assert.deepEqual(
+		sections.yesterday.map((r) => r.session_id),
+		["cloud:cs_yest"],
+	);
+});
+
+test("pageFrontierMs ignores cloud rows so peer pagination cursor never skips local rows", () => {
+	const localOnly = [
+		{ session_id: "loc_1", locality: "local", updated_at: 1000 },
+		{ session_id: "loc_2", locality: "local", updated_at: 900 },
+	];
+	const withCloud = [
+		...localOnly,
+		{
+			session_id: "cloud:cs_new",
+			locality: "cloud",
+			host_kind: "radient_cloud",
+			updated_at: 999999999,
+		},
+	];
+	assert.equal(pageFrontierMs(withCloud), pageFrontierMs(localOnly));
+});
+
+test("capacity off-switch (enabled:false) removes cloud rows and leaves local/remote untouched", () => {
+	const baseLocal = [
+		{ session_id: "loc_keep", locality: "local", pinned: false },
+		{
+			session_id: "peer_keep",
+			locality: "remote",
+			owner_device: "d_1",
+			pinned: false,
+		},
+	];
+	const summaryObj = m.normalizeCloudSession(summary({ session_id: "cs_off" }));
+	const on = mergeCloudCatalogueRows(baseLocal, [summaryObj], {
+		capacityEnabled: true,
+	});
+	assert.equal(on.sessions.length, 3);
+	assert.equal(on.cloudCatalogueEnabled, true);
+
+	const off = mergeCloudCatalogueRows(on.sessions, [summaryObj], {
+		capacityEnabled: false,
+	});
+	assert.equal(off.cloudCatalogueEnabled, false);
+	assert.equal(off.cloudSummaries && Object.keys(off.cloudSummaries).length, 0);
+	assert.deepEqual(
+		off.sessions.map((r) => r.session_id),
+		["loc_keep", "peer_keep"],
+	);
+});
+
+test("draft.computeTarget and draft.peer are mutually exclusive on the live store", () => {
+	const store = useCanonicalSessionsStore.getState();
+	const key = "draft-cloud-mutual-test";
+	// Seed a draft row through store updateDraft create path (full identity patch).
+	useCanonicalSessionsStore.setState((state) => ({
+		drafts: {
+			...state.drafts,
+			[key]: {
+				key,
+				createRequestId: "req-mutual-1",
+				admissionRequestId: "adm-mutual-1",
+				text: "",
+				pending: false,
+				peer: "d_peer_mesh_1",
+			},
+		},
+	}));
+	assert.equal(
+		useCanonicalSessionsStore.getState().drafts[key].peer,
+		"d_peer_mesh_1",
+	);
+
+	// Picking cloud clears peer (never stuffs cloud into peer).
+	useCanonicalSessionsStore
+		.getState()
+		.setDraftComputeTarget(key, { kind: "cloud", mode: "cheap" });
+	const afterCloud = useCanonicalSessionsStore.getState().drafts[key];
+	assert.deepEqual(afterCloud.computeTarget, { kind: "cloud", mode: "cheap" });
+	assert.equal(afterCloud.peer, undefined);
+
+	// Picking a mesh peer clears computeTarget.
+	useCanonicalSessionsStore.getState().setDraftPeer(key, "d_peer_mesh_2");
+	const afterPeer = useCanonicalSessionsStore.getState().drafts[key];
+	assert.equal(afterPeer.computeTarget, undefined);
+	assert.equal(afterPeer.peer, "d_peer_mesh_2");
+
+	// Picking local (peer null) also clears computeTarget when cloud was set.
+	useCanonicalSessionsStore
+		.getState()
+		.setDraftComputeTarget(key, { kind: "cloud", mode: "fast" });
+	useCanonicalSessionsStore.getState().setDraftPeer(key, null);
+	const afterLocal = useCanonicalSessionsStore.getState().drafts[key];
+	assert.equal(afterLocal.computeTarget, undefined);
+	assert.equal(afterLocal.peer, undefined);
+
+	useCanonicalSessionsStore.getState().setPreferredCloudMode("cheap");
+});
+
+test("DevicePlacement cloud-draft and cloud labels/sentences and remoteClause match exact copy", () => {
+	const cd = panePlacement({
+		draft: { deviceId: null, name: "" },
+		computeTarget: { kind: "cloud", mode: "cheap" },
+		host: null,
+		move: undefined,
+		reachableFor: () => null,
+	});
+	assert.equal(cd.kind, "cloud-draft");
+	assert.equal(placementLabel(cd), "New on Radient Cloud");
+	assert.equal(
+		placementSentence(cd),
+		"New conversations start on Radient Cloud. Click to choose where conversations run.",
+	);
+
+	const live = panePlacement({
+		draft: null,
+		cloudHost: true,
+		host: null,
+		move: undefined,
+		reachableFor: () => null,
+	});
+	assert.equal(live.kind, "cloud");
+	assert.equal(placementLabel(live), "On Radient Cloud");
+	assert.equal(
+		placementSentence(live),
+		"This conversation runs on Radient Cloud.",
+	);
+
+	const row = {
+		session_id: "cloud:cs_a",
+		locality: "cloud",
+		host_kind: "radient_cloud",
+		owner_device: "",
+		owner_device_name: "Radient Cloud",
+	};
+	assert.equal(remoteDeviceLabel(row), "Radient Cloud");
+	assert.equal(remoteClause(row, null), "on Radient Cloud");
+	assert.equal(isCloudSessionRow(row), true);
+	assert.equal(cloudUpstreamSessionId(row), "cs_a");
+	assert.equal(cloudCanonicalSessionId("cs_a"), "cloud:cs_a");
+
+	const ask = askAgentPlacement({
+		sessionId: "cloud:cs_a",
+		backendUrl: "http://127.0.0.1:4097",
+		sessions: [row],
+		placementFacts: {},
+	});
+	assert.deepEqual(ask, { kind: "elsewhere", device: "Radient Cloud" });
+});
+
+test("all 12 locales ship exact cloud_session key sets with matching placeholders", () => {
+	const en = JSON.parse(
+		readFileSync("src/i18n/catalogues/en/ui.chat.cloud_session.json", "utf8"),
+	);
+	const locales = [
+		"ar",
+		"es",
+		"fr",
+		"hi",
+		"ko",
+		"pt",
+		"ru",
+		"uk",
+		"ur",
+		"vi",
+		"zh-CN",
+	];
+	const paramsOf = (s) => {
+		const names = new Set();
+		for (const m of s.matchAll(/\{(\w+)[,}]/g)) names.add(m[1]);
+		return [...names].sort();
+	};
+	for (const loc of locales) {
+		const cat = JSON.parse(
+			readFileSync(
+				`src/i18n/catalogues/${loc}/ui.chat.cloud_session.json`,
+				"utf8",
+			),
+		);
+		assert.deepEqual(
+			Object.keys(cat).sort(),
+			Object.keys(en).sort(),
+			`keys mismatch in ${loc}`,
+		);
+		for (const k of Object.keys(en)) {
+			assert.deepEqual(
+				paramsOf(cat[k]),
+				paramsOf(en[k]),
+				`params mismatch ${loc} ${k}`,
+			);
+			assert.ok(!cat[k].includes("..."), `ASCII ellipsis in ${loc} ${k}`);
+			assert.ok(!cat[k].includes("!"), `bang in ${loc} ${k}`);
+		}
+		const dev = JSON.parse(
+			readFileSync(`src/i18n/catalogues/${loc}/ui.chat.device.json`, "utf8"),
+		);
+		assert.equal(typeof dev["ui.chat.device.sentence.cloud"], "string");
+		assert.equal(typeof dev["ui.chat.device.sentence.draft_cloud"], "string");
+	}
+});

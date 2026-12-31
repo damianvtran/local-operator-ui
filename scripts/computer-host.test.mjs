@@ -1364,7 +1364,6 @@ server.listen(0, "127.0.0.1", () => {
 			let sessionsOrder = ["session-A", "session-B"];
 			let dedicatedSessionId = "b1b2c3d4e502";
 			let holdSlowTurnA = false;
-			let slowSseOpened = false;
 			const backendRequests = [];
 			const playbackCancelledFor = [];
 
@@ -1474,7 +1473,6 @@ server.listen(0, "127.0.0.1", () => {
 							// Use `res.on("close")` (not `req.on("close")`): in Node 22,
 							// `req` emits "close" as soon as the empty GET body ends while
 							// the SSE response socket is still open.
-							slowSseOpened = true;
 							slowSseRes = res;
 							res.on("close", () => {
 								if (slowSseRes === res) slowSseRes = null;
@@ -1664,17 +1662,29 @@ server.listen(0, "127.0.0.1", () => {
 			//    while activeSessionId & sessionsOrder point to session-B, then send direct_cancel
 			//    in the next poll tick while the slow turn is STILL in flight!
 			holdSlowTurnA = true;
+			const slowRequestId = "88888888-8888-4888-8888-888888888888";
 			pushCompanionEvent({
 				kind: "direct_submit",
-				request_id: "88888888-8888-4888-8888-888888888888",
+				request_id: slowRequestId,
 				binding_id: "direct-binding-1",
 				text: "Run a long audit",
 			});
 			await manager.pollDirectEventsOnce();
+			// A shared SSE reconnect can beat this submission. Cancelling an
+			// unsubmitted task correctly skips the backend interrupt. Wait for
+			// a still-open stream and the ACK for this particular turn.
 			await waitUntil(
-				() => slowSseOpened,
+				() =>
+					slowSseRes &&
+					readLogEntries().some(
+						(entry) =>
+							entry.kind === "rpc" &&
+							entry.url === "/direct/ack" &&
+							entry.params.request_id === slowRequestId &&
+							entry.params.accepted === true,
+					),
 				5_000,
-				"U2+U3 slow turn SSE stream open",
+				"U2+U3 admitted slow turn with SSE stream open",
 			);
 
 			pushCompanionEvent({

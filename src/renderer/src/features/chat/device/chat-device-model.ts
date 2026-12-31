@@ -22,6 +22,7 @@
  */
 
 import type { DesktopFeatureState } from "@shared/api/local-operator/desktop-hooks";
+import type { CloudComputeMode, CloudComputeTarget } from "@shared/cloud-types";
 import { t } from "@shared/i18n";
 import type { MovePlan } from "../../mesh/mesh-drop";
 import { lossSentence } from "../../mesh/mesh-drop";
@@ -74,7 +75,11 @@ export type DevicePlacement =
 			reachable: boolean | null;
 	  }
 	/** A move this pane issued is in flight. */
-	| { kind: "moving"; deviceId: string; name: string };
+	| { kind: "moving"; deviceId: string; name: string }
+	/** An unborn draft pre-set to Radient Cloud (`draft.computeTarget`). */
+	| { kind: "cloud-draft"; mode: CloudComputeMode }
+	/** A live Radient Cloud conversation (`host_kind: "radient_cloud"`). */
+	| { kind: "cloud" };
 
 /** The device a placement names, or `null` for this device. */
 export function placementDeviceId(placement: DevicePlacement): string | null {
@@ -82,6 +87,8 @@ export function placementDeviceId(placement: DevicePlacement): string | null {
 		case "draft":
 			return placement.deviceId;
 		case "local":
+		case "cloud-draft":
+		case "cloud":
 			return null;
 		default:
 			return placement.deviceId;
@@ -95,6 +102,9 @@ export function placementDeviceName(placement: DevicePlacement): string {
 			return placement.name;
 		case "local":
 			return "";
+		case "cloud-draft":
+		case "cloud":
+			return t("ui.chat.cloud_session.row.name");
 		default:
 			return placement.name;
 	}
@@ -117,6 +127,14 @@ export function placementLabel(placement: DevicePlacement): string {
 		case "remote":
 		case "gone":
 			return t("ui.chat.device.label.on", { name: placement.name });
+		case "cloud-draft":
+			return t("ui.chat.device.label.new_on", {
+				name: t("ui.chat.cloud_session.row.name"),
+			});
+		case "cloud":
+			return t("ui.chat.device.label.on", {
+				name: t("ui.chat.cloud_session.row.name"),
+			});
 		case "moving":
 			return t("ui.chat.device.label.moving_to", { name: placement.name });
 	}
@@ -191,6 +209,10 @@ export function placementSentence(placement: DevicePlacement): string {
 				});
 			}
 			return t("ui.chat.device.sentence.gone", { name: placement.name });
+		case "cloud-draft":
+			return t("ui.chat.device.sentence.draft_cloud");
+		case "cloud":
+			return t("ui.chat.device.sentence.cloud");
 		case "moving":
 			return t("ui.chat.device.sentence.moving", { name: placement.name });
 	}
@@ -484,6 +506,10 @@ export type PickerInput = {
 export function panePlacement(input: {
 	/** The draft's destination, when this pane is a new chat. */
 	draft: { deviceId: string | null; name: string } | null;
+	/** Radient Cloud compute target on a new chat (mutually exclusive with `draft.peer`). */
+	computeTarget?: CloudComputeTarget | null;
+	/** Live row is a Radient Cloud session (`host_kind === "radient_cloud"`). */
+	cloudHost?: boolean;
 	/**
 	 * WHERE A LIVE CONVERSATION LIVES, when its row states a device other than
 	 * this one.
@@ -509,7 +535,7 @@ export function panePlacement(input: {
 	move: DeviceMove | undefined;
 	reachableFor: (deviceId: string) => boolean | null;
 }): DevicePlacement {
-	const { draft, host, move, reachableFor } = input;
+	const { draft, host, move, reachableFor, computeTarget, cloudHost } = input;
 	if (move?.kind === "moving") {
 		return { kind: "moving", deviceId: move.deviceId, name: move.name };
 	}
@@ -556,6 +582,9 @@ export function panePlacement(input: {
 			reason: "",
 		};
 	}
+	if (computeTarget?.kind === "cloud")
+		return { kind: "cloud-draft", mode: computeTarget.mode };
+	if (cloudHost) return { kind: "cloud" };
 	if (draft)
 		return { kind: "draft", deviceId: draft.deviceId, name: draft.name };
 	/*
@@ -676,11 +705,16 @@ export function devicePickerModel(input: PickerInput): DevicePickerModel {
 			: [conversations(input.selfConversations)],
 		state: selfIsHere
 			? "current"
-			: input.canTransfer
+			: input.canTransfer ||
+					placement.kind === "cloud" ||
+					placement.kind === "cloud-draft"
 				? "candidate"
 				: "ineligible",
 		why:
-			selfIsHere || input.canTransfer
+			selfIsHere ||
+			input.canTransfer ||
+			placement.kind === "cloud" ||
+			placement.kind === "cloud-draft"
 				? undefined
 				: ineligibleReason({ canTransfer: false, reachable: true }),
 	};
@@ -720,12 +754,19 @@ export function devicePickerModel(input: PickerInput): DevicePickerModel {
 				 * recall is pressed on would be refused by the recall's own reason.
 				 */
 				const holder = destination !== null && member.device_id === destination;
-				const standsDown = moving && (!eligible || (notHere && !holder));
+				const cloudStartNew = placement.kind === "cloud";
+				const standsDown =
+					!cloudStartNew && moving && (!eligible || (notHere && !holder));
 				return {
 					deviceId: member.device_id,
 					name: member.name,
 					facts,
-					state: holder ? "current" : standsDown ? "ineligible" : "candidate",
+					state:
+						holder && !cloudStartNew
+							? "current"
+							: standsDown
+								? "ineligible"
+								: "candidate",
 					/*
 					 * THE ROW'S OWN REASON OUTRANKS THE DIRECTION'S. A device that cannot
 					 * receive a move, or that did not answer the last read, says THAT - the
@@ -735,14 +776,15 @@ export function devicePickerModel(input: PickerInput): DevicePickerModel {
 					 * only when `standsDown` is true, i.e. when `notHere && !holder` is what
 					 * refused the row.
 					 */
-					why: !standsDown
-						? undefined
-						: eligible
-							? notHereWhy()
-							: ineligibleReason({
-									canTransfer: input.canTransfer,
-									reachable: member.reachable,
-								}),
+					why:
+						!standsDown || cloudStartNew
+							? undefined
+							: eligible
+								? notHereWhy()
+								: ineligibleReason({
+										canTransfer: input.canTransfer,
+										reachable: member.reachable,
+									}),
 				} satisfies DeviceRow;
 			});
 		return {
@@ -1066,9 +1108,15 @@ export function movePair(input: {
  * module.
  */
 export function localConversationCount(
-	rows: readonly { locality?: unknown }[],
+	rows: readonly { locality?: unknown; host_kind?: unknown }[],
 ): number {
 	let count = 0;
-	for (const row of rows) if (row.locality !== "remote") count += 1;
+	for (const row of rows)
+		if (
+			row.locality !== "remote" &&
+			row.locality !== "cloud" &&
+			row.host_kind !== "radient_cloud"
+		)
+			count += 1;
 	return count;
 }

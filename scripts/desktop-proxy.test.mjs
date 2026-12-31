@@ -344,3 +344,32 @@ test("stream proxy forwards condensed, display_mode, hide_cross_session, and dif
 	assert.equal(forwarded.length, 1);
 	assert.deepEqual(rejections, []);
 });
+
+test("a cloud stream proxies P4's `/v1/desktop/sessions/{cloud:...}/events` route, not a cloud-sessions/stream path", async () => {
+	const forwarded = [];
+	const stub = await upstream((req, res) => {
+		forwarded.push(new URL(req.url, "http://fixture"));
+		res.writeHead(200, { "content-type": "text/event-stream" });
+		res.end(
+			'data: {"type":"session_status","epoch":"e1","version":1,"status":"provisioning"}\n\n',
+		);
+	});
+	const { port, rejections } = await proxy(stub.url);
+
+	const ok = await read(
+		port,
+		`/__desktop/stream?session=${encodeURIComponent("cloud:cs_abc")}&condensed=1&open_frame=1`,
+	);
+	assert.equal(ok.status, 200);
+	assert.equal(forwarded.length, 1);
+	// P4 serves cloud streams only from its `/events` route's `cloud:` branch
+	// (`cloud_session_stream`); `/v1/desktop/cloud-sessions/{bare}/stream` does
+	// not exist there, and the branch returns before reading local negotiation
+	// query params, so the dev proxy sends none.
+	assert.equal(
+		forwarded[0].pathname,
+		"/v1/desktop/sessions/cloud%3Acs_abc/events",
+	);
+	assert.equal(forwarded[0].search, "");
+	assert.deepEqual(rejections, []);
+});

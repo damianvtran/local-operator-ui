@@ -1767,7 +1767,7 @@ test("m1: A -> explicit New chat -> A resets windowSize while reconnect gaps sta
 	);
 });
 
-test("a send-floor resize callback syncs the minimum in its delivery, then re-arms without a loop (round 1 L6)", async (t) => {
+test("a send-floor resize callback syncs the minimum in its delivery and stays connected without a loop (round 1 L6)", async (t) => {
 	const { container, confirm, unmount } = mount(SHORT);
 	t.after(unmount);
 	const content = column(container);
@@ -1802,25 +1802,191 @@ test("a send-floor resize callback syncs the minimum in its delivery, then re-ar
 		"calc(75% + 420px)",
 		"the floor is re-synced synchronously in the observer delivery - no rAF/flush",
 	);
-	// The write resized the observed box from inside its own callback; the
-	// observer disconnected and must re-arm on a microtask - still before the
-	// next frame - or the next growth would be missed.
+	// The observer stays connected across writes (no disconnect + microtask
+	// re-observe churn), so subsequent growth is still observed without looping.
 	await Promise.resolve();
 	await Promise.resolve();
 	const afterWrite = observeCalls;
 	assert.ok(
 		deliverResize([entries]) > 0,
-		"re-armed after the write, before the next frame",
+		"observer remains connected after the write",
 	);
-	// A delivery whose measurement did not change writes nothing and leaves the
-	// observer connected: re-arming on every delivery would turn observe()'s own
-	// initial notification into a per-frame callback.
 	assert.equal(
 		observeCalls,
 		afterWrite,
-		"an unchanged delivery does not re-arm",
+		"an unchanged delivery does not re-observe",
 	);
 	assert.equal(content.style.minHeight, "calc(75% + 420px)");
+});
+
+test("a sentPrompt outside the rendered slot window and in-frame floor writes never disconnect or re-observe (Phase 7 RO loop fix)", async (t) => {
+	// Real-world reproduction of the 120 Hz ResizeObserver storm: the newest user
+	// prompt (`mine`) is still in `shownRecords` (so `retainedSentPrompt` keeps
+	// `sentPrompt = "mine"`), while a live turn (`waiting: true`) with >
+	// WINDOW + WINDOW_ALIGN_MAX_EXTRA (360) trailing records pushes `mine`
+	// outside the rendered window (`previousSlotPlan.current.byRecordId` has
+	// `!slot`). On the buggy tree, `!slot` unconditionally returned `true` and
+	// called `observer.disconnect(); queueMicrotask(arm)`, looping at 120 Hz forever.
+	const tailAfterPrompt = [
+		...Array.from({ length: 369 }, (_, index) =>
+			heavyToolRecord(`tail-after-mine:${index}`, 4),
+		),
+		{ ...answerRecord("tail-live"), text: "working", streaming: true },
+	];
+	const longRecords = [
+		...SHORT,
+		{ ...userRecord("mine"), local: true },
+		...tailAfterPrompt,
+	];
+	const { container, confirm, unmount } = mount(longRecords, {
+		waiting: true,
+		restoredScroll: {
+			sentPrompt: "mine",
+			pinned: true,
+		},
+	});
+	t.after(unmount);
+	const content = column(container);
+	const entries = content.querySelector("[data-lo-transcript-entries]");
+	assert.equal(
+		Boolean(container.querySelector('[data-record-id="mine"]')),
+		false,
+		"sentPrompt is outside the rendered window (!slot)",
+	);
+	assert.equal(content.style.minHeight, "");
+
+	const beforeAbsentDeliveries = observeCalls;
+	for (let i = 0; i < 5; i += 1) {
+		assert.ok(
+			deliverResize([entries]) > 0,
+			"send-floor observer stays attached",
+		);
+		await Promise.resolve();
+		await Promise.resolve();
+	}
+	assert.equal(
+		observeCalls,
+		beforeAbsentDeliveries,
+		"missing sentPrompt slot must never disconnect or re-call observe() on delivery",
+	);
+	assert.equal(content.style.minHeight, "");
+
+	// Even when the sent prompt IS in-window and prefix growth updates minHeight,
+	// the observer stays attached without disconnect/queueMicrotask re-arming.
+	let promptTop = 80;
+	const original = window.Element.prototype.getBoundingClientRect;
+	t.mock.method(window.Element.prototype, "getBoundingClientRect", function () {
+		const rect = original.call(this);
+		if (this === content) return { ...rect, top: -300 };
+		if (
+			this.hasAttribute("data-lo-transition-phase") &&
+			this.querySelector('[data-record-id="mine-in-window"]')
+		)
+			return { ...rect, top: promptTop };
+		return rect;
+	});
+	const mineInWindow = userRecord("mine-in-window");
+	confirm({ restoredScroll: undefined }, [
+		...SHORT,
+		{ ...mineInWindow, local: true },
+	]);
+	assert.equal(content.style.minHeight, "calc(75% + 380px)");
+
+	const beforeWrite = observeCalls;
+	promptTop = 120;
+	assert.ok(deliverResize([entries]) > 0);
+	assert.equal(
+		content.style.minHeight,
+		"calc(75% + 420px)",
+		"in-frame synchronous update preserved",
+	);
+	await Promise.resolve();
+	await Promise.resolve();
+	assert.equal(
+		observeCalls,
+		beforeWrite,
+		"floor write must not disconnect and re-observe via microtask",
+	);
+
+	// Subsequent prefix growth still updates synchronously on the same observer.
+	promptTop = 160;
+	assert.ok(deliverResize([entries]) > 0);
+	assert.equal(content.style.minHeight, "calc(75% + 460px)");
+	assert.equal(observeCalls, beforeWrite);
+});
+
+test("subpixel and negative top offsets short-circuit against CSSOM-serialized minHeight read-back without redundant writes", (t) => {
+	const { container, confirm, unmount } = mount(SHORT);
+	t.after(unmount);
+	const content = column(container);
+	const entries = content.querySelector("[data-lo-transcript-entries]");
+	let promptTop = 132.328125;
+	const original = window.Element.prototype.getBoundingClientRect;
+	t.mock.method(window.Element.prototype, "getBoundingClientRect", function () {
+		const rect = original.call(this);
+		if (this === content) return { ...rect, top: 0 };
+		if (
+			this.hasAttribute("data-lo-transition-phase") &&
+			this.querySelector('[data-record-id="mine-subpixel"]')
+		)
+			return { ...rect, top: promptTop };
+		return rect;
+	});
+
+	// Emulate Blink's CSSOM serialization: 1/64 px fractional values round to 3
+	// decimal places (`132.328125` -> `132.328px`) and negative offsets normalize
+	// `calc(75% + -10px)` -> `calc(75% - 10px)`.
+	const writes = [];
+	let stored = "";
+	Object.defineProperty(content.style, "minHeight", {
+		configurable: true,
+		get: () => stored,
+		set: (value) => {
+			writes.push(value);
+			if (value === "calc(75% + 132.328125px)") {
+				stored = "calc(75% + 132.328px)";
+			} else if (value === "calc(75% + -10px)") {
+				stored = "calc(75% - 10px)";
+			} else {
+				stored = value;
+			}
+		},
+	});
+
+	confirm({}, [...SHORT, { ...userRecord("mine-subpixel"), local: true }]);
+	assert.equal(content.style.minHeight, "calc(75% + 132.328px)");
+	const writesAfterMount = writes.length;
+
+	// Repeated RO deliveries with identical subpixel `top` write nothing.
+	for (let i = 0; i < 5; i += 1) {
+		assert.ok(deliverResize([entries]) > 0);
+	}
+	assert.equal(
+		writes.length,
+		writesAfterMount,
+		"Blink subpixel rounding must not trigger redundant minHeight writes",
+	);
+
+	// Negative `top` normalizes `+ -10px` -> `- 10px`, writes once, then stays quiet.
+	promptTop = -10;
+	assert.ok(deliverResize([entries]) > 0);
+	assert.equal(content.style.minHeight, "calc(75% - 10px)");
+	const writesAfterNegative = writes.length;
+	for (let i = 0; i < 5; i += 1) {
+		assert.ok(deliverResize([entries]) > 0);
+	}
+	assert.equal(
+		writes.length,
+		writesAfterNegative,
+		"normalized negative offset must not trigger redundant minHeight writes",
+	);
+
+	// If external code clears `minHeight`, the next delivery detects the drift
+	// against `appliedMinHeight` and repairs it once.
+	stored = "";
+	assert.ok(deliverResize([entries]) > 0);
+	assert.equal(content.style.minHeight, "calc(75% - 10px)");
+	assert.equal(writes.length, writesAfterNegative + 1);
 });
 
 test("a held arrival releases within the 800 ms bound even when the view/session flips while it is held (round 2 R2-B1)", (t) => {

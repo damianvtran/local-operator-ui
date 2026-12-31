@@ -254,10 +254,23 @@ export function switcherSessions<
  * without the capability, for the persisted-draft reason on `ChatDraft.temporary`.
  */
 export function draftCreatesTemporary(
-	draft: { temporary?: boolean; peer?: string } | null | undefined,
+	draft:
+		| {
+				temporary?: boolean;
+				peer?: string;
+				computeTarget?: { kind: string } | null;
+		  }
+		| null
+		| undefined,
 	enabled: boolean,
 ): boolean {
-	return enabled && draft?.temporary === true && !draft.peer;
+	// Cloud drafts mint a cloud session on Send, never a local temporary chat (§7.1/§7.3).
+	return (
+		enabled &&
+		draft?.temporary === true &&
+		!draft.peer &&
+		draft.computeTarget?.kind !== "cloud"
+	);
 }
 
 /**

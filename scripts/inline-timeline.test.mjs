@@ -49,23 +49,14 @@ let reducedMotion = false;
 const scrollIntoViewCalls = [];
 let copiedText = null;
 
-// jsdom lays nothing out: figure/scroller `clientWidth` follows the enclosing
-// `[data-width]` wrapper (0 by default -> narrow rail), and the timeline
-// scroller's `scrollWidth` follows its fixed `PITCH=240` track (`n*240 + 32`).
+// jsdom lays nothing out: the measured width comes from the enclosing fixture.
+// Pin the local zone before the first render; the app caches date formatters.
+process.env.TZ = "America/Toronto";
 Object.defineProperty(window.HTMLElement.prototype, "clientWidth", {
 	configurable: true,
 	get() {
 		const sized = this.closest?.("[data-width]");
 		return sized ? Number(sized.getAttribute("data-width")) : 0;
-	},
-});
-Object.defineProperty(window.HTMLElement.prototype, "scrollWidth", {
-	configurable: true,
-	get() {
-		if (this.hasAttribute?.("data-lo-timeline-scroller")) {
-			return this.querySelectorAll("[data-lo-timeline-item]").length * 240 + 32;
-		}
-		return this.clientWidth;
 	},
 });
 Object.defineProperty(window.HTMLElement.prototype, "scrollTo", {
@@ -112,34 +103,13 @@ Object.defineProperty(window.navigator, "clipboard", {
 	},
 });
 
-const baseGetComputedStyle = window.getComputedStyle.bind(window);
-// jsdom loads no Tailwind stylesheet, so mirror `px-4` on the timeline inner
-// track (`relative w-max px-4 pb-2`) for code reading computed paddingInlineEnd.
-function simulatedGetComputedStyle(element) {
-	const style = baseGetComputedStyle(element);
-	if (
-		element?.parentElement?.hasAttribute?.("data-lo-timeline-scroller") &&
-		!Number.parseFloat(style.paddingInlineEnd || "0")
-	) {
-		return new Proxy(style, {
-			get(target, prop) {
-				if (prop === "paddingInlineEnd") return "16px";
-				const value = target[prop];
-				return typeof value === "function" ? value.bind(target) : value;
-			},
-		});
-	}
-	return style;
-}
-window.getComputedStyle = simulatedGetComputedStyle;
-
 const shims = {
 	window,
 	document: window.document,
 	navigator: window.navigator,
 	localStorage: window.localStorage,
 	sessionStorage: window.sessionStorage,
-	getComputedStyle: simulatedGetComputedStyle,
+	getComputedStyle: window.getComputedStyle.bind(window),
 	requestAnimationFrame: (cb) => setTimeout(cb, 0),
 	cancelAnimationFrame: () => {},
 	IS_REACT_ACT_ENVIRONMENT: true,
@@ -183,7 +153,8 @@ const bundle = await build({
 			'export { readInlineUi, decodeTimeline } from "./src/renderer/src/features/chat/canonical/inline-ui-parts";',
 			'export { InlineUiHost } from "./src/renderer/src/features/chat/canonical/inline-ui-host";',
 			'export { parseReplies } from "./src/renderer/src/features/chat/utils/reply-utils";',
-			'export { InlineTimeline, timelinePageStep, timelinePageLeft, timelineCardBounds, timelineCenterLeft, timelineInitialScrollLeft, timelineMaxScroll, timelineTrailingGutter, firstHighlightedEventIndex, timelineHighlightLabels, TIMELINE_PITCH, TIMELINE_WIDE_MIN_WIDTH, TIMELINE_REVEAL_MARGIN } from "./src/renderer/src/features/chat/canonical/inline-timeline";',
+			'export { InlineTimeline, timelineLayout, firstHighlightedEventIndex, timelineHighlightLabels, TIMELINE_WIDE_MIN_WIDTH } from "./src/renderer/src/features/chat/canonical/inline-timeline";',
+			'export { timelinePresentation } from "./src/renderer/src/features/chat/canonical/inline-timeline-date";',
 			'export { MarkdownRenderer } from "./src/renderer/src/features/chat/components/markdown-renderer";',
 			'export { setLocale } from "./src/renderer/src/shared/i18n";',
 			'export { tableToMarkdown } from "./src/renderer/src/features/chat/canonical/inline-ui-export";',
@@ -234,17 +205,10 @@ const {
 	decodeTimeline,
 	InlineUiHost,
 	InlineTimeline,
-	timelinePageStep,
-	timelinePageLeft,
-	timelineCardBounds,
-	timelineCenterLeft,
-	timelineInitialScrollLeft,
-	timelineMaxScroll,
-	timelineTrailingGutter,
-	TIMELINE_REVEAL_MARGIN,
+	timelineLayout,
+	timelinePresentation,
 	firstHighlightedEventIndex,
 	timelineHighlightLabels,
-	TIMELINE_PITCH,
 	TIMELINE_WIDE_MIN_WIDTH,
 	MarkdownRenderer,
 	setLocale,
@@ -927,43 +891,160 @@ test("canonical-transcript parseReplies/bodyStart insert formula replaces F clea
 
 /* ----------------------------------------------------- pure scroll model */
 
-test("pure geometry helpers pin PITCH=240, page rounding, clamps and initial highlight reveal", () => {
-	assert.equal(TIMELINE_PITCH, 240);
+test("whole slots share one pitch for paging, fractional zoom widths and nearest edge reveal", () => {
 	assert.equal(TIMELINE_WIDE_MIN_WIDTH, 640);
-	assert.equal(timelinePageStep(640), 480); // round(640*0.8/240)=round(2.13)=2 -> 480
-	assert.equal(timelinePageStep(400), 240); // round(1.33)=1 -> 240, min 240
-	assert.equal(timelinePageStep(960), 720); // round(3.2)=3 -> 720
+	for (const width of [640, 719, 720, 760, 810, 959, 960, 976, 1199, 1451]) {
+		const { pitch, columns, last, page, slot, offset, reveal } = timelineLayout(
+			width,
+			24,
+		);
+		assert.equal(columns, Math.floor(width / 240));
+		assert.ok(Math.abs(pitch * columns - width) < 0.001);
+		assert.equal(page(0, -1), 0);
+		assert.equal(page(0, 1), width);
+		assert.equal(page(1e5, 1), offset(last));
+		assert.equal(slot(offset(last)), last);
+		for (const i of [0, 1, columns - 1]) assert.equal(reveal(i, 0), null);
+		const far = reveal(12, 0);
+		assert.equal(far, offset(13 - columns));
+		assert.equal(reveal(12, far), null);
+		assert.equal(reveal(0, far), 0);
+		assert.equal(reveal(23, 0), offset(last));
+		// At x=8, or even x=0 after a free scroll, no visible card should jump.
+		assert.equal(reveal(last, offset(last)), null);
+		assert.equal(reveal(2, offset(2) + 8), null);
+		assert.equal(reveal(2, offset(2) + 9), offset(2));
+	}
+});
 
-	assert.equal(timelinePageLeft(0, 960, 16 * 240 + 32, -1), 0);
-	assert.equal(
-		timelinePageLeft(10_000, 960, 16 * 240 + 32, 1),
-		16 * 240 + 32 - 960,
-	);
-
-	// Card 0 outer bounds: 16 + 0 + 8 = 24 .. 248.
-	assert.deepEqual(timelineCardBounds(0), { left: 24, right: 248 });
-	assert.deepEqual(timelineCardBounds(12), {
-		left: 24 + 2880,
-		right: 248 + 2880,
+const incident = (dates, title = "Incident (2026-12-30 UTC)") =>
+	basePayload({
+		title,
+		events: dates.map((date, i) => ({ date, label: `Event ${i + 1}` })),
 	});
+const compact = (text) => text.replaceAll(/\s+/g, " ");
 
-	// Highlight at index 0 is fully visible in [0, clientWidth] -> null (no mount scroll).
-	assert.equal(timelineInitialScrollLeft(0, 800, 20 * 240 + 32, 0), null);
-	// Highlight at index 1 in a wide viewport also already visible -> null.
-	assert.equal(timelineInitialScrollLeft(1, 800, 20 * 240 + 32, 0), null);
-	// Highlight at index 12 of 20 with clientWidth 800 -> centred target that brings card fully into view.
-	const target = timelineInitialScrollLeft(12, 800, 20 * 240 + 32, 0);
-	assert.ok(target !== null && target > 0);
-	const b12 = timelineCardBounds(12);
-	assert.ok(b12.left >= target && b12.right <= target + 800);
-	// Highlight already in view at non-zero currentLeft -> null (no yank).
-	assert.equal(timelineInitialScrollLeft(12, 800, 20 * 240 + 32, target), null);
-	// Index -1 (no highlight) or 0 clientWidth -> null.
-	assert.equal(timelineInitialScrollLeft(-1, 800, 4832, 0), null);
-	assert.equal(timelineInitialScrollLeft(12, 0, 4832, 0), null);
-	// Centre helper clamps into [0, maxScroll].
-	assert.equal(timelineCenterLeft(0, 800, 4832), 0);
-	assert.equal(timelineCenterLeft(19, 800, 4832), 4832 - 800);
+test("time-only stamps require context; approximate markers and range endpoints survive localization", () => {
+	const value = incident([
+		"14:20Z",
+		"~14:54Z",
+		"17:01–17:10Z",
+		"23:30–00:10Z",
+		"04:55–05:10Z",
+		"00:05 UTC",
+	]);
+	const { title, dates, sourceContext } = timelinePresentation(value, "en");
+	assert.equal(title, "Incident");
+	assert.equal(sourceContext, "2026-12-30 UTC");
+	const mixed = timelinePresentation(
+		incident(["14:20Z", "2026-12-30T14:20+02:00", "2026-12-29"]),
+		"en",
+	);
+	assert.deepEqual(mixed.sources, [
+		"2026-12-30 UTC 14:20Z",
+		"2026-12-30T14:20+02:00",
+		"2026-12-29",
+	]);
+	const formatted = dates.map(compact);
+	assert.equal(formatted[0], "Wednesday, Dec 30, 2026 9:20 AM ET");
+	assert.ok(formatted[1].endsWith("~9:54 AM ET"));
+	assert.ok(formatted[2].endsWith("12:01 – 12:10 PM ET"));
+	assert.ok(formatted[3].endsWith("6:30 – 7:10 PM ET"));
+	assert.ok(
+		formatted[4].includes("Dec 29") &&
+			formatted[4].includes("11:55 PM") &&
+			formatted[4].includes("Dec 30") &&
+			formatted[4].includes("12:10 AM"),
+	);
+	assert.equal(formatted[5], "Tuesday, Dec 29, 2026 7:05 PM ET");
+	assert.ok(timelinePresentation(value, "fr").dates[0].includes("mercredi"));
+});
+
+test("explicit offsets, local year rollover, calendar days and DST use the event instant, not today's offset", () => {
+	const input = [
+		"2026-01-01T01:30+02:00",
+		"2026-07-01T14:20:00Z",
+		"2026-03-08T06:59Z",
+		"2026-03-08T07:01Z",
+		"2026-11-01T05:30Z/2026-11-01T06:30Z",
+		"2026-01-01",
+		"2024-02-29",
+	];
+	const d = timelinePresentation(incident(input, "Dates"), "en").dates.map(
+		compact,
+	);
+	assert.equal(d[0], "Wednesday, Dec 31, 2025 6:30 PM ET");
+	assert.ok(d[1].endsWith("10:20:00 AM ET"));
+	assert.ok(d[2].endsWith("1:59 AM ET"));
+	assert.ok(d[3].endsWith("3:01 AM ET"));
+	assert.ok(d[4].endsWith("1:30 AM GMT-4 – 1:30 AM GMT-5"));
+	assert.equal(d[5], "Thursday, Jan 1, 2026");
+	assert.equal(d[6], "Thursday, Feb 29, 2024");
+});
+
+test("ambiguous dates, arbitrary labels, invalid instants, Markdown and non-contextual clocks stay verbatim", () => {
+	const labels = [
+		"1802",
+		"c. 1760",
+		"1883–1911",
+		"01/02/2026",
+		"March 2024",
+		"14:20Z",
+		"17:01–17:10Z",
+		"09:00",
+		"~9 AM ET",
+		"2026-01-01T15:10",
+		"**2026-12-30**",
+		"2026-02-30",
+		"2026-02-30T12:00Z",
+		"2026-01-01T24:00Z",
+		"2026-12-30T10:30+14:30",
+		"2026-12-30T10:30-00:00",
+		"2026-12-30T10:30Z start",
+	];
+	for (const title of [
+		"History",
+		"Dates (2026-02-31 UTC)",
+		"Dates (2026-12-30)",
+	]) {
+		const view = timelinePresentation(incident(labels, title), "en");
+		assert.deepEqual(view.dates, labels);
+		assert.equal(view.title, title);
+	}
+});
+
+test("wide and narrow previews preserve raw clocks and UTC context in detail, data and export", async () => {
+	const value = incident(["14:20Z", "~14:54Z", "17:01–17:10Z"]);
+	for (const width of [390, 810]) {
+		const c = await mountTimeline(value, width);
+		assert.equal(c.querySelector("figcaption").textContent, "Incident");
+		const item = c.querySelector("[data-lo-timeline-item]");
+		assert.ok(compact(item.textContent).includes("9:20 AM ET"));
+		const card = item.querySelector("button");
+		if (width === 810) {
+			assert.ok(card);
+			await act(async () => card.click());
+		} else assert.equal(card, null);
+		const detail = c.querySelector("[data-lo-timeline-detail]") ?? item;
+		assert.ok(compact(detail.textContent).includes("2026-12-30 UTC 14:20Z"));
+		const toggle = c.querySelector(
+			"button[aria-expanded]:not([data-lo-timeline-card])",
+		);
+		assert.ok(toggle.textContent.includes("2026-12-30 UTC"));
+		await act(async () => toggle.click());
+		const table = [...c.querySelectorAll("table")].find(
+			(el) => !el.closest("[hidden]"),
+		);
+		assert.deepEqual(
+			[...table.querySelectorAll("tbody th")].map((th) => th.textContent),
+			value.events.map((e) => e.date),
+		);
+		await act(async () =>
+			c.querySelector('[data-lo-visual-action="copy-data"]').click(),
+		);
+		assert.ok(copiedText.includes("17:01–17:10Z"));
+		assert.ok(!copiedText.includes("12:10 PM"));
+	}
 });
 
 test("highlight matching helpers trim and match duplicates, filter unmatched labels", () => {
@@ -1073,21 +1154,20 @@ test("wide timeline (width >= 640): figure, header note, LTR scroller, collinear
 		assert.equal(scroller.getAttribute("dir"), "ltr");
 		assert.equal(scroller.style.direction, "ltr");
 		assert.equal(scroller.getAttribute("role"), "group");
-		// 5 events -> track 5*240+32 = 1232 > 960 -> overflows -> tabIndex 0.
-		assert.equal(scroller.getAttribute("tabindex"), "0");
+		// Only the roving event button is a tab stop, not the scroller too.
+		assert.equal(scroller.getAttribute("tabindex"), null);
+		assert.equal(scroller.querySelectorAll('button[tabindex="0"]').length, 1);
 		const describedBy = (scroller.getAttribute("aria-describedby") || "")
 			.split(WS_RE)
 			.filter(Boolean);
 		assert.ok(describedBy.includes(note.id));
 
-		// Axis present for n > 1; 5 `li` slots `w-60 shrink-0`, fixed `h-7` node zone.
+		// Axis present for n > 1; 5 shared-track slots, fixed `h-7` node zone.
 		assert.ok(figure.querySelector("[data-lo-timeline-axis]"));
 		const items = [...figure.querySelectorAll("[data-lo-timeline-item]")];
 		assert.equal(items.length, 5);
 		for (const li of items) {
-			assert.ok(
-				li.className.includes("w-60") && li.className.includes("shrink-0"),
-			);
+			assert.ok(li.className.includes("grid-rows-subgrid"));
 			assert.ok(li.querySelector("[data-lo-timeline-stem]"));
 			assert.ok(li.querySelector("[data-lo-timeline-dot]"));
 		}
@@ -1151,7 +1231,7 @@ test("wide timeline (width >= 640): figure, header note, LTR scroller, collinear
 
 		// Non-overflowing wide timeline -> no pager, scroller not tabbable.
 		const short = await mountTimeline(SAMPLE, 900);
-		// 5 events -> 1232 > 900 still overflows; use 2 events to test no-overflow wide.
+		// 5 events -> 1500 > 900 still overflows; use 2 events to test no-overflow wide.
 		const tiny = await mountTimeline(
 			basePayload({ events: SAMPLE.events.slice(0, 2) }),
 			900,
@@ -1176,7 +1256,8 @@ test("initial highlight at index 12 scrolls instantly on mount without focus the
 	assert.ok((scroller1.__scrollCalls?.length ?? 0) >= 1);
 	const lastCall = scroller1.__scrollCalls[scroller1.__scrollCalls.length - 1];
 	assert.equal(lastCall.behavior, "auto"); // instant on mount
-	const b12 = timelineCardBounds(12);
+	const pitch = 800 / 3;
+	const b12 = { left: 12 * pitch + 8, right: 13 * pitch - 8 };
 	assert.ok(
 		b12.left >= lastCall.left && b12.right <= lastCall.left + 800,
 		"first highlighted card inside viewport",
@@ -1203,98 +1284,196 @@ test("initial highlight at index 12 scrolls instantly on mount without focus the
 	);
 });
 
-test("keyboard on scroller: arrows/Home/End/Escape handled, ArrowUp/ArrowDown never swallowed, reveal only via scroller.scrollTo", async () => {
-	reducedMotion = false;
+const dispatchKey = (target, key) => {
+	const event = new window.KeyboardEvent("keydown", {
+		key,
+		bubbles: true,
+		cancelable: true,
+	});
+	act(() => {
+		target.dispatchEvent(event);
+	});
+	return event.defaultPrevented;
+};
+
+test("one roving tab stop even all-fit; keyboard reveals only offscreen events and Escape closes", async () => {
 	scrollIntoViewCalls.length = 0;
-	const twenty = manyEvents(20);
-	const container = await mountTimeline(
-		{ ...twenty, highlight: ["Event 5"] },
-		800,
-	);
-	const figure = container.querySelector("figure");
-	const scroller = figure.querySelector("[data-lo-timeline-scroller]");
-	const winScrollBefore = window.scrollY;
-
-	const key = (k) => {
-		let event;
-		act(() => {
-			event = new window.KeyboardEvent("keydown", {
-				key: k,
-				bubbles: true,
-				cancelable: true,
-			});
-			scroller.dispatchEvent(event);
-		});
-		return event;
-	};
-
-	// ArrowDown / ArrowUp are never intercepted and never change active index.
-	assert.equal(key("ArrowDown").defaultPrevented, false);
-	assert.equal(key("ArrowUp").defaultPrevented, false);
-	assert.equal(activeIndex(figure), -1);
-
-	// First ArrowRight from null lands on index 0 and reveals via scroller.scrollTo.
-	assert.equal(key("ArrowRight").defaultPrevented, true);
-	assert.equal(activeIndex(figure), 0);
-	assert.equal(key("ArrowRight").defaultPrevented, true);
-	assert.equal(activeIndex(figure), 1);
-	assert.ok(scroller.__scrollCalls.length >= 2);
-	assert.equal(scrollIntoViewCalls.length, 0);
-
-	// ArrowLeft decrements, Home -> 0, End -> n-1.
-	key("ArrowLeft");
-	assert.equal(activeIndex(figure), 0);
-	key("End");
-	assert.equal(activeIndex(figure), 19);
-	key("Home");
-	assert.equal(activeIndex(figure), 0);
-
-	// Live region announces date, label, highlighted word and position on highlighted mark.
-	key("End"); // index 19 (Event 20, not highlighted)
-	const live = figure.querySelector('[aria-live="polite"]');
-	assert.ok(live.textContent.includes("Event 20"));
-	assert.ok(live.textContent.includes("20 of 20"));
-
-	// Escape clears active and keeps focus.
-	scroller.focus();
-	assert.equal(key("Escape").defaultPrevented, true);
-	assert.equal(activeIndex(figure), -1);
-	assert.equal(document.activeElement, scroller);
-	assert.equal(window.scrollY, winScrollBefore);
-
-	// Reduced motion switches keyboard/pager scrollTo behavior to "auto".
-	reducedMotion = true;
-	try {
-		scroller.__scrollCalls = [];
-		key("ArrowRight");
-		assert.equal(scroller.__scrollCalls.at(-1).behavior, "auto");
-		const next = figure.querySelector('button[aria-label="Next events"]');
-		await act(async () => next.click());
-		assert.equal(scroller.__scrollCalls.at(-1).behavior, "auto");
-	} finally {
-		reducedMotion = false;
+	for (const count of [3, 20]) {
+		const container = await mountTimeline(
+			{ ...manyEvents(count), highlight: ["Event 2"] },
+			810,
+		);
+		const rail = container.querySelector("[data-lo-timeline-scroller]");
+		const cards = [...rail.querySelectorAll("button")];
+		const focused = (i) => {
+			assert.equal(document.activeElement, cards[i]);
+			assert.deepEqual(
+				cards.filter((c) => c.tabIndex === 0),
+				[cards[i]],
+			);
+		};
+		assert.equal(cards.length, count);
+		assert.equal(cards[1].tabIndex, 0);
+		assert.ok(cards[1].getAttribute("aria-label").includes("highlighted"));
+		assert.ok(cards[1].getAttribute("aria-label").includes(`2 of ${count}`));
+		act(() => cards[1].focus());
+		const key = (k) => dispatchKey(document.activeElement, k);
+		assert.equal(key("ArrowUp"), false);
+		assert.equal(key("ArrowDown"), false);
+		assert.equal(key("ArrowRight"), true);
+		focused(2);
+		assert.equal(key("ArrowLeft"), true);
+		focused(1);
+		key("Home");
+		focused(0);
+		assert.equal(rail.__scrollCalls, undefined);
+		key("End");
+		focused(count - 1);
+		assert.equal(rail.scrollLeft, (count - 3) * 270);
+		assert.equal(activeIndex(container), -1);
+		// Enter/Space dispatch click natively (the jsdom key shim does not synthesize one).
+		assert.equal(key("Enter"), false);
+		assert.equal(key(" "), false);
+		await act(async () => document.activeElement.click());
+		assert.equal(activeIndex(container), count - 1);
+		assert.equal(key("Escape"), true);
+		focused(count - 1);
+		assert.equal(activeIndex(container), -1);
+		key("Home");
+		focused(0);
+		assert.equal(rail.scrollLeft, 0);
+		assert.equal(scrollIntoViewCalls.length, 0);
 	}
 });
 
-test("pager pages by pitch-rounded steps, disables at both ends via disabled state, non-trapping wheel releases at ends", async () => {
+test("visible leading card never scrolls on activation, at either end or within the old edge margin", async () => {
+	const c = await mountTimeline(
+		{ ...manyEvents(12), highlight: undefined },
+		960,
+	);
+	const rail = c.querySelector("[data-lo-timeline-scroller]");
+	const cards = rail.querySelectorAll("button");
+	for (const [i, left] of [
+		[0, 0],
+		[3, 720],
+		[3, 728],
+		[8, 1920],
+		[11, 1920],
+	]) {
+		rail.scrollLeft = left;
+		await act(async () => cards[i].click());
+		assert.equal(rail.scrollLeft, left);
+		assert.equal(rail.__scrollCalls, undefined);
+	}
+});
+
+test("assisted wheel gestures make progress, leave native horizontal input alone and settle once", async () => {
+	for (const width of [760, 960]) {
+		const c = await mountTimeline(manyEvents(9), width);
+		const rail = c.querySelector("[data-lo-timeline-scroller]");
+		const { pitch, last } = timelineLayout(width, 9);
+		const wheel = (deltaY, deltaX = 0) => {
+			const event = new window.WheelEvent("wheel", {
+				deltaY,
+				deltaX,
+				cancelable: true,
+			});
+			act(() => {
+				rail.dispatchEvent(event);
+			});
+			return event.defaultPrevented;
+		};
+		const settle = () =>
+			act(() => {
+				rail.dispatchEvent(new window.Event("scroll"));
+				rail.dispatchEvent(new window.Event("scrollend"));
+			});
+		for (const direction of [1, -1]) {
+			for (let step = 1; step <= last; step++) {
+				assert.equal(wheel(100 * direction), true);
+				settle();
+				assert.equal(
+					rail.scrollLeft,
+					(direction > 0 ? step : last - step) * pitch,
+				);
+				const calls = rail.__scrollCalls.length;
+				settle();
+				assert.equal(rail.__scrollCalls.length, calls, "no recursive snap");
+			}
+			assert.equal(wheel(100 * direction), false, "release at the edge");
+		}
+		// Many small deltas are one gesture. A near-slot finish should not
+		// advance by an extra slot, and the native trackpad still rounds nearest.
+		for (const dy of [20, 100, 100, 50]) assert.equal(wheel(dy), true);
+		settle();
+		assert.equal(rail.scrollLeft, pitch);
+		assert.equal(wheel(10, 80), false);
+		rail.scrollLeft += 80;
+		settle();
+		assert.equal(rail.scrollLeft, pitch);
+	}
+});
+
+test("resize keeps actual focus and the tab stop together without chasing a stale cursor", async () => {
+	const c = await mountTimeline(manyEvents(4), 960);
+	const rail = c.querySelector("[data-lo-timeline-scroller]");
+	const cards = [...rail.querySelectorAll("button")];
+	const resize = async (width, scale) => {
+		await act(async () => {
+			c.dataset.width = String(width);
+			// The real font-scale observer uses the same width reader as ResizeObserver.
+			document.documentElement.dataset.fontScale = scale;
+		});
+	};
+	act(() => cards[0].focus());
+	dispatchKey(cards[0], "End");
+	try {
+		for (const [width, scale, left] of [
+			[640, "1.35", 640],
+			[760, "1.1", 760 / 3],
+			[960, "1", 0],
+		]) {
+			await resize(width, scale);
+			assert.equal(rail.scrollLeft, left);
+			assert.equal(document.activeElement, cards[3]);
+			assert.deepEqual(
+				cards.filter((card) => card.tabIndex === 0),
+				[cards[3]],
+			);
+		}
+		// An inactive carousel should neither follow its former focus nor steal it.
+		const other = c.querySelector("[data-lo-visual-action]");
+		act(() => other.focus());
+		await resize(640, "1.35");
+		assert.equal(document.activeElement, other);
+		assert.equal(rail.scrollLeft, 0);
+		assert.equal(cards[0].tabIndex, 0);
+	} finally {
+		await act(async () => {
+			delete document.documentElement.dataset.fontScale;
+		});
+	}
+});
+
+test("pager pages by whole slots, disables at both ends via disabled state, non-trapping wheel releases at ends", async () => {
 	reducedMotion = false;
-	const container = await mountTimeline(SAMPLE, 960); // scrollWidth 1232, clientWidth 960, gutter 16 -> effective maxScroll 256
+	const container = await mountTimeline(SAMPLE, 960); // Five slots, four in view
 	const figure = container.querySelector("figure");
 	const scroller = figure.querySelector("[data-lo-timeline-scroller]");
 	const prev = figure.querySelector('button[aria-label="Previous events"]');
 	const next = figure.querySelector('button[aria-label="Next events"]');
 	assert.ok(prev.disabled && !next.disabled);
 
-	// Click next: target = min(0 + pageStep(960)=720, effective maxScroll 256) = 256 -> reaches last card flush, never into the 16px gutter.
+	// Next reveals the final whole page.
 	scroller.__scrollCalls = [];
 	await act(async () => next.click());
 	assert.deepEqual(scroller.__scrollCalls.at(-1), {
-		left: 256,
+		left: 240,
 		behavior: "smooth",
 	});
 	// Simulate scroll position update at end.
 	act(() => {
-		scroller.scrollLeft = 256;
+		scroller.scrollLeft = 240;
 		scroller.dispatchEvent(new window.Event("scroll"));
 	});
 	assert.equal(prev.disabled, false);
@@ -1334,37 +1513,53 @@ test("pager pages by pitch-rounded steps, disables at both ends via disabled sta
 	});
 });
 
-test("click/tap pins a card open in place (removes description clamp) and toggles closed again; hover never pins", async () => {
-	const container = await mountTimeline(SAMPLE, 960);
-	const figure = container.querySelector("figure");
-	const cards = [...figure.querySelectorAll("[data-lo-timeline-card]")];
-	const card0 = cards[0];
-	const desc0 = card0.querySelectorAll("p")[2];
-	assert.ok(
-		desc0.className.includes("line-clamp-3"),
-		"description clamped at rest",
+test("hover never mutates previews; click/tap opens one selectable detail with accessible links", async () => {
+	const description = `${"A very long description. ".repeat(9)}[Source](https://example.com/)`;
+	const container = await mountTimeline(
+		{
+			...SAMPLE,
+			events: [{ ...SAMPLE.events[0], description }, ...SAMPLE.events.slice(1)],
+		},
+		810,
 	);
-
-	// Pointer mouse enter activates in place, removes clamp, never lifts/translates.
-	act(() => {
-		const enter = new window.Event("pointerover", { bubbles: true });
-		// React's onPointerEnter delegates via pointerover/pointerout in jsdom:
-		Object.defineProperty(enter, "pointerType", { value: "mouse" });
-		card0.dispatchEvent(enter);
-	});
-	// Fallback: direct click pin is deterministic across jsdom pointer-event support.
-	await act(async () => card0.click());
-	assert.equal(activeIndex(figure), 0);
-	const descActive = card0.querySelectorAll("p")[2];
-	assert.equal(descActive.className.includes("line-clamp-3"), false);
-	assert.ok(card0.className.includes("border-control"));
-	// Pitch (`w-60 shrink-0`) unchanged by expansion.
-	assert.ok(card0.closest("li").className.includes("w-60"));
-
-	// Second click unpins.
-	await act(async () => card0.click());
-	assert.equal(activeIndex(figure), -1);
-	assert.ok(card0.querySelectorAll("p")[2].className.includes("line-clamp-3"));
+	const [a, b] = container.querySelectorAll("[data-lo-timeline-card]");
+	const preview = a.innerHTML;
+	assert.equal(a.tagName, "BUTTON");
+	assert.equal(a.querySelector("a"), null);
+	assert.equal(a.querySelectorAll(".line-clamp-3").length, 3);
+	for (const type of ["pointerover", "pointerout"]) {
+		const e = new window.Event(type, { bubbles: true });
+		Object.defineProperty(e, "pointerType", { value: "mouse" });
+		act(() => {
+			a.dispatchEvent(e);
+		});
+		assert.equal(a.innerHTML, preview);
+		assert.equal(activeIndex(container), -1);
+	}
+	await act(async () => a.click());
+	assert.equal(activeIndex(container), 0);
+	assert.equal(a.innerHTML, preview);
+	assert.equal(a.getAttribute("aria-expanded"), "true");
+	const detail = document.getElementById(a.getAttribute("aria-controls"));
+	assert.ok(detail.className.includes("select-text"));
+	assert.equal(detail.querySelector("a").href, "https://example.com/");
+	assert.ok(detail.textContent.includes("description. Source"));
+	assert.equal(detail.querySelector(".line-clamp-3"), null);
+	const link = detail.querySelector("a");
+	act(() => link.focus());
+	assert.ok(dispatchKey(link, "Escape"));
+	assert.equal(document.activeElement, a);
+	assert.equal(activeIndex(container), -1);
+	await act(async () => a.click());
+	await act(async () => b.click());
+	assert.equal(activeIndex(container), 1);
+	assert.equal(
+		container.querySelectorAll("[data-lo-timeline-detail]").length,
+		1,
+	);
+	assert.equal(a.getAttribute("aria-expanded"), "false");
+	await act(async () => b.click());
+	assert.equal(activeIndex(container), -1);
 });
 
 test("ChartHighlights/aria-describedby omit unmatched highlights and duplicate labels all highlight", async () => {
@@ -1421,7 +1616,11 @@ test("Timeline data disclosure, wrap table columns/rows, emphasisRows and copy-d
 	const container = await mountTimeline(withPipe, 900);
 	const figure = container.querySelector("figure");
 
-	const triggers = [...figure.querySelectorAll("button[aria-expanded]")];
+	const triggers = [
+		...figure.querySelectorAll(
+			"button[aria-expanded]:not([data-lo-timeline-card])",
+		),
+	];
 	assert.equal(triggers.length, 1);
 	const toggle = triggers[0];
 	assert.equal(toggle.textContent.trim(), "Timeline data");
@@ -1646,119 +1845,32 @@ test("narrow rail respects RTL direction (inherits page direction, logical class
 });
 
 test("locale switch refreshes localized timeline headers and disclosure summary", async () => {
-	// With bundled English fallback present for all locales, switching to fr still keeps localized/non-stale labels coherent
-	// and proves `useI18nLocale` subscription does not crash or break structure.
-	const container = await mountTimeline(SAMPLE, 900);
-	const figure = container.querySelector("figure");
-	assert.ok(figure.querySelector("figcaption").textContent === SAMPLE.title);
-	setLocale("fr");
+	const c = await mountTimeline(incident(["14:20Z"]), 900);
+	const card = c.querySelector("[data-lo-timeline-card]");
+	assert.ok(card.textContent.includes("Wednesday"));
 	try {
 		await act(async () => {
-			// Force a re-render through parent state tick.
-			container.setAttribute("data-tick", "1");
+			setLocale("fr");
 		});
-		assert.ok(figure.querySelector("figcaption"));
+		assert.ok(card.textContent.includes("mercredi"));
+		assert.ok(!card.textContent.includes("Wednesday"));
 	} finally {
-		setLocale("en");
+		await act(async () => {
+			setLocale("en");
+		});
 	}
 });
 
-/* ------------------------------------------- Wave 1 remediation regressions */
-
-test("pure scroll model excludes trailing gutter and uses minimal initial highlight reveal", () => {
-	const scrollW16 = 16 * 240 + 32; // 3872
-	// Timeline n=4 at clientWidth 976: cards all fit once the 16px track gutter is excluded.
-	assert.equal(timelineMaxScroll(976, 4 * 240 + 32, 16), 0);
-	assert.equal(timelineMaxScroll(960, 5 * 240 + 32, 16), 256);
-	assert.equal(timelineMaxScroll(760, 4 * 240 + 32, 16), 216);
-	assert.equal(timelineMaxScroll(760, 4 * 240 + 32), 232); // default keeps raw scrollWidth behaviour
-	assert.equal(timelinePageLeft(10_000, 960, scrollW16, 1, 16), 2896);
-
-	// Near-start highlight at index 3 ([744, 968]) in 960px viewport: tiny edge reveal,
-	// never a centre yank that hides event 0 or slices card 1.
-	const near = timelineInitialScrollLeft(3, 960, scrollW16, 0, 16);
-	assert.ok(near !== null && near > 0 && near <= 48, `near target ${near}`);
-	const b0 = timelineCardBounds(0);
-	const b3 = timelineCardBounds(3);
-	assert.ok(
-		b0.left - near >= 0,
-		`card 0 left edge ${b0.left - near} inside viewport`,
-	);
-	assert.ok(
-		b3.left - near >= 0 && b3.right - near <= 960,
-		"card 3 fully visible",
-	);
-	// Index 0 (earliest event) in DOM order visible before highlight -> first visible card is index 0.
-	const visibleIndices = Array.from({ length: 16 }, (_, i) => i).filter((i) => {
-		const b = timelineCardBounds(i);
-		return b.right > near && b.left < near + 960;
-	});
-	assert.equal(visibleIndices[0], 0);
-
-	// Already visible (index 1) or absent highlight leaves scrollLeft at 0.
-	assert.equal(timelineInitialScrollLeft(1, 960, scrollW16, 0, 16), null);
-	assert.equal(timelineInitialScrollLeft(0, 960, scrollW16, 0, 16), null);
-	assert.equal(timelineInitialScrollLeft(-1, 960, scrollW16, 0, 16), null);
-
-	// Far-offscreen highlight at index 12 of 24 comes fully into view without overscroll,
-	// and re-evaluating at the target is a no-op (idempotent minimal reveal).
-	const scrollW24 = 24 * 240 + 32;
-	const maxScroll24 = timelineMaxScroll(960, scrollW24, 16);
-	const far = timelineInitialScrollLeft(12, 960, scrollW24, 0, 16);
-	assert.ok(far !== null && far > 0 && far < maxScroll24);
-	const b12 = timelineCardBounds(12);
-	assert.ok(b12.left - far >= 0 && b12.right - far <= 960);
-	assert.equal(timelineInitialScrollLeft(12, 960, scrollW24, far, 16), null);
-
-	// Last event highlight clamps cleanly to effective maxScroll (never into gutter).
-	const last = timelineInitialScrollLeft(23, 960, scrollW24, 0, 16);
-	assert.equal(last, maxScroll24);
-	const b23 = timelineCardBounds(23);
-	assert.ok(b23.right - last <= 960);
-
-	assert.equal(TIMELINE_REVEAL_MARGIN, 8);
-});
-
-test("component: near-start initial highlight leaves card 0 unclipped and scrolls only minimally", async () => {
-	const twentyFour = manyEvents(24);
-	// Highlight index 3 ("Event 4") at 960px viewport: minimal 16px scroll, card 0 & card 3 both unclipped.
-	const c3 = await mountTimeline(
-		{ ...twentyFour, highlight: ["Event 4"] },
-		960,
-	);
-	const sc3 = c3.querySelector("[data-lo-timeline-scroller]");
-	assert.ok(
-		(sc3.__scrollCalls?.length ?? 0) >= 1,
-		"near-start index 3 performs one mount reveal",
-	);
-	assert.equal(sc3.__scrollCalls.at(-1).behavior, "auto");
-	assert.ok(
-		sc3.scrollLeft > 0 && sc3.scrollLeft <= 48,
-		`tiny scroll (${sc3.scrollLeft})`,
-	);
-	assert.equal(sc3.scrollLeft, 16);
-	const b0 = timelineCardBounds(0);
-	const b3 = timelineCardBounds(3);
-	assert.ok(
-		b0.left - sc3.scrollLeft >= 0,
-		"card 0 fully visible on left (not sliced)",
-	);
-	assert.ok(
-		b3.right - sc3.scrollLeft <= 960,
-		"highlight card 3 fully visible on right",
-	);
-	assert.ok(b0.right - sc3.scrollLeft <= sc3.clientWidth);
-
-	// Already-visible early highlights (index 0 and 1) and no highlight never scroll on mount.
-	for (const highlight of [["Event 1"], ["Event 2"], undefined]) {
-		const c = await mountTimeline({ ...twentyFour, highlight }, 960);
-		const sc = c.querySelector("[data-lo-timeline-scroller]");
-		assert.equal(sc.scrollLeft, 0);
-		assert.equal(sc.__scrollCalls?.length ?? 0, 0);
+test("a visible highlight never displaces the first page, including the last full slot", async () => {
+	for (const highlight of [["Event 1"], ["Event 2"], ["Event 4"], undefined]) {
+		const c = await mountTimeline({ ...manyEvents(24), highlight }, 960);
+		const rail = c.querySelector("[data-lo-timeline-scroller]");
+		assert.equal(rail.scrollLeft, 0);
+		assert.equal(rail.__scrollCalls, undefined);
 	}
 });
 
-test("M1 + Fold-in 3: pager caption min-h-8, all-fit n=4 at 976 has no pager, real overflow pages to effective maxScroll", async () => {
+test("pager caption min-h-8, all-fit n=4 at 976 has no pager, real overflow pages to effective maxScroll", async () => {
 	reducedMotion = false;
 	// n=4 at 976: all cards fit inside viewport -> no pager, not tabbable, no horizontal scrollbar class.
 	const c4fit = await mountTimeline(
@@ -1778,7 +1890,7 @@ test("M1 + Fold-in 3: pager caption min-h-8, all-fit n=4 at 976 has no pager, re
 	assert.equal(c4fit.querySelector('button[aria-label="Next events"]'), null);
 	assert.equal(scFit.getAttribute("tabindex"), null);
 	assert.ok(scFit.className.includes("overflow-x-hidden"));
-	assert.equal(timelineTrailingGutter(scFit), 16);
+	assert.equal(scFit.querySelectorAll('button[tabindex="0"]').length, 1);
 	assert.ok(!c4fit.querySelector("figcaption").className.includes("min-h-8"));
 
 	// Narrow header also never carries min-h-8 (no pager on narrow rail).
@@ -1788,7 +1900,7 @@ test("M1 + Fold-in 3: pager caption min-h-8, all-fit n=4 at 976 has no pager, re
 	);
 	assert.ok(!cNarrow.querySelector("figcaption").className.includes("min-h-8"));
 
-	// n=5 at 960 genuinely overflows -> min-h-8 on caption, Next pages to effective maxScroll 256, never 272.
+	// n=5 at 960 genuinely overflows -> min-h-8 on caption, Next pages one more slot.
 	const c5 = await mountTimeline(
 		basePayload({
 			title: "Workers' rights",
@@ -1803,10 +1915,10 @@ test("M1 + Fold-in 3: pager caption min-h-8, all-fit n=4 at 976 has no pager, re
 	const next5 = c5.querySelector('button[aria-label="Next events"]');
 	assert.ok(next5 && prev5);
 	await act(async () => next5.click());
-	assert.deepEqual(sc5.__scrollCalls.at(-1), { left: 256, behavior: "smooth" });
+	assert.deepEqual(sc5.__scrollCalls.at(-1), { left: 240, behavior: "smooth" });
 	// Within 1px of effective maxScroll Next disables (no dead click), Prev enables.
 	act(() => {
-		sc5.scrollLeft = 255.5;
+		sc5.scrollLeft = 239.5;
 		sc5.dispatchEvent(new window.Event("scroll"));
 	});
 	assert.equal(next5.disabled, true);
@@ -1815,7 +1927,7 @@ test("M1 + Fold-in 3: pager caption min-h-8, all-fit n=4 at 976 has no pager, re
 	await act(async () => prev5.click());
 	assert.deepEqual(sc5.__scrollCalls.at(-1), { left: 0, behavior: "smooth" });
 
-	// n=4 at 760 genuinely overflows (effective maxScroll 216) -> pager shown, Next reaches 216.
+	// n=4 at 760 overflows by a fractional slot; reduced motion skips animation.
 	const c4overflow = await mountTimeline(
 		basePayload({
 			title: "Workers' rights",
@@ -1830,9 +1942,14 @@ test("M1 + Fold-in 3: pager caption min-h-8, all-fit n=4 at 976 has no pager, re
 	assert.ok(
 		c4overflow.querySelector("figcaption").className.includes("min-h-8"),
 	);
-	await act(async () => next4o.click());
+	reducedMotion = true;
+	try {
+		await act(async () => next4o.click());
+	} finally {
+		reducedMotion = false;
+	}
 	assert.deepEqual(sc4o.__scrollCalls.at(-1), {
-		left: 216,
-		behavior: "smooth",
+		left: 760 / 3,
+		behavior: "auto",
 	});
 });

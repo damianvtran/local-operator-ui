@@ -44,6 +44,7 @@ import {
 } from "@shared/api/local-operator/profile-hooks";
 import { isServerUpdatingError } from "@shared/api/local-operator/server-updating-error";
 import { teamDisplayName } from "@shared/api/local-operator/team-display";
+import { isCloudCanonicalSessionId } from "@shared/cloud-types";
 import { NOTICE_BAND } from "@shared/components/common/notice-band";
 import {
 	type MessageInputHandle,
@@ -59,6 +60,7 @@ import {
 	retractLocalEcho,
 	useCanonicalSessionStream,
 } from "@shared/hooks/use-canonical-session";
+import { useCloudCanonicalSession } from "@shared/hooks/use-cloud-canonical-session";
 import {
 	type ServerHealthSignal,
 	useServerHealthSelector,
@@ -151,6 +153,7 @@ import type {
 	PendingAsk,
 	PendingDesktopGate,
 } from "../../../../../shared/desktop-session-contract";
+import { CloudSessionShelf } from "../../remote-compute/cloud-session-shelf";
 import { RemoteRunCards } from "../../remote-compute/remote-run-card";
 import { TURN_AVATAR_BOX, parseAgentAvatarSize } from "../agent-avatar-size";
 import {
@@ -340,6 +343,20 @@ import {
 } from "./use-session-composer-controls";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
+/**
+ * Whether a route identity names a session this app can open.
+ *
+ * TWO row shapes are linked as `/chat/<session_id>`: this desktop's 12-hex
+ * local id and a canonical Radient Cloud id (`cloud:<upstream>`), which the
+ * sidebar's cloud rows carry as their `session_id`. Without the cloud arm a
+ * cloud route (deep link, reload, or the row's own click) fell to the
+ * legacy-link notice and never called `openSession`; the pane only appeared
+ * when state restore happened to land on the same id. Validation stays shape-
+ * based rather than looking the row up: a cloud conversation a fresh window
+ * has not listed yet still has to open.
+ */
+const isSessionRouteIdentity = (id: string): boolean =>
+	SESSION_ID.test(id) || isCloudCanonicalSessionId(id);
 
 /** Each displayed identity owns its stream and composer. A candidate open is
  * prepared by the store first; changing rows never stops the outgoing runtime. */
@@ -478,7 +495,7 @@ function SessionPanel({
 	 * `draftKey` until the create hop (`panelIdentityFor`): this changes which
 	 * id the stream carries, never when the panel remounts.
 	 */
-	const streamId = sessionId ?? draft?.warmId;
+	const paneStreamTarget = sessionId ?? draft?.warmId;
 	const location = useLocation();
 	const askView = useRef<symbol | null>(null);
 	const autoAttempts = useRef(new Set<string>());
@@ -614,7 +631,20 @@ function SessionPanel({
 	 * (`useCanonicalSessionStream`'s own note carries why the hook cannot tell
 	 * them apart). A draft's stream is a bridge, not a page (UX round 1, U1).
 	 */
-	const canonical = useCanonicalSessionStream(
+	const isCloudSessionPane = useCanonicalSessionsStore((state) => {
+		if (!sessionId) return false;
+		if (sessionId.startsWith("cloud:")) return true;
+		const row = state.sessions.find((r) => r.session_id === sessionId);
+		return Boolean(
+			row && (row.locality === "cloud" || row.host_kind === "radient_cloud"),
+		);
+	});
+	// The local desktop stream's id is undefined on a cloud pane: passing it to
+	// `useCanonicalSessionStream` makes both its id and `enabled` refuse a local
+	// `/v1/desktop/sessions/{id}/events` SSE subscription (cross-lane v1 §3.2),
+	// while the pane's cloud stream comes from `useCloudCanonicalSession` below.
+	const streamId = isCloudSessionPane ? undefined : paneStreamTarget;
+	const localCanonical = useCanonicalSessionStream(
 		streamId,
 		Boolean(streamId),
 		Boolean(sessionId),
@@ -667,7 +697,16 @@ function SessionPanel({
 			),
 		},
 	);
-	useDesktopWatchLease(streamId, canonical.subscriptionId);
+	const cloudSession = useCloudCanonicalSession(
+		isCloudSessionPane ? sessionId : undefined,
+		isCloudSessionPane,
+		localCanonical,
+	);
+	const canonical = isCloudSessionPane ? cloudSession.handle : localCanonical;
+	useDesktopWatchLease(
+		isCloudSessionPane ? undefined : streamId,
+		isCloudSessionPane ? null : (canonical.subscriptionId ?? null),
+	);
 	/*
 	 * THE SESSION'S ASK FRAME, RESOLVED ONCE HERE (the resumed-ask fix).
 	 *
@@ -1189,7 +1228,7 @@ function SessionPanel({
 	);
 	const { store: scrollToBottomStore, scrollToBottom } =
 		useScrollToBottomController(container, {
-			contentKey: streamId,
+			contentKey: paneStreamTarget,
 			activity: newActivityFingerprint,
 		});
 	/*
@@ -5909,7 +5948,7 @@ function SessionPanel({
 			view,
 			asks: sessionAskFrame,
 			sentAsk,
-			turnAlive,
+			turnAlive: isCloudSessionPane ? cloudSession.turnRunning : turnAlive,
 			busyDefaultMode,
 			stopOutcome,
 			idleDisputed,
@@ -5918,9 +5957,11 @@ function SessionPanel({
 			startingAfterId,
 			startingSession,
 			startingSince,
-			onStop: stop,
-			onConfirmedStop: dispatchStop,
-			stopAvailable: interruptAvailable,
+			onStop: isCloudSessionPane ? cloudSession.onStop : stop,
+			onConfirmedStop: isCloudSessionPane ? cloudSession.onStop : dispatchStop,
+			stopAvailable: isCloudSessionPane
+				? cloudSession.turnRunning
+				: interruptAvailable,
 			stopNotice: stopNoticeText,
 			onAnswer: stableOnAnswer,
 			onBatchAnswer: stableOnBatchAnswer,
@@ -5942,6 +5983,9 @@ function SessionPanel({
 		}),
 		[
 			view,
+			isCloudSessionPane,
+			cloudSession.turnRunning,
+			cloudSession.onStop,
 			sessionAskFrame,
 			sentAsk,
 			turnAlive,
@@ -5988,9 +6032,24 @@ function SessionPanel({
 	 * element's props change with; the child's own store subscriptions still
 	 * repaint it on their own schedule.
 	 */
+	const isCloudPaneForHold = useCanonicalSessionsStore((st) => {
+		const r = sessionId
+			? st.sessions.find((x) => x.session_id === sessionId)
+			: undefined;
+		const d = draftKey ? st.drafts[draftKey] : undefined;
+		return Boolean(
+			sessionId?.startsWith("cloud:") ||
+				r?.locality === "cloud" ||
+				r?.host_kind === "radient_cloud" ||
+				d?.computeTarget?.kind === "cloud",
+		);
+	});
 	const deviceHold = useMemo(
-		() => <ChatDeviceHold sessionId={sessionId ?? undefined} />,
-		[sessionId],
+		() =>
+			isCloudPaneForHold ? null : (
+				<ChatDeviceHold sessionId={sessionId ?? undefined} />
+			),
+		[sessionId, isCloudPaneForHold],
 	);
 
 	return (
@@ -6108,7 +6167,18 @@ function SessionPanel({
 							/>
 						) : null
 					}
-					deviceNotice={<ChatDeviceNotice sessionId={sessionId ?? undefined} />}
+					deviceNotice={
+						<>
+							<ChatDeviceNotice sessionId={sessionId ?? undefined} />
+							<CloudSessionShelf
+								sessionId={sessionId ?? undefined}
+								draftKey={draftKey ?? undefined}
+								onRetryDraft={(retryText, retryAttachments) => {
+									void send(retryText, [...retryAttachments]);
+								}}
+							/>
+						</>
+					}
 					/*
 					 * THE RUNS THIS PANE BOUGHT, keyed by the same pane identity the device
 					 * control pins them under (`panelIdentityFor`), so the card appears in the
@@ -6540,7 +6610,7 @@ export function ChatPage() {
 		 * with an agent id; a genuinely old `/chat/<agent id>` link - or any other
 		 * non-session identity - gets the honest sentence.
 		 */
-		if (!SESSION_ID.test(routeIdentity)) {
+		if (!isSessionRouteIdentity(routeIdentity)) {
 			setRouteError(t("ui.chat.page_chrome.legacy_link"));
 			return;
 		}

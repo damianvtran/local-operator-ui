@@ -32,6 +32,7 @@ import {
 import { Info, LogOut } from "lucide-react";
 import { type FC, useCallback } from "react";
 import { isOrgMfaRefusalCode } from "../../../../../shared/radient-org-mfa";
+import { CloudDefaultsSettings } from "../../remote-compute/cloud-defaults-settings";
 import { AccountProfileSection } from "./account-profile-section";
 import { InfoGrid, InfoItem } from "./settings-section";
 
@@ -236,6 +237,8 @@ export const RadientAccountSection: FC<RadientAccountSectionProps> = ({
 				 * details are a grid and this is a sentence plus a button, so the
 				 * space already says they are different things.
 				 */}
+				<CloudDefaultsSettings />
+
 				<div className="mt-8">
 					<p className="text-body-sm text-ink-muted">
 						{t(

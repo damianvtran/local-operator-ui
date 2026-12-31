@@ -3171,7 +3171,7 @@ struct ComputerCoreTests {
     }
 
     @Test("Stage B D2: the stream-mode squelch never interrupts or lights speech; only the verified cue does; Stage A is unchanged")
-    func stageBStreamSquelchNeverInterrupts() throws {
+    func stageBStreamSquelchNeverInterrupts() async throws {
         let clock = FakeVoiceCaptureClock()
         let backend = FakeVoiceCaptureBackend(clock: clock)
         let coordinator = VoiceCaptureCoordinator(backend: backend, clock: clock)
@@ -3239,7 +3239,10 @@ struct ComputerCoreTests {
         // Uplink was never affected: the squelch still forwarded the audio.
         coordinator.disable()
         #expect(states.values().last == false, "Closing the mic ends the verified speech state")
-        collector.cancel()
+        // disable() closes the stream. Join the real drain before counting
+        // frames: cancellation can race the collector's first scheduling turn
+        // and make an intact queue look like a missing opening utterance.
+        await collector.value
         let pcmFrames = try frames.values().flatMap { try VoiceStreamWireCodec.decodeFrames(from: $0).frames }.filter { $0.type == .pcm16 }
         #expect(pcmFrames.count >= 10, "Stream-mode speech must still be uploaded (got \(pcmFrames.count) PCM frames)")
     }
