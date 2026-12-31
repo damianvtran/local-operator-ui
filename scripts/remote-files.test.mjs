@@ -54,7 +54,8 @@ const stubs = {
 			error instanceof DesktopControlError || error instanceof UserFacingError
 				? error.message
 				: fallback;
-		export const subscribeDesktopStream = () => () => {};`,
+		export const subscribeDesktopStream = () => () => {};
+		export const sendDesktopDiagnostics = () => {};`,
 	"@shared/utils/toast-manager": `
 		const note = (kind) => (message, options) => { globalThis.__remote.toasts.push({ kind, message, options }); return 1; };
 		export const showErrorToast = note("error");

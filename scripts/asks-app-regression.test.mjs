@@ -3802,6 +3802,8 @@ export default { useState, useEffect, useLayoutEffect, useInsertionEffect, useRe
 									export const userFacingMessage = (error) => String(error?.message ?? error);
 									export const desktopResult = (request) => globalThis.__asksHookRequest(request);
 									export const subscribeDesktopStream = (args, onEvent) => globalThis.__asksHookSubscribe(args, onEvent);
+									/* The settled-open receipt diagnostic: a no-op in this transport fixture. */
+									export const sendDesktopDiagnostics = () => {};
 								`,
 								loader: "js",
 								resolveDir: REPO,
