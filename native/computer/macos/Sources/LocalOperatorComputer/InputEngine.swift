@@ -57,13 +57,12 @@ public final class InputEngine: @unchecked Sendable {
     public static let inlineScreenshotMaxEdge: Int = 1_024
     public static let inlineScreenshotJpegQuality: Double = 0.78
 
-    /// Optional hook invoked right before a synthetic pointer injection burst with its Quartz
-    /// global target point(s). Returns a deterministic restore closure when one or more visible
-    /// floating HUD panels (`PillPanel`, `ResponseCardPanel`) were temporarily set to
-    /// `ignoresMouseEvents = true`, or `nil` on the fast path when no HUD panel overlaps.
-    /// The returned closure is ALWAYS executed in `defer` (even on error or task cancellation).
-    public typealias HUDPassThroughHook = @Sendable ([CGPoint]) -> (@Sendable () -> Void)?
+    /// Protect the Quartz targets before hit-testing and until the synthetic
+    /// burst has been posted. The owner handles asynchronous event delivery;
+    /// each cleanup is balanced even on stale destinations and cancellation.
+    public typealias HUDPassThroughHook = @Sendable ([CGPoint]) throws -> (@Sendable () -> Void)?
 
+    let hudClearance = HUDPointerClearance()
     private let cursorMemoryLock = NSLock()
     private var lastCursorPointByLease: [String: (point: CGPoint, anchor: CursorAnchor?)] = [:]
     private var hudPassThroughHook: HUDPassThroughHook?
@@ -219,9 +218,14 @@ public final class InputEngine: @unchecked Sendable {
         }
     }
 
-    private func acquireHUDPassThrough(for points: [CGPoint]) -> (@Sendable () -> Void)? {
-        let hook = cursorMemoryLock.withLock { hudPassThroughHook }
-        return hook?(points)
+    private func acquireHUDPassThrough(for points: [CGPoint], lease: LeaseInfo) throws -> (@Sendable () -> Void)? {
+        guard let hook = cursorMemoryLock.withLock({ hudPassThroughHook }) else { return nil }
+        // Reject a revoked request before changing the operator's controls.
+        // validateDestination still re-checks both the lease and the real target
+        // after the handoff to AppKit, with no locks held across that handoff.
+        try Task.checkCancellation()
+        _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
+        return try hook(points)
     }
 
     deinit {
@@ -1074,6 +1078,7 @@ public final class InputEngine: @unchecked Sendable {
                     },
                     hover: { anchor in
                         try await glideBeforeEvent(to: anchor.point, anchor: anchor, mode: .pointer)
+                        try hudClearance.validate()
                     },
                     post: { [physicalMonitor] event in
                         if event.type != .leftMouseUp { physicalMonitor.noteSyntheticPointerTarget(event.location) }
@@ -1564,7 +1569,7 @@ public final class InputEngine: @unchecked Sendable {
         let down = try event(.leftMouseDown)
         let up = try event(.leftMouseUp)
         try Task.checkCancellation()
-        let restoreHUD = hudPassThrough?([anchor.point])
+        let restoreHUD = try hudPassThrough?([anchor.point])
         defer { restoreHUD?() }
         let injectionToken = sharedPointer?.beginInjection(forLease: lease.leaseId)
         defer {
@@ -1587,13 +1592,13 @@ public final class InputEngine: @unchecked Sendable {
     }
 
     package func performHover(input: InputDestination, at point: CGPoint) throws {
+        let restoreHUD = try acquireHUDPassThrough(for: [point], lease: input.lease)
+        defer { restoreHUD?() }
         try validateDestination(input, at: point, allowEpochCache: false)
         let source = Self.makeSyntheticEventSource()
         guard let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: .left) else {
             throw ComputerAPIError(httpStatus: 500, code: "event_failed", message: "Failed to synthesize hover event.")
         }
-        let restoreHUD = acquireHUDPassThrough(for: [point])
-        defer { restoreHUD?() }
         try sharedPointer.withInjection(forLease: input.lease.leaseId) {
             try post(moveEv, input: input, at: point, allowEpochCache: true)
         }
@@ -1605,14 +1610,14 @@ public final class InputEngine: @unchecked Sendable {
         button: MouseButton,
         modifiers: [String]
     ) throws {
+        let restoreHUD = try acquireHUDPassThrough(for: [point], lease: input.lease)
+        defer { restoreHUD?() }
         try validateDestination(input, at: point, allowEpochCache: false)
         let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
         let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
         var pushedMods: [UUID] = []
-        let restoreHUD = acquireHUDPassThrough(for: [point])
-        defer { restoreHUD?() }
         let injectionToken = sharedPointer.beginInjection(forLease: input.lease.leaseId)
         var transferredToHeld = false
         defer {
@@ -1674,12 +1679,12 @@ public final class InputEngine: @unchecked Sendable {
         button: MouseButton,
         modifiers: [String]
     ) throws {
+        let restoreHUD = try acquireHUDPassThrough(for: [point], lease: input.lease)
+        defer { restoreHUD?() }
         try validateDestination(input, at: point, allowEpochCache: false)
         let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let (_, upType, cgBtn) = mouseEventTypes(for: button)
-        let restoreHUD = acquireHUDPassThrough(for: [point])
-        defer { restoreHUD?() }
         try sharedPointer.withInjection(forLease: input.lease.leaseId) {
             if let moveEv = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: point, mouseButton: cgBtn) {
                 moveEv.flags = modFlags
@@ -1720,14 +1725,14 @@ public final class InputEngine: @unchecked Sendable {
     ) async throws {
         // ARCH-2: Always run fresh frontmost point hit-testing BEFORE click synthesis
         // (matching `performDrag`), so obscured points never skip destination validation.
+        let restoreHUD = try acquireHUDPassThrough(for: [point], lease: input.lease)
+        defer { restoreHUD?() }
         try validateDestination(input, at: point, allowEpochCache: false)
         let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let (downType, upType, cgBtn) = mouseEventTypes(for: button)
         let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
 
-        let restoreHUD = acquireHUDPassThrough(for: [point])
-        defer { restoreHUD?() }
         try await sharedPointer.withInjection(forLease: input.lease.leaseId) {
             let held = try pressModifiers(modEntries, source: source, input: input, at: point)
             defer { held.reversed().forEach { leaseManager.finishInput($0) } }
@@ -1859,6 +1864,11 @@ public final class InputEngine: @unchecked Sendable {
         )
         let samples = Self.interpolatePolyline(start: start, waypoints: waypoints, end: end, totalSteps: requestedSteps)
 
+        // Reserve the complete path once. The same unobstructed, interactive
+        // Pill position must survive the whole gesture, including long drags.
+        let restoreHUD = try acquireHUDPassThrough(for: [start] + samples, lease: lease)
+        defer { restoreHUD?() }
+
         // Pre-validate start, every waypoint, and end with `allowEpochCache: false` BEFORE
         // pressing the mouse button down so display-wide or fast/instant drags into a denied or
         // occluded window are rejected cleanly before any pointer event fires.
@@ -1895,8 +1905,6 @@ public final class InputEngine: @unchecked Sendable {
         try Task.checkCancellation()
         _ = try leaseManager.validate(leaseId: lease.leaseId, sessionId: lease.sessionId, requiredMode: .input)
 
-        let restoreHUD = acquireHUDPassThrough(for: [start] + samples)
-        defer { restoreHUD?() }
         return try await sharedPointer.withInjection(forLease: lease.leaseId) {
             let held = try pressModifiers(modEntries, source: source, input: input, at: start)
             defer { held.reversed().forEach { leaseManager.finishInput($0) } }
@@ -2111,12 +2119,12 @@ public final class InputEngine: @unchecked Sendable {
     ) throws {
         // ARCH-2: Always run fresh frontmost point hit-testing BEFORE scroll synthesis
         // (matching `performDrag`), so obscured points never skip destination validation.
+        let restoreHUD = try acquireHUDPassThrough(for: [point], lease: input.lease)
+        defer { restoreHUD?() }
         try validateDestination(input, at: point, allowEpochCache: false)
         let source = Self.makeSyntheticEventSource()
         let modFlags = try modifierFlags(for: modifiers)
         let modEntries = try modifiers.map { ($0, try keyCode(for: $0)) }
-        let restoreHUD = acquireHUDPassThrough(for: [point])
-        defer { restoreHUD?() }
         try sharedPointer.withInjection(forLease: input.lease.leaseId) {
             let held = try pressModifiers(modEntries, source: source, input: input, at: point)
             defer { held.reversed().forEach { leaseManager.finishInput($0) } }
@@ -2726,6 +2734,9 @@ public final class InputEngine: @unchecked Sendable {
         allowEpochCache: Bool = true
     ) throws -> UUID? {
         try validateDestination(input, at: point, allowEpochCache: allowEpochCache)
+        // The HUD can appear during verification, even with a valid focus
+        // epoch. Never suppress the paired emergency release of a held input.
+        if point != nil { try hudClearance.validate() }
         let poster = eventPoster
         return try leaseManager.postGlobalInput(
             lease: input.lease,

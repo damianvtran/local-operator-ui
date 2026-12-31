@@ -3,8 +3,6 @@ import Carbon
 import CoreGraphics
 import Darwin
 import Foundation
-import os
-import QuartzCore
 import ComputerCore
 
 /// Launch configuration parsed from CLI flags before NSApplication starts.
@@ -97,7 +95,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
     // Lazily instantiated on MainActor ONLY on first authorized direct_ui HUD/wizard request!
     private var pillController: PillWindowController?
     private var cardController: ResponseCardController?
-    @MainActor private var hudPassThroughState: HUDPointerPassThroughState?
+    @MainActor private lazy var hudPassThroughState = HUDPointerPassThroughState(clearance: inputEngine.hudClearance)
     private var permissionCoordinator: PermissionCoordinator?
     private var signalSources: [DispatchSourceSignal] = []
     private var workspaceObservers: [NSObjectProtocol] = []
@@ -282,74 +280,22 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         super.init()
         if !options.isHeadless {
             inputEngine.setHUDPassThroughHook { [weak self] points in
-                self?.beginHUDPointerPassThrough(for: points)
+                try self?.beginHUDPointerPassThrough(for: points)
             }
         }
         wireVoiceCallbacks()
     }
 
-    /// Temporarily passes synthetic pointer injection bursts through visible `PillPanel` and
-    /// `ResponseCardPanel` windows when one or more Quartz target coordinates land underneath them.
-    ///
-    /// Fast path: skips CoreGraphics window enumeration and any Main Thread hop unless AppKit is
-    /// running AND the floating HUD (`hudVisible`) is actually displayed, avoiding unnecessary
-    /// main-thread hops on every `agent_tool` or off-HUD click where only `AgentCursorPanel` sits
-    /// under the pointer.
-    /// Deadlock invariant: invoked by `InputEngine` strictly outside all locks (`LeaseManager.lock`,
-    /// `SharedPointerCoordinator.coordinatorLock`, `stateLock`, `cursorMemoryLock`).
-    private func beginHUDPointerPassThrough(for points: [CGPoint]) -> (@Sendable () -> Void)? {
-        guard !points.isEmpty else { return nil }
-        let hasVisibleHUD = stateLock.withLock { appKitStarted && hudVisible }
-        guard hasVisibleHUD, AccessibilityEngine.anyPointOverlapsOwnVisibleWindow(points) else {
-            return nil
-        }
-        let acquireOnMain: () -> [ObjectIdentifier] = {
-            MainActor.assumeIsolated {
-                var panels: [NSPanel] = []
-                if let pillPanel = self.pillController?.panelForPassThrough {
-                    panels.append(pillPanel)
-                }
-                if let cardPanel = self.cardController?.panelForPassThrough {
-                    panels.append(cardPanel)
-                }
-                guard !panels.isEmpty else { return [] }
-                let state = self.hudPassThroughState ?? {
-                    let created = HUDPointerPassThroughState()
-                    self.hudPassThroughState = created
-                    return created
-                }()
-                let primaryHeight = NSScreen.screens.first?.frame.height
-                    ?? CGDisplayBounds(CGMainDisplayID()).height
-                let ids = state.begin(
-                    forQuartzPoints: points,
-                    panels: panels,
-                    primaryDisplayHeight: primaryHeight
-                )
-                if !ids.isEmpty {
-                    CATransaction.flush()
-                }
-                return ids
-            }
-        }
-        let acquired = Thread.isMainThread ? acquireOnMain() : DispatchQueue.main.sync(execute: acquireOnMain)
-        guard !acquired.isEmpty else { return nil }
-        let restored = OSAllocatedUnfairLock(initialState: false)
-        return { [weak self] in
-            let shouldRestore = restored.withLock { alreadyRestored -> Bool in
-                guard !alreadyRestored else { return false }
-                alreadyRestored = true
-                return true
-            }
-            guard shouldRestore, let self else { return }
-            // `CGEvent.post(tap: .cghidEventTap)` delivers asynchronously through WindowServer;
-            // hold pass-through briefly (25 ms) so the trailing mouseUp/scroll event finishes
-            // routing to the target app before re-enabling hit-testing on the floating HUD.
-            // `HUDPointerPassThroughState` reference-counts overlapping bursts safely.
-            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(25)) { [weak self] in
-                MainActor.assumeIsolated {
-                    self?.hudPassThroughState?.end(ids: acquired)
-                }
-            }
+    /// Acquire before hit-testing, outside all lease, shared-pointer and state
+    /// locks. The compositor's list can lag AppKit by a frame just as a new
+    /// response card appears. Consult the two live panels directly instead.
+    private func beginHUDPointerPassThrough(for points: [CGPoint]) throws -> (@Sendable () -> Void)? {
+        // A hidden, cached HUD may be summoned while WindowServer still has
+        // our event queued. Track points even when neither panel is visible.
+        guard !points.isEmpty, stateLock.withLock({ appKitStarted }) else { return nil }
+        return try HUDPointerPassThroughState.acquire(for: points) {
+            let panels = [self.pillController?.panelForPassThrough, self.cardController?.panelForPassThrough]
+            return (self.hudPassThroughState, panels.compactMap { $0 }.filter(\.isVisible))
         }
     }
 
@@ -829,6 +775,7 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
             return existing
         }
         let card = ResponseCardController()
+        card.hud = hudPassThroughState
         cardController = card
         return card
     }
@@ -844,9 +791,11 @@ public final class CompanionAppDelegate: NSObject, NSApplicationDelegate, Comput
         }
 
         // Keep ResponseCard locked 8 pt below Pill across display changes & re-summons (D3).
+        pill.hud = hudPassThroughState
         pill.onFrameChanged = { [weak self] newFrame in
             self?.cardController?.reposition(relativeTo: newFrame)
         }
+        hudPassThroughState.onPillMove = pill.onFrameChanged
 
         pill.onDraftEdited = { [weak self] in self?.selectTypingMode() }
         // Preserve user draft until `/direct/ack` returns `accepted: true` (U2).

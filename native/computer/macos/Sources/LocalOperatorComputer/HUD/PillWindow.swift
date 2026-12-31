@@ -39,6 +39,18 @@ public final class PillPanel: NSPanel {
 
     public var onEscape: (() -> Void)?
 
+    public override func sendEvent(_ event: NSEvent) {
+        guard !HUDPointerPassThrough.isAgentPointer(event) else { return }
+        super.sendEvent(event)
+    }
+
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        // A system-wide AX probe can re-enter this method off-main if
+        // WindowServer still sees a panel that has just become transparent.
+        guard Thread.isMainThread, !MainActor.assumeIsolated({ ignoresMouseEvents }) else { return nil }
+        return super.accessibilityHitTest(point)
+    }
+
     public init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -48,6 +60,9 @@ public final class PillPanel: NSPanel {
         )
         isOpaque = false
         backgroundColor = .clear
+        // Also exclude the interactive HUD on legacy capture paths. ScreenCaptureKit
+        // uses the companion process exclusion in ScreenCaptureEngine.
+        sharingType = .none
         hasShadow = true
         level = .floating
         isMovable = false
@@ -98,6 +113,7 @@ public final class PillWindowController {
     public var onFrameChanged: ((NSRect) -> Void)?
 
     private var panel: PillPanel?
+    var hud = HUDPointerPassThroughState()
     private var glassSurface: NativeGlassSurfaceView?
     private var rowView: PillRowView?
     private var levelProvider: (() -> Float)?
@@ -235,13 +251,12 @@ public final class PillWindowController {
 
         if panel == nil {
             buildPanel(frame: targetFrame)
-        } else if panel?.frame != targetFrame {
-            panel?.setFrame(targetFrame, display: true)
         }
+        if let panel { hud.layout(panel, at: targetFrame) }
         presentationMode = mode
         rowView?.setCompactMicMode(mode == .compactMic)
         rowView?.update(micState: micState, taskState: taskState, partialSpeech: partialSpeech, liveCue: liveCue)
-        onFrameChanged?(targetFrame)
+        onFrameChanged?(panel?.frame ?? targetFrame)
 
         let shouldFocus = focusField && !(
             (micState == .listening || micState == .speechDetected)
@@ -430,9 +445,9 @@ public final class PillWindowController {
         let updatedFrame = (presentationMode == .compactMic)
             ? Self.computeCompactMicFrame(from: fullFrame, backingScale: max(1.0, targetScreen.backingScaleFactor))
             : fullFrame
-        panel.setFrame(updatedFrame, display: panel.isVisible)
+        hud.layout(panel, at: updatedFrame, display: panel.isVisible)
         if panel.isVisible {
-            onFrameChanged?(updatedFrame)
+            onFrameChanged?(panel.frame)
         }
     }
 

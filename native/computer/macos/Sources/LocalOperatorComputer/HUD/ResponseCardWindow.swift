@@ -18,6 +18,18 @@ public final class ResponseCardPanel: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
+    public override func sendEvent(_ event: NSEvent) {
+        guard !HUDPointerPassThrough.isAgentPointer(event) else { return }
+        super.sendEvent(event)
+    }
+
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        // A system-wide AX probe can re-enter this method off-main if
+        // WindowServer still sees a panel that has just become transparent.
+        guard Thread.isMainThread, !MainActor.assumeIsolated({ ignoresMouseEvents }) else { return nil }
+        return super.accessibilityHitTest(point)
+    }
+
     public init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -27,6 +39,9 @@ public final class ResponseCardPanel: NSPanel {
         )
         isOpaque = false
         backgroundColor = .clear
+        // Also exclude the interactive HUD on legacy capture paths. ScreenCaptureKit
+        // uses the companion process exclusion in ScreenCaptureEngine.
+        sharingType = .none
         hasShadow = true
         level = .floating
         isMovable = false
@@ -405,6 +420,7 @@ public final class ResponseCardController {
     public static let autoDismissDelaySeconds: TimeInterval = 8.0
 
     private var panel: ResponseCardPanel?
+    var hud = HUDPointerPassThroughState()
     private var contentView: ResponseCardContentView?
     nonisolated(unsafe) private var dismissTimer: Timer?
     private var isHovered = false
@@ -496,11 +512,8 @@ public final class ResponseCardController {
             p.contentView = cv
             panel = p
             contentView = cv
-        } else if panel?.frame != cardFrame {
-            // Skip redundant WindowServer `setFrame` during in-place streaming updates of identical size.
-            panel?.setFrame(cardFrame, display: true)
         }
-
+        if let panel { hud.layout(panel, at: cardFrame) }
         contentView?.configure(text: text, step: resolvedStep.step, speaking: speaking)
         // Non-key, non-main: NEVER steal focus on progress or completion!
         if panel?.isVisible != true {
@@ -537,9 +550,7 @@ public final class ResponseCardController {
             step: lastStep,
             speaking: lastSpeaking
         )
-        if panel.frame != updated {
-            panel.setFrame(updated, display: true)
-        }
+        hud.layout(panel, at: updated)
     }
 
     public func hide(source: InvocationSource) {
