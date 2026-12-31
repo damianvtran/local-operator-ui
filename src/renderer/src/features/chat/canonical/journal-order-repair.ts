@@ -4,6 +4,8 @@ import { journalOrderIdBatch } from "../../../../../shared/journal-order-query";
 import {
 	type JournalOrderRead,
 	currentOrderRevision,
+	isReusableComposeId,
+	isUnboundNestedToolRecord,
 	journalBodyOwedIds,
 	journalFactsNeeded,
 	journalLookupIds,
@@ -90,6 +92,33 @@ export function orderRepairRetryWaitMs(input: {
 }
 
 /**
+ * Whether a local authority reconcile can safely use `order_only=1` (`entries: []`).
+ *
+ * `applyJournalOrderMetadata` derives `tool:<tool_call_id> -> (sourceEntryId, seq)`
+ * and `rememberJournalCalls` exclusively from `page.entries`, while `journalLookupIds`
+ * omits tool records that lack a durable `sourceEntryId`. If `state.records` holds any
+ * durable-capable live tool record without `sourceEntryId`, an `entries: []` answer
+ * would strand it unplaced and break downstream `gapSafeCoordinates` anchor chains —
+ * so disable `orderOnly` and fetch a full snapshot until every durable tool has bound.
+ * Settled/cached history transcripts already carry `sourceEntryId` on tool rows and
+ * keep the `< 5 ms` fast path; reusable compose slots and unbound nested `eval`
+ * sub-calls have no durable journal entry of their own and do not block `orderOnly`.
+ */
+export function canUseOrderOnlyAuthority(state: TranscriptState): boolean {
+	for (const record of state.records) {
+		if (
+			record.kind === "tool" &&
+			!record.sourceEntryId &&
+			!isReusableComposeId(record.id) &&
+			!isUnboundNestedToolRecord(record, state.journalCallOwners)
+		) {
+			return false;
+		}
+	}
+	return true;
+}
+
+/**
  * Size and dispatch the same request. A shorter approximation here lets the
  * endpoint drop the last IDs from every batch *after* the repair sealed them.
  */
@@ -99,18 +128,30 @@ export function journalRepairPlan(
 	inlineUiProviderLogin: boolean,
 	peer: boolean,
 	generation?: string,
+	orderOnly = true,
 ) {
 	const common = {
 		sessionId,
 		journalOrder: true,
 		...(kind === "lookup" ? {} : { inlineUi: true, inlineUiProviderLogin }),
 	};
+	const useOrderOnly = kind === "authority" && !peer && orderOnly;
 	const request =
 		kind === "authority"
 			? {
 					...common,
 					op: "sessions.get" as const,
-					...(peer ? { peerJournalSource: true } : {}),
+					// Local authority reconciles without unbound durable tools only
+					// consume journal-order metadata (`applyJournalOrderMetadata`), so
+					// opt into the backend's coordinate-only fast path (`order_only=1`)
+					// to skip building the full uncondensed transcript. Peer sessions
+					// bypass `order_only` on the server anyway, so omit it there to save
+					// query-budget bytes.
+					...(peer
+						? { peerJournalSource: true }
+						: useOrderOnly
+							? { orderOnly: true }
+							: {}),
 				}
 			: {
 					...common,
@@ -122,7 +163,13 @@ export function journalRepairPlan(
 					expectedJournalGeneration: generation,
 				};
 	const [path, query] = desktopEndpoint(request).path.split("?");
-	return { kind, request, path, query: new URLSearchParams(query) };
+	return {
+		kind,
+		request,
+		path,
+		query: new URLSearchParams(query),
+		orderOnly: useOrderOnly,
+	};
 }
 
 /**
@@ -161,7 +208,11 @@ export function journalRepairPlan(
 export async function repairJournalOrder<T>(deps: {
 	getTranscript: () => TranscriptState;
 	isCurrent: () => boolean;
-	read: (ids: string[], kind: "authority" | "lookup" | "payload") => Promise<T>;
+	read: (
+		ids: string[],
+		kind: "authority" | "lookup" | "payload",
+		options?: { orderOnly?: boolean },
+	) => Promise<T>;
 	page: (response: T) => DesktopHistoryPage;
 	commit: (response: T, revision: number, read: JournalOrderRead) => void;
 	/** Exact fixed target/query of the existing GET lookup route. */
@@ -184,11 +235,13 @@ export async function repairJournalOrder<T>(deps: {
 		 * new to dispatch.
 		 */
 		attempted: JournalRepairSeal,
+		options?: { allowOrderOnly: boolean },
 	) =>
 		| {
 				kind: "authority" | "lookup" | "payload" | "none";
 				path: string;
 				query: URLSearchParams;
+				orderOnly?: boolean;
 		  }
 		| undefined;
 }): Promise<
@@ -214,20 +267,24 @@ export async function repairJournalOrder<T>(deps: {
 	let attemptedGeneration = deps.getTranscript().journalGeneration;
 	let wakeRetries = 0;
 	let payloadRetries = 0;
+	let orderOnlyFallbackUsed = false;
 	for (;;) {
 		if (!deps.isCurrent()) return { kind: "stale" };
 		const before = deps.getTranscript();
 		const read = journalOrderRead(before);
 		const revision = read.revision;
-		const shape = deps.sweep?.(before, attemptedIds);
+		const shape = deps.sweep?.(before, attemptedIds, {
+			allowOrderOnly: !orderOnlyFallbackUsed,
+		});
 		if (shape?.kind === "none") return { kind: "complete", transcript: before };
 		const kind = shape?.kind ?? "authority";
+		const usedOrderOnly = shape?.orderOnly === true;
 		const ids = journalOrderIdBatch(
 			idsOf(before, kind).filter((id) => !attemptedIds(kind).has(id)),
 			shape?.path ?? deps.lookupPath,
 			shape?.query ?? new URLSearchParams({ journal_order: "1" }),
 		);
-		const response = await deps.read(ids, kind);
+		const response = await deps.read(ids, kind, { orderOnly: usedOrderOnly });
 		if (
 			!deps.isCurrent() ||
 			currentOrderRevision(deps.getTranscript()) !== revision
@@ -275,13 +332,38 @@ export async function repairJournalOrder<T>(deps: {
 					continue;
 				}
 			}
-			const nextShape = deps.sweep?.(latest, attemptedIds);
+			const nextShape = deps.sweep?.(latest, attemptedIds, {
+				allowOrderOnly: !orderOnlyFallbackUsed,
+			});
 			if (nextShape?.kind === "none")
 				return { kind: "complete", transcript: latest };
 			const nextKind = nextShape?.kind ?? "authority";
 			if (idsOf(latest, nextKind).some((id) => !attemptedIds(nextKind).has(id)))
 				continue;
 			return { kind: "complete", transcript: latest };
+		}
+		/*
+		 * ORDER-ONLY BUILDING FALLBACK (once per flight): already-released
+		 * `local-operator` servers (v0.136.4–v0.136.12) answer `order_only=1`
+		 * with `journal_order_state: "building"` after starting a bare index
+		 * refresh without calling `bridge._schedule_order_correction`, so no
+		 * SSE `journal_order_ready` wake ever arrives to unstick the caller
+		 * from `waiting`. Fall back ONCE per flight to a standard non-`order_only`
+		 * authority GET so the server schedules the SSE wake (or returns `ready`
+		 * directly if the refresh already landed), then yield `waiting` cleanly
+		 * if that fallback also answers `building`.
+		 */
+		if (
+			kind === "authority" &&
+			usedOrderOnly &&
+			page.journal_order_state === "building" &&
+			!orderOnlyFallbackUsed
+		) {
+			orderOnlyFallbackUsed = true;
+			if (latest.orderNeedsReconcile && latest.orderDemand !== read.demand) {
+				attempted.clear();
+			}
+			continue;
 		}
 		// The same dispatch-identity rule covers a notification racing a cold
 		// response; domain spelling alone is not notification provenance.
