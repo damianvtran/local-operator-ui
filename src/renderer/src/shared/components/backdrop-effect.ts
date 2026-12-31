@@ -1,5 +1,6 @@
 import type { ResolvedEffect } from "../../../../shared/backdrops";
 import { windowAttention } from "../lib/window-attention";
+import { arcadePainter } from "./backdrop-arcade";
 import { brandPainter } from "./backdrop-brand";
 import { naturePainter } from "./backdrop-nature";
 import type { Painter } from "./backdrop-painter";
@@ -10,7 +11,10 @@ const glyphs = "0123456789ｱｲｳｴｵｶｷｸｹｺｻｼｽｾｿﾀﾁﾂ
 // pulses that could otherwise jump between samples at their fastest.
 const particles = { fps: 24, pixels: 2_100_000 };
 const sunlight = { fps: 15, pixels: 900_000 };
+const arcade = { fps: 24, pixels: 1_600_000 };
 const budgets = {
+	outrun: arcade,
+	tron: arcade,
 	rain: particles,
 	stars: particles,
 	snow: particles,
@@ -166,7 +170,7 @@ export function mountBackdropEffect(
 	let scene: Painter | undefined;
 	const paletteInk = () => {
 		const style = window.getComputedStyle(canvas);
-		scene = brandPainter(type, style) ?? naturePainter(type, style);
+		scene = arcadePainter(type, style) ?? brandPainter(type, style) ?? naturePainter(type, style);
 		// Arctic's accent is green. Its ink is the cool white of snow.
 		return (
 			style

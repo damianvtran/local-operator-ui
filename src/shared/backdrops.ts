@@ -132,7 +132,9 @@ export type ResolvedEffect = Omit<BackdropEffect, "type"> & {
 		| "ocean"
 		| "forest"
 		| "contours"
-		| "hexagons";
+		| "hexagons"
+		| "outrun"
+		| "tron";
 };
 export type ResolvedBackdrop =
 	| Backdrop
@@ -143,6 +145,8 @@ export type ResolvedBackdrop =
 
 const contours = { kind: "effect", effect: { type: "contours" } } as const;
 const hexagons = { kind: "effect", effect: { type: "hexagons" } } as const;
+const outrun = { kind: "effect", effect: { type: "outrun" } } as const;
+const tron = { kind: "effect", effect: { type: "tron" } } as const;
 const leaves = { kind: "effect", effect: { type: "leaves" } } as const;
 const ocean = { kind: "effect", effect: { type: "ocean" } } as const;
 const forest = { kind: "effect", effect: { type: "forest" } } as const;
@@ -173,6 +177,10 @@ export function resolveBackdrop(
 				source: hexagons,
 				opacity: override?.opacity ?? (splash ? 23 : 17),
 			};
+		case "outrun":
+			return { source: outrun, opacity: override?.opacity ?? (splash ? 58 : 19) };
+		case "tron":
+			return { source: tron, opacity: override?.opacity ?? (splash ? 76 : 17) };
 		case "autumn":
 			return {
 				source: leaves,
