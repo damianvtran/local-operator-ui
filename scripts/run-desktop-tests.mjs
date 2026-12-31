@@ -137,6 +137,21 @@ const GUARD_PRELOAD = new URL(
  */
 const I18N_PRELOAD = new URL("./test-i18n-preload.mjs", import.meta.url);
 
+/** Set to `1` to disable unreffing TanStack Query background timers. */
+const QUERY_TIMER_UNREF_DISABLE_ENV = "LO_DISABLE_QUERY_TIMER_UNREF";
+
+/**
+ * Transparent timer-unref preload (`test-query-timer-unref-preload.mjs`):
+ * unrefs long-lived (>= 10 s) TanStack Query background timers (`scheduleGc`,
+ * stale timeout, refetch interval) so uncleaned `QueryClient` instances never
+ * hold finished test workers open for 300-600 s at process exit.
+ * Set `LO_DISABLE_QUERY_TIMER_UNREF=1` to bypass.
+ */
+const QUERY_TIMER_UNREF_PRELOAD = new URL(
+	"./test-query-timer-unref-preload.mjs",
+	import.meta.url,
+);
+
 /**
  * Node's test runner exports this into every test-file process. An inherited
  * copy makes a nested `node --test` treat itself as recursive: it warns
@@ -248,6 +263,9 @@ if (explicitFlag === undefined) {
 // published whichever way the width was decided.
 publishSuiteStart();
 nodeArgs.push(`--import=${GUARD_PRELOAD.href}`);
+if (process.env[QUERY_TIMER_UNREF_DISABLE_ENV] !== "1") {
+	nodeArgs.push(`--import=${QUERY_TIMER_UNREF_PRELOAD.href}`);
+}
 let i18nCacheDir = null;
 if (process.env[I18N_PRELOAD_DISABLE_ENV] !== "1") {
 	try {
