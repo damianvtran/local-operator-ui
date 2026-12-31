@@ -1231,6 +1231,7 @@ export const ChatSidebar = memo(function ChatSidebar({
 		2,
 	);
 	const ready = catalogueState === "enabled";
+	useCloudCatalogueSync();
 	// Yield secondary sidebar queries (asks, unread notices, mesh networks) until
 	// the first local `GET /v1/desktop/sessions` head settles or fails so startup
 	// does not contend with the initial sidebar page. Also hold `useFleetAsks`
@@ -4051,7 +4052,6 @@ export const ChatSidebar = memo(function ChatSidebar({
 		announcePinMove(pinMoveNote(label, drawn.indexOf(sessionId), drawn.length));
 	};
 	const settlePinDrag = (commit: boolean, point?: { x: number; y: number }) => {
-		useCloudCatalogueSync();
 		if (point) previewPinTarget(point.x, point.y);
 		const live = pinDragRef.current;
 		pinDragRef.current = null;

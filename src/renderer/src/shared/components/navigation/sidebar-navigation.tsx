@@ -44,6 +44,7 @@ import { useMeshMembership } from "@features/mesh/mesh-store";
 import { useNotificationsCount } from "@features/notifications/notifications-api";
 import { badgeCountOf } from "@features/notifications/notifications-model";
 import { PhoneAccessOfferIcon } from "@features/providers/phone-access-offer";
+import { useCloudCatalogueSync } from "@features/remote-compute/remote-compute-store";
 import { useTeamBridgeNavItem } from "@features/team-bridge/team-bridge-nav";
 import {
 	desktopFeatureEnabled,
@@ -313,6 +314,8 @@ type SidebarRowAction =
  */
 export const StripFeedKeeper: FC = () => {
 	const feed = useDesktopFeed();
+	// The strip replaces ChatSidebar; keep its account fence and single poll alive.
+	useCloudCatalogueSync();
 	const capabilities = useDesktopCapabilities();
 	const setCataloguePageable = useCanonicalSessionsStore(
 		(store) => store.setCataloguePageable,

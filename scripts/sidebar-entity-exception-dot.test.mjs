@@ -549,6 +549,40 @@ async function mountSidebar({
 	};
 }
 
+test("signed-in sidebar mounts the Cloud catalogue without a pin drag", async (t) => {
+	const calls = [];
+	DOM.window.api.desktop = {
+		request: async ({ op }) => {
+			calls.push(op);
+			if (op === "cloud_capacity.read")
+				return { status: 200, body: { enabled: true } };
+			if (op === "cloud_sessions.list")
+				return {
+					status: 200,
+					body: {
+						summaries: [
+							{ session_id: "phone", title: "From phone", status: "sleeping" },
+						],
+					},
+				};
+			return { status: 404, body: {} };
+		},
+	};
+	t.after(() => {
+		Reflect.deleteProperty(DOM.window.api, "desktop");
+	});
+	const harness = await mountSidebar();
+	try {
+		assert.deepEqual(
+			calls.filter((op) => op.startsWith("cloud_")),
+			["cloud_capacity.read", "cloud_sessions.list"],
+		);
+		assert.match(harness.container.textContent, /From phone/);
+	} finally {
+		await harness.unmount();
+	}
+});
+
 test("failed org-linked team keeps chat count, renders interactive dot outside launcher, resolves Minerva source, and retries by localId", async () => {
 	const harness = await mountSidebar({
 		hubLinks: { links: [orgTeamLink()], unresolved: [] },

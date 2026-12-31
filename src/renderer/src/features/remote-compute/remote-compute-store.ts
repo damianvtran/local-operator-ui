@@ -54,6 +54,7 @@ import {
 } from "@shared/api/local-operator/desktop-api";
 import {
 	type CloudComputeMode,
+	type CloudFileEntry,
 	CloudRefusal,
 	type CloudSessionSummary,
 	normalizeCloudCapacity,
@@ -63,10 +64,25 @@ import {
 	normalizeCloudSessionList,
 	unwrapCloudBody,
 } from "@shared/cloud-types";
+import {
+	observedRadientAuthority,
+	radientAuthoritySnapshot,
+	readForRadientAccount,
+	subscribeRadientAuthority,
+	useObservedRadientAuthority,
+} from "@shared/hooks/radient-account-authority";
 import { t } from "@shared/i18n";
-import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { useEffect } from "react";
+import {
+	resetCloudAccess,
+	useCanonicalSessionsStore,
+} from "@shared/store/canonical-sessions-store";
+import {
+	type MutateOptions,
+	useMutation,
+	useQuery,
+	useQueryClient,
+} from "@tanstack/react-query";
+import { useLayoutEffect } from "react";
 import type { DesktopRequest } from "../../../../shared/desktop-contract";
 import { runSwitchComputeModeAndWake } from "./cloud-compute-model";
 import {
@@ -260,7 +276,10 @@ function pollDelay(
 	return remotePollDelayMs({
 		baseMs,
 		failures: state.fetchFailureCount,
-		retryAfterMs: error instanceof RemoteRefusal ? error.retryAfterMs : null,
+		retryAfterMs:
+			error instanceof RemoteRefusal || error instanceof CloudRefusal
+				? error.retryAfterMs
+				: null,
 	});
 }
 
@@ -554,10 +573,11 @@ export const cloudKeys = {
  */
 export async function cloudCall<T = unknown>(
 	request: DesktopRequest,
+	signal?: AbortSignal,
 ): Promise<T> {
 	let response: { status: number; body: unknown };
 	try {
-		response = await desktopRequest(request);
+		response = await desktopRequest(request, { signal });
 	} catch (error) {
 		if (error instanceof CloudRefusal) throw error;
 		const e = error as {
@@ -619,9 +639,10 @@ export function useCloudCapacity(
 	enabled: boolean,
 	{ pollMs = CLOUD_CAPACITY_POLL_MS }: { pollMs?: number } = {},
 ) {
+	const { accountId, token } = useObservedRadientAuthority();
 	return useQuery({
-		queryKey: cloudKeys.capacity,
-		enabled,
+		queryKey: [...cloudKeys.capacity, token],
+		enabled: enabled && !!accountId,
 		queryFn: async () =>
 			normalizeCloudCapacity(await cloudCall({ op: "cloud_capacity.read" })),
 		staleTime: 5_000,
@@ -630,7 +651,7 @@ export function useCloudCapacity(
 		// exist: stop polling immediately once answered (reviewer m3), and honor
 		// retry-after backoff on repeated failures via `pollDelay`.
 		refetchInterval: (query) => {
-			if (!enabled) return false;
+			if (!enabled || !accountId) return false;
 			const d = query.state.data;
 			if (d && (d.enabled === false || d.offered === false)) return false;
 			return pollDelay(query.state, pollMs);
@@ -639,136 +660,401 @@ export function useCloudCapacity(
 	});
 }
 
+// The API orders by creation, not activity. Always refresh the head; spend at
+// most Core's five 100-row pages per poll, carrying a deeper cursor forward.
+// Only an uninterrupted, well-formed walk from the head can disprove a row.
+type CloudWalk = {
+	items: CloudSessionSummary[];
+	complete: boolean;
+	resume: string | null;
+};
+
+function cloudAccessDenied(error: unknown) {
+	return (
+		error instanceof CloudRefusal &&
+		(error.status === 401 || error.status === 403)
+	);
+}
+
 export function useCloudSessions(
 	enabled: boolean,
 	{ pollMs = CLOUD_SESSIONS_POLL_MS }: { pollMs?: number } = {},
 ) {
+	const client = useQueryClient();
+	const { accountId, token } = useObservedRadientAuthority();
+	const queryKey = [
+		...cloudKeys.sessions,
+		"list",
+		enabled ? token : null,
+	] as const;
 	return useQuery({
-		queryKey: cloudKeys.sessions,
-		enabled,
-		queryFn: async (): Promise<{
-			items: CloudSessionSummary[];
-			complete: boolean;
-		}> => {
-			const res = normalizeCloudSessionList(
-				await cloudCall({ op: "cloud_sessions.list", limit: 50 }),
-			);
-			// No `next_cursor` means the server has no further pages, so absence from
-			// `items` is authoritative (prune cloud rows deleted from phone/TUI).
-			return { items: res.sessions, complete: !res.nextCursor };
+		queryKey,
+		enabled: enabled && !!accountId,
+		queryFn: async ({ signal }): Promise<CloudWalk> => {
+			const start = useCanonicalSessionsStore.getState();
+			const resume = start.cloudCatalogueEnabled
+				? client.getQueryData<CloudWalk>(queryKey)?.resume
+				: null;
+			const rows = new Map<string, CloudSessionSummary>();
+			const visited = new Set<string>();
+			let cursor: string | undefined;
+			let partial = false;
+			for (let page = 0; page < 5; page++) {
+				signal.throwIfAborted();
+				if (
+					radientAuthoritySnapshot(client) !== token ||
+					start.cloudAccessGeneration !==
+						useCanonicalSessionsStore.getState().cloudAccessGeneration
+				)
+					throw new Error("Account authority changed");
+				let answer: ReturnType<typeof normalizeCloudSessionList>;
+				try {
+					answer = normalizeCloudSessionList(
+						await readForRadientAccount(client, accountId, () =>
+							cloudCall(
+								{ op: "cloud_sessions.list", limit: 100, cursor },
+								signal,
+							),
+						),
+					);
+				} catch (error) {
+					// Never turn a denial into a partial success. A failed tail, on
+					// the other hand, says nothing about the fresh head or missing rows.
+					if (
+						cloudAccessDenied(error) &&
+						!signal.aborted &&
+						start.cloudAccessGeneration ===
+							useCanonicalSessionsStore.getState().cloudAccessGeneration &&
+						radientAuthoritySnapshot(client) === token
+					)
+						resetCloudAccess(token, false);
+					if (
+						!page ||
+						cloudAccessDenied(error) ||
+						signal.aborted ||
+						radientAuthoritySnapshot(client) !== token
+					)
+						throw error;
+					partial = true;
+					cursor = undefined;
+					break;
+				}
+				for (const row of answer.sessions) {
+					if (rows.has(row.canonicalId)) partial = true;
+					else rows.set(row.canonicalId, row);
+				}
+				if (answer.partial) {
+					if (!rows.size) throw new CloudRefusal({ status: 502 });
+					partial = true;
+					cursor = undefined;
+					break;
+				}
+				cursor = answer.nextCursor ?? undefined;
+				if (!cursor) break;
+				if (page === 0 && resume) {
+					cursor = resume;
+					partial = true;
+				}
+				if (visited.has(cursor)) {
+					partial = true;
+					cursor = undefined;
+					break;
+				}
+				visited.add(cursor);
+			}
+			// Settle a network observation once, NOT the query cache on every mount.
+			// A later create or pin write wins over a slower in-flight walk. The
+			// next actual refresh is authoritative even if React Query shares data.
+			signal.throwIfAborted();
+			const live = useCanonicalSessionsStore.getState();
+			if (
+				live.cloudCatalogueOwner !== token ||
+				live.cloudAccessGeneration !== start.cloudAccessGeneration
+			)
+				throw new Error("Cloud access changed");
+			const changed = (id: string) =>
+				start.cloudSummaries[id] !== live.cloudSummaries[id] ||
+				start.sessionsById[id]?.pinned !== live.sessionsById[id]?.pinned;
+			for (const id of rows.keys())
+				if (changed(id)) {
+					rows.delete(id);
+					partial = true;
+				}
+			const complete =
+				!partial && !cursor && start.cloudSummaries === live.cloudSummaries;
+			const items = [...rows.values()];
+			live.settleCloudCatalogue(items, {
+				capacityEnabled: true,
+				complete,
+				dedicated: true,
+			});
+			return { items, complete, resume: cursor ?? null };
 		},
 		staleTime: 3_000,
 		retry: false,
 		refetchInterval: (query) =>
-			enabled ? pollDelay(query.state, pollMs) : false,
+			enabled && accountId ? pollDelay(query.state, pollMs) : false,
 		refetchIntervalInBackground: false,
 	});
 }
 
-/**
- * Canonical sidebar cloud catalogue sync (reviewer M1.2, cross-lane v1 §2).
- * Mounted ONCE in `ChatSidebar`. Drives `cloudCatalogueEnabled` from Radient Cloud
- * `/cloud-capacity` (`enabled !== false && offered !== false`; `false` on 401/403/404
- * so signed-out / preview-disabled / rolled-back off-switch drops cloud rows at
- * once) and reconciles `cloud_sessions.list` into the sidebar (pruning rows deleted
- * on other devices only on complete list answers).
- */
+/** Mounted by the sidebar or its collapsed replacement, never a row gesture. */
 export function useCloudCatalogueSync(): void {
-	const capacityQuery = useCloudCapacity(true, { pollMs: 30_000 });
-	const capErrStatus =
-		(capacityQuery.error as { status?: number | null } | null)?.status ?? null;
-	const capacityAllows = capacityQuery.data
-		? capacityQuery.data.enabled !== false &&
-			capacityQuery.data.offered !== false
-		: !(capErrStatus === 401 || capErrStatus === 403 || capErrStatus === 404);
+	const client = useQueryClient();
+	const { accountId, token } = useObservedRadientAuthority();
+	const capacity = useCloudCapacity(true, { pollMs: 30_000 });
+	const capacityAllows =
+		!!accountId &&
+		!cloudAccessDenied(capacity.error) &&
+		!(
+			capacity.error instanceof CloudRefusal && capacity.error.status === 404
+		) &&
+		capacity.data?.enabled !== false &&
+		capacity.data?.offered !== false;
+	const list = useCloudSessions(capacityAllows);
 
-	useEffect(() => {
-		const st = useCanonicalSessionsStore.getState();
-		if (!capacityAllows) {
-			if (st.cloudCatalogueEnabled) {
-				st.settleCloudCatalogue([], { capacityEnabled: false });
+	// A credential write retains the profile query until its replacement lands.
+	// Fence the independent Zustand cache synchronously, including A -> B -> A.
+	useLayoutEffect(() => {
+		const sync = () => {
+			const owner = observedRadientAuthority(client).accountId
+				? radientAuthoritySnapshot(client)
+				: null;
+			const st = useCanonicalSessionsStore.getState();
+			if (
+				st.cloudCatalogueOwner === owner &&
+				(owner || !st.cloudCatalogueEnabled)
+			)
+				return;
+			resetCloudAccess(owner, !!owner);
+			if (st.cloudCatalogueOwner) {
+				client.removeQueries({
+					queryKey: ["desktop", "sessions", "search"],
+					predicate: (q) =>
+						q.queryKey.at(-1) ===
+						JSON.stringify([st.cloudAccessGeneration, st.cloudCatalogueOwner]),
+				});
+				for (const queryKey of [cloudKeys.sessions, cloudKeys.capacity]) {
+					client.removeQueries({
+						queryKey,
+						predicate: (query) =>
+							query.queryKey.at(-1) === st.cloudCatalogueOwner,
+					});
+				}
 			}
-		} else if (!st.cloudCatalogueEnabled) {
-			st.settleCloudCatalogue([], { capacityEnabled: true });
+		};
+		sync();
+		const unsubscribe = subscribeRadientAuthority(client, sync);
+		return () => {
+			unsubscribe();
+			useCanonicalSessionsStore.setState({ cloudCatalogueDedicated: false });
+		};
+	}, [client]);
+
+	useLayoutEffect(() => {
+		const st = useCanonicalSessionsStore.getState();
+		if (!accountId || st.cloudCatalogueOwner !== token) return;
+		if (!capacityAllows || cloudAccessDenied(list.error)) {
+			resetCloudAccess(token, false);
+			// Do not revive a cached page when capacity is restored.
+			if (!capacityAllows)
+				client.removeQueries({
+					queryKey: [...cloudKeys.sessions, "list", token],
+				});
+		} else if (list.isSuccess) {
+			// Remounting the sidebar can resume the opt-out, but never replay a
+			// cached complete page over a newer create, deletion or metadata change.
+			if (st.cloudCatalogueEnabled && !st.cloudCatalogueDedicated)
+				useCanonicalSessionsStore.setState({ cloudCatalogueDedicated: true });
+		} else if (
+			list.error instanceof CloudRefusal &&
+			list.error.status === 404
+		) {
+			// An older daemon can still serve the merged catalogue.
+			if (st.cloudCatalogueEnabled)
+				st.settleCloudCatalogue([], {
+					capacityEnabled: true,
+					dedicated: false,
+				});
 		}
-	}, [capacityAllows]);
+	}, [client, accountId, token, capacityAllows, list.error, list.isSuccess]);
+}
 
-	const catalogueEnabled = useCanonicalSessionsStore(
-		(s) => s.cloudCatalogueEnabled,
-	);
-	const listQuery = useCloudSessions(catalogueEnabled && capacityAllows, {
-		pollMs: CLOUD_SESSIONS_POLL_MS,
+// A Query keeps its last good value on a refetch error. A denial revokes that
+// value: even a later transport error or remount must not make it visible.
+function usePrivateCloudRead<T>(
+	key: readonly string[],
+	enabled: boolean,
+	staleTime: number,
+	empty: T,
+	read: (signal: AbortSignal) => Promise<T>,
+) {
+	const client = useQueryClient();
+	const { accountId, token } = useObservedRadientAuthority();
+	const generation = useCanonicalSessionsStore((s) => s.cloudAccessGeneration);
+	const allowed = useCanonicalSessionsStore((s) => s.cloudCatalogueEnabled);
+	const queryKey = [...key, generation, token];
+	return useQuery({
+		queryKey,
+		enabled: allowed && enabled && !!accountId,
+		queryFn: async ({ signal }) => {
+			const current = () =>
+				!signal.aborted &&
+				useCanonicalSessionsStore.getState().cloudAccessGeneration ===
+					generation &&
+				radientAuthoritySnapshot(client) === token;
+			if (!allowed || !current()) throw new CloudRefusal({ status: 403 });
+			try {
+				const result = await readForRadientAccount(client, accountId, () =>
+					read(signal),
+				);
+				if (!current()) throw new CloudRefusal({ status: 403 });
+				return result;
+			} catch (error) {
+				if (current() && cloudAccessDenied(error))
+					client.setQueryData(queryKey, empty);
+				throw error;
+			}
+		},
+		staleTime,
+		retry: false,
+		refetchInterval: false,
 	});
-
-	useEffect(() => {
-		if (!capacityAllows || !listQuery.data) return;
-		useCanonicalSessionsStore
-			.getState()
-			.settleCloudCatalogue(listQuery.data.items, {
-				capacityEnabled: true,
-				complete: listQuery.data.complete,
-			});
-	}, [listQuery.data, capacityAllows]);
 }
 
 export function useCloudSessionDetail(
 	sessionId: string | null,
 	enabled: boolean,
 ) {
-	return useQuery({
-		queryKey: cloudKeys.session(sessionId ?? ""),
-		enabled: enabled && Boolean(sessionId),
-		queryFn: async () => {
-			const body = await cloudCall<unknown>({
-				op: "cloud_sessions.get",
-				sessionId: sessionId as string,
-			});
-			// Detail may be `{ session: ... }` or the session fields directly.
-			const b =
+	return usePrivateCloudRead<CloudSessionSummary | null>(
+		cloudKeys.session(sessionId ?? ""),
+		enabled && !!sessionId,
+		2000,
+		null,
+		async (signal) => {
+			const body = await cloudCall(
+				{ op: "cloud_sessions.get", sessionId: sessionId as string },
+				signal,
+			);
+			return normalizeCloudSession(
 				body && typeof body === "object" && "session" in body
-					? (body as { session: unknown }).session
-					: body;
-			return normalizeCloudSession(b);
+					? body.session
+					: body,
+			);
 		},
-		staleTime: 2_000,
-		retry: false,
-		// Live status and settlement arrive on the stream. A busy session
-		// already has its own quiet-stream watchdog and reconnect path.
-		refetchInterval: false,
-	});
+	);
 }
 
 export function useCloudSessionFiles(
 	sessionId: string | null,
 	enabled: boolean,
 ) {
-	return useQuery({
-		queryKey: cloudKeys.files(sessionId ?? ""),
-		enabled: enabled && Boolean(sessionId),
-		queryFn: async () =>
+	return usePrivateCloudRead<CloudFileEntry[]>(
+		cloudKeys.files(sessionId ?? ""),
+		enabled && !!sessionId,
+		5000,
+		[],
+		async (signal) =>
 			normalizeCloudFiles(
-				await cloudCall({
-					op: "cloud_sessions.files",
-					sessionId: sessionId as string,
-				}),
+				await cloudCall(
+					{ op: "cloud_sessions.files", sessionId: sessionId as string },
+					signal,
+				),
 			),
-		staleTime: 5_000,
-		retry: false,
-		refetchInterval: false,
+	);
+}
+
+/** React Query can replace a pending mutation's options on render. Carry the
+ * invoking generation in its immutable variables, not the observer's latest
+ * closure. A write (especially PATCH followed by wake) is never auto-replayed. */
+function useCloudAction<Input, Result>(
+	run: (
+		input: Input,
+		request: (request: DesktopRequest) => Promise<unknown>,
+		current: () => boolean,
+	) => Promise<Result>,
+	invalidateOnFailure = false,
+) {
+	const client = useQueryClient();
+	const { accountId, token } = useObservedRadientAuthority();
+	const generation = useCanonicalSessionsStore((s) => s.cloudAccessGeneration);
+	const current = (issued: number | null) => {
+		const state = useCanonicalSessionsStore.getState();
+		return (
+			!!accountId &&
+			state.cloudCatalogueEnabled &&
+			state.cloudAccessGeneration === issued &&
+			state.cloudCatalogueOwner === token &&
+			radientAuthoritySnapshot(client) === token
+		);
+	};
+	const bind = (input: Input) => ({
+		input,
+		issued: current(generation) ? generation : null,
 	});
+	type Call = ReturnType<typeof bind>;
+	const mutation = useMutation({
+		mutationKey: [...cloudKeys.sessions, "write", generation, token],
+		retry: false,
+		mutationFn: async ({ input, issued }: Call) => {
+			const check = () => {
+				if (!current(issued)) throw new CloudRefusal({ status: 403 });
+			};
+			const request = async (step: DesktopRequest) => {
+				check();
+				const result = await cloudCall(step);
+				check();
+				return result;
+			};
+			const result = await run(input, request, () => current(issued));
+			check();
+			return result;
+		},
+		onSettled: (_result, error, call) => {
+			if (current(call.issued) && (!error || invalidateOnFailure))
+				invalidateCloudData(client);
+		},
+	});
+	type Callbacks = MutateOptions<Result, Error, Input>;
+	const callbacks = (
+		options?: Callbacks,
+	): MutateOptions<Result, Error, Call> | undefined =>
+		options && {
+			onSuccess: (data, call, context) => {
+				if (current(call.issued))
+					options.onSuccess?.(data, call.input, context);
+			},
+			onError: (error, call, context) => {
+				if (current(call.issued)) options.onError?.(error, call.input, context);
+			},
+			onSettled: (data, error, call, context) => {
+				if (current(call.issued))
+					options.onSettled?.(data, error, call.input, context);
+			},
+		};
+	return {
+		...mutation,
+		variables: mutation.variables?.input,
+		mutate: (input: Input, options?: Callbacks) =>
+			mutation.mutate(bind(input), callbacks(options)),
+		mutateAsync: (input: Input, options?: Callbacks) =>
+			mutation.mutateAsync(bind(input), callbacks(options)),
+	};
 }
 
 export function useCloudSessionPatch() {
-	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: async (vars: {
-			sessionId: string;
-			pinned?: boolean;
-			title?: string;
-			computeMode?: CloudComputeMode;
-			idleTimeoutSeconds?: number;
-		}) =>
-			cloudCall({
+	return useCloudAction(
+		(
+			vars: {
+				sessionId: string;
+				pinned?: boolean;
+				title?: string;
+				computeMode?: CloudComputeMode;
+				idleTimeoutSeconds?: number;
+			},
+			request,
+		) =>
+			request({
 				op: "cloud_sessions.patch",
 				sessionId: vars.sessionId,
 				...(vars.pinned !== undefined ? { pinned: vars.pinned } : {}),
@@ -778,80 +1064,67 @@ export function useCloudSessionPatch() {
 					? { idleTimeoutSeconds: vars.idleTimeoutSeconds }
 					: {}),
 			}),
-		onSuccess: () => invalidateCloudData(queryClient),
-	});
+	);
 }
 
 export function useCloudSessionWake() {
-	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: async (sessionId: string) =>
-			cloudCall({ op: "cloud_sessions.wake", sessionId }),
-		onSuccess: () => invalidateCloudData(queryClient),
-	});
+	return useCloudAction((sessionId: string, request) =>
+		request({ op: "cloud_sessions.wake", sessionId }),
+	);
 }
 
 export function useCloudSessionStop() {
-	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: async (vars: {
-			sessionId: string;
-			mode: "interrupt" | "hibernate";
-		}) =>
-			cloudCall({
+	return useCloudAction(
+		(vars: { sessionId: string; mode: "interrupt" | "hibernate" }, request) =>
+			request({
 				op: "cloud_sessions.stop",
 				sessionId: vars.sessionId,
 				mode: vars.mode,
 			}),
-		onSuccess: () => invalidateCloudData(queryClient),
-	});
+	);
 }
 
-/**
- * Switch to Faster (`Compute speed on next wake` on asleep sessions): PATCH
- * `{compute_mode}` first, then `/wake` only when still sleeping. A 409 from PATCH
- * refetches quietly and never calls `/wake`.
- */
+/** Switch to Faster: PATCH first, then wake only when still sleeping. */
 export function useCloudSwitchComputeMode() {
-	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: async (vars: {
-			sessionId: string;
-			targetMode: CloudComputeMode;
-			currentStatus?: string | null;
-			wakeNow?: boolean;
-		}) =>
+	const client = useQueryClient();
+	return useCloudAction(
+		(
+			vars: {
+				sessionId: string;
+				targetMode: CloudComputeMode;
+				currentStatus?: string | null;
+				wakeNow?: boolean;
+			},
+			request,
+			current,
+		) =>
 			runSwitchComputeModeAndWake({
 				wakeNow: vars.wakeNow,
 				sessionId: vars.sessionId,
 				targetMode: vars.targetMode,
 				currentStatus: vars.currentStatus ?? null,
-				patch: (a) => cloudCall({ op: "cloud_sessions.patch", ...a }),
-				wake: (a) => cloudCall({ op: "cloud_sessions.wake", ...a }),
-				refetch: async () => {
-					await queryClient.refetchQueries({ queryKey: cloudKeys.sessions });
-				},
+				patch: (a) => request({ op: "cloud_sessions.patch", ...a }),
+				wake: (a) => request({ op: "cloud_sessions.wake", ...a }),
+				refetch: () =>
+					current() && client.refetchQueries({ queryKey: cloudKeys.sessions }),
 			}),
-		onSettled: () => invalidateCloudData(queryClient),
-	});
+		true,
+	);
 }
 
 export function useCloudSessionUpload() {
-	const queryClient = useQueryClient();
-	return useMutation({
-		mutationFn: async (vars: {
-			sessionId: string;
-			path: string;
-			contentBase64: string;
-		}) =>
-			cloudCall({
+	return useCloudAction(
+		(
+			vars: { sessionId: string; path: string; contentBase64: string },
+			request,
+		) =>
+			request({
 				op: "cloud_sessions.upload",
 				sessionId: vars.sessionId,
 				path: vars.path,
 				contentBase64: vars.contentBase64,
 			}),
-		onSuccess: () => invalidateCloudData(queryClient),
-	});
+	);
 }
 
 export async function requestCloudDownloadUrl(

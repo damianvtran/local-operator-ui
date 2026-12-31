@@ -2463,8 +2463,19 @@ export function __resetPendingSends(): void {
  * not sit in memory waiting for a pane that has no reason to mount. Safe to
  * call for an identity with nothing retained.
  */
-export function discardPendingSends(identity: string): void {
-	pendingSends.delete(identity);
+export function discardPendingSends(identity: string | { cloud: true }): void {
+	if (typeof identity === "string") {
+		pendingSends.delete(identity);
+		return;
+	}
+	// An accepted echo can outlive both the draft and its sidebar row.
+	for (const [key, entries] of pendingSends) {
+		if (
+			isCloudStreamSession(key) ||
+			[...entries.values()].some((e) => e.cloudSteer || e.unconfirmedCloudDraft)
+		)
+			pendingSends.delete(key);
+	}
 }
 
 /**

@@ -123,6 +123,7 @@ export type CloudSelection =
 	| { kind: "effort"; change: { effort: string } }
 	| { kind: "team"; change: { team: string; teamSource?: "local" } };
 export type CloudPick = CloudSelection & {
+	generation: number;
 	sessionId: string;
 	requestId: string;
 };
@@ -170,7 +171,11 @@ export function queueCloudPick(
 	queue: CloudPick[],
 	job: CloudPick,
 ): CloudPick[] {
-	if (queue[0]?.sessionId !== job.sessionId) return [job];
+	if (
+		queue[0]?.sessionId !== job.sessionId ||
+		queue[0].generation !== job.generation
+	)
+		return [job];
 	return queue.some((item) => item.kind === job.kind) ? queue : [...queue, job];
 }
 export function settleCloudPick(
