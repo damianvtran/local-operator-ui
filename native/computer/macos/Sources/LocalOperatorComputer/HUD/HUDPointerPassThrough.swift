@@ -92,7 +92,7 @@ struct HUDPointerClearance: Sendable {
 
 /// Preserve the live microphone indicator and direct access to Stop throughout
 /// injection. Move the existing Pill temporarily, keeping its pinned frame for
-/// restoration. Only the passive card may become transparent over a target.
+/// restoration. Only the passive card may yield to a target or the controls.
 @MainActor
 public final class HUDPointerPassThroughState {
     private struct ActiveEntry {
@@ -230,7 +230,10 @@ public final class HUDPointerPassThroughState {
             return
         }
         let id = ObjectIdentifier(panel)
-        let blocked = overlaps(proposed)
+        // A streaming card can clamp against the work area's bottom edge and
+        // cover the displaced Stop/mic without touching any pointer sample.
+        // Keep it transparent until it clears both, regardless of front order.
+        let blocked = overlaps(proposed) || placement?.pill?.frame.intersects(proposed) == true
         if blocked, activeEntries[id] == nil {
             activeEntries[id] = ActiveEntry(
                 panel: panel,
