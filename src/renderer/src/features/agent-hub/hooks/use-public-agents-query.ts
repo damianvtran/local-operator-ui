@@ -123,6 +123,20 @@ export const agentListScopeOfKey = (
 };
 
 /**
+ * Whether an agent-list cache key belongs to the archived view. The archived
+ * filter is carried in the key's trailing filters object, so the placeholder
+ * guard can keep active rows from flashing under the archived heading (and
+ * vice versa) while the other mode loads.
+ */
+export const agentListArchivedOfKey = (
+	key: readonly unknown[] | undefined,
+): boolean => {
+	if (!key) return false;
+	const filters = key[key.length - 1] as { archived?: unknown } | undefined;
+	return !!filters && typeof filters === "object" && filters.archived === true;
+};
+
+/**
  * Drop every cached page of the public list.
  *
  * A publish or a delist changes membership, and which cached pages that affects
@@ -267,10 +281,13 @@ export const usePublicAgentsQuery = ({
 		 * loading state, which is honest about having nothing yet; a page or filter
 		 * change within one scope keeps the placeholder it was written for.
 		 */
-		placeholderData: (previousData, previousQuery) =>
-			agentListScopeOfKey(previousQuery?.queryKey) === (tenantId ?? null)
+		placeholderData: (previousData, previousQuery) => {
+			const previousKey = previousQuery?.queryKey;
+			return agentListScopeOfKey(previousKey) === (tenantId ?? null) &&
+				agentListArchivedOfKey(previousKey) === archived
 				? previousData
-				: undefined,
+				: undefined;
+		},
 	});
 
 	return {

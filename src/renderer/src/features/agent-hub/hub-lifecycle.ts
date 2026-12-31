@@ -121,6 +121,7 @@ export type HubLifecycleRefusalKind =
 	| "revision_not_found"
 	| "precondition_required"
 	| "remote_revision_changed"
+	| "unsupported_precondition"
 	| "not_owner"
 	| "insufficient_role"
 	| "not_a_member"
@@ -135,6 +136,7 @@ const KNOWN_CODES: Record<string, HubLifecycleRefusalKind> = {
 	revision_not_found: "revision_not_found",
 	precondition_required: "precondition_required",
 	"remote-revision-changed": "remote_revision_changed",
+	"unsupported-precondition": "unsupported_precondition",
 	not_owner: "not_owner",
 	insufficient_role: "insufficient_role",
 	not_a_member: "not_a_member",
@@ -149,10 +151,11 @@ const UNSUPPORTED_OP_HINT =
  * ordinary failure the shared backend diagnosis should describe.
  *
  * An older local-operator answers an unknown relay operation with a 4xx
- * (a masked validation failure / 422 or a missing route). Those must render
- * as "this backend is too old for history/archive", not as a crash or a
- * generic outage; the connector routes are new so any 422 on them is that
- * case. A real item-not-found carries its own family code and is not caught
+ * (unknown-operation code, or a missing/method-rejected route whose message
+ * names the operation). Those render as "this backend is too old for
+ * history/archive"; a generic 422 validation failure is NOT assumed to be
+ * that case because newer backends can reject a malformed request the same
+ * way. A real item-not-found carries its own family code and is not caught
  * here.
  */
 export const hubLifecycleRefusal = (
@@ -169,7 +172,6 @@ export const hubLifecycleRefusal = (
 	const status = typeof candidate.status === "number" ? candidate.status : null;
 	const message =
 		typeof candidate.message === "string" ? candidate.message : "";
-	if (status === 422) return "unsupported";
 	if (
 		(status === 400 || status === 404 || status === 405) &&
 		UNSUPPORTED_OP_HINT.test(message)

@@ -4,6 +4,7 @@ import {
 	hubLinkSourceName,
 } from "@features/agents/components/hub-link-policy-controls";
 import { HubUpdatePanel } from "@features/agents/components/hub-update-panel";
+import { openSettings } from "@features/settings/settings-dialog-store";
 import {
 	desktopFeatureEnabled,
 	useDesktopCapabilities,
@@ -566,12 +567,22 @@ export function HubSkillsLibrary({
 						)}
 					</div>
 					{archivedActive && !signedIn && (
-						<p
-							className="text-body-sm text-ink-muted"
-							data-testid="hub-skill-archived-sign-in"
-						>
-							{t("ui.hub.lifecycle.archived.sign_in")}
-						</p>
+						<div className="flex flex-wrap items-center gap-2">
+							<p
+								className="text-body-sm text-ink-muted"
+								data-testid="hub-skill-archived-sign-in"
+							>
+								{t("ui.hub.lifecycle.archived.sign_in")}
+							</p>
+							<Button
+								data-glass-well=""
+								variant="tonal"
+								size="sm"
+								onClick={() => openSettings({ panel: "account" })}
+							>
+								{t("ui.hub.teams.public.open_settings")}
+							</Button>
+						</div>
 					)}
 					{countLine !== null && (
 						<p
@@ -1126,6 +1137,7 @@ export function HubSkillsLibrary({
 											archived={archivedActive || !!detail.data.archived_at}
 											isOwner={!!userId && detail.data.account_id === userId}
 											role={role}
+											viewerAccountId={userId}
 											labeled
 											onDeleted={() => selectSkill(null)}
 										/>

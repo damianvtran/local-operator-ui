@@ -223,7 +223,8 @@ export const RollbackConfirm: Story = {
 	render: () => <HistoryFixture />,
 	play: async ({ canvasElement }) => {
 		const canvas = within(canvasElement);
-		await userEvent.click(await canvas.findByTestId("hub-history-revision"));
+		const rows = await canvas.findAllByTestId("hub-history-revision");
+		await userEvent.click(rows[rows.length - 1]);
 		await userEvent.click(
 			await canvas.findByTestId("hub-history-rollback-offer"),
 		);

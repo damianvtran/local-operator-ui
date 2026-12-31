@@ -3,11 +3,11 @@ import type {
 	HubLifecycleScope,
 } from "@shared/api/radient/hub-lifecycle-api";
 import { ConfirmationModal } from "@shared/components/common/confirmation-modal";
-import { Button } from "@shared/components/ui";
+import { Button, Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
 import { useI18nLocale } from "@shared/i18n/use-locale";
 import { Archive, ArchiveRestore, History, Trash2 } from "lucide-react";
-import { type FC, useEffect, useState } from "react";
+import { type FC, type ReactNode, useEffect, useState } from "react";
 import {
 	useArchiveHubItem,
 	usePermanentDeleteHubItem,
@@ -17,16 +17,6 @@ import { hubLifecycleAuthority } from "../hub-lifecycle";
 import { hubLifecycleErrorMessage } from "../hub-lifecycle-copy";
 import { HubRevisionHistoryDialog } from "./hub-revision-history-dialog";
 
-/**
- * The archive / restore / permanent-delete / history action cluster shared by
- * team rows and the skill detail strip. The authority helper decides what is
- * offered; a refusal stays in the dialog (or beside the control for restore)
- * and hands the keyboard back to Cancel.
- *
- * Permanent delete is only rendered for an ARCHIVED row, and archive is
- * recoverable (never danger-styled). Only the permanent delete confirms with
- * danger styling.
- */
 type HubItemLifecycleControlsProps = {
 	family: HubFamily;
 	scope: HubLifecycleScope;
@@ -35,24 +25,34 @@ type HubItemLifecycleControlsProps = {
 	archived: boolean;
 	isOwner?: boolean;
 	role?: string | null;
+	/** Signed-in viewer id, passed to history so its own actor reads "By you". */
+	viewerAccountId?: string;
 	labeled?: boolean;
 	onDeleted?: () => void;
-	/** Pre-computed authority for callers that already evaluated it. */
-	authority?: ReturnType<typeof hubLifecycleAuthority>;
 };
 
+/**
+ * The archive / restore / permanent-delete / history action cluster shared by
+ * team rows and the skill detail strip. The authority helper decides what is
+ * offered; a refusal stays in the dialog (or beside the control for restore)
+ * and hands the keyboard back to Cancel.
+ *
+ * Permanent delete is only rendered for an ARCHIVED row, and archive is
+ * recoverable (never danger-styled). Only the permanent delete confirms with
+ * danger styling. Icon-only buttons keep a square 32x32 hit area (the card
+ * action row's `[&_button]:h-auto` would otherwise squash them) and carry the
+ * shared Tooltip rather than a native title.
+ */
 export const HubItemLifecycleControls: FC<HubItemLifecycleControlsProps> = (
 	props,
 ) => {
-	const authority =
-		props.authority ??
-		hubLifecycleAuthority({
-			family: props.family,
-			visibility: props.scope.visibility,
-			role: props.role,
-			isOwner: props.isOwner,
-			archived: props.archived,
-		});
+	const authority = hubLifecycleAuthority({
+		family: props.family,
+		visibility: props.scope.visibility,
+		role: props.role,
+		isOwner: props.isOwner,
+		archived: props.archived,
+	});
 	// Unauthorized rows (and tests mounting a surface without a Query client)
 	// render nothing and never touch the mutation hooks.
 	if (
@@ -65,6 +65,8 @@ export const HubItemLifecycleControls: FC<HubItemLifecycleControlsProps> = (
 	return <HubItemLifecycleControlsInner {...props} authority={authority} />;
 };
 
+const SQUARE_ICON_STYLE = { width: 32, height: 32 } as const;
+
 const HubItemLifecycleControlsInner: FC<
 	HubItemLifecycleControlsProps & {
 		authority: ReturnType<typeof hubLifecycleAuthority>;
@@ -74,6 +76,7 @@ const HubItemLifecycleControlsInner: FC<
 	scope,
 	itemId,
 	itemName,
+	viewerAccountId,
 	labeled = false,
 	onDeleted,
 	authority,
@@ -99,8 +102,17 @@ const HubItemLifecycleControlsInner: FC<
 		remove.reset();
 	}, [itemId, family, scope.visibility]);
 
-	const buttonClass = labeled ? "gap-1.5" : undefined;
 	const size = labeled ? "sm" : "icon";
+	const buttonClass = labeled ? "gap-1.5" : "size-8 p-0";
+	const buttonStyle = labeled ? undefined : SQUARE_ICON_STYLE;
+	const wrap = (content: string, node: ReactNode) =>
+		labeled ? (
+			node
+		) : (
+			<Tooltip content={content}>
+				<span className="inline-flex">{node}</span>
+			</Tooltip>
+		);
 
 	const handleArchive = () => {
 		if (archive.isPending) return;
@@ -137,83 +149,91 @@ const HubItemLifecycleControlsInner: FC<
 
 	return (
 		<span className="inline-flex flex-wrap items-center gap-1">
-			{authority.canViewHistory && (
-				<Button
-					variant="ghost"
-					size={size}
-					className={buttonClass}
-					aria-label={t("ui.hub.lifecycle.action.history_aria", {
-						name: itemName,
-					})}
-					title={t("ui.hub.lifecycle.action.history")}
-					data-testid={`hub-${family}-history`}
-					onClick={() => setDialog("history")}
-				>
-					<History aria-hidden="true" />
-					{labeled && t("ui.hub.lifecycle.action.history")}
-				</Button>
-			)}
-			{authority.canArchive && (
-				<Button
-					variant="ghost"
-					size={size}
-					className={buttonClass}
-					aria-label={t("ui.hub.lifecycle.action.archive_aria", {
-						name: itemName,
-					})}
-					title={t("ui.hub.lifecycle.action.archive")}
-					data-testid={`hub-${family}-archive`}
-					disabled={archive.isPending}
-					onClick={() => {
-						archive.reset();
-						setDialog("archive");
-					}}
-				>
-					<Archive aria-hidden="true" />
-					{labeled && t("ui.hub.lifecycle.action.archive")}
-				</Button>
-			)}
-			{authority.canRestore && (
-				<Button
-					variant="ghost"
-					size={size}
-					className={buttonClass}
-					aria-label={t("ui.hub.lifecycle.action.restore_aria", {
-						name: itemName,
-					})}
-					title={t("ui.hub.lifecycle.action.restore")}
-					data-testid={`hub-${family}-restore`}
-					disabled={restore.isPending}
-					aria-busy={restore.isPending}
-					onClick={handleRestore}
-				>
-					<ArchiveRestore aria-hidden="true" />
-					{labeled &&
-						(restore.isPending
-							? t("ui.hub.lifecycle.action.restoring")
-							: t("ui.hub.lifecycle.action.restore"))}
-				</Button>
-			)}
-			{authority.canDeletePermanently && (
-				<Button
-					variant="ghost"
-					size={size}
-					className={`${labeled ? "gap-1.5" : ""} text-danger hover:bg-danger-wash hover:text-danger`}
-					aria-label={t("ui.hub.lifecycle.action.delete_aria", {
-						name: itemName,
-					})}
-					title={t("ui.hub.lifecycle.action.delete")}
-					data-testid={`hub-${family}-delete`}
-					disabled={remove.isPending}
-					onClick={() => {
-						remove.reset();
-						setDialog("delete");
-					}}
-				>
-					<Trash2 aria-hidden="true" />
-					{labeled && t("ui.hub.lifecycle.action.delete")}
-				</Button>
-			)}
+			{authority.canViewHistory &&
+				wrap(
+					t("ui.hub.lifecycle.action.history"),
+					<Button
+						variant="ghost"
+						size={size}
+						className={buttonClass}
+						style={buttonStyle}
+						aria-label={t("ui.hub.lifecycle.action.history_aria", {
+							name: itemName,
+						})}
+						data-testid={`hub-${family}-history`}
+						onClick={() => setDialog("history")}
+					>
+						<History aria-hidden="true" />
+						{labeled && t("ui.hub.lifecycle.action.history")}
+					</Button>,
+				)}
+			{authority.canArchive &&
+				wrap(
+					t("ui.hub.lifecycle.action.archive"),
+					<Button
+						variant="ghost"
+						size={size}
+						className={buttonClass}
+						style={buttonStyle}
+						aria-label={t("ui.hub.lifecycle.action.archive_aria", {
+							name: itemName,
+						})}
+						data-testid={`hub-${family}-archive`}
+						disabled={archive.isPending}
+						onClick={() => {
+							archive.reset();
+							setDialog("archive");
+						}}
+					>
+						<Archive aria-hidden="true" />
+						{labeled && t("ui.hub.lifecycle.action.archive")}
+					</Button>,
+				)}
+			{authority.canRestore &&
+				wrap(
+					t("ui.hub.lifecycle.action.restore"),
+					<Button
+						variant="ghost"
+						size={size}
+						className={buttonClass}
+						style={buttonStyle}
+						aria-label={t("ui.hub.lifecycle.action.restore_aria", {
+							name: itemName,
+						})}
+						data-testid={`hub-${family}-restore`}
+						disabled={restore.isPending}
+						aria-busy={restore.isPending}
+						onClick={handleRestore}
+					>
+						<ArchiveRestore aria-hidden="true" />
+						{labeled &&
+							(restore.isPending
+								? t("ui.hub.lifecycle.action.restoring")
+								: t("ui.hub.lifecycle.action.restore"))}
+					</Button>,
+				)}
+			{authority.canDeletePermanently &&
+				wrap(
+					t("ui.hub.lifecycle.action.delete"),
+					<Button
+						variant="ghost"
+						size={size}
+						className={`${buttonClass} text-danger hover:bg-danger-wash hover:text-danger`}
+						style={buttonStyle}
+						aria-label={t("ui.hub.lifecycle.action.delete_aria", {
+							name: itemName,
+						})}
+						data-testid={`hub-${family}-delete`}
+						disabled={remove.isPending}
+						onClick={() => {
+							remove.reset();
+							setDialog("delete");
+						}}
+					>
+						<Trash2 aria-hidden="true" />
+						{labeled && t("ui.hub.lifecycle.action.delete")}
+					</Button>,
+				)}
 			{restore.error && (
 				<output
 					role="alert"
@@ -277,6 +297,7 @@ const HubItemLifecycleControlsInner: FC<
 				scope={scope}
 				itemId={itemId}
 				itemName={itemName}
+				viewerAccountId={viewerAccountId}
 				open={dialog === "history"}
 				onClose={() => setDialog(null)}
 			/>

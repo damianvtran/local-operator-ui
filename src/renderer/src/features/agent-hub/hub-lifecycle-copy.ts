@@ -9,6 +9,7 @@ const REFUSAL_KEYS = {
 	revision_not_found: "ui.hub.lifecycle.refusal.revision_not_found",
 	precondition_required: "ui.hub.lifecycle.refusal.precondition_required",
 	remote_revision_changed: "ui.hub.lifecycle.refusal.remote_revision_changed",
+	unsupported_precondition: "ui.hub.lifecycle.refusal.unsupported_precondition",
 	not_owner: "ui.hub.lifecycle.refusal.not_owner",
 	insufficient_role: "ui.hub.lifecycle.refusal.insufficient_role",
 	not_a_member: "ui.hub.lifecycle.refusal.not_a_member",

@@ -89,12 +89,14 @@ export const OrgTeamsList: React.FC<{
 	tenantId: string;
 	orgName: string | null;
 	role?: string | null;
+	userId?: string;
 	archivedFilter?: ArchivedFilterValue;
 	onArchivedFilterChange?: (value: ArchivedFilterValue) => void;
 }> = ({
 	tenantId,
 	orgName,
 	role = null,
+	userId,
 	archivedFilter = "active",
 	onArchivedFilterChange = () => {},
 }) => {
@@ -420,6 +422,7 @@ export const OrgTeamsList: React.FC<{
 											itemName={orgTeamDisplayName(team)}
 											archived={archivedActive || !!team.archived_at}
 											role={role}
+											viewerAccountId={userId}
 										/>
 									</>
 								}

@@ -136,7 +136,7 @@ export const AgentDetailsPage: React.FC = () => {
 
 	/*
 	 * THE DERIVED NAME, ONCE, for every sentence this page writes about the agent:
-	 * the heading, the action-failure alert and the delist confirmation. A reader
+	 * the heading, the action-failure alert and the archive/delete confirmations. A reader
 	 * who reads "Content Writer" at the top and "content-writer" in the dialog
 	 * under it is looking at one row spelled two ways (agent review round 1, m4 —
 	 * the same rule the card's title already follows).
@@ -218,7 +218,7 @@ export const AgentDetailsPage: React.FC = () => {
 	const [deleteRefusalSeq, setDeleteRefusalSeq] = useState(0);
 	/*
 	 * Which action failed, so its sentence can sit where the control is. The
-	 * three card actions and the delist each report into this one slot: the hub's
+	 * three card actions and each lifecycle action report into this one slot: the hub's
 	 * mutations used to fail into toasts while its reads failed into the surface,
 	 * and this page had both.
 	 */
@@ -534,72 +534,84 @@ export const AgentDetailsPage: React.FC = () => {
 					</Tooltip>
 
 					{authority.canViewHistory && (
-						<Button
-							variant="ghost"
-							size="icon"
-							onClick={() => setHistoryDialogOpen(true)}
-							aria-label={t("ui.hub.lifecycle.action.history_aria", {
-								name: displayName,
-							})}
-							title={t("ui.hub.lifecycle.action.history")}
-							className="ms-1"
-							data-testid="agent-history"
-						>
-							<History />
-						</Button>
+						<Tooltip content={t("ui.hub.lifecycle.action.history")}>
+							<span>
+								<Button
+									variant="ghost"
+									size="icon"
+									onClick={() => setHistoryDialogOpen(true)}
+									aria-label={t("ui.hub.lifecycle.action.history_aria", {
+										name: displayName,
+									})}
+									className="ms-1"
+									data-testid="agent-history"
+								>
+									<History />
+								</Button>
+							</span>
+						</Tooltip>
 					)}
 					{authority.canArchive && (
-						<Button
-							variant="ghost"
-							size="icon"
-							onClick={() => {
-								archiveMutation.reset();
-								setArchiveDialogOpen(true);
-							}}
-							disabled={archiveMutation.isPending}
-							aria-label={t("ui.hub.lifecycle.action.archive_aria", {
-								name: displayName,
-							})}
-							title={t("ui.hub.lifecycle.action.archive")}
-							data-testid="agent-archive"
-						>
-							<Archive />
-						</Button>
+						<Tooltip content={t("ui.hub.lifecycle.action.archive")}>
+							<span>
+								<Button
+									variant="ghost"
+									size="icon"
+									onClick={() => {
+										archiveMutation.reset();
+										setArchiveDialogOpen(true);
+									}}
+									disabled={archiveMutation.isPending}
+									aria-label={t("ui.hub.lifecycle.action.archive_aria", {
+										name: displayName,
+									})}
+									data-testid="agent-archive"
+								>
+									<Archive />
+								</Button>
+							</span>
+						</Tooltip>
 					)}
 					{authority.canRestore && (
-						<Button
-							variant="ghost"
-							size="icon"
-							onClick={handleRestore}
-							disabled={restoreMutation.isPending}
-							aria-busy={restoreMutation.isPending}
-							aria-label={t("ui.hub.lifecycle.action.restore_aria", {
-								name: displayName,
-							})}
-							title={t("ui.hub.lifecycle.action.restore")}
-							data-testid="agent-restore"
-						>
-							<ArchiveRestore />
-						</Button>
+						<Tooltip content={t("ui.hub.lifecycle.action.restore")}>
+							<span>
+								<Button
+									variant="ghost"
+									size="icon"
+									onClick={handleRestore}
+									disabled={restoreMutation.isPending}
+									aria-busy={restoreMutation.isPending}
+									aria-label={t("ui.hub.lifecycle.action.restore_aria", {
+										name: displayName,
+									})}
+									data-testid="agent-restore"
+								>
+									<ArchiveRestore />
+								</Button>
+							</span>
+						</Tooltip>
 					)}
 					{authority.canDeletePermanently && (
-						<Button
-							variant="ghost"
-							size="icon"
-							onClick={() => {
-								deleteMutation.reset();
-								setDeleteDialogOpen(true);
-							}}
-							disabled={deleteMutation.isPending}
-							aria-label={t("ui.hub.lifecycle.action.delete_aria", {
-								name: displayName,
-							})}
-							title={t("ui.hub.lifecycle.action.delete")}
-							className="ms-1 text-danger hover:bg-danger-wash hover:text-danger"
-							data-testid="agent-delete"
-						>
-							<Trash2 />
-						</Button>
+						<Tooltip content={t("ui.hub.lifecycle.action.delete")}>
+							<span>
+								<Button
+									variant="ghost"
+									size="icon"
+									onClick={() => {
+										deleteMutation.reset();
+										setDeleteDialogOpen(true);
+									}}
+									disabled={deleteMutation.isPending}
+									aria-label={t("ui.hub.lifecycle.action.delete_aria", {
+										name: displayName,
+									})}
+									className="ms-1 text-danger hover:bg-danger-wash hover:text-danger"
+									data-testid="agent-delete"
+								>
+									<Trash2 />
+								</Button>
+							</span>
+						</Tooltip>
 					)}
 				</div>
 			</div>
@@ -778,6 +790,7 @@ export const AgentDetailsPage: React.FC = () => {
 					scope={lifecycleScope}
 					itemId={agentId}
 					itemName={displayName}
+					viewerAccountId={user?.radientUser?.account?.id}
 					open={historyDialogOpen}
 					onClose={() => setHistoryDialogOpen(false)}
 				/>

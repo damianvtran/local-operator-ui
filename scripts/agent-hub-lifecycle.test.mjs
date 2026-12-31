@@ -411,7 +411,22 @@ test("refusals classify and unknown-op 422 becomes the quiet unsupported arm", (
 			status: 422,
 			message: "Validation failed",
 		}),
+		null,
+		"a generic 422 is not assumed to mean the backend is too old",
+	);
+	assert.equal(
+		lifecycle.hubLifecycleRefusal({
+			status: 400,
+			message: "unknown operation agents.revisions",
+		}),
 		"unsupported",
+	);
+	assert.equal(
+		lifecycle.hubLifecycleRefusal({
+			code: "unsupported-precondition",
+			status: 400,
+		}),
+		"unsupported_precondition",
 	);
 	assert.equal(
 		lifecycle.hubLifecycleRefusal({ status: 500, message: "boom" }),
@@ -500,7 +515,7 @@ test("archived filters change the agent and team list keys", async () => {
 	const out = await build({
 		stdin: {
 			contents: `
-				export { publicAgentKeys, orgAgentKeys } from "./src/renderer/src/features/agent-hub/hooks/use-public-agents-query";
+				export { publicAgentKeys, orgAgentKeys, agentListArchivedOfKey } from "./src/renderer/src/features/agent-hub/hooks/use-public-agents-query";
 				export { publicTeamKeys } from "./src/renderer/src/features/agent-hub/hooks/use-public-teams-query";
 				export { orgTeamKeys } from "./src/renderer/src/features/agent-hub/hooks/use-org-teams-query";
 			`,
@@ -528,6 +543,16 @@ test("archived filters change the agent and team list keys", async () => {
 		keys.publicAgentKeys.list({ ...base, archived: true }),
 		keys.publicAgentKeys.list(base),
 	);
+	assert.equal(
+		keys.agentListArchivedOfKey(
+			keys.publicAgentKeys.list({ ...base, archived: true }),
+		),
+		true,
+	);
+	assert.equal(
+		keys.agentListArchivedOfKey(keys.publicAgentKeys.list(base)),
+		false,
+	);
 	assert.deepEqual(
 		keys.publicAgentKeys.list(base),
 		keys.publicAgentKeys.list({ ...base }),
@@ -547,5 +572,17 @@ test("archived filters change the agent and team list keys", async () => {
 		read("src/renderer/src/features/agent-hub/hooks/use-hub-skills.ts"),
 		/\.\.\.\(archived \? \["archived"\] : \[\]\)/,
 		"archived skill catalogue is a separate cache entry under the hub-skills prefix",
+	);
+});
+
+test("the Agents archived filter is rendered even when the active controls are inert", () => {
+	const page = read("src/renderer/src/features/agent-hub/agent-hub-page.tsx");
+	const start = page.indexOf('{view === "agents" && (');
+	const filter = page.indexOf("<ArchivedFilter", start);
+	const inertGate = page.indexOf("{!browseControlsAreInert && (", start);
+	assert.ok(start !== -1 && filter > start, "the agents toolbar renders");
+	assert.ok(
+		inertGate > start && inertGate < filter,
+		"search/category/sort stay gated on inertness, while ArchivedFilter sits outside that gate",
 	);
 });

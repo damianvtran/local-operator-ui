@@ -21,7 +21,13 @@ import { useI18nLocale } from "@shared/i18n/use-locale";
 import { cn } from "@shared/lib/utils";
 import { formatCalendarDateTime } from "@shared/utils/date-utils";
 import { TriangleAlert } from "lucide-react";
-import { type FC, useEffect, useRef, useState } from "react";
+import {
+	type FC,
+	type KeyboardEvent,
+	useEffect,
+	useRef,
+	useState,
+} from "react";
 import { useRollbackHubItem } from "../hooks/use-hub-lifecycle-mutations";
 import { useHubRevisionsQuery } from "../hooks/use-hub-revisions-query";
 import {
@@ -29,40 +35,69 @@ import {
 	isHubLifecycleUnsupported,
 } from "../hub-lifecycle-copy";
 
+const OPERATION_KEYS = {
+	publish: "ui.hub.lifecycle.operation.publish",
+	republish: "ui.hub.lifecycle.operation.republish",
+	rollback: "ui.hub.lifecycle.operation.rollback",
+	update: "ui.hub.lifecycle.operation.update",
+	create: "ui.hub.lifecycle.operation.create",
+	upload: "ui.hub.lifecycle.operation.upload",
+	preexisting: "ui.hub.lifecycle.operation.preexisting",
+} as const;
+
+/** Friendly label for a wire operation token; unknown tokens stay raw. */
+const operationLabel = (operation: string): string => {
+	const key = OPERATION_KEYS[operation as keyof typeof OPERATION_KEYS];
+	return key ? t(key) : operation;
+};
+
 /**
  * Version history and rollback for one hub item (agent, team or skill).
  *
- * Lists retained revisions newest first; selecting a non-current revision
+ * Lists retained revisions newest first as a radio group (the current revision
+ * is readable and selectable, never disabled); selecting a non-current revision
  * offers a rollback through an explicit danger-styled confirm naming the target
  * revision. The write carries the current ETag as `if_match`, so a concurrent
- * edit is refused inline (412) rather than overwriting it.
+ * edit is refused inline (412) rather than overwriting it, and a refusal
+ * refetches the history so the next retry uses the refreshed ETag.
  */
 export const HubRevisionHistoryDialog: FC<{
 	family: HubFamily;
 	scope: HubLifecycleScope;
 	itemId: string;
 	itemName: string;
+	/** Signed-in viewer id, so an actor id matching it reads "By you". */
+	viewerAccountId?: string;
 	open: boolean;
 	onClose: () => void;
-}> = ({ family, scope, itemId, itemName, open, onClose }) => {
+}> = ({ family, scope, itemId, itemName, viewerAccountId, open, onClose }) => {
 	useI18nLocale();
 	const [selected, setSelected] = useState<number | null>(null);
 	const [confirming, setConfirming] = useState(false);
 	const [refusalSeq, setRefusalSeq] = useState(0);
 	const [refusal, setRefusal] = useState<string | null>(null);
+	const [rolledBackTo, setRolledBackTo] = useState<number | null>(null);
 	const cancelRef = useRef<HTMLButtonElement | null>(null);
+	const radioRefs = useRef(new Map<number, HTMLButtonElement>());
 	const query = useHubRevisionsQuery({ family, scope, itemId, enabled: open });
 	const rollback = useRollbackHubItem();
 
 	const revisions = [...(query.data?.revisions ?? [])].sort(
 		(a, b) => b.content_revision - a.content_revision,
 	);
+	// The current revision is the default checked radio, so it is readable and
+	// keyboard-focusable; picking it clears any rollback target.
+	const activeRevision =
+		selected ??
+		query.data?.content_revision ??
+		revisions[0]?.content_revision ??
+		null;
 	const target =
-		selected === null
+		activeRevision === null
 			? undefined
 			: revisions.find(
 					(revision) =>
-						revision.content_revision === selected && !revision.current,
+						revision.content_revision === activeRevision && !revision.current,
 				);
 	const unsupported = query.isError && isHubLifecycleUnsupported(query.error);
 
@@ -73,6 +108,7 @@ export const HubRevisionHistoryDialog: FC<{
 			setSelected(null);
 			setConfirming(false);
 			setRefusal(null);
+			setRolledBackTo(null);
 			rollback.reset();
 		}
 	}, [open, itemId]);
@@ -89,6 +125,7 @@ export const HubRevisionHistoryDialog: FC<{
 	const handleConfirmRollback = () => {
 		if (!target || !query.data?.revision || rollback.isPending) return;
 		setRefusal(null);
+		setRolledBackTo(null);
 		rollback.mutate(
 			{
 				family,
@@ -98,17 +135,42 @@ export const HubRevisionHistoryDialog: FC<{
 				ifMatch: query.data.revision,
 			},
 			{
-				onSuccess: () => {
+				onSuccess: (_data, variables) => {
 					setConfirming(false);
 					setSelected(null);
-					onClose();
+					setRolledBackTo(variables.contentRevision);
 				},
 				onError: (error) => {
 					setRefusal(hubLifecycleErrorMessage(error));
 					setRefusalSeq((seq) => seq + 1);
+					// The ETag we sent may be stale (412/precondition/404). Re-read
+					// history immediately so the next retry carries the fresh one.
+					void query.refetch();
 				},
 			},
 		);
+	};
+
+	const handleRadioKeyDown = (
+		event: KeyboardEvent<HTMLButtonElement>,
+		index: number,
+	) => {
+		if (revisions.length === 0) return;
+		let nextIndex: number | null = null;
+		if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+			nextIndex = (index + 1) % revisions.length;
+		} else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+			nextIndex = (index - 1 + revisions.length) % revisions.length;
+		} else if (event.key === "Home") {
+			nextIndex = 0;
+		} else if (event.key === "End") {
+			nextIndex = revisions.length - 1;
+		}
+		if (nextIndex === null) return;
+		event.preventDefault();
+		const next = revisions[nextIndex];
+		setSelected(next.content_revision);
+		radioRefs.current.get(next.content_revision)?.focus();
 	};
 
 	const actions =
@@ -129,10 +191,10 @@ export const HubRevisionHistoryDialog: FC<{
 					disabled={rollback.isPending || !query.data?.revision}
 				>
 					{rollback.isPending ? (
-						<Spinner
-							size="sm"
-							label={t("ui.hub.lifecycle.history.rollback_busy")}
-						/>
+						<span className="inline-flex items-center gap-1.5">
+							<Spinner size="xs" />
+							<span>{t("ui.hub.lifecycle.history.rollback_busy")}</span>
+						</span>
 					) : (
 						t("ui.hub.lifecycle.history.rollback_confirm")
 					)}
@@ -213,6 +275,16 @@ export const HubRevisionHistoryDialog: FC<{
 					</div>
 				) : (
 					<>
+						{rolledBackTo !== null && (
+							<output
+								className="text-body-sm text-ink"
+								data-testid="hub-history-rollback-succeeded"
+							>
+								{t("ui.hub.lifecycle.history.rollback_succeeded", {
+									revision: String(rolledBackTo),
+								})}
+							</output>
+						)}
 						{query.isLoading && (
 							<p
 								className="text-body-sm text-ink-muted"
@@ -259,21 +331,27 @@ export const HubRevisionHistoryDialog: FC<{
 								<p className="text-body-sm text-ink-muted">
 									{t("ui.hub.lifecycle.history.select")}
 								</p>
-								<ul className="flex flex-col gap-1.5">
-									{revisions.map((revision) => (
+								<ul
+									aria-label={t("ui.hub.lifecycle.history.select")}
+									className="flex flex-col gap-1.5"
+								>
+									{revisions.map((revision, index) => (
 										<RevisionRow
 											key={revision.content_revision}
 											revision={revision}
-											selected={
-												!revision.current &&
-												selected === revision.content_revision
-											}
-											onSelect={() => {
-												setRefusal(null);
-												setSelected(
-													revision.current ? null : revision.content_revision,
-												);
+											checked={activeRevision === revision.content_revision}
+											viewerAccountId={viewerAccountId}
+											buttonRef={(node) => {
+												if (node)
+													radioRefs.current.set(
+														revision.content_revision,
+														node,
+													);
+												else
+													radioRefs.current.delete(revision.content_revision);
 											}}
+											onSelect={() => setSelected(revision.content_revision)}
+											onKeyDown={(event) => handleRadioKeyDown(event, index)}
 										/>
 									))}
 								</ul>
@@ -288,19 +366,30 @@ export const HubRevisionHistoryDialog: FC<{
 
 const RevisionRow: FC<{
 	revision: HubRevisionSummary;
-	selected: boolean;
+	checked: boolean;
+	viewerAccountId?: string;
+	buttonRef: (node: HTMLButtonElement | null) => void;
 	onSelect: () => void;
-}> = ({ revision, selected, onSelect }) => {
+	onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
+}> = ({
+	revision,
+	checked,
+	viewerAccountId,
+	buttonRef,
+	onSelect,
+	onKeyDown,
+}) => {
+	const saved = formatCalendarDateTime(revision.created_at);
+	const actor =
+		viewerAccountId && revision.actor_account_id === viewerAccountId
+			? t("ui.hub.lifecycle.history.by_you")
+			: null;
 	const meta = [
-		formatCalendarDateTime(revision.created_at),
+		saved,
 		t("ui.hub.lifecycle.history.operation", {
-			operation: revision.operation,
+			operation: operationLabel(revision.operation),
 		}),
-		revision.actor_account_id
-			? t("ui.hub.lifecycle.history.actor", {
-					actor: revision.actor_account_id,
-				})
-			: null,
+		actor,
 		revision.version
 			? t("ui.hub.lifecycle.history.version", { version: revision.version })
 			: null,
@@ -308,19 +397,20 @@ const RevisionRow: FC<{
 	return (
 		<li>
 			<button
+				ref={buttonRef}
 				type="button"
-				disabled={revision.current}
-				aria-pressed={selected}
+				aria-current={checked ? "true" : undefined}
+				tabIndex={checked ? 0 : -1}
 				onClick={onSelect}
+				onKeyDown={onKeyDown}
 				data-testid="hub-history-revision"
 				data-revision={revision.content_revision}
 				className={cn(
 					"flex w-full min-w-0 flex-col gap-1 rounded-md border border-hairline px-3 py-2 text-start",
 					"focus-visible:outline-2 focus-visible:outline-focus",
-					selected
+					checked
 						? "border-control bg-surface"
 						: "bg-transparent hover:bg-sunken",
-					revision.current && "cursor-default opacity-100",
 				)}
 			>
 				<span className="flex flex-wrap items-center gap-2">
@@ -335,9 +425,7 @@ const RevisionRow: FC<{
 						</Badge>
 					)}
 					<span className="text-body-sm text-ink">
-						{t("ui.hub.lifecycle.history.saved", {
-							date: formatCalendarDateTime(revision.created_at),
-						})}
+						{t("ui.hub.lifecycle.history.saved", { date: saved })}
 					</span>
 				</span>
 				<span className="flex flex-wrap gap-x-3 gap-y-0.5 text-meta text-ink-dim">

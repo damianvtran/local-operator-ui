@@ -1115,8 +1115,8 @@ test("held records never cross a scope flip", async () => {
 		);
 		assert.match(
 			list,
-			/placeholderData: \(previousData, previousQuery\) =>\s*agentListScopeOfKey\(previousQuery\?\.queryKey\) === \(tenantId \?\? null\)/,
-			"the placeholder is decided by the SCOPE, not by recency",
+			/placeholderData: \(previousData, previousQuery\) => \{[\s\S]{0,300}agentListScopeOfKey\(previousKey\) === \(tenantId \?\? null\) &&[\s\S]{0,120}agentListArchivedOfKey\(previousKey\) === archived/,
+			"the placeholder is decided by the SCOPE and archived mode, not by recency",
 		);
 		assert.doesNotMatch(
 			list,

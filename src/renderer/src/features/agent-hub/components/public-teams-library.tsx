@@ -527,6 +527,7 @@ const PublicTeamRow: FC<{
 							itemName={displayName}
 							archived={archivedActive || !!team.archived_at}
 							isOwner={!!userId && team.account_id === userId}
+							viewerAccountId={userId}
 						/>
 					</>
 				}

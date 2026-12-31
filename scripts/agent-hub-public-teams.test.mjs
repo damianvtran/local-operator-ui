@@ -1246,13 +1246,11 @@ test("the prose about a name paints the derived form too", async () => {
 			new RegExp(`onError: \\(\\) => setFailedAction\\("${action}"\\)`),
 			`the ${action} failure reaches the shared alert`,
 		);
-		if (action !== "delete") {
-			assert.match(
-				details,
-				new RegExp(`failedAction === "${action}"`),
-				`the ${action} failure selects its own action prose`,
-			);
-		}
+		assert.match(
+			details,
+			new RegExp(`failedAction === "${action}"`),
+			`the ${action} failure selects its own action prose`,
+		);
 	}
 	/*
 	 * DELIST BECAME ARCHIVE (recoverable), with restore and permanent delete
@@ -1265,14 +1263,17 @@ test("the prose about a name paints the derived form too", async () => {
 			new RegExp(`setFailedAction\\("${action}"\\)`),
 			`the ${action} failure reaches the shared alert`,
 		);
-		if (action !== "delete") {
-			assert.match(
-				details,
-				new RegExp(`failedAction === "${action}"`),
-				`the ${action} failure selects its own action prose`,
-			);
-		}
 	}
+	for (const action of ["archive", "restore"]) {
+		assert.match(
+			details,
+			new RegExp(`failedAction === "${action}"`),
+			`the ${action} failure selects its own action prose`,
+		);
+	}
+	// Permanent delete is the terminal else arm in the failure chain, so its
+	// own `action: "delete" as const` is what proves it reaches the alert.
+	assert.match(details, /action: "delete" as const/);
 	for (const [action, key] of [
 		["archive", "ui.hub.lifecycle.archive.failed"],
 		["restore", "ui.hub.lifecycle.restore.failed"],

@@ -1046,85 +1046,90 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 						data-lo-pane-edge-cues=""
 						className="@container/hub min-h-0 min-w-0 flex-1 overflow-y-auto px-1 pt-1"
 					>
-						{view === "agents" &&
-							(!browseControlsAreInert || agentsArchivedActive) && (
-								<div className="mb-3 flex flex-wrap items-center gap-2">
-									<DirectorySearch
-										inputRef={searchRef}
-										value={searchText}
-										onChange={(event) => handleSearchChange(event.target.value)}
-										/*
-										 * ONE placeholder, and it does not name the scope: the segment to its
-										 * right already says which field is searched, and a placeholder
-										 * derived from it was the same sentence twice.
-										 */
-										placeholder={t("ui.hub.pages.search.placeholder")}
-										aria-label={t("ui.hub.pages.search.aria")}
-										data-testid="agent-hub-search"
-									>
+						{view === "agents" && (
+							<div className="mb-3 flex flex-wrap items-center gap-2">
+								{!browseControlsAreInert && (
+									<>
+										<DirectorySearch
+											inputRef={searchRef}
+											value={searchText}
+											onChange={(event) =>
+												handleSearchChange(event.target.value)
+											}
+											/*
+											 * ONE placeholder, and it does not name the scope: the segment to its
+											 * right already says which field is searched, and a placeholder
+											 * derived from it was the same sentence twice.
+											 */
+											placeholder={t("ui.hub.pages.search.placeholder")}
+											aria-label={t("ui.hub.pages.search.aria")}
+											data-testid="agent-hub-search"
+										>
+											<Select
+												value={searchScope}
+												onValueChange={handleScopeChange}
+											>
+												<SelectTrigger
+													/*
+													 * Borderless except for the hairline that separates the segment
+													 * from the text: a decorative divider inside one control, not a
+													 * control's own boundary — the group's `border-control` edge is
+													 * that. `w-auto` because the trigger's own variant is full-width.
+													 */
+													className="w-auto shrink-0 border-y-0 border-s border-hairline border-e-0 bg-transparent ps-2 outline-none"
+													aria-label={t("ui.hub.pages.search.scope_aria")}
+													data-testid="agent-hub-search-scope"
+												>
+													<SelectValue />
+												</SelectTrigger>
+												<SelectContent>
+													{SEARCH_SCOPES.map((scope) => (
+														<SelectItem key={scope.value} value={scope.value}>
+															{t(scope.label)}
+														</SelectItem>
+													))}
+												</SelectContent>
+											</Select>
+										</DirectorySearch>
+										<AgentCategorySelect
+											selectedCategory={selectedCategory}
+											onSelectCategory={handleSelectCategory}
+											categories={seenCategories}
+										/>
 										<Select
-											value={searchScope}
-											onValueChange={handleScopeChange}
+											value={sortValue}
+											onValueChange={(value) => {
+												setSortValue(value);
+												setPage(1);
+											}}
 										>
 											<SelectTrigger
-												/*
-												 * Borderless except for the hairline that separates the segment
-												 * from the text: a decorative divider inside one control, not a
-												 * control's own boundary — the group's `border-control` edge is
-												 * that. `w-auto` because the trigger's own variant is full-width.
-												 */
-												className="w-auto shrink-0 border-y-0 border-s border-hairline border-e-0 bg-transparent ps-2 outline-none"
-												aria-label={t("ui.hub.pages.search.scope_aria")}
-												data-testid="agent-hub-search-scope"
+												className="w-auto max-w-full"
+												aria-label={t("ui.hub.pages.sort.aria")}
+												data-testid="agent-hub-sort"
 											>
 												<SelectValue />
 											</SelectTrigger>
 											<SelectContent>
-												{SEARCH_SCOPES.map((scope) => (
-													<SelectItem key={scope.value} value={scope.value}>
-														{t(scope.label)}
+												{SORT_OPTIONS.map((option) => (
+													<SelectItem key={option.value} value={option.value}>
+														{t(option.label)}
 													</SelectItem>
 												))}
 											</SelectContent>
 										</Select>
-									</DirectorySearch>
-									<AgentCategorySelect
-										selectedCategory={selectedCategory}
-										onSelectCategory={handleSelectCategory}
-										categories={seenCategories}
-									/>
-									<Select
-										value={sortValue}
-										onValueChange={(value) => {
-											setSortValue(value);
-											setPage(1);
-										}}
-									>
-										<SelectTrigger
-											className="w-auto max-w-full"
-											aria-label={t("ui.hub.pages.sort.aria")}
-											data-testid="agent-hub-sort"
-										>
-											<SelectValue />
-										</SelectTrigger>
-										<SelectContent>
-											{SORT_OPTIONS.map((option) => (
-												<SelectItem key={option.value} value={option.value}>
-													{t(option.label)}
-												</SelectItem>
-											))}
-										</SelectContent>
-									</Select>
-									<ArchivedFilter
-										section="agents"
-										value={agentsArchived}
-										onChange={(value) => {
-											setAgentsArchived(value);
-											setPage(1);
-										}}
-									/>
-								</div>
-							)}
+									</>
+								)}
+								<ArchivedFilter
+									section="agents"
+									value={agentsArchived}
+									onChange={(value) => {
+										setAgentsArchived(value);
+										setPage(1);
+									}}
+								/>
+							</div>
+						)}
 						{/*
 						 * One line for "how many" and "still loading", announced rather
 						 * than animated: a page change that keeps the previous records on
@@ -1422,12 +1427,22 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 									</Alert>
 								)}
 								{agentsArchivedSignedOut && (
-									<p
-										className="text-body-sm text-ink-muted"
-										data-testid="agent-hub-archived-sign-in"
-									>
-										{t("ui.hub.lifecycle.archived.sign_in")}
-									</p>
+									<div className="flex flex-wrap items-center gap-2">
+										<p
+											className="text-body-sm text-ink-muted"
+											data-testid="agent-hub-archived-sign-in"
+										>
+											{t("ui.hub.lifecycle.archived.sign_in")}
+										</p>
+										<Button
+											data-glass-well=""
+											variant="tonal"
+											size="sm"
+											onClick={() => openSettings({ panel: "account" })}
+										>
+											{t("ui.hub.teams.public.open_settings")}
+										</Button>
+									</div>
 								)}
 								{!agentsArchivedSignedOut && !isColdLoading && !error && (
 									<div
@@ -1650,6 +1665,7 @@ export const AgentHubPage: React.FC<{ initialView?: HubView }> = ({
 									tenantId={activeOrg.tenant_id}
 									orgName={orgName}
 									role={activeOrg.role}
+									userId={user?.radientUser?.account?.id}
 									archivedFilter={teamsArchived}
 									onArchivedFilterChange={setTeamsArchived}
 								/>

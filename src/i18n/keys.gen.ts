@@ -13330,10 +13330,8 @@ export type MessageParams = {
 	"ui.hub.subscriptions.unsupported": undefined;
 	"ui.hub.lifecycle.action.archive": undefined;
 	"ui.hub.lifecycle.action.archive_aria": { name: string };
-	"ui.hub.lifecycle.action.archiving": undefined;
 	"ui.hub.lifecycle.action.delete": undefined;
 	"ui.hub.lifecycle.action.delete_aria": { name: string };
-	"ui.hub.lifecycle.action.deleting": undefined;
 	"ui.hub.lifecycle.action.history": undefined;
 	"ui.hub.lifecycle.action.history_aria": { name: string };
 	"ui.hub.lifecycle.action.restore": undefined;
@@ -13358,7 +13356,7 @@ export type MessageParams = {
 	"ui.hub.lifecycle.filter.active": undefined;
 	"ui.hub.lifecycle.filter.archived": undefined;
 	"ui.hub.lifecycle.filter.legend": undefined;
-	"ui.hub.lifecycle.history.actor": { actor: string };
+	"ui.hub.lifecycle.history.by_you": undefined;
 	"ui.hub.lifecycle.history.close": undefined;
 	"ui.hub.lifecycle.history.current": undefined;
 	"ui.hub.lifecycle.history.empty": undefined;
@@ -13371,12 +13369,20 @@ export type MessageParams = {
 	"ui.hub.lifecycle.history.rollback_busy": undefined;
 	"ui.hub.lifecycle.history.rollback_confirm": undefined;
 	"ui.hub.lifecycle.history.rollback_failed": undefined;
+	"ui.hub.lifecycle.history.rollback_succeeded": { revision: string };
 	"ui.hub.lifecycle.history.rollback_title": { revision: string };
 	"ui.hub.lifecycle.history.saved": { date: string };
 	"ui.hub.lifecycle.history.select": undefined;
 	"ui.hub.lifecycle.history.title": undefined;
 	"ui.hub.lifecycle.history.title_named": { name: string };
 	"ui.hub.lifecycle.history.version": { version: string };
+	"ui.hub.lifecycle.operation.create": undefined;
+	"ui.hub.lifecycle.operation.preexisting": undefined;
+	"ui.hub.lifecycle.operation.publish": undefined;
+	"ui.hub.lifecycle.operation.republish": undefined;
+	"ui.hub.lifecycle.operation.rollback": undefined;
+	"ui.hub.lifecycle.operation.update": undefined;
+	"ui.hub.lifecycle.operation.upload": undefined;
 	"ui.hub.lifecycle.refusal.already_current_revision": undefined;
 	"ui.hub.lifecycle.refusal.archive_required": undefined;
 	"ui.hub.lifecycle.refusal.generic": undefined;
@@ -13388,6 +13394,7 @@ export type MessageParams = {
 	"ui.hub.lifecycle.refusal.remote_revision_changed": undefined;
 	"ui.hub.lifecycle.refusal.revision_bundle_unavailable": undefined;
 	"ui.hub.lifecycle.refusal.revision_not_found": undefined;
+	"ui.hub.lifecycle.refusal.unsupported_precondition": undefined;
 	"ui.hub.lifecycle.restore.failed": undefined;
 	"ui.hub.lifecycle.status.archived_agents_scope": { scope: string };
 	"ui.hub.lifecycle.status.archived_skills": { count: number };
