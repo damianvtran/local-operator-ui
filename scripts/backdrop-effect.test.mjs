@@ -635,6 +635,31 @@ test("the mounted layer is inert and only the live workspace animates opacity", 
 		render(8, true);
 		assert.equal(layer.style.opacity, "0.08");
 		assert.ok(layer.classList.contains("motion-safe:transition-opacity"));
+		let reads = 0;
+		const previous = globalThis.indexedDB;
+		globalThis.indexedDB = {
+			open() {
+				reads++;
+				throw new Error("zero visibility must not read media");
+			},
+		};
+		try {
+			for (const source of [
+				{ kind: "media", type: "video", id: "video" },
+				{ kind: "media", type: "image", id: "image" },
+				{ kind: "effect", effect: { type: "rain" } },
+			]) {
+				act(() =>
+					root.render(
+						createElement(BackdropLayer, { backdrop: { source, opacity: 0 } }),
+					),
+				);
+				assert.equal(host.firstElementChild, null);
+			}
+			assert.equal(reads, 0);
+		} finally {
+			globalThis.indexedDB = previous;
+		}
 	} finally {
 		act(() => root.unmount());
 		window.close();
