@@ -4,6 +4,10 @@ import { test } from "node:test";
 import { build } from "esbuild";
 import { createElement as h } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import {
+	enOnlyCataloguesPlugin,
+	fastTestBundlePlugins,
+} from "./test-bundle-plugins.mjs";
 
 /*
  * The image-gen card's one adapter module (`image-gen-card-model.ts`), asserted
@@ -44,6 +48,7 @@ const bundle = await build({
 	format: "esm",
 	platform: "node",
 	alias: { "@shared": "./src/renderer/src/shared" },
+	plugins: [enOnlyCataloguesPlugin()],
 	write: false,
 });
 const {
@@ -565,7 +570,8 @@ const componentBundle = await build({
 	 * bare bundle throws before a test runs.
 	 */
 	define: { "import.meta.env": "{}" },
-	external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 });
 /*
  * The component bundle is imported from a FILE, not a data: URL: it keeps

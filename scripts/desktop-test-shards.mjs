@@ -60,7 +60,11 @@ import { isEntryPoint } from "./entry-point.mjs";
 // 209/210 (one file from hard failure). SIX restores ~40 files/shard of
 // headroom (~169 files/shard) on the nightly and broad full-suite runs while
 // keeping the salt and memory ceiling unchanged.
-export const SHARD_COUNT = 6;
+// TEN shards keep every lane around ~109 files (~100 files below the 210
+// ceiling and ~90 below the 200 warning threshold) and let SHARD_SALT separate
+// the heaviest JSDOM/E2E suites across distinct runners so full-suite wall
+// clock converges under 6 minutes.
+export const SHARD_COUNT = 10;
 
 /**
  * Hard ceiling on the files one shard may hold. A lane over it is refused, not
@@ -194,10 +198,12 @@ export function assertDesktopCommand(command) {
  * others in the per-shard `desktop tests: N files` line means it is time to
  * re-pick this value in its own reviewed change.
  */
-// Salt "117" for SHARD_COUNT = 6 (measured on 1,013-file inventory:
-// [175, 166, 167, 171, 174, 160], largest lane 35 files under the 210 ceiling
-// and 25 under the 200 warning threshold; within 10% balance across counts 2..6).
-export const SHARD_SALT = "117";
+// Salt "1344551" for SHARD_COUNT = 10 (measured on 1,094-file inventory:
+// [112, 93, 118, 106, 112, 104, 117, 104, 118, 110], max lane 92 files under
+// the 210 ceiling and 82 under the 200 warning threshold; places all top-10
+// heaviest suites in 10 distinct shards and keeps the next-5 off the top-4
+// mega-suites; within 10% balance across counts 2, 3, and 10).
+export const SHARD_SALT = "1344551";
 
 /**
  * Shard assignment is a pure function of the file PATH — never of the file's

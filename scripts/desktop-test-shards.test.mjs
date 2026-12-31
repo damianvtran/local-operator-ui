@@ -140,9 +140,9 @@ test("derived inventory includes nested names; partition is complete, disjoint, 
 	// These numbers may only move when SHARD_COUNT or SHARD_SALT moves: they are
 	// the mapping pinned by path, not an incidental deal order.
 	assert.deepEqual(sizes, {
-		2: [263, 279],
-		3: [184, 178, 180],
-		6: [93, 97, 89, 91, 81, 91],
+		2: [275, 267],
+		3: [181, 185, 176],
+		10: [57, 56, 54, 54, 53, 55, 53, 46, 58, 56],
 	});
 });
 
@@ -308,29 +308,25 @@ test("empty-lane refill is pinned, including the case that disproved its reachab
 	];
 	assert.deepEqual(
 		five.map((file) => shardIndexOf(file, 4)),
-		[1, 3, 1, 1, 2],
+		[1, 1, 3, 2, 2],
 	);
 	const refilled = [
-		["scripts/probe-3.test.mjs"],
-		["scripts/probe-0.test.mjs", "scripts/probe-2.test.mjs"],
-		["scripts/probe-4.test.mjs"],
 		["scripts/probe-1.test.mjs"],
+		["scripts/probe-0.test.mjs"],
+		["scripts/probe-3.test.mjs", "scripts/probe-4.test.mjs"],
+		["scripts/probe-2.test.mjs"],
 	];
 	assert.deepEqual(partition(five, 4), refilled);
-	// The exception measured rather than argued: adding scripts/extra-3.test.mjs
-	// fills lane 0, so refill does not run and probe-3 returns to lane 1. One
+	// The exception measured rather than argued: adding scripts/extra-0.test.mjs
+	// fills lane 0, so refill does not run and probe-1 returns to lane 1. One
 	// existing file changes shard because ANOTHER file was added - inventory
 	// dependence, which the ordinary deal does not have and refill reintroduces.
-	const after = partition([...five, "scripts/extra-3.test.mjs"], 4);
+	const after = partition([...five, "scripts/extra-0.test.mjs"], 4);
 	assert.deepEqual(after, [
-		["scripts/extra-3.test.mjs"],
-		[
-			"scripts/probe-0.test.mjs",
-			"scripts/probe-2.test.mjs",
-			"scripts/probe-3.test.mjs",
-		],
-		["scripts/probe-4.test.mjs"],
-		["scripts/probe-1.test.mjs"],
+		["scripts/extra-0.test.mjs"],
+		["scripts/probe-0.test.mjs", "scripts/probe-1.test.mjs"],
+		["scripts/probe-3.test.mjs", "scripts/probe-4.test.mjs"],
+		["scripts/probe-2.test.mjs"],
 	]);
 	const laneOf = (groups) =>
 		new Map(
@@ -341,7 +337,7 @@ test("empty-lane refill is pinned, including the case that disproved its reachab
 		[...laneOf(after)]
 			.filter(([file, lane]) => before.has(file) && before.get(file) !== lane)
 			.map(([file]) => file),
-		["scripts/probe-3.test.mjs"],
+		["scripts/probe-1.test.mjs"],
 	);
 	// Bounded to WHICH files exist, not to their order: the same inventory listed
 	// backwards refills identically, so this is not the position dependence the

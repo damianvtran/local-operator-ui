@@ -1284,3 +1284,104 @@ test("verifyArtifactsParallel runs x64 workers concurrently on an x64 host", asy
 		Reflect.deleteProperty(process.env, "SCHED_HOLD_MS");
 	}
 });
+
+test("verifyArtifactsParallel supports --only-zip, --only-dmg, and --skip-unpacked-app without losing container coverage", async () => {
+	const root = tempDir("lo-verify-modes-");
+	const { dist, workerScript } = setupDualArchSchedulingFixture(root);
+
+	// --only-zip runs ONLY zip workers (2 zips: arm64 + x64) and defers metadata checks.
+	const zipTrace = join(root, "trace-zip.jsonl");
+	writeFileSync(zipTrace, "");
+	process.env.SCHED_TRACE_FILE = zipTrace;
+	process.env.SCHED_HOLD_MS = "10";
+	try {
+		const zipRes = await verifyArtifactsParallel({
+			dist,
+			jobs: 4,
+			onlyZip: true,
+			hostArch: "arm64",
+			scriptPath: workerScript,
+			log: () => {},
+		});
+		assert.equal(zipRes.ok, true);
+		const zipEvents = readFileSync(zipTrace, "utf8")
+			.trim()
+			.split("\n")
+			.filter(Boolean)
+			.map((l) => JSON.parse(l))
+			.filter((e) => e.event === "start");
+		assert.equal(zipEvents.length, 2);
+		assert.ok(zipEvents.every((e) => e.kind === "zip"));
+	} finally {
+		Reflect.deleteProperty(process.env, "SCHED_TRACE_FILE");
+		Reflect.deleteProperty(process.env, "SCHED_HOLD_MS");
+	}
+
+	// --only-dmg runs ONLY dmg workers (2 dmgs: arm64 + x64) and runs metadata checks.
+	const dmgTrace = join(root, "trace-dmg.jsonl");
+	writeFileSync(dmgTrace, "");
+	process.env.SCHED_TRACE_FILE = dmgTrace;
+	process.env.SCHED_HOLD_MS = "10";
+	try {
+		const dmgRes = await verifyArtifactsParallel({
+			dist,
+			jobs: 4,
+			onlyDmg: true,
+			hostArch: "arm64",
+			scriptPath: workerScript,
+			log: () => {},
+		});
+		const dmgEvents = readFileSync(dmgTrace, "utf8")
+			.trim()
+			.split("\n")
+			.filter(Boolean)
+			.map((l) => JSON.parse(l))
+			.filter((e) => e.event === "start");
+		assert.equal(dmgEvents.length, 2);
+		assert.ok(dmgEvents.every((e) => e.kind === "dmg"));
+		assert.ok(
+			dmgRes.results.some((r) => r.id === "final-artifact-metadata"),
+			"--only-dmg must still run finalMetadataChecks over dmg + zip",
+		);
+	} finally {
+		Reflect.deleteProperty(process.env, "SCHED_TRACE_FILE");
+		Reflect.deleteProperty(process.env, "SCHED_HOLD_MS");
+	}
+
+	// --skip-unpacked-app skips intermediate unpacked .app when both .dmg and .zip exist.
+	const skipTrace = join(root, "trace-skip.jsonl");
+	writeFileSync(skipTrace, "");
+	process.env.SCHED_TRACE_FILE = skipTrace;
+	process.env.SCHED_HOLD_MS = "10";
+	try {
+		await verifyArtifactsParallel({
+			dist,
+			jobs: 4,
+			skipUnpackedApp: true,
+			hostArch: "arm64",
+			scriptPath: workerScript,
+			log: () => {},
+		});
+		const skipEvents = readFileSync(skipTrace, "utf8")
+			.trim()
+			.split("\n")
+			.filter(Boolean)
+			.map((l) => JSON.parse(l))
+			.filter((e) => e.event === "start");
+		assert.equal(skipEvents.length, 4);
+		assert.ok(skipEvents.every((e) => e.kind !== "app"));
+	} finally {
+		Reflect.deleteProperty(process.env, "SCHED_TRACE_FILE");
+		Reflect.deleteProperty(process.env, "SCHED_HOLD_MS");
+	}
+
+	// Mutual exclusion fails closed.
+	const conflict = await verifyArtifactsParallel({
+		dist,
+		jobs: 4,
+		onlyZip: true,
+		onlyDmg: true,
+		log: () => {},
+	});
+	assert.equal(conflict.ok, false);
+});

@@ -28,6 +28,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { before, test } from "node:test";
 import { build } from "esbuild";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 /*
  * Node has no `localStorage`, and `useCanonicalSessionsStore` is persisted: zustand's
@@ -226,7 +227,8 @@ const bundle = await build({
 	// time, which the dynamic-require shim cannot serve because React is external.
 	mainFields: ["module", "main"],
 	conditions: ["import"],
-	external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	// Vite's `import.meta.env` is read at IMPORT time by the app's config loader, which
 	// the rail pulls in (`load-config.ts`): bundling for node leaves it undefined and the
 	// module throws before a single test runs (`chat-link-affordances.test.mjs` records
@@ -3586,6 +3588,12 @@ test("the rail's Browser item draws that count, with the number in its accessibl
 			},
 		},
 	};
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
 	try {
 		await refreshBrowserProjection();
 		// The rail's profile block asks for the Radient identity through React Query,
@@ -3594,7 +3602,7 @@ test("the rail's Browser item draws that count, with the number in its accessibl
 		const markup = render(
 			el(
 				QueryClientProvider,
-				{ client: new QueryClient() },
+				{ client },
 				el(
 					MemoryRouter,
 					null,
@@ -3619,6 +3627,7 @@ test("the rail's Browser item draws that count, with the number in its accessibl
 			"and the control's own name carries the count, because the digit is not the only channel (spec 5.1) — including for the request no conversation owns",
 		);
 	} finally {
+		client.clear();
 		globalThis.window = previousWindow;
 	}
 });
@@ -3664,12 +3673,18 @@ test("the browser's waits are sidebar notification rows and badge counts, not a 
 			},
 		},
 	};
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
 	try {
 		await refreshBrowserProjection();
 		const markup = render(
 			el(
 				QueryClientProvider,
-				{ client: new QueryClient() },
+				{ client },
 				el(
 					MemoryRouter,
 					null,
@@ -3720,6 +3735,7 @@ test("the browser's waits are sidebar notification rows and badge counts, not a 
 			/<span data-browser-attention-announcer="" class="sr-only" aria-live="polite" aria-atomic="true">/,
 		);
 	} finally {
+		client.clear();
 		globalThis.window = previousWindow;
 	}
 });
@@ -3760,12 +3776,18 @@ test("the waiting-on-you section never crowds out the chat list (PR #1933 design
 			},
 		},
 	};
+	const client = new QueryClient({
+		defaultOptions: {
+			queries: { gcTime: Number.POSITIVE_INFINITY },
+			mutations: { gcTime: Number.POSITIVE_INFINITY },
+		},
+	});
 	try {
 		await refreshBrowserProjection();
 		const markup = render(
 			el(
 				QueryClientProvider,
-				{ client: new QueryClient() },
+				{ client },
 				el(
 					MemoryRouter,
 					null,
@@ -3796,6 +3818,7 @@ test("the waiting-on-you section never crowds out the chat list (PR #1933 design
 		assert.match(section, /data-browser-attention-more="" class="flex h-6 /);
 		assert.ok(section.includes("2 more in Browser"));
 	} finally {
+		client.clear();
 		globalThis.window = previousWindow;
 	}
 });

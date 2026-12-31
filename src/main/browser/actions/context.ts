@@ -4,6 +4,7 @@ import type { DownloadArmer } from "../downloads";
 import type { OwnershipLedger } from "../ownership";
 import type { TabRecord, TabRegistry } from "../registry";
 import type { BackgroundLiveness } from "../view-presentation";
+import type { ActionSettleTiming } from "./action-settle";
 import type { ArmedWindows } from "./armed-window";
 import type { RecordingEncoderService } from "./recording-hq";
 
@@ -94,6 +95,10 @@ export interface BrowserActionContext {
 	 * (`view-presentation.ts`). Optional so test contexts without a keeper run
 	 * unchanged. */
 	readonly liveness?: BackgroundLiveness;
+	/** Optional settle-timing override (defaults to `ACTION_SETTLE_TIMING` in
+	 * production; unit tests pass zero-delay timing so non-timing click/press
+	 * cases do not sleep 1200 ms each). */
+	readonly settleTiming?: ActionSettleTiming;
 	/** Put a line in the app's log. Never model-facing. */
 	readonly log: (message: string) => void;
 	/** Ask the chrome surface to re-render (tabs changed, a prompt moved). */

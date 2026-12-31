@@ -35,6 +35,7 @@ import { composeTheme } from "../src/shared/theme-engine/compose.mjs";
 import { paletteBlock } from "../src/shared/theme-engine/css.mjs";
 import { hexToOklch } from "../src/shared/theme-engine/oklch.mjs";
 import { loadPalettes } from "./palette-source.mjs";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 const bundle = await build({
 	stdin: {
@@ -74,7 +75,8 @@ const bundle = await build({
 		".png": "dataurl",
 		".webp": "dataurl",
 	},
-	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	packages: "external",
+	plugins: fastTestBundlePlugins({ keepLocales: ["en", "ur"] }),
 	tsconfig: "tsconfig.app.json",
 });
 const bundlePath = new URL(

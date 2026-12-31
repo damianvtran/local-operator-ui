@@ -2222,6 +2222,9 @@ test("re-rendering an observer does not postpone the throttled retry (real query
 	}
 	assert.equal(core.isServer, false, "harness: query-core must arm intervals");
 	const { QueryClient, QueryObserver } = core;
+	// Drive QueryObserver's real `refetchInterval` (setInterval) and the 100 ms
+	// re-render cadence against virtual timers so both 4.5 s arms run in ms.
+	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
 	const run = async (refetchInterval) => {
 		const client = new QueryClient();
 		let reads = 0;
@@ -2239,11 +2242,12 @@ test("re-rendering an observer does not postpone the throttled retry (real query
 		const observer = new QueryObserver(client, options);
 		const unsubscribe = observer.subscribe(() => {});
 		// A "render" every 100 ms for 4.5 s: a 1 s wait plus at most 1 s jitter
-		// lands its first retry by ~2 s. The assert below asks for that ONE retry
-		// only (2.5 s of slack), not two: a third read can land as late as ~4 s,
-		// which flakes on a loaded CI runner (agent review round 2, R2-1).
+		// lands its first retry by ~2 s.
 		const renders = setInterval(() => observer.setOptions({ ...options }), 100);
-		await new Promise((resolve) => setTimeout(resolve, 4_500));
+		for (let elapsed = 0; elapsed < 4_500; elapsed += 100) {
+			t.mock.timers.tick(100);
+			await Promise.resolve();
+		}
 		clearInterval(renders);
 		unsubscribe();
 		client.clear();

@@ -4,6 +4,7 @@ import { beforeEach, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import React, { act } from "react";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 /*
  * RADIENT VAULT TEAM BRIDGE PILLS & COMPOSER SHARE PICKER (C4 Spec §5.2,
@@ -134,8 +135,9 @@ export { setLocale } from './src/i18n';
 	bundle: true,
 	platform: "node",
 	format: "cjs",
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	write: false,
-	external: ["@tanstack/react-query", "react", "react-dom"],
 	define: { "import.meta.env": "__viteEnv" },
 	banner: { js: "const __viteEnv = {};" },
 	tsconfig: "tsconfig.app.json",

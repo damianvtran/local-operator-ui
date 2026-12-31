@@ -5,6 +5,7 @@ import { after, test } from "node:test";
 import { build, transformSync } from "esbuild";
 import { JSDOM } from "jsdom";
 import { installFocusScrollModel } from "./focus-scroll-model.mjs";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 
 /*
  * THE SHARED COMPOSER'S HOST CONTRACT, driven through the SHIPPED component.
@@ -412,7 +413,8 @@ const bundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
-	external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	jsx: "automatic",
 	alias: {
 		"@shared": `${worktree}/src/renderer/src/shared`,
@@ -1055,7 +1057,8 @@ async function buildProvidedComposerBundle() {
 		bundle: true,
 		format: "esm",
 		platform: "node",
-		external: ["react", "react-dom", "react-dom/client", "react/jsx-runtime"],
+		packages: "external",
+		plugins: fastTestBundlePlugins(),
 		jsx: "automatic",
 		alias: {
 			"@shared/hooks/use-optional-query-client": stubPath.pathname,

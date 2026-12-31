@@ -1017,6 +1017,7 @@ export async function stopLaunchedApp({
 	start,
 	profile,
 	deadlineMs = 5000,
+	settleMs = 300,
 	readStart = startOf,
 	rows = psRows,
 }) {
@@ -1036,7 +1037,7 @@ export async function stopLaunchedApp({
 			try {
 				process.kill(pid, "SIGKILL");
 			} catch {}
-			await wait(300);
+			await wait(settleMs);
 		}
 	}
 	const token = profileToken(profile);
@@ -1046,7 +1047,7 @@ export async function stopLaunchedApp({
 		try {
 			process.kill(r.pid, "SIGKILL");
 		} catch {}
-	if (found.length > 0) await wait(300);
+	if (found.length > 0) await wait(settleMs);
 	const survivors = carrying();
 	return {
 		signalled,

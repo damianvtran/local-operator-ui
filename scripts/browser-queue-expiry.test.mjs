@@ -4,6 +4,7 @@ import { after, test } from "node:test";
 import { build } from "esbuild";
 import { JSDOM } from "jsdom";
 import { StrictMode, act, createElement } from "react";
+import { fastTestBundlePlugins } from "./test-bundle-plugins.mjs";
 // React DOM feature-detects its host at import time, so the document has to exist
 // before it is loaded (the same bootstrap `suggestion-stack-react.test.mjs` uses).
 const bootstrapDOM = new JSDOM("<!doctype html>");
@@ -65,6 +66,7 @@ const bundle = await build({
 	format: "esm",
 	platform: "node",
 	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	jsx: "automatic",
 	alias: { "@shared": `${process.cwd()}/src/renderer/src/shared` },
 	write: false,
@@ -98,7 +100,11 @@ const request = (overrides) => ({
 	...overrides,
 });
 
-test("a request that dies of its TTL resolves on the renderer's tick, with no new projection", async () => {
+test("a request that dies of its TTL resolves on the renderer's tick, with no new projection", async (t) => {
+	// Virtualise only `setInterval` and `Date` so the hook's real 1 s interval
+	// ticks without wall-clock sleeps while React's `setTimeout`-based `act`
+	// scheduler keeps running normally.
+	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
 	const reports = [];
 	const host = bootstrapDOM.window.document.createElement("div");
 	bootstrapDOM.window.document.body.appendChild(host);
@@ -116,8 +122,9 @@ test("a request that dies of its TTL resolves on the renderer's tick, with no ne
 	assert.deepEqual(first.resolved, [], "and nothing has resolved yet");
 
 	// Nothing touches the app: no new props, no IPC, no user. Only the clock moves.
-	const settled = await new Promise((resolve) => setTimeout(resolve, 1600));
-	void settled;
+	await act(async () => {
+		t.mock.timers.tick(1600);
+	});
 
 	const last = reports.at(-1);
 	assert.equal(
@@ -139,7 +146,8 @@ test("a request that dies of its TTL resolves on the renderer's tick, with no ne
 	host.remove();
 });
 
-test("a live request is never reported as resolved, however often the tick runs", async () => {
+test("a live request is never reported as resolved, however often the tick runs", async (t) => {
+	t.mock.timers.enable({ apis: ["setInterval", "Date"], now: Date.now() });
 	const requests = [request({ expiresAt: Date.now() + 60_000 })];
 	const reports = [];
 	const host = bootstrapDOM.window.document.createElement("div");
@@ -149,7 +157,9 @@ test("a live request is never reported as resolved, however often the tick runs"
 	await act(async () => {
 		root.render(renderProbe(Probe));
 	});
-	await new Promise((resolve) => setTimeout(resolve, 1600));
+	await act(async () => {
+		t.mock.timers.tick(1600);
+	});
 	const last = reports.at(-1);
 	assert.equal(last.count, 1);
 	assert.deepEqual(
@@ -240,11 +250,12 @@ test("a row the surface already holds is not resolved a second time while the me
  * This is the assertion that fails on the pre-fix code: the row's `at` is what a reset
  * looks like, and a pruned-then-re-added memory is the only thing that produces one.
  */
-test("a stale entry is resolved once, not again every retention window", async () => {
+test("a stale entry is resolved once, not again every retention window", async (t) => {
+	// Virtualise `setInterval` (real clock + explicit offset for the 5-minute
+	// retention jump so we do not fire 301 redundant 1 s ticks).
+	t.mock.timers.enable({ apis: ["setInterval"] });
 	const realNow = Date.now;
 	const startedAt = realNow();
-	// The clock tracks real time so the first phase is an ordinary TTL, and `offset`
-	// is what the jump adds on top of it.
 	let offset = 0;
 	Date.now = () => realNow() + offset;
 	try {
@@ -272,10 +283,11 @@ test("a stale entry is resolved once, not again every retention window", async (
 			root.render(renderProbe(Probe));
 		});
 
-		// One real interval tick past the TTL: the row, with the `at` the surface first
+		// One interval tick past the TTL: the row, with the `at` the surface first
 		// explained it with.
+		offset += 1400;
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 1400));
+			t.mock.timers.tick(1000);
 		});
 		const first = reports.at(-1);
 		assert.equal(first.resolved.length, 1, "the expiry is explained once");
@@ -285,7 +297,7 @@ test("a stale entry is resolved once, not again every retention window", async (
 		// exactly what an hour on a quiet surface looks like.
 		offset += 301_000;
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 2400));
+			t.mock.timers.tick(2000);
 		});
 
 		/*
@@ -308,8 +320,9 @@ test("a stale entry is resolved once, not again every retention window", async (
 			"and the window genuinely elapsed, so the prune above is retention's and not a clock that stalled",
 		);
 		// One more tick, in case the re-resolution lags a render behind the prune.
+		offset += 1200;
 		await act(async () => {
-			await new Promise((resolve) => setTimeout(resolve, 1200));
+			t.mock.timers.tick(1000);
 		});
 		assert.equal(
 			reports.at(-1).resolved.length,

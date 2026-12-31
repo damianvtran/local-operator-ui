@@ -6,6 +6,10 @@ import { join, resolve } from "node:path";
 import { after, before, test } from "node:test";
 import { pathToFileURL } from "node:url";
 import { build } from "esbuild";
+import {
+	enOnlyCataloguesPlugin,
+	fastTestBundlePlugins,
+} from "./test-bundle-plugins.mjs";
 
 /*
  * Two things are asserted here, and both are ports of behaviour that lives in
@@ -47,6 +51,7 @@ const bundle = await build({
 	 * bundles do. esbuild cannot read tsconfig paths.
 	 */
 	alias: { "@shared": "./src/renderer/src/shared" },
+	plugins: [enOnlyCataloguesPlugin()],
 });
 const {
 	i18n,
@@ -1224,9 +1229,10 @@ const rowsBundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	jsx: "automatic",
 	loader: { ".css": "empty" },
-	external: ["react", "react-dom", "react/jsx-runtime"],
 	// The renderer's own aliases, from `electron.vite.config.js`. Only the two
 	// this module's import graph reaches are needed.
 	alias: {
@@ -2758,6 +2764,7 @@ const detailBundle = await build({
 	write: false,
 	/* The module graph now reaches `t()` through the renderer alias. */
 	alias: { "@shared": resolve("src/renderer/src/shared") },
+	plugins: [enOnlyCataloguesPlugin()],
 });
 const {
 	EMPTY_SENDER,
@@ -3648,6 +3655,7 @@ const workingLineBundle = await build({
 	write: false,
 	/* The module graph now reaches `t()` through the renderer alias. */
 	alias: { "@shared": resolve("src/renderer/src/shared") },
+	plugins: [enOnlyCataloguesPlugin()],
 });
 const {
 	deriveWorkingLine,
@@ -4693,6 +4701,8 @@ const surfaceBundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	write: false,
 	mainFields: ["module", "main"],
 	conditions: ["import"],
@@ -4702,7 +4712,6 @@ const surfaceBundle = await build({
 	},
 	loader: { ".css": "empty" },
 	jsx: "automatic",
-	external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
 });
 const surfacePath = new URL("./_text-surface.bundle.mjs", import.meta.url);
 await writeFile(surfacePath, surfaceBundle.outputFiles[0].text);
@@ -4817,6 +4826,8 @@ const rowBundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	write: false,
 	mainFields: ["module", "main"],
 	conditions: ["import"],
@@ -4826,7 +4837,6 @@ const rowBundle = await build({
 	},
 	loader: { ".css": "empty" },
 	jsx: "automatic",
-	external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
 });
 const rowPath = new URL("./_tool-row.bundle.mjs", import.meta.url);
 await writeFile(rowPath, rowBundle.outputFiles[0].text);
@@ -5376,6 +5386,8 @@ const paneBundle = await build({
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	packages: "external",
+	plugins: fastTestBundlePlugins(),
 	write: false,
 	mainFields: ["module", "main"],
 	conditions: ["import"],
@@ -5385,7 +5397,6 @@ const paneBundle = await build({
 	},
 	loader: { ".css": "empty" },
 	jsx: "automatic",
-	external: ["react", "react-dom", "react-dom/server", "react/jsx-runtime"],
 });
 const panePath = new URL("./_tool-detail-pane.bundle.mjs", import.meta.url);
 await writeFile(panePath, paneBundle.outputFiles[0].text);
@@ -6385,8 +6396,9 @@ test("bridge: the conversation-name resolver reads only the signed-in account's 
 		bundle: true,
 		format: "esm",
 		platform: "node",
+		packages: "external",
+		plugins: fastTestBundlePlugins(),
 		write: false,
-		external: ["react", "react-dom"],
 		alias: { "@shared": "./src/renderer/src/shared" },
 	});
 	const path = join(

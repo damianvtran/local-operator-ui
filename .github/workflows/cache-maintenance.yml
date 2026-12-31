@@ -17,6 +17,8 @@ on:
       - scripts/setup-python-resource.ps1
       - scripts/prune-python-seed.mjs
       - scripts/bundled-runtime-layout.mjs
+      - native/computer/macos/**
+      - native/computer/rust/**
   workflow_dispatch:
     inputs:
       warm_release_caches:
@@ -102,7 +104,7 @@ jobs:
     needs: [check-release-caches]
     if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_macos == 'true'
     runs-on: macos-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -151,11 +153,39 @@ jobs:
         if: steps.bundled_runtime.outputs.cache-hit != 'true'
         run: pnpm setup-python
 
+      - name: Compute companion tree hash (macOS)
+        id: companion_hash
+        run: echo "tree=$(git rev-parse HEAD:native/computer/macos)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Local Operator Computer companion binaries (macOS)
+        id: computer_companion
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/computer-bins
+          key: macos-computer-companion-v1-${{ steps.companion_hash.outputs.tree }}
+
+      - name: Build macOS computer companion binaries when cache missed
+        if: steps.computer_companion.outputs.cache-hit != 'true'
+        run: |
+          APP_VERSION="$(node -p "require('./package.json').version")"
+          bash native/computer/macos/build-app.sh \
+            --arch arm64 \
+            --version "$APP_VERSION" \
+            --no-sign \
+            --emit-bin-dir "$RUNNER_TEMP/computer-bins/darwin-arm64" \
+            --out "$RUNNER_TEMP/computer-smoke/darwin-arm64/Local Operator Computer.app"
+          bash native/computer/macos/build-app.sh \
+            --arch x64 \
+            --version "$APP_VERSION" \
+            --no-sign \
+            --emit-bin-dir "$RUNNER_TEMP/computer-bins/darwin-x64" \
+            --out "$RUNNER_TEMP/computer-smoke/darwin-x64/Local Operator Computer.app"
+
   warm-windows:
     needs: [check-release-caches]
     if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_windows == 'true'
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
 
@@ -170,18 +200,25 @@ jobs:
       - name: Cache shared pnpm store (Windows)
         uses: ./.github/actions/pnpm-store-cache
 
-      - name: Cache Electron runtime (Windows)
+      - name: Cache dual-arch Electron runtime (Windows)
         uses: ./.github/actions/electron-runtime
         with:
           phase: prepare
+          key-suffix: -dual-arch
 
-      - name: Install dependencies (populates pnpm store & Electron archive)
+      - name: Install dependencies (populates pnpm store & x64 Electron archive)
         run: pnpm install --frozen-lockfile
 
-      - name: Assert Electron runtime
+      - name: Assert x64 Electron runtime
         uses: ./.github/actions/electron-runtime
         with:
           phase: assert
+
+      - name: Fetch arm64 Electron archive for dual-arch cache
+        shell: bash
+        run: |
+          rm -rf node_modules/electron/dist
+          npm_config_arch=arm64 node ./bin/ensure-electron.js
 
       - name: Cache bundled uv (Windows)
         id: bundled_uv
@@ -196,11 +233,34 @@ jobs:
         if: steps.bundled_uv.outputs.cache-hit != 'true'
         run: pnpm setup-python:win
 
+      - name: Compute companion tree hash (Rust)
+        id: companion_hash
+        shell: bash
+        run: echo "tree=$(git rev-parse HEAD:native/computer/rust)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Local Operator Computer companion binaries (Windows)
+        id: computer_companion
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/computer-prebuilt
+          key: windows-computer-companion-v1-${{ steps.companion_hash.outputs.tree }}
+
+      - name: Build Windows computer companion binaries when cache missed
+        if: steps.computer_companion.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          rustup target add x86_64-pc-windows-msvc aarch64-pc-windows-msvc
+          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target x86_64-pc-windows-msvc
+          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target aarch64-pc-windows-msvc
+          mkdir -p "$RUNNER_TEMP/computer-prebuilt/win32-x64" "$RUNNER_TEMP/computer-prebuilt/win32-arm64"
+          cp native/computer/rust/target/x86_64-pc-windows-msvc/release/local-operator-computer.exe "$RUNNER_TEMP/computer-prebuilt/win32-x64/local-operator-computer.exe"
+          cp native/computer/rust/target/aarch64-pc-windows-msvc/release/local-operator-computer.exe "$RUNNER_TEMP/computer-prebuilt/win32-arm64/local-operator-computer.exe"
+
   warm-linux:
     needs: [check-release-caches]
     if: github.ref == 'refs/heads/main' && needs.check-release-caches.outputs.need_linux == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
 
@@ -240,3 +300,23 @@ jobs:
       - name: Stage bundled uv when cache missed
         if: steps.bundled_uv.outputs.cache-hit != 'true'
         run: pnpm setup-python
+
+      - name: Compute companion tree hash (Rust)
+        id: companion_hash
+        run: echo "tree=$(git rev-parse HEAD:native/computer/rust)" >> "$GITHUB_OUTPUT"
+
+      - name: Cache Local Operator Computer companion binary (Linux)
+        id: computer_companion
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/computer-prebuilt
+          key: linux-computer-companion-v1-${{ steps.companion_hash.outputs.tree }}
+
+      - name: Build Linux computer companion binary when cache missed
+        if: steps.computer_companion.outputs.cache-hit != 'true'
+        run: |
+          rustup target add x86_64-unknown-linux-gnu
+          cargo build --release --locked --manifest-path native/computer/rust/Cargo.toml --target x86_64-unknown-linux-gnu
+          mkdir -p "$RUNNER_TEMP/computer-prebuilt/linux-x64"
+          cp native/computer/rust/target/x86_64-unknown-linux-gnu/release/local-operator-computer "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"
+          chmod +x "$RUNNER_TEMP/computer-prebuilt/linux-x64/local-operator-computer"

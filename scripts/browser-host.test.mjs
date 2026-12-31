@@ -28,6 +28,7 @@ import {
 	readdirSync,
 	rmSync,
 	statSync,
+	unlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { createServer } from "node:http";
@@ -38,6 +39,7 @@ import { join } from "node:path";
 import { after, before, test } from "node:test";
 import { runInNewContext } from "node:vm";
 import { build, transformSync } from "esbuild";
+import { enOnlyCataloguesPlugin } from "./test-bundle-plugins.mjs";
 
 const bundle = await build({
 	stdin: {
@@ -119,13 +121,21 @@ const bundle = await build({
 			// The main-process locale store, reached through the SAME module graph the host
 			// resolves `t()` from, so a test can drive the language the host speaks.
 			'export { clearRegisteredCatalogues, registerCatalogue, setLocale } from "./src/i18n";',
+			'export { ACTION_SETTLE_TIMING } from "./src/main/browser/actions/action-settle";',
+			'import * as _inputActions from "./src/main/browser/actions/input";',
+			'import * as _framesActions from "./src/main/browser/actions/frames";',
+			'import * as _pageActions from "./src/main/browser/actions/page";',
+			'import * as _uploadActions from "./src/main/browser/actions/upload";',
+			"export const FRAMES_ACTIONS = { ..._inputActions, ..._framesActions, snapshot: _pageActions.snapshot, upload: _uploadActions.upload };",
 		].join("\n"),
 		resolveDir: process.cwd(),
 	},
 	bundle: true,
 	format: "esm",
 	platform: "node",
+	packages: "external",
 	write: false,
+	plugins: [enOnlyCataloguesPlugin()],
 	// `host.ts` and `rpc.ts` reference `node:crypto`/`node:http` normally, and the
 	// browser modules import Electron only as TYPES, so no fixture is needed —
 	// EXCEPT for `consent-notifier.ts`, which imports `Notification` as a value.
@@ -137,9 +147,17 @@ const bundle = await build({
 		electron: join(process.cwd(), "scripts/browser-electron-stub.ts"),
 	},
 });
-const mod = await import(
-	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`
+const bundlePath = new URL(
+	`./_browser-host-${process.pid}.mjs`,
+	import.meta.url,
 );
+writeFileSync(bundlePath, bundle.outputFiles[0].text);
+let mod;
+try {
+	mod = await import(bundlePath.href);
+} finally {
+	unlinkSync(bundlePath);
+}
 const {
 	StartupRollback,
 	startWithRetries,
@@ -203,6 +221,10 @@ const {
 	NativePasskeyNotice,
 	WebauthnChooser,
 	CdpPool,
+	drainLogs,
+	takeConsoleErrorCounts,
+	ACTION_SETTLE_TIMING,
+	FRAMES_ACTIONS,
 	isReportableLoadFailure,
 	configurePslRules,
 	isSignInCompletion,
@@ -365,8 +387,12 @@ class FakeWebContents extends EventEmitter {
 	}
 
 	async executeJavaScriptInIsolatedWorld(worldId, scripts) {
-		this.worlds.push({ worldId, code: scripts[0]?.code ?? "" });
+		const code = scripts[0]?.code ?? "";
+		this.worlds.push({ worldId, code });
 		if (this.isolatedError) throw this.isolatedError;
+		if (code.startsWith("(function settleQuietPage(")) {
+			return { quiet: true, mutations: 0 };
+		}
 		return this.isolatedResult;
 	}
 }
@@ -1005,22 +1031,6 @@ test("the driver gives a brand-new view a document before it arms the debugger",
 	// commands to it never get a reply — `Runtime.enable` on a view that has never
 	// navigated timed out at 8s and answered only once a load happened. So `attach`
 	// must navigate to about:blank first, and this test fails if that ever goes away.
-	const { CdpPool } = await import(
-		`data:text/javascript;base64,${Buffer.from(
-			(
-				await build({
-					stdin: {
-						contents: 'export * from "./src/main/browser/cdp";',
-						resolveDir: process.cwd(),
-					},
-					bundle: true,
-					format: "esm",
-					platform: "node",
-					write: false,
-				})
-			).outputFiles[0].text,
-		).toString("base64")}`
-	);
 	const pool = new CdpPool();
 	const contents = new FakeWebContents(500);
 	// A fresh WebContents reports an EMPTY url until its first navigation; that is
@@ -3461,6 +3471,11 @@ test("LOH-13: Home returns the active tab to the start state and open-link creat
 	);
 });
 
+// Keep a brief navigation grace (15 ms) so macrotask DOM handlers
+// (`setTimeout(..., 0)` / JSDOM anchor fragment activation) fire before settle
+// resolves, while avoiding 136× 1200 ms wall-clock sleeps in non-timing tests.
+const FAST_SETTLE_TIMING = { navGraceMs: 15, quietMs: 0, capMs: 40 };
+
 function makeHost(overrides = {}, presentView = undefined) {
 	// `removed` and `notified` travel too: the batch-close tests count the webContents
 	// RELEASES and the registry's own NOTIFICATIONS, which are the two things the design's
@@ -3529,6 +3544,7 @@ function makeHost(overrides = {}, presentView = undefined) {
 		approvals,
 		ownership,
 		downloads,
+		settleTiming: FAST_SETTLE_TIMING,
 		log: () => {},
 		onChanged: () => {},
 		facts: () => ({
@@ -5144,7 +5160,11 @@ test("the per-hop gate is armed for the actions that can navigate, and only thos
 	// the PAGE decides to, and `open`/`goto` arm it from the navigation itself.
 	// The two other actions are not in this list because they are not
 	// document-scoped at all.
-	const { host, cdp, registry } = makeHost();
+	// Give the armed-window join check generous CI headroom (`capMs: 500`) so
+	// `type` reliably lands inside `click`'s open window even on busy runners.
+	const { host, cdp, registry } = makeHost({
+		settleTiming: { navGraceMs: 15, quietMs: 0, capMs: 500 },
+	});
 	// The three DOM answers the click/type/selector-scroll paths need and the
 	// shared fixture does not provide; supplying them here keeps the fixture
 	// untouched for every other test.
@@ -5818,6 +5838,7 @@ test("a locator click pushes the matched backend id and reports what it resolved
 	const ctx = {
 		cdp: { send },
 		registry: { requireSurface: () => record, touch: () => {} },
+		settleTiming: FAST_SETTLE_TIMING,
 		// The click's settle reports how it ended (durations and counts only).
 		log: () => {},
 	};
@@ -6871,26 +6892,6 @@ test("a hung page ends as the typed nav_timeout inside the published budget", as
 // ---- the debugger attachment (R2) ------------------------------------------
 
 test("re-attaching after a devtools detach delivers every event exactly once", async () => {
-	// Bundled on their own, like the test above: `CdpPool` is not exported from the
-	// main bundle, and the log ring buffer is module state, so the driver and the
-	// reader have to come from the SAME copy of the module.
-	const { CdpPool, drainLogs } = await import(
-		`data:text/javascript;base64,${Buffer.from(
-			(
-				await build({
-					stdin: {
-						contents:
-							'export * from "./src/main/browser/cdp";\nexport * from "./src/main/browser/log-capture";',
-						resolveDir: process.cwd(),
-					},
-					bundle: true,
-					format: "esm",
-					platform: "node",
-					write: false,
-				})
-			).outputFiles[0].text,
-		).toString("base64")}`
-	);
 	const pool = new CdpPool();
 	const contents = new FakeWebContents(905);
 	contents.debugger = new EmittingDebugger();
@@ -12894,6 +12895,7 @@ function cardPage({ frameInputs = 1 } = {}) {
 function frameCtx(pool, contents, denied = []) {
 	return {
 		cdp: pool,
+		settleTiming: FAST_SETTLE_TIMING,
 		// The one approvals question frames ask: was this frame's origin DENIED?
 		approvals: {
 			refusalReason: (url) =>
@@ -12939,34 +12941,9 @@ test("frames 1: a top selector match sends the exact pre-change commands, all tw
 	);
 });
 
-/** The input actions, bundled with the real pool so `instanceof` matches. */
-let frameActionsCache = null;
+/** The input actions, exported from the shared top-level bundle so `instanceof` matches without re-running esbuild. */
 async function frameActions() {
-	if (frameActionsCache) return frameActionsCache;
-	const out = await build({
-		stdin: {
-			contents: [
-				'import * as input from "./src/main/browser/actions/input";',
-				'import * as frames from "./src/main/browser/actions/frames";',
-				'import * as page from "./src/main/browser/actions/page";',
-				'import * as upload from "./src/main/browser/actions/upload";',
-				'export { CdpPool } from "./src/main/browser/cdp";',
-				"export const FRAMES_ACTIONS = { ...input, ...frames, snapshot: page.snapshot, upload: upload.upload };",
-			].join("\n"),
-			resolveDir: process.cwd(),
-		},
-		bundle: true,
-		format: "esm",
-		platform: "node",
-		write: false,
-		alias: {
-			electron: join(process.cwd(), "scripts/browser-electron-stub.ts"),
-		},
-	});
-	frameActionsCache = await import(
-		`data:text/javascript;base64,${Buffer.from(out.outputFiles[0].text).toString("base64")}`
-	);
-	return frameActionsCache;
+	return { CdpPool, FRAMES_ACTIONS };
 }
 
 test("frames 2: `>>>` hops chain, cap their depth, and refuse a hop that is not an iframe", async () => {
@@ -13594,6 +13571,7 @@ function hiddenInputRig({ refs = {}, epoch = 1, readBack = null } = {}) {
 	};
 	const ctx = {
 		cdp: { send },
+		settleTiming: FAST_SETTLE_TIMING,
 		approvals: { refusalReason: () => "unapproved" },
 		downloads: { noteUpload: (...args) => notes.push(args) },
 		registry: { requireSurface: () => record, touch: () => {} },
@@ -15388,9 +15366,11 @@ test("a click opens its tab's 1200 ms window at the dispatch, and only when it r
 // ---- what a click or a key leaves armed after it answers early ----------------
 
 /** A press whose page reports DOM quiet at once, so the answer comes back long
- * before the 1200 ms the gate must stay armed for. */
+ * before the 1200 ms the gate must stay armed for. Uses the real production
+ * `ACTION_SETTLE_TIMING` so the 1200 ms armed-window assertions exercise the
+ * actual deadline. */
 async function earlyAnswerRig() {
-	const rig = makeHost();
+	const rig = makeHost({ settleTiming: ACTION_SETTLE_TIMING });
 	const opened = await openPressTab(rig.host);
 	const record = rig.registry.requireSurface(opened.tab);
 	record.view.webContents.isolatedResult = { quiet: true, mutations: 0 };
@@ -18415,25 +18395,6 @@ test("a `logs` read that shows the errors drains the count without saying it; on
 });
 
 test("the count rides the real event routing: attach starts it, a DevTools hand-over keeps it, detach and a navigation commit drop it", async () => {
-	// Bundled on their own for the reason the re-attach test above gives: the
-	// pool and the ring have to come from the SAME copy of the module.
-	const { CdpPool, takeConsoleErrorCounts } = await import(
-		`data:text/javascript;base64,${Buffer.from(
-			(
-				await build({
-					stdin: {
-						contents:
-							'export * from "./src/main/browser/cdp";\nexport * from "./src/main/browser/log-capture";',
-						resolveDir: process.cwd(),
-					},
-					bundle: true,
-					format: "esm",
-					platform: "node",
-					write: false,
-				})
-			).outputFiles[0].text,
-		).toString("base64")}`
-	);
 	const pool = new CdpPool();
 	const contents = new FakeWebContents(906);
 	contents.debugger = new EmittingDebugger();
@@ -20805,6 +20766,7 @@ test("BrowserHost + BackgroundThrottleKeeper integration: restoreTabs, open/clic
 		approvals,
 		ownership,
 		downloads,
+		settleTiming: FAST_SETTLE_TIMING,
 		log: () => {},
 		onChanged: () => {},
 		facts: () => ({

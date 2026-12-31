@@ -78,6 +78,13 @@ test("every pinned consumer job restores before install and asserts before build
 				"./.github/actions/electron-runtime",
 			);
 			assert.equal(steps[prepare + 2].with.phase, "assert");
+			if (path === ".github/workflows/publish.yml") {
+				assert.equal(
+					String(steps[prepare].with["read-only"]),
+					"true",
+					`publish.yml:${id} must pass read-only: 'true' so workflow_dispatch from main never writes a partial Electron cache`,
+				);
+			}
 			consumers.push(`${path.split("/").pop()}:${id}`);
 		}
 	}
@@ -96,7 +103,8 @@ test("every pinned consumer job restores before install and asserts before build
 		"full-suite.yml:affected-tests",
 		"full-suite.yml:test",
 		"full-suite.yml:native-proofs",
-		"publish.yml:build-macos",
+		"publish.yml:build-macos-arm64",
+		"publish.yml:build-macos-x64",
 		"publish.yml:build-windows",
 		"publish.yml:build-linux",
 		"cache-maintenance.yml:warm-macos",
@@ -116,12 +124,17 @@ test("cache identity is exact, non-main refs restore read-only, and the resolver
 		"non-main refs (PRs and release tags) must restore read-only to avoid duplicate copies",
 	);
 	assert.equal(
+		action.inputs["read-only"]?.default,
+		"false",
+		"read-only input must default to 'false' so main warm/CI jobs keep saving",
+	);
+	assert.equal(
 		mainCache.if,
-		"inputs.phase == 'prepare' && github.ref == 'refs/heads/main'",
+		"inputs.phase == 'prepare' && github.ref == 'refs/heads/main' && inputs.read-only != 'true'",
 	);
 	assert.equal(
 		roCache.if,
-		"inputs.phase == 'prepare' && github.ref != 'refs/heads/main'",
+		"inputs.phase == 'prepare' && (github.ref != 'refs/heads/main' || inputs.read-only == 'true')",
 	);
 	for (const cache of [mainCache, roCache]) {
 		assert.equal(

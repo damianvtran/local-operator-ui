@@ -4324,6 +4324,8 @@ export class UpdateService {
 	 * own scratch directory is driving the real path rather than a stub.
 	 */
 	public runningBundleProbe: (() => string | null) | null = null;
+	/** Fallback delay before delivering `update-install-succeeded` if `did-finish-load` has not fired (overridable in tests). */
+	public installSucceededFallbackMs = 5000;
 
 	/**
 	 * What this app's ShipIt install job is doing, right now.
@@ -4394,7 +4396,7 @@ export class UpdateService {
 		if (webContents && !webContents.isDestroyed()) {
 			webContents.once("did-finish-load", deliver);
 		}
-		setTimeout(deliver, 5000);
+		setTimeout(deliver, this.installSucceededFallbackMs);
 	}
 
 	private deliverPendingInstallSucceeded(): void {

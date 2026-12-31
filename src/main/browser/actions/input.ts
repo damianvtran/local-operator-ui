@@ -723,7 +723,7 @@ export async function click(
 	// is watched for rather than assumed. Armed BEFORE the dispatch: a synchronous
 	// `pushState` and the click's own fetch are seen before the dispatch call even
 	// returns (`action-settle.ts` carries the measurement and the rules).
-	const settling = watchAction(contents);
+	const settling = watchAction(contents, ctx.settleTiming);
 	let outcome: SettleOutcome | null = null;
 	let load: LoadEnd = "none";
 	let committed = false;
@@ -784,9 +784,10 @@ export async function click(
 				// next and whether or not this click goes on to succeed, and the
 				// clipboard arm expires at the same instant by the host's own clock.
 				// 1200 ms is how long both were held when the click slept that long.
-				ctx.windows?.extend(record.tabId, SETTLE_CAP_MS);
+				const windowCapMs = ctx.settleTiming?.capMs ?? SETTLE_CAP_MS;
+				ctx.windows?.extend(record.tabId, windowCapMs);
 				if (armableTarget) {
-					limitHostClipboardArm(contents.id, SETTLE_CAP_MS);
+					limitHostClipboardArm(contents.id, windowCapMs);
 					// Dropped early by what ends the window early (Take over, the tab
 					// closing); at the deadline it has already expired.
 					ctx.windows?.onEnd(record.tabId, "clipboard-arm", () =>
@@ -919,7 +920,7 @@ export async function press(
 	// like click/type. Never focus/show the view or choose a caller-supplied target.
 	const before = pageOf(record.view).url;
 	// Armed before the key for the reason `click` gives.
-	const settling = watchAction(contents);
+	const settling = watchAction(contents, ctx.settleTiming);
 	try {
 		// ELEMENT focus inside the page, never window activation: it is what lets a
 		// shortcut aimed at one element land on it, and it is the same call `click`
@@ -1004,7 +1005,7 @@ export async function press(
 		// immediately after keyUp. The same constants: a key's navigation starts
 		// at most 7 ms after the dispatch (n=27), inside the click's floor.
 		// The gate keeps the window the key always had (see `click`).
-		ctx.windows?.extend(record.tabId, SETTLE_CAP_MS);
+		ctx.windows?.extend(record.tabId, ctx.settleTiming?.capMs ?? SETTLE_CAP_MS);
 		const outcome = await settling.wait();
 		const load =
 			outcome.reason === "navigation" ? await settling.loaded(10_000) : "none";
