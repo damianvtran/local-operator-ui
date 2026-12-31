@@ -217076,332 +217076,796 @@
 		{
 			"locale": "ar",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "d09969398d84096467de1a4e5a5c99db732a2749400a81ba88cf27cdf8acc961",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "8def96d875991ea2ce90d55bb551bd1092a16431ee188f1c52759fc267e11227",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-ar",
+					"instance": "3f67e7369216-requests-ar",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-ar.json",
-					"receipt_sha256": "73466cddd16b02f7154c65b9a38f03e893e54c578e8de6d5f1a63221016e921b",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-ar.json",
+					"receipt_sha256": "b7688ac3e0f943cb709b032c5bfc07df3323bfedb6a211733081609b8f9f4d3d",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-ar",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-ar.json",
+					"receipt_sha256": "7129b4a084562329e6f43312d6fd1d5330de744d01d444a38825fb3ce5eda9a1",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "d09969398d84096467de1a4e5a5c99db732a2749400a81ba88cf27cdf8acc961",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-ar",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-ar.json",
+							"receipt_sha256": "73466cddd16b02f7154c65b9a38f03e893e54c578e8de6d5f1a63221016e921b",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "es",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "52d66ddf00b78376578a61887940a80ae9a7320dfd27b3b40dc8fe44890f1f4c",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "f95ce55f5d0d2050d827297a4e77ff7513b84e5360d3d9ac270aae9bcb472c30",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "3f67e7369216-requests-es",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/3f67e7369216-requests-es.json",
+					"receipt_sha256": "df2fbe3702e8d3f80d83dc7631ea08cecdfdd547d3c558b3818b2b0d873a1b54",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them.",
+					"note": "C1 (NIT, requests.unsigned): Optional wording follow-up; not a release gate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-es",
+					"instance": "d85ea57547ca-es",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-es.json",
-					"receipt_sha256": "6093ac97afee40c5646ddb14914967ae5da6e3a57b2eb8d589dbc4d32d807123",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/d85ea57547ca-es.json",
+					"receipt_sha256": "c7235a01056aee626903777a52a84b6f5b55d13afd99019306fd1cc4deb4074c",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "52d66ddf00b78376578a61887940a80ae9a7320dfd27b3b40dc8fe44890f1f4c",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-es",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-es.json",
+							"receipt_sha256": "6093ac97afee40c5646ddb14914967ae5da6e3a57b2eb8d589dbc4d32d807123",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "fr",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "b073b02a5f306aa028b885059cae1f1babbc5bc627fa29e7949fc6bc4fd97601",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "77ec3b0c24f0f28ad701f5b7728507365fac6aaec8692195dd1e06f43be82fc8",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-fr",
+					"instance": "3f67e7369216-requests-fr",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-fr.json",
-					"receipt_sha256": "902052c5cd6cd1e2949eadde5a70a055fd19a627ccc57c8c11243cf6204339f2",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-fr.json",
+					"receipt_sha256": "b9b26f838b0d07fe59442070ef985f08f24ff0adfdd022263c213b053fd1212e",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-fr",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-fr.json",
+					"receipt_sha256": "9409dc6f3572edf785fe4760a8a025588ec12c1492c2d4bead8e664a24d2113d",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "b073b02a5f306aa028b885059cae1f1babbc5bc627fa29e7949fc6bc4fd97601",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-fr",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-fr.json",
+							"receipt_sha256": "902052c5cd6cd1e2949eadde5a70a055fd19a627ccc57c8c11243cf6204339f2",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "hi",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "5dc97736988099fc7412673c633fdc10174686e38d67a8cc64958db7662da4bf",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "6c258bb580af685915cffa98963d7a6f380eef7ea18ef1f3df00b1594b140536",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-hi",
+					"instance": "3f67e7369216-requests-hi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-hi.json",
-					"receipt_sha256": "b2a698673bab2af4bbc745360c02cae62a294b90f88351767c3db07278c31632",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-hi.json",
+					"receipt_sha256": "68e4522d7917388aeb1b488211ae8d61f7c792bfa420edf041119e3bbc8b6af5",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-hi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-hi.json",
+					"receipt_sha256": "d585440da2d2ce2eee83e0c830472bf011aa6c74a47f46445926dee2694f7c7d",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "5dc97736988099fc7412673c633fdc10174686e38d67a8cc64958db7662da4bf",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-hi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-hi.json",
+							"receipt_sha256": "b2a698673bab2af4bbc745360c02cae62a294b90f88351767c3db07278c31632",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ko",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "e5a45b06dd4a1dd4175edaf2b721251ddd551d15f4035ed3e10ea9f0a31425b9",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "f2970539a295ca5be6a5377ed8bff4d72da68f90506e2e25832213f7b5f8b3f1",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-ko",
+					"instance": "3f67e7369216-requests-ko",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-ko.json",
-					"receipt_sha256": "f22c475641f6284a92fb09fc80253d2652258323f6c4934274241a30a53c65fd",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-ko.json",
+					"receipt_sha256": "26776791560f6f8666e61d41d514f9bbc394afc2d929b3f4c1cde61cc79862e6",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-ko",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-ko.json",
+					"receipt_sha256": "0834b3fe0696a1c7428e32739774eac13c531bc18e3c3d494c82ceabaa92092f",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "e5a45b06dd4a1dd4175edaf2b721251ddd551d15f4035ed3e10ea9f0a31425b9",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-ko",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-ko.json",
+							"receipt_sha256": "f22c475641f6284a92fb09fc80253d2652258323f6c4934274241a30a53c65fd",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "pt",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "58e487d6b4bcc60c578f4d102c5bdb4709d2f8f32de2d991015c944e3f8774bd",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "da5ede19c132b458d4e25f33ce08ab32894427ab5a53b3cf7918906a6479c533",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-pt",
+					"instance": "3f67e7369216-requests-pt",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-pt.json",
-					"receipt_sha256": "7e0c4773ff4ec4fd6f934a77403c240ce5277d24c79561c262d816744c7c0c34",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-pt.json",
+					"receipt_sha256": "540f07108b8c0f5f254ce9a1fa1fc2c56d298f9db9fd6c762b8290cb46fe8eb9",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-pt",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-pt.json",
+					"receipt_sha256": "27ad31f78aa9c0a5237ceb770b1b423981bcb1a6cc3df9f80eaf7015a386b3d6",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "58e487d6b4bcc60c578f4d102c5bdb4709d2f8f32de2d991015c944e3f8774bd",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-pt",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-pt.json",
+							"receipt_sha256": "7e0c4773ff4ec4fd6f934a77403c240ce5277d24c79561c262d816744c7c0c34",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ru",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "6a5df957fb745e153dfe31159c2f1c2c4d1829216e967fc78d735812eaf2a8f6",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "114f0defbbf0994359bb21e3c353fc1a2968925ab792cd536e515242e1852cb5",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-ru",
+					"instance": "3f67e7369216-requests-ru",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-ru.json",
-					"receipt_sha256": "00bd3d5993ad9c09665fa130c9573d256004b074f9567399f221dc8d12ace34b",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-ru.json",
+					"receipt_sha256": "f4cee151b5900e778f367119485e491282fc8c4954eb0360ad9f3aac83a2611c",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-ru",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-ru.json",
+					"receipt_sha256": "749b7243fbb307157542009f36dc713e75d620d11c02bdaec472dd26ed15897e",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "6a5df957fb745e153dfe31159c2f1c2c4d1829216e967fc78d735812eaf2a8f6",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-ru",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-ru.json",
+							"receipt_sha256": "00bd3d5993ad9c09665fa130c9573d256004b074f9567399f221dc8d12ace34b",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "uk",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "d00c81c8601f2945193725e9aaf6bae5585d9e6216123286541531fc887027cb",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "8f16c00ac56df1b3cbe8b0f367d2e0f8b632ef32d5bfa5cd9ce660727b7773fb",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean-with-findings",
+					"instance": "3f67e7369216-requests-uk",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 1
+					},
+					"receipt": "i18n/receipts/3f67e7369216-requests-uk.json",
+					"receipt_sha256": "7dd8db4585796215fae960f2b063e46db56effbe23034634f24af4bf0c29612c",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them.",
+					"note": "C2 (NIT, requests.unsigned): Optional wording follow-up; not a release gate."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-uk",
+					"instance": "d85ea57547ca-uk",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-uk.json",
-					"receipt_sha256": "edffe1e7f4913fba02dedad004d871bfccaf4ea0b564ff921494b0dbbc3c9e15",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/d85ea57547ca-uk.json",
+					"receipt_sha256": "615aec65adca486b77e91745a8930e5906a18792e11846d0635e8e71d2163de1",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "d00c81c8601f2945193725e9aaf6bae5585d9e6216123286541531fc887027cb",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-uk",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-uk.json",
+							"receipt_sha256": "edffe1e7f4913fba02dedad004d871bfccaf4ea0b564ff921494b0dbbc3c9e15",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ur",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "779c76e8dfa13f404e76622b85ad9fe55521c5584654d70155bf182758c88017",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "7aa2c4842b358a81f2bec80a5b69379c95d995a707d1eee0530f906c0c327d0b",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-ur",
+					"instance": "3f67e7369216-requests-ur",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-ur.json",
-					"receipt_sha256": "d6e0609b75cedbb3b18c70767f1ecb409a41cd030d74902a9794eda300796ff9",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-ur.json",
+					"receipt_sha256": "1a451341bc4a35f84cca65fcf71d7691786ce6f1bbd7ed2420ca886098051d6a",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-ur",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-ur.json",
+					"receipt_sha256": "c19bb14ec9ceb77d25f15de9df71d0dddc88b1ff01bc3577166710d045dfeccb",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "779c76e8dfa13f404e76622b85ad9fe55521c5584654d70155bf182758c88017",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-ur",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-ur.json",
+							"receipt_sha256": "d6e0609b75cedbb3b18c70767f1ecb409a41cd030d74902a9794eda300796ff9",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "vi",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "15ad38e78a9650797352c3ff0a7663c4853e0c030656f3beb6b918c8cab9ac3a",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "216bb68ce0a91f58f6389d5b864a3a3a28f0a2bcebf6e7313627039b61cc8424",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-vi",
+					"instance": "3f67e7369216-requests-vi",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-vi.json",
-					"receipt_sha256": "2091a125bef4736d348cf5e6e5209d55f6ec3c6a6cbede84e6e574eb71417b66",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-vi.json",
+					"receipt_sha256": "7d2bd08d083bec58887effc1d5a1ffbc7c95b723b87e250c373690eb41f592b5",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-vi",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-vi.json",
+					"receipt_sha256": "3dd1ec3380f0365d82bf7bb2ba484edb8594cd7ba727d21d2807e332549cdad7",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "15ad38e78a9650797352c3ff0a7663c4853e0c030656f3beb6b918c8cab9ac3a",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-vi",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-vi.json",
+							"receipt_sha256": "2091a125bef4736d348cf5e6e5209d55f6ec3c6a6cbede84e6e574eb71417b66",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "zh-CN",
 			"namespace": "ui.chat.cloud_session",
-			"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
-			"target_sha256": "43b1035efd2a2f524c000f71f59f1566b70fd6fd9d68a80d0ee4193fe84bac9f",
+			"source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+			"target_sha256": "57369791d7b030c86faac3e8f906ec35e8ffb3edd364f69e231d20fe27aaa221",
 			"translator": {
 				"agent": "coder",
-				"model": "openrouter/moonshotai/kimi-k3.2-flash",
-				"date": "2026-12-28"
+				"model": "openai/gpt-6.3-astra",
+				"date": "2026-12-31",
+				"note": "967b36d4852d: translated the 16 new requests.* messages only; 89 prior values unchanged. No fallback observed."
 			},
 			"auditors": [
 				{
-					"agent": "i18n-auditor",
-					"model": "openrouter/moonshotai/kimi-k3.2-flash",
-					"date": "2026-12-28",
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
 					"result": "clean",
-					"instance": "c296bf07082a-cs-zh-CN",
+					"instance": "3f67e7369216-requests-zh-CN",
 					"findings": {
 						"blocker": 0,
 						"major": 0,
 						"minor": 0,
 						"nit": 0
 					},
-					"receipt": "i18n/receipts/c296bf07082a-cs-zh-CN.json",
-					"receipt_sha256": "9a50f3eb949aafe86782791547bb6c91eee8c22b23f20bdff10390f758f608ea",
-					"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+					"receipt": "i18n/receipts/3f67e7369216-requests-zh-CN.json",
+					"receipt_sha256": "1aad460a9423a4ac63d053d15a4d5f57f4aa60a7b26ce83b1e62fda1c4aece51",
+					"scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them."
+				},
+				{
+					"agent": "copy-reviewer",
+					"model": "openai/gpt-6.3-astra",
+					"date": "2026-12-31",
+					"result": "clean",
+					"instance": "d85ea57547ca-zh-CN",
+					"findings": {
+						"blocker": 0,
+						"major": 0,
+						"minor": 0,
+						"nit": 0
+					},
+					"receipt": "i18n/receipts/d85ea57547ca-zh-CN.json",
+					"receipt_sha256": "331f9ac4a0d258b08b7a1f8fb5d4f416f9f2e14592c83bb323704fd816fd2f80",
+					"scope": "Catalogue delta only: 16 new request messages compared with English and context. The 89 other values are unchanged from base. Not a verdict on application state selection, rendered fit or release."
 				}
 			],
-			"status": "audited"
+			"status": "audited",
+			"superseded": [
+				{
+					"source_sha256": "e4752f79bd434b7e3cb175548e804046493be3f0d26a373e946eb2e568f5a866",
+					"target_sha256": "43b1035efd2a2f524c000f71f59f1566b70fd6fd9d68a80d0ee4193fe84bac9f",
+					"auditors": [
+						{
+							"agent": "i18n-auditor",
+							"model": "openrouter/moonshotai/kimi-k3.2-flash",
+							"date": "2026-12-28",
+							"result": "clean",
+							"instance": "c296bf07082a-cs-zh-CN",
+							"findings": {
+								"blocker": 0,
+								"major": 0,
+								"minor": 0,
+								"nit": 0
+							},
+							"receipt": "i18n/receipts/c296bf07082a-cs-zh-CN.json",
+							"receipt_sha256": "9a50f3eb949aafe86782791547bb6c91eee8c22b23f20bdff10390f758f608ea",
+							"scope": "ui.chat.cloud_session full namespace (89 keys) audited against en and context after phase-2 string fixes"
+						}
+					],
+					"status": "audited"
+				}
+			]
 		},
 		{
 			"locale": "ar",

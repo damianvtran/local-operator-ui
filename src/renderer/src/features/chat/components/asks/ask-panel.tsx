@@ -98,6 +98,7 @@ import {
 	askAnswerMap,
 	askChangeWindowHint,
 	askDismissReason,
+	askExpiryText,
 	askPanelHalves,
 	askQuestionIsAnswered,
 	askRevisionDraft,
@@ -302,7 +303,8 @@ const askStatusMark = (
 };
 
 /** One ask: its status line, its questions, and the controls that settle it. */
-const AskRow = ({
+export const AskRow = ({
+	remoteProjection = false,
 	presentation,
 	nowMs,
 	answering,
@@ -322,6 +324,8 @@ const AskRow = ({
 	approvalPlacement = UNKNOWN_APPROVAL_PLACEMENT,
 	onRunRequest,
 }: {
+	/** Cloud withholds answer text and cannot infer activity from an open ask. */
+	remoteProjection?: boolean;
 	presentation: AskPresentation;
 	nowMs: number;
 	answering: boolean;
@@ -894,7 +898,9 @@ const AskRow = ({
 					 */}
 					<span className="min-w-0 flex-1 text-ink-muted text-meta">
 						{statusDismissReason === null
-							? askStatusText(ask, nowMs)
+							? remoteProjection && status === "open"
+								? (askExpiryText(ask, nowMs) ?? askStatusWord(status))
+								: askStatusText(ask, nowMs)
 							: dismissReceipt(statusDismissReason)}
 					</span>
 					{urgent ? (
@@ -1004,7 +1010,7 @@ const AskRow = ({
 											) : null}
 										</span>
 									))
-								) : (
+								) : remoteProjection ? null : (
 									<span className="text-ink text-body-sm">
 										{t("ui.chat.asks.no_answer")}
 									</span>

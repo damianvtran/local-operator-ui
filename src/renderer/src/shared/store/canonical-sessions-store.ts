@@ -7651,6 +7651,7 @@ export function cloudSummaryToCanonicalRow(
 		owner_device: "",
 		owner_device_name: t("ui.chat.cloud_session.row.name"),
 		pinned: summary.pinned,
+		asks_open: summary.requestAttention?.open,
 		status,
 		background_work: backgroundWork,
 		cloud_status: summary.status,
@@ -7720,8 +7721,14 @@ export function mergeCloudCatalogueRows(
 			summaries[id]?.title || (idx === undefined ? "" : merged[idx].title);
 		const summary =
 			!wire.title && priorTitle ? { ...wire, title: priorTitle } : wire;
-		summaries[id] = summary;
-		const projected = cloudSummaryToCanonicalRow(summary);
+		// Polling returns VM metadata only; it cannot settle an open request.
+		const priorAttention = summaries[id]?.requestAttention;
+		const mergedSummary =
+			wire.status === "running" && !wire.requestAttention && priorAttention
+				? { ...summary, requestAttention: priorAttention }
+				: summary;
+		summaries[id] = mergedSummary;
+		const projected = cloudSummaryToCanonicalRow(mergedSummary);
 		if (idx === undefined) {
 			positions.set(id, merged.length);
 			merged.push(projected);

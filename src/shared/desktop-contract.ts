@@ -1942,6 +1942,63 @@ const cloudBffSessionId = z
 	.max(128)
 	.regex(/^(?:cloud:)?[A-Za-z0-9_-]+$/);
 
+// The Cloud owner channel is not sessions.answer: no local epoch, claimed
+// surface, remembered permission, proof, or arbitrary operation crosses IPC.
+// A future protected confirmation helper needs its own entry point.
+const cloudRequestSegment = z
+	.string()
+	.min(1)
+	.max(256)
+	.regex(/^[A-Za-z0-9_-]+$/);
+const cloudOwnerSession = cloudRequestSegment.max(128);
+const cloudAttempt = z
+	.string()
+	.uuid()
+	.regex(/^[\da-f]{8}-[\da-f]{4}-4[\da-f]{3}-[89ab][\da-f]{3}-[\da-f]{12}$/i);
+const cloudAnswerBase = z
+	.object({
+		binding: z.string().min(1),
+		revision: z.string().min(1),
+		attempt_id: cloudAttempt,
+	})
+	.strict();
+const noInput = z.object({}).strict();
+const cloudReply = z
+	.object({
+		answers: z
+			.record(z.string().min(1), z.array(z.string().min(1).max(32768)))
+			.refine((map) => Object.keys(map).length > 0),
+	})
+	.strict();
+const cloudAnswer = z.discriminatedUnion("action", [
+	cloudAnswerBase.extend({ action: z.literal("deny"), input: noInput }),
+	cloudAnswerBase.extend({ action: z.literal("ask_decline"), input: noInput }),
+	cloudAnswerBase.extend({
+		action: z.literal("ask_answer"),
+		input: z
+			.object({
+				question_index: z.number().int().nonnegative(),
+				value: z.string().min(1).max(32768),
+			})
+			.strict(),
+	}),
+	cloudAnswerBase.extend({
+		action: z.literal("ask_respond"),
+		input: cloudReply,
+	}),
+	cloudAnswerBase.extend({
+		action: z.literal("ask_revise"),
+		input: cloudReply,
+	}),
+	cloudAnswerBase.extend({
+		action: z.literal("ask_dismiss"),
+		input: z
+			.object({ reason: z.enum(["moot", "answered_in_chat"]).optional() })
+			.strict(),
+	}),
+]);
+export type CloudAnswer = z.infer<typeof cloudAnswer>;
+
 /*
  * THE RENDERER'S BOUNDED OPEN RECEIPT (`interactions.receipt`).
  *
@@ -6385,6 +6442,29 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 		.strict(),
 	z
 		.object({
+			op: z.literal("cloud_sessions.requests"),
+			sessionId: cloudOwnerSession,
+			cursor: z.string().min(1).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.request_detail"),
+			sessionId: cloudOwnerSession,
+			id: cloudRequestSegment,
+			attemptId: cloudAttempt.optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.request_answer"),
+			sessionId: cloudOwnerSession,
+			id: cloudRequestSegment,
+			body: cloudAnswer,
+		})
+		.strict(),
+	z
+		.object({
 			op: z.literal("cloud_sessions.history"),
 			sessionId: cloudBffSessionId,
 			cursor: z.string().max(512).optional(),
@@ -10376,6 +10456,8 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"cloud_sessions.get",
 	"cloud_sessions.settings",
 	"cloud_sessions.history",
+	"cloud_sessions.requests",
+	"cloud_sessions.request_detail",
 	"cloud_sessions.files",
 ]);
 
@@ -12606,6 +12688,31 @@ export function desktopEndpoint(request: DesktopRequest): {
 				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}`,
 				method: "GET",
 			};
+		case "cloud_sessions.requests":
+		case "cloud_sessions.request_detail":
+		case "cloud_sessions.request_answer": {
+			const root = `/v1/desktop/cloud-sessions/${cloudOwnerSession.parse(request.sessionId)}/requests`;
+			if (request.op === "cloud_sessions.requests")
+				return {
+					path:
+						root +
+						(request.cursor
+							? `?cursor=${encodeURIComponent(request.cursor)}`
+							: ""),
+					method: "GET",
+				};
+			const path = `${root}/${cloudRequestSegment.parse(request.id)}`;
+			if (request.op === "cloud_sessions.request_answer")
+				return { path: `${path}/answer`, method: "POST", body: request.body };
+			return {
+				path:
+					path +
+					(request.attemptId
+						? `?attempt_id=${encodeURIComponent(request.attemptId)}`
+						: ""),
+				method: "GET",
+			};
+		}
 		case "cloud_sessions.history": {
 			const params = new URLSearchParams();
 			if (request.cursor) params.set("cursor", request.cursor);

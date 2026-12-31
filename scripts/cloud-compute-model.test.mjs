@@ -59,6 +59,25 @@ test.after(async () => {
 });
 const m = await import(bundleUrl.href);
 
+test("a streaming legacy Cloud projection exposes its waiting gate without granting actions", () => {
+	const gate = {
+		request_id: "g123",
+		kind: "approval",
+		title: "bash",
+		detail: "Run checks",
+	};
+	const state = m.cloudComposerFrontend(
+		"cloud:test",
+		undefined,
+		{ streaming: true, pending: gate, pending_count: 1 },
+		{ banked: 0, startedAt: null },
+		m.cloudSettings({}),
+	);
+	assert.equal(state.pending_gate?.request_id, gate.request_id);
+	assert.equal(state.pending_gates_total, 1);
+	assert.equal(state.streaming, true, "Stop still interrupts a waiting turn");
+});
+
 const CAP = m.normalizeCloudCapacity({
 	enabled: true,
 	eligible: true,

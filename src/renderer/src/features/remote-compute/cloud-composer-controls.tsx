@@ -64,10 +64,13 @@ function useCloudDuration(
 	return time;
 }
 
+import type { CloudCards } from "./cloud-requests";
+
 export function useCloudComposer(
 	sessionId: string | undefined,
 	projection: Record<string, unknown> | null,
 	turnRunning: boolean,
+	requests?: CloudCards,
 ) {
 	const locale = useI18nLocale();
 	const summary = useCanonicalSessionsStore((s) =>
@@ -115,9 +118,10 @@ export function useCloudComposer(
 						projection,
 						duration,
 						query.data,
+						requests,
 					)
 				: null,
-		[sessionId, summary, projection, duration, query.data],
+		[sessionId, summary, projection, duration, query.data, requests],
 	);
 	const selected = frontend?.selected_model;
 	const efforts = cloudEffortChoices(selected, modelPick, query.data);

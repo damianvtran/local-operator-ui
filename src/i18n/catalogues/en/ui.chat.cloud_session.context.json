@@ -301,6 +301,105 @@
 		"role": "Radient Cloud surface label or message (resume.resumed) on the desktop device picker, cloud session status banner, workspace menu, or refusal card",
 		"tone": "concise product UI copy, plain factual English, sentence case, no exclamation marks, no ASCII three-dot ellipsis (use single … character only where present in source)"
 	},
+	"ui.chat.cloud_session.requests.accepted": {
+		"role": "Cloud request card: accepted",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.billing": {
+		"role": "Cloud request card: billing",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.delivered": {
+		"role": "Cloud request card: delivered",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.legacy": {
+		"role": "Cloud request card: legacy",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.partial": {
+		"role": "Cloud request card: partial",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.pending_delivery": {
+		"role": "Cloud request card: pending delivery",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.position": {
+		"role": "Cloud request card: position",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {
+			"current": "one-based position",
+			"total": "number of visible requests"
+		}
+	},
+	"ui.chat.cloud_session.requests.protected": {
+		"role": "Cloud request card: protected",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.recorded": {
+		"role": "Cloud request card: recorded",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.refresh": {
+		"role": "Cloud request card: refresh",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.refused": {
+		"role": "Cloud request card: refused",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.unavailable": {
+		"role": "Cloud request card: unavailable",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.unconfirmed": {
+		"role": "Cloud request card: unconfirmed",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.unsigned": {
+		"role": "Cloud request card: unsigned",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.unsupported": {
+		"role": "Cloud request card: unsupported",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
+	"ui.chat.cloud_session.requests.waiting": {
+		"role": "Cloud request card: waiting",
+		"note": "Desktop owner only. Stop interrupts a turn, not a denial or a promise to stop compute billing. Unverified replies do not authorize actions. A recorded decision need not have reached the agent.",
+		"tone": "Concise, factual, sentence case.",
+		"placeholders": {}
+	},
 	"ui.chat.cloud_session.row.balance_low": {
 		"length": "11 characters in English",
 		"maxCells": 32,

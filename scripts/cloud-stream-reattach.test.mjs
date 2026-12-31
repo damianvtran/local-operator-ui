@@ -36,6 +36,8 @@ export {paintPendingSend, discardPendingSends, pendingSendsForView, settlePendin
 export {admitChatDraft, resetCloudAccess, useCanonicalSessionsStore, resynthesisePendingSend} from "./src/renderer/src/shared/store/canonical-sessions-store";
 export {stageCloudUploadFiles, clearQueuedCloudUploads} from "./src/renderer/src/features/remote-compute/cloud-upload-queue";
 export {retainedSentPrompt} from "./src/renderer/src/shared/store/paint-cache";
+export { projectRequests,cloudRequestHeading } from "./src/renderer/src/features/remote-compute/cloud-requests";
+export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
 export { cloudStreamNeedsRunnerReattach } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";`,
 		resolveDir: process.cwd(),
@@ -66,6 +68,10 @@ const path = new URL(
 );
 await writeFile(path, bundle.outputFiles[0].contents);
 const {
+	projectRequests,
+	cloudRequestHeading,
+	desktopRequestSchema,
+	desktopEndpoint,
 	useCloudCanonicalSession,
 	cloudStreamNeedsRunnerReattach,
 	paintPendingSend,
@@ -200,6 +206,431 @@ const mountHook = async (t, sessionId = SESSION) => {
 		},
 	};
 };
+
+// Frozen requests_v1 owner shape, with the test session and a future deadline.
+const liveSet = () => ({
+	schema: "requests_v1",
+	session_id: "cs_abc",
+	generation: 3,
+	set_revision: "s30",
+	trust_revision: "t8",
+	availability: "live",
+	capabilities: [
+		"read",
+		"deny",
+		"ask_answer",
+		"ask_respond",
+		"ask_decline",
+		"ask_dismiss",
+		"ask_revise",
+	],
+	complete: true,
+	total: 2,
+	pending_count: 1,
+	asks_open: 1,
+	items: [
+		{
+			id: "r_gate1",
+			kind: "approval",
+			origin: "self",
+			revision: "g4",
+			binding: "b_gate1",
+			state: "pending",
+			detail_complete: false,
+			actions: [{ action: "deny", proof: "none" }],
+			reason: "authority_unavailable",
+			gate: {
+				request_id: "1111222233334444",
+				kind: "approval",
+				title: "bash",
+				detail: "Run the workspace checks",
+				options: [],
+				secret: false,
+				question_index: 0,
+				question_total: 1,
+				recommended: null,
+				persist: false,
+				approval_mode: "",
+				approval_provenance: "",
+				approval_global_mode: "",
+				taint_raised: false,
+				bridge_latched: false,
+			},
+		},
+		{
+			id: "r_ask1",
+			kind: "ask",
+			origin: "self",
+			revision: "q2",
+			binding: "b_ask1",
+			state: "open",
+			detail_complete: true,
+			actions: [
+				{ action: "ask_respond", proof: "none" },
+				{ action: "ask_decline", proof: "none" },
+				{ action: "ask_dismiss", proof: "none" },
+			],
+			ask: {
+				ask_id: "a-1234",
+				created_at: 1800000000000,
+				expires_at: 4102444800000,
+				timeout_s: 3600,
+				urgent: false,
+				status: "open",
+				delivered: false,
+				questions: [
+					{
+						id: "format",
+						question: "Which format?",
+						options: [
+							{ label: "Table", description: "One row per item" },
+							{ label: "List", description: "One bullet per item" },
+						],
+						multi: false,
+						secret: false,
+						persist: false,
+						recommended: 0,
+					},
+				],
+			},
+		},
+	],
+});
+const requestFrame = (version, requests = liveSet()) =>
+	frame("owner", version, {
+		type: "projection",
+		session_id: BARE,
+		projection: {
+			session_id: BARE,
+			streaming: true,
+			pending: liveSet().items[0].gate,
+			transcript: [
+				{
+					kind: "tool",
+					id: "preflight",
+					tool_call_id: "call1",
+					tool_state: "running",
+					tool_name: "bash",
+					text: "",
+				},
+			],
+			pending_count: 1,
+		},
+		requests_v1: requests,
+	});
+
+test("desktop answers have closed, owner-only paths and bodies", () => {
+	const body = {
+		attempt_id: "30000000-0000-4000-8000-000000000001",
+		binding: "b_ask1",
+		revision: "q2",
+		action: "ask_respond",
+		input: { answers: { format: ["Table"] } },
+	};
+	const req = {
+		op: "cloud_sessions.request_answer",
+		sessionId: BARE,
+		id: "r_ask1",
+		body,
+	};
+	assert.equal(desktopRequestSchema.safeParse(req).success, true);
+	assert.deepEqual(desktopEndpoint(req), {
+		method: "POST",
+		path: `/v1/desktop/cloud-sessions/${BARE}/requests/r_ask1/answer`,
+		body,
+	});
+	for (const invalid of [
+		{ ...req, id: "../other" },
+		{ ...req, sessionId: SESSION },
+		...[
+			{ by: "operator" },
+			{ proof: {} },
+			{ remember: true },
+			{ action: "approve_once", input: {} },
+			{ action: "deny" },
+			{ input: { answers: {}, images: [] } },
+		].map((delta) => ({ ...req, body: { ...body, ...delta } })),
+	])
+		assert.equal(desktopRequestSchema.safeParse(invalid).success, false);
+});
+
+test("open cloud pane keeps gates and idle asks across sparse frames, invalidates old owner gestures", async (t) => {
+	installWindow(t);
+	const store = useCanonicalSessionsStore;
+	const saved = store.getState();
+	store.setState({ cloudCatalogueOwner: "a" });
+	const hook = await mountHook(t);
+	t.after(() => store.setState(saved));
+	const channel = subscribers[0];
+	const posted = [];
+	const fallback = window.api.desktop.request;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.request_answer") {
+			posted.push(req);
+			return { status: 409, body: { error: { code: "request_stale" } } };
+		}
+		return fallback(req);
+	};
+	await hook.push(channel, requestFrame(1));
+	const first = hook.latest().requests;
+	assert.equal(first.cards.length, 2);
+	assert.equal(first.blocking?.title, "bash");
+	assert.equal(
+		hook.latest().handle.transcript.records.some((r) => r.kind === "tool"),
+		false,
+		"preflight is not an executed command",
+	);
+	assert.deepEqual(first.cards[0].actions, ["deny"]);
+	await hook.push(channel, statusFrame("owner", 2, "running"));
+	assert.equal(hook.latest().requests.cards.length, 2);
+	const next = liveSet();
+	next.set_revision = "s31";
+	next.pending_count = 0;
+	next.total = 1;
+	next.items.shift();
+	await hook.push(channel, {
+		...JSON.parse(requestFrame(3, next)),
+		projection: { streaming: false },
+	});
+	assert.equal(hook.latest().requests.blocking, null);
+	assert.equal(
+		hook.latest().requests.cards[0].ask.questions[0].options[0].label,
+		"Table",
+	);
+	await act(async () =>
+		first.send(first.cards[0], { action: "deny", input: {} }),
+	);
+	assert.equal(posted.length, 0);
+	const prior = hook.latest().requests;
+	await act(async () =>
+		store.setState({ cloudAccessGeneration: saved.cloudAccessGeneration + 1 }),
+	);
+	assert.equal(hook.latest().requests.cards.length, 0);
+	await act(async () =>
+		prior.send(prior.cards[0], { action: "ask_decline", input: {} }),
+	);
+	assert.equal(posted.length, 0);
+});
+
+test("current owner replies once, reconciles an uncertain denial by attempt and never replays a mutation", async (t) => {
+	installWindow(t);
+	const store = useCanonicalSessionsStore;
+	const saved = store.getState();
+	store.setState({ cloudCatalogueOwner: "a" });
+	const data = liveSet();
+	let resolveRead;
+	const firstRead = new Promise((resolve) => {
+		resolveRead = resolve;
+	});
+	let initial = true;
+	const mutations = [];
+	let details = 0;
+	const fallback = window.api.desktop.request;
+	window.api.desktop.request = async (req) => {
+		if (req.op === "cloud_sessions.requests") {
+			if (initial) {
+				initial = false;
+				return firstRead;
+			}
+			return { status: 200, body: data };
+		}
+		if (req.op === "cloud_sessions.request_answer") {
+			mutations.push(req);
+			assert.equal(desktopRequestSchema.safeParse(req).success, true);
+			const { attempt_id, action } = req.body;
+			if (action === "deny") return { status: 504, body: {} };
+			data.set_revision = "s31";
+			data.total = 1;
+			data.asks_open = 0;
+			data.items.pop();
+			return {
+				status: 200,
+				body: {
+					id: req.id,
+					attempt_id,
+					action,
+					status: "settled",
+					state: "answered",
+					revision: "q3",
+					delivered: false,
+					answer_proof: {
+						counted: false,
+						surface: "remote",
+						reason: "unsigned",
+					},
+				},
+			};
+		}
+		if (req.op === "cloud_sessions.request_detail") {
+			details++;
+			assert.equal(req.attemptId, mutations.at(-1).body.attempt_id);
+			const item = {
+				...data.items[0],
+				state: "denied",
+				actions: [],
+				revision: "g5",
+			};
+			data.total = 0;
+			data.items = [];
+			data.pending_count = 0;
+			data.set_revision = "s32";
+			return {
+				status: 200,
+				body: {
+					...data,
+					item,
+					receipt: {
+						id: req.id,
+						attempt_id: req.attemptId,
+						action: "deny",
+						status: "settled",
+						state: "denied",
+						revision: "g5",
+					},
+				},
+			};
+		}
+		return fallback(req);
+	};
+	const hook = await mountHook(t);
+	t.after(() => store.setState(saved));
+	await hook.push(subscribers[0], snapshot("owner", 1, "running"));
+	await hook.push(subscribers[0], requestFrame(2));
+	const current = () => hook.latest().requests;
+	assert.equal(
+		store.getState().sessions.find((r) => r.session_id === SESSION)?.status
+			.code,
+		"approval",
+	);
+	await act(async () =>
+		resolveRead({ status: 200, body: { ...data, total: 0, items: [] } }),
+	);
+	const ask = current().cards[1];
+	assert.equal(ask.id, "r_ask1", "late HTTP did not overwrite newer SSE");
+	const answer = {
+		action: "ask_respond",
+		input: { answers: { format: ["Table"] } },
+	};
+	await act(async () => {
+		await Promise.all([
+			current().send(ask, answer),
+			current().send(ask, answer),
+		]);
+	});
+	assert.equal(mutations.length, 1);
+	assert.deepEqual(mutations[0].body, {
+		...answer,
+		revision: "q2",
+		binding: "b_ask1",
+		attempt_id: mutations[0].body.attempt_id,
+	});
+	assert.equal(current().result, "pending_delivery");
+	assert.equal(current().cards.length, 1);
+	await act(async () =>
+		current().send(current().cards[0], { action: "deny", input: {} }),
+	);
+	assert.equal(mutations.length, 2);
+	assert.equal(details, 1);
+	assert.equal(current().result, "recorded");
+	assert.equal(current().cards.length, 0);
+});
+
+test("cloud actions close on gaps, secrets, unsupported proofs, missing capabilities and stale sessions", async (t) => {
+	installWindow(t);
+	const saved = useCanonicalSessionsStore.getState();
+	useCanonicalSessionsStore.setState({ cloudCatalogueOwner: "a" });
+	const hook = await mountHook(t);
+	t.after(() => useCanonicalSessionsStore.setState(saved));
+	let version = 0;
+	const next = async (data) =>
+		hook.push(subscribers[0], requestFrame(++version, data));
+	for (const alter of [
+		(s) => {
+			s.capabilities = ["read"];
+		},
+		(s) => {
+			s.items[1].ask.questions[0].secret = true;
+		},
+		(s) => {
+			s.items[1].ask.questions[0].human_required = true;
+		},
+		(s) => {
+			s.items[1].ask.delivered = true;
+		},
+		(s) => {
+			s.items[1].ask.draft_question_ids = ["format"];
+		},
+		(s) => {
+			s.items[1].actions = [{ action: "ask_respond", proof: "answer" }];
+		},
+		(s) => {
+			s.items[1].origin = "child";
+		},
+		(s) => {
+			s.items[1].detail_complete = false;
+		},
+	]) {
+		const data = liveSet();
+		alter(data);
+		await next(data);
+		assert.deepEqual(hook.latest().requests.cards[1].actions, []);
+	}
+	await next(liveSet());
+	const foreign = liveSet();
+	foreign.session_id = "elsewhere";
+	await next(foreign);
+	assert.ok(hook.latest().requests.stale);
+	await next(liveSet());
+	version++;
+	await next(liveSet());
+	assert.deepEqual(hook.latest().requests.cards[0].actions, []);
+});
+
+test("a signed, special or personal gate never becomes an unsigned approval", () => {
+	for (const patch of [
+		{ person_only: true },
+		{ request_id: "prv_special" },
+		{ request_id: "unknown" },
+		{ profile_proposal_ids: ["proposal"] },
+	]) {
+		const set = liveSet();
+		Object.assign(set.items[0].gate, patch);
+		assert.deepEqual(projectRequests(set).cards[0].actions, []);
+	}
+	const set = liveSet();
+	set.items[0].actions = [
+		{ action: "approve_once", proof: "none" },
+		{ action: "deny", proof: "approve" },
+	];
+	set.capabilities.push("approve_once");
+	assert.deepEqual(projectRequests(set).cards[0].actions, []);
+});
+
+test("a lapsed ask, partial set and missing requests are not recorded answers", () => {
+	const set = liveSet();
+	const item = set.items[1];
+	item.state = item.ask.status = "timed_out";
+	item.actions = [{ action: "ask_dismiss", proof: "none" }];
+	set.items = [item];
+	set.total = 1;
+	set.pending_count = 0;
+	set.asks_open = 0;
+	const view = projectRequests(set);
+	assert.deepEqual(view.cards[0].actions, ["ask_dismiss"]);
+	assert.equal(cloudRequestHeading(view.cards[0], false), "Timed out");
+	assert.equal(
+		cloudRequestHeading(undefined, true),
+		"Only some requests are visible.",
+	);
+	assert.equal(cloudRequestHeading(undefined, false), "Unavailable");
+	assert.equal(
+		cloudRequestHeading(
+			{ ...view.cards[0], state: "denied", kind: "approval", ask: undefined },
+			false,
+		),
+		"Denied",
+	);
+});
 
 test("the predicate acts only on a non-running → running transition", () => {
 	assert.equal(cloudStreamNeedsRunnerReattach("provisioning", "running"), true);

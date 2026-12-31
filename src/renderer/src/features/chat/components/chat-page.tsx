@@ -708,6 +708,7 @@ function SessionPanel({
 		isCloudSessionPane ? sessionId : undefined,
 		cloudSession.projection,
 		cloudSession.turnRunning,
+		cloudSession.requests,
 	);
 	useDesktopWatchLease(
 		isCloudSessionPane ? undefined : streamId,
@@ -6008,6 +6009,7 @@ function SessionPanel({
 	const canonicalProp = useMemo(
 		() => ({
 			view,
+			cloudRequests: isCloudSessionPane ? cloudSession.requests : undefined,
 			asks: sessionAskFrame,
 			sentAsk,
 			turnAlive,
@@ -6052,6 +6054,7 @@ function SessionPanel({
 			view,
 			isCloudSessionPane,
 			cloudSession.onStop,
+			cloudSession.requests,
 			cloudSession.stopPending,
 			cloudSession.stopUnconfirmed,
 			cloudWait,

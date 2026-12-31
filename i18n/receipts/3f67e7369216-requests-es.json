@@ -1,0 +1,71 @@
+{
+  "agent": "copy-reviewer",
+  "instance": "3f67e7369216-requests-es",
+  "session": "3f67e7369216",
+  "model": "openai/gpt-6.3-astra",
+  "fallback": "none observed",
+  "date": "2026-12-31",
+  "independent": true,
+  "translator": {
+    "agent": "coder",
+    "instance": "967b36d4852d",
+    "model": "openai/gpt-6.3-astra",
+    "fallback": "none observed",
+    "date": "2026-12-31"
+  },
+  "locale": "es",
+  "namespace": "ui.chat.cloud_session",
+  "ui_base": "9acf1cc2c624629517a3d5f0a37bcb79dd37c6ca",
+  "scope": "16 added ui.chat.cloud_session.requests.* messages only, against English and context. Previous 89 entries unchanged by value; no new semantic verdict on them.",
+  "keys": [
+    "ui.chat.cloud_session.requests.accepted",
+    "ui.chat.cloud_session.requests.billing",
+    "ui.chat.cloud_session.requests.delivered",
+    "ui.chat.cloud_session.requests.legacy",
+    "ui.chat.cloud_session.requests.partial",
+    "ui.chat.cloud_session.requests.pending_delivery",
+    "ui.chat.cloud_session.requests.position",
+    "ui.chat.cloud_session.requests.protected",
+    "ui.chat.cloud_session.requests.recorded",
+    "ui.chat.cloud_session.requests.refresh",
+    "ui.chat.cloud_session.requests.refused",
+    "ui.chat.cloud_session.requests.unavailable",
+    "ui.chat.cloud_session.requests.unconfirmed",
+    "ui.chat.cloud_session.requests.unsigned",
+    "ui.chat.cloud_session.requests.unsupported",
+    "ui.chat.cloud_session.requests.waiting"
+  ],
+  "source": "src/i18n/catalogues/en/ui.chat.cloud_session.json",
+  "source_sha256": "0ad47fc250f27e2690ff6fb34956dcb6fb5e56fc2d57a166b1ebbfb1723a105d",
+  "context": "src/i18n/catalogues/en/ui.chat.cloud_session.context.json",
+  "context_sha256": "ab2a95a3b7ac98ee2c8eaa397c2ae2f8da0908c9fd31c72a35eee1f8bbece01d",
+  "target": "src/i18n/catalogues/es/ui.chat.cloud_session.json",
+  "target_sha256": "f95ce55f5d0d2050d827297a4e77ff7513b84e5360d3d9ac270aae9bcb472c30",
+  "core_guide_revision": "e615bfd9c8fe1e43fd656a11985de5c744b71f24",
+  "glossary": "i18n/glossary.md",
+  "glossary_sha256": "8953b08a9aab2366b0e3f63dc09ae969fc8918a6d38bccd9700d7d27ae9274a5",
+  "style_guide": "i18n/style-guides/es.md",
+  "style_sha256": "4a6f6270f028e5f5fbca7156a8f5099077f92585db94c14653482e9b188248a6",
+  "prior_receipt": "i18n/receipts/c296bf07082a-cs-es.json",
+  "prior_receipt_sha256": "6093ac97afee40c5646ddb14914967ae5da6e3a57b2eb8d589dbc4d32d807123",
+  "review": "« compatible registrado en esta cuenta » requires both eligibility and enrollment. « detener el turno » is limited to a turn. « registrada » and « entregada » remain separate, and a reply does not authorize action.",
+  "checks": [
+    "Compared all 16 messages with request-card context, including supported account-enrolled device, receiving device, stale/partial/unsupported/legacy states, reply versus authorization, turn-only Stop, included cloud time or balance while running, receipt, recording and delivery.",
+    "copy_scan.py: 192 candidate strings including English across all locales, 0 findings. No authored bidi controls. ICU arguments and order match; no plural/select branches or maxCells budgets in this delta.",
+    "t() and translateRaw() matched the target for 15 fixed strings and positions 1/2, 2/12345 and 21/21. Missing current, total or both returned the key. textDirectionFor() matched the manifest."
+  ],
+  "limits": "Independent translation audit only. No app launch, visual fit or release claim. Safety copy needs a second independent audit.",
+  "status": "passed",
+  "result": "clean-with-findings",
+  "findings": [
+    {
+      "id": "C1",
+      "key": "ui.chat.cloud_session.requests.unsigned",
+      "severity": "NIT",
+      "current": "El agente recibirá tu respuesta, pero esta no le da permiso para actuar.",
+      "replacement": "Tu respuesta se envía al agente, pero no le da permiso para actuar.",
+      "reason": "Pre-send guidance names the destination. “Will receive” can sound like a guarantee when delivery can still be pending and the reply can be revised. The no-permission clause and actual result notices are correct.",
+      "disposition": "Optional wording follow-up; not a release gate."
+    }
+  ]
+}

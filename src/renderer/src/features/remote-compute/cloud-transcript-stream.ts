@@ -289,6 +289,24 @@ function rebuildTranscript(
 	return { ...transcript, records };
 }
 
+/** Tool-start precedes authorization. A parked turn suppresses the shimmer,
+ * but the grouped trace would then say “Ran” even without a result. Older
+ * runners do not correlate their gate with a tool ID. Withhold unresolved
+ * starts while blocked; retain all results and the full stream for resumption. */
+export function cloudVisibleTranscript(
+	state: CloudTranscriptState,
+	blocked: boolean,
+) {
+	if (!blocked) return state.transcript;
+	const messages = state.messages.filter(
+		({ tool }) =>
+			!tool || !["running", "composing", "queued"].includes(tool.state),
+	);
+	return messages.length === state.messages.length
+		? state.transcript
+		: rebuildTranscript(messages, state.hasMore, state.transcript);
+}
+
 function extractHistoryRawList(body: Record<string, unknown>): unknown[] {
 	// §4.2 binding read order for P7 desktop:
 	const primary = body.messages ?? body.entries ?? body.messages_tail;
@@ -580,7 +598,12 @@ export function cloudStreamNeedsRunnerReattach(
 export function applyCloudSseFrameToState(
 	state: CloudTranscriptState,
 	frame: { event?: string; data: string },
-): { state: CloudTranscriptState; action: CloudStreamAction } {
+): {
+	state: CloudTranscriptState;
+	action: CloudStreamAction;
+	requests?: unknown;
+	cloudSessionId?: unknown;
+} {
 	// §3.2 rule 1: never drop non-empty `data` because `event:` is missing; ignore
 	// ONLY empty-data frames (`: heartbeat` comments / blank keepalives).
 	if (!frame.data || !frame.data.trim()) return { state, action: "ignored" };
@@ -680,6 +703,8 @@ export function applyCloudSseFrameToState(
 				hydrated: true,
 			},
 			action: "applied",
+			requests: body.requests_v1,
+			cloudSessionId: body.session_id,
 		};
 	}
 
@@ -741,6 +766,8 @@ export function applyCloudSseFrameToState(
 				hydrated: true,
 			},
 			action: gate.decision === "gap" ? "gap-resync" : "applied",
+			requests: body.requests_v1 ?? projection.requests_v1,
+			cloudSessionId: body.session_id,
 		};
 	}
 

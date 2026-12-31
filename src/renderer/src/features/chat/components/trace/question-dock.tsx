@@ -87,6 +87,7 @@ import {
 	Shield,
 } from "lucide-react";
 import {
+	type ReactNode,
 	useCallback,
 	useEffect,
 	useLayoutEffect,
@@ -131,6 +132,9 @@ export type QuestionDockBatchStatus = {
 };
 
 export type QuestionDockProps = {
+	/** A remote owner supplies only the controls its live binding offers. No
+	 * local policy switch, proposal link, default pair or global shortcut. */
+	remoteControls?: ReactNode;
 	gate: PendingDesktopGate;
 	/**
 	 * Ordered FIFO queue of blocking gates. When provided and non-empty, drives
@@ -412,6 +416,7 @@ const SecretAnswer = ({
 
 export const QuestionDock = ({
 	gate: propGate,
+	remoteControls,
 	gates,
 	selectedRequestId,
 	onSelectRequestId,
@@ -522,7 +527,12 @@ export const QuestionDock = ({
 		cardRef.current?.focus();
 	}, [secretHeld, collapsed, sessionId]);
 
-	const options = isApproval ? APPROVAL_OPTIONS : gate.options;
+	const options =
+		remoteControls !== undefined
+			? []
+			: isApproval
+				? APPROVAL_OPTIONS
+				: gate.options;
 	const displayTotal =
 		typeof totalCount === "number" &&
 		Number.isFinite(totalCount) &&
@@ -701,7 +711,7 @@ export const QuestionDock = ({
 		gate,
 	]);
 
-	const proposal = view.proposal;
+	const proposal = remoteControls !== undefined ? null : view.proposal;
 	const headline = view.headline;
 	const askTitle = view.askTitle;
 	const content = view.body;
@@ -1045,7 +1055,9 @@ export const QuestionDock = ({
 				 * clip them.
 				 */}
 				<div data-lo-ask-pinned="" className="flex shrink-0 flex-col gap-2">
-					{gate.kind === "ask" &&
+					{remoteControls}
+					{remoteControls === undefined &&
+						gate.kind === "ask" &&
 						(gateIsSecret(gate) ? (
 							<SecretAnswer
 								key={key}
@@ -1064,7 +1076,7 @@ export const QuestionDock = ({
 								onAnswer={(label) => onAnswer?.(label, gate)}
 							/>
 						))}
-					{gate.kind === "approval" && (
+					{remoteControls === undefined && gate.kind === "approval" && (
 						<AskOptions
 							options={APPROVAL_OPTIONS}
 							display={approvalOptionDisplay}
@@ -1170,24 +1182,26 @@ export const QuestionDock = ({
 						</output>
 					)}
 				</div>
-				<AskSecondary>
-					{view.showPolicyEscape && sessionId ? (
-						view.showBridgeLatchedNote ? (
-							<ApprovalLatchedNote />
-						) : (
-							<ApprovalEscape
-								compactIdle={true}
-								sessionId={sessionId}
-								approvalMode={gate.approval_mode}
-								approvalProvenance={gate.approval_provenance}
-								approvalGlobalMode={gate.approval_global_mode}
-							/>
-						)
-					) : null}
-					<p className="text-ink-dim text-meta">
-						{questionDockHint(gate, held, queue.length)}
-					</p>
-				</AskSecondary>
+				{remoteControls === undefined && (
+					<AskSecondary>
+						{view.showPolicyEscape && sessionId ? (
+							view.showBridgeLatchedNote ? (
+								<ApprovalLatchedNote />
+							) : (
+								<ApprovalEscape
+									compactIdle={true}
+									sessionId={sessionId}
+									approvalMode={gate.approval_mode}
+									approvalProvenance={gate.approval_provenance}
+									approvalGlobalMode={gate.approval_global_mode}
+								/>
+							)
+						) : null}
+						<p className="text-ink-dim text-meta">
+							{questionDockHint(gate, held, queue.length)}
+						</p>
+					</AskSecondary>
+				)}
 				{isApproval && queue.length > 1 ? (
 					<div
 						aria-live="polite"

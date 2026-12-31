@@ -18,10 +18,15 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createStore, useStore } from "zustand";
 import type { LoadOlderOutcome } from "../../features/chat/canonical/load-older";
 import {
+	type CloudRequests,
+	cloudRequestChannel,
+} from "../../features/remote-compute/cloud-request-channel";
+import {
 	type CloudTranscriptState,
 	applyCloudHistoryPageToState,
 	applyCloudSseFrameToState,
 	cloudStreamNeedsRunnerReattach,
+	cloudVisibleTranscript,
 	createCloudTranscriptState,
 } from "../../features/remote-compute/cloud-transcript-stream";
 import {
@@ -69,6 +74,7 @@ export function useCloudCanonicalSession(
 	stopPending: boolean;
 	stopUnconfirmed: boolean;
 	projection: CloudTranscriptState["projection"];
+	requests: CloudRequests;
 	onStop: () => void;
 } {
 	const catalogueOwner = useCanonicalSessionsStore(
@@ -89,6 +95,36 @@ export function useCloudCanonicalSession(
 	// catalogue render cannot briefly see neither user row.
 	const [stream] = useState(() => createStore(createCloudTranscriptState));
 	const current = useStore(stream);
+	// Keep ephemeral request authority out of the cached local frontend and its
+	// epoch/keyboard handlers. A login or pane switch drops it before paint.
+	const channel = useMemo(
+		() =>
+			cloudRequestChannel(
+				bareId ?? "",
+				() => {
+					const store = useCanonicalSessionsStore.getState();
+					return Boolean(
+						bareId &&
+							catalogueOwner &&
+							store.cloudCatalogueEnabled &&
+							store.cloudCatalogueOwner === catalogueOwner &&
+							store.cloudAccessGeneration === accessGeneration,
+					);
+				},
+				() => resetCloudAccess(catalogueOwner, false),
+			),
+		[bareId, catalogueOwner, accessGeneration],
+	);
+	const requestState = useStore(channel.store);
+	const requests = useMemo(
+		() => ({
+			...requestState,
+			send: channel.send,
+			refresh: channel.refresh,
+			clearResult: channel.clearResult,
+		}),
+		[requestState, channel],
+	);
 	const owner = useRef({ bareId, catalogueOwner, accessGeneration });
 	// A pane can be reused for another session before passive cleanup runs.
 	// Never expose the previous transcript or usage in its first render.
@@ -101,6 +137,46 @@ export function useCloudCanonicalSession(
 	const catalogue = useCanonicalSessionsStore((s) =>
 		bareId && sessionId ? s.cloudSummaries[sessionId] : undefined,
 	);
+	// Project only attention, never prompts or proof material, onto the existing
+	// sidebar row. The catalogue is independently refreshed by VM status polls.
+	const attention = catalogue?.requestAttention;
+	const question = requestState.blocking?.kind === "ask";
+	useEffect(() => {
+		if (
+			!sessionId ||
+			!catalogue ||
+			catalogue.status !== "running" ||
+			requestState.availability === "unavailable" ||
+			requestState.stale
+		)
+			return;
+		const { pending, open } = requestState;
+		if (
+			(attention?.pending ?? 0) === pending &&
+			(attention?.open ?? 0) === open &&
+			!!attention?.question === question
+		)
+			return;
+		const store = useCanonicalSessionsStore.getState();
+		const row = store.cloudSummaries[sessionId];
+		if (
+			row &&
+			row.status === "running" &&
+			store.cloudAccessGeneration === accessGeneration &&
+			store.cloudCatalogueOwner === catalogueOwner
+		)
+			store.settleCloudCatalogue([
+				{ ...row, requestAttention: { pending, open, question } },
+			]);
+	}, [
+		sessionId,
+		catalogue,
+		attention,
+		requestState,
+		question,
+		catalogueOwner,
+		accessGeneration,
+	]);
 	const [stop, setStop] = useState<"pending" | "unconfirmed" | null>(null);
 	const clearStop = useRef<(() => void) | null>(null);
 	const stopRef = useRef<(() => void) | null>(null);
@@ -329,6 +405,7 @@ export function useCloudCanonicalSession(
 
 		const scheduleReconnect = () => {
 			if (disposed || !stillOwned() || reconnectTimer) return;
+			channel.disconnect();
 			setStatus("reconnecting");
 			generation += 1;
 			unsubscribe?.();
@@ -385,12 +462,20 @@ export function useCloudCanonicalSession(
 			streamStatus = null;
 			runnerSeen = false;
 			const ticket = ++generation;
+			channel.open();
 			armWatch();
 			unsubscribe = subscribeCloudDesktopStream(
 				bareId,
 				(frame) => {
 					if (disposed || !stillOwned() || ticket !== generation) return;
-					const result = applyCloudSseFrameToState(stream.getState(), frame);
+					const before = stream.getState();
+					const result = applyCloudSseFrameToState(before, frame);
+					if (
+						result.cloudSessionId != null &&
+						result.cloudSessionId !== bareId &&
+						result.cloudSessionId !== sessionId
+					)
+						return;
 					if (result.action === "ignored") return;
 					const isProjection =
 						result.state.projection !== stream.getState().projection;
@@ -400,6 +485,21 @@ export function useCloudCanonicalSession(
 					}
 					const previousStatus = streamStatus;
 					streamStatus = result.state.status ?? previousStatus;
+					if (isStopped(streamStatus)) {
+						channel.disconnect();
+					} else {
+						if (previousStatus && isStopped(previousStatus) && isProjection)
+							channel.open();
+						channel.frame(
+							result.requests,
+							isProjection ? result.state.projection : null,
+							result.action === "gap-resync" ||
+								result.action === "refetch" ||
+								(!!before.epoch &&
+									before.epoch !== result.state.epoch &&
+									result.requests === undefined),
+						);
+					}
 					commit(result.state);
 					setStatus("live");
 					armWatch();
@@ -510,6 +610,7 @@ export function useCloudCanonicalSession(
 		clearStop.current = () => finishStop(true);
 		return () => {
 			disposed = true;
+			channel.dispose();
 			stopRef.current = null;
 			watch.current = null;
 			clearStop.current = null;
@@ -527,6 +628,7 @@ export function useCloudCanonicalSession(
 		sessionId,
 		reloadSeq,
 		stream,
+		channel,
 		catalogueOwner,
 		accessGeneration,
 	]);
@@ -582,14 +684,18 @@ export function useCloudCanonicalSession(
 		};
 	}, [loadOlder, stream]);
 
+	const transcript = useMemo(
+		() => cloudVisibleTranscript(state, requestState.pending > 0),
+		[state, requestState.pending],
+	);
 	const handle = useMemo<CanonicalSessionHandle>(
 		() => ({
 			...fallbackHandle,
 			status: bareId ? status : "live",
 			transcript:
 				sessionId && (pending || settledOnly)
-					? seedPendingSends(sessionId, state.transcript)
-					: state.transcript,
+					? seedPendingSends(sessionId, transcript)
+					: transcript,
 			frontend: null,
 			heldFrontend: null,
 			cachedFrontend: null,
@@ -626,7 +732,7 @@ export function useCloudCanonicalSession(
 			settledOnly,
 			bareId,
 			status,
-			state.transcript,
+			transcript,
 			state.hydrated,
 			loadingOlder,
 			loadOlder,
@@ -640,6 +746,7 @@ export function useCloudCanonicalSession(
 		turnRunning,
 		starting,
 		projection: state.projection,
+		requests,
 		onStop,
 		stopPending: stop === "pending",
 		stopUnconfirmed: stop === "unconfirmed",

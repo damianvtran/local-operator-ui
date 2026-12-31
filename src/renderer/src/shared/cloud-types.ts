@@ -94,6 +94,8 @@ export type CloudSessionSummary = {
 	createdAt: number;
 	updatedAt: number;
 	busy: boolean | null;
+	/** Counts only: a sidebar entry must never cache the card or its binding. */
+	requestAttention?: { pending: number; open: number; question: boolean };
 	model: string | null;
 	expectedStartSeconds: number | null;
 	/** Verified snapshot timestamp (ISO or epoch seconds), only when server sends it. */
