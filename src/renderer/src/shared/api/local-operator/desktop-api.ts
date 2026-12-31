@@ -320,11 +320,12 @@ async function sendDesktopRequest(
 		if (isDesktopAbortError(cause) || signal?.aborted) throw createAbortError();
 		throw new DesktopControlError(null, desktopBackendOfflineMessage(), cause);
 	}
-	if (!response.ok)
+	if (!response.ok) {
 		throw new DesktopControlError(
 			response.status,
 			desktopBackendCompatibilityMessage(),
 		);
+	}
 	return response.json();
 }
 
@@ -708,6 +709,18 @@ export async function desktopResult<T>(
 		 * `message`: a body carrying both is the newer contract, and the envelope's
 		 * `code` already reaches the error through `desktopErrorMessageCode`.
 		 */
+		const p4Error =
+			envelope &&
+			typeof (envelope as { error?: unknown }).error === "object" &&
+			(envelope as { error?: unknown }).error !== null
+				? (envelope as { error: Record<string, unknown> }).error
+				: undefined;
+		const p4Code = typeof p4Error?.code === "string" ? p4Error.code : undefined;
+		const p4RetrySec = p4Error?.retry_after;
+		const p4RetryMs =
+			typeof p4RetrySec === "number" && Number.isFinite(p4RetrySec)
+				? Math.round(p4RetrySec * 1000)
+				: undefined;
 		const wireDetail = envelope?.detail;
 		const structured =
 			wireDetail && typeof wireDetail === "object" && !Array.isArray(wireDetail)
@@ -738,25 +751,37 @@ export async function desktopResult<T>(
 			 */
 			detail ?? DESKTOP_REFUSAL_PLACEHOLDER,
 			undefined,
-			desktopErrorMessageCode(
-				request,
-				response.status,
-				detail,
-				structured?.code,
-			),
-			typeof structured?.retry_after_ms === "number" &&
+			p4Code ??
+				desktopErrorMessageCode(
+					request,
+					response.status,
+					detail,
+					structured?.code,
+				),
+			p4RetryMs ??
+				(typeof structured?.retry_after_ms === "number" &&
 				Number.isFinite(structured.retry_after_ms)
-				? structured.retry_after_ms
-				: undefined,
-			// The body object itself, for the one caller that needs a field beyond the
-			// code and the sentence (see the field's own note).
-			typeof envelope?.detail === "object" ? envelope.detail : undefined,
+					? structured.retry_after_ms
+					: undefined),
+			// The body object itself, for callers that need fields beyond code and
+			// sentence. P4 cloud refusals put `{code, retry_after, limit}` under
+			// `{error: ...}` rather than `detail`, so carry the full body envelope.
+			p4Error
+				? envelope
+				: typeof envelope?.detail === "object"
+					? envelope.detail
+					: undefined,
 		);
 	}
 	if (request.op === "sessions.list") {
 		liftDelegatedCleanupNotice(envelope?.result);
 	}
-	return envelope?.result as T;
+	// P4 Radient Cloud `_ok(...)` writes BARE JSON (no `{result: ...}` wrapper):
+	// unwrap `.result` only when the envelope actually carries that key.
+	if (envelope && typeof envelope === "object" && "result" in envelope) {
+		return envelope.result as T;
+	}
+	return envelope as T;
 }
 
 /**
@@ -1066,6 +1091,69 @@ export function subscribeDesktopStream(
  * itself. See that function's doc for why the open trace needs the difference.
  */
 export type DesktopStreamDecision = "adopted" | "requested";
+
+/**
+ * Subscribe to a Radient Cloud session's SSE stream through P4's local daemon:
+ * `GET /v1/desktop/sessions/{cloud:<bare>}/events`. P4's `/events` route
+ * dispatches the `cloud:` prefix to `cloud_session_stream` (there is no
+ * `cloud-sessions/{bare}/stream` route on P4; that path 404s). The transport is
+ * main's authenticated `DesktopStreamRelay` so the bearer never crosses into
+ * the renderer; browser dev uses the same-origin `/__desktop/stream` proxy
+ * (also authenticated server-side). Passes both SSE `event:` name (when the
+ * transport carries it) and raw `data` text to the v1 §3.2 tolerant decoder.
+ */
+export function subscribeCloudDesktopStream(
+	canonicalSessionId: string,
+	onEvent: (frame: { event?: string; data: string }) => void,
+	onState?: (state: "open" | "error" | "end", detail?: string) => void,
+): () => void {
+	const cloudSessionId = canonicalSessionId.startsWith("cloud:")
+		? canonicalSessionId
+		: `cloud:${canonicalSessionId}`;
+	const native = window.api?.desktop?.stream;
+	if (native) {
+		const subscription = native.subscribe(
+			{ sessionId: cloudSessionId, sideConversation: true },
+			(event) => {
+				if (event.kind === "data" && typeof event.data === "string") {
+					onEvent({ data: event.data });
+				} else if (event.kind === "error") {
+					onState?.("error", event.detail);
+				} else if (event.kind === "end") {
+					onState?.("end");
+				}
+			},
+		);
+		return () => subscription.dispose();
+	}
+	const source = new EventSource(
+		`/__desktop/stream?session=${encodeURIComponent(cloudSessionId)}`,
+	);
+	const names = [
+		"projection",
+		"projection_delta",
+		"session_status",
+		"message_delta",
+		"snapshot",
+	] as const;
+	const deliver = (ev: MessageEvent) => {
+		if (typeof ev.data === "string" && ev.data.trim()) {
+			onEvent({
+				event: ev.type && ev.type !== "message" ? ev.type : "",
+				data: ev.data,
+			});
+		}
+	};
+	source.onopen = () => onState?.("open");
+	for (const name of names) {
+		source.addEventListener(name, deliver as EventListener);
+	}
+	source.onmessage = deliver;
+	source.onerror = () => {
+		onState?.("error");
+	};
+	return () => source.close();
+}
 
 /** One event from a session stream, in the shape both transports deliver. */
 export type DesktopStreamEvent = {

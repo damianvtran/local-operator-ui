@@ -106,11 +106,12 @@ export {
  */
 export function headerHostKey(
 	row:
-		| { locality?: "local" | "remote"; owner_device?: string }
+		| { locality?: "local" | "remote" | "cloud"; owner_device?: string }
 		| null
 		| undefined,
 ): string | null {
 	if (!row) return null;
+	if (row.locality === "cloud") return "cloud";
 	if (row.locality === "remote") {
 		return row.owner_device ? `peer:${row.owner_device}` : null;
 	}

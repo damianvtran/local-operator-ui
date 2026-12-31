@@ -23,7 +23,10 @@ import { parseSidebarView } from "@features/chat/chat-sidebar-view";
 import { useConnectProviderStore } from "@features/providers/connect-provider-store";
 import { brandOf } from "@features/providers/provider-catalog";
 import { backendSettingsQueryOptions } from "@shared/api/local-operator/backend-settings-query";
-import { desktopResult } from "@shared/api/local-operator/desktop-api";
+import {
+	desktopRequest,
+	desktopResult,
+} from "@shared/api/local-operator/desktop-api";
 import type {
 	DesktopProvider,
 	StoredAccount,
@@ -5211,6 +5214,35 @@ export const RenamePicker: FC<PickerContext> = ({
 				 */
 				if (next === null) {
 					onClose();
+					return;
+				}
+				if (
+					sessionId.startsWith("cloud:") ||
+					useCanonicalSessionsStore
+						.getState()
+						.sessions.find((r) => r.session_id === sessionId)?.locality ===
+						"cloud"
+				) {
+					const upstream = sessionId.startsWith("cloud:")
+						? sessionId.slice(6)
+						: sessionId;
+					try {
+						const res = await desktopRequest({
+							op: "cloud_sessions.patch",
+							sessionId: upstream,
+							title: next,
+						});
+						if (res.status >= 200 && res.status < 300) {
+							useCanonicalSessionsStore.setState((state) => ({
+								sessions: state.sessions.map((r) =>
+									r.session_id === sessionId ? { ...r, title: next } : r,
+								),
+							}));
+							if (!closed.current) onClose();
+						}
+					} catch {
+						// Leave dialog open so the reader can retry.
+					}
 					return;
 				}
 				const { result } = await command.run("rename", next);

@@ -18,6 +18,7 @@ export async function moveChatToTag(
 	target: string,
 	announce: (message: string) => void,
 ): Promise<void> {
+	if (row.locality === "cloud") return;
 	const assignment = movedTagAssignment(row, target);
 	if (!assignment) {
 		// Close an armed gesture's announcement without inventing a successful write.

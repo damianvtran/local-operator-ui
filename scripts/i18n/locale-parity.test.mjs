@@ -41,6 +41,10 @@ const SOURCE_LOCALE = "en";
  * a UI token. An entry here is a claim that gets reviewed, not a silencer.
  */
 const IDENTICAL_OK = new Map([
+	[
+		"ui.chat.cloud_session.row.name",
+		"Locked brand `Radient Cloud` verbatim in all 12 locales (RFC §7.4 L470, D2)",
+	],
 	// SI unit symbols (`km`, and `mi` in Latin-script locales) are unit notation,
 	// not untranslated prose — same convention as `{value}%`. Scoped per locale to
 	// the languages whose native unit label is literally `km` / `mi`.

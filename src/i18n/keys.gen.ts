@@ -73,6 +73,7 @@ import arUiChatAttachments from "./catalogues/ar/ui.chat.attachments.json";
 import arUiChatBridgeReceipt from "./catalogues/ar/ui.chat.bridgeReceipt.json";
 import arUiChatCanonical from "./catalogues/ar/ui.chat.canonical.json";
 import arUiChatClippedRow from "./catalogues/ar/ui.chat.clipped_row.json";
+import arUiChatCloudSession from "./catalogues/ar/ui.chat.cloud_session.json";
 import arUiChatCommentaryActions from "./catalogues/ar/ui.chat.commentary_actions.json";
 import arUiChatComposer from "./catalogues/ar/ui.chat.composer.json";
 import arUiChatComposerMedia from "./catalogues/ar/ui.chat.composer_media.json";
@@ -289,6 +290,7 @@ import enUiChatAttachments from "./catalogues/en/ui.chat.attachments.json";
 import enUiChatBridgeReceipt from "./catalogues/en/ui.chat.bridgeReceipt.json";
 import enUiChatCanonical from "./catalogues/en/ui.chat.canonical.json";
 import enUiChatClippedRow from "./catalogues/en/ui.chat.clipped_row.json";
+import enUiChatCloudSession from "./catalogues/en/ui.chat.cloud_session.json";
 import enUiChatCommentaryActions from "./catalogues/en/ui.chat.commentary_actions.json";
 import enUiChatComposer from "./catalogues/en/ui.chat.composer.json";
 import enUiChatComposerMedia from "./catalogues/en/ui.chat.composer_media.json";
@@ -505,6 +507,7 @@ import esUiChatAttachments from "./catalogues/es/ui.chat.attachments.json";
 import esUiChatBridgeReceipt from "./catalogues/es/ui.chat.bridgeReceipt.json";
 import esUiChatCanonical from "./catalogues/es/ui.chat.canonical.json";
 import esUiChatClippedRow from "./catalogues/es/ui.chat.clipped_row.json";
+import esUiChatCloudSession from "./catalogues/es/ui.chat.cloud_session.json";
 import esUiChatCommentaryActions from "./catalogues/es/ui.chat.commentary_actions.json";
 import esUiChatComposer from "./catalogues/es/ui.chat.composer.json";
 import esUiChatComposerMedia from "./catalogues/es/ui.chat.composer_media.json";
@@ -721,6 +724,7 @@ import frUiChatAttachments from "./catalogues/fr/ui.chat.attachments.json";
 import frUiChatBridgeReceipt from "./catalogues/fr/ui.chat.bridgeReceipt.json";
 import frUiChatCanonical from "./catalogues/fr/ui.chat.canonical.json";
 import frUiChatClippedRow from "./catalogues/fr/ui.chat.clipped_row.json";
+import frUiChatCloudSession from "./catalogues/fr/ui.chat.cloud_session.json";
 import frUiChatCommentaryActions from "./catalogues/fr/ui.chat.commentary_actions.json";
 import frUiChatComposer from "./catalogues/fr/ui.chat.composer.json";
 import frUiChatComposerMedia from "./catalogues/fr/ui.chat.composer_media.json";
@@ -937,6 +941,7 @@ import hiUiChatAttachments from "./catalogues/hi/ui.chat.attachments.json";
 import hiUiChatBridgeReceipt from "./catalogues/hi/ui.chat.bridgeReceipt.json";
 import hiUiChatCanonical from "./catalogues/hi/ui.chat.canonical.json";
 import hiUiChatClippedRow from "./catalogues/hi/ui.chat.clipped_row.json";
+import hiUiChatCloudSession from "./catalogues/hi/ui.chat.cloud_session.json";
 import hiUiChatCommentaryActions from "./catalogues/hi/ui.chat.commentary_actions.json";
 import hiUiChatComposer from "./catalogues/hi/ui.chat.composer.json";
 import hiUiChatComposerMedia from "./catalogues/hi/ui.chat.composer_media.json";
@@ -1153,6 +1158,7 @@ import koUiChatAttachments from "./catalogues/ko/ui.chat.attachments.json";
 import koUiChatBridgeReceipt from "./catalogues/ko/ui.chat.bridgeReceipt.json";
 import koUiChatCanonical from "./catalogues/ko/ui.chat.canonical.json";
 import koUiChatClippedRow from "./catalogues/ko/ui.chat.clipped_row.json";
+import koUiChatCloudSession from "./catalogues/ko/ui.chat.cloud_session.json";
 import koUiChatCommentaryActions from "./catalogues/ko/ui.chat.commentary_actions.json";
 import koUiChatComposer from "./catalogues/ko/ui.chat.composer.json";
 import koUiChatComposerMedia from "./catalogues/ko/ui.chat.composer_media.json";
@@ -1369,6 +1375,7 @@ import ptUiChatAttachments from "./catalogues/pt/ui.chat.attachments.json";
 import ptUiChatBridgeReceipt from "./catalogues/pt/ui.chat.bridgeReceipt.json";
 import ptUiChatCanonical from "./catalogues/pt/ui.chat.canonical.json";
 import ptUiChatClippedRow from "./catalogues/pt/ui.chat.clipped_row.json";
+import ptUiChatCloudSession from "./catalogues/pt/ui.chat.cloud_session.json";
 import ptUiChatCommentaryActions from "./catalogues/pt/ui.chat.commentary_actions.json";
 import ptUiChatComposer from "./catalogues/pt/ui.chat.composer.json";
 import ptUiChatComposerMedia from "./catalogues/pt/ui.chat.composer_media.json";
@@ -1585,6 +1592,7 @@ import ruUiChatAttachments from "./catalogues/ru/ui.chat.attachments.json";
 import ruUiChatBridgeReceipt from "./catalogues/ru/ui.chat.bridgeReceipt.json";
 import ruUiChatCanonical from "./catalogues/ru/ui.chat.canonical.json";
 import ruUiChatClippedRow from "./catalogues/ru/ui.chat.clipped_row.json";
+import ruUiChatCloudSession from "./catalogues/ru/ui.chat.cloud_session.json";
 import ruUiChatCommentaryActions from "./catalogues/ru/ui.chat.commentary_actions.json";
 import ruUiChatComposer from "./catalogues/ru/ui.chat.composer.json";
 import ruUiChatComposerMedia from "./catalogues/ru/ui.chat.composer_media.json";
@@ -1801,6 +1809,7 @@ import ukUiChatAttachments from "./catalogues/uk/ui.chat.attachments.json";
 import ukUiChatBridgeReceipt from "./catalogues/uk/ui.chat.bridgeReceipt.json";
 import ukUiChatCanonical from "./catalogues/uk/ui.chat.canonical.json";
 import ukUiChatClippedRow from "./catalogues/uk/ui.chat.clipped_row.json";
+import ukUiChatCloudSession from "./catalogues/uk/ui.chat.cloud_session.json";
 import ukUiChatCommentaryActions from "./catalogues/uk/ui.chat.commentary_actions.json";
 import ukUiChatComposer from "./catalogues/uk/ui.chat.composer.json";
 import ukUiChatComposerMedia from "./catalogues/uk/ui.chat.composer_media.json";
@@ -2017,6 +2026,7 @@ import urUiChatAttachments from "./catalogues/ur/ui.chat.attachments.json";
 import urUiChatBridgeReceipt from "./catalogues/ur/ui.chat.bridgeReceipt.json";
 import urUiChatCanonical from "./catalogues/ur/ui.chat.canonical.json";
 import urUiChatClippedRow from "./catalogues/ur/ui.chat.clipped_row.json";
+import urUiChatCloudSession from "./catalogues/ur/ui.chat.cloud_session.json";
 import urUiChatCommentaryActions from "./catalogues/ur/ui.chat.commentary_actions.json";
 import urUiChatComposer from "./catalogues/ur/ui.chat.composer.json";
 import urUiChatComposerMedia from "./catalogues/ur/ui.chat.composer_media.json";
@@ -2233,6 +2243,7 @@ import viUiChatAttachments from "./catalogues/vi/ui.chat.attachments.json";
 import viUiChatBridgeReceipt from "./catalogues/vi/ui.chat.bridgeReceipt.json";
 import viUiChatCanonical from "./catalogues/vi/ui.chat.canonical.json";
 import viUiChatClippedRow from "./catalogues/vi/ui.chat.clipped_row.json";
+import viUiChatCloudSession from "./catalogues/vi/ui.chat.cloud_session.json";
 import viUiChatCommentaryActions from "./catalogues/vi/ui.chat.commentary_actions.json";
 import viUiChatComposer from "./catalogues/vi/ui.chat.composer.json";
 import viUiChatComposerMedia from "./catalogues/vi/ui.chat.composer_media.json";
@@ -2449,6 +2460,7 @@ import zhCNUiChatAttachments from "./catalogues/zh-CN/ui.chat.attachments.json";
 import zhCNUiChatBridgeReceipt from "./catalogues/zh-CN/ui.chat.bridgeReceipt.json";
 import zhCNUiChatCanonical from "./catalogues/zh-CN/ui.chat.canonical.json";
 import zhCNUiChatClippedRow from "./catalogues/zh-CN/ui.chat.clipped_row.json";
+import zhCNUiChatCloudSession from "./catalogues/zh-CN/ui.chat.cloud_session.json";
 import zhCNUiChatCommentaryActions from "./catalogues/zh-CN/ui.chat.commentary_actions.json";
 import zhCNUiChatComposer from "./catalogues/zh-CN/ui.chat.composer.json";
 import zhCNUiChatComposerMedia from "./catalogues/zh-CN/ui.chat.composer_media.json";
@@ -2668,6 +2680,7 @@ export const bundledEnglish: Readonly<Record<string, string>> = {
 	...enUiChatBridgeReceipt,
 	...enUiChatCanonical,
 	...enUiChatClippedRow,
+	...enUiChatCloudSession,
 	...enUiChatCommentaryActions,
 	...enUiChatComposer,
 	...enUiChatComposerMedia,
@@ -2891,6 +2904,7 @@ export const bundledCatalogues: Readonly<
 		...arUiChatBridgeReceipt,
 		...arUiChatCanonical,
 		...arUiChatClippedRow,
+		...arUiChatCloudSession,
 		...arUiChatCommentaryActions,
 		...arUiChatComposer,
 		...arUiChatComposerMedia,
@@ -3110,6 +3124,7 @@ export const bundledCatalogues: Readonly<
 		...esUiChatBridgeReceipt,
 		...esUiChatCanonical,
 		...esUiChatClippedRow,
+		...esUiChatCloudSession,
 		...esUiChatCommentaryActions,
 		...esUiChatComposer,
 		...esUiChatComposerMedia,
@@ -3328,6 +3343,7 @@ export const bundledCatalogues: Readonly<
 		...frUiChatBridgeReceipt,
 		...frUiChatCanonical,
 		...frUiChatClippedRow,
+		...frUiChatCloudSession,
 		...frUiChatCommentaryActions,
 		...frUiChatComposer,
 		...frUiChatComposerMedia,
@@ -3546,6 +3562,7 @@ export const bundledCatalogues: Readonly<
 		...hiUiChatBridgeReceipt,
 		...hiUiChatCanonical,
 		...hiUiChatClippedRow,
+		...hiUiChatCloudSession,
 		...hiUiChatCommentaryActions,
 		...hiUiChatComposer,
 		...hiUiChatComposerMedia,
@@ -3764,6 +3781,7 @@ export const bundledCatalogues: Readonly<
 		...koUiChatBridgeReceipt,
 		...koUiChatCanonical,
 		...koUiChatClippedRow,
+		...koUiChatCloudSession,
 		...koUiChatCommentaryActions,
 		...koUiChatComposer,
 		...koUiChatComposerMedia,
@@ -3982,6 +4000,7 @@ export const bundledCatalogues: Readonly<
 		...ptUiChatBridgeReceipt,
 		...ptUiChatCanonical,
 		...ptUiChatClippedRow,
+		...ptUiChatCloudSession,
 		...ptUiChatCommentaryActions,
 		...ptUiChatComposer,
 		...ptUiChatComposerMedia,
@@ -4200,6 +4219,7 @@ export const bundledCatalogues: Readonly<
 		...ruUiChatBridgeReceipt,
 		...ruUiChatCanonical,
 		...ruUiChatClippedRow,
+		...ruUiChatCloudSession,
 		...ruUiChatCommentaryActions,
 		...ruUiChatComposer,
 		...ruUiChatComposerMedia,
@@ -4418,6 +4438,7 @@ export const bundledCatalogues: Readonly<
 		...ukUiChatBridgeReceipt,
 		...ukUiChatCanonical,
 		...ukUiChatClippedRow,
+		...ukUiChatCloudSession,
 		...ukUiChatCommentaryActions,
 		...ukUiChatComposer,
 		...ukUiChatComposerMedia,
@@ -4636,6 +4657,7 @@ export const bundledCatalogues: Readonly<
 		...urUiChatBridgeReceipt,
 		...urUiChatCanonical,
 		...urUiChatClippedRow,
+		...urUiChatCloudSession,
 		...urUiChatCommentaryActions,
 		...urUiChatComposer,
 		...urUiChatComposerMedia,
@@ -4854,6 +4876,7 @@ export const bundledCatalogues: Readonly<
 		...viUiChatBridgeReceipt,
 		...viUiChatCanonical,
 		...viUiChatClippedRow,
+		...viUiChatCloudSession,
 		...viUiChatCommentaryActions,
 		...viUiChatComposer,
 		...viUiChatComposerMedia,
@@ -5072,6 +5095,7 @@ export const bundledCatalogues: Readonly<
 		...zhCNUiChatBridgeReceipt,
 		...zhCNUiChatCanonical,
 		...zhCNUiChatClippedRow,
+		...zhCNUiChatCloudSession,
 		...zhCNUiChatCommentaryActions,
 		...zhCNUiChatComposer,
 		...zhCNUiChatComposerMedia,
@@ -8373,6 +8397,95 @@ export type MessageParams = {
 	"ui.chat.clipped_row.viewer.retry": undefined;
 	"ui.chat.clipped_row.viewer.size": { total: string };
 	"ui.chat.clipped_row.viewer.title": undefined;
+	"ui.chat.cloud_session.allowance.exhausted": { rate: string };
+	"ui.chat.cloud_session.allowance.mixed": { hours: number; rate: string };
+	"ui.chat.cloud_session.allowance.model_note": undefined;
+	"ui.chat.cloud_session.allowance.remaining": { hours: number };
+	"ui.chat.cloud_session.allowance.reset": { date: string };
+	"ui.chat.cloud_session.allowance.title": undefined;
+	"ui.chat.cloud_session.compute.default_hint": undefined;
+	"ui.chat.cloud_session.compute.label": undefined;
+	"ui.chat.cloud_session.compute.new_chat": { speed: string };
+	"ui.chat.cloud_session.compute.next_wake": undefined;
+	"ui.chat.cloud_session.delete_confirm.body": undefined;
+	"ui.chat.cloud_session.fallback.ask_body": { computer: string; mode: string };
+	"ui.chat.cloud_session.fallback.body": { computer: string };
+	"ui.chat.cloud_session.fallback.connecting": { computer: string };
+	"ui.chat.cloud_session.fallback.switch": { computer: string };
+	"ui.chat.cloud_session.fallback.title": undefined;
+	"ui.chat.cloud_session.fallback.use_now": undefined;
+	"ui.chat.cloud_session.fallback.wait_local": undefined;
+	"ui.chat.cloud_session.images.unsupported": undefined;
+	"ui.chat.cloud_session.reclaim.restarting": undefined;
+	"ui.chat.cloud_session.refusal.attestation_unavailable": undefined;
+	"ui.chat.cloud_session.refusal.billing_exhausted_running": undefined;
+	"ui.chat.cloud_session.refusal.billing_inactive": undefined;
+	"ui.chat.cloud_session.refusal.budget_scope": undefined;
+	"ui.chat.cloud_session.refusal.capacity_unavailable": undefined;
+	"ui.chat.cloud_session.refusal.generic": undefined;
+	"ui.chat.cloud_session.refusal.insufficient_credits": undefined;
+	"ui.chat.cloud_session.refusal.not_configured": undefined;
+	"ui.chat.cloud_session.refusal.preview_not_enabled": undefined;
+	"ui.chat.cloud_session.refusal.run_limit": { limit: string };
+	"ui.chat.cloud_session.refusal.try_again_later": undefined;
+	"ui.chat.cloud_session.remedy.add_credits": undefined;
+	"ui.chat.cloud_session.remedy.open_billing": undefined;
+	"ui.chat.cloud_session.remedy.try_again": undefined;
+	"ui.chat.cloud_session.resume.resumed": undefined;
+	"ui.chat.cloud_session.row.balance_low": undefined;
+	"ui.chat.cloud_session.row.capacity": undefined;
+	"ui.chat.cloud_session.row.checking": undefined;
+	"ui.chat.cloud_session.row.name": undefined;
+	"ui.chat.cloud_session.row.new_chat_subtitle": undefined;
+	"ui.chat.cloud_session.row.not_offered": undefined;
+	"ui.chat.cloud_session.row.preview": undefined;
+	"ui.chat.cloud_session.row.ready": undefined;
+	"ui.chat.cloud_session.row.retry": undefined;
+	"ui.chat.cloud_session.row.run_once": undefined;
+	"ui.chat.cloud_session.row.sentence_balance_low": undefined;
+	"ui.chat.cloud_session.row.sentence_capacity": undefined;
+	"ui.chat.cloud_session.row.sentence_checking": undefined;
+	"ui.chat.cloud_session.row.sentence_not_offered": undefined;
+	"ui.chat.cloud_session.row.sentence_ready": undefined;
+	"ui.chat.cloud_session.row.sentence_sign_in": undefined;
+	"ui.chat.cloud_session.row.sign_in": undefined;
+	"ui.chat.cloud_session.row.starting": undefined;
+	"ui.chat.cloud_session.running.label": undefined;
+	"ui.chat.cloud_session.settings.compute_label": undefined;
+	"ui.chat.cloud_session.settings.idle_label": undefined;
+	"ui.chat.cloud_session.settings.idle_option": { minutes: number };
+	"ui.chat.cloud_session.settings.idle_template": { minutes: string };
+	"ui.chat.cloud_session.settings.policy_ask": undefined;
+	"ui.chat.cloud_session.settings.policy_auto": undefined;
+	"ui.chat.cloud_session.settings.spot_fallback_help": undefined;
+	"ui.chat.cloud_session.settings.spot_fallback_label": undefined;
+	"ui.chat.cloud_session.settings.unreachable_label": undefined;
+	"ui.chat.cloud_session.sleeping.label": undefined;
+	"ui.chat.cloud_session.spot.fallback_prompt": { rate: string };
+	"ui.chat.cloud_session.spot.retry": undefined;
+	"ui.chat.cloud_session.spot.saved": { time: string };
+	"ui.chat.cloud_session.spot.start_from": undefined;
+	"ui.chat.cloud_session.spot.stopping": undefined;
+	"ui.chat.cloud_session.spot.switch_fast": undefined;
+	"ui.chat.cloud_session.spot.unsaved": undefined;
+	"ui.chat.cloud_session.starting.body": undefined;
+	"ui.chat.cloud_session.starting.cancel": undefined;
+	"ui.chat.cloud_session.starting.estimate": { seconds: string };
+	"ui.chat.cloud_session.starting.overdue": { seconds: string };
+	"ui.chat.cloud_session.starting.title": undefined;
+	"ui.chat.cloud_session.tier.billing_note": undefined;
+	"ui.chat.cloud_session.tier.cheaper_desc": undefined;
+	"ui.chat.cloud_session.tier.cheaper_rate": { rate: string };
+	"ui.chat.cloud_session.tier.cheaper_title": undefined;
+	"ui.chat.cloud_session.tier.faster_desc": undefined;
+	"ui.chat.cloud_session.tier.faster_rate": { rate: string };
+	"ui.chat.cloud_session.tier.faster_title": undefined;
+	"ui.chat.cloud_session.tier.recommended": undefined;
+	"ui.chat.cloud_session.workspace.clone": undefined;
+	"ui.chat.cloud_session.workspace.download": undefined;
+	"ui.chat.cloud_session.workspace.empty": undefined;
+	"ui.chat.cloud_session.workspace.label": undefined;
+	"ui.chat.cloud_session.workspace.upload": undefined;
 	"ui.chat.commentary_actions.label": undefined;
 	"ui.chat.composer.ask_aside": undefined;
 	"ui.chat.composer.attach_file": undefined;
@@ -8545,6 +8658,8 @@ export type MessageParams = {
 	"ui.chat.device.picker.heading.start": undefined;
 	"ui.chat.device.row.conversations": { count: number };
 	"ui.chat.device.row.not_here_why": undefined;
+	"ui.chat.device.sentence.cloud": undefined;
+	"ui.chat.device.sentence.draft_cloud": undefined;
 	"ui.chat.device.sentence.draft_elsewhere": { name: string };
 	"ui.chat.device.sentence.draft_here": undefined;
 	"ui.chat.device.sentence.gone": { name: string };

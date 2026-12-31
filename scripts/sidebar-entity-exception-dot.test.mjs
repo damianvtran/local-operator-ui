@@ -249,10 +249,11 @@ const STUB_CONTENTS = {
 	"@shared/api/local-operator/backend-error": `
 		export const compatibilityBannerShown = () => false;
 		export const retryDesktopQuery = () => false;
+		export const retryDesktopMutation = () => false;
 		export const backendLoadErrorMessage = (lead) => lead;
 	`,
 	"react-router-dom": `
-		export const useNavigate = () => (path) => globalThis.__exceptionDotFixture.navigations.push(path);
+		import { createContext } from "react";\nexport const UNSAFE_NavigationContext = createContext(null);\nexport const useNavigate = () => (path) => globalThis.__exceptionDotFixture.navigations.push(path);
 		export const useLocation = () => ({ pathname: "/chat" });
 		export const useSearchParams = () => [new URLSearchParams(), () => undefined];
 		export const Link = ({ children }) => children;

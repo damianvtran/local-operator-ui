@@ -15,8 +15,11 @@
  * early in this list on purpose.
  */
 
+import { radientUserKeys } from "@shared/hooks/use-radient-user-query";
 import { cn } from "@shared/lib/utils";
 import type { Meta, StoryObj } from "@storybook/react";
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { type ReactNode, useLayoutEffect } from "react";
 import "../../../styles/index.css";
 import { useCanonicalSessionsStore } from "@shared/store/canonical-sessions-store";
@@ -562,4 +565,219 @@ export const RefusedBusy: Story = {
  * clipped second line takes. */
 export const NarrowBand: Story = {
 	render: () => <NarrowBands />,
+};
+
+/* ---------------------------------------------------------------- Radient Cloud */
+
+const CLOUD_DRAFT_KEY = "draft-cloud-p7";
+const CLOUD_SESSION_ID = "cloud:cs_story7a91";
+const CLOUD_UPSTREAM_ID = "cs_story7a91";
+
+const STORY_RADIENT_ACCOUNT = {
+	account: {
+		id: "acct_story_p7",
+		tenant_id: "tenant_story_p7",
+		name: "Story Reader",
+		email: "story@radienthq.com",
+		status: "active",
+		created_at: "2026-01-15T10:00:00Z",
+	},
+	identity: { provider: "google" },
+	verification: null,
+};
+
+type CloudCapacityScenario = "ready" | "preview" | "low-balance" | "disabled";
+
+const cloudCapacityBody = (scenario: CloudCapacityScenario) => {
+	const base = {
+		enabled: scenario !== "disabled",
+		eligible: scenario !== "preview",
+		reason_code: scenario === "preview" ? "preview_not_enabled" : undefined,
+		funded: scenario !== "low-balance",
+		balance_usd: scenario === "low-balance" ? "0.12" : "18.50",
+		size: "m",
+		compute_modes: [
+			{
+				id: "cheap",
+				label_key: "ui.chat.cloud_session.tier.cheaper_title",
+				pool: "spot",
+				ready: true,
+				price_usd_per_hour: "0.03981717",
+				upstream_usd_per_hour: "0.02654478",
+				display_price: "$0.04",
+				idle_timeout_seconds: 600,
+				expected_start_seconds: 30,
+			},
+			{
+				id: "fast",
+				label_key: "ui.chat.cloud_session.tier.faster_title",
+				pool: "on_demand",
+				ready: true,
+				price_usd_per_hour: "0.13029",
+				upstream_usd_per_hour: "0.08686",
+				display_price: "$0.13",
+				idle_timeout_seconds: 1800,
+				expected_start_seconds: 20,
+			},
+		],
+	};
+	return base;
+};
+
+const installCloudBridge = (
+	scenario: CloudCapacityScenario,
+	liveStatus = "running",
+) => {
+	installBridge();
+	const base = window.api.desktop.request;
+	const wrapped = async (request: { op: string; sessionId?: string }) => {
+		if (request.op === "cloud_capacity.read") {
+			return { status: 200, body: cloudCapacityBody(scenario) };
+		}
+		if (request.op === "radient.request") {
+			return {
+				status: 200,
+				body: { data: { result: STORY_RADIENT_ACCOUNT } },
+			};
+		}
+		if (request.op === "cloud_sessions.get") {
+			return {
+				status: 200,
+				body: {
+					session_id: CLOUD_UPSTREAM_ID,
+					title: "Cloud data audit",
+					status: liveStatus,
+					compute_mode: "cheap",
+					observed_pool: "spot",
+					restore_state: "fresh",
+					pinned: false,
+					created_at: 1795600000,
+					updated_at: 1795600300,
+					last_activity_at: 1795600300,
+				},
+			};
+		}
+		return base(request as never);
+	};
+	window.api.desktop.request = wrapped as typeof base;
+};
+
+const CloudDeviceMount = ({
+	mode,
+	scenario = "ready",
+	liveStatus = "running",
+	openLivePicker = false,
+}: {
+	mode: "draft" | "live";
+	scenario?: CloudCapacityScenario;
+	liveStatus?: string;
+	openLivePicker?: boolean;
+}) => {
+	const queryClient = useQueryClient();
+	useLayoutEffect(() => {
+		installCloudBridge(scenario, liveStatus);
+		queryClient.setQueryData(radientUserKeys.user(), STORY_RADIENT_ACCOUNT);
+		const prev = useCanonicalSessionsStore.getState();
+		const nowSec = 1795600300;
+		const cloudRow = {
+			id: CLOUD_SESSION_ID,
+			session_id: CLOUD_SESSION_ID,
+			cloud_session_id: CLOUD_UPSTREAM_ID,
+			host_kind: "radient_cloud",
+			locality: "cloud" as const,
+			title: "Cloud data audit",
+			created_at: nowSec - 300,
+			updated_at: nowSec,
+			owner_device: "",
+			owner_device_name: "Radient Cloud",
+			pinned: false,
+			status:
+				liveStatus === "hibernated"
+					? { code: "done", label: "" }
+					: { code: "busy", label: "Cheaper" },
+			cloud_status: liveStatus,
+			cloud_compute_mode: "cheap",
+		};
+		useCanonicalSessionsStore.setState({
+			sessions:
+				mode === "live"
+					? [
+							cloudRow as never,
+							...prev.sessions.filter((r) => r.session_id !== CLOUD_SESSION_ID),
+						]
+					: prev.sessions.filter((r) => r.session_id !== CLOUD_SESSION_ID),
+			drafts:
+				mode === "draft"
+					? {
+							[CLOUD_DRAFT_KEY]: {
+								key: CLOUD_DRAFT_KEY,
+								admissionRequestId: "story-cloud-adm",
+								createRequestId: "story-cloud-create",
+								computeTarget: { kind: "cloud", mode: "cheap" },
+							} as never,
+						}
+					: prev.drafts,
+		});
+		if (mode === "draft") {
+			const key = CLOUD_DRAFT_KEY;
+			const cur = useCanonicalSessionsStore.getState().drafts[key];
+			if (cur) {
+				useCanonicalSessionsStore.getState().setDraftComputeTarget(key, {
+					kind: "cloud",
+					mode: "cheap",
+				});
+			}
+		}
+	}, [scenario, liveStatus, mode, queryClient]);
+
+	useEffect(() => {
+		if (!openLivePicker) return;
+		const timer = window.setTimeout(() => {
+			useChatDeviceStore.getState().requestPicker(CLOUD_SESSION_ID);
+		}, 120);
+		return () => window.clearTimeout(timer);
+	}, [openLivePicker]);
+
+	const live = mode === "live";
+	return (
+		<div className="flex flex-col bg-canvas" data-cloud-device-story={scenario}>
+			<Band width={980}>
+				<div className="flex h-14 items-center justify-end gap-3 border-b border-hairline bg-canvas px-4">
+					{live ? (
+						<ChatDeviceSlot
+							sessionId={CLOUD_SESSION_ID}
+							draftKey={CLOUD_DRAFT_KEY}
+							surface="header"
+						/>
+					) : (
+						<ChatDeviceSlot
+							sessionId={undefined}
+							draftKey={CLOUD_DRAFT_KEY}
+							surface="header"
+						/>
+					)}
+				</div>
+			</Band>
+		</div>
+	);
+};
+
+export const CloudDraftChip: Story = {
+	name: "Cloud draft chip (New on Radient Cloud)",
+	render: () => <CloudDeviceMount mode="draft" />,
+};
+
+export const CloudLiveChip: Story = {
+	name: "Live cloud chip (On Radient Cloud)",
+	render: () => <CloudDeviceMount mode="live" />,
+};
+
+export const CloudLivePickerOpen: Story = {
+	name: "Cloud device picker open (Radient Cloud + Compute + Run once)",
+	render: () => <CloudDeviceMount mode="live" openLivePicker />,
+};
+
+export const CloudDraftPreviewNotEligible: Story = {
+	name: "Cloud preview not eligible (row hidden by chip gate or reason)",
+	render: () => <CloudDeviceMount mode="draft" scenario="preview" />,
 };

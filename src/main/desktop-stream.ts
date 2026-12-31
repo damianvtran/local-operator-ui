@@ -25,6 +25,11 @@ import {
 } from "../shared/snapshot-receipt";
 
 const SESSION_ID = /^[a-f0-9]{12}$/;
+// Cloud sessions ride the SAME `/v1/desktop/sessions/{id}/events` route with the
+// canonical `cloud:<upstream id>` id: P4 dispatches that prefix to its
+// `cloud_session_stream` handler (there is no `/v1/desktop/cloud-sessions/.../stream`
+// route on P4, so that path 404s). The renderer never carries a bearer.
+const CLOUD_SESSION_ID = /^cloud:[A-Za-z0-9_-]{1,128}$/;
 const STREAM_ID = /^[a-f0-9]{32}$/;
 const SAFE_ID = /^[a-zA-Z0-9_-]{1,128}$/;
 /**
@@ -375,7 +380,12 @@ export class DesktopStreamRelay {
 		args: RelaySubscribeArgs,
 		emit: (event: RelayEvent) => void,
 	): DesktopStreamHandle {
-		if (!SESSION_ID.test(args.sessionId)) {
+		const isCloudStream = args.sessionId.startsWith("cloud:");
+		if (
+			isCloudStream
+				? !CLOUD_SESSION_ID.test(args.sessionId)
+				: !SESSION_ID.test(args.sessionId)
+		) {
 			throw new Error("Invalid session for streaming.");
 		}
 		if (args.epoch !== undefined && !SAFE_ID.test(args.epoch)) {
@@ -499,18 +509,29 @@ export class DesktopStreamRelay {
 				args.orderIds ?? [],
 			);
 		const suffix = query.size > 0 ? `?${query}` : "";
-		const url = new URL(
-			`/v1/desktop/sessions/${args.sessionId}/events${suffix}`,
-			this.backendUrl,
-		);
+		// Cloud streams speak cross-lane v1 §3.2 (`snapshot`/`projection`/`session_status`),
+		// not local canonical `/events` frames, so P4 returns from its `cloud:`
+		// branch before reading any local negotiation query: send none, and never
+		// feed the local notification observer. The cloud id stays `cloud:<bare>`
+		// and percent-encoded: P4's route param is the one place the prefix is
+		// dispatched on (its cloud branch strips it to reach P3).
+		const url = isCloudStream
+			? new URL(
+					`/v1/desktop/sessions/${encodeURIComponent(args.sessionId)}/events`,
+					this.backendUrl,
+				)
+			: new URL(
+					`/v1/desktop/sessions/${args.sessionId}/events${suffix}`,
+					this.backendUrl,
+				);
 
 		void this.pump(
 			streamId,
 			args.sessionId,
 			url,
 			controller.signal,
-			args.sideConversation === true,
-			firstPaint,
+			args.sideConversation === true || isCloudStream,
+			!isCloudStream && firstPaint,
 			emit,
 		).finally(() => {
 			this.streams.delete(streamId);

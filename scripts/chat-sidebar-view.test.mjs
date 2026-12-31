@@ -2594,7 +2594,10 @@ test("tag mode: a stored tag on a tag-less backend draws Time section and is kep
 	 * lives in its own local, so no `{ ...view }` can carry it back.
 	 */
 	const source = readFileSync(SIDEBAR, "utf8");
-	assert.match(source, /const groupBy = drawnGroupBy\(view, tagsAvailable\);/);
+	assert.match(
+		source,
+		/const groupBy = drawnGroupBy\(view, tagsFeatureAvailable\);/,
+	);
 	assert.doesNotMatch(
 		source,
 		/setChatSidebarView\(\{\s*\.\.\.view,\s*groupBy\s*[,}]/,

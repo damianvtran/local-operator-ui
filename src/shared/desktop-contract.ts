@@ -1935,6 +1935,13 @@ export const COMMUNITY_OPS = [
 	"community.events",
 ] as const;
 
+// BFF path segment (`/v1/desktop/cloud-sessions/<id>/...`) — never `/`, `.` or `%`.
+const cloudBffSessionId = z
+	.string()
+	.min(1)
+	.max(128)
+	.regex(/^(?:cloud:)?[A-Za-z0-9_-]+$/);
+
 const desktopRequestUnion = z.discriminatedUnion("op", [
 	...communityRequestMembers,
 	z.object({ op: z.literal("capabilities") }).strict(),
@@ -6262,6 +6269,109 @@ const desktopRequestUnion = z.discriminatedUnion("op", [
 			runId: remoteRunId,
 		})
 		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_capacity.read"),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.list"),
+			cursor: z.string().max(512).optional(),
+			limit: z.number().int().min(1).max(100).optional(),
+			includeArchived: z.boolean().optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.create"),
+			computeMode: z.enum(["cheap", "fast"]),
+			idempotencyKey: z.string().min(1).max(128).optional(),
+			clientRequestId: z.string().uuid().optional(),
+			model: z.string().min(1).max(512).optional(),
+			repoUrl: z.string().max(2048).optional(),
+			repoSha: z.string().max(200).optional(),
+			budgetUsd: z.number().nonnegative().optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.get"),
+			sessionId: cloudBffSessionId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.history"),
+			sessionId: cloudBffSessionId,
+			cursor: z.string().max(512).optional(),
+			limit: z.number().int().min(1).max(200).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.stream"),
+			sessionId: cloudBffSessionId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.steer"),
+			sessionId: cloudBffSessionId,
+			text: z.string().min(1).max(32768),
+			requestId: z.string().uuid(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.stop"),
+			sessionId: cloudBffSessionId,
+			mode: z.enum(["interrupt", "hibernate"]),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.wake"),
+			sessionId: cloudBffSessionId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.patch"),
+			sessionId: cloudBffSessionId,
+			pinned: z.boolean().optional(),
+			title: z.string().max(500).optional(),
+			computeMode: z.enum(["cheap", "fast"]).optional(),
+			idleTimeoutSeconds: z.number().int().min(0).max(86400).optional(),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.delete"),
+			sessionId: cloudBffSessionId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.files"),
+			sessionId: cloudBffSessionId,
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.download"),
+			sessionId: cloudBffSessionId,
+			path: z.string().min(1).max(2048),
+		})
+		.strict(),
+	z
+		.object({
+			op: z.literal("cloud_sessions.upload"),
+			sessionId: cloudBffSessionId,
+			path: z.string().min(1).max(2048),
+			contentBase64: z.string().max(6_000_000),
+		})
+		.strict(),
 	/*
 	 * THE ONBOARDING APPROVALS (`features.approvals`), the third mesh-adjacent
 	 * family: one durable, signed record per remote-onboarding request, kept
@@ -9252,6 +9362,8 @@ export type ThreadFindAnswer = {
  */
 const DESKTOP_MESSAGE_BYTE_BUDGET = 880_000;
 const DESKTOP_CONTROL_BYTE_BUDGET = 262_144;
+// 6 MB base64 cap (~4.4 MB raw file) plus path and envelope slack.
+const CLOUD_UPLOAD_BYTE_BUDGET = 6_200_000;
 /*
  * A community submission's budget, sized to its own schema like the system
  * prompt's: four images at the base64 ceiling the daemon's `ImageIn` accepts,
@@ -9366,6 +9478,9 @@ export function desktopRequestByteBudget(op: DesktopRequest["op"]): number {
 	if (op === "community.submit" || op === "community.edit")
 		return COMMUNITY_SUBMIT_BYTE_BUDGET;
 	if (op === "legacy.agent.editFile") return INLINE_EDIT_BYTE_BUDGET;
+	if (op === "cloud_sessions.upload") return CLOUD_UPLOAD_BYTE_BUDGET;
+	if (op === "cloud_sessions.create" || op === "cloud_sessions.steer")
+		return DESKTOP_MESSAGE_BYTE_BUDGET;
 	return MESSAGE_OPS.has(op) || IMPORT_OPS.has(op)
 		? DESKTOP_MESSAGE_BYTE_BUDGET
 		: DESKTOP_CONTROL_BYTE_BUDGET;
@@ -9874,6 +9989,7 @@ export function desktopRequestDeadlineMs(
 	if (op === "devices.remove" || op === "operator.setup.run")
 		return APPROVAL_APPROVE_DEADLINE_MS;
 	if (op === "legacy.agent.editFile") return INLINE_EDIT_DEADLINE_MS;
+	if (op === "cloud_sessions.upload") return DESKTOP_LONG_READ_DEADLINE_MS;
 	if (op === "tunnel.setup.run") return PHONE_SETUP_RUN_DEADLINE_MS;
 	if (op === "tunnel.setup.plan") return PHONE_SETUP_PLAN_DEADLINE_MS;
 	if (COLD_OPEN_SETUP_OPS.has(op)) return DESKTOP_COLD_OPEN_DEADLINE_MS;
@@ -10160,6 +10276,11 @@ const READ_ONLY_OPS: ReadonlySet<string> = new Set([
 	"usage.get",
 	// The voice slot's read: which session holds it.
 	"voice.status",
+	"cloud_capacity.read",
+	"cloud_sessions.list",
+	"cloud_sessions.get",
+	"cloud_sessions.history",
+	"cloud_sessions.files",
 ]);
 
 /**
@@ -12235,6 +12356,21 @@ function communityEndpoint(request: CommunityRequest): {
 	}
 }
 
+/** Strip canonical `cloud:` prefix so daemon BFF URLs always carry the bare server id. */
+function bareBffSessionIdPathParam(v: string): string {
+	return v.startsWith("cloud:") ? v.slice(6) : v;
+}
+
+/**
+ * The `cloud:`-prefixed id that `GET /v1/desktop/sessions/{id}/events`
+ * dispatches on. P4 serves cloud streams only through that route's cloud
+ * branch (`cloud_session_stream`); `cloud-sessions/{bare}/stream` does not
+ * exist on P4. The `/cloud-sessions/...` BFF ops keep using the bare id.
+ */
+function cloudEventsSessionIdPathParam(v: string): string {
+	return v.startsWith("cloud:") ? v : `cloud:${v}`;
+}
+
 export function desktopEndpoint(request: DesktopRequest): {
 	path: string;
 	method: string;
@@ -12311,6 +12447,114 @@ export function desktopEndpoint(request: DesktopRequest): {
 			return {
 				path: `/v1/desktop/remote-compute/runs/${encodeURIComponent(request.runId)}/logs`,
 				method: "GET",
+			};
+		case "cloud_capacity.read":
+			return { path: "/v1/desktop/cloud-capacity", method: "GET" };
+		case "cloud_sessions.list": {
+			const params = new URLSearchParams();
+			if (request.cursor) params.set("cursor", request.cursor);
+			if (request.limit !== undefined)
+				params.set("limit", String(request.limit));
+			if (request.includeArchived) params.set("include_archived", "true");
+			const q = params.toString();
+			return {
+				path: `/v1/desktop/cloud-sessions${q ? `?${q}` : ""}`,
+				method: "GET",
+			};
+		}
+		case "cloud_sessions.create":
+			return {
+				path: "/v1/desktop/cloud-sessions",
+				method: "POST",
+				body: {
+					compute_mode: request.computeMode,
+					...(request.idempotencyKey
+						? { idempotency_key: request.idempotencyKey }
+						: {}),
+					...(request.clientRequestId
+						? { client_request_id: request.clientRequestId }
+						: {}),
+					...(request.model ? { model: request.model } : {}),
+					...(request.repoUrl ? { repo_url: request.repoUrl } : {}),
+					...(request.repoSha ? { repo_sha: request.repoSha } : {}),
+					...(request.budgetUsd !== undefined
+						? { budget_usd: request.budgetUsd }
+						: {}),
+				},
+			};
+		case "cloud_sessions.get":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}`,
+				method: "GET",
+			};
+		case "cloud_sessions.history": {
+			const params = new URLSearchParams();
+			if (request.cursor) params.set("cursor", request.cursor);
+			if (request.limit !== undefined)
+				params.set("limit", String(request.limit));
+			const q = params.toString();
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/history${q ? `?${q}` : ""}`,
+				method: "GET",
+			};
+		}
+		case "cloud_sessions.stream":
+			return {
+				path: `/v1/desktop/sessions/${encodeURIComponent(cloudEventsSessionIdPathParam(request.sessionId))}/events`,
+				method: "GET",
+			};
+		case "cloud_sessions.steer":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/steer`,
+				method: "POST",
+				body: { text: request.text, request_id: request.requestId },
+			};
+		case "cloud_sessions.stop":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/stop`,
+				method: "POST",
+				body: { mode: request.mode },
+			};
+		case "cloud_sessions.wake":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/wake`,
+				method: "POST",
+				body: {},
+			};
+		case "cloud_sessions.patch":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}`,
+				method: "PATCH",
+				body: {
+					...(request.pinned !== undefined ? { pinned: request.pinned } : {}),
+					...(request.title !== undefined ? { title: request.title } : {}),
+					...(request.computeMode ? { compute_mode: request.computeMode } : {}),
+					...(request.idleTimeoutSeconds !== undefined
+						? { idle_timeout_seconds: request.idleTimeoutSeconds }
+						: {}),
+				},
+			};
+		case "cloud_sessions.delete":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}`,
+				method: "DELETE",
+			};
+		case "cloud_sessions.files":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/files`,
+				method: "GET",
+			};
+		case "cloud_sessions.download":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/files/download-url`,
+				method: "POST",
+				body: { path: request.path },
+			};
+		case "cloud_sessions.upload":
+			return {
+				path: `/v1/desktop/cloud-sessions/${encodeURIComponent(bareBffSessionIdPathParam(request.sessionId))}/files/upload`,
+				method: "POST",
+				body: { path: request.path, content_base64: request.contentBase64 },
 			};
 		case "remote_compute.results":
 			return {

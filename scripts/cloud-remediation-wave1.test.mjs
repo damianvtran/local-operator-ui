@@ -1,0 +1,795 @@
+/**
+ * Wave-1 remediation regressions for PR #2774 (P7 desktop Radient Cloud).
+ *
+ * Exercises the REAL store send path (`admitChatDraft`) against a REAL local HTTP
+ * server speaking P4's wire shapes (bare `_ok` bodies, non-2xx `{error:{...}}`
+ * refusals, strict zod request schemas + `desktopEndpoint` routes), real canonical
+ * `applyHistoryPage` reduction, literal cross-lane v1 §3.2 SSE byte streams, and
+ * the RFC §7.4 C1–C5 refusal/banner mappings.
+ */
+
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { unlink, writeFile } from "node:fs/promises";
+import http from "node:http";
+import { after, before, test } from "node:test";
+import { build } from "esbuild";
+import { JSDOM } from "jsdom";
+
+const dom = new JSDOM("<!doctype html><html><body></body></html>", {
+	url: "http://localhost/",
+});
+globalThis.window = dom.window;
+globalThis.document = dom.window.document;
+globalThis.localStorage = dom.window.localStorage;
+if (!globalThis.crypto?.randomUUID) {
+	globalThis.crypto = dom.window.crypto;
+}
+if (!globalThis.File) {
+	globalThis.File = dom.window.File;
+}
+
+const bundle = await build({
+	stdin: {
+		contents: [
+			'export { parseCloudHistoryPage, applyCloudHistoryPageToState, applyCloudSseFrameToState, CloudSseByteDecoder, createCloudTranscriptState, acceptCloudStreamVersion } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";',
+			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
+			'export { cloudRefusalView, cloudSessionBannerModel, uploadFailureBody, uploadItemStatusLabel, normalizePublicRepoUrl } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
+			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming } from "./src/renderer/src/shared/store/canonical-sessions-store";',
+			'export { stageCloudUploadFiles, cloudUploadItems, clearQueuedCloudUploads, peekQueuedCloudUploads } from "./src/renderer/src/features/remote-compute/cloud-upload-queue";',
+			'export { desktopRequestSchema, desktopEndpoint } from "./src/shared/desktop-contract";',
+		].join("\n"),
+		resolveDir: process.cwd(),
+	},
+	bundle: true,
+	format: "esm",
+	platform: "node",
+	write: false,
+	alias: {
+		"@renderer": "./src/renderer/src",
+		"@shared": "./src/renderer/src/shared",
+		"@features": "./src/renderer/src/features",
+		"@assets": "./src/renderer/src/assets",
+	},
+	loader: {
+		".css": "empty",
+		".svg": "text",
+		".png": "dataurl",
+		".webp": "dataurl",
+	},
+	define: { "import.meta.env": "{}" },
+	external: ["react", "react-dom", "@tanstack/react-query"],
+});
+
+const bundlePath = new URL(
+	"./_cloud-remediation-wave1.bundle.mjs",
+	import.meta.url,
+);
+await writeFile(bundlePath, bundle.outputFiles[0].text);
+const m = await import(bundlePath.href);
+const savedTiming = { ...m.cloudUploadFlowTiming };
+let server;
+let baseUrl;
+let currentHandler = async () => ({ status: 200, body: {} });
+
+before(async () => {
+	server = http.createServer(async (req, res) => {
+		const chunks = [];
+		for await (const chunk of req) chunks.push(chunk);
+		const rawBody = Buffer.concat(chunks).toString("utf8");
+		let jsonBody;
+		try {
+			jsonBody = rawBody ? JSON.parse(rawBody) : undefined;
+		} catch {
+			jsonBody = rawBody;
+		}
+		const answer = await currentHandler({
+			method: req.method,
+			url: req.url,
+			body: jsonBody,
+		});
+		res.statusCode = answer.status ?? 200;
+		res.setHeader("content-type", "application/json");
+		res.end(JSON.stringify(answer.body ?? {}));
+	});
+	await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+	baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+	// Real renderer preload bridge (`window.api.desktop.request` -> `{status, body}`).
+	// Runs strict outbound zod schema parsing + real `desktopEndpoint` route mapping
+	// and real HTTP over loopback to the stub server above.
+	window.api = {
+		desktop: {
+			request: async (request) => {
+				const parsed = m.desktopRequestSchema.parse(request);
+				const target = m.desktopEndpoint(parsed);
+				const res = await fetch(new URL(target.path, baseUrl), {
+					method: target.method,
+					headers: target.body ? { "content-type": "application/json" } : {},
+					body: target.body ? JSON.stringify(target.body) : undefined,
+				});
+				const text = await res.text();
+				let body;
+				try {
+					body = JSON.parse(text);
+				} catch {
+					body = text;
+				}
+				return { status: res.status, body };
+			},
+		},
+	};
+
+	m.cloudUploadFlowTiming.intervalMs = 5;
+	m.cloudUploadFlowTiming.timeoutMs = 1500;
+});
+
+after(async () => {
+	m.cloudUploadFlowTiming.intervalMs = savedTiming.intervalMs;
+	m.cloudUploadFlowTiming.timeoutMs = savedTiming.timeoutMs;
+	window.api = undefined;
+	if (server) await new Promise((resolve) => server.close(resolve));
+	await unlink(bundlePath).catch(() => {});
+});
+
+function seedCloudDraft(key, extra = {}) {
+	m.useCanonicalSessionsStore.setState((s) => ({
+		drafts: {
+			...s.drafts,
+			[key]: {
+				key,
+				text: "",
+				createRequestId: globalThis.crypto.randomUUID(),
+				admissionRequestId: globalThis.crypto.randomUUID(),
+				computeTarget: { kind: "cloud", mode: "cheap" },
+				pending: false,
+				...extra,
+			},
+		},
+		cloudRefusals: {},
+	}));
+}
+
+function summaryWire(sessionId, status) {
+	return {
+		session_id: sessionId,
+		status,
+		compute_mode: "cheap",
+		created_at: 1700000100,
+		updated_at: 1700000100,
+	};
+}
+
+const sendInput = (text) => ({
+	text,
+	attachments: [],
+	images: [],
+	mode: "prompt",
+	cwd: "/workspace",
+});
+
+// ---------------------------------------------------------------- B1
+
+test("B1: P4 `{messages:[{id,role,text,content}]}` history reduces to 2 canonical records and empty next_cursor stops paging", () => {
+	const body = {
+		messages: [
+			{
+				id: "m1",
+				role: "user",
+				text: "hello cloud",
+				content: "hello cloud",
+				created_at: 1700000001,
+			},
+			{
+				id: "m2",
+				role: "assistant",
+				text: "hi back",
+				content: "hi back",
+				created_at: 1700000002,
+			},
+		],
+		next_cursor: "",
+		has_more: true,
+	};
+	const page = m.parseCloudHistoryPage(body);
+	assert.equal(page.messages.length, 2);
+	assert.equal(page.hasMore, false);
+	assert.equal(page.nextCursor, null);
+
+	const reduced = m.applyHistoryPage(
+		m.EMPTY_TRANSCRIPT,
+		{
+			entries: page.entries,
+			has_more: page.hasMore,
+			cursor_missing: false,
+		},
+		{ replace: true, keepPaging: true },
+	);
+	assert.equal(reduced.records.length, 2);
+	assert.ok(JSON.stringify(reduced.records).includes("hello cloud"));
+	assert.ok(JSON.stringify(reduced.records).includes("hi back"));
+
+	const state = m.applyCloudHistoryPageToState(
+		m.createCloudTranscriptState(),
+		body,
+	);
+	assert.equal(state.transcript.records.length, 2);
+	assert.equal(state.hasMore, false);
+
+	// Canonical `{type:"message", payload:{role, content:[...]}}` entries also adapt.
+	const canon = m.parseCloudHistoryPage({
+		entries: [
+			{
+				id: "e1",
+				ts: 1700000005,
+				type: "message",
+				payload: {
+					role: "user",
+					content: [{ type: "text", text: "canonical entry text" }],
+				},
+			},
+		],
+		next_cursor: null,
+	});
+	assert.equal(canon.messages.length, 1);
+	assert.equal(canon.messages[0].text, "canonical entry text");
+});
+
+test("B1: literal §3.2 P3 SSE byte stream (split chunks, missing event:, heartbeat) renders STREAMED_LIVE_TOKEN with version dedupe", () => {
+	const rawStream = [
+		'event: snapshot\ndata: {"type":"snapshot","epoch":"e1","version":1,"session":{"session_id":"c_test","status":"running"},"messages_tail":[],"pending_queue":[]}\n\n',
+		": heartbeat\n\n",
+		'event: session_status\ndata: {"type":"session_status","epoch":"e1","version":2,"status":"running","turn_running":true}\n\n',
+		'data: {"type":"projection","epoch":"e1","version":3,"session_id":"c_test","projection":{"kind":"session","session_id":"c_test","messages":[{"id":"m1","role":"assistant","text":"STREAMED_LIVE_TOKEN"}]}}\n\n',
+	].join("");
+
+	let state = m.createCloudTranscriptState();
+	const decoder = new m.CloudSseByteDecoder();
+	// Feed in awkward 11-byte chunks so CRLF/newline/JSON boundaries split mid-token.
+	for (let i = 0; i < rawStream.length; i += 11) {
+		for (const frame of decoder.push(rawStream.slice(i, i + 11))) {
+			state = m.applyCloudSseFrameToState(state, frame).state;
+		}
+	}
+	assert.equal(state.turnRunning, true);
+	assert.ok(
+		JSON.stringify(state.transcript.records).includes("STREAMED_LIVE_TOKEN"),
+		"streamed token reached canonical transcript records",
+	);
+
+	// Continuation projection (version 4, carries `event:` name) updates message.
+	const next = m.applyCloudSseFrameToState(state, {
+		event: "projection",
+		data: '{"type":"projection","epoch":"e1","version":4,"session_id":"c_test","projection":{"kind":"session","session_id":"c_test","messages":[{"id":"m1","role":"assistant","text":"STREAMED_LIVE_TOKEN tail"}]}}',
+	});
+	state = next.state;
+	assert.ok(
+		JSON.stringify(state.transcript.records).includes(
+			"STREAMED_LIVE_TOKEN tail",
+		),
+	);
+
+	// Replay of version 4 is stale: ignored, never double-applied.
+	const replay = m.applyCloudSseFrameToState(state, {
+		event: "projection",
+		data: '{"type":"projection","epoch":"e1","version":4,"messages":[{"id":"m1","role":"assistant","text":"DUPLICATE_TEXT"}]}',
+	});
+	assert.equal(replay.action, "ignored");
+
+	// message_delta with NO `event:` field still applies (§3.2 rule 1 + 4).
+	const delta = m.applyCloudSseFrameToState(state, {
+		data: '{"type":"message_delta","epoch":"e1","version":5,"message_id":"m1","delta":"!"}',
+	});
+	assert.equal(delta.action, "applied");
+	assert.ok(
+		JSON.stringify(delta.state.transcript.records).includes(
+			"STREAMED_LIVE_TOKEN tail!",
+		),
+	);
+
+	// Version gap on self-contained projection applies projection and flags gap-resync.
+	const gap = m.applyCloudSseFrameToState(delta.state, {
+		event: "projection",
+		data: '{"type":"projection","epoch":"e1","version":9,"projection":{"kind":"session","messages":[{"id":"m1","role":"assistant","text":"STREAMED_LIVE_TOKEN tail! after-gap"}]}}',
+	});
+	assert.equal(gap.action, "gap-resync");
+	assert.ok(JSON.stringify(gap.state.transcript.records).includes("after-gap"));
+
+	// Mismatched epoch on non-snapshot is stale (ignored).
+	const wrongEpoch = m.applyCloudSseFrameToState(gap.state, {
+		data: '{"type":"projection","epoch":"other-epoch","version":10,"messages":[{"id":"m1","role":"assistant","text":"WRONG_EPOCH"}]}',
+	});
+	assert.equal(wrongEpoch.action, "ignored");
+});
+
+// ---------------------------------------------------------------- B2 + B3
+
+test("B2/B3: bare _ok create binds session, waits for running, uploads all files BEFORE single steer", async () => {
+	const key = "draft-b2b3-happy";
+	seedCloudDraft(key);
+	m.clearQueuedCloudUploads(key);
+	const initialAdmissionId =
+		m.useCanonicalSessionsStore.getState().drafts[key].admissionRequestId;
+	m.stageCloudUploadFiles(key, [
+		new File(["aaa"], "a.txt", { type: "text/plain" }),
+		new File(["bbb"], "b.txt", { type: "text/plain" }),
+	]);
+
+	const ops = [];
+	let getCount = 0;
+	let runningBeforeFirstUpload = false;
+	let uploadsBeforeSteer = 0;
+
+	currentHandler = async (req) => {
+		if (req.method === "POST" && req.url === "/v1/desktop/cloud-sessions") {
+			ops.push("create");
+			// Bare `_ok` dict — NO `{result: ...}` wrapper.
+			return {
+				status: 200,
+				body: {
+					...summaryWire("cs_b2happy", "provisioning"),
+					compute_mode: req.body.compute_mode,
+				},
+			};
+		}
+		if (
+			req.method === "GET" &&
+			req.url === "/v1/desktop/cloud-sessions/cs_b2happy"
+		) {
+			ops.push("get");
+			getCount += 1;
+			return {
+				status: 200,
+				body: summaryWire(
+					"cs_b2happy",
+					getCount >= 2 ? "running" : "provisioning",
+				),
+			};
+		}
+		if (
+			req.method === "POST" &&
+			req.url === "/v1/desktop/cloud-sessions/cs_b2happy/files/upload"
+		) {
+			ops.push("upload");
+			if (req.body.path === "uploads/a.txt" && getCount >= 2) {
+				runningBeforeFirstUpload = true;
+			}
+			if (uploadsBeforeSteer >= 0) uploadsBeforeSteer += 1;
+			return {
+				status: 200,
+				body: { ok: true, path: req.body.path, size: 3 },
+			};
+		}
+		if (
+			req.method === "POST" &&
+			req.url === "/v1/desktop/cloud-sessions/cs_b2happy/steer"
+		) {
+			ops.push("steer");
+			assert.equal(uploadsBeforeSteer, 2, "both uploads finished before steer");
+			assert.equal(req.body.text, "Hello cloud with files");
+			assert.equal(req.body.request_id, initialAdmissionId);
+			uploadsBeforeSteer = -999; // freeze counter
+			return {
+				status: 200,
+				body: {
+					accepted: true,
+					queued: true,
+					status: "running",
+					command_id: "cmd1",
+				},
+			};
+		}
+		// Background catalogue list (`fetchSessions`) — benign empty page.
+		return { status: 200, body: { sessions: [], has_more: false } };
+	};
+
+	const result = await m.admitChatDraft(
+		key,
+		sendInput("Hello cloud with files"),
+	);
+	assert.equal(result, "cloud:cs_b2happy");
+	assert.equal(ops[0], "create");
+	assert.equal(ops.filter((o) => o === "steer").length, 1);
+	assert.equal(ops.filter((o) => o === "create").length, 1);
+	assert.equal(ops.filter((o) => o === "upload").length, 2);
+	assert.equal(
+		runningBeforeFirstUpload,
+		true,
+		"uploaded only after VM running",
+	);
+	assert.ok(ops.indexOf("steer") > ops.lastIndexOf("upload"));
+	assert.equal(m.cloudUploadItems(key).length, 0);
+});
+
+test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and retries uploads + steer without re-creating VM", async () => {
+	const key = "draft-b3-retry";
+	seedCloudDraft(key);
+	m.clearQueuedCloudUploads(key);
+	m.stageCloudUploadFiles(key, [
+		new File(["111"], "first.txt"),
+		new File(["222"], "second.txt"),
+	]);
+
+	let createCalls = 0;
+	let steerCalls = 0;
+	let failUpload = true;
+	const steerBodies = [];
+
+	currentHandler = async (req) => {
+		if (req.method === "POST" && req.url === "/v1/desktop/cloud-sessions") {
+			createCalls += 1;
+			return {
+				status: 200,
+				body: summaryWire("cs_b3retry", "running"),
+			};
+		}
+		if (
+			req.method === "GET" &&
+			req.url === "/v1/desktop/cloud-sessions/cs_b3retry"
+		) {
+			return { status: 200, body: summaryWire("cs_b3retry", "running") };
+		}
+		if (
+			req.method === "POST" &&
+			req.url === "/v1/desktop/cloud-sessions/cs_b3retry/files/upload"
+		) {
+			if (req.body.path === "uploads/second.txt" && failUpload) {
+				return {
+					status: 503,
+					body: {
+						error: {
+							code: "admission_unavailable",
+							message: "LEAKY_BACKEND_UPLOAD_SECRET",
+							retry_after: 2,
+						},
+					},
+				};
+			}
+			return {
+				status: 200,
+				body: { ok: true, path: req.body.path, size: 3 },
+			};
+		}
+		if (
+			req.method === "POST" &&
+			req.url === "/v1/desktop/cloud-sessions/cs_b3retry/steer"
+		) {
+			steerCalls += 1;
+			steerBodies.push(req.body);
+			return {
+				status: 200,
+				body: { accepted: true, status: "running", command_id: "cmd_retry" },
+			};
+		}
+		return { status: 200, body: { sessions: [], has_more: false } };
+	};
+
+	const r1 = await m.admitChatDraft(key, sendInput("Retry upload prompt"));
+	assert.equal(r1, null);
+	assert.equal(createCalls, 1);
+	assert.equal(steerCalls, 0, "no prompt steer while an upload failed");
+	assert.equal(
+		m.useCanonicalSessionsStore.getState().drafts[key]?.sessionId,
+		"cloud:cs_b3retry",
+		"created session id stays bound on draft after upload failure",
+	);
+	const storeAfterFail = m.useCanonicalSessionsStore.getState();
+	const serializedRefusals = JSON.stringify(storeAfterFail.cloudRefusals);
+	assert.ok(!serializedRefusals.includes("LEAKY_BACKEND_UPLOAD_SECRET"));
+	const itemsAfterFail = m.cloudUploadItems(key);
+	assert.ok(
+		itemsAfterFail.length >= 1,
+		"unuploaded file stays in visible queue",
+	);
+
+	// Retry from retained draft: reuses bound sessionId (zero new create) and steers once.
+	failUpload = false;
+	const r2 = await m.admitChatDraft(key, sendInput("Retry upload prompt"));
+	assert.equal(r2, "cloud:cs_b3retry");
+	assert.equal(createCalls, 1, "retry must NOT create a second VM");
+	assert.equal(steerCalls, 1, "steer runs once after retry drain succeeds");
+	assert.equal(steerBodies.length, 1);
+	assert.equal(m.cloudUploadItems(key).length, 0);
+});
+
+test("B2: non-2xx `{error:{...}}` refusals keep code, limit and retry_after through store create catch", async () => {
+	const key = "draft-b2-refusal";
+	seedCloudDraft(key);
+	m.clearQueuedCloudUploads(key);
+
+	const direct = m.CloudRefusal.fromResponse(503, {
+		error: {
+			code: "capacity_unavailable",
+			message: "LEAK_ME",
+			retry_after: 12,
+			limit: 5,
+		},
+	});
+	assert.equal(direct.code, "capacity_unavailable");
+	assert.equal(direct.retryAfterMs, 12000);
+	assert.equal(direct.limit, 5);
+
+	currentHandler = async (req) => {
+		if (req.method === "POST" && req.url === "/v1/desktop/cloud-sessions") {
+			return {
+				status: 409,
+				body: {
+					error: {
+						code: "run_limit",
+						limit: 3,
+						retry_after: 7,
+						message: "RAW_SERVER_LIMIT_SENTENCE_LEAK",
+					},
+				},
+			};
+		}
+		return { status: 200, body: { sessions: [], has_more: false } };
+	};
+	const r = await m.admitChatDraft(key, sendInput("Limit test"));
+	assert.equal(r, null);
+	const st = m.useCanonicalSessionsStore.getState();
+	assert.ok(
+		!JSON.stringify(st.cloudRefusals).includes(
+			"RAW_SERVER_LIMIT_SENTENCE_LEAK",
+		),
+		"server message never leaks into refusal banner",
+	);
+	const views = Object.values(st.cloudRefusals);
+	assert.equal(views.length, 1);
+	assert.ok(views[0].body.includes("3"), "run_limit limit rendered into copy");
+});
+
+// ---------------------------------------------------------------- C1–C5
+
+test("C1: only exact `insufficient_credits` claims nothing started; unmapped 402 falls back to generic + try-again", () => {
+	const unmapped = m.cloudRefusalView(
+		{ status: 402, code: "weird_payment_code" },
+		{ phase: "create" },
+	);
+	assert.ok(!unmapped.body.includes("Nothing was started or charged"));
+	assert.deepEqual(
+		unmapped.actions.map((a) => a.id),
+		["try-again"],
+	);
+	assert.equal(
+		unmapped.actions.some((a) => a.id === "add-credits"),
+		false,
+	);
+
+	const credits = m.cloudRefusalView(
+		{ status: 402, code: "insufficient_credits" },
+		{ phase: "create" },
+	);
+	assert.ok(credits.body.includes("Nothing was started or charged"));
+	assert.deepEqual(
+		credits.actions.map((a) => a.id),
+		["add-credits"],
+	);
+
+	const billingExhausted = m.cloudRefusalView(
+		{ status: 402, code: "billing_exhausted_running" },
+		{ phase: "steer" },
+	);
+	assert.ok(!billingExhausted.body.includes("Nothing was started or charged"));
+	assert.ok(billingExhausted.body.includes("put to sleep"));
+
+	const inactive = m.cloudRefusalView(
+		{ status: 402, code: "billing_inactive" },
+		{ phase: "create" },
+	);
+	assert.deepEqual(
+		inactive.actions.map((a) => a.id),
+		["open-billing"],
+	);
+});
+
+test("C2: `invalid_compute_mode` and `invalid_size` map to `refusal.budget_scope` with no retry CTA", () => {
+	const expected =
+		"This app could not send a valid start request. Update Local Operator to the latest version, then try again.";
+	for (const code of ["invalid_compute_mode", "invalid_size"]) {
+		const view = m.cloudRefusalView({ status: 400, code }, { phase: "create" });
+		assert.equal(view.body, expected);
+		assert.equal(view.slug, "budget-scope");
+		assert.equal(view.actions.length, 0);
+	}
+});
+
+test("C3: `session_deleting` is silent on every phase and paints zero store banner on real create refusal", async () => {
+	for (const phase of [
+		"create",
+		"steer",
+		"delete",
+		"stop",
+		"patch",
+		"wake",
+		"upload",
+	]) {
+		const view = m.cloudRefusalView(
+			{ status: 409, code: "session_deleting" },
+			{ phase },
+		);
+		assert.equal(view.silent, true, `phase ${phase} silent`);
+		assert.equal(view.body, "");
+		assert.equal(view.actions.length, 0);
+	}
+	// HTTP 200 `{silent:true, code:"session_deleting"}` shape from P4 also resolves silent.
+	const http200Silent = m.cloudRefusalView(
+		{ status: 200, body: { silent: true, code: "session_deleting" } },
+		{ phase: "stop" },
+	);
+	assert.equal(http200Silent.silent, true);
+	assert.equal(http200Silent.body, "");
+
+	// Real `admitChatDraft` create returning 409 session_deleting writes no refusal banner.
+	const key = "draft-c3-deleting";
+	seedCloudDraft(key);
+	m.clearQueuedCloudUploads(key);
+	currentHandler = async (req) => {
+		if (req.method === "POST" && req.url === "/v1/desktop/cloud-sessions") {
+			return {
+				status: 409,
+				body: { error: { code: "session_deleting", silent: true } },
+			};
+		}
+		return { status: 200, body: { sessions: [], has_more: false } };
+	};
+	const r = await m.admitChatDraft(key, sendInput("Never shown"));
+	assert.equal(r, null);
+	const st = m.useCanonicalSessionsStore.getState();
+	assert.equal(Object.keys(st.cloudRefusals).length, 0);
+	assert.equal(st.drafts[key]?.error, undefined);
+
+	// Refusal card component and shelf stop handler guard silent views too.
+	const cardSrc = readFileSync(
+		"src/renderer/src/features/remote-compute/cloud-refusal-card.tsx",
+		"utf8",
+	);
+	assert.ok(
+		cardSrc.includes("if (view.silent || view.silentRefetch) return null;"),
+	);
+});
+
+test("C4/C5: capacity_unavailable carries try-again (no unpriced switch-faster) and history_only wires start_from", () => {
+	const cap = m.cloudRefusalView(
+		{ status: 503, code: "capacity_unavailable", retry_after: 25 },
+		{ phase: "wake" },
+	);
+	assert.equal(
+		cap.body,
+		"No cloud machines are free right now. Try again in a few minutes.",
+	);
+	assert.deepEqual(
+		cap.actions.map((a) => a.id),
+		["try-again"],
+	);
+	assert.equal(cap.retryAfterMs, 25000);
+
+	const hist = m.cloudSessionBannerModel(
+		{
+			status: "hibernated",
+			restoreState: "history_only",
+			computeMode: "cheap",
+			reasonCode: null,
+		},
+		{ lastSnapshotAt: "2026-12-27T10:00:00Z" },
+	);
+	assert.equal(hist.kind, "unsaved");
+	assert.equal(hist.showStartFromSaved, true);
+	assert.equal(
+		hist.text,
+		"Session stopped early. Chat history is saved; unsaved file changes were lost.",
+	);
+
+	// Fresh hibernation never claims lost files.
+	const fresh = m.cloudSessionBannerModel(
+		{
+			status: "hibernated",
+			restoreState: "fresh",
+			computeMode: "cheap",
+			reasonCode: null,
+		},
+		{ lastSnapshotAt: "2026-12-27T10:00:00Z" },
+	);
+	assert.equal(fresh.kind, "sleeping");
+
+	// Restored snapshot never claims loss.
+	const restored = m.cloudSessionBannerModel(
+		{
+			status: "failed",
+			restoreState: "restored",
+			computeMode: "cheap",
+			reasonCode: null,
+		},
+		{ lastSnapshotAt: "2026-12-27T10:00:00Z" },
+	);
+	assert.equal(restored.kind, "resumed");
+
+	const shelfSrc = readFileSync(
+		"src/renderer/src/features/remote-compute/cloud-session-shelf.tsx",
+		"utf8",
+	);
+	assert.ok(shelfSrc.includes("data-cloud-start-from"));
+	assert.ok(shelfSrc.includes("ui.chat.cloud_session.spot.start_from"));
+	// Duplicate workspace chip removed from shelf (single mount in composer).
+	assert.ok(!shelfSrc.includes("<CloudWorkspaceMenu"));
+});
+
+test("C10: uploadFailureBody returns null on silent upload refusals and upload-scoped copy otherwise", () => {
+	for (const err of [
+		{
+			status: 409,
+			body: { error: { code: "session_deleting", silent: true } },
+		},
+		m.CloudRefusal.fromResponse(409, {
+			error: { code: "session_deleting", silent: true },
+		}),
+		{ status: 409, body: { error: { code: "session_running", silent: true } } },
+		m.CloudRefusal.fromResponse(409, { error: { code: "session_running" } }),
+		new m.CloudRefusal({ status: 409, code: "custom_quiet", silent: true }),
+	]) {
+		assert.equal(
+			m.uploadFailureBody(err),
+			null,
+			`silent refusal must not emit banner text: ${JSON.stringify(err)}`,
+		);
+	}
+
+	assert.equal(
+		m.uploadFailureBody({
+			status: 500,
+			body: { error: { code: "internal_error" } },
+		}),
+		"Upload failed",
+	);
+	assert.equal(
+		m.uploadFailureBody({ status: 503, code: "capacity_unavailable" }),
+		"Upload failed",
+	);
+
+	const creditsErr = {
+		status: 402,
+		body: { error: { code: "insufficient_credits" } },
+	};
+	const creditsMsg = m.uploadFailureBody(creditsErr);
+	assert.equal(creditsMsg, m.cloudRefusalView(creditsErr).body);
+	assert.notEqual(creditsMsg, "Upload failed");
+	assert.ok(creditsMsg.includes("Add credits"));
+
+	const menuSrc = readFileSync(
+		"src/renderer/src/features/remote-compute/cloud-workspace-menu.tsx",
+		"utf8",
+	);
+	assert.ok(menuSrc.includes("if (msg !== null) setUploadError(msg);"));
+	assert.ok(!menuSrc.includes("ui.canvas.files.prepareError"));
+});
+
+test("D1: uploadItemStatusLabel maps queued/uploading/failed/intake without false failures", () => {
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "queued", intake: false }),
+		"Attached",
+	);
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "uploading", intake: false }),
+		"Uploading file…",
+	);
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "failed", intake: false }),
+		"Upload failed",
+	);
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "failed", intake: true }),
+		"Not uploaded",
+	);
+	assert.equal(
+		m.uploadItemStatusLabel({ status: "queued", intake: true }),
+		"Not uploaded",
+	);
+
+	const menuSrc = readFileSync(
+		"src/renderer/src/features/remote-compute/cloud-workspace-menu.tsx",
+		"utf8",
+	);
+	assert.ok(menuSrc.includes("{uploadItemStatusLabel(item)}"));
+	assert.ok(menuSrc.includes('item.status === "failed" && !item.intake'));
+});

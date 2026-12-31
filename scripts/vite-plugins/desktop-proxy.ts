@@ -64,7 +64,11 @@ export function desktopProxyPlugin(): Plugin {
 					}
 					const requestUrl = new URL(req.url, `http://127.0.0.1:${port}`);
 					const sessionId = requestUrl.searchParams.get("session") ?? "";
-					if (!/^[a-f0-9]{12}$/.test(sessionId)) {
+					const isCloudStream = sessionId.startsWith("cloud:");
+					const sessionOk = isCloudStream
+						? /^cloud:[A-Za-z0-9_-]{1,128}$/.test(sessionId)
+						: /^[a-f0-9]{12}$/.test(sessionId);
+					if (!sessionOk) {
 						res.statusCode = 422;
 						res.setHeader("Content-Type", "application/json");
 						res.end(JSON.stringify({ detail: "Invalid stream session." }));
@@ -212,20 +216,17 @@ export function desktopProxyPlugin(): Plugin {
 					const upstreamAbort = new AbortController();
 					res.on("close", () => upstreamAbort.abort());
 					try {
-						const upstream = await fetch(
-							new URL(
-								`/v1/desktop/sessions/${sessionId}/events${suffix}`,
-								backendUrl,
-							),
-							{
-								headers: {
-									Accept: "text/event-stream",
-									Authorization: `Bearer ${token}`,
-								},
-								redirect: "error",
-								signal: upstreamAbort.signal,
+						const upstreamPath = isCloudStream
+							? `/v1/desktop/sessions/${encodeURIComponent(sessionId)}/events`
+							: `/v1/desktop/sessions/${sessionId}/events${suffix}`;
+						const upstream = await fetch(new URL(upstreamPath, backendUrl), {
+							headers: {
+								Accept: "text/event-stream",
+								Authorization: `Bearer ${token}`,
 							},
-						);
+							redirect: "error",
+							signal: upstreamAbort.signal,
+						});
 						if (!upstream.ok || !upstream.body) {
 							res.statusCode = upstream.status;
 							res.setHeader("Content-Type", "application/json");

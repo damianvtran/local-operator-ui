@@ -38,7 +38,10 @@ const bundle = await build({
 	format: "esm",
 	platform: "node",
 	write: false,
-	alias: { "@shared": "./src/renderer/src/shared" },
+	alias: {
+		"@shared": "./src/renderer/src/shared",
+		"@features": "./src/renderer/src/features",
+	},
 });
 const module = await import(
 	`data:text/javascript;base64,${Buffer.from(bundle.outputFiles[0].text).toString("base64")}`

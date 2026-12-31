@@ -110,15 +110,23 @@ export const DeleteConversationDialog: FC<{
 		}
 		document.querySelector<HTMLElement>("[data-conversation-actions]")?.focus();
 	}, [candidate]);
-	const candidateTitle =
-		sessions.find((row) => row.session_id === candidate)?.title || title;
+	const candidateRow = sessions.find((row) => row.session_id === candidate);
+	const candidateTitle = candidateRow?.title || title;
+	const isCloudDelete =
+		candidateRow?.locality === "cloud" ||
+		candidateRow?.host_kind === "radient_cloud" ||
+		(typeof candidate === "string" && candidate.startsWith("cloud:"));
 	return (
 		<ConfirmationModal
 			open={candidate !== null}
 			title={t("ui.chat.dialogs.delete_title")}
 			message={
 				<>
-					<p>{deleteConversationMessage(candidateTitle, hasSubagentRuns)}</p>
+					<p>
+						{isCloudDelete
+							? t("ui.chat.cloud_session.delete_confirm.body")
+							: deleteConversationMessage(candidateTitle, hasSubagentRuns)}
+					</p>
 					{shownRefusal && (
 						<p className="pt-2 text-danger">{shownRefusal.detail}</p>
 					)}

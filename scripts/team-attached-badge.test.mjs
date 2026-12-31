@@ -407,7 +407,8 @@ export {DESKTOP_FOREGROUND_REQUIRED_CODE, DESKTOP_FOREGROUND_REQUIRED_MESSAGE} f
 	)}
 export const desktopResult = request => globalThis.__desktop(request);
 export const desktopControlResponse = async () => new Response(JSON.stringify({ result: { agents: [] } }), { status: 200, headers: { "Content-Type": "application/json" } });
-export const desktopMedia = async () => ({ status: 404, kind: "error", detail: "no media in this fixture" });`,
+export const desktopMedia = async () => ({ status: 404, kind: "error", detail: "no media in this fixture" });
+export const desktopRequest = async () => ({ status: 503, body: { error: { code: "fixture_offline", message: "cloud BFF not in this fixture" } } });`,
 	"@shared/api/local-operator/desktop-hooks": `export {desktopFeatureEnabled, desktopFeatureState, desktopKeys} from ${JSON.stringify(
 		`${process.cwd()}/src/renderer/src/shared/api/local-operator/desktop-hooks.ts`,
 	)}
@@ -429,9 +430,9 @@ export const useTeams = () => ({ data: [], error: null, isLoading: false, refetc
 	"@shared/hooks/use-connectivity-status":
 		"const __health = { online: true, snapshot: null }; export const useServerHealth = () => ({ data: __health }); export const useServerHealthSelector = (select) => select(__health); export const useServerOffline = () => false; export const useServerUpdating = () => false; export const useServerPairingCause = () => null;",
 	"@shared/api/local-operator/backend-error":
-		"export const compatibilityBannerShown = () => false;\nexport const retryDesktopQuery = () => false;\nexport const backendLoadErrorMessage = (lead) => lead;",
+		"export const compatibilityBannerShown = () => false;\nexport const retryDesktopQuery = () => false;\nexport const retryDesktopMutation = () => false;\nexport const backendLoadErrorMessage = (lead) => lead;",
 	"react-router-dom":
-		'export const useNavigate = () => () => undefined;\nexport const useLocation = () => ({ pathname: "/chat" });\nexport const Link = ({ children }) => children;',
+		'import { createContext } from "react";\nexport const UNSAFE_NavigationContext = createContext(null);\nexport const useNavigate = () => () => undefined;\nexport const useLocation = () => ({ pathname: "/chat" });\nexport const Link = ({ children }) => children;',
 	"@shared/themes": `export const DEFAULT_THEME = "localOperatorDark";
 export const isThemeName = (id) => id === "localOperatorDark";`,
 	"@shared/hooks/use-canonical-session": `export const echoPendingUser = () => undefined;
