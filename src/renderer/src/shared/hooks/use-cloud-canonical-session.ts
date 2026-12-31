@@ -28,7 +28,6 @@ import {
 	subscribeCloudDesktopStream,
 } from "../api/local-operator/desktop-api";
 import {
-	cloudRefusalFacts,
 	cloudUpstreamSessionId,
 	normalizeCloudSession,
 	unwrapCloudBody,
@@ -42,6 +41,7 @@ import {
 	type CanonicalSessionHandle,
 	type CanonicalSessionStatus,
 	pendingSendForView,
+	pendingSendsForView,
 	resolvePendingSend,
 	seedPendingSends,
 } from "./use-canonical-session";
@@ -83,7 +83,11 @@ export function useCloudCanonicalSession(
 	const stopRef = useRef<(() => void) | null>(null);
 	const pending = bareId ? pendingSendForView(sessionId) : null;
 	const lifecycle = state.status ?? catalogue?.status;
-	const starting = isStarting(lifecycle);
+	// A queue-only interrupt can leave a warm-up in progress with no
+	// remaining work for this pane. A subsequent send starts its own wait.
+	const [cancelledBoot, setCancelledBoot] = useState<string | null>(null);
+	const starting =
+		isStarting(lifecycle) && (cancelledBoot !== bareId || !!pending);
 	const turnRunning =
 		!!bareId &&
 		(starting ||
@@ -122,6 +126,7 @@ export function useCloudCanonicalSession(
 			owner.current = bareId;
 			stateRef.current = createCloudTranscriptState();
 			setState(stateRef.current);
+			setCancelledBoot(null);
 		}
 		setStatus("connecting");
 		setStop(null);
@@ -132,27 +137,29 @@ export function useCloudCanonicalSession(
 			if (disposed) return;
 			const prev = stateRef.current;
 			stateRef.current = next;
-			// The runner generates its own message IDs. Retire a desktop
-			// optimistic echo only on the new owner row, never on an old equal
-			// prompt replayed as part of a full projection.
-			const waiting = pendingSendForView(sessionId);
-			if (
-				waiting &&
-				(isStopped(next.status) ||
-					(prev.turnRunning &&
-						!next.turnRunning &&
-						next.projection !== prev.projection &&
-						next.projection?.streaming === false &&
-						!next.projection.queued_count) ||
-					next.messages.some(
-						(m) =>
-							m.role === "user" &&
-							(m.id === waiting.id ||
-								(m.text.trim() === waiting.text.trim() &&
-									!prev.transcript.index.has(m.id))),
-					))
-			)
-				resolvePendingSend(sessionId, waiting.id);
+			if (next.status !== prev.status && !isStarting(next.status))
+				setCancelledBoot(null);
+			// The runner assigns its own message IDs and can deliver several
+			// turns together on reconnect. Match each NEW owner row once, in
+			// order, so repeated prompts neither disappear nor leave ghosts.
+			const waiting = pendingSendsForView(sessionId);
+			if (next.status === "failed" || next.status === "deleting") {
+				for (const entry of waiting) resolvePendingSend(sessionId, entry.id);
+			} else if (waiting.length && next.messages !== prev.messages) {
+				for (const row of next.messages) {
+					if (row.role !== "user" || prev.transcript.index.has(row.id))
+						continue;
+					let at = waiting.findIndex((entry) => entry.id === row.id);
+					if (at < 0)
+						at = waiting.findIndex(
+							(entry) => entry.text.trim() === row.text.trim(),
+						);
+					if (at < 0) continue;
+					resolvePendingSend(sessionId, waiting[at].id);
+					waiting.splice(at, 1);
+					if (!waiting.length) break;
+				}
+			}
 			setState(next);
 			// Avoid republishing the entire sidebar on every token. A relay
 			// projection is a turn update, not a new title/pin snapshot.
@@ -290,7 +297,9 @@ export function useCloudCanonicalSession(
 					if (disposed || ticket !== generation) return;
 					const result = applyCloudSseFrameToState(stateRef.current, frame);
 					if (result.action === "ignored") return;
-					if (result.state.projection !== stateRef.current.projection) {
+					const isProjection =
+						result.state.projection !== stateRef.current.projection;
+					if (isProjection) {
 						runnerSeen = true;
 						reconnectAttempt = 0;
 					}
@@ -299,7 +308,13 @@ export function useCloudCanonicalSession(
 					commit(result.state);
 					setStatus("live");
 					armWatch();
-					if (cloudStreamNeedsRunnerReattach(previousStatus, streamStatus)) {
+					// A projection carrying the transition is itself proof of an
+					// attached runner. Reopening here can replace its terminal frame
+					// with the older busy snapshot from the control plane.
+					if (
+						!isProjection &&
+						cloudStreamNeedsRunnerReattach(previousStatus, streamStatus)
+					) {
 						reattach();
 						return;
 					}
@@ -321,16 +336,15 @@ export function useCloudCanonicalSession(
 		void loadHistory(null, false);
 		openStream();
 
-		// A 2xx is acceptance, not proof of a turn ending. Keep the pressed
-		// state until the runner confirms idle (or the VM starts sleeping).
-		// A command claimed during boot may need one retry once the relay is
-		// available. Never interrupt a newer turn on a late response.
+		// The server fences interrupt against the claimed command and manages
+		// handoff/hibernation. A fresh POST after a conflict could cancel a
+		// peer's newer turn. Only a new user gesture can issue another Stop.
 		let stopTimer: ReturnType<typeof setTimeout> | null = null;
-		let retry: ReturnType<typeof setTimeout> | null = null;
+		let idleCheck: ReturnType<typeof setTimeout> | null = null;
 		let stopTicket = 0;
 		const finishStop = (confirmed: boolean) => {
 			stopTicket++;
-			if (retry) clearTimeout(retry);
+			if (idleCheck) clearTimeout(idleCheck);
 			if (stopTimer) clearTimeout(stopTimer);
 			stopTimer = null;
 			setStop(confirmed ? null : "unconfirmed");
@@ -339,29 +353,18 @@ export function useCloudCanonicalSession(
 			if (disposed || stopTimer) return;
 			const ticket = ++stopTicket;
 			const currentStop = () => !disposed && ticket === stopTicket;
-			const cold = isStarting(
-				stateRef.current.status ?? catalogueRow()?.status,
-			);
-			const waiting = pendingSendForView(sessionId);
+			const atPress = pendingSendsForView(sessionId);
 			setStop("pending");
 			cancelCloudUploadAdmission(bareId);
-			stopTimer = setTimeout(() => finishStop(false), cold ? 60_000 : 15_000);
-			const send = async (mode: "interrupt" | "hibernate") => {
+			stopTimer = setTimeout(() => finishStop(false), 30_000);
+			const send = async () => {
 				try {
 					const response = await desktopRequest({
 						op: "cloud_sessions.stop",
 						sessionId: bareId,
-						mode,
+						mode: "interrupt",
 					});
 					if (!currentStop()) return;
-					if (
-						response.status === 409 &&
-						mode === "interrupt" &&
-						cloudRefusalFacts(response).code === "relay_not_ready"
-					) {
-						retry = setTimeout(() => void send(mode), 1_000);
-						return;
-					}
 					const body = unwrapCloudBody(response.body) as {
 						status?: string;
 						silent?: boolean;
@@ -376,39 +379,37 @@ export function useCloudCanonicalSession(
 						finishStop(false);
 						return;
 					}
-					if (waiting) resolvePendingSend(sessionId, waiting.id);
-					// Hibernate alone preserves queued prompts. Interrupt first,
-					// then release capacity only if this is still a cold start.
-					if (
-						mode === "interrupt" &&
-						cold &&
-						isStarting(body?.status) &&
-						isStarting(stateRef.current.status ?? catalogueRow()?.status)
-					) {
-						void send("hibernate");
-						return;
-					}
+					// Retire the entire interrupted queue, but never drafts submitted
+					// during the round trip. A reply can arrive after an idle frame.
+					for (const entry of atPress) resolvePendingSend(sessionId, entry.id);
+					const live = stateRef.current;
+					const status = live.status ?? catalogueRow()?.status;
 					if (body?.status && isStopped(body.status)) {
-						commit({
-							...stateRef.current,
-							status: body.status,
-							turnRunning: false,
-						});
+						commit({ ...live, status: body.status, turnRunning: false });
 						finishStop(true);
-					} else if (
-						!stateRef.current.turnRunning &&
-						!isStarting(stateRef.current.status)
-					) {
+					} else if (isStarting(body?.status) && isStarting(status)) {
+						setCancelledBoot(bareId);
+						commit({ ...live, turnRunning: false });
 						finishStop(true);
 					} else {
-						// Recover if the relay silently missed the final idle frame.
-						retry = setTimeout(reattach, 2_000);
+						// An interrupt acknowledged by a ready runner can race both
+						// the first status transition and the first streaming frame.
+						if (body?.status === "running" && (!status || isStarting(status))) {
+							commit({ ...live, status: "running" });
+						}
+						if (!live.turnRunning || pendingSendForView(sessionId)) {
+							finishStop(true);
+						} else {
+							// Recover a missed final projection with a read-only
+							// reconnect. Never replay a mutating command.
+							idleCheck = setTimeout(reattach, 2_000);
+						}
 					}
 				} catch {
 					if (currentStop()) finishStop(false);
 				}
 			};
-			void send("interrupt");
+			void send();
 		};
 		clearStop.current = () => finishStop(true);
 		return () => {
@@ -417,7 +418,7 @@ export function useCloudCanonicalSession(
 			watch.current = null;
 			clearStop.current = null;
 			if (stopTimer) clearTimeout(stopTimer);
-			if (retry) clearTimeout(retry);
+			if (idleCheck) clearTimeout(idleCheck);
 			if (watchTimer) clearTimeout(watchTimer);
 			unsubscribe?.();
 			unsubscribe = null;

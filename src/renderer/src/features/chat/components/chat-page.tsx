@@ -5900,6 +5900,7 @@ function SessionPanel({
 		? {
 				frontend: cloudComposer.frontend,
 				cloudCompute: cloudComposer.cost,
+				cloudStarting: cloudSession.starting,
 				servingLocality: "remote" as const,
 				contextReadOnly: true,
 				costChannels: true,
@@ -6371,7 +6372,7 @@ function SessionPanel({
 						isCloudSessionPane && sessionId
 							? {
 									sessionId,
-									activeTeam: cloudComposer.frontend?.active_team,
+									activeTeam: cloudComposer.activeTeamLabel,
 									cloudTeam: {
 										open: cloudComposer.openTeam,
 										busy: cloudComposer.pendingTeam,

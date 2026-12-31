@@ -1477,6 +1477,7 @@ export type MessageInputProps = {
 		 */
 		costChannels?: boolean;
 		cloudCompute?: SessionStatusStripProps["cloudCompute"];
+		cloudStarting?: boolean;
 		/**
 		 * A chosen effort the owner has not confirmed, for a host with no
 		 * settings-intents band (the child composer's stash for its next resume,
@@ -12370,6 +12371,7 @@ const MessageInputForwarded = forwardRef<MessageInputHandle, MessageInputProps>(
 											"queued_next_step"
 										}
 										cloudCompute={shelfStatus.cloudCompute}
+										cloudStarting={shelfStatus.cloudStarting}
 										costChannels={shelfStatus.costChannels}
 									/>
 								</ErrorBoundary>

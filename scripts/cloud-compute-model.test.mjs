@@ -908,3 +908,57 @@ test("cloud team origin is explicit, and same-name cloud rows always win", () =>
 	assert.deepEqual(teamSource([local, cloud]), ["cloud"]);
 	assert.deepEqual(teamSource([cloud, local]), ["cloud"]);
 });
+
+test("a cloud team choice states when it will copy and keeps the picked label after confirmation", () => {
+	const { teams } = m.cloudSettings({
+		teams: [
+			{ name: "private", label: "Planning", source: "local" },
+			{ name: "existing", label: "Research" },
+		],
+	});
+	const [local, remote] = m.cloudTeamOptions(teams, "existing");
+	assert.equal(local.meta, "Copy to Radient Cloud");
+	assert.equal(local.wrapMeta, true);
+	assert.equal(local.current, false);
+	assert.equal(remote.meta, "Radient Cloud");
+	assert.equal(remote.current, true);
+	const selected = m
+		.cloudTeamOptions(teams, "private")
+		.find((choice) => choice.current);
+	assert.equal(selected.label, "Planning");
+	assert.equal(selected.value, "private");
+	assert.equal(selected.meta, "Radient Cloud");
+});
+
+test("rapid model, effort and team picks are applied once in order and never cross workspaces", () => {
+	const model = {
+		kind: "model",
+		change: { provider: "radient", modelId: "vendor/test" },
+		sessionId: "cloud:a",
+		requestId: "1",
+	};
+	const effort = {
+		kind: "effort",
+		change: { effort: "high" },
+		sessionId: "cloud:a",
+		requestId: "2",
+	};
+	const team = {
+		kind: "team",
+		change: { team: "private", teamSource: "local" },
+		sessionId: "cloud:a",
+		requestId: "3",
+	};
+	const pending = [model, effort, team].reduce(m.queueCloudPick, []);
+	assert.deepEqual(pending, [model, effort, team]);
+	assert.equal(
+		m.queueCloudPick(pending, { ...team, requestId: "extra" }),
+		pending,
+	);
+	assert.deepEqual(m.settleCloudPick(pending, model, true), [effort, team]);
+	assert.deepEqual(m.settleCloudPick(pending, model, false), [team]);
+	const other = { ...model, sessionId: "cloud:b", requestId: "4" };
+	const rebound = m.queueCloudPick(pending, other);
+	assert.deepEqual(rebound, [other]);
+	assert.equal(m.settleCloudPick(rebound, model, true), rebound);
+});

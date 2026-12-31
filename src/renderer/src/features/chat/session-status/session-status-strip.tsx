@@ -344,6 +344,8 @@ export type SessionStatusStripProps = {
 	 */
 	costChannels?: boolean;
 	cloudCompute?: CloudSessionCost | null;
+	/** A provisioning workspace can have a model before pickers are available. */
+	cloudStarting?: boolean;
 	/** Only the composer knows when the live catalogue actually offers /usage. */
 	usageAvailable?: boolean;
 	/** A local receipt can precede both the draft preview and the first snapshot. */
@@ -1128,6 +1130,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	controlsThirdBox = false,
 	costChannels = false,
 	cloudCompute,
+	cloudStarting = false,
 	usageAvailable = true,
 	draftTakes,
 	onViewDraftUsage,
@@ -1154,6 +1157,10 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 * callback rather than a dispatcher handed to the whole cluster.
 	 */
 	const sessionDispatch = draft ? undefined : onCommand;
+	const cloudStartingNote =
+		cloudStarting && !sessionDispatch
+			? t("ui.chat.cloud_session.starting.title")
+			: undefined;
 	const draftOpen = draft ? onOpenDraftPicker : undefined;
 
 	// The EFFECTIVE spec is what is answering; see `session-model.ts` for why
@@ -1661,7 +1668,9 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 									: t("ui.chat.session_status.model_aria", {
 											selector: identity.selector,
 											fast: fastOn ? "yes" : "no",
-											reason: modelReason(draft, Boolean(openModel)),
+											reason:
+												cloudStartingNote ??
+												modelReason(draft, Boolean(openModel)),
 										})
 						}
 						tooltip={
@@ -1682,7 +1691,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 											: [
 													identity.selector,
 													...(fastOn ? [fastModeOnNote()] : []),
-													modelReason(draft, Boolean(openModel)),
+													cloudStartingNote ??
+														modelReason(draft, Boolean(openModel)),
 												]
 								}
 							/>
@@ -1896,7 +1906,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 							// The action BEFORE the reason (design review): "… resumes on
 							// X. Change it." read as though the instruction applied to
 							// the fallback sentence rather than to the effort level.
-							effortReason(draft, effort.adjustable, Boolean(openEffort)),
+							cloudStartingNote ??
+								effortReason(draft, effort.adjustable, Boolean(openEffort)),
 							effortNote,
 						]
 							.filter(Boolean)

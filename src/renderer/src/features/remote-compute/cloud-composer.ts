@@ -4,6 +4,7 @@
  * snapshot would also advertise local commands, a local cwd and a local feed.
  */
 import type { CloudSessionSummary } from "@shared/cloud-types";
+import { t } from "@shared/i18n";
 import type {
 	CanonicalFrontendState,
 	CanonicalModel,
@@ -90,6 +91,63 @@ export function cloudSettings(raw: unknown): CloudSettings {
 		teams: Array.from(teams.values()),
 		degraded: data.degraded === true,
 	};
+}
+
+/**
+ * The remote name is a routing key, while the catalogue label is what the
+ * user picked. Keep the latter for the active control. A local selection is
+ * also a transfer, so spell out the destination before a click or Enter.
+ */
+export function cloudTeamOptions(
+	teams: CloudSettings["teams"],
+	activeTeam?: string | null,
+) {
+	if (!teams.length) return [];
+	const cloud = t("ui.chat.cloud_session.row.name");
+	const copy = t("ui.mesh.mesh_card.copy_to", { device: cloud });
+	return teams.map((row) => ({
+		value: row.name,
+		label: row.label,
+		description: row.description,
+		meta: row.source === "local" && row.name !== activeTeam ? copy : cloud,
+		wrapMeta: true,
+		current: row.name === activeTeam,
+		keywords: [row.name],
+	}));
+}
+
+export type CloudSelection =
+	| { kind: "model"; change: { provider: string; modelId: string } }
+	| { kind: "effort"; change: { effort: string } }
+	| { kind: "team"; change: { team: string; teamSource?: "local" } };
+export type CloudPick = CloudSelection & {
+	sessionId: string;
+	requestId: string;
+};
+
+/**
+ * Rapid model → effort → team choices must survive an outstanding projection.
+ * Keep one explicit pick per control, in order, scoped to a single workspace.
+ * An unsuccessful model switch must never apply its follow-up effort against
+ * the old model. Independent team selections can still proceed.
+ */
+export function queueCloudPick(
+	queue: CloudPick[],
+	job: CloudPick,
+): CloudPick[] {
+	if (queue[0]?.sessionId !== job.sessionId) return [job];
+	return queue.some((item) => item.kind === job.kind) ? queue : [...queue, job];
+}
+export function settleCloudPick(
+	queue: CloudPick[],
+	job: CloudPick,
+	confirmed: boolean,
+): CloudPick[] {
+	if (queue[0] !== job) return queue;
+	const remaining = queue.slice(1);
+	return !confirmed && job.kind === "model"
+		? remaining.filter((item) => item.kind !== "effort")
+		: remaining;
 }
 
 export type CloudDuration = { banked: number; startedAt: number | null };

@@ -1788,3 +1788,16 @@ test("a draft never carries the access note: its frame is a preview, not a sessi
 	});
 	assert.doesNotMatch(html, /data-lo-model-access=/);
 });
+
+test("the cloud startup model and effort announce provisioning while the remote picker is pending", () => {
+	const html = renderStrip({
+		frontend: DRAFT,
+		cloudStarting: true,
+		contextReadOnly: true,
+	});
+	for (const name of ["Model:", "Reasoning effort:"]) {
+		const { label } = readingClasses(html, name);
+		assert.ok(label.includes("Starting on Radient Cloud"));
+		assert.ok(!label.includes("Slash commands are off"));
+	}
+});

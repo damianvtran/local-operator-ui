@@ -2235,6 +2235,18 @@ export function pendingSendForView(
 }
 
 /**
+ * Snapshot outstanding sends in insertion order. A single Cloud projection
+ * can acknowledge several prompts, and an interrupt must only retire prompts
+ * already present when the user pressed Stop.
+ */
+export function pendingSendsForView(identity: string): PendingSend[] {
+	const entries = pendingSends.get(identity);
+	return entries
+		? Array.from(entries.values()).filter((entry) => !entry.settled)
+		: [];
+}
+
+/**
  * Drop one entry, because its claim is over: the owner's durable row was
  * observed, the user's Edit retired a failure, or the draft was abandoned.
  */

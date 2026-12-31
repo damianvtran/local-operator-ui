@@ -649,10 +649,16 @@ export function applyCloudSseFrameToState(
 				transcript: rebuildTranscript(messages, state.hasMore),
 				sessionSummary: summary ?? state.sessionSummary,
 				status: status ?? state.status,
+				// Reconnect snapshots can lag a full turn. Preserve the runner's
+				// direct evidence until a new projection or VM lifecycle change.
 				turnRunning:
-					typeof body.turn_running === "boolean"
-						? body.turn_running
-						: (turnRunning ?? false),
+					state.status === "running" &&
+					(!status || status === state.status) &&
+					typeof state.projection?.streaming === "boolean"
+						? state.turnRunning
+						: typeof body.turn_running === "boolean"
+							? body.turn_running
+							: (turnRunning ?? false),
 				hydrated: true,
 			},
 			action: "applied",
@@ -700,7 +706,14 @@ export function applyCloudSseFrameToState(
 						? baseState.transcript
 						: rebuildTranscript(merged, baseState.hasMore),
 				sessionSummary: summary ?? baseState.sessionSummary,
-				status: status ?? baseState.status,
+				// The relay can attach before the status poll observes startup.
+				// A live projection is sufficient proof that the runner is ready.
+				status:
+					status ??
+					(baseState.status === "provisioning" ||
+					baseState.status === "reclaiming"
+						? "running"
+						: baseState.status),
 				projection,
 				turnRunning: active,
 				hydrated: true,

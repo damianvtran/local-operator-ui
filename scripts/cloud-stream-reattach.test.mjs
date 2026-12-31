@@ -32,7 +32,7 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const bundle = await build({
 	stdin: {
 		contents: `
-export {paintPendingSend, discardPendingSends} from "./src/renderer/src/shared/hooks/use-canonical-session";
+export {paintPendingSend, discardPendingSends, pendingSendsForView} from "./src/renderer/src/shared/hooks/use-canonical-session";
 export {useCanonicalSessionsStore} from "./src/renderer/src/shared/store/canonical-sessions-store";
 export { useCloudCanonicalSession } from "./src/renderer/src/shared/hooks/use-cloud-canonical-session";
 export { cloudStreamNeedsRunnerReattach } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";`,
@@ -67,6 +67,7 @@ const {
 	useCloudCanonicalSession,
 	cloudStreamNeedsRunnerReattach,
 	paintPendingSend,
+	pendingSendsForView,
 	discardPendingSends,
 	useCanonicalSessionsStore,
 } = await import(path.href).finally(() => unlink(path));
@@ -445,35 +446,216 @@ test("a silent runner connection heals with backoff and preserves content across
 	assert.equal(hook.latest().handle.transcript.records[0].text, "Done");
 });
 
-test("cold stop retries the relay handoff, cancels queued prompts before hibernation and coalesces double clicks", async (t) => {
+const enqueue = (id, text = id) =>
+	paintPendingSend(SESSION, { id, text, images: [] });
+const pendingIds = () => pendingSendsForView(SESSION).map(({ id }) => id);
+
+test("a coalesced projection reconciles each queued owner exactly once, including repeated prompts", async (t) => {
 	installWindow(t);
-	t.mock.timers.enable({ apis: ["setTimeout"] });
+	const hook = await mountHook(t);
+	const channel = subscribers[0];
+	await hook.push(channel, snapshot("e1", 1, "running"));
+	const rows = [{ kind: "user", id: "old", text: "repeat" }];
+	await hook.push(channel, runner(2, true, rows));
+	enqueue("one", "repeat");
+	enqueue("two", "different");
+	enqueue("three", "repeat");
+	await hook.push(channel, runner(3, true, rows));
+	assert.deepEqual(
+		pendingIds(),
+		["one", "two", "three"],
+		"an old equal prompt is not a receipt",
+	);
+	rows.push(
+		{ kind: "user", id: "a", text: "repeat" },
+		{ kind: "user", id: "b", text: "different" },
+	);
+	await hook.push(channel, runner(4, true, rows));
+	assert.deepEqual(pendingIds(), ["three"]);
+	await hook.push(channel, runner(5, false, rows, { queued_count: 0 }));
+	assert.deepEqual(
+		pendingIds(),
+		["three"],
+		"an idle edge cannot consume a later prompt",
+	);
+	rows.push({ kind: "user", id: "c", text: "repeat" });
+	await hook.push(channel, runner(6, false, rows, { queued_count: 0 }));
+	assert.deepEqual(pendingIds(), []);
+	assert.equal(hook.latest().turnRunning, false);
+	assert.deepEqual(
+		hook.latest().handle.transcript.records.map((m) => m.id),
+		["old", "a", "b", "c"],
+	);
+});
+
+test("one full projection can reconcile a cold start and all its steers", async (t) => {
+	installWindow(t);
+	const ids = ["one", "two", "three"];
+	for (const id of ids) enqueue(id);
 	const hook = await mountHook(t);
 	await hook.push(subscribers[0], snapshot("cold", 1, "provisioning"));
+	await hook.push(subscribers[0], statusFrame("cold", 2, "running"));
+	await hook.push(subscribers[1], snapshot("e1", 1, "running"));
+	const rows = ids.map((text) => ({
+		id: `server-${text}`,
+		kind: "user",
+		text,
+	}));
+	await hook.push(subscribers[1], runner(2, true, rows));
+	assert.deepEqual(pendingIds(), []);
+	assert.deepEqual(
+		hook.latest().handle.transcript.records.map((m) => m.id),
+		rows.map((m) => m.id),
+	);
+	await hook.push(subscribers[1], runner(3, false, rows, { queued_count: 0 }));
+	assert.equal(hook.latest().turnRunning, false);
+});
+
+for (const code of ["relay_not_ready", "conflict"]) {
+	test(`cold interrupt reports ${code} and only retries on a new press`, async (t) => {
+		installWindow(t);
+		t.mock.timers.enable({ apis: ["setTimeout"] });
+		enqueue("first");
+		const hook = await mountHook(t);
+		await hook.push(subscribers[0], snapshot("cold", 1, "provisioning"));
+		const requests = [];
+		window.api.desktop.request = async (req) => {
+			requests.push(req);
+			if (requests.length === 1)
+				return { status: 409, body: { error: { code } } };
+			return { status: 200, body: { status: "hibernating" } };
+		};
+		await act(async () => {
+			hook.latest().onStop();
+			hook.latest().onStop();
+		});
+		assert.equal(hook.latest().stopUnconfirmed, true);
+		assert.equal(hook.latest().stopPending, false);
+		assert.deepEqual(pendingIds(), ["first"]);
+		await act(async () => t.mock.timers.tick(60_000));
+		assert.deepEqual(requests, [
+			{ op: "cloud_sessions.stop", sessionId: BARE, mode: "interrupt" },
+		]);
+		await act(async () => hook.latest().onStop());
+		assert.deepEqual(
+			requests.map((r) => r.mode),
+			["interrupt", "interrupt"],
+		);
+		assert.equal(hook.latest().stopUnconfirmed, false);
+		assert.equal(hook.latest().turnRunning, false);
+		assert.deepEqual(pendingIds(), []);
+		await hook.push(subscribers[0], statusFrame("cold", 2, "hibernated"));
+		assert.equal(hook.latest().turnRunning, false);
+	});
+}
+
+test("early Stop followed by the first idle runner projection stays settled across stale busy snapshots", async (t) => {
+	installWindow(t);
+	t.mock.timers.enable({ apis: ["setTimeout"] });
+	enqueue("first");
+	const hook = await mountHook(t);
+	const channel = subscribers[0];
+	const busySnapshot = (epoch, status) =>
+		frame(epoch, 1, {
+			type: "snapshot",
+			session: SUMMARY(status),
+			turn_running: true,
+		});
+	await hook.push(channel, busySnapshot("e1", "provisioning"));
 	const requests = [];
 	window.api.desktop.request = async (req) => {
-		requests.push(req.mode);
-		assert.equal(req.op, "cloud_sessions.stop");
-		assert.equal(req.sessionId, BARE);
-		if (requests.length === 1)
-			return { status: 409, body: { error: { code: "relay_not_ready" } } };
-		return {
-			status: 200,
-			body: {
-				status: req.mode === "interrupt" ? "provisioning" : "hibernating",
-			},
-		};
+		requests.push(req);
+		return { status: 200, body: { status: "running" } };
 	};
-	await act(async () => {
-		hook.latest().onStop();
-		hook.latest().onStop();
-	});
+	await act(async () => hook.latest().onStop());
 	assert.equal(hook.latest().stopPending, true);
-	await act(async () => t.mock.timers.tick(1_000));
-	assert.deepEqual(requests, ["interrupt", "interrupt", "hibernate"]);
+	await hook.push(
+		channel,
+		frame("e1", 2, {
+			type: "projection",
+			session: SUMMARY("running"),
+			projection: {
+				streaming: false,
+				messages: [{ id: "runner", kind: "user", text: "first" }],
+			},
+		}),
+	);
 	assert.equal(hook.latest().turnRunning, false);
+	assert.equal(hook.latest().starting, false);
 	assert.equal(hook.latest().stopPending, false);
-	assert.equal(hook.latest().stopUnconfirmed, false);
+	assert.deepEqual(pendingIds(), []);
+	await act(async () => t.mock.timers.tick(3_000));
+	assert.equal(
+		subscribers.length,
+		1,
+		"an already attached runner must not be replaced",
+	);
+	assert.deepEqual(
+		requests.map((r) => r.mode),
+		["interrupt"],
+	);
+	await hook.push(channel, busySnapshot("e2", "running"));
+	assert.equal(hook.latest().turnRunning, false);
+	await hook.push(channel, statusFrame("e2", 2, "running"));
+	assert.equal(hook.latest().turnRunning, false);
+});
+
+for (const status of ["running", "hibernating", "provisioning"]) {
+	test(`acknowledged ${status} Stop retires every send at the press and preserves later sends`, async (t) => {
+		installWindow(t);
+		enqueue("one", "repeat");
+		enqueue("two", "repeat");
+		enqueue("three");
+		const hook = await mountHook(t);
+		await hook.push(subscribers[0], snapshot("e1", 1, "provisioning"));
+		const response = Promise.withResolvers();
+		const requests = [];
+		window.api.desktop.request = (req) => {
+			requests.push(req);
+			return response.promise;
+		};
+		await act(async () => hook.latest().onStop());
+		assert.equal(hook.latest().stopPending, true);
+		if (status === "running")
+			await hook.push(subscribers[0], runner(2, false, []));
+		enqueue("four");
+		await act(async () => response.resolve({ status: 200, body: { status } }));
+		assert.deepEqual(
+			requests.map((r) => r.mode),
+			["interrupt"],
+		);
+		assert.deepEqual(pendingIds(), ["four"]);
+		assert.equal(hook.latest().turnRunning, true);
+		assert.equal(hook.latest().stopPending, false);
+		assert.deepEqual(
+			hook.latest().handle.transcript.records.map((m) => m.id),
+			["four"],
+		);
+		if (status === "hibernating")
+			await hook.push(subscribers[0], statusFrame("e1", 2, "hibernated"));
+		assert.deepEqual(pendingIds(), ["four"]);
+	});
+}
+
+test("a queue-only interrupt leaves the VM booting without retaining a wait or hibernating it", async (t) => {
+	installWindow(t);
+	enqueue("one");
+	const hook = await mountHook(t);
+	await hook.push(subscribers[0], snapshot("e1", 1, "provisioning"));
+	const requests = [];
+	window.api.desktop.request = async (req) => {
+		requests.push(req);
+		return { status: 200, body: { status: "provisioning" } };
+	};
+	await act(async () => hook.latest().onStop());
+	await hook.push(subscribers[0], statusFrame("e1", 2, "provisioning"));
+	assert.deepEqual(
+		requests.map((r) => r.mode),
+		["interrupt"],
+	);
+	assert.equal(hook.latest().turnRunning, false);
+	assert.equal(hook.latest().starting, false);
+	assert.equal(hook.latest().stopPending, false);
 });
 
 test("active stop refuses false success on HTTP errors; a late failure cannot override an idle frame", async (t) => {

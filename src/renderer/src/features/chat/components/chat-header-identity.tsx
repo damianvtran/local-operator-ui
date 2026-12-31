@@ -845,7 +845,8 @@ export const ChatHeaderIdentity: FC<IdentityProps> = (props) => {
 				type="button"
 				className={cn(
 					props.variant === "overview-row" ? OVERVIEW_ROW_TRIGGER : TRIGGER_BOX,
-					"disabled:cursor-default",
+					"min-h-6 disabled:cursor-default",
+					props.variant !== "overview-row" && "max-w-[26ch]",
 				)}
 				onClick={open}
 				disabled={!open || busy}

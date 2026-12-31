@@ -14,7 +14,6 @@ import {
 	useEffect,
 	useLayoutEffect,
 	useMemo,
-	useRef,
 	useState,
 } from "react";
 import { providerBrandLabel } from "../chat/pickers/destination-pickers";
@@ -22,18 +21,19 @@ import { PickerHost, type PickerOption } from "../chat/pickers/picker-host";
 import { effortDisplay } from "../chat/session-status/session-model";
 import {
 	type CloudDuration,
+	type CloudPick,
+	type CloudSelection,
 	advanceCloudDuration,
 	cloudComposerFrontend,
 	cloudSettings,
+	cloudTeamOptions,
+	queueCloudPick,
+	settleCloudPick,
 } from "./cloud-composer";
 import { cloudCall } from "./remote-compute-store";
 
-type Choice = "model" | "effort" | "team";
+type Choice = CloudSelection["kind"];
 type Picker = { kind: Choice; sessionId: string; anchor?: HTMLElement };
-type Change =
-	| { provider: string; modelId: string }
-	| { effort: string }
-	| { team: string; teamSource?: "local" };
 const emptyDuration: CloudDuration = { banked: 0, startedAt: null };
 
 /** Only the turn edges need to repaint the clock. Token frames reuse its anchor. */
@@ -69,10 +69,11 @@ export function useCloudComposer(
 	const bare = sessionId ? cloudUpstreamSessionId(sessionId) : null;
 	const running = Boolean(bare && summary?.status === "running");
 	const [picker, setPicker] = useState<Picker | null>(null);
-	const [pending, setPending] = useState<{
-		sessionId: string;
-		change: Change;
-	} | null>(null);
+	const [queue, setQueue] = useState<CloudPick[]>([]);
+	const pending = queue[0];
+	const liveQueue = running && pending?.sessionId === sessionId ? queue : [];
+	const modelPick = liveQueue.find((item) => item.kind === "model")?.change;
+	const effortPick = liveQueue.find((item) => item.kind === "effort")?.change;
 	const active = picker?.sessionId === sessionId && running ? picker : null;
 	const query = useQuery({
 		queryKey: ["desktop", "cloud-settings", sessionId],
@@ -106,8 +107,21 @@ export function useCloudComposer(
 		[sessionId, summary, projection, duration, query.data],
 	);
 	const selected = frontend?.selected_model;
-	const efforts = selected?.reasoning_efforts;
+	const targetEfforts =
+		modelPick &&
+		query.data?.models.find(
+			(model) =>
+				model.provider === modelPick.provider &&
+				model.modelId === modelPick.modelId,
+		)?.efforts;
+	const efforts = targetEfforts?.length
+		? targetEfforts
+		: selected?.reasoning_efforts;
 	const team = frontend?.active_team;
+	const teams = useMemo(() => {
+		void locale;
+		return cloudTeamOptions(query.data?.teams ?? [], team);
+	}, [query.data?.teams, team, locale]);
 	const current = pending?.sessionId === sessionId ? pending?.change : null;
 	const open = useCallback(
 		(kind: Choice, anchor?: HTMLElement) => {
@@ -132,7 +146,6 @@ export function useCloudComposer(
 	const close = () => setPicker(null);
 	// A successful PATCH acknowledges routing, not application. Only the
 	// runner's projection changes current marks or clears the pending paint.
-	const request = useRef<typeof pending>(null);
 	const confirmed =
 		current &&
 		("modelId" in current
@@ -146,27 +159,39 @@ export function useCloudComposer(
 	}, [picker, active]);
 	useEffect(() => {
 		if (!pending) return;
-		if (confirmed || !running || sessionId !== pending.sessionId) {
-			// The team now exists remotely. Refresh before it can be selected
-			// again under the old local origin.
-			if (confirmed && "teamSource" in pending.change) void query.refetch();
-			request.current = null;
-			setPending(null);
+		if (!running || !bare || sessionId !== pending.sessionId) {
+			setQueue([]);
 			return;
 		}
-		const timeout = setTimeout(() => {
-			request.current = null;
-			setPending(null);
+		if (confirmed) {
+			// A confirmed local team now exists on the runner.
+			if ("teamSource" in pending.change) void query.refetch();
+			setQueue((prev) => settleCloudPick(prev, pending, true));
+			return;
+		}
+		// Only this queue head can post. Appending another choice preserves
+		// its identity, so fast clicks and token frames cannot replay a write.
+		let disposed = false;
+		const reject = () => {
+			if (disposed) return;
+			disposed = true;
+			setQueue((prev) => settleCloudPick(prev, pending, false));
 			showErrorToast(t("ui.chat.settings_intents.row_failed"));
-		}, 15000);
-		return () => clearTimeout(timeout);
-	}, [confirmed, running, sessionId, pending, query.refetch]);
-	useEffect(
-		() => () => {
-			request.current = null;
-		},
-		[],
-	);
+		};
+		const timeout = setTimeout(reject, 15000);
+		void cloudCall<{ ok: boolean }>({
+			op: "cloud_sessions.set_settings",
+			sessionId: bare,
+			requestId: pending.requestId,
+			...pending.change,
+		}).then((response) => {
+			if (response?.ok !== true) reject();
+		}, reject);
+		return () => {
+			disposed = true;
+			clearTimeout(timeout);
+		};
+	}, [pending, confirmed, running, bare, sessionId, query.refetch]);
 	const { options, providers } = useMemo(() => {
 		void locale;
 		const options: PickerOption[] = [];
@@ -204,18 +229,7 @@ export function useCloudComposer(
 					value: "",
 					label: t("ui.chat.header_identity.no_team"),
 				});
-			for (const row of query.data?.teams ?? [])
-				options.push({
-					value: row.name,
-					label: row.label,
-					description: row.description,
-					meta:
-						row.source === "local"
-							? t("ui.chat.device.label.this_device")
-							: t("ui.chat.cloud_session.row.name"),
-					current: row.name === team,
-					keywords: [row.name],
-				});
+			options.push(...teams);
 		}
 		return {
 			options,
@@ -224,48 +238,44 @@ export function useCloudComposer(
 				label: providerBrandLabel(id),
 			})),
 		};
-	}, [active, query.data, selected, efforts, team, locale]);
-	const pick = async (value: string) => {
+	}, [active, query.data, selected, efforts, team, teams, locale]);
+	const pick = (value: string) => {
 		const option = options.find((row) => row.value === value);
-		if (!bare || !active || request.current || !option) return;
+		if (!bare || !active || !option) return;
 		close();
-		if (option.current) return;
-		let change: Change;
+		if (option.current && !(active.kind === "effort" && modelPick)) return;
+		let selection: CloudSelection;
 		if (active.kind === "team") {
 			const source = query.data?.teams.find(
 				(row) => row.name === value,
 			)?.source;
 			// Only the deliberate, origin-labelled local picker choice carries
 			// this signal. Neither detach nor opening the picker transfers data.
-			change =
-				source === "local"
-					? { team: value, teamSource: "local" }
-					: { team: value };
-		} else if (active.kind === "effort") change = { effort: value };
+			selection = {
+				kind: "team",
+				change:
+					source === "local"
+						? { team: value, teamSource: "local" }
+						: { team: value },
+			};
+		} else if (active.kind === "effort")
+			selection = { kind: "effort", change: { effort: value } };
 		else {
 			const model = query.data?.models.find(
 				(candidate) => candidate.selector === value,
 			);
 			if (!model) return;
-			change = { provider: model.provider, modelId: model.modelId };
+			selection = {
+				kind: "model",
+				change: { provider: model.provider, modelId: model.modelId },
+			};
 		}
-		const job = { sessionId: active.sessionId, change };
-		request.current = job;
-		setPending(job);
-		try {
-			const response = await cloudCall<{ ok: boolean }>({
-				op: "cloud_sessions.set_settings",
-				sessionId: bare,
-				requestId: crypto.randomUUID(),
-				...change,
-			});
-			if (response?.ok !== true) throw new Error();
-		} catch {
-			if (request.current !== job) return;
-			request.current = null;
-			setPending(null);
-			showErrorToast(t("ui.chat.settings_intents.row_failed"));
-		}
+		const job = {
+			...selection,
+			sessionId: active.sessionId,
+			requestId: crypto.randomUUID(),
+		};
+		setQueue((prev) => queueCloudPick(prev, job));
 	};
 	const kind = active?.kind;
 	const loading = kind !== "effort" && query.isLoading;
@@ -277,12 +287,12 @@ export function useCloudComposer(
 		cost: summary?.cost,
 		onCommand: running ? onCommand : undefined,
 		openTeam: running ? openTeam : undefined,
-		pendingTeam: Boolean(current && "team" in current),
-		pendingModel:
-			current && "modelId" in current
-				? { provider: current.provider, model_id: current.modelId }
-				: null,
-		pendingEffort: current && "effort" in current ? current.effort : null,
+		activeTeamLabel: teams.find((row) => row.current)?.label || team,
+		pendingTeam: liveQueue.some((item) => item.kind === "team"),
+		pendingModel: modelPick
+			? { provider: modelPick.provider, model_id: modelPick.modelId }
+			: null,
+		pendingEffort: effortPick?.effort ?? null,
 		picker:
 			active && kind ? (
 				<PickerHost
@@ -328,7 +338,7 @@ export function useCloudComposer(
 										"ui.chat.pickers.destination_pickers.no_models_are_signed_in_yet",
 									)
 					}
-					busy={Boolean(current)}
+					busy={liveQueue.some((item) => item.kind === kind)}
 					onPick={pick}
 				/>
 			) : null,
