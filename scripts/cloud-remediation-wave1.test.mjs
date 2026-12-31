@@ -34,6 +34,7 @@ const bundle = await build({
 		contents: [
 			'export { parseCloudHistoryPage, applyCloudHistoryPageToState, applyCloudSseFrameToState, CloudSseByteDecoder, createCloudTranscriptState, acceptCloudStreamVersion } from "./src/renderer/src/features/remote-compute/cloud-transcript-stream";',
 			'export { applyHistoryPage, EMPTY_TRANSCRIPT } from "./src/renderer/src/features/chat/canonical/transcript-reducer";',
+			'export { seedPendingSends, discardPendingSends } from "./src/renderer/src/shared/hooks/use-canonical-session";',
 			'export { CloudRefusal, cloudRefusalFacts, normalizeCloudSession } from "./src/renderer/src/shared/cloud-types";',
 			'export { cloudRefusalView, cloudSessionBannerModel, uploadFailureBody, uploadItemStatusLabel, normalizePublicRepoUrl } from "./src/renderer/src/features/remote-compute/cloud-compute-model";',
 			'export { admitChatDraft, useCanonicalSessionsStore, cloudRefusalKey, cloudUploadFlowTiming, cancelCloudUploadAdmission } from "./src/renderer/src/shared/store/canonical-sessions-store";',
@@ -370,8 +371,45 @@ test("cloud settings are one typed owner-scoped runner command, with no local pr
 	}
 });
 
+// Capture exactly what a newly bound pane can render on the FIRST store
+// notification. Reading after admission alone would miss a blank frame
+// between create and the pending user row moving off the draft.
+async function admitWithOpeningEcho(key, text) {
+	const store = m.useCanonicalSessionsStore;
+	const requestId = store.getState().drafts[key].admissionRequestId;
+	const rows = (identity) =>
+		m
+			.seedPendingSends(identity, m.EMPTY_TRANSCRIPT)
+			.records.map(({ kind, id, text }) => ({ kind, id, text }));
+	const expected = [{ kind: "user", id: requestId, text }];
+	let firstBound;
+	let boundId;
+	const unsubscribe = store.subscribe((state) => {
+		const id = state.drafts[key]?.sessionId;
+		if (id && !boundId) {
+			boundId = id;
+			firstBound = rows(id);
+		}
+	});
+	try {
+		const admission = m.admitChatDraft(key, sendInput(text));
+		const atPress = rows(key);
+		const id = await admission;
+		assert.deepEqual(atPress, expected, "visible while create is outstanding");
+		assert.equal(boundId, id);
+		assert.deepEqual(firstBound, expected, "first render under the cloud id");
+		assert.deepEqual(rows(id), expected, "one prompt through startup");
+		assert.deepEqual(rows(key), []);
+		return id;
+	} finally {
+		unsubscribe();
+		m.discardPendingSends(key);
+		if (boundId) m.discardPendingSends(boundId);
+	}
+}
+
 test("a new text-only cloud turn is named and queued once, in the create request", async () => {
-	const key = "draft-create-with-prompt";
+	const key = "draft:create-with-prompt";
 	seedCloudDraft(key);
 	const draft = m.useCanonicalSessionsStore.getState().drafts[key];
 	const writes = [];
@@ -390,10 +428,7 @@ test("a new text-only cloud turn is named and queued once, in the create request
 		return { status: 200, body: { sessions: [], has_more: false } };
 	};
 	const prompt = "Review   the\nstartup trace";
-	assert.equal(
-		await m.admitChatDraft(key, sendInput(prompt)),
-		"cloud:cs_first",
-	);
+	assert.equal(await admitWithOpeningEcho(key, prompt), "cloud:cs_first");
 	assert.equal(
 		writes.length,
 		1,
@@ -413,7 +448,7 @@ test("a new text-only cloud turn is named and queued once, in the create request
 // ---------------------------------------------------------------- B2 + B3
 
 test("B2/B3: bare _ok create binds session, waits for running, uploads all files BEFORE single steer", async () => {
-	const key = "draft-b2b3-happy";
+	const key = "draft:b2b3-happy";
 	seedCloudDraft(key);
 	m.clearQueuedCloudUploads(key);
 	const initialAdmissionId =
@@ -496,10 +531,7 @@ test("B2/B3: bare _ok create binds session, waits for running, uploads all files
 		return { status: 200, body: { sessions: [], has_more: false } };
 	};
 
-	const result = await m.admitChatDraft(
-		key,
-		sendInput("Hello cloud with files"),
-	);
+	const result = await admitWithOpeningEcho(key, "Hello cloud with files");
 	assert.equal(result, "cloud:cs_b2happy");
 	assert.equal(ops[0], "create");
 	assert.equal(ops.filter((o) => o === "steer").length, 1);
@@ -514,8 +546,14 @@ test("B2/B3: bare _ok create binds session, waits for running, uploads all files
 	assert.equal(m.cloudUploadItems(key).length, 0);
 });
 
-test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and retries uploads + steer without re-creating VM", async () => {
-	const key = "draft-b3-retry";
+test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and retries uploads + steer without re-creating VM", async (t) => {
+	const key = "draft:b3-retry";
+	const session = "cloud:cs_b3retry";
+	const rows = () =>
+		m
+			.seedPendingSends(session, m.EMPTY_TRANSCRIPT)
+			.records.map((row) => row.text);
+	t.after(() => m.discardPendingSends(session));
 	seedCloudDraft(key);
 	m.clearQueuedCloudUploads(key);
 	m.stageCloudUploadFiles(key, [
@@ -527,6 +565,7 @@ test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and 
 	let steerCalls = 0;
 	let failUpload = true;
 	const steerBodies = [];
+	const firstUploadRows = [];
 
 	currentHandler = async (req) => {
 		if (req.method === "POST" && req.url === "/v1/desktop/cloud-sessions") {
@@ -546,6 +585,7 @@ test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and 
 			req.method === "POST" &&
 			req.url === "/v1/desktop/cloud-sessions/cs_b3retry/files/upload"
 		) {
+			if (failUpload) firstUploadRows.push(rows());
 			if (req.body.path === "uploads/second.txt" && failUpload) {
 				return {
 					status: 503,
@@ -579,6 +619,11 @@ test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and 
 
 	const r1 = await m.admitChatDraft(key, sendInput("Retry upload prompt"));
 	assert.equal(r1, null);
+	assert.deepEqual(firstUploadRows, [
+		["Retry upload prompt"],
+		["Retry upload prompt"],
+	]);
+	assert.deepEqual(rows(), [], "a failed upload leaves no phantom send");
 	assert.equal(createCalls, 1);
 	assert.equal(steerCalls, 0, "no prompt steer while an upload failed");
 	assert.equal(
@@ -587,6 +632,7 @@ test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and 
 		"created session id stays bound on draft after upload failure",
 	);
 	const storeAfterFail = m.useCanonicalSessionsStore.getState();
+	assert.equal(storeAfterFail.drafts[key].submittedText, "Retry upload prompt");
 	const serializedRefusals = JSON.stringify(storeAfterFail.cloudRefusals);
 	assert.ok(!serializedRefusals.includes("LEAKY_BACKEND_UPLOAD_SECRET"));
 	const itemsAfterFail = m.cloudUploadItems(key);
@@ -599,6 +645,11 @@ test("B3: failed upload strands nothing, keeps draft bound, sends NO steer, and 
 	failUpload = false;
 	const r2 = await m.admitChatDraft(key, sendInput("Retry upload prompt"));
 	assert.equal(r2, "cloud:cs_b3retry");
+	assert.deepEqual(
+		rows(),
+		["Retry upload prompt"],
+		"retry restores only one prompt",
+	);
 	assert.equal(createCalls, 1, "retry must NOT create a second VM");
 	assert.equal(steerCalls, 1, "steer runs once after retry drain succeeds");
 	assert.equal(steerBodies.length, 1);

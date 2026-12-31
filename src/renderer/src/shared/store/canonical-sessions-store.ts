@@ -4477,19 +4477,11 @@ export async function admitChatDraft(
 					useCanonicalSessionsStore.getState().error ??
 						t("ui.common.errors.chat_start_simple"),
 				);
-			store.updateDraft(key, { sessionId: id });
-			/*
-			 * THE RE-KEY RIDES THE SAME SYNCHRONOUS BLOCK as the id's own patch,
-			 * and that is a requirement rather than tidiness: the panel keyed on the
-			 * new id mounts on the commit that follows this block, and its first
-			 * frame is seeded from the registry (`seedPendingSends`). Re-keyed after
-			 * an await - or in an effect - the replacement panel would paint an
-			 * empty transcript for a frame and then receive the row through the
-			 * drain, which is the flash the design's J1/J2 forbid. `movePendingSendIdentity`
-			 * is therefore called only from here, between the patch and anything
-			 * that can await.
-			 */
+			// A store subscriber can mount the bound pane synchronously. Move
+			// the user row first so even that first render seeds the same turn,
+			// including while a cloud workspace is still waiting for uploads.
 			if (paintIdentity) movePendingSendIdentity(paintIdentity, id);
+			store.updateDraft(key, { sessionId: id });
 			/*
 			 * PREWARM THE NEW SESSION'S `/events` STREAM IMMEDIATELY ON COLD /
 			 * UNADOPTED CREATE (Fix U4): when `id === liveDraft.warmId`, the pane's
@@ -7894,17 +7886,10 @@ async function createCloudSessionForDraft(
 			session_id: rawSid,
 			compute_mode: mode,
 		}) ?? fallbackSummary;
-	const canonicalId = summary.canonicalId;
-	// Bind the session on the draft IMMEDIATELY after create resolves (before the
-	// cold-start readiness poll or any upload). If an upload later fails, the draft
-	// still points at the live billing session instead of orphaning it (B3).
+	// The caller binds this id once, together with the pending user row,
+	// before waiting for readiness or uploading. A retry keeps that session.
 	useCanonicalSessionsStore.getState().settleCloudCatalogue([summary]);
-	useCanonicalSessionsStore
-		.getState()
-		.updateDraft(draft.key, { sessionId: canonicalId });
-	// Return now so the draft identity and pending echo move together.
-	// The send path drains any staged uploads before it issues the first steer.
-	return canonicalId;
+	return summary.canonicalId;
 }
 
 function fallbackSummaryWireFields(summary: CloudSessionSummary) {

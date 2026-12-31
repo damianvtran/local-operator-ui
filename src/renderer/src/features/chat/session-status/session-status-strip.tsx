@@ -27,6 +27,7 @@ import type {
 	CanonicalFrontendState,
 	CanonicalModel,
 } from "../../../../../shared/desktop-session-contract";
+import { workingActivityText } from "../canonical/working-line-copy";
 import type { SlashCommandInvocation } from "../components/slash-submit";
 import type {
 	DraftPickerDestination,
@@ -1159,7 +1160,7 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	const sessionDispatch = draft ? undefined : onCommand;
 	const cloudStartingNote =
 		cloudStarting && !sessionDispatch
-			? t("ui.chat.cloud_session.starting.title")
+			? workingActivityText({ kind: "starting_cloud" })
 			: undefined;
 	const draftOpen = draft ? onOpenDraftPicker : undefined;
 

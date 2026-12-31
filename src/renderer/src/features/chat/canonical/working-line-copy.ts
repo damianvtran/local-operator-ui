@@ -31,8 +31,12 @@ export const workingActivityText = (activity: WorkingActivity): string => {
 			return t("ui.chat.canonical.working_line.responding");
 		case "waiting_for_agent":
 			return t("ui.chat.canonical.working_line.waiting_for_agent");
-		case "starting_cloud":
-			return t("ui.chat.cloud_session.starting.title");
+		case "starting_cloud": {
+			// The original title marks progress with an ellipsis. In the
+			// transcript the running clock already does that job.
+			const title = t("ui.chat.cloud_session.starting.title");
+			return title.endsWith("…") ? title.slice(0, -1).trimEnd() : title;
+		}
 		case "starting_session":
 			return t("ui.chat.canonical.working_line.starting_session");
 		case "compacting":
