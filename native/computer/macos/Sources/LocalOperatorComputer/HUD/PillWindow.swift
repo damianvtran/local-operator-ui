@@ -39,6 +39,18 @@ public final class PillPanel: NSPanel {
 
     public var onEscape: (() -> Void)?
 
+    public override func sendEvent(_ event: NSEvent) {
+        guard !HUDPointerPassThrough.isAgentPointer(event) else { return }
+        super.sendEvent(event)
+    }
+
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        // A system-wide AX probe can re-enter this method off-main if
+        // WindowServer still sees a panel that has just become transparent.
+        guard Thread.isMainThread, !MainActor.assumeIsolated({ ignoresMouseEvents }) else { return nil }
+        return super.accessibilityHitTest(point)
+    }
+
     public init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -48,6 +60,9 @@ public final class PillPanel: NSPanel {
         )
         isOpaque = false
         backgroundColor = .clear
+        // Also exclude the interactive HUD on legacy capture paths. ScreenCaptureKit
+        // uses the companion process exclusion in ScreenCaptureEngine.
+        sharingType = .none
         hasShadow = true
         level = .floating
         isMovable = false

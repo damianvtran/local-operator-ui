@@ -1,6 +1,7 @@
 import AppKit
 import CoreGraphics
 import Foundation
+import QuartzCore
 
 /// Pure coordinate conversion and overlap helpers for temporarily passing synthetic agent pointer
 /// events through floating companion HUD panels (`PillPanel`, `ResponseCardPanel`) when a target
@@ -53,80 +54,122 @@ public enum HUDPointerPassThrough {
             point.x.isFinite && point.y.isFinite && hitBounds.contains(point)
         }
     }
+
+    /// If WindowServer already queued an event for this window, changing hit testing
+    /// cannot retarget it. Never interpret one of our own late packets as a human
+    /// pressing Stop/mute/dismiss, and never replay it at a now-unverified target.
+    static func isAgentPointer(_ event: NSEvent) -> Bool {
+        switch event.type {
+        case .mouseMoved, .scrollWheel, .leftMouseDown, .leftMouseUp, .leftMouseDragged,
+             .rightMouseDown, .rightMouseUp, .rightMouseDragged,
+             .otherMouseDown, .otherMouseUp, .otherMouseDragged:
+            return event.cgEvent?.getIntegerValueField(.eventSourceUserData) == PhysicalInputMonitor.syntheticEventTag
+        default:
+            return false
+        }
+    }
 }
 
-/// MainActor-isolated reference-counted coordinator that temporarily toggles
-/// `panel.ignoresMouseEvents = true` ONLY on visible HUD panels overlapped by a synthetic pointer
-/// burst, keeping the HUD visually visible (zero flicker) and deterministically restoring each
-/// panel's original `ignoresMouseEvents` value when the burst completes or cancels.
+/// Keep the floating surfaces pinned and ordered while the target underneath is
+/// briefly exposed. Retain the actual target points until delivery: a response
+/// card can expand into a queued click *after* the initial overlap check.
 @MainActor
 public final class HUDPointerPassThroughState {
     private struct ActiveEntry {
         weak var panel: NSPanel?
         let originalIgnoresMouseEvents: Bool
-        var depth: Int
+        let originalAlpha: CGFloat
     }
 
     private var activeEntries: [ObjectIdentifier: ActiveEntry] = [:]
+    private var bursts: [UUID: [CGPoint]] = [:]
+    private let primaryDisplayHeight: () -> CGFloat
 
-    public init() {}
+    typealias Scheduler = @Sendable (Int, @escaping @MainActor @Sendable () -> Void) -> Void
+    private let schedule: Scheduler
 
-    /// Temporarily marks every visible panel in `panels` whose frame overlaps at least one point
-    /// in `quartzPoints` as `ignoresMouseEvents = true`. Returns the acquired panel identifiers
-    /// (empty if none overlapped) so `end(ids:)` restores them cleanly.
-    public func begin(
-        forQuartzPoints quartzPoints: [CGPoint],
-        panels: [NSPanel],
-        primaryDisplayHeight: CGFloat
-    ) -> [ObjectIdentifier] {
-        guard !quartzPoints.isEmpty, !panels.isEmpty else { return [] }
-        var acquired: [ObjectIdentifier] = []
-        for panel in panels {
-            guard panel.isVisible else { continue }
-            guard HUDPointerPassThrough.anyPoint(
-                quartzPoints,
-                overlapsAppKitFrame: panel.frame,
-                primaryDisplayHeight: primaryDisplayHeight
-            ) else {
-                continue
-            }
-            let id = ObjectIdentifier(panel)
-            if var existing = activeEntries[id] {
-                existing.depth += 1
-                activeEntries[id] = existing
-            } else {
-                activeEntries[id] = ActiveEntry(
-                    panel: panel,
-                    originalIgnoresMouseEvents: panel.ignoresMouseEvents,
-                    depth: 1
-                )
-                if !panel.ignoresMouseEvents {
-                    panel.ignoresMouseEvents = true
-                }
-            }
-            acquired.append(id)
+    init(
+        primaryDisplayHeight: @escaping () -> CGFloat = {
+            NSScreen.screens.first?.frame.height ?? CGDisplayBounds(CGMainDisplayID()).height
+        },
+        schedule: @escaping Scheduler = { ms, restore in
+            DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(ms), execute: restore)
         }
-        return acquired
+    ) {
+        self.primaryDisplayHeight = primaryDisplayHeight
+        self.schedule = schedule
     }
 
-    /// Releases previously acquired panel pass-through tokens, restoring each panel's original
-    /// `ignoresMouseEvents` flag once its active reference depth reaches zero.
-    public func end(ids: [ObjectIdentifier]) {
-        for id in ids {
-            guard var entry = activeEntries[id] else { continue }
-            entry.depth -= 1
-            if entry.depth <= 0 {
-                activeEntries.removeValue(forKey: id)
-                if let panel = entry.panel {
-                    panel.ignoresMouseEvents = entry.originalIgnoresMouseEvents
-                }
-            } else {
-                activeEntries[id] = entry
+    /// AppKit work must finish before the first destination check or event.
+    /// Use the same main-thread handoff for background and main-actor callers.
+    nonisolated static func acquire(
+        for points: [CGPoint],
+        resolve: @escaping @MainActor @Sendable () -> (HUDPointerPassThroughState, [NSPanel])
+    ) -> @Sendable () -> Void {
+        let apply = {
+            MainActor.assumeIsolated {
+                let (state, panels) = resolve()
+                return state.protect(points, visiblePanels: panels)
             }
+        }
+        return Thread.isMainThread ? apply() : DispatchQueue.main.sync(execute: apply)
+    }
+
+    /// CGEvent.post enqueues input. Allow the trailing up/scroll time to route
+    /// even on a busy compositor; this never delays the next action. A burst
+    /// has a unique token so an old cleanup cannot restore over a newer click.
+    func protect(_ points: [CGPoint], visiblePanels: [NSPanel]) -> @Sendable () -> Void {
+        let id = begin(forQuartzPoints: points, visiblePanels: visiblePanels)
+        return { [schedule] in
+            schedule(120) { self.end(id) }
         }
     }
 
-    package var activePanelCountForTesting: Int {
-        activeEntries.count
+    func begin(forQuartzPoints points: [CGPoint], visiblePanels: [NSPanel]) -> UUID {
+        let id = UUID()
+        bursts[id] = points
+        for panel in visiblePanels {
+            panelWillShow(panel)
+        }
+        return id
     }
+
+    /// Called before ordering or resizing a panel as well as before posting.
+    /// Use AppKit's live geometry, including freshly shown windows not yet in
+    /// CGWindowListCopyWindowInfo. Windows outside the burst remain interactive.
+    func panelWillShow(_ panel: NSPanel) {
+        let id = ObjectIdentifier(panel)
+        guard !bursts.isEmpty || activeEntries[id] != nil else { return }
+        let height = primaryDisplayHeight()
+        let overlaps = bursts.values.contains {
+            HUDPointerPassThrough.anyPoint($0, overlapsAppKitFrame: panel.frame, primaryDisplayHeight: height)
+        }
+        if overlaps {
+            guard activeEntries[id] == nil else { return }
+            activeEntries[id] = ActiveEntry(
+                panel: panel,
+                originalIgnoresMouseEvents: panel.ignoresMouseEvents,
+                originalAlpha: panel.alphaValue
+            )
+            panel.ignoresMouseEvents = true
+            panel.alphaValue = 0
+            CATransaction.flush()
+        } else if let entry = activeEntries.removeValue(forKey: id) {
+            panel.alphaValue = entry.originalAlpha
+            panel.ignoresMouseEvents = entry.originalIgnoresMouseEvents
+        }
+    }
+
+    func end(_ id: UUID) {
+        guard bursts.removeValue(forKey: id) != nil else { return }
+        for (key, entry) in activeEntries {
+            if let panel = entry.panel {
+                panelWillShow(panel)
+            } else {
+                activeEntries.removeValue(forKey: key)
+            }
+        }
+    }
+
+    package var activePanelCountForTesting: Int { activeEntries.count }
 }

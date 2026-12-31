@@ -18,6 +18,18 @@ public final class ResponseCardPanel: NSPanel {
     public override var canBecomeKey: Bool { false }
     public override var canBecomeMain: Bool { false }
 
+    public override func sendEvent(_ event: NSEvent) {
+        guard !HUDPointerPassThrough.isAgentPointer(event) else { return }
+        super.sendEvent(event)
+    }
+
+    public override func accessibilityHitTest(_ point: NSPoint) -> Any? {
+        // A system-wide AX probe can re-enter this method off-main if
+        // WindowServer still sees a panel that has just become transparent.
+        guard Thread.isMainThread, !MainActor.assumeIsolated({ ignoresMouseEvents }) else { return nil }
+        return super.accessibilityHitTest(point)
+    }
+
     public init(contentRect: NSRect) {
         super.init(
             contentRect: contentRect,
@@ -27,6 +39,9 @@ public final class ResponseCardPanel: NSPanel {
         )
         isOpaque = false
         backgroundColor = .clear
+        // Also exclude the interactive HUD on legacy capture paths. ScreenCaptureKit
+        // uses the companion process exclusion in ScreenCaptureEngine.
+        sharingType = .none
         hasShadow = true
         level = .floating
         isMovable = false
@@ -405,6 +420,7 @@ public final class ResponseCardController {
     public static let autoDismissDelaySeconds: TimeInterval = 8.0
 
     private var panel: ResponseCardPanel?
+    var onPanelLayout: ((NSPanel) -> Void)?
     private var contentView: ResponseCardContentView?
     nonisolated(unsafe) private var dismissTimer: Timer?
     private var isHovered = false
@@ -502,6 +518,7 @@ public final class ResponseCardController {
         }
 
         contentView?.configure(text: text, step: resolvedStep.step, speaking: speaking)
+        if let panel { onPanelLayout?(panel) }
         // Non-key, non-main: NEVER steal focus on progress or completion!
         if panel?.isVisible != true {
             panel?.orderFrontRegardless()
@@ -539,6 +556,7 @@ public final class ResponseCardController {
         )
         if panel.frame != updated {
             panel.setFrame(updated, display: true)
+            onPanelLayout?(panel)
         }
     }
 
