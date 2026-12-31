@@ -655,7 +655,6 @@ export type CloudSessionBannerModel =
 	| { kind: "none" }
 	| {
 			kind:
-				| "starting"
 				| "reclaiming"
 				| "hibernating"
 				| "sleeping"
@@ -664,42 +663,14 @@ export type CloudSessionBannerModel =
 				| "unsaved"
 				| "stopping";
 			text: string;
-			detail: string | null;
 			ariaBusy: boolean;
 			tone: "neutral" | "warning";
-			showCancelStart: boolean;
 			showTryAgain: boolean;
 			showSwitchFaster: boolean;
 			showRestartCompute: boolean;
 			showStartFromSaved: boolean;
 			fastRate: string | null;
 	  };
-
-/** Elapsed ms formatter: pure helper for starting estimate / overdue lines. */
-export function cloudStartingProgressText(input: {
-	startedAtMs: number;
-	nowMs: number;
-	expectedStartSeconds?: number | null;
-}): string | null {
-	const elapsedSec = Math.max(
-		0,
-		Math.floor((input.nowMs - input.startedAtMs) / 1000),
-	);
-	const eta = input.expectedStartSeconds;
-	if (typeof eta === "number" && eta > 0 && elapsedSec <= eta) {
-		const remaining = Math.max(1, Math.ceil(eta - elapsedSec));
-		return t("ui.chat.cloud_session.starting.estimate", {
-			seconds: String(remaining),
-		});
-	}
-	const threshold = typeof eta === "number" && eta > 0 ? 2 * eta : 90;
-	if (elapsedSec > threshold) {
-		return t("ui.chat.cloud_session.starting.overdue", {
-			seconds: String(elapsedSec),
-		});
-	}
-	return null;
-}
 
 export function cloudSessionBannerModel(
 	summary: Pick<
@@ -720,10 +691,8 @@ export function cloudSessionBannerModel(
 	const fastRate = cloudModeDisplayRate("fast", opts.capacity ?? null, locale);
 	const base = {
 		text: "",
-		detail: null as string | null,
 		ariaBusy: false,
 		tone: "neutral" as "neutral" | "warning",
-		showCancelStart: false,
 		showTryAgain: false,
 		showSwitchFaster: false,
 		showRestartCompute: false,
@@ -732,14 +701,8 @@ export function cloudSessionBannerModel(
 	};
 	switch (summary.status) {
 		case "provisioning":
-			return {
-				...base,
-				kind: "starting",
-				text: t("ui.chat.cloud_session.starting.title"),
-				detail: t("ui.chat.cloud_session.starting.body"),
-				ariaBusy: true,
-				showCancelStart: true,
-			};
+			// Normal start and wake progress belongs to the shared transcript line.
+			return { kind: "none" };
 		case "reclaiming":
 			return {
 				...base,

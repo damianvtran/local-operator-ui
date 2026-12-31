@@ -67,6 +67,8 @@ export type PickerOption = {
 	description?: string;
 	/** Machine-voice trailing detail (a selector, a count, a state). */
 	meta?: string;
+	/** Keep an action's consequence visible at compact widths in every locale. */
+	wrapMeta?: boolean;
 	/** Row is the current selection. */
 	current?: boolean;
 	/** Row cannot be chosen; still listed so the reason is visible. */
@@ -1313,7 +1315,9 @@ export const PickerRow: FC<PickerRowProps> = memo(
 						) : option.meta ? (
 							<span
 								className={cn(
-									"shrink-0 font-mono text-mono-sm tabular-nums",
+									option.wrapMeta
+										? "max-w-[58%] shrink-0 whitespace-normal text-end text-meta [overflow-wrap:anywhere]"
+										: "shrink-0 font-mono text-mono-sm tabular-nums",
 									// The stronger tonal fills still need readable metadata.
 									anchored && !option.disabled
 										? "text-ink-muted"

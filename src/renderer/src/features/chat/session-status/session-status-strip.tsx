@@ -1,3 +1,4 @@
+import type { CloudSessionCost } from "@shared/cloud-types";
 import { Spinner } from "@shared/components/common/spinner";
 import { Tooltip } from "@shared/components/ui";
 import { t } from "@shared/i18n";
@@ -35,7 +36,11 @@ import { ContextWheel } from "./context-wheel";
 import { type DraftDictation, dictationCost } from "./dictation-cost";
 import type { ContextReading } from "./session-context";
 import { contextReading, contextTooltipLines } from "./session-context";
-import { type SessionCostInput, sessionCost } from "./session-cost";
+import {
+	type SessionCostInput,
+	sessionCost,
+	withCloudCompute,
+} from "./session-cost";
 import { SessionCostPopover } from "./session-cost-popover";
 import {
 	type DurationReading,
@@ -338,6 +343,9 @@ export type SessionStatusStripProps = {
 	 * fallback to legacy for a malformed or future-version object.
 	 */
 	costChannels?: boolean;
+	cloudCompute?: CloudSessionCost | null;
+	/** A provisioning workspace can have a model before pickers are available. */
+	cloudStarting?: boolean;
 	/** Only the composer knows when the live catalogue actually offers /usage. */
 	usageAvailable?: boolean;
 	/** A local receipt can precede both the draft preview and the first snapshot. */
@@ -1121,6 +1129,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	draftResolution,
 	controlsThirdBox = false,
 	costChannels = false,
+	cloudCompute,
+	cloudStarting = false,
 	usageAvailable = true,
 	draftTakes,
 	onViewDraftUsage,
@@ -1147,6 +1157,10 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 	 * callback rather than a dispatcher handed to the whole cluster.
 	 */
 	const sessionDispatch = draft ? undefined : onCommand;
+	const cloudStartingNote =
+		cloudStarting && !sessionDispatch
+			? t("ui.chat.cloud_session.starting.title")
+			: undefined;
 	const draftOpen = draft ? onOpenDraftPicker : undefined;
 
 	// The EFFECTIVE spec is what is answering; see `session-model.ts` for why
@@ -1227,9 +1241,12 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 		context_window: frontend?.context_window,
 		context_is_estimate: frontend?.context_is_estimate,
 	});
-	const liveCost = sessionCost(frontend ?? NO_SPEND, frontend?.last_usage, {
-		costChannels,
-	});
+	const liveCost = withCloudCompute(
+		sessionCost(frontend ?? NO_SPEND, frontend?.last_usage, {
+			costChannels,
+		}),
+		cloudCompute,
+	);
 	// A promoted draft and a published total can coexist for a frame. They
 	// describe overlapping spend: replace the receipt, never add them up.
 	const cost =
@@ -1651,7 +1668,9 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 									: t("ui.chat.session_status.model_aria", {
 											selector: identity.selector,
 											fast: fastOn ? "yes" : "no",
-											reason: modelReason(draft, Boolean(openModel)),
+											reason:
+												cloudStartingNote ??
+												modelReason(draft, Boolean(openModel)),
 										})
 						}
 						tooltip={
@@ -1672,7 +1691,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 											: [
 													identity.selector,
 													...(fastOn ? [fastModeOnNote()] : []),
-													modelReason(draft, Boolean(openModel)),
+													cloudStartingNote ??
+														modelReason(draft, Boolean(openModel)),
 												]
 								}
 							/>
@@ -1886,7 +1906,8 @@ const SessionStatusReadings: FC<SessionStatusStripProps> = ({
 							// The action BEFORE the reason (design review): "… resumes on
 							// X. Change it." read as though the instruction applied to
 							// the fallback sentence rather than to the effort level.
-							effortReason(draft, effort.adjustable, Boolean(openEffort)),
+							cloudStartingNote ??
+								effortReason(draft, effort.adjustable, Boolean(openEffort)),
 							effortNote,
 						]
 							.filter(Boolean)

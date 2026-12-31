@@ -5118,6 +5118,15 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	justify-content: flex-end;
 }
 
+/* Reserve the second digit before the first 10s tick so the cloud spend
+ * trigger stays under the pointer while its popover is opening. */
+.composer-dock-shelf:has([data-cloud-workspace-menu])
+	.composer-dock-duration
+	.font-mono {
+	min-inline-size: 3ch;
+	text-align: end;
+}
+
 /* Let the directory elide first. Compact shelves reserve the folder's
  * minimum before giving the remaining space to the receipt below. */
 @container composer-dock (width > 360px) {
@@ -5140,12 +5149,14 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 @container composer-dock (width <= 360px) {
 	/* A published total replaces the receipt in place. Keep the portal's
 	 * anchor (and Escape's focus target) until the reader leaves it. */
-	.composer-dock-cost:not(
+	.composer-dock-shelf:not(:has([data-cloud-workspace-menu]))
+		.composer-dock-cost:not(
 			.composer-dock-dictation,
 			[aria-expanded="true"],
 			:focus
 		),
-	.composer-dock-readings:has(
+	.composer-dock-shelf:not(:has([data-cloud-workspace-menu]))
+		.composer-dock-readings:has(
 			.composer-dock-cost:is(
 					.composer-dock-dictation,
 					[aria-expanded="true"],
@@ -5169,6 +5180,23 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 		flex: 1 0 calc(var(--spacing) * 7);
 	}
 
+	/* On cloud the cost is the only way to open the session breakdown.
+	 * Keep it reachable without a focus-dependent reflow. The workspace
+	 * button already has a full accessible name and a distinct folder icon. */
+	.composer-dock-shelf [data-cloud-workspace-chip] {
+		inline-size: calc(var(--spacing) * 7);
+		padding-inline: 0;
+	}
+	.composer-dock-shelf [data-cloud-workspace-chip] > span {
+		display: none;
+	}
+	.composer-dock-shelf [data-cloud-workspace-menu] {
+		min-inline-size: calc(var(--spacing) * 7);
+	}
+	.composer-dock-shelf:has([data-cloud-workspace-menu]) .composer-dock-cost {
+		min-inline-size: calc(var(--spacing) * 6);
+	}
+
 	.composer-dock-cost {
 		flex-shrink: 1;
 	}
@@ -5185,6 +5213,9 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 }
 
 @container composer-dock (width <= 240px) {
+	.composer-dock-shelf:has([data-cloud-workspace-menu])
+		.composer-dock-context
+		> span.font-mono,
 	.composer-dock-duration,
 	.composer-dock [data-lo-cwd-chip] > button > svg.lucide-chevron-down,
 	.composer-dock [data-composer-picker] > svg.lucide-chevron-down {
@@ -5217,6 +5248,7 @@ html[data-glass] [data-lo-tooltip-panel].composer-dock-tooltip {
 	/* At the 172px chat-column floor only 114px remain inside the dock.
 	 * Keep the folder and wheel apart, spending padding before digits. The
 	 * popover retains full precision even at enlarged text scales. */
+	.composer-dock-shelf:has([data-cloud-workspace-menu]),
 	.composer-dock-shelf:has(
 			.composer-dock-cost:is(
 					.composer-dock-dictation,

@@ -90,6 +90,7 @@ export type WorkingActivity =
 	| { kind: "responding" }
 	| { kind: "waiting_for_agent" }
 	| { kind: "starting_session" }
+	| { kind: "starting_cloud" }
 	| { kind: "compacting" }
 	| { kind: "stopping" }
 	/** `tool` is the display name, a machine identifier that stays as written. */
@@ -519,6 +520,8 @@ export type WorkingLineInput = {
 	 * label derives exactly what it derived before.
 	 */
 	startingSession?: boolean;
+	/** Agent handoff still pending. Both labels share the thinking clock and row. */
+	cloudWait?: "starting" | "waiting";
 	/**
 	 * When the claim began, epoch ms - the press's own `submittedAt` on the draft
 	 * row.
@@ -679,6 +682,7 @@ function deriveLiveWorkingLine({
 	starting,
 	startingAfterId,
 	startingSession,
+	cloudWait,
 	startingSince,
 	gate,
 	unavailable,
@@ -745,6 +749,18 @@ function deriveLiveWorkingLine({
 		};
 	}
 
+	if (cloudWait && (waiting || starting) && !unavailable) {
+		// A provisioning workspace can already be interrupted. Its live Stop
+		// control must not imply that the model has started thinking.
+		return {
+			activity:
+				cloudWait === "starting"
+					? { kind: "starting_cloud" }
+					: ADMITTED_SEND_ACTIVITY,
+			phase: "thinking",
+			...(startingSince == null ? {} : { startedAt: startingSince }),
+		};
+	}
 	if (waiting) {
 		/*
 		 * THE RUNG YIELDS TO A TERMINAL STATEMENT, AND TO NOTHING SOFTER (operator
@@ -960,6 +976,8 @@ export function workingLineInputFor(pane: {
 	startingAfterId?: string | null;
 	/** See `WorkingLineInput.startingSession`: the create hop's own label. */
 	startingSession?: boolean;
+	/** Agent handoff still pending. Both labels share the thinking clock and row. */
+	cloudWait?: "starting" | "waiting";
 	/** See `WorkingLineInput.startingSince`: the press's persisted anchor. */
 	startingSince?: number | null;
 	/** See `WorkingLineInput.stopping`: the press's own window, page-owned. */
@@ -1007,6 +1025,7 @@ export function workingLineInputFor(pane: {
 		// knows neither answers EXACTLY the object it always did, so growing
 		// this input cannot change a comparison in the suites that pin it.
 		...(pane.startingSession === true ? { startingSession: true } : {}),
+		...(pane.cloudWait ? { cloudWait: pane.cloudWait } : {}),
 		...(pane.startingSince == null
 			? {}
 			: { startingSince: pane.startingSince }),

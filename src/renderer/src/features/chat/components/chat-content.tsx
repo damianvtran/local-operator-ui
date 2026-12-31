@@ -740,6 +740,7 @@ type ChatContentProps = {
 		 * builder and must not be handed different facts.
 		 */
 		startingSession?: boolean;
+		cloudWait?: "starting" | "waiting";
 		startingSince?: number | null;
 		onStop: () => void;
 		/** Only the media card, after its charge warning was accepted. */
@@ -3273,6 +3274,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 												starting={canonical.starting === true}
 												startingAfterId={canonical.startingAfterId ?? null}
 												startingSession={canonical.startingSession === true}
+												cloudWait={canonical.cloudWait}
 												startingSince={canonical.startingSince ?? null}
 												stopping={stoppingTurn}
 												/*
@@ -3766,6 +3768,7 @@ export const ChatContent: FC<ChatContentProps> = React.memo(
 													starting: canonical.starting === true,
 													startingAfterId: canonical.startingAfterId ?? null,
 													startingSession: canonical.startingSession === true,
+													cloudWait: canonical.cloudWait,
 													startingSince: canonical.startingSince ?? null,
 													// The same press window the rung reads (one expression, see
 													// `stoppingTurn`), so a Stop press turns the hint into the

@@ -842,6 +842,7 @@ export type CanonicalTranscriptProps = {
 	 * disagree about which half of the wait is on screen.
 	 */
 	startingSession?: boolean;
+	cloudWait?: "starting" | "waiting";
 	/**
 	 * When the admitted send was issued (epoch ms), or null when nothing is
 	 * admitted - the anchor the line's clock counts from.
@@ -5898,6 +5899,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 	starting,
 	startingAfterId,
 	startingSession,
+	cloudWait,
 	startingSince,
 	stopping,
 	onInterruptTurn,
@@ -7062,6 +7064,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 					starting,
 					startingAfterId,
 					startingSession,
+					cloudWait,
 					startingSince,
 					stopping: stopping === true,
 					// The disputed idle's clock-withhold (U9): one fact with the
@@ -7111,6 +7114,7 @@ const CanonicalTranscriptPane: FC<CanonicalTranscriptProps> = ({
 			starting,
 			startingAfterId,
 			startingSession,
+			cloudWait,
 			startingSince,
 			stopping,
 			// Read by the builder above (U9): a disputed idle arriving or retiring

@@ -538,7 +538,6 @@ export function remoteComputeServed(
 
 export const CLOUD_CAPACITY_POLL_MS = 15_000;
 export const CLOUD_SESSIONS_POLL_MS = 8_000;
-export const CLOUD_SESSION_DETAIL_POLL_MS = 5_000;
 
 export const cloudKeys = {
 	capacity: ["desktop", "cloud_capacity", "read"] as const,
@@ -733,9 +732,9 @@ export function useCloudSessionDetail(
 		},
 		staleTime: 2_000,
 		retry: false,
-		refetchInterval:
-			enabled && sessionId ? CLOUD_SESSION_DETAIL_POLL_MS : false,
-		refetchIntervalInBackground: false,
+		// Live status and settlement arrive on the stream. A busy session
+		// already has its own quiet-stream watchdog and reconnect path.
+		refetchInterval: false,
 	});
 }
 

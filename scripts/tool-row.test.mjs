@@ -4075,8 +4075,18 @@ test("the line, the hint and every control read the one pair", () => {
 	);
 	assert.match(
 		page,
-		/const turnAlive =\s*\n\s*\(canonical\.frontend \?\? canonical\.heldFrontend\)\?\.streaming === true;/,
-		"turnAlive is the pair, defined once in the page that owns the prop",
+		/const turnAlive = isCloudSessionPane\s*\? cloudSession\.turnRunning\s*:\s*\(canonical\.frontend \?\? canonical\.heldFrontend\)\?\.streaming === true;/,
+		"turnAlive is the cloud lifecycle or desktop pair, defined once in the page",
+	);
+	assert.match(
+		page,
+		/onInterrupt: isCloudSessionPane \? cloudSession\.onStop : stop,/,
+		"Escape interrupts the same remote turn as Stop",
+	);
+	assert.match(
+		page,
+		/onStop: isCloudSessionPane \? cloudSession\.onStop : stop,/,
+		"the cloud Stop control addresses the remote owner",
 	);
 	// The two CLAIMS.
 	assert.match(

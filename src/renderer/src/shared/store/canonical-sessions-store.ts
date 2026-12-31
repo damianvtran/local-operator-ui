@@ -4404,6 +4404,7 @@ export async function admitChatDraft(
 	 * without returning an id) stays on the create side by default.
 	 */
 	let inFlight: "sessions.create" | "sessions.message" | null = null;
+	let admittedOnCreate = false;
 	try {
 		const cloudTargetAtStart =
 			cloudTargetIsCloud(draft) ||
@@ -4428,7 +4429,16 @@ export async function admitChatDraft(
 		if (!id) {
 			inFlight = "sessions.create";
 			if (cloudTargetIsCloud(draft)) {
-				id = await createCloudSessionForDraft(draft);
+				// The cloud create endpoint atomically queues a first command and
+				// derives the session title from its prompt. Sending a separate steer
+				// races runner bootstrap (and would execute the prompt twice). Staged
+				// files are the exception: they must be present before dispatch.
+				admittedOnCreate = peekQueuedCloudUploads(key).length === 0;
+				id = await createCloudSessionForDraft(
+					draft,
+					text,
+					admittedOnCreate ? admissionRequestId : undefined,
+				);
 			} else {
 				id =
 					(await store.createSession(
@@ -4631,19 +4641,33 @@ export async function admitChatDraft(
 					status: 400,
 					code: "cloud_invalid_session_id",
 				});
-			// Cross-lane v1 §5.4: staged files must ALL upload before any prompt steer.
-			// Also runs on retry after a failed upload on an already-bound draft.
-			if (peekQueuedCloudUploads(draft.key).length > 0) {
-				await drainQueuedCloudDraftUploads(draft.key, upstreamSid);
-			}
-			const steerRes = await cloudBffEnvelope({
-				op: "cloud_sessions.steer",
-				sessionId: upstreamSid,
-				text: rendered,
-				requestId: admissionRequestId,
-			});
-			if (steerRes.status < 200 || steerRes.status >= 300) {
-				throw CloudRefusal.fromResponse(steerRes.status, steerRes.body);
+			if (!admittedOnCreate) {
+				// Cross-lane v1 §5.4: staged files must ALL upload before any prompt steer.
+				// Also runs on retry after a failed upload on an already-bound draft.
+				if (peekQueuedCloudUploads(draft.key).length > 0) {
+					const controller = new AbortController();
+					cloudUploadAdmissions.set(upstreamSid, controller);
+					try {
+						await drainQueuedCloudDraftUploads(
+							draft.key,
+							upstreamSid,
+							controller.signal,
+						);
+						controller.signal.throwIfAborted();
+					} finally {
+						if (cloudUploadAdmissions.get(upstreamSid) === controller)
+							cloudUploadAdmissions.delete(upstreamSid);
+					}
+				}
+				const steerRes = await cloudBffEnvelope({
+					op: "cloud_sessions.steer",
+					sessionId: upstreamSid,
+					text: rendered,
+					requestId: admissionRequestId,
+				});
+				if (steerRes.status < 200 || steerRes.status >= 300) {
+					throw CloudRefusal.fromResponse(steerRes.status, steerRes.body);
+				}
 			}
 			// Durable acceptance into `cloud_session_commands` (unique request_id dedup).
 			confirmDurableAdmission(admissionRequestId);
@@ -4914,6 +4938,10 @@ export async function admitChatDraft(
 			const phase = inFlight === "sessions.create" ? "create" : "steer";
 			const liveBoundId =
 				id ?? useCanonicalSessionsStore.getState().drafts[key]?.sessionId;
+			// A refused cloud send never gets a runner echo. Revoke its
+			// optimistic claim so the pane cannot stay in "waiting" on retry.
+			const identity = liveBoundId ?? paintIdentity;
+			if (identity) retractLocalEcho(identity, admissionRequestId);
 			const view = cloudRefusalView(error, {
 				phase,
 				sessionStatus: liveBoundId
@@ -7625,6 +7653,17 @@ export function mergeCloudCatalogueRows(
 	};
 }
 
+// Until file staging ends there is no server-side prompt to interrupt.
+// Revoke the local admission as well so a late upload cannot send it.
+const cloudUploadAdmissions = new Map<string, AbortController>();
+export function cancelCloudUploadAdmission(upstreamSessionId: string): void {
+	cloudUploadAdmissions
+		.get(upstreamSessionId)
+		?.abort(
+			new CloudRefusal({ status: 409, code: "upload_cancelled", silent: true }),
+		);
+}
+
 const CLOUD_UPLOAD_POLL_DEFAULTS = { intervalMs: 2_000, timeoutMs: 180_000 };
 /** Mutable only by unit tests so cold-start polling runs on ms clocks. */
 export const cloudUploadFlowTiming = { ...CLOUD_UPLOAD_POLL_DEFAULTS };
@@ -7663,14 +7702,17 @@ async function quietRefetchCloudSummary(
  */
 export async function waitForCloudSessionRunning(
 	upstreamSessionId: string,
+	signal?: AbortSignal,
 ): Promise<CloudSessionSummary | null> {
 	const deadline = Date.now() + cloudUploadFlowTiming.timeoutMs;
 	let lastSummary: CloudSessionSummary | null = null;
 	for (;;) {
+		signal?.throwIfAborted();
 		const res = await cloudBffEnvelope({
 			op: "cloud_sessions.get",
 			sessionId: upstreamSessionId,
 		});
+		signal?.throwIfAborted();
 		if (res.status < 200 || res.status >= 300) {
 			throw CloudRefusal.fromResponse(res.status, res.body);
 		}
@@ -7724,18 +7766,21 @@ export async function waitForCloudSessionRunning(
 export async function drainQueuedCloudDraftUploads(
 	key: string,
 	upstreamSessionId: string,
+	signal?: AbortSignal,
 ): Promise<void> {
 	const pending = cloudUploadItems(key).filter(
 		(item) => !item.intake && item.status !== "done",
 	);
 	if (pending.length === 0) return;
-	await waitForCloudSessionRunning(upstreamSessionId);
+	await waitForCloudSessionRunning(upstreamSessionId, signal);
 	for (const item of pending) {
+		signal?.throwIfAborted();
 		// Another concurrent caller may have finished it meanwhile.
 		const stillThere = cloudUploadItems(key).find((i) => i.id === item.id);
 		if (!stillThere) continue;
-		markCloudUploadItem(key, item.id, "uploading");
 		const contentBase64 = await fileToBase64(item.file);
+		signal?.throwIfAborted();
+		markCloudUploadItem(key, item.id, "uploading");
 		const upRes = await cloudBffEnvelope({
 			op: "cloud_sessions.upload",
 			sessionId: upstreamSessionId,
@@ -7769,8 +7814,15 @@ export async function drainQueuedCloudDraftUploads(
 	}
 }
 
+/** Match the server's first 60 code points, including astral characters. */
+export function cloudTitleFromPrompt(text: string): string {
+	return Array.from(text.trim().replace(/\s+/gu, " ")).slice(0, 60).join("");
+}
+
 async function createCloudSessionForDraft(
 	draft: ChatDraft,
+	text: string,
+	initialCommandId?: string,
 ): Promise<string | undefined> {
 	const mode =
 		draft.computeTarget?.kind === "cloud"
@@ -7781,10 +7833,16 @@ async function createCloudSessionForDraft(
 		op: "cloud_sessions.create",
 		computeMode: mode,
 		idempotencyKey: draft.createRequestId,
-		clientRequestId: UUID_RE.test(draft.createRequestId)
-			? draft.createRequestId
-			: crypto.randomUUID(),
+		clientRequestId:
+			initialCommandId ??
+			(UUID_RE.test(draft.createRequestId)
+				? draft.createRequestId
+				: crypto.randomUUID()),
+		...(initialCommandId ? { prompt: text } : {}),
 		...(draft.model?.model_id ? { model: draft.model.model_id } : {}),
+		...(draft.model?.reasoning_effort
+			? { effort: draft.model.reasoning_effort }
+			: {}),
 		...(draft.cloudRepoUrl ? { repoUrl: draft.cloudRepoUrl } : {}),
 		// Cross-lane v1 §1: branch/ref travels in `repo_sha` (<=200 chars).
 		...(branch ? { repoSha: branch.slice(0, 200) } : {}),
@@ -7813,7 +7871,7 @@ async function createCloudSessionForDraft(
 	const fallbackSummary: CloudSessionSummary = {
 		sessionId: rawSid,
 		canonicalId: cloudCanonicalSessionId(rawSid),
-		title: "",
+		title: cloudTitleFromPrompt(text),
 		status: "provisioning",
 		computeMode: mode,
 		observedPool: mode === "cheap" ? "spot" : "on_demand",
@@ -7844,14 +7902,15 @@ async function createCloudSessionForDraft(
 	useCanonicalSessionsStore
 		.getState()
 		.updateDraft(draft.key, { sessionId: canonicalId });
-	// Drain staged uploads BEFORE first steer is sent (after session reaches running).
-	await drainQueuedCloudDraftUploads(draft.key, summary.sessionId);
+	// Return now so the draft identity and pending echo move together.
+	// The send path drains any staged uploads before it issues the first steer.
 	return canonicalId;
 }
 
 function fallbackSummaryWireFields(summary: CloudSessionSummary) {
 	return {
 		session_id: summary.sessionId,
+		title: summary.title,
 		status: summary.status,
 		compute_mode: summary.computeMode,
 		created_at: summary.createdAt,
